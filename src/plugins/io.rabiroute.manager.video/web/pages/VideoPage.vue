@@ -1255,12 +1255,16 @@ const parameterNodeId = computed(() => selectedWorkflowNode.value?.id ?? "");
 const PANEL_WIDTH = 330;
 const PANEL_MARGIN = 12;
 const PANEL_MIN_HEIGHT = 180;
-/** Place the panel in the canvas's own viewport, outside the pan/zoom transform. */
+/**
+ * The panel is a direct child of `.video-workspace`, so `left`/`top` are relative
+ * to that box. `canvas.viewportSize` already tracks it, which beats probing the
+ * DOM. Project the card through the pan/zoom transform, place the panel below it,
+ * flip above when the bottom would overflow, and clamp on both axes.
+ */
 const parameterPanelStyle = computed(() => {
   const id = parameterNodeId.value;
   const point = id ? canvas.positions.value[id] : undefined;
   if (!id || !point) return { display: "none" };
-
   const { x: viewportWidth, y: viewportHeight } = canvas.viewportSize.value;
   const width = Math.min(PANEL_WIDTH, viewportWidth - PANEL_MARGIN * 2);
   const availableHeight = viewportHeight - PANEL_MARGIN * 2;
@@ -1286,8 +1290,14 @@ const parameterPanelStyle = computed(() => {
 
   const left = Math.max(PANEL_MARGIN, Math.min(cardLeft, viewportWidth - PANEL_MARGIN - width));
   const clampedTop = Math.max(PANEL_MARGIN, Math.min(top, viewportHeight - PANEL_MARGIN - height));
-  return { left: `${Math.round(left)}px`, top: `${Math.round(clampedTop)}px`, width: `${Math.round(width)}px`,
-    maxHeight: `${Math.round(height)}px` };
+  // Height and position are decided together, then trimmed after rounding: doing
+  // them independently lets the minimum-height floor push the panel past the edge.
+  height = Math.max(PANEL_MIN_HEIGHT, Math.min(height, viewportHeight - PANEL_MARGIN - clampedTop));
+  const roundTop = Math.round(clampedTop);
+  const roundHeight = Math.max(PANEL_MIN_HEIGHT, Math.floor(viewportHeight - PANEL_MARGIN - roundTop));
+  const finalHeight = Math.min(Math.round(height), roundHeight);
+  return { left: `${Math.round(left)}px`, top: `${roundTop}px`, width: `${Math.round(width)}px`,
+    height: `${finalHeight}px`, maxHeight: `${finalHeight}px` };
 });
 function closeCanvasOverlays() {
   cancelPort();
@@ -2612,7 +2622,39 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .workflow-card-disabled .canvas-drag-handle { text-decoration:line-through; }
 /* Dotted canvas texture: 78px pitch with a 2px dot, taken from the reference
    layout. The dot colour stays on the theme token so light and dark both work. */
-.video-workspace { position:relative; flex:1; min-height:0; overflow:clip; touch-action:none;
+  const { x: viewportWidth, y: viewportHeight } = canvas.viewportSize.value;
+  const width = Math.min(PANEL_WIDTH, viewportWidth - PANEL_MARGIN * 2);
+  const availableHeight = viewportHeight - PANEL_MARGIN * 2;
+  if (width <= 0 || availableHeight <= 0) return { display: "none" };
+
+  const scale = canvas.scale.value, offset = canvas.offset.value;
+  const cardLeft = offset.x + (point.x + 130) * scale;
+  const cardTop = offset.y + point.y * scale;
+  const cardHeight = (34 + canvas.cardSize(id).height) * scale;
+  const below = cardTop + cardHeight + 10;
+  const above = cardTop - 10;
+  const belowSpace = viewportHeight - PANEL_MARGIN - below;
+  const aboveSpace = above - PANEL_MARGIN;
+  let top = PANEL_MARGIN;
+  let height = availableHeight;
+  if (belowSpace >= PANEL_MIN_HEIGHT) {
+    height = Math.min(belowSpace, availableHeight);
+    top = below;
+  } else if (aboveSpace >= PANEL_MIN_HEIGHT) {
+    height = Math.min(aboveSpace, availableHeight);
+    top = above - height;
+  }
+
+  const left = Math.max(PANEL_MARGIN, Math.min(cardLeft, viewportWidth - PANEL_MARGIN - width));
+  const clampedTop = Math.max(PANEL_MARGIN, Math.min(top, viewportHeight - PANEL_MARGIN - height));
+  // Height and position are decided together, then trimmed after rounding: doing
+  // them independently lets the minimum-height floor push the panel past the edge.
+  height = Math.max(PANEL_MIN_HEIGHT, Math.min(height, viewportHeight - PANEL_MARGIN - clampedTop));
+  const roundTop = Math.round(clampedTop);
+  const roundHeight = Math.max(PANEL_MIN_HEIGHT, Math.floor(viewportHeight - PANEL_MARGIN - roundTop));
+  const finalHeight = Math.min(Math.round(height), roundHeight);
+  return { left: `${Math.round(left)}px`, top: `${roundTop}px`, width: `${Math.round(width)}px`,
+    height: `${finalHeight}px`, maxHeight: `${finalHeight}px` };
   background-image:radial-gradient(circle, var(--rr-grid-line) 0 1px, transparent 1px);
   background-size:78px 78px; }
 .video-workspace:focus { outline:none; }
