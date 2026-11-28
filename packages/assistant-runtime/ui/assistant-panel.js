@@ -136,7 +136,7 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     MODEL_CATALOG_UNAVAILABLE:'这个接口不提供模型列表，可手动填写模型名。',
     MODEL_CREDENTIAL_PROVIDER_MISMATCH:'这把密钥与当前提供商不匹配，请先选择正确的提供商。',
     WORKBUDDY_CLI_NOT_INSTALLED:'尚未找到官方 CodeBuddy CLI，请安装后配置本机启动路径。',
-    WORKBUDDY_LOGIN_REQUIRED:'请在官方 CodeBuddy 中登录国内账号，再刷新模型。',
+    WORKBUDDY_LOGIN_REQUIRED:'WorkBuddy 国内账号需要登录。请在运行模型服务的电脑上打开官方 CodeBuddy，登录国内站后再测试连接。',
     WORKBUDDY_REPLY_FAILED:'WorkBuddy 没有返回有效回复。请运行对话连接测试，查看具体故障。',
     WORKBUDDY_CLI_FAILED:'官方 CodeBuddy 运行失败，请运行对话连接测试。',
     WORKBUDDY_CLI_INSTALL_INVALID:'当前 CodeBuddy CLI 安装不完整或默认 Agent 模板不可用，请修复或重新选择完整的官方 CLI。',
