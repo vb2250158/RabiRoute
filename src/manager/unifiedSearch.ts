@@ -74,6 +74,27 @@ export class SearchError extends Error {
     constructor(readonly status: number, readonly code: string, message: string, readonly details: Record<string, unknown> = {}) { super(message); }
 }
 const reservedScopes = ['events', 'identities', 'scenarios', 'tasks'];
+/**
+ * Lanes run in parallel because sources are independent, but a role-scoped source
+ * multiplies lanes by the role count. Bounded in-flight work keeps the surplus queued
+ * in this search instead of rejected by an owner pool that has its own smaller queue.
+ */
+const SEARCH_LANE_CONCURRENCY = 8;
+/** Runs `worker` over `items` with at most `limit` in flight, preserving input order. */
+async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, worker: (item: T) => Promise<R>): Promise<R[]> {
+    const results = new Array<R>(items.length);
+    let next = 0;
+    const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+        for (;;) {
+            const index = next++;
+            if (index >= items.length)
+                return;
+            results[index] = await worker(items[index]!);
+        }
+    });
+    await Promise.all(runners);
+    return results;
+}
 const values = (value: string | null) => [...new Set((value ?? '').split(',').map(item => item.trim()).filter(Boolean))].sort();
 export function parseSearchQuery(params: URLSearchParams, snapshot: ApiCatalogSnapshot): SearchQuery {
     const scopes = [...new Set(snapshot.searchSources.map(source => source.scope))].sort();
@@ -215,7 +236,11 @@ export async function runUnifiedSearch(options: {
         notQueried.push({ source, reason: 'degraded', errorCode: 'SEARCH_SOURCE_ADAPTER_UNAVAILABLE' });
     }
     const versions: Record<string, string> = {}, inventories: Record<string, string> = {}, positions: Record<string, number> = {}, snapshots: Record<string, string> = {};
-    const outcomes = await Promise.all(lanes.map(async (lane) => {
+    // One search fans out to every role of every selected source, so an unbounded
+    // Promise.all pushes far more reads at once than the owner pools accept and the
+    // surplus is rejected as `busy` instead of queuing. Bounding the in-flight lanes
+    // keeps the surplus waiting here, where the shared budget can still serve it.
+    const laneOutcomes = await mapWithConcurrency(lanes, Math.min(SEARCH_LANE_CONCURRENCY, Math.max(1, lanes.length)), async (lane) => {
         const controller = new AbortController();
         const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -263,7 +288,8 @@ export async function runUnifiedSearch(options: {
         finally {
             clearTimeout(timer);
         }
-    }));
+    });
+    const outcomes = laneOutcomes;
     const successful = outcomes.filter((value): value is Extract<typeof value, {
         batch: SearchBatch;
     }> => 'batch' in value);

@@ -32,6 +32,29 @@ test("unavailable sources remain explicit and cannot become complete empty histo
  model.dispose();
 });
 
+test("a failed read is retried shortly instead of replaying the cached error for five minutes",async()=>{
+ // The old window kept a transient usy error on the entry for the same five minutes a
+ // successful projection lives, so every user retry replayed the stale failure verbatim.
+ let attempt=0;
+ const model=new AllDayRecordingReadModel({directory:()=>"/private/role",mobileRoot:"/private/mobile",settings:async()=>DEFAULT_ALL_DAY_SETTINGS,
+   run:async()=>{attempt++; if(attempt===1) throw new Error("Manager read workers are busy; retry shortly.");
+     return {events:[row("recovered")],days:["2026-10-11"],incompleteDays:[]};},ready:()=>{}});
+ await model.catalog("one","2026-10-11"); await new Promise(resolve=>setImmediate(resolve));
+ assert.match((await model.catalog("one","2026-10-11")).readError!,/busy/);
+ assert.equal(attempt,1);
+ // Still inside the failure window: the recorded error is reported without another attempt.
+ assert.match((await model.catalog("one","2026-10-11")).readError!,/busy/);
+ assert.equal(attempt,1);
+ // After the short failure window the owner is asked again and the projection recovers.
+ await new Promise(resolve=>setTimeout(resolve,5_100));
+ const recovered=await model.catalog("one","2026-10-11");
+ assert.equal(recovered.readError,undefined);
+ assert.equal(attempt,2);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.deepEqual((await model.catalog("one","2026-10-11")).events.map(item=>item.id),["recovered"]);
+ model.dispose();
+});
+
 test("pending adjacent history cannot declare the first event or skip an unloaded day",async()=>{
  const model=new AllDayRecordingReadModel({directory:()=>"/private/role",mobileRoot:"/private/mobile",settings:async()=>DEFAULT_ALL_DAY_SETTINGS,
   run:async job=>job.kind==="catalog"&&!job.day?{events:[],days:["2026-10-10","2026-10-11"],incompleteDays:[]}:new Promise(()=>{}),ready:()=>{}});

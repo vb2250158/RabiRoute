@@ -1,7 +1,7 @@
 import { ALL_DAY_REVIEW_SOURCES, ALL_DAY_REVIEW_TYPES, isReviewEvent, matchesReviewType, type AllDayCatalog, type AllDayEvent, type AllDaySettings } from "../shared/allDayRecording.js";
 import type { AllDayReadJob } from "./allDayRecordingReadStorage.js";
 
-type Entry = { role: string; directory: string; day?: string; kind: "catalog" | "recent"; mobiles: string[]; body: AllDayCatalog; loading: boolean; at: number; error?: string; bytes: number; journal: Map<string, AllDayEvent>; dirty: Set<string>; abort: AbortController };
+type Entry = { role: string; directory: string; day?: string; kind: "catalog" | "recent"; mobiles: string[]; body: AllDayCatalog; loading: boolean; at: number; error?: string; failedAt?: number; bytes: number; journal: Map<string, AllDayEvent>; dirty: Set<string>; abort: AbortController };
 export type AllDayReadReady = { readDay?: string; catalogReady?: boolean; readFailed?: boolean };
 const dayOf = (time: number) => new Date(time).toISOString().slice(0,10);
 const order = (a: AllDayEvent, b: AllDayEvent) => a.startedAt - b.startedAt || a.id.localeCompare(b.id);
@@ -13,6 +13,11 @@ export class AllDayRecordingReadModel {
   private readonly mediaCache = new Map<string, Buffer>();
   private readonly liveAudio = new Map<string, Map<string, AllDayEvent>>();
   private disposed = false;
+  /** A failed read may be retried soon; a successful projection stays fresh for five minutes. */
+  private static readonly okTtlMs = 300_000;
+  private static readonly failureTtlMs = 5_000;
+  private static readonly attemptStale = (entry: Entry, now = Date.now()) => Boolean(!entry.loading
+    && now - entry.at > (entry.error ? AllDayRecordingReadModel.failureTtlMs : AllDayRecordingReadModel.okTtlMs));
   constructor(private readonly options: {
     directory(role: string): string;
     mobileRoot: string;
@@ -36,12 +41,12 @@ export class AllDayRecordingReadModel {
     let entry = this.entries.get(key);
     if (!entry && this.entries.size >= 32) this.trim();
     if (!entry && this.entries.size >= 48) throw new Error("Recording read queue is full; retry later");
-    if (!entry || !entry.loading && Date.now()-entry.at > 300_000) {
+    if (!entry || AllDayRecordingReadModel.attemptStale(entry)) {
       const settings = await this.options.settings(role);
       if(this.options.directory(role)!==originalDirectory) throw new Error("Recording role directory changed during projection preparation");
       // Recheck after the settings await: concurrent cold queries share one job.
       entry = this.entries.get(key);
-      if (!entry || !entry.loading && Date.now()-entry.at > 300_000) {
+      if (!entry || AllDayRecordingReadModel.attemptStale(entry)) {
         entry = { role,directory:originalDirectory,kind,day,mobiles:settings.mobileDeviceIds,body:entry?.body ?? {events:[],days:day?[day]:[],incompleteDays:day?[day]:[]},loading:true,at:Date.now(),bytes:entry?.bytes??0,journal:new Map(),dirty:new Set(),abort:new AbortController() };
         this.entries.set(key,entry);
         const current = entry;

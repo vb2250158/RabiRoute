@@ -8,7 +8,9 @@ import { createDshNativeOperations } from "./providerNativeOperations.js";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
 import { nativeHttpTestFetch as requestHttp } from "../../../../manager/nativeHttpTestClient.js";
+import { createUnifiedSearchOperation } from "../../../../manager/unifiedSearchOperations.js";
 import type { ApiOperationDefinition, ApiOperationInput } from "../../../../manager/apiOperationContract.js";
+import type { DshSessionSummary } from "../dshSessionBridge.js";
 
 function input(pathname: string, values: Record<string, string> = {}, body?: unknown, signal?: AbortSignal): ApiOperationInput {
   return {
@@ -237,4 +239,162 @@ test("self discovery checks formal origins with bounded parallelism and isolates
   } });
   const result = await operation(operations, "ds-bot-destination.read").handler(input("/?botScopeId=scope&botId=bot&runtimeId=runtime"));
   assert.equal(result.status, 200); assert.equal((result.body as any).data.target.dshBaseUrl, origins[3]); assert.ok(peak <= 4);
+});
+
+function sessionRow(id: string, title: string, updatedAt: string, extra: Partial<DshSessionSummary> = {}): DshSessionSummary {
+  return { id, title, updatedAt, archived: false, active: false, status: { type: "idle" }, source: "DSH session (apiproxy)", ...extra };
+}
+/** A gallery of Agent sessions whose titles are exactly what a person remembers. */
+const sessionRows = [
+  sessionRow("session-00000000-0000-0000-0000-000000000001", "新闻池每小时增量采集 · 2026-11-28 21:05", "2026-11-28T13:05:00.000Z", { cwd: "E:\\zbroot" }),
+  sessionRow("session-00000000-0000-0000-0000-000000000002", "新闻池每小时增量采集 · 2026-11-28 20:05", "2026-11-28T12:05:00.000Z", { cwd: "E:\\zbroot" }),
+  sessionRow("session-00000000-0000-0000-0000-000000000003", "早报交付复盘 · 2026-11-28 21:30", "2026-11-28T13:30:00.000Z", { cwd: "E:\\zbroot", active: true, status: { type: "active" } }),
+  sessionRow("session-00000000-0000-0000-0000-000000000004", "画布浮层架构重做", "2026-11-28T10:00:00.000Z", { cwd: "G:\\DigitalLife\\RabiRoute" })
+];
+async function searchFixture(t: test.TestContext, options: { ttlMs?: number; readDelayMs?: number } = {}) {
+  let reads = 0, failNext = false;
+  const readAllSessions = async ({ baseUrl }: { baseUrl: string }) => {
+    reads++;
+    if (options.readDelayMs) await new Promise<void>(resolve => setTimeout(resolve, options.readDelayMs));
+    if (failNext) { failNext = false; throw new Error("DSH session list failed: owner offline"); }
+    return sessionRows.map(row => ({ ...row }));
+  };
+  const operations = createDshNativeOperations({ baseUrl: "http://127.0.0.1:3810", catalogTtlMs: options.ttlMs ?? 10_000, readAllSessions });
+  // A healthy peer source proves session failures degrade only their own lane.
+  const peer: ApiOperationDefinition = {
+    contract: {
+      operationId: "fixture.notes.list", contractVersion: "1.0.0", method: "GET", pathTemplate: "/fixture/notes",
+      description: "Fixture notes.", exposure: "public", transport: "http",
+      searchable: { scope: "notes", legend: "Fixture notes", kinds: ["note"] },
+      request: { path: { type: "object" }, query: { type: "object" }, headers: { type: "object" }, body: { kind: "none" } },
+      responses: { "200": { mediaType: "application/json", schema: { type: "object" } } },
+      effects: { mode: "read", description: "Reads fixture notes." },
+      recovery: { strategy: "repeat-readable", description: "Repeat the read." }, validators: []
+    },
+    handler: () => ({ status: 200, body: { code: 0, data: { items: [] } } }),
+    searchLanes: () => [{
+      key: "notes", source: "notes", agent: null,
+      read: async () => ({ items: [{
+        source: "notes", kind: "note", agent: null, label: "新闻池采集说明", excerpt: "新闻池每小时增量采集的说明。",
+        origin: { noteId: "note-1" }, detailUrl: "/fixture/notes/note-1", handle: { detailUrl: "/fixture/notes/note-1" },
+        searchText: "新闻池 每小时增量采集 说明", evidence: { state: "unknown" as const }
+      }], version: "one", complete: true })
+    }]
+  };
+  const registry = new ManagerPluginRouteRegistry();
+  const registrations = [
+    registry.registerOperations("dsh-native", operations),
+    registry.registerOperations("peer", [peer]),
+    registry.registerOperations("unified", [createUnifiedSearchOperation(registry, {
+      roles: () => [], roleDirectory: () => "", queryHistory: async () => { throw new Error("No role history in this fixture."); },
+      entities: async () => ({ schemaVersion: 1 as const, observedAt: new Date().toISOString(), devices: [], unassignedResources: [] })
+    })])
+  ];
+  const server = http.createServer((request, response) => {
+    if (request.url === "/meta") {
+      response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ applicationGenerationId: "fixture", managerInstanceId: "fixture", managerBaseUrl: "http://127.0.0.1", health: { live: true, state: "healthy" } }));
+      return;
+    }
+    markAuthenticatedConnectionRequest(request);
+    if (!registry.handle(request, new URL(request.url!, "http://fixture"), response)) response.writeHead(404).end("{}");
+  });
+  server.listen(0, "127.0.0.1");
+  await new Promise<void>(resolve => server.once("listening", () => resolve()));
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    for (const registration of registrations) await registration.dispose();
+  });
+  return {
+    operations, registry, base, reads: () => reads, setFailNext: () => { failNext = true; },
+    search: async (query: string) => { const response = await requestHttp(`${base}/api/search?${query}`); return { status: response.status, ...await response.json() }; }
+  };
+}
+
+test("Agent session titles are a first-class search source with a real detail handle", async t => {
+  const f = await searchFixture(t);
+  const response = await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000");
+  assert.equal(response.status, 200);
+  const sessions = response.data.items.filter((item: any) => item.source === "sessions");
+  assert.ok(sessions.length >= 2, "every matching session title must return, not just the newest");
+  for (const item of sessions) {
+    assert.match(item.label, /新闻池每小时增量采集/);
+    assert.equal(item.kind, "session");
+    assert.equal(item.handle.operationId, "agent.providers.dsh.sessions.read");
+    // The handle must resolve against this same Manager; a copied stub would 404.
+    const detail = await requestHttp(f.base + item.detailUrl);
+    assert.equal(detail.status, 404, "the owner read still validates the native session id");
+    assert.equal((await detail.json()).errorCode, "DSH_SESSION_NOT_FOUND");
+  }
+  assert.ok(response.data.coverage.sources.some((source: any) => source.source === "sessions" && source.status === "ok"));
+  assert.ok(response.data.capabilities.scopes.includes("sessions"));
+});
+
+test("session catalog is read once per TTL and the shared read is not poisoned by a cancelled caller", async t => {
+  const f = await searchFixture(t, { ttlMs: 60_000, readDelayMs: 40 });
+  assert.equal(f.reads(), 0);
+  // A caller that aborts mid-read must not fail the read other searches are awaiting.
+  const controller = new AbortController();
+  const laneRead = operation(f.operations, "sessions.list").searchLanes!({ request: new http.IncomingMessage({} as any), roles: [] })[0]!;
+  const cancelled = laneRead.read({ signal: controller.signal, deadlineAt: Date.now() + 10_000, query: {} as any, position: 0 });
+  controller.abort(new Error("caller gave up"));
+  await assert.rejects(async () => cancelled);
+  const first = await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000");
+  assert.ok(first.data.items.some((item: any) => item.source === "sessions"));
+  const second = await f.search("q=" + encodeURIComponent("早报") + "&budgetMs=10000");
+  assert.ok(second.data.items.some((item: any) => item.source === "sessions"));
+  assert.equal(f.reads(), 1, "paging and repeated searches must reuse the bounded catalog read");
+});
+
+test("an expired but recent session catalog answers immediately and refreshes in the background", async t => {
+  const f = await searchFixture(t, { ttlMs: 0, readDelayMs: 60 });
+  // First read populates the snapshot.
+  assert.ok((await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000")).data.items.some((item: any) => item.source === "sessions"));
+  assert.equal(f.reads(), 1);
+  // TTL 0 means every read is stale; a stale-but-recent snapshot must still answer without
+  // waiting for the owner round trip that the search budget may not cover.
+  const started = Date.now();
+  const second = await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000");
+  const elapsed = Date.now() - started;
+  assert.ok(second.data.items.some((item: any) => item.source === "sessions"));
+  assert.ok(elapsed < 45, "a stale snapshot answers from cache instead of blocking on the owner, saw " + elapsed + "ms");
+  // The background refresh still reconciles the owner.
+  await new Promise<void>(resolve => setTimeout(resolve, 150));
+  assert.ok(f.reads() >= 2, "the stale snapshot triggers a background refresh");
+});
+
+test("a failed session catalog read is reported as a degraded source, never as an empty cache", async t => {
+  const f = await searchFixture(t, { ttlMs: 0 });
+  f.setFailNext();
+  const failed = await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000");
+  assert.equal(failed.status, 200, "a healthy peer source keeps the search usable");
+  assert.equal(failed.data.items.filter((item: any) => item.source === "sessions").length, 0);
+  assert.ok(failed.data.items.some((item: any) => item.source === "notes"), "the peer source still returns its hit");
+  assert.equal(failed.data.degraded.find((item: any) => item.source === "sessions")?.errorCode, "DSH_SESSION_CATALOG_UNAVAILABLE");
+  assert.equal(failed.data.coverage.sources.find((item: any) => item.source === "sessions")?.status, "unavailable");
+  // The failure is not cached: the next search reads the owner again and recovers.
+  const recovered = await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000");
+  assert.ok(recovered.data.items.some((item: any) => item.source === "sessions"));
+  assert.equal(recovered.data.degraded.some((item: any) => item.source === "sessions"), false);
+  assert.equal(f.reads(), 2);
+});
+
+test("session search keeps native identity, recency ordering and scope filtering", async t => {
+  const f = await searchFixture(t);
+  const recent = await f.search("scope=sessions&sort=recent&budgetMs=10000");
+  assert.equal(recent.data.items.length, 4);
+  assert.deepEqual(recent.data.items.map((item: any) => item.origin.sessionId), sessionRows
+    .slice().sort((left, right) => Date.parse(right.updatedAt!) - Date.parse(left.updatedAt!)).map(row => row.id));
+  for (const item of recent.data.items) {
+    assert.equal(item.origin.owner, "dsh");
+    assert.equal(item.handle.sessionId, item.origin.sessionId);
+  }
+  const narrowed = await f.search("scope=sessions&q=" + encodeURIComponent("画布") + "&budgetMs=10000");
+  assert.equal(narrowed.data.items.length, 1);
+  assert.equal(narrowed.data.items[0].origin.sessionId, "session-00000000-0000-0000-0000-000000000004");
+  // The behaviour already recorded by the manager: an unknown role never leaks session rows.
+  const unknownRole = await f.search("q=" + encodeURIComponent("画布") + "&agent=absent-role&budgetMs=10000");
+  assert.equal(unknownRole.status, 404);
+  assert.equal(unknownRole.errorCode, "AGENT_NOT_FOUND");
 });

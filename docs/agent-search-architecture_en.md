@@ -2,7 +2,7 @@ English | [简体中文](agent-search-architecture.md)
 
 # Unified agent search
 
-`GET /api/search` brings together plans and memories, messages, identity relations, conversation situations, screen captures, role Skills, registered operations and available devices. Active operation contracts declare these sources. Each result links to its original read or execution operation.
+`GET /api/search` brings together plans and memories, messages, DSH Agent sessions, identity relations, conversation situations, screen captures, role Skills, registered operations and available devices. Active operation contracts declare these sources. Each result links to its original read or execution operation.
 
 ## Find a remote computer
 
@@ -43,11 +43,15 @@ Source status shows completion and failure reasons. Requests and responses retai
 
 The timeline in a persona’s Message history combines message endpoints, role history and saved captures. The `messages` source matches endpoint message bodies, senders and targets, and searches Agent deliveries, role panel messages, task replies and AIUI exchanges in the role ledger. The role ledger read covers up to 100 recent entries and reports a gap when older records remain. An `adapter` filter selects endpoint messages. `includeArchives` selects endpoint message archives.
 
+`sessions` searches DSH Agent session titles, session IDs, workspaces and session modes. A hit carries the native `sessionId` as its stable identity and points `handle.operationId` at `agent.providers.dsh.sessions.read`. This is the entry point for "I remember what that session was called": scheduled runs, sub-agents and manual conversations are distinguished by title. The catalog is one complete listing of every visible session rather than a recent page, so installations with many sessions page through with `limit`/`cursor`. The catalog is cached stale-while-revalidate: any cached snapshot answers immediately and refreshes in the background, and only the first read or a snapshot older than five minutes waits on the owner, so native listing jitter cannot slow search down. An offline DSH degrades this source alone; other sources are unaffected.
+
 `identities` covers saved participants, endpoint accounts, relationship cards and voice identities for the selected personas. `scenarios` covers retained conversation situations. `events` matches saved timeline captures by title, description and capture device and links to the original image.
 
 Each result supplies `origin`, `detailUrl`, `handle`, and evidence fields. Source evidence determines `state`, `confidence`, and `userConfirmed`; a match does not make an unknown fact confirmed. `observedAt` is the original observation, `retrievedAt` is this read, and `updatedAt` is the record modification time. Read the original detail or active contract through `handle` before acting.
 
 Search reuses the owner indexes and device service without creating a new authoritative copy. Ranked message search reads the full-text candidate set once, avoiding repeated full-text lookups for each document in write order. Ordinary message timelines retain write-order queries. Sources share the request deadline and cancellation signal. Large datasets, one-item pages, and multiple sources add work; choose a suitable page size and measure performance in the actual environment.
+
+A role-scoped source expands into one lane per role, so a single search produces "role count × role-scoped source count" lanes. The host runs at most eight lanes concurrently and queues the rest inside this search until an earlier lane finishes, instead of handing the whole burst to the owners at once. The reason is that a default search without a role filter asks every role at the same time, and the role message-search pool admits only two concurrent reads with sixteen queued. Reads beyond that were rejected outright as `busy`, which reported "many roles" as "the message source is unavailable". Queueing happens inside the search's own budget: `budgetMs` still covers every lane, and the remaining sources are not skipped just because they waited.
 
 If an older version lacks this entry, use the known role with [plan and memory summary search](knowledge-search_en.md) and [message search indexing](message-history-search_en.md); if those are unavailable, record the error and continue with ordinary search. See the [search skill](../skills/rabi-knowledge-search/SKILL.md) for the workflow.
 

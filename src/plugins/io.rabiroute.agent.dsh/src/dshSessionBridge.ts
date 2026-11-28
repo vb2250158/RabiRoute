@@ -394,6 +394,42 @@ async function readDshSessionCatalog(baseUrl: string, assertAuthorized?: () => v
     .filter((item): item is DshSessionSummary => item !== null);
 }
 
+/**
+ * Owner ordering plus workspace/query filtering, shared by the direct read and any
+ * cached catalog projection. Kept here so both paths cannot drift.
+ */
+export function filterAndPageDshSessions(rows: readonly DshSessionSummary[], options: {
+  query?: string;
+  limit?: number;
+  offset?: number;
+  allowedWorkspaces?: string[];
+} = {}): DshSessionSummary[] {
+  const query = String(options.query || "").trim().toLocaleLowerCase();
+  const workspaceKeys = new Set(
+    (options.allowedWorkspaces || []).map(canonicalDshWorkspace).filter(Boolean)
+  );
+  const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+  const limit = Math.max(0, Math.trunc(options.limit ?? 100));
+  return [...rows]
+    .filter((item) => workspaceKeys.size === 0 || (item.cwd && workspaceKeys.has(canonicalDshWorkspace(item.cwd))))
+    .filter((item) => !query || `${item.title}\n${item.id}\n${item.cwd || ""}`.toLocaleLowerCase().includes(query))
+    .sort((left, right) => (Date.parse(right.updatedAt ?? "") || 0) - (Date.parse(left.updatedAt ?? "") || 0) || left.id.localeCompare(right.id))
+    .slice(offset, offset + limit);
+}
+
+/** The owner's complete visible catalog. Callers that page or filter in memory read this once. */
+export async function readAllDshSessions(options: {
+  baseUrl?: string;
+  assertAuthorized?: () => void | Promise<void>;
+  signal?: AbortSignal;
+  onWarning?: (warning: string) => void;
+} = {}): Promise<DshSessionSummary[]> {
+  await options.assertAuthorized?.();
+  const rows = await readDshSessionCatalog(normalizedDshBaseUrl(options.baseUrl), options.assertAuthorized, options.signal, options.onWarning);
+  await options.assertAuthorized?.();
+  return rows;
+}
+
 export async function listDshSessions(options: {
   baseUrl?: string;
   query?: string;
@@ -404,20 +440,8 @@ export async function listDshSessions(options: {
   signal?: AbortSignal;
   onWarning?: (warning: string) => void;
 } = {}): Promise<DshSessionSummary[]> {
-  await options.assertAuthorized?.();
-  const query = String(options.query || "").trim().toLocaleLowerCase();
-  const workspaceKeys = new Set(
-    (options.allowedWorkspaces || []).map(canonicalDshWorkspace).filter(Boolean)
-  );
-  const offset = Math.max(0, Math.trunc(options.offset ?? 0));
-  const limit = Math.max(0, Math.trunc(options.limit ?? 100));
-  const rows = await readDshSessionCatalog(normalizedDshBaseUrl(options.baseUrl), options.assertAuthorized, options.signal, options.onWarning);
-  await options.assertAuthorized?.();
-  return rows
-    .filter((item) => workspaceKeys.size === 0 || (item.cwd && workspaceKeys.has(canonicalDshWorkspace(item.cwd))))
-    .filter((item) => !query || `${item.title}\n${item.id}\n${item.cwd || ""}`.toLocaleLowerCase().includes(query))
-    .sort((left, right) => (Date.parse(right.updatedAt ?? "") || 0) - (Date.parse(left.updatedAt ?? "") || 0) || left.id.localeCompare(right.id))
-    .slice(offset, offset + limit);
+  const rows = await readAllDshSessions(options);
+  return filterAndPageDshSessions(rows, options);
 }
 
 export async function renameDshSession(params: {

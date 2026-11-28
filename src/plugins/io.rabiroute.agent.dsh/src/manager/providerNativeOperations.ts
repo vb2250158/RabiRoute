@@ -1,6 +1,7 @@
 import { normalizeDsBotConnectionOrigin } from "@rabiroute/host-api/shared/agentDeliveryTarget";
-import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
-import { DshSessionNotFoundError, dshRpc, listDshSessions, readDshSession, requestDshBotAutomation } from "../dshSessionBridge.js";
+import { apiDigest, type ApiOperationDefinition, type ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
+import type { SearchBatch, SearchItem, SearchLane } from "../../../../manager/unifiedSearch.js";
+import { DshSessionNotFoundError, dshRpc, listDshSessions, readAllDshSessions, readDshSession, requestDshBotAutomation, type DshSessionSummary } from "../dshSessionBridge.js";
 import { resolveDshBaseUrl } from "../dshDiscovery.js";
 
 type NativeRpc = (method: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
@@ -37,9 +38,102 @@ export async function readDshNativeHistory(sessionId: string, options: {
     direction: "backward", nativeCursorPreserved: true
   } };
 }
-export type DshNativeOperationDependencies = { baseUrl?: string; rpc?: NativeRpc; botRequest?: typeof requestDshBotAutomation; configuredTargets?: () => { localBaseUrls: string[]; remoteTargetIds: string[] } };
+export type DshNativeOperationDependencies = { baseUrl?: string; rpc?: NativeRpc; botRequest?: typeof requestDshBotAutomation; configuredTargets?: () => { localBaseUrls: string[]; remoteTargetIds: string[] }; catalogTtlMs?: number; readAllSessions?: DshSessionCatalogRead };
 class DshNativeError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
+}
+/**
+ * One owner `session/list` costs a full authenticated round trip — measured between 0.8 s and
+ * 5.5 s on this host for a few hundred sessions — and every unified search page would otherwise
+ * pay it again. The catalog is a listing, not a transcript, so it is served stale-while-
+ * revalidate: any cached snapshot answers immediately and a background refresh replaces it.
+ * A caller only waits on the very first read, or after `maxStaleMs` when the previous snapshot is
+ * too old to describe the owner honestly.
+ *
+ * The shared read is intentionally NOT bound to any one caller's abort signal — otherwise the
+ * first cancelled search would reject the promise other searches are already awaiting. Each
+ * caller races the shared read against its own signal instead.
+ */
+const DSH_SESSION_CATALOG_TTL_MS = 10_000;
+const DSH_SESSION_CATALOG_MAX_STALE_MS = 5 * 60_000;
+type DshSessionCatalogRead = (options: { baseUrl: string; signal?: AbortSignal }) => Promise<DshSessionSummary[]>;
+function createDshSessionCatalogReader(readAll: DshSessionCatalogRead, baseUrl: () => string, ttlMs: number) {
+  let rows: DshSessionSummary[] | undefined;
+  let readAt = 0;
+  let inFlight: Promise<DshSessionSummary[]> | undefined;
+  const start = () => {
+    inFlight = readAll({ baseUrl: baseUrl() }).then(value => {
+      rows = value; readAt = Date.now(); inFlight = undefined;
+      return value;
+    }, error => {
+      // A failed owner read must never be served from cache as an empty catalog, and must not
+      // leave a rejected promise cached for the next caller.
+      inFlight = undefined;
+      throw error;
+    });
+    return inFlight;
+  };
+  const age = () => (rows ? Date.now() - readAt : Infinity);
+  return {
+    async read(signal?: AbortSignal): Promise<DshSessionSummary[]> {
+      const current = rows;
+      // Fresh or acceptably stale: answer from the snapshot and refresh silently.
+      if (current && age() < ttlMs) return current;
+      if (current && age() < DSH_SESSION_CATALOG_MAX_STALE_MS) {
+        inFlight ??= start().catch(() => { /* Previous snapshot stays authoritative. */ return current; });
+        return current;
+      }
+      const pending = inFlight ?? start();
+      if (!signal) return pending;
+      if (signal.aborted) throw signal.reason;
+      return new Promise<DshSessionSummary[]>((resolve, reject) => {
+        const stop = () => reject(signal.reason);
+        signal.addEventListener("abort", stop, { once: true });
+        pending.then(value => { signal.removeEventListener("abort", stop); resolve(value); },
+          error => { signal.removeEventListener("abort", stop); reject(error); });
+      });
+    }
+  };
+}
+function dshSessionSearchLane(readCatalog: (signal?: AbortSignal) => Promise<DshSessionSummary[]>, baseUrl: () => string): SearchLane {
+  return {
+    key: "sessions",
+    source: "sessions",
+    agent: null,
+    async read({ signal }) {
+      let rows: DshSessionSummary[];
+      try {
+        rows = await readCatalog(signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        throw Object.assign(error instanceof Error ? error : new Error(String(error)), {
+          statusCode: 503, code: "DSH_SESSION_CATALOG_UNAVAILABLE"
+        });
+      }
+      const gaps: NonNullable<SearchBatch["gaps"]> = [], items: SearchItem[] = [];
+      const origin = (() => { try { return baseUrl(); } catch { return ""; } })();
+      for (const row of rows) {
+        if (!row?.id || !row.title) {
+          gaps.push({ code: "SEARCH_ITEM_UNAVAILABLE", message: "A DSH session lacks its native id or title." });
+          continue;
+        }
+        const detailUrl = "/api/agent/providers/dsh/sessions/" + encodeURIComponent(row.id);
+        const observedAt = typeof row.updatedAt === "string" && Number.isFinite(Date.parse(row.updatedAt)) ? row.updatedAt : null;
+        items.push({
+          source: "sessions", kind: "session", agent: null,
+          label: row.title, excerpt: [row.cwd, row.agentPreset, row.active ? "运行中" : undefined].filter(Boolean).join(" · "),
+          origin: { owner: "dsh", sessionId: row.id, ...(row.cwd ? { cwd: row.cwd } : {}), ...(origin ? { baseUrl: origin } : {}) },
+          detailUrl,
+          handle: { detailUrl, operationId: "agent.providers.dsh.sessions.read",
+            contractUrl: "/api/agent/operations/agent.providers.dsh.sessions.read?view=input", sessionId: row.id },
+          ...(observedAt ? { updatedAt: observedAt } : {}),
+          searchText: [row.title, row.id, row.cwd, row.agentPreset, row.source, "dsh session 会话"].filter(Boolean).join(" "),
+          evidence: { state: "confirmed", evidenceRefs: [detailUrl], observedAt }
+        });
+      }
+      return { items, gaps, complete: gaps.length === 0, version: apiDigest(items.map(item => item.origin)) };
+    }
+  };
 }
 function nativeInteger(input: ApiOperationInput, field: string): number | undefined {
   const value = input.url.searchParams.get(field);
@@ -53,6 +147,10 @@ function requestBody(input: ApiOperationInput): Record<string, unknown> { return
 /** Every RPC executes through the configured DSH authentication owner and retains its native result. */
 export function createDshNativeOperations(dependencies: DshNativeOperationDependencies = {}): ApiOperationDefinition[] {
   const baseUrl = () => resolveDshBaseUrl(dependencies.baseUrl);
+  const sessionCatalog = createDshSessionCatalogReader(
+    dependencies.readAllSessions ?? readAllDshSessions,
+    baseUrl,
+    Number.isFinite(dependencies.catalogTtlMs) && (dependencies.catalogTtlMs ?? -1) >= 0 ? dependencies.catalogTtlMs! : DSH_SESSION_CATALOG_TTL_MS);
   const rpc: NativeRpc = dependencies.rpc ?? (async (method, args, signal) => {
     const result = await dshRpc<unknown>(baseUrl(), method, args, undefined, signal);
     if (!result.ok) throw new DshNativeError(400, result.error.code ?? "DSH_NATIVE_REJECTED", result.error.message ?? "The DSH owner rejected this operation.");
@@ -107,6 +205,10 @@ export function createDshNativeOperations(dependencies: DshNativeOperationDepend
       method: "GET",
       title: "List DSH sessions",
       query: { query: { type: "string" }, limit: integer, offset: integer },
+      // Unified search treats an Agent session as a first-class record: its title is the
+      // primary thing a person remembers, and the native session id stays the stable handle.
+      searchable: { scope: "sessions", legend: "DSH Agent 会话标题与工作区 / native Agent session titles and workspaces", kinds: ["session"] },
+      searchLanes: () => [dshSessionSearchLane(sessionCatalog.read, baseUrl)],
       run: async (input: ApiOperationInput) => {
         const limit = nativeInteger(input, "limit") ?? 50, offset = nativeInteger(input, "offset") ?? 0;
         const rows = await listDshSessions({
@@ -268,6 +370,8 @@ export function createDshNativeOperations(dependencies: DshNativeOperationDepend
     const mutation = "mutation" in spec && spec.mutation === true;
     const schema = "schema" in spec ? spec.schema : undefined;
     const params = spec.path.includes(":sessionId") ? { sessionId: text } : spec.path.includes(":name") ? { name: text } : {};
+    const searchable = "searchable" in spec ? spec.searchable : undefined;
+    const searchLanes = "searchLanes" in spec ? spec.searchLanes : undefined;
     return {
       discovery: {
         title: spec.title,
@@ -285,6 +389,7 @@ export function createDshNativeOperations(dependencies: DshNativeOperationDepend
         exposure: "public",
         transport: "http",
         description: `${spec.title}. This is DSH-owned native data or functionality. Native event IDs, sequence and cursors are preserved; Rabi delivery records and Rabi plugin packages have separate owners.`,
+        ...(searchable ? { searchable } : {}),
         request: {
           path: { type: "object", properties: params, required: Object.keys(params), additionalProperties: false },
           query: { type: "object", properties: spec.query, additionalProperties: false },
@@ -334,6 +439,7 @@ export function createDshNativeOperations(dependencies: DshNativeOperationDepend
         },
         validators: []
       },
+      ...(searchable && searchLanes ? { searchLanes } : {}),
       async handler(input: ApiOperationInput) {
         try {
           input.signal?.throwIfAborted();

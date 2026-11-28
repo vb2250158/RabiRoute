@@ -522,3 +522,30 @@ test('a newly registered plugin owns searchable task semantics and executable pa
   const staleCursor = await f.read('scope=operations&limit=1&q=star%20atlas&cursor=' + encodeURIComponent(cursor));
   assert.equal(staleCursor.status, 409);
 });
+test('scenario 13 — many role lanes are queued by the search, not rejected as busy by an owner pool', async (t) => {
+  // A real installation can carry dozens of roles. Every role-scoped source adds a lane,
+  // and an unbounded fan-out hands the surplus to owner pools whose own queues are smaller.
+  const snapshot = { searchSources: [{ scope: 'notes', legend: 'fixture notes', kinds: ['note'], operationId: 'fixture.notes' }] } as unknown as ReturnType<ManagerPluginRouteRegistry['catalogSnapshot']>;
+  const lanes: SearchLane[] = Array.from({ length: 40 }, (_, index) => ({
+    key: 'notes:' + index, source: 'notes', agent: 'role-' + index,
+    read: async () => ({ version: 'one', complete: true, items: [{ source: 'notes', kind: 'note', agent: 'role-' + index,
+      label: '空调检查 ' + index, excerpt: '卧室 空调 the same words every lane shares', origin: { noteId: index },
+      detailUrl: '/fixture/notes/' + index, handle: { detailUrl: '/fixture/notes/' + index }, searchText: '卧室 空调', evidence: { state: 'unknown' as const } }] })
+  }));
+  let inFlight = 0, peak = 0, rejections = 0;
+  for (const lane of lanes) {
+    const original = lane.read;
+    lane.read = async options => {
+      inFlight++; peak = Math.max(peak, inFlight);
+      // An owner pool that refuses work beyond its own small queue is what the old code tripped.
+      if (inFlight > 8) { inFlight--; rejections++; throw Object.assign(new Error('Manager read workers are busy; retry shortly.'), { code: 'busy' }); }
+      try { return await original(options); } finally { inFlight--; }
+    };
+  }
+  const response = await runUnifiedSearch({ snapshot, query: parseSearchQuery(new URLSearchParams('scope=notes&q=' + encodeURIComponent('卧室 空调') + '&limit=5&budgetMs=10000'), snapshot), lanes });
+  assert.equal(response.body.data.degraded.length, 0, 'no lane may be rejected as busy');
+  assert.equal(rejections, 0);
+  assert.ok(peak <= 8, 'in-flight lanes stay within the configured bound, saw ' + peak);
+  assert.equal(response.body.data.items.length, 5);
+  assert.equal(response.body.data.coverage.sources.find(item => item.source === 'notes')?.status, 'ok');
+});
