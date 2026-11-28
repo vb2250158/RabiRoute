@@ -7,6 +7,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.109 - 2026-11-29
+
+- Local CLI model catalog unified: the workbench and the voice assistant share one catalog and one usage store. The model library page gains a local CLI service group listing locally installed CLIs and their models; the workbench drops its standalone CLI settings page and the model service page now carries CLI and API catalogs together. The voice assistant reads Codex CLI models and reuses the same catalog cache at runtime; desktop-voice-service's WorkBuddy CLI supports catalog reads and declares Volcano voice types.
+- Device control rows rebuilt: capability switches are grouped by operating system with a per-group enabled ratio and system icon; the settings panel distinguishes saving, readback pending, unsaved and confirmed states; unavailable features such as the gamepad or screen annotation are labelled instead of silently hidden.
+- The WorkBuddy login hint now says to sign in to the official CodeBuddy on the machine running the model service.
+- Unified search has a new `sessions` source: DSH Agent session titles, session IDs, workspaces and session modes are searchable. The source did not exist before. The DSH session listing operation only registered itself as a "list" action — it declared no `searchable` metadata and implemented no `searchLanes`, so searching "新闻池每小时增量采集" matched message history and memories but could never find the identically named scheduled-run session. A hit carries the native `sessionId` as its stable identity and points `handle.operationId` at `agent.providers.dsh.sessions.read`, so the session metadata can be read back directly.
+- The DSH session catalog is cached stale-while-revalidate: a cached snapshot answers immediately and refreshes in the background, and only the first read or a snapshot older than five minutes waits on the owner. Measured here, one `session/list` round trip jitters between 0.8 s and 5.5 s; with the cache, consecutive searches settle around 15 ms, and even the read past the 10-second TTL dropped from 3 s to 152 ms.
+- Fixed unscoped searches reporting the whole message source as `busy`. A default search issues one lane per role, and 25 roles filled the message-search pool (2 concurrent reads, 16 queued); reads beyond that were rejected outright, so "many roles" surfaced as "the message source is unavailable". The host now runs at most eight lanes concurrently and queues the rest inside the search; `budgetMs` still covers every lane.
+- The persona Message history → Search API test dialog gained an Agent sessions source and a session kind, with Chinese, English and Japanese labels.
+
 ## 0.15.108 - 2026-11-28
 
 - The parameter overlay left the canvas coordinate system and became a sibling of the workspace: it no longer inherits `pointer-events:none` (previously every input inside the panel was unclickable, so nothing could be typed) and no longer changes its font size or width when the canvas zooms.
@@ -171,9 +181,6 @@ English | <a href="./版本更新日志.md">简体中文</a>
 ## 0.15.79 - 2026-11-24
 
 - Windows Host switches independent tray packages, verifies generation and READY, and restores the previous tray on failure while Manager stays online.
-
-## Unreleased
-
 
 ## 0.15.98 - 2026-11-26
 

@@ -1,6 +1,6 @@
 {
   "name": "rabiroute",
-  "version": "0.15.108",  "license": "MIT",
+  "version": "0.15.109",  "license": "MIT",
   "private": true,
   "type": "module",
   "scripts": {
