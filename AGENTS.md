@@ -8,6 +8,7 @@ RabiRoute 把 Agent 接到用户已有的一切：聊天消息、桌面操作、
 
 ## 设计与执行
 
+- 界面设计、实现和审查按 [RabiRoute UI 设计规范](skills/rabiroute-ui-design/SKILL.md)执行。页面内容水平居中，下拉可搜索，二级下拉同一面板左选一级、右显二级。
 - 按 [Agent 接入规范](docs/agent-adapter-standard-requirements.md) 划分功能：共用业务、策略和状态由 Rabi 提供；宿主补充内部事件、权限执行和界面能力。
 - 本机 Codex 正文投给 Desktop IPC 的目标 task owner；元数据操作可使用项目锁定的 app-server。owner 待就绪时恢复原 owner，再继续原任务。
 - 已配置且鉴权的连接及资源默认可用。限制采用用户可查看、修改和取消的配置；命中配置时说明字段、范围和修改入口。旧默认值按来源核实。
