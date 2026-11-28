@@ -95,10 +95,10 @@ function capture() {
 
 <template>
   <div class="computer-observation">
-    <v-select v-model="source" :label="t('观察来源')" :items="sourceItems" :disabled="disabled" density="compact" />
+    <v-autocomplete v-model="source" :label="t('观察来源')" :items="sourceItems" :disabled="disabled" density="compact" />
     <template v-if="source === 'display' || source === 'region'">
       <v-btn :disabled="disabled" :loading="busy" variant="text" @click="emit('submit', { action: 'displays.list' })">{{ t('读取显示器') }}</v-btn>
-      <v-select v-model="selectedDisplay" :label="t('目标显示器')" :disabled="disabled" density="compact"
+      <v-autocomplete v-model="selectedDisplay" :label="t('目标显示器')" :disabled="disabled" density="compact"
         :items="(displays || []).map(display => ({ title: String(display.name || display.displayId), value: String(display.displayId) }))" />
       <p v-if="displayBounds" class="source-description">{{ displayBounds.width }} × {{ displayBounds.height }} {{ t('原生像素') }}</p>
       <div v-if="source === 'region'" class="region-fields">
@@ -111,7 +111,7 @@ function capture() {
     </template>
     <template v-if="source === 'window'">
       <v-btn :disabled="disabled || capabilities && !capabilities.includes('windows')" :loading="busy" variant="text" @click="emit('submit', { action: 'windows.list' })">{{ t('按需查询窗口') }}</v-btn>
-      <v-select v-model="selectedWindow" :items="windows.map(window => ({ title: String(window.title || t('未命名窗口')), value: String(window.windowId) }))" :label="t('目标窗口')" :disabled="disabled" density="compact" />
+      <v-autocomplete v-model="selectedWindow" :items="windows.map(window => ({ title: String(window.title || t('未命名窗口')), value: String(window.windowId) }))" :label="t('目标窗口')" :disabled="disabled" density="compact" />
     </template>
     <ComputerControlSchemaFields v-if="source !== 'region'" v-model="parameters" :schema="schema" :disabled="disabled" />
     <p v-if="source === 'virtual'" class="source-description">{{ t('全部屏幕会合并缩放；精确定位时可选择单屏或区域。') }}</p>

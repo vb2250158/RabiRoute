@@ -24,6 +24,8 @@ const section = ref<HTMLElement>();
 const expandedPhones = reactive(new Set<string>());
 const androidDisplays = ref<AndroidDisplayDirectoryEntry[]>([]);
 let displayRead: AbortController | undefined;
+// Computers and phones carry different kinds, so each list keeps its own kind scope and the
+// toolbar's type filter only decides which lists render. This stays one filter pass per list.
 const rows = computed(() => filterComputers(state.rows, query.value, "all", status.value));
 const showComputers = computed(() => kind.value !== "phone");
 const showPhones = computed(() => kind.value !== "computer");
@@ -39,6 +41,12 @@ const phones = computed(() => (props.phones ?? []).filter(phone => {
 const visibleDisplays = computed(() => androidDisplays.value.filter(entry => showPhones.value &&
   (status.value === "all" || status.value === (entry.online ? "online" : "offline")) &&
   entry.name.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())));
+const totalDevices = computed(() => state.rows.length + (props.phones ?? []).length + androidDisplays.value.length);
+const filteredCount = computed(() => rows.value.length + phones.value.length + visibleDisplays.value.length);
+const filtering = computed(() => !!query.value.trim() || kind.value !== "all" || status.value !== "all");
+const kindItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('电脑'), value: 'computer' }, { title: t('手机'), value: 'phone' }]);
+const statusItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('在线'), value: 'online' }, { title: t('离线'), value: 'offline' }, { title: t('状态未知'), value: 'unknown' }]);
+function clearFilters() { query.value = ""; kind.value = "all"; status.value = "all"; }
 async function refreshDisplays() {
   displayRead?.abort();
   const current = new AbortController();
@@ -85,8 +93,22 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
 </script>
 <template>
   <section ref="section" class="computer-page" aria-labelledby="computer-title">
-    <header class="computer-heading"><div><h2 id="computer-title">{{ t('设备控制') }}</h2><p>{{ t('本机、RabiPC 主机、远端节点与手机会一起展示。展开只读取设置，不开始操作。') }}</p></div><v-btn prepend-icon="mdi-refresh" :loading="state.loading" variant="tonal" @click="refresh">{{ t('刷新状态') }}</v-btn></header>
-    <div class="computer-filters"><v-text-field v-model="query" :label="t('搜索设备名称')" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" /><v-select v-model="kind" :label="t('类型')" :items="[{title:t('全部'),value:'all'},{title:t('电脑'),value:'computer'},{title:t('手机'),value:'phone'}]" hide-details density="compact" /><v-select v-model="status" :label="t('在线状态')" :items="[{title:t('全部'),value:'all'},{title:t('在线'),value:'online'},{title:t('离线'),value:'offline'},{title:t('状态未知'),value:'unknown'}]" hide-details density="compact" /></div>
+    <header class="computer-heading">
+      <div class="computer-heading-copy">
+        <h2 id="computer-title">{{ t('设备控制') }}</h2>
+        <p>{{ t('本机、RabiPC 主机、远端节点与手机会一起展示。展开只读取设置，不开始操作。') }}</p>
+      </div>
+      <v-btn prepend-icon="mdi-refresh" variant="text" :loading="state.loading" @click="refresh">{{ t('刷新状态') }}</v-btn>
+    </header>
+    <div v-if="totalDevices > 2" class="computer-filters">
+      <v-text-field v-model="query" :label="t('搜索设备名称')" prepend-inner-icon="mdi-magnify" clearable hide-details density="compact" />
+      <v-autocomplete v-model="kind" :label="t('类型')" :items="kindItems" hide-details density="compact" />
+      <v-autocomplete v-model="status" :label="t('在线状态')" :items="statusItems" hide-details density="compact" />
+    </div>
+    <p v-if="filtering && totalDevices > 2" class="computer-filter-count">
+      {{ t('显示的设备') }} {{ filteredCount }} / {{ totalDevices }}
+      <v-btn size="x-small" variant="text" @click="clearFilters">{{ t('清除筛选') }}</v-btn>
+    </p>
     <v-alert v-if="state.error" type="warning" variant="tonal">{{ state.error }}{{ t(' · 保留最近读取的信息。') }}</v-alert>
     <v-alert v-if="props.phonesError" type="warning" variant="tonal">{{ props.phonesError }}</v-alert>
     <v-progress-linear v-if="props.phonesLoading" indeterminate :aria-label="t('正在读取已连接设备')" />
@@ -99,5 +121,17 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
   </section>
 </template>
 <style scoped>
-.computer-page{min-width:0;}.computer-heading{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin:8px 0 20px;}.computer-heading h2{font-size:1.2rem;}.computer-heading p,.computer-empty{color:var(--rr-muted);font-size:.9rem;margin-top:6px;}.computer-filters{display:grid;grid-template-columns:minmax(180px,1fr) 170px 170px;gap:12px;margin-bottom:18px;}.computer-empty{padding:30px 12px;text-align:center;}@media(max-width:650px){.computer-filters{grid-template-columns:1fr 1fr;}.computer-filters>:first-child{grid-column:1/-1;}}
+.computer-page { min-width: 0; }
+.computer-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin: 0 0 18px; }
+.computer-heading-copy { min-width: min(320px, 100%); }
+.computer-heading h2 { font-size: 1.15rem; margin: 0; }
+.computer-heading p { color: var(--rr-muted); font-size: .875rem; margin-top: 6px; max-width: 76ch; line-height: 1.6; }
+.computer-filters { display: grid; grid-template-columns: minmax(200px, 1fr) 160px 160px; gap: 12px; margin-bottom: 12px; }
+.computer-filter-count { display: flex; align-items: center; gap: 6px; color: var(--rr-muted); font-size: .82rem; margin: 0 0 14px; }
+.computer-empty { color: var(--rr-muted); font-size: .9rem; padding: 36px 12px; text-align: center; }
+@media (max-width: 650px) {
+  .computer-filters { grid-template-columns: 1fr 1fr; }
+  .computer-filters > :first-child { grid-column: 1 / -1; }
+  .computer-heading { gap: 8px; }
+}
 </style>

@@ -112,6 +112,20 @@ const groups = [
   ] }
 ];
 
+const featureUnavailable = (id: string) => id !== "agentTasks" && !available(id);
+function groupSummary(group: { features: { id: string }[] }) {
+  const on = group.features.filter(feature => features.value[feature.id] !== false).length;
+  return `${on}/${group.features.length}`;
+}
+const saveStatus = computed(() => {
+  const current = draft.value;
+  if (!current) return "";
+  if (current.saving) return t("保存中…");
+  if (current.readbackUnconfirmed) return t("修改已提交，回读待确认");
+  if (current.error) return `${t("未保存：")}${current.error}`;
+  if (current.changes.size) return t("有未保存的修改");
+  return t("设置已回读");
+});
 const settingsDiagnostics = computed(() => {
   const values=draft.value?.saved.diagnostics;
   return Array.isArray(values)?values.map(value=>String(value?.field||"")+" · "+String(value?.message||"")).join("\n"):"";
@@ -220,11 +234,27 @@ watch(() => props.target.id, () => { ++actionRevision;++observationRevision;for(
 onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readController?.abort(); ++workSequence;workController?.abort();workUnsubscribe?.();editor.dispose(); });
 </script>
 <template>
-  <article class="computer-row" :data-computer-id="target.id">
-    <header class="computer-summary"><button class="computer-expand" type="button" :aria-expanded="expanded" @click="emit('toggle')"><v-icon :icon="expanded ? 'mdi-chevron-down' : 'mdi-chevron-right'" /><v-icon class="computer-system" :icon="systemIcon" :title="systemLabel" /><span>{{ target.name }}</span></button><div class="computer-tags"><v-chip size="small" variant="outlined">{{ target.kind === 'host' ? t('主机') : t('远端节点') }}</v-chip><v-chip v-if="target.local" size="small" variant="tonal">{{ t('本机') }}</v-chip><v-chip size="small" :color="target.status === 'online' ? 'success' : target.status === 'unknown' ? 'warning' : 'default'">{{ target.status === 'online' ? t('在线') : target.status === 'offline' ? t('离线') : t('状态未知') }}</v-chip></div><span v-if="hasControlSession" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ controlSummary }}</span><span v-if="trackingRows.length" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ trackingSummary }}</span><v-btn v-if="hasTrackingWork" size="small" variant="text" @click="stopTracking">{{ t('停止跟踪') }}</v-btn><v-btn v-if="hasControlSession" size="small" variant="tonal" color="warning" :loading="busy === 'control.end'" @click="endControl">{{ t('退出控制') }}</v-btn></header>
+  <article class="computer-row" :class="{ 'computer-row--paused': !enabled }" :data-computer-id="target.id">
+    <header class="computer-summary">
+      <button class="computer-expand" type="button" :aria-expanded="expanded" @click="emit('toggle')">
+        <v-icon :icon="expanded ? 'mdi-chevron-down' : 'mdi-chevron-right'" />
+        <v-icon class="computer-system" :icon="systemIcon" :title="systemLabel" />
+        <span class="computer-name">{{ target.name }}</span>
+      </button>
+      <div class="computer-tags">
+        <v-chip size="x-small" variant="outlined">{{ target.kind === 'host' ? t('主机') : t('远端节点') }}</v-chip>
+        <v-chip v-if="target.local" size="x-small" variant="tonal">{{ t('本机') }}</v-chip>
+        <v-chip v-if="target.platform" size="x-small" variant="outlined" data-no-i18n>{{ systemLabel }}</v-chip>
+        <v-chip size="x-small" :color="target.status === 'online' ? 'success' : target.status === 'unknown' ? 'warning' : 'default'" :variant="target.status === 'online' ? 'flat' : 'tonal'">{{ target.status === 'online' ? t('在线') : target.status === 'offline' ? t('离线') : t('状态未知') }}</v-chip>
+        <v-chip v-if="!enabled" size="x-small" color="warning" variant="tonal">{{ t('已停用') }}</v-chip>
+      </div>
+      <span v-if="hasControlSession" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ controlSummary }}</span>
+      <span v-if="trackingRows.length" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ trackingSummary }}</span>
+      <v-btn v-if="!expanded && target.status === 'online' && located" size="small" variant="tonal" :disabled="!enabled || features.input === false || !available('input') || hasControlSession" :loading="busy === 'control.begin'" @click.stop="run({action:'control.begin',captureAfter:false})">{{ t('开始手动控制') }}</v-btn>
+    </header>
     <div v-show="expanded" class="computer-details">
       <p v-if="!located" class="computer-note">{{ t('尚未取得此主机的执行实例。刷新连接目录后可读取设置；此条目没有猜测的执行目标。') }}</p>
-      <p class="computer-note">{{ target.platform || t('系统未提供') }}<template v-if="target.ownerName">{{ t(' · 所属主机：') }}{{ target.ownerName }}</template></p>
+      <p v-if="!target.platform || target.ownerName" class="computer-note"><template v-if="!target.platform">{{ t('系统未提供') }}</template><template v-if="target.ownerName">{{ t(' · 所属主机：') }}{{ target.ownerName }}</template></p>
       <v-alert v-if="target.issue" type="warning" variant="tonal">{{ target.issue }}{{ t(' · 最近信息保留，未将读取失败标记为离线。') }}</v-alert>
       <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
       <v-alert v-if="settingsError" type="warning" variant="tonal">{{ t('此电脑的设置暂不可用，已提供的操作仍可使用。') }} {{ settingsError }}</v-alert>
@@ -233,7 +263,6 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       <p v-if="hasControlSession && (!enabled || features.input === false)" role="status" class="computer-note">{{ t('关闭设置与执行停止分别确认；当前退出状态待回读，请刷新工作状态。') }}</p>
       <p v-if="workResult" class="computer-note" role="status">{{ workResult }}</p>
       <p v-if="workIssue" class="computer-note" role="status">{{ workIssue }}</p>
-      <p v-if="workReadAt" class="computer-note">{{ t('最近状态读取：') }} {{ new Date(workReadAt).toLocaleTimeString() }} · {{ t('目标端退出后可刷新工作状态确认。') }}</p>
       <section v-if="activitySummary || otherActivities.length" aria-live="polite" class="computer-activity">
         <div v-if="activitySummary">{{ activitySummary }}<span v-if="activity?.sourceDisplay"> · {{ (activity.sourceDisplay as any).displayId }}</span></div>
         <div v-for="row in otherActivities" :key="row.id" class="computer-activity-row">
@@ -241,33 +270,75 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
           <v-btn v-if="row.canStop" :disabled="!connected" variant="text" size="small" :aria-label="`${t('停止本次操作')} · ${row.label}`" @click="run({action:'input.cancel', requestId:row.id})">{{ t('停止本次操作') }}</v-btn>
         </div>
       </section>
-      <section class="computer-work"><div><strong>{{ controlSummary }}</strong><span v-if="control?.source && (control.source as Record<string,unknown>).label"> · {{ (control.source as Record<string,unknown>).label }}</span><span v-if="control?.source && (control.source as Record<string,unknown>).taskId">{{ t(' · 关联任务（详情）') }}</span><p v-if="control?.remainingMs !== undefined" class="computer-note">{{ t('空闲退出剩余 ') }}{{ control.remainingMs === null ? t('已关闭') : Math.ceil(Number(control.remainingMs) / 1000) }}{{ t(' 秒 · ') }}{{ control.exitShortcut || t('快捷键状态未提供') }}</p><p v-if="control?.presentation" class="computer-note">{{ t('Agent 指针：') }}{{ (control.presentation as any)?.pointer ? t('已显示') : t('未显示') }}{{ t(' · 退出快捷键：') }}{{ (control.presentation as any)?.hotkey?.registered ? t('已注册') : (control.presentation as any)?.hotkey?.error || t('注册失败或冲突') }}</p></div><div class="work-buttons"><v-btn :disabled="!connected || !enabled || features.input === false || !available('input') || hasControlSession" :loading="busy === 'control.begin'" variant="tonal" @click="run({action:'control.begin',captureAfter:false})">{{ t('开始手动控制') }}</v-btn><v-btn :disabled="!hasControlSession" :loading="busy === 'control.end'" variant="tonal" @click="endControl">{{ t('退出控制') }}</v-btn><v-btn :disabled="!connected || !hasTrackingWork" :loading="busy === 'annotation.track.stop'" variant="text" @click="stopTracking">{{ t('停止跟踪') }}</v-btn><v-btn :disabled="!connected || !(layer?.layerId || tracking?.layerId)" :loading="busy === 'annotation.clear'" variant="text" @click="clearLayer">{{ t('清除标注') }}</v-btn><v-btn variant="text" :disabled="!connected" @click="refreshWork">{{ t('刷新工作状态') }}</v-btn><v-btn variant="text" :disabled="!connected || !(available('annotation') || knownLayers.length || layer?.layerId || tracking?.trackingId)" @click="clearAllLayers">{{ t('清除全部标注') }}</v-btn></div></section>
-      <template v-if="draft && settingSchema">
-        <v-switch :model-value="enabled" :label="t('启用此电脑')" :loading="draft.saving" @update:model-value="edit(['enabled'],$event)" />
-      </template>
-      <p class="computer-note">{{ t('终端和智能体也可能通过各自工具操作文件或鼠标键盘。') }}</p>
-      <section v-for="group in groups" :key="group.title" class="computer-capability-group">
-        <h3>{{ t(group.title) }}</h3>
-        <details v-for="feature in group.features" :key="feature.id" class="computer-feature">
-          <summary><v-icon :icon="feature.icon" /><h4>{{ t(feature.title) }}</h4><v-switch v-if="draft && settingSchema" :model-value="features[feature.id] !== false" :disabled="!enabled" hide-details density="compact" :aria-label="t(feature.title)" @click.stop @keydown.stop @update:model-value="edit(['features',feature.id],$event)" /></summary>
-          <p v-if="feature.id !== 'agentTasks' && !available(feature.id)" class="computer-note">{{ t('此执行端尚未声明支持此功能，保存的开关选择仍保留。更新对应客户端后可刷新能力。') }}</p>
-          <template v-if="feature.id === 'terminal'"><p class="computer-note">{{ t('Shell、工作目录、尺寸和会话输出使用原终端面板。') }}</p><v-btn variant="tonal" :disabled="!connected || !enabled || features.terminal === false || !available('terminal')" @click="openTerminal">{{ t('打开终端') }}</v-btn></template>
-          <template v-else-if="feature.id === 'files'"><ComputerControlFiles :call="body => client.action(target,body)" :disabled="!connected || !enabled || features.files === false || !available('files')" /></template>
-          <template v-else-if="feature.id === 'agentTasks'"><p class="computer-note">{{ t('任务绑定和执行程序继续使用原智能体配置。') }}</p><v-btn variant="tonal" :disabled="!located" :to="{path:'/rabilink',query:{tab:'agents',deviceId:target.ownerDeviceId || undefined,instanceId:target.instanceId}}">{{ t('前往此电脑的智能体任务配置') }}</v-btn></template>
-          <template v-else-if="feature.id === 'observation'"><ComputerControlObservation :windows="windows" :displays="displays" :foreground-display-id="foregroundDisplayId" :layout-revision="displayLayoutRevision" :capabilities="target.capabilities" :disabled="!connected || !enabled || features.observation === false" :busy="!!busy" @source-change="invalidateObservation" @submit="run" />
-            <ComputerRecordingPanel v-if="target.capabilities?.includes('screenRecording')" :client="client" :target="target" :enabled="connected && enabled && features.observation !== false" />
-            <ComputerControlSchemaFields v-if="draft && settingSchema?.properties?.recording"
-              :schema="{...settingSchema, properties:{recording:settingSchema.properties.recording}}" :model-value="draft.value" :disabled="!enabled" @change="edit" /></template>
-          <template v-else-if="feature.id === 'input'"><ComputerControlInput :session-id="controlling ? sessionId : ''" :request-id="inputRequestId" :disabled="!connected || !enabled || features.input === false || !available('input') || !controlling" :busy="!!busy" @submit="run" /></template>
-          <template v-else><ComputerControlActionForm :capabilities="target.capabilities" :group="feature.id" :windows="windows" :can-list-windows="connected && enabled && features.observation !== false && target.capabilities?.includes('windows')" :busy="!!busy" :disabled="!connected || !enabled || features[feature.id] === false || !available(feature.id)" @submit="run" /></template>
-        </details>
+
+      <section class="computer-session" aria-label="computer session" role="group">
+        <div class="computer-session-copy">
+          <strong>{{ controlSummary }}</strong>
+          <span v-if="control?.source && (control.source as Record<string,unknown>).label"> · {{ (control.source as Record<string,unknown>).label }}</span>
+          <span v-if="control?.source && (control.source as Record<string,unknown>).taskId">{{ t(' · 关联任务（详情）') }}</span>
+          <p v-if="trackingRows.length" class="computer-note">{{ trackingSummary }}</p>
+          <p v-if="control?.remainingMs !== undefined" class="computer-note">{{ t('空闲退出剩余 ') }}{{ control.remainingMs === null ? t('已关闭') : Math.ceil(Number(control.remainingMs) / 1000) }}{{ t(' 秒 · ') }}{{ control.exitShortcut || t('快捷键状态未提供') }}</p>
+          <p v-if="control?.presentation" class="computer-note">{{ t('Agent 指针：') }}{{ (control.presentation as any)?.pointer ? t('已显示') : t('未显示') }}{{ t(' · 退出快捷键：') }}{{ (control.presentation as any)?.hotkey?.registered ? t('已注册') : (control.presentation as any)?.hotkey?.error || t('注册失败或冲突') }}</p>
+          <p v-if="workReadAt" class="computer-note">{{ t('最近状态读取：') }} {{ new Date(workReadAt).toLocaleTimeString() }}</p>
+        </div>
+        <div class="work-buttons">
+          <v-btn :disabled="!connected || !enabled || features.input === false || !available('input') || hasControlSession" :loading="busy === 'control.begin'" variant="tonal" @click="run({action:'control.begin',captureAfter:false})">{{ t('开始手动控制') }}</v-btn>
+          <v-btn v-if="hasControlSession" color="warning" variant="tonal" :loading="busy === 'control.end'" @click="endControl">{{ t('退出控制') }}</v-btn>
+          <v-btn v-if="hasTrackingWork" variant="tonal" :disabled="!connected" :loading="busy === 'annotation.track.stop'" @click="stopTracking">{{ t('停止跟踪') }}</v-btn>
+          <v-btn variant="text" :disabled="!connected" @click="refreshWork">{{ t('刷新工作状态') }}</v-btn>
+        </div>
+        <div v-if="layer?.layerId || tracking?.layerId || knownLayers.length" class="work-buttons computer-session-actions">
+          <v-btn :disabled="!connected || !(layer?.layerId || tracking?.layerId)" :loading="busy === 'annotation.clear'" variant="text" @click="clearLayer">{{ t('清除标注') }}</v-btn>
+          <v-btn :disabled="!connected || !(available('annotation') || knownLayers.length || layer?.layerId || tracking?.trackingId)" variant="text" @click="clearAllLayers">{{ t('清除全部标注') }}</v-btn>
+        </div>
       </section>
+
+      <template v-if="draft && settingSchema">
+        <div class="computer-master">
+          <div class="computer-master-copy">
+            <v-switch :model-value="enabled" :label="t('启用此电脑')" :loading="draft.saving" hide-details color="primary" @update:model-value="edit(['enabled'],$event)" />
+            <p class="computer-note">{{ enabled ? t('此电脑的设备能力与执行目标已启用。') : t('已停用：设置会保留，执行目标不接受新操作。') }}</p>
+          </div>
+          <span class="computer-save-state" role="status">{{ saveStatus }}</span>
+        </div>
+      </template>
+
+      <section v-for="group in groups" :key="group.title" class="computer-capability-card">
+        <header class="computer-capability-head">
+          <h3>{{ t(group.title) }}</h3>
+          <span class="computer-capability-count">{{ groupSummary(group) }}</span>
+        </header>
+        <div v-for="feature in group.features" :key="feature.id" class="computer-feature-row" :class="{ 'is-unavailable': featureUnavailable(feature.id) }">
+          <details class="computer-feature">
+            <summary>
+              <v-icon :icon="feature.icon" size="18" />
+              <h4>{{ t(feature.title) }}</h4>
+              <v-chip v-if="featureUnavailable(feature.id)" size="x-small" color="warning" variant="tonal">{{ t('此执行端未声明') }}</v-chip>
+              <v-chip v-else-if="features[feature.id] === false" size="x-small" variant="tonal">{{ t('已关闭') }}</v-chip>
+            </summary>
+            <p v-if="featureUnavailable(feature.id)" class="computer-note">{{ t('此执行端尚未声明支持此功能，保存的开关选择仍保留。更新对应客户端后可刷新能力。') }}</p>
+            <template v-if="feature.id === 'terminal'"><p class="computer-note">{{ t('Shell、工作目录、尺寸和会话输出使用原终端面板。') }}</p><v-btn variant="tonal" :disabled="!connected || !enabled || features.terminal === false || !available('terminal')" @click="openTerminal">{{ t('打开终端') }}</v-btn></template>
+            <template v-else-if="feature.id === 'files'"><ComputerControlFiles :call="body => client.action(target,body)" :disabled="!connected || !enabled || features.files === false || !available('files')" /></template>
+            <template v-else-if="feature.id === 'agentTasks'"><p class="computer-note">{{ t('任务绑定和执行程序继续使用原智能体配置。') }}</p><v-btn variant="tonal" :disabled="!located" :to="{path:'/rabilink',query:{tab:'agents',deviceId:target.ownerDeviceId || undefined,instanceId:target.instanceId}}">{{ t('前往此电脑的智能体任务配置') }}</v-btn></template>
+            <template v-else-if="feature.id === 'observation'"><ComputerControlObservation :windows="windows" :displays="displays" :foreground-display-id="foregroundDisplayId" :layout-revision="displayLayoutRevision" :capabilities="target.capabilities" :disabled="!connected || !enabled || features.observation === false" :busy="!!busy" @source-change="invalidateObservation" @submit="run" />
+              <ComputerRecordingPanel v-if="target.capabilities?.includes('screenRecording')" :client="client" :target="target" :enabled="connected && enabled && features.observation !== false" />
+              <ComputerControlSchemaFields v-if="draft && settingSchema?.properties?.recording"
+                :schema="{...settingSchema, properties:{recording:settingSchema.properties.recording}}" :model-value="draft.value" :disabled="!enabled" @change="edit" /></template>
+            <template v-else-if="feature.id === 'input'"><ComputerControlInput :session-id="controlling ? sessionId : ''" :request-id="inputRequestId" :disabled="!connected || !enabled || features.input === false || !available('input') || !controlling" :busy="!!busy" @submit="run" /></template>
+            <template v-else><ComputerControlActionForm :capabilities="target.capabilities" :group="feature.id" :windows="windows" :can-list-windows="connected && enabled && features.observation !== false && target.capabilities?.includes('windows')" :busy="!!busy" :disabled="!connected || !enabled || features[feature.id] === false || !available(feature.id)" @submit="run" /></template>
+          </details>
+          <v-switch v-if="draft && settingSchema" class="computer-feature-switch" :model-value="features[feature.id] !== false" :disabled="!enabled || featureUnavailable(feature.id)" hide-details density="compact" color="primary" :aria-label="t(feature.title)" @update:model-value="edit(['features',feature.id],$event)" />
+        </div>
+      </section>
+
+      <p class="computer-note">{{ t('终端和智能体也可能通过各自工具操作文件或鼠标键盘。') }}</p>
+
       <template v-if="draft && settingSchema">
         <details class="computer-settings"><summary>{{ t('控制体验、标注与资源参数') }}</summary><ComputerControlSchemaFields :schema="{...settingSchema,properties:Object.fromEntries(Object.entries(settingSchema.properties || {}).filter(([key])=>!['enabled','features','recording'].includes(key)))}" :model-value="draft.value" :disabled="!enabled" :disabled-paths="(settings.annotation as Record<string,unknown>)?.dynamicEnabled === true ? [] : ['annotation.backend','annotation.rateHz','annotation.tracking']" @change="edit" /><p class="computer-note">{{ t('动态标注默认关闭。开启只允许此模式，按“开始跟踪”才会持续采集并增加处理开销。') }}</p></details>
         <v-alert v-if="draft.application?.state === 'unconfirmed'" type="warning" variant="tonal">{{ t('设置已保存；执行应用或停止仍待确认。') }} {{ draft.application.issue ? t(draft.application.issue) : '' }}</v-alert>
         <p v-else-if="draft.application?.state === 'offline'" class="computer-note">{{ t('设置已保存；目标离线，执行应用尚未确认。') }}</p>
         <p v-if="draft.application?.readbackIssue" class="computer-note">{{ t(draft.application.readbackIssue) }}</p>
-        <div class="computer-save"><v-btn variant="tonal" :loading="draft.saving" :disabled="draft.saving || !defaultPaths.length" @click="restoreDefaults">{{ t('恢复默认设置') }}</v-btn><v-btn color="primary" :loading="draft.saving" :disabled="!draft.changes.size" @click="save(true)">{{ t(draft.readbackUnconfirmed ? '按最新版本重新应用编辑值' : '保存设置') }}</v-btn><span role="status">{{ draft.readbackUnconfirmed ? t('修改已提交，回读待确认') : draft.error ? `未保存：${draft.error}` : draft.saving ? t('保存中…') : draft.changes.size ? t('有未保存的修改') : t('设置已回读') }}</span><v-btn v-if="draft.conflict" variant="text" @click="save(true)">{{ t('按新版本保存保留的修改') }}</v-btn></div>
+        <div class="computer-save"><v-btn variant="tonal" :loading="draft.saving" :disabled="draft.saving || !defaultPaths.length" @click="restoreDefaults">{{ t('恢复默认设置') }}</v-btn><v-btn color="primary" :loading="draft.saving" :disabled="!draft.changes.size" @click="save(true)">{{ t(draft.readbackUnconfirmed ? '按最新版本重新应用编辑值' : '保存设置') }}</v-btn><span role="status">{{ saveStatus }}</span><v-btn v-if="draft.conflict" variant="text" @click="save(true)">{{ t('按新版本保存保留的修改') }}</v-btn></div>
       </template>
       <section v-if="trackingRows.length" class="computer-tracking"><h3>{{ t('当前跟踪') }}</h3><div v-for="record in trackingRows" :key="String(record.trackingId)"><p class="computer-note">{{ record.state }}{{ t(' · 实际频率 ') }}{{ (record.metrics as any)?.rateHz ?? t('未测量') }}{{ t(' 次/秒 · 分析宽度 ') }}{{ (record.effective as any)?.maxAnalysisWidth ?? t('未测量') }}{{ t(' · 处理 ') }}{{ (record.metrics as any)?.processingMs ?? t('未测量') }} ms</p><p v-if="(record.effective as any)?.reason" class="computer-note">{{ (record.effective as any).reason }}</p><ul><li v-for="target in (record.targets as any[] || [])" :key="target.id">{{ target.description || target.id }} · {{ target.state }}<span v-if="target.similarity !== undefined">{{ t(' · 模板相似值 ') }}{{ target.similarity }}</span></li></ul></div></section>
       <figure v-if="screenshotUrl && active && image" class="computer-preview"><ComputerControlCanvas :image="image" :window-points="activity?.windowPointers" :disabled="!enabled || features.annotation === false || !available('annotation')" :tracking-supported="target.capabilities?.includes('tracking') === true" :busy="!!busy" :dynamic-enabled="(settings.annotation as Record<string,unknown>)?.dynamicEnabled === true" :duration-ms="(settings.annotation as Record<string,unknown>)?.staticDurationMs" :backend="(settings.annotation as Record<string,unknown>)?.backend" :rate-hz="(settings.annotation as Record<string,unknown>)?.rateHz" @show="run" @track="run" /><div class="work-buttons"><v-btn :href="screenshotUrl" target="_blank" rel="noopener noreferrer" variant="text">{{ t('查看原图') }}</v-btn><v-btn :href="screenshotUrl" :download="`${target.name}-screen.png`" variant="text">{{ t('保存截图') }}</v-btn></div><figcaption>{{ image?.capturedAt || t('时间未提供') }}{{ t(' · 当前图像仅为观察；指针或预览不代表输入成功。') }}</figcaption></figure>
@@ -293,8 +364,6 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
   </article>
 </template>
 <style scoped>
-.computer-capability-group>h3{margin:0 0 6px;font-size:.9rem;color:var(--rr-muted)}
-.computer-feature h4{font-size:1rem;flex:1;margin:0}
 .computer-activity { padding: 10px 14px; margin: 8px 0; border-inline-start: 3px solid rgb(var(--v-theme-primary)); background: rgba(var(--v-theme-primary), .08); border-radius: 8px; font-weight: 600; }
 .computer-activity-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; overflow-wrap: anywhere; }
 .computer-information { border: 1px solid rgb(var(--v-theme-outline-variant)); border-radius: 10px; padding: 12px; }
@@ -303,5 +372,56 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
 .computer-information dt { color: rgb(var(--v-theme-on-surface-variant)); }
 .computer-information dd { margin: 0; overflow-wrap: anywhere; }
 
-.computer-row{border-top:1px solid var(--rr-border);min-width:0;}.computer-summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:14px 0;}.computer-expand{display:flex;align-items:center;gap:8px;min-width:0;text-align:left;color:var(--rr-text);font:inherit;font-weight:600;background:none;border:0;padding:4px;cursor:pointer;flex:1;}.computer-expand span{overflow-wrap:anywhere;}.computer-expand:focus-visible{outline:2px solid var(--rr-accent-strong);outline-offset:3px;}.computer-system{color:var(--rr-muted);}.computer-tags,.work-buttons{display:flex;gap:8px;flex-wrap:wrap;}.computer-details{padding:0 12px 24px 32px;min-width:0;display:grid;gap:14px;}.computer-note{color:var(--rr-muted);font-size:.85rem;margin:4px 0;}.computer-work{padding:14px;background:var(--rr-surface);border-radius:8px;display:grid;gap:12px;}.current-work{color:var(--rr-accent-strong);font-size:.85rem;}.computer-feature{padding:12px 0;border-top:1px solid var(--rr-border);min-width:0;}.computer-feature>summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:10px;}.computer-feature h3{font-size:1rem;flex:1;}.computer-feature>summary .v-switch{flex:0 0 auto;}.computer-settings>summary,.computer-diagnostics>summary{cursor:pointer;font-weight:600;padding:10px 0;}.computer-save{display:flex;flex-wrap:wrap;align-items:center;gap:12px;font-size:.85rem;}.computer-preview{margin:0;min-width:0;}.computer-preview img{display:block;max-width:100%;height:auto;border-radius:8px;}.computer-preview figcaption{font-size:.8rem;color:var(--rr-muted);margin-top:6px;}.computer-diagnostics pre{max-height:320px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.75rem;}@media(max-width:650px){.computer-details{padding-left:4px;padding-right:4px;}.computer-tags{width:100%;padding-left:32px;}.computer-summary{gap:8px;}}
+.computer-row { border-top: 1px solid var(--rr-border); min-width: 0; padding: 2px 0 8px; }
+.computer-row--paused .computer-details { opacity: .72; }
+.computer-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0 10px; }
+.computer-expand { display: flex; align-items: center; gap: 8px; min-width: 0; text-align: left; color: var(--rr-heading); font: inherit; font-weight: 600; background: none; border: 0; padding: 4px; cursor: pointer; border-radius: 8px; }
+.computer-expand span { overflow-wrap: anywhere; }
+.computer-expand:focus-visible { outline: 2px solid var(--rr-accent-strong); outline-offset: 3px; }
+.computer-name { font-size: 1.02rem; }
+.computer-system { color: var(--rr-muted); }
+.computer-tags, .work-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.computer-details { padding: 4px 12px 24px 32px; min-width: 0; display: grid; gap: 14px; }
+.computer-note { color: var(--rr-muted); font-size: .85rem; margin: 4px 0; line-height: 1.6; }
+.current-work { color: var(--rr-accent-strong); font-size: .85rem; }
+
+.computer-session { padding: 14px 16px; background: var(--rr-surface); border: 1px solid var(--rr-border-soft); border-radius: 12px; display: grid; gap: 10px; }
+.computer-session-copy { display: grid; gap: 4px; min-width: 0; }
+.computer-session-copy > strong { font-size: .95rem; }
+.computer-session-actions { border-top: 1px solid var(--rr-border-soft); padding-top: 8px; }
+
+.computer-master { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 12px 16px; border: 1px solid var(--rr-border-soft); border-radius: 12px; background: var(--rr-subtle); }
+.computer-master-copy { min-width: min(280px, 100%); flex: 1 1 280px; }
+.computer-save-state { color: var(--rr-muted); font-size: .8rem; align-self: center; }
+
+.computer-capability-card { border: 1px solid var(--rr-border-soft); border-radius: 12px; background: var(--rr-surface); padding: 4px 16px 8px; }
+.computer-capability-head { display: flex; align-items: center; gap: 10px; padding: 12px 0 8px; border-bottom: 1px solid var(--rr-border-soft); }
+.computer-capability-head h3 { margin: 0; font-size: .95rem; font-weight: 600; color: var(--rr-heading); }
+.computer-capability-count { margin-inline-start: auto; font-size: .78rem; color: var(--rr-muted); font-variant-numeric: tabular-nums; }
+.computer-feature-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 16px; padding: 2px 0; border-top: 1px solid var(--rr-border-faint); }
+.computer-feature-row:first-of-type { border-top: 0; }
+.computer-feature-row.is-unavailable { opacity: .62; }
+.computer-feature { min-width: 0; }
+.computer-feature > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 10px; padding: 12px 0; border-radius: 8px; }
+.computer-feature > summary::-webkit-details-marker { display: none; }
+.computer-feature > summary::after { content: ""; width: 7px; height: 7px; margin-inline-start: 2px; border-right: 1.5px solid var(--rr-muted); border-bottom: 1.5px solid var(--rr-muted); transform: rotate(45deg); transition: transform .15s ease; flex: none; }
+.computer-feature[open] > summary::after { transform: rotate(-135deg); }
+.computer-feature > summary:focus-visible { outline: 2px solid var(--rr-accent-strong); outline-offset: 3px; }
+.computer-feature h4 { font-size: .95rem; font-weight: 500; flex: 1; margin: 0; min-width: 0; }
+.computer-feature-switch { margin-top: 4px; flex: none; }
+.computer-feature > *:not(summary) { padding-bottom: 4px; }
+
+.computer-settings > summary, .computer-diagnostics > summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+.computer-save { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: .85rem; }
+.computer-preview { margin: 0; min-width: 0; }
+.computer-preview img { display: block; max-width: 100%; height: auto; border-radius: 8px; }
+.computer-preview figcaption { font-size: .8rem; color: var(--rr-muted); margin-top: 6px; }
+.computer-diagnostics pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; }
+@media (max-width: 650px) {
+  .computer-details { padding-left: 0; padding-right: 0; }
+  .computer-tags { width: 100%; padding-left: 30px; }
+  .computer-summary { gap: 8px; }
+  .computer-feature-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; }
+  .computer-capability-card { padding-inline: 12px; }
+}
 </style>

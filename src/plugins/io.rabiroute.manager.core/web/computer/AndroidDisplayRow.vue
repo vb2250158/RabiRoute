@@ -45,22 +45,26 @@ async function action() {
     <div class="display-header">
       <v-icon icon="mdi-android" size="18" />
       <strong>{{ entry.name }}</strong>
-      <span class="display-kind">{{ t('Android 独立屏') }}</span>
-      <v-btn v-if="entry.target.surfaceId" size="small" variant="text" :aria-expanded="expanded" @click="expanded = !expanded">
-        {{ t(expanded ? '收起' : '展开') }}
-      </v-btn>
-      <v-btn size="small" variant="tonal" :loading="busy" :disabled="!entry.online" @click="action">
-        {{ t(entry.target.surfaceId ? '关闭独立屏' : '开启独立屏') }}
-      </v-btn>
+      <v-chip size="x-small" variant="outlined">{{ t('Android 独立屏') }}</v-chip>
+      <v-chip size="x-small" :color="entry.online ? 'success' : 'default'" :variant="entry.online ? 'flat' : 'tonal'">{{ t(entry.online ? '在线' : '离线') }}</v-chip>
+      <div class="display-actions">
+        <v-btn v-if="entry.target.surfaceId" size="small" variant="text" :aria-expanded="expanded" @click="expanded = !expanded">
+          {{ t(expanded ? '收起' : '展开') }}
+        </v-btn>
+        <v-btn size="small" variant="tonal" :loading="busy" :disabled="!entry.online" @click="action">
+          {{ t(entry.target.surfaceId ? '关闭独立屏' : '开启独立屏') }}
+        </v-btn>
+      </div>
     </div>
-    <p v-if="message" role="status">{{ t(message) }}</p>
+    <p v-if="message" role="status" class="display-message">{{ t(message) }}</p>
     <RabiPhoneScreenControl v-if="active !== false && expanded && entry.target.surfaceId && entry.online" :display="entry.target" />
   </article>
 </template>
 
 <style scoped>
-.android-display { display: grid; gap: 8px; padding: 12px; border-top: 1px solid var(--rr-border); min-width: 0; }
+.android-display { display: grid; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--rr-border); min-width: 0; }
 .display-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.display-header strong { flex: 1 1 160px; overflow-wrap: anywhere; }
-.display-kind, .android-display p { color: var(--rr-muted); font-size: .85rem; }
+.display-header strong { flex: 1 1 160px; overflow-wrap: anywhere; font-size: 1.02rem; color: var(--rr-heading); }
+.display-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }
+.display-message { color: var(--rr-muted); font-size: .85rem; }
 </style>

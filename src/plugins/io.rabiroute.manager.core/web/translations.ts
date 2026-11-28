@@ -536,7 +536,13 @@ export const pluginTranslations = {
     "未测量": "Not measured",
     "修改已提交；回读值与本次修改不一致，请核对最新状态后再决定是否重新应用。": "Changes were submitted, but readback differs. Review the latest state before deciding whether to reapply.",
     "按最新版本重新应用编辑值": "Reapply edited values against the latest revision",
-    "修改已提交，回读待确认": "Changes submitted; readback unconfirmed"
+    "修改已提交，回读待确认": "Changes submitted; readback unconfirmed",
+    "显示的设备": "Showing",
+    "清除筛选": "Clear filters",
+    "此执行端未声明": "Not declared by this runtime",
+    "此电脑的设备能力与执行目标已启用。": "Device features and execution targets for this computer are enabled.",
+    "已停用：设置会保留，执行目标不接受新操作。": "Disabled: settings are kept, and the execution target accepts no new operations.",
+    "通过此电脑查看和管理手机上的文件。": "Browse and manage files on the phone from this computer."
   },
   "ja": {
     "设备控制": "デバイス操作",
@@ -1075,6 +1081,12 @@ export const pluginTranslations = {
     "未测量": "未計測",
     "修改已提交；回读值与本次修改不一致，请核对最新状态后再决定是否重新应用。": "変更は送信済みですが、取得した値が一致しません。最新の状態を確認してから再適用するか判断してください。",
     "按最新版本重新应用编辑值": "最新の版に対して編集値を再適用",
-    "修改已提交，回读待确认": "変更を送信済み・取得結果の確認待ち"
+    "修改已提交，回读待确认": "変更を送信済み・取得結果の確認待ち",
+    "显示的设备": "表示中",
+    "清除筛选": "フィルターを解除",
+    "此执行端未声明": "この実行端では未対応",
+    "此电脑的设备能力与执行目标已启用。": "このコンピューターのデバイス機能と実行対象は有効です。",
+    "已停用：设置会保留，执行目标不接受新操作。": "停止中：設定は保持され、実行対象は新しい操作を受け付けません。",
+    "通过此电脑查看和管理手机上的文件。": "このコンピューターからスマートフォンのファイルを閲覧・管理できます。"
   }
 };
