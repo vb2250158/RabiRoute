@@ -1,16 +1,25 @@
 <script setup lang="ts" generic="T extends ModelLibraryRow">
-import { ref, shallowRef } from "vue";
+import { computed, ref, shallowRef } from "vue";
 import ModelUsage from "./ModelUsage.vue";
 import { useI18n } from "../i18n/index";
-import type { ModelLibraryRow, ModelLibraryCapability, ModelLibraryLabels } from "./modelLibraryPresentation";
+import type { ApiModelLibraryRow, CliModelLibraryRow, ModelLibraryRow, ModelLibraryCapability, ModelLibraryLabels } from "./modelLibraryPresentation";
 
-defineProps<{
+const props = defineProps<{
   rows: readonly T[];
   labels: ModelLibraryLabels;
   loading?: boolean;
   usageKind?: string;
   deviceId?: string;
+  apiRows?: readonly ApiModelLibraryRow[];
+  cliRows?: readonly CliModelLibraryRow[];
 }>();
+type RowEntry = { type: "local"; row: T } | { type: "api"; row: ApiModelLibraryRow } | { type: "cli"; row: CliModelLibraryRow };
+const entries = computed<RowEntry[]>(() => [
+  ...props.rows.map(row => ({ type: "local" as const, row })),
+  ...(props.cliRows ?? []).map(row => ({ type: "cli" as const, row })),
+  ...(props.apiRows ?? []).map(row => ({ type: "api" as const, row }))
+]);
+const emit = defineEmits<{ apiDetails: [id: string]; cliDetails: [id: string] }>();
 defineSlots<{ action(props: { row: T }): unknown }>();
 
 const { isEnglish } = useI18n();
@@ -41,11 +50,12 @@ function restoreFocus() {
 </script>
 
 <template>
-  <div v-if="rows.length" class="model-table-shell" tabindex="0" role="region" :aria-label="labels.modelLibrary">
+  <div v-if="entries.length" class="model-table-shell" tabindex="0" role="region" :aria-label="labels.modelLibrary">
     <table class="model-table">
       <thead>
         <tr>
           <th scope="col" class="model-column">{{ labels.model }}</th>
+          <th scope="col" class="type-column">{{ isEnglish ? "Model type" : "模型类型" }}</th>
           <th scope="col" class="capability-column">{{ labels.capability }}</th>
           <th scope="col" class="size-column">{{ labels.size }}</th>
           <th scope="col" class="runtime-column">{{ labels.runtime }}</th>
@@ -54,9 +64,17 @@ function restoreFocus() {
         </tr>
       </thead>
       <tbody>
-        <template v-for="row in rows" :key="row.id">
+        <template v-for="{ type, row } in entries" :key="type + ':' + row.id">
           <tr class="model-row">
-            <td><div class="model-table-name"><button v-if="usageKind" type="button" class="model-name-button" aria-haspopup="dialog" @click="showUsage(row, $event)">{{ row.name }}</button><strong v-else>{{ row.name }}</strong><code>{{ row.id }}</code></div></td>
+            <td><div class="model-table-name">
+              <button v-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('apiDetails', row.id)">{{ row.name }}</button>
+              <button v-else-if="type === 'cli'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('cliDetails', row.id)">{{ row.name }}</button>
+              <button v-else-if="usageKind" type="button" class="model-name-button" aria-haspopup="dialog" @click="showUsage(row, $event)">{{ row.name }}</button>
+              <strong v-else>{{ row.name }}</strong>
+              <small v-if="type === 'cli'">{{ row.modelCount }}</small>
+              <code v-else-if="type === 'api' ? row.modelId : row.id">{{ type === 'api' ? row.modelId : row.id }}</code>
+            </div></td>
+            <td>{{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}</td>
             <td>
               <div class="model-table-abilities">
                 <v-chip v-for="ability in row.abilities" :key="ability.id" tag="button" type="button" size="small" variant="tonal"
@@ -69,9 +87,13 @@ function restoreFocus() {
             <td><v-icon size="16" class="mr-1">{{ row.runtimeIcon }}</v-icon>{{ row.runtime }}</td>
             <td><v-btn v-if="row.sourceUrl" variant="text" size="small" append-icon="mdi-open-in-new"
               :href="row.sourceUrl" target="_blank" rel="noreferrer">{{ labels.source }}</v-btn></td>
-            <td><slot name="action" :row="row" /></td>
+            <td>
+              <v-btn v-if="type === 'api'" variant="text" size="small" @click="emit('apiDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
+              <v-btn v-else-if="type === 'cli'" variant="text" size="small" @click="emit('cliDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
+              <slot v-else name="action" :row="row" />
+            </td>
           </tr>
-          <tr v-if="row.error"><td colspan="6"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
+          <tr v-if="row.error"><td colspan="7"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
         </template>
       </tbody>
     </table>
@@ -102,12 +124,13 @@ function restoreFocus() {
 <style scoped>
 .model-table-shell { overflow-x: auto; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); }
 .model-table-shell:focus-visible { outline: 2px solid var(--rr-accent); outline-offset: 2px; }
-.model-table { width: 100%; min-width: 820px; border-collapse: collapse; table-layout: fixed; }
+.model-table { width: 100%; min-width: 900px; border-collapse: collapse; table-layout: fixed; }
 .model-table th { padding: 11px 14px; color: var(--rr-muted-soft); background: var(--rr-input); font-size: 11px; font-weight: 800; text-align: left; white-space: nowrap; }
 .model-table td { padding: 14px; border-top: 1px solid var(--rr-border); color: var(--rr-muted-soft); font-size: 13px; vertical-align: middle; }
 .model-row:hover { background: var(--rr-subtle); }
-.model-column { width: 22%; }
-.capability-column { width: 38%; }
+.model-column { width: 20%; }
+.type-column { width: 9%; }
+.capability-column { width: 31%; }
 .size-column { width: 8%; }
 .runtime-column { width: 12%; }
 .source-column { width: 9%; }

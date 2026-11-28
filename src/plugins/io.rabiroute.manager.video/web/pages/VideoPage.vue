@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { useRouter } from "vue-router";
+import { localCliCatalogRoute } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { wireBend } from "../../workbenchThumbnail.mjs";
 import TtsModelParameters from "../../../../../ribiwebgui/src/components/TtsModelParameters.vue";
 import {normalizeTtsParameters,ttsCommandSettings,type TtsParameters} from "../../../io.rabiroute.manager.speech/web/speech/ttsParameters";
@@ -11,7 +13,7 @@ import type { SpeechModel } from "@shared/speechControlContract";
 import { readDraft, restoreMediaComputeSelection, writeDraft, type DraftRecord } from "./videoDraftStorage";
 import { useVideoCanvas, type NodeLayout } from "./useVideoCanvas";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
-import WorkbenchCliSettings from "./WorkbenchCliSettings.vue";
+import { loadWorkbenchAgentCatalog } from "./workbenchAgentCatalog";
 import { wirePath, connectGraph, linkedText, connectWorkflowInput, workflowArtifactKeys, workflowInputLinks, workflowRunArtifacts, initialFlowNodeConfig, resolveEdgeKind as resolveDropEdgeKind, type CanvasCover, type CanvasPreview, type Point, type FlowNode, type TextPreview, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunReceipt } from "./workbenchEditor";
 import { cardBadges, mergedInputs, artifactKindGlyphs, artifactKind, type ArtifactKind, type MergedInput } from "./workbenchCardView";
 import { previewFor, previewText, primaryArtifact } from "./workbenchArtifactPreview";
@@ -715,7 +717,17 @@ const projectHome = ref(!projectId.value);
 const mediaCanvasId = ref("");
 const canvasOpen = computed(() => !projectHome.value && !!mediaCanvasId.value);
 const workflowPanel = ref<"settings" | "run">();
-const showCliSettings = ref(false);
+const router = useRouter();
+let returningFromModelServices = false;
+function openCliCatalog() {
+  returningFromModelServices = true;
+  window.open(router.resolve(localCliCatalogRoute).href, "_blank", "noopener");
+}
+function refreshCliCatalogAfterReturn() {
+  if (!returningFromModelServices) return;
+  returningFromModelServices = false;
+  void loadWorkbenchAgentCatalog(false, true);
+}
 /** §1.1: the content window edits the node's own text and writes it back on save. */
 const nodeEditorId = ref("");
 const nodeEditorNode = computed(() => nodeEditorId.value ? flowNodesById.value.get(nodeEditorId.value) : undefined);
@@ -1295,9 +1307,10 @@ const parameterPanelStyle = computed(() => {
   height = Math.max(PANEL_MIN_HEIGHT, Math.min(height, viewportHeight - PANEL_MARGIN - clampedTop));
   const roundTop = Math.round(clampedTop);
   const roundHeight = Math.max(PANEL_MIN_HEIGHT, Math.floor(viewportHeight - PANEL_MARGIN - roundTop));
-  const finalHeight = Math.min(Math.round(height), roundHeight);
+  // `height` stays auto so a short panel shrinks to its content; only the cap is
+  // pinned, which is what keeps a long one inside the workspace.
   return { left: `${Math.round(left)}px`, top: `${roundTop}px`, width: `${Math.round(width)}px`,
-    height: `${finalHeight}px`, maxHeight: `${finalHeight}px` };
+    maxHeight: `${Math.min(Math.round(height), roundHeight)}px` };
 });
 function closeCanvasOverlays() {
   cancelPort();
@@ -1696,14 +1709,21 @@ function groupRectOf(group: { layout?: GroupRect }): GroupRect | undefined {
   return layout && Number.isFinite(layout.x) && Number.isFinite(layout.y)
     && Number.isFinite(layout.width) && Number.isFinite(layout.height) && layout.width > 0 && layout.height > 0 ? layout : undefined;
 }
+/**
+ * A group imported from a linear workflow carries only `nodeIds`, so it has no
+ * stored rectangle and used to be dropped from the canvas entirely. Derive the
+ * box from the members' current positions instead: it survives node drags and
+ * needs no back-fill on every imported canvas.
+ */
 const layoutGroups = computed(() => (workspaceGraph.value?.graph.groups ?? [])
-  .filter(group => !!groupRectOf(group as { layout?: GroupRect }))
-  .map(group => groupDraft.value?.id === group.id ? { ...group, layout: groupDraft.value.rect } : group));
-function groupStyle(group: any) {
-  const rect = groupRectOf(group);
-  return rect ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` } : {};
-}
-function selectionBounds(ids: string[]): GroupRect | undefined {
+  .map(group => groupDraft.value?.id === group.id ? { ...group, layout: groupDraft.value.rect } : group)
+  .flatMap(group => {
+    const stored = groupRectOf(group as { layout?: GroupRect });
+    if (stored) return [{ ...group, layout: stored }];
+    const derived = group.layout ? undefined : selectionBounds((group as { nodeIds?: string[] }).nodeIds ?? []);
+    return derived ? [{ ...group, layout: derived }] : [];
+  }));
+function selectionBounds(ids: readonly string[]): GroupRect | undefined {
   const rows = ids.flatMap(id => {
     const rect = canvas.cardRect(id);
     return rect ? [{ x: rect.x, y: rect.y, width: rect.width, height: rect.height }] : [];
@@ -1713,6 +1733,10 @@ function selectionBounds(ids: string[]): GroupRect | undefined {
   const top = Math.min(...rows.map(row => row.y)) - GROUP_HEAD - 24;
   return { x: left, y: top, width: Math.max(...rows.map(row => row.x + row.width)) - left + 24,
     height: Math.max(...rows.map(row => row.y + row.height)) - top + 24 };
+}
+function groupStyle(group: any) {
+  const rect = groupRectOf(group);
+  return rect ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` } : {};
 }
 async function saveGroups(edit: (groups: any[]) => any[]) {
   return commitWorkflow(current => ({ ...current, graph: { ...current.graph, groups: edit(current.graph.groups as any[]) } }));
@@ -2018,6 +2042,7 @@ onMounted(() => {
       finally { draftLoaded.value = true; }
     });
   } else void loadProjects();
+  window.addEventListener("focus", refreshCliCatalogAfterReturn);
   window.addEventListener("beforeunload", protectUnsavedDraft);
   window.addEventListener("keyup", releaseCanvasSpace);
   document.addEventListener("keydown", canvasClipboardShortcut);
@@ -2026,6 +2051,7 @@ onBeforeUnmount(() => {
   finishPointerFrame();
   void saveCanvasDraft();
   projectsRequest?.abort();
+  window.removeEventListener("focus", refreshCliCatalogAfterReturn);
   window.removeEventListener("beforeunload", protectUnsavedDraft);
   window.removeEventListener("keyup", releaseCanvasSpace);
   document.removeEventListener("keydown", canvasClipboardShortcut);
@@ -2064,14 +2090,13 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 
 <template>
   <v-theme-provider with-background class="video-page" :class="{ 'video-page--canvas': canvasOpen }">
-    <v-dialog v-model="showCliSettings" max-width="520"><WorkbenchCliSettings v-if="showCliSettings" @close="showCliSettings=false"/></v-dialog>
     <p v-if="!draftLoaded && !mediaCanvasId" class="video-hint ma-4" role="status">正在打开工作台…</p>
     <section v-if="projectHome" class="page-shell project-home">
       <div class="workbench-project-heading">
         <h2>我的项目</h2>
         <div class="project-heading-actions">
           <v-btn variant="text" size="small" prepend-icon="mdi-refresh" aria-label="刷新项目列表" @click="loadProjects">刷新</v-btn>
-          <v-btn variant="text" size="small" prepend-icon="mdi-robot-outline" @click="showCliSettings=true">Agent 设置</v-btn>
+          <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
         </div>
       </div>
       <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
@@ -2097,7 +2122,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
     <section v-else-if="catalogProjectId === projectId && workbenchProjectTitle" v-show="!canvasOpen" class="page-shell project-home">
       <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
       <WorkbenchPanel :key="projectId" :project-id="projectId" :project-title="workbenchProjectTitle" :resolve-cover="resolvePreview" :list-hidden="!!mediaCanvasId" :list-revision="catalogRevision" :last-opened-canvas-id="lastOpenedCanvasId" mode="list" @back="action(showProjects)"
-        @media="(id,runId) => action(() => openMediaCanvas(id,runId))" @cli-settings="showCliSettings=true"/>
+        @media="(id,runId) => action(() => openMediaCanvas(id,runId))" @cli-settings="openCliCatalog"/>
     </section>
     <section v-else-if="!mediaCanvasId && error" class="page-shell project-home">
       <v-btn prepend-icon="mdi-arrow-left" variant="text" @click="action(showProjects)">我的项目</v-btn>
@@ -2121,7 +2146,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <v-btn v-if="statusError" variant="text" size="small" @click="refresh()">重试连接</v-btn>
         <v-btn variant="text" size="small" @click="action(() => openWorkflowPanel('settings'))">画布设置</v-btn>
         <v-btn v-if="flowNodes.length" variant="text" size="small" @click="action(() => openWorkflowPanel('run'))">运行</v-btn>
-        <v-btn variant="text" size="small" prepend-icon="mdi-robot-outline" @click="showCliSettings=true">Agent 设置</v-btn>
+        <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
       </div>
     </header>
     <v-alert v-if="draftFailure" type="error" variant="tonal">{{ draftFailure }}</v-alert>
@@ -2275,12 +2300,12 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button v-if="nodeBadge(node).inputCount" type="button" class="canvas-badge canvas-badge-in"
           :aria-label="`输入材料 ${nodeBadge(node).inputCount} 份`" :title="`输入材料 ${nodeBadge(node).inputCount} 份`"
           @pointerdown.stop @click.stop="action(() => selectNodeForPanel(node.id))">
-          <span v-for="glyph in nodeBadge(node).inputGlyphs" :key="glyph" aria-hidden="true">{{ glyph }}</span><b>{{ nodeBadge(node).inputCount }}</b>
+          <span v-for="(glyph, index) in nodeBadge(node).inputGlyphs" :key="index" aria-hidden="true">{{ glyph }}</span>
         </button>
         <button v-if="nodeBadge(node).outputCount" type="button" class="canvas-badge canvas-badge-out"
           :aria-label="`产物 ${nodeBadge(node).outputCount} 份`" :title="`产物 ${nodeBadge(node).outputCount} 份`"
           @pointerdown.stop @click.stop="action(() => selectNodeForPanel(node.id))">
-          <span v-for="glyph in nodeBadge(node).outputGlyphs" :key="glyph" aria-hidden="true">{{ glyph }}</span><b>{{ nodeBadge(node).outputCount }}</b>
+          <span v-for="(glyph, index) in nodeBadge(node).outputGlyphs" :key="index" aria-hidden="true">{{ glyph }}</span>
         </button>
         <button class="canvas-resize-handle" :aria-label="`调整 ${node.title || '流程节点'} 的大小`" @pointerdown.stop="canvas.beginResize($event, node.id)" @keydown="resizeCardWithKeyboard($event, node.id)" />
       </article>
@@ -2393,7 +2418,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <button type="button" class="workflow-parameters-close" aria-label="关闭参数面板" @click="selectedIds=[]">关闭</button>
         </header>
         <div class="workflow-parameters-scroll">
-          <WorkbenchPanel :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="showCliSettings=true" :project-id="projectId" :canvas-id="mediaCanvasId"
+          <WorkbenchPanel :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="openCliCatalog" :project-id="projectId" :canvas-id="mediaCanvasId"
             :node-id="parameterNodeId" :material-inputs="selectedWorkflowNode.inputs" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" :save-result="saveNodeResult" :content-count="contentRefs.get(parameterNodeId)?.length">
             <template #references>
               <div v-if="pendingInput && pendingInput.to === parameterNodeId" class="canvas-reference-chips" role="group" aria-label="选择上游材料">
@@ -2622,39 +2647,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .workflow-card-disabled .canvas-drag-handle { text-decoration:line-through; }
 /* Dotted canvas texture: 78px pitch with a 2px dot, taken from the reference
    layout. The dot colour stays on the theme token so light and dark both work. */
-  const { x: viewportWidth, y: viewportHeight } = canvas.viewportSize.value;
-  const width = Math.min(PANEL_WIDTH, viewportWidth - PANEL_MARGIN * 2);
-  const availableHeight = viewportHeight - PANEL_MARGIN * 2;
-  if (width <= 0 || availableHeight <= 0) return { display: "none" };
-
-  const scale = canvas.scale.value, offset = canvas.offset.value;
-  const cardLeft = offset.x + (point.x + 130) * scale;
-  const cardTop = offset.y + point.y * scale;
-  const cardHeight = (34 + canvas.cardSize(id).height) * scale;
-  const below = cardTop + cardHeight + 10;
-  const above = cardTop - 10;
-  const belowSpace = viewportHeight - PANEL_MARGIN - below;
-  const aboveSpace = above - PANEL_MARGIN;
-  let top = PANEL_MARGIN;
-  let height = availableHeight;
-  if (belowSpace >= PANEL_MIN_HEIGHT) {
-    height = Math.min(belowSpace, availableHeight);
-    top = below;
-  } else if (aboveSpace >= PANEL_MIN_HEIGHT) {
-    height = Math.min(aboveSpace, availableHeight);
-    top = above - height;
-  }
-
-  const left = Math.max(PANEL_MARGIN, Math.min(cardLeft, viewportWidth - PANEL_MARGIN - width));
-  const clampedTop = Math.max(PANEL_MARGIN, Math.min(top, viewportHeight - PANEL_MARGIN - height));
-  // Height and position are decided together, then trimmed after rounding: doing
-  // them independently lets the minimum-height floor push the panel past the edge.
-  height = Math.max(PANEL_MIN_HEIGHT, Math.min(height, viewportHeight - PANEL_MARGIN - clampedTop));
-  const roundTop = Math.round(clampedTop);
-  const roundHeight = Math.max(PANEL_MIN_HEIGHT, Math.floor(viewportHeight - PANEL_MARGIN - roundTop));
-  const finalHeight = Math.min(Math.round(height), roundHeight);
-  return { left: `${Math.round(left)}px`, top: `${roundTop}px`, width: `${Math.round(width)}px`,
-    height: `${finalHeight}px`, maxHeight: `${finalHeight}px` };
+.video-workspace { position:relative; flex:1; min-height:0; overflow:clip; touch-action:none;
   background-image:radial-gradient(circle, var(--rr-grid-line) 0 1px, transparent 1px);
   background-size:78px 78px; }
 .video-workspace:focus { outline:none; }

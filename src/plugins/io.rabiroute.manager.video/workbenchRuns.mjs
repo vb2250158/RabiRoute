@@ -437,8 +437,14 @@ export class WorkbenchRuns {
     await this.runtime.validateWorkbenchExecutable?.(tool.executable);
     const args = cli?.argv ?? node.config.argv;
     if (!Array.isArray(args) || args.some(arg => typeof arg !== "string" || arg.includes("\0"))) throw new Error("命令参数必须为字符串数组。");
-    const env = Object.fromEntries(Object.entries(process.env).filter(([key, val]) => val && ["path", "systemroot", "windir", "temp", "tmp", "pathext"].includes(key.toLowerCase())));
-    for(const [key,value] of Object.entries(tool.env||{})){if(typeof value!=="string"||value.includes("\0"))throw new Error("工具环境配置无效。");env[key]=cli ? value : expandRootReferences(expandVariables(value,run.snapshot.variables),run.binding.roots);}
+    // A CLI driver brings its own environment contract (provider credentials, proxy,
+    // CODEX_HOME and friends). Keeping only the shell basics and adding the tool's
+    // roots — the native-command rule — leaves the driver without those variables, so
+    // it starts, fails its own startup checks and exits before producing a turn.
+    const env = cli
+      ? { ...cli.env }
+      : Object.fromEntries(Object.entries(process.env).filter(([key, val]) => val && ["path", "systemroot", "windir", "temp", "tmp", "pathext"].includes(key.toLowerCase())));
+    if (!cli) for(const [key,value] of Object.entries(tool.env||{})){if(typeof value!=="string"||value.includes("\0"))throw new Error("工具环境配置无效。");env[key]=expandRootReferences(expandVariables(value,run.snapshot.variables),run.binding.roots);}
     const secrets = cli ? Object.entries(cli.env).filter(([key])=>/(_KEY|_PROXY)$/i.test(key)).map(([,value])=>value) : [];
     for (const [key, reference] of Object.entries(tool.envRefs || {})) { if (!process.env[reference]) throw new Error("命令环境变量引用不可用。"); env[key] = process.env[reference]; secrets.push(env[key]); }
     const redactions = [...new Set(secrets.flatMap(secret => [secret, ...secret.split(/[\r\n]+/) ]).filter(Boolean))].sort((a, b) => b.length - a.length);
@@ -450,7 +456,13 @@ export class WorkbenchRuns {
       if (pending.length > 65536) { buffers.set(stream, "");if(!pending.endsWith("\n"))withheld.add(stream); pending = "[oversized output line withheld]\n"; }
       const lines = pending.split(/\r?\n/); buffers.set(stream, lines.pop());
       for (const line of lines) {
-        if (cli && stream === "stdout") { cli.onLine(line); continue; }
+        // CLI drivers emit one JSON event per line. Those are parsed into the task
+        // result, but an unparsed line still belongs in the run log: when a driver
+        // exits early the log is the only place that shows why.
+        if (cli && stream === "stdout") {
+          const parsed = cli.onLine(line);
+          if (parsed !== false) continue;
+        }
         logQueue = logQueue.then(() => this.log(run, { attemptId: attempt.id, stream, text: redact(line) }));
       }
       return logQueue;
@@ -474,7 +486,13 @@ export class WorkbenchRuns {
       const receipt = await handle.settled;delete attempt.uncertain;for (const [stream, text] of buffers) if (text) output(stream, "\n"); await logQueue;
       if(receipt.outputError)throw new Error("命令输出未能持久化。");
       if(receipt.inputError)throw new Error("CLI 任务书未完整送入进程。");
-      if (receipt.exitCode !== 0 || receipt.timedOut) throw new Error(receipt.timedOut ? "命令超时。" : `命令退出码：${receipt.exitCode}`);
+      // A CLI agent driver (codex, workbuddy) exits non-zero when any command it ran
+      // failed, even after the model finished and reported a JSON result. The task's
+      // own status field is the contract there, and it is checked right after this
+      // call, so a non-zero exit must not discard a completed answer and its artifacts.
+      // Native tool commands keep the strict exit-code rule.
+      if (receipt.timedOut) throw new Error("命令超时。");
+      if (!cli && receipt.exitCode !== 0) throw new Error(`命令退出码：${receipt.exitCode}`);
       return { ...receipt, completed: true, ...(node.config.validationOnly ? { validated: attempt.inputEvidence.filter(row => row.ref).map(row => ({ path: row.ref.path, sha256: row.sha256 })) } : {}) };
     } finally {
       this.processes.delete(attempt.id);
@@ -515,6 +533,10 @@ export class WorkbenchRuns {
     if (run.cancelRequested || this.closing) return;
     await fs.mkdir(roots.output,{recursive:true});
     let completed = false, response, authenticationRequired = false;
+    // Record what the driver actually receives. A CLI that exits early leaves almost no
+    // trace of why, and the argv/env are the only inputs the workflow itself controls.
+    await this.log(run, { attemptId: attempt.id, stream: "status", kind: "cli",
+      text: `CLI ${selection.provider}/${selection.model || "默认"} argv=${JSON.stringify(execution.argv.filter(a => !a.startsWith("-c")))} cwd=${execution.cwd} env=${Object.keys(execution.env).sort().join(",")}` }).catch(() => {});
     const receipt = await this.command(run,node,attempt,{
       ...execution,
       prompt: brief + '\n\n只执行本节点，在声明的目录保存产物。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason。把实际检查过的核验产物相对路径放入 reviewedPaths 数组，文件摘要由工作台读取。只有这次确实写出的同内容文件才能回报 writes:[{root,path,sha256,attemptId}]。' + (node.config.textOutput === true ? ' 将生成的文字放在 text 字段，最多 24,000 字符。' : ''),
@@ -523,6 +545,9 @@ export class WorkbenchRuns {
         if (typeof event?.text === "string") response = event.text;
         if (event?.completed !== undefined) completed = event.completed;
         if (event?.authenticationRequired) authenticationRequired = true;
+        // Recognised events are consumed here; anything else falls through to the run
+        // log so an early driver exit leaves a readable trace instead of silence.
+        return event !== undefined;
       },
     });
     if (run.cancelRequested || this.closing) return;

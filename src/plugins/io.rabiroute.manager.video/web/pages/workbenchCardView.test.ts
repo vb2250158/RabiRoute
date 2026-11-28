@@ -16,14 +16,15 @@ test("the artifact extension picks the glyph and unknown files stay neutral", ()
   assert.deepEqual(artifactKindGlyphs, { text: "T", image: "◫", video: "▶", audio: "♪", other: "•" });
 });
 
-test("a badge counts every artifact but shows one glyph per distinct kind", () => {
-  // §2.3: the corner shows a count and type icons, not one chip per file.
+test("a badge shows one glyph per artifact, not one per distinct kind", () => {
+  // The corner lists every artifact it will write: two text files plus a clip
+  // read as "T T ▶", so the icon row itself carries the count.
   const badge = artifactBadge([
     { path: "a.md" }, { path: "b.txt" }, { path: "c.mp4" },
   ]);
   assert.equal(badge.count, 3);
-  assert.deepEqual(badge.kinds, ["text", "video"]);
-  assert.deepEqual(badge.glyphs, ["T", "▶"]);
+  assert.deepEqual(badge.kinds, ["text", "text", "video"]);
+  assert.deepEqual(badge.glyphs, ["T", "T", "▶"]);
 });
 
 test("a material link resolves its type from the producer's requirement path", () => {
@@ -120,7 +121,7 @@ test("a declared-but-unrun node still shows the real artifact type", () => {
   ] });
   const badges = cardBadges(pending, [], []);
   assert.equal(badges.outputCount, 2);
-  assert.deepEqual(badges.outputGlyphs, ["T"]);
+  assert.deepEqual(badges.outputGlyphs, ["T", "T"]);
 });
 
 test("declared mixed media keeps one glyph per distinct kind", () => {

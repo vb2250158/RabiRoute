@@ -149,6 +149,42 @@ test("selected Agent CLI receives the prompt on stdin and supplies text and fres
   assert.ok(choices.every(choice => choice.provider === "workbuddy" && choice.model === "fixture"));
 });
 
+test("a CLI agent that finished its answer keeps the result even when the driver exits non-zero", async t => {
+  // Codex CLI exits 1 whenever any command it ran inside the turn failed, even though
+  // the model produced a completed answer. The task's own status field is the contract,
+  // so a non-zero driver exit must not throw away a finished answer and its artifacts.
+  const f = await fixture(t);
+  const target = path.join(f.output, "cli-nonzero.txt");
+  f.owner.cli = { resolve: async () => ({ executable: process.execPath, argv: ["cli-fixture"], cwd: f.output, env: {} }) };
+  f.owner.runtime.agentTasks = { send() { throw new Error("CLI execution called the Desktop transport"); } };
+  f.owner.runtime.launchWorkbenchProcess = (_request, output) => {
+    const settled = (async () => {
+      await fs.writeFile(target, "written before the driver failed");
+      const answer = { type: "item.completed", item: { type: "agent_message", text: JSON.stringify({ status: "succeeded", text: "已写出" }) } };
+      await output("stdout", JSON.stringify(answer) + "\n");
+      await output("stdout", JSON.stringify({ type: "turn.completed" }) + "\n");
+      return { exitCode: 1, terminated: true };
+    })();
+    return { id: randomUUID(), settled };
+  };
+  const run = await f.run([{ id: "cli", kind: "agent", config: { cli: { provider: "codex", model: "fixture" }, textPrompt: "写一份结果", textOutput: true },
+    requirements: [{ key: "output", root: "output", path: "cli-nonzero.txt", freshness: "produced", required: true }] }]);
+  assert.equal(run.state, "succeeded");
+  assert.equal(run.attempts.cli.outputText, "已写出");
+  assert.equal(run.attempts.cli.artifacts.length, 1);
+});
+
+test("a native tool command still fails the node when it exits non-zero", async t => {
+  // The relaxation above is scoped to CLI drivers: a plain command's exit code stays
+  // authoritative, otherwise a broken tool would silently count as success.
+  const f = await fixture(t);
+  const run = await f.run([{ id: "cmd", kind: "command",
+    config: { toolKey: "node", argv: ["-e", "process.exit(3)"] }, requirements: [] }]);
+  assert.equal(run.state, "completed_with_errors");
+  assert.equal(run.attempts.cmd.state, "failed");
+  assert.match(run.attempts.cmd.reason, /命令退出码：3/);
+});
+
 test("Agent delivery uncertainty queries the same request and requires a formal completion",async t=>{
   const f=await fixture(t);await fs.writeFile(path.join(f.output,"brief.txt"),"示例任务书");let sends=0,completed=false,requestId;
   f.owner.runtime.agentTasks={send:async request=>{sends++;requestId=request.deliveryId;assert.equal(request.threadId,"exact-task");throw new Error("response lost");},inspect:async id=>{

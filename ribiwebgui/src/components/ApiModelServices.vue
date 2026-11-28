@@ -1,17 +1,27 @@
+<script lang="ts">
+type Provider = { id: string; label: string; credentialMode?: string; modes?: { id:string; label:string; endpoint:string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
+type Service = { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string };
+type Catalog = { services: Service[]; providers: Record<string, Provider[]> };
+let cachedCatalog: Catalog | undefined;
+let catalogRead: Promise<Catalog> | undefined;
+</script>
+
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../i18n/index";
 import { userFacingError } from "../userFacingError";
 import ModelUsage from "./ModelUsage.vue";
+import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
+import type { ApiModelLibraryRow } from "./modelLibraryPresentation";
 
-type Provider = { id: string; label: string; credentialMode?: string; modes?: { id:string; label:string; endpoint:string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
-type Service = { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string };
-type Catalog = { services: Service[]; providers: Record<string, Provider[]> };
-
-const props = defineProps<{ kind: string; search: string }>();
+const props = defineProps<{ kind: string; search: string; deviceId: string }>();
+defineSlots<{
+  toolbar?(): unknown;
+  default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string) => void }): unknown;
+}>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
-const catalog = ref<Catalog>();
+const catalog = ref<Catalog | undefined>(cachedCatalog);
 const draft = ref<Service>();
 const original = ref<Service>();
 const key = ref("");
@@ -20,12 +30,18 @@ const saving = ref(false);
 const error = ref("");
 const formError = ref("");
 const controller = new AbortController();
-const providers = computed(() => catalog.value?.providers[props.kind] || []);
+const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => item.credentialMode !== "official-login"));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
-const rows = computed(() => {
+const rows = computed<ApiModelLibraryRow[]>(() => {
+  if (props.deviceId) return [];
   const query = props.search.trim().toLocaleLowerCase();
-  return (catalog.value?.services || []).filter(row => row.kind === props.kind
-    && [row.name, row.model, providerLabel(row.provider)].some(value => value.toLocaleLowerCase().includes(query)));
+  return (catalog.value?.services || []).flatMap(row => {
+    if (!row.id || row.kind !== props.kind || row.credentialMode === "official-login") return [];
+    const provider = providerLabel(row.provider);
+    if (![row.name, row.model, provider].some(value => value.toLocaleLowerCase().includes(query))) return [];
+    return [{ id: row.id, modelId: row.model, name: row.name, runtime: provider, runtimeIcon: "mdi-api", size: "—",
+      ...apiModelLibraryCapabilities(row, isEnglish.value) }];
+  });
 });
 const hasKey = computed(() => Boolean(original.value?.configured && original.value.provider === draft.value?.provider && original.value.endpoint === draft.value?.endpoint));
 const usesKey = computed(() => Boolean(provider.value && !provider.value.credentialMode));
@@ -48,18 +64,23 @@ function serviceError(cause: unknown) {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, { signal: controller.signal, ...init });
+  const response = await fetch(path, init);
   if (!response.ok && response.status === 404) throw Error("HTTP_404");
   const body = await response.json();
   if (!response.ok || body.code !== 0) throw Error(body.message || `HTTP_${response.status}`);
   return body.data as T;
 }
 
-async function load() {
+async function load(refresh = false) {
   if (loading.value) return;
+  if (!refresh && cachedCatalog) { catalog.value = cachedCatalog; return; }
   loading.value = true;
   error.value = "";
-  try { catalog.value = await request<Catalog>("/api/model-services/api-models"); }
+  catalogRead ??= request<Catalog>("/api/model-services/api-models").then(value => {
+    cachedCatalog = value;
+    return value;
+  }).finally(() => { catalogRead = undefined; });
+  try { catalog.value = await catalogRead; }
   catch (cause) { if (!controller.signal.aborted) error.value = serviceError(cause); }
   finally { loading.value = false; }
 }
@@ -96,6 +117,11 @@ function edit(row?: Service) {
   formError.value = "";
 }
 
+function editApiModel(id: string) {
+  const row = catalog.value?.services.find(row => row.kind === props.kind && row.id === id);
+  if (row && !saving.value) edit(row);
+}
+
 function cancel() {
   if (saving.value) return;
   draft.value = undefined;
@@ -113,7 +139,7 @@ async function save() {
     const response = await fetch("/meta", { signal: controller.signal });
     const identity = await response.json();
     if (!response.ok || !identity.applicationGenerationId || !identity.managerInstanceId) throw Error("MODEL_SERVICE_MANAGER_CHANGED");
-    await request<Service>("/api/model-services/api-models", { method: "POST", headers: {
+    await request<Service>("/api/model-services/api-models", { method: "POST", signal: controller.signal, headers: {
       "content-type": "application/json",
       "x-rabiroute-expected-application-generation-id": identity.applicationGenerationId,
       "x-rabiroute-expected-manager-instance-id": identity.managerInstanceId,
@@ -121,41 +147,36 @@ async function save() {
     draft.value = undefined;
     original.value = undefined;
     key.value = "";
-    await load();
+    cachedCatalog = undefined;
+    await load(true);
   } catch (cause) { if (!controller.signal.aborted) formError.value = serviceError(cause); }
   finally { saving.value = false; }
 }
 
-watch(() => props.kind, cancel);
+watch(() => [props.kind, props.deviceId], cancel);
 onMounted(load);
 onBeforeUnmount(() => controller.abort());
 </script>
 
 <template>
-  <section class="api-models" :aria-label="label('API 模型', 'API models')">
-    <header>
-      <h3>{{ label('API 模型（本地或在线）', 'API models (local or online)') }}</h3>
-      <v-btn variant="tonal" color="primary" prepend-icon="mdi-plus" :disabled="!providers.length || saving" @click="edit()">
+  <div class="model-library-content">
+    <div class="model-library-toolbar">
+      <slot name="toolbar" />
+      <v-btn v-if="!deviceId" variant="tonal" color="primary" prepend-icon="mdi-plus" :disabled="!providers.length || saving" @click="edit()">
         {{ label('添加 API 模型', 'Add API model') }}
       </v-btn>
-    </header>
-    <v-progress-linear v-if="loading" indeterminate />
-    <v-alert v-if="error" type="error" variant="tonal" density="compact">
+    </div>
+    <v-progress-linear v-if="!deviceId && loading" indeterminate />
+    <v-alert v-if="!deviceId && error" type="error" variant="tonal" density="compact">
       {{ error }} <v-btn variant="text" size="small" @click="load">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
-    <div v-else-if="rows.length" class="api-model-list">
-      <div v-for="row in rows" :key="row.id" class="api-model-row">
-        <div><strong>{{ row.name }}</strong><small>{{ [providerLabel(row.provider), row.model].filter(Boolean).join(' · ') }}</small></div>
-        <v-btn variant="text" size="small" :disabled="saving" @click="edit(row)">{{ label('详情', 'Details') }}</v-btn>
-      </div>
-    </div>
-    <p v-else-if="!loading" class="api-note">{{ label('暂无 API 模型。', 'No API models yet.') }}</p>
-    <p v-if="generic" class="api-note">{{ label('可保存连接信息。此类别的 API 调用需由支持对应协议的功能接入。', 'Save connection details here. Calling the API requires a feature that supports its protocol.') }}</p>
+    <slot :api-rows="rows" :api-loading="!deviceId && loading" :edit-api-model="editApiModel" />
     <v-dialog :model-value="Boolean(draft)" :persistent="saving" max-width="660" @update:model-value="open => { if (!open) cancel(); }">
       <v-card v-if="draft" :title="original?.name || label('添加 API 模型', 'Add API model')">
         <form @submit.prevent="save">
           <v-card-text class="api-form">
             <ModelUsage v-if="original?.id" :kind="original.kind" :model-id="original.id" />
+            <p v-if="generic" class="api-note">{{ label('此类别的 API 需要支持相应协议的功能才能调用。', 'Calling this API requires a feature that supports its protocol.') }}</p>
             <v-text-field v-model="draft.name" required :label="label('服务名称', 'Service name')" maxlength="128" :disabled="saving" />
             <v-autocomplete :model-value="draft.provider" :items="providers" item-title="label" item-value="id" :label="label('接口协议', 'API protocol')" :disabled="saving" @update:model-value="chooseProvider" />
             <v-text-field v-if="draft.endpoint || kind !== 'search'" v-model="draft.endpoint" :readonly="kind === 'search' || Boolean(provider?.credentialMode)" :label="label('完整接口地址', 'Full API endpoint')" :disabled="saving" />
@@ -177,17 +198,12 @@ onBeforeUnmount(() => controller.abort());
         </form>
       </v-card>
     </v-dialog>
-  </section>
+  </div>
 </template>
 
 <style scoped>
-.api-models { display: grid; gap: 8px; min-width: 0; }
-.api-models header, .api-model-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-.api-models h3 { margin: 0; font-size: 16px; }
-.api-model-list { border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); }
-.api-model-row { padding: 8px 12px; overflow-wrap: anywhere; }
-.api-model-row + .api-model-row { border-top: 1px solid var(--rr-border); }
-.api-model-row small { display: block; color: var(--rr-muted-soft); }
+.model-library-content { display: grid; gap: 12px; min-width: 0; }
+.model-library-toolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; }
 .api-note { margin: 0; color: var(--rr-muted-soft); font-size: 13px; }
 .api-form { display: grid; gap: 2px; }
 </style>

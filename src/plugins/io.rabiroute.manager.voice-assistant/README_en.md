@@ -6,7 +6,7 @@ Recognition diagnostics use the packaged Microsoft MIT-licensed Mandarin questio
 
 The unique Rabi PC plugin adds **语音助手** at `/voice-assistant`. It owns its model session and does not require a Codex, DSH or persona Route. Its model/voice loops and settings UI reuse the same shared runtime as the standalone Web assistant. WorkBuddy uses the existing official domestic login; no account tokens are copied.
 
-Configure API connections under **Model services** for language models, web search, speech recognition and text to speech. Previously saved connections appear in the catalog. Multiple services can use the same endpoint with separate credentials. Keys are stored encrypted on the host. Enter a new key when changing the endpoint or protocol of a keyed connection.
+Configure models under **Model services**. WorkBuddy CLI and Codex CLI each have one entry under **Language models**, with detection results and the models in their details. Voice Assistant and Workbench use that catalog and save their model choices independently. Multiple API connections can use the same endpoint with separate credentials, encrypted on the host. If the WorkBuddy check asks you to sign in, sign in through the official CodeBuddy client on the computer running Model Services and test again.
 
 Voice Assistant settings select saved services. For live recognition and playback, select a connected device and its model in the same searchable panel, or select an API service from the catalog. Background transcription continues to use a device model. Speaker recognition, image and video tabs can also save API connections for consumers that support the configured protocol.
 
@@ -16,7 +16,7 @@ Open a model in Model Services to view its usage. API calls observed from this r
 
 The Rabi PC **Voice Assistant** switch controls background microphone capture. Detected utterances are saved as transcripts. Turning the switch off ends that PC's capture and voice conversation. The first upgrade adopts the previous host streaming setting. The mobile assistant controls the phone's recorder and recording history independently.
 
-The voice assistant selects configured models from Model Services. The menu has a single search field. Selecting a group on the left updates the model list on the right. Selecting a model displays its name in the field. Background transcription supports local recognition models on this PC and connected computers. Live recognition and playback can also use configured API models. Model Services starts local models on demand. Synthesis requests `play:false`, and the assistant plays the audio on its device. Personas without a host voice can still chat and use API TTS.
+The voice assistant selects configured models from Model Services. The menu has one search field. Selecting a computer on the left updates the models on the right. **This PC** includes local models and API models configured on that PC. Selecting a model displays its name in the field. Background transcription uses a local recognition model on the selected computer. Model Services starts local models on demand. Synthesis requests `play:false`, and the assistant plays the audio on its device. Personas without a host voice can still chat and use API TTS.
 
 A paired Rabi mobile app can use the PC's selected custom TTS provider. The PC synthesizes segments of the assistant reply from the current conversation, and the phone plays the returned audio. The model can keep working during synthesis and playback.
 
@@ -28,7 +28,7 @@ Desktop capture filters matching playback transcripts during speech and briefly 
 
 Turning on desktop-pet companionship starts live voice capture. When capture has stopped in the same persona's running session, companionship resumes capture in that session. Turning companionship on again while listening continues the current voice round.
 
-Enable keyword wake independently in PC **Speech Recognition** settings. It borrows the background recorder's microphone and uses the selected persona's wake words to start live conversation. Ending the conversation returns the assistant to background transcription. Use **Upload audio for transcription** at the top of the page to transcribe a file.
+Ending a live conversation returns the assistant to background transcription. Previously enabled PC keyword wake continues to use the background microphone and the selected persona's wake words. Use **Upload audio for transcription** at the top of the page to transcribe a file.
 
 The plugin registers an addressable `voice-assistant` Agent through `ownAgentAdapter`. Web and Agent deliveries share the same durable session. `nativeThreadOperations` supports listing and reading only the current provider session. `rabi_agent_deliver` uses a native sender bound to the actual published provider object and current session: JSON cannot supply source identity. Sending/reconciliation use the original Manager delivery permissions and receipts.
 

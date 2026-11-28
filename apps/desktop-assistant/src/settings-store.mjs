@@ -57,6 +57,12 @@ export async function openSettingsStore(directory, { protect = value => transfor
     save: patch => enqueue(async () => { const next = patchAssistantSettings(settings, patch); await commit(next, encrypted); return structuredClone(next); }),
     modelServices: {
       list: listServices,
+      retireLegacyWorkBuddyServices: (assertCurrent) => enqueue(async () => {
+        const nextServices = Object.fromEntries(Object.entries(services).filter(([, row]) => row.provider !== 'workbuddy-cli'));
+        if (Object.keys(nextServices).length !== Object.keys(services).length) {
+          await commit(settings, encrypted, nextServices, assertCurrent);
+        }
+      }),
       definitions: modelServiceDefinitions,
       get: service,
       getSaved: (id, kind) => Object.hasOwn(services, id) ? service(id, kind) : undefined,

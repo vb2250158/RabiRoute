@@ -14,6 +14,9 @@ export type ModelLibraryRow = {
   error?: string;
 };
 
+export type ApiModelLibraryRow = ModelLibraryRow & { modelId: string };
+export type CliModelLibraryRow = ModelLibraryRow & { modelCount: string };
+
 type BilingualAbility = { zh: string; en: string; zhDescription: string; enDescription: string };
 const capabilities = {
   multilingual: { zh: "多语言", en: "Multilingual", zhDescription: "同一模型支持多种语言，具体语言见模型的官方说明。", enDescription: "The same model supports multiple languages. See its documentation for the supported languages." },

@@ -6,7 +6,10 @@ import {openAssistantRuntime} from '../../../../apps/desktop-assistant/src/runti
 import {snapshotRecentSpeech} from '../../../../packages/assistant-runtime/src/speech-observation.js';
 import {openSettingsStore} from '../../../../apps/desktop-assistant/src/settings-store.mjs';
 import {createModelUsageStore} from '../../../../apps/desktop-assistant/src/model-usage-store.mjs';
+import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
 import {createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
+import {createCodexCliModel} from './codex-cli-model.mjs';
+import {discoverLocalCli} from '../../io.rabiroute.manager.video/workbenchCli.mjs';
 import {assistantServiceKinds,defaultModelServiceId,modelServiceIdField,serviceSettings} from '../../../../apps/desktop-assistant/src/model-services.mjs';
 import {createHostEndpointSession} from '../../../../apps/rabi-agent/lib/host-endpoint.mjs';
 import {createManagerClient} from '../../../../apps/rabi-agent/lib/manager-client.mjs';
@@ -31,6 +34,10 @@ const speechUsageIds=Object.freeze({
   'asr-qwen3-0.6b':'qwen3-asr/qwen3-asr-0.6b','asr-qwen3-1.7b':'qwen3-asr/qwen3-asr-1.7b',
   'asr-sensevoice-small':'sensevoice/sensevoice-small','asr-fireredasr2-aed':'fireredasr2/fireredasr2-aed'
 });
+const defaultBackgroundAsrModel=speechUsageIds['asr-fireredasr2-aed'];
+function backgroundAsrModel(value){
+  return !value||value==='fireredasr2-aed'||value==='asr-fireredasr2-aed'?defaultBackgroundAsrModel:value;
+}
 const mobileRequestId=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const mobileObservationValidators=Object.freeze({
   emotion:value=>typeof value==='string'&&/^[a-z][a-z_-]{0,31}$/i.test(value),
@@ -66,6 +73,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   try{profile={...profile,...JSON.parse(await readFile(profilePath,'utf8'))}}catch(error){if(error.code!=='ENOENT')throw Error('ASSISTANT_HOST_PROFILE_INVALID')}
   if(!validSource(profile.asrSource)||!validSource(profile.ttsSource)||typeof profile.wakeEnabled!=='boolean')throw Error('ASSISTANT_HOST_PROFILE_INVALID');
   try{hostOptions={...JSON.parse(await readFile(join(directory,'host-options.json'),'utf8')),...hostOptions}}catch(error){if(error.code!=='ENOENT')throw Error('ASSISTANT_HOST_OPTIONS_INVALID')}
+  if(!hostOptions.workbuddyCli?.node&&!hostOptions.workbuddyCli?.entry&&!process.env.ASSISTANT_WORKBUDDY_NODE&&!process.env.ASSISTANT_WORKBUDDY_CLI){
+    hostOptions={...hostOptions,workbuddyCli:{async resolveLauncher(){
+      const command=await discoverLocalCli('workbuddy');
+      if(!command)throw Error('WORKBUDDY_CLI_NOT_INSTALLED');
+      return command;
+    }}};
+  }
   const connectionDirectory=join(directory,'connection');await mkdir(connectionDirectory,{recursive:true});
   const modelUsageStore=createModelUsageStore(join(connectionDirectory,'model-usage.sqlite'));
   function recordUsage(row,usage={}) {
@@ -80,7 +94,33 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const assertCurrent=()=>{if(closed)throw Error('ASSISTANT_CLOSED');signal.throwIfAborted()};
   const assertWritable=()=>{assertCurrent();if(readOnly())throw Error('ASSISTANT_READ_ONLY')};
   let settingsOpening;
-  const connectionSettings=()=>settingsOpening??=openSettingsStore(connectionDirectory).catch(error=>{settingsOpening=undefined;throw error});
+  const connectionSettings=()=>settingsOpening??=openSettingsStore(connectionDirectory).then(async settings=>{
+    const previous=settings.modelServices.get(profile.llmServiceId||defaultModelServiceId('llm'),'llm');
+    const replacement=previous?.provider==='workbuddy-cli'&&cliModelService('cli:workbuddy:'+previous.model);
+    if(!readOnly()){
+      for(const row of settings.modelServices.list()){
+        if(row.provider!=='workbuddy-cli')continue;
+        const canonical=cliModelService('cli:workbuddy:'+row.model);
+        if(canonical)modelUsageStore.move(row,canonical);
+      }
+    }
+    if(replacement){
+      const next={...profile,llmServiceId:replacement.id};
+      if(!readOnly())await writeHostProfile(next);
+      profile=next;
+    }
+    if(!readOnly())await settings.modelServices.retireLegacyWorkBuddyServices(assertWritable);
+    return settings;
+  }).catch(error=>{settingsOpening=undefined;throw error});
+  async function writeHostProfile(value){
+    const pending=profilePath+'.'+randomUUID()+'.tmp';
+    await writeFile(pending,JSON.stringify(value),{mode:0o600});
+    assertWritable();
+    await rename(pending,profilePath);
+  }
+  function selectedModelService(settings,id,kind){
+    return (kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
+  }
   const selectedServiceId=(bound,kind)=>['asr','tts'].includes(kind)&&bound[kind+'Source']==='host'?'':bound[modelServiceIdField(kind)]||defaultModelServiceId(kind);
   const supportsResidentCapture=()=>typeof speech.speechRuntimeControl?.setAssistantResident==='function';
   const residentOwner=identity.activationId||identity.managerInstanceId;
@@ -90,7 +130,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
 
   function applyResidentCapture(enabled, bound=profile) {
     if (!supportsResidentCapture() || readOnly()) return Promise.resolve();
-    const settings={enabled,ownerId:residentOwner,model:bound.backgroundAsrModel||'fireredasr2-aed',computeDeviceId:bound.backgroundAsrDeviceId||''};
+    const settings={enabled,ownerId:residentOwner,model:backgroundAsrModel(bound.backgroundAsrModel),computeDeviceId:bound.backgroundAsrDeviceId||''};
     const result=residentFlight.then(async()=>{
       assertWritable();
       residentState={phase:enabled?'starting':'stopping'};
@@ -202,6 +242,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   async function open(){
     assertCurrent();if(runtime)return runtime;if(opening)return opening;
     opening=(async()=>{
+      const settings=await connectionSettings();
       const bound=structuredClone(profile),epoch=profileRevision;
       const role=bound.personaId?await call('manager.personas.resources.reference.read',{pathParams:{roleId:bound.personaId}}):undefined;
       const personaLabel=(await personas()).find(item=>item.id===bound.personaId)?.label||bound.personaId;
@@ -257,7 +298,6 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       };
       const ownDirectory=join(directory,'sessions',hash(bound.personaId||'default'));
       await prepareResidentPreference();
-      const settings=await connectionSettings();
       if(!settings.read().llmModel&&!bound.llmServiceId&&!settings.modelServices.getSaved(defaultModelServiceId('llm'),'llm')){
         const available=await modelCatalog({kind:'llm',provider:'workbuddy-cli',endpoint:'codebuddy://cn',workbuddyCli:hostOptions.workbuddyCli}).catch(()=>[]);
         const selected=available.find(item=>item.id===hostOptions.llmModel)||available.find(item=>item.isDefault);
@@ -267,7 +307,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       for (const kind of assistantServiceKinds) {
         const id = selectedServiceId(bound, kind);
         if (!id) continue;
-        const row = bound[modelServiceIdField(kind)] ? settings.modelServices.get(id,kind) : settings.modelServices.getSaved(id,kind);
+        const row = bound[modelServiceIdField(kind)] ? selectedModelService(settings,id,kind) : settings.modelServices.getSaved(id,kind);
         if (row) activeServices.set(kind,row);
         else if (bound[modelServiceIdField(kind)]) throw Error('MODEL_SERVICE_NOT_FOUND');
       }
@@ -288,12 +328,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         async describe(kind,endpoint,provider){
           const row=configuredService(kind,endpoint,provider);
           if(!row)return settings.credentials.describe(kind,endpoint,provider);
-          const description=settings.modelServices.describe(row.id);
+          const description=cliModelService(row.id)?{credentialMode:'official-login'}:settings.modelServices.describe(row.id);
           return {configured:Boolean(description?.configured||description?.credentialMode==='official-login'),writable:false,mode:description?.credentialMode};
         },
         async resolve(kind,endpoint,provider){
           const row=configuredService(kind,endpoint,provider);
           if(!row)return settings.credentials.resolve(kind,endpoint,provider);
+          if(cliModelService(row.id))return undefined;
           const latest=settings.modelServices.get(row.id,kind);
           if(latest?.provider!==row.provider||latest.endpoint!==row.endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
           return settings.modelServices.resolve(row.id);
@@ -397,7 +438,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           if(config.petEnabled&&presentation.responseId&&presentation.speechStatus==='ended'&&!seen.has(key)){seen.add(key);record({voice:bound.personaId,kind:'tts',id:key,text:presentation.speechText||presentation.text,time:Date.now()})}},
         async dispose(){clearPet();await Promise.allSettled([...petPending]);seen.clear()}};
       const next=await openAssistantRuntime({directory:ownDirectory,settingsStore,hostOptions,settingsOverlay:overlay,providerFactory,pet,recognitionSampleUrl,
-        createModel:options=>(createModel||createChatModel)({...options,onUsage:usage=>recordUsage(tracked('llm',options),usage)}),
+        createModel:options=>(createModel||(options.provider==='codex-cli'?createCodexCliModel:createChatModel))({...options,onUsage:usage=>recordUsage(tracked('llm',options),usage)}),
         onSearchUsage:()=>recordUsage(tracked('search',overlay(settings.read())),{}),
         dictionaryPolicy:config=>bound.asrSource==='host'?hostAsrDictionaryPolicy(models.find(item=>item.id===asrModel)):asrDictionaryPolicy(config),
         ...(bound.ttsSource==='host'?{expressionPolicy:config=>hostSpeechExpressionPolicy(ttsModels.find(item=>item.id===config.ttsModel),config)}:{}),
@@ -448,7 +489,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   async function saveHostProfile(current,patch,{forVoice=false,modelBinding=false}={}){
     if(current.conversation.activity().pending)throw Error('ASSISTANT_CONTEXT_BUSY');
     const profileFields=['personaId','asrSource','ttsSource','asrModel','ttsModel','asrDeviceId','ttsDeviceId','backgroundAsrModel','backgroundAsrDeviceId',...(modelBinding?serviceFields:[])];
-    for(const [key,value] of Object.entries(patch))if(['wakeEnabled','mobileLocalFallback'].includes(key)?typeof value!=='boolean':!profileFields.includes(key)||typeof value!=='string'||value.length>200)throw Error('ASSISTANT_HOST_PROFILE_INVALID');
+    for(const [key,value] of Object.entries(patch))if(['wakeEnabled','mobileLocalFallback'].includes(key)?typeof value!=='boolean':!profileFields.includes(key)||typeof value!=='string'||value.length>200&&!(key==='llmServiceId'&&cliModelService(value)))throw Error('ASSISTANT_HOST_PROFILE_INVALID');
     const next={...profile,...patch};
     if(!validSource(next.asrSource)||!validSource(next.ttsSource))throw Error('ASSISTANT_HOST_PROFILE_INVALID');
     if(next.personaId&&!(await personas()).some(item=>item.id===next.personaId))throw Error('ASSISTANT_PERSONA_UNAVAILABLE');
@@ -463,9 +504,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const candidate=await open();
       assertWritable();
       if(forVoice)assertVoiceReady(candidate);
-      const pending=profilePath+'.'+randomUUID()+'.tmp';
-      await writeFile(pending,JSON.stringify(profile),{mode:0o600});
-      await rename(pending,profilePath);
+      await writeHostProfile(profile);
     }catch(error){
       const candidate=runtime;
       runtime=undefined;profile=old;profileRevision++;
@@ -489,32 +528,48 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   }
   async function modelOptions(kind,group) {
     assertCurrent();
-    if (group==='api' && assistantServiceKinds.includes(kind)) {
+    let apiModels=[];
+    if ((group==='host/'||group==='api') && assistantServiceKinds.includes(kind)) {
       const settings=await connectionSettings();
       assertCurrent();
-      return settings.modelServices.list().filter(row=>row.kind===kind)
+      apiModels=settings.modelServices.list().filter(row=>row.kind===kind)
+        .filter(row=>row.provider!=='workbuddy-cli')
         .map(row=>({value:row.id,title:row.name,subtitle:row.model}));
+      if(kind==='llm'&&group==='host/'){
+        const inventory=await call('manager.video.workbench.cli-list').catch(()=>undefined);
+        assertCurrent();
+        return [...localCliModelOptions(inventory?.providers||[]),...apiModels];
+      }
+      if (group==='api'||!hostModelKinds.includes(kind)) return apiModels;
     }
     if (!hostModelKinds.includes(kind)||typeof group!=='string'||!group.startsWith('host/')||group.length>205) throw Error('MODEL_SERVICE_NOT_FOUND');
     const deviceId=group.slice(5);
     const capability=kind==='backgroundAsr'?'asr':kind;
-    const rows=await compute(deviceId,()=>speech.speechControl.models(assertCurrent));
+    let rows;
+    try {
+      rows=await compute(deviceId,()=>speech.speechControl.models(assertCurrent));
+    } catch(error) {
+      assertCurrent();
+      if (apiModels.length) return apiModels;
+      throw error;
+    }
     assertCurrent();
-    return rows.filter(row=>row.capability===capability&&row.enabled).map(row=>({
+    const deviceModels=rows.filter(row=>row.capability===capability&&row.enabled).map(row=>({
       value:hostModelRef(deviceId,row.id),title:row.name||row.id,subtitle:row.id,props:{disabled:!row.available}
     }));
+    return [...deviceModels,...apiModels];
   }
-  function chosenModelOptions(sources,services) {
+  function chosenModelOptions(sources,settings) {
     const entries={};
     for(const kind of [...assistantServiceKinds,'backgroundAsr']){
       const apiId=kind==='backgroundAsr'?'':selectedServiceId(profile,kind);
       if(apiId){
-        const service=services.find(row=>row.id===apiId&&row.kind===kind);
-        entries[kind]={group:'api',id:service?.id||'',label:service?.name||''};
+        const service=selectedModelService(settings,apiId,kind);
+        entries[kind]={group:'host/',id:service?.id||'',label:service?(cliModelService(apiId)?service.model:service.name):''};
         continue;
       }
       const deviceId=sources[kind+'DeviceId']||'';
-      const modelId=sources[kind+'Model']||(kind==='backgroundAsr'?'fireredasr2-aed':'');
+      const modelId=kind==='backgroundAsr'?backgroundAsrModel(sources.backgroundAsrModel):sources[kind+'Model']||'';
       entries[kind]={group:'host/'+deviceId,id:modelId?hostModelRef(deviceId,modelId):'',
         label:sources.models.find(row=>row.id===modelId&&row.capability===(kind==='backgroundAsr'?'asr':kind))?.name||modelId};
     }
@@ -534,7 +589,14 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         assertWritable();
         return saveHostProfile(current,{[kind+'DeviceId']:deviceId,[kind+'Model']:modelId,...(kind==='backgroundAsr'?{}:{[kind+'Source']:'host'})});
       }
-      if(!assistantServiceKinds.includes(kind)||!(await connectionSettings()).modelServices.get(id,kind))throw Error('MODEL_SERVICE_NOT_FOUND');
+      if(!assistantServiceKinds.includes(kind))throw Error('MODEL_SERVICE_NOT_FOUND');
+      const settings=await connectionSettings();
+      if(cliModelService(id)){
+        if(kind!=='llm'||!(await modelOptions(kind,'host/')).some(row=>row.value===id))throw Error('MODEL_SERVICE_NOT_FOUND');
+      }else {
+        const row=settings.modelServices.get(id,kind);
+        if(!row||row.provider==='workbuddy-cli')throw Error('MODEL_SERVICE_NOT_FOUND');
+      }
       if(id===profile[modelServiceIdField(kind)]&&selectedServiceId(profile,kind)===id)return {saved:true};
       const current=await open();
       assertWritable();
@@ -608,7 +670,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       catch { /* Local models remain selectable while the remote directory is unavailable. */ }
       assertCurrent();
       const sources=current.hostSources;
-      const modelSelections=view==='mobile'?undefined:chosenModelOptions(sources,(await connectionSettings()).modelServices.list());
+      const modelSelections=view==='mobile'?undefined:chosenModelOptions(sources,await connectionSettings());
       return {...state,hostSettings:{...sources,wake:wakeSnapshot(),lastError:lastHostError,personas:people,
         ...(modelSelections?{modelSelections}:{}),
         ...(supportsResidentCapture()&&view!=='mobile'?{residentTranscription:residentState}:{}),modelComputers,
@@ -619,13 +681,15 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async modelServices(){
       assertCurrent();
       const {modelServices}=await connectionSettings();
-      return {services:modelServices.list(),providers:modelServices.definitions()};
+      const providers=modelServices.definitions();
+      providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');
+      return {services:modelServices.list().filter(row=>row.provider!=='workbuddy-cli'),providers};
     },
     modelOptions,
     async modelUsage({kind,id,deviceId}){
       assertCurrent();
       if(deviceId===undefined){
-        const row=(await connectionSettings()).modelServices.get(id,kind);
+        const row=selectedModelService(await connectionSettings(),id,kind);
         if(!row)throw Error('MODEL_SERVICE_NOT_FOUND');
         assertCurrent();
         return {...modelUsageStore.read(row),source:'observed-calls',credits:row.provider==='workbuddy-cli'};
@@ -655,6 +719,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         assertWritable();guard();
         if(!request||typeof request!=='object'||Array.isArray(request))throw Error('MODEL_SERVICE_INVALID');
         const settings=await connectionSettings();
+        if(request.provider==='workbuddy-cli'||settings.modelServices.get(request.id)?.provider==='workbuddy-cli')throw Error('MODEL_SERVICE_PROVIDER_INVALID');
         const active=typeof request.id==='string'&&assistantServiceKinds.some(kind=>selectedServiceId(profile,kind)===request.id);
         const current=active?await open():undefined;
         if(current&&(current.conversation.activity().pending||current.host.captureState().phase!=='stopped'||mobileAsr||mobileBatch))throw Error('MODEL_SERVICE_IN_USE');

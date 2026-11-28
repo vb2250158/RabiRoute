@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { configFields, configValue, changeConfig, type ConfigField } from "./workbenchEditor";
-const props=defineProps<{kind:string;modelValue:Record<string,any>;fields?:ConfigField[]}>();
+const props=defineProps<{kind:string;modelValue:Record<string,any>;fields?:ConfigField[];exclude?:string[]}>();
 const emit=defineEmits<{"update:modelValue":[value:Record<string,any>]}>();
 const fields = computed(() => (props.fields?.length ? props.fields : (configFields[props.kind] || [])).filter(field => {
+  // Fields already rendered by the type-specific main area are not repeated here.
+  if (props.exclude?.includes(field.path)) return false;
   // The Agent picker owns the target once a CLI or an exact session is bound; a session still needs its source task.
   if (props.modelValue.cli) return !/^(agentBindingKey|target\.|source\.)/.test(field.path);
   if (props.modelValue.target?.threadId) return !/^(agentBindingKey|target\.)/.test(field.path);

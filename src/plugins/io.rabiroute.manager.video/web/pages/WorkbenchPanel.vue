@@ -42,6 +42,69 @@ const nodeIndex=computed(()=>new Map(value.value?.graph.nodes.map(node=>[node.id
 const activeNode=computed(()=>nodeIndex.value.get(selected.value));
 const creativeNode=computed(()=>activeNode.value?.kind==="agent" && typeof activeNode.value.config.textPrompt==="string");
 const activeEdge=computed(()=>value.value?.graph.edges.find(edge=>edge.id===selectedEdge.value));
+/**
+ * The panel's main area already owns these fields, so the 参数 fold shows the rest.
+ * Binding fields that the agent picker writes stay out of the fold entirely; they
+ * surface as a one-line read-only summary under 高级 instead of eight empty inputs.
+ */
+const BINDING_FIELD = /^(agentBindingKey|target\.|source\.|independentFromNodeId|briefRef\.)/;
+const mainFieldPaths = computed(() => {
+  switch (activeNode.value?.kind) {
+    case "agent": return ["agentBindingKey", "briefRef.root", "briefRef.path"];
+    case "command": return ["toolKey", "argv"];
+    case "human": return ["instructions"];
+    case "asset": return ["mediaKind", "ref.root", "ref.path"];
+    default: return [];
+  }
+});
+const parameterFieldCount = computed(() => {
+  const kind = activeNode.value?.kind;
+  if (!kind) return 0;
+  const fields = definition.value?.capabilities[kind]?.fields ?? [];
+  return fields.filter(field => !BINDING_FIELD.test(field.path) && !mainFieldPaths.value.includes(field.path)).length;
+});
+const parameterCount = computed(() => {
+  const schema = activeNode.value?.config?.parameterSchema;
+  return (parameterFieldCount.value) + (Array.isArray(schema) ? schema.length : 0);
+});
+const mainAreaLabel = computed(() => {
+  switch (activeNode.value?.kind) {
+    case "agent": return "Agent 绑定与任务书";
+    case "command": return "命令";
+    case "human": return "人工确认";
+    case "asset": return "材料";
+    default: return "生成";
+  }
+});
+/** 高级折叠里只保留可编辑的绑定字段，其余以摘要呈现。 */
+const advancedFields = computed(() => {
+  const kind = activeNode.value?.kind;
+  if (!kind) return [];
+  return (definition.value?.capabilities[kind]?.fields ?? []).filter(field =>
+    BINDING_FIELD.test(field.path) && !mainFieldPaths.value.includes(field.path)
+    && !/^(target\.|source\.|independentFromNodeId)/.test(field.path));
+});
+const bindingSummary = computed(() => {
+  const config = activeNode.value?.config;
+  if (!config) return "";
+  const parts: string[] = [];
+  if (typeof config.agentBindingKey === "string" && config.agentBindingKey) parts.push(config.agentBindingKey);
+  const threadId = config.target?.threadId;
+  parts.push(threadId ? `已绑定会话 ${String(threadId).slice(0, 12)}` : "未绑定会话");
+  const adapter = config.target?.agentAdapter;
+  if (adapter) parts.push(`适配器 ${adapter}`);
+  return parts.join(" → ");
+});
+const advancedSummary = computed(() => {
+  const config = activeNode.value?.config;
+  if (!config) return "";
+  const count = [config.timeoutMs, config.validationOnly, config.approval].filter(entry => entry !== undefined && entry !== false).length;
+  return count ? `${count} 项` : "";
+});
+const argvText = computed(() => {
+  const argv = activeNode.value?.config?.argv;
+  return Array.isArray(argv) ? argv.join("\n") : "";
+});
 const parsedNode=computed(()=>{try{const parsed=JSON.parse(editor.value);return parsed&&parsed.config&&typeof parsed.config==="object"&&!Array.isArray(parsed.config)?parsed:undefined;}catch{return undefined;}});
 watch([() => props.materialInputs, () => !!parsedNode.value && (parsedNode.value.inputs === undefined || Array.isArray(parsedNode.value.inputs))], () => {
   const node = activeNode.value, parsed = parsedNode.value;
@@ -266,7 +329,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
         <v-btn :disabled="busy || project?.defaultCanvasId === value.id" variant="text" @click="action(setDefault)">设为默认</v-btn>
         <v-btn :disabled="busy || !dirty" color="primary" @click="action(save)">保存</v-btn>
       </template>
-      <v-btn v-if="mode === 'list'" variant="text" prepend-icon="mdi-robot-outline" @click="emit('cliSettings')">Agent 设置</v-btn>
+      <v-btn v-if="mode === 'list'" variant="text" prepend-icon="mdi-cube-outline" @click="emit('cliSettings')">模型服务</v-btn>
       <v-btn v-if="mode === 'list'" :disabled="busy" variant="tonal" color="secondary" prepend-icon="mdi-plus" @click="action(create)">新建画布</v-btn>
       <v-btn v-if="mode !== 'list'" :disabled="busy" variant="text" @click="action(backToProjects)">关闭</v-btn>
     </header>
@@ -323,27 +386,104 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
     <template v-else-if="value">
       <div class="editor-layout">
         <aside v-if="mode === 'settings'" class="tool-rail"><label>画布名称<input v-model="value.name" @input="dirty=true"/></label><v-btn variant="text" size="small" @click="action(async()=>autoLayout())">排列流程节点</v-btn><label>执行目录绑定<input v-model="value.workspaceBindingKey" @input="dirty=true"/></label><details><summary>变量</summary><textarea v-model="variables" rows="6" aria-label="画布变量 JSON" @input="dirty=true"/></details><h3>添加节点</h3><div class="node-palette"><button v-for="(entry,kind) in definition?.capabilities" :key="kind" @click="action(async()=>add(String(kind)))"><span aria-hidden="true">＋</span>{{entry.label}}</button></div><details class="connection-tools"><summary>键盘连接</summary><select v-model="edgeFrom" aria-label="前置节点"><option value="">选择前置</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'out').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeTo" aria-label="后继节点"><option value="">选择后继</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'in').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeCondition" aria-label="连接条件"><option value="success">成功后</option><option value="completed">结束后</option></select><v-btn :disabled="!edgeFrom||!edgeTo" @click="action(async()=>connect())">连接</v-btn></details></aside>
-        <aside v-if="mode === 'node' && activeNode" class="inspector" :class="{'creative-inspector':creativeNode}" aria-label="节点参数">
-          <slot name="references"/>
-          <WorkbenchAgentPicker v-if="parsedNode && activeNode.kind === 'agent'" :config="parsedNode.config"
-            :model-value="agentSelectionFromConfig(parsedNode.config)"
-            @update:model-value="selection=>updateConfig(applyAgentSelection(parsedNode!.config, selection))" @settings="emit('cliSettings')"/>
-          <WorkbenchAgentChat v-if="parsedNode && activeNode.kind === 'agent'" :selection="agentSelectionFromConfig(parsedNode.config)"
-            :conversation="parsedNode.config.conversation" :multi-turn="parsedNode.config.multiTurn===true"
-            @append="text=>updateConfig({...parsedNode!.config,multiTurn:true,conversation:[...(Array.isArray(parsedNode!.config.conversation)?parsedNode!.config.conversation:[]),{role:'user',text}]})"/>
-          <template v-if="creativeNode && parsedNode">
-            <textarea class="creative-prompt" :value="parsedNode.config.textPrompt" aria-label="生成提示词" maxlength="10000" rows="4"
-              placeholder="写下你的要求…" @input="updateConfig({...parsedNode.config,textPrompt:($event.target as HTMLTextAreaElement).value})"/>
-            <div class="creative-footer">
-              <WorkbenchRunPanel :key="projectId+':'+value.id+':'+activeNode.id" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id"
-                :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false && (!!String(parsedNode.config.textPrompt ?? '').trim() || !!contentCount)"
-                :save-before-run="saveBeforeRun" :save-result="storeResult" :states="definition?.nodeStates" :run-states="definition?.runStates"/>
+        <aside v-if="mode === 'node' && activeNode" class="inspector node-panel" :class="{'creative-inspector':creativeNode}" aria-label="节点参数">
+          <!-- 主操作区：每个类型只放它最常用的动作，首屏就这一块。 -->
+          <section class="node-panel-main" :aria-label="mainAreaLabel">
+            <template v-if="activeNode.kind==='agent'">
+              <label class="node-panel-row">Agent 绑定
+                <input :value="activeNode.config.agentBindingKey ?? ''" placeholder="例如 scout" @input="updateConfig({...activeNode.config,agentBindingKey:($event.target as HTMLInputElement).value})"/>
+              </label>
+              <label class="node-panel-row">任务书路径
+                <input :value="activeNode.config.briefRef?.path ?? ''" placeholder="materials/briefs/scout.md" @input="updateConfig({...activeNode.config,briefRef:{...(activeNode.config.briefRef||{root:'canvas'}),path:($event.target as HTMLInputElement).value}})"/>
+              </label>
+            </template>
+
+            <template v-else-if="creativeNode && parsedNode">
+              <textarea class="creative-prompt" :value="parsedNode.config.textPrompt" aria-label="生成提示词" maxlength="10000" rows="4"
+                placeholder="写下你的要求…" @input="updateConfig({...parsedNode.config,textPrompt:($event.target as HTMLTextAreaElement).value})"/>
+              <div class="creative-footer">
+                <WorkbenchRunPanel :key="projectId+':'+value.id+':'+activeNode.id" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id"
+                  :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false && (!!String(parsedNode.config.textPrompt ?? '').trim() || !!contentCount)"
+                  :save-before-run="saveBeforeRun" :save-result="storeResult" :states="definition?.nodeStates" :run-states="definition?.runStates"/>
+              </div>
+            </template>
+
+            <template v-else-if="activeNode.kind==='command'">
+              <label class="node-panel-row">命令工具
+                <input :value="activeNode.config.toolKey ?? ''" @input="updateConfig({...activeNode.config,toolKey:($event.target as HTMLInputElement).value})"/>
+              </label>
+              <label class="node-panel-row">命令参数<textarea class="node-panel-argv" :value="argvText" rows="1" @input="updateConfig({...activeNode.config,argv:($event.target as HTMLTextAreaElement).value.split('\n').map(line=>line.trim()).filter(Boolean)})"/></label>
+            </template>
+
+            <template v-else-if="activeNode.kind==='human'">
+              <label class="node-panel-row">检查内容<textarea :value="activeNode.config.instructions ?? ''" rows="3" @input="updateConfig({...activeNode.config,instructions:($event.target as HTMLTextAreaElement).value})"/></label>
+              <div class="node-panel-actions"><WorkbenchRunPanel :key="projectId+':'+value.id+':'+activeNode.id" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id"
+                :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false" :save-before-run="saveBeforeRun" :save-result="storeResult"
+                :states="definition?.nodeStates" :run-states="definition?.runStates"/></div>
+            </template>
+
+            <template v-else-if="activeNode.kind==='asset'">
+              <label class="node-panel-row">材料类型
+                <select :value="activeNode.config.mediaKind ?? ''" @change="updateConfig({...activeNode.config,mediaKind:($event.target as HTMLSelectElement).value})">
+                  <option value="">选择材料类型</option><option value="text">文本</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option>
+                </select>
+              </label>
+              <label class="node-panel-row">材料相对路径
+                <input :value="activeNode.config.ref?.path ?? ''" placeholder="materials/…" @input="updateConfig({...activeNode.config,ref:{...(activeNode.config.ref||{root:'materials'}),path:($event.target as HTMLInputElement).value}})"/>
+              </label>
+            </template>
+
+            <template v-else-if="parsedNode">
+              <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields" :model-value="parsedNode.config" @update:model-value="updateConfig"/>
+            </template>
+            <p v-else class="muted">高级 JSON 无效，修正后可使用表单。</p>
+          </section>
+
+          <!-- 三个折叠项：参数、输入材料与产物、高级。默认全部收起。 -->
+          <details class="node-panel-fold">
+            <summary>参数<span class="node-panel-count">{{ parameterCount }}</span></summary>
+            <WorkbenchNodeFields v-if="parsedNode && parameterFieldCount" :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields"
+              :model-value="parsedNode.config" :exclude="mainFieldPaths" @update:model-value="updateConfig"/>
+            <p v-if="parsedNode && !parameterFieldCount" class="node-panel-empty">该节点没有额外参数。</p>
+          </details>
+
+          <details class="node-panel-fold">
+            <summary>输入材料 · 产物<span class="node-panel-count">{{ (parsedNode?.inputs?.length||0) }} · {{ (parsedNode?.requirements?.length||0) }}</span></summary>
+            <div v-if="parsedNode" class="node-panel-material">
+              <div class="node-panel-sub">输入材料</div>
+              <div v-for="(input,index) in parsedNode.inputs||[]" :key="'in'+index" class="requirement-row">
+                <template v-if="input.producerNodeId"><label>前置节点<select :value="input.producerNodeId" @change="updateRows('inputs',index,'producerNodeId',($event.target as HTMLSelectElement).value)"><option v-for="node in value.graph.nodes.filter(node=>node.id!==selected)" :key="node.id" :value="node.id">{{node.title}}</option></select></label><label>产物名称<input :value="input.artifactKey" @input="updateRows('inputs',index,'artifactKey',($event.target as HTMLInputElement).value)"/></label></template>
+                <template v-else><label>位置<select :value="input.ref?.root" @change="updateRef(index,'root',($event.target as HTMLSelectElement).value)"><option v-for="root in ['canvas','materials','output','runtime']" :key="root">{{root}}</option></select></label><label>相对路径<input :value="input.ref?.path" @input="updateRef(index,'path',($event.target as HTMLInputElement).value)"/></label></template>
+                <button class="text-danger" @click="removeRow('inputs',index)">移除输入</button>
+              </div>
+              <button class="add-row" @click="addRow('inputs')">＋ 添加材料输入</button>
+              <div class="node-panel-sub">产物检查</div>
+              <div v-for="(item,index) in parsedNode.requirements||[]" :key="'out'+index" class="requirement-row">
+                <label>产物名称<input :value="item.key" @input="updateRows('requirements',index,'key',($event.target as HTMLInputElement).value)"/></label><label>位置<select :value="item.root" @change="updateRows('requirements',index,'root',($event.target as HTMLSelectElement).value)"><option v-for="root in ['output','canvas','materials','runtime']" :key="root">{{root}}</option></select></label><label>相对路径<input :value="item.path" @input="updateRows('requirements',index,'path',($event.target as HTMLInputElement).value)"/></label><label>检查方式<select :value="item.freshness" @change="updateRows('requirements',index,'freshness',($event.target as HTMLSelectElement).value)"><option value="produced">本次生成</option><option value="validated">本次核验</option><option value="reused">复用原产物</option></select></label>
+                <button class="text-danger" @click="removeRow('requirements',index)">移除检查</button>
+              </div>
+              <button class="add-row" @click="addRow('requirements')">＋ 添加产物检查</button>
             </div>
-          </template>
-          <component :is="creativeNode ? 'details' : 'div'" class="node-details">
-            <summary v-if="creativeNode">节点设置</summary>
-            <label>节点名称<input v-model="activeNode.title" @input="dirty=true"/></label><div class="node-flags"><label><input :checked="activeNode.enabled!==false" type="checkbox" @change="activeNode.enabled=($event.target as HTMLInputElement).checked;dirty=true"/>启用</label></div><WorkbenchNodeFields v-if="parsedNode" :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields" :model-value="parsedNode.config" @update:model-value="updateConfig"/><p v-else class="muted">高级 JSON 无效，修正后可使用表单。</p><details v-if="parsedNode" class="artifact-form"><summary>输入材料（{{parsedNode.inputs?.length||0}}）</summary><div v-for="(input,index) in parsedNode.inputs||[]" :key="index" class="requirement-row"><template v-if="input.producerNodeId"><label>前置节点<select :value="input.producerNodeId" @change="updateRows('inputs',index,'producerNodeId',($event.target as HTMLSelectElement).value)"><option v-for="node in value.graph.nodes.filter(node=>node.id!==selected)" :key="node.id" :value="node.id">{{node.title}}</option></select></label><label>产物名称<input :value="input.artifactKey" @input="updateRows('inputs',index,'artifactKey',($event.target as HTMLInputElement).value)"/></label></template><template v-else><label>位置<select :value="input.ref?.root" @change="updateRef(index,'root',($event.target as HTMLSelectElement).value)"><option v-for="root in ['canvas','materials','output','runtime']" :key="root">{{root}}</option></select></label><label>相对路径<input :value="input.ref?.path" @input="updateRef(index,'path',($event.target as HTMLInputElement).value)"/></label></template><button class="text-danger" @click="removeRow('inputs',index)">移除输入</button></div><button class="add-row" @click="addRow('inputs')">＋ 添加材料输入</button></details><details v-if="parsedNode" class="artifact-form"><summary>产物检查（{{parsedNode.requirements?.length||0}}）</summary><div v-for="(item,index) in parsedNode.requirements||[]" :key="index" class="requirement-row"><label>产物名称<input :value="item.key" @input="updateRows('requirements',index,'key',($event.target as HTMLInputElement).value)"/></label><label>位置<select :value="item.root" @change="updateRows('requirements',index,'root',($event.target as HTMLSelectElement).value)"><option v-for="root in ['output','canvas','materials','runtime']" :key="root">{{root}}</option></select></label><label>相对路径<input :value="item.path" @input="updateRows('requirements',index,'path',($event.target as HTMLInputElement).value)"/></label><label>检查方式<select :value="item.freshness" @change="updateRows('requirements',index,'freshness',($event.target as HTMLSelectElement).value)"><option value="produced">本次生成</option><option value="validated">本次核验</option><option value="reused">复用原产物</option></select></label><button class="text-danger" @click="removeRow('requirements',index)">移除检查</button></div><button class="add-row" @click="addRow('requirements')">＋ 添加产物检查</button></details><details :open="showAdvanced" class="advanced-editor"><summary @click="showAdvanced=!showAdvanced">自由参数（JSON）</summary><label>自由参数、输入与产物要求<textarea v-model="editor" rows="16" spellcheck="false" @input="dirty=true"/></label></details><v-btn size="small" variant="tonal" @click="action(save)">保存参数</v-btn><v-btn size="small" color="error" variant="text" @click="action(async()=>{remove(); await save();})">移除节点</v-btn>
-          </component>
+          </details>
+
+          <details class="node-panel-fold">
+            <summary>高级<span class="node-panel-count">{{ advancedSummary }}</span></summary>
+            <div v-if="parsedNode" class="node-panel-advanced">
+              <p v-if="bindingSummary" class="node-panel-binding">{{ bindingSummary }}</p>
+              <WorkbenchAgentPicker v-if="activeNode.kind === 'agent'" :config="parsedNode.config"
+                :model-value="agentSelectionFromConfig(parsedNode.config)"
+                @update:model-value="selection=>updateConfig(applyAgentSelection(parsedNode!.config, selection))" @settings="emit('cliSettings')"/>
+              <WorkbenchNodeFields :kind="activeNode.kind" :fields="advancedFields" :model-value="parsedNode.config" @update:model-value="updateConfig"/>
+              <label class="node-flags"><input :checked="activeNode.enabled!==false" type="checkbox" @change="activeNode.enabled=($event.target as HTMLInputElement).checked;dirty=true"/>启用</label>
+              <details class="advanced-editor"><summary>自由参数（JSON）</summary><label>自由参数、输入与产物要求<textarea v-model="editor" rows="12" spellcheck="false" @input="dirty=true"/></label></details>
+            </div>
+          </details>
+
+          <!-- 底栏固定：移除弱化在左，保存为主在右。 -->
+          <footer class="node-panel-foot">
+            <button type="button" class="node-panel-remove" :disabled="busy" @click="action(async()=>{remove(); await save();})">移除节点</button>
+            <v-btn size="small" color="primary" variant="flat" :disabled="busy" @click="action(save)">保存</v-btn>
+          </footer>
         </aside>
       </div><div v-if="mode === 'settings' && activeEdge" class="edge-inspector"><strong>{{nodeIndex.get(activeEdge.from)?.title}} → {{nodeIndex.get(activeEdge.to)?.title}}</strong><label>触发条件<select v-model="activeEdge.condition" @change="if(activeEdge.condition!=='completed')delete activeEdge.allowSkip;dirty=true"><option value="success">前置成功后</option><option value="completed">前置结束后</option></select></label><label v-if="activeEdge.condition==='completed'&&nodeIndex.get(activeEdge.from)?.optional"><input v-model="activeEdge.allowSkip" type="checkbox" @change="dirty=true"/>允许前置跳过</label><button class="text-danger" @click="removeEdge(activeEdge.id)">移除连接</button></div>
       <section v-if="mode === 'run'" aria-label="画布运行">
@@ -381,4 +521,33 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
 .draft-notice-head small { color:var(--rr-muted, var(--wb-muted)); font-size:12px; }
 .draft-notice-actions { display:flex; align-items:center; gap:4px; margin-left:auto; }
 .draft-changes { margin:0; padding-left:18px; color:var(--rr-muted, var(--wb-muted)); font-size:12px; display:grid; gap:2px; }
+
+/* ===== 节点参数面板：标题行 → 主操作区 → 折叠项 → 固定底栏 ===== */
+.node-panel { display:flex; flex-direction:column; gap:0; padding:0; height:auto; max-height:100%; }
+.node-panel-main { display:grid; gap:5px; padding:8px 14px 9px; flex:0 0 auto; }
+.node-panel-row { display:block; font-size:11px; color:var(--rr-muted, var(--wb-muted)); line-height:1.35; }
+.node-panel-row > input, .node-panel-row > select, .node-panel-row > textarea { display:block; width:100%; margin-top:3px; padding:5px 8px; font-size:12.5px; border-radius:7px; }
+.node-panel-argv { font-family:Consolas,monospace; font-size:12px; line-height:1.5; resize:vertical; }
+.node-panel-actions { display:flex; justify-content:flex-end; gap:8px; }
+.node-panel-fold { border-top:1px solid var(--rr-border, var(--wb-border)); flex:0 0 auto; }
+.node-panel-fold > summary { display:flex; align-items:center; gap:8px; padding:7px 14px; font-size:11px; font-weight:600; color:var(--rr-muted, var(--wb-muted)); cursor:pointer; list-style:none; }
+.node-panel-fold > summary::-webkit-details-marker { display:none; }
+.node-panel-fold > summary::before { content:"▸"; font-size:9px; color:var(--rr-muted-faint, var(--wb-muted)); transition:transform 120ms ease; }
+.node-panel-fold[open] > summary::before { transform:rotate(90deg); }
+.node-panel-fold > summary:hover { color:var(--rr-text, var(--wb-text)); }
+.node-panel-count { margin-left:auto; font-weight:400; color:var(--rr-muted-faint, var(--wb-muted)); font-variant-numeric:tabular-nums; }
+.node-panel-fold > :not(summary) { padding:0 14px 12px; }
+.node-panel-sub { font-size:10.5px; font-weight:600; color:var(--rr-muted, var(--wb-muted)); margin:10px 0 6px; letter-spacing:.03em; }
+.node-panel-sub:first-child { margin-top:0; }
+.node-panel-material { display:block; }
+.node-panel-empty { margin:0; padding:0 14px 12px; font-size:12px; color:var(--rr-muted-faint, var(--wb-muted)); }
+.node-panel-binding { margin:0 0 10px; padding:7px 9px; border-radius:7px; background:var(--rr-subtle, #1d2630); font-size:11.5px; color:var(--rr-muted, var(--wb-muted)); font-family:Consolas,monospace; overflow-wrap:anywhere; }
+.node-panel-advanced { display:grid; gap:8px; }
+.node-panel-foot { position:sticky; bottom:0; display:flex; align-items:center; gap:8px; margin-top:auto; padding:8px 14px; border-top:1px solid var(--rr-border, var(--wb-border)); background:var(--rr-surface, var(--wb-bg)); z-index:2; }
+.node-panel-remove { margin-right:auto; border:0; background:none; padding:5px 2px; font:inherit; font-size:12px; color:var(--rr-muted, var(--wb-muted)); cursor:pointer; }
+.node-panel-remove:hover { color:var(--rr-danger, #f85149); text-decoration:underline; }
+.node-panel-remove:disabled { opacity:.5; cursor:default; }
+/* 折叠区里的字段沿用 WorkbenchNodeFields 的排版，但收窄间距避免又长回去。 */
+.node-panel .node-fields label { margin:9px 0; }
+.node-panel .node-fields input, .node-panel .node-fields textarea, .node-panel .node-fields select { padding:7px 9px; font-size:12.5px; }
 </style>

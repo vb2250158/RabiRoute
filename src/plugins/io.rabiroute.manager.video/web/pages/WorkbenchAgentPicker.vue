@@ -109,7 +109,7 @@ function chooseSession(id: string) {
     <p v-if="sessionsError" class="hint error">{{ sessionsError }}</p>
     <p v-else-if="workbenchAgentCatalog.error" class="hint">{{ workbenchAgentCatalog.error }}</p>
     <p v-else-if="selected?.kind === 'session' && boundSession" class="hint ok">{{ boundSession.deviceName || '本机' }} · {{ selected.label }} · 已绑定会话</p>
-    <button v-if="!workbenchAgentLoading && !groups.length" class="manage" type="button" @click="emit('settings')">打开 Agent 设置</button>
+    <button v-if="!workbenchAgentLoading && (!groups.length || selected?.disabled)" class="manage" type="button" @click="emit('settings')">打开模型服务</button>
   </div>
 </template>
 

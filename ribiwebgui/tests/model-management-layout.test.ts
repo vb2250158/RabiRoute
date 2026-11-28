@@ -6,11 +6,14 @@ test("model management renders the catalog as a table instead of cards", () => {
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
 
   const table = fs.readFileSync(new URL("../src/components/ModelLibraryTable.vue", import.meta.url), "utf8");
-  assert.match(source, /<ModelLibraryTable v-else :rows="speechRows" :labels="copy" :loading="loading">/);
+  assert.match(source, /<ModelLibraryTable v-else[^>]*:api-rows="apiRows"[^>]*@api-details="editApiModel"/);
   assert.match(table, /<table class="model-table">/);
   assert.match(table, /<th scope="col" class="model-column">\{\{ labels\.model \}\}<\/th>/);
-  assert.match(table, /<template v-for="row in rows" :key="row\.id">/);
-  assert.match(table, /<td colspan="6">/);
+  assert.match(table, /<template v-for="\{ type, row \} in entries"/);
+  assert.match(table, /<td colspan="7">/);
+  assert.ok(table.indexOf("props.apiRows ?? []") > table.indexOf("props.rows.map"));
+  assert.deepEqual(table.match(/v-for="ability in row\.abilities"/g), ['v-for="ability in row.abilities"']);
+  assert.match(table, /模型类型/);
   assert.doesNotMatch(source, /class="model-grid"|class="model-card app-card"/);
 });
 
@@ -38,7 +41,7 @@ test("model requirements do not claim an isolated environment is missing", () =>
   assert.match(source, /!model\.downloaded/);
 });
 
-test("catalog defaults to TTS and searches only the selected one of three capabilities", () => {
+test("catalog defaults to TTS and scopes search to the selected capability", () => {
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
 
   assert.match(source, /tab === "asr".*\? tab : "tts"/);
@@ -47,7 +50,7 @@ test("catalog defaults to TTS and searches only the selected one of three capabi
   assert.doesNotMatch(source, /"all"|copy\.value\.all|all: "全部"/);
   const items = source.match(/const capabilityItems = computed<[^\n]+>\(\(\) => \[([\s\S]*?)\]\);/);
   assert.ok(items);
-  assert.deepEqual([...items[1].matchAll(/value: "([^"]+)"/g)].map(match => match[1]), ["tts", "asr", "speaker", "image", "video"]);
+  assert.deepEqual([...items[1].matchAll(/value: "([^"]+)"/g)].map(match => match[1]), ["llm", "tts", "asr", "speaker", "image", "video", "search"]);
 });
 
 test("directory editing is collapsed, local-only and saved through the Manager", () => {

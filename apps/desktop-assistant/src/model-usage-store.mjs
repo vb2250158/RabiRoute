@@ -25,6 +25,23 @@ export function createModelUsageStore(file) {
   }
 
   return {
+    move(previous, current) {
+      const from = usageKey(previous), to = usageKey(current);
+      if (from === to) return;
+      const database = connect(false);
+      if (!database) return;
+      database.exec('BEGIN IMMEDIATE');
+      try {
+        database.prepare(`INSERT INTO usage_fields
+          SELECT ?,field,total,measured FROM usage_fields WHERE service=?
+          ON CONFLICT(service,field) DO UPDATE SET total=total+excluded.total, measured=measured+excluded.measured`).run(to, from);
+        database.prepare('DELETE FROM usage_fields WHERE service=?').run(from);
+        database.exec('COMMIT');
+      } catch (error) {
+        database.exec('ROLLBACK');
+        throw error;
+      }
+    },
     record(service, sample = {}) {
       const key = usageKey(service);
       const database = connect(true);

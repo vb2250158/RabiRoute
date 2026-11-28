@@ -47,6 +47,21 @@ test('official template failure is classified as installation failure rather tha
  await assert.rejects(runWorkBuddyCli({prompt:'test',model:'fixture',spawnProcess,executable:{node:process.execPath,entry:'fixture'}}),/WORKBUDDY_CLI_INSTALL_INVALID/);
 });
 
+test('structured WorkBuddy authentication failure reaches connection tests without raw account details',async()=>{
+  for(const [status,exitCode,expected] of [[401,0,'WORKBUDDY_LOGIN_REQUIRED'],[401,1,'WORKBUDDY_LOGIN_REQUIRED'],[500,0,'WORKBUDDY_REPLY_FAILED']]){
+    const spawnProcess=()=>{
+      const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();
+      child.stdin.on('finish',()=>queueMicrotask(()=>{
+        child.stdout.write(JSON.stringify({type:'result',subtype:'error_during_execution',is_error:true,
+          errors_info:[{status,category:'fixture',details:{message:'Private diagnostic text'}}]})+'\n');
+        child.emit('close',exitCode,null);
+      }));
+      return child;
+    };
+    await assert.rejects(runWorkBuddyCli({prompt:'fixture',model:'fixture',spawnProcess,executable:{node:process.execPath,entry:'fixture'}}),{message:expected});
+  }
+});
+
 test('cancelling an owned text-only CLI stops it and waits for observed exit',{timeout:5000},async()=>{
  const controller=new AbortController();let killed=false,child;const spawnProcess=()=>{child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();child.kill=()=>{killed=true;queueMicrotask(()=>child.emit('close',null,'SIGTERM'));return true};queueMicrotask(()=>controller.abort());return child};
  const work=runWorkBuddyCli({prompt:'test',model:'fixture',signal:controller.signal,spawnProcess,executable:{node:process.execPath,entry:'fixture'}});

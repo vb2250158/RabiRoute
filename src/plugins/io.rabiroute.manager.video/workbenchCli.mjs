@@ -44,7 +44,7 @@ function executablePaths(name, windows) {
   return search.map(root => path.join(root, windows ? `${name}.exe` : name));
 }
 
-async function discover(id) {
+export async function discoverLocalCli(id) {
   const windows = process.platform === "win32";
   if (id === "codex") {
     const arch = process.arch === "arm64" ? "arm64" : "x64";
@@ -107,7 +107,7 @@ async function workbuddyPanelKey(legacyTools) {
 }
 
 async function inspectCli(id, validateExecutable) {
-  const command = await discover(id);
+  const command = await discoverLocalCli(id);
   const provider = { id, ...providers[id], installed: Boolean(command), ready: false, models: [] };
   if (!command) return { provider };
   try {
@@ -130,20 +130,19 @@ async function inspectCli(id, validateExecutable) {
 }
 
 export function createWorkbenchCliCatalog({ validateExecutable } = {}) {
-  let pending, expiresAt = 0, scanning = false;
+  let pending, scanning = false;
   const load = refresh => {
-    if (pending && (scanning || !refresh && expiresAt > Date.now())) return pending;
+    if (pending && (scanning || !refresh)) return pending;
     scanning = true;
-    expiresAt = Date.now() + 15_000;
     pending = Promise.all(Object.keys(providers).map(id => inspectCli(id, validateExecutable))).finally(() => { scanning = false; });
-    pending.catch(() => { expiresAt = 0; });
+    pending.catch(() => { pending = undefined; });
     return pending;
   };
   return {
     async list(refresh = false) { return { providers: (await load(refresh)).map(item => item.provider) }; },
     async resolve(selection, cwd, output, options = {}) {
       const selected = (await load()).find(item => item.provider.id === selection.provider);
-      if (!selected?.command || !selected.provider.ready) throw new Error("所选 Agent 未安装或无法启动。请在工作台的 Agent 设置中检查。");
+      if (!selected?.command || !selected.provider.ready) throw new Error("所选 Agent 未安装或无法启动。请在模型服务中重新检测。");
       const model = selection.model;
       const legacyPanelAuth = selection.provider === "workbuddy" && options.legacyPanelAuth === true;
       if (model && (!modelId.test(model) || !selected.provider.models.some(item => item.id === model || legacyPanelAuth && item.id === `custom-local:${model}`)))
@@ -160,6 +159,18 @@ export function createWorkbenchCliCatalog({ validateExecutable } = {}) {
         argv.push("exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "workspace-write", "--cd", cwd);
         if (output && output !== cwd) argv.push("--add-dir", output);
         if (model) argv.push("--model", model);
+        // A workflow node never uses MCP servers. The user's config can list ones that
+        // need credentials this process cannot provide, and every failed handshake
+        // blocks for its own timeout — enough of them made codex abort the whole turn
+        // long before the task finished. Clearing the list keeps the turn bounded.
+        argv.push("-c", "mcp_servers={}");
+        // The configured providers prefer WebSockets. When that socket cannot be
+        // reached, codex falls back to HTTPS and then treats the dropped stream as the
+        // end of the turn, exiting before the answer lands. Plain HTTPS is reliable
+        // here, so the workflow turns the preference off for its own run.
+        for (const provider of ["custom", "cc-switch-official"]) {
+          argv.push("-c", `model_providers.${provider}.supports_websockets=false`);
+        }
         argv.push("-");
       } else {
         const tools = "Read,Write,Edit,Glob,Grep,WebFetch,WebSearch" + (options.allowShell === true ? ",Bash" : "");

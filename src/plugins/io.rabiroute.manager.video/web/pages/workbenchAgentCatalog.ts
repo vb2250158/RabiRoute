@@ -6,19 +6,11 @@ import { isAgentThreadCapableAdapter } from "@shared/agentAdapterCapabilities";
 import { agentInstanceDisplayName, normalizeAgentInstanceBinding, type AgentInstance, type AgentInstanceBinding } from "@shared/agentInstance";
 import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor } from "../../../../../ribiwebgui/src/agentSessionHistory";
 import { readAgentInstanceDirectory, type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
+import { readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 
 const detectionError = "暂时无法检测本机 Agent。";
 const directoryError = "无法读取已接入的 Agent 会话。";
-
-export type WorkbenchCliProvider = {
-  id: string;
-  label: string;
-  installUrl: string;
-  installed: boolean;
-  ready?: boolean;
-  models: { id: string; label: string }[];
-};
 
 /** Node identity for one selectable Agent: a local CLI or an existing Agent session. */
 export type WorkbenchAgentSelection =
@@ -55,13 +47,13 @@ export const groupLabels: Record<WorkbenchAgentGroup, string> = {
   remote: "其他电脑",
 };
 
-export const workbenchCliProviders = ref<WorkbenchCliProvider[]>([]);
+export const workbenchCliProviders = ref<LocalCliProvider[]>([]);
 export const workbenchAgentCatalog = ref<WorkbenchAgentCatalog>({ entries: [], diagnostics: [], error: "" });
 export const workbenchAgentLoading = ref(false);
 let workbenchAgentPending: Promise<void> | undefined;
 let catalogLoaded = false;
 
-function cliEntry(provider: WorkbenchCliProvider): WorkbenchAgentEntry {
+function cliEntry(provider: LocalCliProvider): WorkbenchAgentEntry {
   const unavailable = !provider.installed ? "（未安装）" : !provider.ready ? "（需检查）" : "";
   return {
     key: `cli:${provider.id}`,
@@ -123,16 +115,13 @@ export function workbenchAgentGroups(entries: readonly WorkbenchAgentEntry[]): {
 }
 
 /** One read per source; a CLI failure never removes the connected sessions of another computer. */
-export async function loadWorkbenchAgentCatalog(refresh = false): Promise<void> {
+export async function loadWorkbenchAgentCatalog(refresh = false, readLatest = false): Promise<void> {
   if (workbenchAgentPending) return workbenchAgentPending;
-  if (catalogLoaded && !refresh) return;
+  if (catalogLoaded && !refresh && !readLatest) return;
   workbenchAgentLoading.value = true;
   workbenchAgentPending = (async () => {
     const [cli, directory] = await Promise.allSettled([
-      fetch(`/api/video/v2/cli${refresh ? "?refresh=1" : ""}`, { cache: "no-store" }).then(async response => {
-        if (!response.ok) throw new Error(detectionError);
-        return (await response.json()).providers as WorkbenchCliProvider[];
-      }),
+      readLocalCliProviders(refresh, readLatest),
       readAccessDirectory(),
     ]);
     const providers = cli.status === "fulfilled" ? cli.value : [];

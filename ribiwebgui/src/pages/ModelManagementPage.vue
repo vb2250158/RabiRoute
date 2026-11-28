@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { userFacingError } from "../userFacingError";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type {
   SpeechManagedModel,
@@ -13,6 +13,7 @@ import { managerEventSource } from "../managerApi";
 import { useI18n } from "../i18n/index";
 import ModelLibraryTable from "../components/ModelLibraryTable.vue";
 import ApiModelServices from "../components/ApiModelServices.vue";
+import LocalCliCatalog from "../components/LocalCliCatalog.vue";
 import PeerServerSelect from "../components/PeerServerSelect.vue";
 import { speechControlClient } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
 import { speechLibraryAbilities, type ModelLibraryRow } from "../components/modelLibraryPresentation";
@@ -36,8 +37,9 @@ const capability = computed<CapabilityFilter>(() => {
   return tab === "asr" || tab === "speaker" || tab === "image" || tab === "video" || tab === "llm" || tab === "search" ? tab : "tts";
 });
 const mediaKind = computed(() => capability.value === "image" || capability.value === "video" ? capability.value : undefined);
+const hasDeviceModels = computed(() => capability.value !== "llm" && capability.value !== "search");
 function selectCapability(tab: CapabilityFilter) {
-  void router.replace({ query: { ...route.query, tab } });
+  void router.replace({ query: { ...route.query, tab, section: undefined } });
 }
 function openSettings(open: boolean) {
   const location = { query: { ...route.query, settings: open ? "1" : undefined, section: undefined } };
@@ -328,13 +330,17 @@ function connectEvents(): void {
   managerEvents.addEventListener("speech_model_management_changed", () => void loadSnapshot());
 }
 
-onMounted(async () => {
-  void loadDirectorySettings();
-  await loadSnapshot();
+watch(settings, enabled => { if (enabled) void loadDirectorySettings(); }, { immediate: true });
+watch(() => settings.value || ["tts", "asr", "speaker"].includes(capability.value), (needsSpeech, _previous, cleanup) => {
+  if (!needsSpeech) return;
+  void loadSnapshot();
   connectEvents();
-});
-
-onBeforeUnmount(() => managerEvents?.close());
+  cleanup(() => {
+    managerEvents?.close();
+    managerEvents = null;
+    loadVersion++;
+  });
+}, { immediate: true });
 </script>
 
 <template>
@@ -460,27 +466,38 @@ onBeforeUnmount(() => managerEvents?.close());
           :title="settingsLabel" :aria-label="settingsLabel" @click="openSettings(true)" />
       </div>
 
-      <ApiModelServices :kind="capability" :search="search ?? ''" />
-      <div v-if="capability !== 'llm' && capability !== 'search'" class="local-model-header">
-        <h3 class="local-model-heading">{{ isEnglish ? "Local models" : "本地模型" }}</h3>
-        <PeerServerSelect :model-value="deviceId" @changed="selectModelDevice" />
-      </div>
-      <v-alert v-if="!mediaKind && remoteSpeechError" type="error" variant="tonal" density="compact">{{ remoteSpeechError }}</v-alert>
-      <WorkbenchModels v-if="mediaKind" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''" />
-      <ModelLibraryTable v-else-if="capability !== 'llm' && capability !== 'search'" :rows="speechRows" :labels="copy" :loading="loading || remoteSpeechLoading" :usage-kind="capability" :device-id="deviceId">
-        <template #action="{ row: { model } }">
-          <v-tooltip v-if="model && !model.downloaded" :text="!snapshot?.dependenciesInstalled ? copy.prepareFirst : ''" location="top">
-            <template #activator="{ props }">
-              <span v-bind="props">
-                <v-btn color="primary" variant="tonal" size="small" prepend-icon="mdi-download"
-                  :loading="model.status === 'downloading'" :disabled="modelActionDisabled(model)" @click="installModel(model)">
-                  {{ model.status === 'downloading' ? copy.downloading : copy.download }}
-                </v-btn>
-              </span>
-            </template>
-          </v-tooltip>
+      <ApiModelServices :kind="capability" :search="search ?? ''" :device-id="hasDeviceModels ? deviceId : ''">
+        <template #toolbar>
+          <PeerServerSelect v-if="hasDeviceModels" class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
         </template>
-      </ModelLibraryTable>
+        <template #default="{ apiRows, apiLoading, editApiModel }">
+          <v-alert v-if="!mediaKind && remoteSpeechError" type="error" variant="tonal" density="compact">{{ remoteSpeechError }}</v-alert>
+          <WorkbenchModels v-if="mediaKind" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''"
+            :api-rows="apiRows" :api-loading="apiLoading" @api-details="editApiModel" />
+          <LocalCliCatalog v-else-if="capability === 'llm'" :focus-on-open="route.query.section === 'local-cli'" :search="search ?? ''">
+            <template #default="{ rows, loading: cliLoading, details }">
+              <ModelLibraryTable :rows="[]" :cli-rows="rows" :api-rows="apiRows" :labels="copy"
+                :loading="apiLoading || cliLoading" usage-kind="llm" @api-details="editApiModel" @cli-details="details" />
+            </template>
+          </LocalCliCatalog>
+          <ModelLibraryTable v-else :rows="hasDeviceModels ? speechRows : []" :api-rows="apiRows" :labels="copy"
+            :loading="apiLoading || (hasDeviceModels && (loading || remoteSpeechLoading))" :usage-kind="capability" :device-id="deviceId"
+            @api-details="editApiModel">
+            <template #action="{ row: { model } }">
+              <v-tooltip v-if="model && !model.downloaded" :text="!snapshot?.dependenciesInstalled ? copy.prepareFirst : ''" location="top">
+                <template #activator="{ props }">
+                  <span v-bind="props">
+                    <v-btn color="primary" variant="tonal" size="small" prepend-icon="mdi-download"
+                      :loading="model.status === 'downloading'" :disabled="modelActionDisabled(model)" @click="installModel(model)">
+                      {{ model.status === 'downloading' ? copy.downloading : copy.download }}
+                    </v-btn>
+                  </span>
+                </template>
+              </v-tooltip>
+            </template>
+          </ModelLibraryTable>
+        </template>
+      </ApiModelServices>
     </section>
     <v-expansion-panels v-if="settings" :model-value="speechDiagnosticsOpen ? 'diagnostics' : undefined"
       @update:model-value="setSpeechDiagnostics($event === 'diagnostics')">
@@ -504,8 +521,7 @@ onBeforeUnmount(() => managerEvents?.close());
   gap: 12px;
   color: var(--rr-text);
 }
-.local-model-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-.local-model-heading { margin: 0; font-size: 16px; }
+.library-device { flex: 1 1 15rem; max-width: 20rem; margin-inline-end: auto; }
 
 .environment-bar, .job-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); }
 .environment-bar > strong { color: var(--model-ink); }

@@ -49,16 +49,27 @@ function environment() {
   return values;
 }
 
+function resultError(message) {
+  const errors=Array.isArray(message.errors_info)?message.errors_info:[];
+  if(errors.some(error=>Number(error?.status)===401||
+    /^(?:unauthorized|authentication_error|invalid_token|login_required)$/i.test(error?.code||''))) {
+    return 'WORKBUDDY_LOGIN_REQUIRED';
+  }
+  return 'WORKBUDDY_REPLY_FAILED';
+}
+
 /** One owned CLI operation. Output is projected to text/models, never account payloads. */
 async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, onText = () => {}, onUsage,
   timeoutMs = 120000, spawnProcess = spawn, executable, directory, cli, nativeWebSearch = false }) {
   if (outstanding.size) throw Error('WORKBUDDY_CLI_EXIT_UNCONFIRMED');
   signal?.throwIfAborted();
-  const { node, entry } = executable || await resolveWorkBuddyCli(cli);
+  const command = executable || (cli?.resolveLauncher ? await cli.resolveLauncher() : await resolveWorkBuddyCli(cli));
+  const node = command.executable || command.node;
+  const prefix = command.prefix || [command.entry];
   const work = directory || join(tmpdir(), 'rabi-assistant-workbuddy');
   await mkdir(work, { recursive: true });
   const temporary = await mkdtemp(join(tmpdir(), 'rabi-workbuddy-prompt-'));
-  const args = [entry, '--print', '--output-format', 'stream-json', '--verbose',
+  const args = [...prefix, '--print', '--output-format', 'stream-json', '--verbose',
     '--setting-sources', '', '--permission-mode', 'dontAsk', '--tools', nativeWebSearch ? 'WebSearch' : '',
     '--strict-mcp-config', '--no-session-persistence'];
   if(nativeWebSearch)args.push('--allowedTools','WebSearch','--max-turns','3');
@@ -133,12 +144,15 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
       }
       if (message.type === 'result') {
         // The final per-turn receipt is cumulative. Do not add intermediate usage events.
-        result = { success: message.subtype === 'success' && message.is_error === false,
+        const success=message.subtype==='success'&&message.is_error===false;
+        result = { success, error:success?undefined:resultError(message),
           text: typeof message.result === 'string' ? message.result : '', usage: onUsage ? workBuddyUsage(message,model) : undefined };
       }
     };
     try {
-      child = spawnProcess(node, args, { cwd: work, env: environment(), windowsHide: true,
+      const env = environment();
+      if (command.bundled) env.CODEBUDDY_FORCE_LITE_WB_BUNDLE = '1';
+      child = spawnProcess(node, args, { cwd: work, env, windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'] });
       outstanding.add(child);
       child.stdin.on('error', () => fail(Error('WORKBUDDY_INPUT_FAILED')));
@@ -164,14 +178,14 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
         clearTimeout(timer); clearTimeout(cancelTimer);
         signal?.removeEventListener('abort', cancel);
         if (failure) { reject(failure); return; }
-        if (code !== 0 || exitSignal) { reject(Error('WORKBUDDY_CLI_FAILED')); return; }
+        if (code !== 0 || exitSignal) { reject(Error(result?.error==='WORKBUDDY_LOGIN_REQUIRED'?result.error:'WORKBUDDY_CLI_FAILED')); return; }
         if (catalog) {
           if (!models?.length) reject(Error('WORKBUDDY_CATALOG_EMPTY'));
           else resolve(models);
           return;
         }
         if (result?.success || (result?.usage && Object.values(result.usage).some(value=>value!==undefined))) onUsage?.(result.usage);
-        if (!result?.success || !result.text) { reject(Error('WORKBUDDY_REPLY_FAILED')); return; }
+        if (!result?.success || !result.text) { reject(Error(result?.error||'WORKBUDDY_REPLY_FAILED')); return; }
         if(nativeWebSearch){
           if(!searchResults.length){reject(Error('WORKBUDDY_SEARCH_NOT_EXECUTED'));return;}
           resolve({results:searchResults});return;

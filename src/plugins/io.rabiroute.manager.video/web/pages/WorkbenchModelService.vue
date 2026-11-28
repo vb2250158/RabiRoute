@@ -7,12 +7,13 @@ import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { createMediaServiceClient, MediaServiceChangedError } from "./mediaServiceClient";
 import ModelLibraryTable from "../../../../../ribiwebgui/src/components/ModelLibraryTable.vue";
-import { mediaLibraryAbilities, mediaLibrarySource, type MediaModelCatalogEntry, type MediaWorkflow, type ModelLibraryLabels } from "../../../../../ribiwebgui/src/components/modelLibraryPresentation";
+import { mediaLibraryAbilities, mediaLibrarySource, type ApiModelLibraryRow, type MediaModelCatalogEntry, type MediaWorkflow, type ModelLibraryLabels } from "../../../../../ribiwebgui/src/components/modelLibraryPresentation";
 
 const serviceDeviceId = ref("");
 const route = useRoute();
 const router = useRouter();
-const props = withDefaults(defineProps<{ kind?: "image" | "video"; settings?: boolean; search?: string; english: boolean; labels: ModelLibraryLabels & { download: string } }>(), { search: "" });
+const props = withDefaults(defineProps<{ kind?: "image" | "video"; settings?: boolean; search?: string; english: boolean; labels: ModelLibraryLabels & { download: string }; apiRows?: readonly ApiModelLibraryRow[]; apiLoading?: boolean }>(), { search: "" });
+const emit = defineEmits<{ apiDetails: [id: string] }>();
 const client = createMediaServiceClient(() => serviceDeviceId.value);
 const request = client.request;
 const busy = ref(false);
@@ -146,7 +147,8 @@ onBeforeUnmount(() => { client.invalidate(); events?.close(); });
     <v-progress-linear v-if="busy && !snapshot" indeterminate />
     <template v-if="!settings">
       <p v-if="serviceDeviceId" class="section-note mb-2">当前安装目标为远端电脑，可在齿轮设置里查看。</p>
-      <ModelLibraryTable :rows="libraryRows" :usage-kind="kind" :device-id="serviceDeviceId" :labels="labels" :loading="busy || Boolean(error || snapshot?.computeError)">
+      <ModelLibraryTable :rows="libraryRows" :api-rows="apiRows" :usage-kind="kind" :device-id="serviceDeviceId"
+        :labels="labels" :loading="apiLoading || busy || Boolean(error || snapshot?.computeError)" @api-details="emit('apiDetails', $event)">
         <template #action="{ row: { model } }">
           <v-btn v-if="!model.installed" color="primary" variant="tonal" size="small" prepend-icon="mdi-download"
             :disabled="busy || installing || !snapshot || snapshot.online || Boolean(snapshot.computeError)"

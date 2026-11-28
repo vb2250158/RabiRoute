@@ -8,11 +8,12 @@ import {createVoiceAssistantOwner} from './src/runtime.mjs';
 import {createVoiceAssistantAgent} from './src/agent-endpoint.mjs';
 import {createRabiOperationTools} from './src/operation-tools.mjs';
 import {createChatModel} from '@rabilink/desktop-voice-service/chat-model';
+import {createModelUsageStore} from '../../../apps/desktop-assistant/src/model-usage-store.mjs';
 const identity={applicationGenerationId:'app',managerInstanceId:'manager',activationId:'activation'};
 async function fixture(overrides={}){
   const stateRoot=await mkdtemp(join(tmpdir(),'rabi-voice-owner-')),abort=new AbortController(),requests=[],modelPrompts=[],modelRequests=[];
   const speech={speechControl:{personas:()=>[{id:'A',voiceReady:true,defaultModel:'tts',speed:1}],models:async()=>[{id:'asr',capability:'asr',enabled:true,available:true},{id:'tts',capability:'tts',enabled:true,available:true}]}};
-  const sdk={async call(id,input){requests.push({id,input});return {ok:true,data:{code:0,data:id==='manager.roles.list'?{roles:[{roleId:'A',title:'人格 A'},{roleId:'B',title:'无本机声线人格'}],nextCursor:null}:id==='manager.personas.resources.reference.read'?{document:'你是人格 '+input.pathParams.roleId,personaConfig:{}}:{value:'native'}}}}};
+  const sdk={async call(id,input){requests.push({id,input});return {ok:true,data:{code:0,data:id==='manager.roles.list'?{roles:[{roleId:'A',title:'人格 A'},{roleId:'B',title:'无本机声线人格'}],nextCursor:null}:id==='manager.personas.resources.reference.read'?{document:'你是人格 '+input.pathParams.roleId,personaConfig:{}}:id==='manager.video.workbench.cli-list'?{providers:overrides.fixtureCliProviders||[]}:{value:'native'}}}}};
   sdk.describe=async id=>({operation:{id,contract:{transport:'http',method:'GET',effects:{mode:'read'},request:{body:{kind:'none'}}}}});sdk.invokeOperation=async()=>({ok:true,statusCode:200,body:'{}'});sdk.openOperation=async()=>({});
   const args={identity,stateRoot,speech,publish(){},signal:abort.signal,clientFactory:async()=>({operations:sdk,close:async()=>{}}),modelCatalog:async()=>[{id:'fixture',label:'fixture',isDefault:true}],createModel:options=>(modelPrompts.push(options.initialPrompts),createChatModel({...options,provider:'compatible',endpoint:'https://example.test/chat/completions',resolveCredential:async()=>undefined,fetcher:async()=>(modelRequests.push(true),new Response('data: '+JSON.stringify({choices:[{delta:{content:'真实公共循环的回答'}}]})+'\n\ndata: [DONE]\n\n'))})),...overrides};
   let owner=await createVoiceAssistantOwner(args);
@@ -107,6 +108,10 @@ test('named model services drive dialogue, search, recognition and playback sele
   const online=(await f.owner.modelOptions('asr','api')).find(row=>row.value===rows[1].id);
   assert.deepEqual(online,{value:rows[1].id,title:'asr',subtitle:'asr-fixture'});
   const [local]=await f.owner.modelOptions('asr','host/');
+  assert.deepEqual(await f.owner.modelOptions('asr','host/'),[local,online]);
+  assert.deepEqual((await f.owner.modelOptions('asr','host/peer')).map(row=>row.value),['host:["peer","asr"]']);
+  assert.deepEqual(await f.owner.modelOptions('backgroundAsr','host/'),[local]);
+  assert.ok((await f.owner.modelOptions('llm','host/')).some(row=>row.value===rows[0].id));
   await assert.rejects(f.owner.command({action:'model-service-select',kind:'tts',id:local.value}),/MODEL_SERVICE_NOT_FOUND/);
   for(const row of rows)await f.owner.command({action:'model-service-select',kind:row.kind,id:row.id});
   assert.equal((await f.owner.session()).id,first);
@@ -122,12 +127,45 @@ test('named model services drive dialogue, search, recognition and playback sele
   assert.doesNotMatch(JSON.stringify(state),/generated-test-value-/);
   assert.doesNotMatch(JSON.stringify(await f.owner.modelServices()),/generated-test-value-/);
   assert.equal(state.hostSettings.modelSelections.asr.id,online.value);
+  assert.equal(state.hostSettings.modelSelections.asr.group,'host/');
   await f.owner.command({action:'model-service-select',kind:'asr',id:local.value});
   assert.equal((await f.owner.state()).settings.asrModel,'asr');
   assert.equal((await f.owner.state()).hostSettings.modelSelections.asr.id,local.value);
   await f.restart();
   assert.equal((await f.owner.state()).hostSettings.modelSelections.asr.id,local.value);
  }finally{await f.close()}
+});
+test('the shared CLI catalogue selects both providers and migrates the WorkBuddy connection and usage once',async()=>{
+ const called=[];
+ const f=await fixture({fixtureCliProviders:[
+   {id:'workbuddy',label:'WorkBuddy CLI',ready:true,models:[{id:'fixture-old',label:'Old model'},{id:'fixture-new',label:'New model'}]},
+   {id:'codex',label:'Codex CLI',ready:true,models:[{id:'fixture-codex',label:'Codex model'}]},
+ ],createModel:options=>({async prompt(){called.push([options.provider,options.model]);return 'fixture reply';},destroy(){}})});
+ try {
+  const ownerDir=join(f.args.stateRoot,'data','voice-assistant'),connection=join(ownerDir,'connection');
+  const legacy={id:'fixture-connection',kind:'llm',provider:'workbuddy-cli',endpoint:'codebuddy://cn',name:'Old connection',model:'fixture-old'};
+  await writeFile(join(ownerDir,'host-profile.json'),JSON.stringify({llmServiceId:legacy.id}));
+  await writeFile(join(connection,'settings.json'),JSON.stringify({version:1,encrypted:{},settings:{},modelServices:{[legacy.id]:legacy}}));
+  const usage=createModelUsageStore(join(connection,'model-usage.sqlite'));
+  usage.record(legacy,{inputTokens:12});usage.close();
+  await f.restart();
+  const options=await f.owner.modelOptions('llm','host/');
+  assert.deepEqual(options.map(row=>row.value),['cli:workbuddy:fixture-old','cli:workbuddy:fixture-new','cli:codex:fixture-codex']);
+  assert.equal((await f.owner.state()).hostSettings.modelSelections.llm.id,options[0].value);
+  assert.equal((await f.owner.modelUsage({kind:'llm',id:options[0].value})).metrics.inputTokens.value,12);
+  const api=await f.owner.modelServices();
+  assert.ok(!api.services.some(row=>row.provider==='workbuddy-cli'));
+  assert.ok(!api.providers.llm.some(row=>row.id==='workbuddy-cli'));
+  assert.equal(JSON.parse(await readFile(join(connection,'settings.json'),'utf8')).modelServices,undefined);
+  await assert.rejects(f.owner.saveModelService(legacy,()=>{}),/MODEL_SERVICE_PROVIDER_INVALID/);
+  await f.owner.command({action:'model-service-select',kind:'llm',id:options[2].value});
+  await f.restart();
+  assert.equal((await f.owner.state()).hostSettings.modelSelections.llm.id,options[2].value);
+  assert.equal((await f.owner.modelUsage({kind:'llm',id:options[0].value})).requests,1);
+  await f.owner.submit('fixture','cli-codex-test');
+  for(let n=0;n<80&&(await f.owner.state()).activity.pending;n++)await new Promise(resolve=>setTimeout(resolve,5));
+  assert.deepEqual(called,[['codex-cli','fixture-codex']]);
+ } finally {await f.close();}
 });
 test('unavailable inherited voice models use a ready default while explicit unavailable choices remain visible and block capture',async()=>{
  const f=await fixture();try{

@@ -7,6 +7,7 @@ export const modelProviders = [
   { id:'workbuddy-cn',label:'WorkBuddy 国内版',endpoint:'http://127.0.0.1:18088/v1/chat/completions',hint:'连接已登录国内账号的 WorkBuddy 网关。此处使用网关密钥，不是 CodeBuddy CLI 访问密钥。' },
 ];
 export function validateModelEndpoint(endpoint,provider='compatible') {
+  if (provider === 'codex-cli' && endpoint === 'codex://local') return endpoint;
   if(!modelProviders.some(item=>item.id===provider))throw Error('ASSISTANT_MODEL_PROVIDER_INVALID');
   if(provider==='workbuddy-cli') {
     if(endpoint!=='codebuddy://cn')throw Error('ASSISTANT_MODEL_ENDPOINT_INVALID');

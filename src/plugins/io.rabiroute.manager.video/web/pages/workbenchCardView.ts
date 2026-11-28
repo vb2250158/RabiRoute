@@ -25,13 +25,9 @@ export function artifactKind(value: string | undefined): ArtifactKind {
 
 export type ArtifactLike = { key?: string; path?: string };
 
-/** One icon per distinct kind, plus the total the card should show. */
+/** One glyph per artifact: a card that writes three files shows three icons. */
 export function artifactBadge(artifacts: readonly ArtifactLike[]) {
-  const kinds: ArtifactKind[] = [];
-  for (const artifact of artifacts) {
-    const kind = artifactKind(artifact.path ?? artifact.key);
-    if (!kinds.includes(kind)) kinds.push(kind);
-  }
+  const kinds = artifacts.map(artifact => artifactKind(artifact.path ?? artifact.key));
   return { count: artifacts.length, kinds, glyphs: kinds.map(kind => artifactKindGlyphs[kind]) };
 }
 

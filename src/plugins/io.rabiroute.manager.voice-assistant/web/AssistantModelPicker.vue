@@ -103,7 +103,7 @@ onBeforeUnmount(()=>{++generation;});
 </template>
 
 <style scoped>
-.assistant-model-options { width: min(640px, calc(100vw - 24px)); max-height: min(560px, calc(100dvh - 24px)); overflow-y: auto; }
+.assistant-model-options { width: min(640px, calc(100vw - 24px)); max-width: 100%; max-height: min(560px, calc(100dvh - 24px)); overflow-y: auto; }
 .assistant-model-levels { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
 .assistant-model-sources { background: rgba(var(--v-theme-on-surface), .025); }
 .assistant-model-results { min-width: 0; border-inline-start: 1px solid var(--rr-border); }

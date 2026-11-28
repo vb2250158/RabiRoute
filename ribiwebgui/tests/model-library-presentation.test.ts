@@ -3,7 +3,32 @@ import test from "node:test";
 import { readFileSync } from "node:fs";
 import { mediaLibraryAbilities, mediaLibrarySource, speechLibraryAbilities } from "../src/components/modelLibraryPresentation";
 import { speechModelDetails } from "../src/components/speechModelLibraryDetails";
+import { apiModelLibraryCapabilities } from "../src/components/apiModelLibraryCapabilities";
 import type { SpeechManagedModel } from "../../src/shared/speechModelManagement";
+
+test("Volcengine TTS 2.0 exposes documented features and qualifies the selected voice", () => {
+  const service = { kind: "tts", provider: "volcengine", model: "seed-tts-2.0",
+    endpoint: "wss://openspeech.bytedance.com/api/v3/tts/bidirection", voice: "zh_female_tuanzi_uranus_bigtts" };
+  const result = apiModelLibraryCapabilities(service, false);
+  assert.equal(result.sourceUrl?.startsWith("https://docs.volcengine.com/"), true);
+  assert.ok(result.abilities.some(tag => tag.label === "双向流式"));
+  assert.ok(result.abilities.some(tag => tag.label === "风格指令"));
+  assert.match(result.abilities.find(tag => tag.id === "languages")?.detail || "", /当前音色目录：中文/);
+  assert.match(result.abilities.find(tag => tag.id === "emotions")?.detail || "", /当前音色未声明/);
+  assert.equal(result.abilities.some(tag => tag.id === "clone" || tag.id === "mix"), false);
+  assert.ok(apiModelLibraryCapabilities({ ...service, model: "seed-icl-2.0" }, true).abilities.some(tag => tag.label === "Cloned voices"));
+});
+
+test("API catalog matches the saved recognition mode and does not infer OpenAI capabilities for compatible endpoints", () => {
+  const speech = { kind: "asr", provider: "volcengine", model: "bigmodel", endpoint: "", recognitionMode: "utterance" };
+  assert.equal(apiModelLibraryCapabilities(speech, false).abilities.find(tag => tag.id === "recognition-mode")?.label, "整句出字");
+  const tts = { kind: "tts", provider: "compatible", model: "gpt-4o-mini-tts", endpoint: "https://api.openai.com/v1/audio/speech" };
+  assert.ok(apiModelLibraryCapabilities(tts, true).abilities.some(tag => tag.id === "instructions"));
+  assert.deepEqual(apiModelLibraryCapabilities({ ...tts, endpoint: "https://compatible.test/v1/audio/speech" }, true).abilities.map(tag => tag.id), ["tts", "unverified"]);
+  for (const kind of ["image", "video", "speaker"]) {
+    assert.deepEqual(apiModelLibraryCapabilities({ ...tts, kind, provider: "http-api" }, false).abilities.map(tag => tag.id), [kind, "unverified"]);
+  }
+});
 
 test("speech tags retain their catalog purpose and describe model-specific abilities", () => {
   const model: SpeechManagedModel = {
