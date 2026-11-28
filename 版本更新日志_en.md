@@ -7,17 +7,6 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
-## 0.15.107 - 2026-11-28
-
-- The parameter overlay left the canvas coordinate system and became a sibling of the workspace: it no longer inherits `pointer-events:none` (previously every input inside the panel was unclickable, so nothing could be typed) and no longer changes its font size or width when the canvas zooms.
-- The overlay is positioned in screen coordinates: it prefers the space under the card, flips above it when that does not fit, and otherwise sits inside the viewport edge with its own scroll; it is clamped horizontally and always stays inside the workspace.
-- The canvas dot texture is now fixed at a 78px pitch with 2px dots in screen space, so zooming no longer turns the dots into blocks; colours still come from the `--rr-grid-line` theme token.
-- Card default size now matches the interaction prototype: 206×128 (was 380×144), with a 140×80 minimum.
-- Double-clicking a card title renames it in place (Enter saves, Esc cancels, blur saves); double-clicking the card body still opens the content window. The whole card is draggable, so the redundant title-row drag handle is gone.
-- Artifact and input badges show real type glyphs (text / image / video / audio) instead of one neutral dot. A declared-but-unrun node infers the type from its requirement path, and a material edge looks the type up on the producing node's declaration.
-- Importing a workflow now keeps each node's operator note, visible as the first line when hovering a card.
-
-
 ## 0.15.106 - 2026-11-28
 
 - Workbench keeps the full-screen canvas and the exit button. Cards show material types from declared paths, and the parameter panel adjusts when the canvas changes size.
