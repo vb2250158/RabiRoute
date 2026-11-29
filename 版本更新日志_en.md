@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.111 - 2026-11-30
+
+- When WorkBuddy CLI reports missing conversation authorization, Voice Assistant identifies the CLI authorization failure without inferring that the desktop account has signed out.
+
 ## 0.15.110 - 2026-11-29
 
 - Voice Assistant distinguishes required WorkBuddy sign-in, rejected authorization, and model catalog failures, with guidance to check the account in WorkBuddy. Live voice briefly retries from the same audio cursor when the microphone reader is busy and explains when the recording has expired.

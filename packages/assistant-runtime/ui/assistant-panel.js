@@ -142,6 +142,7 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
     WORKBUDDY_CLI_NOT_INSTALLED:'未找到本机 WorkBuddy 的命令行组件。请检查 WorkBuddy 安装后重新检测。',
     WORKBUDDY_LOGIN_REQUIRED:'本机 WorkBuddy 需要登录。请在运行模型服务的电脑上打开 WorkBuddy，登录后再测试连接。',
     WORKBUDDY_AUTH_REJECTED:'本机 WorkBuddy 已启动，但这次请求的授权未通过。请在 WorkBuddy 中检查账号状态，再测试连接。',
+    WORKBUDDY_CLI_AUTH_UNAVAILABLE:'Rabi 未能从本机 WorkBuddy 取得对话授权。',
     WORKBUDDY_CATALOG_INVALID:'读取 WorkBuddy 模型列表失败。请在模型服务中重新检测。',
     WORKBUDDY_CATALOG_EMPTY:'WorkBuddy 当前没有返回可选模型。请在模型服务中重新检测。',
     WORKBUDDY_REPLY_FAILED:'WorkBuddy 没有返回有效回复。请运行对话连接测试，查看具体故障。',

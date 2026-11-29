@@ -648,9 +648,10 @@
         "1.1.36",
         "1.1.37",
         "1.1.38",
-        "1.1.39"
+        "1.1.39",
+        "1.1.40"
       ],
-      "toVersion": "1.1.40"
+      "toVersion": "1.1.41"
     },
     {
       "packageId": "io.rabiroute.manager.speech",

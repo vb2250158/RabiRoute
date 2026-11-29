@@ -65,6 +65,27 @@ test('structured WorkBuddy authentication failure reaches connection tests witho
   }
 });
 
+test('a native WorkBuddy reply reports missing CLI authorization without inferring desktop sign-out', async () => {
+  const nativeError = 'Authentication required. Please use /login command to sign in to your account';
+  for (const [error, exitCode, expected] of [
+    [nativeError, 0, 'WORKBUDDY_CLI_AUTH_UNAVAILABLE'],
+    ['Authentication failed. Please use /login command to sign in to your account', 1, 'WORKBUDDY_CLI_AUTH_UNAVAILABLE'],
+    [`Unrelated: ${nativeError}`, 0, 'WORKBUDDY_REPLY_FAILED'],
+  ]) {
+    const spawnProcess = () => {
+      const child = new EventEmitter();
+      child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+      child.stdin.on('finish', () => queueMicrotask(() => {
+        child.stdout.write(JSON.stringify({type:'result', subtype:'error_during_execution', is_error:true, errors:[error]}) + '\n');
+        child.emit('close', exitCode, null);
+      }));
+      return child;
+    };
+    await assert.rejects(runWorkBuddyCli({prompt:'fixture', model:'fixture', spawnProcess,
+      executable:{node:process.execPath, entry:'fixture'}}), {message:expected});
+  }
+});
+
 test('an unrelated catalog reply cannot turn a catalog failure into a login error', async () => {
   const spawnProcess = () => {
     const child = new EventEmitter();

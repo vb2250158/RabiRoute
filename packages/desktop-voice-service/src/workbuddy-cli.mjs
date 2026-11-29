@@ -8,6 +8,10 @@ import {workBuddyUsage} from './model-usage.mjs';
 
 const outstanding = new Set();
 let operationTail=Promise.resolve();
+const unstructuredAuthErrors = new Set([
+  'Authentication required. Please use /login command to sign in to your account',
+  'Authentication failed. Please use /login command to sign in to your account',
+]);
 
 /** Catalog, model and search operations share one confirmed CLI owner. */
 export function runWorkBuddyCli(options){
@@ -55,6 +59,9 @@ function authorizationError(message) {
   if(errors.some(error=>Number(error?.status)===401||
     /^(?:unauthorized|authentication_error|invalid_token)$/i.test(error?.code||''))) {
     return 'WORKBUDDY_AUTH_REJECTED';
+  }
+  if(Array.isArray(message.errors)&&message.errors.some(error=>unstructuredAuthErrors.has(error))) {
+    return 'WORKBUDDY_CLI_AUTH_UNAVAILABLE';
   }
 }
 
