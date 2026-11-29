@@ -245,7 +245,12 @@ export async function runUnifiedSearch(options: {
         const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
+            // When the lane wins the race its timer still fires later and rejects this
+            // promise, which nothing awaits any more: one unhandled rejection takes the
+            // whole manager down. The rejection is only a signal for Promise.race, so
+            // keep it from surfacing once the race is over.
             const timeout = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => { const error = new SearchError(503, 'DEADLINE_EXCEEDED', 'The shared search budget expired.'); controller.abort(error); reject(error); }, Math.max(1, deadlineAt - performance.now())); });
+            timeout.catch(() => {});
             await yieldToEventLoop(undefined, { signal: requestSignal });
             const batch = await Promise.race([lane.read({ signal: requestSignal, deadlineAt, query, position: cursor?.positions[lane.key] ?? 0, snapshot: cursor?.snapshots?.[lane.key] }), timeout]);
             signal?.throwIfAborted();
