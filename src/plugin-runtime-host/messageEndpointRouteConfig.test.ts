@@ -9,6 +9,7 @@ import { parsePluginProfile } from "../plugin-kernel/profile.js";
 import { parsePluginManifest } from "../plugin-kernel/manifest.js";
 import { scopeMessageEndpointHostPorts } from "../runtime/messageEndpointHostPorts.js";
 import { canonicalPluginSourceFixture } from "../manager/canonicalPluginSource.fixture.js";
+import { remoteAgentTargetKey } from "../shared/routeAgentTargets.js";
 
 const types = ["napcat", "heartbeat", "wecom", "weixin", "feishu", "webhook", "rabilink"];
 const environment: Record<string, string> = {
@@ -54,6 +55,27 @@ test("disabled field ownership is read as metadata and an active immutable owner
     }
     assert.equal(await fs.readFile(path.join(root, "route-config.json"), "utf8"), invalidJson);
   } finally {await fs.rm(root, {recursive: true, force: true});}
+});
+
+test("Codex turn settings are hot only with the local primary owner and its declaration", async () => {
+  const source = await canonicalPluginSourceFixture("io.rabiroute.agent.codex");
+  const { declarations, diagnostics } = await readEndpointRouteDeclarations([{ instance: { id: "agent:codex" },
+    package: { runtimeRoot: source.directory, manifest: source.manifest } }]);
+  assert.deepEqual(diagnostics, []);
+  const before = { agentModel: "gpt-6.1-sol", agentReasoningEffort: "medium" };
+  const next = { agentModel: "gpt-6.2-sol", agentReasoningEffort: "xhigh" };
+  assert.deepEqual(classifyRouteChange(before, next, declarations).endpointTypes, ["agent:codex"]);
+  assert.equal(classifyRouteChange(before, next, declarations).kind, "endpoint");
+  assert.equal(classifyRouteChange(next, before, declarations).kind, "endpoint");
+  assert.equal(classifyRouteChange(next, {}, declarations).kind, "endpoint");
+  assert.equal(classifyRouteChange(before, next, []).kind, "shared");
+  const remote = { instanceId: "node", agentId: "codex" };
+  const remoteId = remoteAgentTargetKey(remote);
+  const remoteRoute = { primaryAgentTarget: remoteId, remoteAgentTargets: [{ ...remote, id: remoteId, provider: "codex" }] };
+  for (const binding of [remoteRoute, { agentAdapters: ["dsh"], primaryAgentTarget: "local:dsh" }]) {
+    assert.deepEqual(classifyRouteChange({ ...binding, ...before }, { ...binding, ...next }, declarations).restartReasons,
+      ["route.agentModel", "route.agentReasoningEffort"]);
+  }
 });
 
 test("seven package projections preserve actual config parser facts and scope future empty/false/zero changes", async () => {

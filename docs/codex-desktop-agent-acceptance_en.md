@@ -62,7 +62,7 @@ flowchart TD
     D --> V["Same Desktop task displays and executes the turn"]
 ```
 
-Creating a task and delivering its first prompt are separate operations. A short-lived project-pinned app-server may create and name an empty persistent task. It must not execute the prompt. The first and subsequent real prompts still go through Desktop IPC to the Desktop owner.
+Creating a task and delivering its first prompt are separate operations. A short-lived project-pinned app-server may create and name an empty persistent task. The Desktop owner receives and executes the first and subsequent prompts.
 
 The creation transaction must also persist a runtime Manager reservation. It records `reserved/creating` before `thread/start`, records `thread_created` as soon as the ID is known, and only then advances through naming and the initial turn. After a lost HTTP response, naming failure, or Manager restart, any outcome that cannot prove `thread/start` was never called remains `uncertain` and must not create automatically again. `state_db` readback supplies evidence; it is not the idempotency source of truth.
 
@@ -174,8 +174,8 @@ A receipt reader that returns a never-settling Promise is still bounded by the o
 
 Pausing in-flight delivery and draining for connector handoff share one absolute `agent.update.drain` deadline. Durable pending/unknown records are not active operations and need not become received before handoff; real in-flight responsibility still requires cleanup. Budget exhaustion rejects this adoption while retaining the old owner and original records, without deleting active entries or receipts to manufacture a drain. Normal stop/close without an explicit budget still waits for actual completion. This source fix does not prove adoption by an older running connector or authorize stopping other services or forcibly terminating its owner.
 
-### Desktop queue on Windows remote nodes
+### Desktop queue on Windows
 
-When Desktop IPC is unavailable, a prepared delivery can probe the running Desktop's bundled CLI for `queue` support. The node and Desktop must share the Windows user and session and use the default Codex home. Queue delivery uses the original task's workspace and settings. Attachments and per-delivery model, reasoning effort, or sandbox options require IPC.
+When Desktop IPC is unavailable, a prepared delivery on the local Manager or a remote node can probe the running Desktop's bundled CLI for `queue` support. The delivery process and Desktop must share the Windows user and session and use the default Codex home. The delivery workspace must match the original task's workspace. The queue uses that task's settings. Attachments and per-delivery model, reasoning effort, or sandbox options require IPC.
 
-The node records the selected transport before invoking the CLI. CLI output only confirms enqueueing. Acceptance requires an actual user input from the original task with the matching delivery ID and prompt hash. A timeout or delayed receipt can be reconciled by the original delivery ID.
+The delivery process records the selected transport before invoking the CLI and uses that record for reconciliation. CLI output only confirms enqueueing. Acceptance requires an actual user input from the original task with the matching delivery ID and prompt hash. A timeout or delayed receipt can be reconciled by the original delivery ID.

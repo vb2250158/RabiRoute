@@ -13,6 +13,8 @@ export type EndpointRouteConfigDeclaration = Readonly<{
   capability?: string;
   agentType?: string;
   environmentFields?: Readonly<Record<string, string>>;
+  /** These settings are scoped only when this package owns the local primary Agent. */
+  localPrimaryKeys?: readonly string[];
   /** A shared worker's source binding remains in its real dependency closure. */
   sharedBindingKeys?: readonly string[];
   sharedWhenEnabledPaths?: readonly (readonly string[])[];
@@ -34,6 +36,7 @@ function parseDeclaration(value: unknown, manifest: PluginManifest): EndpointRou
   }
   if (raw.routeKeys.some(key => !Object.values(raw.runtimeFields).some(field => field.paths.includes(key)))) throw new Error(`Endpoint-owned Route key has no runtime projection: ${manifest.id}`);
   if (raw.environmentFields && Object.entries(raw.environmentFields).some(([key, field]) => !/^[A-Z][A-Z0-9_]*$/.test(key) || !raw.runtimeFields[field])) throw new Error(`Invalid adapter environment projection: ${manifest.id}`);
+  if (raw.localPrimaryKeys && (!raw.agentType || !Array.isArray(raw.localPrimaryKeys) || raw.localPrimaryKeys.some(key => typeof key !== "string" || !raw.routeKeys.includes(key)))) throw new Error(`Invalid local primary adapter projection: ${manifest.id}`);
   if (raw.sharedBindingKeys && (!Array.isArray(raw.sharedBindingKeys) || raw.sharedBindingKeys.some(key => typeof key !== "string" || !raw.routeKeys.includes(key)))) throw new Error(`Invalid adapter shared binding projection: ${manifest.id}`);
   if (raw.sharedWhenEnabledPaths && (!Array.isArray(raw.sharedWhenEnabledPaths) || raw.sharedWhenEnabledPaths.some(keys => !Array.isArray(keys) || !keys.length || keys.some(key => typeof key !== "string" || !key)))) throw new Error(`Invalid adapter shared dependency: ${manifest.id}`);
   if (raw.messageProcessingBinding !== undefined && (!raw.agentType || raw.messageProcessingBinding !== "scoped")) throw new Error(`Invalid message-processing binding mode: ${manifest.id}`);
@@ -124,7 +127,9 @@ function existingProfileMetadataChanged(previous: object, next: object): boolean
 }
 
 export function sharedRouteProjection(definition: object, declarations: readonly EndpointRouteConfigDeclaration[]): Readonly<Record<string, unknown>> {
-  const owned = new Set(declarations.flatMap(declaration => [...declaration.routeKeys]));
+  const primary = declarations.some(declaration => declaration.localPrimaryKeys?.length) ? resolvePrimaryAgentTarget(definition) : undefined;
+  const owned = new Set(declarations.flatMap(declaration => declaration.routeKeys.filter(key =>
+    !declaration.localPrimaryKeys?.includes(key) || (primary?.provider === declaration.agentType && !primary?.binding))));
   const projected = Object.fromEntries(Object.entries(definition).filter(([key]) => !owned.has(key)));
   if (!declarations.some(declaration => declaration.ownsScheduledAutomation)) return projected;
   const shared = withoutScheduledRules(projected);

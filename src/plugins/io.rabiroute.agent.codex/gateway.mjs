@@ -11,13 +11,13 @@ export const activate=definePlugin({async activate(context){
   let disposal;
   const disposeOnce=()=>disposal??=Promise.resolve().then(()=>owned.dispose?.());
   try {
+    const configuration=host.module("config").config;
     ownAgentAdapter(context,{...descriptor,operations:owned.operations,serviceEndpoint:{configuredSession(){
-      const fields=descriptor.sessionBinding;
-      if(!fields.sessionId||!fields.workspace||!hostModules.includes("config"))return undefined;
-      const configuration=host.module("config").config;
-      const sessionId=configuration[fields.sessionId],workspace=configuration[fields.workspace];
-      const sessionName=configuration[fields.sessionName]||fields.defaultName;
+      const {codexThreadId: sessionId, codexThreadName: sessionName, codexCwd: workspace}=configuration;
       return sessionId&&sessionName&&workspace?{agentAdapter:descriptor.type,sessionId,sessionName,workspace}:undefined;
+    },configuredTurnOptions(){
+      const model = configuration.agentModel?.trim() || undefined;
+      return { model, reasoningEffort: model ? configuration.agentReasoningEffort : undefined };
     }},dispose:disposeOnce});
   } catch(error) {
     try { await disposeOnce(); } catch(cleanup) { throw new AggregateError([error,cleanup],"Agent activation and cleanup failed."); }

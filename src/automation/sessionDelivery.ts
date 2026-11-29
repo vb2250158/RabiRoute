@@ -4,13 +4,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { recordDataMutationAudit } from "../observability/dataMutationAudit.js";
+import type { CodexReasoningEffort } from "../shared/gatewayConfigModel.js";
 
 const inFlight = new Map<string, { target: string; promise: Promise<void> }>();
+
+export type SessionDeliveryTurnOptions = { model?: string; reasoningEffort?: CodexReasoningEffort };
+type SessionDeliveryOptions = SessionDeliveryTurnOptions & { remote?: boolean; imagePaths?: string[] };
 
 export function deliverSessionOnce(
   statePath: string, target: AgentSessionDestination | AgentDsBotDestination, envelope: RabiDeliveryEnvelope, deliveryId: string,
   request: (payload: Record<string, unknown>) => Promise<Record<string, any>>,
-  options: { remote?: boolean; imagePaths?: string[]; model?: string } = {}
+  options: SessionDeliveryOptions = {}
 ): Promise<void> {
   const running = inFlight.get(statePath);
   const messageHash = target.kind === "ds_bot" ? createHash("sha256").update(envelope.messageContent).digest("hex") : undefined;
@@ -91,7 +95,7 @@ export async function sendAutomationSession(
   envelope: RabiDeliveryEnvelope,
   deliveryId: string,
   request: (payload: Record<string, unknown>) => Promise<Record<string, any>>,
-  options: { remote?: boolean; imagePaths?: string[]; model?: string; rememberReceipt?: (id: string) => void } = {}
+  options: SessionDeliveryOptions & { rememberReceipt?: (id: string) => void } = {}
 ): Promise<void> {
   if (target.kind === "ds_bot") {
     validateAgentDeliveryTarget(target);
@@ -124,6 +128,7 @@ export async function sendAutomationSession(
       ...(target.agentAdapter === "workbuddy" && agentSessionSendTiming(target) === "direct" ? { workbuddyDeliveryMode: "direct" } : {}),
       prompt: envelope.messageContent, messageSource: envelope.messageSource,
       contextBlocks: envelope.contextBlocks, controlBlocks: envelope.controlBlocks,
+      ...(target.agentAdapter === "codex" && options.model && options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
       imagePaths: options.imagePaths ?? [], ...(target.agentAdapter === "grokBot" ? {} : { model: options.model }), responsePolicy: "none" });
     // The unified Manager scopes the caller key and returns its actual receipt on the original response.
     if (result.threadId === target.sessionId && result.delivery?.targetThreadId === target.sessionId

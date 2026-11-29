@@ -2,7 +2,7 @@ import path from "node:path";
 import { beginRoleWork, RoleLifecycleError } from "./roleLifecycle.js";
 import { getTimeoutMs } from "./shared/timeoutSettings.js";
 import { executeAgentDelivery } from "./automation/agentDelivery.js";
-import { deliverSessionOnce } from "./automation/sessionDelivery.js";
+import { deliverSessionOnce, type SessionDeliveryTurnOptions } from "./automation/sessionDelivery.js";
 import { resolveAgentDeliveryExecutor, type AgentSessionDestination, type AgentDsBotDestination } from "./shared/agentDeliveryTarget.js";
 import { getPlan } from "./roleKnowledge.js";
 import { createAgentAdapter } from "./agentAdapters/agentAdapter.js";
@@ -198,6 +198,16 @@ function managedAgentExecution() {
   if (!binding || binding.agentAdapter !== target.provider) throw new Error("Explicit Route target type, full session ID and workspace are required.");
   return { binding, dataDir: instanceWorkerStateDirectory(config.dataDir, instanceBinding, binding.sessionId),
     dependencies: { request: (payload: Record<string, unknown>) => requestInstanceThread(instanceBinding, { ...payload, agentAdapter: binding.agentAdapter }) } };
+}
+
+function primaryAgentTurnOptions(): SessionDeliveryTurnOptions {
+  const target = resolvePrimaryAgentTarget(config);
+  if (target?.provider === "codex" && !target.binding) {
+    const provider = publishedAgentAdapterProviders(currentAgentAdapterGeneration()).get("codex");
+    const port = provider?.serviceEndpoint as { configuredTurnOptions?(): SessionDeliveryTurnOptions } | undefined;
+    if (port?.configuredTurnOptions) return port.configuredTurnOptions();
+  }
+  return { model: config.agentModel };
 }
 
 function messageAgentPoolBinding() {
@@ -700,7 +710,7 @@ export async function deliverPacketToPrimaryAgentAdapter(
 
 async function deliverPacketToSession(
   routeId: string, ruleId: string, target: AgentSessionDestination | AgentDsBotDestination,
-  envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], model?: string, originalChat?: OriginalChat, replay = false
+  envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false
 ): Promise<ForwardAdapterOutcome[]> {
   const configuredRemote = config.remoteAgentTargets.find(item => item.id === target.agentTargetId);
   if (target.kind === "session" && !target.instanceBinding && (configuredRemote ? configuredRemote.provider !== target.agentAdapter : target.agentTargetId !== `local:${target.agentAdapter}`
@@ -723,7 +733,7 @@ async function deliverPacketToSession(
   await deliverSessionOnce(statePath, target, delivery, deliveryId,
     payload => remote && !originalBlock ? requestInstanceThread(remote, payload)
       : requestMessageAgentManager(managerBaseUrl(), instance ? { ...payload, instanceBinding: instance } : payload),
-    { remote: Boolean(remote), imagePaths, model });
+    { remote: Boolean(remote), imagePaths, ...turnOptions });
   appendAdapterLogToDir("router", { event: "automation_agent_delivered", message: `Automation delivered to ${target.kind === "ds_bot" ? target.botId : target.sessionId}`,
     data: { routeId, ruleId, deliveryId, agentTargetId: target.agentTargetId, ...(target.kind === "ds_bot" ? { botScopeId: target.botScopeId, botId: target.botId } : { sessionId: target.sessionId }) } }, config.dataDir);
   return [{ routeId, ruleId, adapter: target.agentAdapter, status: "delivered" }];
@@ -1249,8 +1259,11 @@ async function forwardMessageToRouteInternal(
       if (original?.delivery) packet.delivery = structuredClone(original.delivery);
       let selectedTarget = rule.agentTarget;
       const executor = selectedTarget && resolveAgentDeliveryExecutor(selectedTarget, original?.recipients ?? config.agentRecipients);
+      const turnOptions: SessionDeliveryTurnOptions = original ? { model: original.model, reasoningEffort: original.reasoningEffort }
+        : executor === "plan_secretary" ? { model: config.codexPlanAssistantModel }
+          : executor === "primary" ? primaryAgentTurnOptions() : {};
       if (!original && executor === "primary" && isPlanAssistantAgentType(configuredPrimaryAgentAdapter())) {
-        const { binding } = await managedAgentExecution();
+        const { binding } = managedAgentExecution();
         if (binding) selectedTarget = { kind: "session", agentTargetId: config.primaryAgentTarget,
           agentAdapter: binding.agentAdapter, sessionId: binding.sessionId, sessionName: binding.sessionName, workspace: binding.workspace };
       }
@@ -1267,8 +1280,8 @@ async function forwardMessageToRouteInternal(
       }
       replayPacket.rule = { ...rule, agentTarget: selectedTarget };
       replayPacket.delivery = structuredClone(packet.delivery);
-      replayPacket.model = original ? original.model
-        : executor === "plan_secretary" ? config.codexPlanAssistantModel : executor === "primary" ? config.agentModel : undefined;
+      replayPacket.model = turnOptions.model;
+      replayPacket.reasoningEffort = turnOptions.reasoningEffort;
       adapterOutcomes.push(...await executeAgentDelivery(selectedTarget, original?.recipients ?? config.agentRecipients, {
         primary: () => deliverPacketToPrimaryAgentAdapter(route.id, rule.id, packet.delivery, undefined, imagePaths),
         memory_consolidation: () => deliverPacketToMemoryConsolidationAgent(route.id, rule.id, packet.content, packet.messageSource),
@@ -1277,7 +1290,7 @@ async function forwardMessageToRouteInternal(
           options.messageGroup ?? immediateMessageAgentGroup(routeKind, record, extraValues)),
         ds_bot: target => deliverPacketToSession(route.id, rule.id, target, packet.delivery, recordId(record), imagePaths),
         session: target => deliverPacketToSession(route.id, rule.id, target, packet.delivery, recordId(record), imagePaths,
-          replayPacket.model, !route.agentRoleDeviceId
+          turnOptions, !route.agentRoleDeviceId
             ? originalChatFromIngress({ ...JSON.parse(String(packet.templateValues.replyContextJson || "{}")), roleId: roleContext.roleId },
               "identityNamespace" in record ? record.identityNamespace : undefined)
             : undefined, Boolean(original)),

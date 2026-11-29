@@ -27,6 +27,10 @@ import { normalizeRouteAgentTargets } from "./shared/routeAgentTargets.js";
 import { migrateAgentDeliveryConfiguration } from "./manager/agentDeliveryMigration.js";
 import { notificationRulesFromPersonaAutomations, type PersonaAutomationRuleDefinition } from "./shared/gatewayConfigModel.js";
 import { mountForwardingAgentFixture } from "./forwardingAgentPlugin.fixture.js";
+import { canonicalPluginSourceFixture } from "./manager/canonicalPluginSource.fixture.js";
+import { RabiCordisHost } from "./runtime/cordisHost.js";
+import { mountGatewayEndpointPlugins } from "./runtime/gatewayEndpointPlugins.js";
+import { gatewayRouteSnapshotRevision } from "./shared/gatewayRouteSnapshot.js";
 
 // Tests may use their own loopback Manager fixtures, never installed Agent owners.
 const adapterRegistry = (await getBuiltinAgentAdapterRuntime()).registry;
@@ -374,7 +378,7 @@ test("two rules deliver to distinct sessions and replay keeps the original targe
   await withForwardingConfig({ agentAdapters: ["codex", "dsh"], dataDir: path.join(root, "data"), routeProfiles: [route] }, async () => {
     const result = await forwardMessageAndWait("private", { time: 1710000000, userId: 42, rawMessage: "hello", messageId: "custom-message" });
     assert.deepEqual(result.adapterOutcomes.map(item => item.status), ["failed", "delivered"]);
-    const attempt = readDeliveryReplayAttempts(config.dataDir).at(-1)!;
+    const attempt = (await readDeliveryReplayAttempts(config.dataDir)).at(-1)!;
     config.routeProfiles[0].notificationRules[0].agentTarget = target("session-b", "dsh");
     config.primaryAgentTarget = "local:dsh";
     rejectFirst = false;
@@ -384,6 +388,76 @@ test("two rules deliver to distinct sessions and replay keeps the original targe
     assert.deepEqual(sends.map(item => [item.agentTargetId, item.threadId]), [["local:codex", "session-a"], ["local:dsh", "session-b"], ["local:codex", "session-a"]]);
     assert.equal(sends[0].deliveryId, sends[2].deliveryId);
     assert.equal(sends[0].prompt, sends[2].prompt);
+  });
+});
+
+test("the resident Gateway switches Codex workspace and model on the same conversation while an earlier send settles", { timeout: 90_000 }, async t => {
+  const root = tempDir();
+  const oldWorkspace = path.join(root, "old-workspace"), newWorkspace = path.join(root, "new-workspace");
+  const threadId = "019f0000-0000-7000-8000-000000000001";
+  const packageId = "io.rabiroute.agent.codex";
+  const profilePath = path.join(root, "profile.json");
+  const version = (await canonicalPluginSourceFixture(packageId)).manifest.version;
+  fs.writeFileSync(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [{ id: "agent:codex", package: packageId, version, enabled: true, config: {}, grants: [] }] }));
+  const boot = { id: "main", gatewayPort: 8789, enabled: true, codexThreadId: threadId, codexThreadName: "Same task",
+    codexCwd: oldWorkspace, agentModel: "gpt-6.1-sol", agentReasoningEffort: "medium" as const };
+  const changes = { ...boot, codexCwd: newWorkspace, agentModel: "gpt-6.2-sol", agentReasoningEffort: "xhigh" as const };
+  const requests: Array<Record<string, unknown>> = [];
+  let notifyOriginal!: () => void, releaseOriginal!: () => void;
+  const originalEntered = new Promise<void>(resolve => { notifyOriginal = resolve; });
+  const originalRelease = new Promise<void>(resolve => { releaseOriginal = resolve; });
+  const server = http.createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    requests.push(body);
+    if (requests.length === 1) { notifyOriginal(); await originalRelease; }
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ delivery: { status: "delivered", targetThreadId: body.threadId, deliveryId: body.deliveryId } }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const previousUrl = process.env.GATEWAY_MANAGER_URL;
+  process.env.GATEWAY_MANAGER_URL = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
+  t.after(async () => {
+    releaseOriginal();
+    process.env.GATEWAY_MANAGER_URL = previousUrl;
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  // @ts-expect-error The JavaScript package builder is outside src.
+  const { buildPluginPackages } = await import("../scripts/build-plugin-packages.mjs");
+  const built = await buildPluginPackages(process.cwd(), { packages: [packageId], outputDirectory: path.join(root, "built") });
+  const route = routeProfile(root, { notificationRules: [{ id: "chat", name: "Chat", enabled: true, routeKinds: ["private"], template: "",
+    agentTarget: { kind: "recipient", recipientId: "primary" } }] });
+  await withForwardingConfig({ agentAdapters: ["codex"], codexThreadId: threadId, codexThreadName: boot.codexThreadName,
+    codexCwd: oldWorkspace, dataDir: path.join(root, "data"), routeProfiles: [route] }, async () => {
+    const host = new RabiCordisHost();
+    const gateway = await mountGatewayEndpointPlugins(host, { profilePath, settingsRoot: path.join(root, "settings"), packageRoots: [built.packagesRoot],
+      runtimeRoot: path.join(root, "runtime"), stateRoot: root, adapterTypes: [], initialRouteDefinition: boot, watch: false });
+    const send = (messageId: string) => forwardMessageAndWait("private", { time: 1710000000, userId: 42, rawMessage: messageId, messageId });
+    const original = send("before-switch");
+    try {
+      await Promise.race([originalEntered, original.then(result => assert.fail(`Original send did not reach the Manager: ${JSON.stringify(result.adapterOutcomes)}`))]);
+      const revision = gatewayRouteSnapshotRevision(changes);
+      await gateway.applyRouteSnapshot(changes, revision);
+      assert.equal(gateway.routeRevision(), revision);
+      assert.equal((await send("after-switch")).status, "delivered");
+      assert.deepEqual(requests.map(request => [request.threadId, request.cwd, request.model, request.reasoningEffort, request.createIfMissing]), [
+        [threadId, oldWorkspace, "gpt-6.1-sol", "medium", false],
+        [threadId, newWorkspace, "gpt-6.2-sol", "xhigh", false]
+      ]);
+      assert.notEqual(requests[0]?.deliveryId, requests[1]?.deliveryId);
+    } finally {
+      releaseOriginal();
+      try { await original; }
+      finally { await host.dispose(); }
+    }
+    assert.equal((await original).status, "delivered");
+    const attempts = await readDeliveryReplayAttempts(config.dataDir);
+    assert.deepEqual(attempts.map(attempt => [attempt.messageId, attempt.packets[0]?.model, attempt.packets[0]?.reasoningEffort]), [
+      ["after-switch", "gpt-6.2-sol", "xhigh"], ["before-switch", "gpt-6.1-sol", "medium"]
+    ]);
   });
 });
 
@@ -1293,7 +1367,7 @@ test("forwardMessageAndWait records replayable delivery attempts", async () => {
     routeProfiles: [route]
   }, async () => {
     const result = await forwardMessageAndWait("direct_at", groupMessage());
-    const attempts = readDeliveryReplayAttempts(dataDir);
+    const attempts = await readDeliveryReplayAttempts(dataDir);
 
     assert.equal(result.status, "routed");
     assert.equal(attempts.length, 1);
@@ -1325,7 +1399,7 @@ test("batch replay preserves each original delivery instead of merging into prim
   }, async () => {
     await forwardMessageAndWait("direct_at", groupMessage({ messageId: "msg-1", rawMessage: "[CQ:at,qq=12345] one" }));
     await forwardMessageAndWait("direct_at", groupMessage({ messageId: "msg-2", rawMessage: "[CQ:at,qq=12345] two" }));
-    const failedAttempts = readDeliveryReplayAttempts(dataDir).filter((attempt) => attempt.result.status === "failed");
+    const failedAttempts = (await readDeliveryReplayAttempts(dataDir)).filter((attempt) => attempt.result.status === "failed");
 
     const replay = await replayDeliveryAttempts(dataDir, {
       mode: "merge",
@@ -1350,7 +1424,7 @@ test("legacy replay without a target fails closed for single and batch retry", a
   for (const mode of ["single", "merge"] as const) {
     const replay = await replayDeliveryAttempts(dataDir, { attemptId: "legacy", mode });
     assert.equal(replay.ok, false); assert.match(replay.error ?? "", /no recorded target/);
-    assert.equal(readDeliveryReplayAttempts(dataDir).length, 1);
+    assert.equal((await readDeliveryReplayAttempts(dataDir)).length, 1);
   }
 });
 
@@ -1390,7 +1464,7 @@ test("replayDeliveryAttempts can backfill a stored message by route kind and mes
     assert.equal(replay.ok, true);
     assert.equal(replay.result?.status, "routed");
     assert.equal(replay.result?.sentPacketCount, 1);
-    const attempts = readDeliveryReplayAttempts(dataDir);
+    const attempts = await readDeliveryReplayAttempts(dataDir);
     assert.equal(attempts.at(-1)?.replayOfAttemptId, "stored:private:old-1");
   });
 });

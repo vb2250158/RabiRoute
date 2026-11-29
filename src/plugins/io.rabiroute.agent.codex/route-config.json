@@ -5,7 +5,13 @@
   "routeKeys": [
     "codexThreadId",
     "codexThreadName",
-    "codexCwd"
+    "codexCwd",
+    "agentModel",
+    "agentReasoningEffort"
+  ],
+  "localPrimaryKeys": [
+    "agentModel",
+    "agentReasoningEffort"
   ],
   "runtimeFields": {
     "codexThreadId": {
@@ -21,6 +27,13 @@
       ],
       "default": "QQ 消息监听",
       "trim": true
+    },
+    "agentModel": {
+      "paths": ["agentModel"],
+      "trim": true
+    },
+    "agentReasoningEffort": {
+      "paths": ["agentReasoningEffort"]
     },
     "codexCwd": {
       "paths": [
