@@ -163,7 +163,7 @@ The existing role plugin registers these APIs through `roleConfigurationRoutes.t
 
 | Operation | Contract |
 | --- | --- |
-| Summaries | `GET /api/roles?scope=active|archived&cursor=…&limit=…&query=…`; stable identity, name, archival timestamp, revision, errors and page status |
+| Summaries | `GET /api/roles?scope=active|archived&cursor=…&limit=…&query=…` returns stable identity, name, archival timestamp, errors, and page status. Add `activity=1` for `lastActiveAt` (Unix milliseconds) when known. Role lists use this field for sorting. Pagination still advances by role ID. |
 | Role configuration | Read and patch role-owned documents/configuration by role ID, independently of Route saving; support unbound roles |
 | References and impact | Routes, rules, running work, storage readiness and available actions; mutation still revalidates |
 | Archive/restore | Explicit action, expected revision and idempotency key; authoritative state and operation receipt |

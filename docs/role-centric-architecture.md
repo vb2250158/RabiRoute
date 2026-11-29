@@ -165,7 +165,7 @@ stateDiagram-v2
 
 | 操作 | 合同 |
 | --- | --- |
-| 查询角色摘要 | `GET /api/roles?scope=active|archived&cursor=…&limit=…&query=…`；返回稳定身份、名称、归档时间、revision、异常和分页状态 |
+| 查询角色摘要 | `GET /api/roles?scope=active|archived&cursor=…&limit=…&query=…`；返回稳定身份、名称、归档时间、异常和分页状态。加 `activity=1` 时返回已知的 `lastActiveAt`（Unix 毫秒）。角色列表据此排序，接口游标仍按角色 ID 推进。 |
 | 查询/保存角色配置 | 按角色 ID 读取、局部修改正文或所属配置；与路由保存解耦；未绑定路由也可保存 |
 | 查询引用与影响 | 返回路由、规则、运行工作、目录可用性及可执行操作；执行时仍重新验证 |
 | 归档/恢复 | 以明确动作提交，带预期 revision 与幂等键；返回正式状态和操作回执 |

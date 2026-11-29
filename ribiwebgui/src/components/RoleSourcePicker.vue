@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { useRoleStore, roleRequest, type RoleSummary } from "../stores/roleStore";
+import { sortRolesByLastActive } from "../roleCatalogOrdering";
 import { useI18n } from "../i18n/index";
 import { RemotePersonaReferenceBrowser, bootstrapRemotePersonaService, remotePersonaServicePath } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
 import { personaSourceOptions as buildPersonaSourceOptions, personaSourceKey } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/personaSourcePresentation";
@@ -43,7 +44,7 @@ async function browse(value: string): Promise<void> {
     let cursor = "";
     const collected: RoleSummary[] = [];
     do {
-      const path = `/api/roles?limit=25${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+      const path = `/api/roles?limit=25&activity=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
       const page = await roleRequest<{ roles: RoleSummary[]; nextCursor: string | null }>(value ? remotePersonaServicePath(value, path) : path);
       if (current !== epoch) return;
       collected.push(...page.roles.map(role => ({
@@ -52,7 +53,7 @@ async function browse(value: string): Promise<void> {
       })));
       cursor = page.nextCursor || "";
       const received = new Set(collected.map(role => role.roleId));
-      items.value = cursor ? [...collected, ...previous.filter(role => !received.has(role.roleId))] : [...collected];
+      items.value = sortRolesByLastActive(cursor ? [...collected, ...previous.filter(role => !received.has(role.roleId))] : collected);
       partial.value = Boolean(cursor);
     } while (cursor);
   } catch (failure) {

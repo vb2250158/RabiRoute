@@ -5,6 +5,7 @@ import { withPersonaHistoryIndex, type PersonaHistoryIndex } from "./personaChat
 import { recordDataMutationAudit } from "./observability/dataMutationAudit.js";
 import type { PersonaChatReply, PersonaChatHistoryPage } from "./shared/personaChatHistory.js";
 import { chatHistoryCategory, CHAT_HISTORY_CATEGORIES, type ChatHistoryCategory } from './shared/personaHistoryChannels.js';
+import { readMessageContextActivityAt } from "./messageContextStore.js";
 
 const HISTORY_PATH = "chat-history/final-replies.jsonl";
 const writes = new Map<string, Promise<unknown>>();
@@ -215,6 +216,15 @@ export async function readPersonaChatHistory(roleDir: string, cursor?: number, l
 
 function summarizeReply(record: PersonaChatReply, start: number, end: number): PersonaChatReply {
   return { ...record, text: record.text.slice(0, 2000), textTruncated: record.text.length > 2000, historyCursor: start, historyEndCursor: end };
+}
+
+/** Last saved conversational activity, in Unix milliseconds. Zero means unknown. */
+export async function readPersonaLastActiveAt(roleDir: string): Promise<number> {
+  const [chat, endpoint] = await Promise.all([
+    readPersonaChatHistory(roleDir, undefined, 1, { summary: true }).catch(() => undefined),
+    readMessageContextActivityAt(roleDir).catch(() => 0)
+  ]);
+  return Math.max(0, Date.parse(chat?.entries[0]?.receivedAt ?? "") || 0, endpoint);
 }
 
 async function readForwardHistory(roleDir: string, cursor: number, limit: number,

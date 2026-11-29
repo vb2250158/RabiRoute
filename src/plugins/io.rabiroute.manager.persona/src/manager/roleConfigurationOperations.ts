@@ -48,7 +48,8 @@ const roleDetail = { type: "object", required: ["roleId", "schemaVersion", "revi
 const documentDetail = { type: "object", required: ["roleId", "document", "personaConfig", "revision", "configurationRevision"], properties: { roleId, document: string, personaConfig: { type: "object" }, revision: string, configurationRevision: string } };
 const roleList = { type: "object", required: ["roles", "nextCursor"], properties: {
   roles: { type: "array", items: { type: "object", required: ["roleId", "title", "archivedAt", "error"], properties: {
-    roleId, title: string, archivedAt: { type: ["string", "null"] }, error: string, avatarConfigured: { type: "boolean" }, avatarUrl: string
+    roleId, title: string, archivedAt: { type: ["string", "null"] }, error: string, avatarConfigured: { type: "boolean" }, avatarUrl: string,
+    lastActiveAt: { type: "integer", minimum: 1, description: "Last saved conversational activity in Unix milliseconds, when requested and known." }
   } } }, nextCursor: { type: ["string", "null"] }
 } };
 const references = { type: "object", required: ["references", "runningWork"], properties: {
@@ -134,7 +135,7 @@ export function createRoleConfigurationOperations(context: RoleConfigurationCont
       description: "Manage role configuration and lifecycle independently of Route bindings using the original role storage.",
       request: {
         path: { type: "object", additionalProperties: false, ...(pathTemplate.includes(":roleId") ? { required: ["roleId"], properties: { roleId } } : {}) },
-        query: action === "list" ? { type: "object", properties: { scope: string, query: string, cursor: string, limit: string } } : { type: "object" },
+        query: action === "list" ? { type: "object", properties: { scope: string, query: string, cursor: string, limit: string, activity: string } } : { type: "object" },
         headers: nativeCommand || action === "create" ? { type: "object", ...(nativeCommand ? { required: ["idempotency-key"] } : {}), properties: { "idempotency-key": { type: "string", pattern: "^[A-Za-z0-9:._-]{1,128}$" } } } : { type: "object" },
         body: !mutation ? { kind: "none", allowIgnoredBody: true } : { kind: "json", maxBytes: 0,
           allowAnyContentType: true, schema: { type: "object", required: action === "create" ? ["roleId", "title"] : action === "document" ? ["expectedRevision", "document"] : action === "config-patch" ? ["expectedRevision", "config"] : ["expectedRevision"], properties: {

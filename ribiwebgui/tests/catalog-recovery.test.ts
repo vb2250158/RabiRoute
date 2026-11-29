@@ -7,13 +7,14 @@ import { parse, compileScript } from '@vue/compiler-sfc';
 import { transformSync } from 'esbuild';
 import * as vue from 'vue';
 import * as presentation from '../src/qqMessagePresentation';
+import { sortRolesByLastActive } from '../src/roleCatalogOrdering';
 
 function fixture(t:test.TestContext,name:'NapcatConversationHistory'|'RoleSourcePicker',fetch:(url:string,init?:any)=>any,store:any={}) {
  const file=new URL(name==='RoleSourcePicker'?'../src/components/RoleSourcePicker.vue':'../../src/plugins/io.rabiroute.manager.persona/web/components/NapcatConversationHistory.vue',import.meta.url);
  const descriptor=parse(fs.readFileSync(file,'utf8')).descriptor,script=compileScript(descriptor,{id:'catalog-recovery'}),require=createRequire(file),module={exports:{} as any},unmount:Array<()=>void>=[];
  class RemoteBrowser {devices=[];devicesLoading=false;devicesError='';async refreshDevices(){} invalidate(){}}
  const runtimeVue={...vue,onMounted:()=>{},onBeforeUnmount:(fn:()=>void)=>unmount.push(fn)};
- const customRequire=(name:string):any=>name==='vue'?runtimeVue:name==='vuetify'?{useDisplay:()=>({width:vue.ref(1200)})}:name.endsWith('personaServiceClient')?{usePersonaService:()=>({fetch})}:name.endsWith('roleStore')?{useRoleStore:()=>store,roleRequest:fetch}:name.endsWith('remotePersonaReference')?{RemotePersonaReferenceBrowser:RemoteBrowser,bootstrapRemotePersonaService:async()=>{},remotePersonaServicePath:(source:string,url:string)=>`/peer/${source}${url}`}:name.endsWith('personaSourcePresentation')?{personaSourceKey:(_meta:any,id:string)=>id,personaSourceOptions:()=>[]}:name.endsWith('i18n/index')?{useI18n:()=>({t:(s:string)=>s,locale:vue.ref('en')})}:name.endsWith('userFacingError')?{userFacingError:(e:any)=>e.message??String(e)}:name.endsWith('qqMessagePresentation')?presentation:name.endsWith('qqPreviewQueue')?{qqNavigationRead:(signal:AbortSignal,run:()=>any)=>{signal.throwIfAborted();return run();}}:name.endsWith('.vue')?{}:require(name);
+ const customRequire=(name:string):any=>name==='vue'?runtimeVue:name==='vuetify'?{useDisplay:()=>({width:vue.ref(1200)})}:name.endsWith('personaServiceClient')?{usePersonaService:()=>({fetch})}:name.endsWith('roleStore')?{useRoleStore:()=>store,roleRequest:fetch}:name.endsWith('roleCatalogOrdering')?{sortRolesByLastActive}:name.endsWith('remotePersonaReference')?{RemotePersonaReferenceBrowser:RemoteBrowser,bootstrapRemotePersonaService:async()=>{},remotePersonaServicePath:(source:string,url:string)=>`/peer/${source}${url}`}:name.endsWith('personaSourcePresentation')?{personaSourceKey:(_meta:any,id:string)=>id,personaSourceOptions:()=>[]}:name.endsWith('i18n/index')?{useI18n:()=>({t:(s:string)=>s,locale:vue.ref('en')})}:name.endsWith('userFacingError')?{userFacingError:(e:any)=>e.message??String(e)}:name.endsWith('qqMessagePresentation')?presentation:name.endsWith('qqPreviewQueue')?{qqNavigationRead:(signal:AbortSignal,run:()=>any)=>{signal.throwIfAborted();return run();}}:name.endsWith('.vue')?{}:require(name);
  vm.runInNewContext(transformSync(script.content,{loader:'ts',format:'cjs',target:'es2022'}).code,{module,exports:module.exports,require:customRequire,AbortController,URLSearchParams,console,window:{scrollY:0}});
  const props=vue.reactive({roleId:'fixture',version:0,active:false,routes:[{routeId:'one',name:'one'}]}),scope=vue.effectScope();
  const model=scope.run(()=>module.exports.default.setup(props,{expose:()=>{},emit:()=>{}}));
@@ -48,4 +49,14 @@ test('actual role picker keeps same-source tail with a warning, drops it on auth
  mode='complete';await f.model.browse('');assert.deepEqual(Array.from(f.model.items.value,(x:any)=>x.roleId),['a']);assert.equal(f.model.partial.value,false);
  mode='forbidden';await f.model.browse('');assert.equal(f.model.items.value.length,0);assert.equal(f.model.partial.value,false);
  await f.model.browse('other-source');assert.equal(f.model.items.value.length,0);assert.equal(f.model.source.value,'other-source');
+});
+
+test('actual role picker puts the last active role first', async t => {
+ const store = vue.reactive({ catalog: [], sourceDeviceId: '', selectedRoleId: '', meta: {} });
+ const f = fixture(t, 'RoleSourcePicker', async url => {
+   assert.equal(new URL(url, 'http://fixture').searchParams.get('activity'), '1');
+   return { roles: [{ roleId: 'old', title: 'A', archivedAt: null }, { roleId: 'active', title: 'Z', archivedAt: null, lastActiveAt: 100 }], nextCursor: null };
+ }, store);
+ await f.model.browse('');
+ assert.deepEqual(Array.from(f.model.items.value, (row: any) => row.roleId), ['active', 'old']);
 });

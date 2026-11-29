@@ -272,6 +272,34 @@ test("unused daily extensions on interval and one-off schedules do not newly blo
   assert.equal(saved.response.status, 200, JSON.stringify(saved.body));
 }));
 
+test("role list projects saved conversation activity only when requested", async () => fixture(async f => {
+  const directory = path.join(f.root, "roles", "Example");
+  const chatDir = path.join(directory, "chat-history");
+  const archiveDir = path.join(directory, "conversation", "archive");
+  await fs.mkdir(chatDir, { recursive: true });
+  await fs.mkdir(archiveDir, { recursive: true });
+  const chatTime = "2026-11-29T07:00:00.000Z";
+  await fs.writeFile(path.join(chatDir, "final-replies.jsonl"), JSON.stringify({
+    id: "reply", turnId: "turn", sessionId: "session", receivedAt: chatTime, text: "Private chat text"
+  }) + "\n");
+  const endpointTime = Date.parse("2026-11-29T08:00:00.000Z");
+  const endpoint = { adapter: "rabilink", direction: "outbound", time: endpointTime / 1_000, text: "Private endpoint text" };
+  await fs.writeFile(path.join(archiveDir, "2~10.jsonl"), JSON.stringify(endpoint) + "\n");
+  await fs.writeFile(path.join(directory, "conversation", "current.jsonl"), [
+    JSON.stringify({ ...endpoint, direction: "system", time: endpoint.time + 60 }),
+    JSON.stringify({ ...endpoint, adapter: "heartbeat", time: endpoint.time + 100 }),
+    '{"malformed":', ""
+  ].join("\n"));
+  await fs.mkdir(path.join(f.root, "roles", "Idle"));
+
+  const ordinary = await f.get("?limit=1");
+  assert.equal(ordinary.roles[0].lastActiveAt, undefined);
+  const page = await f.get("?activity=1");
+  assert.deepEqual(page.roles.map((role: { roleId: string; lastActiveAt?: number }) => [role.roleId, role.lastActiveAt]),
+    [["Example", endpointTime], ["Idle", undefined]]);
+  assert.doesNotMatch(JSON.stringify(page), /Private (chat|endpoint) text/);
+}));
+
 test("role list reads a bounded batch concurrently and preserves cursor order", async () => fixture(async f => {
   for (const id of ["Alpha", "Beta", "Gamma"]) {
     const directory = path.join(f.root, "roles", id);

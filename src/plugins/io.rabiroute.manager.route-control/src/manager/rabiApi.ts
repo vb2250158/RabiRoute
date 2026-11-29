@@ -19,6 +19,8 @@ import { routeFolderPath } from "@rabiroute/host-api/shared/routePaths";
 import type { RabiGlobalConfigStore, RabiLinkRelayGlobalConfig } from "@rabiroute/host-api/manager/globalConfig";
 import type { GatewayRuntime } from "@rabiroute/host-api/manager/runtimeRegistry";
 import type { RouteCatalogPersonaPresentation } from "@rabiroute/host-api/manager/routeCatalogTransaction";
+import { readPersonaLastActiveAt } from "@rabiroute/host-api/personaChatHistory";
+import { checkedRoleDirectory } from "@rabiroute/host-api/roleLifecycle";
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import {
   discoverManagerLanEndpoints,
@@ -387,10 +389,12 @@ export function personaProfileIds(
   return profiles;
 }
 
-function localRoutes(ctx: RabiApiContext, includeProfiles = false, mobilePresentation = false): Record<string, unknown> {
+async function localRoutes(ctx: RabiApiContext, includeProfiles = false, mobilePresentation = false): Promise<Record<string, unknown>> {
   const defaultRolesRoot = path.join(ctx.rootDir, "data", "roles");
+  const routeCatalog = ctx.routeCatalogVersion();
   const personaPresentations = ctx.routeCatalogPersonas();
-  const routes = [...ctx.runtimes()].map((runtime) => routeSummary(
+  const runtimes = [...ctx.runtimes()];
+  const routes = runtimes.map((runtime) => routeSummary(
     runtime,
     ctx.runtimeStatus(runtime),
     ctx.rootDir,
@@ -398,9 +402,11 @@ function localRoutes(ctx: RabiApiContext, includeProfiles = false, mobilePresent
     personaPresentations,
     mobilePresentation
   ));
+  const profilesById = new Map<string, RouteCatalogPersonaPresentation>();
   if (includeProfiles) {
     const boundRoleIds = new Set(routes.map((route) => String(route.agentRoleId || "").trim()).filter(Boolean));
     for (const profile of personaProfileIds(personaPresentations, boundRoleIds)) {
+        profilesById.set(`role:${profile.roleId}`, profile);
         routes.push({
           id: `role:${profile.roleId}`,
           name: profile.displayName,
@@ -423,12 +429,31 @@ function localRoutes(ctx: RabiApiContext, includeProfiles = false, mobilePresent
   }
   if (mobilePresentation) {
     const owner = ctx.globalConfig.read();
-    for (const route of routes) {
+    const reads = new Map<string, Promise<number>>();
+    const hostname = os.hostname();
+    async function addActivity(route: Record<string, unknown>, index: number) {
       route.ownerWorkerId = owner.rabiLinkRelay.deviceId;
-      route.ownerComputerName = os.hostname();
+      route.ownerComputerName = hostname;
+      const definition = runtimes[index]?.definition;
+      const roleId = String(route.agentRoleId || "");
+      if (!roleId || definition?.agentRoleDeviceId) return;
+      const root = definition ? resolveRolesRoot(ctx.rootDir, definition.rolesDir, defaultRolesRoot)
+        : profilesById.get(String(route.id))?.rolesRoot;
+      if (!root) return;
+      const key = routeCatalogPersonaKey(root, roleId);
+      let read = reads.get(key);
+      if (!read) {
+        read = checkedRoleDirectory(root, roleId).then(readPersonaLastActiveAt).catch(() => 0);
+        reads.set(key, read);
+      }
+      const activity = await read;
+      if (activity > 0) route.lastActiveAt = activity;
+    }
+    for (let index = 0; index < routes.length; index += 4) {
+      await Promise.all(routes.slice(index, index + 4).map((route, offset) => addActivity(route, index + offset)));
     }
   }
-  return { code: 0, data: { routes }, routeCatalog: ctx.routeCatalogVersion() };
+  return { code: 0, data: { routes }, routeCatalog };
 }
 
 function findGateway(config: GatewayConfigFile, routeId: string): GatewayDefinition | undefined {
@@ -1069,8 +1094,8 @@ export function createRabiApiOwner(ctx: RabiApiContext) {
     async instances(request: http.IncomingMessage, url: URL): Promise<ApiOperationResult> {
       try { return success({ code: 0, data: { instances: await discoverInstances(ctx, request, url) } }); } catch (error) { return failed(error); }
     },
-    routes(request: http.IncomingMessage, url: URL, guid: string): ApiOperationResult | Promise<ApiOperationResult> {
-      return isSelfGuid(ctx, guid) ? success(localRoutes(ctx, url.searchParams.get("includeProfiles") === "true", url.searchParams.get("presentation") === "mobile"))
+    async routes(request: http.IncomingMessage, url: URL, guid: string): Promise<ApiOperationResult> {
+      return isSelfGuid(ctx, guid) ? success(await localRoutes(ctx, url.searchParams.get("includeProfiles") === "true", url.searchParams.get("presentation") === "mobile"))
         : remote(request, url, guid, `/api/rabi/instances/${encodeURIComponent(guid)}/routes${url.search}`, { method: "GET" });
     },
     async agentOptions(request: http.IncomingMessage, url: URL, guid: string, routeId: string): Promise<ApiOperationResult> {

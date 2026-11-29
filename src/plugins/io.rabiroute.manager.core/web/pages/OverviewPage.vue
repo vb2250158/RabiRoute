@@ -87,7 +87,7 @@ const fallbackIcons: Readonly<Record<string, string>> = {
 function loadComputer(source: string, force: boolean, signal?: AbortSignal): Promise<void> {
   const remoteSignal = signal && AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000))]);
   const options = { signal: source ? remoteSignal : undefined, connect: false };
-  const read = force ? roles.loadCatalog(source, options) : roles.ensureCatalog(source, options);
+  const read = force || roles.catalogFor(source).loaded ? roles.loadCatalog(source, options) : roles.ensureCatalog(source, options);
   // Each catalog has its own status and retry. One failure does not affect the other computers.
   return read.catch(() => {});
 }

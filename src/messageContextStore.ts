@@ -319,6 +319,45 @@ export function messageContextArchiveIndexPath(dataDir: string): string {
   return path.join(messageContextArchiveDir(dataDir), MESSAGE_CONTEXT_ARCHIVE_INDEX_FILE);
 }
 
+/** The catalog only needs timestamps from the recent end of the message ledger. */
+export async function readMessageContextActivityAt(dataDir: string): Promise<number> {
+  async function recentTime(file: string): Promise<number> {
+    const handle = await fs.promises.open(file, "r");
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile() || stat.size === 0) return 0;
+      const { size } = stat;
+      const start = Math.max(0, size - 256 * 1024);
+      const buffer = Buffer.alloc(size - start);
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, start);
+      const lines = buffer.subarray(0, bytesRead).toString("utf8").split("\n");
+      if (start) lines.shift();
+      let latest = 0;
+      for (const line of lines) {
+        try {
+          const record = JSON.parse(line);
+          if ((record?.direction === "inbound" || record?.direction === "outbound")
+            && record.adapter !== "heartbeat" && record.kind !== "heartbeat") {
+            const time = Math.trunc(timestamp(record.time) * 1_000);
+            if (Number.isSafeInteger(time)) latest = Math.max(latest, time);
+          }
+        } catch { /* An incomplete or damaged row is not evidence of activity. */ }
+      }
+      return latest;
+    } finally { await handle.close(); }
+  }
+  const current = await recentTime(messageContextCurrentPath(dataDir)).catch(() => 0);
+  if (current > 0) return current;
+  const archiveDir = messageContextArchiveDir(dataDir);
+  const files = await fs.promises.readdir(archiveDir, { withFileTypes: true }).catch(() => []);
+  const newest = files.flatMap(file => {
+    const match = file.isFile() ? /^(\d+)~(\d+)\.jsonl$/i.exec(file.name) : null;
+    return match ? [{ name: file.name, sequence: Number(match[2]) }] : [];
+  }).sort((left, right) => right.sequence - left.sequence)[0];
+  const archived = newest ? await recentTime(path.join(archiveDir, newest.name)).catch(() => 0) : 0;
+  return archived || recentTime(legacyContextPath(dataDir)).catch(() => 0);
+}
+
 export function messageContextLockPath(dataDir: string): string {
   return path.join(messageContextDir(dataDir), LOCK_FILE);
 }

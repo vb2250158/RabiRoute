@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import {
   mobileAdapterStates,
+  createRabiApiOwner,
   personaProfileIds,
   publicRabiLinkRelayConfig,
   type RabiApiContext
@@ -30,6 +33,34 @@ function persona(
     ...options
   };
 }
+
+test("the mobile route catalog returns saved activity for the owning persona without changing its revision", async t => {
+  const rolesRoot = await fs.promises.mkdtemp(path.join(os.tmpdir(), "rabi-mobile-role-activity-"));
+  t.after(() => fs.promises.rm(rolesRoot, { recursive: true, force: true }));
+  const chatDir = path.join(rolesRoot, "Active", "chat-history");
+  await fs.promises.mkdir(chatDir, { recursive: true });
+  await fs.promises.mkdir(path.join(rolesRoot, "Idle"));
+  const time = "2026-11-29T09:00:00.000Z";
+  await fs.promises.writeFile(path.join(chatDir, "final-replies.jsonl"), JSON.stringify({
+    id: "reply", turnId: "turn", sessionId: "session", receivedAt: time, text: "Private reply"
+  }) + "\n");
+  const routeCatalog = { contentHash: "a", routeConfigHash: "b", presentationHash: "c", revision: 1 };
+  const context = {
+    rootDir: rolesRoot,
+    globalConfig: { read: () => ({ rabiGuid: "local", rabiLinkRelay: { deviceId: "pc" } }) },
+    runtimes: () => [],
+    routeCatalogVersion: () => routeCatalog,
+    routeCatalogPersonas: () => [persona("Active", "Active", { rolesRoot }), persona("Idle", "Idle", { rolesRoot })]
+  } as unknown as RabiApiContext;
+  const url = new URL("http://localhost/api/rabi/instances/local/routes?includeProfiles=true&presentation=mobile");
+  const owner = createRabiApiOwner(context);
+  const result = await owner.routes({} as http.IncomingMessage, url, "local");
+  assert.equal(result.status, 200);
+  const body = result.body as { data: { routes: { agentRoleId: string; lastActiveAt?: number }[] }; routeCatalog: unknown };
+  assert.deepEqual(body.data.routes.map(role => [role.agentRoleId, role.lastActiveAt]), [["Active", Date.parse(time)], ["Idle", undefined]]);
+  assert.deepEqual(body.routeCatalog, routeCatalog);
+  assert.doesNotMatch(JSON.stringify(body), /Private reply/);
+});
 
 test("Rabi discovery uses only fenced DNS-SD endpoints", () => {
   const source = fs.readFileSync(new URL("./rabiApi.ts", import.meta.url), "utf8");

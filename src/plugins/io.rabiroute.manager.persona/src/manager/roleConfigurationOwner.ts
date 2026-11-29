@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type http from "node:http";
 import { preparePersonaResourceAdmission, type PersonaResourceIdentity } from "./personaResourceAdmission.js";
 import { personaMarkdownTitle } from "./personaCatalog.js";
+import { readPersonaLastActiveAt } from "@rabiroute/host-api/personaChatHistory";
 import { sanitizeRoleId } from "@rabiroute/host-api/shared/routeIdentity";
 import { roleFolderPath } from "@rabiroute/host-api/shared/routePaths";
 import { ROLE_CONFIGURATION_KEYS, roleConfigurationOf, type RoleConfiguration, type RoleConfigurationRoute } from "@rabiroute/host-api/shared/roleConfiguration";
@@ -123,6 +124,7 @@ async function detail(context: Context, roleId: string) {
 
 async function list(context: Context, url: URL) {
   const archived = url.searchParams.get("scope") === "archived";
+  const includeActivity = url.searchParams.get("activity") === "1";
   const query = (url.searchParams.get("query") || "").toLocaleLowerCase();
   const cursor = url.searchParams.get("cursor") || "";
   const limit = Math.max(1, Math.min(25, Number(url.searchParams.get("limit")) || 25));
@@ -146,7 +148,9 @@ async function list(context: Context, url: URL) {
       context.assertCurrent();
       if (query && !`${title} ${roleId}`.toLocaleLowerCase().includes(query)) return null;
       const presentation = context.presentation?.(roleId);
+      const lastActiveAt = includeActivity ? await context.step(() => readPersonaLastActiveAt(directory)) : 0;
       return { roleId, title: title || roleId, archivedAt: metadata.archivedAt,
+        ...(lastActiveAt > 0 ? { lastActiveAt } : {}),
         avatarConfigured: presentation?.avatarConfigured === true,
         avatarUrl: `/api/roles/${encodeURIComponent(roleId)}/avatar${presentation?.avatarVersion ? `?v=${encodeURIComponent(presentation.avatarVersion)}` : ""}`, error: "" };
     } catch (error) {

@@ -2,6 +2,29 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPinia, setActivePinia } from "pinia";
 
+test("the role catalog orders across pages by most recent saved activity", async () => {
+  Object.defineProperty(globalThis, "window", { value: Object.assign(new EventTarget(), { location: { pathname: "/", hash: "" }, navigator: { language: "zh-CN" } }), configurable: true });
+  const { useRoleStore } = await import("../src/stores/roleStore");
+  setActivePinia(createPinia());
+  const store = useRoleStore();
+  const original = globalThis.fetch;
+  const row = (roleId: string, lastActiveAt?: number) => ({ roleId, title: roleId, archivedAt: null, lastActiveAt });
+  let pages = 0;
+  globalThis.fetch = async input => {
+    const url = new URL(String(input), "http://fixture");
+    assert.equal(url.searchParams.get("activity"), "1");
+    const next = ++pages === 1;
+    return Response.json({ code: 0, data: {
+      roles: next ? [row("Alpha"), row("Beta", 100)] : [row("New", 300), row("Twin", 100)], nextCursor: next ? "Beta" : null
+    } });
+  };
+  try {
+    await store.loadCatalog();
+    assert.equal(pages, 2);
+    assert.deepEqual(store.catalog.map(role => role.roleId), ["New", "Beta", "Twin", "Alpha"]);
+  } finally { globalThis.fetch = original; }
+});
+
 
 test("a catalog refresh does not cancel the first-role lookup", async () => {
   Object.defineProperty(globalThis, "window", { value: Object.assign(new EventTarget(), { location: { pathname: "/", hash: "" }, navigator: { language: "zh-CN" } }), configurable: true });

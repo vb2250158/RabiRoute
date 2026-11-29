@@ -8,9 +8,10 @@ import { useGatewayStore } from "./gatewayStore";
 import { registerPageSaveAction } from "../pageSaveAction";
 import { getTimeoutMs } from "../timeoutSettingsClient";
 import { previewAccessDenied, readPreview, writePreview } from "../readPreviewCache";
+import { sortRolesByLastActive } from "../roleCatalogOrdering";
 import { remotePersonaServicePath, bootstrapRemotePersonaService } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
 
-export type RoleSummary = { roleId: string; title: string; archivedAt: string | null; avatarUrl?: string; avatarConfigured?: boolean; error?: string };
+export type RoleSummary = { roleId: string; title: string; archivedAt: string | null; lastActiveAt?: number; avatarUrl?: string; avatarConfigured?: boolean; error?: string };
 type RoleCatalog = { items: RoleSummary[]; partial: boolean; error: string; loading: boolean; loaded: boolean; cached: boolean };
 type CatalogReadOptions = { signal?: AbortSignal; connect?: boolean };
 const emptyCatalog: Readonly<RoleCatalog> = { items: [], partial: false, error: "", loading: false, loaded: false, cached: false };
@@ -75,7 +76,7 @@ export const useRoleStore = defineStore("roles", () => {
   function restoreCatalogPreview(source: string): void {
     if (catalogs.has(source)) return;
     const items = readPreview<RoleSummary[]>(catalogPreviewKey(source));
-    if (Array.isArray(items)) catalogs.set(source, { ...emptyCatalog, items, cached: true });
+    if (Array.isArray(items)) catalogs.set(source, { ...emptyCatalog, items: sortRolesByLastActive(items), cached: true });
   }
   function forgetCatalogPreview(source: string): void {
     catalogReads.get(source)?.controller.abort();
@@ -103,23 +104,23 @@ export const useRoleStore = defineStore("roles", () => {
       ]));
       do {
         signal.throwIfAborted();
-        const url = `/api/roles?limit=25${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
+        const url = `/api/roles?limit=25&activity=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`;
         const page = await roleRequest<{ roles: RoleSummary[]; nextCursor: string | null }>(source ? remotePersonaServicePath(source, url) : url, { signal });
         signal.throwIfAborted();
         collected.push(...page.roles.map(role => ({ ...role, avatarUrl: source && role.avatarUrl?.startsWith("/api/") ? remotePersonaServicePath(source, role.avatarUrl) : role.avatarUrl })));
         cursor = page.nextCursor || "";
         entry.partial = Boolean(cursor);
         const received = new Set(collected.map(role => role.roleId));
-        entry.items = cursor ? [...collected, ...previous.filter(role => !received.has(role.roleId))] : [...collected];
+        entry.items = sortRolesByLastActive(cursor ? [...collected, ...previous.filter(role => !received.has(role.roleId))] : collected);
       } while (cursor);
       entry.loaded = true;
       entry.cached = false;
-      writePreview(catalogPreviewKey(source), collected.map(({ roleId, title, archivedAt, avatarUrl, avatarConfigured, error }) => {
+      writePreview(catalogPreviewKey(source), entry.items.map(({ roleId, title, archivedAt, lastActiveAt, avatarUrl, avatarConfigured, error }) => {
         const path = `/api/roles/${encodeURIComponent(roleId)}/avatar`;
         const expected = source ? remotePersonaServicePath(source, path) : path;
         const query = avatarUrl?.startsWith(expected + "?") ? new URLSearchParams(avatarUrl.slice(expected.length + 1)) : undefined;
         const version = query?.get("v");
-        return { roleId, title, archivedAt, avatarConfigured, error: error ? "角色读取失败" : undefined,
+        return { roleId, title, archivedAt, lastActiveAt, avatarConfigured, error: error ? "角色读取失败" : undefined,
           avatarUrl: version ? expected + "?v=" + encodeURIComponent(version) : avatarUrl === expected ? expected : undefined };
       }));
     } catch (failure) {
