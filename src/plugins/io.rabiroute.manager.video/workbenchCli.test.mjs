@@ -3,7 +3,61 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { createWorkbenchCliCatalog } from "./workbenchCli.mjs";
+import { buildCliImageArgs, createWorkbenchCliCatalog, workbuddyChatModels, workbuddyImageModels } from "./workbenchCli.mjs";
+
+test("the WorkBuddy model catalog takes precedence over incomplete help output", async () => {
+  const help = "--model <model> supported: (auto, old-model, custom-local:example)";
+  const command = { executable: "fixture", prefix: [] };
+  const rows = [{ id: "auto", label: "Auto" }, { id: "invalid id", label: "Invalid" },
+    { id: "example", label: "Example" }, { id: "custom-local:example", label: "Private connection" },
+    { id: "example", label: "Duplicate" }];
+  const models = await workbuddyChatModels(command, help, async options => {
+    assert.equal(options.executable, command);
+    assert.equal(options.prompt, undefined);
+    return rows;
+  });
+  assert.deepEqual(models, [rows[0], rows[2], rows[3]]);
+});
+
+test("older WorkBuddy releases can still list models through help", async () => {
+  const models = await workbuddyChatModels({}, "--model <model> supported: (legacy-model)", async () => {
+    throw new Error("Unsupported catalog protocol");
+  });
+  assert.deepEqual(models, [{ id: "legacy-model", label: "legacy-model" }]);
+});
+
+test("WorkBuddy image discovery keeps enabled text-to-image IDs and excludes edit and chat IDs", () => {
+  const product = { productFeatures: { ImageGen: true }, models: [
+    { id: "sample-image", name: "Sample Image", tags: ["text-to-image"] },
+    { id: "sample-edit", tags: ["image-to-image"] },
+    { id: "sample-chat", tags: ["chat"] },
+    { id: "unavailable-image", tags: ["text-to-image"], disabled: true },
+  ] };
+  assert.deepEqual(workbuddyImageModels(product), [{ id: "sample-image", label: "Sample Image" }]);
+  assert.deepEqual(workbuddyImageModels({ ...product, productFeatures: {} }), []);
+});
+
+test("image CLI commands isolate settings, hooks, extensions, and shell", () => {
+  const get = (argv, option) => argv[argv.indexOf(option) + 1];
+  const cwd = path.join(os.tmpdir(), "private image");
+  const codex = buildCliImageArgs("codex", "default", cwd);
+  assert.equal(get(codex, "--sandbox"), "read-only");
+  assert.equal(get(codex, "--cd"), cwd);
+  assert.equal(codex.at(-1), "-");
+  assert.ok(codex.includes("--ignore-user-config") && codex.includes("--ignore-rules"));
+  assert.deepEqual(codex.flatMap((arg, index) => arg === "--disable" ? [codex[index + 1]] : []),
+    ["shell_tool", "plugins", "hooks", "multi_agent"]);
+  assert.ok(codex.includes("mcp_servers={}"));
+
+  const workbuddy = buildCliImageArgs("workbuddy", "sample-image", cwd);
+  assert.equal(get(workbuddy, "--tools"), "ImageGen");
+  assert.equal(get(workbuddy, "--allowedTools"), "ImageGen");
+  assert.equal(get(workbuddy, "--setting-sources"), "none");
+  assert.equal(get(workbuddy, "--permission-mode"), "dontAsk");
+  assert.equal(JSON.parse(get(workbuddy, "--settings")).disableAllHooks, true);
+  assert.ok(workbuddy.includes("--strict-mcp-config"));
+  assert.equal(get(workbuddy, "--text-to-image-model"), "sample-image");
+});
 
 test("CLI discovery validates each detected executable before probing it", async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-cli-"));

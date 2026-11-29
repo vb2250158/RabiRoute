@@ -13,6 +13,50 @@ const providers = {
   workbuddy: { label: "WorkBuddy CLI", installUrl: "https://www.codebuddy.cn/docs/cli/installation" },
   codex: { label: "Codex CLI", installUrl: "https://learn.chatgpt.com/docs/codex/cli" },
 };
+const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+
+export function cliImageModelId(provider, model) { return `cli:${provider}:${model}`; }
+
+export function buildCliImageArgs(provider, model, cwd) {
+  if (provider === "workbuddy") {
+    return ["-p", "--output-format", "stream-json", "--port", "0", "--no-session-persistence",
+      "--permission-mode", "dontAsk", "--allowedTools", "ImageGen", "--tools", "ImageGen",
+      "--setting-sources", "none", "--settings", '{"disableAllHooks":true,"enabledPlugins":{}}',
+      "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+      ...(model === "default" ? [] : ["--text-to-image-model", model])];
+  }
+  return ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
+    "--sandbox", "read-only", "--disable", "shell_tool", "--disable", "plugins", "--disable", "hooks",
+    "--disable", "multi_agent", "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
+    "-c", "mcp_servers={}", "-c", "project_doc_max_bytes=0", "-c", 'shell_environment_policy.inherit="none"',
+    "--cd", cwd, "-"];
+}
+
+export function workbuddyImageModels(product) {
+  if (product?.productFeatures?.ImageGen !== true || !Array.isArray(product.models)) return [];
+  return product.models.filter(row => typeof row?.id === "string" && modelId.test(row.id) &&
+      !row.disabled && Array.isArray(row.tags) && row.tags.includes("text-to-image"))
+    .map(row => ({ id: row.id, label: String(row.name || row.id).slice(0, 120) }));
+}
+
+async function discoverImageModels(id, command, options, help = "") {
+  if (id === "workbuddy") {
+    if (!help.includes("--text-to-image-model")) return [];
+    const launcher = command.prefix[0];
+    const roots = launcher ? [path.dirname(launcher), path.dirname(path.dirname(launcher))] : [path.dirname(command.executable)];
+    for (const root of roots) {
+      try {
+        const file = path.join(root, "product.json");
+        if ((await fs.stat(file)).size > 1024 * 1024) continue;
+        return workbuddyImageModels(JSON.parse(await fs.readFile(file, "utf8")));
+      } catch {}
+    }
+    // Installations that ship only an executable may keep the catalogue inside it.
+    return [{ id: "default", label: "WorkBuddy CLI" }];
+  }
+  const { stdout } = await probe(command.executable, ["features", "list"], options);
+  return /^image_generation\s+\S+\s+true\s*$/m.test(stdout) ? [{ id: "default", label: "Codex CLI" }] : [];
+}
 
 async function installedFile(candidates) {
   for (const candidate of new Set(candidates.filter(Boolean))) {
@@ -83,8 +127,17 @@ export function workbuddyModels(help) {
     .map(id => ({ id, label: id }));
 }
 
+export async function workbuddyChatModels(command, help, readCatalog) {
+  const rows = await readCatalog?.({ executable: command, timeoutMs: 10_000 }).catch(() => []) ?? [];
+  const models = new Map();
+  for (const { id, label } of rows) {
+    if (modelId.test(id) && !models.has(id)) models.set(id, { id, label });
+  }
+  return models.size ? [...models.values()] : workbuddyModels(help);
+}
+
 async function codexModels() {
-  const home = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+  const home = codexHome();
   try {
     const file = path.join(home, "models_cache.json");
     if ((await fs.stat(file)).size > 8 * 1024 * 1024) return [];
@@ -106,9 +159,9 @@ async function workbuddyPanelKey(legacyTools) {
   return apiKey.trim();
 }
 
-async function inspectCli(id, validateExecutable) {
+async function inspectCli(id, validateExecutable, readWorkBuddyCatalog) {
   const command = await discoverLocalCli(id);
-  const provider = { id, ...providers[id], installed: Boolean(command), ready: false, models: [] };
+  const provider = { id, ...providers[id], installed: Boolean(command), ready: false, models: [], imageModels: [] };
   if (!command) return { provider };
   try {
     for (const file of [command.executable, ...command.prefix]) await validateExecutable?.(file);
@@ -116,30 +169,51 @@ async function inspectCli(id, validateExecutable) {
     const options = { env, cwd: os.homedir(), windowsHide: true, timeout: 10_000, maxBuffer: 256 * 1024 };
     if (id === "workbuddy") {
       const { stdout } = await probe(command.executable, [...command.prefix, "--help"], options);
-      provider.models = workbuddyModels(stdout);
+      [provider.models, provider.imageModels] = await Promise.all([
+        workbuddyChatModels(command, stdout, readWorkBuddyCatalog),
+        discoverImageModels(id, command, options, stdout),
+      ]);
     } else {
       const [, models] = await Promise.all([
         probe(command.executable, ["--version"], options),
         codexModels(),
       ]);
       provider.models = models;
+      provider.imageModels = await discoverImageModels(id, command, options).catch(() => []);
     }
     provider.ready = true;
   } catch { return { provider }; }
   return { provider, command };
 }
 
-export function createWorkbenchCliCatalog({ validateExecutable } = {}) {
+export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCatalog } = {}) {
   let pending, scanning = false;
   const load = refresh => {
     if (pending && (scanning || !refresh)) return pending;
     scanning = true;
-    pending = Promise.all(Object.keys(providers).map(id => inspectCli(id, validateExecutable))).finally(() => { scanning = false; });
+    pending = Promise.all(Object.keys(providers).map(id => inspectCli(id, validateExecutable, readWorkBuddyCatalog))).finally(() => { scanning = false; });
     pending.catch(() => { pending = undefined; });
     return pending;
   };
   return {
     async list(refresh = false) { return { providers: (await load(refresh)).map(item => item.provider) }; },
+    async imageModel(id) {
+      for (const { provider, command } of await load()) {
+        const model = provider.imageModels.find(item => cliImageModelId(provider.id, item.id) === id);
+        if (model && provider.ready && command) return { provider: provider.id, model: model.id, command };
+      }
+    },
+    async resolveImage(id, cwd) {
+      const selected = await this.imageModel(id);
+      if (!selected) throw new Error("所选 CLI 生图模型不可用，请在模型服务中重新检测。");
+      const { provider, model, command } = selected;
+      for (const file of [command.executable, ...command.prefix]) await validateExecutable?.(file);
+      const argv = [...command.prefix, ...buildCliImageArgs(provider, model, cwd)];
+      const env = cliEnvironment(provider, command);
+      if (provider === "workbuddy") env.CODEBUDDY_SKIP_BUILTIN_MARKETPLACE = "1";
+      else for (const key of Object.keys(env)) if (/^OPENAI_API_KEY$/i.test(key)) delete env[key];
+      return { provider, executable: command.executable, argv, cwd, env, codexHome: codexHome() };
+    },
     async resolve(selection, cwd, output, options = {}) {
       const selected = (await load()).find(item => item.provider.id === selection.provider);
       if (!selected?.command || !selected.provider.ready) throw new Error("所选 Agent 未安装或无法启动。请在模型服务中重新检测。");

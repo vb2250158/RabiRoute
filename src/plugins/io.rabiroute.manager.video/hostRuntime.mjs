@@ -1,6 +1,7 @@
 // Plugin-owned feature construction. Shared state enters through host ports.
 import { createVideoOperations } from "./src/manager/videoOperations.js";
 import { createVideoRuntime } from "./src/manager/videoRuntime.js";
+import { runWorkBuddyCli } from "../../../packages/desktop-voice-service/src/workbuddy-cli.mjs";
 export function createOwnedRuntime(ports) {
     return Object.freeze({
         createOperations: createVideoOperations,
@@ -9,6 +10,6 @@ export function createOwnedRuntime(ports) {
                 throw new Error("Peer tunnel is not ready.");
             await ports.activePeerTunnel.ensureApplicationConnection(deviceId);
             return ports.activePeerTunnel.fetch(deviceId, "manager", pathname, init);
-        }), agentTasks:ports.agentTasks})
+        }), agentTasks:ports.agentTasks, readWorkBuddyCatalog:runWorkBuddyCli})
     });
 }

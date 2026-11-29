@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { VideoService } from "./service.mjs";
 import { validateCommand, buildWorkflow } from "./workflow.mjs";
+import { generateCliImage } from "./cliImageGeneration.mjs";
 const catalog = JSON.parse(await fs.readFile(new URL("./catalog.json", import.meta.url), "utf8"));
 const command = { model: catalog.models[0].id, prompt: "A paper boat floating on a pond.", width: 512, height: 512, frames: 22, seed: 1 };
 async function fixture(t) {
@@ -63,6 +64,79 @@ test("missing adaptation support rejects frame jobs before queueing but preserve
   await assert.rejects(service.submit({ ...command, firstFrame: pngHeader(612, 865) }, "fit-unavailable"), /ResizeAndPadImage/);
   assert.equal(service.jobs.size, 0);
   assert.equal((await service.submit(command, "text-still-works")).status, "queued");
+});
+
+test("CLI sources use the existing image job and idempotency without starting ComfyUI", async t => {
+  const { service, runtime, stopped } = await fixture(t);
+  const threadId = "12345678-1234-4234-8234-123456789abc";
+  const png = Buffer.from(pngHeader(512, 512), "base64");
+  let launches = 0;
+  service.online = false;
+  service.cli = {
+    async imageModel(id) { return ["cli:codex:default", "cli:workbuddy:sample-image"].includes(id); },
+    async resolveImage(id) { return { provider: id.split(":")[1], argv: [], env: {}, codexHome: runtime.stateRoot }; },
+  };
+  runtime.launchWorkbenchProcess = ({ cwd, stdin }, output) => {
+    launches++;
+    assert.match(stdin, /A paper boat/);
+    const settled = (async () => {
+      const isCodex = stdin.includes("built-in image generation");
+      const dir = isCodex ? path.join(runtime.stateRoot, "generated_images", threadId) : path.join(cwd, "generated-images");
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, "generated.png"), png);
+      if (isCodex) {
+        output("stdout", '{"type":"thread.started",');
+        output("stdout", `"thread_id":"${threadId}"}\n`);
+      }
+      return { exitCode: 0 };
+    })();
+    return { settled, cancel: async () => {} };
+  };
+  const keys = ["workbuddy-image-1", "codex-image-1"];
+  const access = { assert() {}, beforeMutation() {}, cliImageAllowed: true };
+  for (const [index, model] of ["cli:workbuddy:sample-image", "cli:codex:default"].entries()) {
+    const input = { model, prompt: command.prompt, width: 512, height: 512 };
+    await assert.rejects(service.submit(input, keys[index]), error => error.status === 403);
+    const result = await service.submit(input, keys[index], index ? undefined : access, index ? { cliImageAllowed: true } : {});
+    assert.equal(result.mediaKind, "image");
+    assert.equal((await service.submit(input, keys[index], access)).id, result.id);
+    await assert.rejects(service.submit(input, keys[index] + "-remote", access, { deviceId: "peer" }), /本机/);
+  }
+  await service.runQueue();
+  assert.equal(launches, 2);
+  assert.equal(stopped(), 0);
+  const recovered = new VideoService(runtime, catalog, () => {});
+  await recovered.initialize();
+  for (const job of recovered.jobs.values()) {
+    assert.equal(job.status, "succeeded");
+    assert.equal(recovered.view(job).imageUrl, `/api/video/jobs/${job.id}/image`);
+    assert.deepEqual(await fs.readFile(await recovered.outputPath(job)), png);
+  }
+  assert.equal(recovered.jobs.size, 2);
+});
+
+test("CLI image import rejects multiple files and links outside the job", async t => {
+  const { runtime } = await fixture(t);
+  const png = Buffer.from(pngHeader(512,512),"base64");
+  const external = path.join(runtime.stateRoot, "other-job");
+  await fs.mkdir(external);
+  await fs.writeFile(path.join(external, "other.png"), png);
+  for (const kind of ["directory-link", "file-link", "two-files"]) await t.test(kind, async () => {
+    runtime.launchWorkbenchProcess = ({ cwd }) => ({ cancel: async () => {}, settled: (async () => {
+      const dir = path.join(cwd, "generated-images");
+      if (kind === "directory-link") await fs.symlink(external, dir, process.platform === "win32" ? "junction" : "dir");
+      else {
+        await fs.mkdir(dir);
+        if (kind === "file-link") await fs.link(path.join(external,"other.png"), path.join(dir,"result.png"));
+        else await Promise.all(["first.png","second.png"].map(file => fs.writeFile(path.join(dir,file), png)));
+      }
+      return { exitCode: 0 };
+    })() });
+    const cli = { resolveImage: async () => ({ provider: "workbuddy", argv: [], env: {} }) };
+    const job = { id: kind, model: "cli:workbuddy:sample-image", width: 512, height: 512, prompt: "fixture" };
+    await assert.rejects(generateCliImage(runtime, cli, job, new AbortController().signal), /单张 PNG/);
+    assert.deepEqual(await fs.readFile(path.join(external,"other.png")), png);
+  });
 });
 test("same key replays one job, changed command conflicts, and replay survives restart", async t => {
   const { service, runtime } = await fixture(t);

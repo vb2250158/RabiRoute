@@ -15,7 +15,11 @@ export type ModelLibraryRow = {
 };
 
 export type ApiModelLibraryRow = ModelLibraryRow & { modelId: string };
-export type CliModelLibraryRow = ModelLibraryRow & { modelCount: string };
+export type CliModelLibraryRow = ModelLibraryRow & {
+  modelId?: string;
+  modelCount: string;
+  models: readonly { id: string; label: string }[];
+};
 
 type BilingualAbility = { zh: string; en: string; zhDescription: string; enDescription: string };
 const capabilities = {

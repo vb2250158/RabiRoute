@@ -64,6 +64,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
         service.computeAssets = computeAssets; service.remote = remote();
         const projects = new VideoProjects({...runtime,workbenchProjectsRoot:await runtime.workbenchProjectRoot?.()});
         runs = new WorkbenchRuns(runtime, projects, service, publish);
+        service.cli = runs.cli;
         stage = "model snapshot";
         models = new VideoModels(runtime, catalog, () => publish("video.models", {})); await prepare(() => models.initialize());
         stage = "executable contracts";

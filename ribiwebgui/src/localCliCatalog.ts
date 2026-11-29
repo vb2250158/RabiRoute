@@ -5,7 +5,18 @@ export type LocalCliProvider = {
   installed: boolean;
   ready?: boolean;
   models: { id: string; label: string }[];
+  imageModels?: { id: string; label: string }[];
 };
+
+export function localCliImageOptions(providers: readonly LocalCliProvider[]) {
+  return providers.flatMap(provider => (provider.imageModels ?? []).map(model => ({
+    id: `cli:${provider.id}:${model.id}`,
+    modelId: model.id,
+    label: model.label,
+    provider: provider.label,
+    sourceUrl: provider.installUrl,
+  })));
+}
 
 export const localCliCatalogRoute = {
   path: "/model-services",

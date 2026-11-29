@@ -340,6 +340,27 @@ test("generate nodes dispatch once through the original media job owner and awai
   const result=await f.run([{id:"generate",kind:"generate",config:{command:{model:"fixture",prompt:"example"}}}]);
   assert.equal(result.state,"succeeded");assert.equal(submissions,1);assert.ok(result.attempts.generate.receipt.jobId);
 });
+test("workflow CLI image nodes require admission and keep it on the accepted run",async t=>{
+  const f=await fixture(t);
+  const node={id:"image",kind:"generate",config:{command:{model:"cli:codex:default",prompt:"fixture"}}};
+  let submissions=0;
+  f.owner.media.catalog={states:{succeeded:{terminal:true}}};
+  f.owner.media.submit=async(command,key,access,options)=>{
+    assert.equal(command.model,node.config.command.model);
+    assert.equal(access,undefined);
+    assert.equal(options.cliImageAllowed,true);
+    submissions++;
+    const job={id:randomUUID(),status:"succeeded"};
+    f.owner.media.jobs.set(job.id,job);
+    return job;
+  };
+  await assert.rejects(f.start([node]),error=>error.status===403);
+  assert.equal(submissions,0);
+  const access={assert(){},beforeMutation(){},cliImageAllowed:true};
+  const run=await f.run([node],[],{},access);
+  assert.equal(run.state,"succeeded");
+  assert.equal(submissions,1);
+});
 test("environment references are redacted across stdout chunk boundaries",async t=>{
   const f=await fixture(t),secret="fixture-only-value-that-must-not-be-logged",previous=process.env.WORKBENCH_TEST_SECRET;
   process.env.WORKBENCH_TEST_SECRET=secret;t.after(()=>{if(previous===undefined)delete process.env.WORKBENCH_TEST_SECRET;else process.env.WORKBENCH_TEST_SECRET=previous;});
@@ -805,6 +826,52 @@ test("the original evidence submission still passes and records the confirmation
   assert.equal(done.attempts.review.artifacts[0].key, "shot");
   assert.equal(done.attempts.review.validation[0].passed, true);
   assert.ok(done.attempts.review.confirmation.basis.some(row => row.source === "confirmed" && row.path === "shot.txt"));
+});
+
+test("a sub-canvas node passes parameters to the target canvas and waits for its run", async t => {
+  const f = await fixture(t);
+  // The child canvas writes a marker so the parent only succeeds once the child really ran.
+  const childCanvas = await f.projects.createCanvas(f.project.id, { id: randomUUID(), name: "Child" });
+  const marker = path.join(f.output, "child.txt");
+  const recorder = { id: "record", kind: "command", config: { toolKey: "node",
+    argv: ["-e", `require('fs').writeFileSync(${JSON.stringify(marker)}, "ran")`] } };
+  await f.projects.saveCanvas(f.project.id, childCanvas.id, { ...childCanvas,
+    workspaceBindingKey: "test",
+    variables: [{ name: "date", type: "date", value: "2026-11-01" }],
+    graph: { nodes: [recorder], edges: [], groups: [] } });
+
+  const parent = { id: "call", kind: "canvas", config: { canvasId: childCanvas.id, inputs: ["date=2026-11-29"] } };
+  const run = await f.run([parent]);
+  assert.equal(run.state, "succeeded", run.reason ?? "");
+  const childRunId = run.attempts.call.subRunId;
+  assert.ok(childRunId, "父节点应记录子运行 ID");
+  const child = await f.owner.read(childRunId);
+  assert.equal(child.state, "succeeded");
+  assert.deepEqual(child.snapshot.variables.find(row => row.name === "date"),
+    { name: "date", type: "date", value: "2026-11-29" });
+  assert.equal(await fs.readFile(marker, "utf8"), "ran");
+  // The override belongs to this run only: the child canvas keeps its declared default,
+  // so two callers can run the same canvas at once without fighting over one file.
+  const reread = await f.projects.readCanvas(f.project.id, childCanvas.id);
+  assert.deepEqual(reread.variables, [{ name: "date", type: "date", value: "2026-11-01" }]);
+});
+
+test("a sub-canvas node rejects an unknown parameter before the child starts", async t => {
+  const f = await fixture(t);
+  const childCanvas = await f.projects.createCanvas(f.project.id, { id: randomUUID(), name: "Child" });
+  await f.projects.saveCanvas(f.project.id, childCanvas.id, { ...childCanvas, workspaceBindingKey: "test",
+    variables: [{ name: "date", type: "date", value: "2026-11-01" }],
+    graph: { nodes: [], edges: [], groups: [] } });
+  const parent = { id: "call", kind: "canvas", config: { canvasId: childCanvas.id, inputs: ["edition=2026-11-29"] } };
+  const run = await f.run([parent]);
+  assert.equal(run.state, "completed_with_errors");
+  assert.match(run.attempts.call.reason, /没有变量：edition/u);
+});
+
+test("a sub-canvas node refuses to call the canvas it is already running in", async t => {
+  const f = await fixture(t);
+  const self = { id: "call", kind: "canvas", config: { canvasId: f.canvas.id } };
+  await assert.rejects(f.start([self]), error => error.status === 409 && /不能调用自己/u.test(error.message));
 });
 
 test("an evidence-free confirmation still checks declared artifacts and never advances silently", async t => {

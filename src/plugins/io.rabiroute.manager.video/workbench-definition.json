@@ -54,6 +54,15 @@
         { "path": "command.seed", "label": "种子", "type": "number" },
         { "path": "deviceId", "label": "生成设备" }
       ]
+    },
+    "canvas": {
+      "label": "子画布", "icon": "mdi-layers-triple-outline", "group": "pipeline", "executable": true, "ports": { "in": ["control"], "out": ["control"] },
+      "fields": [
+        { "path": "canvasId", "label": "被调用的画布" },
+        { "path": "dateVariable", "label": "日期传参的变量名（默认 date）" },
+        { "path": "inputs", "label": "参数（每行一个 name=值，可用 ${变量}）", "type": "lines" },
+        { "path": "waitForCompletion", "label": "等子画布跑完再继续", "type": "boolean" }
+      ]
     }
   },
   "edgeConditions": ["success", "completed"],

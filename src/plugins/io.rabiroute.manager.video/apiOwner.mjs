@@ -1,6 +1,6 @@
 import path from "node:path";
 import { checkedFs, checkedReadBody } from "./requestAccess.mjs";
-import { VideoError } from "./service.mjs";
+import { VideoError, isCliImageModel } from "./service.mjs";
 import { assetTypes } from "./assets.mjs";
 import { openMedia } from "./media.mjs";
 
@@ -78,7 +78,7 @@ export function createVideoOperationsOwner(context) {
     async jobContent(id, kind, compute, request, access, signal) {
       const job = this.job(id, compute);
       if (compute && job.outputPurged) throw new VideoError("推理结果已清理，原任务不会重新执行。", 410);
-      const image = catalog.models.find(row => row.id === job.model)?.mode === "image";
+      const image = isCliImageModel(job.model) || catalog.models.find(row => row.id === job.model)?.mode === "image";
       if (job.status !== "succeeded" || compute && kind !== (image ? "image" : "video")) throw new VideoError(compute ? "推理结果未就绪或类型不匹配。" : "视频尚未生成。", 409);
       if (kind !== (image ? "image" : "video")) throw new VideoError("结果类型不匹配。", 404);
       return openMedia(request, await service.outputPath(job, access), image ? "image/png" : "video/mp4", compute ? undefined : `${job.id}.${image ? "png" : "mp4"}`, access, { signal });

@@ -19,7 +19,7 @@ const entries = computed<RowEntry[]>(() => [
   ...(props.cliRows ?? []).map(row => ({ type: "cli" as const, row })),
   ...(props.apiRows ?? []).map(row => ({ type: "api" as const, row }))
 ]);
-const emit = defineEmits<{ apiDetails: [id: string]; cliDetails: [id: string] }>();
+const emit = defineEmits<{ apiDetails: [id: string]; cliDetails: [id: string, modelId?: string] }>();
 defineSlots<{ action(props: { row: T }): unknown }>();
 
 const { isEnglish } = useI18n();
@@ -68,11 +68,10 @@ function restoreFocus() {
           <tr class="model-row">
             <td><div class="model-table-name">
               <button v-if="type === 'api'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('apiDetails', row.id)">{{ row.name }}</button>
-              <button v-else-if="type === 'cli'" type="button" class="model-name-button" aria-haspopup="dialog" @click="emit('cliDetails', row.id)">{{ row.name }}</button>
+              <button v-else-if="type === 'cli'" type="button" class="model-name-button" aria-haspopup="dialog" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ row.name }}</button>
               <button v-else-if="usageKind" type="button" class="model-name-button" aria-haspopup="dialog" @click="showUsage(row, $event)">{{ row.name }}</button>
               <strong v-else>{{ row.name }}</strong>
-              <small v-if="type === 'cli'">{{ row.modelCount }}</small>
-              <code v-else-if="type === 'api' ? row.modelId : row.id">{{ type === 'api' ? row.modelId : row.id }}</code>
+              <code v-if="type === 'local' ? row.id : row.modelId">{{ type === 'local' ? row.id : row.modelId }}</code>
             </div></td>
             <td>{{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}</td>
             <td>
@@ -81,6 +80,13 @@ function restoreFocus() {
                   :prepend-icon="ability.icon" aria-haspopup="dialog" @click="showAbility(row, ability, $event)">
                   {{ ability.label }}
                 </v-chip>
+                <template v-if="type === 'cli' && !row.modelId">
+                  <v-chip size="small" variant="tonal" prepend-icon="mdi-format-list-bulleted">{{ row.modelCount }}</v-chip>
+                  <v-chip v-for="model in row.models" :key="model.id" tag="button" type="button" size="small" variant="tonal"
+                    class="cli-model-name" :title="model.id" aria-haspopup="dialog" @click="emit('cliDetails', row.id, model.id)">
+                    {{ model.label }}
+                  </v-chip>
+                </template>
               </div>
             </td>
             <td class="model-table-size">{{ row.size }}</td>
@@ -89,7 +95,7 @@ function restoreFocus() {
               :href="row.sourceUrl" target="_blank" rel="noreferrer">{{ labels.source }}</v-btn></td>
             <td>
               <v-btn v-if="type === 'api'" variant="text" size="small" @click="emit('apiDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
-              <v-btn v-else-if="type === 'cli'" variant="text" size="small" @click="emit('cliDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
+              <v-btn v-else-if="type === 'cli'" variant="text" size="small" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <slot v-else name="action" :row="row" />
             </td>
           </tr>
@@ -142,6 +148,8 @@ function restoreFocus() {
 .model-table-name code { color: var(--rr-muted); font-size: 10px; overflow-wrap: anywhere; }
 .model-table-abilities { display: flex; flex-wrap: wrap; gap: 5px; }
 .model-table-abilities :deep(button:focus-visible) { outline: 2px solid var(--rr-accent); outline-offset: 1px; }
+.cli-model-name { max-width: 100%; height: auto; min-height: 24px; padding-block: 2px; }
+.cli-model-name :deep(.v-chip__content) { white-space: normal; overflow-wrap: anywhere; }
 .model-table-size { white-space: nowrap; }
 .model-table td:last-child, .model-table th:last-child { text-align: right; }
 .model-ability-detail { margin-top: 10px; overflow-wrap: anywhere; }

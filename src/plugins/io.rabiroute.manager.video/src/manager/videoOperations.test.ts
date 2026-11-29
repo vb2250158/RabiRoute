@@ -127,6 +127,18 @@ test("original Video contracts and separate Workbench contracts register with pu
   assert.equal((await f.request("/status")).status, 200); assert.equal((await f.request("/models/settings")).status, 200); assert.equal((await f.request("/compute/status")).status, 200);
 });
 
+test("direct CLI image submission admits the same trusted local request as model settings", async t => {
+  const f = await fixture(t, true);
+  const model = "cli:codex:default", payload = { model, prompt: "fixture image" };
+  f.service.cli = { imageModel: async (id: string) => id === model };
+  const init = { authorization: "", "idempotency-key": "cli-fixture-image" };
+  const foreign = await f.request("/jobs", "POST", payload, { ...init, origin: "https://example.test" });
+  assert.equal(foreign.status, 403);
+  const submitted = await f.request("/jobs", "POST", payload, init);
+  assert.equal(submitted.status, 202);
+  assert.equal((await submitted.json()).mediaKind, "image");
+});
+
 test("Workbench CLI catalog registers the exact GET and serves only read-only discovery data", async t => {
   const f = await fixture(t, true);
   const operationId = "manager.video.workbench.cli-list", pathTemplate = "/api/video/v2/cli";

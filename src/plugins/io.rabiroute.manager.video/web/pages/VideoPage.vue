@@ -2,7 +2,7 @@
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
-import { localCliCatalogRoute } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { cachedLocalCliProviders, localCliCatalogRoute, localCliImageOptions, readLocalCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { wireBend } from "../../workbenchThumbnail.mjs";
 import TtsModelParameters from "../../../../../ribiwebgui/src/components/TtsModelParameters.vue";
 import {normalizeTtsParameters,ttsCommandSettings,type TtsParameters} from "../../../io.rabiroute.manager.speech/web/speech/ttsParameters";
@@ -367,7 +367,18 @@ function addJobToCanvas(job: Job) {
   }
   selectCard(item); showLibrary.value = false; canvas.center(item.id);
 }
-const imageModels = computed(() => (snapshot.value?.models || []).filter(row => row.mode === "image"));
+const cliImageModels = ref(localCliImageOptions(cachedLocalCliProviders() ?? []));
+const imageModels = computed(() => [
+  ...(snapshot.value?.models || []).filter(row => row.mode === "image"),
+  ...(!serviceDeviceId.value ? cliImageModels.value : []),
+]);
+const defaultImageModel = computed(() => snapshot.value?.models.find(row => row.mode === "image")?.id);
+const workflowGenerationModels = computed(() => [...(snapshot.value?.models ?? []), ...cliImageModels.value]);
+const hasCliImageModel = (item: CanvasItem) => item.imageModel?.startsWith("cli:") === true;
+async function loadCliImageModels() {
+  try { return cliImageModels.value = localCliImageOptions(await readLocalCliProviders()); }
+  catch { return cliImageModels.value; }
+}
 const imageRatios = [{label:"1:1",w:1024,h:1024},{label:"4:3",w:1152,h:864},{label:"3:4",w:864,h:1152},{label:"16:9",w:1344,h:768},{label:"9:16",w:768,h:1344},{label:"3:2",w:1248,h:832},{label:"2:3",w:832,h:1248}];
 function imageRatio(item: CanvasItem) {
   const [w,h]=(item.imageSize || "1024x1024").split("x").map(Number);
@@ -383,8 +394,9 @@ function setImageFormat(item: CanvasItem, ratio=imageRatio(item), quality=imageQ
 function imageJob(item: CanvasItem) { return snapshot.value?.jobs.find(row=>row.id===item.jobId); }
 function imageSource(item: CanvasItem) { const url=imageJob(item)?.imageUrl; return url ? managerResourceUrl(url) : item.asset ? managerResourceUrl(`/api/video/assets/${item.asset.id}`) : undefined; }
 async function generateImage(item: CanvasItem) {
-  const [w,h]=(item.imageSize || "1024x1024").split("x").map(Number);
-  const body=JSON.stringify({model:item.imageModel || imageModels.value[0]?.id,prompt:mediaPrompt(item.id, item.text),width:w,height:h,seed:1});
+  const ratio = imageRatio(item);
+  const [w,h]=hasCliImageModel(item) ? [ratio.w, ratio.h] : (item.imageSize || "1024x1024").split("x").map(Number);
+  const body=JSON.stringify({model:item.imageModel || defaultImageModel.value,prompt:mediaPrompt(item.id, item.text),width:w,height:h,seed:1});
   if (item.imageKey && item.imageComputeDeviceId !== serviceDeviceId.value) {
     throw new Error("上次图片提交结果未确认，请切回原机器核对任务记录。");
   }
@@ -451,13 +463,20 @@ async function loadModelOptions(kind: "image" | "video" | "audio", deviceId: str
   }
   const status = deviceId === serviceDeviceId.value && !refreshFlight &&
     !statusError.value && Date.now() - snapshotAt < 10_000 ? snapshot.value : undefined;
-  const current = status ?? await preview.request<Snapshot>("/status", { signal });
+  const cliOptions = kind === "image" && !deviceId ? (await loadCliImageModels()).map(row => ({
+    value: row.id, title: row.label, subtitle: row.label === row.provider ? "默认生图" : row.provider,
+  })) : [];
+  const current = status ?? await preview.request<Snapshot>("/status", { signal }).catch(error => {
+    if (!cliOptions.length || signal.aborted) throw error;
+    return undefined;
+  });
+  if (!current || current.computeError && cliOptions.length) return cliOptions;
   if (current.computeError) throw new Error(current.computeError);
   const models = kind === "image" ? current.models.filter(row => row.mode === "image") : videoModels(current.models);
-  return models.map(row => ({
+  return [...models.map(row => ({
     value: row.id, title: row.label,
     subtitle: current.availableModels?.includes(row.id) ? "可用" : "未就绪"
-  }));
+  })), ...cliOptions];
 }
 async function chooseMediaModel(target: CanvasItem | undefined, deviceId: string, id: string) {
   if (!(await selectModelService(deviceId))) return false;
@@ -2034,6 +2053,12 @@ function connectModelService() {
   void refresh();
   if (canvasItems.value.some(item => item.kind === "audio" && item.id === selectedCanvasId.value)) void loadAudioModels();
 }
+watch(() => canvasItems.value.some(item => item.kind === "image" && hasCliImageModel(item)), hasSelection => {
+  if (hasSelection) void loadCliImageModels();
+}, { immediate: true });
+watch(() => flowNodesById.value.get(parameterNodeId.value)?.kind, kind => {
+  if (kind === "generate") void loadCliImageModels();
+});
 onMounted(() => {
   if (projectId.value) {
     draftLoaded.value = false;
@@ -2224,17 +2249,17 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
                 <span class="image-mode-label"><v-icon icon="mdi-image-outline" size="15" />图片生成</span>
                 <ComputerModelPicker compact label="选择图片模型" :open="openPopover===`image-model-${item.id}`"
                   @update:open="updatePopover(`image-model-${item.id}`,$event)" :device-id="serviceDeviceId" :computers="computers"
-                  :model-id="item.imageModel || imageModels[0]?.id"
-                  :model-label="imageModels.find(row => row.id === (item.imageModel || imageModels[0]?.id))?.label"
+                  :model-id="item.imageModel || defaultImageModel"
+                  :model-label="imageModels.find(row => row.id === (item.imageModel || defaultImageModel))?.label"
                   :disabled="serviceBusy" :load-models="(device, signal) => loadModelOptions('image', device, signal)"
                   :choose="(device, id) => chooseMediaModel(item, device, id)">
                   <template #footer><RouterLink class="model-manage-link" :to="{ path: '/model-services', query: { tab: 'image', deviceId: serviceDeviceId || undefined } }">管理模型与下载<v-icon icon="mdi-arrow-top-right" size="15" /></RouterLink></template>
                 </ComputerModelPicker>
-                <v-menu :model-value="openPopover===`image-format-${item.id}`" @update:model-value="updatePopover(`image-format-${item.id}`,$event)" location="top" offset="8" :close-on-content-click="false"><template #activator="{props}"><button v-bind="props" class="media-picker" aria-label="图片比例与清晰度"><v-icon icon="mdi-rectangle-outline" size="16" />{{ imageRatio(item).label }} / {{ imageQuality(item) }}<v-icon icon="mdi-chevron-down" size="16" /></button></template>
-                  <div class="image-format-menu"><div class="format-label">比例</div><div class="image-ratio-segments"><button v-for="ratio in imageRatios" :key="ratio.label" :class="{active:imageRatio(item).label===ratio.label}" :aria-label="`图片比例 ${ratio.label}`" :aria-pressed="imageRatio(item).label===ratio.label" @click="setImageFormat(item,ratio)"><span :style="{width:(ratio.w>=ratio.h ? 17 : 17*ratio.w/ratio.h)+'px',height:(ratio.h>=ratio.w ? 17 : 17*ratio.h/ratio.w)+'px'}" />{{ ratio.label }}</button></div><div class="format-label">清晰度 <small>{{ (item.imageSize || '1024x1024').replace('x',' × ') }}</small></div><div class="image-quality-segments"><button v-for="quality in ['480P','720P','1K','2K']" :key="quality" :class="{active:imageQuality(item)===quality}" :aria-pressed="imageQuality(item)===quality" @click="setImageFormat(item,imageRatio(item),quality)">{{ quality }}</button></div></div>
+                <v-menu :model-value="openPopover===`image-format-${item.id}`" @update:model-value="updatePopover(`image-format-${item.id}`,$event)" location="top" offset="8" :close-on-content-click="false"><template #activator="{props}"><button v-bind="props" class="media-picker" :aria-label="hasCliImageModel(item) ? '图片比例' : '图片比例与清晰度'"><v-icon icon="mdi-rectangle-outline" size="16" />{{ imageRatio(item).label }}<template v-if="!hasCliImageModel(item)"> / {{ imageQuality(item) }}</template><v-icon icon="mdi-chevron-down" size="16" /></button></template>
+                  <div class="image-format-menu"><div class="format-label">比例</div><div class="image-ratio-segments"><button v-for="ratio in imageRatios" :key="ratio.label" :class="{active:imageRatio(item).label===ratio.label}" :aria-label="`图片比例 ${ratio.label}`" :aria-pressed="imageRatio(item).label===ratio.label" @click="setImageFormat(item,ratio)"><span :style="{width:(ratio.w>=ratio.h ? 17 : 17*ratio.w/ratio.h)+'px',height:(ratio.h>=ratio.w ? 17 : 17*ratio.h/ratio.w)+'px'}" />{{ ratio.label }}</button></div><template v-if="!hasCliImageModel(item)"><div class="format-label">清晰度 <small>{{ (item.imageSize || '1024x1024').replace('x',' × ') }}</small></div><div class="image-quality-segments"><button v-for="quality in ['480P','720P','1K','2K']" :key="quality" :class="{active:imageQuality(item)===quality}" :aria-pressed="imageQuality(item)===quality" @click="setImageFormat(item,imageRatio(item),quality)">{{ quality }}</button></div></template></div>
                 </v-menu>
                 <span class="image-single-count">×1</span>
-                <v-btn class="image-generate-arrow" icon="mdi-arrow-up" size="x-small" color="white" aria-label="生成图片" :disabled="busy || uploading || !!snapshot?.computeError || !mediaPrompt(item.id, item.text).trim() || !imageModels.length || (imageJob(item) && !snapshot?.states[imageJob(item)!.status]?.terminal)" @click="action(()=>generateImage(item))" />
+                <v-btn class="image-generate-arrow" icon="mdi-arrow-up" size="x-small" color="white" aria-label="生成图片" :disabled="busy || uploading || (!!snapshot?.computeError && !hasCliImageModel(item)) || !mediaPrompt(item.id, item.text).trim() || !imageModels.some(row => row.id === (item.imageModel || defaultImageModel)) || (imageJob(item) && !snapshot?.states[imageJob(item)!.status]?.terminal)" @click="action(()=>generateImage(item))" />
               </div>
               <p v-if="imageJob(item)" role="status">{{ snapshot?.states[imageJob(item)!.status]?.label }} {{ imageJob(item)?.error }}</p>
             </template>
@@ -2419,6 +2444,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </header>
         <div class="workflow-parameters-scroll">
           <WorkbenchPanel :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="openCliCatalog" :project-id="projectId" :canvas-id="mediaCanvasId"
+            :generation-models="workflowGenerationModels"
             :node-id="parameterNodeId" :material-inputs="selectedWorkflowNode.inputs" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" :save-result="saveNodeResult" :content-count="contentRefs.get(parameterNodeId)?.length">
             <template #references>
               <div v-if="pendingInput && pendingInput.to === parameterNodeId" class="canvas-reference-chips" role="group" aria-label="选择上游材料">

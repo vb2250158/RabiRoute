@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { configFields, configValue, changeConfig, type ConfigField } from "./workbenchEditor";
-const props=defineProps<{kind:string;modelValue:Record<string,any>;fields?:ConfigField[];exclude?:string[]}>();
+const props=defineProps<{kind:string;modelValue:Record<string,any>;fields?:ConfigField[];exclude?:string[];
+  generationModels?: {id:string;label:string;provider?:string}[]}>();
 const emit=defineEmits<{"update:modelValue":[value:Record<string,any>]}>();
 const fields = computed(() => (props.fields?.length ? props.fields : (configFields[props.kind] || [])).filter(field => {
   // Fields already rendered by the type-specific main area are not repeated here.
   if (props.exclude?.includes(field.path)) return false;
+  if (props.kind === "generate" && String(props.modelValue.command?.model || "").startsWith("cli:") &&
+      ["command.frames", "command.seed", "deviceId"].includes(field.path)) return false;
   // The Agent picker owns the target once a CLI or an exact session is bound; a session still needs its source task.
   if (props.modelValue.cli) return !/^(agentBindingKey|target\.|source\.)/.test(field.path);
   if (props.modelValue.target?.threadId) return !/^(agentBindingKey|target\.)/.test(field.path);
@@ -17,13 +20,25 @@ function display(field:ConfigField){const value=configValue(props.modelValue,fie
 function parameter(param:Record<string,any>){return Object.hasOwn(props.modelValue.parameterValues||{},param.name)?props.modelValue.parameterValues[param.name]:param.default;}
 function updateParameter(param:Record<string,any>,value:string|boolean){if(param.kind==='check'&&!props.modelValue.checkParameterSink)return;const values={...(props.modelValue.parameterValues||{})};if(value==='')delete values[param.name];else values[param.name]=param.type==='number'?Number(value):value;emit('update:modelValue',{...props.modelValue,parameterValues:values});}
 function resetParameter(name:string){const values={...(props.modelValue.parameterValues||{})};delete values[name];emit('update:modelValue',{...props.modelValue,parameterValues:values});}
+function selectGenerationModel(field: ConfigField, model: string | null) {
+  const config = changeConfig(props.modelValue, field, model || "");
+  if (model?.startsWith("cli:")) {
+    const { model: selected, prompt, width, height } = config.command;
+    config.command = { model: selected, prompt, width, height };
+    delete config.deviceId;
+  }
+  emit("update:modelValue", config);
+}
 </script>
 <template>
   <div class="node-fields">
     <label v-for="field in fields" :key="field.path">
       <template v-if="field.type==='boolean'"><input type="checkbox" :checked="configValue(modelValue,field.path)===true" @change="emit('update:modelValue',changeConfig(props.modelValue,field,($event.target as HTMLInputElement).checked))"/>{{field.label}}</template>
       <template v-else>{{field.label}}
-        <select v-if="field.type==='select'" :value="configValue(modelValue,field.path)||''" @change="emit('update:modelValue',changeConfig(props.modelValue,field,($event.target as HTMLSelectElement).value))"><option value="">选择位置或类型</option><option v-for="option in field.options" :key="option" :value="option">{{option}}</option></select>
+        <v-combobox v-if="field.path === 'command.model' && generationModels?.length" :model-value="display(field)"
+          :items="generationModels.map(model => ({ title: model.provider && model.provider !== model.label ? model.label + ' · ' + model.provider : model.label, value: model.id }))"
+          :return-object="false" aria-label="选择生成模型" density="compact" hide-details @update:model-value="model => selectGenerationModel(field, model)" />
+        <select v-else-if="field.type==='select'" :value="configValue(modelValue,field.path)||''" @change="emit('update:modelValue',changeConfig(props.modelValue,field,($event.target as HTMLSelectElement).value))"><option value="">选择位置或类型</option><option v-for="option in field.options" :key="option" :value="option">{{option}}</option></select>
         <textarea v-else-if="field.type==='lines'||field.type==='textarea'" :value="display(field)" rows="3" @input="emit('update:modelValue',changeConfig(props.modelValue,field,($event.target as HTMLTextAreaElement).value))"/>
         <input v-else :type="field.type==='number'?'number':'text'" :value="configValue(modelValue,field.path)??''" @input="emit('update:modelValue',changeConfig(props.modelValue,field,($event.target as HTMLInputElement).value))"/>
       </template>

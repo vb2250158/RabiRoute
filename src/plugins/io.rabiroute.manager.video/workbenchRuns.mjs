@@ -4,7 +4,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
-import { VideoError } from "./service.mjs";
+import { VideoError, isCliImageModel } from "./service.mjs";
 import { validateCanvas, expandVariables,resolveTemplates,resolveLinkedText } from "./workbenchGraph.mjs";
 import { fingerprint, inspectRequirements, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
 import definition from "./workbench-definition.json" with {type:"json"};
@@ -17,11 +17,27 @@ const hash = value => createHash("sha256").update(JSON.stringify(value)).digest(
 const terminalRuns = new Set(Object.entries(definition.runStates).filter(([,row])=>row.terminal).map(([state])=>state));
 const timestamp = () => new Date().toISOString();
 const missing = error => { if (error.code === "ENOENT") return undefined; throw error; };
+/** Plain-object test shared by the run contract; arrays and null are not variable maps. */
+const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 // Old records always read both names; only the declared one is ever written.
 const waitingHumanStates = new Set(["waiting_human", "waiting_approval"]);
 const isWaitingHuman = state => waitingHumanStates.has(state);
 /** Approvals may be declared on the node or, through the field form, on its config. */
 const needsApproval = node => node?.approval === true || node?.config?.approval === true;
+/** Sub-canvas parameters arrive as text; the target variable's declared type decides the shape. */
+const coerceVariable = (row, text) => {
+  if (row.type === "number") { const value = Number(text); if (!Number.isFinite(value)) throw new Error(`变量 ${row.name} 需要数字：${text}`); return value; }
+  if (row.type === "boolean") { if (text !== "true" && text !== "false") throw new Error(`变量 ${row.name} 需要 true 或 false：${text}`); return text === "true"; }
+  return text;
+};
+/** Per-run variable overrides stay in the run; the canvas keeps its own declared defaults. */
+const applyVariableOverrides = (variables, overrides) => {
+  if (overrides === undefined) return variables;
+  if (!object(overrides)) throw new VideoError("运行变量必须是以变量名为键的对象。", 400);
+  const known = new Map(variables.map(row => [row.name, row]));
+  for (const name of Object.keys(overrides)) if (!known.has(name)) throw new VideoError(`画布没有变量：${name}`, 400);
+  return variables.map(row => Object.hasOwn(overrides, row.name) ? { ...row, value: coerceVariable(row, String(overrides[row.name])) } : row);
+};
 
 function agentEndpoint(node, binding, key, requiredField) {
   const configured = node?.config[key];
@@ -62,6 +78,7 @@ export class WorkbenchRuns {
     this.agentRetryRequests = new Set();
     this.cli = runtime.workbenchCli ?? createWorkbenchCliCatalog({
       validateExecutable: file => runtime.validateWorkbenchExecutable?.(file),
+      readWorkBuddyCatalog: runtime.readWorkBuddyCatalog,
     });
   }
   listCli(refresh = false) { return this.cli.list(refresh); }
@@ -163,7 +180,11 @@ export class WorkbenchRuns {
       const existing = await this.read(body.id).catch(error=>{if(error.status===404)return undefined;throw error;}); if (existing) { if (existing.intent !== intent) throw new VideoError("运行请求身份已用于不同参数。", 409); return existing; }
       const project = await this.projects.readProject(projectId, access), canvas = await this.projects.readCanvas(projectId, canvasId, access);
       if (body.revision !== canvas.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
-      const graph = validateCanvas(canvas, this.projects.definition), binding = await this.bindings(canvas);
+      // A caller may override declared variables for this one run. Rewriting the canvas
+      // would make two concurrent callers fight over the same file and would leave the
+      // last parameter value behind as the canvas default.
+      const runVariables = applyVariableOverrides(canvas.variables, body.variables);
+      const graph = validateCanvas({ ...canvas, variables: runVariables }, this.projects.definition), binding = await this.bindings({ ...canvas, variables: runVariables });
       binding.roots={...binding.roots,canvas:this.projects.canvasDirectory(projectId,canvasId)};
       const resolved=resolveTemplates(canvas,this.projects.definition);
       const prompts = new Map();
@@ -173,7 +194,7 @@ export class WorkbenchRuns {
         if (node.kind === "agent" && typeof textPrompt === "string") prompts.set(node.id, textPrompt);
         return { ...structure, config };
       });
-      const snapshot = expandVariables(resolved, canvas.variables);
+      const snapshot = expandVariables({ ...resolved, variables: runVariables }, runVariables);
       for (const node of snapshot.graph.nodes) if (prompts.has(node.id)) node.config.textPrompt = prompts.get(node.id);
       const concurrency=body.concurrency??1;
       if(!Number.isSafeInteger(concurrency)||concurrency<1||concurrency>16)throw new VideoError("并发数量须为 1–16。",400);
@@ -191,6 +212,9 @@ export class WorkbenchRuns {
         for(const id of selected){for(const edge of graph.incoming.get(id))selected.add(edge.from);for(const input of graph.nodes.get(id).inputs||[])if(input.producerNodeId)selected.add(input.producerNodeId);}
       }
       if (snapshot.graph.nodes.some(node => selected.has(node.id) && node.config.unresolved)) throw new VideoError("导入流程仍有未解析的命令、目标或检查项，请先补齐转换报告中的缺项。",409);
+      const requiresCliImage = snapshot.graph.nodes.some(node =>
+        selected.has(node.id) && node.enabled !== false && node.kind === "generate" && isCliImageModel(node.config.command?.model));
+      if (requiresCliImage && !access?.cliImageAllowed) throw new VideoError("当前请求没有调用本机 CLI 生图的权限。", 403);
       const agents = snapshot.graph.nodes.filter(node => selected.has(node.id) && node.enabled !== false && node.kind === "agent");
       const contentLinks = canvas.mediaLinks ?? [];
       const receivesContent = new Set(contentLinks.map(link => link.to));
@@ -215,11 +239,20 @@ export class WorkbenchRuns {
         try { await this.resolveCli(node,binding); }
         catch (error) { throw new VideoError(`${node.title || "Agent"}：${error.message}`, 409); }
       }
+      // A sub-canvas node names another canvas and the parameters to hand it. Validate the
+      // reference now, so a typo fails before the run starts instead of at that node.
+      for (const node of snapshot.graph.nodes.filter(node => node.kind === "canvas")) {
+        const target = node.config.canvasId;
+        if (typeof target !== "string" || !target.trim()) throw new VideoError(`${node.title || "子画布"}：请选择要运行的画布。`, 409);
+        if (target === canvasId) throw new VideoError(`${node.title || "子画布"}：不能调用自己。`, 409);
+        await this.projects.readCanvas(projectId, target, access).catch(() => { throw new VideoError(`${node.title || "子画布"}：被调用的画布不存在。`, 409); });
+      }
       const previous = body.resumeRunId ? await this.read(body.resumeRunId) : undefined;
       if (body.resumeRunId && (!previous || previous.projectId !== projectId || previous.canvasId !== canvasId || !terminalRuns.has(previous.state))) throw new VideoError("原运行仍未结束或不属于此画布。", 409);
       const run = { id: body.id, intent, projectId, canvasId, projectRevision: project.revision, canvasRevision: canvas.revision,
         generation: this.runtime.generation, machineId: this.runtime.machineId, createdAt: timestamp(), state: "running", snapshot,
-        binding: structuredClone(binding), selected: [...selected], concurrency, attempts: {}, sequence: 0, ...(previous ? { resumedFromRunId: previous.id } : {}) };
+        binding: structuredClone(binding), selected: [...selected], concurrency, attempts: {}, sequence: 0,
+        ...(requiresCliImage ? { cliImageAllowed: true } : {}), ...(previous ? { resumedFromRunId: previous.id } : {}) };
       run.frozenInputs={};
       for(const node of snapshot.graph.nodes.filter(node=>selected.has(node.id))) {
         const refs=[...(node.inputs||[]).filter(input=>input.ref).map(input=>input.ref),...(node.kind==="agent"&&typeof node.config.textPrompt!=="string"&&node.config.briefRef?[node.config.briefRef]:[])];
@@ -341,6 +374,7 @@ export class WorkbenchRuns {
           receipt={completed:true,asset:await fingerprint(run.binding.roots[ref.root],ref.path)};
         }
         else if (node.kind === "command") receipt = await this.command(run, node, attempt);
+        else if (node.kind === "canvas") receipt = await this.subCanvas(run, node, attempt);
         else if (node.kind === "agent" && node.config.cli) receipt = await this.cliAgent(run, node, attempt);
         else if (node.kind === "generate") {
           if(!attempt.jobId) {
@@ -350,7 +384,7 @@ export class WorkbenchRuns {
               if (run.cancelRequested || this.closing) {
                 attempt.state = "cancelled"; delete attempt.mediaRequestStarted; delete attempt.uncertain; delete attempt.reason; continue;
               }
-              try{const submitted=await this.media.submit(node.config.command,attempt.id,undefined,{deviceId:node.config.deviceId||""});attempt.jobId=submitted.id;}
+              try{const submitted=await this.media.submit(node.config.command,attempt.id,undefined,{deviceId:node.config.deviceId||"",...(run.cliImageAllowed ? {cliImageAllowed:true} : {})});attempt.jobId=submitted.id;}
               catch(error){
                 const original=this.media.submissionReceipt?.(attempt.id);
                 if(original)attempt.jobId=original.id;
@@ -443,7 +477,11 @@ export class WorkbenchRuns {
     // it starts, fails its own startup checks and exits before producing a turn.
     const env = cli
       ? { ...cli.env }
-      : Object.fromEntries(Object.entries(process.env).filter(([key, val]) => val && ["path", "systemroot", "windir", "temp", "tmp", "pathext"].includes(key.toLowerCase())));
+      // A tool runs with the shell basics only, which is enough for tools that ship
+      // their own dependencies. Interpreters do not: Python resolves its per-user
+      // site-packages through USERPROFILE/APPDATA, and without them a plainly
+      // installed module (playwright, for one) reports ModuleNotFoundError.
+      : Object.fromEntries(Object.entries(process.env).filter(([key, val]) => val && ["path", "systemroot", "windir", "temp", "tmp", "pathext", "userprofile", "appdata", "localappdata", "homedrive", "homepath"].includes(key.toLowerCase())));
     if (!cli) for(const [key,value] of Object.entries(tool.env||{})){if(typeof value!=="string"||value.includes("\0"))throw new Error("工具环境配置无效。");env[key]=expandRootReferences(expandVariables(value,run.snapshot.variables),run.binding.roots);}
     const secrets = cli ? Object.entries(cli.env).filter(([key])=>/(_KEY|_PROXY)$/i.test(key)).map(([,value])=>value) : [];
     for (const [key, reference] of Object.entries(tool.envRefs || {})) { if (!process.env[reference]) throw new Error("命令环境变量引用不可用。"); env[key] = process.env[reference]; secrets.push(env[key]); }
@@ -522,6 +560,63 @@ export class WorkbenchRuns {
       brief += "\n本期结构化输入（沿用上游结果）：\n" + JSON.stringify(rows.map(row=>Object.fromEntries(projection.fields.map(key=>[key,row?.[key]??null]))));
     }
     return brief + "\n\n" + JSON.stringify({attemptId:attempt.id,variables:run.snapshot.variables,context:node.config.context||{},parameters:node.config.parameterValues||{},requirements:node.requirements||[],roots:run.binding.roots});
+  }
+  /**
+   * A sub-canvas node starts another canvas as its own run and optionally waits for it.
+   * The child gets its own canvas clone and lock, so it is a normal run that can be
+   * inspected and resumed on its own; this node only reports whether it landed.
+   */
+  async subCanvas(run, node, attempt) {
+    const targetId = node.config.canvasId;
+    const target = await this.projects.readCanvas(run.projectId, targetId);
+    // Parameters arrive as "name=value" lines; ${variables} are already expanded by the
+    // snapshot, so what lands here is the caller's literal intent for this invocation.
+    const overrides = new Map();
+    for (const line of Array.isArray(node.config.inputs) ? node.config.inputs : String(node.config.inputs || "").split(/\r?\n/)) {
+      const text = String(line ?? "").trim();
+      if (!text) continue;
+      const separator = text.indexOf("=");
+      if (separator <= 0) throw new Error(`子画布参数格式无效：${text}`);
+      overrides.set(text.slice(0, separator).trim(), text.slice(separator + 1).trim());
+    }
+    for (const name of overrides.keys()) if (!target.variables.some(row => row.name === name)) throw new Error(`子画布没有变量：${name}`);
+    // The child gets these values for its own run only; the target canvas is untouched,
+    // so two dates can run the same master canvas at the same time.
+    const child = await this.start(run.projectId, targetId, {
+      id: randomUUID(),
+      revision: target.revision,
+      variables: Object.fromEntries(overrides),
+    }, undefined);
+    attempt.subRunId = child.id;
+    if (node.config.waitForCompletion !== false) {
+      const settled = await this.waitForRun(child.id);
+      attempt.subRunState = settled;
+      if (settled !== "succeeded") throw new Error(`子画布未成功：${settled}`);
+      return { completed: true, subRunId: child.id };
+    }
+    // Not waiting means the child may still be waiting for a person. The parent must not
+    // report success for work that has not happened, so a non-terminal child holds it.
+    const current = await this.read(child.id);
+    if (isWaitingHuman(current.state)) {
+      attempt.subRunState = current.state;
+      attempt.reason = "sub_canvas_waiting_human";
+      throw new Error(`子画布在等待人工确认：${current.attempts ? Object.values(current.attempts).find(row => isWaitingHuman(row.state))?.title ?? current.state : current.state}`);
+    }
+    return { completed: true, subRunId: child.id };
+  }
+  /** Sub-canvas nodes hold their slot until the child run is terminal, so ordering stays honest. */
+  /**
+   * Wait for a child run to settle. A child stuck on a human gate would otherwise hold
+   * this loop forever, so the parent reports that state instead of spinning in silence.
+   */
+  async waitForRun(id) {
+    for (;;) {
+      const current = await this.read(id);
+      if (terminalRuns.has(current.state)) return current.state;
+      const waiting = Object.values(current.attempts ?? {}).find(row => isWaitingHuman(row.state));
+      if (waiting) return `${current.state}:${waiting.nodeId}`;
+      await new Promise(resolve => setTimeout(resolve, 2000));
+    }
   }
   async cliAgent(run,node,attempt) {
     await this.applyCheckParameters(run,node,attempt);
@@ -697,6 +792,7 @@ export class WorkbenchRuns {
     }
     if (node.kind === "human") return `▶ ${title} 等待人工确认`;
     if (node.kind === "asset") return `▶ ${title} 读取材料 ${node.config.ref?.path || ""}`.trim();
+    if (node.kind === "canvas") return `▶ ${title} 运行子画布 ${node.config.canvasId || "(未选择)"}`;
     return `▶ ${title} 开始`;
   }
   /** §7.1: a finished node names the artifacts it produced, so the log alone answers "what came out". */

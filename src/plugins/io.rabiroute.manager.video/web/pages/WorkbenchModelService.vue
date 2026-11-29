@@ -5,9 +5,10 @@ import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import PeerServerSelect from "../../../../../ribiwebgui/src/components/PeerServerSelect.vue";
 import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
+import { cachedLocalCliProviders, localCliImageOptions, readLocalCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { createMediaServiceClient, MediaServiceChangedError } from "./mediaServiceClient";
 import ModelLibraryTable from "../../../../../ribiwebgui/src/components/ModelLibraryTable.vue";
-import { mediaLibraryAbilities, mediaLibrarySource, type ApiModelLibraryRow, type MediaModelCatalogEntry, type MediaWorkflow, type ModelLibraryLabels } from "../../../../../ribiwebgui/src/components/modelLibraryPresentation";
+import { mediaLibraryAbilities, mediaLibrarySource, type ApiModelLibraryRow, type CliModelLibraryRow, type MediaModelCatalogEntry, type MediaWorkflow, type ModelLibraryLabels } from "../../../../../ribiwebgui/src/components/modelLibraryPresentation";
 
 const serviceDeviceId = ref("");
 const route = useRoute();
@@ -19,6 +20,23 @@ const request = client.request;
 const busy = ref(false);
 const error = ref("");
 const snapshot = ref<{ online: boolean; computeError?: string; models: MediaModelCatalogEntry[] }>();
+const cliProviders = ref(cachedLocalCliProviders() ?? []);
+const cliRows = computed<CliModelLibraryRow[]>(() => {
+  if (props.kind !== "image" || serviceDeviceId.value) return [];
+  const query = props.search.trim().toLocaleLowerCase();
+  return localCliImageOptions(cliProviders.value)
+    .filter(model => [model.label, model.id, model.provider].some(value => value.toLocaleLowerCase().includes(query)))
+    .map(model => ({
+      id: model.id, name: model.label,
+      modelId: model.modelId === "default" ? (props.english ? "CLI default" : "CLI 默认") : model.modelId,
+      size: "—", models: [], modelCount: "", sourceUrl: model.sourceUrl,
+      runtime: model.provider, runtimeIcon: "mdi-console",
+      abilities: [{
+        id: "image-generation", icon: "mdi-image-plus-outline", label: props.english ? "Text to image" : "文生图",
+        description: props.english ? "Generates an image through the CLI installed and signed in on this computer." : "调用本机已登录的 CLI 生图，可直接用于工作台图片节点。",
+      }],
+    }));
+});
 let events: EventSource | undefined;
 
 type ModelFile = { name: string; bytes: number; installed: boolean; state: string };
@@ -55,6 +73,8 @@ async function loadDirectory() {
 }
 async function loadModelService() {
   const requests = [refreshModels(), refreshStatus()];
+  if (props.kind === "image" && !serviceDeviceId.value)
+    void readLocalCliProviders().then(providers => { cliProviders.value = providers; }).catch(() => {});
   if (props.settings && !directories.value) requests.push(loadDirectory());
   const results = await Promise.allSettled(requests);
   const failure = results.find(result => result.status === "rejected");
@@ -147,7 +167,7 @@ onBeforeUnmount(() => { client.invalidate(); events?.close(); });
     <v-progress-linear v-if="busy && !snapshot" indeterminate />
     <template v-if="!settings">
       <p v-if="serviceDeviceId" class="section-note mb-2">当前安装目标为远端电脑，可在齿轮设置里查看。</p>
-      <ModelLibraryTable :rows="libraryRows" :api-rows="apiRows" :usage-kind="kind" :device-id="serviceDeviceId"
+      <ModelLibraryTable :rows="libraryRows" :cli-rows="cliRows" :api-rows="apiRows" :usage-kind="kind" :device-id="serviceDeviceId"
         :labels="labels" :loading="apiLoading || busy || Boolean(error || snapshot?.computeError)" @api-details="emit('apiDetails', $event)">
         <template #action="{ row: { model } }">
           <v-btn v-if="!model.installed" color="primary" variant="tonal" size="small" prepend-icon="mdi-download"

@@ -23,6 +23,7 @@ const props = defineProps<{
   edgeId?: string;
   mode?: "node" | "settings" | "list" | "run";
   contentCount?: number;
+  generationModels?: { id: string; label: string; provider?: string }[];
   prepareRun?: () => Promise<number>;
   commit?: (draft: WorkbenchCanvas, nodeId?: string) => Promise<WorkbenchCanvas>;
   saveResult?: (nodeId: string, result: TextPreview) => Promise<WorkbenchCanvas>;
@@ -36,6 +37,37 @@ const rows=ref<CanvasSummary[]>(listPreview ?? []),cursor=ref<string|null>(null)
 const value=ref<WorkbenchCanvas>(),error=ref(""),busy=ref(false),dirty=ref(false),selected=ref(""),selectedEdge=ref("");
 const editor=ref(""),variables=ref("[]"),edgeFrom=ref(""),edgeTo=ref(""),edgeCondition=ref("success"),pastedFolder=ref("");
 const conflict=ref(false),recovery=ref<string>(),showAdvanced=ref(false),discarding=ref(false),showDraftDiff=ref(false);
+// 画布参数（变量）用行编辑，不用裸 JSON：改一个值不该要求用户先学会变量对象形状。
+const variableError=ref("");
+const variableList=computed<{name:string;type:string;value:string|number|boolean}[]>(()=>{
+  try{const parsed=JSON.parse(variables.value);return Array.isArray(parsed)?parsed:[];}catch{return[];}
+});
+function writeVariables(rows:{name:string;type:string;value:string|number|boolean}[]){
+  variables.value=JSON.stringify(rows.map(row=>({name:row.name,type:row.type,value:row.type==="number"?Number(row.value):row.type==="boolean"?row.value===true:row.value})),null,2);
+  variableError.value="";dirty.value=true;
+}
+function addVariable(){
+  const taken=new Set(variableList.value.map(row=>row.name));
+  let index=1,name="参数1";
+  while(taken.has(`param${index}`)||taken.has(name)){index++;name=`参数${index}`;}
+  writeVariables([...variableList.value,{name:`param${index}`,type:"string",value:""}]);
+}
+function updateVariable(index:number,key:string,next:string){
+  const rows=variableList.value.map(row=>({...row}));
+  if(key==="name"){
+    const name=String(next).trim();
+    if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)){variableError.value="参数名只能用字母、数字、下划线，且不能以数字开头。";return;}
+    if(rows.some((row,at)=>at!==index&&row.name===name)){variableError.value="参数名不能重复。";return;}
+    rows[index].name=name;
+  }else if(key==="type"){
+    rows[index].type=next;
+    rows[index].value=next==="number"?0:next==="boolean"?false:next==="date"?new Date().toISOString().slice(0,10):"";
+  }else{
+    rows[index].value=next;
+  }
+  writeVariables(rows);
+}
+function removeVariable(index:number){writeVariables(variableList.value.filter((_,at)=>at!==index));}
 const positions = ref<Record<string, Point>>({});
 const base=computed(()=>`/api/video/v2/projects/${encodeURIComponent(props.projectId)}`);
 const nodeIndex=computed(()=>new Map(value.value?.graph.nodes.map(node=>[node.id,node])||[]));
@@ -354,8 +386,13 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
         <li v-for="line in draftSummary.changes" :key="line">{{line}}</li>
       </ul>
     </div>
-    <details v-if="mode === 'settings' && value?.importReport" class="report"><summary>导入报告</summary><pre>{{JSON.stringify(value.importReport,null,2)}}</pre></details>
-    <details v-if="mode === 'settings' && value?.externalDependencies" class="report"><summary>外部依赖</summary><pre>{{JSON.stringify(value.externalDependencies,null,2)}}</pre></details>
+    <template v-if="mode === 'settings' && value?.importReport || mode === 'settings' && value?.externalDependencies">
+      <details class="report"><summary>导入来源</summary>
+        <p class="report-hint">只读：这张画布是从哪份流程导入的，以及它引用了哪些外部文件。日常编辑用不到。</p>
+        <pre v-if="value?.importReport">{{JSON.stringify(value.importReport,null,2)}}</pre>
+        <pre v-if="value?.externalDependencies">{{JSON.stringify(value.externalDependencies,null,2)}}</pre>
+      </details>
+    </template>
     <template v-if="mode === 'list'">
       <div class="list-tools">
         <h2>画布</h2><v-spacer/>
@@ -385,7 +422,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
     </template>
     <template v-else-if="value">
       <div class="editor-layout">
-        <aside v-if="mode === 'settings'" class="tool-rail"><label>画布名称<input v-model="value.name" @input="dirty=true"/></label><v-btn variant="text" size="small" @click="action(async()=>autoLayout())">排列流程节点</v-btn><label>执行目录绑定<input v-model="value.workspaceBindingKey" @input="dirty=true"/></label><details><summary>变量</summary><textarea v-model="variables" rows="6" aria-label="画布变量 JSON" @input="dirty=true"/></details><h3>添加节点</h3><div class="node-palette"><button v-for="(entry,kind) in definition?.capabilities" :key="kind" @click="action(async()=>add(String(kind)))"><span aria-hidden="true">＋</span>{{entry.label}}</button></div><details class="connection-tools"><summary>键盘连接</summary><select v-model="edgeFrom" aria-label="前置节点"><option value="">选择前置</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'out').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeTo" aria-label="后继节点"><option value="">选择后继</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'in').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeCondition" aria-label="连接条件"><option value="success">成功后</option><option value="completed">结束后</option></select><v-btn :disabled="!edgeFrom||!edgeTo" @click="action(async()=>connect())">连接</v-btn></details></aside>
+        <aside v-if="mode === 'settings'" class="tool-rail"><label>画布名称<input v-model="value.name" @input="dirty=true"/></label><v-btn variant="text" size="small" @click="action(async()=>autoLayout())">排列流程节点</v-btn><label>执行目录绑定<input v-model="value.workspaceBindingKey" @input="dirty=true"/></label><section class="variable-board" aria-label="画布参数"><header><h3>参数</h3><button type="button" class="add-variable" @click="addVariable">＋ 添加</button></header><p class="variable-hint">节点里用 <code>${参数名}</code> 引用这里的值。调用这张画布的子画布可以改这些值。</p><p v-if="variableError" class="variable-error" role="alert">{{variableError}}</p><ul v-if="variableList.length" class="variable-rows"><li v-for="(row,index) in variableList" :key="row.name+index"><input class="variable-name" :value="row.name" aria-label="参数名" @change="updateVariable(index,'name',($event.target as HTMLInputElement).value)"/><select class="variable-type" :value="row.type" aria-label="参数类型" @change="updateVariable(index,'type',($event.target as HTMLSelectElement).value)"><option value="string">文本</option><option value="number">数字</option><option value="boolean">开关</option><option value="date">日期</option></select><input v-if="row.type==='boolean'" class="variable-value" type="checkbox" :checked="row.value===true" aria-label="参数值" @change="updateVariable(index,'value',($event.target as HTMLInputElement).checked?'true':'false')"/><input v-else class="variable-value" :type="row.type==='number'?'number':row.type==='date'?'date':'text'" :value="row.value" aria-label="参数值" @input="updateVariable(index,'value',($event.target as HTMLInputElement).value)"/><button type="button" class="drop-variable" :aria-label="`删除参数 ${row.name}`" @click="removeVariable(index)">×</button></li></ul><p v-else class="variable-empty">还没有参数。日期、路径这类每期会变的值放在这里，节点里引用即可。</p></section><h3>添加节点</h3><div class="node-palette"><button v-for="(entry,kind) in definition?.capabilities" :key="kind" @click="action(async()=>add(String(kind)))"><span aria-hidden="true">＋</span>{{entry.label}}</button></div><details class="connection-tools"><summary>键盘连接</summary><select v-model="edgeFrom" aria-label="前置节点"><option value="">选择前置</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'out').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeTo" aria-label="后继节点"><option value="">选择后继</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'in').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeCondition" aria-label="连接条件"><option value="success">成功后</option><option value="completed">结束后</option></select><v-btn :disabled="!edgeFrom||!edgeTo" @click="action(async()=>connect())">连接</v-btn></details></aside>
         <aside v-if="mode === 'node' && activeNode" class="inspector node-panel" :class="{'creative-inspector':creativeNode}" aria-label="节点参数">
           <!-- 主操作区：每个类型只放它最常用的动作，首屏就这一块。 -->
           <section class="node-panel-main" :aria-label="mainAreaLabel">
@@ -434,7 +471,8 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
             </template>
 
             <template v-else-if="parsedNode">
-              <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields" :model-value="parsedNode.config" @update:model-value="updateConfig"/>
+              <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields" :model-value="parsedNode.config"
+                :generation-models="generationModels" @update:model-value="updateConfig"/>
             </template>
             <p v-else class="muted">高级 JSON 无效，修正后可使用表单。</p>
           </section>
@@ -497,8 +535,24 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
 </style>
 
 <style scoped>
-.workbench-catalog > .workbench-header { padding:0 0 12px; gap:8px; }
-.workbench-catalog > .workbench-header > strong { min-width:0; overflow-wrap:anywhere; font-size:16px; }
+.variable-board{margin:16px 0;padding:12px;border:1px solid var(--wb-border);border-radius:8px;background:rgba(255,255,255,.02)}
+.variable-board header{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.variable-board h3{margin:0;font-size:13px;font-weight:600;letter-spacing:.04em}
+.variable-board .add-variable{background:none;border:1px solid var(--wb-border);border-radius:6px;color:var(--wb-accent);font:inherit;font-size:12px;padding:3px 9px;cursor:pointer}
+.variable-board .variable-hint{margin:8px 0 0;font-size:11px;line-height:1.5;color:var(--wb-muted)}
+.variable-board .variable-hint code{padding:1px 4px;border-radius:3px;background:var(--wb-input);font-size:11px}
+.variable-board .variable-error{margin:8px 0 0;font-size:11px;color:#f0a3a3}
+.variable-board .variable-empty{margin:10px 0 0;font-size:11px;line-height:1.5;color:var(--wb-muted)}
+.variable-rows{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
+.variable-rows li{display:grid;grid-template-columns:minmax(0,1fr) 74px minmax(0,1fr) 24px;align-items:center;gap:6px}
+.variable-rows input,.variable-rows select{width:100%;padding:5px 7px;font-size:12px}
+.variable-rows input[type=checkbox]{width:auto;justify-self:start}
+.variable-rows .drop-variable{background:none;border:0;color:var(--wb-muted);font-size:16px;line-height:1;cursor:pointer;padding:0}
+.variable-rows .drop-variable:hover{color:#f0a3a3}
+</style>
+
+<style scoped>
+.workbench-catalog > .workbench-header { padding:0 0 12px; gap:8px; }.workbench-catalog > .workbench-header > strong { min-width:0; overflow-wrap:anywhere; font-size:16px; }
 .workbench-catalog > .list-tools { flex-wrap:wrap; gap:8px; padding:16px 0 12px; }
 .workbench-catalog > .list-tools > h2 { font-size:20px; font-weight:600; letter-spacing:0; }
 .workbench-catalog > .list-tools > input { width:min(100%, 280px); }

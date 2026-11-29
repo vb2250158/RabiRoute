@@ -2,11 +2,11 @@
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "../i18n/index";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../localCliCatalog";
-import type { CliModelLibraryRow } from "./modelLibraryPresentation";
+import type { CliModelLibraryRow, ModelLibraryCapability } from "./modelLibraryPresentation";
 import ModelUsage from "./ModelUsage.vue";
 
 const props = defineProps<{ focusOnOpen: boolean; search: string }>();
-defineSlots<{ default(props: { rows: CliModelLibraryRow[]; loading: boolean; details: (id: string) => void }): unknown }>();
+defineSlots<{ default(props: { rows: CliModelLibraryRow[]; loading: boolean; details: (id: string, modelId?: string) => void }): unknown }>();
 const { isEnglish } = useI18n();
 const panel = ref<HTMLElement>();
 const providers = ref<LocalCliProvider[]>(cachedLocalCliProviders() ?? []);
@@ -42,22 +42,52 @@ const active = computed(() => providers.value.find(cli => cli.id === activeId.va
 const selectedModel = ref("");
 const rows = computed<CliModelLibraryRow[]>(() => {
   const search = props.search.trim().toLocaleLowerCase();
-  return providers.value.filter(cli =>
-    [cli.label, cli.id, ...cli.models.flatMap(model => [model.id, model.label])]
-      .some(value => value.toLocaleLowerCase().includes(search))
-  ).map(cli => ({
-    id: cli.id, name: cli.label, runtime: cliStatus(cli), runtimeIcon: "mdi-console",
-    modelCount: cli.models.length ? isEnglish.value ? `${cli.models.length} models` : `${cli.models.length} 个模型` : "",
-    size: "—", sourceUrl: cli.installUrl,
-    abilities: [{ id: "dialogue", label: isEnglish.value ? "Text dialogue" : "文字对话", icon: "mdi-chat-processing-outline",
-      description: isEnglish.value ? "Choose a model from this local CLI in Voice Assistant or a Workbench Agent node."
-        : "可在语音助手或工作台 Agent 节点选择这个本机 CLI 提供的模型。" }],
-  }));
+  const matches = (value: string) => value.toLocaleLowerCase().includes(search);
+  return providers.value.flatMap(cli => {
+    const providerMatches = matches(cli.label) || matches(cli.id);
+    const models = providerMatches ? cli.models : cli.models.filter(model => matches(model.label) || matches(model.id));
+    if (!providerMatches && !models.length) return [];
+    return [{
+      id: cli.id, name: cli.label, runtime: cliStatus(cli), runtimeIcon: "mdi-console",
+      modelCount: isEnglish.value ? `${cli.models.length} ${cli.models.length === 1 ? "model" : "models"}` : `${cli.models.length} 个模型`,
+      models, size: "—", sourceUrl: cli.installUrl, abilities: cliAbilities(cli),
+    }];
+  });
 });
 
-function details(id: string) {
+function cliAbilities(cli: LocalCliProvider): ModelLibraryCapability[] {
+  const provider = cli.id;
+  const capability = (id: string, icon: string, zh: string, en: string, zhDescription: string, enDescription: string) =>
+    ({ id, icon, label: isEnglish.value ? en : zh, description: isEnglish.value ? enDescription : zhDescription });
+  const dialogue = capability("dialogue", "mdi-chat-processing-outline", "文字对话", "Text dialogue",
+    "可在语音助手或工作台 Agent 节点选择这个本机 CLI 提供的模型。",
+    "Choose a model from this CLI in Voice Assistant or a Workbench Agent node.");
+  if (provider !== "workbuddy" && provider !== "codex") return [dialogue];
+  const abilities: ModelLibraryCapability[] = [
+    dialogue,
+    capability("rabi-tools", "mdi-tools", "Rabi 工具", "Rabi tools",
+      "通过语音助手调用已启用的 Rabi 工具，例如查询计划和聊天记录。可用操作取决于当前插件和权限。",
+      "Call enabled Rabi tools from Voice Assistant, such as plan and chat history lookup. Available operations depend on plugins and permissions."),
+    capability("workspace-files", "mdi-folder-edit-outline", "工作台文件操作", "Workbench files",
+      "工作台 Agent 节点可在该工作区读取和编辑文件，范围取决于节点权限。",
+      "A Workbench Agent node can read and edit files in its workspace, subject to the node’s permissions."),
+  ];
+  if (provider === "workbuddy") abilities.splice(1, 0,
+    capability("web-search", "mdi-web", "联网搜索", "Web search",
+      "语音助手选择跟随对话模型搜索时，使用本机登录的 WorkBuddy 自带搜索。",
+      "When Voice Assistant follows its chat model for search, it uses WorkBuddy’s built-in search through the local account."));
+  if (cli.imageModels?.length) abilities.splice(provider === "workbuddy" ? 2 : 1, 0, {
+    ...capability("image-generation", "mdi-image-plus-outline", "原生生图", "Built-in image generation",
+      "在工作台的图片节点选择此 CLI 提供的生图模型，生成结果会直接出现在画布上。",
+      "Select this CLI’s image model in a Workbench image node. The generated image appears on the canvas."),
+    detail: cli.imageModels.map(model => model.label).join(" · "),
+  });
+  return abilities;
+}
+
+function details(id: string, modelId = "") {
   activeId.value = id;
-  selectedModel.value = "";
+  selectedModel.value = modelId;
 }
 
 async function load(refresh = false) {
