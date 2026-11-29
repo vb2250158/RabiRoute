@@ -1,6 +1,11 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 const sampleRate = 16_000;
 const maxBytes = sampleRate * 2 * 35;
 const preRollBytes = sampleRate * 2 * 2;
+const replayUnavailable = 'ASSISTANT_CAPTURE_REPLAY_UNAVAILABLE';
+const captureBusy = 'ASSISTANT_CAPTURE_UNAVAILABLE';
+const captureConflicts = new Set([captureBusy, 'ASSISTANT_CAPTURE_CURSOR_EXPIRED', 'ASSISTANT_CAPTURE_LOCAL_MICROPHONE_REQUIRED']);
 
 function pcmWave(data) {
   const header = Buffer.alloc(44);
@@ -22,6 +27,37 @@ function rms(bytes) {
   return Math.sqrt(sum / (bytes.length / 2));
 }
 
+async function captureConflict(response) {
+  const chunks = [];
+  let size = 0;
+  try {
+    for await (const chunk of response) {
+      size += chunk.length;
+      if (size > 1024) return replayUnavailable;
+      chunks.push(chunk);
+    }
+    const { detail } = JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+    if (captureConflicts.has(detail)) return detail;
+  } catch { /* The capture service did not return a recognized conflict. */ }
+  return replayUnavailable;
+}
+
+async function openRecording(open, signal, cursor) {
+  let retryDelay = 100;
+  for (;;) {
+    signal.throwIfAborted();
+    const response = await open(signal, cursor);
+    if (response.statusCode !== 409) return response;
+    const code = await captureConflict(response);
+    response.destroy();
+    signal.throwIfAborted();
+    if (code !== captureBusy || retryDelay > 200) throw Error(code);
+    // The retired stream can still hold its reader slot while closing on the speech worker.
+    await delay(retryDelay, undefined, { signal });
+    retryDelay *= 2;
+  }
+}
+
 /** The service keeps capturing while this borrower opens, reads or closes. */
 export function createResidentRecording(open, cursor, { onLevel = () => {} } = {}) {
   const abort = new AbortController();
@@ -37,7 +73,7 @@ export function createResidentRecording(open, cursor, { onLevel = () => {} } = {
     async start(onError, { onPcm } = {}) {
       if (starting) throw Error('ASSISTANT_CAPTURE_ALREADY_STARTED');
       abort.signal.throwIfAborted();
-      starting = open(abort.signal, cursor);
+      starting = openRecording(open, abort.signal, cursor);
       response = await starting;
       if (abort.signal.aborted) {
         response.destroy();
@@ -48,7 +84,7 @@ export function createResidentRecording(open, cursor, { onLevel = () => {} } = {
         || (cursor && (response.headers['x-rabispeech-capture-id'] !== cursor.captureId
           || Number(response.headers['x-rabispeech-start-sample']) !== cursor.sample))) {
         response.destroy();
-        throw Error('ASSISTANT_CAPTURE_REPLAY_UNAVAILABLE');
+        throw Error(replayUnavailable);
       }
       const captureId = response.headers['x-rabispeech-capture-id'];
       const start = response.headers['x-rabispeech-start-sample'];

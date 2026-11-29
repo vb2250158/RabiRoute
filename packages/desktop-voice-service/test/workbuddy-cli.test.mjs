@@ -48,18 +48,38 @@ test('official template failure is classified as installation failure rather tha
 });
 
 test('structured WorkBuddy authentication failure reaches connection tests without raw account details',async()=>{
-  for(const [status,exitCode,expected] of [[401,0,'WORKBUDDY_LOGIN_REQUIRED'],[401,1,'WORKBUDDY_LOGIN_REQUIRED'],[500,0,'WORKBUDDY_REPLY_FAILED']]){
+  for(const [status,code,exitCode,expected] of [
+    [401,undefined,0,'WORKBUDDY_AUTH_REJECTED'], [401,'invalid_token',1,'WORKBUDDY_AUTH_REJECTED'],
+    [401,'login_required',1,'WORKBUDDY_LOGIN_REQUIRED'], [500,undefined,0,'WORKBUDDY_REPLY_FAILED'],
+  ]){
     const spawnProcess=()=>{
       const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();
       child.stdin.on('finish',()=>queueMicrotask(()=>{
         child.stdout.write(JSON.stringify({type:'result',subtype:'error_during_execution',is_error:true,
-          errors_info:[{status,category:'fixture',details:{message:'Private diagnostic text'}}]})+'\n');
+          errors_info:[{status,code,category:'fixture',details:{message:'Private diagnostic text'}}]})+'\n');
         child.emit('close',exitCode,null);
       }));
       return child;
     };
     await assert.rejects(runWorkBuddyCli({prompt:'fixture',model:'fixture',spawnProcess,executable:{node:process.execPath,entry:'fixture'}}),{message:expected});
   }
+});
+
+test('an unrelated catalog reply cannot turn a catalog failure into a login error', async () => {
+  const spawnProcess = () => {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+    child.stdin.once('data', () => queueMicrotask(() => {
+      for (const [requestId, subtype] of [['other', 'success'], ['models', 'error']]) {
+        child.stdout.write(JSON.stringify({type:'control_response', response:{request_id:requestId, subtype}}) + '\n');
+      }
+    }));
+    child.stdin.on('finish', () => queueMicrotask(() => child.emit('close', 0, null)));
+    child.kill = () => true;
+    return child;
+  };
+  await assert.rejects(runWorkBuddyCli({spawnProcess, executable:{node:process.execPath, entry:'fixture'}}),
+    {message:'WORKBUDDY_CATALOG_INVALID'});
 });
 
 test('cancelling an owned text-only CLI stops it and waits for observed exit',{timeout:5000},async()=>{

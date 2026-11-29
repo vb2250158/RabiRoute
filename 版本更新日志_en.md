@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.110 - 2026-11-29
+
+- Voice Assistant distinguishes required WorkBuddy sign-in, rejected authorization, and model catalog failures, with guidance to check the account in WorkBuddy. Live voice briefly retries from the same audio cursor when the microphone reader is busy and explains when the recording has expired.
+
 ## 0.15.109 - 2026-11-29
 
 - Local CLI model catalog unified: the workbench and the voice assistant share one catalog and one usage store. The model library page gains a local CLI service group listing locally installed CLIs and their models; the workbench drops its standalone CLI settings page and the model service page now carries CLI and API catalogs together. The voice assistant reads Codex CLI models and reuses the same catalog cache at runtime; desktop-voice-service's WorkBuddy CLI supports catalog reads and declares Volcano voice types.

@@ -49,13 +49,13 @@ function environment() {
   return values;
 }
 
-function resultError(message) {
+function authorizationError(message) {
   const errors=Array.isArray(message.errors_info)?message.errors_info:[];
+  if(errors.some(error=>/^login_required$/i.test(error?.code||''))) return 'WORKBUDDY_LOGIN_REQUIRED';
   if(errors.some(error=>Number(error?.status)===401||
-    /^(?:unauthorized|authentication_error|invalid_token|login_required)$/i.test(error?.code||''))) {
-    return 'WORKBUDDY_LOGIN_REQUIRED';
+    /^(?:unauthorized|authentication_error|invalid_token)$/i.test(error?.code||''))) {
+    return 'WORKBUDDY_AUTH_REJECTED';
   }
-  return 'WORKBUDDY_REPLY_FAILED';
 }
 
 /** One owned CLI operation. Output is projected to text/models, never account payloads. */
@@ -74,7 +74,8 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
     '--strict-mcp-config', '--no-session-persistence'];
   if(nativeWebSearch)args.push('--allowedTools','WebSearch','--max-turns','3');
   const catalog = prompt === undefined;
-  if (catalog) args.push('--input-format', 'stream-json');
+  if (catalog) args.push('--input-format', 'stream-json',
+    '--settings', '{"disableAllHooks":true,"enabledPlugins":{}}', '--mcp-config', '{"mcpServers":{}}');
   else {
     if (typeof model !== 'string' || !model.trim()) throw Error('ASSISTANT_MODEL_REQUIRED');
     args.push('--include-partial-messages', '--model', model);
@@ -110,8 +111,9 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
       }
       if (catalog && message.type === 'control_response') {
         const response = message.response;
-        if (response?.request_id !== 'models' || response.subtype !== 'success') {
-          fail(Error('WORKBUDDY_LOGIN_REQUIRED')); return;
+        if (response?.request_id !== 'models') return;
+        if (response.subtype !== 'success') {
+          fail(Error(authorizationError(response) ?? 'WORKBUDDY_CATALOG_INVALID')); return;
         }
         const values = response.response?.models;
         if (!Array.isArray(values)) { fail(Error('WORKBUDDY_CATALOG_INVALID')); return; }
@@ -145,7 +147,7 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
       if (message.type === 'result') {
         // The final per-turn receipt is cumulative. Do not add intermediate usage events.
         const success=message.subtype==='success'&&message.is_error===false;
-        result = { success, error:success?undefined:resultError(message),
+        result = { success, authError:success?undefined:authorizationError(message),
           text: typeof message.result === 'string' ? message.result : '', usage: onUsage ? workBuddyUsage(message,model) : undefined };
       }
     };
@@ -178,14 +180,14 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
         clearTimeout(timer); clearTimeout(cancelTimer);
         signal?.removeEventListener('abort', cancel);
         if (failure) { reject(failure); return; }
-        if (code !== 0 || exitSignal) { reject(Error(result?.error==='WORKBUDDY_LOGIN_REQUIRED'?result.error:'WORKBUDDY_CLI_FAILED')); return; }
+        if (code !== 0 || exitSignal) { reject(Error(result?.authError ?? 'WORKBUDDY_CLI_FAILED')); return; }
         if (catalog) {
-          if (!models?.length) reject(Error('WORKBUDDY_CATALOG_EMPTY'));
+          if (!models?.length) reject(Error(result?.authError ?? 'WORKBUDDY_CATALOG_EMPTY'));
           else resolve(models);
           return;
         }
         if (result?.success || (result?.usage && Object.values(result.usage).some(value=>value!==undefined))) onUsage?.(result.usage);
-        if (!result?.success || !result.text) { reject(Error(result?.error||'WORKBUDDY_REPLY_FAILED')); return; }
+        if (!result?.success || !result.text) { reject(Error(result?.authError ?? 'WORKBUDDY_REPLY_FAILED')); return; }
         if(nativeWebSearch){
           if(!searchResults.length){reject(Error('WORKBUDDY_SEARCH_NOT_EXECUTED'));return;}
           resolve({results:searchResults});return;

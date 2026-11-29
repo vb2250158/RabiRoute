@@ -85,3 +85,36 @@ test('the recorder rejects audio from a different capture generation', async () 
   await assert.rejects(recorder.start(assert.fail),/ASSISTANT_CAPTURE_REPLAY_UNAVAILABLE/);
   assert.ok(stream.destroyed);
 });
+
+function conflict(detail) {
+  const stream = Object.assign(new PassThrough(), {statusCode:409});
+  stream.end(JSON.stringify({detail}));
+  return stream;
+}
+
+test('a closing reader can briefly occupy the slot without losing the original replay position', async () => {
+  const points = [];
+  const busy = conflict('ASSISTANT_CAPTURE_UNAVAILABLE');
+  const pcm = Object.assign(new PassThrough(), {statusCode:200,headers});
+  const recorder = createResidentRecording(async (_signal, point) => {
+    points.push(point);
+    return points.length === 1 ? busy : pcm;
+  }, cursor);
+  try {
+    await recorder.start(assert.fail);
+    assert.deepEqual(points, [cursor, cursor]);
+    assert.ok(busy.destroyed);
+    assert.deepEqual(recorder.replayCursor(0), cursor);
+  } finally {
+    await recorder.dispose();
+  }
+});
+
+test('an expired replay is reported without borrowing audio from a different timeline', async () => {
+  const expired = conflict('ASSISTANT_CAPTURE_CURSOR_EXPIRED');
+  let requests = 0;
+  const recorder = createResidentRecording(async () => { requests++; return expired; }, cursor);
+  await assert.rejects(recorder.start(assert.fail), {message:'ASSISTANT_CAPTURE_CURSOR_EXPIRED'});
+  assert.equal(requests, 1);
+  assert.ok(expired.destroyed);
+});

@@ -4,24 +4,24 @@ test('real React first frame and host settings render without requiring loaded s
  const directory=await mkdtemp(join(tmpdir(),'rabi-assistant-ui-')),output=join(directory,'ui.mjs');
  try{await build({stdin:{contents:`import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import {Panel,HostSettings,SettingsPage} from ${JSON.stringify(fileURLToPath(new URL('./web/assistant-app.jsx',import.meta.url)))};export const renderClosed=()=>renderToStaticMarkup(React.createElement(SettingsPage,{open:false},'CLOSEDSETTINGS'));export const renderHost=props=>renderToStaticMarkup(React.createElement(HostSettings,props));export const renderInitial=()=>renderToStaticMarkup(React.createElement(Panel,{adapter:{read:async()=>null,command:async()=>{},subscribeConversation:()=>()=>{}}}));`,resolveDir:process.cwd(),loader:'jsx'},bundle:true,platform:'node',format:'esm',outfile:output,banner:{js:"import {createRequire} from 'node:module';const require=createRequire(import.meta.url);"}});
   const ui=await import(pathToFileURL(output));assert.equal(ui.renderClosed(),'');assert.equal(ui.renderHost({state:null}),'');assert.equal(ui.renderHost({state:{}}),'');assert.match(ui.renderInitial(),/正在连接/);
-  const base={hostSettings:{personaId:'B',personas:[{id:'B',label:'无本机声线人格'}],asrSource:'host',ttsSource:'custom',models:[],voiceReady:false},context:{busy:false}};
+  const base={hostSettings:{personaId:'B',personas:[{id:'B',label:'无本机声线人格'}],asrSource:'host',ttsSource:'host',models:[],voiceReady:false},context:{busy:false}};
   assert.match(ui.renderHost({state:base,settingsTab:'conversation'}),/无本机声线人格/);
   assert.match(ui.renderHost({state:base,settingsTab:'speech',speechKind:'asr'}),/请选择可用模型/);
-  assert.match(ui.renderHost({state:base,settingsTab:'speech',speechKind:'tts',query:async()=>[]}),/自定义提供商/);
+  assert.match(ui.renderHost({state:base,settingsTab:'speech',speechKind:'tts'}),/请选择可用模型/);
   const props={state:{...base,hostSettings:{...base.hostSettings,asrDeviceId:'remote',asrModel:'fixture-asr',
     modelComputers:[{deviceId:'remote',name:'共享模型电脑',online:true,supported:true,trusted:false}]}},
-    settingsTab:'speech',query:async()=>[]};
+    settingsTab:'speech',setModelPicker(){},modelOptions:async()=>[]};
   const recognition=ui.renderHost({...props,speechKind:'asr'});
   assert.match(recognition,/实时识别模型/);
   assert.match(recognition,/后台转写模型/);
-  assert.match(recognition,/共享模型电脑 · fixture-asr/);
-  assert.match(recognition,/选择机器/);
-  assert.match(recognition,/自定义提供商/);
+  assert.match(recognition,/实时识别模型说明/);
+  assert.match(recognition,/后台转写模型说明/);
+  assert.match(recognition,/手机实时识别失败时接续转写说明/);
+  assert.doesNotMatch(recognition,/本机关键词唤醒|自定义提供商/);
   assert.doesNotMatch(recognition,/<select\b/);
   const playback=ui.renderHost({...props,speechKind:'tts'});
   assert.match(playback,/播报模型/);
-  assert.match(playback,/<strong>自定义提供商<\/strong>/);
-  assert.match(playback,/共享模型电脑/);
-  assert.doesNotMatch(playback,/后台转写模型|<select\b/);
+  assert.match(playback,/播报模型说明/);
+  assert.doesNotMatch(playback,/后台转写模型|自定义提供商|<select\b/);
  }finally{await rm(directory,{recursive:true,force:true})}
 });
