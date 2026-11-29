@@ -30,13 +30,16 @@ const saving = ref(false);
 const error = ref("");
 const formError = ref("");
 const controller = new AbortController();
-const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => item.credentialMode !== "official-login"));
+function isApiProvider(id: string, credentialMode?: string) {
+  return id !== "model-native" && credentialMode !== "official-login";
+}
+const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => isApiProvider(item.id, item.credentialMode)));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
 const rows = computed<ApiModelLibraryRow[]>(() => {
   if (props.deviceId) return [];
   const query = props.search.trim().toLocaleLowerCase();
   return (catalog.value?.services || []).flatMap(row => {
-    if (!row.id || row.kind !== props.kind || row.credentialMode === "official-login") return [];
+    if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, row.credentialMode)) return [];
     const provider = providerLabel(row.provider);
     if (![row.name, row.model, provider].some(value => value.toLocaleLowerCase().includes(query))) return [];
     return [{ id: row.id, modelId: row.model, name: row.name, runtime: provider, runtimeIcon: "mdi-api", size: "—",
@@ -163,7 +166,7 @@ onBeforeUnmount(() => controller.abort());
     <div class="model-library-toolbar">
       <slot name="toolbar" />
       <v-btn v-if="!deviceId" variant="tonal" color="primary" prepend-icon="mdi-plus" :disabled="!providers.length || saving" @click="edit()">
-        {{ label('添加 API 模型', 'Add API model') }}
+        {{ kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model') }}
       </v-btn>
     </div>
     <v-progress-linear v-if="!deviceId && loading" indeterminate />
@@ -172,7 +175,7 @@ onBeforeUnmount(() => controller.abort());
     </v-alert>
     <slot :api-rows="rows" :api-loading="!deviceId && loading" :edit-api-model="editApiModel" />
     <v-dialog :model-value="Boolean(draft)" :persistent="saving" max-width="660" @update:model-value="open => { if (!open) cancel(); }">
-      <v-card v-if="draft" :title="original?.name || label('添加 API 模型', 'Add API model')">
+      <v-card v-if="draft" :title="original?.name || (kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model'))">
         <form @submit.prevent="save">
           <v-card-text class="api-form">
             <ModelUsage v-if="original?.id" :kind="original.kind" :model-id="original.id" />
