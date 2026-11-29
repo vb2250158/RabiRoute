@@ -327,7 +327,7 @@ object RabiMobileUi {
             addView(View(context).apply { setBackgroundColor(border) }, LinearLayout.LayoutParams(-1, dp(context, 1)))
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(context, 12), dp(context, 4), dp(context, 12), dp(context, 4))
+                setPadding(dp(context, 12), dp(context, 2), dp(context, 12), dp(context, 2))
                 val ids = resources.getStringArray(R.array.mobile_navigation_ids)
                 val names = resources.getStringArray(R.array.mobile_navigation_names)
                 val icons = resources.obtainTypedArray(R.array.mobile_navigation_icons)
@@ -335,8 +335,8 @@ object RabiMobileUi {
                     addView(LinearLayout(context).apply {
                         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER
                         isSelected = id == selected
-                        isFocusable = true; minimumHeight = dp(context, 76)
-                        setPadding(dp(context, 4), dp(context, 6), dp(context, 4), dp(context, 6))
+                        isFocusable = true; minimumHeight = dp(context, 52)
+                        setPadding(dp(context, 4), dp(context, 3), dp(context, 4), dp(context, 3))
                         background = RippleDrawable(ColorStateList.valueOf(accentBorder),
                             panel(context, Color.TRANSPARENT, Color.TRANSPARENT, 16), null)
                         contentDescription = "${names[index]}${if (isSelected) "，已选择" else ""}"
@@ -351,14 +351,14 @@ object RabiMobileUi {
                             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                             background = panel(context, if (active) accentSurface else Color.TRANSPARENT, Color.TRANSPARENT, 18)
                             addView(icon(context, icons.getResourceId(index, 0), if (active) secondary else muted),
-                                FrameLayout.LayoutParams(dp(context, 24), dp(context, 24), Gravity.CENTER))
-                        }, LinearLayout.LayoutParams(dp(context, 64), dp(context, 28)))
+                                FrameLayout.LayoutParams(dp(context, 20), dp(context, 20), Gravity.CENTER))
+                        }, LinearLayout.LayoutParams(dp(context, 52), dp(context, 24)))
                         addView(TextView(context).apply {
-                            text = names[index]; textSize = 15f
+                            text = names[index]; textSize = 12f
                             setTextColor(if (id == selected) secondary else muted)
                             typeface = if (id == selected) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(context, 4) })
+                        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(context, 2) })
                         setOnClickListener { onSelect(id) }
                     }, LinearLayout.LayoutParams(0, -2, 1f).apply {
                         if (index > 0) marginStart = dp(context, 6)

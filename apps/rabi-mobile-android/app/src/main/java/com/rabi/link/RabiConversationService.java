@@ -1757,7 +1757,7 @@ public final class RabiConversationService extends Service {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, LISTENING_CHANNEL)
                 .setSmallIcon(com.rabi.link.R.drawable.rabiroute_icon)
-                .setContentTitle(call != null ? "Rabi · 语音通话" : s.running ? "Rabi · 全天记录" : "Rabi · 记录已暂停")
+                .setContentTitle(call != null ? "Rabi · 语音通话" : s.running ? "Rabi · 本机采集" : "Rabi · 记录已暂停")
                 .setContentText(call != null ? getSharedPreferences("rabi_conversation_runtime", MODE_PRIVATE).getString("callStatus", "正在连接") : captureStatus)
                 .setContentIntent(content).setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE);

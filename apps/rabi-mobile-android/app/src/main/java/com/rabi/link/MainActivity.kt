@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -21,8 +22,11 @@ import android.view.View
 import android.widget.*
 import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Date
 import java.util.Locale
 import com.rabiroute.sdk.RabiLinkPc
@@ -64,23 +68,14 @@ class MainActivity : Activity() {
     private lateinit var runtimeQueue: TextView
     private lateinit var runtimeError: TextView
     private val runtimeHandler = Handler(Looper.getMainLooper())
-    private var captureBar: Button? = null
-    private val captureListener = Runnable { runtimeHandler.post { refreshCaptureBar() } }
-    private fun refreshCaptureBar() {
-        val settings = com.rabi.link.recording.AllDayRecordingSettings.load(this)
-        val runtime = getSharedPreferences("rabi_conversation_runtime", MODE_PRIVATE)
-        captureBar?.apply {
-            visibility = if (settings.running) View.VISIBLE else View.GONE
-            text = "全天记录 · ${runtime.getString("allDayStatus", "等待运行状态")}"
-        }
-    }
     private lateinit var proactivityPreference: Spinner
     private lateinit var autoPlayAgentVoice: Switch
     private lateinit var ttsModel: EditText
     private lateinit var ttsVoice: EditText
     private lateinit var audioRetentionHours: EditText
     private lateinit var audioReserveFreeMb: EditText
-    private enum class Screen { LOGIN, CONVERSATIONS, CHAT, SETTINGS, CONFIG_ASSISTANT }
+    private enum class Screen { LOGIN, CONVERSATIONS, CHAT, HISTORY, SETTINGS, CONFIG_ASSISTANT }
+    private var pcHistory: RabiPcHistoryView? = null
     private data class ConversationRow(
         val id: String,
         val title: String,
@@ -182,6 +177,8 @@ class MainActivity : Activity() {
                 }
                 RabiPersonaAvatarEvents.ACTION_CHANGED ->
                     refreshPersonaAvatar(intent.getStringExtra(RabiPersonaAvatarEvents.EXTRA_ROLE_ID).orEmpty())
+                Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
+                    if (screen == Screen.CHAT) renderChat()
                 RabiChatStore.ACTION_CHANGED -> {
                     val changedId = intent.getStringExtra(RabiChatStore.EXTRA_CONVERSATION_ID)
                     val activeChatChanged = screen == Screen.CHAT &&
@@ -193,7 +190,6 @@ class MainActivity : Activity() {
                     }
                 }
                 else -> {
-                    refreshCaptureBar()
                     refreshConversationRuntime()
                     renderCallPanel()
                 }
@@ -212,7 +208,7 @@ class MainActivity : Activity() {
     private fun showLogin(restore: Boolean = true, message: String = "") {
         screen = Screen.LOGIN
         unregisterRuntime()
-        captureBar = null
+        pcHistory?.close(); pcHistory = null
         val saved = RabiLinkRelaySettings.load(this)
         loginView = RabiMobileLoginView(this, saved.baseUrl, ::signIn) { restoreLegacyConnection() }
         super.setContentView(loginView)
@@ -309,12 +305,6 @@ class MainActivity : Activity() {
                 android.util.Log.w("RabiMobile", "Message transport could not start", it)
             }
         }
-        if (!intent.getBooleanExtra("open_messages", false) && !intent.getBooleanExtra("open_settings", false) && intentRoute(intent).isBlank()) {
-            startActivity(Intent(this, com.rabi.link.recording.RabiRecordingHubActivity::class.java)
-                .putExtra("video", intent.getBooleanExtra("open_offline_recorder", false)))
-            finish()
-            return
-        }
         val saved = RabiLinkRelaySettings.load(this)
         if (saved.configured) availableRoutes = RabiRouteMetadataCache.load(this, saved)
         activeRouteId = intentRoute(intent).ifBlank { state?.getString("active_route_id").orEmpty() }
@@ -325,6 +315,7 @@ class MainActivity : Activity() {
         when {
             intent.getBooleanExtra("open_settings", false) -> showSettings(saved)
             restored == Screen.SETTINGS -> showSettings(saved)
+            restored == Screen.HISTORY -> showPcHistory()
             activeRouteId.isNotBlank() -> showConversationDetail(activeRouteId)
             else -> showConversationList()
         }
@@ -351,24 +342,15 @@ class MainActivity : Activity() {
     override fun setContentView(view: View) {
         val shell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         shell.addView(view, LinearLayout.LayoutParams(-1, 0, 1f))
-        captureBar = RabiMobileUi.compactAction(this, "全天记录") { openAllDayRecording() }.apply {
-            textSize = 12f; minHeight = dp(40); minimumHeight = dp(40)
-            val record = RabiMobileUi.icon(this@MainActivity, R.drawable.ic_ui_records).drawable.apply { setBounds(0, 0, dp(18), dp(18)) }
-            val chevron = RabiMobileUi.icon(this@MainActivity, R.drawable.ic_ui_chevron).drawable.apply { setBounds(0, 0, dp(18), dp(18)) }
-            setCompoundDrawables(record, null, chevron, null)
-            compoundDrawablePadding = dp(8)
-        }
-        shell.addView(captureBar)
-        refreshCaptureBar()
         if (screen != Screen.CHAT) {
-            val selectedTab = if (screen in setOf(Screen.SETTINGS, Screen.CONFIG_ASSISTANT)) "settings" else "messages"
+            val selectedTab = when (screen) {
+                Screen.SETTINGS, Screen.CONFIG_ASSISTANT -> "settings"
+                else -> "messages"
+            }
             shell.addView(RabiMobileUi.bottomNavigation(this, selectedTab) { key ->
-                if (key == "messages") { if (screen != Screen.CONVERSATIONS) showConversationList() }
-                else if (key == "settings") { if (screen != Screen.SETTINGS) showSettings() }
-                else {
-                    startActivity(Intent(this@MainActivity, com.rabi.link.recording.RabiRecordingHubActivity::class.java)
-                        .putExtra("page", key).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-                    finish()
+                when (key) {
+                    "messages" -> if (screen != Screen.CONVERSATIONS) showConversationList()
+                    "settings" -> if (screen != Screen.SETTINGS) showSettings()
                 }
             })
         }
@@ -531,7 +513,12 @@ class MainActivity : Activity() {
         }
         when (screen) {
             Screen.CHAT -> showConversationList()
-            Screen.SETTINGS -> if (settingsReturnScreen == Screen.CHAT && activeRouteId.isNotBlank()) showConversationDetail(activeRouteId) else showConversationList()
+            Screen.HISTORY -> if (pcHistory?.closeTimeline() != true) showConversationList()
+            Screen.SETTINGS -> when {
+                settingsReturnScreen == Screen.CHAT && activeRouteId.isNotBlank() -> showConversationDetail(activeRouteId)
+                settingsReturnScreen == Screen.HISTORY -> showPcHistory()
+                else -> showConversationList()
+            }
             Screen.CONFIG_ASSISTANT -> showSettings()
             Screen.LOGIN, Screen.CONVERSATIONS -> super.onBackPressed()
         }
@@ -561,6 +548,21 @@ class MainActivity : Activity() {
         }
         loadConversationSettings()
         autoPrepareSetup(saved)
+    }
+
+    private fun showPcHistory(openList: Boolean = false) {
+        screen = Screen.HISTORY
+        showingSettings = false
+        activeRouteId = ""
+        pendingCallRouteId = ""
+        val connection = RabiLinkRelaySettings.load(this)
+        val history = pcHistory?.takeIf { it.connection == connection } ?: run {
+            pcHistory?.close()
+            RabiPcHistoryView(this, connection, ::showConversationList) { openRecordingPage("records") }.also { pcHistory = it }
+        }
+        if (openList) history.openMessageHistory()
+        (history.root.parent as? android.view.ViewGroup)?.removeView(history.root)
+        setContentView(history.root)
     }
 
     private fun showConversationList() {
@@ -606,9 +608,9 @@ class MainActivity : Activity() {
             })
         }
         root.addView(row().apply {
-            setPadding(dp(16), dp(8), dp(8), dp(6))
-            accountHeaderAvatar = RabiConversationListUi(this@MainActivity).avatar("我的头像", 40).also {
-                addView(it, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) })
+            setPadding(dp(16), dp(5), dp(8), dp(4))
+            accountHeaderAvatar = RabiConversationListUi(this@MainActivity).avatar("我的头像", 36).also {
+                addView(it, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) })
             }
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -620,13 +622,16 @@ class MainActivity : Activity() {
                     textSize = 12f
                     maxLines = 1
                     ellipsize = android.text.TextUtils.TruncateAt.END
-                    minHeight = dp(26)
+                    minHeight = dp(20)
                     gravity = Gravity.CENTER_VERTICAL
                     isFocusable = true
                     visibility = View.GONE
                     setOnClickListener { chooseAccountStatus() }
                 }.also { addView(it) }
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(RabiMobileUi.iconAction(this@MainActivity, R.drawable.ic_ui_record_list, "消息记录") {
+                showPcHistory(openList = true)
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
             addView(RabiMobileUi.iconAction(this@MainActivity, R.drawable.ic_ui_mic, "语音助手") {
                 startActivity(Intent(this@MainActivity, com.rabi.link.assistant.MobileAssistantActivity::class.java))
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -999,6 +1004,7 @@ class MainActivity : Activity() {
             return
         }
         val chatRoutes = RabiConversationRules.personaConversations(availableRoutes)
+        val activity = RabiConversationRules.lastActivityByConversation(availableRoutes, summaries.mapValues { it.value.latest?.createdAt ?: 0L })
         val titleCounts = chatRoutes.groupingBy(::personaTitle).eachCount()
         val rows = chatRoutes.map { route ->
             val summary = summaries[route.id]
@@ -1006,8 +1012,7 @@ class MainActivity : Activity() {
                 isRouteChatCapable(route), route.running,
                 summary?.latest, summary?.unread ?: 0, route, summary?.pinned ?: false,
                 if ((titleCounts[personaTitle(route)] ?: 0) > 1) "${route.rawJson.optString("ownerComputerName")} · ${route.routeName.ifBlank { route.name }}" else "")
-        }.toMutableList()
-        rows.sortWith(compareByDescending<ConversationRow> { it.latest?.createdAt ?: 0L }.thenBy { it.title })
+        }.sortedWith(compareByDescending<ConversationRow> { activity[it.id] ?: 0L }.thenBy { it.title }.thenBy { it.id })
         if (rows.isEmpty()) {
             clearRows()
             host.addView(conversationEmpty(
@@ -1121,7 +1126,12 @@ class MainActivity : Activity() {
         val host = chatMessages ?: return
         val store = RabiChatStore(this)
         val messages = store.listForConversation(activeRouteId)
-        val signature = messages.joinToString("|") { "${it.id}:${it.deliveryState}:${it.failure}:${it.playbackState}:${it.playbackFailure}:${it.text.hashCode()}:${it.localPath}" }
+        val zone = ZoneId.systemDefault()
+        val today = LocalDate.now(zone)
+        val use24HourClock = android.text.format.DateFormat.is24HourFormat(this)
+        val signature = messages.joinToString("|", prefix = "$today|$zone|$use24HourClock|") {
+            "${it.id}:${it.deliveryState}:${it.failure}:${it.playbackState}:${it.playbackFailure}:${it.text.hashCode()}:${it.localPath}"
+        }
         if(signature == chatSignature && !followNextMessage) return
         val oldScrollY = chatScroll?.scrollY ?: 0
         val following = followNextMessage || isChatAtBottom()
@@ -1140,43 +1150,37 @@ class MainActivity : Activity() {
             setPadding(dp(24), dp(64), dp(24), dp(24))
             addView(TextView(this@MainActivity).apply { text = "暂无消息"; textSize = 14f; setTextColor(RabiMobileUi.muted); gravity = Gravity.CENTER })
         })
-        var previousDay = ""
-        var previousRole = ""
-        var previousTime = 0L
         val avatarUi = RabiConversationListUi(this)
-        messages.forEach { message ->
+        val rtl = host.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val timeline = RabiChatTimeline(today, android.text.format.DateFormat.getTimeFormat(this))
+        timeline.rows(messages, zone).forEach { item ->
+            val message = item.message
             val mine = message.role == "user"
-            val day = formatMessageDay(message.createdAt)
-            val newDay = day != previousDay
-            val newPeriod = newDay || message.createdAt - previousTime >= 5 * 60_000L
-            val startsGroup = newPeriod || message.role != previousRole
-            if (day.isNotBlank() && newPeriod) {
-                val stamp = if (newDay) "$day ${formatMessageTime(message.createdAt)}" else formatMessageTime(message.createdAt)
+            if (item.separator.isNotEmpty()) {
                 host.addView(TextView(this).apply {
-                    text = stamp; textSize = 11f; setTextColor(RabiMobileUi.muted)
-                    gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(10))
+                    text = item.separator; textSize = 12f; setTextColor(RabiMobileUi.muted)
+                    gravity = Gravity.CENTER; setPadding(0, dp(14), 0, dp(6))
                 }, LinearLayout.LayoutParams(-1, -2))
             }
-            previousDay = day
-            previousTime = message.createdAt
-            previousRole = message.role
             val group = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = if (mine) Gravity.END else Gravity.START }
             val bubble = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(10), dp(14), dp(10))
-                val color = if (mine) RabiMobileUi.secondary else RabiMobileUi.surface
-                background = panel(color, if (mine) color else RabiMobileUi.border, 17)
+                orientation = LinearLayout.VERTICAL
+                background = chatBubbleBackground(mine, item, rtl)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
             }
+            val isVoiceReply = message.kind == "tts"
             val kindLabel = messageKindLabel(message.kind)
             if (kindLabel.isNotBlank()) bubble.addView(TextView(this).apply {
                 text = kindLabel; textSize = 11f; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(if (mine) RabiMobileUi.onAccent else RabiMobileUi.secondary)
+                setTextColor(RabiMobileUi.muted)
                 setPadding(0, 0, 0, if (message.text.isBlank()) 0 else dp(5))
             })
             if (message.text.isNotBlank()) bubble.addView(TextView(this).apply {
-                text = message.text; textSize = 15f; setTextColor(if (mine) RabiMobileUi.onAccent else RabiMobileUi.text); setLineSpacing(0f, 1.08f)
+                text = message.text; textSize = 15f; setTextColor(RabiMobileUi.text)
+                setLineSpacing(dp(2).toFloat(), 1f)
                 setTextIsSelectable(true)
                 android.text.util.Linkify.addLinks(this, android.text.util.Linkify.WEB_URLS)
-                setLinkTextColor(if(mine) RabiMobileUi.onAccent else RabiMobileUi.secondary)
+                setLinkTextColor(RabiMobileUi.secondary)
             })
             bubble.setOnLongClickListener {
                 val copyText = message.text.ifBlank { message.fileName }
@@ -1184,29 +1188,33 @@ class MainActivity : Activity() {
                     .setPrimaryClip(android.content.ClipData.newPlainText("消息",copyText))
                 toast("已复制消息"); true
             }
-            if (message.fileName.isNotBlank()) bubble.addView(TextView(this).apply {
+            if (!isVoiceReply && message.fileName.isNotBlank()) bubble.addView(TextView(this).apply {
                 text = message.fileName; textSize = 13f; typeface = Typeface.DEFAULT_BOLD
-                setTextColor(if (mine) RabiMobileUi.onAccent else RabiMobileUi.primary); setPadding(0, if (message.text.isBlank()) dp(2) else dp(8), 0, 0)
+                setTextColor(RabiMobileUi.primary); setPadding(0, if (message.text.isBlank()) dp(2) else dp(8), 0, 0)
             })
-            if (message.kind == "tts" && message.localPath.isNotBlank()) {
-                bubble.addView(TextView(this).apply {
-                    text = ttsPlaybackLabel(message); textSize = 12f
-                    setTextColor(if (mine) RabiMobileUi.onAccent else RabiMobileUi.secondary)
-                    setPadding(0, dp(7), 0, 0)
-                })
-                bubble.isClickable = true; bubble.contentDescription = "重播语音"
-                bubble.setOnClickListener { RabiConversationService.replayTts(this, message.id, message.localPath) }
+            if (isVoiceReply) {
+                if (message.localPath.isNotBlank()) {
+                    bubble.addView(voiceReplyAction(message), LinearLayout.LayoutParams(-1, -2))
+                } else if (message.text.isBlank()) {
+                    bubble.addView(TextView(this).apply {
+                        text = "语音暂不可播放"; textSize = 14f; setTextColor(RabiMobileUi.muted)
+                    })
+                }
             } else if (message.localPath.isNotBlank()) {
                 bubble.isClickable = true; bubble.contentDescription = "打开附件 ${message.fileName}"
                 bubble.setOnClickListener { openAttachment(message) }
             }
             group.addView(bubble, LinearLayout.LayoutParams(-2, -2))
-            if (mine && message.deliveryState.isNotBlank()) group.addView(TextView(this).apply {
-                text = deliveryLabel(message); textSize = 11f
-                setTextColor(if (message.deliveryState == "failed") RabiMobileUi.error else RabiMobileUi.muted)
-                gravity = Gravity.END; setPadding(dp(4), dp(3), dp(4), 0)
+            val failed = mine && message.deliveryState == "failed"
+            val footer = listOf(item.footerTime, if (mine && !item.joinsNext) deliveryLabel(message) else "")
+                .filter(String::isNotEmpty).joinToString(" · ")
+            if (footer.isNotEmpty()) group.addView(TextView(this).apply {
+                text = footer; textSize = 11f
+                setTextColor(if (failed) RabiMobileUi.error else RabiMobileUi.muted)
+                gravity = if (mine) Gravity.END else Gravity.START
+                setPadding(dp(4), dp(3), dp(4), 0)
             })
-            if(mine && message.deliveryState == "failed") group.addView(row().apply {
+            if (failed) group.addView(row().apply {
                 addView(RabiMobileUi.compactAction(this@MainActivity,"重试") {
                     runCatching { RabiConversationService.retryMessage(this@MainActivity,message.clientMessageId,message.routeProfileId) }
                         .onSuccess { toast("正在重试这条消息") }.onFailure { toast("重试未启动，请稍后再试") }
@@ -1216,8 +1224,8 @@ class MainActivity : Activity() {
                         .setMessage(message.failure.ifBlank { "请检查手机网络、电脑连接和该会话是否可用。" })
                         .setPositiveButton("连接设置") { _, _ -> showSettings() }.setNegativeButton("关闭",null).show()
                 })
-            })
-            val avatar = if (startsGroup) avatarUi.avatar(if (mine) "我" else routeTitle(activeRouteId), 34).also {
+            }, LinearLayout.LayoutParams(-2, -2))
+            val avatar = if (!item.joinsPrevious) avatarUi.avatar(if (mine) "我" else routeTitle(activeRouteId), 34).also {
                 if (mine) {
                     outgoingAvatars.add(it)
                     bindOwnAvatar(it)
@@ -1228,14 +1236,20 @@ class MainActivity : Activity() {
             } else View(this).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
             host.addView(row().apply {
                 gravity = Gravity.TOP
-                val avatarSpace = LinearLayout.LayoutParams(dp(34), dp(34)).apply {
+                val avatarSpace = LinearLayout.LayoutParams(dp(34), if (item.joinsPrevious) 0 else dp(34)).apply {
                     if (mine) marginStart = dp(8) else marginEnd = dp(8)
                 }
                 if (!mine) addView(avatar, avatarSpace)
                 addView(group, LinearLayout.LayoutParams(0, -2, 1f))
                 if (mine) addView(avatar, avatarSpace)
             }, LinearLayout.LayoutParams(-1, -2).apply {
-                setMargins(if (mine) dp(26) else 0, if (startsGroup) dp(7) else dp(3), if (mine) 0 else dp(26), 0)
+                marginStart = if (mine) dp(26) else 0
+                marginEnd = if (mine) 0 else dp(26)
+                topMargin = dp(when {
+                    item.joinsPrevious -> 2
+                    item.separator.isNotEmpty() -> 4
+                    else -> 12
+                })
             })
         }
         if(following) { newMessagesAction?.visibility = View.GONE; markConversationRead() }
@@ -1245,6 +1259,27 @@ class MainActivity : Activity() {
             if(chatMessages !== host || chatScroll !== scroll || chatRenderGeneration != renderGeneration) return@post
             if(following) scroll.fullScroll(View.FOCUS_DOWN) else scroll.scrollTo(0,oldScrollY)
             restoringChatViewport = false
+        }
+    }
+
+    private fun chatBubbleBackground(mine: Boolean, item: RabiChatTimeline.Row, rtl: Boolean): GradientDrawable {
+        val color = if (mine) {
+            ColorUtils.blendARGB(RabiMobileUi.accentSurface, RabiMobileUi.accentBorder, .32f)
+        } else {
+            ColorUtils.blendARGB(RabiMobileUi.background, RabiMobileUi.border, .42f)
+        }
+        val outer = dp(14).toFloat()
+        val joined = dp(3).toFloat()
+        val top = if (item.joinsPrevious) joined else outer
+        val bottom = if (item.joinsNext) joined else outer
+        val senderOnRight = mine != rtl
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadii = if (senderOnRight) {
+                floatArrayOf(outer, outer, top, top, bottom, bottom, outer, outer)
+            } else {
+                floatArrayOf(top, top, outer, outer, outer, outer, bottom, bottom)
+            }
         }
     }
 
@@ -1430,6 +1465,7 @@ class MainActivity : Activity() {
     private fun preview(message: RabiChatStore.Message?): String = when {
         message == null -> "还没有消息"
         message.text.isNotBlank() -> message.text.replace('\n', ' ')
+        message.kind == "tts" -> "语音"
         message.fileName.isNotBlank() -> "${messageKindLabel(message.kind).ifBlank { "附件" }} · ${message.fileName}"
         else -> messageKindLabel(message.kind).ifBlank { "新消息" }
     }
@@ -1438,7 +1474,7 @@ class MainActivity : Activity() {
         "queued" -> "等待发送"
         "sending" -> "正在发送"
         "sent" -> "已交给 Rabi PC"
-        "failed" -> "发送失败${message.failure.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""}"
+        "failed" -> "发送失败"
         else -> ""
     }
 
@@ -1452,16 +1488,27 @@ class MainActivity : Activity() {
         return SimpleDateFormat("MM-dd", Locale.getDefault()).format(Date(createdAt))
     }
     private fun messageKindLabel(kind: String): String = when (kind) {
-        "aiui" -> "眼镜 AIUI"; "voice" -> "语音转写"; "tts" -> "语音回复"; "image" -> "图片"; "video" -> "视频"
+        "aiui" -> "眼镜 AIUI"; "voice" -> "语音转写"; "image" -> "图片"; "video" -> "视频"
         "audio-file" -> "音频文件"; "file" -> "文件"; "configuration" -> "配置请求"; else -> ""
     }
 
-    private fun ttsPlaybackLabel(message: RabiChatStore.Message): String = when (message.playbackState) {
-        "queued" -> "等待播放…"
-        "playing" -> "正在播放…"
-        "played" -> "已播放 · 点按重播"
-        "failed" -> "播放失败${message.playbackFailure.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""} · 点按重试"
-        else -> "点按播放"
+    private fun voiceReplyAction(message: RabiChatStore.Message): View {
+        val failed = message.playbackState == "failed"
+        val label = when (message.playbackState) {
+            "queued" -> "等待播放…"
+            "playing" -> "正在播放…"
+            "played" -> "重播语音"
+            "failed" -> "播放失败 · 重试"
+            else -> "播放语音"
+        }
+        return RabiMobileUi.compactAction(this, label) {
+            RabiConversationService.replayTts(this, message.id, message.localPath)
+        }.apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setPadding(0, 0, dp(8), 0)
+            setTextColor(if (failed) RabiMobileUi.error else RabiMobileUi.secondary)
+            if (failed) tooltipText = message.playbackFailure.takeIf(String::isNotBlank)
+        }
     }
 
     private fun openAttachment(message: RabiChatStore.Message) {
@@ -1494,7 +1541,7 @@ class MainActivity : Activity() {
         showGuidance(RabiSetupGuidance("正在检查连接…", "", ""))
         val entries = listOf(
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_palette, "皮肤与外观", grouped = true) { RabiAppearanceActivity.open(this) },
-            RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "记录与设备", grouped = true) { openAllDayRecording() },
+            RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "记录设备", grouped = true) { openRecordingPage("devices") },
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "位置记录", grouped = true) { startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java)) },
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "共享手机屏幕", grouped = true) { startActivity(Intent(this, com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java)) },
             RabiMobileUi.settingsGroup(this, R.drawable.ic_ui_account, "连接与电脑", serverCard(), grouped = true),
@@ -1528,8 +1575,6 @@ class MainActivity : Activity() {
     }
 
     private fun registerRuntime() {
-        com.rabi.link.recording.CaptureOwnership.listen(captureListener)
-        refreshCaptureBar()
         if (!runtimeReceiverRegistered) {
             ContextCompat.registerReceiver(
                 this,
@@ -1540,6 +1585,9 @@ class MainActivity : Activity() {
                     addAction(RabiChatStore.ACTION_CHANGED)
                     addAction(RabiConversationService.ACTION_ACCOUNT_PROFILE_CHANGED)
                     addAction(RabiConversationService.ACTION_COMPUTER_DIRECTORY_CHANGED)
+                    addAction(Intent.ACTION_DATE_CHANGED)
+                    addAction(Intent.ACTION_TIME_CHANGED)
+                    addAction(Intent.ACTION_TIMEZONE_CHANGED)
                 },
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
@@ -1562,7 +1610,6 @@ class MainActivity : Activity() {
     private fun unregisterRuntime() {
         runtimeHandler.removeCallbacks(refreshFromChatStore)
         runtimeHandler.removeCallbacks(refreshComputerCatalog)
-        com.rabi.link.recording.CaptureOwnership.unlisten(captureListener)
         if (runtimeReceiverRegistered) {
             unregisterReceiver(runtimeReceiver)
             runtimeReceiverRegistered = false
@@ -1591,7 +1638,6 @@ class MainActivity : Activity() {
         addView(runtimeTranscript, full(0, 2, 0, 2))
         addView(runtimeReply, full(0, 2, 0, 8))
         addView(runtimeCaptureHealth, full(0, 2, 0, 8))
-        addView(primary("打开全天记录") { openAllDayRecording() }, full(0, 8, 0, 0))
         addView(secondary("恢复消息连接（不开启采集）") { RabiConversationService.start(this@MainActivity) }, full(0, 8, 0, 0))
     }
 
@@ -1666,11 +1712,7 @@ class MainActivity : Activity() {
             addView(note("电脑归档并核验可回放后，才允许清理手机原件。手机空间不足时暂停采集，已有记录保留。"))
         }))
         addView(primary("保存设置") { saveConversationSettings() }, full(0, 0, 0, 8))
-        val actions = row()
-        actions.addView(secondary("请角色查看近况") { RabiConversationService.requestReview(this@MainActivity) }, LinearLayout.LayoutParams(0, -2, 1f))
-        actions.addView(space(), LinearLayout.LayoutParams(dp(8), 1))
-        actions.addView(secondary("全天记录设置") { openAllDayRecording() }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(actions)
+        addView(secondary("请角色查看近况") { RabiConversationService.requestReview(this@MainActivity) }, full(0, 0, 0, 0))
         addView(secondary("重试全部失败消息与语音") { RabiConversationService.retryFailed(this@MainActivity) }, full(0, 8, 0, 0))
         addView(secondary("检查系统后台保活设置") { openBatteryOptimizationSettings() }, full(0, 8, 0, 0))
     }
@@ -1717,9 +1759,9 @@ class MainActivity : Activity() {
         toast("语音服务设置已保存")
     }
 
-    private fun openAllDayRecording() {
+    private fun openRecordingPage(page: String) {
         startActivity(Intent(this, com.rabi.link.recording.RabiRecordingHubActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            .putExtra("page", page))
     }
 
     private fun proactivityLabel(value: RabiConversationSettings.ProactivityPreference): String = when (value) {
@@ -2071,6 +2113,7 @@ class MainActivity : Activity() {
     private fun panel(color: Int, stroke: Int, radius: Int) = RabiMobileUi.panel(this, color, stroke, radius)
     private fun dp(value: Int) = RabiMobileUi.dp(this, value)
     override fun onDestroy() {
+        pcHistory?.close()
         if(managerTransport.isInitialized()) managerTransport.value.close()
         super.onDestroy()
     }

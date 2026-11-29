@@ -73,7 +73,13 @@ class RabiRecordingHubActivity : Activity() {
     }
     override fun onDestroy() { main.removeCallbacksAndMessages(null); super.onDestroy() }
     override fun onBackPressed() {
-        if (page != "records") { page = "records"; render() } else super.onBackPressed()
+        if (page == "devices" && intent.getStringExtra("page") != "devices") {
+            page = "records"
+            render()
+            return
+        }
+        if (isTaskRoot) startActivity(Intent(this, MainActivity::class.java).putExtra("open_messages", true))
+        finish()
     }
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun label(text: String, size: Float = 15f) = TextView(this).apply {
@@ -90,19 +96,22 @@ class RabiRecordingHubActivity : Activity() {
     private fun render() {
         reviewPanel?.close(); reviewPanel = null; status = null; recoveryAction = null; recordingToggle = null; assistantEntry = null; recordingTitle = null; recordingSource = null; recordingDuration = null
         val frame = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(RabiMobileUi.background) }
-        val header = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(dp(20),dp(2),dp(12),dp(2)) }
-        if(page == "devices") header.addView(label("记录设备",20f),LinearLayout.LayoutParams(0,-2,1f))
-        else header.addView(RabiMobileUi.title(this,"记录",22f).apply { setTextColor(RabiMobileUi.text) },LinearLayout.LayoutParams(0,-2,1f))
+        val header = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(2), dp(8), dp(2)) }
+        header.addView(RabiMobileUi.iconAction(this, R.drawable.ic_ui_back, "返回", action = ::onBackPressed), LinearLayout.LayoutParams(dp(48), dp(48)))
+        val heading = if (page == "devices") "记录设备" else "本机采集"
+        header.addView(RabiMobileUi.title(this, heading, 22f), LinearLayout.LayoutParams(0, -2, 1f))
         header.setBackgroundColor(RabiMobileUi.background)
         header.minimumHeight = dp(56)
-        val captureHeader = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
+        val captureHeader = LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(12), 0)
+        }
         if(page == "records") {
             recordingTitle = TextView(this).apply {
                 textSize = 12f; setTextColor(RabiMobileUi.secondary)
-                maxWidth = dp(116)
                 maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                 contentDescription = "实际录制状态"
-            }.also { captureHeader.addView(it,LinearLayout.LayoutParams(-2,-2).apply { marginEnd = dp(6) }) }
+            }.also { captureHeader.addView(it, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(6) }) }
             recordingSource = TextView(this)
             recordingDuration = TextView(this).apply {
                 textSize = 12f; setTextColor(RabiMobileUi.text)
@@ -119,7 +128,6 @@ class RabiRecordingHubActivity : Activity() {
             }.also { captureHeader.addView(it,LinearLayout.LayoutParams(dp(48),dp(48))) }
             assistantEntry = RabiMobileUi.compactAction(this, "语音助手", ::openAssistant)
                 .also { captureHeader.addView(it) }
-            header.addView(captureHeader)
             val more = RabiMobileUi.iconAction(this,R.drawable.ic_ui_more,"记录更多操作") {}
             more.setOnClickListener {
                 PopupMenu(this,more).apply {
@@ -134,7 +142,7 @@ class RabiRecordingHubActivity : Activity() {
                     }; show()
                 }
             }
-            header.addView(more,LinearLayout.LayoutParams(dp(40),dp(48)))
+            header.addView(more,LinearLayout.LayoutParams(dp(48),dp(48)))
         }
         val deviceToolbar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -144,7 +152,6 @@ class RabiRecordingHubActivity : Activity() {
         if(page == "devices") {
             val firstRow = LinearLayout(this)
             val secondRow = LinearLayout(this)
-            header.addView(RabiMobileUi.iconAction(this,R.drawable.ic_ui_close,"关闭设备页，返回记录") { page = "records"; render() },LinearLayout.LayoutParams(dp(48),dp(48)))
             firstRow.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_tune,"记录设置") { showEventSplitSettings() },LinearLayout.LayoutParams(0,-2,1f).apply { marginEnd = dp(8) })
             firstRow.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_add,"添加设备") {
                 AlertDialog.Builder(this).setTitle("添加设备").setItems(arrayOf("眼镜","手表 / 手环")) { _, index ->
@@ -162,6 +169,7 @@ class RabiRecordingHubActivity : Activity() {
             deviceToolbar.addView(secondRow,LinearLayout.LayoutParams(-1,-2).apply { topMargin = dp(8) })
         }
         frame.addView(header)
+        if (page == "records") frame.addView(captureHeader)
         if(page == "devices") {
             frame.addView(deviceToolbar)
             frame.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_storage,"存储管理") { RecordingStorageDialog.show(this) },LinearLayout.LayoutParams(-1,dp(48)).apply {
@@ -185,12 +193,7 @@ class RabiRecordingHubActivity : Activity() {
             frame.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(-1, 0, 1f))
             renderDevices()
         }
-        val nav = RabiMobileUi.bottomNavigation(this, "records") { key ->
-            if (key == "messages") startActivity(Intent(this, MainActivity::class.java).putExtra("open_messages", true))
-            else if (key == "settings") startActivity(Intent(this, MainActivity::class.java).putExtra("open_settings", true))
-            else if (key != page) { page = key; render() }
-        }
-        frame.addView(nav); setContentView(frame); refreshRuntime()
+        setContentView(frame); refreshRuntime()
     }
     private fun serviceAction(action: () -> Unit) {
         runCatching(action).onFailure { toast("操作未完成：${it.message ?: "系统未允许启动服务"}") }

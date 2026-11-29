@@ -61,22 +61,22 @@ internal class RabiConversationListUi(private val activity: Activity) {
 
     fun row(title: String, preview: String, time: String, description: String, image: ImageView, unread: Int, open: () -> Unit, actions: () -> Unit, destinationHint: String = "", sourceComputer: String = "", pinned: Boolean = false): View = LinearLayout(activity).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-        minimumHeight = dp(72); setPadding(dp(16), dp(10), dp(16), dp(10))
+        minimumHeight = dp(64); setPadding(dp(16), dp(8), dp(16), dp(8))
         contentDescription = "$title，$description，$preview，$time，$unread 条未读消息" + if (pinned) "，已置顶" else ""
-        addView(image, LinearLayout.LayoutParams(dp(46), dp(46)).apply { marginEnd = dp(12) })
+        addView(image, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(10) })
         addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             if(sourceComputer.isNotBlank()) addView(personaHeading(title,unread,sourceComputer),LinearLayout.LayoutParams(-1,-2))
-            else addView(text(title,17f).apply {
+            else addView(text(title,16f).apply {
                 if(unread > 0) typeface = Typeface.DEFAULT_BOLD
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
             })
             if (destinationHint.isNotBlank()) addView(text(destinationHint, 11f, RabiMobileUi.muted).apply {
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
             addView(text(preview, 13f, RabiMobileUi.muted).apply {
                 maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
         }, LinearLayout.LayoutParams(0, -2, 1f))
         if (time.isNotBlank() || unread > 0 || pinned) addView(LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.END

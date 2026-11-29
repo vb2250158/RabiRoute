@@ -3,7 +3,10 @@ param(
     [string]$ProjectDir,
     [string]$JavaHome = $env:JAVA_HOME,
     [string]$OutputPath,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [string]$MobileWakeAar,
+    [string]$MobileWakeModelDir,
+    [switch]$WithoutMobileWake
 )
 
 $ErrorActionPreference = "Stop"
@@ -79,6 +82,80 @@ function Resolve-BuildTool {
     return $tool.FullName
 }
 
+function Test-SlimApkModelAssets {
+    param(
+        [string]$Apk,
+        [string]$Root,
+        [bool]$ExpectMobileWake
+    )
+
+    $wakeEntries = @{}
+    if ($ExpectMobileWake) {
+        # Pin the packaged runtime and models as well as the inputs verified in app/mobile-wake.gradle.
+        $wakeEntries = @{
+            'lib/arm64-v8a/libsherpa-onnx-jni.so' = 'f99de9819a32c67c4011989e3cb7f0bb4a04d11ee128095da3402307a149a6eb'
+            'assets/mobile-wake/encoder-epoch-13-avg-2-chunk-8-left-64.int8.onnx' = '2ca84d6bfe73e1ea3c9c49f600f7cad1c9ddd423c53c906b8bfe802444dd78d5'
+            'assets/mobile-wake/decoder-epoch-13-avg-2-chunk-8-left-64.onnx' = '63a22dd60f40fff082ac3e09afa507f6787da36df76ded2fbe145fa233e22c21'
+            'assets/mobile-wake/joiner-epoch-13-avg-2-chunk-8-left-64.int8.onnx' = '190d4067b4cc20b72a42a1916e69d92052000fb7051a427ebb1bc72a69207dc1'
+            'assets/mobile-wake/tokens.txt' = '2d3f32311f9b692b964da3c90e830258d3e78e013cb0c992dbfb15cd5a1a71b0'
+        }
+        foreach ($name in @('Apache-2.0.txt', 'NOTICE.txt')) {
+            $notice = Join-Path $Root "app/src/mobileWake/notice/$name"
+            $wakeEntries["assets/mobile-wake/$name"] = (Get-FileHash -LiteralPath $notice -Algorithm SHA256).Hash
+        }
+    }
+    $wakeEntryNames = @($wakeEntries.Keys)
+    $seen = @{}
+    $compressedBytes = 0L
+    $expandedBytes = 0L
+    $archive = [IO.Compression.ZipFile]::OpenRead($Apk)
+    try {
+        foreach ($entry in $archive.Entries) {
+            $name = $entry.FullName
+            if ($name -cin $wakeEntryNames) {
+                if ($seen.ContainsKey($name)) {
+                    throw "The APK contains a duplicate keyword wake entry: $name"
+                }
+                $compressedBytes += $entry.CompressedLength
+                $expandedBytes += $entry.Length
+                if ($compressedBytes -gt 16MB -or $expandedBytes -gt 30MB) {
+                    throw 'The keyword wake payload exceeds its 16 MiB compressed or 30 MiB expanded limit.'
+                }
+                $stream = $entry.Open()
+                try {
+                    $hash = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash
+                } finally {
+                    $stream.Dispose()
+                }
+                if ($hash -ne $wakeEntries[$name]) {
+                    throw "APK keyword wake entry checksum mismatch: $name"
+                }
+                $seen[$name] = $true
+            } elseif ($name -match '(^|[/\\])(models?|weights?|mobile-wake)([/\\]|$)' -or
+                $name -match '(whisper|sensevoice|firered|qwen|workdir_asr|sherpa|onnxruntime|\.(onnx|ort|gguf|safetensors|tflite|pdmodel|pdiparams)$)') {
+                throw "The slim package unexpectedly contains a model asset: $name"
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+    foreach ($name in $wakeEntryNames) {
+        if (-not $seen.ContainsKey($name)) {
+            throw "APK keyword wake entry missing: $name. Build with both keyword wake inputs or use -WithoutMobileWake for a no-wake export."
+        }
+    }
+    $baseBytes = (Get-Item -LiteralPath $Apk).Length - $compressedBytes
+    if ($baseBytes -gt 70MB) {
+        throw "The slim package exceeds 70 MiB excluding the verified keyword wake payload ($baseBytes bytes)."
+    }
+    [pscustomobject]@{
+        enabled = $ExpectMobileWake
+        entries = $seen.Count
+        compressedBytes = $compressedBytes
+        expandedBytes = $expandedBytes
+    }
+}
+
 $ProjectDir = (Resolve-Path -LiteralPath $ProjectDir).Path
 $sdkRoot = Resolve-AndroidSdk -Root $ProjectDir
 $aapt = Resolve-BuildTool -SdkRoot $sdkRoot -Name "aapt.exe"
@@ -103,11 +180,23 @@ if (-not $apkanalyzer) {
 }
 $JavaHome = (Resolve-Path -LiteralPath $JavaHome).Path
 
+if (($SkipBuild -or $WithoutMobileWake) -and ($MobileWakeAar -or $MobileWakeModelDir)) {
+    throw 'Pass keyword wake input paths only when building a keyword wake APK.'
+}
 if (-not $SkipBuild) {
+    $gradleArguments = @(':app:testDebugUnitTest', ':app:assembleDebug', '-PmobileSlim', '--rerun-tasks', '--no-daemon')
+    if (-not $WithoutMobileWake) {
+        if (-not $MobileWakeAar -or -not (Test-Path -LiteralPath $MobileWakeAar -PathType Leaf) -or
+            -not $MobileWakeModelDir -or -not (Test-Path -LiteralPath $MobileWakeModelDir -PathType Container)) {
+            throw 'Supply the verified -MobileWakeAar and -MobileWakeModelDir inputs, or explicitly select -WithoutMobileWake.'
+        }
+        $gradleArguments += "-PmobileWakeAar=$((Resolve-Path -LiteralPath $MobileWakeAar).Path)"
+        $gradleArguments += "-PmobileWakeModelDir=$((Resolve-Path -LiteralPath $MobileWakeModelDir).Path)"
+    }
     $previousJavaHome = $env:JAVA_HOME
     try {
         $env:JAVA_HOME = $JavaHome
-        Invoke-Checked $gradle ":app:testDebugUnitTest" ":app:assembleDebug" "-PmobileSlim" "--rerun-tasks" "--no-daemon"
+        Invoke-Checked $gradle @gradleArguments
     } finally {
         $env:JAVA_HOME = $previousJavaHome
     }
@@ -133,28 +222,12 @@ if ($badging -notmatch "sdkVersion:'31'") {
 if ($badging -notmatch "targetSdkVersion:'34'") {
     throw "Unexpected targetSdk; the mobile package must remain targetSdk 34."
 }
-if ($badging -notmatch "native-code: 'arm64-v8a'") {
+if ($badging -notmatch "(?m)^native-code: 'arm64-v8a'$") {
     throw "The mobile package must contain only the arm64-v8a ABI."
 }
 
-$entries = (& $aapt list $sourceApk) -join "`n"
-if ($LASTEXITCODE -ne 0) {
-    throw "aapt could not list APK entries."
-}
-$forbiddenEntry = $entries -split "`n" |
-    Where-Object {
-        $_ -match "(?i)(^|/)(models?|weights?)(/|$)" -or
-        $_ -match "(?i)(whisper|sensevoice|firered|qwen|workdir_asr|\.onnx$)"
-    } |
-    Select-Object -First 1
-if ($forbiddenEntry) {
-    throw "The slim package unexpectedly contains a model asset: $forbiddenEntry"
-}
-
-$sourceSize = (Get-Item -LiteralPath $sourceApk).Length
-if ($sourceSize -gt 70MB) {
-    throw "The slim package is unexpectedly large ($sourceSize bytes); model assets may have leaked into it."
-}
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$null = Test-SlimApkModelAssets -Apk $sourceApk -Root $ProjectDir -ExpectMobileWake (-not $WithoutMobileWake)
 
 $previousJavaHome = $env:JAVA_HOME
 try {
@@ -204,7 +277,9 @@ if (-not (Test-Path -LiteralPath $debugKeystore -PathType Leaf)) {
     throw "Android debug keystore not found: $debugKeystore"
 }
 
+$previousJavaHome = $env:JAVA_HOME
 try {
+    $env:JAVA_HOME = $JavaHome
     $sourceCertificates = (& $apksigner verify --print-certs $sourceApk) -join "`n"
     if ($LASTEXITCODE -ne 0) { throw "Source APK signature is invalid." }
     $sourceFingerprint = [regex]::Match($sourceCertificates, 'Signer #1 certificate SHA-256 digest: ([a-fA-F0-9]+)').Groups[1].Value
@@ -235,7 +310,9 @@ try {
         throw "The exported APK does not contain both v2 and v3 signatures."
     }
     Invoke-Checked $zipalign "-c" "-p" "4" $OutputPath
+    $mobileWake = Test-SlimApkModelAssets -Apk $OutputPath -Root $ProjectDir -ExpectMobileWake (-not $WithoutMobileWake)
 } finally {
+    $env:JAVA_HOME = $previousJavaHome
     if (Test-Path -LiteralPath $alignedApk -PathType Leaf) {
         Remove-Item -LiteralPath $alignedApk -Force
     }
@@ -249,7 +326,8 @@ $sha256 = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash
     versionName = $versionName
     versionCode = [int]$versionCode
     abi = "arm64-v8a"
-    modelAssets = "absent"
+    modelAssets = if ($WithoutMobileWake) { 'absent' } else { 'keyword-wake-only' }
+    mobileWake = $mobileWake
     optionalSdkIsolation = @{
         residentService = "passed"
         diagnosticsEntry = "passed"

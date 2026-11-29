@@ -57,6 +57,8 @@ object RabiRouteMetadataCache {
             put("personaSourceComputerName", route.rawJson.optString("personaSourceComputerName"))
             put("voiceCallProtocol", route.rawJson.optInt("voiceCallProtocol")); put("personaSourceWorkerId", route.rawJson.optString("personaSourceWorkerId"))
             put("agentAdapters", JSONArray(route.agentAdapters)); put("avatarConfigured", route.avatarConfigured); put("avatarVersion", route.avatarVersion)
+            val lastActiveAt = route.rawJson.optLong("lastActiveAt")
+            if (lastActiveAt > 0L) put("lastActiveAt", lastActiveAt)
             put("messageAdaptersDisabled", safeStringArray(route.rawJson.optJSONArray("messageAdaptersDisabled")))
             if (route.rawJson.has("chatAvailable")) put("chatAvailable", route.rawJson.optBoolean("chatAvailable"))
             put("adapterStates", safeAdapterStates(route.rawJson.optJSONArray("adapterStates")))

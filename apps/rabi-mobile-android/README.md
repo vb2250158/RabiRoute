@@ -22,7 +22,7 @@ Android 关键词监听在内存中保留开门前最近 950 毫秒，并容许�
 
 关键词唤醒后的首句若切到电脑本机转写，手机最多保留 4 秒低音量预录，在超过现有音量门限后连同句首一起转写。收到首个有效识别结果后恢复普通预录时长。
 
-离线构建时，可同时传入 `-PmobileWakeAar=<官方 sherpa-onnx 2.0.2 AAR>` 和 `-PmobileWakeModelDir=<本机中英 Zipformer 关键词模型目录>`。Gradle 会核对运行库、权重和词表的哈希。普通构建提供手动实时语音和用户主动开启的电脑转写唤醒。 [官方 Android 运行库](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.2) · [中英关键词模型](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/)
+手机精简包通过下方的导出脚本加入本机关键词唤醒。直接构建时，Gradle 的 `-PmobileWakeAar` 和 `-PmobileWakeModelDir` 需同时传入，运行库、权重和词表都会核对哈希。省略这两项的直接构建支持手动实时语音和用户主动开启的电脑转写唤醒。 [官方 Android 运行库](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.2) · [中英关键词模型](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/)
 
 调试与验收使用独立的 APK 应用 ID。先构建 :app:assembleDebug 和 :app:assembleDebugAndroidTest，附加 -PmobileSlim -PmobileAssistantAcceptance -PmobileTestRunner=com.rabi.link.test.MobileAssistantInstrumentation。将两个 APK 安装到测试模拟器后执行 adb shell am instrument -w com.rabi.link.assistantacceptance.test/com.rabi.link.test.MobileAssistantInstrumentation。测试使用 Android 真权限和浏览器实际收音与播放，另以生成信号和测试夹具验证识别、模型回执与合成。
 
@@ -60,11 +60,11 @@ com.rabi.link
 
 ## 皮肤与外观
 
-打开底部第三个标签“设置 → 皮肤与外观”，选择跟随系统、浅色（清透青）或深色（夜幕青）。选择立即生效，重启后保留，仅影响本机。记录、时间线、消息、设置、原生弹窗和系统栏使用同一皮肤；视频画面区域保留深色背景。
+打开「设置 → 皮肤与外观」，选择跟随系统、浅色（清透青）或深色（夜幕青）。选择立即生效，重启后保留，仅影响本机。记录、时间线、消息、设置、原生弹窗和系统栏使用同一皮肤；视频画面区域保留深色背景。
 
-常用操作使用统一的矢量线框图标：搜索、返回、电话、附件、发送、记录翻页／实时／刷新与会话菜单；仅图标控件保留朗读标签和至少 48dp 触摸区域。底部三个标签显示图标与名称。设置首页按外观、记录设备、连接电脑、语音消息、诊断和高级工具分类，连接表单与诊断默认收起，首次连接时展开表单。设备工具分为两行，适配窄屏。
+常用操作使用统一的矢量线框图标。仅图标控件保留朗读标签和至少 48dp 触摸区域。底部标签显示图标与名称。设置首页按外观、记录设备、连接电脑、语音消息、诊断和高级工具分类，连接表单与诊断默认收起，首次连接时展开表单。设备工具分为两行，适配窄屏。
 
-手机底部为“记录、消息、设置”。消息页顶部显示登录账号、状态、语音助手和搜索。长按会话打开底部菜单，可置顶／取消置顶、标记已读／未读和复制会话 ID。置顶会话显示在列表顶部，保留最后消息摘要、时间和未读角标；取消置顶后回到按最新消息排序的普通列表；未读角标和本机置顶状态在重开后保留。同名角色的不同路线继续显示电脑与路线以区分目标。三列头像区自 Android `0.3.71-dev`（74）起改为完整会话行。
+手机默认打开消息列表，底部提供「消息」和「设置」。顶部提供帐号、状态、搜索、消息记录和语音助手。长按会话可置顶／取消置顶、标记已读／未读和复制会话 ID。置顶会话显示在列表顶部，保留最后消息摘要、时间和未读角标；取消置顶后回到按最新消息排序的普通列表；未读角标和本机置顶状态在重开后保留。同名角色的不同路线继续显示电脑与路线以区分目标。三列头像区自 Android `0.3.71-dev`（74）起改为完整会话行。
 
 色值在 Android 构建时由 `scripts/generate-mobile-theme.mjs` 从 WebGUI 的 `ribiwebgui/src/themes/{light,dark}/tokens.css` 生成，产物位于 `app/build/generated/mobileTheme/`，不要手改。移动端暂不导入 WebGUI 自定义皮肤。
 
@@ -84,7 +84,7 @@ RabiLink Relay
 ```
 
 - 眼镜默认入口是 `GlassAudioClientActivity`；`glass-app/` 是眼镜应用模块，眼镜主链只负责音频、媒体、状态与 HUD，不在本地运行 ASR/TTS。
-- 手机底部为“记录、消息、设置”；记录默认打开时间线，顶部开关控制开始／暂停，右上角进入记录设备卡片。“消息”只列出可聊天的手机消息路线；同角色的不同路线分别显示。详情右上角“电话”固定当前电脑和路线，复用记录与 PC 转写进行语音对话。当前为轮流说话，不支持自然插话；挂断后迟到回复保留为消息，不自动播报。详见[手机语音通话](../../docs/mobile-voice-call.md)。设置、健康和眼镜能力保持独立入口。
+- 消息列表右上角语音助手旁的「消息记录」打开所选电脑与角色的历史。记录页的「全天记录」打开消息与画面采集时间轴，「本机采集」可控制或回看手机采集。记录设备也可从设置直达。对话右上角的「电话」使用会话所属电脑和路线进行语音对话。当前为轮流说话，挂断后迟到回复保留为消息。详见[手机语音通话](../../docs/mobile-voice-call.md)。
 - 本轮录音修正正在实施，尚未完成测试、部署或真机验收：Android 按 PC `MicrophoneConfig` 的 100 毫秒帧、1500 毫秒内存预录、启动/延续双阈值、自适应噪声、最短累计有声、尾静音及最长段规则切句，仅将声学有效段保存并调用 PC 转写，不在手机运行 ASR 或声纹。ASR 空文本不等于声学无效。暂停 `finish` 使用正常最短有效门槛，不能等同于 PC 可使用 `min=0` 的停止路径。旧 Agent 音频流仍使用受限 `audio-streams/rabilink/start|chunk|stop` 合同与冻结 `routeProfileId`，不是新录音全量上传的要求；仅转写策略与 PC 能力/worker 围栏已接入源码，最终回归仍待，不支持时 deferred，不能降级为 Agent 投递。启动请求分别提交稳定 `source_device_id` 与临时 `stream_id`，普通回复只回稳定设备，不会发给带音频后缀的流 ID。`/api/rabilink/speech/messages` 只保留兼容与调试用途；需要播报时再由 Rabi PC TTS 合成并以 PCM 发回。
 - 眼镜 HUD 使用“连接 / 聆听 / 上传 / 播报 / 暂停 / 异常”状态角标。手机通过同一条有序 Classic BT 通道发送 `PLAYBACK_BEGIN → PCM → PLAYBACK_END`；眼镜必须先在主线程确认暂停采集，播放线程才接受 PCM，避免 TTS 开头被麦克风回录。它会核对消息 ID/PCM 长度，并且只有 `AudioTrack` 播放头到达 marker 后才回 `played` 并恢复聆听；Activity 销毁会把未完成播放明确回为 `playback_failed`。旧版没有 BEGIN/END 的 PCM 仍可兼容播放，但不会冒充已确认播放。
 - 照片已接入消息附件上行。视频新增 [手机到电脑直连接入](../../docs/rabilink-direct-video.md)：手机真机数据通道已验证，眼镜 Phone SDK 蓝牙连接仍失败、未出帧；普通精简包不含视频 SDK，显式视频构建才启用此入口。视频不经过 Relay，不启用 TURN 兜底。
@@ -132,7 +132,7 @@ RabiLink Relay
 ### 日常聊天与导航
 
 - 消息页顶部显示登录账号的头像和昵称，未设置昵称时显示账号名。点按昵称下的状态可选在线、离开、忙碌或请勿打扰。RabiLink 服务器按账号保存状态，同一账号在不同设备上读取同一份资料。断网时显示上一次读取的资料。
-- 搜索栏常驻，列表行显示头像、名称、最近消息、时间和未读数。单聊顶部显示对方名称与语音通话入口，头像和时间分隔标识连续消息组。输入框和发送按钮位于底部，下面一行提供图片和文件快捷入口。返回时恢复原搜索和列表位置。
+- 搜索栏常驻，列表行显示头像、名称、最近消息、时间和未读数。聊天顶部显示对方名称与语音通话入口。同一发送方相隔不到 5 分钟的相邻气泡收紧圆角和间距，头像只在组首显示。等待发送、正在发送和失败的消息单独显示。时间通常在组尾显示并跟随手机的 12／24 小时制。前天及更早的组尾时间和时间分隔都带日期。同日停顿满 30 分钟显示时间分隔。输入框下方提供图片和文件快捷入口。返回时恢复原搜索和列表位置。
 - 消息界面随聊天记录的实际变化更新。角色头像按版本缓存，准备新头像时继续显示上一次成功读取的图片。
 
 - 设置页的“电脑与 Agent 设置”在浏览器打开 Relay `/manage` 管理首页，不会直接进入手机当前选择的 PC。先登录 Relay 管理账号，选择目标电脑，再进入该电脑的 WebGUI 配置其支持的 Agent 模型、会话等；浏览器登录与手机移动端登录码不是同一授权。Skill / MCP 配置及加载需要实际 Agent 宿主支持，手机当前不提供直接管理，也不因打开网页就表示工具已生效。此项仅修正文案与引导，不新增手机端 PC 设置副本、不扩大移动代理权限；尚未完成本轮 APK 构建和真机页面验收。
@@ -442,14 +442,18 @@ cd <repo>\apps\rabi-mobile-android
 out\apk\RabiLinkProbe-v<versionName>+<versionCode>-<yyyyMMdd-HHmmss>-debug.apk
 ```
 
-手机常驻采集使用不含本地 ASR/TTS 模型的精简包。这个导出入口会先运行单元测试和完整 APK 构建，再强制检查 `arm64-v8a`、25 MiB 体积上限、模型资源缺失、zipalign，以及 Android v2 + v3 双签名：
+手机精简包默认包含本机关键词唤醒。准备官方 `sherpa-onnx-static-link-onnxruntime-2.0.2.aar` 和预置的 `sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20` 模型目录，再运行导出。
 
 ```powershell
 cd <repo>\apps\rabi-mobile-android
-.\scripts\Export-RabiLinkMobileSlimApk.ps1 -JavaHome "<JDK 17>"
+.\scripts\Export-RabiLinkMobileSlimApk.ps1 -JavaHome "<JDK 17>" `
+    -MobileWakeAar "<路径>\sherpa-onnx-static-link-onnxruntime-2.0.2.aar" `
+    -MobileWakeModelDir "<路径>\sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 ```
 
-如完整构建刚刚已经成功，只需要对同一份 `app-debug.apk` 重做独立导出验证，可以显式使用：
+原有无需本机关键词模型的构建可显式传入 `-WithoutMobileWake`。
+
+`-SkipBuild` 验证并导出已有的 `app-debug.apk`。它默认要求包内含关键词唤醒资源，导出已构建的无本机唤醒包时再加 `-WithoutMobileWake`。
 
 ```powershell
 .\scripts\Export-RabiLinkMobileSlimApk.ps1 -SkipBuild -JavaHome "<JDK 17>"
@@ -461,7 +465,7 @@ cd <repo>\apps\rabi-mobile-android
 app\build\outputs\apk\debug\RabiLink-Android-<versionName>-verified.apk
 ```
 
-脚本最后输出结构化 JSON，包含版本号、ABI、模型资源检查、常驻服务与可选 Rokid SDK 的 DEX 隔离、双签名、文件大小与 SHA-256。手机包只负责采集、网络重连、通知与播放；ASR/TTS 推理继续由 RabiPC 唯一承担。
+脚本先运行 JVM 单元测试并构建 APK，再检查 `arm64-v8a`、zipalign、Android v2 + v3 签名、常驻服务和可选 Rokid SDK 的 DEX 隔离。它逐个核对七条唤醒资源，并拦截额外模型资源。扣除已核验的唤醒资源后，包体上限为 70 MiB。唤醒资源上限为压缩 16 MiB、解压 30 MiB。JSON 回执包含版本、资源检查、签名、文件大小、SHA-256 和输出路径。完整语音识别和合成由所选电脑提供。
 
 ## ADB 读取真实心率
 

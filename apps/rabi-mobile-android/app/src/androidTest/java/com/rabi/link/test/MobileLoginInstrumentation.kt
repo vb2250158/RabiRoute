@@ -21,6 +21,7 @@ import com.rabi.link.RabiChatStore
 import com.rabi.link.RabiLinkRelaySettings
 import com.rabi.link.RabiRouteMetadataCache
 import com.rabi.link.recording.RabiRecordingHubActivity
+import com.rabi.link.recording.AllDayRecordingSettings
 import com.rabi.link.recording.TargetWorkerIdentity
 import org.json.JSONArray
 import org.json.JSONObject
@@ -61,6 +62,63 @@ class MobileLoginInstrumentation : Instrumentation() {
             val nodes = views(activity.window.decorView)
             check(nodes.filterIsInstance<TextView>().any { it.isShown && it.text == "登录 RabiLink" })
             check(nodes.none { it.isShown && it.contentDescription?.toString() in setOf("记录", "消息", "设置") })
+        }
+    }
+
+    private fun verifyRecordingNavigation(messages: Activity) {
+        fun click(activity: Activity, label: String) = runOnMainSync {
+            val action = views(activity.window.decorView).single {
+                it.isShown && it.isClickable && (it.contentDescription == label || (it as? Button)?.text == label)
+            }
+            check(action.performClick()) { "Could not open $label" }
+        }
+        fun openFromMessages(label: String, title: String): Activity {
+            val monitor = addMonitor(RabiRecordingHubActivity::class.java.name, null, false)
+            click(messages, label)
+            val activity = checkNotNull(waitForMonitorWithTimeout(monitor, 15_000))
+            await(title) { views(activity.window.decorView).filterIsInstance<TextView>().any { it.isShown && it.text == title } }
+            return activity
+        }
+        runOnMainSync {
+            val descriptions = views(messages.window.decorView).filter { it.isShown }.map { it.contentDescription?.toString() }
+            check("消息，已选择" in descriptions)
+            check("记录" !in descriptions)
+            check("消息记录" in descriptions && "语音助手" in descriptions)
+            check("全天记录" !in descriptions)
+        }
+        click(messages, "消息记录")
+        await("message history opens from the Messages toolbar") {
+            val nodes = views(messages.window.decorView).filter { it.isShown }
+            nodes.filterIsInstance<TextView>().any { it.text == "消息记录" } &&
+                nodes.none { it is com.rabi.link.recording.RecordingTimeRuler }
+        }
+        click(messages, "全天记录")
+        await("PC timeline under All-day recording") {
+            val nodes = views(messages.window.decorView).filter { it.isShown }
+            nodes.filterIsInstance<TextView>().any { it.text == "全天记录" } &&
+                nodes.any { it is com.rabi.link.recording.RecordingTimeRuler }
+        }
+        val capture = openFromMessages("本机采集", "本机采集")
+        await("capture action in the local capture page") {
+            val nodes = views(capture.window.decorView).filter { it.isShown }
+            if (AllDayRecordingSettings.load(targetContext).isAssistantAudioTranscription()) {
+                nodes.filterIsInstance<TextView>().any { it.text == "语音助手" }
+            } else {
+                nodes.any { it.contentDescription == "开始或暂停记录" }
+            }
+        }
+        click(capture, "返回")
+        await("returned to the PC timeline") { capture.isDestroyed && messages.hasWindowFocus() }
+        click(messages, "返回消息记录")
+        await("returned to message history") {
+            views(messages.window.decorView).filterIsInstance<TextView>().any { it.isShown && it.text == "消息记录" }
+        }
+
+        click(messages, "设置")
+        val devices = openFromMessages("记录设备", "记录设备")
+        click(devices, "返回")
+        await("returned to settings from devices") {
+            devices.isDestroyed && views(messages.window.decorView).any { it.isShown && it.contentDescription == "设置，已选择" }
         }
     }
 
@@ -256,17 +314,19 @@ class MobileLoginInstrumentation : Instrumentation() {
             RabiLinkRelaySettings.save(targetContext, server, token)
             TargetWorkerIdentity.save(targetContext, server, token, "legacy-pc")
             val saved = RabiLinkRelaySettings.load(targetContext)
-            val monitor = addMonitor(RabiRecordingHubActivity::class.java.name, null, false)
-            launch()
-            val restored = waitForMonitorWithTimeout(monitor, 15_000)
-            check(restored is RabiRecordingHubActivity) { "The legacy account did not open the recording home" }
+            val restored = launch()
+            await("the legacy account opened Messages") {
+                views(restored.window.decorView).any { it.isShown && it.contentDescription == "消息，已选择" }
+            }
             check(RabiLinkRelaySettings.accountId(targetContext) == accountId)
             check(RabiLinkRelaySettings.load(targetContext) == saved)
             check(TargetWorkerIdentity.load(targetContext, server, token) == "legacy-pc")
+            verifyRecordingNavigation(restored)
             runOnMainSync { restored.finish() }
-            result.putString("legacy", "PASS: expired token remained gated and valid token opened recordings with the original account and connection")
+            result.putString("legacy", "PASS: expired token remained gated and valid token opened Messages with the original account and connection")
+            result.putString("recordingNavigation", "PASS: Messages toolbar opens history, All-day recording opens the timeline, and Settings opens devices")
             arguments.getString("expectedNickname")?.let { nickname ->
-                await("recordings closed") { restored.isDestroyed }
+                await("restored app closed") { restored.isDestroyed }
                 verifyChatScreens(nickname)
                 result.putString("chatUi", "PASS: Relay nickname, avatar and saved status, conversations on two computers, chat and back to list")
             }

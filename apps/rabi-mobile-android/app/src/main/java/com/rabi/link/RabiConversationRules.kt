@@ -67,6 +67,22 @@ object RabiConversationRules {
         return candidates.filterNot { it.rawJson.optBoolean("isPersonaOnly") && it.agentRoleId.isNotBlank() && personaKey(it) in configured }
     }
 
+    fun lastActivityByConversation(routes: List<RabiRouteInfo>, localTimes: Map<String, Long>): Map<String, Long> {
+        fun personaKey(route: RabiRouteInfo): Pair<String, String>? {
+            val computer = route.rawJson.optString("personaSourceWorkerId").ifBlank { route.rawJson.optString("ownerWorkerId") }
+            return if (computer.isNotBlank() && route.agentRoleId.isNotBlank()) computer to route.agentRoleId else null
+        }
+        val byRoute = routes.associate { route ->
+            route.id to maxOf(0L, localTimes[route.id] ?: 0L, route.rawJson.optLong("lastActiveAt"))
+        }
+        val byPersona = mutableMapOf<Pair<String, String>, Long>()
+        for (route in routes) {
+            val key = personaKey(route) ?: continue
+            byPersona[key] = maxOf(byPersona[key] ?: 0L, byRoute.getValue(route.id))
+        }
+        return routes.associate { route -> route.id to (byPersona[personaKey(route)] ?: byRoute.getValue(route.id)) }
+    }
+
     fun personaComputerName(route: RabiRouteInfo?): String {
         val raw = route?.rawJson ?: return "来源待确认"
         raw.optString("personaSourceComputerName").trim().takeIf { it.isNotEmpty() }?.let { return it }

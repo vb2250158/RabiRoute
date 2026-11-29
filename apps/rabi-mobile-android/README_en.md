@@ -28,7 +28,7 @@ When the PC confirms its local recognizer is ready, it can transcribe speech buf
 
 If the first command after keyword wake falls back to local transcription on the PC, Android keeps up to four seconds of quiet audio and includes it when speech crosses the existing volume gate. After the first valid result, capture returns to its usual short pre-roll.
 
-For an offline build with handset wake detection, pass both `-PmobileWakeAar=<official sherpa-onnx 2.0.2 AAR>` and `-PmobileWakeModelDir=<locally provisioned bilingual Zipformer model directory>`. Gradle verifies the runtime, weights, and token-table hashes. Standard builds support manual live voice and opt-in PC-transcription wake. [Official Android runtime](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.2) · [Bilingual keyword model](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/)
+The slim export below includes handset keyword detection. For direct Gradle builds, supply `-PmobileWakeAar` and `-PmobileWakeModelDir` together. Gradle verifies the runtime, weights, and token-table hashes. Direct builds that omit both properties still support manual live voice and opt-in PC-transcription wake. [Official Android runtime](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.2) · [Bilingual keyword model](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/)
 
 For emulator acceptance, assemble :app:assembleDebug and :app:assembleDebugAndroidTest with -PmobileSlim -PmobileAssistantAcceptance -PmobileTestRunner=com.rabi.link.test.MobileAssistantInstrumentation. Install both APKs on the test emulator and run adb shell am instrument -w com.rabi.link.assistantacceptance.test/com.rabi.link.test.MobileAssistantInstrumentation. The instrumented test uses Android’s actual permission, browser capture and playback with a generated input and fixture recognition, model and synthesis responses.
 
@@ -50,11 +50,11 @@ com.rabi.link
 
 ## Skins and appearance
 
-Open the third bottom tab, **Settings → Skins and appearance**, to choose System, Light (Clear Teal), or Dark (Night Teal). Changes apply immediately, survive restarts, and affect only this phone. Recording, the timeline, messages, settings, platform dialogs, and system bars share the selected skin; video areas keep a dark background. The current application labels are in Chinese.
+Open **Settings → Skins and appearance** to choose System, Light (Clear Teal), or Dark (Night Teal). Changes apply immediately, survive restarts, and affect only this phone. Recording, the timeline, messages, settings, platform dialogs, and system bars share the selected skin. Video areas keep a dark background. The current application labels are in Chinese.
 
 Common actions use consistent vector outline icons: search, back, calls, attachments, send, record navigation/live/refresh and conversation actions. Icon-only controls retain accessibility labels and touch targets of at least 48dp. All three bottom tabs show icons and names. Settings groups appearance, recording devices, connections/computers, speech/messages, diagnostics and advanced tools. Connection forms and diagnostics are initially collapsed, with connection expanded for first-time setup. Device tools use two rows on narrow screens.
 
-Bottom navigation contains Records, Messages and Settings. The Messages header shows the signed-in account, status, voice assistant and search. Long-press a conversation for a bottom action sheet offering pin/unpin, mark read/unread and copy conversation ID. Pinned conversations appear as full rows at the top, retaining their latest-message preview, timestamp and unread badge; unpinning returns them to the ordinary list sorted by latest activity. Unread badges and local pin state survive reopening. Routes with identical persona names retain computer/route hints to distinguish their targets. Android `0.3.71-dev` (74) replaces the earlier three-column grid with full conversation rows.
+The app opens the conversation list, with Messages and Settings in bottom navigation. The Messages screen shows the account, status, search, Message history and Voice Assistant. Long-press a conversation for a bottom action sheet offering pin/unpin, mark read/unread and copy conversation ID. Pinned conversations appear as full rows at the top with their latest-message preview, timestamp and unread badge. Unpinning returns them to the ordinary list sorted by latest activity. Unread badges and local pin state survive reopening. Routes with identical persona names retain computer/route hints to distinguish their targets. Android `0.3.71-dev` (74) replaces the earlier three-column grid with full conversation rows.
 
 During Android builds, `scripts/generate-mobile-theme.mjs` generates colors from WebGUI's `ribiwebgui/src/themes/{light,dark}/tokens.css` into `app/build/generated/mobileTheme/`. Do not edit generated files. Importing WebGUI custom skins is not currently supported on mobile.
 
@@ -74,7 +74,7 @@ RabiLink Relay
 ```
 
 - `GlassAudioClientActivity` is the default glasses entry. `glass-app/` is the glasses application module; the primary path handles audio, media, status, and HUD presentation without running ASR/TTS locally.
-- Records opens the timeline, with a top start/pause switch and an upper-right recording-device grid. Messages lists personas and conversations from every PC in the current RabiLink application, including unconfigured or disabled chat entries. It keeps the last catalog for offline computers. Messages and calls use the computer that owns the conversation. Persona configuration, names and avatars remain owned by that computer. See [mobile voice calls](../../docs/mobile-voice-call_en.md).
+- **Message history** next to Voice Assistant opens history for the selected PC and persona. **All-day recording** opens the message and screen capture timeline. **On-device capture** offers capture controls and replay. Recording devices is also available from Settings. Messages lists personas and conversations from every PC in the current RabiLink application, including unconfigured or disabled chat entries. It keeps the last catalog for offline computers. Messages and calls use the computer that owns the conversation. Persona configuration, names and avatars remain owned by that computer. See [mobile voice calls](../../docs/mobile-voice-call_en.md).
 - The recording correction is in progress, without completed tests, deployment or device acceptance: Android segments according to PC `MicrophoneConfig` rules for 100 ms frames, 1500 ms in-memory pre-roll, onset/continuation thresholds, adaptive noise estimation, minimum accumulated voiced duration, trailing silence and maximum segment duration. It saves acoustically valid segments and calls the PC only for transcription; ASR and voiceprints do not run on the phone. Empty ASR text does not mean acoustically invalid audio. Pause `finish` uses the normal minimum-validity threshold, unlike the PC stop path that can use `min=0`. Historical Agent streams retain the restricted `audio-streams/rabilink/start|chunk|stop` contract and frozen `routeProfileId`; they are not a requirement to upload all newly captured audio. Transcription-only capability/worker fencing is connected in source, pending final regression; unsupported work is deferred rather than downgraded to Agent delivery. Stream start submits stable `source_device_id` separately from transient `stream_id`, so normal replies target the real device rather than an audio-suffixed stream identity. `/api/rabilink/speech/messages` remains compatibility/debug only; spoken output is synthesized by Rabi PC TTS and streamed back as PCM when requested.
 - The glasses HUD shows explicit Connect / Listen / Upload / Speak / Paused / Error states. The phone sends `PLAYBACK_BEGIN → PCM → PLAYBACK_END` over the same ordered Classic-BT channel. The playback worker does not accept PCM until the main thread has confirmed capture is paused, preventing the beginning of TTS from being recorded back into the microphone. Glasses validate message identity and PCM length and return `played` only after the `AudioTrack` playback head reaches its marker; Activity destruction reports an unfinished playback as `playback_failed`. Legacy PCM without BEGIN/END may still play for compatibility but is never reported as confirmed playback.
 - Photos are wired as message attachments. [Direct phone-to-PC video](../../docs/rabilink-direct-video_en.md) now has a verified physical-phone data channel; the glasses Phone SDK Bluetooth connection still fails and no camera frames have arrived. Only explicit video builds include the video SDK. Video never uses Relay or a TURN fallback.
@@ -122,7 +122,7 @@ The Devices page exposes Wearable Health settings with a Health Connect or “Xi
 ### Everyday chat and navigation
 
 - The Messages header displays the signed-in account's avatar and nickname. Accounts without a nickname show their username. Tap the status below the nickname to choose Online, Away, Busy, or Do Not Disturb. The RabiLink server saves the status per account so all devices with that account can read it. The phone shows the last profile while offline.
-- Search stays visible above conversation rows, which show an avatar, name, latest message, time, and unread count. The chat header identifies the other participant and offers a voice call. Avatars and timestamps group consecutive messages. Picture and file shortcuts sit below the composer and Send button. Back restores the list's search and scroll position.
+- Search stays visible above conversation rows, which show an avatar, name, latest message, time, and unread count. The chat header identifies the other participant and offers a voice call. Adjacent messages from the same sender less than five minutes apart use tighter spacing and joined bubble corners, with an avatar at the start. Queued, sending, and failed messages stand on their own. The timestamp usually sits at the end of the group and follows the phone's 12- or 24-hour setting. Timestamps and time separators include the date for messages two or more calendar days old. Time separators mark same-day pauses of at least 30 minutes. Picture and file shortcuts sit below the composer. Back restores the list's search and scroll position.
 - Messages updates when conversation data changes. Persona avatars are cached by version, and the last successful image stays visible while a newer one loads.
 
 - Settings' “电脑与 Agent 设置” (Computer and Agent settings) opens the Relay `/manage` home in a browser, not the PC currently selected on the phone. Sign in with a Relay management account, select the target computer, then open its WebGUI to configure supported Agent models, sessions and other settings. Browser management login and the phone's mobile login code are separate authorization contexts. Skill / MCP configuration and loading require support from the actual Agent host; the phone does not currently manage them directly, and opening the page does not prove tools are active. This change only corrects wording and guidance: it creates no phone-side copy of PC settings and expands no mobile proxy permissions. APK build and physical-device page acceptance for this change remain pending.
@@ -170,19 +170,25 @@ Use JDK 17 and the repository Gradle wrapper:
 
 The wrapper pins Gradle 8.6, downloads it from a public China-accessible mirror, and verifies the official distribution SHA-256. Outputs are `app/build/outputs/apk/debug/app-debug.apk` and `glass-app/build/outputs/apk/debug/glass-app-debug.apk`.
 
-The always-on phone build uses the slim package without local ASR/TTS model assets. This export entry runs JVM unit tests and a complete APK build, then verifies arm64-v8a, the 25 MiB size ceiling, absent model assets, zip alignment, and Android v2 + v3 signatures:
+The slim phone APK includes handset keyword wake by default. Supply the official `sherpa-onnx-static-link-onnxruntime-2.0.2.aar` and the locally provisioned `sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20` directory when exporting.
 
 ```powershell
-.\scripts\Export-RabiLinkMobileSlimApk.ps1 -JavaHome "<JDK 17>"
+.\scripts\Export-RabiLinkMobileSlimApk.ps1 -JavaHome "<JDK 17>" `
+    -MobileWakeAar "<path>\sherpa-onnx-static-link-onnxruntime-2.0.2.aar" `
+    -MobileWakeModelDir "<path>\sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20"
 ```
 
-After the same `app-debug.apk` has already completed a full build, repeat only the independent package checks with:
+Pass `-WithoutMobileWake` to build a slim APK without the handset keyword model.
+
+Use `-SkipBuild` to validate and export an existing `app-debug.apk`. It expects the keyword-wake payload by default. Add `-WithoutMobileWake` when exporting an existing APK built without that payload.
 
 ```powershell
 .\scripts\Export-RabiLinkMobileSlimApk.ps1 -SkipBuild -JavaHome "<JDK 17>"
 ```
 
-The verified output is `app/build/outputs/apk/debug/RabiLink-Android-<versionName>-verified.apk`. The script prints structured JSON containing package/version metadata, ABI, model-asset and optional-SDK-isolation checks, signatures, size, SHA-256, and the absolute output path.
+The exporter runs JVM unit tests and a full APK build, then checks arm64-v8a, zip alignment, Android v2 and v3 signatures, and isolation from the optional Rokid SDK in DEX. It verifies seven keyword-wake entries and rejects extra model assets. The APK has a 70 MiB base limit after subtracting verified wake entries. The wake payload has its own limits of 16 MiB compressed and 30 MiB expanded. Full speech recognition and synthesis run on the selected PC.
+
+The verified output is `app/build/outputs/apk/debug/RabiLink-Android-<versionName>-verified.apk`. The JSON receipt includes package and version metadata, resource checks, signatures, size, SHA-256, and the absolute output path.
 
 Some RokidAiSdk experiments expect local AARs or assets under ignored `out/reference/` paths. Missing proprietary assets may prevent those variants from building or becoming ready. Do not commit credentials or licensed binaries without redistribution permission.
 

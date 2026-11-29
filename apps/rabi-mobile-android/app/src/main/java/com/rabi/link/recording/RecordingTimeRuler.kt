@@ -18,6 +18,7 @@ import java.util.Locale
 /** Draws only the visible clock window; dragging moves time beneath a fixed cursor. */
 class RecordingTimeRuler(context: Context) : View(context) {
     data class Coverage(val start: Long, val duration: Long, val video: Boolean)
+    data class EventTrack(val title: String, val color: Int, val times: List<Long>)
     var onMove: (Long, Boolean) -> Unit = { _, _ -> }
     var onStart: () -> Unit = {}
     var time = System.currentTimeMillis(); private set
@@ -29,6 +30,7 @@ class RecordingTimeRuler(context: Context) : View(context) {
     private val scroller = OverScroller(context)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var coverage = emptyList<Coverage>()
+    private var eventTracks = emptyList<EventTrack>()
     private val density = resources.displayMetrics.density
     private fun d(value: Int) = value * density
     private val scale = ScaleGestureDetector(context,object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -47,11 +49,21 @@ class RecordingTimeRuler(context: Context) : View(context) {
             lastFlingX = 0; flinging = true
             scroller.fling(0,0,velocityX.toInt(),0,-1_000_000,1_000_000,0,0); postInvalidateOnAnimation(); return true
         }
-        override fun onSingleTapUp(e: MotionEvent): Boolean { performClick(); return true }
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            val track = eventTracks.getOrNull(((e.y - d(46)) / d(21)).toInt())
+            if (track != null && e.y >= d(46) && width > 0) {
+                val target = time + ((e.x / width - 0.5) * window).toLong()
+                val nearest = track.times.filter { it in visibleRange() }.minByOrNull { kotlin.math.abs(it - target) }
+                if (nearest != null && kotlin.math.abs(nearest - target) <= d(24) / width * window) time = nearest
+            }
+            performClick()
+            return true
+        }
         override fun onDoubleTap(e: MotionEvent): Boolean { window = TimelineRulerMath.zoom(window,2.0); changed(false); return true }
     })
     init { isFocusable = true; contentDescription = "记录时间尺，左右滚动回看，双指缩放，最新时刻为实时" }
     fun setCoverage(value: List<Coverage>) { coverage = value; invalidate() }
+    fun setEventTracks(value: List<EventTrack>) { eventTracks = value; invalidate() }
     fun setPosition(value: Long, isLive: Boolean) {
         if(touching || flinging) return
         time = value.coerceIn(0,System.currentTimeMillis()); live = isLive; invalidate()
@@ -114,6 +126,23 @@ class RecordingTimeRuler(context: Context) : View(context) {
             canvas.drawLine(x(tick),d(35),x(tick),d(if(major) 43 else 40),paint)
             if(major) canvas.drawText(format.format(Date(tick)),x(tick).coerceIn(d(17),maxOf(d(17),width-d(17))),d(18),paint)
             tick += minor
+        }
+        if (eventTracks.isNotEmpty()) {
+            paint.color = RabiMobileUi.borderStrong
+            canvas.drawLine(center, d(35), center, height.toFloat(), paint)
+            for ((index, track) in eventTracks.withIndex()) {
+                val y = d(56 + index * 21)
+                paint.color = RabiMobileUi.border
+                canvas.drawLine(0f, y, width.toFloat(), y, paint)
+                paint.color = track.color
+                track.times.filter { it in range }.forEach { canvas.drawCircle(x(it), y, d(3), paint) }
+                paint.textAlign = Paint.Align.LEFT
+                paint.color = RabiMobileUi.inputSurface
+                canvas.drawRect(0f, y - d(8), d(55), y + d(8), paint)
+                paint.color = track.color
+                canvas.drawText(track.title, d(4), y + d(3), paint)
+            }
+            return
         }
         paint.color = RabiMobileUi.accentSurface
         canvas.drawRoundRect(0f,d(50),width.toFloat(),d(58),d(4),d(4),paint)

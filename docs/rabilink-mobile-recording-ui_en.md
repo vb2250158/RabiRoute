@@ -51,11 +51,13 @@ Fragmented MP4 duration is derived from sample timestamps. Playback builds a see
 
 See acceptance evidence below for source, installation and device checks. Entering live view does not start capture.
 
-## Unified daily entry
+## Message history and All-day recording
 
-Bottom navigation has only Records and Messages. Records opens the timeline by default; its top Start recording switch controls capture. The upper-right action opens the second page, Recording devices, with two-column cards for the phone, glasses, watch/band and PC. Back returns to the timeline. Cards expose necessary connection and authorization only, without routine mode, source or processing settings forms.
+The app opens the conversation list. Select Message history next to Voice Assistant. Use the heading to choose a computer and persona. Channel tabs are grouped by Agent, persona and endpoint. Swipe or open the channel menu to see more. Select a conversation or task to view its messages and related tasks. Agent sessions groups Codex conversations by project and includes child agents. Narrow screens show the list first and hide channels when reading. Wide screens show the list alongside its messages.
 
-This navigation change preserves stored capture and processing policies and historical records. Opening a device page never starts capture. The single owner still chooses audio sources automatically. Legacy home launch extras resolve to the timeline; separate home/device tabs and duplicate preview entries were removed. Retained records follow their original policy. Glasses video and health acceptance limits remain documented below.
+All-day recording opens the selected persona's timeline. It uses the same message channel, persona message and screen capture APIs as the PC. Drag, pinch to zoom, choose a date or select an event to review it. Back returns to Message history.
+
+Use On-device capture on the timeline to start, pause or review phone capture. Capture notifications also open this page. Settings → Recording devices opens the device list. The app resumes capture according to the saved recording switch. Existing recordings keep their original processing policy.
 
 ## Storage, transcription and replay
 
