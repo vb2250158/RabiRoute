@@ -8,7 +8,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.53",
+      "version": "0.2.60",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -22,7 +22,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.40",
+      "version": "0.1.45",
       "enabled": true,
       "config": {},
       "grants": []
