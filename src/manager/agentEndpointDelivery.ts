@@ -200,13 +200,17 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
     return withAgentManagerInvocation(options, () => executePreparedEndpointDelivery(delivery, { endpoint: delivery.target, assertAuthorized,
       readReceipt: value => receipts.readReceipt(value), writeReceipt: (value, receipt) => receipts.writeReceipt(value, receipt),
       readNotSent: value => receipts.readNotSentProof(value), writeNotSent: (value, proof) => receipts.writeNotSent(value, proof),
-      beginAttempt: value => receipts.beginAttempt(value), recoverReceipt: (value, guard) => withAgentManagerInvocation(options, () => recoverEndpointOwnerReceipt(value, guard)),
+      beginAttempt: value => receipts.beginAttempt(value),
+      recoverReceipt: (value, guard) => withAgentManagerInvocation(options,
+        () => recoverEndpointOwnerReceipt(value, guard, receipts.readSelectedTransport(value))),
       send: (value, guard) => {
         // The original receipt/reconcile branches above stay readable after a
         // user disables new tasks. Check only at this target's new-send boundary.
         try { context.registry.assertComputerFeature(context.registry.localInstanceId, "agentTasks"); }
         catch (error) { throw new EndpointDeliveryNotSentError(error); }
-        return executeEndpointOnOwner(value, options, guard);
+        return executeEndpointOnOwner(value, options, guard, {
+          selectTransport: selected => receipts.selectTransport(value, selected)
+        });
       } }, reconcile));
   }
   function options(remoteSource?: AgentThreadRemoteSource, requestAuthority?: () => void, deviceSource?: RabiLinkAgentPrincipal,

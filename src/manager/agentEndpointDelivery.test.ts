@@ -8,7 +8,8 @@ import { AgentRequestStore } from "../agentRequests/store.js";
 import type { AgentThreadRequest } from "../agentThreads.js";
 import { agentReplyParameters } from "../agentRequests/replyParameters.js";
 import { sourceScopedAgentDeliveryId, type AgentRequestEndpoint } from "../agentRequests/endpoint.js";
-import { executeEndpointAgentDelivery, type EndpointDeliveryReceipt, type PreparedEndpointDelivery } from "../agentRequests/endpointDelivery.js";
+import { executeEndpointAgentDelivery, reconcileEndpointDelivery, type EndpointDeliveryReceipt, type PreparedEndpointDelivery } from "../agentRequests/endpointDelivery.js";
+import type { EndpointOwnerTransport } from "../agentRequests/ownerExecution.js";
 
 test("factory accepts a source without cwd, freezes trusted device identity and confines cwd requirements to host targets", async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "endpoint-factory-"));
@@ -442,4 +443,50 @@ test("local computer task switch applies only to new native dispatch, retaining 
  const same=await executeEndpointAgentDelivery(request,options);assert.equal(same.statusCode,200);assert.equal(sends,1);assert.equal(checks,1,"the original accepted receipt bypasses only new-work admission");
  const blocked=await executeEndpointAgentDelivery({...request,deliveryId:"local-new-disabled"},options);assert.equal(blocked.statusCode,503);assert.equal(sends,1);assert.equal(checks,2);
  const rows=store.listEndpointDeliveryMetadata();assert.equal(rows.length,2);assert.equal(rows.find(row=>row.callerDeliveryId==="local-new-disabled")?.state,"prepared");
+});
+
+test("the local Codex owner reconciles using its original selected transport", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "local-codex-transport-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const store = new AgentRequestStore({ read: () => undefined, write: () => {} });
+  let sends = 0;
+  const context = {
+    store, authority: {}, config: {}, receiptDirectory: path.join(directory, "receipts"),
+    registry: { localInstanceId: "manager", assertComputerFeature: () => {} },
+    readLocal: async (_type: string, id: string) => ({ id, title: "Original task", cwd: directory, archived: false }),
+    localOptions: () => ({
+      invokeAgentOperation: async <T>(type: string, operation: string, payload: unknown,
+        invocation?: import("@rabiroute/plugin-sdk").AgentAdapterInvocation) => {
+        assert.equal(type, "codex");
+        assert.ok(Array.isArray(invocation?.nativeArgs));
+        const { delivery } = payload as { delivery: PreparedEndpointDelivery };
+        if (operation === "endpoint.execute") {
+          sends++;
+          const transport = invocation.nativeArgs[3] as EndpointOwnerTransport;
+          assert.ok(transport.selectTransport);
+          transport.selectTransport("desktop-queue");
+          throw new Error("The original queue receipt is pending");
+        }
+        assert.equal(operation, "endpoint.recover");
+        assert.equal(invocation.nativeArgs[2], "desktop-queue");
+        return {
+          deliveryId: delivery.deliveryId, generation: delivery.generation, endpoint: delivery.target,
+          promptHash: delivery.promptHash, executionOptionsHash: delivery.executionOptionsHash,
+          accepted: true, action: "receipt_recovered", transport: "desktop-queue"
+        } as T;
+      }
+    })
+  } as unknown as AgentEndpointDeliveryContext;
+  const options = createAgentEndpointDelivery(context).options();
+  const original: AgentThreadRequest = {
+    action: "send", agentAdapter: "codex", threadId: "fixture-target", cwd: directory,
+    prompt: "synthetic fixture only", deliveryId: "original-local-queue", responsePolicy: "none"
+  };
+  const result = await executeEndpointAgentDelivery(original, options);
+  assert.notEqual(result.statusCode, 200);
+  const [delivery] = store.listEndpointDeliveryMetadata();
+  assert.equal(delivery?.state, "dispatching");
+  assert.equal(await reconcileEndpointDelivery(delivery!.deliveryId, options, { receiptOnly: true }), true);
+  assert.equal((await store.readEndpointDelivery(delivery!.deliveryId))?.receipt?.transport, "desktop-queue");
+  assert.equal(sends, 1);
 });
