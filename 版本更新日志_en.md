@@ -6,6 +6,22 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.112 - 2026-11-30
+
+- When a local Codex is the primary Agent, model and reasoning effort now update with the session binding. Submitted deliveries keep the session, workspace and execution options they were accepted with, and later messages use the new settings without restarting the whole Gateway.
+- Delivery replay reads the ledger line by line: the list keeps only the newest matches within the requested limit and reports damaged rows, and batch replay reads every original id from the same ledger. Long ledgers are no longer loaded whole into memory.
+- Workbench image nodes can use text-to-image models provided by a local CLI (WorkBuddy, Codex) and draw the result straight onto the canvas. The model library lists each CLI's abilities and image models.
+- Fixed an unhandled rejection left by the search budget timer when a lane won the race, which could take down the whole Manager process.
+- A delivery now records the transport it selected and reuses that record when reconciling receipts instead of re-inferring from the current environment.
+- The Web role catalog and Android conversation list sort roles by most recent activity. Android also counts messages saved on the phone and keeps pinned conversations first.
+- Message history is next to Voice Assistant in the Android conversation list. All-day recording opens the selected persona's timeline of messages and screen captures. On-device capture opens capture controls and replay.
+- Mobile Message history uses the PC's channel and conversation structure with task search, transcripts, and related tasks. Agent sessions groups Codex conversations by project and includes child agents.
+- Channel tabs are grouped by Agent, persona, and endpoint. Narrow-screen transcripts hide the scope and channel controls to give messages more room. Conversation rows also use smaller avatars and tighter spacing.
+- The Android bottom navigation uses smaller icons, labels, and spacing while keeping each tab at least 52dp tall.
+
+- RabiLink for Android uses soft theme colors for incoming and outgoing bubbles. Consecutive bubbles from the same sender sit closer together with joined corners. Queued, sending, and failed messages display their own status apart from the group. Timestamps normally sit at the end of the group and follow the system clock format. Date separators mark day changes, and time separators mark same-day pauses of at least 30 minutes.
+- Chat timestamps and time separators include the date for messages two or more calendar days old, with the year shown for dates outside the current year.
+- Voice replies in chat show the message text and one control that reflects the playback state.
 
 ## 0.15.111 - 2026-11-30
 
