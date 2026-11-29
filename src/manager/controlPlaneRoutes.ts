@@ -4859,16 +4859,16 @@ function routeDataDirForDefinition(definition: GatewayDefinition): string {
   return routeFolderPath(managerRouteRoot(), configName);
 }
 
-function listGatewayDeliveryReplayAttempts(id: string, limit: number, status: string | null): Record<string, unknown> {
+async function listGatewayDeliveryReplayAttempts(id: string, limit: number, status: string | null, signal?: AbortSignal): Promise<Record<string, unknown>> {
   const runtime = runtimes.get(id);
   if (!runtime) {
     throw new Error(`Gateway not found: ${id}`);
   }
   const dataDir = routeDataDirForDefinition(runtime.definition);
-  const snapshot = listDeliveryReplayAttemptSnapshot(dataDir, {
+  const snapshot = await listDeliveryReplayAttemptSnapshot(dataDir, {
     status: status === "failed" || status === "delivered" || status === "missed" || status === "routed" || status === "skipped" ? status : undefined,
     limit
-  });
+  }, signal);
   return {
     gatewayId: id,
     dataDir: path.relative(rootDir, dataDir).replace(/\\/g, "/"),

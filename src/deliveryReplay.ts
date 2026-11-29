@@ -11,7 +11,7 @@ import {
 import {
   appendDeliveryReplayAttempt,
   createDeliveryReplayAttemptId,
-  findDeliveryReplayAttempt,
+  findDeliveryReplayAttempts,
   listDeliveryReplayAttempts,
   type DeliveryReplayAttempt
 } from "./deliveryReplayLedger.js";
@@ -42,7 +42,7 @@ export type DeliveryReplayResult = {
   error?: string;
 };
 
-export function listFailedDeliveryReplayAttempts(dataDir: string, limit = 50): DeliveryReplayAttempt[] {
+export function listFailedDeliveryReplayAttempts(dataDir: string, limit = 50): Promise<DeliveryReplayAttempt[]> {
   return listDeliveryReplayAttempts(dataDir, { status: "failed", limit });
 }
 
@@ -55,10 +55,9 @@ export async function replayDeliveryAttempts(dataDir: string, request: DeliveryR
     return { ok: false, mode: request.mode ?? "single", replayedAttemptIds: [], error: "No delivery replay attempt id was provided." };
   }
 
-  const attempts = attemptIds.map((attemptId) => {
-    const attempt = findDeliveryReplayAttempt(dataDir, attemptId);
+  const attempts = (await findDeliveryReplayAttempts(dataDir, attemptIds)).map((attempt, index) => {
     if (!attempt) {
-      throw new Error(`Delivery replay attempt not found: ${attemptId}`);
+      throw new Error(`Delivery replay attempt not found: ${attemptIds[index]}`);
     }
     return attempt;
   });

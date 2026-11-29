@@ -11,6 +11,22 @@ const attempt = (attemptId: string, status = "failed") => ({ attemptId, time: 1,
   record: { messageId: `message-${attemptId}` }, extraValues: {}, packets: [],
   result: { status, matchedRuleCount: 0, sentPacketCount: 0, adapterOutcomes: [] } });
 
+test("recent and exact replay lookups can read a ledger that cannot fit in one string", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "replay-ledger-large-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = deliveryReplayLedgerPath(root);
+  const first = { ...attempt("first"), record: { messageId: "message-first", text: "夜雨".repeat(24_000) } };
+  const last = attempt("last");
+  await fs.writeFile(file, [first, attempt("middle", "delivered"), last].map(row => JSON.stringify(row)).join("\r\n"));
+  const originalReadFile = fsSync.readFileSync;
+  t.mock.method(fsSync, "readFileSync", (...args: Parameters<typeof fsSync.readFileSync>) => {
+    if (args[0] === file) throw new RangeError("Cannot create a string longer than the runtime limit");
+    return originalReadFile(...args);
+  });
+  assert.deepEqual((await listDeliveryReplayAttemptSnapshot(root, { limit: 1 })).attempts, [last]);
+  assert.deepEqual(await findDeliveryReplayAttempt(root, "first"), first);
+});
+
 test("a damaged ledger row keeps healthy attempts available with line diagnostics and original IDs", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "replay-ledger-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
@@ -18,31 +34,31 @@ test("a damaged ledger row keeps healthy attempts available with line diagnostic
   const content = [JSON.stringify(attempt("first")), "{broken", JSON.stringify({ attemptId: "damaged", result: null }),
     JSON.stringify(attempt("last")), ""].join("\n");
   await fs.writeFile(file, content);
-  const snapshot = listDeliveryReplayAttemptSnapshot(root, { limit: 1 });
+  const snapshot = await listDeliveryReplayAttemptSnapshot(root, { limit: 1 });
   assert.equal(snapshot.partial, true);
   assert.deepEqual(snapshot.attempts.map(row => row.attemptId), ["last"]);
   assert.deepEqual(snapshot.diagnostics.map(row => [row.lineNumber, row.code, row.attemptId]), [
     [2, "invalid_json", undefined], [3, "invalid_attempt", "damaged"]
   ]);
-  assert.deepEqual(findDeliveryReplayAttempt(root, "first"), attempt("first"));
-  assert.throws(() => findDeliveryReplayAttempt(root, "damaged"), DeliveryReplayLedgerIncompleteError);
-  assert.throws(() => findDeliveryReplayAttempt(root, "unknown"), DeliveryReplayLedgerIncompleteError);
-  assert.throws(() => listDeliveryReplayAttempts(root), DeliveryReplayLedgerIncompleteError);
-  assert.throws(() => readDeliveryReplayAttempts(root), DeliveryReplayLedgerIncompleteError);
+  assert.deepEqual(await findDeliveryReplayAttempt(root, "first"), attempt("first"));
+  await assert.rejects(() => findDeliveryReplayAttempt(root, "damaged"), DeliveryReplayLedgerIncompleteError);
+  await assert.rejects(() => findDeliveryReplayAttempt(root, "unknown"), DeliveryReplayLedgerIncompleteError);
+  await assert.rejects(() => listDeliveryReplayAttempts(root), DeliveryReplayLedgerIncompleteError);
+  await assert.rejects(() => readDeliveryReplayAttempts(root), DeliveryReplayLedgerIncompleteError);
   assert.equal(await fs.readFile(file, "utf8"), content);
 });
 
 test("missing files, healthy empty ledgers and complete filtered lists keep their distinct results", async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "replay-ledger-complete-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  assert.deepEqual(readDeliveryReplayLedger(root), { attempts: [], diagnostics: [], partial: false });
+  assert.deepEqual(await readDeliveryReplayLedger(root), { attempts: [], diagnostics: [], partial: false });
   await fs.writeFile(deliveryReplayLedgerPath(root), "\n \n");
-  assert.deepEqual(listDeliveryReplayAttempts(root), []);
+  assert.deepEqual(await listDeliveryReplayAttempts(root), []);
   const rows = [attempt("old"), attempt("delivered", "delivered"), attempt("new")];
   await fs.writeFile(deliveryReplayLedgerPath(root), rows.map(row => JSON.stringify(row)).join("\r\n"));
-  assert.deepEqual(listDeliveryReplayAttempts(root, { status: "failed", limit: 1 }).map(row => row.attemptId), ["new"]);
-  assert.equal(findDeliveryReplayAttempt(root, "absent"), null);
-  assert.deepEqual(readDeliveryReplayAttempts(root), rows);
-  t.mock.method(fsSync, "readFileSync", () => { throw Object.assign(new Error("read denied"), { code: "EACCES" }); });
-  assert.throws(() => readDeliveryReplayLedger(root), error => (error as NodeJS.ErrnoException).code === "EACCES");
+  assert.deepEqual((await listDeliveryReplayAttempts(root, { status: "failed", limit: 1 })).map(row => row.attemptId), ["new"]);
+  assert.equal(await findDeliveryReplayAttempt(root, "absent"), null);
+  assert.deepEqual(await readDeliveryReplayAttempts(root), rows);
+  t.mock.method(fs, "open", async () => { throw Object.assign(new Error("read denied"), { code: "EACCES" }); });
+  await assert.rejects(() => readDeliveryReplayLedger(root), error => (error as NodeJS.ErrnoException).code === "EACCES");
 });

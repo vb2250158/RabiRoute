@@ -27,6 +27,8 @@ Operation IDs use the `manager.gateway-runtime.` prefix and remain public. Authe
 
 Lifecycle `requested` and process `accepted` do not prove startup, shutdown or completion. Delivery tests and replay produce real messages in a running application. Isolated tests replace only the original call boundaries and contact no real Agent, platform or process.
 
+Replay lookups read the ledger line by line up to its size when the request starts. Lists keep the requested number of newest matching attempts and report damaged rows. Batch replay resolves all original IDs from one ledger scan. Reading preserves the original file and its record order.
+
 ## Inputs, recovery and retirement
 
 Route mutations and deletion retain the original `Idempotency-Key` and strong `If-Match`. Preparation checks original request conditions before consuming the body; it never invents a replacement key. Writes still use `writeConfig`, `writeGatewayConfig` and `removeGatewayConfig`, without copying their transaction, CAS or durable receipt implementation.

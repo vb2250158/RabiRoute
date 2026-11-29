@@ -63,7 +63,7 @@ export type GatewayControlRoutesContext = {
   requestWeixinLogin: (dataDir: string) => void | Promise<void>;
   triggerManualRule: (id: string, request: GatewayManualTriggerRequest) => ManualTriggerLaunchResult;
   testAgentDelivery: (id: string, request: GatewayAgentDeliveryTestRequest) => Promise<AgentDeliveryTestResult>;
-  listDeliveryReplayAttempts: (id: string, limit: number, status: string | null) => Record<string, unknown>;
+  listDeliveryReplayAttempts: (id: string, limit: number, status: string | null, signal?: AbortSignal) => Record<string, unknown> | Promise<Record<string, unknown>>;
   replayDelivery: (id: string, request: DeliveryReplayRequest) => Promise<void>;
 };
 
@@ -262,8 +262,8 @@ export function createGatewayControlOwner(context: GatewayControlRoutesContext) 
       try { return success({ code: 0, message: "agent delivery test completed", data: await context.testAgentDelivery(id, body) }); }
       catch (error) { return { status: 502, body: { code: -1, message: errorMessage(error) } }; }
     },
-    replays(id: string, limit: string | null, status: string | null): ApiOperationResult {
-      try { return success({ code: 0, ...context.listDeliveryReplayAttempts(id, Number(limit ?? "50") || 50, status) }); }
+    async replays(id: string, limit: string | null, status: string | null, signal?: AbortSignal): Promise<ApiOperationResult> {
+      try { return success({ code: 0, ...await context.listDeliveryReplayAttempts(id, Number(limit ?? "50") || 50, status, signal) }); }
       catch (error) { return { status: 400, body: { code: -1, message: errorMessage(error) } }; }
     },
     async replay(id: string, body: DeliveryReplayRequest): Promise<ApiOperationResult> {

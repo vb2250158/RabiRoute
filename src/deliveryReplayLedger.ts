@@ -5,6 +5,7 @@ import type { ForwardRecord, ForwardRouteKind, ForwardTemplateValues } from "./r
 import type { RabiMessageSource, RabiDeliveryEnvelope } from "./shared/rabiMessage.js";
 import type { NotificationRule } from "./config.js";
 import type { AgentRecipientDefinition } from "./shared/agentDeliveryTarget.js";
+import type { CodexReasoningEffort } from "./shared/gatewayConfigModel.js";
 import { recordDataMutationAudit } from "./observability/dataMutationAudit.js";
 
 export const deliveryReplayLedgerFileName = "delivery-replay-ledger.jsonl";
@@ -32,6 +33,7 @@ export type DeliveryReplayPacket = {
   ownerFingerprint?: string;
   delivery?: RabiDeliveryEnvelope;
   model?: string;
+  reasoningEffort?: CodexReasoningEffort;
 };
 
 export type DeliveryReplayListOptions = {
@@ -115,66 +117,107 @@ function isDeliveryReplayAttempt(value: unknown): value is DeliveryReplayAttempt
       && typeof packet.ruleId === "string" && typeof packet.message === "string");
 }
 
-export function readDeliveryReplayLedger(dataDir: string): DeliveryReplayLedgerSnapshot {
-  const filePath = deliveryReplayLedgerPath(dataDir);
-  let content: string;
-  try { content = fs.readFileSync(filePath, "utf8"); }
+type DeliveryReplayLedgerRow = { attempt: DeliveryReplayAttempt } | { diagnostic: DeliveryReplayLedgerDiagnostic };
+
+async function* readDeliveryReplayRows(dataDir: string, signal?: AbortSignal): AsyncGenerator<DeliveryReplayLedgerRow> {
+  signal?.throwIfAborted();
+  let file: Awaited<ReturnType<typeof fs.promises.open>>;
+  try { file = await fs.promises.open(deliveryReplayLedgerPath(dataDir), "r"); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { attempts: [], diagnostics: [], partial: false };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
     throw error;
   }
+  try {
+    const { size } = await file.stat();
+    if (!size) return;
+    const lines = file.readLines({ end: size - 1, autoClose: false, signal });
+    try {
+      let lineNumber = 0;
+      for await (const line of lines) {
+        signal?.throwIfAborted();
+        lineNumber++;
+        if (!line.trim()) continue;
+        let value: unknown;
+        try { value = JSON.parse(line); }
+        catch {
+          yield { diagnostic: { lineNumber, code: "invalid_json", message: "Delivery replay ledger row is invalid JSON." } };
+          continue;
+        }
+        if (!isDeliveryReplayAttempt(value)) {
+          yield { diagnostic: { lineNumber, code: "invalid_attempt", message: "Delivery replay ledger row has an invalid attempt structure.",
+            ...(isRecord(value) && typeof value.attemptId === "string" && value.attemptId ? { attemptId: value.attemptId } : {}) } };
+          continue;
+        }
+        yield { attempt: value };
+      }
+    } finally {
+      lines.close();
+    }
+  } finally {
+    await file.close();
+  }
+}
+
+export async function readDeliveryReplayLedger(dataDir: string): Promise<DeliveryReplayLedgerSnapshot> {
   const attempts: DeliveryReplayAttempt[] = [], diagnostics: DeliveryReplayLedgerDiagnostic[] = [];
-  content.split(/\r?\n/).forEach((line, index) => {
-    if (!line.trim()) return;
-    let value: unknown;
-    try { value = JSON.parse(line); }
-    catch {
-      diagnostics.push({ lineNumber: index + 1, code: "invalid_json", message: "Delivery replay ledger row is invalid JSON." });
-      return;
-    }
-    if (!isDeliveryReplayAttempt(value)) {
-      diagnostics.push({ lineNumber: index + 1, code: "invalid_attempt", message: "Delivery replay ledger row has an invalid attempt structure.",
-        ...(isRecord(value) && typeof value.attemptId === "string" && value.attemptId ? { attemptId: value.attemptId } : {}) });
-      return;
-    }
-    attempts.push(value);
-  });
+  for await (const row of readDeliveryReplayRows(dataDir)) {
+    if ("attempt" in row) attempts.push(row.attempt);
+    else diagnostics.push(row.diagnostic);
+  }
   return { attempts, diagnostics, partial: diagnostics.length > 0 };
 }
 
 /** Whole-ledger consumers must not mistake a partial read for complete evidence. */
-export function readDeliveryReplayAttempts(dataDir: string): DeliveryReplayAttempt[] {
-  const snapshot = readDeliveryReplayLedger(dataDir);
+export async function readDeliveryReplayAttempts(dataDir: string): Promise<DeliveryReplayAttempt[]> {
+  const snapshot = await readDeliveryReplayLedger(dataDir);
   if (snapshot.partial) throw new DeliveryReplayLedgerIncompleteError(snapshot.diagnostics);
   return snapshot.attempts;
 }
 
-export function listDeliveryReplayAttemptSnapshot(dataDir: string, options: DeliveryReplayListOptions = {}): DeliveryReplayLedgerSnapshot {
-  const snapshot = readDeliveryReplayLedger(dataDir);
-  const limit = Math.max(1, Math.min(options.limit ?? 50, 500));
-  return { ...snapshot, attempts: snapshot.attempts.filter(attempt => !options.status || attempt.result.status === options.status).slice(-limit).reverse() };
-}
-
-export function listDeliveryReplayAttempts(dataDir: string, options: DeliveryReplayListOptions = {}): DeliveryReplayAttempt[] {
-  const snapshot = listDeliveryReplayAttemptSnapshot(dataDir, options);
-  if (snapshot.partial) throw new DeliveryReplayLedgerIncompleteError(snapshot.diagnostics);
-  return snapshot.attempts;
-}
-
-export function findDeliveryReplayAttempt(dataDir: string, attemptId: string): DeliveryReplayAttempt | null {
-  const normalized = attemptId.trim();
-  if (!normalized) {
-    return null;
+export async function listDeliveryReplayAttemptSnapshot(
+  dataDir: string, options: DeliveryReplayListOptions = {}, signal?: AbortSignal
+): Promise<DeliveryReplayLedgerSnapshot> {
+  const limit = Math.trunc(Math.max(1, Math.min(options.limit ?? 50, 500))) || 50;
+  const recent: DeliveryReplayAttempt[] = [], diagnostics: DeliveryReplayLedgerDiagnostic[] = [];
+  let matchingCount = 0;
+  for await (const row of readDeliveryReplayRows(dataDir, signal)) {
+    if ("diagnostic" in row) diagnostics.push(row.diagnostic);
+    else if (!options.status || row.attempt.result.status === options.status) recent[matchingCount++ % limit] = row.attempt;
   }
-  const { attempts, diagnostics } = readDeliveryReplayLedger(dataDir);
-  const targetErrors = diagnostics.filter(row => row.attemptId === normalized);
-  if (targetErrors.length) throw new DeliveryReplayLedgerIncompleteError(targetErrors);
-  for (let index = attempts.length - 1; index >= 0; index -= 1) {
-    if (attempts[index].attemptId === normalized) {
-      return attempts[index];
+  const next = matchingCount % limit;
+  const attempts = matchingCount > limit ? [...recent.slice(next), ...recent.slice(0, next)] : recent;
+  return { attempts: attempts.reverse(), diagnostics, partial: diagnostics.length > 0 };
+}
+
+export async function listDeliveryReplayAttempts(dataDir: string, options: DeliveryReplayListOptions = {}): Promise<DeliveryReplayAttempt[]> {
+  const snapshot = await listDeliveryReplayAttemptSnapshot(dataDir, options);
+  if (snapshot.partial) throw new DeliveryReplayLedgerIncompleteError(snapshot.diagnostics);
+  return snapshot.attempts;
+}
+
+export async function findDeliveryReplayAttempts(dataDir: string, attemptIds: readonly string[]): Promise<(DeliveryReplayAttempt | null)[]> {
+  const requested = new Set(attemptIds.filter(Boolean));
+  const found = new Map<string, DeliveryReplayAttempt>();
+  const diagnostics: DeliveryReplayLedgerDiagnostic[] = [];
+  if (requested.size) {
+    for await (const row of readDeliveryReplayRows(dataDir)) {
+      if ("attempt" in row && requested.has(row.attempt.attemptId)) found.set(row.attempt.attemptId, row.attempt);
+      if ("diagnostic" in row && (!row.diagnostic.attemptId || requested.has(row.diagnostic.attemptId))) diagnostics.push(row.diagnostic);
     }
   }
-  const unknownErrors = diagnostics.filter(row => !row.attemptId);
-  if (unknownErrors.length) throw new DeliveryReplayLedgerIncompleteError(unknownErrors);
-  return null;
+  return attemptIds.map(attemptId => {
+    if (!attemptId) return null;
+    const targetErrors = diagnostics.filter(row => row.attemptId === attemptId);
+    if (targetErrors.length) throw new DeliveryReplayLedgerIncompleteError(targetErrors);
+    const attempt = found.get(attemptId);
+    if (attempt) return attempt;
+    const unknownErrors = diagnostics.filter(row => !row.attemptId);
+    if (unknownErrors.length) throw new DeliveryReplayLedgerIncompleteError(unknownErrors);
+    return null;
+  });
+}
+
+export async function findDeliveryReplayAttempt(dataDir: string, attemptId: string): Promise<DeliveryReplayAttempt | null> {
+  const [attempt] = await findDeliveryReplayAttempts(dataDir, [attemptId.trim()]);
+  return attempt;
 }
