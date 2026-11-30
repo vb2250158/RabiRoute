@@ -6,161 +6,30 @@ English | <a href="./getting-started.md">简体中文</a> | <a href="./getting-s
 
 # Getting Started
 
-> Status: current guide. Checked against the current Manager, RibiWebGUI, Codex Desktop owner, and NapCat setup flow. See [Current Capabilities](current-capabilities_en.md) before enabling experimental integrations.
+## Install on Windows
 
-## Requirements
+1. Open the [latest GitHub release](https://github.com/vb2250158/RabiRoute/releases/latest). Under **Assets**, download and run `RabiRoute-<version>-windows-x64-setup.exe`. Use the same installer to upgrade an existing installation.
+2. Open **RabiRoute** from the Windows Start menu.
+3. Right-click the RabiRoute icon in the notification area and choose **Open RabiRoute WebGUI** (打开 RabiRoute WebGUI). Expand the hidden icons if needed.
 
-- Node.js 22.13 or newer.
-- A NapCat/OneBot environment for QQ. You can skip QQ if you only want to inspect RibiWebGUI or test heartbeat/manual events.
-- Optional but recommended: Codex, the verified handler integration.
+When WebGUI opens in your browser, follow [Run your first route](user-guide/first-route_en.md) to create a role, bind a Codex task, and verify delivery by matching the test ID in that task. Start with scheduled triggers and add QQ when needed. Once you bind a QQ account, use the NapCat card to sign in and check the OneBot connection. Follow the card prompts if QQ requires fresh verification. [NapCat sign-in guide](napcat-unattended_en.md)
 
-## Install and start
+## Run from source on Windows
 
-The Windows installer launches RabiRoute Host from the Start menu. Host creates same-generation Manager and tray children and passes the operating-system-assigned Manager URL to the tray; open RibiWebGUI from the tray. Repeated launch activates the existing Host.
+Install the Windows release first and have Node.js 22.13+ with npm and the .NET 9 SDK available. Double-click `Start-RabiRoute-FromSource.bat` in the checkout. The script builds the application and switches it through Host, keeping the settings and data from the installed version.
 
-For a full Windows source build, double-click `Start-RabiRoute-FromSource.bat` in the repository root. Requires an existing Windows RabiRoute installation, Node.js/npm, and the .NET 9 SDK. It builds Manager, WebGUI, plugins, Host, and the tray, then activates the source build through Host while retaining installed settings and data. The first build downloads Python/Qt dependencies. Closing the command window does not stop Host; quit from the tray. Failure logs are in `logs/source-start/`. If the dependency lock differs from the installed package, update the full installation first.
+If startup fails, check `logs/source-start/`. If the script reports a dependency lock mismatch, update to a matching full installer first. See [Windows launcher and packaging](windows-launcher-and-packaging_en.md) for more build options.
 
-### Linux Host
+## Run from source on Linux
 
-Linux requires Node.js 22.13+, npm, and util-linux `flock`; install `xdg-utils` when using Host `open` to launch a browser. To start the existing WebGUI:
-
-1. Enter the checkout and run the initial build/start script:
-
-   ```bash
-   cd /path/to/RabiRoute
-   bash Start-RabiRoute-FromSource.sh
-   ```
-
-2. After `npm ci` and the full build, Host runs in the background. Query status and open the returned `managerBaseUrl`:
-
-   ```bash
-   npm run status:linux -- --json
-   node scripts/linux-host.mjs --command open
-   ```
-
-3. To inspect pages without automatic integrations, quit any existing Host, then run `npm run start:linux -- --foreground --read-only`. Normal writable startup creates local device identity; read-only mode does not create a persistent tunnel key but still writes runtime logs and leases.
-4. For an existing build, use `npm run start:linux`; request shutdown with `npm run stop:linux`. Logs are at `<stateRoot>/logs/linux-host/host.log`; the repository is the default state root. An alternate state root must be an absolute path.
-
-This Linux path does not include Windows/Qt tray features, screenshots, or global hotkeys, and installs no service. Configure RabiLink through its existing page with a manually supplied verified Relay URL and reusable application token. Saving persists the connection; authenticated devices in the same application can use all services actually provided by this computer. See [Linux Host](linux-host_en.md) for full commands, security, and process-cleanup boundaries. Real Relay, two-device, and endurance acceptance remains pending.
-
-### Backend-only development
-
-The following entry points are for Windows/macOS backend-only development without the tray. Use Host above for everyday Linux operation.
-
-Windows PowerShell:
-
-```powershell
-cd C:\Path\To\RabiRoute
-npm install
-npm run build
-npm run start:manager
-```
-
-macOS:
+Install Node.js 22.13+, npm, and util-linux `flock`. From the checkout, run:
 
 ```bash
-cd /path/to/RabiRoute
-npm install
-npm run build
-npm run start:manager
+bash Start-RabiRoute-FromSource.sh
 ```
 
-Manager prints its actual address to stdout, for example:
+Once the script builds the application and starts Host, run `npm run status:linux -- --json` and open the returned `managerBaseUrl` in your browser. See [Linux Host](linux-host_en.md) for read-only startup, shutdown, and logs. For QQ on Linux, follow the [Linux NapCat guide](napcat-linux_en.md) to install NapCat with the official script or Docker first.
 
-```text
-RabiRoute manager listening at <managerBaseUrl>
-```
+## Run only the backend for development
 
-Use that run's `<managerBaseUrl>` instead of preserving one port as a permanent default. Other integrations retain their own configured endpoints:
-
-- NapCat reverse WebSocket: `ws://127.0.0.1:8789`
-- NapCat OneBot HTTP: `http://127.0.0.1:3000`
-
-## First route
-
-On a normal writable clean start, the Manager prefers copying the complete public `examples/data` package into `data/`. Only the `main` route is enabled by default; experimental examples remain disabled until credentials, ports, and workspaces are configured. If examples are unavailable, the Manager can still create a minimal QQ/NapCat-to-Codex setup.
-
-In RibiWebGUI, check:
-
-- **Message adapters**: NapCat/OneBot and heartbeat are the normal starting choices.
-- **Handler**: choose Codex, a fixed thread name, and the project workspace.
-- **Route**: verify WebSocket/HTTP ports, webhook settings, handler cwd, and role binding.
-- **Role**: select or create a role such as the public `Rabi` example.
-- **Persona automation**: use **When a message arrives / Scheduled tasks** to choose the trigger, then notify the Agent or run a persona script.
-
-For manual `personaConfig.json` edits, see [Routing Configuration](routing-configuration_en.md).
-
-To copy the examples manually:
-
-```powershell
-xcopy examples\data data /E /I
-```
-
-```bash
-cp -R examples/data/. data/
-```
-
-For a QQ-free smoke test, enable Scheduled Tasks. Configured script actions run files in the owning persona's scripts directory.
-
-## Codex setup
-
-Codex is the verified handler path. Configure:
-
-- `agentAdapters: ["codex"]`.
-- `codexThreadId`: the opaque Desktop task ID saved by RibiWebGUI.
-- `codexThreadName`: the visible task name, such as `QQ message listener`.
-- `codexCwd`: the project directory in which Codex should work.
-
-A valid saved Codex ID is the stable task identity, while the configured working directory controls the next turn. A different saved default cwd, Desktop rename, stale SQLite title, or completed goal does not create a duplicate. Typing a new name explicitly clears the old ID; only then may RabiRoute search by name and workspace or create an empty task.
-
-Codex/ChatGPT Desktop must be running for real delivery. RabiRoute uses Desktop IPC and may deeplink an unloaded task before retrying. The project-pinned app-server is used only to create and name an empty task; it never executes a routed prompt.
-
-## NapCat setup
-
-In NapCat WebUI configure:
-
-- WebSocket Client: `ws://127.0.0.1:8789`
-- HTTP Server: host `127.0.0.1`, port `3000`
-
-The WebSocket carries inbound QQ events. OneBot HTTP is used for replies and proactive sends. Restart or reload NapCat networking after changing its plugin/network settings when required.
-
-For startup and quick-login behavior, see [Unattended NapCat](napcat-unattended_en.md). QQ credentials and verification never belong in a RabiRoute gateway definition.
-
-## Chinese text on Windows
-
-Avoid hand-building Chinese JSON with PowerShell `Invoke-WebRequest`; request encoding can be inconsistent. Use the project script:
-
-```powershell
-npm run send:onebot -- --group YOUR_GROUP_ID --message "Unicode test\nSecond line"
-```
-
-Validate route/role JSON with:
-
-```powershell
-npm run check:config
-```
-
-Use real line breaks in WebUI text areas. Let JSON serialization escape them once when saving.
-
-## Verify the path
-
-1. Start Windows Host or Linux Host and obtain the current `managerBaseUrl` from Host. For backend-only development, record the current Manager startup output.
-2. Open RibiWebGUI from the tray or `<managerBaseUrl>` and confirm the route is running.
-3. Confirm NapCat is connected to port 8789.
-4. Mention the bot in a QQ group, send a private message, or run a heartbeat/manual trigger.
-5. Inspect `data/route/<configName>/` for message and `agent-packets.jsonl` records.
-6. For Codex, confirm the configured thread receives the packet.
-
-## Development commands and entry points
-
-```powershell
-npm run build
-npm run start:manager
-npm run manager
-```
-
-- `src/manager.ts`: configuration, route-process lifecycle, and RibiWebGUI API.
-- `src/index.ts`: one gateway subprocess.
-- `src/adapters/`: message protocol adapters.
-- `src/plugins/io.rabiroute.endpoint.rabilink/src/forwarding.ts`: rule evaluation, packet construction, and handler delivery.
-- `src/history.ts`: JSONL records.
+On Windows or macOS, run `npm ci`, `npm run build`, and `npm run start:manager` in the checkout. Open the URL printed by that Manager process. See [Routing configuration](routing-configuration_en.md) for manual configuration.
