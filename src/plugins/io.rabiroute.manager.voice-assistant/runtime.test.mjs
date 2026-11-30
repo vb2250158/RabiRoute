@@ -301,6 +301,22 @@ test('voice motion defaults to its body identity and schema errors can be repair
   }finally{await backend.dispose()}
 });
 
+test('primary-screen motion uses the public display directory and the current persona binding',async()=>{
+  const sdk={describe:async()=>{},invokeOperation:async()=>{}};
+  const backend=createRabiOperationTools({sdk,personaId:'fixture-persona'});
+  const malformed=createRabiOperationTools({sdk,personaId:'unsafe\nrole'});
+  try{
+    assert.match(backend.instructions,/roleId.*"fixture-persona"/);
+    assert.match(backend.instructions,/manager\.desktop-pet\.display\.primary\.read.*input\.pathParams\.roleId/);
+    assert.match(backend.instructions,/直接取返回的 center.*直接取 bottomRight/);
+    assert.doesNotMatch(backend.instructions,/manager\.device-control/);
+    assert.match(backend.instructions,/manager\.desktop-pet\.motion\.receipt/);
+    assert.match(backend.instructions,/普通工作使用同一个 manager\.agent\.threads\.action.*action=send/);
+    assert.match(backend.instructions,/agent\.deliveries\.caller\.read.*agent\.providers\.codex\.sessions\.history\.read/);
+    assert.doesNotMatch(malformed.instructions,/unsafe/);
+  }finally{await Promise.all([backend.dispose(),malformed.dispose()])}
+});
+
 test('an HTTP 202 unconfirmed delivery retains its original scoped receipt and fences fresh writes',async()=>{
   const backend=createRabiOperationTools({sdk:{describe:async()=>{},invokeOperation:async()=>{}},sendAgent:async()=>({statusCode:202,data:{status:'delivery_unconfirmed',delivery:{status:'unconfirmed',deliveryId:'original-scoped-id'}}})});
   try{
@@ -308,6 +324,19 @@ test('an HTTP 202 unconfirmed delivery retains its original scoped receipt and f
     assert.equal(result.ok,false);
     assert.equal(result.deliveryId,'original-scoped-id');
     assert.equal(result.callerDeliveryId,'original-call-id');
+    assert.equal(backend.toolPolicy.inspectOutcome(result).uncertain,true);
+  }finally{await backend.dispose()}
+});
+
+test('ordinary Agent dispatch through the shared API also identifies an unconfirmed original receipt',async()=>{
+  const body=JSON.stringify({status:'delivery_unconfirmed',delivery:{status:'unconfirmed',deliveryId:'original-scoped-id'}});
+  const backend=createRabiOperationTools({sdk:{describe:async id=>({operation:{id,contract:{transport:'http',method:'POST',effects:{mode:'native-owner-action'}}}}),
+    invokeOperation:async()=>({ok:true,statusCode:202,body})}});
+  try{
+    const result=await backend.executeTool({functionName:'rabi_call',callId:'original-call-id',arguments:{operation:'manager.agent.threads.action',input:{body:{action:'send',agentAdapter:'codex',threadId:'target',prompt:'fixed',deliveryId:'caller-id'}}}});
+    assert.equal(result.ok,false);
+    assert.equal(result.mutation,true);
+    assert.equal(result.data.delivery.deliveryId,'original-scoped-id');
     assert.equal(backend.toolPolicy.inspectOutcome(result).uncertain,true);
   }finally{await backend.dispose()}
 });

@@ -6,6 +6,7 @@ import http from "node:http";
 import test from "node:test";
 import { DesktopPetOwner, listDesktopPetPacks, type DesktopPetOwnerContext } from "./desktopPetRoutes.js";
 import { createDesktopPetOperations } from "./desktopPetOperations.js";
+import { parseDesktopPetPrimaryDisplay } from "./desktopPetDisplay.js";
 import { DesktopSettingsStore } from "../../../../manager/desktopSettings.js";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 import { LanAgentAuthority } from "../../../../manager/lanAgentAuthority.js";
@@ -41,7 +42,7 @@ async function fixture(t: test.TestContext, options: Partial<DesktopPetOwnerCont
 }
 
 test("an enrolled empty node imports native bytes, reads binary assets and updates the original binding", async t => {
-  const f = await fixture(t); assert.equal(f.definitions.length, 12); assert.equal(f.definitions.every(definition => definition.contract.exposure === "public"), true);
+  const f = await fixture(t); assert.equal(f.definitions.length, 13); assert.equal(f.definitions.every(definition => definition.contract.exposure === "public"), true);
   const bytes = Buffer.from("GIF89a");
   const imported = await f.send("/packs/import?fileName=fixture.gif&packId=sample-pack&name=Fixture", "POST", bytes, { "content-type": "image/gif" });
   assert.equal(imported.status, 201); assert.equal(imported.json().data.pack.id, "sample-pack");
@@ -52,6 +53,24 @@ test("an enrolled empty node imports native bytes, reads binary assets and updat
   assert.equal(new DesktopSettingsStore(path.join(f.root, "settings.json")).read().pets.sample!.packId, "sample-pack");
   assert.equal((await f.send("/packs/import?fileName=fixture.gif&packId=sample-pack", "POST", bytes, { "content-type": "image/gif" })).status, 400);
   assert.ok(f.events.some(value => value.event === "desktop_pet_catalog_changed"));
+});
+
+test("the shared desktop pet display operation stays on its own session and active pet binding", async t => {
+  const display = parseDesktopPetPrimaryDisplay([[0, 0, 1920, 1080], [0, 0, 1920, 1032]]);
+  let reads = 0;
+  const f = await fixture(t, { readPrimaryDisplay: async () => { reads++; return display; } });
+  const route = "/display/primary";
+  assert.equal((await f.send(route)).status, 409);
+  f.settings.write({ pets: { sample: { enabled: true, packId: "fixture" } } });
+  assert.equal((await f.send(route + "?sessionId=another-desktop")).status, 400);
+  assert.equal((await f.send(route, "GET", undefined, { authorization: "Bearer foreign" })).status, 401);
+  assert.equal((await f.owner.primaryDisplay("different-persona")).status, 409);
+  assert.equal(reads, 0);
+  const reply = await f.send(route);
+  assert.equal(reply.status, 200);
+  assert.equal(reply.headers["cache-control"], "no-store");
+  assert.deepEqual(reply.json().data, { personaId: "sample", ...display });
+  assert.equal(reads, 1);
 });
 
 test("dialogue and TTS transcript operations retain persona ownership and durable identity", async t => {

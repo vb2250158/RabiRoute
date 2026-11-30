@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
 import { parseDesktopPetMotion } from "./desktopPetMotion.js";
+import { parseDesktopPetPrimaryDisplay } from "./desktopPetDisplay.js";
 import { createDesktopPetOperations } from "./desktopPetOperations.js";
 import { DesktopPetOwner } from "./desktopPetRoutes.js";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
@@ -16,8 +17,18 @@ test("motion validates coordinates, target fields and reviewed Agent boundary", 
   assert.equal(parseDesktopPetMotion({ requestId: "sample-motion-run", mode: "run", target: { kind: "position", x: 100, y: 100 } }).mode, "run");
   assert.throws(() => parseDesktopPetMotion({ requestId: "sample-motion-sprint", mode: "sprint", target: { kind: "position", x: 100, y: 100 } }));
   const definitions = createDesktopPetOperations(new DesktopPetOwner({ resolveRoleDir: () => "" }));
-  assert.equal(definitions.find(value => value.contract.operationId === "manager.desktop-pet.motion.submit")!.contract.exposure, "public");
+  const motion = definitions.find(value => value.contract.operationId === "manager.desktop-pet.motion.submit")!;
+  assert.equal(motion.contract.exposure, "public");
+  assert.deepEqual(motion.discovery?.relatedOperations, ["manager.desktop-pet.display.primary.read", "manager.desktop-pet.motion.receipt"]);
   assert.equal(definitions.find(value => value.contract.operationId === "manager.desktop-pet.motion.runtime")!.contract.exposure, "public");
+});
+
+test("the tray geometry produces absolute logical targets and rejects a foreign work area", () => {
+  const display = parseDesktopPetPrimaryDisplay([[-1920, 0, 1920, 1080], [-1920, 0, 1920, 1032]]);
+  assert.deepEqual(display.center, { x: -960, y: 540 });
+  assert.deepEqual(display.bottomRight, { x: -1, y: 1031 });
+  assert.throws(() => parseDesktopPetPrimaryDisplay([[0, 0, 1920, 1080], [0, 0, 2560, 1392]]));
+  assert.throws(() => parseDesktopPetPrimaryDisplay([[0, 0, 0, 1080], [0, 0, 1, 1080]]));
 });
 
 test("motion runs once, verifies renderer claim and arrival, retains interruptions", async t => {

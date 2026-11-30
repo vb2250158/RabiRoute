@@ -1,7 +1,8 @@
 import {createAgentProtocol} from '@rabilink/assistant-runtime/protocol';
 const marker='<｜｜DSML｜｜';
-const nativeMarkers=[marker,'<｜DSML｜','<||DSML||','<|DSML|','<tool call>','<tool_call>'];
-const unsupportedNativeMarker=/<(?:\|{1,2}DSML\|{1,2}|tool[ _]call>)/i;
+const proseToolTags=['tool call','tool_call','tool action','tool_action'];
+const nativeMarkers=[marker,'<｜DSML｜','<||DSML||','<|DSML|',...proseToolTags.flatMap(tag=>['<'+tag+'>','</'+tag+'>'])];
+const unsupportedNativeMarker=/<\/?(?:\|{1,2}DSML\|{1,2}|tool[ _](?:call|action)>)/i;
 const invalid=()=>{throw Object.assign(Error('TURN_DECISION_INVALID'),{code:'TURN_DECISION_INVALID'});};
 function firstObject(raw){
   const start=raw.indexOf('{');if(start<0)return;
@@ -72,7 +73,7 @@ export function createSearchTextFilter(enabled){
     finish(){
       if(!enabled||blocked)return '';
       const rest=text.slice(sent);sent=text.length;
-      return /^<(?:[|｜]{1,2}DS|tool)/i.test(rest)?'':rest;
+      return /^<\/?(?:[|｜]{1,2}DS|tool)/i.test(rest)?'':rest;
     },
   };
 }

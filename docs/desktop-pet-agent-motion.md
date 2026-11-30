@@ -14,6 +14,8 @@ Agent 通过 Manager 指挥已启用的桌宠走路、奔跑或传送，Qt Deskt
 
 先从 Host 当前状态发现 Manager 地址，并按[Agent 接口](rabi-agent-interfaces.md)核验 `/meta` 的代际与实例身份。
 
+要移到主屏中央或右下边缘，先用 `manager.desktop-pet.display.primary.read`（`GET /api/desktop-pet/roles/:roleId/display/primary`）读取同一角色的桌宠主屏。把返回的 `center` 或 `bottomRight` 直接作为 `target.kind=position` 的 `x`、`y`，无需换算 DPI。坐标来自与桌宠相同的 Windows 桌面会话，右下角仍按工作区收拢。接口不可用时保留原位。
+
 `POST /api/desktop-pet/roles/:roleId/motion`，请求头 `Content-Type: application/json` 和 `Idempotency-Key`（与 `requestId` 相同）：
 
 ```json

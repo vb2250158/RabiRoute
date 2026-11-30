@@ -50,7 +50,8 @@ export function assistantMessageText(value, spokenEnd = 0) {
     end -= removed;
   };
   replace(/<([｜|]{1,2})DSML\1\s+calls>[\s\S]*?<\/\1DSML\1\s+calls>/gi, '');
-  replace(/<\/?(?:[｜|]{1,2}DSML[｜|]{1,2}[^>\r\n]*|tool[ _-]call)>(?:[ \t]*(?=\r?\n))?/gi, '');
+  replace(/<(tool[ _-](?:call|action))>[\s\S]*?<\/\1>/gi, '');
+  replace(/<\/?(?:[｜|]{1,2}DSML[｜|]{1,2}[^>\r\n]*|tool[ _-](?:call|action))>(?:[ \t]*(?=\r?\n))?/gi, '');
   replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, '');
   replace(/(?:\r?\n[ \t]*){2,}\r?\n/g, '\n\n');
   return { text, spokenEnd: end };

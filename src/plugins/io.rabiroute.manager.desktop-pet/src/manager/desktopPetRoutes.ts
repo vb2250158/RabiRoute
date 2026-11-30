@@ -1,6 +1,7 @@
 import { errorResponsePresentation } from "@rabiroute/host-api/shared/errorPresentation";
 import { readDesktopPetDialogue } from "./desktopPetDialogue.js";
 import { appendDesktopPetTranscript } from "../desktopPetTranscript.js";
+import type { DesktopPetPrimaryDisplay } from "./desktopPetDisplay.js";
 import fs from "node:fs";
 import { randomUUID } from "node:crypto";
 import { managerReadWorkerPool } from "@rabiroute/host-api/manager/managerReadWorkerPool";
@@ -389,6 +390,7 @@ export type DesktopPetOwnerContext = {
   settings?: DesktopPetSettingsAccess;
   cacheRoot?: string;
   publishEvent?: DesktopPetEventPublisher;
+  readPrimaryDisplay?: () => Promise<DesktopPetPrimaryDisplay>;
   /** Controlled owner seam; completion callback must acknowledge the actual worker/task release, even after timeout. */
   catalogQuery?: (roleId: string, roleDir: string, cacheRoot: string, options: DesktopPetPackCatalogOptions, timeoutMs: number, onReleased: () => void) => Promise<DesktopPetPackCatalog>;
 };
@@ -417,6 +419,19 @@ export class DesktopPetOwner {
   bindingRead(roleId: string): ApiOperationResult {
     if (!this.context.settings) return { status: 503, body: { code: -1, message: "Desktop pet settings are unavailable." } };
     return { status: 200, body: { code: 0, data: { personaId: roleId, binding: readBinding(this.context.settings, roleId) } } };
+  }
+  async primaryDisplay(roleId: string, signal?: AbortSignal): Promise<ApiOperationResult> {
+    const headers = { "cache-control": "no-store" };
+    const binding = this.context.settings && readBinding(this.context.settings, roleId);
+    if (!binding?.enabled || !binding.packId) return { status: 409, headers, body: { code: -1, message: "Desktop pet is not enabled for this role." } };
+    try {
+      const display = await this.context.readPrimaryDisplay?.();
+      signal?.throwIfAborted();
+      if (display) return { status: 200, headers, body: { code: 0, data: { personaId: roleId, ...display } } };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+    }
+    return { status: 503, headers, body: { code: -1, message: "Desktop pet primary display is unavailable." } };
   }
   async bindingWrite(scope: DesktopPetOwnerScope, body: unknown): Promise<ApiOperationResult> {
     if (!this.context.settings) return this.bindingRead(scope.roleId);

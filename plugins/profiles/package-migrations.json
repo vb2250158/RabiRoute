@@ -431,9 +431,10 @@
         "0.1.4",
         "0.1.5",
         "0.1.6",
-        "0.1.7"
+        "0.1.7",
+        "0.1.8"
       ],
-      "toVersion": "0.1.8"
+      "toVersion": "0.1.9"
     },
     {
       "packageId": "io.rabiroute.manager.diagnostics",
@@ -691,9 +692,10 @@
         "1.1.42",
         "1.1.43",
         "1.1.44",
-        "1.1.45"
+        "1.1.45",
+        "1.1.46"
       ],
-      "toVersion": "1.1.46"
+      "toVersion": "1.1.47"
     },
     {
       "packageId": "io.rabiroute.manager.speech",

@@ -13,8 +13,14 @@ const transcriptInput = { type: "object", required: ["personaId", "kind", "id", 
   personaId: { type: "string" }, voice: { type: "string" }, source: { type: "string", minLength: 1, maxLength: 200 }, kind: { enum: ["tts", "asr"] }, id: { type: "string", minLength: 1, maxLength: 200 }, text: { type: "string", minLength: 1, maxLength: 100000 }, time: { type: "number", exclusiveMinimum: 0 }
 }, anyOf: [{ required: ["voice"], properties: { kind: { const: "tts" }, voice: { type: "string" } } }, { required: ["source"], properties: { kind: { const: "asr" }, source: { type: "string" } } }] };
 const runtimeInput = { type: "object", additionalProperties: true, properties: { requestId: { description: "Absent/falsy requests the next accepted motion; otherwise selects its original receipt." }, token: { description: "Must exactly match the original renderer claim token when acknowledging a receipt." }, status: { description: "Native String(value) selects running, succeeded, failed or cancelled." }, position: { description: "Required acknowledgment point with integer x/y logical pixels within +/-100000." }, destination: { description: "A succeeded result must be within eight logical pixels of this destination." }, reason: { description: "Optional failure reason; native owner keeps at most 300 characters." }, travelKind: { description: "Optional native move, run or teleport classification." } } };
+const pointProperties = { x: { type: "integer" }, y: { type: "integer" } } as const;
+const pointSchema = { type: "object", required: ["x", "y"], properties: pointProperties } as const;
+const boundsSchema = { type: "object", required: ["x", "y", "width", "height"], properties: { ...pointProperties, width: { type: "integer" }, height: { type: "integer" } } } as const;
+const primaryDisplayResponse = { ...envelope, properties: { ...envelope.properties, data: { type: "object",
+  required: ["personaId", "bounds", "workArea", "center", "bottomRight"], properties: { personaId: { type: "string" }, bounds: boundsSchema,
+    workArea: boundsSchema, center: pointSchema, bottomRight: pointSchema } } } } as const;
 const first = (input: ApiOperationInput, key: string) => { const value = input.query[key]; return Array.isArray(value) ? value[0] : value; };
-type Operation = { id: string; method: "GET" | "POST" | "PATCH" | "PUT"; tail: string; action: "bindingRead" | "bindingWrite" | "dialogue" | "transcript" | "catalog" | "cache" | "import" | "asset" | "motion" | "receipt" | "runtime"; description: string };
+type Operation = { id: string; method: "GET" | "POST" | "PATCH" | "PUT"; tail: string; action: "bindingRead" | "bindingWrite" | "dialogue" | "transcript" | "catalog" | "cache" | "import" | "asset" | "primaryDisplay" | "motion" | "receipt" | "runtime"; description: string };
 const operations: readonly Operation[] = [
   { id: "binding.read", method: "GET", tail: "", action: "bindingRead", description: "Read the normalized persona pet binding from original host settings." },
   { id: "binding.patch", method: "PATCH", tail: "", action: "bindingWrite", description: "Merge a persona pet binding through the original pack validation and shared settings owner." },
@@ -25,6 +31,7 @@ const operations: readonly Operation[] = [
   { id: "packs.import", method: "POST", tail: "/packs/import", action: "import", description: "Import original GIF/PNG/ZIP bytes, validate the native pack and promote it into the runtime cache." },
   { id: "packs.cache", method: "POST", tail: "/packs/{packId}/cache", action: "cache", description: "Validate a shared-source pack and copy it into the immutable native runtime cache." },
   { id: "assets.read", method: "GET", tail: "/packs/{packId}/assets/{assetPath}", action: "asset", description: "Read finite native PNG/GIF bytes, retaining cache fallback, realpath containment, size and transient-error rules." },
+  { id: "display.primary.read", method: "GET", tail: "/display/primary", action: "primaryDisplay", description: "Read ready-to-use logical center and bottomRight positions on the primary screen of the Windows desktop pet's own session. The renderer clamps positions to its work area." },
   { id: "motion.submit", method: "POST", tail: "/motion", action: "motion", description: "Submit native frame-driven pet movement with Idempotency-Key=requestId. Accepted is not arrival." },
   { id: "motion.receipt", method: "GET", tail: "/motion/{requestId}", action: "receipt", description: "Read the original generation-scoped motion receipt without disclosing renderer claim tokens." },
   { id: "motion.runtime", method: "POST", tail: "/motion/runtime", action: "runtime", description: "Claim or acknowledge the original renderer motion ledger. Completion requires the existing matching claim token and verified arrival." }
@@ -47,7 +54,7 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
     const motion = ["motion", "receipt", "runtime"].includes(operation.action);
     const capture = (input: Pick<ApiOperationInput, "path">): DesktopPetOwnerScope => {
       if ((operation.action === "bindingRead" || operation.action === "bindingWrite") && !owner.context.settings) throw Object.assign(new Error("Desktop pet settings are unavailable."), { status: 503 });
-      if (motion) {
+      if (motion || operation.action === "primaryDisplay") {
         if (!owner.context.settings) throw Object.assign(new Error("Desktop settings unavailable."), { status: 503 });
         if (!sanitizeRoleId(input.path.roleId)) throw new Error("Invalid persona.");
         return { roleId: input.path.roleId!, roleDir: "" };
@@ -68,6 +75,9 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
           case "transcript": return owner.transcript(scope, input.body);
           case "catalog": return await owner.catalog(scope, first(input, "scope") !== "runtime");
           case "asset": return await owner.asset(scope, input.path.packId!, input.path.assetPath!);
+          case "primaryDisplay":
+            if (Object.keys(input.query).length) return { status: 400, body: { code: -1, message: "Desktop pet display does not accept a desktop or computer selector." } };
+            return await owner.primaryDisplay(scope.roleId, input.signal);
           case "cache": return await owner.cache(scope, input.path.packId!);
           case "import": return await owner.import(scope, await importBytes(input), first(input, "fileName") || String(input.request.headers["x-rabi-file-name"] || "upload"), String(input.request.headers["content-type"] || "application/octet-stream"), { packId: first(input, "packId") || undefined, state: first(input, "state") || undefined, name: first(input, "name") || undefined });
           case "receipt": if (input.path.requestId === "runtime") return { status: 405, body: { code: -1, message: "Method not allowed." }, headers: { "cache-control": "no-store" } };
@@ -79,18 +89,24 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
     };
     const params = ["roleId", ...(operation.tail.includes("{packId}") ? ["packId"] : []), ...(operation.tail.includes("{assetPath}") ? ["assetPath"] : []), ...(operation.tail.includes("{requestId}") ? ["requestId"] : [])];
     const queryFields = operation.action === "catalog" ? ["scope"] : operation.action === "import" ? ["fileName", "packId", "state", "name"] : [];
-    const response200 = operation.action === "asset" ? { mediaType: "image/gif", binary: { maxBytes: DESKTOP_PET_LIMITS.assetBytes }, alternatives: ["image/png", "image/webp"].map(mediaType => ({ mediaType, binary: { maxBytes: DESKTOP_PET_LIMITS.assetBytes } })) } : { mediaType: "application/json", schema: envelope };
+    const response200 = operation.action === "asset" ? { mediaType: "image/gif", binary: { maxBytes: DESKTOP_PET_LIMITS.assetBytes }, alternatives: ["image/png", "image/webp"].map(mediaType => ({ mediaType, binary: { maxBytes: DESKTOP_PET_LIMITS.assetBytes } })) } : { mediaType: "application/json", schema: operation.action === "primaryDisplay" ? primaryDisplayResponse : envelope };
     return { contract: {
       operationId: "manager.desktop-pet." + operation.id, ...(["motion", "receipt"].includes(operation.action) ? { aliases: ["desktop-pet:" + operation.method + ":" + pathTemplate] } : {}), contractVersion: "1.0.0", method: operation.method, pathTemplate, exposure: "public", transport: "http", description: operation.description,
       request: { path: { type: "object", required: params, additionalProperties: false, properties: Object.fromEntries(params.map(key => [key, { type: "string" }])) }, ...(operation.action === "asset" ? { pathTails: ["assetPath"] } : {}),
-        query: { type: "object", additionalProperties: true, properties: Object.fromEntries(queryFields.map(key => [key, { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] }])) }, headers: ignored,
+        query: { type: "object", additionalProperties: operation.action !== "primaryDisplay", properties: Object.fromEntries(queryFields.map(key => [key, { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] }])) }, headers: ignored,
         body: operation.action === "import" ? { kind: "binary", mediaType: "application/octet-stream", allowAnyContentType: true, maxBytes: DESKTOP_PET_LIMITS.importBytes, rules: ["Original GIF, PNG or ZIP bytes; native expanded-size, archive-entry, traversal, immutable-id and persona-manifest checks remain authoritative. No multipart or base64 conversion."] }
           : ["bindingWrite", "transcript", "motion", "runtime"].includes(operation.action) ? json(motion ? DESKTOP_PET_LIMITS.motionBytes : DESKTOP_PET_LIMITS.jsonBytes, operation.action === "motion" ? DESKTOP_PET_MOTION_SCHEMA : operation.action === "runtime" ? runtimeInput : operation.action === "transcript" ? transcriptInput : bindingInput) : { kind: "none", allowIgnoredBody: true } },
       responses: { "200": response200, ...(["import", "cache"].includes(operation.action) ? { "201": { mediaType: "application/json", schema: envelope } } : {}), ...(operation.action === "motion" ? { "202": { mediaType: "application/json", schema: envelope } } : {}), "400": { mediaType: "application/json", schema: failure }, "404": { mediaType: "application/json", schema: failure }, "405": { mediaType: "application/json", schema: failure }, "409": { mediaType: "application/json", schema: failure }, "503": { mediaType: "application/json", schema: failure } },
       effects: { mode: operation.method === "GET" ? "native-read" : "native-desktop-pet-write", description: motion ? "The original settings-scoped in-memory ledger owns motion identity, renderer claims, position checks, events, capacity and expiry. Submission does not execute desktop movement in this Manager process." : "Original persona files, catalog worker, pack importer/cache and shared settings own state and mutation audits. Events notify the existing renderer; HTTP does not start a replacement runtime." },
       recovery: { strategy: motion ? "original-motion-receipt" : operation.method === "GET" ? "repeatable-native-read" : "inspect-original-state-no-replay", ...(motion ? { receiptPath: "/api/desktop-pet/roles/{roleId}/motion/{requestId}", idempotencyHeader: "Idempotency-Key" } : {}), description: motion ? "Submit with Idempotency-Key equal to requestId; the original normalized fingerprint detects reuse. Inspect its generation-scoped receipt before retrying; accepted/running are not success. Renderer claims and verified arrival remain required, and receipts expire under native rules." : "Inspect original persona files, settings and immutable pack IDs after uncertain writes. Registration retirement joins accepted operations; the owner separately joins actual catalog worker release after a response timeout. Finite assets remain raw bytes; no SSE subscription is created." },
       validators: [{ id: "native-desktop-pet-owner", description: "Keep existing persona/voice matching, shared settings normalization, pack ownership, realpath confinement, archive validation, resource limits and renderer token provenance. Query fields use their first value. Authenticated remote connections need no additional function or local-origin grant." }]
-    }, prepare: input => {
+    }, ...(operation.action === "motion" ? { discovery: {
+      title: "让桌宠走到屏幕上的指定位置",
+      summary: "主屏中央或右下边缘先读取同一角色的桌宠主屏接口，直接使用它返回的 center 或 bottomRight 逻辑坐标。提交 position 后按原 requestId 查询回执。",
+      category: { id: "desktop-pet", title: "桌宠" },
+      keywords: ["桌宠走路", "屏幕中心", "屏幕中间", "主屏幕中央", "屏幕边缘"],
+      relatedOperations: ["manager.desktop-pet.display.primary.read", "manager.desktop-pet.motion.receipt"]
+    } } : {}), prepare: input => {
       try { const scope = capture(input); return parsed => run(parsed, scope); }
       catch (error) { const failed = owner.failure(error, Number((error as { status?: unknown }).status) || (operation.action === "asset" || operation.action === "catalog" ? 404 : 400)); return motion ? { ...failed, headers: { ...failed.headers, "cache-control": "no-store" } } : failed; }
     }, handler: input => { try { return run(input, capture(input)); } catch (error) { return owner.failure(error); } } } satisfies ApiOperationDefinition;

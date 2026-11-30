@@ -7,6 +7,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.120 - 2026-12-01
+
+- The voice assistant reads the primary display, uses the bound persona for desktop pet movement, and checks the original motion receipt.
+- Regular Agent work uses the shared task delivery and its original receipt. Voice replies hide additional internal WorkBuddy tool markers.
+
 ## 0.15.119 - 2026-12-01
 
 - Compact Voice Assistant message bubbles while keeping speech highlighting aligned. Hide internal WorkBuddy tool markup from streaming replies.

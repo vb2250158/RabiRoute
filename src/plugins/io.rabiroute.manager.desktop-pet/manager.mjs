@@ -7,7 +7,7 @@ export const activate = definePlugin({
         const runtime = createImplementation(shared).createOwnedRuntime(shared);
     context.services.provide("manager.desktop-pet@1", Object.freeze({ instanceId: context.identity.instanceId }));
     context.effects.add(async () => {
-      const owner = new runtime.DesktopPetOwner({ resolveRoleDir: runtime.resolveRoleDir, settings: runtime.desktopSettings, publishEvent: runtime.publishManagerEvent });
+      const owner = new runtime.DesktopPetOwner({ resolveRoleDir: runtime.resolveRoleDir, settings: runtime.desktopSettings, publishEvent: runtime.publishManagerEvent, readPrimaryDisplay: runtime.readPrimaryDisplay });
       let stopping;
       const stopOwner = () => stopping ??= Promise.resolve().then(() => owner.stop());
       context.effects.adopt(stopOwner, "prepared Desktop pet owner");

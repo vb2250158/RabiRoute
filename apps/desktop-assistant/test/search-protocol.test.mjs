@@ -20,9 +20,9 @@ test('single-bar and interrupted tool markers cannot leak into the streamed repl
  const p=createSearchAgentProtocol();p.modelOptions({provider:'workbuddy-cli'},[{function:{name:'web_search'}}]);
  const variant=native.replaceAll('｜｜','｜');
  assert.equal(p.parseDecision(variant,'request').name,'web_search');
- for(const sample of ['<tool call>private arguments</tool call>', '<||DSML|| calls>private arguments'])
+ for(const sample of ['<tool call>private arguments</tool call>', '<tool action>private arguments</tool action>', '<||DSML|| calls>private arguments'])
    assert.throws(()=>p.parseDecision('已找到。'+sample,'request'),/TURN_DECISION_INVALID/);
- for(const sample of [variant,'<tool call>', '<｜DSML｜ param', '<tool ca']){
+ for(const sample of [variant,'<tool call>', '<tool action>', '</tool_action>', '<｜DSML｜ param', '<tool ac']){
    const filter=createSearchTextFilter(true);
    let shown='';
    for(const character of '已找到。'+sample)shown+=filter.push(character);

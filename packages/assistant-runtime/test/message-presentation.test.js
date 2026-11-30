@@ -8,6 +8,8 @@ test('saved tool chatter compacts without moving spoken highlighting to another 
   assert.deepEqual(assistantMessageText(raw,raw.indexOf(second)),{text:first+'\n\n'+second,spokenEnd:first.length+2});
   assert.deepEqual(assistantMessageText('第一段\n\n第二段'),{text:'第一段\n\n第二段',spokenEnd:0});
   assert.equal(assistantMessageText('第一段\n<｜｜DSML｜｜ calls>\n{"internal":"data"}\n</｜｜DSML｜｜ calls>\n第二段').text,'第一段\n\n第二段');
+  assert.equal(assistantMessageText('\n<tool action>\n已受理，正在核对。\n').text,'已受理，正在核对。');
+  assert.equal(assistantMessageText('第一段\n<tool_action>\n{"internal":"data"}\n</tool_action>\n第二段').text,'第一段\n\n第二段');
 });
 
 test('participant presentation follows the selected host persona without borrowing another avatar',()=>{
