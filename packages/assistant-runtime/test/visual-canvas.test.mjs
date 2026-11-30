@@ -28,3 +28,32 @@ test('the shared renderer paints charts and primitives with the AIUI documented 
  assert.ok(calls.some(([method])=>method==='arc'));assert.ok(calls.some(([method,args])=>method==='scale'&&args[0]===.5));assert.equal(calls.at(-1)[0],'flush');
  assert.ok(!calls.some(([,args])=>args.some(value=>typeof value==='number'&&!Number.isFinite(value))));
 });
+test('validation errors name the offending field and reason',()=>{
+ const cases=[
+  [{...document,nodes:[{...document.nodes[0],x:900}]},'nodes[0].width',/exceeds the canvas width 960/],
+  [{...document,nodes:[document.nodes[0],{...document.nodes[1],series:[{name:'Share',values:[30,-1]}]}]},'nodes[1].series[0].values[1]',/non-negative/],
+  [{...document,nodes:[{...document.nodes[0],series:[{name:'GPU',values:[1,2]}]}]},'nodes[0].series[0].values',/expected 3 values/],
+  [{...document,nodes:[{...document.nodes[0],color:'red'}]},'nodes[0].color',/unsupported field/],
+  [{...document,nodes:[{kind:'table',x:0,y:0,width:400,height:200,columns:['A','B'],rows:[['1']]}]},'nodes[0].rows[0]',/expected 2 cells/],
+  [{...document,sources:[{label:'bad',url:'javascript:alert(1)'}]},'sources[0].url',/http\(s\) URL/],
+  [{...document,html:'<script />'},'html',/unsupported field/],
+ ];
+ for(const [value,path,reason] of cases){
+  assert.throws(()=>validateVisualCanvas(value),error=>error.code==='ASSISTANT_CANVAS_INVALID'&&error.path===path&&reason.test(error.reason)&&error.message.includes(path),path);
+ }
+});
+test('the canvas tool returns a certain rejection receipt and leaves the surface unchanged',()=>{
+ const canvas=createVisualCanvas(),tools=createVisualCanvasTools(canvas);
+ assert.equal(tools.executeTool({arguments:{action:'show',document}}).ok,true);
+ const before=canvas.snapshot();
+ const bad=tools.executeTool({arguments:JSON.stringify({action:'show',document:{...document,nodes:[{...document.nodes[0],y:400}]}})});
+ assert.equal(bad.ok,false);assert.equal(bad.changed,false);
+ assert.equal(bad.error.code,'ASSISTANT_CANVAS_INVALID');assert.equal(bad.error.path,'document.nodes[0].height');assert.match(bad.error.reason,/exceeds the canvas height 540/);
+ assert.deepEqual(bad.canvas,{revision:before.revision,visible:true});assert.deepEqual(canvas.snapshot(),before);
+ assert.equal(tools.executeTool({arguments:{action:'draw'}}).error.path,'action');
+ assert.equal(tools.executeTool({arguments:{action:'show',persistent:'yes',document}}).error.path,'persistent');
+ assert.deepEqual(canvas.snapshot(),before);
+ // Stale turns are not validation failures; they must still reach the runtime as errors.
+ const stale=createVisualCanvasTools(canvas,{owner:()=>({inputEpoch:-1})});
+ assert.throws(()=>stale.executeTool({arguments:{action:'show',document}}),/STALE_TURN/);
+});
