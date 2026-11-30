@@ -10,6 +10,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Clarify the Windows installer download, Start menu shortcut, and tray steps in Getting Started. Document Windows source and Linux prerequisites separately, and align the Chinese, English, and Japanese entry points.
 
+## 0.15.115 - 2026-11-30
+
+- Workbench lists the models available to the local WorkBuddy account. Text-only nodes that explicitly select a model from the local catalog can use that account. File, shell, custom connection, and image tasks keep their existing authorization.
+
 ## 0.15.114 - 2026-11-30
 
 - Voice Assistant can explicitly enable local WorkBuddy domestic conversation authorization. It checks the desktop account against the configured local authorization and uses the bundled WorkBuddy CLI with the account's available models.

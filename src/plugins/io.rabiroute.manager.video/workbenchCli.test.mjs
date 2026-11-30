@@ -5,6 +5,44 @@ import path from "node:path";
 import test from "node:test";
 import { buildCliImageArgs, createWorkbenchCliCatalog, workbuddyChatModels, workbuddyImageModels } from "./workbenchCli.mjs";
 
+test("a WorkBuddy text node uses the trusted desktop owner and disables tools", async () => {
+  const command = { executable: process.execPath, prefix: ["trusted-workbuddy"], bundled: true };
+  const auth = { resolveLauncher: async () => command, desktopAuth: async launcher => {
+    assert.equal(launcher, command);
+    return "fixture-authorization-value";
+  } };
+  const readWorkBuddyCatalog = async ({cli}) => {
+    assert.equal(cli, auth);
+    return [{id:"fixture-model",label:"Fixture model"}];
+  };
+  const owner = createWorkbenchCliCatalog({workBuddyDesktopAuth:async()=>auth,readWorkBuddyCatalog});
+  const launch = await owner.resolve({provider:"workbuddy",model:"fixture-model"},process.cwd(),process.cwd(),{textOnly:true});
+  assert.equal(launch.textOnly,true);
+  assert.equal(launch.argv[launch.argv.indexOf("--tools")+1],"");
+  assert.ok(launch.argv.includes("--strict-mcp-config"));
+  assert.equal(launch.env.CODEBUDDY_AUTH_TOKEN,"fixture-authorization-value");
+  assert.equal(launch.env.NODE_OPTIONS,undefined);
+  await assert.rejects(owner.resolve({provider:"workbuddy",model:"other-model"},process.cwd(),process.cwd(),{textOnly:true}),/模型列表/);
+  const selection = { provider: "workbuddy", model: "fixture-model" };
+  const nativeInLegacyWorkspace = await owner.resolve(selection, process.cwd(), process.cwd(), { textOnly: true, legacyPanelAuth: true });
+  assert.equal(nativeInLegacyWorkspace.env.CODEBUDDY_AUTH_TOKEN, "fixture-authorization-value");
+  let authorizationLookups = 0;
+  const blockedLegacy = createWorkbenchCliCatalog({
+    workBuddyDesktopAuth: async () => { authorizationLookups++; return auth; },
+    readWorkBuddyCatalog,
+    validateExecutable: async () => { throw Error("fixture blocks legacy launcher"); },
+  });
+  for (const [choice, options] of [
+    [selection, { textOnly: false }],
+    [selection, { textOnly: true, allowShell: true }],
+    [{ ...selection, model: "custom-local:fixture-model" }, { textOnly: true }],
+    [{ provider: "workbuddy" }, { textOnly: true }],
+  ]) {
+    await assert.rejects(blockedLegacy.resolve(choice, process.cwd(), process.cwd(), { ...options, legacyPanelAuth: true }), /未安装或无法启动/);
+  }
+  assert.equal(authorizationLookups, 0);
+});
+
 test("the WorkBuddy model catalog takes precedence over incomplete help output", async () => {
   const help = "--model <model> supported: (auto, old-model, custom-local:example)";
   const command = { executable: "fixture", prefix: [] };

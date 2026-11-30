@@ -8,6 +8,7 @@ const probe = promisify(execFile);
 const modelId = /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$/;
 const copyEnvironment = /^(PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|PATHEXT|USERPROFILE|HOME|APPDATA|LOCALAPPDATA|CODEX_HOME|CODEBUDDY_CONFIG_DIR|CODEBUDDY_API_KEY|OPENAI_API_KEY|HTTPS?_PROXY|NO_PROXY)$/i;
 const networkEnvironment = /^(CODEBUDDY_API_KEY|OPENAI_API_KEY|HTTPS?_PROXY|NO_PROXY)$/i;
+const desktopEnvironment = /^(APPDATA|COMSPEC|HOMEDRIVE|HOMEPATH|HOME|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|SYSTEMDRIVE|SYSTEMROOT|TEMP|TMP|USERDOMAIN|USERNAME|USERPROFILE|WINDIR)$/i;
 
 const providers = {
   workbuddy: { label: "WorkBuddy CLI", installUrl: "https://www.codebuddy.cn/docs/cli/installation" },
@@ -186,7 +187,7 @@ async function inspectCli(id, validateExecutable, readWorkBuddyCatalog) {
   return { provider, command };
 }
 
-export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCatalog } = {}) {
+export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCatalog, workBuddyDesktopAuth } = {}) {
   let pending, scanning = false;
   const load = refresh => {
     if (pending && (scanning || !refresh)) return pending;
@@ -196,7 +197,15 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
     return pending;
   };
   return {
-    async list(refresh = false) { return { providers: (await load(refresh)).map(item => item.provider) }; },
+    async list(refresh = false) {
+      const inventory = (await load(refresh)).map(item => item.provider);
+      const cli = await workBuddyDesktopAuth?.().catch(() => undefined);
+      if (!cli) return { providers: inventory };
+      const models = await readWorkBuddyCatalog({ cli }).catch(() => []);
+      return { providers: inventory.map(provider => provider.id === "workbuddy" && models.length
+        ? { ...provider, ready: true, models: [...new Map([...provider.models, ...models].map(model => [model.id, model])).values()] }
+        : provider) };
+    },
     async imageModel(id) {
       for (const { provider, command } of await load()) {
         const model = provider.imageModels.find(item => cliImageModelId(provider.id, item.id) === id);
@@ -215,10 +224,33 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
       return { provider, executable: command.executable, argv, cwd, env, codexHome: codexHome() };
     },
     async resolve(selection, cwd, output, options = {}) {
-      const selected = (await load()).find(item => item.provider.id === selection.provider);
-      if (!selected?.command || !selected.provider.ready) throw new Error("所选 Agent 未安装或无法启动。请在模型服务中重新检测。");
       const model = selection.model;
       const legacyPanelAuth = selection.provider === "workbuddy" && options.legacyPanelAuth === true;
+      if (selection.provider === "workbuddy" && options.textOnly === true && !options.allowShell && (!legacyPanelAuth || model) &&
+        (!model || typeof model === "string" && !model.startsWith("custom-local:"))) {
+        const cli = await workBuddyDesktopAuth?.();
+        if (cli) {
+          const selectedModel = model || "auto";
+          const models = await readWorkBuddyCatalog({ cli });
+          if (models.some(row => row.id === selectedModel)) {
+            const command = await cli.resolveLauncher();
+            for (const file of [command.executable, ...command.prefix]) await validateExecutable?.(file);
+            const token = await cli.desktopAuth(command);
+            if (!token) throw new Error("本机 WorkBuddy 对话授权不可用。");
+            const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => desktopEnvironment.test(key)));
+            Object.assign(env, { CODEBUDDY_AUTH_TOKEN: token, CODEBUDDY_INTERNET_ENVIRONMENT: "internal",
+              CODEBUDDY_FORCE_LITE_WB_BUNDLE: "1", CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS: "1" });
+            const argv = [...command.prefix, "-p", "--output-format", "stream-json", "--verbose", "--no-session-persistence",
+              "--permission-mode", "dontAsk", "--tools", "", "--setting-sources", "",
+              "--settings", '{"disableAllHooks":true,"enabledPlugins":{}}',
+              "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--model", selectedModel];
+            return { executable: command.executable, argv, cwd, env, textOnly: true };
+          }
+          if (!legacyPanelAuth) throw new Error("所选模型不在本机 WorkBuddy 账号的模型列表中。");
+        }
+      }
+      const selected = (await load()).find(item => item.provider.id === selection.provider);
+      if (!selected?.command || !selected.provider.ready) throw new Error("所选 Agent 未安装或无法启动。请在模型服务中重新检测。");
       if (model && (!modelId.test(model) || !selected.provider.models.some(item => item.id === model || legacyPanelAuth && item.id === `custom-local:${model}`)))
         throw new Error("选择的模型不在该 CLI 当前的模型列表中。");
       const { command } = selected;

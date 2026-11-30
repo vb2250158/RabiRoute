@@ -120,7 +120,8 @@ test("selected Agent CLI receives the prompt on stdin and supplies text and fres
   const f = await fixture(t);
   const target = path.join(f.output,"cli-output.txt");
   const choices = [];
-  f.owner.cli = { resolve: async selection => {
+  f.owner.cli = { resolve: async (selection, _cwd, _output, options) => {
+    assert.equal(options.textOnly, false);
     choices.push(selection);
     return { executable: process.execPath, argv: ["cli-fixture"], cwd: f.output, env: {} };
   } };
@@ -147,6 +148,33 @@ test("selected Agent CLI receives the prompt on stdin and supplies text and fres
   assert.equal(run.attempts.cli.artifacts.length,1);
   assert.equal(launches,1);
   assert.ok(choices.every(choice => choice.provider === "workbuddy" && choice.model === "fixture"));
+});
+
+test("an authorized WorkBuddy text node strips credentials from its receipt and logs", async t => {
+  const f = await fixture(t);
+  const secret = "fixture-workbuddy-secret";
+  f.owner.cli = { resolve: async (_selection, _cwd, _output, options) => {
+    assert.equal(options.textOnly, true);
+    return {executable:process.execPath,argv:[],cwd:f.root,env:{CODEBUDDY_AUTH_TOKEN:secret},textOnly:true};
+  } };
+  const log = f.owner.log.bind(f.owner);
+  f.owner.log = async (run,event) => {
+    assert.ok(!event.text?.includes(secret));
+    return log(run,event);
+  };
+  f.owner.runtime.launchWorkbenchProcess = (request,output) => {
+    assert.match(request.stdin,/按任务书生成文字/);
+    const settled = (async () => {
+      await output("stderr",secret+"\n");
+      const result = {type:"result",subtype:"success",result:JSON.stringify({status:"succeeded",text:"reply "+secret})};
+      await output("stdout",JSON.stringify(result)+"\n");
+      return {exitCode:0,terminated:true};
+    })();
+    return {id:randomUUID(),settled};
+  };
+  const run = await f.run([{id:"cli",kind:"agent",config:{cli:{provider:"workbuddy",model:"fixture"},textPrompt:"Example",textOutput:true},requirements:[]}]);
+  assert.equal(run.state,"succeeded");
+  assert.equal(run.attempts.cli.outputText,"reply [redacted]");
 });
 
 test("a CLI agent that finished its answer keeps the result even when the driver exits non-zero", async t => {

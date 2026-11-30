@@ -79,6 +79,7 @@ export class WorkbenchRuns {
     this.cli = runtime.workbenchCli ?? createWorkbenchCliCatalog({
       validateExecutable: file => runtime.validateWorkbenchExecutable?.(file),
       readWorkBuddyCatalog: runtime.readWorkBuddyCatalog,
+      workBuddyDesktopAuth: runtime.workBuddyDesktopAuth,
     });
   }
   listCli(refresh = false) { return this.cli.list(refresh); }
@@ -90,6 +91,7 @@ export class WorkbenchRuns {
       legacyPanelAuth: profile?.useLegacyPanelAuth === true,
       legacyTools: binding.roots.legacyTools,
       allowShell: Array.isArray(profile?.shellNodeIds) && profile.shellNodeIds.includes(node.id),
+      textOnly: node.config.textOutput === true && !node.requirements?.length,
     });
   }
   async atomic(file, value) {
@@ -483,7 +485,7 @@ export class WorkbenchRuns {
       // installed module (playwright, for one) reports ModuleNotFoundError.
       : Object.fromEntries(Object.entries(process.env).filter(([key, val]) => val && ["path", "systemroot", "windir", "temp", "tmp", "pathext", "userprofile", "appdata", "localappdata", "homedrive", "homepath"].includes(key.toLowerCase())));
     if (!cli) for(const [key,value] of Object.entries(tool.env||{})){if(typeof value!=="string"||value.includes("\0"))throw new Error("工具环境配置无效。");env[key]=expandRootReferences(expandVariables(value,run.snapshot.variables),run.binding.roots);}
-    const secrets = cli ? Object.entries(cli.env).filter(([key])=>/(_KEY|_PROXY)$/i.test(key)).map(([,value])=>value) : [];
+    const secrets = cli ? Object.entries(cli.env).filter(([key])=>/(_KEY|_PROXY|_TOKEN)$/i.test(key)).map(([,value])=>value) : [];
     for (const [key, reference] of Object.entries(tool.envRefs || {})) { if (!process.env[reference]) throw new Error("命令环境变量引用不可用。"); env[key] = process.env[reference]; secrets.push(env[key]); }
     const redactions = [...new Set(secrets.flatMap(secret => [secret, ...secret.split(/[\r\n]+/) ]).filter(Boolean))].sort((a, b) => b.length - a.length);
     const redact = text => redactions.reduce((result, secret) => result.split(secret).join("[redacted]"), text);
@@ -498,7 +500,7 @@ export class WorkbenchRuns {
         // result, but an unparsed line still belongs in the run log: when a driver
         // exits early the log is the only place that shows why.
         if (cli && stream === "stdout") {
-          const parsed = cli.onLine(line);
+          const parsed = cli.onLine(redact(line));
           if (parsed !== false) continue;
         }
         logQueue = logQueue.then(() => this.log(run, { attemptId: attempt.id, stream, text: redact(line) }));
@@ -638,7 +640,9 @@ export class WorkbenchRuns {
       text: `CLI ${selection.provider}/${selection.model || "默认"} argv=${JSON.stringify(execution.argv.filter(a => !a.startsWith("-c")))} cwd=${execution.cwd} env=${Object.keys(execution.env).sort().join(",")}` }).catch(() => {});
     const receipt = await this.command(run,node,attempt,{
       ...execution,
-      prompt: brief + '\n\n只执行本节点，在声明的目录保存产物。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason。把实际检查过的核验产物相对路径放入 reviewedPaths 数组，文件摘要由工作台读取。只有这次确实写出的同内容文件才能回报 writes:[{root,path,sha256,attemptId}]。' + (node.config.textOutput === true ? ' 将生成的文字放在 text 字段，最多 24,000 字符。' : ''),
+      prompt: brief + (execution.textOnly
+        ? '\n\n按任务书生成文字。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason、text，text 最多 24,000 字符。'
+        : '\n\n只执行本节点，在声明的目录保存产物。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason。把实际检查过的核验产物相对路径放入 reviewedPaths 数组，文件摘要由工作台读取。只有这次确实写出的同内容文件才能回报 writes:[{root,path,sha256,attemptId}]。' + (node.config.textOutput === true ? ' 将生成的文字放在 text 字段，最多 24,000 字符。' : '')),
       onLine(line) {
         const event = readCliEvent(selection.provider,line);
         if (typeof event?.text === "string") response = event.text;
@@ -655,7 +659,7 @@ export class WorkbenchRuns {
     const json = response.trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i,"$1");
     let result;
     try { result = JSON.parse(json); } catch { throw new Error("CLI 没有返回结构化任务结果。"); }
-    const redact = value => Object.entries(execution.env).filter(([key,value])=>value && /(_KEY|_PROXY)$/i.test(key)).reduce((text,[,secret])=>text.split(secret).join("[redacted]"),value);
+    const redact = value => Object.entries(execution.env).filter(([key,value])=>value && /(_KEY|_PROXY|_TOKEN)$/i.test(key)).reduce((text,[,secret])=>text.split(secret).join("[redacted]"),value);
     if (result?.status !== "succeeded") throw new Error(redact(String(result?.reason || "CLI 任务失败。")).slice(0,500));
     const outputText = node.config.textOutput === true ? result.text : undefined;
     if (node.config.textOutput === true && (typeof outputText !== "string" || !outputText.trim() || outputText.length > 24000)) throw new Error("CLI 没有返回有效的生成文本。");
