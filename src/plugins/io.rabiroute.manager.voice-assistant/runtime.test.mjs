@@ -278,6 +278,40 @@ test('native send keeps caller identity separate from the actual scoped receipt 
  try{const result=await backend.executeTool({functionName:'rabi_agent_deliver',arguments:{action:'send',agentAdapter:'voice-assistant',threadId:'target',prompt:'fixed',deliveryId:'caller-original'}});assert.equal(result.deliveryId,'agent-scoped-original');assert.equal(result.callerDeliveryId,'caller-original');}finally{await backend.dispose()}
 });
 
+test('voice motion defaults to its body identity and schema errors can be repaired before dispatch',async()=>{
+  const calls=[];
+  const backend=createRabiOperationTools({sdk:{
+    describe:async id=>({operation:{id,contract:{transport:'http',method:'POST',effects:{mode:'write'},request:{body:{kind:'json',schema:{type:'object',required:['requestId'],properties:{requestId:{type:'string'}}}}}}}}),
+    invokeOperation:async(_id,options)=>{calls.push(options);return {ok:true,statusCode:202,body:'{}'}}
+  }});
+  try{
+    const operation='manager.desktop-pet.motion.submit';
+    const base={functionName:'rabi_call',callId:'separate-call-id'};
+    const misplaced=await backend.executeTool({...base,arguments:{operation,action:'walk'}});
+    assert.equal(misplaced.error,'TOOL_ARGUMENTS_INVALID');
+    assert.equal(misplaced.field,'action');
+    assert.equal(misplaced.dispatched,false);
+    assert.equal(backend.toolPolicy.inspectOutcome(misplaced).failed,false);
+    assert.equal(calls.length,0);
+    const input={body:{requestId:'native-motion-id'}};
+    await backend.executeTool({...base,arguments:{operation,input}});
+    await backend.executeTool({...base,arguments:{operation,input,idempotencyKey:'explicit-client-id'}});
+    assert.deepEqual(calls.map(options=>options.headers['idempotency-key']),['native-motion-id','explicit-client-id']);
+    assert.equal(calls[0].body.requestId,'native-motion-id');
+  }finally{await backend.dispose()}
+});
+
+test('an HTTP 202 unconfirmed delivery retains its original scoped receipt and fences fresh writes',async()=>{
+  const backend=createRabiOperationTools({sdk:{describe:async()=>{},invokeOperation:async()=>{}},sendAgent:async()=>({statusCode:202,data:{status:'delivery_unconfirmed',delivery:{status:'unconfirmed',deliveryId:'original-scoped-id'}}})});
+  try{
+    const result=await backend.executeTool({functionName:'rabi_agent_deliver',callId:'original-call-id',arguments:{action:'send',agentAdapter:'codex',threadId:'target',prompt:'fixed'}});
+    assert.equal(result.ok,false);
+    assert.equal(result.deliveryId,'original-scoped-id');
+    assert.equal(result.callerDeliveryId,'original-call-id');
+    assert.equal(backend.toolPolicy.inspectOutcome(result).uncertain,true);
+  }finally{await backend.dispose()}
+});
+
 
 test('read-only owner rejects every native command and delivery before opening model or settings',async()=>{
   let catalogCalls=0,deviceCalls=0;

@@ -7,13 +7,23 @@ import http from "node:http";
 import * as zlib from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 import { listCodexNativeSessionPage, listCodexDesktopThreads, readCodexDesktopThread } from "../codexDesktopBridge.js";
-import { CodexNativeHistoryReader, createCodexNativeOperations } from "./providerNativeOperations.js";
+import { CodexNativeHistoryReader, createCodexDesktopActivityOperation, createCodexNativeOperations } from "./providerNativeOperations.js";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
 import { nativeHttpTestFetch as request } from "../../../../manager/nativeHttpTestClient.js";
 
 const sessionId = "fixture-native-codex";
 const metadata = JSON.stringify({ type: "session_meta", payload: { id: sessionId } });
+test("desktop activity distinguishes verified tasks, a verified empty list, and missing owner evidence", async () => {
+  const input = { signal: new AbortController().signal } as Parameters<ReturnType<typeof createCodexDesktopActivityOperation>["handler"]>[0];
+  for (const activeSessions of [[{ id: sessionId, title: "Original task" }], []]) {
+    const data = { activeCount: activeSessions.length, activeSessions, source: "desktop-rollout" as const };
+    const operation = createCodexDesktopActivityOperation(async () => data);
+    assert.deepEqual(await operation.handler(input), { status: 200, body: { code: 0, data } });
+  }
+  const missing = createCodexDesktopActivityOperation(async () => { throw new Error("no desktop owner"); });
+  assert.deepEqual(await missing.handler(input), { status: 503, body: { code: -1, errorCode: "CODEX_DESKTOP_ACTIVITY_UNAVAILABLE" } });
+});
 function temporary(t: { after(fn: () => unknown): void }, text: string) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "codex-native-history-"));
   const rollout = path.join(root, "native.jsonl");

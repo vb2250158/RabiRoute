@@ -16,3 +16,17 @@ test('native syntax is never normalized for an undeclared search or a different 
   const p=createSearchAgentProtocol();p.modelOptions({provider},tools);if(provider==='workbuddy-cli')assert.throws(()=>p.parseDecision(native,'r'),/TURN_DECISION_INVALID/);else assert.notEqual(p.parseDecision(native,'r').kind,'tool');
  }
 });
+test('single-bar and interrupted tool markers cannot leak into the streamed reply',()=>{
+ const p=createSearchAgentProtocol();p.modelOptions({provider:'workbuddy-cli'},[{function:{name:'web_search'}}]);
+ const variant=native.replaceAll('｜｜','｜');
+ assert.equal(p.parseDecision(variant,'request').name,'web_search');
+ for(const sample of ['<tool call>private arguments</tool call>', '<||DSML|| calls>private arguments'])
+   assert.throws(()=>p.parseDecision('已找到。'+sample,'request'),/TURN_DECISION_INVALID/);
+ for(const sample of [variant,'<tool call>', '<｜DSML｜ param', '<tool ca']){
+   const filter=createSearchTextFilter(true);
+   let shown='';
+   for(const character of '已找到。'+sample)shown+=filter.push(character);
+   shown+=filter.finish();
+   assert.equal(shown,'已找到。');
+ }
+});

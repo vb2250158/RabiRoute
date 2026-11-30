@@ -7,6 +7,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.119 - 2026-12-01
+
+- Compact Voice Assistant message bubbles while keeping speech highlighting aligned. Hide internal WorkBuddy tool markup from streaming replies.
+- Keep the original request identity for desktop pet actions, distinguish unconfirmed agent delivery, and provide repair details for invalid tool arguments.
+- Wake the original Codex Desktop task after queueing a message and report verified activity from Desktop and task records.
+
 ## 0.15.118 - 2026-11-30
 
 - Workbench text-only nodes can use chat APIs saved in Model Services. Each run checks the selected connection revision before sending its request.

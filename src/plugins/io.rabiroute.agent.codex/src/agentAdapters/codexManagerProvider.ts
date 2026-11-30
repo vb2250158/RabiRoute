@@ -78,7 +78,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     },
     apiOperations: invoke => [...createAgentScanOperations(descriptor.type, {
       codexLimit: 200, codexOffset: 0, codexQuery: null, codexCatalogTimeoutMs: null
-    }, invoke), ...createCodexNativeOperations({ readActivity: runtime.readCodexSessionActivity }), createCodexDesktopActivityOperation(runtime.countActiveCodexDesktopSessions)],
+    }, invoke), ...createCodexNativeOperations({ readActivity: runtime.readCodexSessionActivity }), createCodexDesktopActivityOperation(runtime.readActiveCodexDesktopSessions)],
     start() {
       unsubscribe ??= subscribeCodexDesktopDelivery(event => {
         options.host.publishManagerEvent('agent.delivery-receipt', { ...event, provider: 'codex' });

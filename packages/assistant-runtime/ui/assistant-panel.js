@@ -2,7 +2,7 @@ export {createMessageDetailsView,recognitionRows,speechParameterRows} from './me
 /** Optional shared presenter. No capture, playback, model loop, or owner teardown. */
 import { assistantPanelStyles } from './assistant-panel-styles.js'
 import {speechCapabilityHelp,createSpeechCapabilityChip} from './speech-capability-help.js'
-import {assistantParticipants,messageTimeLabel,createMessageAvatar} from './message-presentation.js'
+import {assistantParticipants,messageTimeLabel,createMessageAvatar,assistantMessageText} from './message-presentation.js'
 import {createVisualCanvasView,visualCanvasStyles} from './visual-canvas-panel.js'
 export {assistantParticipants,messageTimeLabel} from './message-presentation.js'
 const settingsDelta=(value,base)=>Object.fromEntries(Object.entries(value).filter(([key,item])=>!['speechProfiles','llmProfiles'].includes(key)&&item!==base?.[key]))
@@ -498,16 +498,17 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
         state.webSearch?.completedAt&&h('p',null,'最近搜索 '+new Date(state.webSearch.completedAt).toLocaleString()),
         h(Button,{disabled:preview||busy||state.webSearch?.status==='searching'||state.activity?.pending>0||!draft.webSearchEnabled,onClick:()=>void commitDraft().then(()=>command({action:'web-search-test'},'搜索已完成，可查看来源。')).catch(()=>{})},busy||state.webSearch?.status==='searching'?'正在搜索…':dirty?'保存并测试搜索':'测试搜索'),
         h('p',{className:'va-note'},'搜索“Rokid AIUI 官方开发文档”，会使用当前服务的额度。'),sourceLinks(state.webSearch?.sources)))
-    const messageBody=item=>{
-      const progress=item.role==='assistant'&&!item.notice?state?.speechProgress?.find(value=>value.responseId===item.id):null
-      if(!progress?.timingMode)return h('p',null,item.notice?(errors[item.text]||item.text):item.text)
-      const end=Math.min(item.text.length,Math.max(0,progress.spokenEnd||0))
-      return h('div',{className:'va-timed-message'},h('p',null,h('span',{className:'va-sr-only'},item.text),h('span',{className:'va-spoken','aria-hidden':true},item.text.slice(0,end)),h('span',{className:'va-unspoken','aria-hidden':true},item.text.slice(end))))
+    const messageBody=(item,text,end,timing)=>{
+      if(!timing)return h('p',null,item.notice?(errors[text]||text):text)
+      return h('div',{className:'va-timed-message'},h('p',null,h('span',{className:'va-sr-only'},text),h('span',{className:'va-spoken','aria-hidden':true},text.slice(0,end)),h('span',{className:'va-unspoken','aria-hidden':true},text.slice(end))))
     }
     const avatar=(person,kind)=>h(MessageAvatar,{...person,kind,resolveUrl:adapter.resolveAvatarUrl})
     const renderMessage=(item,index)=>{
       const generating=state?.activity?.responseId===item.id&&live.working
-      if(item.role==='assistant'&&!item.notice&&!item.text?.trim()&&!generating&&!item.canvas?.document)return null
+      const assistant=item.role==='assistant'&&!item.notice
+      const progress=assistant?state?.speechProgress?.find(value=>value.responseId===item.id):null
+      const {text,spokenEnd}=assistant?assistantMessageText(item.text,progress?.spokenEnd):{text:item.text,spokenEnd:0}
+      if(assistant&&!text?.trim()&&!generating&&!item.canvas?.document&&!item.hasDetails)return null
       const kind=item.notice?'system':item.role==='user'?'user':'assistant',person=participants[kind]
       const time=messageTimeLabel(item,messages[index-1])
       return h(React.Fragment,{key:item.id},time&&h('div',{className:'va-message-time'},h('time',{dateTime:item.createdAt},time)),
@@ -515,7 +516,7 @@ export function createAssistantPanel(React, { Button = 'button', Input = 'input'
           avatar(person,kind),h('div',{className:'va-message-main'},
             h('div',{className:'va-message-heading'},h('div',{className:'va-message-author'},h('strong',{title:person.name},person.name),item.source==='speech'&&h('span',{className:'va-message-source'},'语音')),
               item.hasDetails&&h(Button,{className:'va-message-details',title:'查看消息详情','aria-label':item.role==='user'?'查看语音识别详情':'查看执行与语音详情',onClick:()=>openDetails(item)},'⋯')),
-            h('div',{className:'va-message-bubble'},!item.text?.trim()&&generating?h('span',{className:'va-typing',role:'status','aria-label':'正在回复'},h('i'),h('i'),h('i')):messageBody(item),
+            h('div',{className:'va-message-bubble'},!text?.trim()&&generating?h('span',{className:'va-typing',role:'status','aria-label':'正在回复'},h('i'),h('i'),h('i')):messageBody(item,text,spokenEnd,progress?.timingMode),
               state?.activity?.responseId===item.id&&state.activity.tool&&h('div',{className:'va-current-tool',role:'status','aria-busy':true},h('span',{className:'va-tool-spinner','aria-hidden':true}),h('span',null,'正在调用 · '+(state.activity.tool.operation||({web_search:'联网搜索',rabi_search:'查找接口',rabi_describe:'读取接口说明'}[state.activity.tool.name]||state.activity.tool.name)))),
               item.canvas?.document&&!(state?.canvas?.visible&&state.canvas.persistent&&state.canvas.responseId===item.id)&&h(VisualCanvas,{value:item.canvas}),
               sourceLinks(item.sources),item.status==='interrupted'&&h('small',{className:'va-note'},'上次未完成 · 没有自动重发')))))

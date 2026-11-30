@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assistantParticipants,messageTimeLabel,createMessageAvatar} from '../ui/message-presentation.js';
+import {assistantParticipants,messageTimeLabel,createMessageAvatar,assistantMessageText} from '../ui/message-presentation.js';
+
+test('saved tool chatter compacts without moving spoken highlighting to another paragraph',()=>{
+  const first='我让她走回去。', second='已经到达。';
+  const raw='\n\n\n'+first+'\n\n\n\n<tool call>\n<｜DSML｜ calls>\n<｜DSML｜ invoke name="rabi_call">\n'+second+'\n\n';
+  assert.deepEqual(assistantMessageText(raw,raw.indexOf(second)),{text:first+'\n\n'+second,spokenEnd:first.length+2});
+  assert.deepEqual(assistantMessageText('第一段\n\n第二段'),{text:'第一段\n\n第二段',spokenEnd:0});
+  assert.equal(assistantMessageText('第一段\n<｜｜DSML｜｜ calls>\n{"internal":"data"}\n</｜｜DSML｜｜ calls>\n第二段').text,'第一段\n\n第二段');
+});
 
 test('participant presentation follows the selected host persona without borrowing another avatar',()=>{
   const hostSettings={personaId:'a',personaLabel:'测试助手',personas:[

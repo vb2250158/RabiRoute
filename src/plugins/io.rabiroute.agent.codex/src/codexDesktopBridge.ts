@@ -460,7 +460,7 @@ function readDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0,
 export function listCodexDesktopActivityCandidates(sinceMs: number, databasePath = findCodexDesktopStateDatabase()): CodexDesktopThread[] {
   if (!databasePath) throw new Error("Codex Desktop task index is unavailable.");
   const rows = readDesktopThreadRows(databasePath, -1, 0, { rootsOnly: true, activitySinceMs: sinceMs });
-  return listCodexDesktopThreadsFromRowsForTest(rows, { limit: rows.length });
+  return applyCodexSidebarTaskNames(listCodexDesktopThreadsFromRowsForTest(rows, { limit: rows.length }));
 }
 
 export function listCodexDesktopWorkspaces(databasePath = findCodexDesktopStateDatabase()): string[] {
@@ -608,6 +608,10 @@ export async function openCodexDesktopThread(threadId: string): Promise<void> {
     detached: true,
     windowsHide: true,
     stdio: "ignore"
+  });
+  await new Promise<void>((resolve, reject) => {
+    child.once("spawn", resolve);
+    child.once("error", reject);
   });
   child.unref();
 }

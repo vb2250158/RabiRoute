@@ -143,6 +143,10 @@ test("Codex task runtime status comes from the live Desktop host plus Codex roll
     state: "unknown",
     observedAtMs: 0
   }), "notLoaded");
+  assert.equal(codexThreadRuntimeStatusFromSourcesForTest(false, null, { state: "active", observedAtMs: 201 }, 200), "active");
+  assert.equal(codexThreadRuntimeStatusFromSourcesForTest(false, null, { state: "inactive", observedAtMs: 202 }, 200), "idle");
+  assert.equal(codexThreadRuntimeStatusFromSourcesForTest(false, null, { state: "active", observedAtMs: 199 }, 200), "unavailable");
+  assert.equal(codexThreadRuntimeStatusFromSourcesForTest(true, 199, { state: "unknown", observedAtMs: 0 }, 200), "notLoaded");
 });
 
 test("Codex task bootstrap cannot inherit a stale desktop WebSocket override", () => {

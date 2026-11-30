@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { openCodexDesktopThread } from "../codexDesktopBridge.js";
 
 const execute = promisify(execFile);
 const ownerProbe = String.raw`
@@ -36,8 +37,8 @@ async function discoverOwner(): Promise<DesktopOwner> {
 }
 
 export async function prepareCodexDesktopQueue(input: { threadId: string; cwd: string; rolloutPath: string; prompt: string },
-  dependencies: { platform: string; findOwner: () => Promise<DesktopOwner>; run: QueueCommand } =
-    { platform: process.platform, findOwner: discoverOwner, run: execute }) {
+  dependencies: { platform: string; findOwner: () => Promise<DesktopOwner>; run: QueueCommand; openOwner: (threadId: string) => Promise<void> } =
+    { platform: process.platform, findOwner: discoverOwner, run: execute, openOwner: openCodexDesktopThread }) {
   if (dependencies.platform !== "win32") throw new Error("Codex Desktop queue discovery requires Windows.");
   const home = path.join(os.homedir(), ".codex");
   const relative = path.relative(path.join(home, "sessions"), input.rolloutPath);
@@ -64,5 +65,11 @@ export async function prepareCodexDesktopQueue(input: { threadId: string; cwd: s
     await authorize();
     // CLI stdout acknowledges a queue write only. The caller verifies rollout evidence.
     await dependencies.run(owner.exe, args, runOptions);
+    const wakeOwner = await dependencies.findOwner();
+    if (wakeOwner.pid !== owner.pid || wakeOwner.started !== owner.started || wakeOwner.exe !== owner.exe) {
+      throw new Error("Codex Desktop owner changed after enqueue.");
+    }
+    await authorize();
+    await dependencies.openOwner(input.threadId);
   };
 }

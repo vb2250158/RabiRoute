@@ -240,11 +240,16 @@ export type CodexNativeOperationDependencies = {
   readActivity?: (threads: readonly CodexDesktopThread[], signal?: AbortSignal) => Promise<ReadonlySet<string> | undefined>;
 };
 const queryNumber = (input: ApiOperationInput, key: string): number | undefined => input.url.searchParams.has(key) ? Number(input.url.searchParams.get(key)) : undefined;
-export function createCodexDesktopActivityOperation(countActive: (signal?: AbortSignal) => Promise<number>): ApiOperationDefinition {
+type CodexActivity = {
+  activeCount: number;
+  activeSessions: { id: string; title: string }[];
+  source: "desktop-ipc-and-rollout" | "desktop-rollout";
+};
+export function createCodexDesktopActivityOperation(readActivity: (signal?: AbortSignal) => Promise<CodexActivity>): ApiOperationDefinition {
   const empty = { type: "object", additionalProperties: false };
   return {
     discovery: {
-      title: "Count active local Codex Desktop tasks",
+      title: "List active local Codex Desktop tasks",
       category: { id: "native.codex", title: "Codex native sessions", parentId: "agents" },
       provider: "codex",
       tags: ["codex", "sessions", "activity"]
@@ -256,13 +261,17 @@ export function createCodexDesktopActivityOperation(countActive: (signal?: Abort
       pathTemplate: "/api/agent/providers/codex/activity",
       exposure: "public",
       transport: "http",
-      description: "Count active task sessions in the local Windows Codex Desktop sidebar, excluding archived tasks and child agents.",
+      description: "List verified active root tasks in local Windows Codex Desktop. The source indicates whether live IPC observations were available alongside original rollout events.",
       request: { path: empty, query: empty, headers: { type: "object" }, body: { kind: "none" } },
       responses: {
         "200": { mediaType: "application/json", schema: {
           type: "object", required: ["code", "data"], properties: {
             code: { const: 0 },
-            data: { type: "object", required: ["activeCount"], properties: { activeCount: { type: "integer", minimum: 0 } } }
+            data: { type: "object", required: ["activeCount", "activeSessions", "source"], properties: {
+              activeCount: { type: "integer", minimum: 0 },
+              activeSessions: { type: "array", items: { type: "object", required: ["id", "title"], properties: { id: { type: "string" }, title: { type: "string" } } } },
+              source: { enum: ["desktop-ipc-and-rollout", "desktop-rollout"] }
+            } }
           }
         } },
         "503": { mediaType: "application/json", schema: { type: "object", required: ["code", "errorCode"],
@@ -274,9 +283,9 @@ export function createCodexDesktopActivityOperation(countActive: (signal?: Abort
     },
     async handler(input) {
       try {
-        const activeCount = await countActive(input.signal);
+        const activity = await readActivity(input.signal);
         input.signal?.throwIfAborted();
-        return { status: 200, body: { code: 0, data: { activeCount } } };
+        return { status: 200, body: { code: 0, data: activity } };
       } catch (error) {
         if (input.signal?.aborted) throw error;
         return { status: 503, body: { code: -1, errorCode: "CODEX_DESKTOP_ACTIVITY_UNAVAILABLE" } };

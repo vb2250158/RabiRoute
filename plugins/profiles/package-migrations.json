@@ -50,9 +50,10 @@
         "0.1.18",
         "0.1.19",
         "0.1.20",
-        "0.1.21"
+        "0.1.21",
+        "0.1.22"
       ],
-      "toVersion": "0.1.22"
+      "toVersion": "0.1.23"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -689,9 +690,10 @@
         "1.1.41",
         "1.1.42",
         "1.1.43",
-        "1.1.44"
+        "1.1.44",
+        "1.1.45"
       ],
-      "toVersion": "1.1.45"
+      "toVersion": "1.1.46"
     },
     {
       "packageId": "io.rabiroute.manager.speech",

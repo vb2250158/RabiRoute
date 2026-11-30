@@ -35,3 +35,23 @@ export function createMessageAvatar(React) {
       :icon);
   };
 }
+/** Keep a spoken boundary aligned while compacting the displayed transcript. */
+export function assistantMessageText(value, spokenEnd = 0) {
+  let text = typeof value === 'string' ? value : '';
+  let end = Math.max(0, Math.min(text.length, spokenEnd));
+  const replace = (pattern, replacement) => {
+    let removed = 0;
+    text = text.replace(pattern, (match, ...parts) => {
+      const offset = parts.at(-2);
+      const beforeEnd = Math.max(0, Math.min(match.length, end - offset));
+      removed += Math.max(0, beforeEnd - replacement.length);
+      return replacement;
+    });
+    end -= removed;
+  };
+  replace(/<([｜|]{1,2})DSML\1\s+calls>[\s\S]*?<\/\1DSML\1\s+calls>/gi, '');
+  replace(/<\/?(?:[｜|]{1,2}DSML[｜|]{1,2}[^>\r\n]*|tool[ _-]call)>(?:[ \t]*(?=\r?\n))?/gi, '');
+  replace(/^(?:[ \t]*\r?\n)+|(?:\r?\n[ \t]*)+$/g, '');
+  replace(/(?:\r?\n[ \t]*){2,}\r?\n/g, '\n\n');
+  return { text, spokenEnd: end };
+}
