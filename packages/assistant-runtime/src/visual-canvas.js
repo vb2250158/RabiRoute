@@ -12,7 +12,7 @@ export function validateVisualCanvas(input){
  const document={title:text(input.title,100),description:text(input.description??'',300),nodes:[],sources:[]};
  if(!Array.isArray(input.nodes)||input.nodes.length<1||input.nodes.length>32)invalid();
  for(const value of input.nodes){
-  const fields=Object.hasOwn(nodeFields,value?.kind)?nodeFields[value.kind]:null;if(!fields)invalid();keys(value,fields);
+  const fields=Object.prototype.hasOwnProperty.call(nodeFields,value?.kind)?nodeFields[value.kind]:null;if(!fields)invalid();keys(value,fields);
   const node={kind:value.kind,x:number(value.x,0,960),y:number(value.y,0,540),width:number(value.width,1,960),height:number(value.height,1,540),title:text(value.title??'',100)};
   if(node.x+node.width>960||node.y+node.height>540)invalid();
   if(['text','rect','ellipse','arrow'].includes(node.kind))node.text=text(value.text??'',1000);
@@ -71,7 +71,7 @@ export function paintVisualCanvas(ctx,input,{width=960,height=540,color='#83ead2
      ctx.globalAlpha=.24;for(let t=0;t<=3;t++)path([[px,py+ph*t/3],[px+pw,py+ph*t/3]]);ctx.globalAlpha=1;
      for(let t=0;t<=3;t++)label(Number((max-span*t/3).toPrecision(4)),x,py+ph*t/3-10,19,72);
      const stride=Math.max(1,Math.ceil(n.labels.length/Math.max(1,Math.floor(pw/90))));n.labels.forEach((value,i)=>{if(i%stride===0)label(value,xx(i)-30,py+ph+8,18,80)});
-     n.series.forEach((series,s)=>{let segment=[];const dash=[[],[9,5],[2,5],[12,4,2,4]][s];const finish=()=>{if(segment.length){path(segment,dash);if(n.chartType==='area'){ctx.beginPath();ctx.moveTo(segment[0][0],yy(0));segment.forEach(([x,y])=>ctx.lineTo(x,y));ctx.lineTo(segment.at(-1)[0],yy(0));ctx.closePath();ctx.globalAlpha=.12;ctx.fill();ctx.globalAlpha=1}segment=[]}};
+     n.series.forEach((series,s)=>{let segment=[];const dash=[[],[9,5],[2,5],[12,4,2,4]][s];const finish=()=>{if(segment.length){path(segment,dash);if(n.chartType==='area'){ctx.beginPath();ctx.moveTo(segment[0][0],yy(0));segment.forEach(([x,y])=>ctx.lineTo(x,y));ctx.lineTo(segment[segment.length-1][0],yy(0));ctx.closePath();ctx.globalAlpha=.12;ctx.fill();ctx.globalAlpha=1}segment=[]}};
       series.values.forEach((value,i)=>{if(value===null){finish();return}const cx=xx(i),cy=yy(value);if(n.chartType==='bar'){const bw=pw/n.labels.length/(n.series.length+1),bx=cx-pw/n.labels.length*.35+s*bw;ctx.globalAlpha=.12;ctx.fillRect(bx,Math.min(cy,yy(0)),bw*.8,Math.max(1,Math.abs(cy-yy(0))));ctx.globalAlpha=1;ctx.setLineDash(dash);ctx.strokeRect(bx,Math.min(cy,yy(0)),bw*.8,Math.max(1,Math.abs(cy-yy(0))));ctx.setLineDash([])}else{if(n.chartType!=='scatter')segment.push([cx,cy]);ctx.beginPath();ctx.arc(cx,cy,3+s,0,Math.PI*2);ctx.stroke()}});finish();path([[px+s*pw/4,top+7],[px+s*pw/4+24,top+7]],dash);label(series.name,px+s*pw/4+28,top-3,18,pw/4-30)});
      if(n.unit)label(n.unit,x,top,18,70);
     }

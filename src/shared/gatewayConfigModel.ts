@@ -3,7 +3,7 @@ export { normalizeDailyScheduleTimes } from "./dailyScheduleTimes.js";
 import { type AgentInstanceBinding } from "./agentInstance.js";
 import { normalizeAgentDeliveryTarget, normalizeAgentRecipients, type AgentDeliveryTarget, type AgentRecipientDefinition } from "./agentDeliveryTarget.js";
 import { normalizeRemotePersonaReference } from "./remotePersonaReference.js";
-import { normalizeRouteAgentTargets, resolvePrimaryAgentTarget, type RemoteAgentTarget } from "./routeAgentTargets.js";
+import { configuredRouteAgentTarget, normalizeRouteAgentTargets, resolvePrimaryAgentTarget, type RemoteAgentTarget } from "./routeAgentTargets.js";
 import { normalizeAgentCompletionDeliveries, type AgentCompletionDeliveryRule } from "./agentHookAutomation.js";
 export { normalizeAgentCompletionDeliveries, type AgentCompletionDeliveryRule } from "./agentHookAutomation.js";
 import {
@@ -353,6 +353,7 @@ export type ResolvedNapCatInstances = {
 export type GatewayDefinition = {
   agentRecipients?: AgentRecipientDefinition[];
   id: string;
+  roleConnection?: boolean;
   name?: string;
   enabled?: boolean;
   messageAdapterType?: MessageAdapterType;
@@ -453,6 +454,7 @@ export type GatewayDefinition = {
   /** Input-only legacy migration. Normalized output omits this field. */
   agentInstanceBindings?: Record<string, AgentInstanceBinding>;
   remoteAgentTargets?: RemoteAgentTarget[];
+  disabledAgentTargets?: string[];
   primaryAgentTarget?: string;
   astrbotUrl?: string;
   astrbotUsername?: string;
@@ -1185,9 +1187,14 @@ export function gatewayAdapterTypes(gateway: GatewayDefinition): MessageEndpoint
     .filter((type) => !disabled.has(type) && messageAdapterPolicyFor(gateway, type).inputEnabled);
 }
 
-/** Scheduled automation is an internal Gateway worker, independent of message connector membership. */
-export function gatewayRuntimeAdapterTypes(gateway: GatewayDefinition): MessageEndpointType[] {
+export function hasBuiltinRabiLinkChat(gateway: GatewayDefinition): boolean {
+  return gateway.enabled !== false && !gateway.messageInputsDisabled && Boolean(resolvePrimaryAgentTarget(gateway));
+}
+
+/** Built-in workers are independent of message connector membership. */
+export function gatewayRuntimeAdapterTypes(gateway: GatewayDefinition, relayConfigured = false): MessageEndpointType[] {
   const adapters = gatewayAdapterTypes(gateway).filter(type => type !== "heartbeat");
+  if (relayConfigured && hasBuiltinRabiLinkChat(gateway) && !adapters.includes("rabilink")) adapters.push("rabilink");
   const profiles = Array.isArray(gateway.routeProfiles) ? gateway.routeProfiles : [gateway];
   const schedulingMigrated = gateway.automationScheduleSchemaVersion === 1;
   const legacyEnabled = gatewayAdapterTypes(gateway).includes("heartbeat");
@@ -1198,8 +1205,8 @@ export function gatewayRuntimeAdapterTypes(gateway: GatewayDefinition): MessageE
   return scheduled ? [...adapters, "heartbeat"] : adapters;
 }
 
-export function gatewayMessageAdapterTypes(gateway: GatewayDefinition, declaredGatewayTypes: ReadonlySet<string>): GatewayMessageAdapterType[] {
-  return selectGatewayMessageAdapterTypes(gatewayRuntimeAdapterTypes(gateway), declaredGatewayTypes);
+export function gatewayMessageAdapterTypes(gateway: GatewayDefinition, declaredGatewayTypes: ReadonlySet<string>, relayConfigured = false): GatewayMessageAdapterType[] {
+  return selectGatewayMessageAdapterTypes(gatewayRuntimeAdapterTypes(gateway, relayConfigured), declaredGatewayTypes);
 }
 
 export function setGatewayAdapters(gateway: GatewayDefinition, adapters: MessageAdapterType[]): void {
@@ -1417,7 +1424,7 @@ export function resolvePrimaryAgentAdapter(
 
 export function primaryMessageProcessingAgentAdapter(definition: Pick<
   GatewayDefinition,
-  "agentAdapters" | "primaryAgentAdapter" | "primaryAgentTarget" | "remoteAgentTargets" | "agentInstanceBindings" | "messageProcessingAgents"
+  "agentAdapters" | "primaryAgentAdapter" | "primaryAgentTarget" | "remoteAgentTargets" | "disabledAgentTargets" | "agentInstanceBindings" | "messageProcessingAgents"
 >): AgentAdapterType | undefined {
   const primary = resolvePrimaryAgentTarget(definition)?.provider;
   return primary
@@ -1429,7 +1436,7 @@ export function primaryMessageProcessingAgentAdapter(definition: Pick<
 
 export function primaryMessageProcessingAgentEnabled(definition: Pick<
   GatewayDefinition,
-  "agentAdapters" | "primaryAgentAdapter" | "primaryAgentTarget" | "remoteAgentTargets" | "agentInstanceBindings" | "messageProcessingAgents"
+  "agentAdapters" | "primaryAgentAdapter" | "primaryAgentTarget" | "remoteAgentTargets" | "disabledAgentTargets" | "agentInstanceBindings" | "messageProcessingAgents"
 >): boolean {
   return Boolean(primaryMessageProcessingAgentAdapter(definition));
 }
@@ -1437,7 +1444,7 @@ export function primaryMessageProcessingAgentEnabled(definition: Pick<
 /** Compatibility helper for callers that specifically require Codex ownership. */
 export function codexMessageProcessingAgentEnabled(definition: Pick<
   GatewayDefinition,
-  "agentAdapters" | "primaryAgentAdapter" | "primaryAgentTarget" | "remoteAgentTargets" | "agentInstanceBindings" | "messageProcessingAgents"
+  "agentAdapters" | "primaryAgentAdapter" | "primaryAgentTarget" | "remoteAgentTargets" | "disabledAgentTargets" | "agentInstanceBindings" | "messageProcessingAgents"
 >): boolean {
   return primaryMessageProcessingAgentAdapter(definition) === "codex";
 }
@@ -1562,6 +1569,7 @@ export function normalizeGatewayDefinition(definition: GatewayDefinition, option
   const agentAdapters = normalizeAgentAdapters(definition.agentAdapters);
   const targets = normalizeRouteAgentTargets({ ...definition, agentAdapters });
   const primaryAgentAdapter = targets.primaryAgentAdapter;
+  const configuredPrimaryAdapter = configuredRouteAgentTarget(targets, targets.primaryAgentTarget)?.provider;
   const providers = [...new Set([...agentAdapters, ...targets.remoteAgentTargets.map(target => target.provider)])];
   const messageProcessingAgents = normalizeMessageProcessingAgentPolicies(definition.messageProcessingAgents, providers);
   const pipelinePreset = typeof definition.pipelinePreset === "string" && definition.pipelinePreset.trim()
@@ -1597,19 +1605,19 @@ export function normalizeGatewayDefinition(definition: GatewayDefinition, option
     : "";
   const codexCwd = normalizeCodexCwd(definition.codexCwd);
   const dshCwd = normalizeCodexCwd(definition.dshCwd);
-  const planAssistantSupported = primaryAgentAdapter
-    ? agentAdapterSupportsManagedTaskFeature(primaryAgentAdapter, "planAssistantSessions")
+  const planAssistantSupported = configuredPrimaryAdapter
+    ? agentAdapterSupportsManagedTaskFeature(configuredPrimaryAdapter, "planAssistantSessions")
     : false;
-  const memoryConsolidationSupported = primaryAgentAdapter
-    ? agentAdapterSupportsManagedTaskFeature(primaryAgentAdapter, "memoryConsolidationAgent")
+  const memoryConsolidationSupported = configuredPrimaryAdapter
+    ? agentAdapterSupportsManagedTaskFeature(configuredPrimaryAdapter, "memoryConsolidationAgent")
     : false;
-  const hooksSupported = primaryAgentAdapter
-    ? agentAdapterSupportsManagedTaskFeature(primaryAgentAdapter, "hooks")
+  const hooksSupported = configuredPrimaryAdapter
+    ? agentAdapterSupportsManagedTaskFeature(configuredPrimaryAdapter, "hooks")
     : false;
   const normalizedCodexPlanAssistantSessions = normalizeCodexPlanAssistantSessions(definition.codexPlanAssistantSessions)
     .map(session => ({ ...session, agentTargetId: session.agentTargetId ?? (definition.primaryAgentTarget === undefined ? targets.primaryAgentTarget : undefined) }))
     .filter((session) => {
-      const target = resolvePrimaryAgentTarget({ ...targets, primaryAgentTarget: session.agentTargetId ?? "" });
+      const target = configuredRouteAgentTarget(targets, session.agentTargetId ?? "");
       const adapter = planAssistantSessionAgentAdapter(session);
       if (!target || target.provider !== adapter) return false;
       if (target.binding) return true;
@@ -1674,6 +1682,7 @@ export function normalizeGatewayDefinition(definition: GatewayDefinition, option
     codexThreadId: isCodexTaskId(rawCodexThreadId) ? rawCodexThreadId : undefined,
     codexThreadName: definition.codexThreadName?.trim() || legacyCodexThreadName || undefined,
     remoteAgentTargets: targets.remoteAgentTargets,
+    disabledAgentTargets: targets.disabledAgentTargets,
     agentRecipients: normalizeAgentRecipients(definition.agentRecipients),
     primaryAgentTarget: targets.primaryAgentTarget,
     dshSessionId: normalizeDshSessionId(definition.dshSessionId),

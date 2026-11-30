@@ -9,6 +9,7 @@ import {
   listAntigravitySessions,
   listAntigravityWorkspaces,
   normalizeAntigravityWorkspace,
+  readAntigravitySession,
   readAntigravitySessions
 } from "./antigravitySessionStore.js";
 
@@ -97,6 +98,8 @@ test("conversations are read with their title, workspace and recency", () => {
     assert.equal(sessions[0]?.stepCount, 12);
     assert.deepEqual(sessions[0]?.workspaceUris, ["file:///C:/Work/ExampleProject"]);
     assert.equal(sessions[0]?.empty, false);
+    assert.equal(readAntigravitySession("conv-b", { databasePath, appDataDir: "antigravity" }).title, "Older conversation");
+    assert.throws(() => readAntigravitySession("conv-b", { databasePath, appDataDir: "agy" }), /not found/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -35,6 +35,7 @@ class PhoneScreenInstrumentation : Instrumentation() {
     private var relayToken: String? = null
     private var touchFixture = false
     private var appsFixture = false
+    private var referenceOnly = false
     private val phoneId = "rabi-phone-screenfixture"
 
     override fun onCreate(arguments: Bundle?) {
@@ -43,6 +44,7 @@ class PhoneScreenInstrumentation : Instrumentation() {
         relayToken = arguments?.getString("relay-token")
         touchFixture = arguments?.getString("touch-fixture") == "yes"
         appsFixture = arguments?.getString("apps-fixture") == "yes"
+        referenceOnly = arguments?.getString("reference-only") == "yes"
         start()
     }
 
@@ -114,6 +116,11 @@ class PhoneScreenInstrumentation : Instrumentation() {
             await { notice()?.extras?.getString(Notification.EXTRA_TITLE) == "手机屏幕共享已开启" }
             val fixture = startActivitySync(Intent(targetContext, PhoneScreenShareActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             runOnMainSync {
+                if (referenceOnly) {
+                    // Keep the reference fixture independent of the sharing page and its viewer notifications.
+                    fixture.window.insetsController?.hide(android.view.WindowInsets.Type.systemBars())
+                    fixture.setContentView(LinearLayout(fixture))
+                }
                 fixture.findViewById<android.widget.FrameLayout>(android.R.id.content).getChildAt(0).setBackgroundColor(Color.BLUE)
             }
             waitForIdleSync()
@@ -130,6 +137,24 @@ class PhoneScreenInstrumentation : Instrumentation() {
             }
             val baseline = call("screen.capture", label, JSONObject().put("maxWidth", 32)).getJSONObject("source")
             fun waitArgs(ms: Int) = JSONObject().put("source", baseline).put("waitMs", ms)
+            if (referenceOnly) {
+                val referenceMatch = call("screen.wait", label, waitArgs(1200).put("condition", "matches-reference"))
+                check(referenceMatch.getString("state") == "matched" && referenceMatch.has("capture")) { "Reference was not matched: ${referenceMatch.optString("state")}" }
+                runOnMainSync {
+                    fixture.findViewById<android.widget.FrameLayout>(android.R.id.content).getChildAt(0).setBackgroundColor(Color.RED)
+                }
+                await {
+                    val current = call("screen.capture", label, JSONObject().put("maxWidth", 32))
+                    val png = Base64.decode(current.getString("data"), Base64.DEFAULT)
+                    val bitmap = checkNotNull(BitmapFactory.decodeByteArray(png, 0, png.size))
+                    try { bitmap.getPixel(bitmap.width / 2, bitmap.height / 2) == Color.RED }
+                    finally { bitmap.recycle() }
+                }
+                val different = call("screen.wait", label, waitArgs(350).put("condition", "matches-reference"))
+                check(different.getString("state") == "not-matched" && !different.has("capture"))
+                report.putBoolean("referenceMatchChecked", true)
+                return
+            }
             val still = call("screen.wait", label, waitArgs(350))
             check(still.getString("state") == "unchanged" && !still.has("capture")) { "Unexpected static wait state: ${still.optString("state")}" }
             val changedWait = Executors.newSingleThreadExecutor()

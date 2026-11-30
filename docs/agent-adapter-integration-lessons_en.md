@@ -21,6 +21,24 @@ Four rules follow:
 
 Codex Desktop IPC is a verified, version-sensitive contract. It must fail closed, wake/load the exact owner by full ID, supply the current workspace for the turn, and have no alternate execution path.
 
+## Delivery review for existing bindings
+
+DSH used to read the full catalog twice on delivery. One native list of 1,438 sessions took 37.46 seconds, exceeding the Gateway's 30-second budget for Manager. A separate probe using the same owner's `session/list` ID selector returned one session in about 0.55 seconds. This measures the native lookup. End-to-end time also includes authorization, execution, and ledger writes. See the [delivery requirements for existing bindings](agent-adapter-standard-requirements_en.md#delivery-to-an-existing-binding).
+
+| Integration | Bound target and acceptance boundary |
+| --- | --- |
+| DSH | Look up the original session with `sessionIds` and verify the workspace. The owner confirms delivery through acceptance of `session/prompt`. |
+| Codex Desktop | Read owner storage by complete ID and send through the original Desktop task. Sidebar title and activity serve the UI. The first send to a blank task retains its title recovery flow. |
+| WorkBuddy and Antigravity | WorkBuddy reads the task row by ID and uses the original Desktop task. It locates connection descriptors through the host's file format and probes the matching session. Antigravity reads metadata by ID and supports focusing the session. |
+| DeviceAgent | Read by `agentId` and `sessionId`, verify the owner epoch and assignment, and confirm after the device claims the delivery. |
+| Voice Assistant | Manager reads its single owned session directly and uses the original delivery ID to recover the stored submission. A session change invalidates the old target identity. |
+| AstrBot | Use the complete ChatUI session ID. Authentication and sending share a deadline. Classify the ChatUI response as accepted, rejected, or interrupted. |
+| Grok Bot and DSBot | Preserve the original service instance, bot, and delivery ID. Grok can check its native default session directly. Other sessions require the catalog of their bot. Receipt handling only rechecks the account and configuration. DSBot checks the original delivery first. |
+| Peer and LAN Connector | Preserve the computer, instance, Agent, and session. The receiver validates and executes. The sender checks the original receipt. A legacy LAN task ID confirms queuing. |
+| Copilot CLI, Marvis, scripts, and webhooks | Report the process task, manual handoff, or standalone action using the acknowledgment that entry point supplies. |
+
+Regression evidence records the complete target, native lookup and submission counts, stage timings, and original receipt. Inject a slow catalog and a lost HTTP response at the normal entry point to test lookup latency and duplicate risk independently.
+
 ## Vocabulary
 
 | Term | Meaning | Example |

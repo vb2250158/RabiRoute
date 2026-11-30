@@ -50,7 +50,7 @@ RabiRoute 把 Agent 接到用户已有的一切：聊天消息、桌面操作、
 - Agent 适配器改动先读 `skills/create-rabiroute-agent-adapter/SKILL.md`；Rokid/CXR 改动先读 `skills/rokid-development/SKILL.md`，采用项目当前 CXR 技术路线。
 - 平台实现放 `src/plugins/`，按[宿主与插件边界](docs/host-plugin-boundaries.md)声明能力。路由、授权、共享账本和生命周期由宿主负责。平台兼容改动按原包独立构建、换版和验收。
 - 公共实现采用通用配置、契约与插件。私有业务、凭据和运行数据保存在经 git check-ignore 与跟踪状态确认的本地私有位置；公开代码、示例、日志和产物使用通用标识与脱敏值。
-- 按实际交付入口构建：兼容插件使用选包构建；纯 Web 用 `npm run webgui:build`；共享后端、宿主依赖或完整包变化用 `npm run build`。运行匹配测试，按 `skills/source-hot-patch-development/SKILL.md` 选择换版入口；必须切换应用进程时交给 Host。
+- 按变更边界发布。插件（含插件页面）使用选包构建与选版，Web 壳使用 `npm run webgui:build`。按 [热补丁发布流程](skills/source-hot-patch-development/SKILL.md) 核对契约、迁移与生效版本；需要切换进程时由对应生命周期拥有者执行。
 - 回读健康与目标行为。热补丁核对同一 Manager/PID 的代码版本和候选 hash，切换核对新 generation；页面核对根 HTML 及实际资源 hash。
 - 清理本次调用链的过期代码、配置、路由和资源。确需兼容时记录用户、迁移路径、退出条件及验证。
 

@@ -12,7 +12,7 @@ import { instanceIdentityResetAvailable } from "@rabiroute/host-api/manager/iden
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gatewayAdapterTypes, type GatewayDefinition, type GatewayConfigFile } from "@rabiroute/host-api/shared/gatewayConfigModel";
+import { gatewayAdapterTypes, hasBuiltinRabiLinkChat, type GatewayDefinition, type GatewayConfigFile } from "@rabiroute/host-api/shared/gatewayConfigModel";
 import { isAgentAdapterType } from "@rabiroute/host-api/shared/agentAdapterCapabilities";
 import { sanitizeConfigName } from "@rabiroute/host-api/shared/routeIdentity";
 import { routeFolderPath } from "@rabiroute/host-api/shared/routePaths";
@@ -28,6 +28,9 @@ import {
   type DiscoveredManagerEndpoint
 } from "@rabiroute/host-api/manager/managerLanDiscoveryConsumer";
 
+export type RouteAgentActivity = "working" | "idle" | "unconfigured" | "session_missing"
+  | "agent_unreachable" | "timeout" | "unsupported" | "error";
+
 export type RabiApiContext = {
   rootDir: string;
   routeRoot: string;
@@ -40,6 +43,7 @@ export type RabiApiContext = {
   hostAccountRelay?(): ReturnType<RabiGlobalConfigStore["read"]>["rabiLinkRelay"] | undefined;
   runtimes: () => Iterable<GatewayRuntime>;
   runtimeStatus: (runtime: GatewayRuntime) => Record<string, unknown>;
+  readRouteAgentActivity?: (definition: GatewayDefinition, signal?: AbortSignal) => Promise<RouteAgentActivity>;
   readConfig: () => GatewayConfigFile;
   writeConfig: (
     config: GatewayConfigFile,
@@ -272,14 +276,16 @@ function routeSummary(
   const running = Boolean(runtime.process);
   const messageAdapters = definition.messageAdapters ?? [definition.messageAdapterType ?? "napcat"];
   const messageAdaptersDisabled = definition.messageAdaptersDisabled ?? [];
-  const normalizedMessageAdapters = new Set(messageAdapters.map((type) => String(type).toLowerCase()));
-  const normalizedDisabledAdapters = new Set(messageAdaptersDisabled.map((type) => String(type).toLowerCase()));
   if (mobilePresentation) {
+    const chatAvailable = hasBuiltinRabiLinkChat(definition);
+    // Keep older mobile catalogs usable while the saved connector list remains unchanged.
+    const mobileAdapters = chatAvailable ? [...new Set([...messageAdapters, "rabilink"])] : messageAdapters;
+    const mobileDisabledAdapters = chatAvailable ? messageAdaptersDisabled.filter(type => type !== "rabilink") : messageAdaptersDisabled;
     const adapterStates = mobileAdapterStates({
       enabled,
       running,
-      messageAdapters,
-      messageAdaptersDisabled,
+      messageAdapters: mobileAdapters,
+      messageAdaptersDisabled: mobileDisabledAdapters,
       runtimeStatus
     });
     return {
@@ -290,14 +296,12 @@ function routeSummary(
       voiceCallProtocol: 1,
       enabled,
       running,
-      messageAdapters,
-      messageAdaptersDisabled,
+      messageAdapters: mobileAdapters,
+      messageAdaptersDisabled: mobileDisabledAdapters,
       agentRoleId: roleId,
       personaDisplayName: presentation?.displayName || roleId,
       personaSourceWorkerId: definition.agentRoleDeviceId || "",
-      chatAvailable: enabled
-        && normalizedMessageAdapters.has("rabilink")
-        && !normalizedDisabledAdapters.has("rabilink"),
+      chatAvailable,
       adapterStates,
       ...avatar
     };
@@ -1060,7 +1064,9 @@ export function createRabiApiOwner(ctx: RabiApiContext) {
         await ctx.syncRabiLinkRelay();
         const { provideModelServices: _savedOffering, modelScope: _savedScope, ...savedConnection } = config.rabiLinkRelay;
         if (JSON.stringify(previousConnection) !== JSON.stringify(savedConnection)) {
-          for (const runtime of ctx.runtimes()) if (gatewayAdapterTypes(runtime.definition).includes("rabilink")) runtime.needsRestart = true;
+          for (const runtime of ctx.runtimes()) {
+            if (hasBuiltinRabiLinkChat(runtime.definition) || gatewayAdapterTypes(runtime.definition).includes("rabilink")) runtime.needsRestart = true;
+          }
           ctx.syncRunningGateways();
         }
         return success({ code: 0, data: { ...config, rabiLinkRelay: publicRabiLinkRelayConfig(config.rabiLinkRelay) } });
@@ -1101,6 +1107,13 @@ export function createRabiApiOwner(ctx: RabiApiContext) {
     async agentOptions(request: http.IncomingMessage, url: URL, guid: string, routeId: string): Promise<ApiOperationResult> {
       if (!isSelfGuid(ctx, guid)) return remote(request, url, guid, routePath(guid, routeId, "agent-options"), { method: "GET" });
       try { const body = await localAgentOptions(ctx, routeId); return { status: body.code === 0 ? 200 : 404, body }; } catch (error) { return failed(error); }
+    },
+    async agentActivity(request: http.IncomingMessage, url: URL, guid: string, routeId: string, signal?: AbortSignal): Promise<ApiOperationResult> {
+      if (!isSelfGuid(ctx, guid)) return remote(request, url, guid, routePath(guid, routeId, "agent-activity"), { method: "GET", signal });
+      const route = findGateway(ctx.readConfig(), routeId);
+      if (!route) return { status: 404, body: { code: -1, errorCode: "ROUTE_NOT_FOUND", message: `Route not found: ${routeId}` } };
+      const status = await ctx.readRouteAgentActivity?.(route, signal).catch(() => "error" as const) ?? "unsupported";
+      return { ...success({ code: 0, data: { status } }), headers: { "cache-control": "no-store" } };
     },
     replies(request: http.IncomingMessage, url: URL, guid: string, routeId: string): ApiOperationResult | Promise<ApiOperationResult> {
       return isSelfGuid(ctx, guid) ? success(localRabiLinkReplies(ctx, routeId, url)) : remote(request, url, guid, routePath(guid, routeId, "rabilink-replies") + url.search, { method: "GET" });

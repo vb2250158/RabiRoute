@@ -71,21 +71,25 @@ async function documentDetail(context: Context, roleId: string) {
   return { roleId, document, personaConfig, revision, configurationRevision };
 }
 
-function hasRoleReference(value: unknown, roleId: string): boolean {
+function hasRoleReference(value: unknown, roleId: string, connectionIds: ReadonlySet<string>): boolean {
   if (!value || typeof value !== "object") return false;
   return Object.entries(value).some(([key, item]) =>
     (["roleId", "personaId", "agentRoleId", "targetRoleId", "targetPersonaId"].includes(key) && item === roleId)
-    || hasRoleReference(item, roleId));
+    || (["gatewayId", "routeId"].includes(key) && typeof item === "string" && connectionIds.has(item))
+    || (key === "sourceRouteIds" && Array.isArray(item) && item.some(id => connectionIds.has(id)))
+    || hasRoleReference(item, roleId, connectionIds));
 }
 
 async function roleReferences(context: Context, roleId: string): Promise<string[]> {
   context.assertCatalogReady();
-  const references = context.routes().filter(route => !route.agentRoleDeviceId && route.agentRoleId === roleId)
+  const routes = context.routes().filter(route => !route.agentRoleDeviceId && route.agentRoleId === roleId);
+  const connectionIds = new Set(routes.filter(route => route.roleConnection).map(route => route.id));
+  const references = routes.filter(route => !route.roleConnection)
     .map(route => `路由：${route.routeName || route.name || route.id} (${route.id})`);
   const entries = await context.step(() => fs.readdir(context.rolesRoot, { withFileTypes: true }));
   for (const entry of entries) {
     if (!entry.isDirectory() || entry.name === roleId || !sanitizeRoleId(entry.name)) continue;
-    if (hasRoleReference(await context.step(() => optionalJson(path.join(roleFolderPath(context.rolesRoot, entry.name), "personaConfig.json"), personaReadSettings.configBytes)), roleId)) {
+    if (hasRoleReference(await context.step(() => optionalJson(path.join(roleFolderPath(context.rolesRoot, entry.name), "personaConfig.json"), personaReadSettings.configBytes)), roleId, connectionIds)) {
       references.push(`角色自动化：${entry.name}`);
     }
   }

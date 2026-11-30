@@ -11,8 +11,11 @@ The assistant uses `assistant_canvas` to maintain one updateable 16:9 surface. U
 | WebGUI | Temporary charts appear in the reply; persistent charts float independently with drag, enlarge and close controls. |
 | Desktop | The chart window docks above captions and follows them. Undocking permits independent movement and resizing; it can dock again. |
 | AIUI glasses | A monochrome central surface keeps concise captions below it, without a chat composer. |
+| Android voice assistant | Drawings arrive with the assistant reply over RabiLink. Temporary drawings appear in the reply and persistent drawings stay at the top of the conversation. Both can be enlarged. Closing the persistent drawing leaves it in the original reply. |
 
 The shared SDK owns document validation, drawing and lifetime. Hosts own their existing message stores and windows. Web/Rabi snapshots use the existing encrypted conversation records. AIUI stores persistent state within the current configuration scope. Desktop placement is presentation state only.
+
+Android receives the active `canvas` and per-reply snapshots through the existing `GET /api/voice-assistant/messages?view=mobile` request and draws them with the shared SDK. Closing the persistent canvas uses the assistant command endpoint with the current session ID and canvas revision.
 
 Documents use a logical `960×540` coordinate space with proportional scaling. Each node provides `kind,x,y,width,height`. Prefer text of at least 24 logical pixels. Charts use `chartType,labels,series:[{name,values}]`; missing data is `null`. Pie charts require one nonnegative series with a positive total. `title,description,sources:[{label,url}]` describe the basis and provenance. Sources are displayed links, never automatically fetched.
 

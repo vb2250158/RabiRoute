@@ -54,7 +54,7 @@ export function encodeComputerPeerSource(sourceId: string, label?: string): stri
 }
 
 export function rabiLinkPeerComputerSource(request: IncomingMessage, generation: string, scope: string):
-  { sourceId: string; sourceLabel: string } | undefined {
+  { sourceId: string; sourceLabel: string; sourceName?: string; peerDeviceId?: string } | undefined {
   hasAuthenticatedConnectionRequest(request);
   const hop = validateInternalManagerHop(request, { generation, scope });
   if (!hop || hop.deviceId.startsWith('$')) return undefined;
@@ -62,5 +62,6 @@ export function rabiLinkPeerComputerSource(request: IncomingMessage, generation:
   const actor = typeof raw === 'string' && raw.length <= 492 ? /^([a-f0-9]{64})\.([A-Za-z0-9_-]*)$/.exec(raw) : null;
   if (!actor) return { sourceId: 'peer:' + hop.deviceId, sourceLabel: hop.deviceId };
   const title = Buffer.from(actor[2]!, 'base64url').toString('utf8').replace(/[\x00-\x1f\x7f]/g, '').trim();
-  return { sourceId: JSON.stringify(['peer', hop.deviceId, actor[1]]), sourceLabel: title || hop.deviceId };
+  return { sourceId: JSON.stringify(['peer', hop.deviceId, actor[1]]), sourceLabel: title || hop.deviceId, peerDeviceId: hop.deviceId,
+    ...(title ? { sourceName: title } : {}) };
 }

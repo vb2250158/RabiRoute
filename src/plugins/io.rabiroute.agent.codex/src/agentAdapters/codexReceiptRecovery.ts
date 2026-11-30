@@ -1,5 +1,5 @@
 import {readRolloutUserMessages} from '../agentRequests/rolloutReceipt.js';
-import {readCodexDesktopThread} from '../codexDesktopBridge.js';
+import {readCodexDesktopOwnerThread} from '../codexDesktopBridge.js';
 import {recoverAgentResponseDelivery} from '@rabiroute/host-api/agentRequests/deliveryRecovery';
 import {agentDeliveryPromptHash,type AgentRequestStore} from '@rabiroute/host-api/agentRequests/store';
 export async function recoverAgentResponseDeliveryFromRollout(
@@ -9,7 +9,7 @@ export async function recoverAgentResponseDeliveryFromRollout(
 ): Promise<Awaited<ReturnType<typeof recoverAgentResponseDelivery>>> {
   const initial = await recoverAgentResponseDelivery(store, threadId, deliveryId, () => []);
   if (initial.status !== "delivery_unconfirmed") return initial;
-  const thread = readCodexDesktopThread(threadId);
+  const thread = readCodexDesktopOwnerThread(threadId);
   if (!thread?.rolloutPath) return { ...initial, status: "receipt_source_missing" };
   const evidenceHash = initial.inReplyToRequestId
     ? store.get(initial.inReplyToRequestId)?.pendingResponseEvidence?.promptHash : undefined;

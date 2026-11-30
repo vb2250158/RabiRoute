@@ -1041,6 +1041,7 @@ export const englishCatalog: Record<string, string> = {
   "已验证": "Verified",
   "导航": "Navigation",
   "本机服务": "Local services",
+  "互联服务": "Connected services",
   "正在保存": "Saving",
   "保存失败，重试": "Retry failed save",
   "确定": "Confirm",

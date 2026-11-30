@@ -13,7 +13,8 @@ export async function runCli(args, dependencies = {}) {
       commands: ['categories', 'list --category <id>', 'search <query> [--category <id>]',
         'describe <operation> [--view input|result|full]', 'call <operation> [--input-file <json> | --input-json <json> | --input-stdin]'],
       invocation: 'node apps/rabi-agent/rabi-cli.mjs <command>',
-      remote: '--config <private-connection.json> --agent-type <type> --id <sessionId>',
+      agent: '--agent-type <type> --id <sessionId>',
+      remote: '--config <private-connection.json>',
       request: '--request-id <original-request> --idempotency-key <original-key> --if-match <revision>',
       output: '--output <new-file>; WebSocket uses --frames-stdin with JSONL frames.'
     } };
@@ -32,7 +33,7 @@ export async function runCli(args, dependencies = {}) {
     const endpointSession = createHostEndpointSession({ hostExecutable: process.env.RABIROUTE_HOST_EXE });
     const endpoint = await endpointSession.ensure({ diagnostic: true });
     client = createManagerClient({ managerUrl: endpoint.managerUrl, endpointSession, localHost: true,
-      callHistory: { source: 'cli' } });
+      agentType: option('--agent-type'), sessionId: option('--id'), callHistory: { source: 'cli' } });
   }
   const redact = value => {
     if (!protectedCredential) return value;

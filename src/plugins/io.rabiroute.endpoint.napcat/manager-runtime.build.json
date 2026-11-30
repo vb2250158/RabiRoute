@@ -93,7 +93,7 @@
       "source": "src/plugins/io.rabiroute.endpoint.napcat/src/manager/napcatApiCatalog.ts"
     },
     {
-      "name": "createNapcatApiOperations",
+      "name": "iterateNapcatApiOperations",
       "source": "src/plugins/io.rabiroute.endpoint.napcat/src/manager/napcatApiOperations.ts"
     },
     {
@@ -109,7 +109,7 @@
       "source": "src/plugins/io.rabiroute.endpoint.napcat/src/messageEndpoints/napcatManager.ts"
     },
     {
-      "name": "createNapcatWebuiApiOperations",
+      "name": "iterateNapcatWebuiApiOperations",
       "source": "src/plugins/io.rabiroute.endpoint.napcat/src/manager/napcatWebuiApiOperations.ts"
     },
     {

@@ -97,14 +97,22 @@ test("legacy native desktop reports screen wait unavailable before observation a
   }
 });
 
-test("a control intent cancelled during Qt startup never reaches the native command pipe", async () => {
-  let ready, sends = 0, cancelled = false;
-  const client = new NativeComputerClient({ launch: () => { sends++; return childFixture(); } });
-  client.qt = { start: () => new Promise(resolve => { ready = resolve; }), close: async () => {} };
-  const pending = client.request("control.begin", { controlSessionId: "old" }, { beforeSend: () => { if (cancelled) throw Object.assign(new Error("Original owner ended"), { code: "COMPUTER_SOURCE_CLOSED" }); } });
-  cancelled = true; ready();
+test("a control intent cancelled during native capability checks never enters control", async () => {
+  const capabilities = Promise.withResolvers();
+  const calls = [];
+  const child = childFixture((line, current) => {
+    const request = JSON.parse(line);
+    calls.push(request.action);
+    void capabilities.promise.then(() => current.stdout.write(JSON.stringify({ id: request.id, result: { inputBatchVersion: 2 } }) + "\n"));
+  });
+  const client = new NativeComputerClient({ launch: () => child });
+  let cancelled = false;
+  const pending = client.request("control.begin", { controlSessionId: "old", inputMode: "shared" }, {
+    beforeSend: () => { if (cancelled) throw Object.assign(new Error("Original owner ended"), { code: "COMPUTER_SOURCE_CLOSED" }); }
+  });
+  cancelled = true; capabilities.resolve();
   await assert.rejects(pending, error => error.code === "COMPUTER_SOURCE_CLOSED");
-  assert.equal(sends, 0);
+  assert.deepEqual(calls, ["capabilities"]);
   await client.close();
 });
 
@@ -361,7 +369,7 @@ test("view metadata that does not change native coordinates needs no imageView c
 });
 
 
-test("Qt render failure preserves native-active control and reports its presentation warning", async () => {
+test("Qt render failure is diagnosed asynchronously after native admission", async () => {
   const child = childFixture((line, current) => {
     const input = JSON.parse(line);
     const result = input.action === "control.begin"
@@ -375,11 +383,13 @@ test("Qt render failure preserves native-active control and reports its presenta
   const context = { sourceId: "fixture-source" };
   const input = { action: "control.begin", requestId: "qt-render-original" };
   try {
+    await native.preparePresentation();
+    const diagnostic = new Promise(resolve => native.once("diagnostic", resolve));
     const result = await owner.execute(input, context);
     assert.equal(result.state, "active");
     assert.equal(result.presentation.hotkey.registered, true);
     assert.equal(Object.hasOwn(result.presentation, "visible"), false);
-    assert.equal(result.presentation.presentationWarning.code, "COMPUTER_QT_UNAVAILABLE");
+    assert.equal((await diagnostic).code, "COMPUTER_QT_UNAVAILABLE");
     assert.equal((await owner.execute({ action: "input.status", requestId: input.requestId }, context)).state, "active");
   } finally { await owner.stop(); }
 });
@@ -410,20 +420,21 @@ test("annotation render failure still reports its own failed drawing confirmatio
   finally { await native.close(); }
 });
 
-test("closing a native owner during Qt confirmation cannot return an active control result", async () => {
-  let rejectShown, markShown;
-  const entered = new Promise(resolve => { markShown = resolve; });
+test("a cold Qt process never delays the native prompt or control admission", async () => {
+  const startup = Promise.withResolvers();
+  let renderer;
   const child = childFixture((line, current) => {
     const input = JSON.parse(line);
-    setImmediate(() => current.stdout.write(JSON.stringify({ id: input.id, result: { state: "active", renderRevision: 9 } }) + "\n"));
+    renderer = input.controlRenderer;
+    setImmediate(() => current.stdout.write(JSON.stringify({ id: input.id, result: { state: "active", visible: true } }) + "\n"));
   });
   const native = new NativeComputerClient({ launch: () => child });
-  native.qt = { start: async () => {}, shown: () => { markShown(); return new Promise((_resolve, reject) => { rejectShown = reject; }); }, close: async () => { rejectShown?.(new Error("fixture owner closed")); } };
-  const pending = native.request("control.begin", { controlSessionId: "original-control" });
-  const rejected = assert.rejects(pending, /owner closed/);
-  await entered;
-  await native.close();
-  await rejected;
+  native.qt = { start: () => startup.promise, close: async () => {} };
+  try {
+    const result = await native.request("control.begin", { controlSessionId: "original-control" });
+    assert.equal(renderer, "native");
+    assert.deepEqual(result, { state: "active", visible: true });
+  } finally { startup.resolve(); await native.close(); }
 });
 
 
@@ -444,13 +455,15 @@ for (const acknowledgement of ["success", "failure"]) {
     }, close: async () => {} };
     const owner = new ComputerControlService({ native, instanceId: "fixture-computer" });
     try {
+      await native.preparePresentation();
       const pending = owner.execute({ action: "control.begin", requestId: "ended-before-qt-" + acknowledgement }, { sourceId: "fixture-source" });
       await entered;
+      const accepted = await pending;
+      assert.equal(accepted.state, "active");
       child.stdout.write(JSON.stringify({ event: "control-ended", data: { controlSessionId: begin.controlSessionId, reason: "fixture-user-exit" } }) + "\n");
       assert.equal(owner.controlStatus(begin.controlSessionId).state, "ended");
       finishShown();
-      const result = await pending;
-      assert.equal(result.state, "ended");
+      await new Promise(resolve => setImmediate(resolve));
       assert.equal(owner.controlStatus(begin.controlSessionId).state, "ended");
     } finally { await owner.stop(); }
   });

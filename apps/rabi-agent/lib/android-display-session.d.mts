@@ -11,6 +11,7 @@ export class AndroidDisplaySession {
   get gamepadSupported(): boolean;
   get gamepadConnected(): boolean;
   get display(): AndroidDisplayGeometry;
+  get frameSequence(): number;
   capture(options?: { after?: number; timeoutMs?: number; signal?: AbortSignal }): Promise<AndroidDisplayFrame>;
   openApp(component: string, options?: { signal?: AbortSignal }): Promise<void>;
   listApps(options?: { signal?: AbortSignal }): Promise<{ appId: string; packageName: string; name: string }[]>;

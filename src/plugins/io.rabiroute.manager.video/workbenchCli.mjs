@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { watch } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9,12 +10,19 @@ const modelId = /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$/;
 const copyEnvironment = /^(PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|PATHEXT|USERPROFILE|HOME|APPDATA|LOCALAPPDATA|CODEX_HOME|CODEBUDDY_CONFIG_DIR|CODEBUDDY_API_KEY|OPENAI_API_KEY|HTTPS?_PROXY|NO_PROXY)$/i;
 const networkEnvironment = /^(CODEBUDDY_API_KEY|OPENAI_API_KEY|HTTPS?_PROXY|NO_PROXY)$/i;
 const desktopEnvironment = /^(APPDATA|COMSPEC|HOMEDRIVE|HOMEPATH|HOME|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|SYSTEMDRIVE|SYSTEMROOT|TEMP|TMP|USERDOMAIN|USERNAME|USERPROFILE|WINDIR)$/i;
+const catalogFreshMs = 5 * 60_000;
+const catalogRetentionMs = 24 * 60 * 60_000;
+const catalogRetryMs = 30_000;
+const catalogCacheMaxBytes = 256 * 1024;
+const catalogChangeDebounceMs = 300;
 
 const providers = {
   workbuddy: { label: "WorkBuddy CLI", installUrl: "https://www.codebuddy.cn/docs/cli/installation" },
   codex: { label: "Codex CLI", installUrl: "https://learn.chatgpt.com/docs/codex/cli" },
 };
 const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+const codexModelsFile = () => path.join(codexHome(), "models_cache.json");
+const workbuddyNpmRoot = () => process.env.APPDATA && path.join(process.env.APPDATA, "npm", "node_modules", "@tencent-ai", "codebuddy-code");
 
 export function cliImageModelId(provider, model) { return `cli:${provider}:${model}`; }
 
@@ -68,9 +76,9 @@ async function installedFile(candidates) {
 }
 
 async function npmWorkbuddy() {
-  if (!process.env.APPDATA) return;
+  const folder = workbuddyNpmRoot();
+  if (!folder) return;
   const name = "@tencent-ai/codebuddy-code";
-  const folder = path.join(process.env.APPDATA,"npm","node_modules",name);
   try {
     const manifest = path.join(folder,"package.json");
     if ((await fs.stat(manifest)).size > 256 * 1024) return;
@@ -89,27 +97,67 @@ function executablePaths(name, windows) {
   return search.map(root => path.join(root, windows ? `${name}.exe` : name));
 }
 
+function codexExecutablePaths() {
+  const windows = process.platform === "win32";
+  const arch = process.arch === "arm64" ? "arm64" : "x64";
+  const target = arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+  const vendor = `node_modules/@openai/codex-win32-${arch}/vendor/${target}/bin/codex.exe`;
+  const npmRoot = process.env.APPDATA && path.join(process.env.APPDATA, "npm", "node_modules", "@openai", "codex");
+  return [
+    ...executablePaths("codex", windows),
+    windows && npmRoot && path.join(npmRoot, vendor),
+    windows && npmRoot && path.join(npmRoot, "vendor", target, "bin", "codex.exe"),
+  ];
+}
+
+function workbuddyLauncherPaths() {
+  return [
+    process.platform === "win32" && process.env.ProgramFiles && path.join(process.env.ProgramFiles, "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy"),
+    process.platform === "darwin" && "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
+  ];
+}
+
 export async function discoverLocalCli(id) {
   const windows = process.platform === "win32";
   if (id === "codex") {
-    const arch = process.arch === "arm64" ? "arm64" : "x64";
-    const target = arch === "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
-    const vendor = `node_modules/@openai/codex-win32-${arch}/vendor/${target}/bin/codex.exe`;
-    const npmRoot = process.env.APPDATA && path.join(process.env.APPDATA, "npm", "node_modules", "@openai", "codex");
-    const executable = await installedFile([
-      ...executablePaths("codex", windows),
-      windows && npmRoot && path.join(npmRoot, vendor),
-      windows && npmRoot && path.join(npmRoot, "vendor", target, "bin", "codex.exe"),
-    ]);
+    const executable = await installedFile(codexExecutablePaths());
     return executable && { executable, prefix: [] };
   }
   const executable = await installedFile(executablePaths("codebuddy", windows));
   if (executable) return { executable, prefix: [] };
-  const launcher = await installedFile([
-    windows && process.env.ProgramFiles && path.join(process.env.ProgramFiles, "WorkBuddy", "resources", "app.asar.unpacked", "cli", "bin", "codebuddy"),
-    process.platform === "darwin" && "/Applications/WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli/bin/codebuddy",
-  ]);
+  const launcher = await installedFile(workbuddyLauncherPaths());
   return launcher ? { executable: process.execPath, prefix: [launcher], bundled: true } : windows ? npmWorkbuddy() : undefined;
+}
+
+function watchCatalogFiles(changed) {
+  const windows = process.platform === "win32";
+  const normalized = name => windows ? name.toLowerCase() : name;
+  const launchers = workbuddyLauncherPaths().filter(Boolean);
+  const workbuddy = [...executablePaths("codebuddy", windows), ...launchers];
+  const workbuddyNpm = workbuddyNpmRoot();
+  const files = [codexModelsFile(), ...codexExecutablePaths(), ...workbuddy,
+    ...launchers.flatMap(file => [path.dirname(file), path.dirname(path.dirname(file))]
+      .map(root => path.join(root, "product.json"))),
+    workbuddyNpm && path.join(workbuddyNpm, "package.json")];
+  const directories = new Map();
+  for (const file of files) {
+    if (!file || !path.isAbsolute(file) || file.startsWith("\\\\")) continue;
+    const directory = path.dirname(file);
+    const key = normalized(directory);
+    if (!directories.has(key)) directories.set(key, { directory, names: new Set() });
+    directories.get(key).names.add(normalized(path.basename(file)));
+  }
+  const watchers = [];
+  for (const { directory, names } of directories.values()) {
+    try {
+      const watcher = watch(directory, { persistent: false }, (_event, name) => {
+        if (!name || names.has(normalized(name))) changed();
+      });
+      watcher.on("error", () => watcher.close());
+      watchers.push(watcher);
+    } catch { /* Missing or unsupported directories fall back to demand-driven checks. */ }
+  }
+  return () => watchers.forEach(watcher => watcher.close());
 }
 
 function cliEnvironment(id, command, detection = false) {
@@ -138,9 +186,8 @@ export async function workbuddyChatModels(command, help, readCatalog) {
 }
 
 async function codexModels() {
-  const home = codexHome();
   try {
-    const file = path.join(home, "models_cache.json");
+    const file = codexModelsFile();
     if ((await fs.stat(file)).size > 8 * 1024 * 1024) return [];
     const { models } = JSON.parse(await fs.readFile(file, "utf8"));
     return (Array.isArray(models) ? models : []).filter(model => model?.visibility === "list" && typeof model.slug === "string" && modelId.test(model.slug))
@@ -187,24 +234,112 @@ async function inspectCli(id, validateExecutable, readWorkBuddyCatalog) {
   return { provider, command };
 }
 
-export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCatalog, workBuddyDesktopAuth } = {}) {
-  let pending, scanning = false;
-  const load = refresh => {
-    if (pending && (scanning || !refresh)) return pending;
-    scanning = true;
-    pending = Promise.all(Object.keys(providers).map(id => inspectCli(id, validateExecutable, readWorkBuddyCatalog))).finally(() => { scanning = false; });
-    pending.catch(() => { pending = undefined; });
+async function readCatalogCache(file, scope) {
+  if (!file) return undefined;
+  try {
+    if ((await fs.stat(file)).size > catalogCacheMaxBytes) return undefined;
+    const cache = JSON.parse(await fs.readFile(file, "utf8"));
+    if (cache.scope !== scope || !Number.isFinite(cache.checkedAt) || !Array.isArray(cache.providers)) return undefined;
+    const validModels = rows => Array.isArray(rows) && rows.every(row =>
+      row && typeof row.id === "string" && typeof row.label === "string");
+    const rows = cache.providers.filter(row => row && Object.hasOwn(providers, row.id) &&
+      typeof row.installed === "boolean" && typeof row.ready === "boolean" &&
+      validModels(row.models) && validModels(row.imageModels));
+    const providerCount = Object.keys(providers).length;
+    if (rows.length !== providerCount || new Set(rows.map(row => row.id)).size !== providerCount) return undefined;
+    return { checkedAt: cache.checkedAt, providers: rows.map(row => ({
+      id: row.id, ...providers[row.id], installed: row.installed, ready: row.ready,
+      models: row.models.map(({ id, label }) => ({ id, label })),
+      imageModels: row.imageModels.map(({ id, label }) => ({ id, label })),
+    })) };
+  } catch { return undefined; }
+}
+
+export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCatalog, workBuddyDesktopAuth, cacheFile, cacheScope, writeCache,
+  watchChanges = false, onChanged } = {}) {
+  let pending, diskRead, snapshot, inspected, desktopInventory, retryAt = 0;
+  let stopWatching, changeTimer, invalidated = false, closed = false;
+  const age = value => {
+    const now = Date.now();
+    return value && value.checkedAt <= now ? now - value.checkedAt : Infinity;
+  };
+  const scan = () => {
+    if (pending) return pending;
+    invalidated = false;
+    pending = Promise.all(Object.keys(providers).map(id => inspectCli(id, validateExecutable, readWorkBuddyCatalog)))
+      .then(async items => {
+        inspected = items;
+        const previous = snapshot;
+        const result = snapshot = { checkedAt: Date.now(), providers: items.map(item => item.provider) };
+        if (!closed) {
+          await writeCache?.(cacheFile, { scope: cacheScope, ...result }).catch(() => {});
+          if (!closed && previous && JSON.stringify(previous.providers) !== JSON.stringify(result.providers)) onChanged?.();
+        }
+        return items;
+      }).catch(error => {
+        retryAt = Date.now() + catalogRetryMs;
+        throw error;
+      }).finally(() => {
+        pending = undefined;
+        if (invalidated) scheduleChange();
+      });
     return pending;
+  };
+  const scheduleChange = () => {
+    if (closed || pending) return;
+    clearTimeout(changeTimer);
+    changeTimer = setTimeout(() => {
+      changeTimer = undefined;
+      if (invalidated) void scan().catch(() => {});
+    }, catalogChangeDebounceMs);
+    changeTimer.unref();
+  };
+  const observe = () => {
+    if (watchChanges && !stopWatching && !closed) stopWatching = watchCatalogFiles(() => {
+      invalidated = true;
+      scheduleChange();
+    });
+  };
+  // Execution uses live inspection and never reads executable information from disk.
+  const load = () => {
+    observe();
+    return pending ?? (inspected && !invalidated && age(snapshot) < catalogFreshMs ? inspected : scan());
+  };
+  const listWithDesktopModels = async inventory => {
+    const cli = await workBuddyDesktopAuth?.().catch(() => undefined);
+    if (!cli) return { providers: inventory };
+    const models = await readWorkBuddyCatalog({ cli }).catch(() => []);
+    return { providers: inventory.map(provider => provider.id === "workbuddy" && models.length
+      ? { ...provider, ready: true, models: [...new Map([...provider.models, ...models].map(model => [model.id, model])).values()] }
+      : provider) };
+  };
+  const listSnapshot = inventory => {
+    if (desktopInventory?.inventory !== inventory) {
+      desktopInventory = { inventory, result: listWithDesktopModels(inventory) };
+    }
+    return desktopInventory.result;
   };
   return {
     async list(refresh = false) {
-      const inventory = (await load(refresh)).map(item => item.provider);
-      const cli = await workBuddyDesktopAuth?.().catch(() => undefined);
-      if (!cli) return { providers: inventory };
-      const models = await readWorkBuddyCatalog({ cli }).catch(() => []);
-      return { providers: inventory.map(provider => provider.id === "workbuddy" && models.length
-        ? { ...provider, ready: true, models: [...new Map([...provider.models, ...models].map(model => [model.id, model])).values()] }
-        : provider) };
+      observe();
+      if (!refresh) {
+        if (!snapshot) {
+          const saved = await (diskRead ??= readCatalogCache(cacheFile, cacheScope));
+          snapshot ??= saved;
+        }
+        const cached = snapshot;
+        if (age(cached) < catalogRetentionMs) {
+          if (age(cached) >= catalogFreshMs && Date.now() >= retryAt) void scan().catch(() => {});
+          return listSnapshot(cached.providers);
+        }
+      }
+      await scan();
+      return listSnapshot(snapshot.providers);
+    },
+    close() {
+      closed = true;
+      clearTimeout(changeTimer);
+      stopWatching?.();
     },
     async imageModel(id) {
       for (const { provider, command } of await load()) {

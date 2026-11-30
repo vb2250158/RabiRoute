@@ -5,10 +5,15 @@ import { createHash } from "node:crypto";
 import ts from "typescript";
 import { getTimeoutMs } from "./timeout-settings.mjs";
 import { captureAutomaticInputs, automaticInputsUnchanged, writeAutomaticSnapshot } from "./automatic-update-inputs.mjs";
+import { equivalentAutomaticConfiguration } from "./automatic-configuration-compatibility.mjs";
 import { webPatchInputs, isWebPatchInput } from "./web-patch-inputs.mjs";
 
 const managerDiscoveryInputs = ["scripts/lib/discover-manager-url.mjs", "scripts/lib/windows-host-discovery.mjs", "scripts/lib/timeout-settings.mjs"];
-export const automaticWebInputs = [...webPatchInputs, "src", "tsconfig.json", ...managerDiscoveryInputs];
+const viteRuntimeInputs = ["scripts/lib/plugin-web-runtime.mjs", "plugins/contracts/plugin-sdk/web-builder.mjs",
+  "plugins/contracts/plugin-sdk/web-runtime.mjs", "plugins/contracts/plugin-sdk/web-runtime.d.mts"];
+const sharedWebSources = ["apps/rabi-agent/lib", "packages/assistant-runtime/src", "packages/desktop-voice-service/src"];
+const shellWebInputs = webPatchInputs.filter(input => input !== "scripts/sync-plugin-web-bundles.mjs");
+export const automaticWebInputs = [...shellWebInputs, "src", "tsconfig.json", ...managerDiscoveryInputs, ...viteRuntimeInputs, ...sharedWebSources];
 
 function extractVueScript(text) {
   return [...text.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)]
@@ -18,7 +23,9 @@ function extractVueScript(text) {
 
 export async function captureAutomaticWebInputs(root) {
   const snapshot = await captureAutomaticInputs(root, automaticWebInputs);
-  const relevant = new Set([...snapshot.files.keys()].filter(isWebPatchInput));
+  const isShellInput = relative => isWebPatchInput(relative) && !relative.startsWith("src/plugins/")
+    && !/\.test\.[cm]?[jt]sx?$/.test(relative);
+  const relevant = new Set([...snapshot.files.keys()].filter(isShellInput));
   const configurationPath = path.join(root, "ribiwebgui/tsconfig.json");
   const configurationText = snapshot.files.get("ribiwebgui/tsconfig.json");
   const raw = configurationText ? ts.parseConfigFileTextToJson(configurationPath, configurationText.toString()).config : {};
@@ -33,7 +40,7 @@ export async function captureAutomaticWebInputs(root) {
   const queue = [...relevant];
   for (const filename of configuration.fileNames) {
     const relative = path.relative(root, filename).replaceAll("\\", "/");
-    if (snapshot.files.has(relative) && !relevant.has(relative)) { relevant.add(relative); queue.push(relative); }
+    if (isShellInput(relative) && snapshot.files.has(relative) && !relevant.has(relative)) { relevant.add(relative); queue.push(relative); }
   }
   while (queue.length) {
     const relative = queue.pop();
@@ -47,12 +54,17 @@ export async function captureAutomaticWebInputs(root) {
       const resolved = ts.resolveModuleName(imported.fileName, path.join(root, relative), configuration.options, host).resolvedModule?.resolvedFileName;
       if (!resolved) continue;
       const dependency = path.relative(root, resolved).replaceAll("\\", "/");
-      if (!snapshot.files.has(dependency) || relevant.has(dependency)) continue;
-      relevant.add(dependency);
-      queue.push(dependency);
+      const runtime = dependency.replace(/\.d\.([cm]?)ts$/, ".$1js");
+      for (const file of new Set([dependency, runtime])) {
+        if (!snapshot.files.has(file) || relevant.has(file)) continue;
+        relevant.add(file);
+        queue.push(file);
+      }
     }
   }
-  for (const filename of ["tsconfig.json", ...managerDiscoveryInputs]) if (snapshot.files.has(filename)) relevant.add(filename);
+  for (const filename of ["tsconfig.json", ...managerDiscoveryInputs, ...viteRuntimeInputs]) {
+    if (snapshot.files.has(filename)) relevant.add(filename);
+  }
   const inventory = [...relevant].sort().map(filename => [filename, createHash("sha256").update(snapshot.files.get(filename)).digest("hex")]);
   return { ...snapshot, webDigest: createHash("sha256").update(JSON.stringify(inventory)).digest("hex") };
 }
@@ -111,13 +123,27 @@ async function runNode(root, arguments_, signal) {
 export async function buildIsolatedWebUpdate({ sourceRoot, packageRoot, workRoot, expectedInputDigest, signal, run = runNode }) {
   const snapshot = await captureAutomaticWebInputs(sourceRoot);
   if (expectedInputDigest && snapshot.webDigest !== expectedInputDigest) return { state: "superseded" };
+  signal?.throwIfAborted();
+  const installedManifests = new Map();
   for (const name of ["package.json", "package-lock.json"]) {
-    const baseline = await fs.readFile(path.join(packageRoot, name)).catch(error => {
+    const baseline = await fs.readFile(path.join(packageRoot, name), { signal }).catch(error => {
+      signal?.throwIfAborted();
       if (error.code === "ENOENT") return undefined;
       throw error;
     });
     const current = snapshot.files.get(name);
-    if (baseline?.toString() !== current?.toString()) return { state: "requires_switch", reasons: [{ file: name, reason: "Web dependencies differ from the installed backend baseline." }] };
+    if ((!baseline && !current) || (baseline && current && baseline.equals(current))) continue;
+    if (baseline && current) {
+      try {
+        if (equivalentAutomaticConfiguration(name, baseline, current)) {
+          installedManifests.set(name, baseline);
+          continue;
+        }
+      } catch {
+        // Malformed or incompatible input leaves the existing Web revision active.
+      }
+    }
+    return { state: "requires_switch", reasons: [{ file: name, reason: "Web package configuration differs from the installed backend baseline." }] };
   }
   signal?.throwIfAborted();
   await fs.mkdir(workRoot, { recursive: true });
@@ -127,6 +153,9 @@ export async function buildIsolatedWebUpdate({ sourceRoot, packageRoot, workRoot
   let success = false, retirementUnconfirmed = false;
   try {
     await writeAutomaticSnapshot(root, snapshot);
+    // Keep the candidate on the installed backend fingerprint and preserve its
+    // patch history. Supersession still checks the original source snapshot.
+    for (const [name, bytes] of installedManifests) await fs.writeFile(path.join(root, name), bytes);
     await fs.cp(path.join(packageRoot, "dist"), path.join(root, "dist"), {
       recursive: true,
       filter: async filename => {
@@ -139,8 +168,7 @@ export async function buildIsolatedWebUpdate({ sourceRoot, packageRoot, workRoot
     await fs.symlink(await fs.realpath(path.join(sourceRoot, "node_modules")), path.join(root, "node_modules"), "junction");
     for (const arguments_ of [
       ["node_modules/vue-tsc/bin/vue-tsc.js", "-p", "ribiwebgui/tsconfig.json", "--noEmit"],
-      ["node_modules/vite/bin/vite.js", "build", "--config", "ribiwebgui/vite.config.ts"],
-      ["scripts/sync-plugin-web-bundles.mjs"]
+      ["node_modules/vite/bin/vite.js", "build", "--config", "ribiwebgui/vite.config.ts"]
     ]) {
       signal?.throwIfAborted();
       await run(root, arguments_, signal);

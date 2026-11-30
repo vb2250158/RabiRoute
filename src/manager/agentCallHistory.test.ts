@@ -88,6 +88,24 @@ test("keyset paging freezes new-call membership and rejects changed filters", as
   await assert.rejects(history.list({ cursor: first.nextCursor!, source: "mcp" }), /cursor/);
 });
 
+test("device history search projects a replay reference without returning typed operation values", async t => {
+  const { history } = await fixture(t);
+  history.record(observation("search-other"));
+  history.record(observation("replay-call", { operationId: "manager.device-control.execute", pathname: "/api/device-control/execute",
+    request: { body: { action: "input.perform", target: { kind: "computer", instanceId: "device-a" },
+      requestId: "original-input", actions: [{ type: "text", text: "private operation text" }] } },
+    response: { body: { code: 0, data: { recording: { recordingId: "original-recording" } } } } }));
+  const [call] = (await history.list({ deviceControl: "1", query: "device-a original-recording", match: "all" })).items;
+  assert.equal(call?.callId, "replay-call");
+  assert.match(call.summary, /input\.perform.*original-input.*original-recording/);
+  const ops = createDiagnosticsRoutes({ gatewayDiagnosticsPayload: () => [], callHistory: history }).operations;
+  const list = ops.find((item: any) => item.contract.operationId === "manager.calls.list");
+  const [lane] = list.searchLanes();
+  const found = await lane.read({ signal: new AbortController().signal, query: { q: "设备操控 original-input", match: "all" } });
+  assert.equal(found.items[0]?.handle.detailUrl, "/api/diagnostics/calls/replay-call");
+  assert.ok(!JSON.stringify(found).includes("private operation text"));
+});
+
 test("HTTP capture preserves delayed body readers, successful searches and exact response bytes", async t => {
   const { history } = await fixture(t);
   const server = http.createServer((request, response) => {

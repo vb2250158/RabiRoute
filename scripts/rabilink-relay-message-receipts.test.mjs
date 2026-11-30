@@ -63,14 +63,16 @@ test("portable devices persist idempotent delivered and played receipts for thei
       body: JSON.stringify({ name: "Message receipts" })
     });
     const token = (await appResponse.json()).app.token;
-    await fetch(`${baseUrl}/worker/tasks?deviceId=pc-receipts&deviceGuid=guid-receipts&deviceName=Receipt%20PC&waitMs=0`, {
+    const worker = await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-receipts&deviceGuid=guid-receipts&deviceName=Receipt%20PC&waitMs=0`, {
       headers: { "x-rabilink-token": token }
     });
-    await fetch(`${baseUrl}/api/rabilink/mobile/target`, {
-      method: "POST",
+    assert.equal(worker.status, 200);
+    const target = await fetch(`${baseUrl}/api/rabilink/mobile/target`, {
+      method: "PATCH",
       headers: { "content-type": "application/json", "x-rabilink-token": token },
       body: JSON.stringify({ targetDeviceId: "pc-receipts" })
     });
+    assert.equal(target.status, 200);
     const pushed = await fetch(`${baseUrl}/worker/messages`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-rabilink-token": token },
@@ -86,6 +88,100 @@ test("portable devices persist idempotent delivered and played receipts for thei
     assert.equal(pushed.status, 200);
     const pushedBody = await pushed.json();
     const messageId = pushedBody.messages[0].id;
+
+    const post = (endpoint, body) => fetch(`${baseUrl}${endpoint}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rabilink-token": token },
+      body: JSON.stringify(body)
+    });
+    const chat = { type: "rabilink.message", deliveryMode: "direct", sourceDeviceKind: "phone",
+      sourceDeviceId: "phone-one", clientMessageId: "mobile-status-1", routeProfileId: "test-route", text: "Status check" };
+    const submitted = await post("/api/rabilink/devices/input", chat);
+    assert.equal(submitted.status, 202);
+    const { eventId } = await submitted.json();
+    assert.equal((await (await post("/api/rabilink/devices/input", chat)).json()).eventId, eventId);
+    assert.equal((await post("/api/rabilink/devices/input", { ...chat, text: "Different message" })).status, 409);
+    const readTask = async () => (await fetch(`${baseUrl}/rokid/rabilink/tasks/${eventId}`, {
+      headers: { "x-rabilink-token": token }
+    })).json();
+    const workerPath = `/worker/tasks/${eventId}`;
+    const identity = { deviceId: "pc-receipts", deviceGuid: "guid-receipts" };
+    assert.equal((await readTask()).chatDeliveryStatus, undefined);
+    assert.equal((await post(`${workerPath}/host-received`, identity)).status, 409);
+    const claimedChat = await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-receipts&deviceGuid=guid-receipts&waitMs=0`, {
+      headers: { "x-rabilink-token": token }
+    });
+    assert.equal((await claimedChat.json()).tasks[0].id, eventId);
+    assert.equal((await readTask()).chatDeliveryStatus, undefined);
+    assert.equal((await post(`${workerPath}/host-received`, identity)).status, 200);
+    const received = await readTask();
+    assert.equal(received.status, "pending");
+    assert.equal(received.chatDeliveryStatus, "host_received");
+    assert.equal((await post(`${workerPath}/finish`, { ...identity, chatDeliveryStatus: "delivered" })).status, 200);
+    assert.equal((await post(`${workerPath}/host-received`, identity)).status, 200);
+    const deliveredChat = await readTask();
+    assert.equal(deliveredChat.status, "done");
+    assert.equal(deliveredChat.chatDeliveryStatus, "delivered");
+
+    const unconfirmed = await (await post("/api/rabilink/devices/input", { ...chat, clientMessageId: "mobile-status-2" })).json();
+    await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-receipts&deviceGuid=guid-receipts&waitMs=0`, {
+      headers: { "x-rabilink-token": token }
+    });
+    assert.equal((await post(`/worker/tasks/${unconfirmed.eventId}/finish`, { ...identity, chatDeliveryStatus: "host_received" })).status, 200);
+    const hostOnly = await (await fetch(`${baseUrl}/rokid/rabilink/tasks/${unconfirmed.eventId}`, {
+      headers: { "x-rabilink-token": token }
+    })).json();
+    assert.equal(hostOnly.status, "done");
+    assert.equal(hostOnly.chatDeliveryStatus, "host_received");
+
+    const ask = async (deliveryId) => {
+      const result = await post("/worker/messages", {
+        text: "Which version?", deliveryId, routeProfileId: "test-route",
+        targetDeviceIds: ["phone-one"], deviceId: "pc-receipts", deviceGuid: "guid-receipts",
+        metadata: { questionOptions: [{ id: "latest", label: "Latest" }, { id: "stable", label: "Stable" }] }
+      });
+      assert.equal(result.status, 200);
+      return (await result.json()).messages[0];
+    };
+    const question = await ask("question-delivery");
+    assert.deepEqual(question.questionOptions.map(option => option.label), ["Latest", "Stable"]);
+    const sendAnswer = (body) => post("/api/rabilink/devices/question-answer", {
+      questionId: question.deliveryId, sourceDeviceId: "phone-one", clientMessageId: "first-answer",
+      questionOptionId: "stable", text: "Ignored for a selected option", ...body
+    });
+    assert.equal((await sendAnswer({ sourceDeviceId: "phone-two" })).status, 404);
+    assert.equal((await sendAnswer({ questionOptionId: "unknown" })).status, 400);
+    const copy = await Promise.all([sendAnswer({}), sendAnswer({})]);
+    assert.deepEqual(copy.map(response => response.status), [202, 202]);
+    const receipts = await Promise.all(copy.map(response => response.json()));
+    assert.equal(receipts[0].eventId, receipts[1].eventId);
+    assert.equal((await sendAnswer({ questionOptionId: "latest" })).status, 409);
+    assert.equal((await ask("question-delivery")).questionAnswered, true);
+    const nextQuestion = await ask("free-text-question");
+    const written = await sendAnswer({ questionId: nextQuestion.deliveryId, clientMessageId: "written-answer",
+      questionOptionId: "", text: " Try both versions. " });
+    assert.equal(written.status, 202);
+    const skipQuestion = await ask("skippable-question");
+    const skipInput = { questionId: skipQuestion.deliveryId, clientMessageId: "skipped-answer",
+      questionOptionId: "", text: "", questionSkipped: true };
+    assert.equal((await sendAnswer({ ...skipInput, questionOptionId: "stable" })).status, 400);
+    const skipped = await sendAnswer(skipInput);
+    assert.equal(skipped.status, 202);
+    const skippedReceipt = await skipped.json();
+    const retriedSkip = await sendAnswer(skipInput);
+    assert.equal(retriedSkip.status, 202);
+    assert.equal((await retriedSkip.json()).eventId, skippedReceipt.eventId);
+    assert.equal((await sendAnswer({ ...skipInput, questionSkipped: false, text: "用户跳过了此问题。" })).status, 409);
+    const claims = await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-receipts&deviceGuid=guid-receipts&limit=5&waitMs=0`, {
+      headers: { "x-rabilink-token": token }
+    });
+    const claimed = (await claims.json()).tasks;
+    assert.deepEqual(claimed.map(task => [task.id, task.questionDeliveryId, task.raw.answerText]), [
+      [receipts[0].eventId, "question-delivery", "Stable"],
+      [(await written.json()).eventId, "free-text-question", "Try both versions."],
+      [skippedReceipt.eventId, "skippable-question", "用户跳过了此问题。"]
+    ]);
+    assert.deepEqual(claimed.map(task => task.raw.questionSkipped === true), [false, false, true]);
 
     const postReceipt = (body) => fetch(`${baseUrl}/api/rabilink/devices/message-receipts`, {
       method: "POST",
@@ -136,7 +232,10 @@ test("portable devices persist idempotent delivered and played receipts for thei
     });
     assert.equal(pageResponse.status, 200);
     const page = await pageResponse.json();
-    assert.equal(page.messages.length, 1);
+    assert.equal(page.messages.length, 4);
+    assert.deepEqual(page.messages.slice(1).map(message => [message.deliveryId, message.questionAnswered]), [
+      ["question-delivery", true], ["free-text-question", true], ["skippable-question", true]
+    ]);
     assert.deepEqual(page.messages[0].receipts, [playedReceipt]);
 
     const persisted = JSON.parse(fs.readFileSync(path.join(directory, "runtime-state.json"), "utf8"));

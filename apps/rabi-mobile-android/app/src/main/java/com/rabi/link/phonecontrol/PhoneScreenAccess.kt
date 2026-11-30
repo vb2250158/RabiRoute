@@ -56,6 +56,9 @@ class PhoneScreenAccess {
     private fun waitForChange(owner: PhoneScreenShareService?, input: JSONObject, label: String, instanceId: String, guard: Runnable,
                               afterInput: Boolean, compareContent: Boolean): JSONObject {
         val waitMs = integer(input, "waitMs", 2500, 100..5000)
+        val condition = input.optString("condition", "changed")
+        require(condition == "changed" || condition == "matches-reference")
+        val matchReference = condition == "matches-reference"
         val source = requireNotNull(input.optJSONObject("source"))
         val frameId = source.optString("frameId")
         val epoch = source.optString("layoutRevision")
@@ -66,7 +69,11 @@ class PhoneScreenAccess {
         }
 
         val deadline = SystemClock.elapsedRealtime() + waitMs
-        var after = baseline.sequence
+        var after = when {
+            matchReference && afterInput -> owner.currentSequence()
+            matchReference -> baseline.sequence - 1
+            else -> baseline.sequence
+        }
         val notice = owner.beginObservation(label)
         val digestReader = PixelDigest()
         try {
@@ -77,15 +84,16 @@ class PhoneScreenAccess {
                 after = frame.sequence
                 val changed = withImage(frame, baseline.maxWidth) { output ->
                     val comparison = if (compareContent) baseline.contentDigest else baseline.digest
-                    val hashes = digestReader.read(output, frame, comparison, compareContent) ?: return@withImage null
+                    val hashes = digestReader.read(output, frame, comparison, compareContent, matchReference) ?: return@withImage null
                     val capture = encode(owner, frame, output, hashes, baseline.maxWidth, instanceId, guard)
-                    if (capture == null) state("target-changed") else state("changed").put("capture", capture)
+                    if (capture == null) state("target-changed")
+                    else state(if (matchReference) "matched" else "changed").put("capture", capture)
                 }
                 if (changed != null) return changed
                 val remaining = deadline - SystemClock.elapsedRealtime()
                 if (remaining > 0) SystemClock.sleep(min(remaining, 125))
             }
-            return state(if (owner.ownsEpoch(epoch)) "unchanged" else "target-changed")
+            return state(if (!owner.ownsEpoch(epoch)) "target-changed" else if (matchReference) "not-matched" else "unchanged")
         } finally { owner.finishObservation(notice) }
     }
 
@@ -95,7 +103,8 @@ class PhoneScreenAccess {
         private var pixels: ByteBuffer? = null
         private val hash = MessageDigest.getInstance("SHA-256")
 
-        fun read(bitmap: Bitmap, frame: PhoneScreenShareService.Snapshot, baseline: ByteArray? = null, compareContent: Boolean = false): FrameHashes? {
+        fun read(bitmap: Bitmap, frame: PhoneScreenShareService.Snapshot, baseline: ByteArray? = null,
+                 compareContent: Boolean = false, matchReference: Boolean = false): FrameHashes? {
             val buffer = pixels?.takeIf { it.capacity() == bitmap.byteCount }
                 ?: ByteBuffer.allocate(bitmap.byteCount).also { pixels = it }
             buffer.clear()
@@ -114,7 +123,7 @@ class PhoneScreenAccess {
                 return hash.digest()
             }
             val compared = if (compareContent) contentHash() else hash.digest(bytes)
-            if (baseline != null && baseline.contentEquals(compared)) return null
+            if (baseline != null && baseline.contentEquals(compared) != matchReference) return null
             return if (compareContent) FrameHashes(hash.digest(bytes), compared) else FrameHashes(compared, contentHash())
         }
     }

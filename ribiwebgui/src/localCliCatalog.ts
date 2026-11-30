@@ -1,3 +1,5 @@
+import { previewAccessDenied, readPreview, writePreview } from "./readPreviewCache";
+
 export type LocalCliProvider = {
   id: string;
   label: string;
@@ -23,20 +25,39 @@ export const localCliCatalogRoute = {
   query: { tab: "llm", section: "local-cli" },
 };
 
-let cachedProviders: LocalCliProvider[] | undefined;
-let detection: Promise<LocalCliProvider[]> | undefined;
-export const cachedLocalCliProviders = () => cachedProviders;
+const previewKey = ["local-cli-providers"];
+const memoryFreshMs = 30_000;
+let latest: { providers: LocalCliProvider[]; at: number } | undefined;
+let detection: { refresh: boolean; promise: Promise<LocalCliProvider[]> } | undefined;
+const freshProviders = () => latest && Date.now() - latest.at < memoryFreshMs ? latest.providers : undefined;
+export const cachedLocalCliProviders = () => freshProviders() ?? readPreview<LocalCliProvider[]>(previewKey);
 
 export function readLocalCliProviders(refresh = false, readLatest = false): Promise<LocalCliProvider[]> {
-  if (!refresh && !readLatest && cachedProviders) return Promise.resolve(cachedProviders);
-  if (detection) return detection;
-  detection = (async () => {
-    const response = await fetch(`/api/video/v2/cli${refresh ? "?refresh=1" : ""}`, { cache: "no-store" });
-    if (!response.ok) throw new Error(`CLI discovery returned HTTP ${response.status}`);
+  if (detection) {
+    const { promise, refresh: forceInProgress } = detection;
+    if (!refresh || forceInProgress) return promise;
+    return promise.catch(() => {}).then(() => readLocalCliProviders(true));
+  }
+  const cached = freshProviders();
+  if (!refresh && !readLatest && cached) return Promise.resolve(cached);
+  const promise = (async () => {
+    const response = await fetch(`/api/video/v2/cli${refresh ? "?refresh=1" : ""}`, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) {
+      if (previewAccessDenied(response.status)) {
+        latest = undefined;
+        writePreview(previewKey, undefined);
+      }
+      throw new Error(`CLI discovery returned HTTP ${response.status}`);
+    }
     const { providers } = await response.json();
     if (!Array.isArray(providers)) throw new Error("CLI discovery did not return a provider list");
-    cachedProviders = providers;
+    latest = { providers, at: Date.now() };
+    writePreview(previewKey, providers);
     return providers;
   })().finally(() => { detection = undefined; });
-  return detection;
+  detection = { refresh, promise };
+  return promise;
 }

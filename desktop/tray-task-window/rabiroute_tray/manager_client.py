@@ -31,6 +31,7 @@ class ManagerSnapshot:
     meta: dict[str, Any]
     gateways: list[dict[str, Any]]
     error: str = ""
+    active_session_count: int | None = None
 
     @property
     def selected_gateway(self) -> dict[str, Any] | None:
@@ -182,6 +183,7 @@ class ManagerClient:
                 error=identity_error,
             )
 
+        active_session_count = self._active_codex_session_count()
         try:
             gateway_payload = self._get_json("/gateways?summary=1")
             manager_rows = gateway_payload.get("data", {}).get("manager", [])
@@ -191,6 +193,7 @@ class ManagerClient:
                 manager_url=self.manager_url,
                 meta=meta if isinstance(meta, dict) else {},
                 gateways=[row for row in gateways if isinstance(row, dict)],
+                active_session_count=active_session_count,
             )
         except (OSError, URLError, TimeoutError, json.JSONDecodeError) as error:
             return ManagerSnapshot(
@@ -199,7 +202,17 @@ class ManagerClient:
                 meta=meta if isinstance(meta, dict) else {},
                 gateways=[],
                 error=f"gateway status unavailable: {error}",
+                active_session_count=active_session_count,
             )
+
+    def _active_codex_session_count(self) -> int | None:
+        try:
+            payload = self._get_json("/api/agent/providers/codex/activity")
+        except (OSError, URLError, TimeoutError, json.JSONDecodeError):
+            return None
+        data = payload.get("data")
+        count = data.get("activeCount") if isinstance(data, dict) else None
+        return count if type(count) is int and count >= 0 else None
 
     def manual_trigger(
         self,

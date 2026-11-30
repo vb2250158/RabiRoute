@@ -499,7 +499,9 @@ def run(
                     state["plans"],
                     state["context"],
                 )
-        tray.setToolTip(_tooltip(state["manager"], state["plans"]))
+        tooltip = _tooltip(state["manager"], state["plans"].role_id)
+        if tray.toolTip() != tooltip:
+            tray.setToolTip(tooltip)
         status_action.setText(_status_text(state["manager"]))
         if (
             previous_manager.connected != state["manager"].connected
@@ -694,9 +696,9 @@ def run(
     _show_message(
         tray,
         tray_available,
-        "RabiRoute / 当前角色",
-        "桌面入口已启动。点击托盘菜单中的角色即可打开对应航线的角色配置。",
-        QSystemTrayIcon.Information,
+        "Rabi 桌面已启动",
+        "点击任务栏右下角的 Rabi 图标打开菜单。",
+        app_icon,
         3000,
     )
     _host_lifecycle_socket = _connect_host_lifecycle(
@@ -1248,12 +1250,16 @@ def _route_label(gateway: dict) -> str:
     return route_status_label(gateway)
 
 
-def _tooltip(manager_snapshot, plan_snapshot) -> str:
-    current_count = len(plan_snapshot.current)
-    active_count = len(plan_snapshot.active)
+def _tooltip(manager_snapshot: ManagerSnapshot, role_id: str) -> str:
     manager_text = "已连接" if manager_snapshot.connected else "离线"
+    active_session_count = manager_snapshot.active_session_count
+    session_text = (
+        f"{active_session_count} 个任务会话进行中"
+        if manager_snapshot.connected and active_session_count is not None
+        else "任务会话状态暂不可用"
+    )
     warning = "\nGateway 状态：刷新失败，显示上次结果" if manager_snapshot.error and manager_snapshot.gateways else ""
-    return f"RabiRoute / {plan_snapshot.role_id}\nManager：{manager_text}\n当前计划：{current_count}\n未归档计划：{active_count}{warning}"
+    return f"RabiRoute / {role_id}\nManager：{manager_text}\n{session_text}{warning}"
 
 
 def _status_text(manager_snapshot) -> str:

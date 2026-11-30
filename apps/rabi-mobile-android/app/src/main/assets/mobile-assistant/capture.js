@@ -48,7 +48,7 @@ export function createPhoneCapture({
   function finishInput(round, result) {
     if (round.restoreAfterFinal && typeof result?.text === 'string' && result.text.trim()) {
       round.restoreAfterFinal = false;
-      if (round.preRoll.length) limitPreRoll(round, round.preRoll.at(-1).length);
+      if (round.preRoll.length) limitPreRoll(round, round.preRoll[round.preRoll.length - 1].length);
       setAudioProcessing(round, true);
     }
     round.handlers.onFinal?.(result);

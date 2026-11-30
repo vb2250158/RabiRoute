@@ -64,7 +64,11 @@ export class ComputerService {
     this.native.on("recording-stop", ({ recordingId }) => {
       void this.recording.execute({ action: "recording.stop", recordingId }).catch(() => {});
     });
-    this.control = new ComputerControlService({ native: this.native, instanceId, onChange: () => { onChange(); onControlChange(); }, receiptRoot: receiptRoot ?? (uploadHistoryRoot ? path.join(path.dirname(uploadHistoryRoot), "computer-receipts") : undefined) });
+    this.control = new ComputerControlService({
+      native: this.native, instanceId, onChange: () => { onChange(); onControlChange(); },
+      receiptRoot: receiptRoot ?? (uploadHistoryRoot ? path.join(path.dirname(uploadHistoryRoot), "computer-receipts") : undefined),
+      ...(uploadHistoryRoot && process.platform === "win32" ? { startRecording: (input, label) => this.recording.startForOperation(input, label) } : {})
+    });
   }
   get capabilities() {
     return ["files", ...(process.platform === "win32" ? ["windows", "screenshots", "input", "annotation",
@@ -77,6 +81,7 @@ export class ComputerService {
   discardDesktopRelease(prepared) { return this.native.discard(prepared); }
   setPresentationTheme(snapshot) { return this.native.setPresentationTheme?.(snapshot) ?? Promise.resolve(); }
   connectionClosed() { return this.control.connectionClosed(); }
+  updateAgentPresentation(presentationId, presentation) { this.control.updateAgentPresentation(presentationId, presentation); }
   endSource(connectionId) { return this.control.endSource(connectionId); }
   endTask(taskId, sourceId) { return this.control.endTask(taskId, sourceId); }
   get activeCount() { return this.pending + this.activeUploads() + this.control.activeCount + this.recording.activeCount; }

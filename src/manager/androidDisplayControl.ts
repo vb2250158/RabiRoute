@@ -10,7 +10,9 @@ type Bridge = Omit<AndroidDisplayOptions, "signal"> & { id: string; name: string
 type Target = { kind: "android-display"; bridgeId: string; surfaceId?: string };
 type Source = { instanceId: string; frameId: string; layoutRevision: string; imageView?: { width: number; height: number } };
 type Step = { type: "click" | "swipe" | "longPress"; x: number; y: number; endX?: number; endY?: number; durationMs?: number };
-type Input = { action: string; requestId?: string; appId?: string; source?: Source; actions?: Step[]; frames?: AndroidGamepadFrame[]; captureAfter?: boolean | { waitMs: number }; waitMs?: number };
+type WaitCondition = "changed" | "matches-reference";
+type Input = { action: string; requestId?: string; appId?: string; source?: Source; actions?: Step[]; frames?: AndroidGamepadFrame[];
+  captureAfter?: boolean | { waitMs: number; condition?: WaitCondition; source?: Source }; waitMs?: number; condition?: WaitCondition };
 type Receipt = { requestId: string; state: string; completedActions: number; capture?: Record<string, unknown> };
 type Mutation = { signature: string; cancelled: boolean; gamepadAbort?: AbortController; receipt: Receipt; done?: Promise<ApiOperationResult> };
 type Opening = { done: Promise<ApiOperationResult>; target?: Target };
@@ -177,7 +179,7 @@ export class AndroidDisplayControl {
     }
     if (input.action === "screen.wait") {
       if (!baseline) return frameChanged();
-      return success(await this.observe(row, label, () => this.wait(row, baseline, input.waitMs ?? 2500, signal)));
+      return success(await this.observe(row, label, () => this.wait(row, baseline, input.waitMs ?? 2500, signal, undefined, input.condition)));
     }
     if (input.action === "apps.list") {
       if (!session.active) return fail(409, "ANDROID_DISPLAY_CLOSED", "Open another Android display.");
@@ -191,7 +193,8 @@ export class AndroidDisplayControl {
       input.actions?.map(step => [step.type, step.x, step.y, step.endX, step.endY, step.durationMs]),
       input.frames?.map(frame => [frame.durationMs, [...(frame.buttons ?? [])].sort(), frame.leftX ?? 0, frame.leftY ?? 0,
         frame.rightX ?? 0, frame.rightY ?? 0, frame.leftTrigger ?? 0, frame.rightTrigger ?? 0]),
-      typeof input.captureAfter === "object" ? input.captureAfter.waitMs : Boolean(input.captureAfter)]);
+      typeof input.captureAfter === "object" ? [input.captureAfter.waitMs, input.captureAfter.condition ?? "changed",
+        input.captureAfter.source?.frameId, input.captureAfter.source?.instanceId, input.captureAfter.source?.layoutRevision] : Boolean(input.captureAfter)]);
     if (previous) {
       if (previous.signature !== signature) return requestConflict();
       await previous.done;
@@ -203,6 +206,9 @@ export class AndroidDisplayControl {
     }
     if (isGamepad && !session.gamepadSupported) return fail(409, "ANDROID_DISPLAY_GAMEPAD_UNAVAILABLE", "This Android display has no verified display-bound gamepad. Android 15 or newer is required.");
     if ((input.action === "input.perform" || input.source) && !baseline) return frameChanged();
+    const captureReference = typeof input.captureAfter === "object" && input.captureAfter.source
+      ? this.reference(row, input.captureAfter.source) : baseline;
+    if (typeof input.captureAfter === "object" && !captureReference) return frameChanged();
     if (row.active || (isGamepad && row.gamepadClosing)) return success({ requestId: id, state: "busy", completedActions: 0 });
     let actions: AndroidDisplayTouch[] = [];
     try {
@@ -213,7 +219,7 @@ export class AndroidDisplayControl {
     row.receipts.set(id, work);
     row.active = work;
     row.label = label || "Rabi";
-    work.done = this.perform(row, work, actions, input, baseline, signal);
+    work.done = this.perform(row, work, actions, input, captureReference, signal);
     return work.done;
   }
 
@@ -297,18 +303,21 @@ export class AndroidDisplayControl {
       endY: step.type === "longPress" ? y : map(step.endY!, height, frame.display.height) };
   }
 
-  private async wait(row: Surface, baseline: AndroidDisplayFrame, waitMs: number, signal?: AbortSignal, work?: Mutation) {
+  private async wait(row: Surface, baseline: AndroidDisplayFrame, waitMs: number, signal?: AbortSignal, work?: Mutation, condition?: WaitCondition) {
+    const matchReference = condition === "matches-reference";
     const deadline = performance.now() + waitMs;
-    let after = baseline.sequence;
+    let after = matchReference ? (work ? row.session.frameSequence : baseline.sequence - 1) : baseline.sequence;
     try {
       while (row.session.active && !work?.cancelled && performance.now() < deadline) {
         const current = await row.session.capture({ after, timeoutMs: Math.max(1, deadline - performance.now()), signal });
         after = current.sequence;
         if (work?.cancelled) break;
-        if (!current.data.equals(baseline.data)) return { state: "changed", capture: this.frame(row, current) };
+        if (current.data.equals(baseline.data) === matchReference) {
+          return { state: matchReference ? "matched" : "changed", capture: this.frame(row, current) };
+        }
       }
     } catch { signal?.throwIfAborted(); }
-    return { state: work?.cancelled ? "cancelled" : row.session.active ? "unchanged" : "target-changed" };
+    return { state: work?.cancelled ? "cancelled" : row.session.active ? (matchReference ? "not-matched" : "unchanged") : "target-changed" };
   }
 
   private async perform(row: Surface, work: Mutation, actions: AndroidDisplayTouch[], input: Input, baseline?: AndroidDisplayFrame, signal?: AbortSignal) {
@@ -341,8 +350,8 @@ export class AndroidDisplayControl {
     try {
       if (receipt.state === "completed" && input.captureAfter) {
         if (typeof input.captureAfter === "object" && baseline) {
-          const outcome = await this.wait(row, baseline, input.captureAfter.waitMs, signal, work);
-          capture = outcome.capture ? { state: "captured", ...outcome.capture } : { state: outcome.state };
+          const outcome = await this.wait(row, baseline, input.captureAfter.waitMs, signal, work, input.captureAfter.condition);
+          capture = outcome.capture ? { state: outcome.state === "matched" ? "matched" : "captured", ...outcome.capture } : { state: outcome.state };
         } else {
           const frame = await row.session.capture({ after: baseline?.sequence ?? 0, signal });
           capture = { state: "captured", ...this.frame(row, frame) };

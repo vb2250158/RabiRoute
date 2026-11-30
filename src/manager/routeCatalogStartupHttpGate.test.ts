@@ -48,7 +48,8 @@ const SNAPSHOT_REQUESTS = Object.freeze([
   ["POST", "/api/personas/YeYu/messages"],
   ["GET", "/api/rabi/instances"],
   ["GET", "/api/rabi/instances/local/routes"],
-  ["GET", "/api/rabi/instances/local/routes/route-a/agent-options"]
+  ["GET", "/api/rabi/instances/local/routes/route-a/agent-options"],
+  ["GET", "/api/rabi/instances/local/routes/route-a/agent-activity"]
 ] as const);
 
 const MUTATION_REQUESTS = Object.freeze([

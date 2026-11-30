@@ -106,7 +106,7 @@ enum class RabiLinkMobileAccountStatus(val wireValue: String) {
     }
 }
 
-class RabiHttpException(val statusCode: Int, message: String) : IllegalStateException(message)
+class RabiHttpException @JvmOverloads constructor(val statusCode: Int, message: String, val errorCode: String = "") : IllegalStateException(message)
 
 data class RabiLinkAsrSettings(val workers: List<RabiLinkPc>, val selectedWorkerId: String)
 
@@ -259,7 +259,10 @@ class RabiRouteSdk @JvmOverloads constructor(
         }
         if(managerTransport != null) {
             val response = managerTransport.request(relayBaseUrl,token,target,method,path,requestHeaders,body?.toByteArray(Charsets.UTF_8) ?: ByteArray(0))
-            check(response.statusCode in 200..299) { "Manager HTTP ${response.statusCode}; a dispatched write may need readback" }
+            if (response.statusCode !in 200..299) {
+                val errorCode = runCatching { JSONObject(String(response.body, Charsets.UTF_8)).optString("errorCode") }.getOrDefault("")
+                throw RabiHttpException(response.statusCode, "Manager HTTP ${response.statusCode}; a dispatched write may need readback", errorCode)
+            }
             val json = JSONObject(String(response.body,Charsets.UTF_8))
             requireManagerBusinessSuccess(json)
             return json
@@ -647,9 +650,24 @@ class RabiRouteSdk @JvmOverloads constructor(
     }
 
     /** Reads only the account that owns the authenticated mobile connection. */
-    fun getMobileAccount(relayBaseUrl: String, token: String): RabiLinkMobileAccount {
+    fun getMobileAccount(relayBaseUrl: String, token: String): RabiLinkMobileAccount =
+        requestMobileAccount(relayBaseUrl, token, "GET", null)
+
+    /** Updates only the provided profile fields. An empty nickname restores the username display. */
+    fun updateMobileAccountProfile(
+        relayBaseUrl: String, token: String, accountId: String, nickname: String?, avatarPng: String?,
+    ): RabiLinkMobileAccount {
+        require(nickname != null || avatarPng != null)
+        val body = JSONObject().put("accountId", accountId).put("nickname", nickname).put("avatar", avatarPng)
+        return requestMobileAccount(relayBaseUrl, token, "PATCH", body.toString()).also { saved ->
+            check(saved.id == accountId && (nickname == null || saved.nickname == nickname) &&
+                (avatarPng == null || saved.avatarPng == avatarPng)) { "Mobile account profile was not confirmed" }
+        }
+    }
+
+    private fun requestMobileAccount(relayBaseUrl: String, token: String, method: String, body: String?): RabiLinkMobileAccount {
         val data = requestJson(
-            "${relayBaseUrl.trimEnd('/')}/api/rabilink/mobile/account", "GET", null,
+            "${relayBaseUrl.trimEnd('/')}/api/rabilink/mobile/account", method, body,
             mapOf("X-RabiLink-Token" to token), readTimeoutMs = 10000, maxResponseBytes = 512 * 1024
         ).getJSONObject("data")
         val account = data.getJSONObject("account")
@@ -819,6 +837,11 @@ class RabiRouteSdk @JvmOverloads constructor(
     fun getMobileRouteCatalog(relayBaseUrl: String, token: String, worker: RabiLinkPc): RabiRouteCatalogResult {
         val json = requestMobileWorker(relayBaseUrl,token,worker,"/api/rabi/instances/${encodePath(worker.guid.ifBlank { worker.id })}/routes?includeProfiles=true&presentation=mobile")
         return routeCatalogResult(json)
+    }
+
+    fun getMobileRouteAgentActivity(relayBaseUrl: String, token: String, worker: RabiLinkPc, routeId: String): String {
+        val path = "/api/rabi/instances/${encodePath(worker.guid.ifBlank { worker.id })}/routes/${encodePath(routeId)}/agent-activity"
+        return requestMobileWorker(relayBaseUrl, token, worker, path).getJSONObject("data").getString("status")
     }
 
     fun getMobileAgentOptions(relayBaseUrl: String, token: String, routeId: String, targetDeviceId: String = ""): JSONObject {

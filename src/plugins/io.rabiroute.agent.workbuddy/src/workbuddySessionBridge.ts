@@ -249,7 +249,7 @@ export function ensureWorkbuddyDeliverable(
 }
 
 export async function ensureWorkbuddyOwnerConnected(binding: WorkbuddyPrimaryBinding) {
-  const descriptors = listWorkbuddySessionDescriptors().filter(owner => owner.sessionId === binding.sessionId);
+  const descriptors = listWorkbuddySessionDescriptors({ sessionId: binding.sessionId });
   const connected = await discoverWorkbuddyOwners(descriptors);
   return ensureWorkbuddyDeliverable(binding, connected);
 }

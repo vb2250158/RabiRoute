@@ -8,7 +8,7 @@ Media and new `/api/video/v2/*` Workbench endpoints share operation definitions 
 
 Agent nodes pick their target from three groups: local CLIs, Agents already connected to this computer, and other computers. CLIs use the detected Codex CLI / WorkBuddy CLI and their models; the other two groups bind the exact session on a connected instance, and the node panel shows that session's real conversation with a composer. The node's multi-turn option feeds a CLI's own earlier turns back into the next brief; session targets keep their context in the original session instead.
 
-Open Model Services → Language models to see Codex CLI, WorkBuddy CLI, and their models. Workbench Agent nodes use the same list. Select Check again after installing or updating a CLI.
+Open Model Services → Language models to see Codex CLI, WorkBuddy CLI, and their models. Workbench Agent nodes use the same list. The page shows cached results when reopened in the same browser session, and Manager can reuse its disk cache after a restart. Manager rechecks when it receives a file change notification for a known CLI path and notifies open Model Services pages. Once the cache is five minutes old, the next read checks for missed changes. Select Check again to request a fresh result.
 
 The Host provides `requestAccess(request)`; the plugin revalidates after asynchronous waits and before filesystem/process/network/stream dispatch. Accepted background tasks belong to the plugin lifecycle and do not retain initiating request authority. Revocation returns a sanitized 403; mutation outcomes distinguish `not_started` from `unknown` without claiming rollback.
 

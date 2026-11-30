@@ -1,4 +1,4 @@
-import type { ComputerExecutionContext, ComputerSettings } from "./computer-control-contract.mjs";
+import type { ComputerAgentPresentation, ComputerExecutionContext, ComputerSettings } from "./computer-control-contract.mjs";
 import type { DesktopQtPackageRef, DesktopResourceReference } from "./desktop-resource-reference.mjs";
 export type ComputerPresentationTheme = { theme: string; customThemes?: readonly unknown[]; customTheme?: unknown };
 export class ComputerService {
@@ -21,6 +21,7 @@ export class ComputerService {
   connectionClosed(): Promise<void>;
   endSource(connectionId: string): Promise<unknown>;
   endTask(taskId: string, sourceId: string): Promise<unknown>;
+  updateAgentPresentation(presentationId: string, presentation: ComputerAgentPresentation): void;
   execute(input: Record<string, unknown>, context?: ComputerExecutionContext): Promise<unknown>;
   reconcileSettings(context?: Partial<ComputerExecutionContext>): Promise<void>;
   stop(): Promise<void>;

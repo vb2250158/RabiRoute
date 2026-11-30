@@ -2782,6 +2782,8 @@ Agent 可以主动向自己已经掌握的群号或企业微信群 chat id 发�
 
 `routeId` 必须指向启用了 RabiLink 输出策略且已配置 Relay 的 Route。主动发送必须明确 `targetDeviceIds` 或 `targetDeviceKinds`；普通来源回复还要提供 `sourceMessageId`。
 
+向手机提问时，在 `payload.type: "text"` 的请求中用 `payload.text` 写问题，用 `payload.questionOptions` 提供 1 到 6 个按顺序显示的 `{ "id": "stable", "label": "使用稳定版" }` 选项。填写一个手机设备 ID 和本机原 Agent 的真实会话 ID。用户点选后立即提交，也可在最后的输入框填写答案并点「发送」。点「跳过问题」时，客户端提交 `questionSkipped: true`，选项和答案文字留空。Relay 按原提问去重，PC 根据发送回执将答案或跳过状态交回原会话。
+
 
 
 企业微信群聊也使用同一个发送接口。Agent 必须填写 `channel=wecom` 和 `params.chatId`；来源上下文里的 `wecomReqId` 只用于可选关联，不再决定渠道。

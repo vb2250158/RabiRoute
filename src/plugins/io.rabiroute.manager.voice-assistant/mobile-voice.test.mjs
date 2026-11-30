@@ -160,6 +160,7 @@ test('mobile speech uses the original role conversation and leaves desktop audio
     assert.deepEqual(mobile.body.data.messages.map(({speechSegmentEnds,...row})=>row),original.body.data);
     assert.deepEqual(mobile.body.data.messages.at(-1).speechSegmentEnds,[]);
     assert.equal(mobile.body.data.sessionId,sessionId);
+    assert.equal(mobile.body.data.hasMore,false);
     assert.equal(mobile.body.data.activity.requestId,requestId);
     assert.equal(mobile.body.data.activity.status,'completed');
     assert.equal(observations.length,1);
@@ -168,6 +169,14 @@ test('mobile speech uses the original role conversation and leaves desktop audio
     assert.deepEqual(played,[]);
     assert.ok(!nativeText.includes('Reply from the shared conversation.'));
     assert.deepEqual((await owner.messages()).filter(message=>message.role==='user').map(value=>[value.id,value.source]),[[requestId,'speech']]);
+    const textId=randomUUID(), typed={action:'mobile-text-submit',requestId:textId,sessionId,text:'Phone text'};
+    assert.equal(mobileState.body.data.capabilities.mobileTextSubmit,true);
+    await assert.rejects(owner.command({...typed,sessionId:'old-role-session'}),/ASSISTANT_CONTEXT_CHANGED/);
+    assert.deepEqual(await owner.command(typed),{accepted:true,sessionId,requestId:textId});
+    assert.deepEqual(await owner.command(typed),{accepted:true,sessionId,requestId:textId});
+    await finish(textId);
+    assert.deepEqual((await owner.messages()).filter(row=>row.id===textId).map(row=>row.source),['text']);
+    assert.deepEqual(played,[]);
     const desktopId=randomUUID();
     await owner.command({action:'text',text:'Desktop text',sessionId,requestId:desktopId});
     await finish(desktopId);
@@ -205,7 +214,7 @@ test('mobile speech uses the original role conversation and leaves desktop audio
     await owner.command({action:'host-settings',patch:{personaId:'A'}});
     await owner.command({action:'host-settings',patch:{personaId:'B'}});
     assert.deepEqual((await owner.state()).hostSettings.mobileAudio,
-      {recognition:'streaming',sampleRate:16000,wakeAliases:[]});
+      {recognition:'streaming',sampleRate:16000,wakeAliases:['夜雨','night']});
     assert.equal(keywordCompiles,1);
     localModel=true;
     await owner.command({action:'host-settings',patch:{asrSource:'host'}});

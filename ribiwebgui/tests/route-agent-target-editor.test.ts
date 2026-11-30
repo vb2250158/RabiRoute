@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { GatewayDefinition } from "../src/types";
 import { addRouteAgent, applyRouteAgentDraft, removeRouteAgent, selectRouteAgent, selectPeerRouteSession } from "../src/routeAgentTargetEditor";
-import { remoteAgentTargetKey, resolvePrimaryAgentTarget } from "../../src/shared/routeAgentTargets";
+import { remoteAgentTargetKey, resolvePrimaryAgentTarget, setRouteAgentTargetEnabled } from "../../src/shared/routeAgentTargets";
 
 const first = { instanceId: "computer-a", agentId: "codex-one" };
 const second = { instanceId: "computer-b", agentId: "codex-one" };
@@ -69,4 +69,19 @@ test("legacy migration retains remote primary and local fields across JSON round
   assert.deepEqual(reloaded.agentAdapters, ["codex", "dsh"]);
   selectRouteAgent(reloaded, "remote:missing:missing");
   assert.equal(reloaded.primaryAgentTarget, remoteAgentTargetKey(first));
+});
+
+test("a disabled Route Agent stays in the draft and cannot be selected until enabled", () => {
+  const draft = route();
+  applyRouteAgentDraft(draft);
+  applyRouteAgentDraft(draft, setRouteAgentTargetEnabled(draft, "local:dsh", false));
+  assert.deepEqual(draft.agentAdapters, ["codex", "dsh"]);
+  selectRouteAgent(draft, "local:dsh");
+  assert.equal(draft.primaryAgentTarget, "local:codex");
+
+  applyRouteAgentDraft(draft, setRouteAgentTargetEnabled(draft, "local:dsh", true));
+  assert.equal(draft.disabledAgentTargets, undefined);
+  selectRouteAgent(draft, "local:dsh");
+  assert.equal(resolvePrimaryAgentTarget(draft)?.id, "local:dsh");
+  assert.equal(draft.dshSessionId, "local-dsh");
 });

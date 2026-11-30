@@ -331,6 +331,8 @@ data/roles/Rabi/personaConfig.json
 
 URL 可指向 Skill 目录、`SKILL.md` 或 `references/style-data.json`。`/api/agent/send` 默认使用 `styleValidation=1`；校验失败时消息停在 Outbox 前，并返回原因。Agent 确认本次原文后，可用同一 `deliveryId` 和 `styleValidation=0` 重发。
 
+在「角色配置 → 表达与语音 → 语言风格」可以查看已保存的目标语言和外发校验规则。风格来源属于当前角色的 Skill 时，页面还会显示该 Skill 的摘要和表达指引全文。
+
 默认投递规则只保留当前任务必须知道的动作、边界和接口字段。完整流程说明放在文档或 Skill 中；角色模板只补充该角色、消息端或定时任务的差异。
 
 一旦普通消息命中规则，会直接进入 Route 选定的主控 Agent。主控是 Codex 时，当前 turn 活跃则 `steer`，空闲则 `start`。不需要给每个普通消息端另配“热推送”开关。Heartbeat 的忙碌跳过和语音的热/关键词模式是两个明确例外。

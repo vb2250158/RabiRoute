@@ -307,4 +307,21 @@ test("local state lookup finds a bootstrapped task before it has a first message
   assert.equal(result.length, 1);
   assert.equal(result[0]?.id, taskId);
   assert.equal(result[0]?.title, taskTitle);
+
+  const ownerOnly = createCodexRuntime({ createDesktopBridge: () => ({
+    close() {},
+    async isReady() { throw new Error("Delivery metadata must not open Desktop IPC."); },
+    async deliver() { throw new Error("Delivery metadata must not send."); },
+    threadActiveSince() { return null; }
+  }) });
+  t.after(() => ownerOnly.disposeCodexAdapterTransport());
+  assert.deepEqual(await ownerOnly.readCodexThread(taskId, { ownerOnly: true }), {
+    id: taskId,
+    title: taskId,
+    cwd: process.cwd(),
+    updatedAt: new Date(1_786_451_746_925).toISOString(),
+    archived: false,
+    source: "Codex Desktop state",
+    rolloutPath: path.join(codexHome, "empty-rollout.jsonl")
+  });
 });

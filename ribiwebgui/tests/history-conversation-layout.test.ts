@@ -8,6 +8,8 @@ import { computed, effectScope, nextTick, reactive, ref, watch } from 'vue';
 import { historyConversationRows, type HistoryConversationItem } from '../src/historyConversationPresentation';
 import { qqConfiguredRoute, qqConversationIdentity } from '../src/qqMessagePresentation';
 import { conversationListWidth, conversationPaneWidths, HISTORY_DEFAULT_WIDTH, HISTORY_DETAILS_WIDTH_KEY } from '../src/historyConversationLayout';
+import { agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { peerManagerPath } from '../src/peerManagerTarget';
 
 test('all channels reserve reading space without discarding a wider stored preference',()=>{
   assert.equal(conversationListWidth(360,1200,true),360);
@@ -47,6 +49,44 @@ function sfcSetup(name:string,bindings:Record<string,unknown>,expose:string) {
   const emitted=ts.transpileModule(body,{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
   return new Function(...Object.keys(bindings),emitted+`;return {${expose}};`)(...Object.values(bindings));
 }
+
+test('Agent session rows restore the timestamp when their own Desktop turn finishes', async () => {
+  const cleanup: (() => void)[] = [];
+  const events = new EventTarget();
+  let closed = false;
+  let finishPage!: (value: unknown) => void;
+  const page = new Promise(resolve => { finishPage = resolve; });
+  const scope = effectScope();
+  const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
+    reactive, computed, ref, watch, defineProps: () => ({ roleId: 'fixture', active: false }),
+    onBeforeUnmount: (fn: () => void) => cleanup.push(fn), useI18n: () => ({ t: (text: string) => text, locale: ref('zh') }),
+    managerEventSource: () => Object.assign(events, { close: () => { closed = true; } }),
+    createAgentSessionClient: () => ({ tasks: () => page }),
+    agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, peerManagerPath,
+    deviceSystemIcon: () => ''
+  }, 'entries,items,readTaskPage'))!;
+  const node = { id: 'local', kind: 'local', name: 'Local', online: true };
+  const agent = { id: 'codex', key: 'codex', provider: 'codex', routes: [] };
+  const notify = (threadId: string, active: boolean) => events.dispatchEvent(new MessageEvent('codex_session_activity', {
+    data: JSON.stringify({ threadId, active })
+  }));
+  try {
+    const pending = state.readTaskPage(node, agent, 0, new AbortController().signal);
+    notify('task', true);
+    finishPage({ items: [{ id: 'task', title: 'Task', updatedAt: '2026-11-30T05:45:00Z', active: false }], nextOffset: null });
+    state.entries.set('local', { node, agent, tasks: (await pending).items });
+    assert.equal(state.items.value[0].running, true);
+    notify('another-task', false);
+    assert.equal(state.items.value[0].running, true);
+    notify('task', false);
+    assert.equal(state.items.value[0].running, false);
+    assert.equal(state.items.value[0].time, '2026-11-30T05:45:00Z');
+  } finally {
+    cleanup.forEach(close => close());
+    scope.stop();
+  }
+  assert.ok(closed);
+});
 
 test('actual width key/drag handlers retain a wider preference at the visible maximum and release pointer ownership',()=>{
   const f=actualLayoutHandlers(),state=f.state;

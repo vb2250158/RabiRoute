@@ -72,7 +72,6 @@ test("route-control Web entry registers and releases its own route commands", ()
   const dispose = activateRouteControl(moduleApi("manager:route-control", registrations));
   assert.deepEqual(registrations.map(item => [item.kind, item.instanceId, item.handlerId]), [
     ["command", "manager:route-control", "web.create-role"],
-    ["command", "manager:route-control", "web.add-route"],
     ["command", "manager:route-control", "web.open-manager-config"]
   ]);
   dispose();

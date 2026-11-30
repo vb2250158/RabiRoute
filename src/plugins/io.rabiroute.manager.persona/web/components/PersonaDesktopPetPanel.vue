@@ -50,11 +50,26 @@ const hasRandomIdle = computed(() => Boolean(idleBehavior.value?.randomStates.le
 const actions = computed(() => selectedPack.value ? desktopPetActions(selectedPack.value) : []);
 const gestureActions = computed(() => actions.value.filter(item =>
   !item.animation.loop && (!item.animation.next || item.animation.next === "idle")));
-const actionGroups = computed(() => [...new Set(actions.value.map(action => action.group))]);
-const staticCount = computed(() => actions.value.filter(action => action.staticImage).length);
+const actionGroups = computed(() => {
+  const groups = new Map<string, typeof actions.value>();
+  for (const action of actions.value) {
+    const group = groups.get(action.group) ?? [];
+    group.push(action);
+    groups.set(action.group, group);
+  }
+  return groups;
+});
+const selectedGroup = ref("");
+const visibleActions = computed(() => actionGroups.value.get(selectedGroup.value) ?? actions.value);
 const previewId = ref("");
-const previewAction = computed(() => actions.value.find(action => action.id === previewId.value));
-watch(selectedPack, () => { previewId.value = ""; });
+watch(selectedGroup, () => { previewId.value = ""; });
+watch(() => selectedPack.value?.id, () => {
+  selectedGroup.value = "";
+  previewId.value = "";
+});
+watch(actionGroups, groups => {
+  if (!groups.has(selectedGroup.value)) selectedGroup.value = "";
+});
 let loadRevision = 0;
 let unregisterSaveAction: (() => void) | undefined;
 
@@ -198,50 +213,47 @@ onBeforeUnmount(() => {
       </div>
 
       <template v-if="binding">
-        <v-select
+        <v-autocomplete
           :model-value="binding.packId"
           @update:model-value="choosePack"
           label="动作包"
           :items="packs"
           item-title="name"
           item-value="id"
+          density="compact"
+          variant="outlined"
+          hide-details
           clearable
           no-data-text="当前角色还没有动作素材"
           :disabled="!loaded"
         />
-        <div v-if="selectedPack" class="virtual-avatar-pack-summary mb-4">
-          <v-icon size="20">mdi-animation-play-outline</v-icon>
-          <span>{{ selectedPack.name }}</span>
-          <small data-no-i18n>{{ selectedPack.id }}</small>
-        </div>
-        <v-alert v-if="!selectedPack" type="info" variant="tonal" density="compact" class="mb-4">
+        <small v-if="selectedPack" class="virtual-avatar-pack-id" data-no-i18n>{{ selectedPack.id }}</small>
+        <v-alert v-if="!selectedPack" type="info" variant="tonal" density="compact" class="my-3">
           先选择或导入动作素材，再开启桌宠。
         </v-alert>
-        <section v-else class="pet-action-catalog mb-4">
-          <div class="section-title small-title">动作列表</div>
-          <div class="section-note mb-3">
-            <span>动作总数</span>：{{ actions.length }} · <span>动画条目</span>：{{ actions.length - staticCount }} · <span>静态图片</span>：{{ staticCount }}
+        <section v-else class="mb-4">
+          <h3 class="section-title small-title mb-2">动作列表</h3>
+          <div v-if="actions.length" class="pet-action-filters" role="group" aria-label="动作分类">
+            <button type="button" :aria-pressed="selectedGroup === ''" @click="selectedGroup = ''">
+              <span>全部</span><small>{{ actions.length }}</small>
+            </button>
+            <button v-for="[group, items] in actionGroups" :key="group" type="button"
+              :aria-pressed="selectedGroup === group" @click="selectedGroup = group">
+              <span>{{ group }}</span><small>{{ items.length }}</small>
+            </button>
           </div>
-          <div v-for="group in actionGroups" :key="group" class="pet-action-group">
-            <div class="virtual-avatar-field-label">{{ group }} · {{ actions.filter(action => action.group === group).length }}</div>
-            <div v-for="action in actions.filter(item => item.group === group)" :key="action.id" class="pet-action-row">
-              <div>
-                <strong>{{ action.name }}</strong> <small data-no-i18n>{{ action.id }}</small>
-                <div class="section-note"><span v-for="use in action.uses" :key="use" class="mr-2">{{ use }}</span></div>
-                <div class="section-note">
-                  <span>{{ action.staticImage ? "静态 PNG" : action.animation.type === "gif" ? "GIF 动画" : action.animation.type === "webp" ? "WebP 动画" : "PNG 序列动画" }}</span>
-                  · <span>{{ action.animation.loop ? "循环播放" : "单次播放" }}</span>
-                  <span v-if="action.animation.type === 'png-sequence'"> · {{ action.animation.assets.length }} <span>帧</span> · {{ action.animation.fps }} FPS</span>
-                  <span v-if="!action.animation.loop"> · <span>结束后</span>：<span data-no-i18n>{{ action.animation.next || 'idle' }}</span></span>
-                </div>
-              </div>
-              <v-btn size="small" variant="text" :aria-label="`${action.name} · 预览`" @click="previewId = action.id">预览</v-btn>
-            </div>
-          </div>
-          <div v-if="previewAction" class="mt-3">
-            <div class="virtual-avatar-field-label">{{ previewAction.name }}</div>
-            <DesktopPetAnimationPreview :key="`${selectedPack.id}:${previewAction.id}`" :animation="previewAction.animation" :name="previewAction.name" />
-            <div class="section-note mt-2">预览只在本页播放，不会触发桌宠动作或修改绑定。</div>
+          <p v-else class="section-note">此动作包暂无动作。</p>
+          <div class="pet-action-grid">
+            <DesktopPetAnimationPreview
+              v-for="action in visibleActions"
+              :key="`${selectedPack.id}:${action.id}`"
+              :animation="action.animation"
+              :name="action.name"
+              :playing="previewId === action.id"
+              :static-image="action.staticImage"
+              @toggle="previewId = previewId === action.id ? '' : action.id"
+              @stop="previewId === action.id && (previewId = '')"
+            />
           </div>
         </section>
 
@@ -405,9 +417,26 @@ onBeforeUnmount(() => {
 .pet-corner-settings { padding-left: 16px; }
 .pet-wait-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 
-.pet-action-group { margin-top: 14px; }
-.pet-action-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--rr-border-soft); }
-.pet-action-row small { color: var(--rr-muted); overflow-wrap: anywhere; }
+.pet-action-filters { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-bottom: 8px; }
+.pet-action-filters button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 2px 8px;
+  border: 1px solid var(--rr-border-soft);
+  border-radius: 6px;
+  background: var(--rr-subtle);
+  font-size: 12px;
+}
+.pet-action-filters button:hover { border-color: rgb(var(--v-theme-secondary)); }
+.pet-action-filters button:focus-visible { outline: 2px solid rgb(var(--v-theme-secondary)); outline-offset: 2px; }
+.pet-action-filters button[aria-pressed="true"] {
+  border-color: rgb(var(--v-theme-secondary));
+  background: rgba(var(--v-theme-secondary), .14);
+}
+.pet-action-filters small { color: var(--rr-muted); font-variant-numeric: tabular-nums; }
+.pet-action-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 144px), 1fr)); gap: 8px; }
 
 .virtual-avatar-heading {
   align-items: flex-start;
@@ -417,29 +446,20 @@ onBeforeUnmount(() => {
   flex: 0 0 auto;
 }
 
-.virtual-avatar-loading,
-.virtual-avatar-pack-summary {
+.virtual-avatar-loading {
   display: flex;
   align-items: center;
   gap: 10px;
   color: var(--rr-muted);
 }
 
-.virtual-avatar-pack-summary {
-  min-height: 44px;
-  padding: 10px 12px;
-  border: 1px solid var(--rr-border-soft);
-  border-radius: var(--rr-card-radius, 8px);
-  background: var(--rr-subtle);
-}
-
-.virtual-avatar-pack-summary span {
-  color: var(--rr-heading);
-  font-weight: 800;
-}
-
-.virtual-avatar-pack-summary small {
-  margin-left: auto;
+.virtual-avatar-pack-id {
+  display: block;
+  margin: 4px 0 10px;
+  color: var(--rr-muted);
+  font-size: 11px;
+  text-align: end;
+  overflow-wrap: anywhere;
 }
 
 .desktop-pet-slider-grid {
@@ -465,7 +485,7 @@ onBeforeUnmount(() => {
 
 .desktop-pet-import-grid {
   display: grid;
-  grid-template-columns: minmax(220px, 2fr) minmax(150px, 1fr) minmax(180px, 1fr) auto;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
   gap: 10px;
   align-items: center;
 }

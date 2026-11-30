@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from 'node:url';
 import { createHash, randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { appendDeviceLogs, deviceLogFacets, readDeviceLogs } from "./rabilink-device-log-store.mjs";
 import { RabiLinkEventHub } from "./rabilink-event-hub.mjs";
 import { RelayProxyRequestQueue } from "./rabilink-proxy-request-queue.mjs";
@@ -224,7 +225,7 @@ function loadRelayRuntimeState() {
   }
 }
 
-function saveRelayRuntimeState() {
+function saveRelayRuntimeState({ requireWrite = false } = {}) {
   const tmpPath = `${runtimeStatePath}.${process.pid}.tmp`;
   const state = {
     version: 1,
@@ -245,6 +246,7 @@ function saveRelayRuntimeState() {
       // Ignore cleanup errors for a best-effort runtime cache.
     }
     console.warn(`Failed to write RabiLink runtime state: ${error instanceof Error ? error.message : String(error)}`);
+    if (requireWrite) throw error;
   }
 }
 
@@ -845,7 +847,7 @@ const deviceApiService = createDeviceApiService({
 const pcPairingService = createPcPairingService({ readStore: readAppStore, writeStore: writeAppStore,
   onEvent: (event, details) => writeEvent(event, details) });
 const hostAccountService = createHostAccountService({ readStore: readAppStore, writeStore: writeAppStore, createAccount, loginAccount,
-  avatarDirectory: path.join(dataDir, 'account-avatars') });
+  avatarDirectory: path.join(dataDir, 'account-avatars'), onProfileChanged: publishMobileAccountChanged });
 const pcPairingRequestWindows = new Map();
 const hostAccountRequestWindows = new Map();
 
@@ -998,7 +1000,7 @@ function workerCanProcessMobileRequests(worker) {
   return Boolean(stringValue(worker?.guid));
 }
 
-function recordWorkerSeen(appId, deviceId, deviceName, deviceGuid = "", capabilities = null, peerUrls = null, deviceKind = null) {
+function recordWorkerSeen(appId, deviceId, deviceName, deviceGuid = "", capabilities = null, peerUrls = null, deviceKind = null, preserveAdvertisement = false) {
   const id = sanitizeRabiLinkId(deviceId || deviceName, "rabi-pc");
   if (!id) return null;
   const guid = stringValue(deviceGuid);
@@ -1021,12 +1023,14 @@ function recordWorkerSeen(appId, deviceId, deviceName, deviceGuid = "", capabili
     time = nowIsoAfter(worker.lastDisconnectedAt);
     worker.id = worker.id || id;
     worker.guid = guid || worker.guid || "";
-    worker.name = name;
-    // Older clients omit this field; reconnecting must not erase a declared kind.
-    const reportedKind = normalizeWorkerDeviceKind(deviceKind);
-    if (reportedKind) worker.deviceKind = reportedKind;
-    if (capabilities !== null) worker.capabilities = normalizeWorkerCapabilities(capabilities);
-    if (peerUrls !== null) worker.peerUrls = normalizeWorkerPeerUrls(peerUrls);
+    if (!preserveAdvertisement) {
+      worker.name = name;
+      // Older clients omit this field; reconnecting must not erase a declared kind.
+      const reportedKind = normalizeWorkerDeviceKind(deviceKind);
+      if (reportedKind) worker.deviceKind = reportedKind;
+      if (capabilities !== null) worker.capabilities = normalizeWorkerCapabilities(capabilities);
+      if (peerUrls !== null) worker.peerUrls = normalizeWorkerPeerUrls(peerUrls);
+    }
     worker.lastSeenAt = time;
     if (!wasOnline) {
       peerChangeReason = "reconnected";
@@ -1682,6 +1686,7 @@ function taskForResponse(task) {
     inputFormat: task.inputFormat || 'opaque-v1', ingressPath: task.ingressPath || '',
     expectedWorkerFencing: task.expectedWorkerFencing === true,
     source: task.source, raw: task.raw,
+    ...(task.questionDeliveryId ? { questionDeliveryId: task.questionDeliveryId } : {}),
     messageCount: task.messages.length, nextMessageSeq: task.nextMessageSeq,
     replyText: task.replyText || '', error: task.error || ''
   };
@@ -1789,12 +1794,29 @@ function handleDeviceMediaDownload(req, url, res) {
   fs.createReadStream(target).pipe(res);
 }
 
-function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.targetDeviceId || "") {
-  loadRelayRuntimeState();
+function isTrackedMobileChat(raw, pathname) {
+  return pathname === "/api/rabilink/devices/input" && raw?.type === "rabilink.message"
+    && raw.deliveryMode === "direct" && raw.sourceDeviceKind === "phone"
+    && [raw.routeProfileId, raw.sourceDeviceId, raw.clientMessageId].every(value => typeof value === "string" && value.trim().length > 0)
+    && !raw.clientMessageId.startsWith("rabi-call-v1.");
+}
+
+function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.targetDeviceId || "", question) {
+  if (!question) loadRelayRuntimeState();
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Object.assign(new Error('Transport input must be a JSON object.'), { statusCode: 400 });
   const now = Date.now();
+  const ingressPath = new URL(req.url || '/', 'http://transport.invalid').pathname;
+  const trackedChat = isTrackedMobileChat(raw, ingressPath);
+  const stableId = trackedChat ? `rabilink-relay-chat-${sha256(JSON.stringify([
+    auth.app?.id, auth.deviceBinding?.id, targetDeviceId, raw.sourceDeviceId, raw.clientMessageId
+  ]))}` : undefined;
+  const previous = stableId ? tasks.get(stableId) : undefined;
+  if (previous) {
+    if (!isDeepStrictEqual(previous.raw, raw)) throw Object.assign(new Error("The message ID already belongs to another chat payload."), { statusCode: 409 });
+    return previous;
+  }
   const task = {
-    id: `rabilink-relay-${now}-${randomUUID().slice(0, 8)}`,
+    id: stableId || `rabilink-relay-${now}-${randomUUID().slice(0, 8)}`,
     status: "queued",
     createdAt: now,
     updatedAt: now,
@@ -1802,7 +1824,7 @@ function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.t
     leaseUntil: 0,
     attempts: 0,
     inputFormat: 'opaque-v1',
-    ingressPath: new URL(req.url || '/', 'http://transport.invalid').pathname,
+    ingressPath,
     expectedWorkerFencing: Boolean(targetDeviceId && req.headers['x-rabilink-expected-worker-id'] === targetDeviceId),
     appId: auth.app?.id || "",
     appName: auth.app?.name || "",
@@ -1816,11 +1838,20 @@ function createTask(raw, req, auth = { app: null }, targetDeviceId = auth.app?.t
       targetDeviceId
     },
     raw,
+    ...(question ? { questionDeliveryId: question.deliveryId } : {}),
     messages: [],
     nextMessageSeq: 1
   };
+  if (question) question.answer = { eventId: task.id, acceptedAt: now, clientMessageId: raw.clientMessageId,
+    optionId: raw.questionOptionId, text: raw.answerText, ...(raw.questionSkipped ? { skipped: true } : {}) };
   tasks.set(task.id, task);
-  saveRelayRuntimeState();
+  try {
+    saveRelayRuntimeState({ requireWrite: Boolean(question) || trackedChat });
+  } catch (error) {
+    tasks.delete(task.id);
+    delete question.answer;
+    throw error;
+  }
   writeEvent("task_created", taskForResponse(task));
   writeAccountLogForApp(auth.app, "task_created", {
     title: "收到 RabiLink 消息",
@@ -2382,7 +2413,19 @@ function canWorkerClaimTask(task, appId = "", deviceId = "", deviceGuid = "") {
   return true;
 }
 
-function claimTasks(limit, deviceId, appId = "", deviceGuid = "", opaque = false) {
+function matchesWorkerTaskRoute(task, scope) {
+  if (!scope) return true;
+  const raw = task.raw;
+  const routeId = stringValue(raw?.routeProfileId).toLowerCase();
+  const directChat = (task.ingressPath === "/api/rabilink/devices/input" || task.questionDeliveryId)
+    && raw?.deliveryMode === "direct"
+    && (raw.type === "rabilink.message" || raw.type === "rabilink.configuration_request");
+  if (directChat && routeId) return routeId === scope.routeId;
+  if (scope.chatOnly) return false;
+  return !routeId || scope.legacyRouteIds.has(routeId);
+}
+
+function claimTasks(limit, deviceId, appId = "", deviceGuid = "", scope) {
   cleanupTasks();
   const now = Date.now();
   const result = [];
@@ -2390,7 +2433,7 @@ function claimTasks(limit, deviceId, appId = "", deviceGuid = "", opaque = false
   for (const task of tasks.values()) {
     if (result.length >= limit) break;
     if (!canWorkerClaimTask(task, appId, deviceId, deviceGuid)) continue;
-    if (!opaque) continue;
+    if (!matchesWorkerTaskRoute(task, scope)) continue;
     if (task.status === "leased" && task.leaseUntil <= now) {
       task.status = "queued";
       task.leaseUntil = 0;
@@ -2594,7 +2637,8 @@ function outboxMessageForResponse(message) {
           ...(stringValue(receipt?.playbackFailure) ? { playbackFailure: stringValue(receipt.playbackFailure).slice(0, 240) } : {})
         }))
       : [],
-    ...portableEnvelopeForResponse(message)
+    ...portableEnvelopeForResponse(message),
+    ...(message.questionOptions ? { questionOptions: message.questionOptions, questionAnswered: Boolean(message.answer) } : {})
   };
 }
 
@@ -2841,12 +2885,15 @@ function waitForTask(task, timeoutMs) {
 }
 
 function rokidResponse(task) {
+  const chat = isTrackedMobileChat(task.raw, task.ingressPath) && task.chatDeliveryStatus
+    ? { chatDeliveryStatus: task.chatDeliveryStatus } : {};
   if (task.status === "done") {
     const text = task.replyText || "目标 RabiPC 已完成处理。";
     return {
       code: 0,
       ok: true,
       status: "done",
+      ...chat,
       taskId: task.id,
       text,
       answer: text,
@@ -2854,12 +2901,13 @@ function rokidResponse(task) {
       content: text
     };
   }
-  if (task.status === "failed") {
+  if (task.status === "failed" || task.status === "expired" && isTrackedMobileChat(task.raw, task.ingressPath)) {
     const text = task.error || "RabiLink 转发失败。";
     return {
       code: -1,
       ok: false,
       status: "failed",
+      ...chat,
       taskId: task.id,
       text,
       answer: text,
@@ -2872,6 +2920,7 @@ function rokidResponse(task) {
     code: 0,
     ok: true,
     status: "pending",
+    ...chat,
     taskId: task.id,
     text,
     answer: text,
@@ -3118,7 +3167,8 @@ function handleRelayEventStream(req, url, res, body = {}) {
   if (closePhoneFiles) capabilities.push(phoneFilesCapability);
   const peerUrls = url.searchParams.has("peerUrls") ? normalizeWorkerPeerUrls(url.searchParams.get("peerUrls")) : null;
   if (deviceId || deviceGuid) {
-    recordWorkerSeen(appId, deviceId || deviceName || deviceGuid, deviceName || deviceId || deviceGuid, deviceGuid, capabilities, peerUrls, deviceKind);
+    const routeTaskSubscriber = url.searchParams.get("subscription") === "route-tasks";
+    recordWorkerSeen(appId, deviceId || deviceName || deviceGuid, deviceName || deviceId || deviceGuid, deviceGuid, capabilities, peerUrls, deviceKind, routeTaskSubscriber);
   }
   if (canRegisterPhoneChannels && declaredPhoneChannels) res.setHeader("x-rabilink-phone-channels", "declared");
   const subscription = relayEventHub.subscribe(res, { appId, deviceId, deviceGuid, deviceKind });
@@ -3363,6 +3413,41 @@ function handlePortableInput(req, url, res, body) {
   return queuePortableInput(req, res, body, auth, worker);
 }
 
+function handleQuestionAnswer(req, url, res, body) {
+  const auth = authorizeRabiLinkRequest(req, url, body);
+  if (!auth.ok) return sendRabiLinkAuthError(res, auth);
+  loadRelayRuntimeState();
+  const questionId = stringValue(body?.questionId);
+  const phoneId = stringValue(body?.sourceDeviceId);
+  const clientMessageId = stringValue(body?.clientMessageId);
+  const optionId = stringValue(body?.questionOptionId);
+  const skipped = body?.questionSkipped === true;
+  const writtenAnswer = stringValue(body?.text);
+  const question = outboxMessages.find(message => message.deliveryId === questionId && message.appId === auth.app?.id
+    && message.questionOptions && message.targetDeviceIds?.[0] === phoneId && !auth.deviceBinding && !auth.pcCredential);
+  if (!question) return sendRabiLinkError(res, 404, "The question is unavailable for this device.");
+  const choice = question.questionOptions.find(option => option.id === optionId);
+  const text = skipped ? "用户跳过了此问题。" : optionId ? choice?.label : writtenAnswer;
+  if (!clientMessageId || clientMessageId.length > 160 || !text || text.length > 2000 || (skipped && (optionId || writtenAnswer))) {
+    return sendRabiLinkError(res, 400, "Choose one option, write an answer up to 2000 characters, or skip the question.");
+  }
+  if (question.answer) {
+    const original = question.answer;
+    if (original.clientMessageId !== clientMessageId || original.text !== text || original.optionId !== optionId
+      || (original.skipped === true) !== skipped)
+      return sendRabiLinkError(res, 409, "The question already has an answer.");
+    return sendJson(res, 202, { code: 0, ok: true, status: "accepted", eventId: original.eventId, acceptedAt: original.acceptedAt });
+  }
+  const expected = stringValue(req.headers["x-rabilink-expected-worker-id"]);
+  if (expected && expected !== question.sourceWorkerId) return sendRabiLinkError(res, 409, "The question belongs to another PC.");
+  const input = { questionId, questionOptionId: optionId, clientMessageId, answerText: text,
+    ...(skipped ? { questionSkipped: true } : {}), type: "rabilink.message", deliveryMode: "direct",
+    routeProfileId: question.routeProfileId, sourceDeviceId: phoneId, sourceDeviceKind: "phone", sender: "RabiLink Phone",
+    sessionId: phoneId, source: "rabilink-phone-question", channelType: "chat" };
+  const event = createTask(input, req, auth, question.sourceWorkerId, question);
+  return sendJson(res, 202, { code: 0, ok: true, status: "accepted", eventId: event.id, acceptedAt: event.createdAt });
+}
+
 function handleWorkerMessageAppend(req, url, res, body) {
   const auth = authorizeRabiLinkRequest(req, url, body);
   if (!auth.ok) return sendRabiLinkAuthError(res, auth);
@@ -3392,6 +3477,17 @@ function handleWorkerMessageAppend(req, url, res, body) {
     const deliveryId = stringValue(candidate?.deliveryId || candidate?.idempotencyKey)
       || (rootDeliveryId && candidates.length > 1 ? `${rootDeliveryId}:${index}` : rootDeliveryId);
     const taskId = stringValue(candidate?.taskId || body?.taskId);
+    const questionOptions = candidate?.metadata?.questionOptions;
+    const routeProfileId = stringValue(candidate?.routeProfileId || body?.routeProfileId).slice(0, 160);
+    if (questionOptions !== undefined && (!deliveryId || !routeProfileId || !text || attachments.length
+      || portableEnvelope.targetDeviceIds.length !== 1 || portableEnvelope.targetDeviceKinds.length
+      || !Array.isArray(questionOptions) || questionOptions.length < 1 || questionOptions.length > 6
+      || questionOptions.some(option => !option || typeof option.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(option.id)
+        || typeof option.label !== "string" || !option.label.trim() || option.label.length > 200)
+      || new Set(questionOptions.map(option => option.id)).size !== questionOptions.length)) {
+      return sendRabiLinkError(res, 400, "Invalid question options or target device.");
+    }
+    const question = questionOptions?.map(({ id, label }) => ({ id, label: label.trim() }));
     const existing = deliveryId
       ? outboxMessages.find((message) => message.appId === (auth.app?.id || "") && message.deliveryId === deliveryId)
       : null;
@@ -3402,7 +3498,8 @@ function handleWorkerMessageAppend(req, url, res, body) {
         && (!existing.sourceWorkerId || existing.sourceWorkerId === worker.id)
         && existing.proactive === proactive
         && existing.final === final
-        && JSON.stringify(existingPortableEnvelope) === JSON.stringify({ ...portableEnvelope, routeProfileId: stringValue(candidate?.routeProfileId || body?.routeProfileId).slice(0, 160), attachments });
+        && JSON.stringify(existingPortableEnvelope) === JSON.stringify({ ...portableEnvelope, routeProfileId, attachments })
+        && JSON.stringify(existing.questionOptions) === JSON.stringify(question);
       if (!samePayload) {
         return sendJson(res, 409, {
           code: -1,
@@ -3430,7 +3527,8 @@ function handleWorkerMessageAppend(req, url, res, body) {
       proactive,
       source: stringValue(candidate?.source || source),
       sourceWorkerId: worker.id,
-      routeProfileId: stringValue(candidate?.routeProfileId || body?.routeProfileId).slice(0, 160),
+      routeProfileId,
+      ...(question ? { questionOptions: question } : {}),
       attachments,
       ...portableEnvelope
     };
@@ -3481,7 +3579,18 @@ function handleWorkerMessageAppend(req, url, res, body) {
 async function handleWorkerTasks(req, url, res, body) {
   const auth = authorizeRabiLinkRequest(req, url, body);
   if (!auth.ok) return sendRabiLinkAuthError(res, auth);
-  if (url.searchParams.get('taskFormat') !== 'opaque-v1') return sendJson(res, 426, { code: 'TASK_FORMAT_UPGRADE_REQUIRED', ok: false, requiredTaskFormat: 'opaque-v1' });
+  const format = url.searchParams.get("taskFormat");
+  if (format !== "opaque-v1" && format !== "opaque-route-v1") return sendJson(res, 426, { code: 'TASK_FORMAT_UPGRADE_REQUIRED', ok: false, requiredTaskFormat: 'opaque-v1' });
+  let scope;
+  if (format === "opaque-route-v1") {
+    const routeId = stringValue(url.searchParams.get("routeId")).toLowerCase();
+    if (!routeId) return sendJson(res, 400, { code: "TASK_ROUTE_REQUIRED", ok: false });
+    scope = {
+      routeId,
+      chatOnly: url.searchParams.get("chatOnly") === "1",
+      legacyRouteIds: new Set([routeId, ...url.searchParams.getAll("legacyRouteId").map(value => value.toLowerCase())])
+    };
+  }
   const limit = clamp(Number(url.searchParams.get("limit") || 1), 1, 10);
   const deviceId = stringValue(url.searchParams.get("deviceId") || body?.deviceId);
   const deviceName = stringValue(url.searchParams.get("deviceName") || body?.deviceName || deviceId);
@@ -3492,7 +3601,7 @@ async function handleWorkerTasks(req, url, res, body) {
       ? normalizeWorkerCapabilities(url.searchParams.get("capabilities"))
       : null;
     const peerUrls = url.searchParams.has("peerUrls") ? normalizeWorkerPeerUrls(url.searchParams.get("peerUrls")) : null;
-    recordWorkerSeen(appId, deviceId || deviceName, deviceName || deviceId, deviceGuid, declaredCapabilities, peerUrls, url.searchParams.get("deviceKind"));
+    recordWorkerSeen(appId, deviceId || deviceName, deviceName || deviceId, deviceGuid, declaredCapabilities, peerUrls, url.searchParams.get("deviceKind"), Boolean(scope));
   }
   const waitMs = clamp(Number(url.searchParams.get("waitMs") || url.searchParams.get("timeoutMs") || clientTimeout(req,workerTaskWaitMs)), 0, 2147483647);
   const claimed = await claimAfterRelayEvent(
@@ -3500,7 +3609,7 @@ async function handleWorkerTasks(req, url, res, body) {
     "task_available",
     { appId, deviceId, deviceGuid },
     waitMs,
-    () => claimTasks(limit, deviceId, appId, deviceGuid, url.searchParams.get("taskFormat") === "opaque-v1")
+    () => claimTasks(limit, deviceId, appId, deviceGuid, scope)
   );
   if (res.writableEnded || res.destroyed) return;
   sendJson(res, 200, {
@@ -3711,11 +3820,18 @@ function handleTaskFinish(req, url, res, body) {
   const appended = finalText
     ? appendTaskMessages(taskId, { text: finalText, final: true, raw: body }, { finish: true, final: true })
     : { task, messages: [] };
+  const previous = { ...task };
+  const trackedChat = isTrackedMobileChat(task.raw, task.ingressPath);
   task.status = body?.ok === false || body?.status === "failed" ? "failed" : "done";
   task.updatedAt = Date.now();
   task.leaseUntil = 0;
   task.error = task.status === "failed" ? stringValue(body?.error || body?.reason || "RabiLink worker reported failure.") : "";
-  saveRelayRuntimeState();
+  if (trackedChat && task.status === "done" && task.attempts > 0 &&
+      (body.chatDeliveryStatus === "host_received" || body.chatDeliveryStatus === "delivered")) {
+    task.chatDeliveryStatus = body.chatDeliveryStatus;
+  }
+  try { saveRelayRuntimeState({ requireWrite: trackedChat }); }
+  catch (error) { tasks.set(task.id, previous); throw error; }
   finishWaiters(task);
   writeEvent(task.status === "done" ? "task_finished" : "task_failed", taskForResponse(task));
   sendJson(res, 200, {
@@ -3725,6 +3841,24 @@ function handleTaskFinish(req, url, res, body) {
     task: taskForResponse(task),
     messages: appended.messages.map(messageForResponse)
   });
+}
+
+function handleTaskHostReceived(req, url, res, body) {
+  const auth = authorizeRabiLinkRequest(req, url, body);
+  if (!auth.ok) return sendRabiLinkAuthError(res, auth);
+  const taskId = decodeURIComponent(url.pathname.split("/")[3]);
+  const task = findTaskOrThrow(taskId);
+  if (!canAccessTask(auth, task)) return sendJson(res, 403, { code: -1, ok: false });
+  requireWorkerOwnsTarget(task.targetDeviceId, body, "RabiLink task", task.appId);
+  if (!isTrackedMobileChat(task.raw, task.ingressPath) || task.attempts === 0) {
+    return sendJson(res, 409, { code: -1, ok: false });
+  }
+  if (!isTerminalTask(task) && !task.chatDeliveryStatus) {
+    task.chatDeliveryStatus = "host_received";
+    try { saveRelayRuntimeState({ requireWrite: true }); }
+    catch (error) { delete task.chatDeliveryStatus; throw error; }
+  }
+  sendJson(res, 200, { code: 0, ok: true, chatDeliveryStatus: task.chatDeliveryStatus });
 }
 
 function handleTaskRead(req, url, res, body) {
@@ -5322,10 +5456,14 @@ function mobileWorkerTarget(app, url, body = {}) {
   return worker;
 }
 
+function publishMobileAccountChanged(appIds) {
+  for (const appId of appIds) relayEventHub.publish('mobile_account_changed', { appId, deviceKind: 'phone', data: {} });
+}
+
 async function handleMobileApi(req, url, res, body) {
   const auth = authorizeRabiLinkRequest(req, url, body);
   if (!auth.ok) return sendRabiLinkAuthError(res, auth);
-  if ((req.method === 'GET' && url.pathname === '/api/rabilink/mobile/account') ||
+  if ((['GET', 'PATCH'].includes(req.method) && url.pathname === '/api/rabilink/mobile/account') ||
       (req.method === 'PATCH' && url.pathname === '/api/rabilink/mobile/account/status')) {
     if (auth.deviceBinding || auth.pcCredential || !req.headers['x-rabilink-token']) {
       return sendJson(res, 403, { code: 'APPLICATION_CONNECTION_CREDENTIAL_REQUIRED' });
@@ -5334,8 +5472,12 @@ async function handleMobileApi(req, url, res, body) {
       return sendJson(res, 200, { code: 0, data: hostAccountService.readApplicationOwnerProfile(auth.app.ownerAccountId) },
         { 'cache-control': 'private, no-store' });
     }
+    if (url.pathname === '/api/rabilink/mobile/account') {
+      return sendJson(res, 200, { code: 0, data: hostAccountService.updateApplicationOwnerProfile(auth.app.ownerAccountId, body) },
+        { 'cache-control': 'private, no-store' });
+    }
     const { data, appIds } = hostAccountService.setApplicationOwnerStatus(auth.app.ownerAccountId, body?.status);
-    for (const appId of appIds) relayEventHub.publish('mobile_account_changed', { appId, deviceKind: 'phone', data: {} });
+    publishMobileAccountChanged(appIds);
     return sendJson(res, 200, { code: 0, data },
       { 'cache-control': 'private, no-store' });
   }
@@ -5683,6 +5825,10 @@ const server = http.createServer(async (req, res) => {
       const input = req.method === "POST" ? await readBody(req, { maxBytes, label: phoneChannel.label }) : {};
       return await phoneChannel.handler.handle(req, url, res, auth, input);
     }
+    if (req.method === 'PATCH' && url.pathname === '/api/rabilink/mobile/account') {
+      const input = await readBody(req, { maxBytes: 176000, label: 'Mobile account profile' });
+      return await handleMobileApi(req, url, res, input);
+    }
     const body = req.method === "GET"
       ? {}
       : await readBody(req, webguiWorkerResponse
@@ -5747,6 +5893,9 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/api/rabilink/devices/input") {
       return handlePortableInput(req, url, res, body);
     }
+    if (req.method === "POST" && url.pathname === "/api/rabilink/devices/question-answer") {
+      return handleQuestionAnswer(req, url, res, body);
+    }
     if (req.method === "POST" && url.pathname === "/api/rabilink/devices/message-receipts") {
       return handlePortableMessageReceipt(req, url, res, body);
     }
@@ -5797,6 +5946,9 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === "POST" && /^\/worker\/tasks\/[^/]+\/finish$/.test(url.pathname)) {
       return handleTaskFinish(req, url, res, body);
+    }
+    if (req.method === "POST" && /^\/worker\/tasks\/[^/]+\/host-received$/.test(url.pathname)) {
+      return handleTaskHostReceived(req, url, res, body);
     }
     if (req.method === "POST" && /^\/worker\/tasks\/[^/]+\/result$/.test(url.pathname)) {
       return handleTaskResult(req, url, res, body);

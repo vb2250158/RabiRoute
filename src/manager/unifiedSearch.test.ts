@@ -20,6 +20,7 @@ import { runUnifiedSearch, parseSearchQuery, type SearchLane } from './unifiedSe
 import { unifiedSearchDefaults, unifiedSearchLimits } from '../shared/unifiedSearchContract.js';
 import { createSearchLanes } from './unifiedSearchSources.js';
 import { createPersonaSkillOperations } from '../plugins/io.rabiroute.manager.persona/src/manager/personaSkillOperations.js';
+import { createPersonaShortcutOperations } from '../plugins/io.rabiroute.manager.persona/src/manager/personaShortcutOperations.js';
 import { createPersonaHistoryOperations } from '../plugins/io.rabiroute.manager.persona/src/manager/personaHistoryOperations.js';
 import { createPersonaIdentityOperations } from '../plugins/io.rabiroute.manager.persona/src/manager/personaIdentityOperations.js';
 import { appendPersonaChatReply } from '../personaChatHistory.js';
@@ -29,6 +30,42 @@ import { recordConversationSituation } from '../conversationSituationStore.js';
 import { conversationSituationForIdentity } from '../routing/conversationSituation.js';
 import { listRoleSkills, getRoleSkill } from '../roleKnowledge.js';
 const observed = '2026-11-12T10:00:00.000Z', updated = '2026-11-13T10:00:00.000Z';
+test('role shortcut writes, search tags and UI count share the original role files', async t => {
+    const f = await fixture(t, 0);
+    const registration = f.registry.registerOperations('shortcut-owner', createPersonaShortcutOperations({
+        rolesRoot: () => path.dirname(f.roleDirectory('first')),
+        identity: () => ({ applicationGenerationId: 'fixture', managerInstanceId: 'fixture' }),
+        isReadOnly: () => false,
+        changed: () => {}
+    }));
+    t.after(() => registration.dispose());
+    const catalog = '/api/roles/first/shortcuts';
+    const url = f.base + catalog + '/next-round';
+    const definition = { title: '开始下一轮', game: '桌面拼图', devices: ['客厅安卓'], tags: ['轮流玩'],
+        steps: ['在当前画面定位下一局按钮，再点击一次。'], successCondition: '出现第一回合。' };
+    const put = (expectedRevision: string, data = definition) => nativeHttpTestFetch(url, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedRevision, definition: data })
+    });
+    const created = await put('new');
+    assert.equal(created.status, 200, await created.clone().text());
+    const item = (await created.json()).data;
+    assert.equal(item.id, 'next-round');
+    assert.deepEqual((await (await put('new')).json()).data, item);
+    assert.equal((await put('new', { ...definition, tags: ['并排玩'] })).status, 412);
+    const file = path.join(f.roleDirectory('first'), 'shortcuts', 'next-round.json');
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).definition, definition);
+    fs.writeFileSync(path.join(path.dirname(file), 'corrupt.json'), '{');
+    const list = (await (await nativeHttpTestFetch(f.base + catalog)).json()).data;
+    assert.equal(list.total, 1);
+    assert.equal(list.warnings[0].id, 'corrupt');
+    const result = await f.read('scope=shortcuts&agent=first&q=' + encodeURIComponent('桌面拼图 客厅安卓 轮流玩') + '&match=all');
+    assert.equal(result.status, 200, JSON.stringify(result));
+    assert.equal(result.data.items[0].handle.detailUrl, catalog + '/next-round');
+    assert.equal((await (await nativeHttpTestFetch(f.base + result.data.items[0].handle.detailUrl)).json()).data.successCondition, definition.successCondition);
+    assert.equal((await f.read('scope=shortcuts&agent=second&q=' + encodeURIComponent('轮流玩'))).data.items.length, 0);
+    assert.equal((await put(item.revision, { ...definition, tags: ['并排玩'] })).status, 200);
+    assert.equal((await f.read('scope=shortcuts&agent=first&q=' + encodeURIComponent('并排玩'))).data.items.length, 1);
+});
 test('role Skills share one native searchable source on every host and retain real detail handles', async t => {
     const f = await fixture(t, 1000);
     const skillRoot = path.join(f.roleDirectory('first'), 'skills', 'packaging-guide');
@@ -233,7 +270,7 @@ test('scenario 1 — 1000 messages retain all four matching sources on the defau
     assert.deepEqual(new Set(response.data.items.map((item: any) => item.source)), new Set(['knowledge', 'messages', 'operations', 'entities']));
     assertCounts(response.data);
 });
-test('scenario 2 — limit=1 rotates sources and traverses every stable candidate exactly once', { timeout: 180000 }, async (t) => {
+test('scenario 2 — limit=1 starts with the strongest candidate and traverses stable sources without repeats', { timeout: 180000 }, async (t) => {
     const f = await fixture(t, 1000), query = 'q=' + encodeURIComponent('卧室 空调') + '&limit=1&budgetMs=10000';
     let cursor: string | null = null;
     const seen = new Set<string>(), sources: string[] = [];
@@ -249,8 +286,9 @@ test('scenario 2 — limit=1 rotates sources and traverses every stable candidat
         }
         cursor = response.data.nextCursor;
     } while (cursor);
-    assert.equal(new Set(sources.slice(0, 4)).size, 4);
     const all = await f.read(query.replace('limit=1', 'limit=200'));
+    assert.equal(sources[0], all.data.items[0].source);
+    assert.deepEqual(new Set(sources), new Set(['knowledge', 'messages', 'operations', 'entities']));
     let count = all.data.items.length, c = all.data.nextCursor;
     while (c) {
         const page = await f.read(query.replace('limit=1', 'limit=200') + '&cursor=' + encodeURIComponent(c));
@@ -260,6 +298,66 @@ test('scenario 2 — limit=1 rotates sources and traverses every stable candidat
     assert.equal(seen.size, count);
     assert.ok(count >= 1005);
 });
+test('intent and field evidence determine the first HTTP result across sources and page sizes', async t => {
+    const f = await fixture(t, 0);
+    const packageRecords = [
+        { source: 'skills', kind: 'skill', id: 'build-guide', label: 'PangHu 客户端打包', excerpt: '构建与交付步骤', searchKeywords: ['打包'], originKey: 'skillId' },
+        { source: 'knowledge', kind: 'plan', id: 'wait-for-package', label: 'PangHu 等待打包', excerpt: '已提交，等待打包规范同步', originKey: 'recordId' },
+        { source: 'knowledge', kind: 'recent', id: 'build-report', label: '打包备忘', excerpt: '曾讨论发包并查阅打包规范', originKey: 'recordId', time: '2020-01-02T10:00:00.000Z' },
+        { source: 'messages', kind: 'reply_sent', id: 'group-receipt', label: '打包交付回执', excerpt: '本次已发包并核对文件回执', originKey: 'recordId', time: '2020-01-01T10:00:00.000Z' },
+        { source: 'devices', kind: 'computer', id: 'desktop-id', label: 'Build PC', excerpt: '在线', searchNames: ['打包机'], originKey: 'deviceId' },
+        { source: 'sessions', kind: 'session', id: 'native-session-42', label: '回归验收跟进', excerpt: '工作区记录', originKey: 'sessionId' },
+        { source: 'skills', kind: 'skill', id: 'japanese-guide', label: 'バックアップ運用', excerpt: '運用の手順', originKey: 'skillId' },
+        { source: 'knowledge', kind: 'recent', id: 'japanese-note', label: '作業記録', excerpt: 'バックアップ運用手順の問い合わせ', originKey: 'recordId' },
+    ];
+    const registrations = new Map<string, typeof packageRecords>();
+    for (const row of packageRecords) {
+        const items = registrations.get(row.source) ?? [];
+        items.push(row);
+        registrations.set(row.source, items);
+    }
+    const registration = f.registry.registerOperations('ranking-fixtures', [...registrations].map(([source, rows]) => ({
+        contract: fixtureApiContract({ operationId: 'rank.fixture.' + source, method: 'GET', pathTemplate: '/fixture/rank/' + source,
+            searchable: { scope: source, legend: source, kinds: [...new Set(rows.map(row => row.kind))] } }),
+        searchLanes: () => [{ key: source, source, agent: null, async read() {
+            return { complete: true, version: 'one', items: rows.map(row => {
+                const detailUrl = '/fixture/rank/' + source + '/' + row.id;
+                return { source, kind: row.kind, label: row.label, excerpt: row.excerpt, agent: null, detailUrl,
+                    origin: { [row.originKey]: row.id }, handle: { detailUrl }, searchNames: row.searchNames, searchKeywords: row.searchKeywords,
+                    searchText: [row.id, row.label, row.excerpt, ...(row.searchNames ?? []), ...(row.searchKeywords ?? [])].join(' '),
+                    ...(row.time ? { evidence: { observedAt: row.time } } : {}) };
+            }) };
+        } }],
+        handler: () => ({ status: 200, body: {} })
+    })));
+    t.after(() => registration.dispose());
+    for (const [q, expected, options] of [
+        ['打包规范', 'build-guide'],
+        ['PangHu 打包规范', 'build-guide'],
+        ['上次发的包', 'group-receipt'],
+        ['打包机', 'desktop-id'],
+        ['native-session-42', 'native-session-42'],
+        ['バックアップ運用手順', 'japanese-guide'],
+        ['fixture.entity.read', 'fixture.entity.read'],
+        ['卧室空调当前状态', f.resources[0]!.resourceId],
+        ['打包', 'build-report', { sort: 'recent', scope: 'knowledge,messages' }],
+        ['PangHu 打包规范', 'wait-for-package', { scope: 'knowledge', match: 'all', limit: '10' }],
+    ] as const) {
+        const result = await f.read(new URLSearchParams({ q, limit: '1', ...options }).toString());
+        assert.equal(result.status, 200, q);
+        const first = result.data.items[0];
+        assert.ok(first && Object.values(first.origin).includes(expected), q + ' → ' + first?.label);
+        assert.equal(first.searchNames, undefined);
+        assert.equal(first.searchKeywords, undefined);
+    }
+    const first = await f.read('q=' + encodeURIComponent('打包') + '&limit=1');
+    const oldCursor = JSON.parse(Buffer.from(first.data.nextCursor, 'base64url').toString('utf8'));
+    oldCursor.version = 1;
+    const expired = await f.read('q=' + encodeURIComponent('打包') + '&limit=1&cursor=' + Buffer.from(JSON.stringify(oldCursor)).toString('base64url'));
+    assert.equal(expired.status, 409);
+    assert.equal(expired.errorCode, 'SEARCH_CURSOR_EXPIRED');
+});
+
 test('scenario 3 — tentative original speech stays unknown and retains its source quote', async (t) => {
     const f = await fixture(t), response = await f.read('q=' + encodeURIComponent('可能') + '&scope=messages');
     const item = response.data.items[0];

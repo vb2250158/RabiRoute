@@ -23,6 +23,24 @@ RabiRoute 的边界仍然是：
 
 不要通过用户级环境变量、注册表或桌面启动参数，把桌面 Agent 强制改造成依赖 RabiRoute 的客户端。Codex Desktop IPC 是当前版本明确验证的集成合同，但它必须 fail closed、带版本回归测试，不能附带第二条备用投递路径。
 
+## 已绑定会话投递巡检
+
+DSH 曾在每次投递时两次拉取完整目录。一次返回 1,438 个会话的原生列表请求用了 37.46 秒，超过 Gateway 对 Manager 的 30 秒预算。改用相同 owner 的 `session/list` ID 选择器后，独立探测返回单条会话约需 0.55 秒。该数字衡量原生查询，整次投递还包含授权、执行和账本。接入及验收沿用 [已绑定会话的投递路径](agent-adapter-standard-requirements.md#已绑定会话的投递路径)。
+
+| 接入 | 已绑定目标与确认边界 |
+| --- | --- |
+| DSH | 用 `sessionIds` 查询原会话并核对工作目录。原生 `session/prompt` 接受后才有投递回执。 |
+| Codex Desktop | 按完整 ID 读取 owner 存储，由原 Desktop 任务执行。侧栏名称和活动状态用于界面。空任务首投仍保留其名称恢复流程。 |
+| WorkBuddy、Antigravity | WorkBuddy 按 ID 读任务行并由原桌面任务执行，连接描述符沿宿主文件格式定位，只探测命中会话。Antigravity 按 ID 查询元数据，现有入口支持聚焦。 |
+| DeviceAgent | 按 `agentId` 和 `sessionId` 读取。校验 owner epoch 和设备分配，设备领取后才确认。 |
+| 语音助手 | Manager 直接读取所拥有的单一会话，用原投递 ID 核对已持久化的提交。换会话时按身份校验拒绝旧目标。 |
+| AstrBot | 使用完整 ChatUI 会话 ID。认证与发送共用预算，请求结果按 ChatUI 的接受、拒绝和断连分类。 |
+| Grok Bot、DSBot | 保留原服务实例、机器人与投递 ID。Grok 的原生默认会话可以精确核对，普通会话仍需查询所属 Bot 的目录，收到回执后只复验账户和配置。DSBot 优先核对原投递状态。 |
+| 跨电脑 Peer、LAN Connector | 固定电脑、实例、Agent 和会话。接收端验证并执行，发送端核对原回执。旧 LAN 任务 ID 只确认入队。 |
+| Copilot CLI、Marvis、脚本、Webhook | 分别记录进程任务、手动交接或独立动作结果，按所用入口展示该阶段的回执。 |
+
+回归时记录完整目标、原生查询和消息提交次数、四个阶段的时间以及原回执。把慢目录和丢失的 HTTP 响应注入正常投递入口，可分别验证性能回归和重复投递风险。
+
 ## 概念不要混用
 
 | 概念 | 含义 | 例子 |

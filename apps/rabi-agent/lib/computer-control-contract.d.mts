@@ -22,7 +22,9 @@ export type ComputerSettingsDefinition = Readonly<{
 }>;
 export function createComputerSettingsDefinition(data:ComputerSettingsDefinitionData,digest:string):ComputerSettingsDefinition;
 export const BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION:ComputerSettingsDefinition;
-export type ComputerExecutionContext = { sourceId: string; connectionId?: string; sourceLabel?: string; taskId?: string; guard?: () => void; getSettings?: () => unknown; getDefinition?:()=>ComputerSettingsDefinition; settings?: unknown; signal?: AbortSignal };
+export function computerControlRequiresAgent(action: unknown): boolean;
+export type ComputerAgentPresentation = { label: string; agentIcon?: string };
+export type ComputerExecutionContext = { sourceId: string; connectionId?: string; sourceLabel?: string; agentType?: string; agentIcon?: string; agentPresentationId?: string; agentPresentation?: Promise<ComputerAgentPresentation | undefined>; taskId?: string; guard?: () => void; getSettings?: () => unknown; getDefinition?:()=>ComputerSettingsDefinition; settings?: unknown; signal?: AbortSignal };
 export const COMPUTER_FEATURES: Readonly<Record<ComputerFeature, Readonly<{title: string; description: string}>>>;
 export const DEFAULT_COMPUTER_SETTINGS: Readonly<ComputerSettings>;
 export const computerSettingsValidationSchema: Readonly<Record<string, unknown>>;

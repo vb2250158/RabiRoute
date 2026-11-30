@@ -36,7 +36,9 @@ export type CallObservation = {
   truncated?: boolean;
 };
 
-export type CallHistoryQuery = { limit?: number; cursor?: string; source?: string; status?: string; sessionId?: string; query?: string; from?: string; to?: string };
+export type CallHistoryQuery = { limit?: number; cursor?: string; source?: string; status?: string; sessionId?: string; query?: string; from?: string; to?: string; deviceControl?: "1"; match?: "any" | "all" };
+
+const deviceControlOperations = ["manager.device-control.execute", "manager.lan-agent.computer.execute"];
 
 function boundedText(value: unknown, limit = 500): string {
   return typeof value === "string" ? value.slice(0, limit) : "";
@@ -95,6 +97,7 @@ export class AgentCallHistory {
         );
         CREATE INDEX IF NOT EXISTS calls_session ON calls(session_id, sequence DESC);
         CREATE INDEX IF NOT EXISTS calls_source ON calls(source, sequence DESC);
+        CREATE INDEX IF NOT EXISTS calls_operation ON calls(operation_id, sequence DESC);
         CREATE TABLE IF NOT EXISTS spans (
           call_id TEXT NOT NULL, span_id TEXT NOT NULL, boundary TEXT NOT NULL,
           started_at TEXT NOT NULL, payload_path TEXT NOT NULL,
@@ -206,7 +209,13 @@ export class AgentCallHistory {
     const items = result?.items;
     const request = record.request as any;
     const query = boundedText(request?.query?.q ?? request?.query?.query, 300);
-    const summary = [query, Array.isArray(items) ? `${items.length} items${result.coverage?.state ? " · " + boundedText(result.coverage.state, 40) : ""}` : ""].filter(Boolean).join(" · ");
+    const operation = deviceControlOperations.includes(record.operationId ?? "");
+    const details = operation ? [
+      boundedText(request?.body?.action, 80), boundedText(request?.body?.target?.kind, 80),
+      boundedText(request?.body?.target?.instanceId ?? request?.body?.target?.deviceId ?? request?.body?.target?.bridgeId, 160),
+      boundedText(request?.body?.requestId, 160), boundedText(result?.recording?.recordingId, 40),
+    ] : [];
+    const summary = [query, Array.isArray(items) ? `${items.length} items${result.coverage?.state ? " · " + boundedText(result.coverage.state, 40) : ""}` : "", ...details].filter(Boolean).join(" · ");
     const db = this.database!;
     if (record.boundary !== "server") {
       const previous = db.prepare("SELECT payload_path FROM spans WHERE call_id=? AND span_id=? AND boundary=?").get(record.callId, record.spanId, record.boundary) as { payload_path: string } | undefined;
@@ -254,7 +263,8 @@ export class AgentCallHistory {
     const limit = Number(query.limit ?? 50);
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw Object.assign(new Error("limit must be between 1 and 200."), { statusCode: 400 });
     const filters = { source: query.source || "", status: query.status || "", sessionId: query.sessionId || "", query: query.query || "", from: query.from || "", to: query.to || "" };
-    const scope = createHash("sha256").update(JSON.stringify(filters)).digest("hex");
+    const deviceControl = query.deviceControl === "1";
+    const scope = createHash("sha256").update(JSON.stringify(deviceControl ? { ...filters, deviceControl, match: query.match } : filters)).digest("hex");
     let before = Number.MAX_SAFE_INTEGER;
     let watermark = Number((this.database!.prepare("SELECT MAX(sequence) AS value FROM calls").get() as any)?.value ?? 0);
     if (query.cursor) {
@@ -270,7 +280,20 @@ export class AgentCallHistory {
     }
     if (filters.from) { where.push("started_at >= ?"); values.push(filters.from); }
     if (filters.to) { where.push("started_at <= ?"); values.push(filters.to); }
-    if (filters.query) { where.push("(instr(lower(COALESCE(operation_id,'') || ' ' || COALESCE(pathname,'') || ' ' || COALESCE(tool_name,'') || ' ' || call_id), lower(?)) > 0)"); values.push(filters.query); }
+    const columns = "COALESCE(operation_id,'') || ' ' || COALESCE(pathname,'') || ' ' || COALESCE(tool_name,'') || ' ' || call_id";
+    if (deviceControl) {
+      where.push("operation_id IN (?, ?)");
+      values.push(...deviceControlOperations);
+      const terms = [...new Set(filters.query.split(/[\s,，、]+/u).filter(Boolean))].slice(0, 20);
+      if (terms.length) {
+        const matchTerm = `instr(lower(${columns} || ' ' || COALESCE(summary,'') || ' ' || COALESCE(request_id,'') || ' ' || status), lower(?)) > 0`;
+        where.push("(" + terms.map(() => matchTerm).join(query.match === "all" ? " AND " : " OR ") + ")");
+        values.push(...terms);
+      }
+    } else if (filters.query) {
+      where.push(`(instr(lower(${columns}), lower(?)) > 0)`);
+      values.push(filters.query);
+    }
     const rows = this.database!.prepare(`SELECT * FROM calls WHERE ${where.join(" AND ")} ORDER BY sequence DESC LIMIT ?`).all(...values, limit + 1) as any[];
     const more = rows.length > limit;
     const items = rows.slice(0, limit).map(row => ({ callId: row.call_id, startedAt: row.started_at, updatedAt: row.updated_at,

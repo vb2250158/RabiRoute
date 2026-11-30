@@ -6,9 +6,59 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
-## Unreleased
+
+## 0.15.116 - 2026-11-30
+
+- Expression and voice shows the role's writing guidance and outbound checks. Open the full role Skill or expand a check to see the phrases it matches.
+
+- Model Services caches the local CLI and model lists across Manager restarts. A CLI file change notification triggers a recheck and updates open Model Services pages.
+
+- Windows control notices show the Agent name and icon with a visible Stop button. Control requests require an Agent type and session ID. Unresolved identities appear as Unknown Agent with a question mark.
+
+- Browse desktop pet actions in a filterable card grid with names for preset actions. PNG animations show the duration of one playthrough and use a middle-frame cover. Click a card to play or stop its animation in place.
+
+- Turning on Voice assistant on Rabi PC or Android also enables keyword standby. Android adds controls to stop current playback, send text, load older messages, and clear the shared conversation.
+
+- NapCat initializes OneBot and WebUI APIs in stages. Manager reduces repeated compilation and route conflict checks. Plugin loading and initialization steps default to 60 seconds.
+
+- Configure message endpoints and Agents directly under a role's Message connectors. The route picker, add and delete actions, and name field are gone. The Data upgrade dialog migrates roles with a single legacy route online and preserves their runtime IDs, session bindings, and logs. Confirmation also works over LAN HTTP.
+
+- Unified search ranks results by topic and query intent. Relevant guidance comes first for procedure queries, and relevant records and receipts come first for history and status queries.
+
+- Android persona chats show Sending, Received by host, and Delivered. The Primary Agent confirms receipt before Delivered appears, and reconnects check the original message receipt.
+
+- The Android voice assistant can display and enlarge diagrams and charts in chat using the same canvas format as desktop and glasses.
+
+- The Agent sessions list shows a spinner for running Codex sessions and restores the timestamp when the turn ends.
+
+- The Role panel tab in Message history is now Plan approvals and feedback. It shows approval responses and other feedback sent to tasks.
+
+- RabiLink phones can answer Agent questions. Tap an option to submit it immediately. Skip question and Send appear below the field for written answers. Answers and skips go back to the original session.
+
+- Web shell updates can proceed after release metadata changes such as a version bump, and plugin pages can ship independently. Full Windows and Developer packages verify that they include the targets of older plugin configuration migrations.
+- Manager and Peer LAN close and log failed upgraded HTTP connections while other connections continue serving.
+
+- Adding a message endpoint or Agent opens its connection or setup dialog. Added connector cards have a single on/off switch. Turning it off preserves settings and session bindings.
+
+- Android persona chats show online status, computer name, and work status below the persona name.
+
+- Android conversation rows show the persona name and source computer on the first line and the latest message preview on the second.
+
+- RabiLink mobile chat is built into each Route. Once the Primary Agent is configured, phone messages go directly to it without enabling a separate RabiLink endpoint.
+
+- Deliveries to a bound DSH session look up its ID directly, reducing the wait before mobile messages are sent.
+
+- Deliveries to bound Codex, WorkBuddy, DeviceAgent, Grok Bot, and peer sessions perform fewer metadata reads. Antigravity reads session metadata by ID. AstrBot reports acceptance from its session response, and committed delivery receipts remain readable while the owner is offline.
+
+- The Rabi Desktop startup notification uses the Rabi icon and shows where to find the tray menu.
+- The Windows tray tooltip shows active task sessions in local Codex Desktop and refreshes their current status on startup and reconnect.
+- Windows startup uses a borderless splash. Light fills the RabiRoute logo as startup progresses, finishing when the Host is ready. The splash then closes automatically. Startup errors can be dismissed.
 
 - Clarify the Windows installer download, Start menu shortcut, and tray steps in Getting Started. Document Windows source and Linux prerequisites separately, and align the Chinese, English, and Japanese entry points.
+
+- Agent screen recordings can preserve original frames. Windows control notices and stop controls follow the active Agent session.
+- Android slim 0.3.85-dev (88) and connector SDK 0.4.19. Added the iOS phone project.
+- Plugin versions `io.rabiroute.agent.antigravity` 0.1.9, `io.rabiroute.agent.astrbot` 0.1.8, `io.rabiroute.agent.codex` 0.1.22, `io.rabiroute.agent.device-agent` 0.1.8, `io.rabiroute.agent.dsh` 0.1.16, `io.rabiroute.agent.grok-bot` 0.1.7, `io.rabiroute.agent.workbuddy` 0.1.19, `io.rabiroute.endpoint.napcat` 0.1.30, `io.rabiroute.endpoint.rabilink` 0.1.12, `io.rabiroute.manager.core` 0.1.46, `io.rabiroute.manager.diagnostics` 0.1.14, `io.rabiroute.manager.message-adapter-control` 0.1.15, `io.rabiroute.manager.persona` 0.1.74, `io.rabiroute.manager.route-control` 0.1.13, `io.rabiroute.manager.video` 0.2.63, `io.rabiroute.manager.voice-assistant` 1.1.43.
 
 ## 0.15.115 - 2026-11-30
 

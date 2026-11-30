@@ -1,11 +1,11 @@
-import { encodeFrame } from './asr-stream.js';
+import { encodeFrame, newRequestId } from './asr-stream.js';
 
 /** An in-process Android detector for the same PCM frames used by realtime recognition. */
 export function createLocalWakeRecognition(bridge) {
   let current;
   return {
     open(config, count, events) {
-      const id = crypto.randomUUID();
+      const id = newRequestId();
       const close = () => {
         if (current?.id !== id) return;
         current = undefined;

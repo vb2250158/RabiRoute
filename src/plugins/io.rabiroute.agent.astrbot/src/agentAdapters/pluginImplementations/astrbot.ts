@@ -11,4 +11,4 @@ export function createAgentOperations() { return { operations: { async deliver({
         }) { if (binding) {
             await notifyInstanceAgent("astrbot", binding, envelope, options);
             return;
-        } await notifyAstrbot(renderRabiDelivery(envelope)); } } }; }
+        } await notifyAstrbot(renderRabiDelivery(envelope), options?.threadId); } } }; }

@@ -920,6 +920,28 @@ test("authority revoked after async receipt IO prevents send", async () => {
   assert.equal(sends, 0);
 });
 
+test("revocation during reservation records durable no-frame evidence before returning", async t => {
+  const f = fixture();
+  await executeEndpointAgentDelivery(f.request, f.options);
+  const delivery = (await f.store.readEndpointDelivery(((await f.store.listEndpointDeliveries())[0])!.deliveryId))!;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "endpoint-revoked-before-frame-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const ledger = new EndpointTransportReceipts(directory);
+  let authorized = true;
+  await assert.rejects(executePreparedEndpointDelivery(delivery, {
+    endpoint: delivery.target,
+    assertAuthorized: () => { if (!authorized) throw new Error("revoked"); },
+    readReceipt: value => ledger.readReceipt(value),
+    beginAttempt: async value => { const reserved = await ledger.beginAttempt(value); authorized = false; return reserved; },
+    readNotSent: value => ledger.readNotSentProof(value),
+    writeNotSent: (value, proof) => ledger.writeNotSent(value, proof),
+    writeReceipt: async () => assert.fail("unexpected receipt"),
+    send: async () => assert.fail("unexpected native send")
+  }), error => error instanceof EndpointDeliveryNotSentError
+    && error.proof?.dispatchAttemptId === delivery.dispatchAttemptId);
+  assert.equal((await ledger.readNotSentProof(delivery))?.kind, "no-prompt-frame");
+});
+
 test("device source has no workspace requirement and formal replies preserve its exact owner", async () => {
   const f = fixture();
   const deviceEndpoint: AgentRequestEndpoint = { kind: "device", managerInstanceId: "manager", instanceId: "manager", agentId: "glasses", provider: "deviceAgent", sessionId: "device-session", authorizationIncarnation: "device-epoch" };
@@ -1415,6 +1437,22 @@ test("public reconciliation uses only its original ID and never resolves the cur
   assert.equal((reconciled.data.delivery as { deliveryId: string }).deliveryId, originalId);
   assert.equal(f.dispatched(), 1);
   await assert.rejects(executeEndpointAgentDelivery({ action: "reconcile_delivery" }, options), /original delivery ID/);
+});
+
+test("committed reconciliation returns the original receipt while the owner is offline", async () => {
+  const f = fixture();
+  const sent = await executeEndpointAgentDelivery(f.request, f.options);
+  const deliveryId = (sent.data.delivery as { deliveryId: string }).deliveryId;
+  const request = { action: "reconcile_delivery", deliveryId } as const;
+  const options = { ...f.options,
+    refreshEndpoints: async () => assert.fail("committed delivery must not refresh the owner"),
+    reconcile: async () => assert.fail("committed delivery must not contact the transport")
+  };
+  assert.equal((await executeEndpointAgentDelivery(request, options)).statusCode, 200);
+  await assert.rejects(executeEndpointAgentDelivery(request, { ...options,
+    authorize: () => { throw new Error("current authority revoked"); }
+  }), /current authority revoked/);
+  assert.equal(f.dispatched(), 1);
 });
 
 

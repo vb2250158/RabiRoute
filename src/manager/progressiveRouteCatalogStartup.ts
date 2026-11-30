@@ -80,12 +80,16 @@ export class ProgressiveRouteCatalogStartup {
         async (_root, names) => { routeNames = names; enumeratedRoutes = true; await publish(); }, failed);
       if (routeNames) {
         const discovered = new Set(routeNames);
-        for (const name of this.gateways.keys()) if (!discovered.has(name)) this.gateways.delete(name);
+        for (const [name, existing] of this.gateways) {
+          if (!existing.roleConnection && !discovered.has(name)) this.gateways.delete(name);
+        }
         await scope.run(routeNames,
           configName => create<GatewayDefinition | null>({ kind: "route", input, configName }),
           async (name, definition) => {
-            if (definition) this.gateways.set(name, definition);
-            else this.gateways.delete(name);
+            if (definition || !this.gateways.get(name)?.roleConnection) {
+              if (definition) this.gateways.set(name, definition);
+              else this.gateways.delete(name);
+            }
             await publish();
           }, failed);
       }
@@ -119,11 +123,27 @@ export class ProgressiveRouteCatalogStartup {
         if (!rootsToRead.has(persona.rolesRoot)
           || (enumerated.has(persona.rolesRoot) && !roles.has(key))) this.personas.delete(key);
       }
+      const connectionRoot = path.resolve(input.rolesRoot);
+      const existingConnections = new Map([...this.gateways].filter(([, item]) => item.roleConnection)
+        .map(([id, item]) => [item.agentRoleId, id]));
+      for (const [roleId, id] of existingConnections) {
+        if (roleId && enumerated.has(connectionRoot) && !roles.has(keyFor(connectionRoot, roleId))) this.gateways.delete(id);
+      }
       await scope.run([...roles.entries()],
-        ([_key, item]) => create<RouteCatalogPersonaPresentation>({
-          kind: "persona", rolesRoot: item.rolesRoot, roleId: item.roleId, roleFiles: [...item.files]
+        ([_key, item]) => create<RouteCatalogPersonaPresentation & { connection?: GatewayDefinition | null }>({
+          kind: "persona", rolesRoot: item.rolesRoot, roleId: item.roleId, roleFiles: [...item.files],
+          ...(item.rolesRoot === connectionRoot ? { connection: input } : {})
         }),
-        async ([key, item], persona) => {
+        async ([key, item], { connection, ...persona }) => {
+          if (connection !== undefined) {
+            const previousId = existingConnections.get(item.roleId);
+            if (connection && this.gateways.has(connection.id) && connection.id !== previousId) {
+              await failed();
+              return;
+            }
+            if (previousId && previousId !== connection?.id) this.gateways.delete(previousId);
+            if (connection) this.gateways.set(connection.id, connection);
+          }
           if (persona.isPersona || item.referenced) this.personas.set(key, persona);
           else this.personas.delete(key);
           await publish();

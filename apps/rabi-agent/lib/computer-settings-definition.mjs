@@ -692,10 +692,10 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
         "additionalProperties": true,
         "properties": {
           "cacheMaxGiB": {
-            "default": 8,
+            "default": 10,
             "maximum": 1024,
-            "minimum": 1,
-            "title": "录屏缓存上限 (GiB)",
+            "minimum": 0,
+            "title": "录屏缓存上限 (GiB，0 为不限量)",
             "type": "integer"
           },
           "maxDurationMinutes": {
@@ -722,4 +722,4 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
   },
   "schemaVersion": 1
 });
-export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "a6e4520e73a7a9d1cf3db210951e090b478c8b283fcac2ebb71a57cd7fceac1f";
+export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "f8711d3df610d3bc71fcc1e8842faf288291e1ae5b30ed2fbb9b11e82ca5d648";

@@ -7,10 +7,11 @@ import type { RouteCatalogTransactionInput } from "./routeCatalogTransaction.js"
 export type StorageStartupTask =
   | Readonly<{ kind: "directories"; root: string; catalog?: "routes" }>
   | Readonly<{ kind: "plan"; rolesRoot: string; roleId: string; allowMigration?: boolean }>
-  | Readonly<{ kind: "data_upgrade_discovery"; rolesRoot: string; layout: import("../shared/runtimeLayout.js").RuntimeLayout }>
+  | Readonly<{ kind: "data_upgrade_discovery"; rolesRoot: string; routeRoot?: string; recoverConnections?: boolean; layout: import("../shared/runtimeLayout.js").RuntimeLayout }>
+  | Readonly<{ kind: "role_connection_upgrade"; roots: import("./roleConnectionUpgrade.js").RoleConnectionUpgradeRoots; item: import("../shared/dataUpgradeContract.js").DataUpgradeItem; upgradeId: string }>
   | Readonly<{ kind: "catalog_recovery"; input: RouteCatalogTransactionInput }>
   | Readonly<{ kind: "route"; input: RouteCatalogTransactionInput; configName: string }>
-  | Readonly<{ kind: "persona"; rolesRoot: string; roleId: string; roleFiles: string[] }>;
+  | Readonly<{ kind: "persona"; rolesRoot: string; roleId: string; roleFiles: string[]; connection?: RouteCatalogTransactionInput }>;
 
 export function createStorageStartupProcess<Value>(
   task: StorageStartupTask,

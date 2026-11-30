@@ -1,9 +1,10 @@
 import { readAgentInstanceDirectory } from "../../../../../ribiwebgui/src/connectedAgentInstances";
 import { normalizeAgentInstanceBinding, type AgentInstance } from "@shared/agentInstance";
-import { remoteAgentTargetKey, type RouteAgentTarget } from "@shared/routeAgentTargets";
+import { configuredRouteAgentTarget, isRouteAgentTargetEnabled, localAgentTargetKey, normalizeRouteAgentTargets, remoteAgentTargetKey, type RouteAgentTarget } from "@shared/routeAgentTargets";
 import { normalizeAgentDeliveryTarget, normalizeDsBotConnectionOrigin, type AgentSessionDestination, type AgentDsBotDestination } from "@shared/agentDeliveryTarget";
 import { isAgentThreadCapableAdapter } from "@shared/agentAdapterCapabilities";
 import { agentInstanceDisplayName } from "@shared/agentInstance";
+import type { GatewayDefinition } from "@shared/gatewayConfigModel";
 
 export type SessionTarget = AgentSessionDestination;
 export type DeliverySession = {
@@ -94,12 +95,19 @@ export function automationDirectoryTargets(instances: readonly AgentInstance[]):
   return [...targets.values()];
 }
 
-/** Published capabilities add the local DSH target even when an independent persona has no Route. */
-export async function availableAutomationDsh(fetcher: typeof fetch): Promise<boolean> {
-  const response = await fetcher("/api/agent-adapters/catalog");
-  const body = await response.json();
-  if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.adapters)) throw new Error(body.message || "Agent provider catalog unavailable");
-  return body.data.adapters.some((item: { type?: string; capabilities?: { managedTasks?: { agentThreads?: boolean } } }) => item?.type === "dsh" && item.capabilities?.managedTasks?.agentThreads === true);
+export function configuredAutomationAgents(routes: readonly GatewayDefinition[]): RouteAgentTarget[] {
+  const targets = new Map<string, RouteAgentTarget>();
+  for (const route of routes) {
+    if (route.enabled === false) continue;
+    const config = normalizeRouteAgentTargets(route);
+    const ids = [...config.agentAdapters.map(localAgentTargetKey), ...config.remoteAgentTargets.map(item => item.id)];
+    for (const id of ids) {
+      if (!isRouteAgentTargetEnabled(config, id) || targets.has(id)) continue;
+      const target = configuredRouteAgentTarget(config, id);
+      if (target && isAgentThreadCapableAdapter(target.provider)) targets.set(id, target);
+    }
+  }
+  return [...targets.values()];
 }
 
 /** Reuse the authenticated instance directory entry point, including its independent-host failure isolation. */

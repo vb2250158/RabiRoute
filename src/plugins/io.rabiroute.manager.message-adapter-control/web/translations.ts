@@ -1,7 +1,8 @@
 export const pluginTranslations = {
   "en": {
     "取消连接": "Disconnect",
-    "连接异常": "Connection issue",
+    "启用消息端": "Enable this message endpoint",
+    "启用此 Agent": "Enable this Agent",
     "插件不可用": "Plugin unavailable",
     "更新 Hook 到 Agent": "Update Hooks in Agent",
     "首次配置或更新时安装事件埋点。在「角色 → 自动化 → Agent 规则」中管理规则和开关。": "Install lifecycle callbacks during setup or updates. Manage rules and switches under Role → Automation → Agent rules.",
@@ -114,7 +115,8 @@ export const pluginTranslations = {
   },
   "ja": {
     "取消连接": "接続を解除",
-    "连接异常": "接続エラー",
+    "启用消息端": "このメッセージ端を有効にする",
+    "启用此 Agent": "この Agent を有効にする",
     "插件不可用": "プラグインを利用できません",
     "更新 Hook 到 Agent": "Agentのフックを更新します",
     "首次配置或更新时安装事件埋点。在「角色 → 自动化 → Agent 规则」中管理规则和开关。": "セットアップまたはアップデート時にライフサイクルのコールバックをインストールします。「ペルソナ」→「オートメーション」→「Agent ルール」でルールとスイッチを管理します。",

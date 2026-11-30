@@ -43,6 +43,26 @@ test("release manifest refuses an enabled plugin whose declared Web entry is mis
   });
 });
 
+test("release manifest verifies old-profile migration targets and their Web entries", () => {
+  withPayload(root => {
+    const profileRoot = path.join(root, "dist/plugins/profiles");
+    const packageRoot = path.join(root, "dist/plugins/packages/io.example.web/2.0.0");
+    fs.mkdirSync(profileRoot, { recursive: true });
+    fs.writeFileSync(path.join(profileRoot, "desktop.json"), JSON.stringify({ instances: [] }));
+    fs.writeFileSync(path.join(profileRoot, "package-migrations.json"), JSON.stringify({
+      schemaVersion: 1, packages: [{ packageId: "io.example.web", fromVersions: ["1.0.0"], toVersion: "2.0.0" }]
+    }));
+    assert.throws(() => writeManifest(root, "0.2.1"), /missing for package migration target: io.example.web@2.0.0/);
+    fs.mkdirSync(path.join(packageRoot, "web"), { recursive: true });
+    fs.writeFileSync(path.join(packageRoot, "rabi.plugin.json"), JSON.stringify({
+      id: "io.example.web", version: "2.0.0", entries: { web: { execution: "in_process", module: "web/client.mjs" } }
+    }));
+    assert.throws(() => writeManifest(root, "0.2.1"), /Web entry is missing: io.example.web@2.0.0/);
+    fs.writeFileSync(path.join(packageRoot, "web/client.mjs"), "export function activate() {}\n");
+    assert.ok(writeManifest(root, "0.2.1").releaseId);
+  });
+});
+
 test("release manifest is deterministic and gives same-version rebuilds distinct identities", () => {
   withPayload((root) => {
     const first = writeManifest(root, "0.2.1");

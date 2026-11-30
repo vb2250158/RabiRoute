@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import { createHash } from "node:crypto";
-import { withFileLockSync } from "../shared/filePersistence.js";
+import { atomicWriteFileSync, withFileLockSync } from "../shared/filePersistence.js";
 import {BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION, type ComputerSettingsDefinition, type ComputerSettingsRead, type ComputerFeature, type ComputerFeaturePolicy} from "../../apps/rabi-agent/lib/computer-control-contract.mjs";
 import { migrateAgentDeliveryFiles } from "./agentDeliveryMigrationFiles.js";
 import { normalizeAgentDeliveryTarget, validateAgentDeliveryTarget } from "../shared/agentDeliveryTarget.js";
@@ -25,6 +25,7 @@ import {
 import {
   adapterConfigPath as resolveAdapterConfigPath,
   personaConfigPath as resolvePersonaConfigPath,
+  roleConnectionConfigPath,
   routeFolderPath
 } from "../shared/routePaths.js";
 import { normalizeAgentAdapters } from "../agentAdapters/types.js";
@@ -448,31 +449,61 @@ export class ManagerConfigRepository {
     });
   }
 
-  readConfig(): GatewayConfigFile {
-    this.ensureDataDirs();
-    const gateways: GatewayDefinition[] = [];
-    for (const routeEntry of fs.readdirSync(this.routeRoot, { withFileTypes: true })) {
-      if (!routeEntry.isDirectory() || !sanitizeRoleId(routeEntry.name)) continue;
-      const configName = sanitizeConfigName(routeEntry.name);
-      const configPath = this.adapterConfigPath(configName);
-      if (!fs.existsSync(configPath)) continue;
-      const raw = migrateLegacyCopilotThreadName(
-        JSON.parse(fs.readFileSync(configPath, "utf8")) as Partial<GatewayDefinition>
-      );
-      const { agentRoleDeviceId } = normalizeRemotePersonaReference(raw);
-      const personaConfig = agentRoleDeviceId ? {} : this.readRoleMessageConfig(raw.agentRoleId);
-      gateways.push(this.normalize({
-        ...raw,
-        ...personaConfig,
-        id: configName,
-        configName,
-        agentRoleId: raw.agentRoleId,
-        agentRoleDeviceId,
-        rolesDir: raw.rolesDir,
-        agentRoleFile: raw.agentRoleFile
-      } as GatewayDefinition));
+  private readAdapterFile(file: string): (Partial<GatewayDefinition> & { runtimeId?: string }) | null {
+    try {
+      return migrateLegacyCopilotThreadName(JSON.parse(fs.readFileSync(file, "utf8")));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
     }
-    return { gateways };
+  }
+
+  private projectAdapter(raw: Partial<GatewayDefinition>, configName: string): GatewayDefinition {
+    const { agentRoleDeviceId } = normalizeRemotePersonaReference(raw);
+    return this.normalize({
+      ...raw,
+      ...this.readRoleMessageConfig(raw.agentRoleId, agentRoleDeviceId),
+      id: configName,
+      configName,
+      agentRoleDeviceId
+    } as GatewayDefinition);
+  }
+
+  readLegacyConnection(configName: string): GatewayDefinition | null {
+    const raw = this.readAdapterFile(this.adapterConfigPath(configName));
+    return raw && this.projectAdapter({ ...raw, roleConnection: undefined }, configName);
+  }
+
+  readRoleConnection(roleId: string): GatewayDefinition | null {
+    const raw = this.readAdapterFile(roleConnectionConfigPath(this.rolesRoot, roleId));
+    if (!raw) return null;
+    const { runtimeId = sanitizeConfigName(roleId), ...settings } = raw;
+    if (!runtimeId || sanitizeConfigName(runtimeId) !== runtimeId) throw new Error("Invalid role connection runtime ID.");
+    return this.projectAdapter({
+      ...settings, agentRoleId: roleId, agentRoleDeviceId: undefined, roleConnection: true
+    }, runtimeId);
+  }
+
+  readConfig({ createDirectories = true } = {}): GatewayConfigFile {
+    if (createDirectories) this.ensureDataDirs();
+    const directories = (root: string) => fs.existsSync(root)
+      ? fs.readdirSync(root, { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name)
+      : [];
+    const gateways = new Map<string, GatewayDefinition>();
+    for (const name of directories(this.routeRoot)) {
+      if (sanitizeConfigName(name) !== name) continue;
+      const legacy = this.readLegacyConnection(name);
+      if (legacy) gateways.set(legacy.id, legacy);
+    }
+    for (const roleId of directories(this.rolesRoot)) {
+      if (sanitizeRoleId(roleId) !== roleId) continue;
+      const connection = this.readRoleConnection(roleId);
+      if (!connection) continue;
+      const existing = gateways.get(connection.id);
+      if (existing) throw new Error(`Duplicate connection runtime ID: ${connection.id}`);
+      gateways.set(connection.id, connection);
+    }
+    return { gateways: [...gateways.values()] };
   }
 
   private removeConfigFilesMissingFrom(activeConfigNames: Set<string>): void {
@@ -488,7 +519,11 @@ export class ManagerConfigRepository {
     }
   }
 
-  writeConfig(config: GatewayConfigFile, scope?: { configName: string; previousId: string }): GatewayConfigFile {
+  writeConfig(
+    config: GatewayConfigFile,
+    scope?: { configName: string; previousId: string },
+    current: readonly GatewayDefinition[] = this.readConfig({ createDirectories: false }).gateways
+  ): GatewayConfigFile {
     if (!Array.isArray(config.gateways)) throw new Error("routes must be an array");
     for (const gateway of config.gateways) {
       const configName = sanitizeConfigName(gateway.configName) || routeRuntimeParts(gateway.id).configName;
@@ -501,6 +536,25 @@ export class ManagerConfigRepository {
       }
     }
     const normalized = { gateways: config.gateways.map((definition) => this.normalize(definition)) };
+    const ownedConnections = new Map(current.filter(item => item.roleConnection).map(item => [item.id, item]));
+    if (scope && scope.previousId !== scope.configName && ownedConnections.has(scope.previousId)) {
+      throw new Error("A role connection's runtime ID cannot be renamed.");
+    }
+    const roleCounts = new Map<string, number>();
+    for (const item of normalized.gateways) {
+      if (item.agentRoleId && !item.agentRoleDeviceId) {
+        roleCounts.set(item.agentRoleId, (roleCounts.get(item.agentRoleId) ?? 0) + 1);
+      }
+    }
+    for (const item of normalized.gateways) {
+      const existing = ownedConnections.get(item.id);
+      if (existing && (!item.roleConnection || existing.agentRoleId !== item.agentRoleId)) {
+        throw new Error("Manage this connection in its role configuration.");
+      }
+      if (item.roleConnection && (!item.agentRoleId || item.agentRoleDeviceId || roleCounts.get(item.agentRoleId) !== 1)) {
+        throw new Error("A role connection must be the only connection for its local role.");
+      }
+    }
     autoAssignGatewayPorts(normalized.gateways, this.managerPort);
     validateGatewayPortConflicts(normalized.gateways);
     const activeConfigNames = new Set<string>();
@@ -511,6 +565,23 @@ export class ManagerConfigRepository {
       const configName = sanitizeConfigName(definition.configName) || definition.id;
       activeConfigNames.add(configName);
       if (scope && configName !== scope.configName) continue;
+      if (definition.roleConnection) {
+        const roleId = definition.agentRoleId!;
+        const {
+          id: _id, name: _name, routeName: _routeName, configName: _configName,
+          agentRoleId: _roleId, agentRoleDeviceId: _device, roleConnection: _owner,
+          ...settings
+        } = this.adapterConfigItem(definition);
+        const target = roleConnectionConfigPath(this.rolesRoot, roleId);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        atomicWriteFileSync(target, JSON.stringify({
+          ...(configName !== sanitizeConfigName(roleId) ? { runtimeId: configName } : {}),
+          ...settings
+        }, null, 2));
+        const legacy = this.adapterConfigPath(oldConfigName || configName);
+        if (fs.existsSync(legacy)) fs.unlinkSync(legacy);
+        continue;
+      }
       if (oldConfigName && oldConfigName !== configName) {
         const oldConfigPath = this.adapterConfigPath(oldConfigName);
         if (fs.existsSync(oldConfigPath)) {
@@ -528,7 +599,12 @@ export class ManagerConfigRepository {
         const oldPath = this.adapterConfigPath(previousName);
         if (fs.existsSync(oldPath)) fs.unlinkSync(oldPath);
       }
-    } else this.removeConfigFilesMissingFrom(activeConfigNames);
+    } else {
+      this.removeConfigFilesMissingFrom(activeConfigNames);
+      for (const [id, item] of ownedConnections) {
+        if (!activeConfigNames.has(id)) fs.unlinkSync(roleConnectionConfigPath(this.rolesRoot, item.agentRoleId!));
+      }
+    }
     return normalized;
   }
 

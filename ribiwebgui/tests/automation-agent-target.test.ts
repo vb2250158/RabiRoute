@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
 import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
-import { availableAutomationDsh, automationAgentDirectory, automationDirectoryTargets, chooseDsBot, readDsBotCatalog, changeDeliveryType, changeSendMode, chooseDeliverySession, chooseSenderIdentity, deliverySessions, isGroupSession, senderIdentities, type DeliverySession, type SessionTarget } from "../../src/plugins/io.rabiroute.manager.persona/web/components/automationAgentTargetModel";
+import { configuredAutomationAgents, automationAgentDirectory, automationDirectoryTargets, chooseDsBot, readDsBotCatalog, changeDeliveryType, changeSendMode, chooseDeliverySession, chooseSenderIdentity, deliverySessions, isGroupSession, senderIdentities, type DeliverySession, type SessionTarget } from "../../src/plugins/io.rabiroute.manager.persona/web/components/automationAgentTargetModel";
 
 const room = { id: "grokBot:full-room-session-id", name: "Example group", kind: "GROK_BOT_AGENT_KIND_ROOM", memberAgentIds: ["member-a"] };
 const member: DeliverySession = { id: "member-session", name: "Member", kind: "AGENT", nativeAgentId: "member-a" };
@@ -118,12 +118,16 @@ test("DSBot selection saves scope and stable Bot identity instead of a Session o
   assert.throws(() => readDsBotCatalog({ ...catalog, botScopeId: "" }), /Invalid/);
 });
 
-test("independent roles discover DSH from published capabilities without primary configuration", async () => {
-  const urls: string[] = [];
-  const available = await availableAutomationDsh(async input => { urls.push(String(input)); return Response.json({ code: 0, data: { adapters: [{ type: "dsh", capabilities: { managedTasks: { agentThreads: true } } }] } }); });
-  assert.equal(available, true); assert.deepEqual(urls, ["/api/agent-adapters/catalog"]);
-  assert.equal(await availableAutomationDsh(async () => Response.json({ code: 0, data: { adapters: [{ type: "dsh", capabilities: { managedTasks: {} } }] } })), false);
-  await assert.rejects(availableAutomationDsh(async () => Response.json({ code: -1 }, { status: 503 })), /unavailable/);
+test("delivery offers only enabled Agent targets configured on the role’s Routes", () => {
+  type Gateway = Parameters<typeof configuredAutomationAgents>[0][number];
+  const route = { enabled: true, agentAdapters: ["codex", "dsh"], disabledAgentTargets: ["local:codex"] } as Gateway;
+  assert.deepEqual(configuredAutomationAgents([]), []);
+  assert.deepEqual(configuredAutomationAgents([{ ...route, enabled: false }]), []);
+  assert.deepEqual(configuredAutomationAgents([route, route]), [{ id: "local:dsh", provider: "dsh" }]);
+  const peer = { id: "peer:pc:instance:agent", provider: "codex" as const, ownerDeviceId: "pc", instanceId: "instance", agentId: "agent" };
+  assert.deepEqual(configuredAutomationAgents([{ ...route, agentAdapters: [], remoteAgentTargets: [peer] }]), [
+    { id: peer.id, provider: "codex", binding: { ownerDeviceId: "pc", instanceId: "instance", agentId: "agent" } }
+  ]);
 });
 
 test("DSBot component retains saved destinations and fences asynchronous host or mode changes", () => {

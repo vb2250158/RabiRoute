@@ -70,7 +70,7 @@ for (const sourceKind of ["local", "connector"] as const) test(`two delivery own
   t.after(async () => { await aStore.close(); await bStore.close(); fs.rmSync(directory, { recursive: true, force: true }); });
   await Promise.all([aStore.ready(), bStore.ready()]);
   const guard = () => {}, scope = () => "application-scope";
-  let executes = 0, loseResponse = true, replyExecutions = 0;
+  let executes = 0, loseResponse = true, replyExecutions = 0, targetReads = 0;
   let a: PeerAgentEndpointBridge, b: PeerAgentEndpointBridge;
   let deliveryOwner: ReturnType<typeof createAgentEndpointDelivery>;
   const readLocal: PeerAgentEndpointOptions["readLocal"] = async (_provider, id) => ({ id, title: id, cwd: directory, updatedAt: "" });
@@ -80,7 +80,10 @@ for (const sourceKind of ["local", "connector"] as const) test(`two delivery own
     request: async (device, method, pathname, body: any) => {
       assert.equal(device, "pc-b");
       if (method === "GET") return { code: 0, instances: [{ local: true, instanceId: "instance-b", agents: [] }] };
-      if (pathname === "/api/agent/threads") return { code: 0, thread: await readLocal("codex", body.threadId) };
+      if (pathname === "/api/agent/threads") {
+        targetReads++;
+        return { code: 0, thread: await readLocal("codex", body.threadId) };
+      }
       const receipt = await b.prepareExecution({} as IncomingMessage)(body, pathname.endsWith("/reconcile"));
       if (loseResponse) { loseResponse = false; throw new Error("response lost after exact owner accepted"); }
       return { code: 0, receipt };
@@ -104,8 +107,10 @@ for (const sourceKind of ["local", "connector"] as const) test(`two delivery own
     ? { nodeId: "connector-a", agentId: "source-agent", provider: "codex", sessionId: "source-a", sessionName: "Source A", authorizationIncarnation: "captured-connection-incarnation" } : undefined;
   const initial = await executeEndpointAgentDelivery(request, deliveryOwner.options(connectorSource, guard));
   assert.equal(initial.data.status, "delivery_unconfirmed"); assert.equal(executes, 1);
+  assert.equal(targetReads, 1, "peer dispatch uses one routing metadata read; the receiver owns native validation");
   const confirmed = await executeEndpointAgentDelivery(request, deliveryOwner.options(connectorSource, guard));
   assert.equal(confirmed.data.status, "delivered"); assert.equal(executes, 1, "lost response must reconcile the same receipt, never resend");
+  assert.equal(targetReads, 2, "the retried send resolves its address once and reconciles without refreshing the task again");
   const delivery = aStore.getEndpointDelivery((confirmed.data.delivery as any).deliveryId)!;
   assert.equal(bStore.get(delivery.preparation.requestId!), undefined, "receiver must not create another formal business request");
   const archivedReceiver = createPeerAgentEndpointBridge({ ...base, receiptDirectory: path.join(directory, "b-receipts"),

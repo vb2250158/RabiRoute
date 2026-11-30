@@ -20,6 +20,8 @@ import { createLanAgentComputerOperations } from "../plugins/io.rabiroute.manage
 import { createUnifiedSearchOperation } from "./unifiedSearchOperations.js";
 
 
+const agentHeaders = { "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "fixture-agent" };
+
 async function fixture(t: import("node:test").TestContext, makeLocal?: (instanceId:string,emit:(event:Record<string,unknown>)=>void,config:ManagerConfigRepository,root:string)=>ManagerLocalComputer, resolveDefinition?:()=>ComputerSettingsDefinition) {
  const root=fs.mkdtempSync(path.join(os.tmpdir(),"computer-api-"));
  const changedEvents=new EventEmitter();
@@ -170,7 +172,7 @@ test("change-aware input readback waits after release and preserves the original
   }));
   const endpoint = `${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`;
   const post = async (body: unknown) => {
-    const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...agentHeaders }, body: JSON.stringify(body) });
     return { status: r.status, body: await r.json() as any };
   };
   const source = { kind: "desktop", scope: "region", coordinateSpace: "capture", instanceId: f.registry.localInstanceId,
@@ -185,7 +187,7 @@ test("change-aware input readback waits after release and preserves the original
   await Promise.race([waiting, original.then(result => { throw new Error("Request returned before observation: " + JSON.stringify(result)); })]);
   const capture = { mimeType: "image/png", frameId: "new-frame", source: { ...source, frameId: "new-frame" } };
   try {
-    assert.deepEqual(calls, ["control.begin", "input.execute", "control.end", "screen.wait"]);
+    assert.deepEqual(calls.filter(action => action !== "recording.presentation"), ["control.begin", "input.execute", "control.end", "screen.wait"]);
     assert.equal(waits[0].waitMs, 400);
     assert.deepEqual(waits[0].source, source);
     assert.equal((await post({ action: "control.status" })).body.data.state, "absent");
@@ -254,7 +256,7 @@ test("native computer faults preserve uncertainty and conflict instead of becomi
   {error:Object.assign(Error("Original request content conflicts"),{code:"COMPUTER_REQUEST_CONFLICT"}),status:409,uncertain:undefined},
   {error:Object.assign(Error("Native target is unavailable before dispatch"),{code:"COMPUTER_NATIVE_START_FAILED",uncertain:false,deliveryFrameSent:false}),status:503,uncertain:false}
  ];
- for(const value of cases){failure=value.error;const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"input.execute",requestId:"original-request",controlSessionId:"original-control",actions:[{type:"text",text:"not executed"}]})});const body=await response.json() as any;
+ for(const value of cases){failure=value.error;const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({action:"input.execute",requestId:"original-request",controlSessionId:"original-control",actions:[{type:"text",text:"not executed"}]})});const body=await response.json() as any;
  assert.equal(response.status,value.status);assert.equal(body.errorCode,value.error.code);assert.equal(body.uncertain,value.uncertain);assert.notEqual(response.status,403);assert.doesNotMatch(body.repair,/update this target's visible settings/);
  if(value.uncertain)assert.match(body.repair,/original.*Do not repeat/);if(value.error.code==="COMPUTER_NATIVE_START_FAILED")assert.equal(body.mutationOutcome,"not_started");}
  failure=Object.assign(Error("Status lookup unavailable"),{code:"COMPUTER_RESULT_UNCERTAIN",uncertain:true});
@@ -295,7 +297,7 @@ test("Core and local real computer owner return accepted same-ID receipts after 
  t.mock.method(f.registry,"computerCapabilities",()=>["input","annotation","tracking"]);
  f.config.patchComputerSettings({annotation:{dynamicEnabled:true}},f.config.readComputerSettings().revision);
  const url=`${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`;
- const invoke=async(body:any)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as any};};
+ const invoke=async(body:any)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as any};};
  const begin={action:"control.begin",requestId:"accepted-control"},opened=await invoke(begin);assert.equal(opened.status,200,JSON.stringify(opened.body));
  const source={instanceId:f.registry.localInstanceId,kind:"desktop",coordinateSpace:"desktop",frameId:"source-frame",width:100,height:100,bounds:{x:0,y:0,width:100,height:100}};
  const input={action:"input.execute",requestId:"accepted-input",controlSessionId:opened.body.data.controlSessionId,actions:[{type:"text",text:"synthetic"}]};
@@ -310,6 +312,77 @@ test("Core and local real computer owner return accepted same-ID receipts after 
  assert.equal(requests.filter(value=>["control.begin","input.execute","annotation.show","annotation.track.start"].includes(value.action)).length,count);
 });
 
+test("computer control requires identity fields and never waits for its display name", async t => {
+  const calls: Array<{ action: string; body: any }> = [];
+  let resolveTitle!: (name: string) => void;
+  const delayedTitle = new Promise<string>(resolve => { resolveTitle = resolve; });
+  let resolveLateTitle!: (name: string) => void;
+  const lateTitle = new Promise<string>(resolve => { resolveLateTitle = resolve; });
+  const native = Object.assign(new EventEmitter(), {
+    child: {},
+    async request(action: string, body: any) {
+      calls.push({ action, body });
+      if (action === "control.presentation.update") native.emit("name-updated", body);
+      if (action === "input.execute") return { state: "completed", completedActions: 1, releaseState: "released" };
+      return action === "control.begin" ? { state: "active" } : { state: "ended" };
+    },
+    async close() {},
+  });
+  const f = await fixture(t, (instanceId, emit, config, root) => new ManagerLocalComputer({
+    instanceId, emit, stateDirectory: path.join(root, "local-computer"), getSettings: () => config.readComputerSettingsRaw(),
+    computerServiceOptions: { nativeFactory: () => native },
+  }));
+  t.mock.method(f.registry, "computerObservationLabel", async (_request: http.IncomingMessage, agent?: { agentType: string; taskId: string }) => agent?.taskId === "fixture-agent" ? delayedTitle : agent?.taskId === "late-fixture" ? lateTitle : undefined);
+  t.mock.method(f.registry, "computerAgentIcon", async () => "data:image/png;base64,fixture");
+  const endpoint = f.base + "/api/lan-agent/instances/" + f.registry.localInstanceId + "/computer";
+  const post = async (body: Record<string, unknown>, headers = {}) => {
+    const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(2000) });
+    return { status: response.status, body: await response.json() as any };
+  };
+  const begin = { action: "control.begin", requestId: "source-required" };
+  for (const identity of [{}, { agentType: "codex" }, { agentType: " ", id: "sample" }]) {
+    const missing = await post({ ...begin, ...identity });
+    assert.equal(missing.status, 400);
+    assert.equal(missing.body.errorCode, "COMPUTER_AGENT_IDENTITY_REQUIRED");
+    assert.equal(missing.body.mutationOutcome, "not_started");
+  }
+  assert.equal(calls.filter(call => call.action === "control.begin").length, 0);
+  assert.equal((await post({ action: "control.status" })).status, 200);
+
+  const known = await post(begin, agentHeaders);
+  assert.equal(known.status, 200, JSON.stringify(known.body));
+  const presentationId = calls.at(-1)?.body.source.presentationId;
+  const controlSessionId = known.body.data.controlSessionId;
+  assert.ok(presentationId);
+  assert.equal(known.body.data.source.label, "未知 Agent");
+  const batch = await post({ action: "input.execute", controlSessionId, requestId: "while-lookup-pending", actions: [{ type: "text", text: "fixture" }] }, agentHeaders);
+  assert.equal(batch.body.data.state, "completed");
+  assert.equal(calls.some(call => call.action === "control.presentation.update"), false);
+
+  const pushed = once(native, "name-updated", { signal: AbortSignal.timeout(2000) });
+  resolveTitle("Fixture Agent");
+  const [update] = await pushed;
+  assert.deepEqual(update, { presentationId, label: "Fixture Agent", agentIcon: "data:image/png;base64,fixture" });
+  const named = await post({ action: "control.status", controlSessionId });
+  assert.equal(named.body.data.source.label, "Fixture Agent");
+  assert.equal((await post({ action: "control.end", controlSessionId }, agentHeaders)).status, 200);
+
+  const late = await post({ ...begin, requestId: "ends-before-name", agentType: "codex", id: "late-fixture" });
+  const lateTicket = calls.at(-1)?.body.source.presentationId;
+  assert.equal((await post({ action: "control.end", controlSessionId: late.body.data.controlSessionId })).status, 200);
+  const unknown = await post({ ...begin, requestId: "unknown-agent", agentType: "New Adapter!", id: "unresolved" });
+  assert.equal(unknown.status, 200, JSON.stringify(unknown.body));
+  assert.equal(calls.at(-1)?.body.source.label, "未知 Agent");
+  assert.equal(calls.at(-1)?.body.source.agentIcon, undefined);
+
+  const latePush = once(native, "name-updated", { signal: AbortSignal.timeout(2000) });
+  resolveLateTitle("Previous controller");
+  const [lateUpdate] = await latePush;
+  assert.equal(lateUpdate.presentationId, lateTicket);
+  const newControl = await post({ action: "control.status", controlSessionId: unknown.body.data.controlSessionId });
+  assert.equal(newControl.body.data.source.label, "未知 Agent");
+});
+
 test("one input.perform owns shared press, move, hold and release and replays only its receipt",async t=>{
  const calls:Array<{action:string;body:any}>=[];
  const native=Object.assign(new EventEmitter(),{async request(action:string,body:any,options?:{beforeSend?:()=>void}){
@@ -318,9 +391,9 @@ test("one input.perform owns shared press, move, hold and release and replays on
    return {state:action==="control.end"?"ended":"active"};
  },async close(){}});
  const f=await fixture(t,(id,emit,config,root)=>new ManagerLocalComputer({stateDirectory:path.join(root,"local"),instanceId:id,emit,getSettings:()=>config.readComputerSettingsRaw(),computerServiceOptions:{nativeFactory:()=>native}}));
- t.mock.method(f.registry,"computerObservationLabel",async()=>"窗口操作 · 测试会话");
+ t.mock.method(f.registry,"computerObservationLabel",async()=>undefined);
  const url=`${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`;
- const post=async(body:unknown)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as any};};
+ const post=async(body:unknown)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as any};};
  const source={frameId:"observed-frame",imageItemId:"shown-image",imageView:{width:640,height:360}};
  const input={action:"input.perform",requestId:"shared-held-batch",source,captureAfter:true,actions:[
    {type:"press",x:100,y:100},{type:"move",x:130,y:100,durationMs:50},{type:"wait",durationMs:90},{type:"release"},
@@ -335,28 +408,30 @@ test("one input.perform owns shared press, move, hold and release and replays on
  assert.equal(receipt.requestId,input.requestId);assert.equal(receipt.state,"completed");
  assert.equal(receipt.completedActions,input.actions.length);assert.equal(receipt.releaseState,"released");
  assert.deepEqual(receipt.controlCleanup,{state:"ended",reason:"input-performed"});
- assert.deepEqual(calls.map(call=>call.action),["control.begin","input.execute","control.end"]);
- assert.equal(calls[0]!.body.inputMode,"shared");assert.equal(calls[1]!.body.inputMode,"shared");
- assert.equal(calls[0]!.body.source.label,"窗口操作 · 测试会话");
- assert.equal(calls[1]!.body.requestId,input.requestId);assert.deepEqual(calls[1]!.body.actions,input.actions);
- assert.deepEqual(calls[1]!.body.source,source);
- assert.equal(calls[1]!.body.captureSpec,undefined);
- assert.equal(calls[1]!.body.captureAfter,true);
- assert.ok(calls.every(call=>call.body.controlSessionId===receipt.controlSessionId));
+ const inputCalls=calls.filter(call=>call.action!=="recording.presentation");
+ assert.deepEqual(inputCalls.map(call=>call.action),["control.begin","input.execute","control.end"]);
+ const [begin, execute] = inputCalls;
+ assert.equal(begin!.body.inputMode,"shared");assert.equal(execute!.body.inputMode,"shared");
+ assert.equal(begin!.body.source.label,"未知 Agent");
+ assert.equal(execute!.body.requestId,input.requestId);assert.deepEqual(execute!.body.actions,input.actions);
+ assert.deepEqual(execute!.body.source,source);
+ assert.equal(execute!.body.captureSpec,undefined);
+ assert.equal(execute!.body.captureAfter,true);
+ assert.ok(inputCalls.every(call=>call.body.controlSessionId===receipt.controlSessionId));
  assert.deepEqual((await post(input)).body.data,receipt);
  const status=await post({action:"input.status",requestId:input.requestId});assert.equal(status.status,200);
  assert.deepEqual(status.body.data.result,receipt);
  const cancel=await post({action:"input.cancel",requestId:input.requestId});assert.equal(cancel.status,200);
  assert.equal(cancel.body.data.state,"completed");
  assert.equal((await post({...input,inputMode:"exclusive"})).status,409);
- assert.equal(calls.length,3);
+ assert.equal(calls.filter(call=>call.action!=="recording.presentation").length,3);
 });
 
 test("malformed Manager settings leave accepted status/end/clear/upload metadata usable without changing raw bytes",async t=>{
  const native=Object.assign(new EventEmitter(),{request:async(action:string)=>({state:action.endsWith("end")?"ended":"visible"}),close:async()=>{}});
  const f=await fixture(t,(id,emit,config,root)=>new ManagerLocalComputer({stateDirectory:path.join(root,"local"),instanceId:id,emit,getSettings:()=>checkedSettings(config.readComputerSettings()),computerServiceOptions:{nativeFactory:()=>native}}));
  t.mock.method(f.registry,"computerCapabilities",()=>["files","input","annotation"]);
- const post=async(body:any)=>{const response=await fetch(`${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});return{response,body:await response.json() as any};};
+ const post=async(body:any)=>{const response=await fetch(`${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify(body)});return{response,body:await response.json() as any};};
  const started=await post({action:"control.begin",requestId:"before-invalid-settings"});assert.equal(started.response.status,200);const controlSessionId=started.body.data.controlSessionId;
  await post({action:"annotation.show",requestId:"before-invalid-layer",layerId:"before-invalid-layer",source:{instanceId:f.registry.localInstanceId,kind:"desktop",coordinateSpace:"desktop"},objects:[]});
  const raw=Buffer.from('{"computerSettings":');fs.mkdirSync(path.dirname(f.config.managerConfigPath),{recursive:true});fs.writeFileSync(f.config.managerConfigPath,raw);assert.throws(()=>f.config.readComputerSettings(true));
@@ -393,7 +468,7 @@ test("an unavailable capability catalog does not preempt the actual owner or ori
  const f=await fixture(t,(instanceId,emit,config,root)=>new ManagerLocalComputer({instanceId,emit,stateDirectory:path.join(root,"local-computer"),getSettings:()=>config.readComputerSettingsRaw(),computerServiceOptions:{nativeFactory:()=>Object.assign(new EventEmitter(),{async request(action:string){nativeCalls.push(action);return action==="capabilities"?{protocolVersion:2}:action==="control.begin"?{visible:true,hotkey:{registered:false}}:{state:"completed",releaseState:"released"};},async close(){}})}}));
  t.mock.method(f.registry,"computerCapabilities",()=>[]);
  const url=f.base+`/api/lan-agent/instances/${f.registry.localInstanceId}/computer`;
- const post=async(body:Record<string,unknown>)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as {data?:Record<string,unknown>;errorCode?:string}};};
+ const post=async(body:Record<string,unknown>)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as {data?:Record<string,unknown>;errorCode?:string}};};
  const request={action:"control.begin",requestId:"accepted-with-unavailable-discovery"};
  const first=await post(request);assert.equal(first.status,200,JSON.stringify(first.body));assert.equal(first.body.data?.state,"active");
  const snapshot=f.config.readComputerSettings();f.config.patchComputerSettings({features:{input:false}},snapshot.revision);

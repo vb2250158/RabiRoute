@@ -2,7 +2,7 @@ import { getTimeoutMs } from "../shared/timeoutSettings.js";
 import fs from "node:fs";
 import path from "node:path";
 import { collectWatchedConfigFiles, configFilesSnapshot } from "./configWatchSnapshot.js";
-import { adapterConfigPath, personaConfigPath } from "../shared/routePaths.js";
+import { adapterConfigPath, personaConfigPath, roleConnectionConfigPath } from "../shared/routePaths.js";
 import { sanitizeRoleId } from "../shared/routeIdentity.js";
 
 export type ConfigWatchSnapshotRequest = {
@@ -126,6 +126,7 @@ async function configSnapshot(request: ConfigWatchSnapshotRequest): Promise<Mana
     timeoutMs,
     adapterConfigPath: name => adapterConfigPath(request.routeRoot, name),
     personaConfigPath: name => personaConfigPath(request.rolesRoot, name),
+    roleConnectionConfigPath: name => roleConnectionConfigPath(request.rolesRoot, name),
     includeDirectory: name => Boolean(sanitizeRoleId(name))
   });
   const snapshot = await configFilesSnapshot(discovered.files, timeoutMs);

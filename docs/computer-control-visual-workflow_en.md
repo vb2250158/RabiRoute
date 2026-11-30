@@ -24,6 +24,16 @@ Host 0.15.0 and Core 0.1.8 jointly provide registered image responses. Agent SDK
 
 Region coordinates use physical pixels relative to the selected display. Explicit display／region captures default to native pixels. Set `maxWidth` to request a particular output width. Legacy overview requests retain their existing default width. Selection fields may appear at the top level, in `source` or in `captureSpec`. Repeated fields should carry the same value. `layoutRevision` can identify the original display layout.
 
+## Role shortcuts
+
+In the WebGUI sidebar, open the current role's configuration, then choose **Shortcuts**. The list shows how many entries the role owns. Open a shortcut to see its steps and success condition. Search by game, app, device or label, or edit those labels. The separate **Skills** tab shows skill cards. Open one to read its rendered Markdown.
+
+Each shortcut is stored as `shortcuts/<id>.json` within the selected role's directory. Use lowercase letters, digits, dashes or underscores for the ID. The file records its schema version, update time and definition. Definitions include a title, steps and a success condition, with optional description, game, app, devices and tags. Device labels aid discovery. Select an actual target from the current device directory at run time.
+
+Agents can discover shortcuts with `GET /api/search?scope=shortcuts&q=<keywords>` and follow their detail handles. Validate the steps and success condition on the selected device before saving. Send `{expectedRevision, definition}` to `PUT /api/roles/:roleId/shortcuts/:shortcutId`. Use `new` on creation or the returned revision on updates.
+
+On reuse, confirm the open app and current screen, then use device control for the saved steps. Use a fresh request ID for each batch and query the original ID if the outcome is unknown. Shortcut definitions persist across sessions. Frames, logs and screenshots belong with their respective runs.
+
 ## Images and coordinates
 
 MCP returns valid images as image content, while its text receipt retains request identity, source and outcome. The DSH adapter uses the official attachment service and the selected model's image-request preview API.
@@ -38,7 +48,11 @@ When the next step depends on a UI update after input, set `captureAfter: { "wai
 
 A media-conversion failure retains the original business outcome and the corresponding media error. Query the original request for its actual execution state.
 
+To confirm a known screen state, first capture a stable example on the same device and scope. Pass its original `source` and `condition: "matches-reference"` to `screen.wait`. For readback after a batch, put the expected `source`, condition and `waitMs` inside `captureAfter`. Use the current screen as the input coordinate source. `matched` returns the matching image. `not-matched` means the condition was unconfirmed at the deadline. Exact comparison suits stable visuals. Choose a small Windows region where possible. Android phones and independent displays compare their screen scope. For animation or dynamic text, inspect the returned scene separately.
+
 ## Submit a complete input batch
+
+Keyboard and mouse control, background input, gamepad input, and window activation require an Agent type and session ID. Use `--agent-type <type> --id <sessionId>` with the CLI. In HTTP, send `x-rabiroute-agent-type` and `x-rabiroute-session-id`, or send `agentType` and `id` together in the JSON body. A missing field returns `COMPUTER_AGENT_IDENTITY_REQUIRED`. When both fields are present, the operation can proceed even if the Agent name cannot be resolved.
 
 Call `control.begin` to obtain a `controlSessionId`. Place one logical operation in a single `input.execute.actions` array, such as clicking a field, entering text and submitting a shortcut. Use the original `requestId` when inspecting that operation.
 
@@ -64,9 +78,9 @@ A standalone screenshot shows “〈Agent session name〉 is viewing your screen
 
 The desktop bar follows the observed display. `presentation.barPlacement` selects top-center or bottom-center placement. Text size and motion follow current settings and theme. The bar presents the observed region, observation／operation／return phase and stop action. WebGUI receives activity updates and can expand the image.
 
-The desktop indicator uses a rounded capsule with transparent window corners. Standard text uses 280–360 logical pixels of width and 46 of height. Large text uses 58 of height. Long labels elide within the bounded width. The stop button tooltip provides the complete status, source and exit shortcut. The body and rounded corners allow click-through while the stop button remains interactive.
+The control bar leads with the Agent icon and session name. The next line shows the control state, display, and exit shortcut. An unresolved type or session appears as Unknown Agent with a question mark. Stop ends the current operation, and its tooltip shows the complete text. The body and rounded corners let clicks pass through. The standard bar is 46 logical pixels tall and 280–400 wide. Large text mode is 58 pixels tall.
 
-After native control admission, a failed Qt confirmation is reported in `presentation.presentationWarning` while the native admission remains queryable. Visibility is unconfirmed in that response. A late presentation acknowledgement preserves an earlier control exit.
+Input and presentation run independently. The prompt first shows Unknown Agent and a question mark, then updates when the lookup finishes. If Qt is still starting, the native prompt appears first. The control receipt waits only for the native execution result and omits `presentation.visible` while Qt rendering is unconfirmed. Late results update only the original prompt and preserve an earlier control exit.
 
 ## Updates and local failures
 

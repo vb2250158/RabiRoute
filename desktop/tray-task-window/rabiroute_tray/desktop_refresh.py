@@ -107,6 +107,7 @@ def retain_last_gateway_snapshot(previous: ManagerSnapshot, incoming: ManagerSna
         meta=incoming.meta or previous.meta,
         gateways=list(previous.gateways),
         error=incoming.error,
+        active_session_count=incoming.active_session_count,
     )
 
 
@@ -118,4 +119,5 @@ def _with_refresh_error(snapshot: ManagerSnapshot, error: str) -> ManagerSnapsho
         meta=snapshot.meta,
         gateways=snapshot.gateways,
         error=combined_error,
+        active_session_count=snapshot.active_session_count,
     )

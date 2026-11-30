@@ -71,6 +71,18 @@ test("executable request schema is frozen and supplies the parser field lists", 
   assert.doesNotThrow(() => prepareAgentSendRequest({ ...base, deliveryId: 123, payload: { type: "text", text: 456, path: "example-path", url: "https://example.invalid/file" } }));
 });
 
+test("RabiLink questions carry ordered options and require one explicit device and an Agent session", () => {
+  const payload = { type: "text", text: "Which version?", questionOptions: [{ id: "stable", label: "Stable" }, { id: "latest", label: "Latest" }] };
+  const request = {
+    deliveryId: "mobile-question", sender: { agentType: "codex", sessionId: "fixture-session" },
+    routeId: "test-route", channel: "rabilink", params: { proactive: true, targetDeviceIds: ["phone-one"] }, payload
+  };
+  assert.deepEqual(prepareAgentSendRequest(request).internal.questionOptions, payload.questionOptions);
+  assert.throws(() => prepareAgentSendRequest({ ...request, params: { ...request.params, targetDeviceIds: ["one", "two"] } }), /exactly one/);
+  assert.throws(() => prepareAgentSendRequest({ ...request, sender: { ...request.sender, agentType: "message_processing" } }), /concrete sender/);
+  assert.throws(() => prepareAgentSendRequest({ ...request, payload: { ...payload, questionOptions: [payload.questionOptions[0], payload.questionOptions[0]] } }), /unique/);
+});
+
 async function withJsonServer(
   handler: (body: Record<string, unknown>, request: http.IncomingMessage) => Record<string, unknown>,
   run: (url: string) => Promise<void>

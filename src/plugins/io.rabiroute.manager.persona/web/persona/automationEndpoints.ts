@@ -1,3 +1,4 @@
+import { ALL_DAY_SOURCES, hasRecordingSources, type AllDaySettings } from "@shared/allDayRecording";
 import type { PersonaAutomationRuleDefinition } from "../../../../../ribiwebgui/src/types";
 import { MESSAGE_EVENT_CATEGORIES, RECORDING_CAPTURE_TYPES, VOICE_RECEIVED_ROUTE_KIND } from "../../../../shared/personaEventTypes";
 
@@ -10,6 +11,18 @@ export const automationEndpoints: Array<{ value: string; title: string; english:
   })),
   ...RECORDING_CAPTURE_TYPES.map(type => ({ ...type, routeKinds: [type.routeKind] }))
 ];
+
+export function automationTriggerOptions(configured: ReadonlySet<string>, recording?: AllDaySettings) {
+  const available = new Set(["schedule", "webhook", ...configured]);
+  if (recording) {
+    for (const source of ALL_DAY_SOURCES) {
+      if (recording.sources[source]) available.add(source);
+    }
+    if (recording.mobileDeviceIds.length) available.add("mobile");
+    if (hasRecordingSources(recording)) available.add("session");
+  }
+  return automationEndpoints.filter(option => available.has(option.value));
+}
 
 export function automationEndpoint(rule: PersonaAutomationRuleDefinition): string {
   if (rule.trigger.type === "schedule") return "schedule";

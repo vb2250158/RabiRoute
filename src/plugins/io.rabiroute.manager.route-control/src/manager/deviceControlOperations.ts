@@ -1,6 +1,7 @@
 import { hasAuthenticatedConnectionRequest } from "@rabiroute/host-api/manager/connectionRequestAccess";
 import type { ApiOperationDefinition, ApiOperationInput, ApiOperationResult, ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { createRabiApiOwner } from "./rabiApi.js";
+import { screenWaitCondition } from "@rabiroute/host-api/shared/agentInteractiveProtocol";
 
 const targetDirectoryId = "manager.device-control.targets.list";
 const executeId = "manager.device-control.execute";
@@ -33,7 +34,7 @@ const phoneTouchActions = [
   touchAction("back", {})
 ];
 const phoneChangeWait = { type: "object", additionalProperties: false, required: ["waitMs"],
-  properties: { waitMs: { type: "integer", minimum: 100, maximum: 5000 } } };
+  properties: { waitMs: { type: "integer", minimum: 100, maximum: 5000 }, condition: screenWaitCondition, source: phoneFrameSource } };
 const phoneAppProperties = { target: phoneTarget, action: { const: "apps.open" },
   requestId: phoneRequestId, appId: { type: "string", minLength: 3, maxLength: 350 }, source: phoneFrameSource };
 const phoneScreenBranches: (Readonly<Record<string, unknown>> & { properties: Record<string, ApiSchema> })[] = [
@@ -43,7 +44,7 @@ const phoneScreenBranches: (Readonly<Record<string, unknown>> & { properties: Re
     properties: { target: phoneTarget, action: { const: "screen.capture" }, maxWidth: { type: "integer", minimum: 16, maximum: 1920 } } },
   { type: "object", additionalProperties: false, required: ["target", "action", "source"], properties: {
     target: phoneTarget, action: { const: "screen.wait" }, waitMs: { type: "integer", minimum: 100, maximum: 5000 },
-    source: phoneFrameSource
+    source: phoneFrameSource, condition: screenWaitCondition
   } },
   { type: "object", additionalProperties: false, required: ["target", "action", "requestId", "source", "actions"], properties: {
     target: phoneTarget, action: { const: "input.perform" }, requestId: phoneRequestId, source: phoneFrameSource,
@@ -226,7 +227,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
         ...(computer.androidDisplays ? { "display.open": "write", "display.close": "write" } : {})
       } } },
     },
-    discovery: { title: "设备控制", summary: "从设备目录选择 target 后用同一入口查看屏幕、执行输入、打开应用或读取手机定位。Android 独立屏通过 display.open 返回原目标，用该目标操作并以 display.close 关闭。目标公布 input.gamepad 时可传同一手柄帧合同。保留 appId 和原 requestId，可用 input.status 查询触屏、启动或独立屏手柄回执。",
+    discovery: { title: "设备控制", summary: "从设备目录选择 target 后用同一入口查看屏幕、执行输入、打开应用或读取手机定位。screen.wait 与 input.perform 的 captureAfter 可传 condition=matches-reference，只有 matched 表示画面命中已捕获的预期状态。Android 独立屏通过 display.open 返回原目标，用该目标操作并以 display.close 关闭。目标公布 input.gamepad 时可传同一手柄帧合同。保留 appId 和原 requestId，可用 input.status 查询触屏、启动或独立屏手柄回执。",
       category, keywords: ["设备控制", "操作设备", "手机控制", "电脑控制", "触屏", "点按", "滑动", "应用目录", "打开手机应用", "跨机", "手柄", "虚拟屏", "gamepad", "phone location", "device control"],
       inputSources: [{ field: "body.target", operationId: targetDirectoryId, resultPath: "/data/targets", valuePath: "/target" }],
       relatedOperations: [targetDirectoryId, desktop.operationId, phoneLocation.contract.operationId] },

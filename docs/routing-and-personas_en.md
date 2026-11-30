@@ -12,18 +12,11 @@ RabiRoute is a dispatcher. A route represents one deployable message path; a rol
 
 A local Route can also [reference a remote PC's persona](remote-persona-reference_en.md) (experimental): select its source PC and persona in the same RabiLink application, read remote text and message policy after an automatic public-key handshake, and retain local message inputs and the handling Agent. Persona directories are not replicated, same-name local personas are never a fallback, and full-management access is not added.
 
-## Route-owned data
+## Message connectors
 
-`data/route/<configName>/adapterConfig.json` owns operational concerns:
+Open **Role configuration → Message connectors** and add message endpoints or Agents directly. Each local role has one connection configuration. The Manager stores endpoints, ports, Agent bindings, and pipeline settings in `data/roles/<RoleId>/connections.json`.
 
-- enabled state;
-- message adapters and their input/output policies;
-- ports and endpoint URLs;
-- handler adapter, thread name, and cwd;
-- pipeline selection;
-- the `agentRoleId` binding;
-- route-local runtime data and logs.
-- Persona automation script paths and execution on the owning PC.
+The Manager can still read legacy `data/route/<configName>/adapterConfig.json` files. Confirm eligible role connectors in the WebGUI's Data upgrade dialog. The Manager moves the settings into the role directory and applies them online without a Host restart. The migration preserves the runtime ID, session bindings, and original log directory. If a role has multiple legacy routes, review their connections and session bindings before consolidating them.
 
 ## Role-owned data
 
@@ -38,14 +31,14 @@ A local Route can also [reference a remote PC's persona](remote-persona-referenc
 - role-panel timeline data.
 - `conversation/current.jsonl` plus time-based archives for bidirectional endpoint evidence.
 
-One role can serve several routes. Those Routes reuse the same role-owned automation rules, speech keywords, voice profile, and per-endpoint context budgets instead of copying role facts into Route configuration. Script execution stays on the owning PC and validates the persona scripts directory.
+Script execution stays on the owning PC and validates the role's scripts directory.
 
 ## Voice and context ownership
 
 | Fact | Source of truth |
 | --- | --- |
 | Persona avatar | An image inside the role directory referenced by `personaConfig.json.avatar` |
-| Hot versus keyword speech delivery | Route `adapterConfig.json.speechPushMode` |
+| Hot versus keyword speech delivery | `connections.json.speechPushMode` |
 | Persona names, common addresses, and wake phrases | Persona `personaConfig.json.speechTriggerKeywords` |
 | Ordinary endpoint auto-context budgets (`0–200`, default `12`; `0` disables injection only; Heartbeat always omits history) | Persona `personaConfig.json.recentMessageLimits` |
 | TTS model, voice, language, speed, and speaking instructions | Persona `voice/voice-profile.json` |

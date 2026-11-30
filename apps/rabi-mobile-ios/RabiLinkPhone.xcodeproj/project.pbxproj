@@ -1,0 +1,116 @@
+// !$*UTF8*$!
+{
+    archiveVersion = 1;
+    classes = {};
+    objectVersion = 56;
+    objects = {
+        52AB72010000000000000001 /* RabiLinkPhoneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB72010000000000000011; };
+        52AB72010000000000000002 /* RelayPhoneContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB72010000000000000012; };
+        52AB72010000000000000003 /* RelayPhoneConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB72010000000000000013; };
+        52AB72010000000000000004 /* PhoneLocationAccess.swift in Sources */ = {isa = PBXBuildFile; fileRef = 52AB72010000000000000014; };
+
+        52AB72010000000000000011 /* RabiLinkPhoneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RabiLinkPhoneApp.swift; sourceTree = "<group>"; };
+        52AB72010000000000000012 /* RelayPhoneContract.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayPhoneContract.swift; sourceTree = "<group>"; };
+        52AB72010000000000000013 /* RelayPhoneConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelayPhoneConnection.swift; sourceTree = "<group>"; };
+        52AB72010000000000000014 /* PhoneLocationAccess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneLocationAccess.swift; sourceTree = "<group>"; };
+        52AB72010000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        52AB72010000000000000016 /* RabiLinkPhone.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = RabiLinkPhone.app; sourceTree = BUILT_PRODUCTS_DIR; };
+
+        52AB72010000000000000020 = {
+            isa = PBXGroup;
+            children = (52AB72010000000000000021, 52AB72010000000000000022);
+            sourceTree = "<group>";
+        };
+        52AB72010000000000000021 /* RabiLinkPhone */ = {
+            isa = PBXGroup;
+            children = (52AB72010000000000000011, 52AB72010000000000000012, 52AB72010000000000000013, 52AB72010000000000000014, 52AB72010000000000000015);
+            path = RabiLinkPhone;
+            sourceTree = "<group>";
+        };
+        52AB72010000000000000022 /* Products */ = {
+            isa = PBXGroup;
+            children = (52AB72010000000000000016);
+            name = Products;
+            sourceTree = "<group>";
+        };
+
+        52AB72010000000000000031 /* Sources */ = {
+            isa = PBXSourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = (52AB72010000000000000001, 52AB72010000000000000002, 52AB72010000000000000003, 52AB72010000000000000004);
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        52AB72010000000000000032 /* Frameworks */ = {
+            isa = PBXFrameworksBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+        52AB72010000000000000033 /* Resources */ = {
+            isa = PBXResourcesBuildPhase;
+            buildActionMask = 2147483647;
+            files = ();
+            runOnlyForDeploymentPostprocessing = 0;
+        };
+
+        52AB72010000000000000040 /* RabiLinkPhone */ = {
+            isa = PBXNativeTarget;
+            buildConfigurationList = 52AB72010000000000000053;
+            buildPhases = (52AB72010000000000000031, 52AB72010000000000000032, 52AB72010000000000000033);
+            buildRules = ();
+            dependencies = ();
+            name = RabiLinkPhone;
+            productName = RabiLinkPhone;
+            productReference = 52AB72010000000000000016;
+            productType = "com.apple.product-type.application";
+        };
+        52AB72010000000000000041 /* Project object */ = {
+            isa = PBXProject;
+            attributes = {LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; };
+            buildConfigurationList = 52AB72010000000000000050;
+            compatibilityVersion = "Xcode 14.0";
+            developmentRegion = zh-Hans;
+            hasScannedForEncodings = 0;
+            knownRegions = (zh-Hans, en, Base);
+            mainGroup = 52AB72010000000000000020;
+            productRefGroup = 52AB72010000000000000022;
+            projectDirPath = "";
+            projectRoot = "";
+            targets = (52AB72010000000000000040);
+        };
+
+        52AB72010000000000000050 /* Project configurations */ = {isa = XCConfigurationList; buildConfigurations = (52AB72010000000000000051, 52AB72010000000000000052); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        52AB72010000000000000051 /* Project Debug */ = {isa = XCBuildConfiguration; name = Debug; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; };
+        52AB72010000000000000052 /* Project Release */ = {isa = XCBuildConfiguration; name = Release; buildSettings = {IPHONEOS_DEPLOYMENT_TARGET = 16.0; SDKROOT = iphoneos; SWIFT_VERSION = 5.0; SWIFT_COMPILATION_MODE = wholemodule; }; };
+        52AB72010000000000000053 /* Target configurations */ = {isa = XCConfigurationList; buildConfigurations = (52AB72010000000000000054, 52AB72010000000000000055); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        52AB72010000000000000054 /* Target Debug */ = {
+            isa = XCBuildConfiguration;
+            name = Debug;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                INFOPLIST_FILE = RabiLinkPhone/Info.plist;
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = com.rabiroute.ios.phone;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                TARGETED_DEVICE_FAMILY = 1;
+            };
+        };
+        52AB72010000000000000055 /* Target Release */ = {
+            isa = XCBuildConfiguration;
+            name = Release;
+            buildSettings = {
+                CODE_SIGN_STYLE = Automatic;
+                CURRENT_PROJECT_VERSION = 1;
+                INFOPLIST_FILE = RabiLinkPhone/Info.plist;
+                MARKETING_VERSION = 0.1.0;
+                PRODUCT_BUNDLE_IDENTIFIER = com.rabiroute.ios.phone;
+                PRODUCT_NAME = "$(TARGET_NAME)";
+                SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+                TARGETED_DEVICE_FAMILY = 1;
+            };
+        };
+    };
+    rootObject = 52AB72010000000000000041;
+}

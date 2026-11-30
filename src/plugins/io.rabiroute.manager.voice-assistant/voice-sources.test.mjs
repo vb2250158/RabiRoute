@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';
-import {mkdtemp,rm} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
+import {mkdir,mkdtemp,rm,writeFile} from 'node:fs/promises';import {tmpdir} from 'node:os';import {join} from 'node:path';
 import {PassThrough} from 'node:stream';
 import {createVoiceAssistantOwner} from './src/runtime.mjs';import {createChatModel} from '@rabilink/desktop-voice-service/chat-model';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -31,7 +31,7 @@ test('the PC assistant switch owns background capture, with an independent compu
   await owner.command({action:'host-settings',patch:{backgroundAsrDeviceId:'trusted-peer',backgroundAsrModel:'small-asr'}});
   await owner.command({action:'settings',patch:{voiceEnabled:true}});
   const enabled=await owner.state();
-  assert.equal(enabled.hostSettings.wakeEnabled,false);
+  assert.equal(enabled.hostSettings.wake.phase,'disabled');
   assert.equal(enabled.hostSettings.residentTranscription.phase,'recording');
   assert.deepEqual(calls.at(-1),{enabled:true,ownerId:'assistant',model:'small-asr',computeDeviceId:'trusted-peer'});
   await owner.command({action:'settings',patch:{voiceEnabled:false}});
@@ -126,6 +126,9 @@ for (const [asrSource,primaryFails,label] of [
     },
   };
   try {
+    const profileDirectory=join(stateRoot,'data','voice-assistant');
+    await mkdir(profileDirectory,{recursive:true});
+    await writeFile(join(profileDirectory,'host-profile.json'),JSON.stringify({wakeEnabled:false}));
     owner = await createVoiceAssistantOwner({
       identity:{applicationGenerationId:'app',managerInstanceId:'manager',activationId:'activation'},stateRoot,speech,
       publish(){},signal:generation.signal,clientFactory:async()=>({operations:sdk,close:async()=>{}}),
@@ -159,7 +162,7 @@ for (const [asrSource,primaryFails,label] of [
     });
     await owner.command({action:'host-settings',patch:{personaId:'A',asrSource,ttsSource:'custom',...(asrSource==='host'?{asrModel:'host-asr'}:{})}});
     await owner.command({action:'settings',patch:{electronExecutable:process.execPath,asrModel:'fixture',ttsModel:'fixture',ttsVoice:'fixture',sampleMs:10,silenceDurationMs:200}});
-    await owner.command({action:'host-settings',patch:{wakeEnabled:true}});
+    await owner.command({action:'settings',patch:{voiceEnabled:true}});
     await armed;
     wake.write(JSON.stringify({type:'ready',captureId,sampleRate:16000})+'\n');
     wake.write(JSON.stringify({type:'wake',captureId,sampleRate:16000,aliasIndex:0,replayFromSample:9200,observedThroughSample:18000,recentSpeech})+'\n');
@@ -184,6 +187,8 @@ for (const [asrSource,primaryFails,label] of [
     await owner.command({action:'stop'});
     assert.equal((await owner.state()).hostSettings.wake.phase,'armed');
     assert.deepEqual(handoffs,primaryFails?[]:[true,false]);
+    await owner.command({action:'settings',patch:{voiceEnabled:false}});
+    assert.equal((await owner.state()).hostSettings.wake.phase,'disabled');
   } finally {
     await owner?.dispose();await rm(stateRoot,{recursive:true,force:true});
   }

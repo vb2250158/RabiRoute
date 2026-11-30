@@ -24,6 +24,16 @@ function compilerSettings(bytes) {
   return parsed.config;
 }
 
+export function equivalentAutomaticConfiguration(filename, baseline, candidate) {
+  if (filename === "package-lock.json") {
+    // Ignore the application/root version while comparing the complete lock graph.
+    assertDeveloperLocksCompatible(baseline.toString("utf8"), candidate.toString("utf8"));
+    return true;
+  }
+  const project = filename === "package.json" ? packageExecutionSettings : compilerSettings;
+  return isDeepStrictEqual(project(baseline), project(candidate));
+}
+
 /** Only changed inputs need semantic comparison against the pinned installed bytes. */
 export async function automaticConfigurationChangeReason(packageRoot, filename, expectedHash, candidateBytes) {
   if (typeof expectedHash !== "string" || !candidateBytes) {
@@ -36,14 +46,7 @@ export async function automaticConfigurationChangeReason(packageRoot, filename, 
     return "The installed configuration baseline differs from the frozen catalog; equivalence cannot be established.";
   }
   try {
-    if (filename === "package-lock.json") {
-      // This project ships v3 locks. The existing verifier ignores only the
-      // application/root package versions and compares the entire dependency graph.
-      assertDeveloperLocksCompatible(baseline.toString("utf8"), candidateBytes.toString("utf8"));
-      return undefined;
-    }
-    const project = filename === "package.json" ? packageExecutionSettings : compilerSettings;
-    if (isDeepStrictEqual(project(baseline), project(candidateBytes))) return undefined;
+    if (equivalentAutomaticConfiguration(filename, baseline, candidateBytes)) return undefined;
   } catch {
     return "The pinned configuration and candidate do not establish equivalent execution dependencies; a controlled switch is required.";
   }

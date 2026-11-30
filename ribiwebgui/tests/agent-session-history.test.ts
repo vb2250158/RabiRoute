@@ -168,6 +168,25 @@ test('session projects normalize Windows prefixes and case while preserving dist
   assert.deepEqual(agentSessionProject(), {key:'',title:'',path:''});
 });
 
+test('Codex asks its owning Manager for row activity and keeps older Managers readable', async () => {
+  const calls: string[] = [];
+  const client = createAgentSessionClient((async (url: string) => {
+    calls.push(url);
+    return url.includes('activity=1')
+      ? Response.json({}, { status: 400 })
+      : Response.json({ code: 0, data: { items: [{ id: 'idle', title: 'Idle' }], nextOffset: null } });
+  }) as typeof fetch, '', { node: () => ({ id: 'peer:pc', kind: 'peer', name: 'PC', online: true, deviceId: 'pc' }) });
+  const agent = { id: 'remote', key: 'remote', provider: 'codex', routes: [], nodeKind: 'peer' as const };
+  const page = await client.tasks(agent, '', 30);
+  assert.ok(calls[0]?.includes('/peer/http/pc/manager/api/agent/providers/codex/sessions?'));
+  assert.ok(calls[0]?.includes('activity=1'));
+  assert.ok(calls[1]?.includes('offset=30'));
+  assert.ok(!calls[1]?.includes('activity='));
+  assert.equal(agentSessionRunning(page.items[0]!), false);
+  assert.equal(agentSessionRunning({ id: 'live', title: 'Live', active: true }), true);
+  assert.equal(agentSessionRunning({ id: 'finished', title: 'Finished', active: false, status: { type: 'active' } }), false);
+});
+
 test('the device tree keeps selected session identity while projects collapse and expand', () => {
   const source = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaAgentSessions.vue', import.meta.url), 'utf8');
   assert.match(source, /:project-preview-limit="5"/);

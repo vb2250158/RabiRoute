@@ -230,6 +230,41 @@ test("native session scopes are declared and conflicting root/parent requests fa
   assert.equal((await invoke('view=roots&parentSessionId=root')).status,400);
 });
 
+test("native session pages opt in to activity for their exact rows", async t => {
+  const fixture = temporary(t, metadata + "\n");
+  const previous = process.env.CODEX_SQLITE_HOME;
+  const previousHome = process.env.CODEX_HOME;
+  process.env.CODEX_SQLITE_HOME = fixture.root;
+  process.env.CODEX_HOME = fixture.root;
+  t.after(() => {
+    if (previous === undefined) delete process.env.CODEX_SQLITE_HOME;
+    else process.env.CODEX_SQLITE_HOME = previous;
+    if (previousHome === undefined) delete process.env.CODEX_HOME;
+    else process.env.CODEX_HOME = previousHome;
+  });
+  const db = new DatabaseSync(path.join(fixture.root, "state_1.sqlite"));
+  db.exec(`CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, rollout_path TEXT,
+    updated_at INTEGER, updated_at_ms INTEGER, recency_at INTEGER, recency_at_ms INTEGER,
+    archived INTEGER, first_user_message TEXT);
+    INSERT INTO threads VALUES ('running', '', '', '', 3, 3000, 3, 3000, 0, ''),
+      ('idle', '', '', '', 2, 2000, 2, 2000, 0, ''), ('later-page', '', '', '', 1, 1000, 1, 1000, 0, '');`);
+  db.close();
+  const observed: string[][] = [];
+  const operations = createCodexNativeOperations({ readActivity: async threads => {
+    observed.push(threads.map(thread => thread.id));
+    return new Set(["running"]);
+  } });
+  const list = operations.find(op => op.contract.operationId === "agent.providers.codex.sessions.list")!;
+  const invoke = async (query: string) => {
+    const result = await list.handler({ url: new URL(`http://fixture.invalid?view=roots&limit=2${query}`), path: {} } as any) as any;
+    assert.equal(result.status, 200);
+    return result.body.data.items as { id: string; active?: boolean }[];
+  };
+  assert.deepEqual((await invoke("")).map(item => item.active), [undefined, undefined]);
+  assert.deepEqual((await invoke("&activity=1")).map(({ id, active }) => [id, active]), [["running", true], ["idle", false]]);
+  assert.deepEqual(observed, [["running", "idle"]]);
+});
+
 
 test("public message history advances through hidden native records within one visible page",async t=>{
   const rows=[metadata,...Array.from({length:250},()=>JSON.stringify({type:'response_item',payload:{type:'function_call',arguments:'hidden'}})),JSON.stringify({type:'response_item',payload:{type:'message',role:'assistant',phase:'final_answer',content:[{type:'output_text',text:'Visible final'}]}})];

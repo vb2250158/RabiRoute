@@ -88,6 +88,43 @@ test("scoped upsert changes only one route file, supports rename, and exposes du
   } finally { fs.rmSync(rootDir, { recursive: true, force: true }); }
 });
 
+test("saving a role connection moves its legacy settings and retains its runtime identity", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-role-connection-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const id = "old-name";
+  const seed = transaction(rootDir, "seed", "seed", {
+    kind: "replace", config: { gateways: [
+      { id, agentRoleId: "Example", name: "Old display name", gatewayPort: 23001, messageAdapters: ["speech"],
+        agentAdapters: ["dsh"], dshSessionId: "existing-session" }
+    ] }
+  });
+  const roleDir = path.join(seed.rolesRoot, "Example");
+  fs.mkdirSync(roleDir, { recursive: true });
+  fs.writeFileSync(path.join(roleDir, "persona.md"), "# Example");
+  const initial = executeRouteCatalogTransaction(seed);
+  const routeDir = path.join(seed.routeRoot, id);
+  const legacyFile = path.join(routeDir, "adapterConfig.json");
+  const history = path.join(routeDir, "history.jsonl");
+  fs.writeFileSync(history, "original history");
+  const migration = transaction(rootDir, "migrate", "migrate", {
+    kind: "upsert", previousId: id, expectedContentHash: initial.routeConfigHash,
+    definition: { ...initial.gateways[0], roleConnection: true }
+  });
+  const saved = executeRouteCatalogTransaction(migration);
+  assert.equal(fs.existsSync(legacyFile), false);
+  assert.equal(fs.readFileSync(history, "utf8"), "original history");
+  const persisted = JSON.parse(fs.readFileSync(path.join(roleDir, "connections.json"), "utf8"));
+  assert.equal(persisted.runtimeId, id);
+  for (const field of ["id", "name", "routeName", "configName", "agentRoleId"]) assert.equal(Object.hasOwn(persisted, field), false);
+  assert.deepEqual(persisted.messageAdapters, ["speech"]);
+  assert.equal(persisted.dshSessionId, initial.gateways[0].dshSessionId);
+  assert.equal(saved.gateways[0].agentRoleId, "Example");
+  assert.equal(saved.gateways[0].id, id);
+  assert.equal(executeRouteCatalogTransaction(migration).contentHash, saved.contentHash);
+  const reload = executeRouteCatalogTransaction({ ...transaction(rootDir, "read", "read", { kind: "capture" }), readOnly: true });
+  assert.deepEqual(reload.gateways, saved.gateways);
+});
+
 function journalPath(rootDir: string, directory: "pending" | "receipts", operationId: string): string {
   return path.join(
     rootDir,

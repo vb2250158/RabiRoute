@@ -72,7 +72,7 @@ export function createPersonaSkillOperations(context:PersonaSkillContext):readon
               origin:{agent:roleId,skillId:skill.id},handle:{detailUrl,operationId:'manager.personas.skills.detail',
                 contractUrl:'/api/agent/operations/manager.personas.skills.detail?view=input',path:{roleId,skillId:skill.id}},
               ...(typeof skill.updatedAt==='string'?{updatedAt:skill.updatedAt}:{}),status:skill.status,archived:skill.status==='archived',
-              searchText:[skill.id,skill.title,excerpt,...keywords].join(' '),evidence:{state:'unknown' as const}}];
+              searchText:[skill.id,skill.title,excerpt,...keywords].join(' '),searchKeywords:keywords,evidence:{state:'unknown' as const}}];
           });
           return {items,gaps,version:apiDigest(items),complete:gaps.length===0};
         }

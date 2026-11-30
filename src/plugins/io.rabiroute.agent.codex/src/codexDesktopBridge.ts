@@ -143,6 +143,7 @@ export type CodexDesktopBridgeOptions = {
   loadRetryDelayMs?: number;
   openThread?: (threadId: string) => Promise<void>;
   onBroadcast?: (message: Extract<IpcMessage, { type: "broadcast" }>) => void;
+  onThreadActivity?: (threadId: string | null, active: boolean) => void;
   onDeliveryEvent?: (event: CodexDesktopDeliveryEvent) => void;
 };
 
@@ -164,6 +165,46 @@ type CodexSidebarTaskIndexRow = {
   thread_name?: unknown;
   updated_at?: unknown;
 };
+
+function desktopThreadActivity(change: unknown): boolean | undefined {
+  const update = change as {
+    type?: string;
+    status?: string;
+    threadRuntimeStatus?: { type?: string };
+    conversationState?: {
+      threadRuntimeStatus?: { type?: string };
+      turnHistory?: { history?: { entitiesByKey?: Record<string, { status?: string }> } };
+    };
+    patches?: { path?: unknown[]; value?: unknown }[];
+  } | undefined;
+  if (!update) return;
+  const runtime = (status: unknown) => status === "active" ? true : status === "idle" ? false : undefined;
+  const turn = (status: unknown) => status === "inProgress" ? true
+    : status === "completed" || status === "failed" || status === "interrupted" ? false : undefined;
+  const current = runtime((update.conversationState ?? update).threadRuntimeStatus?.type);
+  if (current !== undefined) return current;
+  if (update.type === "snapshot") {
+    const turns = Object.values(update.conversationState?.turnHistory?.history?.entitiesByKey ?? {});
+    if (turns.some(item => turn(item?.status) === true)) return true;
+    return turns.some(item => turn(item?.status) === false) ? false : undefined;
+  }
+  let activity = turn(update.status);
+  let runtimeActivity: boolean | undefined;
+  for (const patch of Array.isArray(update.patches) ? update.patches : []) {
+    if (!Array.isArray(patch?.path)) continue;
+    const [root, history, entities, key, field] = patch.path;
+    if (root === "threadRuntimeStatus" && patch.path.length <= 2) {
+      const value = history === "type" ? patch.value : (patch.value as { type?: string } | undefined)?.type;
+      runtimeActivity = runtime(value) ?? runtimeActivity;
+    }
+    if (root !== "turnHistory" || history !== "history" || entities !== "entitiesByKey"
+      || typeof key !== "string" || !key.startsWith("tail:")) continue;
+    const value = patch.path.length === 4 ? (patch.value as { status?: string } | undefined)?.status
+      : patch.path.length === 5 && field === "status" ? patch.value : undefined;
+    activity = turn(value) ?? activity;
+  }
+  return runtimeActivity ?? activity;
+}
 
 function nonEmptyString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -371,7 +412,7 @@ export function findCodexDesktopStateDatabase(): string | null {
 }
 
 function readDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0,
-  filter: { rootsOnly?: boolean; parentSessionId?: string } = {}): CodexDesktopThreadRow[] {
+  filter: { rootsOnly?: boolean; parentSessionId?: string; activitySinceMs?: number } = {}): CodexDesktopThreadRow[] {
   const database = new DatabaseSync(databasePath, { readOnly: true });
   try {
     const columns = new Set(database.prepare("PRAGMA table_info(threads)").all().map(column => column.name));
@@ -389,6 +430,11 @@ function readDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0,
     if (filter.rootsOnly) {
       clauses.push('r.parent_thread_id IS NULL', 't.archived=0');
       if (hasSource) clauses.push("CASE WHEN json_valid(t.source) THEN COALESCE(json_type(t.source, '$.subagent'),'null')='null' ELSE 1 END");
+    }
+    if (filter.activitySinceMs !== undefined) {
+      clauses.push(`MAX(COALESCE(t.updated_at_ms, 0), t.updated_at * 1000,
+        COALESCE(t.recency_at_ms, 0), t.recency_at * 1000) >= ?`);
+      parameters.push(filter.activitySinceMs);
     }
     const descendants = filter.parentSessionId
       ? ', descendants(id) AS (SELECT child_thread_id FROM relations WHERE parent_thread_id=? UNION SELECT r.child_thread_id FROM relations r JOIN descendants d ON r.parent_thread_id=d.id)' : '';
@@ -409,6 +455,12 @@ function readDesktopThreadRows(databasePath: string, limit = 10_000, offset = 0,
       LIMIT ? OFFSET ?
     `).all(...parameters,limit,offset) as CodexDesktopThreadRow[];
   } finally { database.close(); }
+}
+
+export function listCodexDesktopActivityCandidates(sinceMs: number, databasePath = findCodexDesktopStateDatabase()): CodexDesktopThread[] {
+  if (!databasePath) throw new Error("Codex Desktop task index is unavailable.");
+  const rows = readDesktopThreadRows(databasePath, -1, 0, { rootsOnly: true, activitySinceMs: sinceMs });
+  return listCodexDesktopThreadsFromRowsForTest(rows, { limit: rows.length });
 }
 
 export function listCodexDesktopWorkspaces(databasePath = findCodexDesktopStateDatabase()): string[] {
@@ -494,12 +546,37 @@ export function readCodexDesktopThread(
   return readCodexDesktopThreadsByIds([threadId], databasePath, sessionIndexPath)[0] ?? null;
 }
 
+/** Read execution and receipt facts from the Desktop database by exact identity. */
+export function readCodexDesktopOwnerThread(
+  threadId: string,
+  databasePath = findCodexDesktopStateDatabase()
+): CodexDesktopThread | null {
+  const thread = readCodexDesktopStateThreadsByIds([threadId], databasePath)[0];
+  return thread ? { ...thread, title: "" } : null;
+}
+
+/** The first message may replace a blank task's sidebar name; preserve that name only when needed. */
+export function readCodexDesktopDeliveryThread(
+  threadId: string,
+  databasePath = findCodexDesktopStateDatabase(),
+  sessionIndexPath = codexDesktopSessionIndexPath()
+): CodexDesktopThread | null {
+  const thread = readCodexDesktopOwnerThread(threadId, databasePath);
+  if (!thread || thread.archived || thread.firstUserMessage) return thread;
+  return applyCodexSidebarTaskNames([thread], sessionIndexPath)[0] ?? null;
+}
+
 /** Resolve only requested history/task references, sharing one database and sidebar-index read. */
 export function readCodexDesktopThreadsByIds(
   threadIds: string[],
   databasePath = findCodexDesktopStateDatabase(),
   sessionIndexPath = codexDesktopSessionIndexPath()
 ): CodexDesktopThread[] {
+  const threads = readCodexDesktopStateThreadsByIds(threadIds, databasePath);
+  return threads.length ? applyCodexSidebarTaskNames(threads, sessionIndexPath) : threads;
+}
+
+function readCodexDesktopStateThreadsByIds(threadIds: string[], databasePath: string | null): CodexDesktopThread[] {
   if (!databasePath || !threadIds.length) return [];
   const database = new DatabaseSync(databasePath, { readOnly: true });
   try {
@@ -512,9 +589,9 @@ export function readCodexDesktopThreadsByIds(
       const row = query.get(id) as CodexDesktopThreadRow | undefined;
       return row ? [row] : [];
     });
-    return applyCodexSidebarTaskNames(listCodexDesktopThreadsFromRowsForTest(rows, {
+    return listCodexDesktopThreadsFromRowsForTest(rows, {
       limit: rows.length, includeArchived: true
-    }), sessionIndexPath);
+    });
   } finally {
     database.close();
   }
@@ -629,12 +706,12 @@ function rolloutTailContainsMarker(filePath: string, marker: string, maxBytes = 
 }
 
 export function codexDesktopRolloutContainsDeliveryMarker(threadId: string, marker: string): boolean {
-  const thread = readCodexDesktopThread(threadId);
+  const thread = readCodexDesktopOwnerThread(threadId);
   return Boolean(thread?.rolloutPath && rolloutTailContainsMarker(thread.rolloutPath, marker));
 }
 
 export async function codexDesktopDeliveryReceiptConfirmed(threadId: string, deliveryId: string, signal?: AbortSignal): Promise<boolean> {
-  const thread = readCodexDesktopThread(threadId);
+  const thread = readCodexDesktopOwnerThread(threadId);
   if (!thread?.rolloutPath) return false;
   return findRolloutDeliveryReceipt(thread.rolloutPath, deliveryId, thread.id, signal);
 }
@@ -718,6 +795,11 @@ export class CodexDesktopBridge {
     }
   }
 
+  private notifyThreadActivity(threadId: string | null, active: boolean): void {
+    try { this.options.onThreadActivity?.(threadId, active); }
+    catch { /* A UI notification must not affect Desktop IPC or delivery. */ }
+  }
+
   private handleMessage(message: IpcMessage): void {
     if (message.type === "client-discovery-request") {
       this.write({
@@ -749,19 +831,17 @@ export class CodexDesktopBridge {
             this.progressWatchers.delete(threadId);
           }
         }
-        const change = JSON.stringify(params.change ?? params);
-        if (threadId && (change.includes('"threadRuntimeStatus":{"type":"active"') || change.includes('"status":"inProgress"'))) {
+        const activity = desktopThreadActivity(params.change ?? params);
+        if (threadId && activity === true) {
+          const wasActive = this.activeThreads.has(threadId);
           this.activeThreads.add(threadId);
           this.activeThreadSinceMs.set(threadId, Date.now());
-        } else if (threadId && (
-          change.includes('"threadRuntimeStatus":{"type":"idle"')
-          || change.includes('"status":"completed"')
-          || change.includes('"status":"failed"')
-          || change.includes('"status":"interrupted"')
-        )) {
+          if (!wasActive) this.notifyThreadActivity(threadId, true);
+        } else if (threadId && activity === false) {
           this.activeThreads.delete(threadId);
           this.activeThreadSinceMs.delete(threadId);
           this.queuedIdleWaiters.get(threadId)?.();
+          this.notifyThreadActivity(threadId, false);
         }
       }
       this.options.onBroadcast?.(message);
@@ -881,6 +961,7 @@ export class CodexDesktopBridge {
           this.activeThreadSinceMs.clear();
           this.progressWatchers.clear();
           this.rejectPending(new Error("Codex Desktop IPC connection closed"));
+          this.notifyThreadActivity(null, false);
         });
         resolve();
       });
@@ -1306,8 +1387,10 @@ export class CodexDesktopBridge {
     for (let attempt = 0; attempt < this.options.loadRetryAttempts; attempt += 1) {
       try {
         const action = await this.deliverToOwner(params, promptAttempt);
+        const wasActive = this.activeThreads.has(params.threadId);
         this.activeThreads.add(params.threadId);
         this.activeThreadSinceMs.set(params.threadId, deliveryStartedAtMs);
+        if (!wasActive) this.notifyThreadActivity(params.threadId, true);
         this.deliveryEvent(params, "delivery_accepted", { action, openedThread, elapsedMs: Date.now() - deliveryStartedAtMs });
         return { threadId: params.threadId, action, openedThread, transport: "desktop-ipc" };
       } catch (error) {

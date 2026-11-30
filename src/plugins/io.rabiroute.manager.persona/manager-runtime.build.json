@@ -20,6 +20,7 @@
     "src/plugins/io.rabiroute.manager.persona/src/manager/personaIdentityOperations.ts",
     "src/plugins/io.rabiroute.manager.persona/src/manager/personaKnowledgeOperations.ts",
     "src/plugins/io.rabiroute.manager.persona/src/manager/personaSkillOperations.ts",
+    "src/plugins/io.rabiroute.manager.persona/src/manager/personaShortcutOperations.ts",
     "src/plugins/io.rabiroute.manager.persona/src/manager/personaMessagingRoutes.ts",
     "src/plugins/io.rabiroute.manager.persona/src/manager/languageStyleRoutes.ts",
     "src/plugins/io.rabiroute.manager.persona/src/manager/rolePanelOperations.ts"

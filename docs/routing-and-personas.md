@@ -14,10 +14,10 @@
 
 ## 路由角色
 
-RabiRoute 现在把路由配置和路由角色分开：
+在「角色配置 → 消息连接器」中直接添加消息端或 Agent。每个本机角色有一份连接配置。
 
-- `data/route/<配置名>/`：路由配置包。放 `adapterConfig.json`，决定消息端、端口、Agent 端、指向哪个角色，以及本机是否允许角色自动化运行脚本。
-- `data/roles/<RoleId>/`：角色配置包。放 `persona.md`、`personaConfig.json`、成长记录、提示词和角色知识。
+- `data/roles/<RoleId>/connections.json` 保存消息端、端口、Agent、会话绑定和管线设置。角色目录同时保存 `persona.md`、`personaConfig.json`、计划和记忆。
+- 旧版的 `data/route/<配置名>/adapterConfig.json` 仍可读取。打开 WebGUI 的「数据升级」，确认后 Manager 会在后台将符合条件的连接配置迁入角色目录，并在线应用配置。迁移保留运行 ID、会话绑定和原日志目录，无需重启 Host。一个角色有多条旧路由时，先核对各自的连接和会话，再合并配置。
 
 一个角色目录通常包含：
 
@@ -25,6 +25,7 @@ RabiRoute 现在把路由配置和路由角色分开：
 <RoleId>/
 ├── persona.md
 ├── personaConfig.json
+├── connections.json       # 保存消息连接器后存在
 ├── avatar.png              # 可选，也可以是 .jpg / .webp / .gif
 ├── voice/
 │   └── voice-profile.json
@@ -49,16 +50,6 @@ RabiRoute 现在把路由配置和路由角色分开：
 
 Rabi 示例是 RabiRoute 默认的兔娘看板娘与陪伴型成长角色样例，主要演示 `persona.md`、`personaConfig.json`、`growth.md`、`skills.md`、`skills/`、`prompts/` 和独立路由配置如何配合。其中 `skills/one-plan-one-task-tracking.md` 是不绑定消息平台或具体项目的通用范例：一旦建立任何计划，无论是旅游、调研、设计、实施还是排障，都为它绑定一个正式会话任务并持续追踪到终态。RabiActive 是 RabiLink AIUI 的主动智能样例，配套演示 record-first 会话账本、空闲/周期审阅和任务外主动下行。
 
-一个项目可以同时拥有多个路由配置。每个 `data/route/<配置名>/adapterConfig.json` 会被 manager 组装成一个运行入口；多个路由配置可以通过 `agentRoleId` 使用同一个 `data/roles/<RoleId>/` 角色配置。
-
-```text
-data/route/main/adapterConfig.json
-data/route/voice/adapterConfig.json
-data/route/dev-review/adapterConfig.json
-```
-
-上面三套路由可以分别配置消息端、端口、热投递模式、Agent 投递方式，也可以指向同一个角色。不要为了多个 Route 复制角色；同一个角色复用根级 `personaConfig.json` 中的自动化规则、语音唤醒关键词和分消息端上下文额度。
-
 ## 角色之间怎样联系
 
 对外统一使用“角色（persona）”：它表示可以复用的身份、行为和记忆主体。“角色”只保留在旧字段、目录名和界面自然称呼中，例如 `roleId`、`/api/roles/*` 与 `data/roles/`；本次不迁移这些兼容名称。
@@ -72,7 +63,7 @@ Agent 可以先查询 `/api/personas?addressable=true`，再向另一个角色�
 | 业务事实 | 唯一真源 | 原因 |
 | --- | --- | --- |
 | 角色头像 | 角色 `personaConfig.json.avatar` 指向的角色目录内图片 | 头像跟随角色复用，不应在每条 Route 重复配置。 |
-| 语音热投递或关键词模式 | Route `adapterConfig.json.speechPushMode` | 决定这条语音入口是否每段立即投递。 |
+| 语音热投递或关键词模式 | `connections.json.speechPushMode` | 决定语音入口是否每段立即投递。 |
 | 角色名/称呼/唤醒词 | 角色 `personaConfig.json.speechTriggerKeywords` | 同一角色被多条 Route 复用时应共用同一组称呼。 |
 | 普通消息端的自动上下文条数 | 角色 `personaConfig.json.recentMessageLimits` | 同一角色的不同消息端需要不同上下文长度；`0` 只关闭自动注入，不停止记录。Heartbeat 固定无历史输入。 |
 | TTS 模型、声线、语言、语速和发声说明 | 角色 `voice/voice-profile.json` | 声音是角色的长期属性，不应在 Route 复制。 |

@@ -180,8 +180,8 @@ The adapter has real owner-level delivery, configuration/diagnostics, automated 
 
 ### Session resolution and controlled creation
 
-- Read the saved ID first and verify that the owner record still has the saved visible name.
-- Fall back to name plus workspace when the ID is absent, invalid, or paired with a different name.
+- Read the saved complete ID first. Keep a valid owner binding through a display rename.
+- Fall back to name plus workspace only when the saved ID is absent, invalid, or confirmed missing. An explicit target change clears the old ID and uses the bind flow. An archived ID follows the replacement rules above.
 - When one or more exact name/workspace matches exist, bind the unique latest `updatedAt`; create only when the match count is zero. A tied or unusable maximum requires explicit selection.
 - Create idempotently and serialize concurrent first deliveries.
 - Treat delayed indexing as “wait for the same session,” not “create again.”
@@ -193,6 +193,14 @@ The adapter has real owner-level delivery, configuration/diagnostics, automated 
 - Serialize messages where concurrent delivery would corrupt session order.
 - Fail closed when the intended owner is unavailable.
 - Do not add a hidden fallback Runtime or permission expansion.
+
+#### Delivery to an existing binding
+
+1. **Address the complete identity.** Use the saved provider, owner instance, and session ID with a native exact read or an owner-maintained keyed index. Catalog discovery, pagination, name matching, and UI enrichment belong to discovery or binding. Use binding recovery only after the owner confirms the ID is missing or archived. Preserve the binding on connection, authentication, timeout, cancellation, and transient index failures. If a legacy owner ignores the exact selector, match the complete ID and document the full-catalog cost and the condition for retiring compatibility.
+2. **Validate facts at their owner.** Preparation reads identity and the fields required for execution. The send boundary confirms current authority, target, and owner-specific execution constraints. Perform a fresh exact check only when authority, instance, session ownership, workspace, or mode can change and affects correctness. In a peer delivery, the receiver verifies its instance and session, and the sender validates the receipt against the original delivery identity. Display titles, sidebars, activity, and catalog cache are outside admission for an existing binding.
+3. **Honor the request budget.** Propagate cancellation to owner reads and sends that support it. Bound each phase by the overall deadline. Measure target resolution, native preflight, owner acceptance, receipt persistence, and RPC count during acceptance. The Gateway’s Manager deadline covers connection, response, and closure. Partial response bytes leave that deadline in place.
+4. **Confirm against the original owner receipt.** Relay, Gateway, HTTP, and local queue acknowledgments record their respective stages. Mark acceptance after the exact owner confirms the same delivery and session. A positively proven no-send failure preserves the reservation so the same intent can resume. A disconnect after sending or incomplete evidence stays unconfirmed and is reconciled by the original delivery ID. Return an already committed receipt under current authorization, including when the owner is offline, the session is archived, or its catalog is unavailable.
+5. **Exercise the normal send entry point.** Prove that an existing binding uses no full-catalog request with many unrelated sessions. Cover missing and unreadable targets, cancellation, revocation, failure before the write, lost response after acceptance, and duplicate requests. Assert exact-read and execution counts. Temporary tasks, webhooks, bots, and manual handoffs report only the stage supported by their owner's acknowledgment.
 
 ### Status, events, and results
 
@@ -284,6 +292,8 @@ At minimum, cover:
 - Desktop-side rename continuity and explicit Rabi-side target switching;
 - complete pagination beyond 100 sessions;
 - bounded scan count;
+- exact-ID delivery with a large unrelated catalog, with native lookup and send counts and total elapsed time;
+- cancellation before the write and disconnection after acceptance, with one actual send across original-ID recovery;
 - owner unavailable with no fallback;
 - start versus steer behavior;
 - status and error transitions;

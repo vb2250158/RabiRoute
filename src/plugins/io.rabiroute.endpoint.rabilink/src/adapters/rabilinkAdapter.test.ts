@@ -7,7 +7,7 @@ import test from "node:test";
 import { config } from "../../../../config.js";
 import { createMessageAdapterRuntime } from "../../../../runtime/messageAdapterRuntime.js";
 import type { MessageAdapterDefinition } from "../../../../adapters/messageAdapter.js";
-import { rabiLinkRelayWorkerSnapshotForTests } from "./rabilinkRelayWorker.js";
+import { rabiLinkRelayWorkerSnapshotForTests, setRabiLinkRelayWorkerTestOverrides } from "./rabilinkRelayWorker.js";
 import { createRabiLinkAdapter } from "./rabilinkAdapter.js";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 
@@ -123,4 +123,38 @@ test("RabiLink port conflicts reject mounting before a Relay worker starts", asy
     return true;
   });
   assert.deepEqual(rabiLinkRelayWorkerSnapshotForTests(), []);
+});
+
+test("built-in RabiLink chat claims its own route with no HTTP callback", async t => {
+  const port = await freePort();
+  configureRabiLink(t, port, true, async () => {});
+  const previousGateway = process.env.GATEWAY_ID;
+  const previousEndpoints = config.messageEndpointTypes;
+  process.env.GATEWAY_ID = "mobile-chat-test";
+  config.messageEndpointTypes = [];
+  let reportClaim!: (scope: unknown) => void;
+  const claimed = new Promise(resolve => { reportClaim = resolve; });
+  const restoreWorker = setRabiLinkRelayWorkerTestOverrides({
+    consumeEvents(signal, onEvent) {
+      onEvent("ready");
+      return new Promise<void>(resolve => signal.addEventListener("abort", () => resolve(), { once: true }));
+    },
+    async claimTask(_signal, scope) { reportClaim(scope); return null; }
+  });
+  try {
+    const dispose = await createRabiLinkAdapter().start();
+    try {
+      assert.deepEqual(await claimed, { routeId: "mobile-chat-test", legacyRouteIds: [], chatOnly: true });
+      const portProbe = http.createServer();
+      await listen(portProbe, port);
+      await close(portProbe);
+    } finally {
+      await dispose?.();
+    }
+  } finally {
+    restoreWorker();
+    config.messageEndpointTypes = previousEndpoints;
+    if (previousGateway === undefined) delete process.env.GATEWAY_ID;
+    else process.env.GATEWAY_ID = previousGateway;
+  }
 });

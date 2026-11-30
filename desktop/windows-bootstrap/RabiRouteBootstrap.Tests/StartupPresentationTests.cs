@@ -25,8 +25,9 @@ internal static class StartupPresentationTests
             await using var presentation = new StartupPresentation(surface,
                 _ => { probes++; return Task.FromResult(replies.Dequeue()); }, (_, _) => Task.CompletedTask);
             await presentation.WaitForHandoffAsync();
-            check(surface.Closed.IsCompleted && probes == 3, "real Host healthy/degraded closes immediately without a minimum animation duration");
-            check(surface.Displays.Count == 2 && surface.Displays.All(item => !item.IsError), "disconnected status is not mistaken for completion or failure");
+            check(surface.Closed.IsCompleted && probes == 3, "real Host healthy/degraded completes the startup artwork");
+            check(surface.Displays.Count == 3 && surface.Displays.All(item => !item.IsError)
+                && surface.Displays[^1].Stage == StartupStage.Ready, "disconnected status keeps waiting until a real ready response");
         }
 
         {
@@ -43,6 +44,26 @@ internal static class StartupPresentationTests
                 _ => { probes++; return Task.FromResult(Status("faulted")); }, (_, _) => Task.CompletedTask);
             await presentation.WaitForHandoffAsync();
             check(surface.Displays.Single().IsError && probes == 1, "actual faulted Host is shown as an error, not READY or a retry request");
+        }
+
+        {
+            var previousTimeouts = RabiRoute.WindowsHost.HostTimeouts.SnapshotJson();
+            RabiRoute.WindowsHost.HostTimeouts.Configure("{\"timeoutOverrides\":{\"host.command.startGrace\":1}}");
+            try
+            {
+                var surface = new Surface { CloseOnError = true };
+                await using var presentation = new StartupPresentation(surface, async token =>
+                {
+                    await Task.Delay(20, token);
+                    return new ReadOnlyHostStatusResult(false, "{\"state\":\"unknown\"}", ReceivedResponse: false);
+                });
+                await presentation.WaitForHandoffAsync().WaitAsync(TimeSpan.FromSeconds(5));
+                check(surface.Displays.Single().IsError, "a silent handoff offers a dismissible diagnostic instead of leaving an unclosable window");
+            }
+            finally
+            {
+                RabiRoute.WindowsHost.HostTimeouts.Configure("{\"timeoutOverrides\":" + previousTimeouts + "}");
+            }
         }
 
         {
@@ -126,8 +147,24 @@ internal static class StartupPresentationTests
             await window.Ready;
             Console.WriteLine($"Native startup first frame: {firstFrame.Elapsed.TotalMilliseconds:0.0} ms; current fixture PID {Environment.ProcessId}; no child Host/Manager.");
             check(!window.Closed.IsCompleted, "real Win32 window completed its first paint in the current test process");
-            window.Close(); await window.Closed;
-            check(window.Closed.IsCompleted, "native surface closes its own window and releases the UI thread without starting a Host");
+            var hwnd = FindStartupWindow();
+            var style = unchecked((uint)GetWindowLong(hwnd, -16));
+            check(hwnd != IntPtr.Zero && (style & 0x80CC0000) == 0x80000000, "startup is a borderless popup without a system menu or resize frame");
+            SendMessage(hwnd, 0x0112, new UIntPtr(0xF060), IntPtr.Zero);
+            SendMessage(hwnd, 0x0010, UIntPtr.Zero, IntPtr.Zero);
+            check(IsWindow(hwnd) && !window.Closed.IsCompleted, "system close and WM_CLOSE are ignored while loading");
+            window.Present(StartupDisplay.Ready);
+            await window.Closed.WaitAsync(TimeSpan.FromSeconds(5));
+            check(!IsWindow(hwnd), "native surface automatically closes after the final ready frame");
+        }
+        using (var window = new StartupWindow())
+        {
+            await window.Ready;
+            var hwnd = FindStartupWindow();
+            window.Present(new StartupDisplay("Fixture startup failure.", IsError: true));
+            SendMessage(hwnd, 0x0010, UIntPtr.Zero, IntPtr.Zero);
+            await window.Closed.WaitAsync(TimeSpan.FromSeconds(5));
+            check(!IsWindow(hwnd), "the error surface can be dismissed");
         }
 
         var iconFile = BrandIcon(); var decodes = 0;
@@ -164,6 +201,21 @@ internal static class StartupPresentationTests
     }
 
     private static string BrandIcon([CallerFilePath] string source = "") => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(source)!, "../../../assets/rabiroute-icon.ico"));
+    private static IntPtr FindStartupWindow()
+    {
+        IntPtr result = IntPtr.Zero;
+        EnumWindows((hwnd, _) =>
+        {
+            GetWindowThreadProcessId(hwnd, out var processId);
+            if (processId != Environment.ProcessId) return true;
+            var name = new System.Text.StringBuilder(100);
+            GetClassName(hwnd, name, name.Capacity);
+            if (!name.ToString().StartsWith("RabiRoute.Startup.", StringComparison.Ordinal)) return true;
+            result = hwnd;
+            return false;
+        }, IntPtr.Zero);
+        return result;
+    }
     private static bool IsLiveIcon(IntPtr icon)
     {
         if (!GetIconInfo(icon, out var info)) return false;
@@ -175,6 +227,13 @@ internal static class StartupPresentationTests
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImage(IntPtr instance, string name, uint type, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool GetIconInfo(IntPtr icon, out IconInfo info);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr value);
+    private delegate bool EnumWindowProc(IntPtr hwnd, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowProc callback, IntPtr parameter);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder name, int size);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowLong(IntPtr hwnd, int index);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr hwnd, uint message, UIntPtr word, IntPtr value);
 
     private static ReadOnlyHostStatusResult Status(string state) => new(true, JsonSerializer.Serialize(new { ok = true, state }));
 
@@ -190,7 +249,7 @@ internal static class StartupPresentationTests
         public void Present(StartupDisplay display)
         {
             Displays.Add(display);
-            if (display.IsError && CloseOnError) Close();
+            if ((display.IsError && CloseOnError) || display.Stage == StartupStage.Ready) Close();
         }
         public void ApplyTheme(StartupTheme theme) { }
         public void Close() { if (_closed.TrySetResult()) Dismissed?.Invoke(); }

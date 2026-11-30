@@ -7,7 +7,7 @@ import type { AgentAdapterType } from "@shared/agentAdapterCapabilities";
 import { editPersonaAgentRule, personaAgentHookDraft, personaHookAgentOptions, type PersonaAgentRule as Rule } from "@shared/personaAgentHooks";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
-import { routeScopedAdaptersPath } from "../../../../../ribiwebgui/src/routeScopedNavigation";
+import { personaMessagesLocation } from "../persona/personaMessageRoutes";
 import { createAgentCompletionRule, createTtsCompletionRule } from "../persona/agentCompletionRules";
 import { completionTargetChoices, completionTargetLabel } from "../persona/agentCompletionTargets";
 import type { AutomationQqDirectory } from "../persona/automationRuleConversation";
@@ -20,7 +20,7 @@ import { usePersonaService } from "../persona/personaServiceClient";
 const props = defineProps<{ modelValue?: CodexHookSettings; gateways: GatewayDefinition[]; gateway: GatewayDefinition;
   messageRules: readonly PersonaAutomationRuleDefinition[]; qqDirectories: readonly AutomationQqDirectory[] }>();
 const defaultRoute = computed(() => props.gateways[0] ?? props.gateway);
-const adaptersPath = computed(() => routeScopedAdaptersPath(defaultRoute.value.configName || defaultRoute.value.id));
+const adaptersPath = computed(() => personaMessagesLocation(defaultRoute.value, props.gateways.length > 0));
 const targets = computed(() => completionTargetChoices(props.gateway, props.gateways, props.messageRules, props.qqDirectories, props.modelValue));
 const emit = defineEmits<{ "update:modelValue": [value: CodexHookSettings] }>();
 const { t } = useI18n();
@@ -47,11 +47,11 @@ const sourceAgent = ref<AgentAdapterType>();
 const moving = computed(() => Boolean(sourceAgent.value && sourceAgent.value !== previewAgent.value));
 const sessionSelections = new Map<AgentAdapterType, Map<string, AgentHookSession[] | undefined>>();
 const previewDrafts = new Map<AgentAdapterType, { rule: Rule; enableFollowup: boolean }>();
-const supportedOptions = computed(() => personaHookAgentOptions(props.gateways, props.gateway.agentRoleId || "")
-  .map(option => ({ ...option, configured: option.configured || hookDeviceAgents.value.some(item => item.provider === option.value), icon: "mdi-robot-outline" })));
-const options = computed(() => supportedOptions.value.filter(item => item.configured));
+const options = computed(() => personaHookAgentOptions(props.gateways, props.gateway.agentRoleId || "")
+  .filter(option => option.configured)
+  .map(option => ({ ...option, icon: "mdi-robot-outline" })));
 const selectedAgent = computed(() => options.value.find(item => item.value === selected.value));
-const editorAgent = computed(() => supportedOptions.value.find(item => item.value === previewAgent.value));
+const editorAgent = computed(() => options.value.find(item => item.value === previewAgent.value));
 const followupDevice = computed(() => {
   const value = draft.value?.kind === "followup" ? draft.value.value.sourceDevice : undefined;
   return value === undefined ? "legacy" : value === "local" ? "local" : automationDeviceKey(value);
@@ -73,8 +73,6 @@ function changeFollowupDevice(value: string) {
     draft.value = { kind: "followup", value: { ...draft.value.value, sourceDevice: binding ? { instanceId: binding.instanceId } : "local" } };
   }
 }
-const previewStatuses = computed(() => Object.fromEntries(supportedOptions.value.map(option =>
-  [option.value, t(option.configured ? "已配置" : "未配置")])));
 watch([() => props.gateway.agentRoleId, options], ([role, available], previous) => {
   if (role !== previous?.[0] || !available.some(item => item.value === selected.value)) {
     selected.value = available.find(item => item.value === defaultRoute.value.primaryAgentAdapter)?.value ?? available[0]?.value ?? "";
@@ -169,17 +167,18 @@ function newRule(type: RuleType, name?: string): Rule {
   return { kind: "delivery", value: { ...value, name, sourceDevice: "local" } };
 }
 function openEditor(rule?: Rule) {
+  if (!selectedAgent.value) return;
   previewDrafts.clear();
   sessionSelections.clear();
   sourceAgent.value = rule ? selectedAgent.value?.value : undefined;
   creating.value = !rule;
-  previewAgent.value = selectedAgent.value?.value ?? supportedOptions.value[0]?.value ?? "";
+  previewAgent.value = selectedAgent.value.value;
   enableFollowup.value = false;
   draft.value = rule ? JSON.parse(JSON.stringify(rule)) : newRule("delivery");
   editorDialog.value = true;
 }
 function switchPreview(agent: AgentAdapterType) {
-  if (agent === previewAgent.value) return;
+  if (agent === previewAgent.value || !options.value.some(option => option.value === agent)) return;
   const current = draft.value;
   if (creating.value) {
     if (current) previewDrafts.set(previewAgent.value, { rule: current, enableFollowup: enableFollowup.value });
@@ -246,10 +245,6 @@ function saveRule(remove = false) {
 
 <template>
   <div v-if="!selectedAgent">
-    <div class="automation-toolbar justify-end">
-      <v-btn v-if="supportedOptions.length" color="secondary" variant="tonal" class="text-none" prepend-icon="mdi-plus"
-        @click="openEditor()">新增 Agent 规则</v-btn>
-    </div>
     <v-alert type="info" variant="tonal" density="compact">
       当前角色尚未添加支持钩子的 Agent 端。
       <router-link :to="adaptersPath">前往 Agent 端设置</router-link>
@@ -303,17 +298,16 @@ function saveRule(remove = false) {
       </v-card-title>
       <v-card-text>
         <div class="automation-rule-layout automation-editor-layout">
-          <AutomationEndpointNav :model-value="previewAgent" :options="supportedOptions"
-            :statuses="previewStatuses" :label="t('Agent 端')" @update:model-value="switchPreview" />
+          <div>
+            <AutomationEndpointNav :model-value="previewAgent" :options="options"
+              :label="t('Agent 端')" @update:model-value="switchPreview" />
+            <v-btn :to="adaptersPath" size="small" variant="text" class="mt-2" prepend-icon="mdi-plus" @click="editorDialog = false">{{ t('前往 Agent 端设置') }}</v-btn>
+          </div>
           <div class="automation-rule-content">
-            <v-alert v-if="!editorAgent.configured" type="info" variant="tonal" density="compact" class="mb-4">
-              此 Agent 端尚未为当前角色配置。
-              <router-link :to="adaptersPath" @click="editorDialog = false">前往 Agent 端设置</router-link>
-            </v-alert>
             <p v-if="moving && editorAgent.configured" class="section-note mb-3">保存角色配置后，规则将由所选 Agent 触发。</p>
             <v-text-field :model-value="draft.value.name || ''" :placeholder="t(ruleLabel(draft))" label="规则名称" class="mb-3"
               @update:model-value="setDraftName" />
-            <v-select v-if="creating" :model-value="draftType" :items="ruleTypes" label="规则类型" class="mb-4"
+            <v-autocomplete v-if="creating" :model-value="draftType" :items="ruleTypes" label="规则类型" class="mb-4"
               @update:model-value="changeRuleType" />
             <template v-if="draft.kind === 'delivery'">
               <v-alert v-if="!creating && editorAgent.configured && draftErrors.length" type="warning" variant="tonal" density="compact" class="mb-4">

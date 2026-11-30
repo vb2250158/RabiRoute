@@ -18,6 +18,7 @@
     <PathMap>$(MSBuildProjectDirectory)=/_/desktop/windows-bootstrap</PathMap>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="..\..\assets\rabiroute-icon.ico" LogicalName="RabiRoute.StartupLogo.ico" />
     <Compile Include="..\windows-host\HostTimeouts.cs" Link="HostTimeouts.cs" />
     <Compile Remove="RabiRouteBootstrap.Tests\**\*.cs" />
   </ItemGroup>

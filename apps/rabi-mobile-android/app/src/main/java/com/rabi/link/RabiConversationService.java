@@ -465,11 +465,20 @@ public final class RabiConversationService extends Service {
     }
 
     public static void sendText(Context context, String text, String routeProfileId) {
+        sendText(context, text, routeProfileId, "phone-text-" + System.currentTimeMillis() + "-" + UUID.randomUUID(), "", "", false);
+    }
+
+    public static void sendQuestionAnswer(Context context, String text, String routeProfileId, String clientMessageId, String questionId, String optionId, boolean skipped) {
+        sendText(context, text, routeProfileId, clientMessageId, questionId, optionId, skipped);
+    }
+
+    private static void sendText(Context context, String text, String routeProfileId, String clientMessageId, String questionId, String optionId, boolean skipped) {
         RabiConversationServiceState.setRestoreEnabled(context, true);
         context.startForegroundService(new Intent(context, RabiConversationService.class).setAction(ACTION_TEXT)
                 .putExtra("text", text == null ? "" : text)
                 .putExtra(EXTRA_ROUTE_PROFILE_ID, routeProfileId == null ? "" : routeProfileId)
-                .putExtra(EXTRA_CLIENT_MESSAGE_ID, "phone-text-" + System.currentTimeMillis() + "-" + UUID.randomUUID()));
+                .putExtra(EXTRA_CLIENT_MESSAGE_ID, clientMessageId)
+                .putExtra("questionId", questionId).putExtra("questionOptionId", optionId).putExtra("questionSkipped", skipped));
     }
 
     public static void sendText(Context context, String text) {
@@ -609,6 +618,11 @@ public final class RabiConversationService extends Service {
             @Override public void onDeliveryState(String clientMessageId, String routeProfileId, String state, String failure) {
                 chatStore.updateDelivery(clientMessageId, state, failure);
                 updateRuntime("delivery", state + (failure == null || failure.trim().isEmpty() ? "" : " · " + friendlyError(failure)));
+            }
+            @Override public RabiGlassPcBackend.ReplyDeliveryResult onQuestion(String messageId, String routeProfileId, String text, org.json.JSONObject question) {
+                chatStore.appendQuestion(messageId, routeProfileId, text, question);
+                showAgentMessage(messageId, routeProfileId, text);
+                return new RabiGlassPcBackend.ReplyDeliveryResult(true, false, false, RabiGlassPcBackend.SOURCE_PHONE, "");
             }
             @Override public RabiGlassPcBackend.ReplyDeliveryResult onReply(String messageId, String routeProfileId, String text, byte[] pcm, org.json.JSONArray attachments) {
                 String ttsPath = persistTtsMessage(text, routeProfileId, pcm);
@@ -996,11 +1010,16 @@ public final class RabiConversationService extends Service {
             String routeProfileId = intent.getStringExtra(EXTRA_ROUTE_PROFILE_ID);
             if (routeProfileId == null || routeProfileId.trim().isEmpty()) routeProfileId = RabiConversationTarget.load(this);
             String clientMessageId = intent.getStringExtra(EXTRA_CLIENT_MESSAGE_ID);
+            String questionId = intent.getStringExtra("questionId");
+            boolean skipped = questionId != null && !questionId.isEmpty() && intent.getBooleanExtra("questionSkipped", false);
             if (clientMessageId == null || clientMessageId.trim().isEmpty()) clientMessageId = "phone-text-" + System.currentTimeMillis() + "-" + UUID.randomUUID();
-            if (text != null && !text.trim().isEmpty()) {
-                chatStore.append(clientMessageId, "user", ACTION_CONFIG.equals(action) ? "configuration" : "text", text.trim(), "", "text/plain",
+            if (skipped || (text != null && !text.trim().isEmpty())) {
+                chatStore.append(clientMessageId, "user", ACTION_CONFIG.equals(action) ? "configuration" : "text",
+                        skipped ? "已跳过问题" : text.trim(), "", "text/plain",
                         routeProfileId, "", clientMessageId, "queued", "");
-                if (ACTION_CONFIG.equals(action)) backend.submitConfigurationRequest(text, routeProfileId, clientMessageId);
+                if (questionId != null && !questionId.isEmpty()) {
+                    backend.submitQuestionAnswer(text, routeProfileId, clientMessageId, questionId, intent.getStringExtra("questionOptionId"), skipped);
+                } else if (ACTION_CONFIG.equals(action)) backend.submitConfigurationRequest(text, routeProfileId, clientMessageId);
                 else backend.submitText(text, routeProfileId, clientMessageId);
             }
             return START_STICKY;

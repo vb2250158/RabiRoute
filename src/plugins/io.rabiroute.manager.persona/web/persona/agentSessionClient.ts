@@ -19,9 +19,9 @@ export type AgentNode = {
 export type PersonaSessionAgent = RouteAgentTarget & { key: string; dshBaseUrl?: string; routes: string[]; label?: string; nodeId?: string; nodeName?: string; nodeKind?: AgentNodeKind };
 export type PersonaAgentTask = { id: string; title: string; cwd?: string; updatedAt?: string; archived?: boolean; parentThreadId?:string; agentNickname?:string; agentRole?:string; preview?:string; previewUnavailable?:boolean; lastMessageTime?:string; active?:boolean; status?:{type?:string} };
 
-/** A session is running when the owner reports it active; Codex leaves both fields empty. */
+/** Only the session owner can confirm a running turn. */
 export function agentSessionRunning(task: PersonaAgentTask): boolean {
-  return task.active === true || task.status?.type === 'active';
+  return !task.archived && (task.active ?? (task.status?.type === 'active'));
 }
 
 export function agentSessionMembersAvailable(agent:PersonaSessionAgent|undefined):boolean {
@@ -286,7 +286,15 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
         // `previews=1` makes the owner scan every transcript on each page; the compact list shows
         // only a title and a time, so the listing is read without previews.
         const queryString = new URLSearchParams({view:'roots',query,offset:String(offset),limit:String(SESSION_PAGE_SIZE)});
-        const response = await request(targetPath(undefined, '/api/agent/providers/codex/sessions?'+queryString), {signal});
+        const list = () => request(targetPath(undefined, '/api/agent/providers/codex/sessions?'+queryString), {signal});
+        queryString.set('activity', '1');
+        let response = await list();
+        // Older Managers validate the query strictly and may reject the optional activity field.
+        if (response.status === 400) {
+          await response.body?.cancel();
+          queryString.delete('activity');
+          response = await list();
+        }
         const body = await response.json();
         if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.items)) throw new Error(body.message || 'Agent 端未返回会话列表。');
         return {items:body.data.items as PersonaAgentTask[],nextOffset:body.data.nextOffset as number|null ?? null};

@@ -28,7 +28,7 @@ Desktop capture filters matching playback transcripts during speech and briefly 
 
 Turning on desktop-pet companionship starts live voice capture. When capture has stopped in the same persona's running session, companionship resumes capture in that session. Turning companionship on again while listening continues the current voice round.
 
-Ending a live conversation returns the assistant to background transcription. Previously enabled PC keyword wake continues to use the background microphone and the selected persona's wake words. Use **Upload audio for transcription** at the top of the page to transcribe a file.
+When **Voice assistant** is on, the background microphone listens for the selected persona's configured wake words. Say a wake word or select **Live voice** to begin. Ending the conversation or leaving it idle returns to standby. Use **Upload audio for transcription** at the top of the page to transcribe a file.
 
 The plugin registers an addressable `voice-assistant` Agent through `ownAgentAdapter`. Web and Agent deliveries share the same durable session. `nativeThreadOperations` supports listing and reading only the current provider session. `rabi_agent_deliver` uses a native sender bound to the actual published provider object and current session: JSON cannot supply source identity. Sending/reconciliation use the original Manager delivery permissions and receipts.
 

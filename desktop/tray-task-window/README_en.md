@@ -23,6 +23,8 @@ The Qt layer is kept portable where practical. See the [Windows launcher and pac
 Companion observation captures the visible foreground-window region in the background, without reading the entire multi-monitor desktop first. If region capture is unavailable, it falls back to capturing and cropping the full desktop. Shortcut screenshots still cover the full desktop.
 
 - Uses the system tray when available and falls back to a normal window otherwise.
+- Rabi Desktop shows a startup notification pointing to the tray. Click the Rabi icon in the taskbar notification area to open the tray menu.
+- The tray tooltip shows the Manager connection and the number of task sessions in progress in local Codex Desktop. It includes sessions that were already running when the tray starts or reconnects. An unsuccessful read shows that session status is unavailable.
 - Relies on Host's per-user singleton and application generation for exactly one tray; Desktop has no second singleton or autostart mechanism.
 - Reads Routes, runtime status, and role bindings from the Manager.
 - Selects the only enabled Route on first open. It falls back to the `Rabi` persona or the first row only when enabled selection is ambiguous, so a disabled unrelated persona does not become the accidental default.

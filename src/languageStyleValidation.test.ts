@@ -55,6 +55,22 @@ test("language style validator reads a Skill URL and returns rule evidence", asy
   assert.match(result.styleDataUrl || "", /style-data\.json$/);
 });
 
+test("outbound preview reads the same bound source and shows the checks outbound validation can run", async (t) => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-language-style-preview-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const styleSkillUrl = path.join(writeStyleSkill(rootDir), "SKILL.md");
+  const validator = new LanguageStyleValidator();
+  const result = await validator.validate({ text: "先说结论，我会处理。", styleSkillUrl });
+  const preview = await validator.describeOutbound(styleSkillUrl);
+  assert.equal(preview.status, "ready");
+  if (preview.status !== "ready") return;
+  assert.equal(preview.styleSkillUrl, styleSkillUrl);
+  assert.equal(preview.targetLanguage, "zh-CN");
+  assert.deepEqual(preview.checks.map(check => check.id), result.checkedRuleIds);
+  assert.deepEqual(preview.checks.map(check => check.examples), [["先说结论"], ["我会"]]);
+  assert.equal((await validator.describeOutbound(path.join(rootDir, "missing"))).status, "unavailable");
+});
+
 test("context-dependent checks are skipped when no source prompt is supplied", async (t) => {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-language-style-context-"));
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));

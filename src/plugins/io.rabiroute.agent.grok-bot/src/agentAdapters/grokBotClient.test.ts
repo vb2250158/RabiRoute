@@ -77,6 +77,20 @@ test("default discovery cannot invent a session after transcript rejection or mi
   assert.equal(absent.calls.some(call => call.method === "ListGrokBotTranscriptEntries"), false);
   assert.equal(denied.calls.some(call => call.method === "SendGrokBotUserMessage"), false);
 });
+
+test("explicit session delivery reads the roster once and does not probe the unrelated default transcript", async () => {
+  const { client, calls } = fixtureClient(method => {
+    if (method === "ListGrokBotAgents") return { agents: [{ agentId: "bot-id", name: "Bot", harness: "temporal" }] };
+    if (method === "ListGrokBotAgentSessions") return { sessions: [
+      { agentId: "bot-id", sessionId: "other" }, { agentId: "bot-id", sessionId: "selected" }
+    ] };
+    if (method === "SendGrokBotUserMessage") return { delivery: "ACCEPTED_TEMPORAL" };
+    throw new Error("Unexpected RPC " + method);
+  });
+  const result = await client.sendNative({ agentId: "bot-id", sessionId: "selected", messageId: "delivery-id", text: "test" });
+  assert.equal(result.sessionId, "selected");
+  assert.deepEqual(calls.map(call => call.method), ["ListGrokBotAgents", "ListGrokBotAgentSessions", "SendGrokBotUserMessage"]);
+});
 test("native message UUID is stable for one delivery and changes with canonical owner session", () => {
   const first = encodeGrokBotSessionId("fixture-owner", "fixture-session");
   const second = encodeGrokBotSessionId("fixture-owner", "fixture-session-2");

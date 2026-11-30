@@ -39,7 +39,9 @@ Maturity in the selector comes from the current scan. Installed does not mean au
 
 A Route may retain local Codex, DSH, and multiple remote Codex targets together, but matched messages go to only one Primary Agent. Select the specific local or remote Agent above the handler list. Other project, task, and service settings remain saved without receiving default deliveries. Adding a remote target neither replaces a local card of the same provider nor changes the primary.
 
-An older Route without a saved primary keeps its original first entry; an existing remote primary retains the same target. Removing the current primary requires an explicit new selection instead of automatically switching to local or another Agent. No Agent delivery occurs without a primary.
+Added Agents start enabled. Use the switch on a card to pause or resume deliveries from this Route while keeping the settings and session binding. Changes save automatically. Turning off the primary pauses its deliveries until you turn it on again. Open the gear menu to view connection diagnostics or remove the Agent.
+
+An older Route without a saved primary keeps its original first entry. An existing remote primary retains the same target. After removing the primary, select a new one to resume default Agent deliveries.
 
 If Primary Agent delivery fails, RabiRoute records the failure and does not switch to another Agent. This prevents two handlers from replying or performing the same external action.
 

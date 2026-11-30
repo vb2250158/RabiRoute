@@ -172,10 +172,25 @@ const pluginCatalogDiagnosticLabels = computed(() => pluginCatalogStore.diagnost
 }).filter(Boolean));
 const navigationGroups = computed(() => buildWebNavigation(pluginCatalogStore.contributions.value, selectedRouteKey.value, roles.selectedRoleId));
 const navItems = computed(() => navigationGroups.value.routePrimary.map(item => ({ ...item, title: t(item.title), to: item.to.startsWith("/roles/") ? { path: item.to, query: roleSourceQuery.value } : item.to })));
-const utilityNavItems = computed(() => navigationGroups.value.utility.map(item => ({
+const utilityNavItems = computed(() => navigationGroups.value.utility.filter(item => item.order < SYSTEM_NAVIGATION_ORDER).map(item => ({
   ...item,
   title: t(routeScopedPageFromPath(item.to) === "overview" ? "角色列表" : item.title)
 })));
+const interconnectionNavItems = computed(() => navigationGroups.value.interconnection.map(item => ({
+  ...item,
+  title: t(item.title),
+  to: item.to.startsWith("/roles/") ? { path: item.to, query: roleSourceQuery.value } : item.to
+})));
+const systemNavItems = computed(() => navigationGroups.value.utility.filter(item => item.order >= SYSTEM_NAVIGATION_ORDER).map(item => ({
+  ...item,
+  title: t(item.title)
+})));
+const sidebarGroups = computed(() => [
+  { title: "当前角色", items: navItems.value },
+  { title: "本机服务", items: utilityNavItems.value },
+  { title: "互联服务", items: interconnectionNavItems.value },
+  { title: "系统", items: systemNavItems.value, plugins: true }
+].filter(group => group.items.length || group.plugins));
 const footerNavItems = computed(() => navigationGroups.value.footer.map(item => ({ ...item, title: t(item.title) })));
 const sidebarPrimaryCommands = computed(() => webCommandsInSlot(pluginCatalogStore.commands.value, "sidebar-footer-primary"));
 const sidebarCommands = computed(() => webCommandsInSlot(pluginCatalogStore.commands.value, "sidebar-footer"));
@@ -191,11 +206,10 @@ const pageContext = computed(() => {
   const gateway = showRouteSwitcher.value ? store.selectedGateway : undefined;
   return gateway ? String(gateway.routeName || gateway.name || gateway.id) : "";
 });
-// Utility pages at or after this order are host maintenance pages and share the "系统" group.
 // Served by the Manager at runtime; a bound URL keeps the bundler from importing it.
 const brandIconUrl = webBrandIconUrl();
+// Utility pages at or after this order are host maintenance pages and share the "系统" group.
 const SYSTEM_NAVIGATION_ORDER = 70;
-const firstSystemNavKey = computed(() => utilityNavItems.value.find(item => item.order >= SYSTEM_NAVIGATION_ORDER)?.key ?? "");
 const routeOptions = computed(() => store.gateways.map(gateway => {
   const runtime = store.runtimeFor(gateway.id);
   const title = String(gateway.routeName || gateway.name || gateway.id);
@@ -206,7 +220,6 @@ function commandContext(): WebCommandContext {
   return {
     createRole: () => { if (canLeaveDirtyState()) roleCreation.value?.openCreate(); },
     openQuickSetup: () => store.openQuickSetup(),
-    addRoute: () => store.addGatewayAndOpenQuickSetup(),
     openManagerConfig: () => store.openConfigFile("manager"),
     savePage: async () => { await activePageSaveAction.value?.save(); },
     pageSaveState: () => ({ enabled: false }),
@@ -518,23 +531,13 @@ function selectGateway(id: string): void {
       </div>
 
       <nav class="sidebar-scroll" :aria-label="t('导航')">
-        <div v-if="navItems.length" class="sidebar-group">
-          <div class="sidebar-group-label">{{ t("当前角色") }}</div>
-          <router-link v-for="item in navItems" :key="item.key" :to="item.to" class="sidebar-link" active-class="is-active">
+        <div v-for="group in sidebarGroups" :key="group.title" class="sidebar-group">
+          <div class="sidebar-group-label">{{ t(group.title) }}</div>
+          <router-link v-for="item in group.items" :key="item.key" :to="item.to" class="sidebar-link" active-class="is-active">
             <v-icon :icon="item.icon" />
             <span class="sidebar-link-label">{{ item.title }}</span>
           </router-link>
-        </div>
-        <div class="sidebar-group">
-          <template v-for="item in utilityNavItems" :key="item.key">
-            <div v-if="item.key === utilityNavItems[0]?.key && item.order < SYSTEM_NAVIGATION_ORDER" class="sidebar-group-label">{{ t("本机服务") }}</div>
-            <div v-if="item.key === firstSystemNavKey" class="sidebar-group-label" :class="{ 'mt-3': item.key !== utilityNavItems[0]?.key }">{{ t("系统") }}</div>
-            <router-link :to="item.to" class="sidebar-link" active-class="is-active">
-              <v-icon :icon="item.icon" />
-              <span class="sidebar-link-label">{{ item.title }}</span>
-            </router-link>
-          </template>
-          <router-link to="/plugins" class="sidebar-link" active-class="is-active">
+          <router-link v-if="group.plugins" to="/plugins" class="sidebar-link" active-class="is-active">
             <v-icon icon="mdi-puzzle-outline" />
             <span class="sidebar-link-label">{{ t("插件") }}</span>
           </router-link>

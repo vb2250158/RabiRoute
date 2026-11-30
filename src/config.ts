@@ -483,6 +483,7 @@ const agentAdapters = parseAgentAdapters(process.env.AGENT_ADAPTERS);
 const routeAgentTargets = normalizeRouteAgentTargets({
   agentAdapters,
   remoteAgentTargets: parseJsonEnvironmentValue(process.env.REMOTE_AGENT_TARGETS, "REMOTE_AGENT_TARGETS") as import("./shared/routeAgentTargets.js").RemoteAgentTarget[] | undefined,
+  disabledAgentTargets: parseJsonEnvironmentValue(process.env.DISABLED_AGENT_TARGETS, "DISABLED_AGENT_TARGETS") as string[] | undefined,
   primaryAgentTarget: process.env.PRIMARY_AGENT_TARGET,
   primaryAgentAdapter: process.env.PRIMARY_AGENT_ADAPTER as AgentAdapterType | undefined,
   agentInstanceBindings: parseJsonEnvironmentValue(process.env.AGENT_INSTANCE_BINDINGS, "AGENT_INSTANCE_BINDINGS") as import("./shared/routeAgentTargets.js").RouteAgentTargetsDefinition["agentInstanceBindings"]
@@ -593,6 +594,7 @@ export const config = {
   agentAdapters,
   primaryAgentTarget: routeAgentTargets.primaryAgentTarget,
   remoteAgentTargets: routeAgentTargets.remoteAgentTargets,
+  disabledAgentTargets: routeAgentTargets.disabledAgentTargets,
   primaryAgentAdapter: routeAgentTargets.primaryAgentAdapter,
   messageProcessingAgents,
   agentRecipients: normalizeAgentRecipients(parseJsonEnvironmentValue(process.env.AGENT_RECIPIENTS, "AGENT_RECIPIENTS")),

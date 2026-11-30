@@ -14,7 +14,7 @@ export class NativeComputerClient extends EventEmitter {
   constructor({ timeout = (_key, fallback) => fallback, children = new Set(), launch = spawn, executable, args, qtPresentation, getPresentationTheme, presentationIssue } = {}) {
     super(); Object.assign(this, { timeout, children, launch, executable, args });
     this.qt = qtPresentation ? new ComputerQtClient({ ...qtPresentation, timeout, children, getPresentationTheme, onStop: operation => this.stopOperation(operation), onExit: controlSessionId => { void this.request("control.end", { controlSessionId, reason: "user-exit" }).catch(error => this.emit("diagnostic", { code: error.code, message: error.message })); } }) : null;
-    this.qtAvailable = Boolean(qtPresentation); this.pending = new Map(); this.child = null; this.closed = null; this.stopping = false;
+    this.qtAvailable = false; this.qtStartup = null; this.pending = new Map(); this.child = null; this.closed = null; this.stopping = false;
     this.presentationIssue = presentationIssue;
   }
   start() {
@@ -56,24 +56,27 @@ export class NativeComputerClient extends EventEmitter {
         if (!line.trim()) continue;
         let message; try { message = JSON.parse(line); } catch { this.emit("diagnostic", { code: "COMPUTER_NATIVE_INVALID_FRAME" }); continue; }
         if (message.event) {
-          if (message.event === "presentation" && this.qtAvailable && !this.stopping) void this.qt.update(message.data).catch(error => { this.qtAvailable = false; this.emit("diagnostic", { code: "COMPUTER_QT_UNAVAILABLE", message: error.message }); });
+          if (message.event === "presentation" && this.qtAvailable && !this.stopping) {
+            const state = message.data.renderer === "native"
+              ? { ...message.data, layers: [], pointer: null, pointers: [], nativeControlBar: true }
+              : { ...message.data, nativeControlBar: message.data.controlRenderer === "native" };
+            void this.qt.update(state).catch(error => { this.qtAvailable = false; this.emit("diagnostic", { code: "COMPUTER_QT_UNAVAILABLE", message: error.message }); });
+          }
           this.emit(message.event, message.data); continue;
         }
         const entry = this.pending.get(message.id); if (!entry) continue;
         this.pending.delete(message.id); clearTimeout(entry.timer);
         if (message.error) entry.reject(Object.assign(new Error(message.error.message ?? String(message.error)), { code: message.error.code, uncertain: message.error.uncertain === true }));
-        else if (message.result?.renderRevision && this.qtAvailable && !this.stopping) {
-          void this.qt.shown(message.result.renderRevision).then(() => entry.resolve(message.result), error => {
-            if (entry.action !== "control.begin" || message.result.state !== "active" || this.stopping || this.child !== child) {
-              entry.reject(error);
-              return;
-            }
-            // Native admission succeeded. An optional drawing acknowledgement cannot undo it.
+        else if (message.result?.renderRevision && entry.renderer === "qt" && this.qt && !this.stopping) {
+          if (entry.action === "control.begin" || entry.action.startsWith("input.")) {
             const { visible, ...accepted } = message.result;
-            const presentationWarning = { code: "COMPUTER_QT_UNAVAILABLE", message: error.message };
-            this.emit("diagnostic", presentationWarning);
-            entry.resolve({ ...accepted, presentationWarning });
-          });
+            entry.resolve(this.qt.revision >= accepted.renderRevision ? message.result : accepted);
+            if (this.qtAvailable) void this.qt.shown(accepted.renderRevision).catch(error => {
+              this.emit("diagnostic", { code: "COMPUTER_QT_UNAVAILABLE", message: error.message });
+            });
+          } else {
+            void this.qt.shown(message.result.renderRevision).then(() => entry.resolve(message.result), entry.reject);
+          }
         }
         else entry.resolve(message.result);
       }
@@ -88,11 +91,14 @@ export class NativeComputerClient extends EventEmitter {
     const usesWindowInput = detached || action.startsWith("input.gamepad.") || action === "screen.capture.background" || action === "windows.list" && body.parent !== undefined;
     options.signal?.throwIfAborted();
     if (this.presentationIssue && ["annotation.show", "annotation.update", "annotation.track.start"].includes(action)) throw Object.assign(new Error(this.presentationIssue.message), { code: "COMPUTER_ANNOTATION_UNAVAILABLE", field: "qtPackageRef" });
-    if (this.qt && !this.presentationIssue && (action === "control.begin" || observation || detachedInput || ["annotation.show", "annotation.update", "annotation.track.start"].includes(action))) {
-      try { await this.qt.start(); this.qtAvailable = true; }
-      catch (cause) {
-        this.qtAvailable = false;
-        if (action === "annotation.show" || action === "annotation.update" || action === "annotation.track.start") throw Object.assign(new Error("Qt screen annotation is unavailable; terminal, files and native input remain usable.", { cause }), { code: "COMPUTER_ANNOTATION_UNAVAILABLE" });
+    if (this.qt && !this.presentationIssue) {
+      const annotation = ["annotation.show", "annotation.update", "annotation.track.start"].includes(action);
+      if (action === "control.begin" || detachedInput || observation) void this.warmQt().catch(() => undefined);
+      if (annotation) {
+        try { await this.warmQt(); }
+        catch (cause) {
+          throw Object.assign(new Error("Qt screen annotation is unavailable; terminal, files and native input remain usable.", { cause }), { code: "COMPUTER_ANNOTATION_UNAVAILABLE" });
+        }
       }
     }
     if (computerRequestUsesImageView(action, body)) {
@@ -161,7 +167,7 @@ export class NativeComputerClient extends EventEmitter {
         }
         reject(Object.assign(new Error(action === "input.execute" ? "Native computer result remains unconfirmed; cancellation was requested for the original input intent." : "Native computer result remains unconfirmed; query the original request before continuing."), { code: "COMPUTER_RESULT_UNCERTAIN", uncertain: true, requestId: body.requestId, cancellationRequested: action === "input.execute" }));
       }, timeoutMs);
-      this.pending.set(id, { action, resolve, reject, timer });
+      this.pending.set(id, { action, renderer, resolve, reject, timer });
       if (waitingForScreen) options.signal?.addEventListener("abort", cancelScreenWait, { once: true });
       if (detached) options.signal?.addEventListener("abort", cancelDetached, { once: true });
       this.child.stdin.write(JSON.stringify({ ...body, id, action }) + "\n", error => {
@@ -196,9 +202,19 @@ export class NativeComputerClient extends EventEmitter {
     void this.request(operation.action, body).catch(error => this.emit("diagnostic", { code: error.code, message: error.message }));
   }
   setPresentationTheme(snapshot) { return this.qt?.setTheme(snapshot) ?? Promise.resolve(); }
+  warmQt() {
+    this.qtStartup ??= this.qt.start().then(() => {
+      this.qtAvailable = !this.stopping;
+    }, error => {
+      this.qtAvailable = false;
+      this.emit("diagnostic", { code: "COMPUTER_QT_UNAVAILABLE", message: error.message });
+      throw error;
+    });
+    return this.qtStartup;
+  }
   async preparePresentation() {
     if (this.stopping) throw new Error("Computer native owner is stopping.");
-    if (this.qt) await this.qt.start();
+    if (this.qt) await this.warmQt();
     if (this.stopping) throw new Error("Computer presentation was stopped during preparation.");
   }
   async markPresentationUnavailable(issue) {

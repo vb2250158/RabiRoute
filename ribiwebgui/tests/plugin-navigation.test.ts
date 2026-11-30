@@ -22,6 +22,8 @@ const rendererByRoute: Readonly<Record<string, string>> = {
   "global.performance": "builtin.web-page.performance.v1",
   "route.runtime": "builtin.web-page.runtime.v1",
   "global.settings": "builtin.web-page.settings.v1",
+  "global.lan-agents": "builtin.web-page.lan-agents.v1",
+  "global.model-services": "builtin.web-page.model-services.v1",
   "global.docs": "builtin.web-page.docs.v1"
 };
 
@@ -97,6 +99,7 @@ test("Web navigation is empty before a successful plugin catalog", () => {
     routePrimary: [],
     personaSecondary: [],
     utility: [],
+    interconnection: [],
     footer: []
   });
 });
@@ -193,15 +196,19 @@ test("legacy Route editing has no independent sidebar navigation", () => {
 });
 
 
-test("message history is a role-scoped sidebar entry after knowledge", () => {
+test("connected services groups message history with RabiLink and model services", () => {
   const owner = builtinOwner("persona");
   const contributions = [
     ...pair({ id: "history", owner, routeId: "role.message-history", label: "消息记录", icon: "mdi-message-text-outline", slot: "route-primary", order: 35 }),
+    ...pair({ id: "lan-agents", owner: builtinOwner("core"), routeId: "global.lan-agents", label: "RabiLink", icon: "mdi-lan-connect", slot: "utility", order: 65 }),
+    ...pair({ id: "model-services", owner: builtinOwner("core"), routeId: "global.model-services", label: "模型服务", icon: "mdi-cube-outline", slot: "utility", order: 66 }),
     ...pair({ id: "knowledge", owner, routeId: "route.knowledge", label: "计划与记忆", icon: "mdi-notebook-check-outline", slot: "route-primary", order: 30 })
   ];
   const nav = buildWebNavigation(contributions, "", "demo role");
-  assert.deepEqual(nav.routePrimary.map(item => item.to), ["/roles/demo%20role/knowledge", "/roles/demo%20role/message-history"]);
-  assert.equal(buildWebNavigation(contributions, "", "").routePrimary[1].to, "/roles/message-history");
+  assert.deepEqual(nav.routePrimary.map(item => item.to), ["/roles/demo%20role/knowledge"]);
+  assert.deepEqual(nav.utility, []);
+  assert.deepEqual(nav.interconnection.map(item => item.to), ["/roles/demo%20role/message-history", "/rabilink", "/model-services"]);
+  assert.equal(buildWebNavigation(contributions, "", "").interconnection[0].to, "/roles/message-history");
 });
 
 
@@ -221,7 +228,7 @@ test("delivery records retain their direct page while the sidebar keeps only mes
       ...pair({ id: "history", owner: builtinOwner("persona"), routeId: "role.message-history", label: "消息记录", icon: "mdi-message-text-outline", slot: "route-primary", order: 35 })
     ], "main", "Example");
     assert.deepEqual(groups.utility, [], "a previous Manager navigation contribution cannot restore the duplicate entry");
-    assert.deepEqual(groups.routePrimary.map(item => item.title), ["消息记录"]);
+    assert.deepEqual(groups.interconnection.map(item => item.title), ["消息记录"]);
     assert.ok(registeredWebPages().find(page => page.routeId === "global.deliveries")?.paths.some(path => path.path === "/deliveries"));
   } finally { dispose(); }
 });

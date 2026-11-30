@@ -76,7 +76,9 @@ type ForwardingConfigPatch = Partial<Pick<typeof config,
   "agentAdapters"
   | "primaryAgentAdapter"
   | "primaryAgentTarget"
+  | "agentModel"
   | "remoteAgentTargets"
+  | "disabledAgentTargets"
   | "agentRoleFile"
   | "agentRoleId"
   | "dataDir"
@@ -242,6 +244,25 @@ test("AgentPacket delivery targets only the configured primary Agent", async () 
   });
 });
 
+test("a paused primary receives no packets and does not fall back to another configured Agent", async () => {
+  const target = "local:dsh";
+  for (const disabledAgentTargets of [[target], []]) {
+    await withForwardingConfig({
+      agentAdapters: ["codex", "dsh"],
+      primaryAgentTarget: target,
+      disabledAgentTargets
+    }, async () => {
+      const dispatched: AgentAdapterType[] = [];
+      const outcomes = await deliverPacketToPrimaryAgentAdapter("main", "direct", {
+        messageSource: { type: "system", eventType: "test", eventName: "Route Agent switch", eventId: "switch" },
+        messageContent: "fixture"
+      }, async adapter => { dispatched.push(adapter); });
+      assert.deepEqual(dispatched, disabledAgentTargets.length ? [] : ["dsh"]);
+      assert.equal(outcomes.length, dispatched.length);
+    });
+  }
+});
+
 test("primary Agent delivery reports a failure without trying another Agent", async () => {
   const dispatched: AgentAdapterType[] = [];
   await withForwardingConfig({
@@ -294,7 +315,9 @@ async function withForwardingConfig<T>(patch: ForwardingConfigPatch, run: () => 
     agentAdapters: config.agentAdapters,
     primaryAgentAdapter: config.primaryAgentAdapter,
     primaryAgentTarget: config.primaryAgentTarget,
+    agentModel: config.agentModel,
     remoteAgentTargets: config.remoteAgentTargets,
+    disabledAgentTargets: config.disabledAgentTargets,
     agentRoleFile: config.agentRoleFile,
     agentRoleId: config.agentRoleId,
     dataDir: config.dataDir,
@@ -317,10 +340,11 @@ async function withForwardingConfig<T>(patch: ForwardingConfigPatch, run: () => 
   const targets = normalizeRouteAgentTargets({
     agentAdapters: providers,
     remoteAgentTargets: patch.remoteAgentTargets ?? [],
+    disabledAgentTargets: patch.disabledAgentTargets,
     primaryAgentTarget: patch.primaryAgentTarget ?? (primary ? `local:${primary}` : ""),
     primaryAgentAdapter: primary
   });
-  const effectivePatch = { ...patch, ...targets, codexThreadId: patch.codexThreadId ?? "", dshSessionId: patch.dshSessionId ?? "" };
+  const effectivePatch = { ...patch, ...targets, disabledAgentTargets: targets.disabledAgentTargets, codexThreadId: patch.codexThreadId ?? "", dshSessionId: patch.dshSessionId ?? "" };
   // Legacy fixture inputs go through the same explicit upgrade as saved configurations.
   effectivePatch.routeProfiles = patch.routeProfiles?.map(profile => {
     const migrated = migrateAgentDeliveryConfiguration({ notificationRules: profile.notificationRules }, [{ ...targets, ...patch, id: profile.id, gatewayPort: 0 }]);
@@ -1046,8 +1070,26 @@ test("formal RabiSpeech hot delivery keeps filler transcripts while legacy voice
   });
 });
 
-test("mobile message endpoint targets one selected route persona instead of broadcasting", async () => {
+test("mobile chat follows its Route and question answers return to the original session", async t => {
   const root = tempDir();
+  const primarySessionId = "019f0000-0000-7000-8000-000000000002";
+  const sends: { agentAdapter?: string; threadId?: string; model?: string }[] = [];
+  const manager = http.createServer(async (request, response) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (body.action === "send") sends.push(body);
+    response.writeHead(200, { "content-type": "application/json" });
+    response.end(JSON.stringify({ threadId: body.threadId, delivery: { status: "delivered", targetThreadId: body.threadId, deliveryId: body.deliveryId } }));
+  });
+  await new Promise<void>(resolve => manager.listen(0, "127.0.0.1", resolve));
+  const originalUrl = process.env.GATEWAY_MANAGER_URL;
+  process.env.GATEWAY_MANAGER_URL = `http://127.0.0.1:${(manager.address() as import("node:net").AddressInfo).port}`;
+  t.after(async () => {
+    process.env.GATEWAY_MANAGER_URL = originalUrl;
+    manager.closeAllConnections();
+    await new Promise<void>(resolve => manager.close(() => resolve()));
+  });
   const rule = { id: "mobile", name: "mobile", enabled: true, routeKinds: ["rabilink" as const], template: "{message}" };
   const rabi = routeProfile(root, { id: "Rabi", name: "Rabi", notificationRules: [rule] });
   const ilias = routeProfile(root, { id: "Ilias", name: "Ilias", agentRoleId: "Ilias", notificationRules: [rule] });
@@ -1056,12 +1098,45 @@ test("mobile message endpoint targets one selected route persona instead of broa
     adapterType: "rabilink", source: "rabilink-phone-chat", routeProfileId: "Ilias"
   };
   await withForwardingConfig({
-    agentAdapters: [], dataDir: path.join(root, "data"), memoryDataDir: path.join(root, "memory"),
+    agentAdapters: ["codex", "dsh"], primaryAgentAdapter: "codex", codexThreadId: primarySessionId,
+    codexThreadName: "Mobile primary", codexCwd: root, dataDir: path.join(root, "data"), memoryDataDir: path.join(root, "memory"),
     routeProfiles: [rabi, ilias]
   }, async () => {
     const result = await forwardMessageAndWait("rabilink", record);
     assert.deepEqual(result.routes.map((route) => route.routeId), ["Ilias"]);
     assert.equal(result.sentPacketCount, 1);
+
+    config.routeProfiles[1].notificationRules = [];
+    let deliveryReceipts = 0;
+    const mobileChatOptions = { builtinRabiLinkChat: true, onRabiLinkChatDelivered: () => { deliveryReceipts++; } };
+    const nativeChat = await forwardMessageAndWait("rabilink", { ...record, messageId: "built-in-mobile" }, {}, mobileChatOptions);
+    assert.deepEqual(nativeChat.routes.map((route) => route.routeId), ["Ilias"]);
+    assert.deepEqual(nativeChat.matchedRuleIds, ["rabilink-mobile-chat"]);
+    assert.equal(nativeChat.sentPacketCount, 1);
+    assert.equal(nativeChat.status, "delivered");
+    const noRoute = await forwardMessageAndWait("rabilink", { ...record, routeProfileId: "" }, {}, mobileChatOptions);
+    assert.equal(noRoute.reason, "no_active_route_profile");
+    assert.equal(deliveryReceipts, 1);
+    assert.deepEqual(sends.map(item => [item.agentAdapter, item.threadId]), [["codex", primarySessionId], ["codex", primarySessionId]]);
+  });
+  const dshSessionId = "session-019f0000-0000-7000-8000-000000000003";
+  await withForwardingConfig({
+    agentAdapters: ["codex", "dsh"], primaryAgentAdapter: "dsh", agentModel: "gpt-6.2-sol",
+    dshSessionId, dshSessionName: "Mobile DSH primary", dshCwd: root,
+    dataDir: path.join(root, "data"), memoryDataDir: path.join(root, "memory"), routeProfiles: [{ ...ilias, notificationRules: [] }]
+  }, async () => {
+    const result = await forwardMessageAndWait("rabilink", { ...record, messageId: "built-in-mobile-dsh" }, {}, { builtinRabiLinkChat: true });
+    assert.equal(result.status, "delivered");
+    assert.deepEqual(sends.slice(2).map(item => [item.agentAdapter, item.threadId, item.model]), [["dsh", dshSessionId, undefined]]);
+
+    const answer = { ...record, messageId: "mobile-answer-1", rawMessage: "用户回答：选稳定版" };
+    const options = { builtinRabiLinkChat: true, rabiLinkAnswerTarget: {
+      kind: "session" as const, agentTargetId: "local:codex", agentAdapter: "codex",
+      sessionId: primarySessionId, sessionName: "Original question session", workspace: root
+    } };
+    assert.equal((await forwardMessageAndWait("rabilink", answer, {}, options)).status, "delivered");
+    assert.equal((await forwardMessageAndWait("rabilink", answer, {}, options)).status, "delivered");
+    assert.deepEqual(sends.slice(3).map(item => [item.agentAdapter, item.threadId]), [["codex", primarySessionId]]);
   });
 });
 

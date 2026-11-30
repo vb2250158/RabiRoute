@@ -10,6 +10,10 @@ const personaPageSource = fs.readFileSync(
   new URL("../../src/plugins/io.rabiroute.manager.persona/web/pages/PersonaTemplatePage.vue", import.meta.url),
   "utf8"
 );
+const identityWorkspaceSource = fs.readFileSync(
+  new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/RoleIdentityWorkspace.vue", import.meta.url),
+  "utf8"
+);
 
 test("the WebGUI paints from the compact gateway payload before requesting diagnostics", () => {
   assert.match(storeSource, /fetch\(`\$\{apiBase\}\/gateways\?summary=1&includeConfig=1`\)/);
@@ -26,11 +30,12 @@ test("persona sync UI sources and requests have been removed", () => {
   assert.doesNotMatch(personaPageSource, /PersonaSync|persona_sync|persona-sync/);
   const historyPageSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleMessageHistoryPage.vue", import.meta.url), "utf8");
   assert.match(historyPageSource, /persona_chat_history_changed/);
-  assert.match(personaPageSource, /identity_relation_changed/);
+  assert.match(identityWorkspaceSource, /identity_relation_changed/);
 });
 
 test("persona voice history is not scanned before the user opens that panel", () => {
-  const roleWatcher = personaPageSource.match(/watch\(\(\) => gateway\.value\?\.agentRoleId[\s\S]*?\}, \{ immediate: true \}\);/)?.[0] || "";
-  assert.doesNotMatch(roleWatcher, /refreshVoiceIdentityReview/);
-  assert.match(personaPageSource, /voiceIdentityLoaded\.value && relevantPersonaEvent/);
+  const knowledgePage = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/pages/RoleKnowledgePage.vue", import.meta.url), "utf8");
+  assert.doesNotMatch(personaPageSource, /refreshVoiceIdentityReview/);
+  assert.match(knowledgePage, /<RoleIdentityWorkspace v-if="identityOpen && roleId"/);
+  assert.match(identityWorkspaceSource, /voiceIdentityLoaded\.value && relevantPersonaEvent/);
 });

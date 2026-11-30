@@ -133,6 +133,19 @@ test('native source attribution is independent of registration while target epoc
   assert.equal(f.owner.readSession('scope-one','eye-b','replacement')!.deliveries.length,0);
 }));
 
+test('a bound device resolves and revalidates its exact session without a catalog read',async t=>fixture(async f=>{
+  t.mock.method(f.owner,'sessions',()=>{throw new Error('Bound delivery must not read the session catalog');});
+  const inferredTarget={...request,agentAdapter:undefined};
+  assert.equal(f.bridge.handlesTarget(inferredTarget),true);
+  const target=(await f.bridge.resolveTarget(inferredTarget))!.endpoint!;
+  assert.equal(target.agentId,'eye-b');
+  assert.equal(target.sessionId,'session-eye-b');
+  f.bridge.authorize(target,'target');
+  await f.bridge.refresh(target,'target');
+  assert.equal(f.bridge.handlesTarget({...inferredTarget,threadId:'session-eye-a'}),false);
+  await assert.rejects(f.bridge.resolveTarget({...request,threadId:'session-eye-a'}),/SESSION_NOT_FOUND/);
+}));
+
 test('a queued formal delivery stays bound to its original epoch and is never claimed by a replacement owner',async()=>fixture(async f=>{
   const session=f.owner.sessions('scope-one').find(row=>row.agentId==='eye-b')!;
   await f.call('eye-b','PUT','/api/device-agents/eye-b/session',{...session,loaded:false,capabilities:['language-model']});
@@ -151,7 +164,7 @@ test('a queued formal delivery stays bound to its original epoch and is never cl
 test('native source mapping never reads local or remote session owners, loaded state or assignment', async () => {
   const unavailable = () => { throw new Error('Source owner must not be read'); };
   const bridge = createDeviceAgentEndpointBridge({ managerInstanceId:'manager',ownerInstanceId:'owner',scope:()=> 'scope',
-    owner: { sessions:unavailable,enqueuePrepared:unavailable,readPreparedReceipt:unavailable,waitReceipt:unavailable },
+    owner: { sessions:unavailable,readSessionSummary:unavailable,enqueuePrepared:unavailable,readPreparedReceipt:unavailable,waitReceipt:unavailable },
     assertDeviceAssignment:unavailable,peer:{localDeviceId:()=> 'pc-a',targetDeviceId:unavailable,request:unavailable} });
   const source = await bridge.resolveSource({...request,sourceThreadId:'not-registered'},{scope:'scope',sourceDeviceId:'device',deviceOwner:true});
   assert.equal(source?.threadId,'not-registered'); assert.equal(source?.endpoint?.agentId,'device');
@@ -196,7 +209,7 @@ test('an unregistered source on A receives its formal reply through the actual n
   let sourceOwnerReads=0,peerRequests=0;
   const unused=()=>{throw new Error('A has no native device mailbox');};
   const bridge=createDeviceAgentEndpointBridge({managerInstanceId:registry.localInstanceId,ownerInstanceId:'pc-a',scope:()=>scope,
-    owner:{sessions:()=>{sourceOwnerReads++;return [];},enqueuePrepared:unused,readPreparedReceipt:unused,waitReceipt:unused},
+    owner:{sessions:()=>{sourceOwnerReads++;return [];},readSessionSummary:()=>{sourceOwnerReads++;return undefined;},enqueuePrepared:unused,readPreparedReceipt:unused,waitReceipt:unused},
     assertDeviceAssignment:async()=>{throw new Error('The device target owner is B');},
     peer:{localDeviceId:()=> 'pc-a',targetDeviceId:async id=>{assert.equal(id,agentId);return 'pc-b';},request:async(device,method,url,body)=>{
       assert.equal(device,'pc-b');peerRequests++;

@@ -9,3 +9,5 @@ Web 入口在 manifest 中直接声明 `entries.web.module: "./web/client.mjs"`�
 配置切换、共享任务依赖和接入要求见 [Agent 接入规范](../../../../docs/agent-adapter-standard-requirements.md)，插件生命周期见 [SDK](../../../contracts/plugin-sdk/README.md)。
 
 AstrBot 地址必须来自 Route 的 `astrbotUrl` 或显式 `ASTRBOT_URL`，不再猜测默认端口。目录只使用选定 Dashboard API 返回的项目与会话；空目录不从未绑定身份的本机数据库补齐。环境密码仅用于地址和账号均与环境配置一致的目标；多目标扫描不自动选择账号登录。发送 token 缓存按目标 URL 和账号凭据隔离，改地址后重新登录。
+
+投递将已绑定的会话 ID 直接交给 ChatUI。登录和发送共用一个超时预算。明确的拒绝、发送后断线或缺少原生确认会分别报告，不自动重发。

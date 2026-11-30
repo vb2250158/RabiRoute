@@ -1,24 +1,28 @@
 import { readDshSession, sendDshSessionMessage } from "../dshSessionBridge.js";
-import type { EndpointDeliveryReceipt } from "@rabiroute/host-api/agentRequests/endpointDelivery";
+import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
 import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
 import type { AgentThreadRequestOptions } from "@rabiroute/host-api/agentThreads";
 import { assertEndpointOwnerDirectory } from "@rabiroute/host-api/agentRequests/ownerExecution";
 import { sameCodexWorkspace } from "@rabiroute/host-api/codexTaskIdentity";
 export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, options: Pick<AgentThreadRequestOptions, "dshBaseUrl">,
-  assertAuthorized: () => void | Promise<void>) {
+  assertAuthorized: () => void | Promise<void>, signal?: AbortSignal) {
   const endpoint = delivery.target;
   const { cwd, model, reasoningEffort, sandbox, dshDeliveryMode } = delivery.executionOptions;
-  await assertAuthorized();
-  assertEndpointOwnerDirectory(cwd);
-
-    if (model !== undefined || reasoningEffort !== undefined || sandbox !== undefined) throw new Error("DSH owner protocol cannot apply model, reasoningEffort or sandbox.");
-    const thread = await readDshSession(endpoint.sessionId, options.dshBaseUrl, assertAuthorized);
+  try {
     await assertAuthorized();
+    signal?.throwIfAborted();
+    assertEndpointOwnerDirectory(cwd);
+    if (model !== undefined || reasoningEffort !== undefined || sandbox !== undefined) throw new Error("DSH owner protocol cannot apply model, reasoningEffort or sandbox.");
+    const thread = await readDshSession(endpoint.sessionId, options.dshBaseUrl, assertAuthorized, signal);
+    await assertAuthorized();
+    signal?.throwIfAborted();
     if (!thread || !thread.cwd || !sameCodexWorkspace(thread.cwd, cwd)) throw new Error("Exact DSH owner is unavailable.");
-    return sendDshSessionMessage({ sessionId: endpoint.sessionId, prompt: delivery.prompt, cwd, baseUrl: options.dshBaseUrl,
-      requestId: delivery.deliveryId, mode: dshDeliveryMode, assertAuthorized,
-      imagePaths: delivery.executionOptions.localImages?.map(image => image.path) });
-
+  } catch (error) {
+    throw new EndpointDeliveryNotSentError(error);
+  }
+  return sendDshSessionMessage({ sessionId: endpoint.sessionId, prompt: delivery.prompt, cwd, baseUrl: options.dshBaseUrl,
+    requestId: delivery.deliveryId, mode: dshDeliveryMode, assertAuthorized, signal,
+    imagePaths: delivery.executionOptions.localImages?.map(image => image.path) });
 }
 
 /** DSBot native operations are independent of primary Agent/session bindings and directory defaults. */

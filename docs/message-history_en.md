@@ -2,12 +2,14 @@ English | [简体中文](message-history.md)
 
 # Review message history
 
-Open **Message history** from the sidebar, select a persona and choose a channel. Tabs use a list on the left, a timeline in the center and related information on the right.
+In the sidebar, open **Message history** under **Connected services**, select a persona and choose a channel. Tabs use a list on the left, a timeline in the center and related information on the right.
 
 - **Agent sessions** reads sessions per node instead of the selected role. Nodes include this PC, remote PCs in the same RabiLink application, and Agent instances enrolled on those remote PCs. Each node lists the Agent endpoints it can actually read, keeping search, project grouping, pagination, history, sub-Agents and sending. Remote reads and sends go through that PC's Manager, so a message lands in the original remote session instead of creating a local one.
+  A running session shows a spinner at the end of its row. The timestamp returns when the session reports that its turn has ended.
 - **Agent deliveries** lists each task once, including tasks that only received messages. Selecting a task shows all its incoming and outgoing records in recorded write order. The right pane lists tasks that exchanged messages with it; selecting one changes the task perspective. Messages retain their actual sender, recipient and recorded receipt. Unconfirmed deliveries remain unconfirmed.
-- **Persona panel** groups submitted messages by target task and shows original-task details.
+- **Plan approvals and feedback** groups users’ approval responses, clarifications, and requested changes by receiving task. The right pane shows the receiving task’s details.
 - **Task replies** groups final replies by source task and preserves original-task links.
+- **🖥️ Device control** shows device calls received by the persona's host. Open a row to expand operation data, load the recording and seek to the operation. Windows keyboard, pointer, background input, gamepad and window activation attempt to record automatically. The detail shows when recording failed to start, an older call has no link, or the video was removed from the cache. Use an Agent to download clips over the 128 MiB web replay limit. See [call history](agent-call-history_en.md) and [computer replay and quota](remote-computer-client_en.md).
 - **NapCat / OneBot** retains groups, private chats, members, quoted messages and media previews.
 - **System, scheduled, voice and plugin channels** use conversation identities from the original ledger, with channel and source details. Older records lacking rule or device names retain their recorded source instead of guessing ownership.
 

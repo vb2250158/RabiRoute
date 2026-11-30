@@ -43,6 +43,7 @@ export type PluginStorageMigrationResult = Readonly<{
 
 // Startup diagnostics are derived from the single explicit migration run, never business data or a second ledger.
 const migrationFailures = new Map<string, Map<string, Error>>();
+
 function failureOwner(pluginId: string, instanceId?: string): string { return JSON.stringify([pluginId, instanceId ?? null]); }
 function failureScope(stateRoot: string): string { return process.platform === "win32" ? path.resolve(stateRoot).toLowerCase() : path.resolve(stateRoot); }
 function failuresFor(stateRoot: string): Map<string, Error> {
@@ -275,7 +276,7 @@ export async function prepareApplicationPluginStorage(options: Readonly<{
   const layout = options.layout ?? applicationRuntimeLayout();
   const environment = options.environment ?? process.env;
   const { PluginProfileSettings } = await import("../plugin-runtime-host/profileSettings.js");
-  const { PluginPackageCatalog } = await import("../plugin-kernel/profile.js");
+  const { PluginPackageCatalog, PluginStoragePackageUnavailable } = await import("../plugin-kernel/profile.js");
   const profilePath = options.profilePath ?? (environment.RABIROUTE_PLUGIN_PROFILE?.trim()
     ? path.resolve(environment.RABIROUTE_PLUGIN_PROFILE.trim()) : path.join(layout.packageRoot, "dist", "plugins", "profiles", "desktop.json"));
   const snapshot = await new PluginProfileSettings({ profilePath, settingsRoot: options.settingsRoot ?? path.join(layout.stateRoot, "data", "plugins", "settings"),
@@ -287,17 +288,38 @@ export async function prepareApplicationPluginStorage(options: Readonly<{
     for (const [pluginId, instances] of packages) {
       if (options.migrationPolicy !== "inspect") failuresFor(layout.stateRoot).delete(failureOwner(pluginId));
       try {
-        const declarations = new Map<string, PluginStorageMigrationDeclaration | undefined>();
+        const declarations = new Map<string, PluginStorageMigrationDeclaration | InstanceType<typeof PluginStoragePackageUnavailable> | undefined>();
         const sharedDeclarations = new Set<string>();
         const ownerResults: PluginStorageMigrationResult[] = [];
         for (const instance of instances) {
           if (!declarations.has(instance.version)) {
-            const source = await catalog.resolve(pluginId, instance.version), filename = path.join(source.sourceRoot, "storage-migrations.json");
-            const declaration = exists(filename) ? JSON.parse(fs.readFileSync(filename, "utf8")) as PluginStorageMigrationDeclaration : undefined;
-            if (declaration && (declaration.schemaVersion !== 1 || !["plugin", "instance"].includes(declaration.scope) || !Array.isArray(declaration.migrations))) throw new Error("Invalid plugin storage migration declaration.");
-            declarations.set(instance.version, declaration);
+            const source = await catalog.resolve(pluginId, instance.version).catch(error => {
+              if (error?.code !== "PLUGIN_PACKAGE_NOT_INSTALLED") throw error;
+              return new PluginStoragePackageUnavailable(`Plugin storage could not inspect ${pluginId}@${instance.version} at startup.`);
+            });
+            if (source instanceof PluginStoragePackageUnavailable) {
+              declarations.set(instance.version, source);
+            } else {
+              const filename = path.join(source.sourceRoot, "storage-migrations.json");
+              const declaration = exists(filename) ? JSON.parse(fs.readFileSync(filename, "utf8")) as PluginStorageMigrationDeclaration : undefined;
+              if (declaration && (declaration.schemaVersion !== 1 || !["plugin", "instance"].includes(declaration.scope) || !Array.isArray(declaration.migrations))) throw new Error("Invalid plugin storage migration declaration.");
+              declarations.set(instance.version, declaration);
+            }
           }
           const declaration = declarations.get(instance.version);
+          const instanceFailure = failureOwner(pluginId, instance.id);
+          if (declaration instanceof PluginStoragePackageUnavailable) {
+            if (options.migrationPolicy !== "inspect") {
+              const failures = failuresFor(layout.stateRoot);
+              const existing = failures.get(instanceFailure);
+              if (!existing || existing instanceof PluginStoragePackageUnavailable) failures.set(instanceFailure, declaration);
+            }
+            results.push({ pluginId, instanceId: instance.id, migrationId: "declaration", status: "failed", message: declaration.message });
+            continue;
+          }
+          if (options.migrationPolicy !== "inspect" && failuresFor(layout.stateRoot).get(instanceFailure) instanceof PluginStoragePackageUnavailable) {
+            failuresFor(layout.stateRoot).delete(instanceFailure);
+          }
           if (!declaration) continue;
           if (declaration.scope === "plugin") {
             const key = JSON.stringify(declaration);

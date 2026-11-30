@@ -63,6 +63,20 @@ test("background native calls use the published process owner while explicit sco
   } finally { restore(); await f.kernel.shutdown(); }
 });
 
+test("native I/O inherits client cancellation and preserves an operation-specific deadline", async () => {
+  const client = new AbortController(), operation = new AbortController();
+  const reason = new Error("client disconnected");
+  await withAgentManagerInvocation({ requestSignal: client.signal,
+    invokeAgentOperation: async <T>(_type: string, _operation: string, _payload: unknown, invocation?: import("@rabiroute/plugin-sdk").AgentAdapterInvocation) => {
+      assert.equal(invocation?.signal?.aborted, false);
+      client.abort(reason);
+      assert.equal(invocation?.signal?.reason, reason);
+      assert.equal(operation.signal.aborted, false);
+      return undefined as T;
+    }
+  }, () => invokeScopedAgentManagerOperation("fixture", "read", {}, { signal: operation.signal }));
+});
+
 for (const mode of ["replace", "disable"] as const) {
   test(`one host request retains its original native provider through ${mode} and its ledger tail`, async () => {
     const f = fixture();

@@ -7,7 +7,7 @@ import { resolveAgentDeliveryExecutor, type AgentSessionDestination, type AgentD
 import { getPlan } from "./roleKnowledge.js";
 import { createAgentAdapter } from "./agentAdapters/agentAdapter.js";
 import { requestInstanceThread, instanceWorkerStateDirectory } from "./agentAdapters/instanceClient.js";
-import { resolvePrimaryAgentTarget, peerRouteAgentSession, type RouteAgentTarget } from "./shared/routeAgentTargets.js";
+import { isRouteAgentTargetEnabled, resolvePrimaryAgentTarget, peerRouteAgentSession, type RouteAgentTarget } from "./shared/routeAgentTargets.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import type { AgentAdapterType } from "./agentAdapters/types.js";
@@ -18,7 +18,7 @@ import {
 } from "./performance/performanceInstrumentation.js";
 import { PERFORMANCE_OPERATIONS } from "./shared/performanceOperations.js";
 import { currentAgentAdapterGeneration, publishedAgentAdapterProviders } from "./runtime/agentAdapterProviders.js";
-import { config, rolePathsForRoute, runtimeLayout, type RouteProfile } from "./config.js";
+import { config, rolePathsForRoute, runtimeLayout, type NotificationRule, type RouteProfile } from "./config.js";
 import { originalChatFromIngress, registerOriginalChat, type OriginalChat } from "./automation/originalChat.js";
 import { renderPeerRouteSourceContext } from "./shared/rabiMessage.js";
 import {
@@ -151,7 +151,19 @@ export type ForwardMessageOptions = {
   recordInbound?: boolean;
   messageGroup?: PendingMessageGroup;
   signal?: AbortSignal;
+  builtinRabiLinkChat?: boolean;
+  onRabiLinkChatDelivered?: () => void;
+  rabiLinkAnswerTarget?: AgentSessionDestination;
   scheduledAutomation?: Readonly<{ route: RouteProfile; skipWhenAgentBusy: boolean }>;
+};
+
+const builtinRabiLinkChatRule: NotificationRule = {
+  id: "rabilink-mobile-chat",
+  name: "RabiLink 手机聊天",
+  enabled: true,
+  routeKinds: ["rabilink"],
+  agentTarget: { kind: "recipient", recipientId: "primary" },
+  template: ""
 };
 
 const messageAgentPool = createMessageAgentPoolOwner();
@@ -202,7 +214,8 @@ function managedAgentExecution() {
 
 function primaryAgentTurnOptions(): SessionDeliveryTurnOptions {
   const target = resolvePrimaryAgentTarget(config);
-  if (target?.provider === "codex" && !target.binding) {
+  if (target?.provider !== "codex") return {};
+  if (!target.binding) {
     const provider = publishedAgentAdapterProviders(currentAgentAdapterGeneration()).get("codex");
     const port = provider?.serviceEndpoint as { configuredTurnOptions?(): SessionDeliveryTurnOptions } | undefined;
     if (port?.configuredTurnOptions) return port.configuredTurnOptions();
@@ -712,6 +725,7 @@ async function deliverPacketToSession(
   routeId: string, ruleId: string, target: AgentSessionDestination | AgentDsBotDestination,
   envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false
 ): Promise<ForwardAdapterOutcome[]> {
+  if (target.kind === "session" && !isRouteAgentTargetEnabled(config, target.agentTargetId)) throw new Error("The selected Agent is disabled for this route.");
   const configuredRemote = config.remoteAgentTargets.find(item => item.id === target.agentTargetId);
   if (target.kind === "session" && !target.instanceBinding && (configuredRemote ? configuredRemote.provider !== target.agentAdapter : target.agentTargetId !== `local:${target.agentAdapter}`
     || !config.agentAdapters.includes(target.agentAdapter))) throw new Error("The selected Agent instance is unavailable or mismatched.");
@@ -1111,7 +1125,11 @@ async function forwardMessageToRouteInternal(
     }
   }
 
-  const recordOnly = !options.replayPackets && matchesRecordOnlyAutomation(route, routeKind, record, extraValues);
+  const builtinChat = options.builtinRabiLinkChat === true && routeKind === "rabilink";
+  if (builtinChat) route = { ...route, notificationRules: [options.rabiLinkAnswerTarget
+    ? { ...builtinRabiLinkChatRule, agentTarget: options.rabiLinkAnswerTarget }
+    : builtinRabiLinkChatRule] };
+  const recordOnly = !builtinChat && !options.replayPackets && matchesRecordOnlyAutomation(route, routeKind, record, extraValues);
   if (recordOnly) {
     if (routeKind === "voice_received") {
       appendRecordToPersonaConversation(route, routeKind, { ...record, messageId: `${recordId(record)}:received` });
@@ -1282,7 +1300,7 @@ async function forwardMessageToRouteInternal(
       replayPacket.delivery = structuredClone(packet.delivery);
       replayPacket.model = turnOptions.model;
       replayPacket.reasoningEffort = turnOptions.reasoningEffort;
-      adapterOutcomes.push(...await executeAgentDelivery(selectedTarget, original?.recipients ?? config.agentRecipients, {
+      const outcomes = await executeAgentDelivery(selectedTarget, original?.recipients ?? config.agentRecipients, {
         primary: () => deliverPacketToPrimaryAgentAdapter(route.id, rule.id, packet.delivery, undefined, imagePaths),
         memory_consolidation: () => deliverPacketToMemoryConsolidationAgent(route.id, rule.id, packet.content, packet.messageSource),
         message_pool: () => deliverPacketToMessageAgent(route.id, rule.id, packet.content, packet.messageSource,
@@ -1295,7 +1313,12 @@ async function forwardMessageToRouteInternal(
               "identityNamespace" in record ? record.identityNamespace : undefined)
             : undefined, Boolean(original)),
         plan_secretary: async () => { throw new Error("The original secretary target was not resolved; replay cannot choose a different secretary."); }
-      }));
+      });
+      adapterOutcomes.push(...outcomes);
+      if (builtinChat && rule.id === builtinRabiLinkChatRule.id && selectedTarget?.kind === "session" &&
+          outcomes.some(outcome => outcome.status === "delivered")) {
+        options.onRabiLinkChatDelivered?.();
+      }
     } catch (error) {
       adapterOutcomes.push({ routeId: route.id, ruleId: rule.id, adapter: (rule.agentTarget?.kind === "session" || rule.agentTarget?.kind === "ds_bot") ? rule.agentTarget.agentAdapter : configuredPrimaryAgentAdapter() || "codex",
         status: "failed", error: error instanceof Error ? error.message : String(error) });
@@ -1337,7 +1360,10 @@ async function forwardMessageAndWaitInternal(
   extraValues: ForwardTemplateValues = {},
   options: ForwardMessageOptions = {}
 ): Promise<ForwardDeliveryResult> {
-  const candidates = routeProfilesForRecord(record);
+  const builtinChat = options.builtinRabiLinkChat === true && routeKind === "rabilink";
+  const candidates = builtinChat
+    ? activeRouteProfiles().filter(route => "routeProfileId" in record && route.id.toLowerCase() === record.routeProfileId?.trim().toLowerCase())
+    : routeProfilesForRecord(record);
   const routes = options.scheduledAutomation ? [options.scheduledAutomation.route] : requiresExplicitEventRule(routeKind)
     ? candidates.filter(route => !route.agentRoleDeviceId && "routeProfileId" in record && rolePathsForRoute(route).roleId === record.routeProfileId)
     : candidates;
@@ -1351,7 +1377,7 @@ async function forwardMessageAndWaitInternal(
     }
     return result;
   }
-  if (!options.replayOfAttemptId) {
+  if (!options.replayOfAttemptId && !builtinChat) {
     for (const route of routes) {
       // Remote persona scripts are never executable on this PC, including stale local projections.
       if (route.agentRoleDeviceId) continue;
@@ -1438,19 +1464,23 @@ function logDeliveryReplayAttempt(
 export function forwardMessage(
   routeKind: ForwardRouteKind,
   record: ForwardRecord,
-  extraValues: ForwardTemplateValues = {}
+  extraValues: ForwardTemplateValues = {},
+  options: Pick<ForwardMessageOptions, "builtinRabiLinkChat"> = {}
 ): void {
-  void forwardMessageWithCompletion(routeKind, record, extraValues);
+  void forwardMessageWithCompletion(routeKind, record, extraValues, options);
 }
 
 /** Resolves after a direct delivery finishes or a grouped message reaches its host owner. */
 export function forwardMessageWithCompletion(
   routeKind: ForwardRouteKind,
   record: ForwardRecord,
-  extraValues: ForwardTemplateValues = {}
+  extraValues: ForwardTemplateValues = {},
+  options: Pick<ForwardMessageOptions, "builtinRabiLinkChat"> = {}
 ): Promise<void> {
-  const groupingPolicy = groupingPolicyForRecord(routeKind, record);
-  const matchingRules = routeProfilesForRecord(record).flatMap(route => createRouteDecision(route, routeKind, record, extraValues)?.matchedRules ?? []);
+  const groupingPolicy = options.builtinRabiLinkChat ? undefined : groupingPolicyForRecord(routeKind, record);
+  const matchingRules = groupingPolicy
+    ? routeProfilesForRecord(record).flatMap(route => createRouteDecision(route, routeKind, record, extraValues)?.matchedRules ?? [])
+    : [];
   const groupSelected = groupingPolicy?.mode === "all" || (matchingRules.length > 0 && matchingRules.every(rule => {
     try { return rule.agentTarget && resolveAgentDeliveryExecutor(rule.agentTarget, config.agentRecipients) === "message_pool"; }
     catch { return false; }
@@ -1488,7 +1518,7 @@ export function forwardMessageWithCompletion(
       });
     }
   }
-  return forwardMessageAndWait(routeKind, record, extraValues)
+  return forwardMessageAndWait(routeKind, record, extraValues, options)
     .then(() => {}, error => {
       appendAdapterLogToDir("router", {
         event: "delivery_error",

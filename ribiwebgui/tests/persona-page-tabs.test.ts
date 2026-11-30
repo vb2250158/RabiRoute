@@ -23,23 +23,28 @@ test("persona configuration splits dense content into accessible page tabs", () 
   assert.match(source, /<v-tab value="profile"[^>]*>基础资料<\/v-tab>/);
   assert.match(source, /<v-tab value="expression"[^>]*:disabled="!hasPersona"[^>]*>表达与语音<\/v-tab>/);
   assert.match(source, /<v-tab value="avatar"[^>]*:disabled="!hasPersona"[^>]*>虚拟形象<\/v-tab>/);
-  assert.match(source, /<v-tab value="identity"[^>]*:disabled="!hasPersona"[^>]*>身份关系<\/v-tab>/);
+  assert.match(source, /<v-tab value="skills"[^>]*:disabled="!hasPersona"[^>]*>\{\{ isEnglish \? "Skills" : "技能" \}\}<\/v-tab>/);
+  assert.match(source, /<v-tab value="shortcuts"[^>]*:disabled="!hasPersona"[^>]*>\{\{ isEnglish \? "Shortcuts" : "快捷操作" \}\}<\/v-tab>/);
+  assert.doesNotMatch(source, /<v-tab value="identity"/);
   assert.doesNotMatch(source, /<v-tab value="(?:context|companion)"/);
   assert.doesNotMatch(source, /<v-window-item value="(?:context|companion)"/);
   assert.match(source, /<v-tab value="automation"[^>]*>自动化<\/v-tab>/);
-  assert.match(source, /watch\(hasPersona,[\s\S]*\["expression", "avatar", "identity"\][\s\S]*activePersonaPageTab\.value = "profile"/);
+  assert.match(source, /watch\(hasPersona,[\s\S]*\["expression", "avatar", "skills", "shortcuts"\][\s\S]*activePersonaPageTab\.value = "profile"/);
 });
 
 test("each persona page tab owns one coherent group of existing cards", () => {
   assert.match(pageSection("profile", "expression"), /角色配置[\s\S]*persona\.md 摘要/);
   const expressionSection = pageSection("expression", "avatar");
   assert.match(expressionSection, /class="expression-layout"/);
-  assert.match(expressionSection, /角色语音[\s\S]*语言风格风控[\s\S]*语音唤醒/);
+  assert.match(expressionSection, /角色语音[\s\S]*<PersonaLanguageStylePreview[\s\S]*语音唤醒/);
   assert.match(expressionSection, /persona-speech-facts[\s\S]*persona-speech-quote[\s\S]*persona-file-row/);
   assert.doesNotMatch(expressionSection, /readonly/);
-  assert.match(pageSection("avatar", "identity"), /PersonaDesktopPetPanel/);
-  assert.match(pageSection("avatar", "identity"), /<PersonaCompanionActivity[^>]*activePersonaPageTab === 'avatar'/);
-  assert.match(pageSection("identity", "automation"), /<PersonaIdentityRelationsCard[\s\S]*声纹识别工具/);
+  assert.match(pageSection("avatar", "skills"), /PersonaDesktopPetPanel/);
+  assert.match(pageSection("avatar", "skills"), /<PersonaCompanionActivity[^>]*activePersonaPageTab === 'avatar'/);
+  assert.match(pageSection("skills", "shortcuts"), /<RoleSkillBrowser/);
+  assert.match(pageSection("shortcuts", "automation"), /<RoleShortcutBrowser/);
+  const identityWorkspace = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/RoleIdentityWorkspace.vue", import.meta.url), "utf8");
+  assert.match(identityWorkspace, /<PersonaIdentityRelationsCard[\s\S]*声纹识别工具/);
   const automationDialog = source.slice(source.indexOf('<v-dialog v-model="automationDialog"'));
   assert.match(automationDialog, /activeAutomation\.action\.type === 'deliver_agent'[\s\S]*activeAutomation\.trigger\.type === 'message'[\s\S]*label="携带最近消息"[\s\S]*label="最近消息条数"/);
   assert.match(automationDialog, /setAutomationRecentMessageLimit\(value \? DEFAULT_RECENT_MESSAGE_LIMIT : 0\)/);

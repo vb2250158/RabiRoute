@@ -228,6 +228,42 @@ test("mobile PC picker exposes only processing workers", async () => {
     });
     assert.equal(pcTarget.status, 200);
     assert.equal((await pcTarget.json()).selectedWorker?.id, "company-pc");
+
+    subscriptions.push(await subscribe(baseUrl, token, {
+      deviceId: "company-pc", deviceGuid: "guid-company", deviceName: "route task subscriber",
+      capabilities: "tasks", subscription: "route-tasks"
+    }));
+    const company = (await (await fetch(`${baseUrl}/api/rabilink/mobile/state`, { headers: { "x-rabilink-token": token } })).json())
+      .workers.find(worker => worker.id === "company-pc");
+    assert.equal(company.name, "Company PC");
+    assert.ok(company.capabilities.includes("webgui"), "Route workers preserve the PC Manager's service advertisement.");
+
+    const queueInput = async (routeProfileId, type, deliveryMode) => {
+      const response = await fetch(`${baseUrl}/api/rabilink/devices/input`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-rabilink-token": token },
+        body: JSON.stringify({ text: "mobile routing fixture", routeProfileId, type, deliveryMode, sourceDeviceId: "rabi-phone" })
+      });
+      assert.equal(response.status, 202);
+      return (await response.json()).eventId;
+    };
+    const otherChat = await queueInput("route-b", "rabilink.message", "direct");
+    const observation = await queueInput("route-a", "rabilink.observation", "observe");
+    const selectedChat = await queueInput("route-a", "rabilink.message", "direct");
+    const claim = async (routeId, chatOnly) => {
+      const query = new URLSearchParams({ taskFormat: "opaque-route-v1", routeId,
+        chatOnly: chatOnly ? "1" : "0", deviceId: "company-pc", deviceGuid: "guid-company", waitMs: "0", limit: "10" });
+      const response = await fetch(`${baseUrl}/worker/tasks?${query}`, { headers: { "x-rabilink-token": token } });
+      assert.equal(response.status, 200);
+      const { tasks } = await response.json();
+      assert.ok(tasks.every(task => task.inputFormat === "opaque-v1"));
+      return tasks.map(task => task.id);
+    };
+    assert.deepEqual(await claim("route-a", true), [selectedChat]);
+    assert.deepEqual(await claim("route-b", true), [otherChat]);
+    assert.deepEqual(await claim("route-a", false), [observation]);
+    assert.deepEqual(await claim("route-a", true), []);
+
     const asrUrl = `${baseUrl}/api/rabilink/mobile/asr-settings`;
     assert.equal((await fetch(asrUrl)).status, 401);
     const asrHeaders = { "content-type": "application/json", "x-rabilink-token": token };

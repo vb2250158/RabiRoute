@@ -314,6 +314,8 @@ export class AndroidDisplaySession {
     return { ...frame, data: Buffer.from(frame.data), display: this.#display };
   }
 
+  get frameSequence() { return this.#sequence; }
+
   async openApp(component, { signal } = {}) {
     if (typeof component !== "string" || !/^[A-Za-z0-9_.]+\/[A-Za-z0-9_.$]+$/.test(component)) throw new TypeError("Select an exact Android launcher component.");
     this.#assertActive();

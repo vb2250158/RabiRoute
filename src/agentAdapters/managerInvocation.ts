@@ -10,6 +10,7 @@ type InvocationContext = {
   invokeAgentOperation?: AgentManagerOperationInvoker;
   getProviders?: () => readonly AgentAdapterProvider[];
   requestAuthority?: () => void;
+  requestSignal?: AbortSignal;
 };
 type ProviderLease = ReturnType<AgentAdapterProvider["acquire"]>;
 type RequestScope = {
@@ -79,7 +80,12 @@ export function invokeScopedAgentManagerOperation<T = unknown>(
   type: string, operation: string, payload: unknown, invocation?: AgentAdapterInvocation
 ): Promise<T> {
   const current = scope.getStore();
-  const authority = { ...invocation, assertCurrent: invocation?.assertCurrent ?? current?.context.requestAuthority };
+  const requestSignal = current?.context.requestSignal;
+  const operationSignal = invocation?.signal;
+  const signal = requestSignal && operationSignal && requestSignal !== operationSignal
+    ? AbortSignal.any([requestSignal, operationSignal])
+    : operationSignal ?? requestSignal;
+  const authority = { ...invocation, signal, assertCurrent: invocation?.assertCurrent ?? current?.context.requestAuthority };
   if (current?.providers) {
     const provider = current.providers.get(type);
     if (!provider) throw Object.assign(new Error(`Agent plugin operation is unavailable: ${type}/${operation}.`), { code: "AGENT_ADAPTER_UNAVAILABLE", statusCode: 503 });

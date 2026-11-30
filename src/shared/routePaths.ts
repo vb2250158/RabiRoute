@@ -40,6 +40,10 @@ export function personaConfigPath(rolesRoot: string, roleId: unknown): string {
   return path.join(roleFolderPath(rolesRoot, roleId), "personaConfig.json");
 }
 
+export function roleConnectionConfigPath(rolesRoot: string, roleId: unknown): string {
+  return path.join(roleFolderPath(rolesRoot, roleId), "connections.json");
+}
+
 export function roleMessageConfigPath(rolesRoot: string, roleId: unknown): string {
   return path.join(roleFolderPath(rolesRoot, roleId), "roleMessageConfig.json");
 }

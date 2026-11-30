@@ -2,7 +2,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { config } from "../config.js";
-import { forwardMessage, recordMessageContextOnly } from "../forwarding.js";
+import { forwardMessage, forwardMessageAndWait, recordMessageContextOnly } from "../forwarding.js";
 import { appendAdapterLog, appendVoiceTranscriptEventForAdapter, type VoiceTranscriptEventRecord } from "../history.js";
 import { isRabiLinkRecordFirstSource, recordRabiLinkVoiceObservation } from "../rabilinkObservationRecorder.js";
 import type { ForwardRouteKind } from "../routing/types.js";
@@ -346,7 +346,9 @@ export async function acceptWebhookPayload(
   webhookPath: string,
   payload: WebhookPayload,
   bodyBytes: number,
-  options: { forward?: boolean; recordFirst?: boolean; trustedSenderIdentity?: boolean; trustedVoiceIdentity?: boolean } = {}
+  options: { forward?: boolean; recordFirst?: boolean; trustedSenderIdentity?: boolean; trustedVoiceIdentity?: boolean;
+    builtinRabiLinkChat?: boolean; rabiLinkAnswerTarget?: import("../shared/agentDeliveryTarget.js").AgentSessionDestination;
+    onRabiLinkChatStatus?: (status: "host_received" | "delivered") => Promise<void> | void } = {}
 ): Promise<VoiceTranscriptEventRecord> {
   const eventType = payload.type ?? "voice_transcript";
   appendAdapterLog(profile.type, {
@@ -398,12 +400,28 @@ export async function acceptWebhookPayload(
     eventCount: (status?.eventCount ?? 0) + 1
   });
   if (options.forward !== false && !recordFirst) {
-    forwardMessage(profile.routeKind, record, {
+    const templateValues = {
       webhookPath,
       inputAdapter: profile.type,
       voiceSource: record.source,
       configurationRequested: record.configurationRequested ? "true" : undefined
-    });
+    };
+    if (options.builtinRabiLinkChat && options.onRabiLinkChatStatus) {
+      await options.onRabiLinkChatStatus("host_received");
+      let delivered = false;
+      await forwardMessageAndWait(profile.routeKind, record, templateValues, {
+        builtinRabiLinkChat: true, onRabiLinkChatDelivered: () => { delivered = true; }
+      });
+      if (delivered) await options.onRabiLinkChatStatus("delivered");
+    } else if (options.rabiLinkAnswerTarget) {
+      const result = await forwardMessageAndWait(profile.routeKind, record, templateValues,
+        { builtinRabiLinkChat: true, rabiLinkAnswerTarget: options.rabiLinkAnswerTarget });
+      if (result.sentPacketCount === 0 || result.status !== "delivered") {
+        throw new Error(result.adapterOutcomes.find(item => item.error)?.error || "The original Agent session could not receive the answer.");
+      }
+    } else {
+      forwardMessage(profile.routeKind, record, templateValues, { builtinRabiLinkChat: options.builtinRabiLinkChat });
+    }
   } else {
     await recordMessageContextOnly(profile.routeKind, record);
   }

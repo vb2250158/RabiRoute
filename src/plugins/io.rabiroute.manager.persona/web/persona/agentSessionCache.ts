@@ -22,7 +22,7 @@ function readStorage(): void {
     for (const [key, page] of Object.entries(parsed)) {
       if (!Array.isArray(page?.tasks) || typeof page.readAt !== "number") continue;
       if (Date.now() - page.readAt > SESSION_CACHE_MAX_AGE_MS) continue;
-      cache.set(key, page);
+      cache.set(key, { ...page, tasks: page.tasks.map(withoutActivity) });
     }
   } catch { /* A disabled or full store only costs the warm start. */ }
 }
@@ -45,9 +45,13 @@ export function cachedSessionPage(key: string): CachedSessionPage | undefined {
   return page;
 }
 
+function withoutActivity({ active: _active, status: _status, ...task }: PersonaAgentTask): PersonaAgentTask {
+  return task;
+}
+
 export function rememberSessionPage(key: string, tasks: readonly PersonaAgentTask[], nextOffset: number | null): void {
   readStorage();
-  cache.set(key, { tasks: tasks.slice(0, SESSION_CACHE_MAX_TASKS), nextOffset, readAt: Date.now() });
+  cache.set(key, { tasks: tasks.slice(0, SESSION_CACHE_MAX_TASKS).map(withoutActivity), nextOffset, readAt: Date.now() });
   // Drop the oldest reads first; the current list keeps its newest entries.
   while (cache.size > SESSION_CACHE_MAX_ENTRIES) {
     const oldest = [...cache].sort((left, right) => left[1].readAt - right[1].readAt)[0];

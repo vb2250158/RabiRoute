@@ -1,6 +1,5 @@
 import { planActivationStatus } from "../planState.js";
 import type { IncomingMessage } from "node:http";
-import { isAgentAdapterType } from "../shared/agentAdapterCapabilities.js";
 import { hasAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
 import { getTrustedLanAgentSource } from "./lanAgentBodyAuthority.js";
 import type { LanAgentRegistry } from "./lanAgentRegistry.js";
@@ -8,13 +7,23 @@ export function computerAgentSourceId(nodeId: string, provider?: string, session
   return JSON.stringify([nodeId, provider ?? null, sessionId ?? null]);
 }
 
-export function computerAgentSession(request: IncomingMessage, localInstanceId: string) {
+export function readComputerAgentIdentity(request: IncomingMessage, body?: Record<string, unknown>) {
+  const fromPair = (type: unknown, id: unknown) => {
+    const agentType = typeof type === "string" ? type.trim() : "";
+    const taskId = typeof id === "string" ? id.trim() : "";
+    return agentType && taskId ? { agentType, taskId } : undefined;
+  };
+  return fromPair(request.headers["x-rabiroute-agent-type"], request.headers["x-rabiroute-session-id"])
+    ?? fromPair(body?.agentType, body?.id);
+}
+
+export function computerAgentSession(request: IncomingMessage, localInstanceId: string, body?: Record<string, unknown>) {
   const admitted = getTrustedLanAgentSource(request);
   if (!admitted && !hasAuthenticatedConnectionRequest(request)) return undefined;
-  const provider = admitted ? admitted.provider : request.headers["x-rabiroute-agent-type"];
-  const taskId = admitted ? admitted.sessionId : request.headers["x-rabiroute-session-id"];
-  if (!isAgentAdapterType(provider) || typeof taskId !== "string" || !taskId.trim() || taskId.length > 256) return undefined;
-  return { sourceId: computerAgentSourceId(admitted?.nodeId ?? localInstanceId, provider, taskId), sourceLabel: admitted?.sessionName || provider, taskId };
+  const identity = readComputerAgentIdentity(request, body);
+  if (!identity) return undefined;
+  const { agentType, taskId } = identity;
+  return { ...identity, sourceId: computerAgentSourceId(admitted?.nodeId ?? localInstanceId, agentType, taskId), sourceLabel: admitted?.sessionName || agentType };
 }
 type ComputerPlan = Parameters<typeof planActivationStatus>[0] & {
   id?: string; taskBinding?: {agentType: string; sessionId: string; instanceBinding?: {instanceId: string; ownerDeviceId?: string}};

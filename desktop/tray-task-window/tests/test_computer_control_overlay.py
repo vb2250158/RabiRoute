@@ -63,13 +63,33 @@ class ComputerControlOverlayTest(unittest.TestCase):
         presentation.update({"revision": 1, "controlSessionId": "fixture", "source": {"label": "<b>Agent</b>"},
                              "exitShortcut": "Ctrl+Shift+F12", "countdownSeconds": 5,
                              "remainingMs": 4000, "layers": []})
-        self.assertIn("<b>Agent</b>", presentation.bar.subtitle_label.text())
+        self.assertEqual(presentation.bar.title_label.text(), "<b>Agent</b>")
+        self.assertEqual(presentation.bar.avatar.text(), "?")
+        self.assertEqual(presentation.bar.button.text(), "停止")
         self.assertIn("Ctrl+Shift+F12", presentation.bar.subtitle_label.text())
         presentation.update({"revision": 2, "layers": []})
         self.assertFalse(presentation.bar.isVisible())
         for surface in presentation.surfaces:
             surface.close()
         presentation.bar.close()
+
+    def test_agent_icon_and_name_survive_dark_to_light_theme_change(self):
+        presentation = Presentation(self.app)
+        self.addCleanup(presentation.bar.close)
+        for surface in presentation.surfaces:
+            self.addCleanup(surface.close)
+        icon = "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMCIgaGVpZ2h0PSIxMCI+PHJlY3Qgd2lkdGg9IjEwIiBoZWlnaHQ9IjEwIiBmaWxsPSIjMDA4ODAwIi8+PC9zdmc+"
+        state = {"phase": "operating", "controlSessionId": "fixture",
+                 "source": {"label": "Agent 会话", "agentIcon": icon}}
+        for theme in ("dark", "light"):
+            presentation.update({**state, "presentationTheme": {"theme": theme}})
+            self.assertEqual(presentation.bar.title_label.text(), "Agent 会话")
+            self.assertFalse(presentation.bar.avatar.pixmap().isNull())
+            text = presentation.bar.subtitle_label.palette().color(QPalette.ColorRole.WindowText)
+            self.assertEqual(text.name(), self.app.palette().color(QPalette.ColorRole.WindowText).name())
+        presentation.update({**state, "source": {}})
+        self.assertEqual(presentation.bar.title_label.text(), "未知 Agent")
+        self.assertEqual(presentation.bar.avatar.text(), "?")
 
     def test_pointer_paints_the_current_session_name_and_clears_with_its_control(self):
         surface = DrawingSurface(self.app.primaryScreen())
@@ -121,7 +141,7 @@ class ComputerControlOverlayTest(unittest.TestCase):
             presentation.update({"revision": 1, "phase": "operating", "controlSessionId": "foreground",
                                  "source": {"label": "前台会话"}, "activities": [background, viewing]})
             controls = presentation.bar.secondary_controls
-            self.assertIn("前台会话", presentation.bar.subtitle_label.text())
+            self.assertEqual(presentation.bar.title_label.text(), "前台会话")
             self.assertIn("后台会话 正在操作", controls[0][1].text())
             self.assertTrue(controls[0][2].isVisible())
             self.assertEqual(controls[1][1].text(), "看图会话 正在看你的屏幕")
@@ -218,7 +238,8 @@ class ComputerControlOverlayTest(unittest.TestCase):
         presentation.update({"revision": 5, "phase": "operating", "controlSessionId": "control", "layers": []})
         presentation.hide_completed_notice()
         self.assertTrue(presentation.bar.isVisible(), "old completed notice must not hide current operation")
-        self.assertIn("正在控制鼠标和键盘", presentation.bar.title_label.text())
+        self.assertEqual(presentation.bar.title_label.text(), "未知 Agent")
+        self.assertIn("正在控制鼠标和键盘", presentation.bar.subtitle_label.text())
         self.assertTrue(presentation.bar.button.isVisible())
         self.assertEqual(presentation.bar.button.accessibleName(), "退出控制")
         for surface in presentation.surfaces:
@@ -289,13 +310,13 @@ class ComputerControlOverlayTest(unittest.TestCase):
         self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
         self.assertGreater(image.pixelColor(image.width() // 2, image.height() // 2).alpha(), 240)
         bar.set_content("操作状态" * 100, "来源" * 100, "停止本次操作")
-        self.assertLessEqual(bar.preferred_width(), 360)
+        self.assertLessEqual(bar.preferred_width(), 400)
         self.assertEqual(bar.title_label.text(), "操作状态" * 100)
         self.assertEqual(bar.button.accessibleName(), "停止本次操作")
         self.assertIn("来源" * 100, bar.button.toolTip())
         bar.apply_appearance(True)
         self.assertEqual(bar.height(), 58)
-        self.assertLessEqual(bar.preferred_width(), 440)
+        self.assertLessEqual(bar.preferred_width(), 460)
         bar.close()
 
 

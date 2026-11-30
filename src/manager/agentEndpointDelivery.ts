@@ -7,7 +7,7 @@ import type { AgentThreadRequest, AgentThreadRequestOptions, AgentThreadRemoteSo
 import type { AgentRequestStore, AgentRequestParty } from "../agentRequests/store.js";
 import type { AgentRequestEndpoint } from "../agentRequests/endpoint.js";
 import { sameAgentEndpoint } from "../agentRequests/endpoint.js";
-import { EndpointDeliveryRecovery, EndpointVerificationError, reconcileEndpointDelivery, type EndpointDeliveryOptions, type PreparedEndpointDelivery, type EndpointDeliveryReceipt } from "../agentRequests/endpointDelivery.js";
+import { EndpointDeliveryRecovery, EndpointVerificationError, reconcileEndpointDelivery, type EndpointDeliveryOptions, type EndpointVerificationPhase, type PreparedEndpointDelivery, type EndpointDeliveryReceipt } from "../agentRequests/endpointDelivery.js";
 import { executePreparedEndpointDelivery } from "../agentRequests/endpointExecution.js";
 import { EndpointTransportReceipts } from "../agentRequests/endpointTransportReceipts.js";
 import { assertEndpointOwnerDirectory, executeEndpointOnOwner, recoverEndpointOwnerReceipt } from "../agentRequests/ownerExecution.js";
@@ -106,11 +106,12 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
       throw new Error("Invalid local endpoint authority.");
     }
   }
-  async function refreshEndpoints(identities: Pick<PreparedEndpointDelivery, "source" | "target">, phase: "prepare" | "dispatch" | "reconcile" = "dispatch"): Promise<void> {
+  async function refreshEndpoints(identities: Pick<PreparedEndpointDelivery, "source" | "target">, phase: EndpointVerificationPhase = "dispatch"): Promise<void> {
     const endpoint = identities.target;
     try {
       if (context.peer?.owns(endpoint)) {
-        if (phase === "dispatch") await context.peer.refresh(endpoint);
+        // The receiver revalidates the exact owner at its native send boundary.
+        // A second metadata read here would also couple receipts to a live session.
         context.peer.authorize(endpoint);
         return;
       }
@@ -118,10 +119,11 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
         && !context.registry.listNodes().some(node => node.nodeId === endpoint.nodeId && node.connected)) {
         throw new Error("The original computer is offline. Its prepared delivery will resume when it reconnects.");
       }
-      if (context.service?.owns(endpoint)) await context.service.refresh?.(Object.freeze({ ...endpoint }), "target");
+      if (phase !== "finalize" && context.service?.owns(endpoint)) await context.service.refresh?.(Object.freeze({ ...endpoint }), "target");
       if (endpoint.kind === "device") {
         if (!context.device) throw new Error("Device endpoint owner is unavailable.");
-        await context.device.refresh?.(Object.freeze({ ...endpoint }), "target");
+        // Target resolution and the completed transport attest device ownership.
+        if (phase === "dispatch" || phase === "reconcile") await context.device.refresh?.(Object.freeze({ ...endpoint }), "target");
       }
       authorize(endpoint, "target");
     } catch (error) {
@@ -220,6 +222,7 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
     const originalDeviceSource = deviceSource ? Object.freeze({ ...deviceSource }) : undefined;
     const originalServiceSource = serviceSource ? Object.freeze({ ...serviceSource }) : undefined;
     const originalCallerExecutionOptions = callerExecutionOptions === undefined ? undefined : Object.freeze({ ...callerExecutionOptions });
+    let resolvedServiceTarget: AgentRequestEndpoint | undefined;
     requestAuthority?.();
     const originalRemoteSource = remoteSource ? Object.freeze({ ...remoteSource }) : undefined;
     const assertRequest = () => { requestAuthority?.(); };
@@ -236,7 +239,15 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
       assertRequestCurrent: requestAuthority,
       storeWebChatAttachments: attachments => storeWebChatAttachments(path.join(path.dirname(context.receiptDirectory), 'webchat-attachments'), attachments, requestAuthority),
       authorize: (endpoint, role) => { assertRequest(); authorize(endpoint, role); },
-      refreshEndpoints: async (identities, phase) => { assertRequest(); await refreshEndpoints(identities, phase); assertRequest(); },
+      refreshEndpoints: async (identities, phase) => {
+        assertRequest();
+        if (phase === "prepare" && sameAgentEndpoint(identities.target, resolvedServiceTarget)) {
+          resolvedServiceTarget = undefined;
+          return; // The shared prepare stage calls authorize with the original target after this hook.
+        }
+        await refreshEndpoints(identities, phase);
+        assertRequest();
+      },
       resolveExecutionOptions: (request, target) => {
         assertRequest();
         const exactRequest = { ...request, agentAdapter: target.agentAdapter, threadId: target.threadId };
@@ -325,6 +336,7 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
         assertRequest();
         if (service) {
           if (!service.endpoint || !context.service?.owns(service.endpoint)) throw new Error("Service target has no registered owner.");
+          resolvedServiceTarget = Object.freeze({ ...service.endpoint });
           return service;
         }
         const device = await context.device?.resolveTarget(request);

@@ -28,7 +28,7 @@ export async function recoverEndpointOwnerReceipt(delivery: NativeOwnerDeliveryE
 /** Business authority and frozen delivery remain on the original host; only native I/O is delegated. */
 export async function executeEndpointOnOwner(
   delivery: NativeOwnerDelivery,
-  options: Pick<AgentThreadRequestOptions, "dshBaseUrl" | "invokeAgentOperation" | "getProviders"> & { allowedWorkspaces?: string[] },
+  options: Pick<AgentThreadRequestOptions, "dshBaseUrl" | "invokeAgentOperation" | "getProviders" | "requestSignal"> & { allowedWorkspaces?: string[] },
   assertAuthorized: () => void | Promise<void>,
   transport?: EndpointOwnerTransport
 ): Promise<{ threadId: string; action: string; transport: string }> {
@@ -46,7 +46,7 @@ export async function executeEndpointOnOwner(
     } catch (error) { throw new EndpointDeliveryNotSentError(error); }
   }
   const execute = () => invokeScopedAgentManagerOperation<{ threadId: string; action: string; transport: string }>(
-    delivery.target.provider, "endpoint.execute", { delivery }, { nativeArgs: [delivery, options, assertAuthorized, transport] }
+    delivery.target.provider, "endpoint.execute", { delivery }, { signal: options.requestSignal, nativeArgs: [delivery, options, assertAuthorized, transport] }
   );
   return options.invokeAgentOperation ? withAgentManagerInvocation(options, execute) : execute();
 }

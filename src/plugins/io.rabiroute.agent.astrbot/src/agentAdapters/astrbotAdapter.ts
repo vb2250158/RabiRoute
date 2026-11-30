@@ -10,6 +10,7 @@
 
 import { requireAstrbotUrl } from "./astrbotEndpoint.js";
 import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
+import { getTimeoutMs } from "@rabiroute/host-api/shared/timeoutSettings";
 
 // --------------- types ---------------
 
@@ -69,7 +70,7 @@ let cachedCredentials: { baseUrl: string; username: string; password: string } |
 
 // --------------- auth ---------------
 
-async function login(baseUrl: string, username: string, password: string): Promise<string> {
+async function login(baseUrl: string, username: string, password: string, signal: AbortSignal): Promise<string> {
   const now = Date.now();
   if (cachedToken && now < tokenExpiresAt - 60000 && cachedCredentials?.baseUrl === baseUrl
     && cachedCredentials.username === username && cachedCredentials.password === password) {
@@ -86,6 +87,7 @@ async function login(baseUrl: string, username: string, password: string): Promi
   const response = await fetch(`${baseUrl}/api/auth/login`, {
     method: "POST",
     redirect: "error",
+    signal,
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ username, password }),
   });
@@ -116,7 +118,8 @@ async function login(baseUrl: string, username: string, password: string): Promi
 
 let notificationQueue: Promise<void> = Promise.resolve();
 
-export async function notifyAstrbot(message: string): Promise<void> {
+export async function notifyAstrbot(message: string, threadId?: string): Promise<void> {
+  const sessionId = threadId ?? getAstrBotSessionId().trim();
   const previous = notificationQueue;
   let resolveNext: () => void;
   notificationQueue = new Promise<void>((resolve) => {
@@ -125,25 +128,26 @@ export async function notifyAstrbot(message: string): Promise<void> {
 
   try {
     await previous;
-    await deliverOnce(message);
+    await deliverOnce(message, sessionId);
   } finally {
     resolveNext!();
   }
 }
 
-async function deliverOnce(message: string): Promise<void> {
+async function deliverOnce(message: string, sessionId: string): Promise<void> {
   const state = readState();
 
   try {
     const baseUrl = getAstrBotUrl();
-    const sessionId = getAstrBotSessionId().trim();
-    const token = await login(baseUrl, getAstrBotUsername(), getAstrBotPassword());
-    if (!sessionId) {
+    if (!sessionId || sessionId !== sessionId.trim()) {
       throw new Error(
         "ASTRBOT_SESSION_ID is required. Bind an AstrBot ChatUI session before sending messages."
       );
     }
-    const reply = await deliverToChatUiSession(baseUrl, token, sessionId, message);
+    const signal = AbortSignal.timeout(getTimeoutMs("agent.astrbot.delivery", 30_000));
+    const token = await login(baseUrl, getAstrBotUsername(), getAstrBotPassword(), signal);
+    signal.throwIfAborted();
+    const reply = await deliverToChatUiSession(baseUrl, token, sessionId, message, signal);
 
     writeState({
       ...state,
@@ -176,40 +180,58 @@ async function deliverOnce(message: string): Promise<void> {
   }
 }
 
-async function deliverToChatUiSession(baseUrl: string, token: string, sessionId: string, message: string): Promise<string> {
-  const response = await fetch(`${baseUrl}/api/chat/send`, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      session_id: sessionId,
-      message,
-      enable_streaming: false,
-    }),
-  });
-
-  const text = await response.text();
+async function deliverToChatUiSession(baseUrl: string, token: string, sessionId: string, message: string, signal: AbortSignal): Promise<string> {
+  let response: Response;
+  let text: string;
+  try {
+    response = await fetch(`${baseUrl}/api/chat/send`, {
+      method: "POST",
+      redirect: "error",
+      signal,
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        session_id: sessionId,
+        message,
+        enable_streaming: false,
+      }),
+    });
+    text = await response.text();
+  } catch (cause) {
+    throw new Error("AstrBot ChatUI delivery is unconfirmed. Check the original session before resending.", { cause });
+  }
   if (!response.ok) {
-    throw new Error(`AstrBot ChatUI send failed (HTTP ${response.status}): ${text}`);
+    throw new Error(`AstrBot ChatUI send did not return acceptance (HTTP ${response.status}). Check the original session before resending.`);
+  }
+  if (response.headers.get("content-type")?.includes("application/json")) {
+    let result: { status?: string } | undefined;
+    try { result = JSON.parse(text); }
+    catch { /* A malformed owner response cannot confirm dispatch. */ }
+    if (result?.status === "error") throw new Error("AstrBot ChatUI rejected the bound session request.");
   }
 
   const plainParts: string[] = [];
+  let acknowledged = false;
   for (const line of text.split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("data:")) continue;
     const payload = trimmed.slice(5).trim();
     if (!payload) continue;
-    try {
-      const event = JSON.parse(payload) as { type?: string; data?: unknown; chain_type?: string };
-      if (event.type === "plain" && typeof event.data === "string") {
-        plainParts.push(event.data);
-      }
-    } catch {
-      // ignore non-json SSE lines
+    let event: { type?: string; data?: unknown; chain_type?: string } | null;
+    try { event = JSON.parse(payload); }
+    catch { continue; }
+    if (event?.type === "error") throw new Error("AstrBot ChatUI stream reported an error. Check the original session before resending.");
+    if (event?.type === "message_saved" || event?.type === "end") acknowledged = true;
+    if (event?.type === "plain" && typeof event.data === "string"
+      && !["tool_call", "tool_call_result", "reasoning", "agent_stats"].includes(event.chain_type ?? "")) {
+      plainParts.push(event.data);
     }
   }
-  return plainParts.join("").trim();
+  const reply = plainParts.join("").trim();
+  if (!acknowledged && !reply) {
+    throw new Error("AstrBot ChatUI delivery is unconfirmed. Check the original session before resending.");
+  }
+  return reply;
 }

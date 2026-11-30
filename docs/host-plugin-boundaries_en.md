@@ -84,6 +84,7 @@ The host owns sender authority, Route selection, send policy, confirmation, and 
 | Invalid memory or history projection row | That row; point repair from the original ledger | Healthy rows, true cursors and raw chat data |
 | Role pagination fails | That refresh | Loaded same-source roles and selection |
 | A UI or resource candidate fails | That new plugin candidate | The verified page and other plugins |
+| An upgraded HTTP connection reports an error | That socket, logged against the Manager or Peer LAN listener | Manager and other connections |
 | Desktop cleanup/adoption is unconfirmed | That computer's desktop channel | Files, terminals, uploads, Agent tasks and original receipts |
 
 Existing boundaries retain authentication, target correctness, write CAS and process-exit checks. An atomic operation may reject its own transaction without undoing unrelated successes. Unconfigured restrictions do not imply denial. No source lists, per-function grants, global locks or extra confirmation rounds are introduced.
@@ -93,3 +94,7 @@ Existing boundaries retain authentication, target correctness, write CAS and pro
 Remove replaced duplicate definitions, default writeback, broad preflight validation and global resource rebinding. Keep a minimal compatibility path for active legacy Web packages until their package/page references and required rollback versions retire. Compatibility does not retain a second business implementation.
 
 Source, official build, isolated candidate and installed adoption are separate verification states. Tests or frozen inputs do not mean installation succeeded. Record actual Host, plugin and resource versions. Reuse evidence for unchanged components and repeat checks only for affected inputs or a concrete failure.
+
+Full Windows packages and Developer candidates verify package manifests and Web entries for default plugins and targets of migrations from older configurations. Verify migration with an actual older configuration, checking instance identity, enabled state, settings and the running version.
+
+A missing package version at startup is reported for the affected instance. Selecting a verified package without a storage migration declaration can activate it immediately. Versions that declare a migration follow the original storage owner's controlled lifecycle.

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
-import { readCodexDesktopThread, listCodexNativeSessionPage } from "../codexDesktopBridge.js";
+import { readCodexDesktopThread, listCodexNativeSessionPage, type CodexDesktopThread } from "../codexDesktopBridge.js";
 import { readCodexRolloutLines, statCodexRollout, type CodexRolloutSource } from "../codexRolloutReader.js";
 
 import { codexVisibleMessage } from '../../../../shared/agentSessionMessages.js';
@@ -181,7 +181,8 @@ const sessionSchema = {
     title: { type: "string" },
     cwd: { type: "string" },
     updatedAt: { anyOf: [{ type: "string" }, { type: "number" }] },
-    archived: { type: "boolean" }
+    archived: { type: "boolean" },
+    active: { type: "boolean" }
   },
   additionalProperties: true
 };
@@ -233,19 +234,67 @@ const historySchema = {
 };
 
 export type CodexNativeOperationDependencies = {
-  listSessions?: (options: { limit: number; offset: number; query?: string; rootsOnly?:boolean; parentSessionId?:string; previews?:boolean; signal?:AbortSignal }) => { items: unknown[]; nextOffset: number | null } | Promise<{ items: unknown[]; nextOffset: number | null }>;
+  listSessions?: (options: { limit: number; offset: number; query?: string; rootsOnly?:boolean; parentSessionId?:string; previews?:boolean; activity?:boolean; signal?:AbortSignal }) => { items: unknown[]; nextOffset: number | null } | Promise<{ items: unknown[]; nextOffset: number | null }>;
   readSession?: (id: string) => unknown | Promise<unknown>;
   history?: CodexNativeHistoryReader;
+  readActivity?: (threads: readonly CodexDesktopThread[], signal?: AbortSignal) => Promise<ReadonlySet<string> | undefined>;
 };
 const queryNumber = (input: ApiOperationInput, key: string): number | undefined => input.url.searchParams.has(key) ? Number(input.url.searchParams.get(key)) : undefined;
+export function createCodexDesktopActivityOperation(countActive: (signal?: AbortSignal) => Promise<number>): ApiOperationDefinition {
+  const empty = { type: "object", additionalProperties: false };
+  return {
+    discovery: {
+      title: "Count active local Codex Desktop tasks",
+      category: { id: "native.codex", title: "Codex native sessions", parentId: "agents" },
+      provider: "codex",
+      tags: ["codex", "sessions", "activity"]
+    },
+    contract: {
+      operationId: "agent.providers.codex.activity.read",
+      contractVersion: "1.0.0",
+      method: "GET",
+      pathTemplate: "/api/agent/providers/codex/activity",
+      exposure: "public",
+      transport: "http",
+      description: "Count active task sessions in the local Windows Codex Desktop sidebar, excluding archived tasks and child agents.",
+      request: { path: empty, query: empty, headers: { type: "object" }, body: { kind: "none" } },
+      responses: {
+        "200": { mediaType: "application/json", schema: {
+          type: "object", required: ["code", "data"], properties: {
+            code: { const: 0 },
+            data: { type: "object", required: ["activeCount"], properties: { activeCount: { type: "integer", minimum: 0 } } }
+          }
+        } },
+        "503": { mediaType: "application/json", schema: { type: "object", required: ["code", "errorCode"],
+          properties: { code: { const: -1 }, errorCode: { const: "CODEX_DESKTOP_ACTIVITY_UNAVAILABLE" } } } }
+      },
+      effects: { mode: "read", description: "Reads local task activity without loading, resuming, or sending to tasks." },
+      recovery: { strategy: "owner-read", description: "Retry the read against the current Codex Desktop owner." },
+      validators: []
+    },
+    async handler(input) {
+      try {
+        const activeCount = await countActive(input.signal);
+        input.signal?.throwIfAborted();
+        return { status: 200, body: { code: 0, data: { activeCount } } };
+      } catch (error) {
+        if (input.signal?.aborted) throw error;
+        return { status: 503, body: { code: -1, errorCode: "CODEX_DESKTOP_ACTIVITY_UNAVAILABLE" } };
+      }
+    }
+  };
+}
+
 export function createCodexNativeOperations(dependencies: CodexNativeOperationDependencies = {}): ApiOperationDefinition[] {
   const history = dependencies.history ?? new CodexNativeHistoryReader();
   const previews = new CodexSessionPreviewReader();
   const list = dependencies.listSessions ?? (async options => {
     const page = listCodexNativeSessionPage(options), items = [];
+    const active = options.activity ? await dependencies.readActivity?.(page.items, options.signal) : undefined;
     for (let offset=0;offset<page.items.length;offset+=4) {
       const batch = await Promise.all(page.items.slice(offset,offset+4).map(async row => ({
         id:row.id,title:row.title,cwd:row.cwd,updatedAt:row.updatedAt,archived:row.archived,
+        ...(active ? { active: active.has(row.id) } : {}),
         ...(row.parentThreadId ? {parentThreadId:row.parentThreadId} : {}),
         ...(row.agentNickname ? {agentNickname:row.agentNickname} : {}),
         ...(row.agentRole ? {agentRole:row.agentRole} : {}),
@@ -271,7 +320,8 @@ export function createCodexNativeOperations(dependencies: CodexNativeOperationDe
         query: { type: "string" },
         view: { type: "string", enum: ["all","roots"] },
         parentSessionId: { type: "string", minLength: 1, maxLength: 256 },
-        previews: { type: "string", enum: ["0","1"] }
+        previews: { type: "string", enum: ["0","1"] },
+        activity: { type: "string", enum: ["0","1"], description: "Include the owning Desktop's current activity for this page when available." }
       },
       run: async (input: ApiOperationInput) => {
         const limit = positive(queryNumber(input, "limit"), 50), offset = queryNumber(input, "offset") ?? 0;
@@ -286,6 +336,7 @@ export function createCodexNativeOperations(dependencies: CodexNativeOperationDe
           ...(rootsOnly ? {rootsOnly:true} : {}),
           ...(parentSessionId ? {parentSessionId} : {}),
           ...(input.url.searchParams.get('previews') === '1' ? {previews:true} : {}),
+          ...(input.url.searchParams.get('activity') === '1' ? {activity:true} : {}),
           signal:input.signal
         });
         return { provider: "codex", ...rows };

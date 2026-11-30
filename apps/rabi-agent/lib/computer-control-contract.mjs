@@ -37,6 +37,9 @@ export function instanceAgentActionDefinition(operation, params = {}) {
   if (entry?.newWorkUnlessFalse) return params[entry.newWorkUnlessFalse] === false ? {readOnly:true,recovery:true} : {newWork:true};
   return entry;
 }
+const agentControlActions = new Set(["control.begin", "input.perform", "input.execute", "input.background", "input.gamepad", "windows.activate"]);
+export function computerControlRequiresAgent(action) { return agentControlActions.has(action); }
+
 export const TERMINAL_ACTIONS = freeze({ list: {readOnly:true,recovery:true}, get: {readOnly:true,recovery:true}, close: {recovery:true}, open:{}, input:{}, resize:{} });
 export function terminalActionDefinition(action) { return TERMINAL_ACTIONS[action]; }
 

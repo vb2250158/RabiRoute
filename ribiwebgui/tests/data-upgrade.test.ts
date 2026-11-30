@@ -5,7 +5,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
-import { createDataUpgradeController, upgradeQuantity, type DataUpgradeView } from "../src/dataUpgradeClient";
+import { canResumeOnlineUpgrade, canRetryUpgradeItem, createDataUpgradeController, upgradeQuantity, type DataUpgradeView } from "../src/dataUpgradeClient";
 import type { DataUpgradeStatus } from "../../src/shared/dataUpgradeContract";
 
 const status = (revision = 1): DataUpgradeStatus => ({ revision, state: "available", items: [{ id: "layout", title: "布局", description: "旧布局 → 新布局", state: "pending", recordCount: 0 }] });
@@ -13,6 +13,27 @@ const view = (): DataUpgradeView => ({ status: null, open: false, pending: false
 const operation = (operationId: string): DataUpgradeStatus => ({ ...status(), state: "running", operation: { operationId, state: "running", startedAt: "now", updatedAt: "now", completedItems: 0, totalItems: 1 } });
 const awaiting = (): DataUpgradeStatus => ({ ...operation("accepted-original"), state: "awaiting-restart", restartRequired: true,
   items: status().items.map(item => ({ ...item, state: "awaiting-restart" })), operation: { ...operation("accepted-original").operation!, state: "awaiting-restart", requiresRestart: true } });
+
+test("LAN HTTP confirmation submits a stable ID without randomUUID", async t => {
+  t.mock.method(globalThis.crypto, "getRandomValues", (bytes: Uint8Array) => bytes.fill(0));
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis.crypto, "randomUUID");
+  Object.defineProperty(globalThis.crypto, "randomUUID", { configurable: true, value: undefined });
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis.crypto, "randomUUID", descriptor);
+    else Reflect.deleteProperty(globalThis.crypto, "randomUUID");
+  });
+  const state = view();
+  const writes: string[] = [];
+  const controller = createDataUpgradeController(state, {
+    read: async () => status(),
+    start: async request => { writes.push(request.operationId); return operation(request.operationId); }
+  });
+  await controller.ready();
+  await controller.confirm();
+  assert.deepEqual(writes, ["00000000-0000-4000-8000-000000000000"]);
+  assert.equal(state.pending, false);
+  assert.equal(state.status?.state, "running");
+});
 
 test("first stream open does not duplicate initial read; reconnect recovers missed completion without writes", async () => {
   const state = view(); let reads = 0; let writes = 0;
@@ -150,7 +171,7 @@ test("compiled dialog renders known zero separately from unknown, restart consen
   const require = createRequire(component); const vue = require("vue");
   const code = transformSync(compileScript(parse(fs.readFileSync(component, "utf8")).descriptor, { id: "upgrade", inlineTemplate: true }).content, { loader: "ts", format: "cjs" }).code;
   const module = { exports: {} as any };
-  vm.runInNewContext(code, { module, exports: module.exports, require: (name: string) => name === "vue" ? { ...vue, resolveComponent: (name: string) => name } : name.includes("dataUpgradeClient") ? { upgradeQuantity } : { useI18n: () => ({ t: (s: string) => s, isEnglish: vue.ref(false) }) } });
+  vm.runInNewContext(code, { module, exports: module.exports, require: (name: string) => name === "vue" ? { ...vue, resolveComponent: (name: string) => name } : name.includes("dataUpgradeClient") ? { canResumeOnlineUpgrade, canRetryUpgradeItem, upgradeQuantity } : { useI18n: () => ({ t: (s: string) => s, isEnglish: vue.ref(false) }) } });
   const state = vue.reactive(view()); state.status = { ...status(), restartRequired: true }; state.open = true;
   const render = module.exports.default.setup({ view: state }, { expose() {}, emit() {} });
   function text(node: any): string {
@@ -162,6 +183,8 @@ test("compiled dialog renders known zero separately from unknown, restart consen
   }
   const rendered = text(render({}, []));
   assert.match(rendered, /确认升级并重启/); assert.match(rendered, /数据数量：0/); assert.match(rendered, /数据大小：未知/); assert.match(rendered, /稍后/);
+  state.status = status();
+  const online = text(render({}, [])); assert.match(online, /升级数据/); assert.doesNotMatch(online, /重启/);
   state.status = operation("original");
   const running = text(render({}, [])); assert.match(running, /升级中/); assert.doesNotMatch(running, /确认升级并重启/);
   state.status = awaiting();

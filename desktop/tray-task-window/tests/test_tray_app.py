@@ -40,6 +40,7 @@ from rabiroute_tray.tray_app import (
     _start_manual_trigger,
     _start_plan_feedback_send,
     _status_text,
+    _tooltip,
     _show_tray_context_menu,
     _warm_menu_layout,
     _wait_for_background_tasks,
@@ -93,6 +94,13 @@ class TrayAppAsyncSendTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_tooltip_displays_current_manager_snapshot_without_events(self) -> None:
+        tray = QSystemTrayIcon()
+        for count, label in ((5, "5 个任务会话进行中"), (0, "0 个任务会话进行中"), (None, "任务会话状态暂不可用")):
+            manager = ManagerSnapshot(True, "http://127.0.0.1:8790", {}, [], active_session_count=count)
+            tray.setToolTip(_tooltip(manager, "Rabi"))
+            self.assertEqual(tray.toolTip(), f"RabiRoute / Rabi\nManager：已连接\n{label}")
 
     def test_manager_snapshot_returns_without_blocking_qt_thread(self) -> None:
         results: list[ManagerSnapshot] = []

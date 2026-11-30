@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../i18n/index";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../localCliCatalog";
+import { managerEventSource } from "../managerApi";
 import type { CliModelLibraryRow, ModelLibraryCapability } from "./modelLibraryPresentation";
 import ModelUsage from "./ModelUsage.vue";
 
@@ -12,6 +13,8 @@ const panel = ref<HTMLElement>();
 const providers = ref<LocalCliProvider[]>(cachedLocalCliProviders() ?? []);
 const loading = ref(false);
 const failed = ref(false);
+let events: EventSource | undefined;
+let changedDuringRead = false;
 const copy = computed(() => isEnglish.value ? {
   checking: "Checking local CLIs…",
   failed: "Could not check local CLIs.",
@@ -95,11 +98,16 @@ async function load(refresh = false) {
   loading.value = true;
   failed.value = false;
   try {
-    providers.value = await readLocalCliProviders(refresh);
+    providers.value = await readLocalCliProviders(refresh, true);
   } catch {
+    providers.value = cachedLocalCliProviders() ?? [];
     failed.value = true;
   } finally {
     loading.value = false;
+    if (changedDuringRead && events) {
+      changedDuringRead = false;
+      void load();
+    }
   }
 }
 
@@ -109,7 +117,27 @@ function cliStatus(cli: LocalCliProvider) {
   return copy.value.ready;
 }
 
-onMounted(() => { if (!cachedLocalCliProviders()) void load(); });
+function reloadOnEvent() {
+  if (loading.value) changedDuringRead = true;
+  else void load();
+}
+
+onMounted(() => {
+  events = managerEventSource("/api/events");
+  events.addEventListener("ready", () => { if (!loading.value) void load(); });
+  events.addEventListener("plugin_event", event => {
+    try {
+      const payload = JSON.parse(event.data);
+      const update = payload?.data?.instanceId ? payload.data : payload;
+      if (update?.instanceId === "manager:video" && update.name === "workbench.cli_catalog_changed") reloadOnEvent();
+    } catch { /* The shared stream can carry other plugin events. */ }
+  });
+  void load();
+});
+onBeforeUnmount(() => {
+  events?.close();
+  events = undefined;
+});
 watch(() => props.focusOnOpen, async focused => {
   if (!focused) return;
   await nextTick();
@@ -125,7 +153,7 @@ watch(() => props.focusOnOpen, async focused => {
         {{ copy.refresh }}
       </v-btn>
     </div>
-    <p v-if="loading" role="status">{{ copy.checking }}</p>
+    <p v-if="loading && !providers.length" role="status">{{ copy.checking }}</p>
     <v-alert v-else-if="failed" type="error" variant="tonal" density="compact">{{ copy.failed }}</v-alert>
     <p v-else-if="!providers.length">{{ copy.empty }}</p>
     <slot :rows="rows" :loading="loading" :details="details" />

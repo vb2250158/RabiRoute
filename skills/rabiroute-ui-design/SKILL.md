@@ -1,9 +1,15 @@
 ---
 name: rabiroute-ui-design
-description: 设计、实现或审查 RabiRoute 界面的居中布局、可搜索下拉和左右双栏的二级下拉。
+description: 设计、实现或审查 RabiRoute 界面的主题样式与配色、居中布局和可搜索下拉。
 ---
 
 # RabiRoute UI 设计规范
+
+## 主题样式与配色
+
+- 页面、组件和插件界面统一继承当前主题。背景、文字、图标、边框、交互状态色，以及主题管理的圆角、阴影等外观属性，都引用主题提供的样式或语义变量。具体色值与外观参数集中在主题层维护，组件按用途引用。
+- RibiWebGUI 的 Vuetify 控件使用主题色名，例如 `color="primary"`。自定义样式引用 `var(--rr-surface)`、`var(--rr-text)` 等共享变量。配色定义见[浅色主题](../../ribiwebgui/src/themes/light/tokens.css)和[深色主题](../../ribiwebgui/src/themes/dark/tokens.css)，基础样式见[共享样式变量](../../ribiwebgui/src/themes/foundation.css)。需要新的主题值时，先扩展共享主题定义，再由组件引用。
+- 验收时在受影响界面切换浅色、深色及适用的自定义主题，检查主题控制的外观随设置更新，并核对默认、悬停、选中、禁用等相关状态的可读性。
 
 ## 页面内容居中
 

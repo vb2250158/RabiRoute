@@ -2528,6 +2528,8 @@ Use `channel=wecom` and provide the exact `params.chatId`. A source response may
 
 Use `channel=rabilink`, `params.proactive=true`, and at least one explicit `targetDeviceIds` or `targetDeviceKinds` selector to enqueue a proactive device message when the selected Route enables RabiLink output and has a Relay configured. A non-proactive send also requires `params.sourceMessageId`. The local handler still goes through Outbox; it must not bypass RabiRoute and call the Relay directly.
 
+To ask a phone user a question, send a text payload. Put the prompt in `payload.text` and include one to six ordered `payload.questionOptions`, for example `{ "id": "stable", "label": "Use the stable release" }`. Supply one phone device ID and the actual session ID of the local Agent. Tapping an option submits it immediately, and Send submits an answer written in the final field. Skip question submits `questionSkipped: true` with the option and answer text left empty. The Relay deduplicates by question, and the PC uses the original send receipt to return the answer or skip to the asking session.
+
 
 
 ## Explicit remote Agent targets and list queries

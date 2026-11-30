@@ -132,15 +132,15 @@ export async function listDshAgentPresets(baseUrl?: string, assertAuthorized?: (
 }
 
 /** DSH owns preset selection. Never replace a locked session or silently fall back. */
-export async function ensureDshSessionPreset(baseUrl: string, session: DshSessionSummary, preset?: string, assertAuthorized?: () => void | Promise<void>): Promise<void> {
+export async function ensureDshSessionPreset(baseUrl: string, session: DshSessionSummary, preset?: string, assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal): Promise<void> {
   await assertAuthorized?.();
   const wanted = preset?.trim();
   if (!wanted || session.agentPreset === wanted) return;
-  const selected = await dshRpc<string>(baseUrl, "agentPresets/select", { agentId: session.id, agentPreset: wanted }, assertAuthorized);
+  const selected = await dshRpc<string>(baseUrl, "agentPresets/select", { agentId: session.id, agentPreset: wanted }, assertAuthorized, signal);
   if (!selected.ok) throw new Error(`无法应用 DSH 会话模式 ${wanted}：${selected.error.message}。已开始对话的会话请明确选择新会话。`);
   if (selected.value !== wanted) throw new Error("DSH returned an unexpected session mode.");
-  const current = await readDshSessionCatalog(baseUrl, assertAuthorized);
-  if (current.find(row => row.id === session.id)?.agentPreset !== wanted) throw new Error("DSH mode selection could not be verified.");
+  const current = await readDshSession(session.id, baseUrl, assertAuthorized, signal);
+  if (current.agentPreset !== wanted) throw new Error("DSH mode selection could not be verified.");
   await assertAuthorized?.();
   session.agentPreset = wanted;
 }
@@ -266,10 +266,11 @@ async function applyDshSessionModel(
   baseUrl: string,
   sessionId: string,
   selection: DshModelSelection | undefined,
-  assertAuthorized?: () => void | Promise<void>
+  assertAuthorized?: () => void | Promise<void>,
+  signal?: AbortSignal
 ): Promise<void> {
   if (!selection) return;
-  const current = (await readDshSessionRows(baseUrl, assertAuthorized)).find((item) => item.sessionId === sessionId);
+  const current = await findDshSessionRow(baseUrl, sessionId, assertAuthorized, signal);
   await assertAuthorized?.();
   if (!current) throw new Error(`DSH session was not found: ${sessionId}`);
   // The owner projects next (including its lastUsed fallback); session/models no longer exists.
@@ -283,7 +284,7 @@ async function applyDshSessionModel(
     provider: selection.provider,
     model: selection.model,
     ...(selection.reasoningEffort ? { reasoningEffort: selection.reasoningEffort } : {})
-  } }, assertAuthorized);
+  } }, assertAuthorized, signal);
   await assertAuthorized?.();
   if (!selected.ok) {
     throw new Error(`DSH session.selectModel failed: ${selected.error.message || selected.error.code || "unknown error"}`);
@@ -370,10 +371,16 @@ function dshSessionSummary(item: DshSessionListItem, onWarning?: (warning: strin
   };
 }
 
-async function readDshSessionRows(baseUrl: string, assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal, onWarning?: (warning: string) => void): Promise<DshSessionListItem[]> {
-  // Current owner list ignores cursor and returns ALL visible rows (no continuation).
-  // Never cap this read: ID resolution and workspace/query filtering need the full catalog.
-  const result = await dshRpc<{ items: DshSessionListItem[] }>(normalizedDshBaseUrl(baseUrl), "session/list", { _request: {} }, assertAuthorized, signal);
+async function readDshSessionRows(baseUrl: string, options: {
+  sessionId?: string;
+  assertAuthorized?: () => void | Promise<void>;
+  signal?: AbortSignal;
+  onWarning?: (warning: string) => void;
+} = {}): Promise<DshSessionListItem[]> {
+  const request = options.sessionId === undefined ? {} : { sessionIds: [options.sessionId] };
+  const result = await dshRpc<{ items: DshSessionListItem[] }>(normalizedDshBaseUrl(baseUrl), "session/list", {
+    _request: request
+  }, options.assertAuthorized, options.signal);
   if (!result.ok) {
     throw new Error(`DSH session list failed: ${result.error.message || result.error.code || "unknown error"}`);
   }
@@ -383,15 +390,22 @@ async function readDshSessionRows(baseUrl: string, assertAuthorized?: () => void
       && typeof (item as DshSessionListItem).sessionId === "string" && isDshSessionId(String((item as DshSessionListItem).sessionId))) {
       return [item as DshSessionListItem];
     }
-    onWarning?.(`DSH session list skipped an invalid item at index ${index}.`);
+    options.onWarning?.(`DSH session list skipped an invalid item at index ${index}.`);
     return [];
   });
 }
 
 async function readDshSessionCatalog(baseUrl: string, assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal, onWarning?: (warning: string) => void): Promise<DshSessionSummary[]> {
-  return (await readDshSessionRows(baseUrl, assertAuthorized, signal, onWarning))
+  return (await readDshSessionRows(baseUrl, { assertAuthorized, signal, onWarning }))
     .map(item => dshSessionSummary(item, onWarning))
     .filter((item): item is DshSessionSummary => item !== null);
+}
+
+async function findDshSessionRow(baseUrl: string, sessionId: string, assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal): Promise<DshSessionListItem | undefined> {
+  if (!isDshSessionId(sessionId)) return undefined;
+  // Older owners may ignore sessionIds and return a catalog. Keep the exact identity check.
+  const rows = await readDshSessionRows(baseUrl, { sessionId, assertAuthorized, signal });
+  return rows.find(row => row.sessionId === sessionId);
 }
 
 /**
@@ -568,10 +582,10 @@ export async function resolveDshSession(params: {
   const baseUrl = normalizedDshBaseUrl(params.baseUrl);
   if (!title) throw new Error("DSH session title is required.");
   if (!cwd) throw new Error("DSH session workspace is required.");
-  const rows = await readDshSessionCatalog(baseUrl);
   const sessionId = params.sessionId?.trim() || "";
   if (isDshSessionId(sessionId)) {
-    const exact = rows.find((item) => item.id === sessionId);
+    const row = await findDshSessionRow(baseUrl, sessionId);
+    const exact = row && dshSessionSummary(row);
     if (exact) {
       if (!exact.cwd || !sameDshWorkspace(exact.cwd, cwd)) {
         return { kind: "workspace-mismatch", thread: exact };
@@ -580,6 +594,7 @@ export async function resolveDshSession(params: {
       return { kind: "id", thread: exact };
     }
   }
+  const rows = await readDshSessionCatalog(baseUrl);
   const matches = rows
     .filter((item) => item.title === title)
     .filter((item) => item.cwd && sameDshWorkspace(item.cwd, cwd));
@@ -618,7 +633,7 @@ export async function readDshSession(
   assertAuthorized?: () => void | Promise<void>,
   signal?: AbortSignal
 ): Promise<DshSessionSummary> {
-  const item = (await readDshSessionRows(normalizedDshBaseUrl(baseUrl), assertAuthorized, signal)).find(candidate => candidate.sessionId === sessionId);
+  const item = await findDshSessionRow(normalizedDshBaseUrl(baseUrl), sessionId, assertAuthorized, signal);
   const summary = item ? dshSessionSummary(item) : null;
   if (!summary) throw new DshSessionNotFoundError(sessionId);
   return { ...summary, cwd: typeof item!.cwd === "string" && item!.cwd.trim() ? item!.cwd : undefined };
@@ -686,6 +701,7 @@ export type DshSessionDelivery = {
  */
 export async function sendDshSessionMessage(params: {
   assertAuthorized?: () => void | Promise<void>;
+  signal?: AbortSignal;
   sessionId: string;
   prompt: string;
   cwd: string;
@@ -701,11 +717,10 @@ export async function sendDshSessionMessage(params: {
   const baseUrl = resolveDshBaseUrl(params.baseUrl);
   await params.assertAuthorized?.();
   if (params.agentPreset?.trim()) {
-    const session = (await readDshSessionCatalog(baseUrl, params.assertAuthorized)).find(row => row.id === params.sessionId);
-    if (!session) throw new Error("The configured DSH session no longer exists.");
-    await ensureDshSessionPreset(baseUrl, session, params.agentPreset, params.assertAuthorized);
+    const session = await readDshSession(params.sessionId, baseUrl, params.assertAuthorized, params.signal);
+    await ensureDshSessionPreset(baseUrl, session, params.agentPreset, params.assertAuthorized, params.signal);
   }
-  await applyDshSessionModel(baseUrl, params.sessionId, params.modelSelection, params.assertAuthorized);
+  await applyDshSessionModel(baseUrl, params.sessionId, params.modelSelection, params.assertAuthorized, params.signal);
   const imagePaths = params.imagePaths || [];
   const content: Array<{ type: "text"; text: string } | { type: "image"; mediaType: string; data: string; name: string }> = [
     { type: "text", text: params.prompt }
@@ -724,7 +739,7 @@ export async function sendDshSessionMessage(params: {
     // target has no active turn.
     mode: params.mode ?? "steer",
     content
-  } }, params.assertAuthorized);
+  } }, params.assertAuthorized, params.signal);
   if (result.ok && result.value?.accepted !== true) throw new Error("DSH session delivery returned no acceptance receipt.");
   if (result.ok) {
     return {
@@ -742,7 +757,7 @@ export async function sendDshSessionMessage(params: {
       sessionId: params.sessionId,
       mode: params.mode ?? "steer",
       content: [{ type: "text", text: degraded }]
-    } }, params.assertAuthorized);
+    } }, params.assertAuthorized, params.signal);
     if (retried.ok && retried.value?.accepted !== true) throw new Error("DSH session delivery returned no acceptance receipt.");
     if (retried.ok) {
       return {

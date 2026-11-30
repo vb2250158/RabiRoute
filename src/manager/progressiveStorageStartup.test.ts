@@ -269,7 +269,7 @@ test("real progressive route capture matches the transactional catalog including
     requestId: "seed", attemptToken: "seed", operationId: "seed", rootDir: root,
     routeRoot: path.join(root, "route"), rolesRoot: path.join(root, "roles"),
     managerPort: 19000, readOnly: false, operation: { kind: "replace", config: { gateways: [
-      { id: "local", agentRoleId: "Example", gatewayPort: 19001 },
+      { id: "local", agentRoleId: "Example", roleConnection: true, gatewayPort: 19001 },
       { id: "remote", agentRoleId: "Remote", agentRoleDeviceId: "pc-example", gatewayPort: 19002 },
       { id: "document", agentRoleId: "DocumentOnly", agentRoleFile: "instructions.md", gatewayPort: 19003 }
     ] } }

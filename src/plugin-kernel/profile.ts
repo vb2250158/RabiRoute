@@ -25,6 +25,17 @@ export function pluginPackageForCandidate(candidate: PluginCandidate): LoadedPlu
   return candidatePackages.get(candidate);
 }
 
+export class PluginStoragePackageUnavailable extends Error {
+  async requiresStoragePreparation(runtimeRoot: string): Promise<boolean> {
+    try {
+      await fs.lstat(path.join(runtimeRoot, "storage-migrations.json"));
+      return true;
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== "ENOENT";
+    }
+  }
+}
+
 export type PluginProfileEntry = Readonly<{
   id: string;
   package: string;
@@ -309,7 +320,9 @@ export class PluginPackageCatalog {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
-    throw new Error(`Plugin package is not installed: ${packageId}@${packageVersion}.`);
+    throw Object.assign(new Error(`Plugin package is not installed: ${packageId}@${packageVersion}.`), {
+      code: "PLUGIN_PACKAGE_NOT_INSTALLED"
+    });
   }
 }
 
@@ -473,9 +486,13 @@ export async function loadPluginProfile(input: Readonly<{
   for (const instance of enabled) {
     assertCurrent();
     const packageKey = JSON.stringify([instance.package, instance.version]);
-    const preparationError = packagePreparationFailures.get(packageKey) ?? preparationFailure(instance.package, instance.id);
-    const result: PromiseSettledResult<LoadedPluginPackage> = preparationError ? { status: "rejected", reason: preparationError }
-      : packageResults.get(packageKey)!;
+    let preparationError = packagePreparationFailures.get(packageKey) ?? preparationFailure(instance.package, instance.id);
+    const packageResult = packageResults.get(packageKey)!;
+    if (preparationError instanceof PluginStoragePackageUnavailable && packageResult.status === "fulfilled") {
+      if (!await preparationError.requiresStoragePreparation(packageResult.value.runtimeRoot)) preparationError = undefined;
+      assertCurrent();
+    }
+    const result: PromiseSettledResult<LoadedPluginPackage> = preparationError ? { status: "rejected", reason: preparationError } : packageResult;
     if (result.status === "fulfilled") {
       const plugin = result.value;
       const candidate: PluginCandidate = Object.freeze({
@@ -492,7 +509,9 @@ export async function loadPluginProfile(input: Readonly<{
     // failed revision's config, policy or grants to that old implementation.
     let retained = false;
     let failure = result.reason instanceof Error ? result.reason.message : String(result.reason);
-    if (!preparationError && previousCandidate && previousPackage) {
+    // A package that could not be inspected did not write or fence storage.
+    // Keep the verified owner serving if a replacement still needs preparation.
+    if ((!preparationError || preparationError instanceof PluginStoragePackageUnavailable) && previousCandidate && previousPackage) {
       assertCurrent();
       let admission = reuseAdmissions.get(previousPackage.package);
       if (!admission) {

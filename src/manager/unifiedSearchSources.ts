@@ -78,7 +78,8 @@ export function createSearchLanes(context: UnifiedSearchSourceContext, snapshot:
                         handle: { detailUrl, operationId: contract.operationId, contractUrl: detailUrl,
                             inputSources: discovery?.inputSources ?? [], relatedOperations: discovery?.relatedOperations ?? [],
                             examples: discovery?.examples ?? [], discoveryQuality: { state: discoveryIssues?.length ? 'needs_attention' : 'complete', issues: discoveryIssues ?? [] } },
-                        searchText: document.text, searchScore: score,
+                        searchText: document.text, searchScore: score, searchNames: contract.aliases,
+                        searchKeywords: [...(contract.searchKeywords ?? []), ...(discovery?.keywords ?? []), ...(discovery?.tags ?? [])],
                         evidence: { state: 'confirmed' as const, evidenceRefs: [detailUrl], observedAt: null } }];
                 }) };
         } });

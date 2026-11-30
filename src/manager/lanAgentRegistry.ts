@@ -1,4 +1,5 @@
 import { COMPUTER_IMAGE_VIEW_CAPABILITY, computerRequestUsesImageView } from "../../apps/rabi-agent/lib/computer-image-view.mjs";
+import { computerAgentSession } from "./computerTaskLifecycle.js";
 import { COMPUTER_CAPTURE_AFTER_WAIT_CAPABILITY } from "../../apps/rabi-agent/lib/interactive-protocol.mjs";
 export { recoverDisabledAgentTask } from "./disabledAgentTaskRecovery.js";
 import { recoverDisabledAgentTask } from "./disabledAgentTaskRecovery.js";
@@ -19,7 +20,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import { webguiTokenMatches } from "./webguiLanAccess.js";
 import { recordDataMutationAudit } from "../observability/dataMutationAudit.js";
 import { LanAgentTerminals, TerminalDispatchNotSentError } from "./lanAgentTerminals.js";
-import { instanceAgentActionDefinition, terminalActionDefinition, computerActionDefinition, normalizeComputerSettings, assertComputerActionEnabled, assertComputerFeatureEnabled, isComputerReadOnlyAction, type ComputerSettings, type ComputerSettingsRead, type ComputerSettingsDefinition, BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION, type ComputerFeature, type ComputerFeaturePolicy, assertComputerFeaturePolicyEnabled, type ComputerExecutionContext } from "../../apps/rabi-agent/lib/computer-control-contract.mjs";
+import { instanceAgentActionDefinition, terminalActionDefinition, computerActionDefinition, normalizeComputerSettings, assertComputerActionEnabled, assertComputerFeatureEnabled, isComputerReadOnlyAction, type ComputerSettings, type ComputerSettingsRead, type ComputerSettingsDefinition, BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION, type ComputerFeature, type ComputerFeaturePolicy, assertComputerFeaturePolicyEnabled, type ComputerExecutionContext, type ComputerAgentPresentation } from "../../apps/rabi-agent/lib/computer-control-contract.mjs";
 import type { ManagerLocalComputer } from "./managerLocalComputer.js";
 
 export type LanAgentNodeHello = {
@@ -367,6 +368,7 @@ export class LanAgentRegistry {
   private readonly statePath: string;
   readonly localInstanceId: string;
   readonly localComputer?: ManagerLocalComputer;
+  private readonly computerPresentations = new Map<string, { expires: number; value: Promise<ComputerAgentPresentation | undefined> }>();
   private readonly managementRequests = new Map<string, ManagementRequest>();
   // Correlation only: no payloads, receipts or expired caller authority are retained.
   private readonly lateManagementRequests = new Map<string, LateManagementRequest>();
@@ -385,8 +387,9 @@ export class LanAgentRegistry {
     patchComputerSettings?: (instanceId: string, patch: unknown, expectedRevision: string, restorePaths?:readonly string[]) => ComputerSettingsRead;
     onComputerChanged?: (instanceId: string) => void;
     onComputerSourceCleanupError?: (instanceId:string,error:unknown)=>void;
-    executionSource?: (request: http.IncomingMessage) => Pick<ComputerExecutionContext,"sourceId" | "sourceLabel" | "taskId" | "connectionId">;
-    observationLabel?: (request: http.IncomingMessage) => Promise<string | undefined>;
+    executionSource?: (request: http.IncomingMessage, body?: Record<string, unknown>) => Pick<ComputerExecutionContext,"sourceId" | "sourceLabel" | "agentType" | "taskId" | "connectionId">;
+    observationLabel?: (request: http.IncomingMessage, agent?: { agentType: string; taskId: string }) => Promise<string | undefined>;
+    agentIcon?: (agentType: string) => Promise<string | undefined>;
     listPeerComputers?: () => Promise<{ computers: Record<string, unknown>[]; sourceErrors: Array<{ ownerDeviceId: string; message: string }> }>;
     currentRelease?: (nodeId: string) => Readonly<{ version: string; releaseDigest: string }>;
     createLocalComputer?: (instanceId: string, emit: (event: Record<string, unknown>) => void) => ManagerLocalComputer;
@@ -559,12 +562,38 @@ export class LanAgentRegistry {
     await Promise.allSettled(this.computerSourceCleanups);
   }
 
-  computerExecutionSource(request: http.IncomingMessage): Pick<ComputerExecutionContext,"sourceId" | "sourceLabel" | "taskId" | "connectionId"> {
-    return this.options.executionSource?.(request) ?? {sourceId:`manager:${this.localInstanceId}`,sourceLabel:"Rabi PC"};
+  computerExecutionSource(request: http.IncomingMessage, body?: Record<string, unknown>): Pick<ComputerExecutionContext, "sourceId" | "sourceLabel" | "agentType" | "taskId" | "connectionId"> {
+    return this.options.executionSource?.(request, body) ?? computerAgentSession(request, this.localInstanceId, body) ?? {sourceId:`manager:${this.localInstanceId}`,sourceLabel:"Rabi PC"};
   }
 
-  computerObservationLabel(request: http.IncomingMessage): Promise<string | undefined> | undefined {
-    return this.options.observationLabel?.(request);
+  computerObservationLabel(request: http.IncomingMessage, agent?: { agentType: string; taskId: string }): Promise<string | undefined> | undefined {
+    return this.options.observationLabel?.(request, agent);
+  }
+
+  computerAgentIcon(agentType: string): Promise<string | undefined> | undefined {
+    return this.options.agentIcon?.(agentType);
+  }
+
+  computerAgentPresentation(request: http.IncomingMessage, sourceId: string, agent: { agentType: string; taskId: string }) {
+    const key = JSON.stringify([sourceId, agent.agentType, agent.taskId]);
+    const now = performance.now();
+    let entry = this.computerPresentations.get(key);
+    if (!entry || entry.expires <= now) {
+      if (!entry && this.computerPresentations.size >= 128) this.computerPresentations.delete(this.computerPresentations.keys().next().value!);
+      const value = new Promise<void>(resolve => setImmediate(resolve)).then(async () => {
+        const [title, icon] = await Promise.allSettled([
+          this.computerObservationLabel(request, agent),
+          this.computerAgentIcon(agent.agentType)
+        ]);
+        if (title.status !== "fulfilled" || !title.value) return undefined;
+        return { label: title.value, agentIcon: icon.status === "fulfilled" ? icon.value : undefined };
+      }).catch(() => undefined);
+      entry = { expires: now + 3_000, value };
+      const original = entry;
+      this.computerPresentations.set(key, original);
+      void value.then(result => { original.expires = performance.now() + (result ? 20_000 : 2_000); });
+    }
+    return { sourceLabel: "未知 Agent", agentPresentationId: randomUUID(), agentPresentation: entry.value };
   }
 
   assertComputerFeature(instanceId: string, feature: ComputerFeature): void {
@@ -730,7 +759,8 @@ export class LanAgentRegistry {
         };
         const wireBody = operation === "computer.settings" ? { ...body, settings: readWireSettings() } : body;
         const paramsForWire = sendsSettingsContext ? { ...wireBody, _computerContext: {
-          sourceId: execution?.sourceId ?? "manager", sourceLabel: execution?.sourceLabel, taskId: execution?.taskId,
+          sourceId: execution?.sourceId ?? "manager", sourceLabel: execution?.sourceLabel, agentType: execution?.agentType, agentIcon: execution?.agentIcon,
+          agentPresentationId: execution?.agentPresentationId, taskId: execution?.taskId,
           connectionId: execution?.connectionId, instanceId, ...(settingsDefinition ? { settingsDefinition } : {}),
           ...(operation === "computer" && !actionDefinition?.recovery ? {
             settings: readWireSettings()
@@ -738,6 +768,14 @@ export class LanAgentRegistry {
         } } : params;
         passedRequestGuard = true;
         this.send(connection.socket, { type: "manageAgent", requestId, operation, params: paramsForWire });
+        const presentationId = execution?.agentPresentationId;
+        if (operation === "computer" && presentationId) {
+          void execution?.agentPresentation?.then(presentation => {
+            if (!presentation || this.connections.get(instanceId) !== connection) return;
+            assertAuthorized?.();
+            this.send(connection.socket, { type: "computerAgentPresentation", presentationId, presentation });
+          }).catch(() => undefined);
+        }
       }
       catch (error) {
         clearTimeout(timer); this.managementRequests.delete(requestId);

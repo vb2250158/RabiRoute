@@ -3,8 +3,11 @@ import test from "node:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { executeEndpointOnOwner } from "./agentAdapters/dshOwnerExecution.js";
+import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
+import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
 import {
-  createDshSession, listDshSessions, readDshSession, listDshModels, listDshAgentPresets,
+  createDshSession, DshSessionNotFoundError, listDshSessions, readDshSession, listDshModels, listDshAgentPresets,
   normalizeDshModelCatalogForTest, sendDshSessionMessage, renameDshSession,
   resolveDshSession, type DshModelSelection
 } from "./dshSessionBridge.js";
@@ -25,8 +28,8 @@ const catalog = { groups: [{ id: "example-provider", name: "Example", models: [{
 }] }], failures: [{ id: "offline", name: "Offline", message: "not connected" }] };
 
 // Wire contract from current session-controller/index.ts, types.ts and workspace-controller.
-// list returns all rows; it has no server pagination/nextCursor. history page's default 50 is unrelated.
-function installDshRpcStub(rows: SessionRow[], response?: (body: RpcRequest) => unknown, mode: "queue" | "steer" = "steer") {
+// An empty list request returns the catalog. A sessionIds request returns only the selected rows.
+function installDshRpcStub(rows: SessionRow[], response?: (body: RpcRequest, signal: AbortSignal | null | undefined) => unknown, mode: "queue" | "steer" = "steer") {
   const originalFetch = globalThis.fetch;
   const originalAuthFile = process.env.RABI_DSH_AUTH_FILE;
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-bridge-test-"));
@@ -53,8 +56,14 @@ function installDshRpcStub(rows: SessionRow[], response?: (body: RpcRequest) => 
     requests.push(body);
     let value: unknown;
     if (body.method === "session/list") {
-      assert.deepEqual(request, {});
-      value = { items: rows };
+      if (request.sessionIds === undefined) {
+        assert.deepEqual(request, {});
+        value = { items: rows };
+      } else {
+        assert.deepEqual(Object.keys(request), ["sessionIds"]);
+        assert.equal(request.sessionIds.length, 1);
+        value = { items: rows.filter(item => request.sessionIds.includes(item?.sessionId)) };
+      }
     } else if (body.method === "workspace/create") {
       assert.deepEqual(Object.keys(request), ["path"]);
       const workspaceId = `workspace-${workspaces.size + 1}`;
@@ -92,7 +101,7 @@ function installDshRpcStub(rows: SessionRow[], response?: (body: RpcRequest) => 
       assert.ok(Array.isArray(request.content));
       value = { accepted: true };
     } else throw new Error(`Unexpected RPC: ${body.method}`);
-    const result = response?.(body) ?? { ok: true, value };
+    const result = (await response?.(body, init?.signal)) ?? { ok: true, value };
     return new Response(JSON.stringify({ rpcId: body.rpcId, result }), { status: 200 });
   }) as typeof fetch;
   return { requests, restore() {
@@ -113,9 +122,53 @@ test("complete owner list: filter and paginate locally beyond 50/100; read exact
     assert.equal(result[0]?.title, "Agent 20");
     assert.equal(stub.requests.length, 1);
     assert.equal((await readDshSession(id(230), fixtureBaseUrl)).id, id(230));
+    assert.deepEqual(stub.requests[1]?.payload.args, { _request: { sessionIds: [id(230)] } });
     const resolved = await resolveDshSession({ sessionId: id(220), title: "changed", cwd: "C:\\work\\example", createIfMissing: true, baseUrl: fixtureBaseUrl });
     assert.equal(resolved.kind, "id");
+    assert.deepEqual(stub.requests[2]?.payload.args, { _request: { sessionIds: [id(220)] } });
     assert.ok(stub.requests.every(request => request.method === "session/list"));
+  } finally { stub.restore(); }
+});
+
+test("cancelled owner metadata read sends no prompt and leaves positive non-dispatch evidence", async () => {
+  const cwd = process.cwd();
+  const controller = new AbortController();
+  const stub = installDshRpcStub([{ ...row(1), cwd }], async (body, signal) => {
+    if (body.method !== "session/list") return undefined;
+    assert.ok(signal);
+    await new Promise<never>((_resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      controller.abort(new Error("request cancelled while checking owner"));
+    });
+  });
+  const delivery = {
+    target: { sessionId: id(1) },
+    deliveryId: id(3),
+    executionOptions: { cwd },
+    prompt: "never send this prompt"
+  } as NativeOwnerDelivery;
+  try {
+    await assert.rejects(executeEndpointOnOwner(delivery, { dshBaseUrl: fixtureBaseUrl }, () => {}, controller.signal), EndpointDeliveryNotSentError);
+    assert.deepEqual(stub.requests.map(request => request.payload.args), [{ _request: { sessionIds: [id(1)] } }]);
+  } finally { stub.restore(); }
+});
+
+test("exact reads reject missing IDs without fetching the full catalog", async () => {
+  const stub = installDshRpcStub([row(1)]);
+  try {
+    await assert.rejects(readDshSession(id(2), fixtureBaseUrl), DshSessionNotFoundError);
+    assert.equal(stub.requests.length, 1);
+    assert.deepEqual(stub.requests[0]?.payload.args, { _request: { sessionIds: [id(2)] } });
+  } finally { stub.restore(); }
+});
+
+test("exact reads match by ID when an older owner returns unrelated rows", async () => {
+  const rows = [row(1), row(2)];
+  const stub = installDshRpcStub(rows, () => ({ ok: true, value: { items: rows } }));
+  try {
+    assert.equal((await readDshSession(id(2), fixtureBaseUrl)).id, id(2));
+    await assert.rejects(readDshSession(id(3), fixtureBaseUrl), DshSessionNotFoundError);
+    assert.equal(stub.requests.length, 2);
   } finally { stub.restore(); }
 });
 
@@ -300,7 +353,10 @@ test("DSH isolates invalid directory rows and optional timestamps without losing
     assert.equal(invalidTime.updatedAt, undefined);
     assert.ok(invalidTime.warnings?.length);
     assert.equal(JSON.stringify(rows), original, "reading does not repair or rewrite the owner's raw records");
-    assert.ok(stub.requests.every(request => request.method !== "session/list" || JSON.stringify(request.payload.args) === '{"_request":{}}'), "this RPC returns the full catalog, so pagination advances over the normalized local directory, never a truncated remote page");
+    assert.deepEqual(stub.requests.slice(0, 4).map(request => request.payload.args), Array.from({ length: 4 }, () => ({ _request: {} })));
+    assert.deepEqual(stub.requests.slice(4).map(request => request.payload.args), [
+      { _request: { sessionIds: [id(3)] } }, { _request: { sessionIds: [id(2)] } }
+    ]);
   } finally { stub.restore(); }
 });
 

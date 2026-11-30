@@ -149,7 +149,7 @@ class MobileCallInstrumentation : Instrumentation() {
         }
         finish(code, result)
     }
-    private class Fixture : AutoCloseable {
+    internal class Fixture(private val primaryRouteId: String = "route-a") : AutoCloseable {
         private val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         private val workers = Executors.newCachedThreadPool()
         val base = "http://127.0.0.1:${server.localPort}"
@@ -179,7 +179,8 @@ class MobileCallInstrumentation : Instrumentation() {
                         } else {
                             var status = "200 OK"
                             val response = if (path.startsWith("/api/rabilink/mobile/routes")) catalog()
-                            else if (path.startsWith("/api/rabilink/devices/input")) {
+                            else if (path == "/api/rabilink/mobile/state") """{"code":0,"data":{"workers":[{"id":"fixture-pc","name":"Test Computer","online":true,"capabilities":["webgui"]}]}}"""
+                            else if (path.startsWith("/api/rabilink/devices/input") || path == "/api/rabilink/devices/question-answer") {
                                 val input = JSONObject(String(body, Charsets.UTF_8)); inputAttempts.add(input)
                                 if (rejectInputs) { status = "503 Service Unavailable"; """{"code":-1,"message":"fixture temporarily unavailable"}""" }
                                 else { inputs.add(input); """{"code":0,"eventId":"fixture-task-${inputs.size}"}""" }
@@ -194,7 +195,7 @@ class MobileCallInstrumentation : Instrumentation() {
             }
         }
         private fun catalog(): String = """{"code":0,"data":{"routes":[
-            {"id":"route-a","name":"Route A","routeName":"Route A","enabled":true,"running":true,"agentRoleId":"test-persona","personaDisplayName":"Test Persona","messageAdapters":["rabilink"],"chatAvailable":true,"ownerWorkerId":"fixture-pc","ownerComputerName":"Test Computer","voiceCallProtocol":1},
+            {"id":"$primaryRouteId","name":"Route A","routeName":"Route A","enabled":true,"running":true,"agentRoleId":"test-persona","personaDisplayName":"Test Persona","messageAdapters":["rabilink"],"chatAvailable":true,"ownerWorkerId":"fixture-pc","ownerComputerName":"Test Computer","voiceCallProtocol":1},
             {"id":"route-b","name":"Route B","routeName":"Route B","enabled":true,"running":true,"agentRoleId":"test-persona","personaDisplayName":"Test Persona","messageAdapters":["rabilink"],"chatAvailable":true,"ownerWorkerId":"fixture-pc","ownerComputerName":"Test Computer","voiceCallProtocol":1},
             {"id":"profile","isPersonaOnly":true,"enabled":true,"messageAdapters":["rabilink"],"personaDisplayName":"Setup Row"}
         ]}}"""

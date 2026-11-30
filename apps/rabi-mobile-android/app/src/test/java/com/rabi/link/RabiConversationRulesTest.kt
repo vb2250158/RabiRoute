@@ -6,6 +6,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RabiConversationRulesTest {
+    @Test fun deliveryLabelsFollowConfirmedStagesAndNeverRegress() {
+        assertEquals("发送中", RabiConversationRules.deliveryStateLabel("queued"))
+        assertEquals("发送中", RabiConversationRules.deliveryStateLabel("sending"))
+        assertEquals("主机已接收", RabiConversationRules.deliveryStateLabel("host_received"))
+        assertEquals("已送达", RabiConversationRules.deliveryStateLabel("delivered"))
+        assertEquals("送达待确认", RabiConversationRules.deliveryStateLabel("sent"))
+        assertTrue(RabiConversationRules.canUpdateDeliveryState("host_received", "delivered"))
+        assertFalse(RabiConversationRules.canUpdateDeliveryState("host_received", "unconfirmed"))
+        assertFalse(RabiConversationRules.canUpdateDeliveryState("delivered", "host_received"))
+    }
+
     @Test fun lastActivityUsesSavedAndLocalMessagesForTheSameRoleOnTheSamePc() {
         fun route(id: String, owner: String, source: String = "", saved: Long = 0L) = com.rabiroute.sdk.RabiRouteInfo(
             id = id, name = id, configName = "", routeName = id, enabled = true, running = true,
@@ -101,24 +112,32 @@ class RabiConversationRulesTest {
         assertFalse(RabiConversationRules.shouldRefreshAvatar("", "YeYu"))
     }
 
-    @Test fun adapterSummaryKeepsIndependentEntryStateVisible() {
-        val states = listOf(
-            RabiAdapterPresentation("napcat", "QQ", "connected", "已连接"),
-            RabiAdapterPresentation("weixin", "个人微信", "login_required", "未登录"),
-            RabiAdapterPresentation("rabilink", "手机消息", "ready", "已就绪"),
+    @Test fun chatHeaderUsesComputerPresenceAndBoundAgentActivity() {
+        val route = com.rabiroute.sdk.RabiRouteInfo(
+            "route-a", "", "", "", false, false, "role-a", "", emptyList(), emptyList(),
+            "", "", false, "", org.json.JSONObject()
+                .put("ownerWorkerId", "route-pc").put("ownerComputerName", "路由电脑")
         )
-        assertEquals("QQ 已连接 · 个人微信 未登录 · 手机消息 已就绪", RabiConversationRules.adapterStatusSummary(states))
-        assertEquals("QQ 已连接 · 个人微信 未登录 · 手机消息 已就绪", RabiConversationRules.routeStatus(true, true, states))
-        assertTrue(RabiConversationRules.adapterStatusNeedsAttention(states))
-    }
-
-    @Test fun missingChatConfigurationIsNotPresentedAsASystemFailure() {
-        assertEquals("聊天入口尚未配置", RabiConversationRules.routeStatus(false, false, emptyList()))
-        assertEquals(
-            "手机聊天已配置 · 等待 Rabi PC 启动",
-            RabiConversationRules.routeStatus(true, false, listOf(
-                RabiAdapterPresentation("rabilink", "手机消息", "stopped", "等待 Rabi PC 启动"),
-            )),
+        val pc = com.rabiroute.sdk.RabiLinkPc("route-pc", "", "开发电脑", "", "", true, "", org.json.JSONObject())
+        val computers = mapOf(pc.id to pc)
+        assertEquals("在线 · 开发电脑 · 工作中", RabiConversationRules.personaStatus(route, computers, "working"))
+        assertEquals("在线 · 开发电脑 · 空闲", RabiConversationRules.personaStatus(route, computers, "idle"))
+        assertEquals("离线 · 开发电脑 · 离线时无法查询",
+            RabiConversationRules.personaStatus(route, mapOf(pc.id to pc.copy(online = false)), "working"))
+        assertEquals("在线状态未知 · 路由电脑 · 电脑状态暂不可读",
+            RabiConversationRules.personaStatus(route, emptyMap(), "working"))
+        val failureLabels = mapOf(
+            "unconfigured" to "主人格会话未配置",
+            "session_missing" to "主人格会话找不到",
+            "agent_unreachable" to "Agent 无法连接",
+            "timeout" to "查询工作状态超时",
+            "manager_upgrade" to "电脑端需更新",
         )
+        for ((status, label) in failureLabels) {
+            assertEquals("在线 · 开发电脑 · $label", RabiConversationRules.personaStatus(route, computers, status))
+        }
+        route.rawJson.put("personaSourceWorkerId", "source-pc")
+        assertEquals("在线 · 来源电脑 · 工作中", RabiConversationRules.personaStatus(route,
+            computers + ("source-pc" to pc.copy(id = "source-pc", name = "来源电脑")), "working"))
     }
 }

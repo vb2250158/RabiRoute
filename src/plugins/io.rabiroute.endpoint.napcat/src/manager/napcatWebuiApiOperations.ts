@@ -1,5 +1,5 @@
 import { createHash, X509Certificate } from "node:crypto";
-import { compileApiContract, type ApiOperationContract, type ApiOperationDefinition, type ApiOperationInput, type ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
+import { compilePluginDataSchema, type ApiOperationContract, type ApiOperationDefinition, type ApiOperationInput, type ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 import { qqReadSettings } from "@rabiroute/host-api/shared/qqReadSettings";
 import { napcatWebuiApiReadRoutes } from "./napcatWebuiApiRoutes.js";
 import { boundedBytes } from "./qqMessageMedia.js";
@@ -247,7 +247,7 @@ function projectStatus(value: unknown): Row {
     usage: strings(row(cpu.usage), ["system", "qq"], 256) }, memory: { ...strings(memory, ["total"], 256), usage: strings(row(memory.usage), ["system", "qq"], 256) } };
 }
 
-function contractFor(spec: ReadSpec): ApiOperationContract {
+function contractFor(spec: ReadSpec) {
   return { operationId: `agent.qq.webui.${spec.id}`, contractVersion: "1.0.0", method: "POST", pathTemplate: `/api/agent/qq/webui/${spec.id}`,
     description: `${spec.title}. Fixed NapCat 4.18.4 ${spec.method} ${spec.upstreamPath}; results contain reviewed fields or content summaries.`,
     exposure: "public", transport: "http", request: { path: empty, query: empty, headers: { type: "object" }, deadlineMs: qqReadSettings.readTimeoutMs,
@@ -257,17 +257,22 @@ function contractFor(spec: ReadSpec): ApiOperationContract {
       default: { mediaType: "application/json", schema: object({ code: { const: -1 }, errorCode: shortText }, ["code", "errorCode"]) } },
     effects: { mode: "read", description: "Verify the exact configured QQ account and original WebUI session. SSE reads return bounded samples and release their reader." },
     recovery: { strategy: "read", description: "Repeat the same read after resolving its original binding or authentication error." },
-    validators: [{ id: "napcat.webui.fixed-contract", description: "Fixed method/path, closed parameters, bounded result and original WebUI credential owner." }] };
+    validators: [{ id: "napcat.webui.fixed-contract", description: "Fixed method/path, closed parameters, bounded result and original WebUI credential owner." }] } satisfies ApiOperationContract;
 }
 
 export function createNapcatWebuiApiOperations(context: NapcatWebuiApiContext): readonly ApiOperationDefinition[] {
-  return napcatWebuiApiReadSpecs.map(spec => {
+  return [...iterateNapcatWebuiApiOperations(context)];
+}
+
+export function* iterateNapcatWebuiApiOperations(context: NapcatWebuiApiContext): IterableIterator<ApiOperationDefinition> {
+  for (const spec of napcatWebuiApiReadSpecs) {
     const contract = contractFor(spec);
-    const compiled = compileApiContract({ contract });
-    return { contract, discovery: { title: spec.title, category: { id: "qq-webui", title: "QQ / NapCat management reads" }, relatedOperations: spec.relatedOperations },
+    const validateBody = compilePluginDataSchema(contract.request.body.schema);
+    const validateResponse = compilePluginDataSchema(contract.responses["200"].schema);
+    yield { contract, discovery: { title: spec.title, category: { id: "qq-webui", title: "QQ / NapCat management reads" }, relatedOperations: spec.relatedOperations },
       handler: async (input: ApiOperationInput) => {
         try {
-          if (input.url.pathname !== contract.pathTemplate || input.url.search || Object.keys(input.query ?? {}).length || Object.keys(input.path ?? {}).length || !compiled.bodyValidator?.(input.body)) {
+          if (input.url.pathname !== contract.pathTemplate || input.url.search || Object.keys(input.query ?? {}).length || Object.keys(input.path ?? {}).length || !validateBody(input.body)) {
             throw new NapcatApiError(400, "QQ_WEBUI_PARAMETERS_INVALID");
           }
           const body = input.body as { routeId: string; instanceId: string; params: Params };
@@ -293,9 +298,9 @@ export function createNapcatWebuiApiOperations(context: NapcatWebuiApiContext): 
           }
           selection.assertCurrent(); session.assertCurrent();
           const result = { code: 0, data };
-          if (!compiled.responseValidators.get("200")?.[0]?.body?.(result)) throw new NapcatApiError(503, "QQ_WEBUI_RESPONSE_INVALID");
+          if (!validateResponse(result)) throw new NapcatApiError(503, "QQ_WEBUI_RESPONSE_INVALID");
           return { status: 200, body: result, headers: { "cache-control": "private, no-store" } };
         } catch (error) { return napcatApiFailure(error); }
       } };
-  });
+  }
 }

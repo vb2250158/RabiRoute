@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { MessageHistoryChannelCatalog } from '@shared/personaHistoryChannels';
-import { historyChannels } from '../../../../../ribiwebgui/src/personaHistoryChannels';
+import { deviceControlHistoryChannelId, historyChannels } from '../../../../../ribiwebgui/src/personaHistoryChannels';
 import { messageEndpointCatalog } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog';
 import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogStore';
 import { usePersonaService } from '../persona/personaServiceClient';
@@ -15,6 +15,7 @@ import NapcatConversationHistory from './NapcatConversationHistory.vue';
 import PersonaAgentSessions from './PersonaAgentSessions.vue';
 import PersonaSearchTestDialog from './PersonaSearchTestDialog.vue';
 import PersonaRoleTimeline from './PersonaRoleTimeline.vue';
+import PersonaDeviceControlHistory from './PersonaDeviceControlHistory.vue';
 
 const props = defineProps<{ roleId: string; version: number; messageVersion: number; catalogVersion: number; captureVersion: number }>();
 const { fetch, deviceId } = usePersonaService(), { t } = useI18n();
@@ -87,7 +88,9 @@ onBeforeUnmount(() => { request?.abort(); });
   <div class="persona-message-history">
     <div class="history-channel-header">
       <v-tabs :model-value="recordingOpen ? null : selected" :mandatory="recordingOpen ? false : 'force'" @update:model-value="value => { if (typeof value === 'string') selectChannel(value); }" color="secondary" show-arrows class="history-channel-tabs" :aria-label="t('消息渠道')">
-        <v-tab v-for="channel in channels" :key="channel.id" :value="channel.id" :prepend-icon="channel.icon">{{ t(channel.label) }}</v-tab>
+        <v-tab v-for="channel in channels" :key="channel.id" :value="channel.id" :prepend-icon="channel.icon">
+          <span v-if="channel.emoji" class="me-2" aria-hidden="true">{{ channel.emoji }}</span>{{ t(channel.label) }}
+        </v-tab>
       </v-tabs>
       <div class="history-channel-toolbar">
         <v-btn variant="text" prepend-icon="mdi-magnify" :aria-label="t('搜索接口测试')" :title="t('搜索接口测试')" @click="searchTestOpen = true">
@@ -111,6 +114,7 @@ onBeforeUnmount(() => { request?.abort(); });
     <template v-for="channel in channels" :key="channel.id">
       <div v-if="visited.has(channel.id)" v-show="!recordingOpen && selected === channel.id" class="history-channel-panel" :data-history-channel="channel.id" role="tabpanel" :aria-label="t(channel.label)">
         <PersonaAgentSessions v-if="channel.agentSessions" :role-id="roleId" :active="!recordingOpen && selected === channel.id" />
+        <PersonaDeviceControlHistory v-else-if="channel.id === deviceControlHistoryChannelId && !recordingOpen && selected === channel.id" :version="version" />
         <PersonaTaskHistory v-else-if="channel.category" :role-id="roleId" :version="version" :active="!recordingOpen && selected === channel.id" :category="channel.category" />
         <NapcatConversationHistory v-else-if="channel.adapter==='napcat'" :role-id="roleId" :version="catalogVersion" :active="!recordingOpen && selected === channel.id" :routes="catalog.qqRoutes??[]" :message-version="messageVersion" />
         <EndpointConversationHistory v-else-if="channel.adapter" :role-id="roleId" :adapter="channel.adapter" :title="channel.label" :version="catalogVersion" :message-version="messageVersion" :active="!recordingOpen && selected === channel.id" />

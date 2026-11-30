@@ -35,7 +35,6 @@ test("built-in Web commands use the trusted registration API", () => {
   assert.deepEqual(registeredWebCommands().map(command => [command.instanceId, command.pluginId, command.handlerId]), [
     ["manager:core", "io.rabiroute.manager.core", "web.save-page"],
     ["manager:route-control", "io.rabiroute.manager.route-control", "web.create-role"],
-    ["manager:route-control", "io.rabiroute.manager.route-control", "web.add-route"],
     ["manager:route-control", "io.rabiroute.manager.route-control", "web.open-manager-config"]
   ]);
 });
@@ -80,16 +79,19 @@ test("trusted command registration rejects duplicate handlers", () => {
   }), /already registered/);
 });
 
-test("new and legacy Route Control packages show Add Route only in the routes area", () => {
-  const commands = resolveWebCommandCatalog([contribution("web.add-route", {
+test("an older Route Control package cannot expose Add Route", () => {
+  const owner = {
     instanceId: "manager:route-control",
-    pluginId: "io.rabiroute.manager.route-control",
-    slot: "topbar-primary",
-    icon: "mdi-plus"
-  })]);
-  assert.equal(commands[0]?.routeRoot, "/routes");
-  for (const catalog of [commands, commands.map(command => ({ ...command, routeRoot: undefined }))]) {
-    assert.deepEqual(webCommandsInSlot(catalog, "topbar-primary", "/routes/main"), catalog);
-    assert.deepEqual(webCommandsInSlot(catalog, "topbar-primary", "/settings"), []);
+    pluginId: "io.rabiroute.manager.route-control"
+  };
+  const dispose = registerTrustedWebCommand({
+    ...owner, handlerId: "web.add-route", allowedSlots: ["topbar-primary"], allowedIcons: ["mdi-plus"], execute() {}
+  });
+  try {
+    assert.deepEqual(resolveWebCommandCatalog([contribution("web.add-route", {
+      ...owner, slot: "topbar-primary", icon: "mdi-plus"
+    })]), []);
+  } finally {
+    dispose();
   }
 });

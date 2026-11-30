@@ -1,4 +1,4 @@
-import { compileApiContract, type ApiOperationContract, type ApiOperationDefinition, type ApiOperationInput, type ApiOperationResult, type ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
+import { compileApiContract, compilePluginDataSchema, type ApiOperationContract, type ApiOperationDefinition, type ApiOperationInput, type ApiOperationResult, type ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 import { executeDurableDelivery } from "@rabiroute/host-api/manager/durableDeliveryIdempotency";
 import { qqReadSettings } from "@rabiroute/host-api/shared/qqReadSettings";
 import { prepareNapcatApiAttachmentParams, type NapcatApiAttachmentInput } from "./napcatApiAttachments.js";
@@ -108,7 +108,7 @@ export function projectNapcatApiResponse(schema: ApiSchema, value: unknown, nati
   return value;
 }
 
-function contractFor(descriptor: NapcatApiDescriptor): ApiOperationContract {
+function contractFor(descriptor: NapcatApiDescriptor) {
   return {
     operationId: `agent.qq.onebot.${descriptor.action}`, aliases: descriptor.aliases.map(alias => `agent.qq.onebot.${alias}`),
     contractVersion: "1.0.0", method: "POST", pathTemplate: `/api/agent/qq/onebot/${descriptor.action}`,
@@ -133,7 +133,7 @@ function contractFor(descriptor: NapcatApiDescriptor): ApiOperationContract {
       description: "Retain original deliveryId and binding. An uncertain provider operation is not automatically repeated. Standard async/rate-limit names identify the canonical operation; their native acceptance does not establish completion." },
     validators: [{ id: "napcat.static-contract", description: "Static versioned action and parameter contract; caller-supplied action, URL, credential, or additional parameters are rejected before upstream." },
       { id: "napcat.account-binding", description: "Existing connection authorization, exact Route/instance, configured QQ and actual get_login_info match are rechecked across awaits." }]
-  };
+  } satisfies ApiOperationContract;
 }
 
 function ensureDescriptor(descriptor: NapcatApiDescriptor): void {
@@ -157,16 +157,24 @@ function bodyOf(input: ApiOperationInput) {
 /** Fixed operation registration retains the original HTTP/parser and owner lifetimes. */
 export function createNapcatApiOperations(context: NapcatApiOperationsContext,
   descriptors: readonly NapcatApiDescriptor[]): readonly ApiOperationDefinition[] {
+  return [...iterateNapcatApiOperations(context, descriptors)];
+}
+
+export function* iterateNapcatApiOperations(context: NapcatApiOperationsContext,
+  descriptors: readonly NapcatApiDescriptor[]): IterableIterator<ApiOperationDefinition> {
   const known = new Set(descriptors.map(item => item.action));
   if (known.size !== descriptors.length) throw new Error("Duplicate static NapCat action.");
-  return descriptors.map(descriptor => {
+  for (const descriptor of descriptors) {
     ensureDescriptor(descriptor);
     const contract = contractFor(descriptor);
-    const compiled = compileApiContract({ contract });
+    // In-process callers still receive validation. The registry compiles the
+    // full HTTP contract and reuses these same schema validators.
+    const validateBody = compilePluginDataSchema(contract.request.body.schema);
+    const validateResponse = compilePluginDataSchema(contract.responses["200"].schema);
     const nativeSchema = descriptor.nativeResponse ?? descriptor.response;
     const execute = async (input: ApiOperationInput): Promise<ApiOperationResult> => {
       try {
-        if (!compiled.bodyValidator?.(input.body)) throw new NapcatApiError(400, "QQ_API_PARAMETERS_INVALID");
+        if (!validateBody(input.body)) throw new NapcatApiError(400, "QQ_API_PARAMETERS_INVALID");
         const body = bodyOf(input);
         if (descriptor.mode !== "read" && context.readOnly()) throw new NapcatApiError(403, "QQ_API_READ_ONLY");
         if (descriptor.mode === "managed") {
@@ -212,8 +220,7 @@ export function createNapcatApiOperations(context: NapcatApiOperationsContext,
             ? projectNapcatApiResultProfile(descriptor.resultProfile, data ?? null, body.params as Record<string, unknown>) : data ?? null;
           const projected = projectNapcatApiResponse(descriptor.response, profiled, descriptor.resultProfile ? descriptor.response : nativeSchema);
           const result = { status: 200, body: { code: 0, data: projected } };
-          const validator = compiled.responseValidators.get("200")?.[0]?.body;
-          if (!validator?.(result.body)) throw new NapcatApiError(503, "QQ_API_RESPONSE_CONTRACT_MISMATCH");
+          if (!validateResponse(result.body)) throw new NapcatApiError(503, "QQ_API_RESPONSE_CONTRACT_MISMATCH");
           return projected;
         };
         try {
@@ -242,8 +249,8 @@ export function createNapcatApiOperations(context: NapcatApiOperationsContext,
         } finally { clearTimeout(timeout); input.signal?.removeEventListener("abort", abort); }
       } catch (error) { return napcatApiFailure(error); }
     };
-    return { contract, discovery: { title: descriptor.title, summary: descriptor.description,
+    yield { contract, discovery: { title: descriptor.title, summary: descriptor.description,
       keywords: ["NapCat", "OneBot", descriptor.action, descriptor.mode], category: { id: "qq-onebot", title: "QQ / NapCat" },
       relatedOperations: descriptor.relatedOperations }, handler: execute };
-  });
+  }
 }

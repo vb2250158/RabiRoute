@@ -10,6 +10,7 @@ import test from "node:test";
 import { promisify } from "node:util";
 import { execFile } from "node:child_process";
 import { ComputerService } from "../lib/computer-service.mjs";
+import { ComputerControlService } from "../lib/computer-control-service.mjs";
 import { RecordingStorage } from "../lib/screen-recording-storage.mjs";
 import { ScreenRecording } from "../lib/screen-recording.mjs";
 
@@ -100,7 +101,80 @@ test("cache expiry starts at completion and permanently saved or protected clips
   assert.equal((await storage.read(ids[2])).state, "expired");
 });
 
-test("records an owned Windows test window into an RGB FFV1 video", {
+test("quota evicts the oldest cached clips and zero disables quota eviction", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-recording-quota-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const policy = { cacheMaxGiB: 0, retentionDays: 0, maxDurationMinutes: 60 };
+  const storage = new RecordingStorage(root, () => policy, Date.now);
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  const gib = 1024 ** 3;
+  for (const [index, recordingId] of ids.entries()) {
+    const folder = path.join(root, recordingId);
+    await fs.mkdir(folder);
+    await fs.writeFile(path.join(folder, "segment-1-track-1.mp4"), Buffer.alloc(12));
+    await storage.write({ recordingId, finishedAt: index + 1, state: "completed", files: [] });
+  }
+  assert.equal((await storage.inventory([], true, gib)).cacheBytes, 36);
+  policy.cacheMaxGiB = 1;
+  assert.equal((await storage.inventory([ids[1]], true, gib - 24)).cacheBytes, 24);
+  assert.equal((await storage.read(ids[0])).state, "expired");
+  assert.equal((await storage.read(ids[1])).state, "completed");
+  assert.equal((await storage.read(ids[2])).state, "completed");
+});
+
+test("a burst of operations shares a ready MP4 recording and publishes the original replay", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-control-replay-"));
+  let starts = 0;
+  const recorder = new ScreenRecording({ root, authorize() {},
+    openCapture: (_exe, _window, file, _fps, _duration, _capture, _bytes, automatic) => {
+      assert.equal(automatic, true);
+      starts++;
+      let finish;
+      const done = new Promise(resolve => { finish = resolve; });
+      return { ready: Promise.resolve(true), done, async stop() {
+        await fs.writeFile(file, "mp4 fixture");
+        finish({});
+        return done;
+      } };
+    } });
+  t.after(async () => { await recorder.close(); await fs.rm(root, { recursive: true, force: true }); });
+  const [first, second] = await Promise.all([
+    recorder.startForOperation({ action: "input.perform" }, "fixture"),
+    recorder.startForOperation({ action: "input.gamepad" }, "fixture")
+  ]);
+  assert.equal(starts, 1);
+  assert.equal(first.evidence.coverage, "recording");
+  assert.equal(second.evidence.recordingId, first.evidence.recordingId);
+  first.release();
+  second.release();
+  const replay = await waitFor(() => recorder.execute({ action: "recording.status", recordingId: first.evidence.recordingId }),
+    receipt => receipt.state === "completed");
+  assert.equal(replay.files[0].mimeType, "video/mp4");
+});
+
+test("recording failure preserves the input result and operation data across restart", async t => {
+  const receiptRoot = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-control-receipt-"));
+  t.after(() => fs.rm(receiptRoot, { recursive: true, force: true }));
+  let executions = 0;
+  const native = { async request(action) {
+    assert.equal(action, "input.background");
+    executions++;
+    return { state: "posted", completedActions: 1 };
+  } };
+  const control = new ComputerControlService({ native, receiptRoot, startRecording: async () => { throw new Error("no recorder"); } });
+  const input = { action: "input.background", requestId: randomUUID(), windowId: "a1", pid: 42, actions: [{ type: "text", text: "fixture" }] };
+  const result = await control.execute(input);
+  assert.equal(result.state, "posted");
+  assert.equal(result.recording.coverage, "unavailable");
+  assert.deepEqual(await control.execute(input), result);
+  assert.equal(executions, 1);
+  const restarted = new ComputerControlService({ native, receiptRoot });
+  const receipt = await restarted.execute({ action: "input.status", requestId: input.requestId });
+  assert.deepEqual(receipt.operationData, input);
+  assert.deepEqual(receipt.recording, result.recording);
+});
+
+test("records and replays input on an owned Windows test window", {
   skip: process.platform !== "win32" || !process.env.RABI_TEST_SCREEN_RECORDING, timeout: 30000
 }, async t => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-window-video-test-"));
@@ -109,6 +183,8 @@ test("records an owned Windows test window into an RGB FFV1 video", {
     "$form = New-Object System.Windows.Forms.Form",
     "$form.Text = 'Rabi Recording Test Fixture'",
     "$form.ShowInTaskbar = $false",
+    "$form.StartPosition = 'Manual'",
+    "$form.Location = New-Object System.Drawing.Point(30000,30000)",
     "$form.ClientSize = New-Object System.Drawing.Size(320,200)",
     "$form.BackColor = [System.Drawing.Color]::CornflowerBlue",
     "$form.Add_Shown({ [Console]::WriteLine(('READY:{0:x}' -f $form.Handle.ToInt64())); [Console]::Out.Flush() })",
@@ -148,4 +224,13 @@ test("records an owned Windows test window into an RGB FFV1 video", {
   const clipProbe = await exec("ffprobe.exe", ["-v", "error", "-show_entries", "format=duration", "-of", "json", clip.files[0].path], { windowsHide: true });
   const seconds = Number(JSON.parse(clipProbe.stdout).format.duration);
   assert.ok(seconds > 0.7 && seconds < 1.2, seconds);
+  const input = { ...window, action: "input.background", requestId: randomUUID(), actions: [{ type: "text", text: "recording fixture" }] };
+  const operated = await service.execute(input);
+  assert.ok(operated.recording.recordingId);
+  const automatic = await waitFor(() => service.execute({ action: "recording.status", recordingId: operated.recording.recordingId }),
+    result => ["completed", "failed", "cancelled"].includes(result.state));
+  assert.equal(automatic.state, "completed", automatic.error);
+  assert.equal(automatic.files[0].mimeType, "video/mp4");
+  const rendered = await exec("ffprobe.exe", ["-v", "error", "-show_streams", "-of", "json", automatic.files[0].path], { windowsHide: true });
+  assert.equal(JSON.parse(rendered.stdout).streams[0].codec_name, "h264");
 });

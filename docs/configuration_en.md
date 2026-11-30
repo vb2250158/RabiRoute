@@ -269,6 +269,8 @@ A persona may bind an outbound language style in `personaConfig.json`:
 
 The URL may reference a Skill directory, `SKILL.md`, or `references/style-data.json`. `/api/agent/send` defaults to `styleValidation=1`. A failed check stops before Outbox and returns reasons. After confirming the wording is intentional, the Agent may retry the same `deliveryId` with `styleValidation=0`.
 
+Open Role configuration → Expression and voice → Language style to see the saved target language and outbound checks. When the source is a Skill in this role's catalog, the page also shows its summary and full writing guidance.
+
 Default delivery prompts keep only required actions, boundaries, and API fields. Full procedures belong in documentation or Skills; persona templates add only persona-, endpoint-, or schedule-specific differences.
 
 NapCat credentials and Tencent security verification never belong in RabiRoute configuration. **Auto login when Rabi starts** is enabled by default for the NapCat bound to each Route. After the Manager begins listening, it asynchronously starts the bound instance, uses an existing quick-login account, and repairs OneBot endpoints without waiting for completion. **Start and manage login** runs the same flow on demand and exposes quick, password, and QR login in the Route card. A password is used for one request only, hashed by Manager, and then discarded; human verification remains explicit in the card.

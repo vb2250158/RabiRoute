@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Collections;
@@ -112,7 +113,8 @@ public static class RabiComputer {
     static int presentationRevision; static int lastPhysicalX=int.MinValue,lastPhysicalY=int.MinValue; static uint exitKey; static bool physicalExitPending; static Thread trackingWorker;
     // Owned by the presentation thread. Entries use the original native request lifecycle.
     class DesktopActivity {
-        public string id,owner,label,phase,mode,windowTitle;
+        public string id,owner,label,phase,mode,windowTitle,agentIcon,presentationId;
+        public int presentationVersion;
         public Dictionary<string,object> request,source;
         public long expires;
         public int order;
@@ -128,6 +130,9 @@ public static class RabiComputer {
         public string revision;
     }
     static int activityOrder;
+    // Owned by the UI thread. A result can arrive before a detached row is first painted.
+    class AgentPresentation { public string label,icon;public long expires; }
+    static readonly Dictionary<string,AgentPresentation> agentPresentations=new Dictionary<string,AgentPresentation>();
     class Frame : IDisposable { public string id;public Bitmap bitmap;public Rectangle bounds;public Dictionary<string,object> source;public DateTime created;public bool shared;public Dictionary<string,Size> imageItems=new Dictionary<string,Size>(); public void Dispose(){if(!shared)bitmap.Dispose();} }
     class Tracking { public string id,layerId,sourceKey;public int version,targetCount;public long created=Stopwatch.GetTimestamp();public double lastCostMs;public object engine;public MethodInfo step;public Dictionary<string,object> request,status;public volatile bool stopped;public volatile bool inFlight;public volatile bool initialized;public bool finalized;public string stopReason;public Dictionary<string,object> pendingSettings;public DateTime? expires;public double rate;public long due; }
     static object Get(Dictionary<string,object> value,string key,object fallback=null){object result;return value!=null&&value.TryGetValue(key,out result)?result:fallback;}
@@ -142,7 +147,60 @@ public static class RabiComputer {
     static Dictionary<string,object> Bounds(Rectangle area){return new Dictionary<string,object>{{"x",area.X},{"y",area.Y},{"width",area.Width},{"height",area.Height}};}
     static void UI(Action action){if(ui==null)throw new InvalidOperationException("Desktop presentation is not ready.");ui.Send(_=>action(),null);}
     static void Redraw(){if(ui!=null)ui.Post(_=>{overlay.Invalidate();bar.RefreshStatus();PublishPresentation();},null);}
-    static void PublishPresentation(){Event("presentation",new{phase=presentationPhase,requestId=presentationRequestId,returnState=presentationReturnState,stopAction=presentationStopAction,sourceDisplay=presentationDisplay,observedRegion=presentationRegion,presentationSettings=Obj(Get(settings,"presentation")),revision=++presentationRevision,controlSessionId=session,source=bar.Source,observerLabel=observerLabel,remainingMs=Remaining(),pointer=pointerVisible?new{x=pointer.X,y=pointer.Y}:null,activities=AdditionalActivities(),pointers=PresentationPointers(),windowPointers=WindowPointers(),exitShortcut=Str(Obj(Get(settings,"control")),"exitShortcut","Ctrl+Alt+Esc"),countdownSeconds=countdown,layers=layers.Values});}
+    static void PublishPresentation(){Event("presentation",new{phase=presentationPhase,requestId=presentationRequestId,returnState=presentationReturnState,stopAction=presentationStopAction,renderer=externalQt?"qt":"native",controlRenderer=nativeBarMode?"native":"qt",sourceDisplay=presentationDisplay,observedRegion=presentationRegion,presentationSettings=Obj(Get(settings,"presentation")),revision=++presentationRevision,controlSessionId=session,source=bar.Source,observerLabel=observerLabel,remainingMs=Remaining(),pointer=pointerVisible?new{x=pointer.X,y=pointer.Y}:null,activities=AdditionalActivities(),pointers=PresentationPointers(),windowPointers=WindowPointers(),exitShortcut=Str(Obj(Get(settings,"control")),"exitShortcut","Ctrl+Alt+Esc"),countdownSeconds=countdown,layers=layers.Values});}
+    static string CompactAgentIcon(string data){
+        if(String.IsNullOrEmpty(data))return null;
+        int separator=data.IndexOf(',');
+        if(separator<=0||data.Length>700000)return null;
+        if(data.StartsWith("data:image/svg+xml;base64,",StringComparison.Ordinal))return data.Length<=16000?data:null;
+        try{
+            using(var stream=new MemoryStream(Convert.FromBase64String(data.Substring(separator+1))))
+            using(var icon=Image.FromStream(stream))
+            using(var scaled=new Bitmap(32,32))
+            using(var output=new MemoryStream()){
+                using(var graphics=Graphics.FromImage(scaled)){
+                    graphics.Clear(Color.Transparent);
+                    graphics.InterpolationMode=System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    double scale=Math.Min(32.0/icon.Width,32.0/icon.Height);
+                    int width=Math.Max(1,(int)Math.Round(icon.Width*scale)),height=Math.Max(1,(int)Math.Round(icon.Height*scale));
+                    graphics.DrawImage(icon,(32-width)/2,(32-height)/2,width,height);
+                }
+                scaled.Save(output,ImageFormat.Png);
+                return "data:image/png;base64,"+Convert.ToBase64String(output.ToArray());
+            }
+        }catch(FormatException){return null;}catch(ArgumentException){return null;}catch(ExternalException){return null;}
+    }
+    static void ApplyAgentPresentation(Dictionary<string,object> source,AgentPresentation item){
+        source["label"]=item.label;
+        if(item.icon==null)source.Remove("agentIcon");else source["agentIcon"]=item.icon;
+    }
+    static void ApplyKnownAgentPresentation(Dictionary<string,object> source){
+        AgentPresentation pending;
+        if(agentPresentations.TryGetValue(Str(source,"presentationId"),out pending)&&pending.expires>Stopwatch.GetTimestamp())
+            ApplyAgentPresentation(source,pending);
+    }
+    static Dictionary<string,object> ControlSource(object value){
+        var source=Obj(value);
+        var icon=CompactAgentIcon(Str(source,"agentIcon"));
+        if(icon==null)source.Remove("agentIcon");else source["agentIcon"]=icon;
+        return source;
+    }
+    static void UpdateAgentPresentation(Dictionary<string,object> request){
+        string id=Str(request,"presentationId"),name=Str(request,"label");
+        if(String.IsNullOrWhiteSpace(id)||String.IsNullOrWhiteSpace(name))return;
+        var now=Stopwatch.GetTimestamp();
+        foreach(var key in agentPresentations.Where(entry=>entry.Value.expires<=now).Select(entry=>entry.Key).ToArray())agentPresentations.Remove(key);
+        if(agentPresentations.Count>=128&&!agentPresentations.ContainsKey(id))agentPresentations.Remove(agentPresentations.Keys.First());
+        var item=new AgentPresentation{label=name,icon=CompactAgentIcon(Str(request,"agentIcon")),expires=now+10*Stopwatch.Frequency};
+        agentPresentations[id]=item;
+        bool changed=false;
+        if(Str(bar.Source,"presentationId")==id){ApplyAgentPresentation(bar.Source,item);changed=true;}
+        foreach(var row in detachedActivities.Values){
+            if(row.presentationId!=id)continue;
+            row.label=item.label;row.agentIcon=item.icon;row.presentationVersion++;changed=true;
+        }
+        if(changed)Redraw();
+    }
     static string ActivityLabel(string label){return String.IsNullOrWhiteSpace(label)?"Rabi":label.Trim();}
     static bool ObservationComesFirst(DesktopActivity candidate,DesktopActivity previous){
         if(previous==null)return true;
@@ -181,7 +239,7 @@ public static class RabiComputer {
         var result=new List<object>();
         foreach(var activity in AdditionalActivityRows()){
             object stopAction=activity.mode!="observation"&&activity.expires==0?new{action="input.detached.cancel",requestId=activity.id}:null;
-            result.Add(new{id=activity.id,label=activity.label,phase=activity.phase,mode=activity.mode,windowTitle=activity.windowTitle,stopAction});
+            result.Add(new{id=activity.id,label=activity.label,phase=activity.phase,mode=activity.mode,windowTitle=activity.windowTitle,agentIcon=activity.agentIcon,stopAction});
         }
         return result;
     }
@@ -1052,8 +1110,13 @@ public static class RabiComputer {
         string id=Str(request,"requestId");
         var title=new StringBuilder(256);
         if(window!=IntPtr.Zero)GetWindowTextW(window,title,title.Capacity);
-        var item=new DesktopActivity{id=id,owner=Str(request,"owner",id),label=ActivityLabel(Str(Obj(Get(request,"source")),"label")),mode=mode,phase="operating",window=window,receiver=receiver,pid=window==IntPtr.Zero?0:Pid(window),windowTitle=title.ToString(),clientRevision=client==null?null:client.revision};
-        ui.Post(_=>{item.order=++activityOrder;detachedActivities[id]=item;ApplyPresentationRenderer(request);Redraw();},null);
+        var source=ControlSource(Get(request,"source"));
+        var item=new DesktopActivity{id=id,owner=Str(request,"owner",id),mode=mode,phase="operating",window=window,receiver=receiver,pid=window==IntPtr.Zero?0:Pid(window),windowTitle=title.ToString(),clientRevision=client==null?null:client.revision};
+        ui.Post(_=>{
+            ApplyKnownAgentPresentation(source);
+            item.presentationId=Str(source,"presentationId");item.label=Str(source,"label","未知 Agent");item.agentIcon=Str(source,"agentIcon");
+            item.order=++activityOrder;detachedActivities[id]=item;ApplyPresentationRenderer(request);Redraw();
+        },null);
     }
     static void SetDetachedPointer(Dictionary<string,object> request,uint position){
         if(!Bool(Obj(Get(RequestSettings(request),"control")),"showPointer",true))return;
@@ -1085,6 +1148,9 @@ public static class RabiComputer {
         const int intervalMs=125;
         double waitMs=Num(request,"waitMs",2500);
         if(waitMs<100||waitMs>5000||waitMs!=Math.Truncate(waitMs))throw new ArgumentException("waitMs must be an integer from 100 to 5000.");
+        string condition=Get(request,"condition")==null?"changed":Str(request,"condition");
+        if(condition!="changed"&&condition!="matches-reference")throw new ArgumentException("Unknown screen wait condition.");
+        bool matchReference=condition=="matches-reference";
         var supplied=Obj(Get(request,"source"));
         if(Str(supplied,"frameId")==""||Str(supplied,"imageItemId")=="")throw new ArgumentException("screen.wait requires the latest screenshot source.");
         var source=ValidateSource(request,supplied);
@@ -1117,15 +1183,15 @@ public static class RabiComputer {
                     if(cancellation.IsCancellationRequested)return new{state="cancelled"};
                     if(frame.bounds!=originalBounds)return new{state="target-changed"};
                     current=Pixels(frame.bitmap,current);
-                    if(PixelsChanged(before,current)){
+                    if(PixelsChanged(before,current)!=matchReference){
                         var changedFrame=frame;
                         frame=null;
                         var capture=EncodeFrame(changedFrame,request);
-                        return new{state="changed",capture};
+                        return new{state=matchReference?"matched":"changed",capture};
                     }
                 }finally{if(frame!=null)frame.Dispose();}
                 int remaining=(int)Math.Ceiling(waitMs-timer.Elapsed.TotalMilliseconds);
-                if(remaining<=0)return new{state="unchanged"};
+                if(remaining<=0)return new{state=matchReference?"not-matched":"unchanged"};
                 cancellation.WaitHandle.WaitOne(Math.Min(intervalMs,remaining));
             }
         }finally{ShowObservation("prepared",request,source);}
@@ -1347,6 +1413,7 @@ public static class RabiComputer {
         if(action=="input.gamepad.close")return VirtualXboxPad.Close(Str(request,"owner"));
         if(action=="input.execute")return ExecuteInputBatch(request);
         if(action=="input.cancel"){MarkInputCancelled(request);lock(inputGate)return new{state="cancelled",releaseState="released",workState="settled"};}
+        if(action=="control.presentation.update"){UpdateAgentPresentation(request);return new{state="applied"};}
         if(action=="control.activity"){if(session==Str(request,"controlSessionId"))lastActivity.Restart();return new{state=session==null?"absent":"active"};}
         if(action=="control.end"){EndControl(Str(request,"controlSessionId"),Str(request,"reason","requested"));lock(inputGate)return new{state="ended",releaseState="released",workState="settled"};}
         if(action=="control.begin"){
@@ -1355,7 +1422,7 @@ public static class RabiComputer {
                 if(!Bool(settings,"enabled",true)||!Bool(Obj(Get(settings,"features")),"input",true))throw new InvalidOperationException("Native input was disabled before control began.");
                 ClearObservation();
                 foregroundOwner=Str(request,"owner",Str(request,"controlSessionId"));
-                sharedControl=Str(request,"inputMode")=="shared";session=Str(request,"controlSessionId");presentationPhase="ready";presentationRequestId=Str(request,"requestId",session);nativeBarMode=Str(request,"controlRenderer","native")!="qt";initialPhysicalKeys.Clear();for(uint key=1;key<256;key++)if(GetAsyncKeyState((int)key)<0)initialPhysicalKeys.Add(key);lastActivity.Restart();bar.Source=Obj(Get(request,"source"));externalQt=Str(request,"renderer")=="qt";RegisterExit(Str(Obj(Get(settings,"control")),"exitShortcut","Ctrl+Alt+Esc"));if(Str(request,"controlRenderer")!="qt"){bar.Show();ShowWindow(bar.Handle,4);}PublishPresentation();result=new{state="active",visible=Str(request,"controlRenderer")=="qt"||IsWindowVisible(bar.Handle),pointer=showPointer,hotkey=new{registered=hotkeyRegistered,error=hotkeyError},renderRevision=externalQt?presentationRevision:0};});return result;
+                sharedControl=Str(request,"inputMode")=="shared";session=Str(request,"controlSessionId");presentationPhase="ready";presentationRequestId=Str(request,"requestId",session);nativeBarMode=Str(request,"controlRenderer","native")!="qt";initialPhysicalKeys.Clear();for(uint key=1;key<256;key++)if(GetAsyncKeyState((int)key)<0)initialPhysicalKeys.Add(key);lastActivity.Restart();bar.Source=ControlSource(Get(request,"source"));ApplyKnownAgentPresentation(bar.Source);externalQt=Str(request,"renderer")=="qt";RegisterExit(Str(Obj(Get(settings,"control")),"exitShortcut","Ctrl+Alt+Esc"));if(Str(request,"controlRenderer")!="qt"){bar.RefreshStatus();}PublishPresentation();result=new{state="active",visible=Str(request,"controlRenderer")=="qt"||IsWindowVisible(bar.Handle),pointer=showPointer,hotkey=new{registered=hotkeyRegistered,error=hotkeyError},renderRevision=externalQt?presentationRevision:0};});return result;
         }
         if(action=="settings.patch"){UI(()=>ApplySettingsPatch(Obj(Get(request,"patch"))));return new{state="applied"};}
         if(action=="settings.update"){UI(()=>ApplySettings(Obj(Get(request,"settings"))));return new{state="applied"};}
@@ -1575,23 +1642,51 @@ public static class RabiComputer {
             else if(action=="input.cancel"){MarkInputCancelled(request);recoveryReplies.Add(request);}
             else if(action=="control.end"){MarkControlEnded(request);recoveryReplies.Add(request);}
             else if(action=="control.begin"){ReserveControlBegin(request);ui.Post(_=>Handle(request),null);}
-            else if(action=="recording.presentation"||action=="control.end"||action=="control.activity"||action=="settings.update"||action=="annotation.show"||action=="annotation.update"||action=="annotation.clear"||action=="annotation.track.stop")ui.Post(_=>Handle(request),null);
+            else if(action=="recording.presentation"||action=="control.presentation.update"||action=="control.end"||action=="control.activity"||action=="settings.update"||action=="annotation.show"||action=="annotation.update"||action=="annotation.clear"||action=="annotation.track.stop")ui.Post(_=>Handle(request),null);
             else ThreadPool.QueueUserWorkItem(_=>Handle(request));}}
         finally{stopping=true;foreach(string id in detachedJobs.Keys)CancelDetached(id);VirtualXboxPad.Shutdown();lock(screenWaitLock){if(screenWaitCancellation!=null)screenWaitCancellation.Cancel();}inputRequests.CompleteAdding();recoveryReplies.CompleteAdding();try{EndControl(session,"owner-disconnected");ReleaseOwned();}finally{lock(tracking)foreach(var item in tracking.Values)item.stopped=true;if(ui!=null)ui.Post(_=>{layers.Clear();Application.ExitThread();},null);gui.Join(5000);lock(frameLock){foreach(var frame in frames.Values)frame.Dispose();frames.Clear();}}}
     }
+    class ControlAgentBadge:Label {
+        string encoded;
+        public ControlAgentBadge(){
+            Size=new Size(28,28);TextAlign=ContentAlignment.MiddleCenter;
+            BackColor=Color.FromArgb(57,70,80);ForeColor=Color.White;
+        }
+        public void SetIcon(string data){
+            if(encoded==data)return;
+            encoded=data;
+            var old=Image;
+            Image=null;Text="?";
+            if(data.StartsWith("data:image/png;base64,",StringComparison.Ordinal)){
+                try{
+                    using(var stream=new MemoryStream(Convert.FromBase64String(data.Substring(data.IndexOf(',')+1))))
+                    using(var image=System.Drawing.Image.FromStream(stream))Image=new Bitmap(image,Width,Height);
+                    Text="";
+                }catch(FormatException){}catch(ArgumentException){}
+            }
+            if(old!=null)old.Dispose();
+        }
+        protected override void Dispose(bool disposing){
+            if(disposing&&Image!=null){Image.Dispose();Image=null;}
+            base.Dispose(disposing);
+        }
+    }
     class ControlBar:Form {
         public Dictionary<string,object> Source=new Dictionary<string,object>();Label label;Button close;
+        readonly ControlAgentBadge badge=new ControlAgentBadge{Left=12};
         string noticeKey,dismissedKey,activityLayoutKey;readonly Stopwatch noticeClock=new Stopwatch();
         readonly List<Panel> activityRows=new List<Panel>();
+        Font standardActivityFont,largeActivityFont;
         public ControlBar(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;Size=new Size(410,70);Location=new Point(SystemInformation.VirtualScreen.Right-430,SystemInformation.VirtualScreen.Top+20);BackColor=Color.FromArgb(26,39,49);ForeColor=Color.White;
             label=new Label{Left=12,Top=10,Width=300,Height=52};Controls.Add(label);close=new Button{Text="退出控制",Left=314,Top=14,Width=86,Height=40};close.Click+=(s,e)=>{if(activeInputRequest!=null)MarkInputCancelled(new Dictionary<string,object>{{"requestId",activeInputRequest},{"controlSessionId",activeInputSession}});else if(session!=null)EndControl(session,"user-exit");else{dismissedKey=presentationRequestId+":"+presentationPhase;Hide();}};Controls.Add(close);
+            Controls.Add(badge);
             Point start=Point.Empty;label.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left)start=e.Location;};label.MouseMove+=(s,e)=>{if(e.Button==MouseButtons.Left)Location=new Point(Left+e.X-start.X,Top+e.Y-start.Y);};}
         protected override bool ShowWithoutActivation{get{return true;}}
         protected override CreateParams CreateParams{get{var value=base.CreateParams;value.ExStyle|=0x08000000|0x80;return value;}}
         protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);SetWindowDisplayAffinity(Handle,0x11);}
         void RefreshActivityRows(List<DesktopActivity> extraRows,int primaryHeight,bool large){
             var key=new StringBuilder().Append(primaryHeight).Append(large);
-            foreach(var item in extraRows)key.Append('|').Append(item.order).Append(':').Append(item.phase);
+            foreach(var item in extraRows)key.Append('|').Append(item.order).Append(':').Append(item.phase).Append(':').Append(item.presentationVersion);
             if(activityLayoutKey==key.ToString())return;
             activityLayoutKey=key.ToString();
             foreach(var row in activityRows){Controls.Remove(row);row.Dispose();}
@@ -1599,9 +1694,14 @@ public static class RabiComputer {
             int height=large?40:32,top=primaryHeight;
             foreach(var item in extraRows){
                 var row=new Panel{Left=10,Top=top,Width=Width-20,Height=height};
-                bool stoppable=item.mode!="observation"&&item.expires==0;
+                bool isControl=item.mode!="observation",stoppable=isControl&&item.expires==0;
+                if(isControl){
+                    var rowBadge=new ControlAgentBadge{Left=2,Top=(height-28)/2};
+                    rowBadge.SetIcon(item.agentIcon??"");row.Controls.Add(rowBadge);
+                }
+                int captionLeft=isControl?38:2;
                 string text=ActivityText(item);
-                var caption=new Label{Left=2,Top=0,Width=row.Width-(stoppable?72:0),Height=height,Text=text,AccessibleName=text,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft,Font=label.Font};
+                var caption=new Label{Left=captionLeft,Top=0,Width=row.Width-captionLeft-(stoppable?72:0),Height=height,Text=text,AccessibleName=text,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft,Font=label.Font};
                 row.Controls.Add(caption);
                 if(stoppable){
                     string id=item.id;var button=new Button{Text="停止",AccessibleName="停止 "+item.label+" 的操作",Left=row.Width-68,Top=1,Width=66,Height=height-2};
@@ -1626,17 +1726,33 @@ public static class RabiComputer {
             if(!Visible){Show();ShowWindow(Handle,4);}
             var display=Obj(presentationDisplay);var area=Obj(Get(display,"workArea"));Rectangle work=area.Count==0?DesktopScreen.FromHandle(GetForegroundWindow()).WorkingArea:new Rectangle((int)Num(area,"x"),(int)Num(area,"y"),(int)Num(area,"width"),(int)Num(area,"height"));
             bool large=Str(config,"textSize","standard")=="large";int primaryHeight=large?90:70;
-            if(label.Height!=primaryHeight-20){label.Height=primaryHeight-20;close.Top=(primaryHeight-close.Height)/2;var previousFont=label.Font;label.Font=new Font(SystemFonts.DefaultFont.FontFamily,large?13:10);if(previousFont!=SystemFonts.DefaultFont)previousFont.Dispose();}
+            if(label.Height!=primaryHeight-20){
+                label.Height=primaryHeight-20;close.Top=(primaryHeight-close.Height)/2;
+                if(large)label.Font=largeActivityFont??(largeActivityFont=new Font(SystemFonts.DefaultFont.FontFamily,13));
+                else label.Font=standardActivityFont??(standardActivityFont=new Font(SystemFonts.DefaultFont.FontFamily,10));
+            }
             RefreshActivityRows(otherRows,primary?primaryHeight:0,large);
             Location=new Point(work.Left+(work.Width-Width)/2,Str(config,"barPlacement","top-center")=="bottom-center"?work.Bottom-Height-20:work.Top+20);
             double? remaining=Remaining();string returned=Str(Obj(presentationReturnState),"state");string status=presentationPhase=="returning"?"正在归还":presentationPhase=="returned"?(returned=="restored"?"已归还":returned=="yielded"?"已让出控制":returned=="partial"?"部分归还":"归还状态未知"):presentationPhase=="ready"?"鼠标和键盘控制已就绪":presentationPhase=="operating"?"正在控制鼠标和键盘":"正在操作";
             bool observing=session==null&&observerLabel!=null;
-            label.Visible=primary;close.Visible=primary&&!observing;
-            label.Width=observing?Width-24:300;
+            bool showAgent=primary&&!observing&&(session!=null||notice&&Get(Source,"label")!=null);
+            label.Visible=primary;close.Visible=primary&&!observing;badge.Visible=showAgent;
+            if(showAgent){badge.Top=(primaryHeight-badge.Height)/2;badge.SetIcon(Str(Source,"agentIcon"));}
+            label.Left=showAgent?48:12;
+            label.Width=(observing?Width-12:close.Left-2)-label.Left;
             label.Text=observing?observerLabel+(presentationPhase=="failed"?" 截图未完成":" 正在看你的屏幕"):
-                "Rabi · "+status+" · "+Str(Source,"label",Str(Source,"id"))+"\n"+(remaining.HasValue&&remaining.Value<=countdown*1000?"剩余 "+Math.Ceiling(remaining.Value/1000)+" 秒 · ":"")+Str(Obj(Get(settings,"control")),"exitShortcut","Ctrl+Alt+Esc")+" 退出";
+                (showAgent?Str(Source,"label","未知 Agent")+"\n":"")+status+" · "+
+                Str(Obj(Get(settings,"control")),"exitShortcut","Ctrl+Alt+Esc")+" 退出"+
+                (remaining.HasValue&&remaining.Value<=countdown*1000?" · 剩余 "+Math.Ceiling(remaining.Value/1000)+" 秒":"");
         }
         protected override void WndProc(ref Message message){if(message.Msg==0x312&&message.WParam.ToInt32()==1&&physicalExitPending){physicalExitPending=false;EndControl(session,"user-shortcut");}base.WndProc(ref message);}
+        protected override void Dispose(bool disposing){
+            base.Dispose(disposing);
+            if(disposing){
+                if(standardActivityFont!=null){standardActivityFont.Dispose();standardActivityFont=null;}
+                if(largeActivityFont!=null){largeActivityFont.Dispose();largeActivityFont=null;}
+            }
+        }
     }
     class RecordingBar:Form {
         readonly Label label;

@@ -2,7 +2,7 @@
 
 [English](startup-and-plugin-lifecycle_en.md)
 
-双击启动 RabiRoute 时，启动器异步显示品牌窗口，原安装检查与 Host 启动同时推进。窗口显示真实阶段，没有固定展示时长或估算百分比。服务可用后自动关闭；关闭窗口或点击“后台继续”只隐藏窗口，启动仍由原 Host 继续。命令行查询、后台自启动和提权任务不另外弹出启动窗口。
+双击 RabiRoute 会打开居中的无边框启动画面。光沿 Logo 逐步填充，文字显示当前启动阶段。Host 确认可用后，光填满 Logo，画面自动收起。启动期间窗口由启动器收起，出现启动错误时可关闭错误提示。命令行查询、后台自启动和提权任务沿用各自的无窗口入口。
 
 窗口创建与首帧绘制属于展示工作，不作为 Host 启动的前置条件；调用者要求隐藏启动时同样正常进入 Host。
 
@@ -47,6 +47,8 @@ export async function activate(context) {
 
 Kernel 的 `.switch()` 默认仍等待该次初始化。Manager 对非必要初始化使用 `initialization: "background"`；`settle(instanceId?)` 等待原有工作，`pendingRetirements()` 投影实际资源拥有者。初始化和清理不占全局 mutation 队列，发布与回滚仍走原事务。
 
+插件包加载、Kernel 激活及初始化步骤的默认超时为 60 秒。Manager 批量注册 API 时先捕获定义快照，再逐项编译并让出事件循环，最后校验新增路由并一次发布。取消或校验失败保留原 API 目录。
+
 ## Web 模块的独立初始化与退出
 
 Web 壳层显式使用 `refreshWebPluginModules({ initialization: "background" })` 提交目录意图；默认调用仍等待本次模块工作。每个模块独立初始化或退出，一个模块的异步挂起、拒绝或慢清理不会占住其他模块与后续目录读取。已经注册的健康页面照常导航；尚缺 renderer 的目标按真实待初始化状态显示加载。
@@ -85,6 +87,6 @@ Web 壳层显式使用 `refreshWebPluginModules({ initialization: "background" }
 
 静态资源文件使用现有 `{"contributions": [...]}` 包装，`entries.manager` 与 `entries.desktop` 可同时声明 `execution: "declarative"` 并引用该文件。供 Web 下拉选择时，包的 Web 入口还须通过原 `api.registerTheme` 注册相同 `themeId` 与 `webResourceId`；启动器不执行这段 Web 代码。
 
-ICO 帧与持续时间允许主题提供自己的逐帧动画；不提供帧时使用 `none`、`breathe` 或 `orbit` 内置表现。系统关闭动画时使用静态画面。原生窗口先显示品牌画面，再异步预载主题图标，播放复用内存句柄；关闭、更换主题和退出时释放原资源。
+主题可用 ICO 图标和各帧持续时间定制 Logo。内置光效会沿当前 Logo 填充。已有的 `orbit` 和 `breathe` 都启用路径填充，分别使用较慢和较快的光带呼吸节奏。选用 `none` 或在系统中关闭动画时，各阶段直接切换到对应静态画面。启动器先显示品牌 Logo，再异步预载主题帧，并在关闭窗口或切换主题时释放原资源。
 
 Manager 在设置提交、插件成员或包变化后更新可重建的 `data/desktop/startup-theme.json` 与当前 SHA 图标缓存。冷启动只读取该本地表现，不等待 Manager 或加载主题脚本。主题停用、卸载、资源缺失时使用品牌表现，宿主继续启动；不再引用的派生图标会清理，正式配置和插件原资源不受影响。

@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
     </div>
     <div class="recording-actions">
       <v-btn size="small" variant="text" :disabled="busy" @click="cacheStatus">{{ t('查看录屏容量') }}</v-btn>
-      <span v-if="cache">{{ t('缓存') }} {{ (cache.cacheBytes / 1024 ** 3).toFixed(2) }} / {{ cache.cacheMaxGiB }} GiB · {{ t('已永久保存') }} {{ (cache.permanentBytes / 1024 ** 3).toFixed(2) }} GiB</span>
+      <span v-if="cache">{{ t('缓存') }} {{ (cache.cacheBytes / 1024 ** 3).toFixed(2) }}<template v-if="cache.cacheMaxGiB"> / {{ cache.cacheMaxGiB }}</template> GiB<template v-if="!cache.cacheMaxGiB"> · {{ t('不限容量') }}</template> · {{ t('已永久保存') }} {{ (cache.permanentBytes / 1024 ** 3).toFixed(2) }} GiB</span>
     </div>
     <template v-if="!active && state !== 'submitting'">
       <div class="recording-actions">

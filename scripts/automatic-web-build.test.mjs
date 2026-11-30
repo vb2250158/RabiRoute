@@ -40,6 +40,73 @@ test("isolated Web candidates never write source dist and keep the installed bac
   assert.ok((await fs.stat(path.join(options.sourceRoot, "node_modules"))).isDirectory());
 });
 
+test("release-only version changes can publish against the installed Web fingerprint", async context => {
+  const options = await fixture(context);
+  options.packageRoot = path.join(options.sourceRoot, "installed");
+  await fs.cp(path.join(options.sourceRoot, "dist"), path.join(options.packageRoot, "dist"), { recursive: true });
+  const manifests = version => ({
+    "package.json": { type: "module", version, dependencies: { vue: "^3.5.0" } },
+    "package-lock.json": { version, lockfileVersion: 3, packages: {
+      "": { version, dependencies: { vue: "^3.5.0" } },
+      "node_modules/vue": { version: "3.5.0" }
+    } }
+  });
+  for (const [root, version] of [[options.packageRoot, "1.0.0"], [options.sourceRoot, "1.0.1"]]) {
+    for (const [name, manifest] of Object.entries(manifests(version))) {
+      await fs.writeFile(path.join(root, name), JSON.stringify(manifest));
+    }
+  }
+
+  const result = await buildIsolatedWebUpdate(options);
+  assert.equal(result.state, "prepared");
+  const { webPatchBackend, verifyWebPatch } = await import("../src/manager/webPatchCatalog.ts");
+  assert.equal((await verifyWebPatch(result.directory, result.revision)).backend, await webPatchBackend(options.packageRoot));
+  assert.equal(JSON.parse(await fs.readFile(path.join(options.sourceRoot, "package.json"), "utf8")).version, "1.0.1");
+  await removeIsolatedWebWorkspace(options.workRoot, result.workspace);
+
+  const lock = manifests("1.0.1")["package-lock.json"];
+  lock.packages["node_modules/vue"].version = "3.5.1";
+  await fs.writeFile(path.join(options.sourceRoot, "package-lock.json"), JSON.stringify(lock));
+  const changedResolution = await buildIsolatedWebUpdate(options);
+  assert.equal(changedResolution.state, "requires_switch");
+  assert.equal(changedResolution.reasons[0].file, "package-lock.json");
+
+  const manifest = manifests("1.0.1")["package.json"];
+  manifest.dependencies.vue = "^3.6.0";
+  await fs.writeFile(path.join(options.sourceRoot, "package.json"), JSON.stringify(manifest));
+  const changedDependency = await buildIsolatedWebUpdate(options);
+  assert.equal(changedDependency.state, "requires_switch");
+  assert.equal(changedDependency.reasons[0].file, "package.json");
+});
+
+test("a plugin-private Web edit does not schedule a shell build, but a shared import does", async context => {
+  const options = await fixture(context);
+  const pluginPath = "src/plugins/io.test.plugin/web";
+  await fs.mkdir(path.join(options.sourceRoot, pluginPath), { recursive: true });
+  const privatePage = path.join(options.sourceRoot, pluginPath, "Page.vue");
+  await fs.writeFile(privatePage, "<template>old</template>");
+  const baseline = await captureAutomaticWebInputs(options.sourceRoot);
+  await fs.writeFile(privatePage, "<template>new</template>");
+  assert.equal((await captureAutomaticWebInputs(options.sourceRoot)).webDigest, baseline.webDigest);
+  const dependencies = path.join(options.sourceRoot, pluginPath, "shared.ts");
+  await fs.writeFile(dependencies, "export const shared = 1;");
+  await fs.writeFile(path.join(options.sourceRoot, "ribiwebgui/page.ts"),
+    "import { shared } from '../src/plugins/io.test.plugin/web/shared'; console.log(shared);");
+  const shared = await captureAutomaticWebInputs(options.sourceRoot);
+  await fs.writeFile(dependencies, "export const shared = 2;");
+  assert.notEqual((await captureAutomaticWebInputs(options.sourceRoot)).webDigest, shared.webDigest);
+
+  const sdkRoot = path.join(options.sourceRoot, "apps/rabi-agent/lib");
+  await fs.mkdir(sdkRoot, { recursive: true });
+  await fs.writeFile(path.join(sdkRoot, "shared.d.mts"), "export const sdk: number;");
+  await fs.writeFile(path.join(sdkRoot, "shared.mjs"), "export const sdk = 1;");
+  await fs.writeFile(path.join(options.sourceRoot, "ribiwebgui/sdk.ts"),
+    "import { sdk } from '../apps/rabi-agent/lib/shared.mjs'; console.log(sdk);");
+  const sdk = await captureAutomaticWebInputs(options.sourceRoot);
+  await fs.writeFile(path.join(sdkRoot, "shared.mjs"), "export const sdk = 2;");
+  assert.notEqual((await captureAutomaticWebInputs(options.sourceRoot)).webDigest, sdk.webDigest);
+});
+
 test("concurrent edits discard an obsolete isolated Web build and clean its workspace", async context => {
   const options = await fixture(context);
   const run = options.run;

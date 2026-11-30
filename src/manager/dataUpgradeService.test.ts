@@ -3,7 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { DataUpgradeService } from "./dataUpgradeService.js";
+import { DataUpgradeOutcomeUncertain, DataUpgradeService } from "./dataUpgradeService.js";
+import { executeRouteCatalogTransaction } from "./routeCatalogTransaction.js";
+import { roleConnectionTransactionId } from "./roleConnectionUpgrade.js";
 import { discoverPlanDataUpgrades, readDataUpgradeReceipt, createDataUpgradeOperations, consumeConfirmedDataUpgrades } from "./dataUpgradeOperations.js";
 import { createStorageStartupProcess } from "./storageStartupProcess.js";
 import { canonicalizeRolePlanStorageDirectories } from "../planStorageReconciliation.js";
@@ -16,6 +18,126 @@ function fixture(t: test.TestContext) {
   return { layout: { stateRoot: root, packageRoot: root }, rolesRoot: path.join(root, "roles") };
 }
 const pending = [{ id: "plan:example", title: "Plan", description: "Legacy layout", state: "pending" as const, inputFingerprint: "fixture" }];
+
+test("single legacy role connection is offered before confirmation and migrated on restart", async t => {
+  const options = fixture(t);
+  const profile = path.join(options.layout.packageRoot, "dist", "plugins", "profiles", "desktop.json");
+  fs.mkdirSync(path.dirname(profile), { recursive: true });
+  fs.writeFileSync(profile, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [] }));
+  const routeRoot = path.join(options.layout.stateRoot, "route");
+  const roleDir = path.join(options.rolesRoot, "Example");
+  const legacyDir = path.join(routeRoot, "old-route");
+  fs.mkdirSync(roleDir, { recursive: true });
+  fs.mkdirSync(legacyDir, { recursive: true });
+  fs.writeFileSync(path.join(roleDir, "persona.md"), "# Example");
+  const legacyFile = path.join(legacyDir, "adapterConfig.json");
+  fs.writeFileSync(legacyFile, JSON.stringify({
+    agentRoleId: "Example", gatewayPort: 23001, messageAdapters: ["speech"], agentAdapters: ["codex"]
+  }));
+  const connectionFile = path.join(roleDir, "connections.json");
+  const service = new DataUpgradeService({ ...options, routeRoot: () => routeRoot, requestRestart: async () => {} });
+  await service.start();
+  const available = service.snapshot();
+  assert.equal(available.state, "available");
+  assert.equal(available.items[0]?.id, "role-connection:Example");
+  assert.equal(fs.existsSync(connectionFile), false);
+  await consumeConfirmedDataUpgrades(options.layout, options.rolesRoot, false, { routeRoot });
+  assert.equal(fs.existsSync(legacyFile), true);
+  service.accept({ operationId: "role-connection-test", expectedRevision: available.revision });
+  await consumeConfirmedDataUpgrades(options.layout, options.rolesRoot, false, { routeRoot });
+  assert.equal((await readDataUpgradeReceipt(options.layout))?.status.state, "succeeded");
+  assert.equal(fs.existsSync(legacyFile), false);
+  const config = JSON.parse(fs.readFileSync(connectionFile, "utf8"));
+  assert.equal(config.runtimeId, "old-route");
+  assert.deepEqual(config.messageAdapters, ["speech"]);
+  await service.stop();
+});
+
+test("online confirmation migrates the role through its active catalog and defers restart-only upgrades", { timeout: 25_000 }, async t => {
+  const options = fixture(t);
+  const routeRoot = path.join(options.layout.stateRoot, "route"), legacyDir = path.join(routeRoot, "legacy");
+  const roleDir = path.join(options.rolesRoot, "Example");
+  fs.mkdirSync(legacyDir, { recursive: true }); fs.mkdirSync(roleDir, { recursive: true });
+  const legacyFile = path.join(legacyDir, "adapterConfig.json");
+  const config = { agentRoleId: "Example", gatewayPort: 23003, messageAdapters: ["speech"], agentAdapters: ["codex"],
+    codexThreadId: "1a1a1a1a-1111-4111-8111-111111111111" };
+  fs.writeFileSync(legacyFile, JSON.stringify(config));
+  fs.writeFileSync(path.join(legacyDir, "history.log"), "original history");
+  fs.writeFileSync(path.join(roleDir, "persona.md"), "# Example");
+  const profile = path.join(options.layout.packageRoot, "dist", "plugins", "profiles", "desktop.json");
+  fs.mkdirSync(path.dirname(profile), { recursive: true });
+  fs.writeFileSync(profile, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [] }));
+  const oldPlanDir = path.join(roleDir, "plans", "items", "active");
+  fs.mkdirSync(oldPlanDir, { recursive: true });
+  const planFile = path.join(oldPlanDir, "untouched.json");
+  fs.writeFileSync(planFile, "{}");
+  const input = { rootDir: options.layout.stateRoot, routeRoot, rolesRoot: options.rolesRoot, managerPort: 31337, readOnly: false };
+  let installed = executeRouteCatalogTransaction({ ...input, requestId: "fixture", attemptToken: "fixture",
+    operationId: "fixture", operation: { kind: "capture" } });
+  const original = installed.gateways[0]!;
+  let releaseMigration!: () => void;
+  const allowMigration = new Promise<void>(resolve => { releaseMigration = resolve; });
+  let restarts = 0;
+  const service = new DataUpgradeService({ ...options, routeRoot: () => routeRoot, requestRestart: async () => { restarts++; },
+    upgradeRoleConnection: async (item, operationId) => {
+      await allowMigration;
+      installed = executeRouteCatalogTransaction({ ...input, requestId: "fixture", attemptToken: "fixture",
+        operationId: roleConnectionTransactionId(operationId, item.id),
+        operation: { kind: "migrate_role_connection", roleId: "Example", inputFingerprint: item.inputFingerprint! }
+      });
+    } });
+  t.after(async () => { releaseMigration(); await service.stop(); });
+  await service.start();
+  const available = service.snapshot();
+  assert.equal(available.restartRequired, false);
+  assert.deepEqual(available.items.map(item => item.id), ["plan:Example", "role-connection:Example"]);
+  const completed = new Promise<string>(resolve => service.subscribe(snapshot => {
+    if (["succeeded", "failed", "interrupted"].includes(snapshot.state)) resolve(snapshot.state);
+  }));
+  const handlers = createDataUpgradeOperations({ service, canManage: () => true });
+  const response = new EventEmitter();
+  const result = await handlers[1]!.handler({ response, body: { operationId: "online-upgrade", expectedRevision: available.revision } } as any);
+  assert.equal(result.status, 202);
+  assert.equal((await readDataUpgradeReceipt(options.layout))?.status.state, "running");
+  response.emit("finish");
+  releaseMigration();
+  assert.equal(await completed, "succeeded", JSON.stringify(service.snapshot()));
+  const migrated = installed.gateways[0]!;
+  assert.equal(migrated.id, original.id);
+  assert.equal(migrated.roleConnection, true);
+  assert.equal(migrated.codexThreadId, config.codexThreadId);
+  assert.equal(fs.readFileSync(path.join(legacyDir, "history.log"), "utf8"), "original history");
+  assert.equal(fs.existsSync(legacyFile), false);
+  assert.equal(fs.existsSync(path.join(roleDir, "connections.json")), true);
+  assert.equal(fs.readFileSync(planFile, "utf8"), "{}");
+  assert.equal(restarts, 0);
+  assert.equal(service.snapshot().restartRequired, true);
+  assert.equal(service.snapshot().operation?.operationId, "online-upgrade");
+  assert.equal((await readDataUpgradeReceipt(options.layout))?.status.state, "succeeded");
+});
+
+test("an uncertain online migration resumes under its original operation ID", { timeout: 10_000 }, async t => {
+  const options = fixture(t);
+  const ids: string[] = [];
+  const service = new DataUpgradeService({ ...options,
+    discover: async () => [{ ...pending[0]!, id: "role-connection:Example" }],
+    upgradeRoleConnection: async (_, operationId) => {
+      ids.push(operationId);
+      if (ids.length === 1) throw new DataUpgradeOutcomeUncertain();
+    }
+  });
+  t.after(() => service.stop());
+  await service.start();
+  const interrupted = new Promise<void>(resolve => service.subscribe(snapshot => { if (snapshot.state === "interrupted") resolve(); }));
+  const completed = new Promise<void>(resolve => service.subscribe(snapshot => { if (snapshot.state === "succeeded") resolve(); }));
+  service.accept({ operationId: "online-original", expectedRevision: service.snapshot().revision });
+  await interrupted;
+  assert.equal(service.snapshot().operation?.resumeOnline, true);
+  assert.throws(() => service.accept({ operationId: "online-replacement", expectedRevision: service.snapshot().revision }), /继续原升级/);
+  service.accept({ operationId: "online-original", expectedRevision: service.snapshot().revision });
+  await completed;
+  assert.deepEqual(ids, ["online-original", "online-original"]);
+});
 
 test("snapshot stays cached; durable confirmation uses CAS and stable original operation receipts", async t => {
   const options = fixture(t); let discoveries = 0, restarts = 0;

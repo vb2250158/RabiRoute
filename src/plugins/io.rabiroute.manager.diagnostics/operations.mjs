@@ -52,10 +52,38 @@ function createCallHistoryRoutes(owner) {
     }
   });
   const ok = data => ({ status: 200, headers: { "cache-control": "private, no-store" }, body: { code: 0, data } });
+  const list = define("list", "GET", "", "查询 Agent 调用记录，按来源、会话、状态、接口和时间筛选。", {
+    query: object({ limit: { anyOf: [{ type: "integer", minimum: 1, maximum: 200 }, { type: "string", pattern: "^[0-9]+$" }] }, cursor: string, source: string, status: string, sessionId: string, query: string, from: string, to: string,
+      deviceControl: { const: "1" }, match: { enum: ["any", "all"] } })
+  }, async input => ok(await owner.list(input.query)));
+  const searchable = { scope: "device-control", legend: "设备操控调用，按操作、设备、请求或录像 ID 查询 / recorded device control calls", kinds: ["device_control"] };
+  list.contract.searchable = searchable;
+  list.searchLanes = () => [{
+    key: "device-control-calls", source: searchable.scope, agent: null,
+    async read({ query, signal }) {
+      if (query.agent) return { items: [], version: "host-log", complete: true };
+      const aliases = /^(设备操控|电脑操控|设备控制|电脑控制|device-control)$/iu;
+      const terms = query.q.split(/[\s,，、]+/u).filter(term => term && !aliases.test(term));
+      const toIso = value => value === undefined ? undefined : new Date(value * 1000).toISOString();
+      const page = await owner.list({ deviceControl: "1", limit: 200, query: terms.join(" "),
+        match: query.match, from: toIso(query.from), to: toIso(query.to) });
+      signal.throwIfAborted();
+      const items = page.items.map(call => {
+        const detailUrl = "/api/diagnostics/calls/" + encodeURIComponent(call.callId);
+        const label = "设备操控";
+        return { source: searchable.scope, kind: "device_control", agent: null, label,
+          excerpt: [call.summary, call.status].filter(Boolean).join(" · "),
+          origin: { recordId: call.callId }, detailUrl,
+          handle: { detailUrl, operationId: "manager.calls.read", relatedOperations: ["manager.device-control.execute"] },
+          searchText: [label, "电脑操控 设备控制 电脑控制 device-control", call.operationId, call.pathname, call.toolName, call.summary, call.callId, call.requestId, call.status].filter(Boolean).join(" "),
+          evidence: { observedAt: call.startedAt, state: "confirmed", evidenceRefs: [detailUrl] } };
+      });
+      const complete = !page.nextCursor && !page.recording.lastError && !page.recording.dropped && page.recording.enabled;
+      return { items, version: String(page.revision), complete, hasMore: Boolean(page.nextCursor) };
+    }
+  }];
   return [
-    define("list", "GET", "", "查询 Agent 调用记录，按来源、会话、状态、接口和时间筛选。", {
-      query: object({ limit: { anyOf: [{ type: "integer", minimum: 1, maximum: 200 }, { type: "string", pattern: "^[0-9]+$" }] }, cursor: string, source: string, status: string, sessionId: string, query: string, from: string, to: string })
-    }, async input => ok(await owner.list(input.query))),
+    list,
     define("read", "GET", "/:callId", "按需读取一次调用的阶段目录与单个阶段的请求、响应。", {
       query: object({ spanId: string, boundary: { enum: ["server", "client", "tool"] } })
     }, async input => {

@@ -2,7 +2,7 @@ import { getTimeoutMs } from "./shared/timeoutSettings.js";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { normalizeLanguageStyleBinding } from "./shared/languageStyle.js";
+import { normalizeLanguageStyleBinding, type OutboundLanguageStylePreview } from "./shared/languageStyle.js";
 
 export const LANGUAGE_STYLE_VALIDATION_STATUSES = Object.freeze(["passed", "failed", "unavailable"] as const);
 export const LANGUAGE_STYLE_VIOLATION_LEVELS = Object.freeze(["error", "warning"] as const);
@@ -216,6 +216,13 @@ function appliesToScope(check: StyleCheck, scope: string): boolean {
   return scope === "outbound_message" && scopes.includes("final");
 }
 
+function canRunCheck(check: StyleCheck, scope: string, prompt: string): boolean {
+  const kind = String(check.kind || "");
+  if (!appliesToScope(check, scope) || !SUPPORTED_CHECK_KINDS.has(kind)) return false;
+  if (kind === "unasked_negative_exclusion" && check.allowWhenPromptAsksBoundary === true) return Boolean(prompt);
+  return kind !== "simple_answer_has_extra_sentences" || Boolean(prompt);
+}
+
 function violation(check: StyleCheck, paragraph: number, evidence: string): LanguageStyleViolation {
   return {
     ruleId: String(check.id || "STYLE-RULE"),
@@ -238,15 +245,7 @@ function runChecks(text: string, prompt: string, scope: string, checks: StyleChe
   for (const check of checks) {
     const ruleId = String(check.id || "STYLE-RULE");
     const kind = String(check.kind || "");
-    if (!appliesToScope(check, scope) || !SUPPORTED_CHECK_KINDS.has(kind)) {
-      skippedRuleIds.push(ruleId);
-      continue;
-    }
-    if (kind === "unasked_negative_exclusion" && check.allowWhenPromptAsksBoundary === true && !prompt) {
-      skippedRuleIds.push(ruleId);
-      continue;
-    }
-    if (kind === "simple_answer_has_extra_sentences" && !prompt) {
+    if (!canRunCheck(check, scope, prompt)) {
       skippedRuleIds.push(ruleId);
       continue;
     }
@@ -291,7 +290,37 @@ function runChecks(text: string, prompt: string, scope: string, checks: StyleChe
   return { violations, checkedRuleIds, skippedRuleIds };
 }
 
+async function loadStyleSource(skillUrl: URL) {
+  const styleDataUrl = await resolveStyleDataUrl(skillUrl);
+  const styleData = await readStyleData(styleDataUrl);
+  const constraints = styleData.runtimeConstraints;
+  return {
+    styleDataUrl: styleDataUrl.toString(),
+    targetLanguage: typeof constraints?.targetLanguage === "string" ? constraints.targetLanguage : undefined,
+    checks: constraints?.checks as StyleCheck[]
+  };
+}
+
 export class LanguageStyleValidator {
+  async describeOutbound(styleSkillUrl: string): Promise<OutboundLanguageStylePreview> {
+    try {
+      const { checks, targetLanguage } = await loadStyleSource(normalizeStyleUrl(styleSkillUrl));
+      return {
+        status: "ready",
+        styleSkillUrl,
+        targetLanguage,
+        checks: checks.filter(check => canRunCheck(check, DEFAULT_SCOPE, ""))
+          .map(check => ({
+            id: String(check.id || "STYLE-RULE"),
+            message: typeof check.message === "string" ? check.message : "",
+            examples: stringList(check.kind === "forbidden_phrases" ? check.values : check.patterns)
+          }))
+      };
+    } catch (error) {
+      return { status: "unavailable", styleSkillUrl, error: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
   async validate(request: LanguageStyleValidationRequest): Promise<LanguageStyleValidationResult> {
     const text = requiredText(request.text, "text", MAX_TEXT_CHARS);
     const skillUrl = normalizeStyleUrl(request.styleSkillUrl);
@@ -305,19 +334,14 @@ export class LanguageStyleValidator {
       skippedRuleIds: [] as string[]
     };
     try {
-      const styleDataUrl = await resolveStyleDataUrl(skillUrl);
-      const styleData = await readStyleData(styleDataUrl);
-      const checks = styleData.runtimeConstraints?.checks as StyleCheck[];
+      const { checks, ...source } = await loadStyleSource(skillUrl);
       const result = runChecks(text, prompt, scope, checks);
       return {
         ...base,
         ...result,
         passed: result.violations.length === 0,
         status: result.violations.length === 0 ? "passed" : "failed",
-        styleDataUrl: styleDataUrl.toString(),
-        targetLanguage: typeof styleData.runtimeConstraints?.targetLanguage === "string"
-          ? styleData.runtimeConstraints.targetLanguage
-          : undefined
+        ...source
       };
     } catch (error) {
       return {

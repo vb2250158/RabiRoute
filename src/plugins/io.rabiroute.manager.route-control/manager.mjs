@@ -29,26 +29,6 @@ export const activate = definePlugin({
             },
             {
                 "kind": "command",
-                "id": "add-route",
-                "value": {
-                    "surface": "web.commands",
-                    "label": {
-                        "fallback": "新增路由"
-                    },
-                    "handlerId": "web.add-route",
-                    "requiredCapabilities": [
-                        "web.command"
-                    ],
-                    "icon": "mdi-plus",
-                    "slot": "topbar-primary",
-                    "hosts": [
-                        "web"
-                    ],
-                    "order": 20
-                }
-            },
-            {
-                "kind": "command",
                 "id": "open-manager-config",
                 "value": {
                     "surface": "web.commands",

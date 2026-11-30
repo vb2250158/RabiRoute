@@ -231,6 +231,22 @@ test("Message Agent Manager requests use a one-shot connection and close it afte
   assert.equal(socketClosed, true);
 });
 
+test("Manager request deadline expires even when the socket keeps receiving response chunks", async t => {
+  const server = http.createServer((_request, response) => {
+    response.writeHead(200, { "content-type": "application/json" });
+    response.write("{");
+    const chunks = setInterval(() => response.write(" "), 8);
+    const finish = setTimeout(() => response.end("}"), 1_000);
+    response.once("close", () => { clearInterval(chunks); clearTimeout(finish); });
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  await assert.rejects(requestMessageAgentManager(`http://127.0.0.1:${address.port}`, { action: "read" }, 60),
+    /Manager request timed out after 60 ms/);
+});
+
 test("a one-shot delivery child can exit immediately after its Manager request", async (t) => {
   const server = http.createServer((_request, response) => {
     response.writeHead(200, { "content-type": "application/json" });

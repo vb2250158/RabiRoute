@@ -10,6 +10,8 @@ Agent settings define recipients and execution parameters. Persona automation ru
 
 ## Delivery modes and preview
 
+The rule editor lists configured connectors and Agents. Scheduled tasks and generic webhooks are available by default. Open Message connectors from the editor to add a connection. For custom delivery, use one searchable menu to select a device and one of its Agents. Existing rules retain their trigger sources and destinations, with a notice in the editor when the corresponding configuration is missing.
+
 Select a message endpoint under Automation in the role configuration. Hover over or focus a question mark for field help. Preview evaluates a sample against the shared rule matcher and lists every matching rule, its Agent target, and candidate completion notifications. It sends no messages.
 
 An existing Codex, DSH, or WorkBuddy session supports direct or queued delivery. Direct delivery can add to an active turn and starts a turn when idle. Queued delivery waits until the current turn ends. Both modes use the original session.

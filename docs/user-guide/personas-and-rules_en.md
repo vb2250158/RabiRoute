@@ -10,6 +10,8 @@ A Route decides how messages enter and which handler receives them. A role suppl
 
 The Message adapters tab under Role configuration configures message Routes. Message history has its own sidebar entry immediately below Plans & memory, and follows the computer and role selected in the top bar. It is no longer a tab inside Role configuration.
 
+In Message adapters, choose Add message endpoint or Add Agent, then select a type to open its connection or setup dialog. Each added connector has an on/off switch that preserves its settings when turned off. To reconnect or change settings, open Channel check and choose View settings.
+
 Custom Route variables are maintained through internal configuration and code. WebGUI no longer exposes a variable editor; existing values and template references remain effective.
 
 ## Browse message history by channel
@@ -24,7 +26,7 @@ If contacts or members cannot be updated, the current account retains loaded nam
 
 New messages incrementally update the current conversation and its list entry. Reading at the bottom follows new messages; reading earlier messages preserves the current position. Select Back to latest messages to return to the latest page.
 
-Open Message history in the sidebar. System messages, Agent deliveries, role-panel messages and task replies remain available. Each additional endpoint tab represents one message endpoint added to the selected role, using the same name and icon as its configuration card, with original capitalization. There is no All tab or tab for an endpoint that has not been added. Removing NapCat hides its tab; adding it again restores access to retained records. Plugin endpoints use their plugin metadata.
+Open Message history in the sidebar to view system messages, Agent deliveries, plan approvals and feedback, and task replies. Each additional endpoint tab represents one message endpoint added to the selected role, using the same name and icon as its configuration card, with original capitalization. There is no All tab or tab for an endpoint that has not been added. Removing NapCat hides its tab; adding it again restores access to retained records. Plugin endpoints use their plugin metadata.
 
 Each channel loads and filters independently using browser-page scrolling. Switching tabs retains loaded messages, conversation filters and reading position. Load earlier messages continues backwards; Refresh returns to the channel’s latest page. Copy a Conversation ID from Conversation and source to filter it. Incoming and outgoing messages appear together. Endpoint history preserves original conversation and send/receive identities without inventing shared receipts.
 
@@ -144,9 +146,9 @@ Expand the idle and click controls to choose action pools from the current pack'
 
 Under **Agent work activity**, work animations and status bubbles are on by default and can be turned off separately. In ordinary mode, when a session bound to this role reports Hook events, the pet shows thinking, tool use, result review, waiting for input, and the end of the turn. It plays a failure reaction when Codex Desktop reports a failed turn. Expand the animation controls to choose one or more actions from the current pack for each phase. When a phase has multiple actions, they rotate as clips finish. Bubbles show the phase and a general tool category.
 
-After selecting a pack, the page lists the total number of actions, animation entries, and static images, grouped by idle and sleep, task and connection feedback, mouse interactions, random idle actions, and other actions. Each entry shows its trigger, format, and looping behavior; PNG sequences also show frame count and frame rate. Counts refer to available action entries. Single-frame PNG entries count as static images; GIF frame counts are not guessed.
+Category filters show how many actions are available. Each card shows the action name. PNG animations also show how long one playthrough takes.
 
-Click **Preview** beside an action, then **Play preview** to view, replay, or stop the asset on this page. PNG sequences follow the pack's frame rate and looping settings; GIF and WebP previews follow the file's own settings. Packs can use transparent WebP for higher-resolution animation. Previewing never triggers the desktop pet or changes its binding, and closes when switching packs or personas. Actions without an automatic trigger are listed as manually played.
+The action gallery shows all cards by default. Use the category filters to narrow the grid. PNG sequences use their middle frame as a cover, and GIF and WebP files have still covers. Hover over an animation card and click to play it in place. Click again to stop. PNG sequences follow the pack's frame rate and loop settings. GIF and WebP follow the file's own settings. Playback is confined to the page and stops when you switch actions, categories, packs, or personas.
 
 ## Let roles contact each other
 

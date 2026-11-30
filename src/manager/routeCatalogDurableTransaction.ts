@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { atomicWriteFileSync } from "../shared/filePersistence.js";
-import { adapterConfigPath, personaConfigPath, roleFilePath, roleFolderPath } from "../shared/routePaths.js";
+import { adapterConfigPath, personaConfigPath, roleConnectionConfigPath, roleFilePath, roleFolderPath } from "../shared/routePaths.js";
 import { sanitizeConfigName, sanitizeRoleId } from "../shared/routeIdentity.js";
 import { canonicalRouteCatalogDigest } from "./routeCatalogIdentity.js";
 import type {
@@ -128,6 +128,15 @@ function existingPersonaConfigFiles(rolesRoot: string): string[] {
   return result.sort((left, right) => left.localeCompare(right));
 }
 
+function existingRoleConnectionFiles(rolesRoot: string): string[] {
+  return existingImmediateDirectories(rolesRoot).flatMap(directory => {
+    const roleId = sanitizeRoleId(path.basename(directory));
+    if (!roleId) return [];
+    const target = roleConnectionConfigPath(rolesRoot, roleId);
+    return fs.existsSync(target) ? [target] : [];
+  });
+}
+
 function backupFile(targetValue: string): FileBackup {
   const target = path.resolve(targetValue);
   try {
@@ -186,10 +195,11 @@ function operationSpecificDirectories(input: RouteCatalogTransactionInput): stri
 }
 
 function capturePendingJournal(input: RouteCatalogTransactionInput, operationDigest: string): PendingJournal {
-  const fullConfigSet = ["replace", "upsert", "remove"].includes(input.operation.kind);
+  const fullConfigSet = ["replace", "upsert", "remove", "migrate_role_connection"].includes(input.operation.kind);
   const targets = new Set<string>(operationSpecificTargets(input).map(target => path.resolve(target)));
   if (fullConfigSet) {
     for (const target of existingRouteConfigFiles(input.routeRoot)) targets.add(path.resolve(target));
+    for (const target of existingRoleConnectionFiles(input.rolesRoot)) targets.add(path.resolve(target));
     for (const target of existingPersonaConfigFiles(input.rolesRoot)) targets.add(path.resolve(target));
   }
   const directoryTargets = new Set<string>([
@@ -260,6 +270,7 @@ function restorePendingJournal(journal: PendingJournal): void {
   const backupByTarget = new Map(journal.files.map(item => [path.resolve(item.target), item]));
   const managedNow = [
     ...(journal.fullRouteConfigSet ? existingRouteConfigFiles(journal.routeRoot) : []),
+    ...(journal.fullRouteConfigSet ? existingRoleConnectionFiles(journal.rolesRoot) : []),
     ...(journal.fullPersonaConfigSet ? existingPersonaConfigFiles(journal.rolesRoot) : [])
   ];
   for (const target of managedNow) {
@@ -332,6 +343,8 @@ function operationForDigest(operation: RouteCatalogTransactionOperation): unknow
       return { kind: operation.kind, config: operation.config };
     case "upsert":
       return { kind: operation.kind, definition: operation.definition, ...(operation.previousId ? { previousId: operation.previousId } : {}) };
+    case "migrate_role_connection":
+      return operation;
     case "remove":
       return { kind: operation.kind, routeId: operation.routeId };
     case "ensure_persona":

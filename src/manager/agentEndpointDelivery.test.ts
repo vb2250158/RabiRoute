@@ -15,6 +15,7 @@ test("factory accepts a source without cwd, freezes trusted device identity and 
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "endpoint-factory-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   let authorized = true;
+  let deviceRefreshes = 0;
   const deviceRoles: string[] = [];
   const device: AgentRequestEndpoint = { kind: "device", managerInstanceId: "manager", instanceId: "pc-owner", agentId: "glasses", provider: "deviceAgent", sessionId: "device-session", authorizationIncarnation: "epoch" };
   const deviceParty = { endpoint: device, threadId: device.sessionId, agentAdapter: "deviceAgent" as const, agentType: "agent" };
@@ -29,6 +30,7 @@ test("factory accepts a source without cwd, freezes trusted device identity and 
         assert.equal(principal?.sourceDeviceId, "binding-original"); return deviceParty;
       },
       resolveTarget: async (request: AgentThreadRequest) => request.agentAdapter === "deviceAgent" ? deviceParty : undefined,
+      refresh: async () => { deviceRefreshes++; },
       authorize: (_endpoint: AgentRequestEndpoint, role?: "source" | "target") => { deviceRoles.push(role || "missing"); if (!authorized) throw new Error("revoked"); }, transport: async () => undefined
     }
   } as unknown as AgentEndpointDeliveryContext;
@@ -49,6 +51,10 @@ test("factory accepts a source without cwd, freezes trusted device identity and 
   assert.equal((await fromDevice.resolveSource(source)).threadId, "source");
   await factory.refreshEndpoints({ source: device, target: device });
   assert.deepEqual(deviceRoles, ["target"]);
+  await factory.refreshEndpoints({ source: device, target: device }, "prepare");
+  await factory.refreshEndpoints({ source: device, target: device }, "finalize");
+  assert.deepEqual(deviceRoles, ["target", "target", "target"]);
+  assert.equal(deviceRefreshes, 1, "prepare and confirmed transport reuse the device proof");
   authorized = false;
   assert.throws(() => fromDevice.authorize(device), /revoked/);
 });
@@ -166,6 +172,8 @@ test("refresh reads only the target and never a Grok source proof", async () => 
   assert.deepEqual(refreshed, ["target:target-session"]);
   await factory.refreshEndpoints({ source: grok, target });
   assert.deepEqual(refreshed, ["target:target-session", "target:target-session"]);
+  await factory.refreshEndpoints({ source: grok, target }, "finalize");
+  assert.equal(refreshed.length, 2, "a native receipt is finalized without another service catalog refresh");
   fail = true;
   await assert.rejects(() => factory.refreshEndpoints({ source: target, target: grok }), (error: { role?: string }) => error.role === "target");
 });

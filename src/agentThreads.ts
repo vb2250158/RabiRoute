@@ -541,7 +541,8 @@ async function readAgentThreadForAdapter(
   adapter: ThreadCapableAgentAdapter,
   threadId: string,
   options: AgentThreadRequestOptions,
-  driver: AgentThreadDriver
+  driver: AgentThreadDriver,
+  ownerOnly = false
 ): Promise<{ value: unknown; summary: AgentThreadSummary | null }> {
   if (driver !== defaultDriver) return readAgentThread(threadId, driver);
   if (scopedAgentManagerCapabilities(adapter).nativeThreadOperations) {
@@ -557,10 +558,10 @@ async function readAgentThreadForAdapter(
     return { value, summary: threadSummary(value) };
   }
   const value = adapter === "dsh"
-    ? await readDshSession(threadId, await dshBaseUrlFor(options))
+    ? await readDshSession(threadId, await dshBaseUrlFor(options), options.requestAuthority, options.requestSignal)
     : adapter === "antigravity"
       ? await readAntigravitySession(threadId)
-      : await readCodexThread(threadId);
+      : ownerOnly ? await readCodexThread(threadId, { ownerOnly: true }) : await readCodexThread(threadId);
   return { value, summary: threadSummary(value) };
 }
 
@@ -687,13 +688,11 @@ function listAgentThreads(query: string, limit: number, indexPath: string): Agen
 }
 
 export async function readAgentEndpointSummary(provider: AgentAdapterType, sessionId: string, options: AgentThreadRequestOptions): Promise<AgentThreadSummary> {
-return withAgentManagerInvocation(options, async () => {
-
-  const thread = await readAgentThreadForAdapter(threadAgentAdapter({ agentAdapter: provider }), sessionId, options, defaultDriver);
-  if (!thread.summary) throw new Error("Exact endpoint owner metadata is unavailable.");
-  return thread.summary;
-
-});
+  return withAgentManagerInvocation(options, async () => {
+    const thread = await readAgentThreadForAdapter(threadAgentAdapter({ agentAdapter: provider }), sessionId, options, defaultDriver, true);
+    if (!thread.summary) throw new Error("Exact endpoint owner metadata is unavailable.");
+    return thread.summary;
+  });
 }
 
 function threadSummary(value: unknown): AgentThreadSummary | null {

@@ -33,6 +33,8 @@ class _RecordingManagerClient(ManagerClient):
             }
         if path.endswith("/plans"):
             return {"code": 0, "data": [{"id": "plan-1"}]}
+        if path == "/api/agent/providers/codex/activity":
+            return {"code": 0, "data": {"activeCount": 5}}
         if path.endswith("/memory"):
             return {"code": 0, "data": {"recent": [], "consolidated": []}}
         if path == "/api/speech/selection-reader/settings":
@@ -127,7 +129,23 @@ class ManagerSnapshotTest(unittest.TestCase):
 
         snapshot = client.snapshot()
 
-        self.assertEqual(client.paths, ["/meta", "/gateways?summary=1"])
+        self.assertEqual(client.paths, ["/meta", "/api/agent/providers/codex/activity", "/gateways?summary=1"])
+        self.assertEqual(snapshot.gateways, [{"id": "route-1"}])
+        self.assertEqual(snapshot.active_session_count, 5)
+
+    def test_activity_failure_keeps_manager_connected(self) -> None:
+        client = _RecordingManagerClient()
+        original = client._get_json
+
+        def get_json(path: str) -> dict:
+            if path == "/api/agent/providers/codex/activity":
+                raise HTTPError(path, 503, "unavailable", None, None)
+            return original(path)
+
+        client._get_json = get_json  # type: ignore[method-assign]
+        snapshot = client.snapshot()
+        self.assertTrue(snapshot.connected)
+        self.assertIsNone(snapshot.active_session_count)
         self.assertEqual(snapshot.gateways, [{"id": "route-1"}])
 
     def test_snapshot_rejects_a_different_application_generation_before_reading_gateways(self) -> None:

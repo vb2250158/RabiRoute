@@ -6,7 +6,7 @@ import { readPersonaAvatar } from "../plugins/io.rabiroute.manager.persona/src/p
 import { ensurePersonaPlanWorkflow } from "../personaPlanWorkflow.js";
 import { routeRuntimeParts, sanitizeConfigName, sanitizeRoleId } from "../shared/routeIdentity.js";
 import { normalizePersonaFile, roleFilePath, roleFolderPath } from "../shared/routePaths.js";
-import { ManagerConfigRepository, migrateLegacyCopilotThreadName } from "./configRepository.js";
+import { ManagerConfigRepository } from "./configRepository.js";
 import {
   executeDurableRouteCatalogMutation,
   recoverRouteCatalogTransactions,
@@ -14,13 +14,14 @@ import {
   RouteCatalogIdempotencyConflictError
 } from "./routeCatalogDurableTransaction.js";
 import { routeCatalogSnapshotIdentities } from "./routeCatalogIdentity.js";
-import { normalizeRemotePersonaReference } from "../shared/remotePersonaReference.js";
+import { confirmedLegacyConnectionId } from "./roleConnectionUpgrade.js";
 
 export type RouteCatalogTransactionOperation =
   | Readonly<{ kind: "capture"; resolveOperationId?: string }>
   | Readonly<{ kind: "replace"; config: GatewayConfigFile; expectedContentHash?: string }>
   | Readonly<{ kind: "upsert"; definition: GatewayDefinition; expectedContentHash?: string; previousId?: string }>
   | Readonly<{ kind: "remove"; routeId: string; expectedContentHash?: string }>
+  | Readonly<{ kind: "migrate_role_connection"; roleId: string; inputFingerprint: string }>
   | Readonly<{ kind: "ensure_persona"; roleId: string }>
   | Readonly<{ kind: "ensure_role_file"; roleId: string; roleFile: string }>
   | Readonly<{ kind: "ensure_role_folder"; roleId: string; subfolder?: string }>;
@@ -104,43 +105,13 @@ function routeConfigName(definition: Pick<GatewayDefinition, "id" | "configName"
   return sanitizeConfigName(definition.configName) || routeRuntimeParts(definition.id).configName;
 }
 
-function readOnlyConfig(repository: ManagerConfigRepository): GatewayConfigFile {
-  if (!fs.existsSync(repository.routeRoot)) return { gateways: [] };
-  const gateways: GatewayDefinition[] = [];
-  for (const routeEntry of fs.readdirSync(repository.routeRoot, { withFileTypes: true })) {
-    if (!routeEntry.isDirectory() || !sanitizeRoleId(routeEntry.name)) continue;
-    const definition = readRouteCatalogDefinition(repository, routeEntry.name);
-    if (definition) gateways.push(definition);
-  }
-  return { gateways };
-}
-
 export function readRouteCatalogDefinition(
   repository: ManagerConfigRepository,
   name: string
 ): GatewayDefinition | null {
   const configName = sanitizeConfigName(name);
   if (!configName || configName !== name) throw new Error("Invalid startup config identity.");
-  let content: string;
-  try {
-    content = fs.readFileSync(repository.adapterConfigPath(configName), "utf8");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-  const raw = migrateLegacyCopilotThreadName(JSON.parse(content) as Partial<GatewayDefinition>);
-  const { agentRoleDeviceId } = normalizeRemotePersonaReference(raw);
-  const personaConfig = agentRoleDeviceId ? {} : repository.readRoleMessageConfig(raw.agentRoleId);
-  return repository.normalize({
-    ...raw,
-    ...personaConfig,
-    id: configName,
-    configName,
-    agentRoleId: raw.agentRoleId,
-    agentRoleDeviceId,
-    rolesDir: raw.rolesDir,
-    agentRoleFile: raw.agentRoleFile
-  } as GatewayDefinition);
+  return repository.readLegacyConnection(configName);
 }
 
 function safePersonaDisplayName(value: string, fallback: string): string {
@@ -354,7 +325,7 @@ function capture(
   readOnly: boolean,
   identity: Pick<RouteCatalogTransactionInput, "requestId" | "attemptToken" | "rootDir">
 ): RouteCatalogSnapshot {
-  const config = readOnly ? readOnlyConfig(repository) : repository.readConfig();
+  const config = repository.readConfig({ createDirectories: !readOnly });
   const gateways = Object.freeze([...config.gateways].sort((left, right) =>
     routeConfigName(left).localeCompare(routeConfigName(right)) || left.id.localeCompare(right.id)
   ));
@@ -426,7 +397,7 @@ export function executeRouteCatalogTransaction(input: RouteCatalogTransactionInp
       return executeDurableRouteCatalogMutation(input, {
         capture: () => capture(repository, false, input),
         prepare: current => assertExpectedContentHash(operation, current),
-        mutate: () => { repository.writeConfig(operation.config); }
+        mutate: current => { repository.writeConfig(operation.config, undefined, current.gateways); }
       });
     case "upsert": {
       requireWritable(input);
@@ -453,7 +424,25 @@ export function executeRouteCatalogTransaction(input: RouteCatalogTransactionInp
           });
           repository.writeConfig({
             gateways: replaced ? gateways : [...gateways, operation.definition]
-          }, operation.previousId ? { configName: targetName, previousId: operation.previousId } : undefined);
+          }, operation.previousId ? { configName: targetName, previousId: operation.previousId } : undefined, currentSnapshot.gateways);
+        }
+      });
+    }
+    case "migrate_role_connection": {
+      requireWritable(input);
+      let runtimeId: string;
+      return executeDurableRouteCatalogMutation(input, {
+        capture: () => capture(repository, false, input),
+        prepare: current => {
+          runtimeId = confirmedLegacyConnectionId(input, operation.roleId, operation.inputFingerprint);
+          if (!current.gateways.some(route => route.id === runtimeId && route.agentRoleId === operation.roleId && !route.roleConnection)) {
+            throw new Error("Confirmed legacy connection is missing.");
+          }
+        },
+        mutate: current => {
+          repository.writeConfig({ gateways: current.gateways.map(route =>
+            route.id === runtimeId ? { ...route, roleConnection: true } : route
+          ) }, undefined, current.gateways);
         }
       });
     }
@@ -473,7 +462,7 @@ export function executeRouteCatalogTransaction(input: RouteCatalogTransactionInp
             gateways: current.gateways.filter(definition =>
               definition.id !== routeId && routeConfigName(definition) !== routeId
             )
-          });
+          }, undefined, current.gateways);
         }
       });
     }

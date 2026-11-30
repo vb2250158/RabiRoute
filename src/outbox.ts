@@ -39,6 +39,7 @@ import { QQ_STICKER_ID } from "./shared/qqStickerContract.js";
 import type { AgentSendVariant } from "./agentSendVariant.js";
 
 export type AgentReplyRequest = {
+  questionOptions?: import("./agentSend.js").AgentQuestionOption[];
   text?: unknown;
   message?: unknown;
   content?: unknown;
@@ -1990,7 +1991,8 @@ async function handleAgentReplyWithEgress(request: AgentReplyRequest, options: A
         metadata: {
           routeProfileId: route.profile?.id ?? route.runtime.id,
           payloadType: content.kind,
-          deliveryKind: proactive ? "proactive" : "reply"
+          deliveryKind: proactive ? "proactive" : "reply",
+          ...(request.questionOptions ? { questionOptions: request.questionOptions } : {})
         }
       });
       appendRabiLinkConversationEntry(rabiLinkConversationDataDir(options, route), {

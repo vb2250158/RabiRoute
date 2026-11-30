@@ -94,7 +94,11 @@ const payload = {
     segments: { type: "array", minItems: 1, items: { oneOf: [textSegment, imageSegment] },
       allOf: [{ if: { items: { type: "object", required: ["type"], properties: { type: { type: "string" } } } },
         then: { contains: { type: "object", required: ["type"], properties: { type: rawName("(?:image|markdown)") } }, minContains: 1 } }] },
-    stickerId: stickerPayload.properties.stickerId
+    stickerId: stickerPayload.properties.stickerId,
+    questionOptions: { type: "array", minItems: 1, maxItems: 6, items: {
+      type: "object", required: ["id", "label"], additionalProperties: false,
+      properties: { id: { type: "string", pattern: "^[A-Za-z0-9_-]{1,64}$" }, label: { type: "string", minLength: 1, maxLength: 200 } }
+    } }
   },
   dependentRequired: { fileId: ["fileSha256"], fileSha256: ["fileId"] }
 } as const;
@@ -126,6 +130,15 @@ export const AGENT_SEND_WIRE_SCHEMA = freezeChannelHelp({
       if: { required: ["channel"], properties: { channel: rawName(definition.channel) }, not: variantBody },
       then: { properties: { params: channelParams(definition.channel) } }
     })),
+    { if: hasPayload("questionOptions"), then: { properties: { channel: normalizedName(["rabilink"]),
+      params: { type: "object", required: ["targetDeviceIds"], properties: {
+        targetDeviceIds: { type: "array", minItems: 1, maxItems: 1 }, targetDeviceKinds: false
+      } },
+      payload: { type: "object", required: ["text"], properties: {
+        type: normalizedName(["text"]), text: requiredText, path: false, url: false, fileName: false,
+        fileId: false, fileSha256: false, planAttachment: false, segments: false, stickerId: false
+      } }
+    } } },
     { if: hasPayload("fileId"), then: { properties: { channel: normalizedName(["napcat"]),
       params: { type: "object", required: ["target"], properties: { target: { const: "group" } } },
       payload: { type: "object", properties: { type: normalizedName(["file"]), path: false, url: false, fileName: false, planAttachment: { type: "null" } } } } } },
@@ -148,6 +161,7 @@ export const AGENT_SEND_FIELD_NAMES = freezeChannelHelp({
 });
 
 export const AGENT_SEND_BUSINESS_VALIDATORS = freezeChannelHelp([
+  { id: "agent.send.rabilink-question", description: "A phone question uses the rabilink text channel, one explicit phone device ID, and the local sending Agent's addressable session. Provide one to six ordered questionOptions with unique IDs. The phone adds the final written-answer field." },
   { id: "agent.send.normalize-text", description: "The send owner normalizes established text values with String(value).trim(); it then checks required values, stable sender/session identifiers, plan attachment identifiers, and nonempty device lists. Null/empty optional text means absent." },
   { id: "agent.send.channel-target", description: "NapCat requires target=group|private and the matching groupId/userId. replyToMessageId is optional for ordinary sends; message_processing group replies require a nonempty quote. QQ Bot requires sourceMessageId and a text payload. WeCom/Feishu require chatId; Weixin requires sessionId. The deprecated fennenote wire alias is migrated to speech. role_panel requires roleId; plan_feedback requires roleId/planId and kind=guidance|approval. RabiLink requires target devices and, unless proactive=true, sourceMessageId." },
   { id: "agent.send.media", description: "Text requires nonempty text. Other media require a path, URL or supported managed reference. planAttachment applies only to image/file and cannot coexist with a nonempty path/URL. Managed fileId requires NapCat target=group and lowercase SHA-256; private managed-file upload is not implemented. Markdown is NapCat-only. Ordered segments require at least one item and one image/markdown item, without top-level text/media. Quotas are enforced by the send owner so errors identify the configured Manager environment setting; the wire schema validates only protocol shape." },

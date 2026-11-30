@@ -230,6 +230,14 @@ test("Windows helper queries and captures an owned window without any Agent back
   assert.notEqual(result.capture.source.frameId, captured.source.frameId);
   assert.notEqual(result.capture.data, captured.data);
   assert.equal(topLeft(result.capture), "228b22");
+  const matched = await service.execute({ ...wait, source: result.capture.source, condition: "matches-reference", waitMs: 350 });
+  assert.equal(matched.state, "matched");
+  assert.equal(topLeft(matched.capture), "228b22");
+  assert.deepEqual(await service.execute({ ...wait, condition: "matches-reference", waitMs: 150 }), { state: "not-matched" });
+  const verified = await readback.execute({ action: "input.perform", requestId: randomUUID(), source: result.capture.source,
+    actions: [{ type: "key", keys: ["Enter"] }], captureAfter: { source: result.capture.source, condition: "matches-reference", waitMs: 350 } });
+  assert.equal(verified.capture.state, "matched");
+  assert.equal(verified.controlCleanup.state, "ended");
   const abort = new AbortController();
   const pending = service.execute({ ...wait, source: result.capture.source, waitMs: 5000 }, { signal: abort.signal });
   const rejected = assert.rejects(pending, { name: "AbortError" });

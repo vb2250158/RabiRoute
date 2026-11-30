@@ -53,8 +53,8 @@ export async function executeNativeOwnerDelivery<T extends NativeOwnerDelivery>(
   }
   await assertAuthorized();
   const fresh = await context.beginAttempt(delivery);
-  await assertAuthorized();
   if (!fresh) {
+    await assertAuthorized();
     const proof = await context.readNotSent?.(delivery);
     if (proof) {
       validateEndpointDeliveryNoFrameProof(delivery, proof);
@@ -63,7 +63,11 @@ export async function executeNativeOwnerDelivery<T extends NativeOwnerDelivery>(
     return undefined;
   }
   let accepted: Awaited<ReturnType<EndpointExecutionContext["send"]>>;
-  try { accepted = await context.send(delivery, assertAuthorized); }
+  try {
+    try { await assertAuthorized(); }
+    catch (error) { throw new EndpointDeliveryNotSentError(error); }
+    accepted = await context.send(delivery, assertAuthorized);
+  }
   catch (error) {
     if (error instanceof EndpointDeliveryNotSentError) {
       // Returning to prepared is safe only after the transport owner has durably

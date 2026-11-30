@@ -62,6 +62,27 @@ test("the mobile route catalog returns saved activity for the owning persona wit
   assert.doesNotMatch(JSON.stringify(body), /Private reply/);
 });
 
+test("the mobile catalog advertises chat for a configured primary Agent without a saved RabiLink endpoint", async () => {
+  const context = {
+    rootDir: process.cwd(),
+    globalConfig: { read: () => ({ rabiGuid: "local", rabiLinkRelay: { deviceId: "pc" } }) },
+    runtimes: () => [
+      { definition: { id: "primary", messageAdapters: [], agentAdapters: ["dsh"], primaryAgentTarget: "local:dsh" } },
+      { definition: { id: "no-primary", messageAdapters: [], agentAdapters: [] } }
+    ],
+    runtimeStatus: () => ({}),
+    routeCatalogVersion: () => ({}),
+    routeCatalogPersonas: () => []
+  } as unknown as RabiApiContext;
+  const result = await createRabiApiOwner(context).routes({} as http.IncomingMessage,
+    new URL("http://localhost/api/rabi/instances/local/routes?presentation=mobile"), "local");
+  assert.equal(result.status, 200);
+  const body = result.body as { data: { routes: { id: string; chatAvailable: boolean; messageAdapters: string[] }[] } };
+  assert.deepEqual(body.data.routes.map(route => [route.id, route.chatAvailable, route.messageAdapters]), [
+    ["primary", true, ["rabilink"]], ["no-primary", false, []]
+  ]);
+});
+
 test("Rabi discovery uses only fenced DNS-SD endpoints", () => {
   const source = fs.readFileSync(new URL("./rabiApi.ts", import.meta.url), "utf8");
   assert.match(source, /discoverManagerLanEndpoints/);

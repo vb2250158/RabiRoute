@@ -83,14 +83,15 @@ export function antigravitySummariesDatabasePath(env: NodeJS.ProcessEnv = proces
  * never been run is a normal state, not an error.
  */
 export function readAntigravitySessions(
-  options: AntigravitySessionStoreOptions = {}
+  options: AntigravitySessionStoreOptions = {},
+  conversationId?: string
 ): AntigravitySession[] {
   const databasePath = options.databasePath ?? antigravitySummariesDatabasePath();
   if (!fs.existsSync(databasePath)) return [];
 
   const includeEmpty = options.includeEmpty === true;
   const appDataDirFilter = options.appDataDir?.trim() ?? "";
-  const script = buildIndexReadScript(databasePath, includeEmpty, appDataDirFilter);
+  const script = buildIndexReadScript(databasePath, includeEmpty, appDataDirFilter, conversationId);
 
   let stdout: string;
   try {
@@ -143,12 +144,18 @@ export function readAntigravitySessions(
 function buildIndexReadScript(
   databasePath: string,
   includeEmpty: boolean,
-  appDataDir: string
+  appDataDir: string,
+  conversationId?: string
 ): string {
   const conditions = ["conversation_id IS NOT NULL", "conversation_id <> ''"];
   if (!includeEmpty) conditions.push("last_user_input_step_index >= 0");
   if (appDataDir) conditions.push("app_data_dir = :appDataDir");
+  if (conversationId) conditions.push("conversation_id = :conversationId");
   const where = conditions.join(" AND ");
+  const bindings = {
+    ...(appDataDir ? { appDataDir } : {}),
+    ...(conversationId ? { conversationId } : {})
+  };
   return `
 import { DatabaseSync } from "node:sqlite";
 const db = new DatabaseSync(${JSON.stringify(`file:${databasePath.replace(/\\/g, "/")}?mode=ro`)}, { readOnly: true });
@@ -157,7 +164,7 @@ const rows = db.prepare(${JSON.stringify(
     + `status, project_id, app_data_dir, last_user_input_step_index `
     + `FROM conversation_summaries WHERE ${where} `
     + `ORDER BY last_modified_time DESC`
-  )}).all(${appDataDir ? `{ appDataDir: ${JSON.stringify(appDataDir)} }` : ""});
+  )}).all(${Object.keys(bindings).length > 0 ? JSON.stringify(bindings) : ""});
 db.close();
 process.stdout.write(JSON.stringify(rows));
 `.trim();
@@ -297,7 +304,7 @@ export function readAntigravitySession(
 } {
   const wanted = conversationId.trim();
   if (!wanted) throw new Error("Antigravity conversation id is required.");
-  const session = readAntigravitySessions({ ...options, includeEmpty: true })
+  const session = readAntigravitySessions({ ...options, includeEmpty: true }, wanted)
     .find((candidate) => candidate.id === wanted);
   if (!session) throw new Error(`Antigravity conversation was not found: ${wanted}`);
 

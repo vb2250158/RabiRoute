@@ -114,7 +114,7 @@ test("Route diagnostic presentation stays in target cards or the accessible Add 
   const alerts = elements.filter(({ node }) => node.tag === "v-alert" && expression(node, "for")?.includes("diagnostic"));
   assert.equal(alerts.length, 2);
   assert.ok(alerts.some(({ node, ancestors }) => expression(node, "for")?.includes("target.diagnostics")
-    && ancestors.some(parent => expression(parent, "for") === "target in remoteAgentItems")));
+    && ancestors.some(parent => expression(parent, "for") === "target in remoteAgentSettingsItems")));
   assert.ok(alerts.some(({ node, ancestors }) => expression(node, "for")?.includes("agentDiscoveryDiagnostics")
     && ancestors.some(parent => parent.tag === "details") && ancestors.some(parent => parent.tag === "v-menu")));
   assert.equal(elements.filter(({ node }) => node.tag === "v-alert" && expression(node, "if") === "lanAgentError").length, 0);

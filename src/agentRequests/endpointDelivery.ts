@@ -51,6 +51,8 @@ export type EndpointDeliveryReceipt = {
 };
 
 /** Resolvers and authorizer are Manager-owned callbacks; request bodies never supply authority. */
+export type EndpointVerificationPhase = "prepare" | "dispatch" | "reconcile" | "finalize";
+
 export type EndpointDeliveryOptions = {
   store: AgentRequestStore;
   managerInstanceId: string;
@@ -63,7 +65,7 @@ export type EndpointDeliveryOptions = {
   /** Original request-lifetime fence; background recovery has no HTTP request. */
   assertRequestCurrent?: () => void;
   authorize: (endpoint: AgentRequestEndpoint, role?: "source" | "target") => void;
-  refreshEndpoints?: (identities: Pick<PreparedEndpointDelivery, "source" | "target">, phase?: "prepare" | "dispatch" | "reconcile") => Promise<void>;
+  refreshEndpoints?: (identities: Pick<PreparedEndpointDelivery, "source" | "target">, phase?: EndpointVerificationPhase) => Promise<void>;
   dispatch: (delivery: PreparedEndpointDelivery, assertAuthorized: () => void) => Promise<EndpointDeliveryReceipt>;
   reconcile: (delivery: PreparedEndpointDelivery, assertAuthorized: () => void) => Promise<EndpointDeliveryReceipt | undefined>;
 };
@@ -86,7 +88,7 @@ function verificationRole(error: unknown): "source" | "target" | undefined {
 }
 
 async function refreshEndpointIdentities(identities: Pick<PreparedEndpointDelivery, "source" | "target">, options: EndpointDeliveryOptions,
-  phase: "prepare" | "dispatch" | "reconcile"): Promise<void> {
+  phase: EndpointVerificationPhase): Promise<void> {
   await options.refreshEndpoints?.({ source: Object.freeze({ ...identities.source }), target: Object.freeze({ ...identities.target }) }, phase);
   try { options.authorize(identities.target, "target"); } catch (error) { throw verificationRole(error) ? error : new EndpointVerificationError("target", error); }
 }
@@ -470,9 +472,10 @@ async function verifyThenDispatch(delivery: PreparedEndpointDelivery, options: E
   delivery.dispatchAttemptId = await options.store.markEndpointDispatching(delivery.deliveryId);
   delivery.state = "dispatching";
   try {
-    assertAuthorized();
+    try { assertAuthorized(); }
+    catch (error) { throw new EndpointDeliveryNotSentError(error); }
     const receipt = await options.dispatch(delivery, assertAuthorized);
-    await refreshEndpointIdentities(delivery, options, "dispatch");
+    await refreshEndpointIdentities(delivery, options, "finalize");
     assertAuthorized();
     validateEndpointReceipt(delivery, receipt);
     await options.store.commitEndpointReceipt(delivery.deliveryId, receipt);
@@ -504,14 +507,17 @@ export async function reconcileEndpointDelivery(deliveryId: string, options: End
   if (!delivery) throw new Error("Original endpoint delivery is unavailable.");
   try {
     const assertAuthorized = guard(delivery, options);
+    if (delivery.state !== "dispatching") {
+      // A committed receipt already contains the exact owner, generation and hashes.
+      assertAuthorized();
+      return delivery.state === "committed";
+    }
     await refreshEndpointIdentities(delivery, options, "reconcile");
     assertAuthorized();
-    if (delivery.state === "committed") return true;
-    if (delivery.state !== "dispatching") return false;
     const receipt = await options.reconcile(delivery, assertAuthorized);
-    await refreshEndpointIdentities(delivery, options, "reconcile");
+    if (!receipt) { assertAuthorized(); return false; }
+    await refreshEndpointIdentities(delivery, options, "finalize");
     assertAuthorized();
-    if (!receipt) return false;
     validateEndpointReceipt(delivery, receipt);
     await options.store.commitEndpointReceipt(deliveryId, receipt);
     return true;

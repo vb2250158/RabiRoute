@@ -55,6 +55,13 @@ test('Relay generic transport pins explicit PC and forwards future APIs without 
     const otherOwner = await req('/manage/api/accounts', 'POST', { username: 'another-fixture-owner', password: hash('other' + directory) });
     const otherApp = (await req('/manage/api/apps', 'POST', { name: 'other fixture' }, { cookie: otherOwner.cookie })).data.app;
     const anotherOwnerApp = (await req('/manage/api/apps', 'POST', { name: 'same account fixture' }, { cookie: account.cookie })).data.app;
+    const profilePatch = { accountId: account.data.account.id, nickname: 'Fixture nickname' };
+    const patchProfile = (patch, headers = workerHeaders) => req(mobileAccount, 'PATCH', patch, headers);
+    assert.equal((await patchProfile(profilePatch, {})).status, 401);
+    assert.equal((await patchProfile(profilePatch, deviceHeaders('one'))).status, 403);
+    assert.equal((await patchProfile(profilePatch, { 'x-rabilink-token': otherApp.token })).status, 409);
+    assert.equal((await patchProfile({ ...profilePatch, avatar: 'invalid' })).status, 400);
+    assert.equal((await req(mobileAccount, 'GET', undefined, workerHeaders)).data.data.account.nickname, null);
     const stream = await fetch(base + '/api/rabilink/events?deviceKind=phone', {
       headers: { 'x-rabilink-token': anotherOwnerApp.token }, signal: AbortSignal.timeout(5000),
     });
@@ -74,6 +81,11 @@ test('Relay generic transport pins explicit PC and forwards future APIs without 
     }
     assert.equal((await req(mobileAccount, 'GET', undefined, { 'x-rabilink-token': anotherOwnerApp.token })).data.data.account.status, 'do-not-disturb');
     assert.equal((await req(mobileAccount, 'GET', undefined, { 'x-rabilink-token': otherApp.token })).data.data.account.status, 'online');
+    assert.deepEqual((await patchProfile(profilePatch)).data.data, {
+      ...ownerProfile.data.data, account: { ...ownerProfile.data.data.account, nickname: profilePatch.nickname, status: 'do-not-disturb' },
+    });
+    assert.equal((await req(mobileAccount, 'GET', undefined, { 'x-rabilink-token': anotherOwnerApp.token })).data.data.account.nickname, profilePatch.nickname);
+    assert.equal((await patchProfile({ ...profilePatch, nickname: '' })).data.data.account.nickname, null);
     assert.equal(JSON.parse(fs.readFileSync(file)).accounts.find(item => item.id === account.data.account.id).mobileStatus, 'do-not-disturb');
     const workerQuery = (pc, wait = 0) => `/worker/webgui-requests?deviceId=${pc}&deviceGuid=guid-${pc}&deviceName=Fixture&deviceKind=pc&waitMs=${wait}&capabilities=webgui`;
     for (const pc of ['pc-default', 'pc-persona']) assert.equal((await req(workerQuery(pc), 'GET', undefined, workerHeaders)).status, 200);

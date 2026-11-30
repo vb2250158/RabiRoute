@@ -160,6 +160,14 @@ test("listWorkbuddySessionDescriptors tolerates heterogeneous and broken files",
   const descriptors = listWorkbuddySessionDescriptors({ sessionsDir: dir, alive: () => true });
   assert.equal(descriptors.length, 1);
   assert.equal(descriptors[0].sessionId, "a");
+  writeDescriptor(root, "4.json", { pid: 4, sessionId: "other", lastHeartbeat: Date.now() });
+  const checkedPids: number[] = [];
+  const selected = listWorkbuddySessionDescriptors({ sessionsDir: dir, sessionId: "a", alive: pid => {
+    checkedPids.push(pid);
+    return true;
+  } });
+  assert.deepEqual(selected.map(owner => owner.sessionId), ["a"]);
+  assert.deepEqual(checkedPids, [1]);
 });
 
 test("resolveWorkbuddyTask follows the standard order for a saved ID", () => {

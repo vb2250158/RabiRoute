@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 import { apiDigest } from './apiOperationContract.js';
 import type { ApiCatalogSnapshot } from './apiOperationCatalog.js';
-import { normalizeSearchText, searchTerms, textMatches } from './searchText.js';
+import { normalizeSearchText, searchTerms } from './searchText.js';
+import { createUnifiedSearchRanker } from './unifiedSearchRanking.js';
 import { normalizeSearchEvidence, type SearchEvidence, type SearchConflict } from '../shared/searchEvidence.js';
 import { readSearchChoice, readSearchInteger, unifiedSearchDefaults, unifiedSearchLimits } from '../shared/unifiedSearchContract.js';
 export type SearchItem = {
@@ -22,7 +23,10 @@ export type SearchItem = {
     archived?:boolean;
     status?:string;
     searchText: string;
-    /** Operation matches and scores come from the same document as the API directory. */
+    /** Optional owner-provided names and keywords for relevance scoring. */
+    searchNames?: readonly string[];
+    searchKeywords?: readonly string[];
+    /** Owner-certified query match, including supported native aliases. */
     searchScore?: number;
     sourcePosition?: number;
 };
@@ -132,8 +136,10 @@ export function parseSearchQuery(params: URLSearchParams, snapshot: ApiCatalogSn
         limit: integer('limit', unifiedSearchDefaults.limit, unifiedSearchLimits.limit), cursor: params.get('cursor') || undefined, budgetMs: integer('budgetMs', unifiedSearchDefaults.budgetMs, unifiedSearchLimits.budgetMs),
         sort: choice('sort', ['relevance', 'recent'], unifiedSearchDefaults.sort), includeArchives: choice('includeArchives', ['0', '1'], unifiedSearchDefaults.includeArchives ? '1' : '0') === '1' };
 }
+const SEARCH_CURSOR_VERSION = 2;
+const DIVERSITY_SCORE_MARGIN = 0.08;
 type Cursor = {
-    version: 1;
+    version: typeof SEARCH_CURSOR_VERSION;
     manager: string;
     generation: string;
     filters: string;
@@ -144,7 +150,7 @@ type Cursor = {
     rotation: number;
     snapshots?: Record<string, string>;
 };
-type RankedItem = Omit<SearchItem, 'evidence' | 'searchText'> & Required<Omit<SearchEvidence, 'sourceKinds' | 'conflicts'>> & {
+type RankedItem = Omit<SearchItem, 'evidence' | 'searchText' | 'searchNames' | 'searchKeywords' | 'searchScore'> & Required<Omit<SearchEvidence, 'sourceKinds' | 'conflicts'>> & {
     sourceKinds: string[];
     retrievedAt: string;
     score: number;
@@ -162,7 +168,9 @@ function readCursor(query: SearchQuery, snapshot: ApiCatalogSnapshot, filters: s
     catch {
         throw new SearchError(400, 'SEARCH_CURSOR_INVALID', 'Use the opaque nextCursor from the previous response.');
     }
-    if (!value || value.version !== 1 || typeof value.versions !== 'object' || !value.versions || Array.isArray(value.versions) || typeof value.positions !== 'object' || !value.positions || Array.isArray(value.positions)
+    if ((value as { version?: number } | null)?.version === 1)
+        throw new SearchError(409, 'SEARCH_CURSOR_EXPIRED', 'The search ranking changed. Restart this query.');
+    if (!value || value.version !== SEARCH_CURSOR_VERSION || typeof value.versions !== 'object' || !value.versions || Array.isArray(value.versions) || typeof value.positions !== 'object' || !value.positions || Array.isArray(value.positions)
         || Object.values(value.positions).some(position=>!Number.isSafeInteger(position) || position<0)
         || !value.inventories || !Number.isSafeInteger(value.rotation) || value.rotation < 0 || !Number.isFinite(Date.parse(value.queryTime))) {
         throw new SearchError(400, 'SEARCH_CURSOR_INVALID', 'The search cursor is malformed.');
@@ -173,25 +181,28 @@ function readCursor(query: SearchQuery, snapshot: ApiCatalogSnapshot, filters: s
         throw new SearchError(409, 'SEARCH_CURSOR_EXPIRED', 'Rediscover the Manager and restart this query.');
     return value;
 }
-function rank(item: SearchItem, terms: string[], query: SearchQuery, retrievedAt: string): RankedItem | undefined {
+function rank(item: SearchItem, terms: string[], query: SearchQuery, retrievedAt: string,
+    rankCandidate: ReturnType<typeof createUnifiedSearchRanker>): RankedItem | undefined {
     if (!item.detailUrl || !item.handle?.detailUrl || !item.label || !item.origin || !Object.keys(item.origin).length)
         return undefined;
     if (query.kinds.length && !query.kinds.includes(item.kind))
         return undefined;
-    if (item.searchScore === undefined && !textMatches(item.searchText, terms, query.match))
-        return undefined;
+    const normalizedText = normalizeSearchText(item.searchText);
+    if (item.searchScore === undefined && terms.length) {
+        const matches = (term: string) => normalizedText.includes(term);
+        if (!(query.match === 'all' ? terms.every(matches) : terms.some(matches)))
+            return undefined;
+    }
     const evidence = normalizeSearchEvidence(item.evidence) ?? {};
     const observedAt = evidence.observedAt ?? null;
     const observedTime = observedAt ? Date.parse(observedAt) / 1000 : NaN;
     const updatedTime=Date.parse(item.updatedAt ?? '');
     if ((query.from !== undefined && !(observedTime >= query.from)) || (query.to !== undefined && !(observedTime <= query.to)))
         return undefined;
-    const matched = terms.filter(term => normalizeSearchText(item.searchText).includes(term)).length;
-    const titleMatches = terms.filter(term => normalizeSearchText(item.label).includes(term)).length;
     const key = apiDigest({ source: item.source, origin: item.origin });
-    const { searchText: _text, searchScore: _searchScore, evidence: _evidence, ...publicItem } = item;
+    const { searchText: _text, searchNames: _names, searchKeywords: _keywords, searchScore: _searchScore, evidence: _evidence, ...publicItem } = item;
     const references = [...new Set([item.detailUrl, ...(evidence.evidenceRefs ?? [])])];
-    return { ...publicItem, key, score: item.searchScore ?? matched * Math.max(1000,terms.length+1) + titleMatches + (query.agent && item.agent === query.agent ? 0.1 : 0),
+    return { ...publicItem, key, score: rankCandidate(item, normalizedText, observedTime * 1000),
         state: evidence.state === 'confirmed' && !evidence.evidenceRefs?.length ? 'unknown' : evidence.state ?? 'unknown',
         confidence: evidence.confidence ?? null, userConfirmed: evidence.userConfirmed ?? false, observedAt, expiresAt: evidence.expiresAt ?? null,
         retrievedAt, evidenceRefs: references, sourceKinds: [...new Set([item.source, ...(evidence.sourceKinds ?? [])])],
@@ -226,6 +237,7 @@ export async function runUnifiedSearch(options: {
         .filter(source => !selectedScopes.has(source))
         .map(source => ({ source, reason: query.adapter && source !== 'messages' ? 'adapter-filter' : 'kind-filter' }));
     const degraded: Record<string, unknown>[] = [], conflicts: SearchConflict[] = [], terms = searchTerms(query.q);
+    const rankCandidate = createUnifiedSearchRanker(query.q, terms, queryTime);
     for (const source of selectedScopes) {
         if (lanes.some(lane => lane.source === source))
             continue;
@@ -258,7 +270,7 @@ export async function runUnifiedSearch(options: {
             const items: RankedItem[] = [], gaps = [...(batch.gaps ?? [])];
             for (const item of batch.items) {
                 try {
-                    const candidate = rank(item, terms, query, retrievedAt);
+                    const candidate = rank(item, terms, query, retrievedAt, rankCandidate);
                     if (candidate)
                         items.push(candidate);
                     else if (!item.detailUrl || !item.label || !item.origin)
@@ -268,7 +280,10 @@ export async function runUnifiedSearch(options: {
                     gaps.push({ code: 'SEARCH_ITEM_UNAVAILABLE', message: 'One owner record could not be projected.' });
                 }
             }
-            const unique = [...new Map(items.map(item => [item.key, item])).values()].sort(compare(query));
+            const unique = [...new Map(items.map(item => [item.key, item])).values()];
+            // A paged owner cursor advances over its original record order.
+            if (batch.windowStart === undefined)
+                unique.sort(compare(query));
             return { lane, batch, items: unique, gaps };
         }
         catch (error) {
@@ -334,7 +349,7 @@ export async function runUnifiedSearch(options: {
     const page: RankedItem[] = [], order = compare(query);
     const take = (outcome: typeof successful[number]) => { const item = outcome.items[positions[outcome.lane.key]!]!; positions[outcome.lane.key]!++; page.push(item); };
     let rotation = cursor?.rotation ?? 0;
-    if (query.sort === 'relevance') {
+    if (query.sort === 'relevance' && !terms.length) {
         const sources = [...new Set(successful.filter(outcome => outcome.items.length > positions[outcome.lane.key]!).map(outcome => outcome.lane.source))].sort();
         const rotated = [...sources.slice(rotation % sources.length), ...sources.slice(0, rotation % sources.length)];
         for (const source of rotated.slice(0, query.limit)) {
@@ -346,12 +361,20 @@ export async function runUnifiedSearch(options: {
         if (sources.length > query.limit)
             rotation = (rotation + query.limit) % sources.length;
     }
+    const representedSources = new Set(page.map(item => item.source));
+    const head = (outcome: typeof successful[number]) => outcome.items[positions[outcome.lane.key]!]!;
     while (page.length < query.limit) {
-        const first = successful.filter(outcome => outcome.items.length > positions[outcome.lane.key]!)
-            .sort((a, b) => order(a.items[positions[a.lane.key]!]!, b.items[positions[b.lane.key]!]!))[0];
+        const available = successful.filter(outcome => head(outcome)).sort((a, b) => order(head(a), head(b)));
+        const first = available[0];
         if (!first)
             break;
-        take(first);
+        const diverse = query.sort === 'relevance' && terms.length && page.length >= 3
+            ? available.find(outcome => !representedSources.has(outcome.lane.source)
+                && head(first).score - head(outcome).score <= DIVERSITY_SCORE_MARGIN)
+            : undefined;
+        const chosen = diverse ?? first;
+        take(chosen);
+        representedSources.add(chosen.lane.source);
     }
     page.sort(order);
     const hasMore = successful.some(outcome => outcome.items.length > positions[outcome.lane.key]!);
@@ -362,7 +385,7 @@ export async function runUnifiedSearch(options: {
                 : position + (outcome.batch.windowStart ?? 0);
         return [outcome.lane.key, next];
     }));
-    const next: Cursor = { version: 1, manager: snapshot.managerInstanceId, generation: snapshot.applicationGenerationId, filters, queryTime, versions, inventories, positions: nextPositions, rotation, snapshots };
+    const next: Cursor = { version: SEARCH_CURSOR_VERSION, manager: snapshot.managerInstanceId, generation: snapshot.applicationGenerationId, filters, queryTime, versions, inventories, positions: nextPositions, rotation, snapshots };
     const coverageSources = [...new Set(lanes.map(lane => lane.source))].sort().map(source => {
         const results = successful.filter(outcome => outcome.lane.source === source), failed = outcomes.filter(outcome => outcome.lane.source === source && 'error' in outcome);
         const partial = failed.length > 0 || results.some(outcome => !outcome.batch.complete || outcome.gaps.length > 0);

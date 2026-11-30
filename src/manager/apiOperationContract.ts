@@ -208,13 +208,21 @@ export function apiContractFailure(operation: CompiledApiContract, error: unknow
 }
 
 export function canonicalApiJson(value: unknown): string {
-  if (value === null || typeof value === "string" || typeof value === "boolean") return JSON.stringify(value);
-  if (typeof value === "number" && Number.isFinite(value)) return JSON.stringify(value);
-  if (Array.isArray(value)) return `[${value.map(canonicalApiJson).join(",")}]`;
-  if (value && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value))) {
-    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalApiJson((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  // Keep recursion in one implementation revision throughout a serialization.
+  function serialize(current: unknown): string {
+    if (current === null || typeof current === "string" || typeof current === "boolean") return JSON.stringify(current);
+    if (typeof current === "number" && Number.isFinite(current)) return JSON.stringify(current);
+    if (Array.isArray(current)) return `[${current.map(serialize).join(",")}]`;
+    if (current && typeof current === "object") {
+      const prototype = Object.getPrototypeOf(current);
+      if (prototype === Object.prototype || prototype === null) {
+        const record = current as Record<string, unknown>;
+        return `{${Object.keys(record).sort().map(key => `${JSON.stringify(key)}:${serialize(record[key])}`).join(",")}}`;
+      }
+    }
+    throw new Error("API contracts must contain only finite JSON data.");
   }
-  throw new Error("API contracts must contain only finite JSON data.");
+  return serialize(value);
 }
 
 export function apiDigest(value: unknown): string {
@@ -354,18 +362,27 @@ export function compiledApiTailPathsOverlap(left: CompiledApiContract, right: Co
   return true;
 }
 
+const frameworkErrorResponse = freezeApiData({ mediaType: "application/json", schema: frameworkErrorSchema });
+const frameworkErrorSchemaJson = canonicalApiJson(frameworkErrorSchema);
+
 function captureApiContract(input: ApiOperationContract): ApiOperationContract {
-  const normalized = JSON.parse(canonicalApiJson(input)) as { responses: Record<string, ApiResponseContract>; transport?: unknown };
-  if (!normalized.responses || Object.keys(normalized.responses).length === 0) throw new Error("API response contracts are required.");
-  for (const status of [...frameworkErrorStatuses, ...(normalized.transport === "websocket" ? [426] : [])]) {
-    const prior = normalized.responses[String(status)] ?? normalized.responses.default;
-    const framework = { mediaType: "application/json", schema: frameworkErrorSchema };
+  const contract = JSON.parse(canonicalApiJson(input)) as ApiOperationContract;
+  if (!contract.responses || Object.keys(contract.responses).length === 0) throw new Error("API response contracts are required.");
+  return contract;
+}
+
+function completeApiContract(contract: ApiOperationContract): ApiOperationContract {
+  // Responses belong to the private snapshot created by captureApiContract.
+  const responses = contract.responses as Record<string, ApiResponseContract>;
+  for (const status of [...frameworkErrorStatuses, ...(contract.transport === "websocket" ? [426] : [])]) {
+    const prior = responses[String(status)] ?? responses.default;
     const variants = prior ? [prior, ...(prior.alternatives ?? [])] : [];
-    const alreadyPresent = variants.some(value => value.mediaType === framework.mediaType && canonicalApiJson(value.schema ?? null) === canonicalApiJson(framework.schema));
-    normalized.responses[String(status)] = !prior ? framework : alreadyPresent ? prior
-      : { ...prior, alternatives: [...(prior.alternatives ?? []), framework] };
+    const alreadyPresent = variants.some(value => value.mediaType === frameworkErrorResponse.mediaType
+      && canonicalApiJson(value.schema ?? null) === frameworkErrorSchemaJson);
+    responses[String(status)] = !prior ? frameworkErrorResponse : alreadyPresent ? prior
+      : { ...prior, alternatives: [...(prior.alternatives ?? []), frameworkErrorResponse] };
   }
-  return freezeApiData(normalized) as ApiOperationContract;
+  return freezeApiData(contract);
 }
 
 /** Invalid navigation metadata stays local to its operation and never rejects its handler. */
@@ -457,7 +474,7 @@ function hasUsefulInputSchema(schema: ApiSchema): boolean {
 }
 
 export function compileApiContract(definition: Pick<ApiOperationDefinition, "contract" | "discovery">): CompiledApiContract {
-  const compiled = compileCapturedApiContract(captureApiContract(definition.contract));
+  const compiled = compileCapturedApiContract(completeApiContract(captureApiContract(definition.contract)));
   return Object.freeze({ ...compiled, ...captureApiDiscoveryMetadata(definition.discovery, compiled.contract) });
 }
 
@@ -573,7 +590,9 @@ export function prepareApiOperation(definition: ApiOperationDefinition): () => C
   if (prepare !== undefined && typeof prepare !== "function") throw new Error("Invalid API request preparation.");
   const contract = captureApiContract(definition.contract);
   const discovery = captureApiDiscoveryMetadata(definition.discovery, contract);
-  return () => Object.freeze({ ...compileCapturedApiContract(contract), ...discovery, handler, ...(prepare ? { prepare } : {}), ...(searchLanes ? { searchLanes } : {}) });
+  let completedContract: ApiOperationContract | undefined;
+  return () => Object.freeze({ ...compileCapturedApiContract(completedContract ??= completeApiContract(contract)),
+    ...discovery, handler, ...(prepare ? { prepare } : {}), ...(searchLanes ? { searchLanes } : {}) });
 }
 
 export function compileApiOperation(definition: ApiOperationDefinition): CompiledApiOperation {

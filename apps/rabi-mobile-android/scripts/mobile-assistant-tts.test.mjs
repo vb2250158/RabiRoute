@@ -9,19 +9,23 @@ const markup = await readFile(new URL('index.html', assets), 'utf8');
 // Execute the actual WebView entry point with the Android bridge and browser audio replaced.
 const app = new vm.Script(entry.replace(/^import\s.*;\r?\n/gm, '') + '\nglobalThis.testVoice = { tts, appendSpeechText };');
 
-async function open(state, selectedModels = {}) {
+async function open(state, selectedModels = {}, initiallyEnabled = true) {
   const requests = [];
   const playerEvents = [];
+  const capturePolicies = [];
+  const handlers = new Map();
   const nodes = Object.fromEntries(Array.from(markup.matchAll(/\bid="([^"]+)"/g), ([, id]) => [id, {
-    id, textContent: '', hidden: false, appendChild: node => node, addEventListener() {},
+    id, value: '', textContent: '', hidden: false, appendChild: node => node,
+    addEventListener(type, callback) { handlers.set(id+':'+type, callback); },
   }]));
   let player;
   let uuid = 0;
   const window = { addEventListener() {} };
+  let capture;
   const context = {
     window,
     document: { querySelectorAll: () => Object.values(nodes), createElement: () => ({}) },
-    crypto: { randomUUID: () => `test-${++uuid}` },
+    newRequestId: () => `test-${++uuid}`,
     Blob,
     URL: { createObjectURL: () => 'blob:fixture', revokeObjectURL: () => playerEvents.push('release') },
     atob,
@@ -33,15 +37,25 @@ async function open(state, selectedModels = {}) {
       removeAttribute() {}
     },
     createAiuiAssistantRuntime: value => value,
-    createVoiceInteraction: () => ({}),
-    createVoiceIdleTimer: () => ({}),
-    createPhoneCapture: () => ({ beforePlayback: async () => playerEvents.push('prepare') }),
+    createVoiceInteraction: () => ({
+      getState: () => ({ playback: { active:false } }),
+      activate: () => capturePolicies.push(capture.getPolicy().kind),
+      suspend: () => capturePolicies.push('stopped'),
+      setOutputEnabled() {},
+    }),
+    createVoiceIdleTimer: () => ({ renew() {}, clear() {} }),
+    createPhoneCapture: options => {
+      capture = options;
+      return { beforePlayback: async () => playerEvents.push('prepare'), setPolicy: policy => capturePolicies.push(policy.kind) };
+    },
     createStreamingRecognition: () => ({}),
     createLocalWakeRecognition: () => ({}),
     createLocalAsrAvailabilityRefresh: () => ({ stop() {}, sync() {} }),
     matchWakeWord() {},
     RabiMobile: {
-      voiceEnabled: () => true,
+      voiceEnabled: () => initiallyEnabled,
+      microphoneAvailable: () => true,
+      setVoiceEnabled() {},
       selectedModel: kind => selectedModels[kind] ? JSON.stringify(selectedModels[kind]) : '',
       send(id, operation, body) {
         requests.push({ operation, body: JSON.parse(body) });
@@ -54,7 +68,11 @@ async function open(state, selectedModels = {}) {
   };
   app.runInNewContext(context);
   await new Promise(resolve => setImmediate(resolve));
-  return { nodes, requests, ...context.testVoice, playerEvents, get player() { return player; } };
+  return { nodes, requests, ...context.testVoice, playerEvents, capturePolicies,
+    click: id => handlers.get(id+':click')(),
+    setEnabled(value) { nodes.enabled.checked = value; handlers.get('enabled:change')(); },
+    callActive: active => window.mobileTranscriptionChanged(true, '', '', !active),
+    wake: () => capture.onWake('测试角色', []), get player() { return player; } };
 }
 
 const base = {
@@ -66,6 +84,29 @@ const base = {
   },
 };
 const custom = { ...base, capabilities: { ...base.capabilities, mobileCustomTts: true } };
+
+test('the main switch arms wake, manual and spoken starts return to standby, and a call releases and restores wake', async () => {
+  const state = { ...custom, hostSettings: { ...custom.hostSettings, mobileAudio: {
+    ...custom.hostSettings.mobileAudio, wakeAliases:['测试角色'], passiveModel:'fixture',
+  } } };
+  const fixture = await open(state, {}, false);
+  assert.equal(fixture.nodes.wake, undefined);
+  assert.deepEqual(fixture.capturePolicies, []);
+  fixture.setEnabled(true);
+  assert.deepEqual(fixture.capturePolicies, ['wake']);
+  assert.equal(fixture.wake().kind, 'streaming');
+  assert.equal(fixture.nodes.start.textContent, '结束实时语音');
+  fixture.click('start');
+  fixture.click('start');
+  fixture.click('start');
+  assert.deepEqual(fixture.capturePolicies, ['wake', 'wake', 'streaming', 'wake']);
+  fixture.callActive(true);
+  assert.equal(fixture.nodes.start.disabled, true);
+  fixture.callActive(false);
+  assert.equal(fixture.nodes.start.disabled, false);
+  fixture.setEnabled(false);
+  assert.deepEqual(fixture.capturePolicies, ['wake', 'wake', 'streaming', 'wake', 'stopped', 'wake', 'stopped']);
+});
 
 test('ready custom TTS plays the exact assistant passage with the paired session and row identity', async () => {
   const fixture = await open(custom);

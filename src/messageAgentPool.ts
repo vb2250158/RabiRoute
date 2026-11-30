@@ -124,11 +124,13 @@ export function requestMessageAgentManager(
     const fail = (error: Error): void => {
       if (settled) return;
       settled = true;
+      clearTimeout(deadline);
       reject(error);
     };
     const finish = (): void => {
       if (settled || !responseEnded || !socketClosed) return;
       settled = true;
+      clearTimeout(deadline);
       if (responseStatus < 200 || responseStatus >= 300 || responseBody.code === -1) {
         reject(Object.assign(new Error(String(responseBody.message || `Manager returned HTTP ${responseStatus}.`)), {
           statusCode: responseStatus,
@@ -181,9 +183,11 @@ export function requestMessageAgentManager(
         finish();
       });
     });
-    request.setTimeout(timeoutMs, () => {
-      request.destroy(new Error(`Manager request timed out after ${timeoutMs} ms.`));
-    });
+    const deadline = setTimeout(() => {
+      const error = new Error(`Manager request timed out after ${timeoutMs} ms.`);
+      fail(error);
+      request.destroy(error);
+    }, timeoutMs);
     request.end(requestBody);
   });
 }

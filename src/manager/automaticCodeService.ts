@@ -96,7 +96,8 @@ export class AutomaticCodeService {
       this.watcher = fs.watch(candidateRoot, { recursive: true }, (_event, name) => {
         const relative = name?.toString().replaceAll("\\", "/");
         if (relative?.split("/").some(part => ["dist", "node_modules", ".git", ".web-patch-build.lock"].includes(part))) return;
-        if (!relative || ["src/", "ribiwebgui/", "docs/", "assets/", "scripts/", "source-patches/"].some(prefix => relative.startsWith(prefix))
+        if (!relative || ["src/", "ribiwebgui/", "docs/", "assets/", "scripts/", "source-patches/", "plugins/contracts/plugin-sdk/",
+          "apps/rabi-agent/lib/", "packages/assistant-runtime/src/", "packages/desktop-voice-service/src/"].some(prefix => relative.startsWith(prefix))
           || ["src", "ribiwebgui", "docs", "assets", "package.json", "package-lock.json", "tsconfig.json"].includes(relative)) this.queue.schedule();
       });
       this.watcher.on("error", error => { this.state = { state: "failed", reasons: [String(error)] }; this.options.onError(error); });

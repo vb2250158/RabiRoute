@@ -106,8 +106,13 @@ export const useGatewayStore = defineStore("gateway", () => {
   const diagnosticsLoaded = ref(false);
   const saving = ref(false);
   const savedGateways = ref<GatewayDefinition[]>([]);
+  const emptyRoleConnections = new Map<string, GatewayDefinition>();
+  function isChanged(gateway: GatewayDefinition): boolean {
+    const baseline = savedGateways.value.find(saved => saved.id === gateway.id) ?? emptyRoleConnections.get(gateway.id);
+    return !sameGatewayValue(gateway, baseline);
+  }
   const dirty = computed(() => !sameGatewayValue(
-    [...gateways.value].sort((a, b) => a.id.localeCompare(b.id)),
+    gateways.value.filter(gateway => !emptyRoleConnections.has(gateway.id) || isChanged(gateway)).sort((a, b) => a.id.localeCompare(b.id)),
     [...savedGateways.value].sort((a, b) => a.id.localeCompare(b.id))
   ));
   const saveState = ref<"idle" | "saving" | "confirming" | "saved" | "conflict" | "error">("idle");
@@ -360,6 +365,7 @@ export const useGatewayStore = defineStore("gateway", () => {
       routeSummariesLoaded = true;
       diagnosticsLoaded.value = false;
       if (!dirty.value || options.replaceDirtyConfig) {
+        emptyRoleConnections.clear();
         gateways.value = body.data.config.gateways || [];
         configFiles.value = body.data.configFiles || {};
         normalizeGateways();
@@ -426,12 +432,15 @@ export const useGatewayStore = defineStore("gateway", () => {
     const index = gateways.value.findIndex(item => item.id === id);
     if (index >= 0) {
       const local = gateways.value[index];
+      const normalizedLocal = cloneGatewayValue(local);
+      normalizeGateways([normalizedLocal]);
       // Only replace the exact submitted draft. Later edits survive a delayed response.
-      if (sameGatewayValue(local, submitted)) gateways.value[index] = cloneGatewayValue(saved);
-      else gateways.value[index] = { ...local, id: saved.id };
+      if (sameGatewayValue(normalizedLocal, submitted)) gateways.value[index] = cloneGatewayValue(saved);
+      else gateways.value[index] = { ...local, id: saved.id, ...(saved.roleConnection ? { roleConnection: true } : {}) };
       if (selectedGatewayId.value === id) selectedGatewayId.value = saved.id;
     }
     savedGateways.value = [...savedGateways.value.filter(item => item.id !== id && item.id !== saved.id), cloneGatewayValue(saved)];
+    emptyRoleConnections.delete(id);
     // Keep ordering stable: dirty compares values, not server enumeration order.
     savedGateways.value.sort((a, b) => a.id.localeCompare(b.id));
     pendingSelectedConfigName.value = "";
@@ -483,7 +492,7 @@ export const useGatewayStore = defineStore("gateway", () => {
   }
 
   async function saveChangedRoutes(): Promise<void> {
-    const ids = gateways.value.filter(row => !sameGatewayValue(row, savedGateways.value.find(saved => saved.id === row.id))).map(row => row.id);
+    const ids = gateways.value.filter(isChanged).map(row => row.id);
     for (const id of ids) await save(id);
   }
 
@@ -538,7 +547,15 @@ export const useGatewayStore = defineStore("gateway", () => {
       const current = currentItems.find(item => item.id === id);
       if (base && !current) throw new Error("配置冲突：当前路线已被删除，请核对后重试。");
       if (!base && current) throw new Error("配置冲突：当前路线名称已存在，请更换名称。");
-      const definition = base && current ? mergeGatewayDraft(base, draft, current) : draft;
+      const merged = base && current ? mergeGatewayDraft(base, draft, current) : draft;
+      const anotherRoleConnection = currentItems.some(item =>
+        item.id !== id && item.agentRoleId === merged.agentRoleId && !item.agentRoleDeviceId
+      );
+      if (emptyRoleConnections.has(id) && anotherRoleConnection) {
+        throw new Error("配置冲突：该角色已经有连接配置，请重新加载后编辑。");
+      }
+      const roleConnection = emptyRoleConnections.has(id) && merged.agentRoleId && !merged.agentRoleDeviceId;
+      const definition = roleConnection ? { ...merged, roleConnection: true } : merged;
       // Freeze before any await: signature, body and acknowledgement describe the same request.
       submitted = draft;
       applyRouteCatalogVersion(latest.routeCatalog);
@@ -704,16 +721,34 @@ export const useGatewayStore = defineStore("gateway", () => {
     selectedGatewayId.value = id;
   }
 
+  function prepareRoleConnection(roleId: string): void {
+    if (!routeConfigLoaded.value || !roleId || gateways.value.some(item => item.agentRoleId === roleId && !item.agentRoleDeviceId)) return;
+    const roleKey = sanitizeConfigName(roleId) || "role";
+    const occupied = new Set(gateways.value.map(item => configNameFor(item).toLowerCase()));
+    let id = roleKey;
+    for (let suffix = 1; occupied.has(id.toLowerCase()); suffix += 1) id = `role-${roleKey}-${suffix}`;
+    const gateway: GatewayDefinition = {
+      id, configName: id, name: roleId, agentRoleId: roleId, agentRoleFile: "persona.md",
+      enabled: true, gatewayPort: 0, messageAdapters: [], agentAdapters: []
+    };
+    normalizeGateways([gateway]);
+    emptyRoleConnections.set(id, cloneGatewayValue(gateway));
+    gateways.value.push(gateway);
+  }
+
+  function discardEmptyRoleConnections(): void {
+    gateways.value = gateways.value.filter(item => {
+      if (!emptyRoleConnections.has(item.id) || isChanged(item)) return true;
+      emptyRoleConnections.delete(item.id);
+      return false;
+    });
+  }
+
   function addGateway(): void {
     const gateway = createDefaultGateway(gateways.value.length + 1);
     gateways.value.push(gateway);
     selectedGatewayId.value = gateway.id;
     touch();
-  }
-
-  function addGatewayAndOpenQuickSetup(): void {
-    addGateway();
-    openQuickSetup();
   }
 
   function renameGatewayConfig(id: string, rawName: unknown): { ok: boolean; name: string; message?: string } {
@@ -1091,8 +1126,9 @@ export const useGatewayStore = defineStore("gateway", () => {
     testAgentDelivery,
     openConfigFile,
     selectGateway,
+    prepareRoleConnection,
+    discardEmptyRoleConnections,
     addGateway,
-    addGatewayAndOpenQuickSetup,
     renameGatewayConfig,
     removeGateway,
     deleteGateway,

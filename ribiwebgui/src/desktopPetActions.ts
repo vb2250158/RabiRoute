@@ -1,10 +1,50 @@
 import type { DesktopPetPackSummary } from "./desktopPetClient";
 
 const actionLabels: Record<string, string> = {
-  idle: "待机", thinking: "思考", talking: "说话", success: "完成", concerned: "担心",
-  attention: "回应", sleep: "睡觉", drag: "拖动", "idle-reading": "读书",
-  "idle-wave": "挥手", "idle-pout": "噘嘴", "idle-cover-mouth": "捂嘴",
-  move: "走路", run: "奔跑", "teleport-out": "传送离开", "teleport-in": "传送抵达"
+  idle: "待机",
+  sleep: "睡觉",
+  "fall-asleep": "入睡",
+  "wake-up": "醒来",
+  attention: "回应",
+  drag: "拖动",
+  move: "走路",
+  run: "奔跑",
+  "teleport-out": "传送离开",
+  "teleport-in": "传送抵达",
+  thinking: "思考",
+  talking: "说话",
+  working: "工作中",
+  success: "完成",
+  error: "任务出错",
+  concerned: "担心",
+
+  "idle-reading": "读书",
+  "idle-wave": "挥手",
+  "idle-pout": "噘嘴",
+  "idle-cover-mouth": "捂嘴",
+  "idle-look-around": "环顾四周",
+  "idle-stretch": "伸懒腰",
+
+  "work-idle": "工作 · 待机",
+  "work-type": "工作 · 打字",
+  "work-read": "工作 · 阅读",
+  "work-stretch": "工作 · 伸懒腰",
+  "work-nod": "工作 · 点头",
+  "watch-idle": "观看 · 待机",
+  "watch-look-around": "观看 · 环顾四周",
+  "watch-attention": "观看 · 回应",
+  "play-idle": "游戏 · 待机",
+  "play-wave": "游戏 · 挥手",
+  "play-success": "游戏 · 庆祝",
+  "quiet-idle": "安静 · 待机",
+  "quiet-stretch": "安静 · 伸懒腰",
+  "quiet-attention": "安静 · 回应",
+  "other-idle": "其他模式 · 待机",
+  "other-look-around": "其他模式 · 环顾四周",
+  "other-wave": "其他模式 · 挥手",
+  "uncertain-idle": "模式待定 · 待机",
+  "uncertain-look-around": "模式待定 · 环顾四周",
+  "uncertain-attention": "模式待定 · 回应"
 };
 
 export function desktopPetActions(pack: DesktopPetPackSummary) {
@@ -27,7 +67,7 @@ export function desktopPetActions(pack: DesktopPetPackSummary) {
     ]);
     uses.push(...modeUses);
     return {
-      id, animation, name: actionLabels[id] || id,
+      id, animation, name: Object.hasOwn(actionLabels, id) ? actionLabels[id] : id,
       group: id === "idle" || id === pack.idleBehavior?.sleepState ? "待机与休眠"
         : ["success", "concerned"].includes(id) ? "任务与连接反馈"
         : ["attention", "drag"].includes(id) ? "鼠标交互"

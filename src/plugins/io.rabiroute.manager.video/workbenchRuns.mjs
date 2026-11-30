@@ -80,6 +80,13 @@ export class WorkbenchRuns {
       validateExecutable: file => runtime.validateWorkbenchExecutable?.(file),
       readWorkBuddyCatalog: runtime.readWorkBuddyCatalog,
       workBuddyDesktopAuth: runtime.workBuddyDesktopAuth,
+      cacheFile: this.root && path.join(this.root, "cli-catalog-v1.json"),
+      cacheScope: runtime.machineId,
+      watchChanges: !runtime.readOnly,
+      onChanged: () => this.publish?.("workbench.cli_catalog_changed", {}),
+      writeCache: async (file, value) => {
+        if (file && !runtime.readOnly && !this.closing) await this.atomic(file, value);
+      },
     });
   }
   listCli(refresh = false) { return this.cli.list(refresh); }
@@ -941,5 +948,5 @@ export class WorkbenchRuns {
       await fs.unlink(path.join(directory, "owner.json")); await fs.rmdir(directory);
     }})();this.releases.set(run.id,flight);return flight;
   }
-  async close() { this.closing = true; const cancellations=Promise.all([...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id))); await Promise.all([cancellations,Promise.resolve(this.agentEventStream?.cancel()).then(()=>this.agentEventFlight)]); await Promise.all([...this.flights.values()]); }
+  async close() { this.closing = true; this.cli.close?.(); const cancellations=Promise.all([...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id))); await Promise.all([cancellations,Promise.resolve(this.agentEventStream?.cancel()).then(()=>this.agentEventFlight)]); await Promise.all([...this.flights.values()]); }
 }

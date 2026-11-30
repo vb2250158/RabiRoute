@@ -32,7 +32,11 @@ internal static class Program
             var installRoot = Path.GetFullPath(AppContext.BaseDirectory);
             var selfTest = args.Contains("--self-test", StringComparer.OrdinalIgnoreCase);
             var release = ReleasePointerResolver.Resolve(installRoot, allowFlatSelfTest: selfTest);
-            startup?.ApplyTheme(release.StateRoot);
+            if (startup is not null)
+            {
+                RabiRoute.WindowsHost.HostTimeouts.Load(release.StateRoot);
+                startup.ApplyTheme(release.StateRoot);
+            }
             if (args.Length == 4 && args[0] == "--command" && args[1] == "elevated-autostart" && args[2] == "--enabled" && args[3] is "true" or "false")
             {
                 using var elevation = new WindowsHostElevationDriver(Path.Combine(installRoot, "RabiRouteHost.exe"));
@@ -65,7 +69,7 @@ internal static class Program
                 {
                     if (startup is not null)
                     {
-                        startup.Present("正在连接 RabiRoute 宿主…");
+                        startup.Present("正在连接 RabiRoute 宿主…", StartupStage.Connecting);
                         await startup.WaitForHandoffAsync();
                     }
                     return 0;
@@ -82,7 +86,7 @@ internal static class Program
                 }
                 catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
             }
-            startup?.Present("正在启动 RabiRoute 宿主…");
+            startup?.Present("正在启动 RabiRoute 宿主…", StartupStage.Launching);
             var running = VersionHostCoreLoader.LoadAndRunAsync(release, args);
             startup?.ObserveHost();
             var exitCode = await running;

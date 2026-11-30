@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { currentEnvelopeDeliveryId, withoutLegacyTransportSuffix } from "@rabiroute/host-api/shared/deliveryIdentity";
 import fs from "node:fs";
 import path from "node:path";
+import { createCodexDesktopActivityOwner } from "./codexDesktopActivity.js";
 import { config, runtimeLayout } from "@rabiroute/host-api/config";
 import { reportAgentState } from "@rabiroute/host-api/agentAdapters/stateReporter";
 import { appendAdapterLog } from "@rabiroute/host-api/history";
@@ -11,7 +12,10 @@ import { CodexAppServerClient } from "./codexAppServerClient.js";
 import {
   CodexDesktopBridge,
   agentDeliveryMarkerForTest,
+  listCodexDesktopActivityCandidates,
   listCodexDesktopThreads,
+  readCodexDesktopDeliveryThread,
+  readCodexDesktopOwnerThread,
   readCodexDesktopThread,
   type CodexDesktopDelivery,
   type CodexDesktopDeliveryEvent,
@@ -113,6 +117,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
 
   const bridgeOptions = { ...options.desktopBridgeOptions, onDeliveryEvent: logCodexDesktopDeliveryEvent };
   const desktopBridge = options.createDesktopBridge?.(bridgeOptions) ?? new CodexDesktopBridge(bridgeOptions);
+  const readActivityOwners = createCodexDesktopActivityOwner();
 
   let memoryState: CodexState = {};
 
@@ -385,7 +390,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
 
   async function waitForDesktopFirstMessage(threadId: string): Promise<void> {
     for (let attempt = 0; attempt < 50; attempt += 1) {
-      if (readCodexDesktopThread(threadId)?.firstUserMessage) return;
+      if (readCodexDesktopOwnerThread(threadId)?.firstUserMessage) return;
       await wait(100);
     }
   }
@@ -489,9 +494,10 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     }).map(asSummary);
   }
 
-  async function readCodexThread(threadId: string): Promise<unknown> {
-    const thread = readCodexDesktopThread(threadId);
+  async function readCodexThread(threadId: string, options?: { ownerOnly?: boolean }): Promise<unknown> {
+    const thread = options?.ownerOnly ? readCodexDesktopOwnerThread(threadId) : readCodexDesktopThread(threadId);
     if (!thread) throw new Error(`Codex Desktop task was not found: ${threadId}`);
+    if (options?.ownerOnly) return { ...asSummary(thread), title: thread.id, source: "Codex Desktop state", rolloutPath: thread.rolloutPath };
     const status = await codexDesktopThreadRuntimeStatus(thread);
     return {
       id: thread.id,
@@ -539,10 +545,59 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
 
   async function codexDesktopThreadRuntimeStatus(thread: CodexDesktopThread): Promise<CodexThreadRuntimeStatus> {
     const desktopReady = await desktopBridge.isReady();
+    return classifyCodexDesktopThread(thread, desktopReady);
+  }
+
+  async function classifyCodexDesktopThread(
+    thread: CodexDesktopThread, desktopReady: boolean, sinceMs = 0
+  ): Promise<CodexThreadRuntimeStatus> {
     const rollout = thread.rolloutPath
       ? await readCodexRolloutActivity(thread.rolloutPath, { threadId: thread.id })
       : { state: "unknown", observedAtMs: 0 } satisfies CodexRolloutActivity;
-    return codexThreadRuntimeStatusFromSourcesForTest(desktopReady, desktopBridge.threadActiveSince(thread.id), rollout);
+    const activeSince = desktopBridge.threadActiveSince(thread.id);
+    return codexThreadRuntimeStatusFromSourcesForTest(
+      desktopReady,
+      activeSince !== null && activeSince >= sinceMs ? activeSince : null,
+      rollout.observedAtMs >= sinceMs ? rollout : { state: "unknown", observedAtMs: 0 }
+    );
+  }
+
+  async function countActiveCodexDesktopSessions(signal?: AbortSignal): Promise<number> {
+    const owners = await readActivityOwners();
+    signal?.throwIfAborted();
+    if (!owners.length || !(await desktopBridge.isReady())) throw new Error("Codex Desktop activity is unavailable.");
+    const sinceMs = Math.min(...owners.map(owner => owner.startedMs));
+    const candidates = listCodexDesktopActivityCandidates(sinceMs);
+    let activeCount = 0;
+    for (let offset = 0; offset < candidates.length; offset += 8) {
+      signal?.throwIfAborted();
+      const statuses = await Promise.all(candidates.slice(offset, offset + 8).map(thread => classifyCodexDesktopThread(thread, true, sinceMs)));
+      activeCount += statuses.filter(status => status === "active").length;
+    }
+    return activeCount;
+  }
+
+  async function readCodexSessionActivity(
+    threads: readonly CodexDesktopThread[], signal?: AbortSignal
+  ): Promise<ReadonlySet<string> | undefined> {
+    if (!threads.length) return new Set();
+    const owners = await readActivityOwners().catch(() => []);
+    signal?.throwIfAborted();
+    if (!(await desktopBridge.isReady())) return undefined;
+    // Without a verified Desktop start time, only use the current IPC connection's observations.
+    const sinceMs = owners.length ? Math.min(...owners.map(owner => owner.startedMs)) : undefined;
+    const active = new Set<string>();
+    for (let offset = 0; offset < threads.length; offset += 8) {
+      signal?.throwIfAborted();
+      await Promise.all(threads.slice(offset, offset + 8).map(async thread => {
+        if (thread.archived) return;
+        const running = sinceMs === undefined
+          ? desktopBridge.threadActiveSince(thread.id) !== null
+          : await classifyCodexDesktopThread(thread, true, sinceMs) === "active";
+        if (running) active.add(thread.id);
+      }));
+    }
+    return active;
   }
 
   async function renameCodexThread(params: {
@@ -637,7 +692,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     reasoningEffort?: CodexDesktopReasoningEffort;
     imagePaths?: string[];
   }): Promise<CodexDesktopDelivery & { warning?: string }> {
-    const thread = readCodexDesktopThread(params.threadId);
+    const thread = readCodexDesktopDeliveryThread(params.threadId);
     if (!thread) throw new Error(`Codex Desktop task was not found: ${params.threadId}`);
     if (thread.archived) throw new Error(`Codex Desktop task is archived: ${params.threadId}`);
     return deliverDesktopMessage({
@@ -879,7 +934,8 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     notificationQueue = result;
     return result;
   }
-  return Object.freeze({ resolvePrimaryCodexTurnOptions, disposeCodexAdapterTransport, codexThreadMatchesConfiguredTargetForTest, codexThreadDeliveryTargetIsStaleForTest, normalizeCodexModelListForTest, listCodexModels, mergeCodexDesktopThreadsWithMetadataForTest, buildCodexBootstrapEnv, ensureCodexDesktopDeliveryMarkerForTest, listCodexThreads, readCodexThread, codexThreadRuntimeStatusFromSourcesForTest, codexThreadIsActiveFromSourcesForTest, renameCodexThread, createCodexThread, waitForCodexDesktopThreadForTest, sendCodexThreadMessage, isCodexMonitorThreadActive, notifyCodex, notifyCodexWhenIdle, isCodexDesktopReady: () => desktopBridge.isReady(),
+  return Object.freeze({ resolvePrimaryCodexTurnOptions, disposeCodexAdapterTransport, codexThreadMatchesConfiguredTargetForTest, codexThreadDeliveryTargetIsStaleForTest, normalizeCodexModelListForTest, listCodexModels, mergeCodexDesktopThreadsWithMetadataForTest, buildCodexBootstrapEnv, ensureCodexDesktopDeliveryMarkerForTest, listCodexThreads, readCodexThread, countActiveCodexDesktopSessions, codexThreadRuntimeStatusFromSourcesForTest, codexThreadIsActiveFromSourcesForTest, renameCodexThread, createCodexThread, waitForCodexDesktopThreadForTest, sendCodexThreadMessage, isCodexMonitorThreadActive, notifyCodex, notifyCodexWhenIdle, isCodexDesktopReady: () => desktopBridge.isReady(),
+    readCodexSessionActivity,
     watchCodexProgress: (...args: Parameters<CodexDesktopBridge["watchProgress"]>) => desktopBridge.watchProgress?.(...args)
   });
 }

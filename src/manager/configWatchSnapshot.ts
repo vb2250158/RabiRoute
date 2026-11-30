@@ -20,6 +20,7 @@ type CollectWatchedConfigFilesOptions = {
   fileExists?: (filePath: string) => Promise<boolean>;
   adapterConfigPath: (name: string) => string;
   personaConfigPath: (name: string) => string;
+  roleConnectionConfigPath?: (name: string) => string;
   includeDirectory?: (name: string) => boolean;
 };
 
@@ -97,8 +98,11 @@ export async function collectWatchedConfigFiles(
     }));
   await Promise.all(roleEntries
     .filter(entry => entry.isDirectory() && (options.includeDirectory?.(entry.name) ?? true))
-    .map(async entry => {
-    const candidate = options.personaConfigPath(entry.name);
+    .flatMap(entry => [
+      options.personaConfigPath(entry.name),
+      options.roleConnectionConfigPath?.(entry.name)
+    ].filter((candidate): candidate is string => candidate !== undefined))
+    .map(async candidate => {
     try {
       if (await bounded(Promise.resolve(fileExists(candidate)), timeoutMs, candidate)) files.add(candidate);
     } catch (error) {

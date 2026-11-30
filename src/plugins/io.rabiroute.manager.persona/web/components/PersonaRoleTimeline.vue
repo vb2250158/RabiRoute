@@ -5,7 +5,7 @@ import type { PersonaChatHistoryPage } from "@shared/personaChatHistory";
 import { chatHistoryCategory, type ChatHistoryCategory } from "@shared/personaHistoryChannels";
 import type { MessageContextRecord } from "../../../../../src/messageContextStore";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import type { HistoryChannel } from "../../../../../ribiwebgui/src/personaHistoryChannels";
+import { chatHistoryLabels, type HistoryChannel } from "../../../../../ribiwebgui/src/personaHistoryChannels";
 import { adapterLabel } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { usePersonaService } from "../persona/personaServiceClient";
 
@@ -41,7 +41,6 @@ const localDate = (time: number) => {
   const date = new Date(time);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
-const labels = { agent: "Agent 间投递", panel: "角色面板", replies: "任务回复", aiui: "AIUI" };
 const channelCatalog = computed(() => new Map(props.channels?.filter(channel => channel.adapter || channel.category)
   .map(channel => [channel.id, channel])));
 const rows = computed(() => sources.flatMap(source => lanes[source].entries)
@@ -82,7 +81,7 @@ async function readSource(source: Source, cursor: Cursor | null, signal: AbortSi
       const category = chatHistoryCategory(row);
       return {
         id: `chat:${row.id}`, time: Date.parse(row.receivedAt), channel: `chat:${category}`,
-        label: [t(labels[category]), row.sourceLabel ?? row.sessionTitle].filter(Boolean).join(" · "),
+        label: [t(chatHistoryLabels[category]), row.sourceLabel ?? row.sessionTitle].filter(Boolean).join(" · "),
         text: row.text, fullText: row.textTruncated ? row.id : undefined,
       };
     }), cursor: page.nextCursor };
@@ -175,7 +174,7 @@ const channelInfo = computed(() => {
     if (info.has(row.channel)) continue;
     const [type, id] = row.channel.split(":");
     info.set(row.channel, type === "chat"
-      ? { title: t(labels[id as ChatHistoryCategory] ?? id), icon: "mdi-message-outline", color: "#8cbbeb" }
+      ? { title: t(chatHistoryLabels[id as ChatHistoryCategory] ?? id), icon: "mdi-message-outline", color: "#8cbbeb" }
       : { title: t(adapterLabel(id)), icon: "mdi-message-outline", color: "#ba9deb" });
   }
   return info;

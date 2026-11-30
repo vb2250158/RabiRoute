@@ -16,7 +16,7 @@ import {
   planAttachmentMentionCandidates,
   referencedPlanAttachmentIds
 } from "@shared/planAttachmentMentions";
-import RoleSkillBrowser from "../components/RoleSkillBrowser.vue";
+import RoleIdentityWorkspace from "../components/RoleIdentityWorkspace.vue";
 import PlanAttachmentGallery from "../components/PlanAttachmentGallery.vue";
 import PlanFeedbackComposer from "../components/PlanFeedbackComposer.vue";
 import PlanQuestionFields from "../components/PlanQuestionFields.vue";
@@ -91,7 +91,8 @@ function acceptPlanBinding(plan: RolePlan) {
   delete planAgentStatuses[plan.id];
   void refreshPlanAgentStatuses([plan.id], true);
 }
-const skillsOpen = ref(false);
+const identityOpen = ref(false);
+const identitySourceDevice = computed(() => String(route.query.source || ''));
 const plans = ref<RolePlan[]>([]);
 const recentMemory = ref<RoleMemory[]>([]);
 const consolidatedMemory = ref<RoleMemory[]>([]);
@@ -2912,7 +2913,7 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
         <v-tab value="archived" prepend-icon="mdi-archive-outline"><span>{{ isEnglish ? "Archived" : "已归档" }}</span><b>{{ knowledgeCountsReady ? planPageCounts.archived + memoryPageCounts.archived : '—' }}</b></v-tab>
       </v-tabs>
       <div class="knowledge-page-actions">
-        <v-btn variant="text" prepend-icon="mdi-book-open-page-variant-outline" :disabled="!roleId" @click="skillsOpen = true">{{ isEnglish ? 'Persona Skills' : '角色技能' }}</v-btn>
+        <v-btn variant="text" prepend-icon="mdi-account-group-outline" :disabled="!roleId" @click="identityOpen = true">{{ t('身份关系') }}</v-btn>
         <v-switch class="feedback-focus-switch" :disabled="!roleId" :model-value="feedbackFocusOpen" :label="t('专注')" color="primary" density="compact" hide-details inset @update:model-value="$event ? openFeedbackFocus() : feedbackFocusOpen = false" />
         <v-text-field
           v-if="!focusedPlanId"
@@ -3204,10 +3205,12 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
       />
 
       <v-card class="app-card knowledge-browser" ref="knowledgeBrowser" :class="{ 'knowledge-focus-layout': feedbackFocusOpen && showsPlanList, 'editor-expanded': feedbackFocusExpanded }" variant="flat">
-      <v-dialog v-model="skillsOpen" max-width="900" scrollable>
+      <v-dialog v-model="identityOpen" max-width="1180" scrollable>
         <v-card>
-          <v-card-actions><v-spacer /><v-btn @click="skillsOpen = false">{{ isEnglish ? 'Close' : '关闭' }}</v-btn></v-card-actions>
-          <v-card-text><RoleSkillBrowser v-if="skillsOpen" :role-id="roleId" /></v-card-text>
+          <v-card-actions><v-spacer /><v-btn @click="identityOpen = false">{{ t('关闭') }}</v-btn></v-card-actions>
+          <v-card-text>
+            <RoleIdentityWorkspace v-if="identityOpen && roleId" :key="identitySourceDevice + ':' + roleId" :role-id="roleId" :source-device-id="identitySourceDevice" />
+          </v-card-text>
         </v-card>
       </v-dialog>
       <v-progress-linear v-if="knowledgeListLoading" indeterminate color="secondary" />

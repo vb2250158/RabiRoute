@@ -4,6 +4,17 @@ export type LanguageStyleBinding = {
   styleSkillUrl: string;
 };
 
+export type OutboundLanguageStylePreview = {
+  styleSkillUrl: string;
+} & ({
+  status: "ready";
+  targetLanguage?: string;
+  checks: { id: string; message: string; examples: string[] }[];
+} | {
+  status: "unavailable";
+  error: string;
+});
+
 export function normalizeStyleValidationMode(value: unknown): StyleValidationMode {
   if (value == null) return 1;
   if (value === 0 || value === 1) return value;

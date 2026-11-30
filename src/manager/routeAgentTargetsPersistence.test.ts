@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { ManagerConfigRepository } from "./configRepository.js";
-import { addRemoteAgentTarget, localAgentTargetKey, normalizeRouteAgentTargets, remoteAgentTargetKey, removeRouteAgentTarget, resolvePrimaryAgentTarget } from "../shared/routeAgentTargets.js";
+import { addRemoteAgentTarget, localAgentTargetKey, normalizeRouteAgentTargets, remoteAgentTargetKey, removeRouteAgentTarget, resolvePrimaryAgentTarget, setRouteAgentTargetEnabled } from "../shared/routeAgentTargets.js";
 
 const first = { provider: "codex" as const, instanceId: "node:first", agentId: "agent:primary" };
 const second = { provider: "codex" as const, instanceId: "node:second", agentId: "agent:primary" };
@@ -76,5 +76,36 @@ test("explicit remote-only selection survives repository normalization without a
     assert.deepEqual(current.agentAdapters, []);
     assert.equal(current.primaryAgentAdapter, "codex");
     assert.deepEqual(resolvePrimaryAgentTarget(current)?.binding, { instanceId: first.instanceId, agentId: first.agentId });
+  } finally { state.dispose(); }
+});
+
+test("pausing a local or remote primary preserves the selected target and session across save and reload", () => {
+  const remoteId = remoteAgentTargetKey(first);
+  const remote = { ...first, id: remoteId, sessionId: "remote-task", sessionName: "Remote task", workspace: "/remote" };
+  const state = fixture({ remoteAgentTargets: [remote] });
+  try {
+    for (const id of [localAgentTargetKey("codex"), remoteId]) {
+      const config = state.repository.readConfig();
+      const selected = normalizeRouteAgentTargets({ ...config.gateways[0]!, primaryAgentTarget: id });
+      assert.equal(resolvePrimaryAgentTarget(selected)?.id, id);
+      config.gateways[0] = setRouteAgentTargetEnabled(selected, id, false);
+      state.repository.writeConfig(config);
+
+      const stored = state.repository.readConfig();
+      const paused = stored.gateways[0]!;
+      assert.deepEqual(paused.disabledAgentTargets, [id]);
+      assert.equal(paused.primaryAgentTarget, id);
+      assert.equal(paused.primaryAgentAdapter, undefined);
+      assert.equal(resolvePrimaryAgentTarget(paused), undefined);
+      assert.deepEqual(paused.agentAdapters, ["codex"]);
+      assert.equal(paused.codexThreadId, localThreadId);
+      assert.deepEqual(paused.remoteAgentTargets, [remote]);
+
+      stored.gateways[0] = setRouteAgentTargetEnabled(paused, id, true);
+      state.repository.writeConfig(stored);
+      const resumed = state.repository.readConfig().gateways[0]!;
+      assert.equal(resolvePrimaryAgentTarget(resumed)?.id, id);
+      assert.equal(resumed.disabledAgentTargets, undefined);
+    }
   } finally { state.dispose(); }
 });

@@ -21,7 +21,9 @@ Status: experimental. Covers WebGUI, static resources, user guides compiled into
 5. Source changes during a build, type errors, missing assets, bad hashes and incompatible backends do not publish a completion marker. Watch mode retries after the next actual input change, not endlessly for unchanged failures.
 6. A successful build writes `dist/web-patches/<hash>` before atomically replacing `dist/web-patches/latest.json`. Manager validates completed candidates, then atomically records the active pointer and receipt. Do not overwrite installation files.
 
-The backend compatibility fingerprint includes compiled JS/MJS, non-Web JSON, `package.json` and `package-lock.json`. A changed fingerprint cannot be published through Web-only updates. Use the actual source hot-patch and migration support matrix; do not rewrite fingerprints to bypass compatibility.
+The backend compatibility fingerprint includes compiled JS/MJS, non-Web JSON, `package.json` and `package-lock.json`. Automatic builds use the runtime configuration comparator to recognize release metadata such as the application version and description. When the dependency graph and execution settings are equivalent, the candidate uses the installed manifest bytes to compute its fingerprint. Changed execution settings or resolved dependencies retain the active revision and report the affected manifest.
+
+Automatic builds cover the Web shell, static assets and bundled docs. They reuse installed plugin assets and include plugin source imported by the shell itself. Deliver private plugin pages through [independent plugin Web resource packages](#independent-plugin-web-resource-packages).
 
 ## Query, manual activation and rollback
 

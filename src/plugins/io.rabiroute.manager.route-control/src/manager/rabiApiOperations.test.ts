@@ -65,10 +65,11 @@ async function fixture(t: test.TestContext) {
 
 test("control operations use one executable catalog and an enrolled empty node reads native identity/configuration", async t => {
   const f = await fixture(t);
-  assert.equal(f.definitions.length, 20);
+  assert.equal(f.definitions.length, 21);
   assert.ok(f.definitions.every(value => value.contract.exposure === "public"));
   for (const [id, method, path] of [
     ["manager.route-control.link-home.device.read", "GET", "/api/rabi/link-home/devices/:deviceId"],
+    ["manager.route-control.agent-activity.read", "GET", "/api/rabi/instances/:guid/routes/:routeId/agent-activity"],
     ["manager.route-control.link-home.device.labels.update", "PATCH", "/api/rabi/link-home/devices/:deviceId/labels"],
     ["manager.route-control.link-home.device.phone-files.execute", "POST", "/api/rabi/link-home/devices/:deviceId/files"],
     ["manager.route-control.link-home.device.location.execute", "POST", "/api/rabi/link-home/devices/:deviceId/location"]
@@ -91,7 +92,7 @@ test("control operations use one executable catalog and an enrolled empty node r
   for (const [url, method] of [["/api/rabi/link-home/devices/phone", "GET"], ["/api/rabi/link-home/devices/phone/labels", "PATCH"], ["/api/rabi/link-home/devices/phone/files", "POST"], ["/api/rabi/link-home/devices/phone/location", "POST"]]) {
     assert.equal((await f.request(url, method, undefined, { authorization: "Bearer invalid" })).status, 401);
   }
-  assert.equal(f.registry.catalogSnapshot().operations.length, 20);
+  assert.equal(f.registry.catalogSnapshot().operations.length, f.definitions.length);
   const response = await f.request("/api/rabi/identity?ignored=yes"); assert.equal(response.status, 200);
   assert.equal((await response.json()).data.guid, f.globalConfig.read().rabiGuid);
   const configuration = await f.request("/manager-config"); assert.equal(configuration.status, 200); assert.equal((await configuration.json()).routeDir, "routes");
@@ -142,6 +143,30 @@ test("self Route reads, missing-object states and worker limit coercion retain t
   const changed = await f.request(base + "/route-a/message-processing", "PATCH", { maxAgents: "200", adapter: "codex" }, { "idempotency-key": "limit-operation", "if-match": f.routeHash });
   assert.equal(changed.status, 200); assert.equal((await changed.json()).data.route.messageProcessingAgents.codex.maxAgents, 32);
   assert.equal((await (await f.request(base + "/route-a/message-processing")).json()).data.route.messageProcessingAgents.codex.maxAgents, 32);
+});
+
+test("mobile route activity reads only the requested route and degrades independently", async t => {
+  const f = await fixture(t);
+  const endpoint = "/api/rabi/instances/" + f.globalConfig.read().rabiGuid + "/routes";
+  const requested: string[] = [];
+  f.context.readRouteAgentActivity = async route => {
+    requested.push(route.id);
+    if (requested.length === 2) throw new Error("session provider unavailable");
+    return "working";
+  };
+  const live = await f.request(endpoint + "/route-a/agent-activity");
+  assert.equal(live.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await live.json(), { code: 0, data: { status: "working" } });
+  assert.deepEqual(await (await f.request(endpoint + "/route-a/agent-activity")).json(),
+    { code: 0, data: { status: "error" } });
+  const missing = await f.request(endpoint + "/missing/agent-activity");
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).errorCode, "ROUTE_NOT_FOUND");
+  assert.deepEqual(requested, ["route-a", "route-a"]);
+  for (const status of ["unconfigured", "session_missing", "agent_unreachable", "timeout"] as const) {
+    f.context.readRouteAgentActivity = async () => status;
+    assert.deepEqual(await (await f.request(endpoint + "/route-a/agent-activity")).json(), { code: 0, data: { status } });
+  }
 });
 
 test("native cleanup keeps explicit sessions and unrelated workers, and independently reads both persisted owner files", async t => {

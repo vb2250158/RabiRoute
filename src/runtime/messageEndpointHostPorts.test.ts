@@ -7,6 +7,8 @@ import { createFeishuNativeOperations, createNapCatNativeOperations } from "../a
 import { validateLocalModelDirectory } from "../shared/localModelDirectory.js";
 import { stickySpeechAuthority, awaitSpeechAuthority } from "../shared/speechRequestAuthority.js";
 import { normalizeSpeechIngressRecord } from "../speechIngressStore.js";
+import { readAgentSendReceipt } from "../manager/agentSendIdempotency.js";
+import { isAgentThreadCapableAdapter } from "../shared/agentAdapterCapabilities.js";
 
 test("shared owners load once on demand and an unrelated failed owner stays local", async () => {
   let brokenLoads = 0, healthyLoads = 0;
@@ -83,6 +85,15 @@ test("published Speech dependencies prepare through their single shared helper a
   assert.equal(ports.module(ids[2]!), ingress);
   await assert.rejects(ports.prepareModules(["private/nonexistent-speech-owner"]), /Shared endpoint owner is unavailable/);
   assert.equal(ports.module(ids[2]!), ingress);
+});
+
+test("RabiLink loads the original receipt and adapter capability owners", async () => {
+  const ports = await createMessageEndpointHostPorts();
+  const receiptOwner = "manager/agentSendIdempotency";
+  const capabilityOwner = "shared/agentAdapterCapabilities";
+  await ports.prepareModules([receiptOwner, capabilityOwner]);
+  assert.equal(ports.module<typeof import("../manager/agentSendIdempotency.js")>(receiptOwner).readAgentSendReceipt, readAgentSendReceipt);
+  assert.equal(ports.module<typeof import("../shared/agentAdapterCapabilities.js")>(capabilityOwner).isAgentThreadCapableAdapter, isAgentThreadCapableAdapter);
 });
 
 test("undeclared prototype names are not shared owner loaders and leave healthy modules usable", async () => {

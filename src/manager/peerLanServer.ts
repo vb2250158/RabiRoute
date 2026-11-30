@@ -4,6 +4,7 @@ import type { AddressInfo, Socket } from "node:net";
 import type { Duplex } from "node:stream";
 import os from "node:os";
 import { PEER_RPC_PATH } from "../rabiPeerProtocol.js";
+import { observeUpgradeSocketError } from "./managerHttpAbort.js";
 
 export type PeerLanStatus = {
   state: "disabled" | "starting" | "listening" | "error";
@@ -19,6 +20,7 @@ export type PeerLanServerOptions = {
   port?: number;
   addresses?: () => string[];
   onStatus?: (status: PeerLanStatus) => void;
+  onUpgradeSocketError?: (error: Error) => void;
 };
 
 function privateIpv4(value: string): boolean {
@@ -122,6 +124,7 @@ export class PeerLanServer {
         });
       });
       server.on("upgrade", (request, socket, head) => {
+        observeUpgradeSocketError(socket, this.options.onUpgradeSocketError);
         try {
           if (!this.options.peerUpgrade?.(request, socket, head)) socket.destroy();
         } catch { socket.destroy(); }

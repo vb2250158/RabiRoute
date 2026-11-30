@@ -13,7 +13,7 @@ export type DeviceAgentEndpointBridgeOptions = {
   managerInstanceId: string;
   ownerInstanceId: string;
   scope(): string;
-  owner: Pick<Owner, 'sessions'|'enqueuePrepared'|'readPreparedReceipt'|'waitReceipt'>;
+  owner: Pick<Owner, 'sessions'|'readSessionSummary'|'enqueuePrepared'|'readPreparedReceipt'|'waitReceipt'>;
   assertDeviceAssignment(scope: string, agentId: string): Promise<void>;
   peer?: {
     localDeviceId():string;
@@ -26,7 +26,7 @@ const failure = (code: string, statusCode=409) => Object.assign(new Error(code),
 
 /** Native device identity is supplied by the authenticated connection, never the request body. */
 export function createDeviceAgentEndpointBridge(options: DeviceAgentEndpointBridgeOptions) {
-  type RemoteProof={scope:string;localDeviceId:string;ownerDeviceId:string;party:AgentRequestParty;loaded:boolean;validUntil:number};
+  type RemoteProof={scope:string;localDeviceId:string;ownerDeviceId:string;party:AgentRequestParty;validUntil:number};
   const proofs=new Map<string,RemoteProof>();
   const key=(agentId:string,sessionId:string)=>agentId+'\n'+sessionId;
   function unwrap(value:any):any {
@@ -38,11 +38,8 @@ export function createDeviceAgentEndpointBridge(options: DeviceAgentEndpointBrid
     if(!scope)throw failure('DEVICE_AGENT_CONNECTION_REQUIRED',503);
     return ()=>{if(options.scope()!==scope || options.peer?.localDeviceId()!==localDeviceId)throw failure('DEVICE_AGENT_CONNECTION_CHANGED',401);};
   }
-  function party(agentId: string, sessionId: string, agentType: string): AgentRequestParty {
-    const scope=options.scope();
-    if(!scope) throw failure('DEVICE_AGENT_CONNECTION_REQUIRED',503);
-    const session=options.owner.sessions(scope).find(row=>row.agentId===agentId && row.sessionId===sessionId);
-    if(!session) throw failure('DEVICE_AGENT_SESSION_NOT_FOUND',404);
+  function party(scope: string, session: NonNullable<ReturnType<Owner['readSessionSummary']>>, agentType: string): AgentRequestParty {
+    const {agentId,sessionId}=session;
     const endpoint:AgentRequestEndpoint={kind:'device',managerInstanceId:options.managerInstanceId,instanceId:options.ownerInstanceId,
       agentId,provider:'deviceAgent',sessionId,authorizationIncarnation:createHash('sha256').update(JSON.stringify([scope,options.ownerInstanceId,agentId,sessionId,session.ownerEpoch])).digest('hex')};
     return {endpoint,agentAdapter:'deviceAgent',threadId:sessionId,threadName:session.name,agentType};
@@ -51,7 +48,11 @@ export function createDeviceAgentEndpointBridge(options: DeviceAgentEndpointBrid
     if(role==='source')return;
     if(endpoint.kind!=='device' || endpoint.managerInstanceId!==options.managerInstanceId || endpoint.provider!=='deviceAgent')throw failure('DEVICE_AGENT_ENDPOINT_CHANGED',401);
     if(endpoint.instanceId===options.ownerInstanceId) {
-      if(!sameAgentEndpoint(endpoint,party(endpoint.agentId,endpoint.sessionId,'agent').endpoint))throw failure('DEVICE_AGENT_ENDPOINT_CHANGED',401);
+      const scope=options.scope();
+      if(!scope)throw failure('DEVICE_AGENT_CONNECTION_REQUIRED',503);
+      const current=options.owner.readSessionSummary(scope,endpoint.agentId,endpoint.sessionId);
+      if(!current)throw failure('DEVICE_AGENT_SESSION_NOT_FOUND',404);
+      if(!sameAgentEndpoint(endpoint,party(scope,current,'agent').endpoint))throw failure('DEVICE_AGENT_ENDPOINT_CHANGED',401);
       return;
     }
     const proof=proofs.get(key(endpoint.agentId,endpoint.sessionId));
@@ -63,12 +64,12 @@ export function createDeviceAgentEndpointBridge(options: DeviceAgentEndpointBrid
     if(scope!==options.scope()) throw failure('DEVICE_AGENT_CONNECTION_CHANGED',401);
     authorize(endpoint);
   }
-  async function lookup(agentId:string,sessionId:string,type:string):Promise<{party:AgentRequestParty;loaded:boolean}> {
+  async function lookup(agentId:string,sessionId:string,type:string):Promise<AgentRequestParty> {
     const fence=connectionFence(),scope=options.scope();
-    const local=options.owner.sessions(scope).find(row=>row.agentId===agentId && row.sessionId===sessionId);
+    const local=options.owner.readSessionSummary(scope,agentId,sessionId);
     if(local) {
-      const selected=party(agentId,sessionId,type);await assignment(scope,agentId,selected.endpoint!);fence();
-      return {party:selected,loaded:Boolean(options.owner.sessions(scope).find(row=>row.agentId===agentId && row.sessionId===sessionId)?.loaded)};
+      const selected=party(scope,local,type);await assignment(scope,agentId,selected.endpoint!);fence();
+      return selected;
     }
     if(!options.peer)throw failure('DEVICE_AGENT_SESSION_NOT_FOUND',404);
     const targetDeviceId=await options.peer.targetDeviceId(agentId);fence();
@@ -80,13 +81,13 @@ export function createDeviceAgentEndpointBridge(options: DeviceAgentEndpointBrid
     const endpoint:AgentRequestEndpoint={kind:'device',managerInstanceId:options.managerInstanceId,instanceId:proof.ownerInstanceId,
       agentId,provider:'deviceAgent',sessionId,authorizationIncarnation:proof.authorizationIncarnation};
     const selected:AgentRequestParty={endpoint,agentAdapter:'deviceAgent',threadId:sessionId,threadName:session.name,agentType:type};
-    proofs.set(key(agentId,sessionId),{scope,localDeviceId:options.peer.localDeviceId(),ownerDeviceId:targetDeviceId,party:selected,loaded:session.loaded,validUntil:Date.now()+30000});
-    return {party:selected,loaded:session.loaded};
+    proofs.set(key(agentId,sessionId),{scope,localDeviceId:options.peer.localDeviceId(),ownerDeviceId:targetDeviceId,party:selected,validUntil:Date.now()+30000});
+    return selected;
   }
   async function refresh(endpoint:AgentRequestEndpoint,role?:'source'|'target') {
     if(role==='source' || endpoint.kind!=='device')return;
     const current=await lookup(endpoint.agentId,endpoint.sessionId,'agent');
-    if(!sameAgentEndpoint(current.party.endpoint,endpoint))throw failure('DEVICE_AGENT_ENDPOINT_CHANGED',401);
+    if(!sameAgentEndpoint(current.endpoint,endpoint))throw failure('DEVICE_AGENT_ENDPOINT_CHANGED',401);
     authorize(endpoint,role);
   }
   function handlesSource(_request: AgentThreadRequest, principal?: RabiLinkAgentPrincipal): boolean {
@@ -95,10 +96,10 @@ export function createDeviceAgentEndpointBridge(options: DeviceAgentEndpointBrid
   function handlesTarget(request: AgentThreadRequest): boolean {
     if (request.agentAdapter) return request.agentAdapter === "deviceAgent";
     const binding = request.instanceBinding, scope = options.scope();
-    const sessions = scope ? options.owner.sessions(scope) : [];
-    return binding?.instanceId === options.ownerInstanceId
-      ? sessions.some(row => row.agentId === binding.agentId && row.sessionId === request.threadId)
-      : !binding && sessions.some(row => row.sessionId === request.threadId);
+    if (!scope || !request.threadId) return false;
+    if (binding) return binding.instanceId === options.ownerInstanceId
+      && Boolean(options.owner.readSessionSummary(scope,binding.agentId,request.threadId));
+    return options.owner.sessions(scope).some(row => row.sessionId === request.threadId);
   }
   async function resolveSource(request: AgentThreadRequest, principal?: RabiLinkAgentPrincipal): Promise<AgentRequestParty|undefined> {
     const identity=request.messageSource && agentIdentityForMessageSource(request.messageSource);
@@ -113,24 +114,24 @@ export function createDeviceAgentEndpointBridge(options: DeviceAgentEndpointBrid
   async function resolveTarget(request: AgentThreadRequest): Promise<AgentRequestParty|undefined> {
     if(request.agentAdapter && request.agentAdapter!=='deviceAgent') return undefined;
     const binding=request.instanceBinding,scope=options.scope();
-    const sessions=scope ? options.owner.sessions(scope) : [];
-    const selected=binding?.instanceId===options.ownerInstanceId ? sessions.find(row=>row.agentId===binding.agentId && row.sessionId===request.threadId)
-      : !binding ? sessions.find(row=>row.sessionId===request.threadId) : undefined;
+    const selected=!scope || !request.threadId ? undefined
+      : binding?.instanceId===options.ownerInstanceId ? options.owner.readSessionSummary(scope,binding.agentId,request.threadId)
+      : !binding ? options.owner.sessions(scope).find(row=>row.sessionId===request.threadId) : undefined;
     if(request.agentAdapter!=='deviceAgent' && !selected) return undefined;
     // A reply's stored source host is a routing hint. Resolve its exact device/session as a target now.
     if(binding && request.inReplyToRequestId) {
       if(!request.threadId)throw failure('DEVICE_AGENT_SESSION_NOT_FOUND',404);
-      return (await lookup(binding.agentId,request.threadId,request.messageProcessing?.targetAgentType || 'agent')).party;
+      return lookup(binding.agentId,request.threadId,request.messageProcessing?.targetAgentType || 'agent');
     }
     if(binding && binding.instanceId!==options.ownerInstanceId) {
       if(!request.threadId)throw failure('DEVICE_AGENT_SESSION_NOT_FOUND',404);
       const target=await lookup(binding.agentId,request.threadId,request.messageProcessing?.targetAgentType || 'agent');
-      if(target.party.endpoint?.instanceId!==binding.instanceId)throw failure('DEVICE_AGENT_ENDPOINT_CHANGED',401);
-      return target.party;
+      if(target.endpoint?.instanceId!==binding.instanceId)throw failure('DEVICE_AGENT_ENDPOINT_CHANGED',401);
+      return target;
     }
     if(!selected) throw failure('DEVICE_AGENT_SESSION_NOT_FOUND',404);
     if(request.agentTargetId && request.agentTargetId!==selected.agentId) throw failure('DEVICE_AGENT_INSTANCE_BINDING_REQUIRED',400);
-    const target=party(selected.agentId,selected.sessionId,request.messageProcessing?.targetAgentType || 'agent');
+    const target=party(scope,selected,request.messageProcessing?.targetAgentType || 'agent');
     await assignment(scope,selected.agentId,target.endpoint!);
     return target;
   }

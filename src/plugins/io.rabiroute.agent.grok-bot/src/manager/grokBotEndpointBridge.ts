@@ -17,6 +17,9 @@ const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(valu
 function profileIdentity(configuration: GrokBotEndpointConfiguration, client: GrokBotClient): string {
   return hash([grokBotProfilePath(configuration.profilePath), client.backendUrl]);
 }
+function ownerIncarnation(profile: string, nativeProfile: string | undefined, accountScope: string): string {
+  return hash(["grokBot", profile, nativeProfile ? hash(grokBotProfilePath(nativeProfile)) : profile, accountScope]);
+}
 
 /** A native account, Bot roster and exact session establish ownership; request JSON supplies none of them. */
 export async function readGrokBotNativeOwner(id: string, configuration: GrokBotEndpointConfiguration = {},
@@ -31,7 +34,9 @@ export async function readGrokBotNativeOwner(id: string, configuration: GrokBotE
   const address = aliasRoom ? { agentId: aliasRoom.agentId, sessionId: "", defaultMain: true as const } : native;
   const bots = roster.bots.filter(bot => bot.agentId === address.agentId);
   if (bots.length !== 1) throw new GrokBotError(bots.length ? "GROK_BOT_DUPLICATE_OWNER_ID" : "GROK_BOT_SESSION_NOT_FOUND");
-  const sessions = await client.listSessions(address.agentId, before.accountScope);
+  const sessions = await client.listSessions(address.agentId, before.accountScope, {
+    bot: bots[0], sessionId: address.sessionId, ...(address.defaultMain ? { defaultMain: true } : {})
+  });
   if (sessions.some(session => session.agentId !== address.agentId)) throw new GrokBotError("GROK_BOT_SESSION_OWNER_MISMATCH");
   const matched = sessions.filter(session => session.sessionId === address.sessionId && session.defaultMain === address.defaultMain);
   if (matched.length !== 1) throw new GrokBotError(matched.length ? "GROK_BOT_DUPLICATE_OWNER_ID" : "GROK_BOT_SESSION_NOT_FOUND");
@@ -43,7 +48,7 @@ export async function readGrokBotNativeOwner(id: string, configuration: GrokBotE
   const profile = profileIdentity(configuration, client);
   return { ...address, id: encodeGrokBotSessionId(native.agentId, native.sessionId, native), bot: bots[0], session: matched[0],
     accountScope: before.accountScope, profileIdentity: profile,
-    authorizationIncarnation: hash(["grokBot", profile, nativeProfileBefore ? hash(grokBotProfilePath(nativeProfileBefore)) : profile, before.accountScope]), client };
+    authorizationIncarnation: ownerIncarnation(profile, nativeProfileBefore, before.accountScope), client };
 }
 
 export function grokBotDeliveryMessageId(deliveryId: string, sessionId: string): string {
@@ -94,6 +99,16 @@ export function createGrokBotEndpointBridge(options: { managerInstanceId: string
     const owner = await readOwner(endpoint.sessionId);
     if (!sameAgentEndpoint(endpointFor(owner), endpoint)) {
       proofs.delete(endpoint.sessionId);
+      throw new GrokBotError("GROK_BOT_ACCOUNT_CHANGED");
+    }
+  };
+  const verifyReceiptAccount = async (owner: GrokBotNativeOwner) => {
+    const state = await owner.client.profileStatus();
+    const config = configuration(owner.id);
+    const profile = profileIdentity(config, clientFor(config));
+    const nativeProfile = (state as { profilePath?: string }).profilePath;
+    if (!state.signedIn || !state.accountScope || ownerIncarnation(profile, nativeProfile, state.accountScope) !== owner.authorizationIncarnation) {
+      proofs.delete(owner.id);
       throw new GrokBotError("GROK_BOT_ACCOUNT_CHANGED");
     }
   };
@@ -167,7 +182,7 @@ export function createGrokBotEndpointBridge(options: { managerInstanceId: string
       if (reconcile) {
         const status = await owner.client.getSendStatus(owner.agentId, owner.sessionId, messageId, owner.accountScope,
           owner.defaultMain ? { defaultMain: true } : undefined);
-        await refresh(delivery.target); guard();
+        await verifyReceiptAccount(owner); guard();
         validateNativeIdentity(status, owner, messageId, false);
         if (status.status === "accepted") return receipt(delivery, "receipt_recovered");
         if (status.status === "rejected") throw new GrokBotError("GROK_BOT_DELIVERY_REJECTED");
@@ -178,7 +193,7 @@ export function createGrokBotEndpointBridge(options: { managerInstanceId: string
         ...(delivery.executionOptions.grokBotDelivery ? { deliveryType: delivery.executionOptions.grokBotDelivery.deliveryType,
           ...(delivery.executionOptions.grokBotDelivery.sendMode === "identity" ? { fromAgentId: delivery.executionOptions.grokBotDelivery.senderAgentId } : {}) } : {}),
         messageId, text: delivery.prompt }, owner.accountScope);
-      await refresh(delivery.target); guard();
+      await verifyReceiptAccount(owner); guard();
       validateNativeIdentity(accepted, owner, messageId, true);
       if (!accepted.accepted) throw new GrokBotError("GROK_BOT_DELIVERY_UNCONFIRMED", { uncertain: true });
       return receipt(delivery, accepted.recovered ? "receipt_recovered" : accepted.duplicate ? "duplicate_accepted" : "accepted");

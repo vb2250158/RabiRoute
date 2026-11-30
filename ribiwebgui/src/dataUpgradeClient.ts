@@ -1,6 +1,11 @@
 import type { DataUpgradeStatus, DataUpgradeStartRequest } from "../../src/shared/dataUpgradeContract";
+import { browserUuid } from "./browserUuid";
 
 export type DataUpgradeView = { status: DataUpgradeStatus | null; open: boolean; pending: boolean; error: string; uncertain: boolean };
+export const canRetryUpgradeItem = (item: DataUpgradeStatus["items"][number]) =>
+  (item.state === "pending" || item.state === "failed") && item.retryable !== false && item.id !== "discovery";
+export const canResumeOnlineUpgrade = (status: DataUpgradeStatus | null) =>
+  status?.state === "interrupted" && status.operation?.resumeOnline === true;
 export type DataUpgradeTransport = {
   read(signal: AbortSignal): Promise<DataUpgradeStatus>;
   start(request: DataUpgradeStartRequest, signal: AbortSignal): Promise<DataUpgradeStatus>;
@@ -32,7 +37,7 @@ export const dataUpgradeTransport: DataUpgradeTransport = {
 /** Page-owned requests only; cancelling a request never cancels the Manager operation. */
 export function createDataUpgradeController(
   view: DataUpgradeView, transport: DataUpgradeTransport = dataUpgradeTransport,
-  newId: () => string = () => crypto.randomUUID()
+  newId: () => string = browserUuid
 ) {
   const abort = new AbortController();
   const seen = new Set<number>();
@@ -51,7 +56,7 @@ export function createDataUpgradeController(
       view.uncertain = false;
       view.error = "";
     }
-    const actionable = status.items.some(item => item.state === "pending" || item.state === "failed");
+    const actionable = status.items.some(canRetryUpgradeItem) || status.items.some(item => item.id === "discovery");
     const operationHidden = Boolean(hiddenOperationId && status.operation?.operationId === hiddenOperationId);
     if (loaded && !operationHidden && !seen.has(status.revision) && (actionable || status.state === "running" || status.state === "interrupted" || status.state === "awaiting-restart")) {
       seen.add(status.revision);
@@ -81,11 +86,16 @@ export function createDataUpgradeController(
     close() { hiddenOperationId = view.status?.operation?.operationId || ""; view.open = false; },
     async confirm() {
       if (disposed || view.pending || view.uncertain || !view.status || view.status.state === "running") return;
+      let operationId: string;
+      try {
+        operationId = (view.status.state === "awaiting-restart" || canResumeOnlineUpgrade(view.status)) && view.status.operation
+          ? view.status.operation.operationId : newId();
+      } catch (error) {
+        view.error = error instanceof Error ? error.message : String(error);
+        return;
+      }
       view.pending = true;
       view.error = "";
-      // Explicitly resume the accepted receipt; never mint a replacement for awaiting work.
-      const operationId = view.status.state === "awaiting-restart" && view.status.operation
-        ? view.status.operation.operationId : newId();
       const expectedRevision = view.status.revision;
       const version = eventVersion;
       try {

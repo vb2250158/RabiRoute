@@ -32,7 +32,13 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       "endpoint.execute": (_payload, invocation) => {
         const args = invocation?.nativeArgs as Parameters<typeof endpointOwner.executeEndpointOnOwner> | undefined;
         if (!args) throw new Error("Original native endpoint arguments are required.");
-        return endpointOwner.executeEndpointOnOwner(...args);
+        const [delivery, options, guard, requestedSignal] = args;
+        const signals = [requestedSignal, invocation?.signal].filter((value): value is AbortSignal => value !== undefined);
+        const assertCurrent = async () => {
+          invocation?.assertCurrent?.();
+          await guard();
+        };
+        return endpointOwner.executeEndpointOnOwner(delivery, options, assertCurrent, signals.length > 0 ? AbortSignal.any(signals) : undefined);
       },
       "endpoint.recover": () => undefined,
       ...commonManagerOperations(options, descriptor, signal, {
@@ -40,8 +46,19 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       }),
       ...nativeOperations({
         readDshPrimaryBindingAsync: runtime.readDshPrimaryBindingAsync,
-        listDshSessions: runtime.listDshSessions, readDshSession: runtime.readDshSession, resolveDshSession: runtime.resolveDshSession, openDshSession: runtime.openDshSession, renameDshSession: runtime.renameDshSession, sendDshSessionMessage: runtime.sendDshSessionMessage
+        listDshSessions: runtime.listDshSessions, resolveDshSession: runtime.resolveDshSession, openDshSession: runtime.openDshSession, renameDshSession: runtime.renameDshSession, sendDshSessionMessage: runtime.sendDshSessionMessage
       }),
+      "native.readDshSession": (_payload, invocation) => {
+        const args = invocation?.nativeArgs as Parameters<typeof runtime.readDshSession> | undefined;
+        if (!args) throw new Error("Original native invocation arguments are required.");
+        const [sessionId, baseUrl, guard, requestedSignal] = args;
+        const signals = [requestedSignal, invocation?.signal].filter((value): value is AbortSignal => value !== undefined);
+        const assertCurrent = async () => {
+          invocation?.assertCurrent?.();
+          await guard?.();
+        };
+        return runtime.readDshSession(sessionId, baseUrl, assertCurrent, signals.length > 0 ? AbortSignal.any(signals) : undefined);
+      },
       ensureCompanionOwner: async (payload, invocation) => {
         invocation?.assertCurrent?.();
         const binding = await runtime.readDshPrimaryBindingAsync(payload.configPath);

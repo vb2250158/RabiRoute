@@ -12,12 +12,35 @@ import {
   applyCodexSidebarTaskNamesForTest,
   codexDesktopDeepLinkForTest,
   codexDesktopLateStartAccepted,
+  readCodexDesktopDeliveryThread,
+  readCodexDesktopOwnerThread,
   readCodexDesktopThreadsByIds,
   listCodexDesktopThreadsFromRowsForTest,
+  listCodexDesktopActivityCandidates,
   subscribeCodexDesktopDelivery
 } from "./codexDesktopBridge.js";
 import type { AgentManagerImplementationOptions } from "../../../manager/agentManagerHostPorts.js";
 import type { AgentManagerDescriptor } from "../../../manager/agentManagerProviders.js";
+
+test("activity candidates include resumed older tasks and exclude archives and child agents", t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-codex-activity-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const databasePath = path.join(root, "state.sqlite");
+  const db = new DatabaseSync(databasePath);
+  db.exec(`CREATE TABLE threads (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, rollout_path TEXT,
+    updated_at INTEGER, updated_at_ms INTEGER, recency_at INTEGER, recency_at_ms INTEGER,
+    archived INTEGER, first_user_message TEXT, source TEXT);
+    CREATE TABLE thread_spawn_edges (parent_thread_id TEXT, child_thread_id TEXT)`);
+  const insert = db.prepare("INSERT INTO threads VALUES (?, '', '', '', ?, ?, ?, ?, ?, '', 'vscode')");
+  insert.run("resumed", 3, 3000, 1, 1000, 0);
+  insert.run("new-turn", 1, 1000, 3, 3000, 0);
+  insert.run("old", 1, 1000, 1, 1000, 0);
+  insert.run("archived", 3, 3000, 3, 3000, 1);
+  insert.run("child", 3, 3000, 3, 3000, 0);
+  db.exec("INSERT INTO thread_spawn_edges VALUES ('resumed', 'child')");
+  db.close();
+  assert.deepEqual(listCodexDesktopActivityCandidates(2000, databasePath).map(row => row.id).sort(), ["new-turn", "resumed"]);
+});
 
 test("batch history references resolve exact IDs and current sidebar names including archived tasks", t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-task-names-"));
@@ -120,6 +143,29 @@ function sidebarCacheFixture(t: { after(action: () => void): void }) {
   const read = (file = indexPath) => readCodexDesktopThreadsByIds(["task"], databasePath, file)[0]!;
   return { root, databasePath, indexPath, row, read };
 }
+
+test("exact delivery and recovery do not read the sidebar for an established task", t => {
+  const fixture = sidebarCacheFixture(t);
+  fs.writeFileSync(fixture.indexPath, fixture.row("Blank task's chosen name"));
+  assert.equal(readCodexDesktopOwnerThread("task", fixture.databasePath)?.title, "");
+  assert.equal(readCodexDesktopDeliveryThread("task", fixture.databasePath, fixture.indexPath)?.title, "Blank task's chosen name");
+
+  const database = new DatabaseSync(fixture.databasePath);
+  database.exec("UPDATE threads SET first_user_message='first message',cwd='/new' WHERE id='task'");
+  database.close();
+  fs.unlinkSync(fixture.indexPath);
+  fs.mkdirSync(fixture.indexPath);
+  const exact = readCodexDesktopDeliveryThread("task", fixture.databasePath, fixture.indexPath);
+  assert.equal(exact?.id, "task");
+  assert.equal(exact?.cwd, "/new");
+  assert.equal(exact?.title, "");
+  assert.equal(readCodexDesktopOwnerThread("missing", fixture.databasePath), null);
+
+  const archival = new DatabaseSync(fixture.databasePath);
+  archival.exec("UPDATE threads SET archived=1,first_user_message='' WHERE id='task'");
+  archival.close();
+  assert.equal(readCodexDesktopDeliveryThread("task", fixture.databasePath, fixture.indexPath)?.archived, true);
+});
 
 test("sidebar cache: stable revision reads once while SQLite and returned records stay fresh", t => {
   const value = sidebarCacheFixture(t); fs.writeFileSync(value.indexPath, value.row("Sidebar"));
@@ -314,6 +360,24 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
     await wait(5);
   }
 }
+
+test("Desktop activity reports start and terminal patches for the same session", async t => {
+  const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,
+    resultType: "success", result: { clientId: "test-client" } }), null);
+  const activity: [string | null, boolean][] = [];
+  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath],
+    onThreadActivity: (id, active) => activity.push([id, active]) });
+  t.after(async () => { bridge.close(); await router.close(); });
+  assert.equal(await bridge.isReady(), true);
+  const path = ["turnHistory", "history", "entitiesByKey", "tail:0:local:active", "status"];
+  for (const value of ["inProgress", "inProgress", "completed"]) {
+    router.broadcast({ type: "broadcast", method: "thread-stream-state-changed",
+      params: { conversationId: "task", change: { type: "patches", patches: [{ op: "replace", path, value }] } } });
+  }
+  await waitFor(() => activity.length >= 2);
+  assert.deepEqual(activity, [["task", true], ["task", false]]);
+  assert.equal(bridge.threadActiveSince("task"), null);
+});
 
 test("Desktop progress and terminal outcome come from the original live turn", async t => {
   const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,

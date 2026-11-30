@@ -11,6 +11,8 @@ import { createStorageStartupProcess } from "./storageStartupProcess.js";
 import type { PlanStorageStartupGateSummary } from "./planStorageStartupGate.js";
 import type { DataUpgradeService } from "./dataUpgradeService.js";
 import type { ApiOperationDefinition } from "./apiOperationContract.js";
+import { discoverRoleConnectionUpgrades, roleConnectionUpgradeCommitted } from "./roleConnectionUpgrade.js";
+import { recoverRouteCatalogTransactions } from "./routeCatalogDurableTransaction.js";
 
 export const pluginUpgradeId = (item: { pluginId: string; instanceId?: string; migrationId: string }): string =>
   `plugin:${JSON.stringify([item.pluginId, item.instanceId ?? null, item.migrationId])}`;
@@ -92,7 +94,7 @@ export function discoverPlanDataUpgrades(rolesRoot: string): DataUpgradeItem[] {
   }
   return items;
 }
-export async function discoverDataUpgradesInChild(layout: RuntimeLayout, rolesRoot: string): Promise<DataUpgradeItem[]> {
+export async function discoverDataUpgradesInChild(layout: RuntimeLayout, rolesRoot: string, routeRoot?: string, recoverConnections = false): Promise<DataUpgradeItem[]> {
   const pluginResults = await prepareApplicationPluginStorage({ phase: "owners-retired", layout, migrationPolicy: "inspect" });
   const items: DataUpgradeItem[] = pluginResults.filter(item => item.status === "pending" || item.status === "failed").map(item => ({
     id: pluginUpgradeId(item), title: `插件存档 · ${item.pluginId}${item.instanceId ? ` / ${item.instanceId}` : ""}`,
@@ -100,18 +102,22 @@ export async function discoverDataUpgradesInChild(layout: RuntimeLayout, rolesRo
     description: item.status === "failed" ? "插件存档升级检查失败。" : "将旧版存档交接至插件专属目录；升级在应用重启且原拥有者退出后执行。",
     state: item.status === "failed" ? "failed" : "pending", ...(item.status === "failed" ? { error: item.message } : {})
   }));
-  return [...items, ...discoverPlanDataUpgrades(rolesRoot)];
+  if (routeRoot && recoverConnections) recoverRouteCatalogTransactions({ routeRoot, rolesRoot });
+  return [...items, ...discoverPlanDataUpgrades(rolesRoot),
+    ...(routeRoot ? discoverRoleConnectionUpgrades({ rootDir: layout.stateRoot, rolesRoot, routeRoot }) : [])];
 }
-export async function discoverDataUpgrades(layout: RuntimeLayout, rolesRoot: string, scope: BoundedStorageStartup): Promise<DataUpgradeItem[]> {
+export async function discoverDataUpgrades(layout: RuntimeLayout, rolesRoot: string, scope: BoundedStorageStartup, routeRoot?: string, recoverConnections = false): Promise<DataUpgradeItem[]> {
   let items: DataUpgradeItem[] = [];
-  await scope.run([rolesRoot], root => createStorageStartupProcess<DataUpgradeItem[]>({ kind: "data_upgrade_discovery", rolesRoot: root, layout }),
+  await scope.run([rolesRoot], root => createStorageStartupProcess<DataUpgradeItem[]>({
+    kind: "data_upgrade_discovery", rolesRoot: root, routeRoot, layout, recoverConnections
+  }),
     (_root, discovered) => { items = discovered; }, () => { throw new Error("Data upgrade discovery did not complete."); });
   return items;
 }
 
 /** Called before CP/plugins start, under the exclusive generation owner. Never call from an active Manager API. */
 export async function consumeConfirmedDataUpgrades(layout: RuntimeLayout, rolesRoot: string, readOnly: boolean,
-  owners: Readonly<{ discover?: typeof discoverDataUpgrades; preparePlugins?: typeof prepareApplicationPluginStorage }> = {}): Promise<void> {
+  owners: Readonly<{ discover?: typeof discoverDataUpgrades; preparePlugins?: typeof prepareApplicationPluginStorage; routeRoot?: string }> = {}): Promise<void> {
   if (readOnly) return;
   let receipt: DataUpgradeReceipt | undefined;
   const recordInterrupted = (message: string): void => {
@@ -138,17 +144,27 @@ export async function consumeConfirmedDataUpgrades(layout: RuntimeLayout, rolesR
     await preparePlugins();
     return;
   }
-  const confirmed = receipt && ["awaiting-restart", "interrupted"].includes(receipt.status.state) ? receipt.confirmedItemIds : [];
+  const confirmed = receipt && ["awaiting-restart", "interrupted"].includes(receipt.status.state) && !receipt.status.operation?.resumeOnline
+    ? receipt.confirmedItemIds : [];
+  const connectionItems = confirmed.filter(id => id.startsWith("role-connection:"));
+  const upgradeId = receipt?.status.operation?.operationId;
   if (receipt && confirmed.length) {
     let candidates: DataUpgradeItem[];
+    let committedConnections: string[] = [];
     try {
-      candidates = await (owners.discover ?? discoverDataUpgrades)(layout, rolesRoot, new BoundedStorageStartup({ concurrency: 1, itemTimeoutMs: 120_000, batchTimeoutMs: 150_000 }));
+      candidates = await (owners.discover ?? discoverDataUpgrades)(layout, rolesRoot,
+        new BoundedStorageStartup({ concurrency: 1, itemTimeoutMs: 120_000, batchTimeoutMs: 150_000 }),
+        owners.routeRoot, connectionItems.length > 0);
+      if (owners.routeRoot && upgradeId) {
+        committedConnections = connectionItems.filter(id => roleConnectionUpgradeCommitted(owners.routeRoot!, upgradeId, id));
+      }
     } catch {
       recordInterrupted("升级来源检查未完成或超时；已保留原数据和确认回执，本次启动仅继续普通事务恢复。请检查后使用原升级记录重试。");
       await preparePlugins();
       return;
     }
     const changed = receipt.status.items.filter(item => confirmed.includes(item.id)).some(item => {
+      if (committedConnections.includes(item.id)) return false;
       const current = candidates.find(candidate => candidate.id === item.id);
       return !current || current.inputFingerprint !== item.inputFingerprint;
     });
@@ -175,10 +191,18 @@ export async function consumeConfirmedDataUpgrades(layout: RuntimeLayout, rolesR
     item => createStorageStartupProcess<PlanStorageStartupGateSummary>({ kind: "plan", rolesRoot, roleId: item.id.slice(5), allowMigration: true }),
     (item, summary) => { item.state = summary.failures.length ? "failed" : "succeeded"; if (summary.failures.length) item.error = summary.failures.join("; "); },
     item => { item.state = "failed"; item.error = "Plan upgrade child failed or timed out; original migration receipts are preserved."; });
+  const routeRoot = owners.routeRoot;
+  if (routeRoot && upgradeId) {
+    await scope.run(items.filter(item => connectionItems.includes(item.id)),
+      item => createStorageStartupProcess({ kind: "role_connection_upgrade", roots: { rootDir: layout.stateRoot, rolesRoot, routeRoot }, item, upgradeId }),
+      item => { item.state = "succeeded"; },
+      item => { item.state = "failed"; item.error = "消息连接器迁移未完成，请检查升级状态后重试。"; });
+  }
   const failed = items.some(item => confirmed.includes(item.id) && item.state === "failed"), now = new Date().toISOString();
   const status: DataUpgradeStatus = { ...receipt.status, revision: receipt.status.revision + 1, state: failed ? "failed" : "succeeded", items,
     restartRequired: false, operation: receipt.status.operation ? { ...receipt.status.operation, state: failed ? "failed" : "succeeded",
-      updatedAt: now, completedAt: now, requiresRestart: false, completedItems: items.filter(item => item.state === "succeeded").length } : undefined };
+      updatedAt: now, completedAt: now, requiresRestart: false,
+      completedItems: items.filter(item => confirmed.includes(item.id) && item.state === "succeeded").length } : undefined };
   writeDataUpgradeReceipt(layout, { ...receipt, status, confirmedItemIds: [], receipts: { ...receipt.receipts,
     ...(status.operation ? { [status.operation.operationId]: status } : {}) } });
 }
@@ -189,12 +213,12 @@ export function createDataUpgradeOperations(owner: Readonly<{ service: DataUpgra
   return (["GET", "POST"] as const).map(method => ({ contract: {
     operationId: method === "GET" ? "manager.data-upgrades.status" : "manager.data-upgrades.start", contractVersion: "1.0.0",
     method, pathTemplate: method === "GET" ? "/api/data-upgrades" : "/api/data-upgrades/start", exposure: "public", transport: "http",
-    description: method === "GET" ? "Read the cached background data upgrade snapshot." : "Confirm the displayed upgrades and request the normal Host lifecycle after the durable receipt is returned.",
+    description: method === "GET" ? "Read the cached background data upgrade snapshot." : "Confirm the next batch of upgrades. Role connectors migrate online; upgrades that need retired storage owners use the normal Host lifecycle.",
     request: { path: empty, query: { type: "object", additionalProperties: true }, headers: { type: "object" },
       body: method === "GET" ? { kind: "none" } : { kind: "json", maxBytes: 4096, schema: { type: "object", required: ["operationId", "expectedRevision"],
         properties: { operationId: { type: "string", minLength: 8, maxLength: 128 }, expectedRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } } },
     responses: { "200": response, "202": response, "400": response, "403": response, "409": response },
-    effects: { mode: method === "GET" ? "read" : "data-write", description: "Metadata discovery is background-only; accepted upgrades persist consent before the formal Host lifecycle." },
+    effects: { mode: method === "GET" ? "read" : "data-write", description: "Metadata discovery is background-only. Consent is persisted before online migration or the formal Host lifecycle." },
     recovery: { strategy: "read-before-retry", description: "Read the persisted operation by its original operationId after uncertain transport; do not create a replacement request." },
     validators: [{ id: "manager.data-upgrades.owner", description: "Connection management authorization, cached revision CAS and stable operation receipts are checked by their owners." }]
   }, discovery: {
@@ -213,7 +237,7 @@ export function createDataUpgradeOperations(owner: Readonly<{ service: DataUpgra
         const id = status.operation.operationId;
         input.response.once("finish", () => { void owner.service.requestRestart(id); });
       }
-      return { status: status.state === "awaiting-restart" ? 202 : 200, headers, body: status };
+      return { status: status.state === "awaiting-restart" || status.state === "running" ? 202 : 200, headers, body: status };
     } catch (error) {
       const known = error as { statusCode?: number; message?: string };
       return { status: known.statusCode ?? 400, headers, body: { code: -1, message: known.statusCode ? known.message : "升级请求未保存，请查看运行日志。" } };

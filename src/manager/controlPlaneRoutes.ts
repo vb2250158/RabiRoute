@@ -1,8 +1,10 @@
 import { createManagerTransportIdentity } from "./managerTransportIdentity.js";
 import { assertComputerFeaturePolicyEnabled } from "../shared/agentInteractiveProtocol.js";
-import {createComputerSettingsDefinition, type ComputerSettingsDefinition} from "../../apps/rabi-agent/lib/computer-control-contract.mjs";
+import {computerControlRequiresAgent, createComputerSettingsDefinition, type ComputerSettingsDefinition} from "../../apps/rabi-agent/lib/computer-control-contract.mjs";
 import type { ComputerPresentationTheme } from "../../apps/rabi-agent/lib/computer-service.mjs";
-import { computerAgentSession, computerAgentSourceId, endComputerTrackingForPlan } from "./computerTaskLifecycle.js";
+import { resolveAgentAdapterProviders } from "../runtime/agentAdapterProviders.js";
+import { readComputerAgentIcon } from "./computerAgentIcon.js";
+import { computerAgentSession, computerAgentSourceId, endComputerTrackingForPlan, readComputerAgentIdentity } from "./computerTaskLifecycle.js";
 import { AndroidDisplayControl } from "./androidDisplayControl.js";
 import { createAndroidDisplayRouting } from "./androidDisplayRouting.js";
 import { resolvePluginPackageRoots } from "../shared/pluginPackageRoots.js";
@@ -90,7 +92,8 @@ import { manageInstanceAgent } from "../agentAdapters/instanceManagement.js";
 import fs from "node:fs";
 import { createVideoRuntime } from "../plugins/io.rabiroute.manager.video/src/manager/videoRuntime.js";
 import { NativeWebguiStaticOwner } from "./nativeWebguiStaticOwner.js";
-import { DataUpgradeService } from "./dataUpgradeService.js";
+import { DataUpgradeOutcomeUncertain, DataUpgradeService } from "./dataUpgradeService.js";
+import { roleConnectionTransactionId } from "./roleConnectionUpgrade.js";
 import { createDataUpgradeOperations } from "./dataUpgradeOperations.js";
 import { createDataUpgradeHostRestart } from "./dataUpgradeHostRestart.js";
 import { DATA_UPGRADE_STATUS_EVENT } from "../shared/dataUpgradeContract.js";
@@ -114,6 +117,7 @@ import {
 import { normalizeAgentAdapters, parseAgentAdapterType, type AgentAdapterType } from "../agentAdapters/types.js";
 import { installAgentAdapterManifestReader, isAgentAdapterType, normalizePlanBindingAgentType, type AgentAdapterManifest } from "../shared/agentAdapterCapabilities.js";
 import { agentThreadRequestFailureData, handleAgentThreadRequest as handleLocalAgentThreadRequest, readAgentEndpointSummary, type AgentThreadRequest, type AgentThreadRemoteSource, type AgentThreadRequestOptions } from "../agentThreads.js";
+import type { RouteAgentActivity } from "../plugins/io.rabiroute.manager.route-control/src/manager/rabiApi.js";
 import { createAgentEndpointDelivery, type AgentServiceSourcePrincipal } from "./agentEndpointDelivery.js";
 import { createOwnedServiceAgentSender } from "./ownedServiceAgentSender.js";
 import { createVoiceAssistantHostAccess } from "./voiceAssistantHostAccess.js";
@@ -277,6 +281,7 @@ import {
 } from "../shared/routeIdentity.js";
 import {
   adapterConfigPath as resolveAdapterConfigPath,
+  roleConnectionConfigPath,
   roleFilePath,
   roleFolderPath,
   routeFolderPath,
@@ -300,7 +305,7 @@ import {
   type CodexHookContextRequest,
   type PlanTaskCompletionDelivery,
 } from "./codexHookContext.js";
-import { observeManagerHttpAbort } from "./managerHttpAbort.js";
+import { observeManagerHttpAbort, observeUpgradeSocketError } from "./managerHttpAbort.js";
 import { createStopStageObserver } from "./hookProgressDiagnostics.js";
 import { memoryConsolidationHookScope } from "./memoryConsolidationHookScope.js";
 import { createLanguageStyleOperations } from "../plugins/io.rabiroute.manager.persona/src/manager/languageStyleRoutes.js";
@@ -465,7 +470,7 @@ import { LanAgentReleaseStore } from "./lanAgentReleaseStore.js";
 import { createLanAgentManagementOperations, type LanAgentRoutesContext } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentRoutes.js";
 import { createLanAgentConnectionOperation } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentConnectionOperation.js";
 import { createLanAgentTerminalOperations } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentTerminalRoutes.js";
-import { createLanAgentComputerOperations } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.js";
+import { computerAgentIdentityRequired, createLanAgentComputerOperations } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.js";
 import type { InteractiveContext } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentInteractiveContract.js";
 import { createLanAgentReadOperations, type LanAgentReadContext } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentReadOperations.js";
 import { createWebguiAccessOperations } from "./webguiAccessOperations.js";
@@ -637,6 +642,7 @@ function registerManagerPluginHandlerRoutes(
 }
 
 type GatewayDefinition = {
+  roleConnection?: boolean;
   agentRecipients?: import("../shared/agentDeliveryTarget.js").AgentRecipientDefinition[];
   id: string;
   name?: string;
@@ -729,6 +735,7 @@ type GatewayDefinition = {
   marvisAppId?: string;
   agentInstanceBindings?: Record<string, AgentInstanceBinding>;
   remoteAgentTargets?: import("../shared/routeAgentTargets.js").RemoteAgentTarget[];
+  disabledAgentTargets?: string[];
   primaryAgentTarget?: string;
   astrbotUrl?: string;
   astrbotUsername?: string;
@@ -934,6 +941,62 @@ function primaryAgentSessionId(definition: GatewayDefinition): string | undefine
   definition = effectiveInstanceDefinition(definition);
   const adapter = resolvePrimaryAgentTarget(definition)?.provider ?? "codex";
   return adapter ? primaryAgentSessionFields(definition, adapter).sessionId : undefined;
+}
+
+function routeAgentActivityError(error: unknown): RouteAgentActivity {
+  if (!(error instanceof Error)) return "error";
+  const cause = error.cause as NodeJS.ErrnoException | undefined;
+  const code = (error as NodeJS.ErrnoException).code ?? cause?.code;
+  if (error.name === "TimeoutError" || /^(?:ETIMEDOUT|UND_ERR_.*_TIMEOUT)$/.test(code ?? "")
+    || /\b(?:timed out|timeout)\b/i.test(error.message)) return "timeout";
+  if (error.name === "DshSessionNotFoundError"
+    || /^(?:Codex Desktop task|DSH session) was not found:/i.test(error.message)) return "session_missing";
+  if (/^(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|UND_ERR_SOCKET)$/.test(code ?? "")
+    || /(?:fetch failed|\boffline\b|\bunavailable\b|could not connect|not connected)/i.test(error.message)) return "agent_unreachable";
+  if (/Agent thread operations are not supported/.test(error.message)) return "unsupported";
+  return "error";
+}
+
+async function readRouteAgentActivity(definition: GatewayDefinition, signal?: AbortSignal): Promise<RouteAgentActivity> {
+  const target = resolvePrimaryAgentTarget(definition);
+  if (!target) return "unconfigured";
+  const threadId = primaryAgentSessionFields(definition, target.provider).sessionId?.trim();
+  if (!threadId) return "unconfigured";
+  const request: AgentThreadRequest = {
+    action: "read", agentAdapter: target.provider, threadId,
+    instanceBinding: target.binding
+  };
+  const controller = new AbortController();
+  const requestSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<"timeout">(resolve => {
+      timer = setTimeout(() => {
+        resolve("timeout");
+        controller.abort(new DOMException("Agent status query timed out.", "TimeoutError"));
+      }, 8_000);
+    });
+    const read = handleAgentThreadRequest(request, agentThreadRequestOptions(request, {
+      requestSignal, dshBaseUrl: definition.dshBaseUrl
+    })).then((result): RouteAgentActivity => {
+      if (result.statusCode === 504 || result.statusCode === 408) return "timeout";
+      if (result.statusCode === 404 && result.data.resolution === "missing") return "session_missing";
+      if (result.statusCode === 502 || result.statusCode === 503) return "agent_unreachable";
+      if (result.statusCode !== 200) return "error";
+      const thread = result.data.thread as { id?: string; archived?: boolean; status?: { type?: string } } | undefined;
+      if (thread?.id !== threadId) return "error";
+      if (thread.archived) return "session_missing";
+      if (thread.status?.type === "active") return "working";
+      if (thread.status?.type === "idle") return "idle";
+      if (thread.status?.type === "unavailable") return "agent_unreachable";
+      return "error";
+    });
+    return await Promise.race([read, timeout]);
+  } catch (error) {
+    return routeAgentActivityError(error);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 function runtimeOwnsAgentSession(runtime: GatewayRuntime, sessionId: string, request?: AgentThreadRequest): boolean {
@@ -1675,8 +1738,9 @@ function runtimeForAgentSendRoute(routeId: string): GatewayRuntime | undefined {
 
 function routeOwnsRabiLinkReceipt(definition: GatewayDefinition, routeProfileId: string): boolean {
   const adapters = definition.messageAdapters ?? [definition.messageAdapterType ?? "napcat"];
-  if (!adapters.includes("rabilink")) return false;
-  if (!routeProfileId) return definition.enabled !== false;
+  const explicitEndpoint = adapters.includes("rabilink");
+  if (!routeProfileId) return explicitEndpoint && definition.enabled !== false;
+  if (!explicitEndpoint && !resolvePrimaryAgentTarget(definition)) return false;
   return definition.id === routeProfileId
     || (definition.routeProfiles ?? []).some((profile) => profile.id === routeProfileId);
 }
@@ -2151,6 +2215,11 @@ const peerLanServer = new PeerLanServer({
     return shares?.upgrade(request, socket, head) || activePeerRuntime?.accountTunnel.upgrade(request, socket, head) || (activePeerTunnel?.upgrade(request, socket, head) ?? false);
   },
   port: Number(process.env.RABILINK_PEER_LAN_PORT ?? 0),
+  onUpgradeSocketError: error => {
+    managerOperationalLog.record("warn", "http_upgrade_socket_error", {
+      group: "http", owner: "peer_lan", error: managerOperationalError(error, rootDir)
+    });
+  },
   onStatus: status => {
     publishManagerEvent("peer_lan_status", status);
     if (status.state === "listening") activePeerTunnel?.startLanDiscovery(status.port || 0);
@@ -2357,7 +2426,10 @@ async function withRoleBindings<T>(definitions: readonly GatewayDefinition[], ac
     return withRoleLock(directory, async () => {
       const createsReference = definitions.some(item => item.agentRoleId === roleId && !item.agentRoleDeviceId
         && !previous.some(old => old.id === item.id && old.agentRoleId === roleId && !old.agentRoleDeviceId));
-      if (createsReference) { await checkedRoleDirectory(managerRolesRoot(), roleId); await assertRoleAcceptsWork(directory); }
+      if (createsReference || definitions.some(item => item.agentRoleId === roleId && item.roleConnection)) {
+        await checkedRoleDirectory(managerRolesRoot(), roleId);
+        await assertRoleAcceptsWork(directory);
+      }
       return lockAt(index + 1);
     });
   }
@@ -2432,6 +2504,8 @@ function personaConfigPath(roleId: string): string {
 }
 
 function adapterConfigPath(configName: string): string {
+  const connection = routeCatalogConfig.gateways.find(item => item.id === configName && item.roleConnection);
+  if (connection?.agentRoleId) return roleConnectionConfigPath(managerRolesRoot(), connection.agentRoleId);
   return resolveAdapterConfigPath(managerRouteRoot(), configName);
 }
 
@@ -2498,6 +2572,7 @@ export function adapterConfigItem(definition: GatewayDefinition): Record<string,
     codexThreadName: definition.codexThreadName,
     codexCwd: configPathValue(definition.codexCwd),
     remoteAgentTargets: definition.remoteAgentTargets,
+    disabledAgentTargets: definition.disabledAgentTargets,
     primaryAgentTarget: definition.primaryAgentTarget,
     agentRecipients: definition.agentRecipients,
     dshSessionId: definition.dshSessionId,
@@ -2704,18 +2779,21 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
         if (target.ownerDeviceId === rabiLinkRelayConfigForMeta().deviceId) {
           return { status: 409, body: { code: -1, errorCode: "DEVICE_CONTROL_TARGET_CHANGED", message: "Refresh the device directory and select its local target." } };
         }
-        const source = computerAgentSession(input.request, registry.localInstanceId);
+        const body = input.body as Record<string, unknown>;
+        const { action } = body;
+        const control = computerControlRequiresAgent(action);
+        const source = computerAgentSession(input.request, registry.localInstanceId, body);
+        if (control && !source) return computerAgentIdentityRequired();
         let targetHeaders: Record<string, string> | undefined;
         if (source) {
-          const action = (input.body as Record<string, unknown>).action;
-          const title = ["screen.capture", "screen.capture.background", "screen.wait", "control.begin", "input.perform",
-            "input.background", "input.gamepad", "recording.start"].includes(String(action))
+          const title = !control && ["screen.capture", "screen.capture.background", "screen.wait", "recording.start"].includes(String(action))
             ? await registry.computerObservationLabel(input.request) : undefined;
           input.signal?.throwIfAborted();
           hasAuthenticatedConnectionRequest(input.request);
-          targetHeaders = { [COMPUTER_PEER_SOURCE_HEADER]: encodeComputerPeerSource(source.sourceId, title || source.sourceLabel) };
+          targetHeaders = { [COMPUTER_PEER_SOURCE_HEADER]: encodeComputerPeerSource(source.sourceId, control ? title : title || source.sourceLabel) };
         }
-        return withPeerManagerResponse(target.ownerDeviceId, "POST", pathname, input.body,
+        return withPeerManagerResponse(target.ownerDeviceId, "POST", pathname,
+          source ? { ...body, agentType: source.agentType, id: source.taskId } : body,
           async response => ({ status: response.status, body: await response.json(), headers: { "cache-control": "no-store" } }), input.signal, targetHeaders);
       }
       if (!routes.catalogSnapshot().operations.some(item => item.contract.operationId === operation.contract.operationId)) {
@@ -2977,7 +3055,7 @@ const gatewayRuntimeService = new ManagerGatewayRuntimeService<GatewayDefinition
     managerShouldAutostart,
     enabled: runtime.definition.enabled === true,
     // A native owner may still be draining accepted work after its package is disabled.
-    runtimeRequired: Boolean(runtime.process) || sharedGatewayMessageAdapterTypes(runtime.definition, installedGatewayEndpointTypes).length > 0,
+    runtimeRequired: Boolean(runtime.process) || gatewayProcessAdapterTypes(runtime.definition).length > 0,
     running: Boolean(runtime.process),
     needsRestart: runtime.needsRestart
   }),
@@ -3254,7 +3332,9 @@ function envFor(
     DSH_MODEL_PROVIDER: definition.dshModelProvider?.trim() || "",
     DSH_MODEL: definition.dshModel?.trim() || "",
     DSH_REASONING_EFFORT: definition.dshReasoningEffort?.trim() || "",
-    RABI_DSH_ROUTE_CONFIG_PATH: adapterConfigPath(configName),
+    RABI_DSH_ROUTE_CONFIG_PATH: definition.roleConnection && definition.agentRoleId
+      ? roleConnectionConfigPath(managerRolesRoot(), definition.agentRoleId)
+      : resolveAdapterConfigPath(managerRouteRoot(), configName),
     MESSAGE_PROCESSING_AGENTS: JSON.stringify(definition.messageProcessingAgents ?? {}),
     AGENT_RECIPIENTS: JSON.stringify(definition.agentRecipients ?? []),
     PIPELINE_PRESET: definition.pipelinePreset ?? "",
@@ -3279,7 +3359,7 @@ function envFor(
     RABILINK_WEBHOOK_PORT: String(definition.rabiLinkWebhookPort ?? definition.webhookPort ?? definition.gatewayPort),
     RABILINK_WEBHOOK_PATH: definition.rabiLinkWebhookPath ?? "/rabilink",
     RABILINK_WEBHOOK_HOST: definition.rabiLinkWebhookHost?.trim() || "0.0.0.0",
-    RABILINK_RELAY_ENABLED: rabiLinkRelay.url && rabiLinkRelay.token ? "1" : "",
+    RABILINK_RELAY_ENABLED: rabiLinkRelay.enabled && rabiLinkRelay.url && rabiLinkRelay.token ? "1" : "0",
     RABILINK_RELAY_URL: rabiLinkRelay.url,
     RABILINK_RELAY_APP_TOKEN: rabiLinkRelay.token,
     RABILINK_RELAY_DEVICE_ID: rabiLinkRelay.deviceId || definition.id,
@@ -3309,7 +3389,8 @@ function envFor(
     CODEX_CWD: normalizeCodexCwd(definition.codexCwd) ?? normalizeCodexCwd(process.env.CODEX_CWD) ?? rootDir,
     AGENT_INSTANCE_BINDINGS: JSON.stringify(primaryAgentInstanceBindings(definition) || {}),
     REMOTE_AGENT_TARGETS: JSON.stringify(definition.remoteAgentTargets || []),
-    PRIMARY_AGENT_TARGET: normalizeRouteAgentTargets(definition).primaryAgentTarget ?? "",
+    DISABLED_AGENT_TARGETS: JSON.stringify(definition.disabledAgentTargets || []),
+    PRIMARY_AGENT_TARGET: resolvePrimaryAgentTarget(definition)?.id ?? "",
     LAN_AGENT_ACCESS_TOKEN: resolvePrimaryAgentTarget(definition)?.binding ? globalConfig.webguiLan.accessToken : "",
     DSH_SESSION_ID: definition.dshSessionId?.trim() || "",
     DSH_SESSION_NAME: definition.dshSessionName?.trim() || "",
@@ -3358,6 +3439,11 @@ function envFor(
   };
 }
 
+function gatewayProcessAdapterTypes(definition: GatewayDefinition) {
+  const relay = rabiLinkRelayConfigFor(definition);
+  return sharedGatewayMessageAdapterTypes(definition, installedGatewayEndpointTypes, Boolean(relay.enabled && relay.url && relay.token));
+}
+
 function startGatewayRuntime(id: string): void {
   const runtime = runtimes.get(id);
   if (!runtime) {
@@ -3370,7 +3456,7 @@ function startGatewayRuntime(id: string): void {
     appendLog(runtime, "skip start until route catalog startup is ready");
     return;
   }
-  const runtimeAdapters = sharedGatewayMessageAdapterTypes(runtime.definition, installedGatewayEndpointTypes);
+  const runtimeAdapters = gatewayProcessAdapterTypes(runtime.definition);
   const startDecision = gatewayRuntimeStartDecision({
     enabled: runtime.definition.enabled === true,
     runtimeRequired: runtimeAdapters.length > 0,
@@ -6089,13 +6175,14 @@ async function ensurePlanSecretaryTarget(
   plan: PlanItem,
   eventId: string
 ): Promise<{ plan: PlanItem; target?: PlanSecretaryTarget }> {
-  if (runtime.definition.codexPlanAssistantEnabled !== true) return { plan };
+  const target = resolvePrimaryAgentTarget(runtime.definition);
+  if (runtime.definition.codexPlanAssistantEnabled !== true || !target) return { plan };
   const assignment = await ensurePlanSecretaryBindingForEvent(currentRoleStorageApplication(), {
     roleId,
     planId: plan.id,
     eventId,
     sessions: runtime.definition.codexPlanAssistantSessions,
-    agentTargetId: resolvePrimaryAgentTarget(runtime.definition)?.id
+    agentTargetId: target.id
   });
   return assignment.target ? {
     plan: assignment.plan,
@@ -7403,7 +7490,7 @@ function managerHealthPayload(): Record<string, unknown> {
   });
   const requiredRoutes = runtimes.values().filter(runtime =>
     runtime.definition.enabled === true
-    && (Boolean(runtime.process) || sharedGatewayMessageAdapterTypes(runtime.definition, installedGatewayEndpointTypes).length > 0)
+    && (Boolean(runtime.process) || gatewayProcessAdapterTypes(runtime.definition).length > 0)
   );
   const routeCatalogStartup = routeCatalogStartupStatus();
   const routeLifecycle = {
@@ -8002,41 +8089,68 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     listPeerComputers,
     onComputerChanged: instanceId => publishManagerEvent("computer_control_changed",{instanceId}),
     onComputerSourceCleanupError: (instanceId,error) => managerOperationalLog.record("warn","computer_source_cleanup_unconfirmed",{target:{type:"computer",id:instanceId},error:managerOperationalError(error,packageRoot)}),
-    executionSource: request => {
+    executionSource: (request, body) => {
       const source = getTrustedLanAgentSource(request);
-      if (source) return {sourceId:computerAgentSourceId(source.nodeId,source.provider,source.sessionId),sourceLabel:source.sessionName || source.provider || source.nodeId,taskId:source.sessionId,connectionId:lanAgentRegistry.computerConnectionId(source.nodeId)};
-      return readPeerComputerSource(request) ?? computerAgentSession(request, lanAgentRegistry.localInstanceId)
-        ?? {sourceId:`manager:${managerInstanceId}`,sourceLabel:"Rabi PC"};
+      const actor = computerAgentSession(request, lanAgentRegistry.localInstanceId, body);
+      const peer = readPeerComputerSource(request);
+      if (peer) {
+        const identity = readComputerAgentIdentity(request, body);
+        return { ...peer, ...identity, sourceId: identity && !peer.sourceName && peer.sourceId.startsWith("peer:")
+          ? computerAgentSourceId(peer.sourceId, identity.agentType, identity.taskId) : peer.sourceId };
+      }
+      if (source) return { ...(actor ?? {sourceId:computerAgentSourceId(source.nodeId, source.provider, source.sessionId), sourceLabel:source.sessionName || source.provider || source.nodeId, taskId:source.sessionId}),
+        connectionId:lanAgentRegistry.computerConnectionId(source.nodeId) };
+      return actor ?? {sourceId:`manager:${managerInstanceId}`,sourceLabel:"Rabi PC"};
     },
-    observationLabel: async request => {
+    observationLabel: async (request, agent) => {
       const source = getTrustedLanAgentSource(request);
-      // Caller headers identify a title to display. They do not change control ownership.
-      const provider = source ? source.provider : request.headers["x-rabiroute-agent-type"];
-      const sessionId = source ? source.sessionId : request.headers["x-rabiroute-session-id"];
+      const peer = readPeerComputerSource(request);
+      if (peer && (!agent || peer.sourceName || !peer.peerDeviceId)) return agent ? peer.sourceName : undefined;
+      const provider = agent?.agentType ?? (source ? source.provider : request.headers["x-rabiroute-agent-type"]);
+      const sessionId = agent?.taskId ?? (source ? source.sessionId : request.headers["x-rabiroute-session-id"]);
       if (!isAgentAdapterType(provider) || typeof sessionId !== "string" || !sessionId.trim()) return undefined;
-      if (!source && readPeerComputerSource(request)) return undefined;
-      const fallback = source ? undefined : provider;
+      const fallback = source || agent ? undefined : provider;
       let timer: ReturnType<typeof setTimeout> | undefined;
       const controller = new AbortController();
       const titleBudget = new Promise<undefined>(resolve => {
-        timer = setTimeout(() => { resolve(undefined); controller.abort(); }, 400);
+        timer = setTimeout(() => { resolve(undefined); controller.abort(); }, agent ? 1_500 : 400);
       });
       try {
         const threadRequest = { action: "read" as const, agentAdapter: provider, threadId: sessionId };
         const readTitle = async () => {
-          if (!source) return readAgentEndpointSummary(provider, sessionId, agentThreadRequestOptions(threadRequest, { requestSignal: controller.signal }));
+          if (peer?.peerDeviceId) {
+            return withPeerManagerResponse(peer.peerDeviceId, "POST", "/api/agent/threads", threadRequest, async response => {
+              if (!response.ok) return undefined;
+              const value = await response.json() as { thread?: { id?: string; title?: string; name?: string } };
+              return value.thread;
+            }, controller.signal);
+          }
+          if (!source) {
+            const options = agentThreadRequestOptions(threadRequest, { requestSignal: controller.signal });
+            if (!agent) return readAgentEndpointSummary(provider, sessionId, options);
+            const result = await handleAgentThreadRequest(threadRequest, options);
+            return result?.statusCode === 200 ? result.data.thread as { id?: string; title?: string; name?: string } | undefined : undefined;
+          }
           if (!instanceThreadTransport || !lanAgentRegistry.getInstanceAgent(source.nodeId, source.agentId)) return undefined;
           const result = await routeInstanceThread({ ...threadRequest, instanceBinding: { instanceId: source.nodeId, agentId: source.agentId } }, instanceThreadTransport);
           return result?.statusCode === 200 ? result.data.thread as { id?: string; title?: string } | undefined : undefined;
         };
         const thread = await Promise.race([readTitle(), titleBudget]);
-        const title = thread?.id === sessionId ? thread.title?.trim() : undefined;
-        return title || fallback;
+        if (thread?.id !== sessionId) return fallback;
+        const name = "name" in thread && typeof thread.name === "string" ? thread.name.trim() : undefined;
+        const title = thread.title?.trim();
+        return [title, name].find(value => value && (!agent || value !== sessionId)) || fallback;
       } catch {
         return fallback;
       } finally {
         clearTimeout(timer);
       }
+    },
+    agentIcon: async agentType => {
+      const provider = resolveAgentAdapterProviders(managerPluginKernel?.current()).providers.get(agentType);
+      const owner = provider && loadedManagerPluginProfile?.packages.find(({ instance }) => instance.id === provider.identity.instanceId);
+      if (!owner) return undefined;
+      return readComputerAgentIcon(owner.package.runtimeRoot);
     },
     statePath: path.join(rootDir, "data", ".runtime", "lan-agent-tasks.json"),
     computerFeaturePolicy:(instanceId,feature)=>instanceId===lanAgentRegistry.localInstanceId?configRepository.readComputerFeaturePolicy(feature):lanAgentAuthority.getComputerFeaturePolicy(instanceId,feature),
@@ -8535,6 +8649,7 @@ get rabiRoutePackageVersion() { return rabiRoutePackageVersion; },
 get rabiGlobalConfig() { return rabiGlobalConfig; },
 get runtimes() { return runtimes; },
 get runtimeStatus() { return runtimeStatus; },
+get readRouteAgentActivity() { return readRouteAgentActivity; },
 get readConfig() { return readConfig; },
 get writeConfig() { return writeConfig; },
 get loadRuntimes() { return loadRuntimes; },
@@ -9280,6 +9395,27 @@ createManagerEventOperationDefinition
   });
   const dataUpgrades = new DataUpgradeService({
     layout: { packageRoot, stateRoot: rootDir }, rolesRoot: managerRolesRoot, readOnly: managerReadOnly,
+    routeRoot: managerRouteRoot,
+    upgradeRoleConnection: async (item, upgradeId) => {
+      const roleId = item.id.slice("role-connection:".length);
+      const directory = roleFolderPath(managerRolesRoot(), roleId);
+      const operationId = roleConnectionTransactionId(upgradeId, item.id);
+      await withRoleLock(directory, async () => {
+        await checkedRoleDirectory(managerRolesRoot(), roleId);
+        await assertRoleAcceptsWork(directory);
+        const lifecycle = requireRouteCatalogLifecycle();
+        try {
+          await lifecycle.migrateRoleConnection(roleId, item.inputFingerprint ?? "", operationId);
+          pendingManagedConfigWatchEchoes += 1;
+        } catch (error) {
+          const recovered = await lifecycle.resolveMutation(operationId).catch(() => {
+            throw new DataUpgradeOutcomeUncertain();
+          });
+          if (recovered.resolvedMutation?.state !== "committed" ||
+              !recovered.gateways.some(route => route.roleConnection && route.agentRoleId === roleId)) throw error;
+        }
+      });
+    },
     ...(managerHostIdentity ? { requestRestart: restartForDataUpgrade } : {})
   });
   const unsubscribeDataUpgrades = dataUpgrades.subscribe(status => publishManagerEvent(DATA_UPGRADE_STATUS_EVENT, status));
@@ -9642,6 +9778,11 @@ createManagerEventOperationDefinition
   activeServer.keepAliveTimeout = managerHttpLimits.keepAliveTimeoutMs;
   activeServer.maxRequestsPerSocket = managerHttpLimits.maxRequestsPerSocket;
   const managedUpgrade = (request: http.IncomingMessage, socket: import("node:stream").Duplex, head: Buffer) => {
+    observeUpgradeSocketError(socket, error => {
+      managerOperationalLog.record("warn", "http_upgrade_socket_error", {
+        group: "http", owner: "manager_http", error: managerOperationalError(error, rootDir)
+      });
+    });
     try {
       const url = new URL(request.url || "/", "http://manager.invalid");
       if (!managerPluginRoutes.handleUpgrade(request, url, socket, head)) socket.destroy();

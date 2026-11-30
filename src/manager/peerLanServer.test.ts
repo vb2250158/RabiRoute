@@ -89,6 +89,33 @@ test("peer tunnel upgrade is delegated and stop waits for the upgraded connectio
   assert.equal(server.status().state, "listening");
 });
 
+test("an upgraded connection error closes only that transport", { timeout: 5000 }, async t => {
+  let accept!: (socket: import("node:stream").Duplex) => void;
+  const accepted = new Promise<import("node:stream").Duplex>(resolve => { accept = resolve; });
+  const errors: Error[] = [];
+  const server = new PeerLanServer({
+    ...localOptions,
+    peerHandler: () => false,
+    peerUpgrade: (_request, socket) => { accept(socket); return true; },
+    onUpgradeSocketError: error => errors.push(error)
+  });
+  await server.start();
+  const port = server.status().port!;
+  const client = net.connect(port, "127.0.0.1");
+  client.on("error", () => client.destroy());
+  t.after(async () => { client.destroy(); await server.stop(); });
+  await once(client, "connect");
+  client.write("GET /peer-tunnel HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+  const socket = await accepted;
+  const closed = new Promise<void>(resolve => socket.once("close", () => resolve()));
+  const reset = Object.assign(new Error("fixture connection reset"), { code: "ECONNRESET" });
+  socket.destroy(reset);
+  await closed;
+  assert.deepEqual(errors, [reset]);
+  assert.equal(server.status().port, port);
+  assert.equal((await fetch(`http://127.0.0.1:${port}/meta`)).status, 404);
+});
+
 test("bound address follows the actual socket and status observers do not own or mutate it", async t => {
   const order: string[] = [], observed: PeerLanStatus[] = [];
   const server = new PeerLanServer({ ...localOptions, addresses: () => ["10.0.0.99"], peerHandler: () => false,

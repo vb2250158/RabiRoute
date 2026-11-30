@@ -92,7 +92,7 @@
         "title": "录屏缓存",
         "additionalProperties": true,
         "properties": {
-          "cacheMaxGiB": {"type":"integer","minimum":1,"maximum":1024,"default":8,"title":"录屏缓存上限 (GiB)"},
+          "cacheMaxGiB": {"type":"integer","minimum":0,"maximum":1024,"default":10,"title":"录屏缓存上限 (GiB，0 为不限量)"},
           "retentionDays": {"type":"integer","minimum":0,"maximum":3650,"default":0,"title":"缓存保留天数（0 为关闭）"},
           "maxDurationMinutes": {"type":"integer","minimum":1,"maximum":1440,"default":60,"title":"单次录屏最长分钟数"}
         }

@@ -62,7 +62,7 @@ export class EffectScope {
     );
     let timer: NodeJS.Timeout | undefined;
     let cancelled: (() => void) | undefined;
-    const timeoutMs = Math.max(1, Math.floor(this.options.operationTimeoutMs ?? getTimeoutMs("plugin.operation", 30_000)));
+    const timeoutMs = Math.max(1, Math.floor(this.options.operationTimeoutMs ?? getTimeoutMs("plugin.operation", 60_000)));
     try {
       const result = await Promise.race([
         completion,

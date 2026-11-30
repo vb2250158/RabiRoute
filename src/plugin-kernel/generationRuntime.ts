@@ -367,7 +367,7 @@ export class GenerationRuntime {
     this.#managerInstanceId = options.applicationIdentity?.managerInstanceId.trim() || randomUUID();
     this.#defaultReadyRequires = Object.freeze([...(options.readyRequires ?? [])].sort());
     this.#executor = options.executor ?? createBuiltinPluginExecutor();
-    this.#activationTimeoutMs = Math.max(1, Math.floor(options.activationTimeoutMs ?? getTimeoutMs("backend.plugin-kernel.generationRuntime.owner.Math.floor.activationTimeoutMs", 30_000)));
+    this.#activationTimeoutMs = Math.max(1, Math.floor(options.activationTimeoutMs ?? getTimeoutMs("backend.plugin-kernel.generationRuntime.owner.Math.floor.activationTimeoutMs", 60_000)));
     this.#onRuntimeFailure = options.onRuntimeFailure;
     this.#onPublished = options.onPublished;
     this.#current = Object.freeze({

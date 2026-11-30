@@ -1950,7 +1950,7 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
   },
   {
     "key": "backend.plugin-kernel.generationRuntime.owner.Math.floor.activationTimeoutMs",
-    "defaultMs": 30000,
+    "defaultMs": 60000,
     "label": "插件运行 · owner / activationTimeoutMs",
     "scope": "src/plugin-kernel/generationRuntime.ts",
     "effect": "next-operation-or-owner-initialization"
@@ -3028,7 +3028,7 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
   },
   {
     "key": "plugin.operation",
-    "defaultMs": 30000,
+    "defaultMs": 60000,
     "label": "插件运行 · run / operationTimeoutMs",
     "scope": "src/plugin-kernel/effectScope.ts",
     "effect": "next-operation-or-owner-initialization"
@@ -3042,7 +3042,7 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
   },
   {
     "key": "plugin.packageLoad",
-    "defaultMs": 30000,
+    "defaultMs": 60000,
     "label": "插件包加载",
     "scope": "src/plugin-kernel/pluginPackageLoader.ts",
     "effect": "next-operation-or-owner-initialization"

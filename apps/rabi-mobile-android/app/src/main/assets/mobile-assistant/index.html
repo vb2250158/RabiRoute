@@ -15,10 +15,9 @@
 </header>
 <section class="control">
   <label class="switch">启用语音助手<input type="checkbox" id="enabled" role="switch"><span aria-hidden="true"></span></label>
-  <label class="switch">关键词唤醒<input type="checkbox" id="wake" role="switch"><span aria-hidden="true"></span></label>
   <p id="aliases" hidden></p>
   <p id="background" role="status"></p>
-  <div class="actions"><button id="asrSettings">后台转写设置</button><button id="recordings">转写记录</button></div>
+  <div class="actions"><button id="asrSettings">后台转写设置</button><button id="recordings">转写记录</button><button id="clearContext" hidden>清除上下文</button></div>
   <details id="liveModels">
     <summary>实时语音模型</summary>
     <label class="voice-mode">功能<select id="modelKind"><option value="asr">实时识别</option><option value="tts">实时播报</option></select></label>
@@ -31,7 +30,9 @@
   <p id="issue" role="alert" hidden></p>
 </section>
 <main id="messages" aria-label="对话">
-  <p id="empty">点击「开始实时语音」，说完会自动发送。</p>
+  <div id="activeCanvas" hidden></div>
+  <button id="older" hidden>加载更早消息</button>
+  <p id="empty" hidden></p>
   <ol id="history"></ol>
 </main>
 <footer>
@@ -39,8 +40,18 @@
   <p id="tool" role="status" hidden></p>
   <p id="playing" role="status" hidden>正在播报 · 字幕跟随</p>
   <div id="waveform" aria-label="收音波形" hidden></div>
-  <div class="actions"><button id="start" disabled>开始实时语音</button><button id="mute" disabled>播报静音</button></div>
+  <div class="actions"><button id="start" disabled>开始实时语音</button><button id="interrupt" hidden>停止本次播报</button><button id="mute" disabled>播报静音</button></div>
+  <div class="actions composer" id="composer" hidden><input id="messageText" aria-label="消息" placeholder="输入消息"><button id="sendText" disabled>发送</button></div>
 </footer>
+<dialog id="clearDialog" aria-labelledby="clearTitle">
+  <h2 id="clearTitle">清除这段对话？</h2>
+  <p>手机和电脑共用这段对话。确认后会清空聊天记录和模型上下文，并结束实时语音。</p>
+  <div class="actions"><button id="keepContext" autofocus>保留对话</button><button id="confirmClear">确认清除</button></div>
+</dialog>
+<dialog id="canvasZoom" aria-labelledby="canvasZoomTitle">
+  <div class="canvas-bar"><strong id="canvasZoomTitle"></strong><button id="canvasZoomClose" type="button">关闭</button></div>
+  <canvas id="canvasZoomDrawing"></canvas>
+</dialog>
 <script type="module" src="./entry.js"></script>
 </body>
 </html>

@@ -78,7 +78,7 @@ try {
   const { ManagerConfigRepository } = await import("./manager/configRepository.js");
   const startupConfig = new ManagerConfigRepository({ rootDir: managerRuntimeLayout.stateRoot, managerPort: 0 });
   await consumeConfirmedDataUpgrades(managerRuntimeLayout, startupConfig.rolesRoot,
-    process.env.RABIROUTE_MANAGER_READ_ONLY === "1");
+    process.env.RABIROUTE_MANAGER_READ_ONLY === "1", { routeRoot: startupConfig.domainRoot("route").value });
   void import("./manager/controlPlaneRoutes.js")
     .then(({ startManager }) => startManager({ instanceLock: ownedInstanceLock }))
     .catch(async (error) => {

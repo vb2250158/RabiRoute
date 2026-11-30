@@ -1,4 +1,5 @@
 export { COMPUTER_IMAGE_VIEW_CAPABILITY, computerRequestUsesImageView, computerRequestSchemaSupportsImageView } from "./computer-image-view.mjs";
+import { computerControlRequiresAgent } from './computer-control-contract.mjs';
 export * from './computer-control-contract.mjs';
 /** Protocol facts shared by the remote executors, Manager replay owner and API contracts. */
 export const TERMINAL_LIMITS = Object.freeze({ idPattern: "^[a-f0-9-]{36}$", inputBytes: 16384, eventCodeUnits: 16384,
@@ -13,7 +14,10 @@ export const terminalIdSchema = { type: "string", pattern: TERMINAL_LIMITS.idPat
 const hash = { type: "string", pattern: COMPUTER_LIMITS.hashPattern };
 const exact = properties => ({ type: "object", required: Object.keys(properties), properties, additionalProperties: false });
 const branch = (action, required, properties = {}) => ({ type: "object", required: ["action", ...required],
-  properties: { action: { const: action }, ...properties }, additionalProperties: true });
+  properties: { action: { const: action }, ...properties, ...(computerControlRequiresAgent(action) ? {
+    agentType: { ...text, description: "Agent adapter type. Supply both agentType and id if the connection does not send the Agent identity headers." },
+    id: { ...text, description: "Agent session ID, paired with agentType." }
+  } : {}) }, additionalProperties: true });
 export const terminalRequestSchema = { anyOf: [branch("list", []),
   branch("open", ["terminalId", "shell"], { terminalId: terminalIdSchema, shell: text, cwd: { description: "A falsey value uses the remote default; otherwise the executor requires an existing absolute directory." } }),
   ...["get", "close"].map(action => branch(action, ["terminalId"], { terminalId: terminalIdSchema })),
@@ -116,10 +120,12 @@ const observation = { source: computerSourceSchema, captureAfter: bool, maxWidth
 const screenWaitSource = { ...computerSourceSchema, required: [...computerSourceSchema.required, "frameId", "imageItemId"],
   properties: { ...computerSourceSchema.properties, frameId: { ...text, minLength: 1 }, imageItemId: { ...text, minLength: 1 } } };
 const screenWaitMs = { type: "integer", minimum: 100, maximum: 5000 };
+export const screenWaitCondition = { enum: ["changed", "matches-reference"],
+  description: "Default changed reports any pixel change. matches-reference reports matched only when the current pixels equal the reference observation; a deadline returns not-matched." };
 const captureOnChange = {
   type: "object", required: ["waitMs"], additionalProperties: false,
-  description: "Release input control first, then wait for a pixel change in the scope of this object's source, or the full input source if omitted. Use a previous region capture to watch a smaller area.",
-  properties: { waitMs: screenWaitMs, source: screenWaitSource }
+  description: "Release input control first, then wait in the scope of this object's source, or the full input source if omitted. Use a previous stable region capture as the expected state with condition matches-reference.",
+  properties: { waitMs: screenWaitMs, source: screenWaitSource, condition: screenWaitCondition }
 };
 const performObservation = {
   if: { required: ["captureAfter"], properties: { captureAfter: { type: "object" } } },
@@ -167,11 +173,13 @@ export const computerControlRequestBranches = [
 export const computerRequestSchema = { description: [
   'Observe the narrowest useful window, display or region with screen.capture. Keep displayId and layoutRevision while the layout is stable. Use the pixels of the image you inspected. Reuse its complete source, including imageView when present, or use frameId, imageItemId and any imageView when the target input.perform contract supports that reference. Refresh the observation if the target, layout or cached frame changes.',
   'Use input.perform for short input. Put actions already determined from the current, readable state in one ordered batch. If a value or target needed for a decision is unclear, capture that area again before acting on it. Use task-specific rules or local computation when available. Set captureAfter: true for immediate readback, or captureAfter: {waitMs} to release input and wait for the observed area to change in the same request. Use captureAfter.source to watch a separate previously captured region. Check capture.state when no fresh image is returned. For a drag, batch press, move, optional wait and release.',
+  'Computer control requires an Agent adapter type and session ID. Supply x-rabiroute-agent-type and x-rabiroute-session-id, or send agentType and id together in the JSON body. Unresolved identities can operate and are displayed as Unknown Agent. Observation and cleanup can use the original access rules.',
   'input.perform owns control from acquisition through cleanup. It defaults to shared input. Use exclusive mode when taking turns on the same desktop. Keep observation read-only when no input is needed. Use explicit control.begin, input.execute and control.end for work that must retain control across requests.',
   'Choose input.perform for foreground desktop keys and pointer, input.background for messages addressed to one Windows window or descendant, or input.gamepad for a separate Xbox-compatible controller. Background messages do not move the global pointer or change focus. Posted messages do not confirm application behavior. The controller uses its own player device, returns to neutral between batches, and can be closed with input.gamepad.close. Ask the game to assign the controller to its second player.',
   'Read completedActions, controlCleanup and returnState to verify input and cleanup. Confirm the intended UI change separately, using the returned or a fresh capture. On physical takeover, pause and observe again before resuming. When the outcome is uncertain, query input.status with the original requestId before deciding whether another input is needed.',
+  'For Windows replay, use input.status with the original requestId to read operationData and recording. Use recording.status on the same device with recording.recordingId, then read the saved MP4 with the existing file transfer. operationStartedAt and operationEndedAt are Unix milliseconds. Recording startup failure never rejects the input; coverage can report startup-pending or unavailable.',
   'Use recording.start to explicitly record the selected Windows device or the supplied windows.list windowId/pid pairs. Provide recordingId (UUID), endAt and optional startAt and pauses in Unix milliseconds. Use recording.status, recording.pause, recording.resume and recording.stop. Use recording.clip with sourceRecordingId, a new recordingId, startAt and endAt to extract a time range. Set permanent on start/clip or call recording.save; cached files follow recording.retentionDays. Read recording.cache.status for policy and disk use. Download completed segments using file.stat and file.read on the same device.',
-  'If the next step depends on a change in the observed area, use screen.wait with the complete source of the last image. It waits on the target without holding input control and returns a fresh capture only when pixels change. Inspect the change before choosing dependent actions.'
+  'Use screen.wait with the complete source of an observation. The default waits for pixels to change. Use condition matches-reference with a captured example of the expected state for deterministic confirmation. Use a small stable region and treat only matched as confirmation; not-matched does not mean that the preceding input failed.'
 ].join('\n'), anyOf: [...computerControlRequestBranches, branch("file.stat", ["path"], fileFields),
   branch("file.read", ["path", "version", "offset"], { ...fileFields, version: text, offset: integer }),
   branch("upload.begin", ["uploadId", "path", "size", "sha256"], { ...fileFields, uploadId, size: { ...integer, maximum: COMPUTER_LIMITS.uploadBytes }, sha256: hash }),
@@ -199,7 +207,8 @@ export const computerRequestSchema = { description: [
   branch("recording.status", [], { recordingId: uploadId }),
   branch("screen.wait", ["source"], {
     source: screenWaitSource,
-    waitMs: { ...screenWaitMs, description: "Wait up to this many milliseconds in the same capture scope. Default 2500. Unchanged and cancelled results omit the image." }
+    waitMs: { ...screenWaitMs, description: "Wait up to this many milliseconds in the same capture scope. Default 2500. Unchanged, not-matched and cancelled results omit the image." },
+    condition: screenWaitCondition
   }),
   branch("screen.capture", [], { ...computerCaptureFields, source: computerSourceSchema,
     captureSpec: { type: "object", properties: computerCaptureFields, additionalProperties: false },

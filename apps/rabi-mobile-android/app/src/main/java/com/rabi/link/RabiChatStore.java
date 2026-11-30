@@ -27,6 +27,9 @@ public final class RabiChatStore {
     public static final class Message {
         public final String id, role, kind, text, fileName, contentType, routeProfileId, localPath;
         public final String clientMessageId, deliveryState, failure, playbackState, playbackFailure;
+        public final String questionId;
+        public final JSONArray questionOptions;
+        public final boolean questionAnswered;
         public final long createdAt;
         Message(JSONObject value) {
             id = value.optString("id"); role = value.optString("role");
@@ -36,6 +39,9 @@ public final class RabiChatStore {
             clientMessageId = value.optString("clientMessageId", id);
             deliveryState = value.optString("deliveryState"); failure = value.optString("failure");
             playbackState = value.optString("playbackState"); playbackFailure = value.optString("playbackFailure");
+            questionId = value.optString("questionId");
+            questionOptions = value.optJSONArray("questionOptions");
+            questionAnswered = value.optBoolean("questionAnswered");
             createdAt = value.optLong("createdAt");
         }
     }
@@ -145,6 +151,18 @@ public final class RabiChatStore {
     public void appendRecorded(String id, String role, String kind, String text, String fileName, String contentType,
                                String routeProfileId, String localPath, String clientMessageId,
                                String deliveryState, String failure, long createdAt) {
+        appendRecorded(id, role, kind, text, fileName, contentType, routeProfileId, localPath, clientMessageId,
+                deliveryState, failure, createdAt, null);
+    }
+
+    public void appendQuestion(String id, String routeId, String text, JSONObject question) {
+        appendRecorded(id, "assistant", "question", text, "", "text/plain", routeId, "", id, "received", "",
+                question.optLong("createdAt", System.currentTimeMillis()), question);
+    }
+
+    private void appendRecorded(String id, String role, String kind, String text, String fileName, String contentType,
+                               String routeProfileId, String localPath, String clientMessageId,
+                               String deliveryState, String failure, long createdAt, JSONObject question) {
         String changedConversation = normalizedId(routeProfileId);
         synchronized (LOCK) {
             try {
@@ -161,6 +179,9 @@ public final class RabiChatStore {
                         .put("deliveryState", safe(deliveryState)).put("failure", safe(failure))
                         .put("playbackState", "").put("playbackFailure", "")
                         .put("createdAt", createdAt);
+                if (question != null) value.put("questionId", id)
+                        .put("questionOptions", question.optJSONArray("questionOptions"))
+                        .put("questionAnswered", question.optBoolean("questionAnswered"));
                 values.put(value);
                 if (values.length() > 1000) changedConversation = null;
                 while (values.length() > 1000) values.remove(0);
@@ -180,6 +201,7 @@ public final class RabiChatStore {
                 for (int i = 0; i < values.length(); i++) {
                     JSONObject value = values.getJSONObject(i);
                     if (target.equals(value.optString("clientMessageId", value.optString("id")))
+                            && RabiConversationRules.canUpdateDeliveryState(value.optString("deliveryState"), safe(deliveryState))
                             && (!safe(deliveryState).equals(value.optString("deliveryState"))
                             || !safe(failure).equals(value.optString("failure")))) {
                         value.put("deliveryState", safe(deliveryState)).put("failure", safe(failure));

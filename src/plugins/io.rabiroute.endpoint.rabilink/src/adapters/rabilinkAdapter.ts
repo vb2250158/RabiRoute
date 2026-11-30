@@ -38,12 +38,19 @@ export function rabiLinkWebhookOptions(): WebhookAdapterOptions {
       };
     },
     async onListening({ profile, webhookPath }) {
-      const lease = await acquireRabiLinkRelayWorker(profile, webhookPath);
+      const lease = await acquireRabiLinkRelayWorker(profile, webhookPath, true);
       return () => lease.release();
     }
   };
 }
 
 export function createRabiLinkAdapter(dependencies: Pick<WebhookAdapterOptions, "apiOperations" | "operationId" | "publishListener"> = {}): MessageAdapter {
-  return createWebhookAdapter(rabiLinkAdapterProfile(), { ...rabiLinkWebhookOptions(), ...dependencies });
+  const profile = rabiLinkAdapterProfile();
+  if (process.env.GATEWAY_ID && !config.messageEndpointTypes.includes("rabilink")) {
+    return { type: "rabilink", async start() {
+      const lease = await acquireRabiLinkRelayWorker(profile, profile.path, false);
+      return () => lease.release();
+    } };
+  }
+  return createWebhookAdapter(profile, { ...rabiLinkWebhookOptions(), ...dependencies });
 }

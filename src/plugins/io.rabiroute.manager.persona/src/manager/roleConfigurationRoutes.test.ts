@@ -19,6 +19,7 @@ import { Socket } from "node:net";
 import { assertRoleAcceptsWork, beginRoleWork, readRoleMetadata, withRoleLock } from "../../../../roleLifecycle.js";
 import { agentHookSettingsFor, gatewayRuntimeAdapterTypes, type GatewayDefinition } from "../../../../shared/gatewayConfigModel.js";
 import { installDataMutationAuditSink, type RecordedDataMutationAudit } from "../../../../observability/dataMutationAudit.js";
+import { LanguageStyleValidator } from "../../../../languageStyleValidation.js";
 
 async function fixture(run: (value: {
   root: string; url: string; routes: GatewayDefinition[]; failPublication: () => void;
@@ -44,7 +45,8 @@ async function fixture(run: (value: {
     changed: async () => { publication?.(); if (failNext) { failNext = false; throw new Error("publication interrupted"); } }
   };
   const registry = new ManagerPluginRouteRegistry();
-  const registration = registry.registerOperations("role-configuration-fixture", createRoleConfigurationOperations(context).map(definition => ({
+  const validator = new LanguageStyleValidator();
+  const registration = registry.registerOperations("role-configuration-fixture", createRoleConfigurationOperations(context, source => validator.describeOutbound(source)).map(definition => ({
     ...definition, prepare: input => {
       const bound = definition.prepare!(input), action = preparation; preparation = undefined; action?.(); return bound;
     }
@@ -87,6 +89,29 @@ async function fixture(run: (value: {
     await fs.rm(root, { recursive: true, force: true });
   }
 }
+
+test("language style preview follows the saved role binding", async () => {
+  await fixture(async ({ root, get, post, call }) => {
+    assert.equal((await get("/Example/language-style")).status, "unavailable");
+    const styleSkillUrl = path.join(root, "style-data.json");
+    await fs.writeFile(styleSkillUrl, JSON.stringify({ runtimeConstraints: { targetLanguage: "zh-CN", checks: [
+      { id: "outbound", scope: ["outbound_message"], kind: "forbidden_phrases", message: "直接回答。", values: ["一句话总结"] },
+      { id: "other", scope: ["planning"], kind: "duplicate_paragraph" }
+    ] } }));
+    const { revision, config } = await get();
+    const saved = await post("configuration", { expectedRevision: revision, config: { ...config, languageStyle: { styleSkillUrl } } });
+    assert.equal(saved.response.status, 200);
+    assert.deepEqual(await get("/Example/language-style"), {
+      status: "ready", styleSkillUrl, targetLanguage: "zh-CN",
+      checks: [{ id: "outbound", message: "直接回答。", examples: ["一句话总结"] }]
+    });
+    const { revision: savedRevision, config: { languageStyle, ...rest } } = await get();
+    const cleared = await post("configuration", { expectedRevision: savedRevision, config: rest });
+    assert.equal(cleared.response.status, 200);
+    assert.equal(await get("/Example/language-style"), null);
+    assert.equal((await call("/Missing/language-style")).response.status, 404);
+  });
+});
 
 test('role parameter and object errors point to read-only current IDs and revisions', async () => fixture(async f => {
   const original = await f.get();

@@ -19,7 +19,7 @@ function validateDevice({ deviceId, deviceGuid, deviceName }) {
   return { deviceId, deviceGuid, deviceName: deviceName.trim() };
 }
 
-export function createHostAccountService({ readStore, writeStore, createAccount, loginAccount, avatarDirectory }) {
+export function createHostAccountService({ readStore, writeStore, createAccount, loginAccount, avatarDirectory, onProfileChanged = () => {} }) {
   function result(account, legacyCompatible, receipt, token) {
     return { account: { id: account.id, username: account.username }, legacyCompatible, ...(receipt ? { receipt } : {}), ...(token ? { token } : {}) };
   }
@@ -78,6 +78,12 @@ export function createHostAccountService({ readStore, writeStore, createAccount,
     return { store, account };
   }
   const accountProfile = account => ({ id: account.id, username: account.username, nickname: account.nickname ?? null });
+  const mobileProfile = (account, avatar) => ({
+    account: { ...accountProfile(account), status: mobileAccountStatus(account) },
+    avatar,
+  });
+  const enabledAccountAppIds = (store, accountId) =>
+    store.apps.filter(app => app.enabled !== false && app.ownerAccountId === accountId).map(app => app.id);
   function applicationOwner(store, accountId) {
     const account = store.accounts.find(item => item.id === accountId);
     if (!account) fail(404, 'MOBILE_ACCOUNT_NOT_FOUND');
@@ -88,11 +94,59 @@ export function createHostAccountService({ readStore, writeStore, createAccount,
     try { return readFileSync(file).toString('base64'); }
     catch (error) { if (error.code === 'ENOENT') return null; throw error; }
   }
+  function saveNickname(store, account, nickname) {
+    if (nickname === undefined || nickname === (account.nickname ?? '')) return false;
+    if (nickname === '') delete account.nickname;
+    else account.nickname = nickname;
+    account.updatedAt = new Date().toISOString();
+    writeStore(store);
+    return true;
+  }
+  function saveAvatar(file, image) {
+    if (typeof image !== 'string' || image.length > 175000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image)) {
+      fail(400, 'HOST_ACCOUNT_AVATAR_INVALID');
+    }
+    const png = Buffer.from(image, 'base64');
+    if (png.toString('base64') !== image || png.length < 33 || png.length > 131072
+      || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a'
+      || png.readUInt32BE(8) !== 13 || png.toString('ascii', 12, 16) !== 'IHDR'
+      || png.readUInt32BE(16) !== 160 || png.readUInt32BE(20) !== 160) {
+      fail(400, 'HOST_ACCOUNT_AVATAR_INVALID');
+    }
+    mkdirSync(avatarDirectory, { recursive: true });
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, png, { flag: 'wx', mode: 0o600 });
+      renameSync(temporary, file);
+    } finally { rmSync(temporary, { force: true }); }
+  }
   return {
     readApplicationOwnerProfile(accountId) {
       const account = applicationOwner(readStore(), accountId);
-      return { account: { ...accountProfile(account), status: mobileAccountStatus(account) },
-        avatar: readAvatar(avatarFile(account.id)) };
+      return mobileProfile(account, readAvatar(avatarFile(account.id)));
+    },
+    updateApplicationOwnerProfile(accountId, body) {
+      const { accountId: expectedId, nickname, avatar } = body ?? {};
+      if (typeof expectedId !== 'string' || !expectedId
+        || (nickname === undefined && avatar === undefined) || body.username !== undefined) {
+        fail(400, 'MOBILE_ACCOUNT_PROFILE_INVALID');
+      }
+      if (expectedId !== accountId) fail(409, 'MOBILE_ACCOUNT_CHANGED');
+      if (nickname !== undefined && typeof nickname !== 'string') fail(400, 'HOST_ACCOUNT_NICKNAME_INVALID');
+      const store = readStore();
+      const account = applicationOwner(store, accountId);
+      const file = avatarFile(account.id);
+      let changed = false;
+      try {
+        if (avatar !== undefined) {
+          saveAvatar(file, avatar);
+          changed = true;
+        }
+        changed = saveNickname(store, account, nickname) || changed;
+        return mobileProfile(account, avatar ?? readAvatar(file));
+      } finally {
+        if (changed) onProfileChanged(enabledAccountAppIds(store, account.id));
+      }
     },
     setApplicationOwnerStatus(accountId, status) {
       if (!mobileAccountStatuses.has(status)) fail(400, 'MOBILE_ACCOUNT_STATUS_INVALID');
@@ -104,43 +158,20 @@ export function createHostAccountService({ readStore, writeStore, createAccount,
         writeStore(store);
       }
       return { data: { id: account.id, status },
-        appIds: changed ? store.apps.filter(app => app.enabled !== false && app.ownerAccountId === account.id).map(app => app.id) : [] };
+        appIds: changed ? enabledAccountAppIds(store, account.id) : [] };
     },
     profile(token, nickname) {
       const { store, account } = ownerAccount(readStore(), token);
       if (nickname !== undefined && typeof nickname !== 'string') fail(400, 'HOST_ACCOUNT_NICKNAME_INVALID');
-      if (nickname !== undefined && nickname !== (account.nickname ?? '')) {
-        if (nickname === '') delete account.nickname;
-        else account.nickname = nickname;
-        account.updatedAt = new Date().toISOString();
-        writeStore(store);
-      }
+      if (saveNickname(store, account, nickname)) onProfileChanged(enabledAccountAppIds(store, account.id));
       return accountProfile(account);
     },
     avatar(token, image) {
-      const store = readStore();
-      const match = findPcCredential(store, token);
-      if (!match || !isHostAccountScope(match.app)) fail(401, 'HOST_ACCOUNT_AUTH_REQUIRED');
-      const account = store.accounts.find(item => item.id === match.app.ownerAccountId);
-      if (!account) fail(401, 'HOST_ACCOUNT_AUTH_REQUIRED');
+      const { store, account } = ownerAccount(readStore(), token);
       const file = avatarFile(account.id);
       if (image === undefined) return readAvatar(file);
-      if (typeof image !== 'string' || image.length > 175000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image)) {
-        fail(400, 'HOST_ACCOUNT_AVATAR_INVALID');
-      }
-      const png = Buffer.from(image, 'base64');
-      if (png.toString('base64') !== image || png.length < 33 || png.length > 131072
-        || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a'
-        || png.readUInt32BE(8) !== 13 || png.toString('ascii', 12, 16) !== 'IHDR'
-        || png.readUInt32BE(16) !== 160 || png.readUInt32BE(20) !== 160) {
-        fail(400, 'HOST_ACCOUNT_AVATAR_INVALID');
-      }
-      mkdirSync(avatarDirectory, { recursive: true });
-      const temporary = `${file}.${randomUUID()}.tmp`;
-      try {
-        writeFileSync(temporary, png, { flag: 'wx', mode: 0o600 });
-        renameSync(temporary, file);
-      } finally { rmSync(temporary, { force: true }); }
+      saveAvatar(file, image);
+      onProfileChanged(enabledAccountAppIds(store, account.id));
       return image;
     },
     authenticate(action, body, legacyToken) {

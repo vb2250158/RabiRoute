@@ -15,6 +15,8 @@ description: 新增、改造或排障 RabiRoute Agent 端适配器时使用。�
 
 ## 目标
 
+已绑定会话的实现和验收按[投递路径规范](../../docs/agent-adapter-standard-requirements.md#已绑定会话的投递路径)执行。优先验证精确 ID 入口和实际 owner 回执。在有大量无关会话、取消及回执丢失的测试中，记录原生查询与执行次数。
+
 新增 Agent 端时，不只接上一条 `deliver(message)`。必须让用户能在 WebGUI 里尽量自动完成配置：
 
 1. 自动发现安装位置、运行状态、登录状态、插件状态、项目目录和会话。

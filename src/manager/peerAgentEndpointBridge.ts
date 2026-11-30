@@ -195,12 +195,12 @@ export function createPeerAgentEndpointBridge(options: PeerAgentEndpointOptions)
         send: (value, authorized) => {
           if (input.ledgerOwnerDeviceId === principal.sourceDeviceId) options.recordOriginalChat?.(principal.sourceDeviceId, value);
           return (options.executeOwner ?? executeEndpointOnOwner)(value,
-            options.localOptions({ agentAdapter: value.target.provider as AgentAdapterType, threadId: value.target.sessionId }), authorized);
+            { ...options.localOptions({ agentAdapter: value.target.provider as AgentAdapterType, threadId: value.target.sessionId }), requestSignal: signal }, authorized);
         } }, reconcile);
       guard(); return result;
     };
   }
   return { owns, authorize, resolveTarget, resolveSource, transport, forwardReply, forwardCallerLookup, prepareExecution, prepareOriginalChatCompletion, routeThread,
-    localDeviceId: options.localDeviceId, resolveStoredTarget, refresh: async (value: AgentRequestEndpoint) => { await readRemote(value); } };
+    localDeviceId: options.localDeviceId, resolveStoredTarget };
 }
 export type PeerAgentEndpointBridge = ReturnType<typeof createPeerAgentEndpointBridge>;

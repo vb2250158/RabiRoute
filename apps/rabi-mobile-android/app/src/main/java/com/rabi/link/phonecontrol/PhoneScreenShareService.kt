@@ -183,6 +183,7 @@ class PhoneScreenShareService : Service() {
 
     internal fun ownsEpoch(value: String) = synchronized(frameLock) { active === this && epoch == value }
     internal fun currentEpoch(): String? = synchronized(frameLock) { epoch.takeIf { active === this } }
+    internal fun currentSequence(): Long = synchronized(frameLock) { imageSequence }
     internal fun feedbackSettled() = synchronized(frameLock) { frameLock.notifyAll() }
 
     internal fun publishTouchFeedback(feedback: PhoneTouchFeedback) {

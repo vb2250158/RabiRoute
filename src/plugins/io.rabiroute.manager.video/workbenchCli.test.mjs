@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { buildCliImageArgs, createWorkbenchCliCatalog, workbuddyChatModels, workbuddyImageModels } from "./workbenchCli.mjs";
 
 test("a WorkBuddy text node uses the trusted desktop owner and disables tools", async () => {
@@ -55,6 +56,47 @@ test("the WorkBuddy model catalog takes precedence over incomplete help output",
     return rows;
   });
   assert.deepEqual(models, [rows[0], rows[2], rows[3]]);
+});
+
+test("CLI file changes refresh and publish without a new list request", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-cli-events-"));
+  const previous = { PATH: process.env.PATH, APPDATA: process.env.APPDATA, CODEX_HOME: process.env.CODEX_HOME };
+  process.env.PATH = directory;
+  process.env.APPDATA = directory;
+  process.env.CODEX_HOME = directory;
+  const changed = Promise.withResolvers();
+  let notifications = 0;
+  const catalog = createWorkbenchCliCatalog({
+    watchChanges: true,
+    validateExecutable() { throw new Error("Do not execute fixture files"); },
+    onChanged() { notifications++; changed.resolve(); },
+  });
+  const deadline = new AbortController();
+  t.after(async () => {
+    deadline.abort();
+    catalog.close();
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await fs.rm(directory, { recursive: true, force: true });
+  });
+  const codex = path.join(directory, process.platform === "win32" ? "codex.exe" : "codex");
+  const codexStatus = async () => (await catalog.list()).providers.find(row => row.id === "codex");
+  assert.equal((await codexStatus()).installed, false);
+  await fs.writeFile(path.join(directory, "unrelated.txt"), "ignored");
+  await delay(400);
+  assert.equal(notifications, 0);
+  await fs.writeFile(codex, "CLI fixture");
+  await Promise.race([changed.promise, delay(5_000, undefined, { signal: deadline.signal })
+    .then(() => assert.fail("CLI update event did not arrive"))]);
+  deadline.abort();
+  assert.equal((await codexStatus()).installed, true);
+  assert.equal(notifications, 1);
+  catalog.close();
+  await fs.unlink(codex);
+  await delay(400);
+  assert.equal(notifications, 1);
 });
 
 test("older WorkBuddy releases can still list models through help", async () => {
@@ -121,4 +163,43 @@ test("CLI discovery validates each detected executable before probing it", async
   assert.equal(providers.length, files.length);
   assert.ok(providers.every(provider => provider.installed && !provider.ready));
   await assert.rejects(catalog.resolve({ provider: "codex" }, directory, directory), /无法启动/);
+
+  const cacheFile = path.join(directory, "cli-catalog-v1.json");
+  const cacheScope = "fixture-machine";
+  const cacheOptions = { cacheFile, cacheScope,
+    writeCache: (file, value) => fs.writeFile(file, JSON.stringify(value)),
+  };
+  const first = createWorkbenchCliCatalog({ ...cacheOptions, validateExecutable() { throw new Error("fixture"); } });
+  const saved = await first.list();
+  const persisted = JSON.parse(await fs.readFile(cacheFile, "utf8"));
+  assert.deepEqual(persisted.providers, saved.providers);
+  assert.ok(persisted.providers.every(row => !Object.hasOwn(row, "command")));
+
+  let validations = 0;
+  const validate = () => { validations++; throw new Error("fixture"); };
+  const reopened = createWorkbenchCliCatalog({ ...cacheOptions, validateExecutable: validate });
+  assert.deepEqual(await reopened.list(), saved);
+  assert.equal(validations, 0, "first request after restart reuses the on-disk cache");
+  await assert.rejects(reopened.resolve({ provider: "codex" }, directory, directory), /无法启动/);
+  assert.equal(validations, files.length, "running a CLI still does its own initial inspection");
+
+  const stale = { ...persisted, checkedAt: Date.now() - 6 * 60_000,
+    providers: persisted.providers.map(row => ({ ...row, ready: true })),
+  };
+  await fs.writeFile(cacheFile, JSON.stringify(stale));
+  const gate = Promise.withResolvers();
+  const revalidating = createWorkbenchCliCatalog({ ...cacheOptions, async validateExecutable() {
+    await gate.promise;
+    validate();
+  } });
+  try {
+    const previous = await revalidating.list();
+    assert.ok(previous.providers.every(row => row.ready), "serve the old snapshot while inspection is blocked");
+    const refreshed = Promise.all([revalidating.list(true), revalidating.list(true)]);
+    assert.deepEqual(await revalidating.list(), previous);
+    gate.resolve();
+    assert.deepEqual(await refreshed, [saved, saved]);
+    assert.equal(validations, files.length * 2, "parallel reads and forced refreshes share one inspection");
+    assert.deepEqual(await revalidating.list(), saved);
+  } finally { gate.resolve(); }
 });

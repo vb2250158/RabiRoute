@@ -68,11 +68,12 @@ function mobileProviderObservation(values){
 }
 export async function createVoiceAssistantOwner({identity,stateRoot,speech,publish,publishDesktopPresentation,signal,hostOptions={},clientFactory,deviceFactory,runtimeEntry,recognitionSampleUrl,createModel,modelCatalog=listProviderModels,customProviderFactory=createSpeechProviders,managerEndpoint,sendAgent,readOnly=()=>false}){
   const directory=join(stateRoot,'data','voice-assistant');await mkdir(directory,{recursive:true});
-  let profile={personaId:'',asrSource:'host',ttsSource:'host',wakeEnabled:false,mobileLocalFallback:true},closed=false,runtime,opening,client,clientOpening,profileRevision=0,lastHostError=null;
+  let profile={personaId:'',asrSource:'host',ttsSource:'host',mobileLocalFallback:true},closed=false,runtime,opening,client,clientOpening,profileRevision=0,lastHostError=null;
   let lastPresentationStartedAt=0;
   const profilePath=join(directory,'host-profile.json');
   try{profile={...profile,...JSON.parse(await readFile(profilePath,'utf8'))}}catch(error){if(error.code!=='ENOENT')throw Error('ASSISTANT_HOST_PROFILE_INVALID')}
-  if(!validSource(profile.asrSource)||!validSource(profile.ttsSource)||typeof profile.wakeEnabled!=='boolean')throw Error('ASSISTANT_HOST_PROFILE_INVALID');
+  delete profile.wakeEnabled; // Older profiles saved a separate PC wake switch.
+  if(!validSource(profile.asrSource)||!validSource(profile.ttsSource))throw Error('ASSISTANT_HOST_PROFILE_INVALID');
   try{hostOptions={...JSON.parse(await readFile(join(directory,'host-options.json'),'utf8')),...hostOptions}}catch(error){if(error.code!=='ENOENT')throw Error('ASSISTANT_HOST_OPTIONS_INVALID')}
   if(hostOptions.workbuddyDshHome&&process.platform==='win32'){
     const workbuddyCli=createWorkBuddyDesktopAuth({dshHome:hostOptions.workbuddyDshHome,localAppData:process.env.LOCALAPPDATA,programFiles:process.env.ProgramFiles});
@@ -216,14 +217,14 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     hasResidentCapture:()=>residentState.phase==='recording',
   });
   function armWake() {
-    if (!profile.wakeEnabled || readOnly() || armedRevision === profileRevision || arming) return;
+    if (!profile.personaId || typeof speech.speechRuntimeControl?.openAssistantWake !== 'function'
+      || readOnly() || armedRevision === profileRevision || arming) return;
     const epoch = profileRevision, personaId = profile.personaId;
     armedRevision = epoch; wakeError = null;
     arming = (async () => {
       const current = await open();
       await residentFlight;
       if (!current.host.voiceEnabled() || epoch !== profileRevision) return;
-      if (!personaId) throw Error('ASSISTANT_WAKE_PERSONA_REQUIRED');
       const role = await call('manager.roles.detail', {pathParams:{roleId:personaId}});
       assertWritable();
       if (epoch !== profileRevision || !current.host.voiceEnabled()) return;
@@ -262,7 +263,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         =await Promise.all([asrService,ttsService]);
       const asrModel=bound.asrModel||hostSpeechDefaultModel('asr',models,serviceStatus);
       const readyModel=(catalog,id)=>catalog.some(item=>item.id===id&&item.enabled&&item.available);
-      const aliases=normalizeWakeAliases(role?.personaConfig?.speechTriggerKeywords);
+      const aliases=normalizeWakeAliases(role?.config?.speechTriggerKeywords ?? role?.personaConfig?.speechTriggerKeywords);
       const wakeAliases=aliases.length<=64?aliases:[];
       async function mobileLocalState(){
         if(!bound.mobileLocalFallback)return {};
@@ -286,7 +287,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
             .finally(()=>{keywordRequest=undefined;});
         }
         const [local]=await Promise.all([localState,keywordRequest]);
-        return {wakeAliases:local.passiveModel||keywordProfile?wakeAliases:[],...local,
+        return {wakeAliases,...local,
           ...(keywordProfile?{kws:keywordProfile}:{})};
       }
       const asrIssue=bound.asrSource!=='host'?null:modelsError?'无法连接所选识别服务':!asrModel?'未找到可用的识别模型':!readyModel(models,asrModel)?'所选识别模型不可用，请重新选择':null;
@@ -493,7 +494,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   async function saveHostProfile(current,patch,{forVoice=false,modelBinding=false}={}){
     if(current.conversation.activity().pending)throw Error('ASSISTANT_CONTEXT_BUSY');
     const profileFields=['personaId','asrSource','ttsSource','asrModel','ttsModel','asrDeviceId','ttsDeviceId','backgroundAsrModel','backgroundAsrDeviceId',...(modelBinding?serviceFields:[])];
-    for(const [key,value] of Object.entries(patch))if(['wakeEnabled','mobileLocalFallback'].includes(key)?typeof value!=='boolean':!profileFields.includes(key)||typeof value!=='string'||value.length>200&&!(key==='llmServiceId'&&cliModelService(value)))throw Error('ASSISTANT_HOST_PROFILE_INVALID');
+    for(const [key,value] of Object.entries(patch))if(key==='mobileLocalFallback'?typeof value!=='boolean':!profileFields.includes(key)||typeof value!=='string'||value.length>200&&!(key==='llmServiceId'&&cliModelService(value)))throw Error('ASSISTANT_HOST_PROFILE_INVALID');
     const next={...profile,...patch};
     if(!validSource(next.asrSource)||!validSource(next.ttsSource))throw Error('ASSISTANT_HOST_PROFILE_INVALID');
     if(next.personaId&&!(await personas()).some(item=>item.id===next.personaId))throw Error('ASSISTANT_PERSONA_UNAVAILABLE');
@@ -685,7 +686,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         ...(supportsResidentCapture()&&view!=='mobile'?{residentTranscription:residentState}:{}),modelComputers,
         mobileAudio:{recognition:current.streamingAsr()?'streaming':'utterance',sampleRate:mobileAsrSampleRate,...mobileWake}},
         capabilities:{...state.capabilities,host:'rabi',tools:true,modelConfiguration:true,mobileIndependentVoice:true,
-          mobileCustomTts:mobileCustomTtsReady(current.hostSources.ttsSource,{...state.settings,voiceEnabled:true},state.credentials?.tts)}};
+          mobileTextSubmit:true,mobileCustomTts:mobileCustomTtsReady(current.hostSources.ttsSource,{...state.settings,voiceEnabled:true},state.credentials?.tts)}};
     },
     async modelServices(){
       assertCurrent();
@@ -795,7 +796,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         messages=messages.map(row=>row.id===latest.id?{...row,speechSegmentEnds}:row);
       }
       const {status,requestId,responseId,tool}=current.conversation.activity();
-      return {sessionId:current.conversation.getSessionId(),messages,activity:{status,requestId,responseId,tool}};
+      return {sessionId:current.conversation.getSessionId(),messages,
+        hasMore:current.conversation.contextState().messageCount>messages.length,
+        canvas:current.conversation.canvasState(),activity:{status,requestId,responseId,tool}};
     },
     async command(request){
       assertWritable();
@@ -808,9 +811,16 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if(profileCommandBusy)throw Error('ASSISTANT_CONTEXT_BUSY');
       if(request.action==='start'||request.action==='start-for-persona'||request.action==='host-settings')return startOrConfigure(request);
       const current=await open();assertWritable();
-      if(request.action==='mobile-voice-submit'){
+      if(request.action==='canvas-close'&&request.sessionId!==undefined){
+        if(request.sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
+        if(request.revision!==current.conversation.canvasState().revision)throw Error('ASSISTANT_CANVAS_CHANGED');
+      }
+      if(request.action==='mobile-voice-submit'||request.action==='mobile-text-submit'){
         if(request.sessionId!==current.conversation.getSessionId())throw Error('ASSISTANT_CONTEXT_CHANGED');
         if(typeof request.requestId!=='string'||!mobileRequestId.test(request.requestId))throw Error('ASSISTANT_INPUT_INVALID');
+        if(request.action==='mobile-text-submit'){
+          return current.conversation.submit(request.text,request.requestId,{conversationId:request.sessionId,output:'client'});
+        }
         const details=mobileAsrDetails(request.observation);
         const recentSpeech=snapshotRecentSpeech(request.recentSpeech);
         return current.conversation.submit(request.text,request.requestId,{source:'speech',details,recentSpeech,conversationId:request.sessionId,output:'client'});

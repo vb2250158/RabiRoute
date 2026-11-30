@@ -7,18 +7,25 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.EditText
 import androidx.core.graphics.ColorUtils
 import com.rabi.link.MainActivity
 import com.rabi.link.RabiAppearanceActivity
 import com.rabi.link.RabiChatStore
 import com.rabi.link.RabiConversationListUi
+import com.rabi.link.RabiLinkRelaySettings
 import com.rabi.link.RabiMobileTheme
 import com.rabi.link.RabiMobileUi
+import com.rabiroute.sdk.RabiLinkPc
+import com.rabiroute.sdk.RabiRouteInfo
+import org.json.JSONObject
+import org.json.JSONArray
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
@@ -26,11 +33,17 @@ import java.util.Date
 /** UI acceptance without sending messages or changing connections. */
 class MobileUxInstrumentation : Instrumentation() {
     private var chatTimelineOnly = false
+    private var chatStatusOnly = false
+    private var questionsOnly = false
+    private var conversationRowOnly = false
     private var chatTheme: String? = null
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         chatTimelineOnly = arguments.getString("chatTimelineOnly") == "true"
+        chatStatusOnly = arguments.getString("chatStatusOnly") == "true"
+        questionsOnly = arguments.getString("questionsOnly") == "true"
+        conversationRowOnly = arguments.getString("conversationRowOnly") == "true"
         chatTheme = arguments.getString("chatTheme")
         start()
     }
@@ -55,7 +68,10 @@ class MobileUxInstrumentation : Instrumentation() {
         }
     }
     override fun onStart() {
+        if (questionsOnly) return runQuestionsOnly()
+        if (chatStatusOnly) return runChatStatusOnly()
         if (chatTimelineOnly) return runChatTimelineOnly()
+        if (conversationRowOnly) return runConversationRowOnly()
         val result = Bundle()
         var code = Activity.RESULT_OK
         var activity: Activity? = null
@@ -109,18 +125,8 @@ class MobileUxInstrumentation : Instrumentation() {
             } else result.putString("chatScroll","NOT_COVERED: no already-read conversation with sufficient history")
 
             runOnMainSync { main.finish() }
-            activity = startActivitySync(Intent(targetContext,RabiAppearanceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            runOnMainSync {
-                val ui = RabiConversationListUi(activity!!)
-                val row = ui.row("测试角色","最近一条消息","17:00","测试电脑",ui.avatar("测试角色",48),3,{}, {},"置顶")
-                activity!!.setContentView(row)
-                val strings = views(row).filterIsInstance<TextView>().map { it.text.toString() }
-                check(strings.containsAll(listOf("测试角色","最近一条消息","17:00","置顶","3")))
-                check(RabiMobileUi.dp(activity!!,48) > 0)
-            }
-            waitForIdleSync()
-            screenshot("conversation-row")
-            result.putString("conversationRow","PASS: pinned row retains preview, timestamp and unread count")
+            activity = null
+            checkConversationRow(result)
         } catch(error: Throwable) {
             result.putString("error",error.stackTraceToString())
             code = Activity.RESULT_CANCELED
@@ -128,6 +134,162 @@ class MobileUxInstrumentation : Instrumentation() {
             runOnMainSync { activity?.finish() }
         }
         finish(code,result)
+    }
+
+    private fun runConversationRowOnly() {
+        val result = Bundle()
+        val code = runCatching { checkConversationRow(result) }.fold(
+            onSuccess = { Activity.RESULT_OK },
+            onFailure = { result.putString("error", it.stackTraceToString()); Activity.RESULT_CANCELED },
+        )
+        finish(code, result)
+    }
+
+    private fun checkConversationRow(result: Bundle) {
+        val activity = startActivitySync(Intent(targetContext, RabiAppearanceActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        try {
+            val strings = mutableListOf<String>()
+            runOnMainSync {
+                val ui = RabiConversationListUi(activity)
+                val row = ui.row("测试角色", "最近一条消息", "17:00", "测试电脑 · 路线", ui.avatar("测试角色", 48), 3, {}, {},
+                    sourceComputer = "测试电脑", pinned = true)
+                activity.setContentView(row)
+                strings.addAll(views(row).filterIsInstance<TextView>().map { it.text.toString() })
+            }
+            check(strings == listOf("测试角色", "测试电脑", "最近一条消息", "17:00", "3"))
+            waitForIdleSync()
+            screenshot("conversation-row", activity)
+            result.putString("conversationRow", "PASS: pinned row shows persona, source computer, preview, timestamp and unread count")
+        } finally {
+            runOnMainSync { activity.finish() }
+        }
+    }
+
+    private fun runChatStatusOnly() {
+        val result = Bundle()
+        var main: MainActivity? = null
+        try {
+            val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+            main = activity
+            runOnMainSync {
+                val pc = RabiLinkPc("status-test-pc", "", "开发电脑", "", "", false, "", JSONObject())
+                val route = RabiRouteInfo("status-test-route", "", "", "", false, false,
+                    "status-test-role", "测试角色", emptyList(), emptyList(), "", "", false, "",
+                    JSONObject().put("ownerWorkerId", pc.id))
+                val relay = RabiLinkRelaySettings.load(activity)
+                val type = MainActivity::class.java
+                fun setField(name: String, value: Any) {
+                    type.getDeclaredField(name).apply { isAccessible = true }.set(activity, value)
+                }
+                setField("availableRoutes", listOf(route))
+                setField("routeComputers", relay to mapOf(pc.id to pc))
+                setField("routesLoaded", true)
+                setField("routeRequestAt", android.os.SystemClock.elapsedRealtime())
+                type.getDeclaredMethod("showConversationDetail", String::class.java)
+                    .apply { isAccessible = true }.invoke(activity, route.id)
+                check(texts(activity).any { it.isShown && it.text.toString() == "离线 · 开发电脑 · 离线时无法查询" })
+            }
+            waitForIdleSync()
+            screenshot("chat-persona-status", activity)
+            result.putString("chatStatus", "PASS: the rendered persona chat uses a single three-field subtitle")
+            finish(Activity.RESULT_OK, result)
+        } catch (error: Throwable) {
+            result.putString("error", error.stackTraceToString())
+            finish(Activity.RESULT_CANCELED, result)
+        } finally {
+            main?.let { activity -> runOnMainSync { activity.finish() } }
+        }
+    }
+
+    private fun runQuestionsOnly() {
+        val result = Bundle()
+        var activity: Activity? = null
+        val run = runCatching {
+            check(targetContext.packageName.endsWith(".assistantacceptance")) { "Use the isolated acceptance APK" }
+            val saved = RabiLinkRelaySettings.load(targetContext)
+            check(!saved.configured || (saved.token == "test-token" && saved.baseUrl.startsWith("http://127.0.0.1:")))
+            val suffix = System.nanoTime()
+            val route = "question-acceptance-$suffix"
+            MobileCallInstrumentation.Fixture(route).use { fixture ->
+                RabiLinkRelaySettings.save(targetContext, fixture.base, "test-token")
+                try {
+                    val store = RabiChatStore(targetContext)
+                    fun seed(id: String, prompt: String, label: String, alternate: String) {
+                        store.appendQuestion(id, route, prompt, JSONObject().put("id", id)
+                            .put("questionOptions", JSONArray()
+                                .put(JSONObject().put("id", "stable").put("label", label))
+                                .put(JSONObject().put("id", "alternate").put("label", alternate))))
+                    }
+                    seed("option-$suffix", "先验证哪个版本？", "使用稳定版", "使用最新版")
+                    seed("written-$suffix", "接下来怎样验证？", "先走一遍主流程", "检查全部功能")
+                    seed("skip-$suffix", "需要生成额外报告吗？", "生成", "稍后生成")
+                    val main = startActivitySync(Intent(targetContext, MainActivity::class.java)
+                        .putExtra("open_settings", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+                    activity = main
+                    waitForIdleSync()
+                    runOnMainSync {
+                        MainActivity::class.java.getDeclaredMethod("showConversationDetail", String::class.java)
+                            .apply { isAccessible = true }.invoke(main, route)
+                    }
+                    val routeDeadline = SystemClock.uptimeMillis() + 5_000
+                    while (SystemClock.uptimeMillis() < routeDeadline &&
+                        com.rabi.link.RabiRouteMetadataCache.load(targetContext, RabiLinkRelaySettings.load(targetContext)).isEmpty()) {
+                        SystemClock.sleep(50)
+                    }
+                    waitForIdleSync()
+                    screenshot("agent-questions", main)
+                    runOnMainSync {
+                        val option = texts(main).single { it.text.toString() == "使用稳定版" }
+                        option.performClick()
+                        option.performClick()
+                    }
+                    awaitQuestionInput(fixture, "option-$suffix")
+                    runOnMainSync {
+                        val card = texts(main).single { it.text.toString() == "接下来怎样验证？" }.parent as ViewGroup
+                        val input = views(card).filterIsInstance<EditText>().single()
+                        val actions = card.getChildAt(card.indexOfChild(input) + 1) as ViewGroup
+                        val buttons = views(actions).filterIsInstance<android.widget.Button>()
+                        check(buttons.map { it.text.toString() } == listOf("跳过问题", "发送"))
+                        check(actions.top >= input.bottom && !buttons.last().isEnabled)
+                        check(buttons.first().height == buttons.last().height && buttons.first().height > 0)
+                        check(kotlin.math.abs(buttons.first().width - buttons.last().width) <= 1 && buttons.first().width > 1)
+                        input.setText("Test both builds")
+                        check(buttons.last().isEnabled)
+                        buttons.last().performClick()
+                    }
+                    awaitQuestionInput(fixture, "written-$suffix")
+                    runOnMainSync {
+                        val card = texts(main).single { it.text.toString() == "需要生成额外报告吗？" }.parent as View
+                        views(card).filterIsInstance<android.widget.Button>().single { it.text.toString() == "跳过问题" }.performClick()
+                    }
+                    awaitQuestionInput(fixture, "skip-$suffix")
+                    val selected = fixture.inputs.single { it.optString("questionId") == "option-$suffix" }
+                    val written = fixture.inputs.single { it.optString("questionId") == "written-$suffix" }
+                    val skipped = fixture.inputs.single { it.optString("questionId") == "skip-$suffix" }
+                    check(selected.optString("questionOptionId") == "stable" && selected.optString("text") == "使用稳定版")
+                    check(written.optString("questionOptionId").isEmpty() && written.optString("text") == "Test both builds")
+                    check(skipped.optBoolean("questionSkipped") && skipped.optString("text").isEmpty() && skipped.optString("questionOptionId").isEmpty())
+                    result.putString("questions", "PASS: immediate option click, duplicate click suppressed, Send and Skip below the input")
+                } finally {
+                    com.rabi.link.RabiConversationService.stop(targetContext)
+                    RabiLinkRelaySettings.save(targetContext, saved.baseUrl, saved.token)
+                }
+            }
+        }
+        runOnMainSync { activity?.finish() }
+        run.exceptionOrNull()?.let { result.putString("error", it.stackTraceToString()) }
+        finish(if (run.isSuccess) Activity.RESULT_OK else Activity.RESULT_CANCELED, result)
+    }
+
+    private fun awaitQuestionInput(fixture: MobileCallInstrumentation.Fixture, id: String) {
+        val deadline = SystemClock.uptimeMillis() + 12_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (fixture.inputs.any { it.optString("questionId") == id }) return
+            SystemClock.sleep(50)
+        }
+        error("Question answer did not reach the test Relay: " + fixture.inputAttempts.size)
     }
 
     private fun runChatTimelineOnly() {

@@ -1,52 +1,238 @@
 <script setup lang="ts">
-import { onBeforeUnmount, reactive, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
-import { createRoleSkillBrowser, type RoleSkillState } from '../../../../../ribiwebgui/src/roleSkillClient';
+import { renderMarkdownPreview } from '../../../../../ribiwebgui/src/markdownPreview';
+import { createRoleSkillBrowser, type RoleSkill, type RoleSkillState } from '../../../../../ribiwebgui/src/roleSkillClient';
+import { usePersonaService } from '../persona/personaServiceClient';
+
 const props = defineProps<{ roleId: string }>();
 const { isEnglish } = useI18n();
-const state = reactive<RoleSkillState>({ roleId: '', items: [], detail: null, loading: false, detailLoading: false, error: false, detailError: false });
-const browser = createRoleSkillBrowser(state);
-watch(() => props.roleId, role => void browser.load(role), { immediate: true });
-onBeforeUnmount(browser.dispose);
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
+const state = reactive<RoleSkillState>({ roleId: '', items: [], detail: null, loading: false, detailLoading: false, error: false, detailError: false });
+const browser = createRoleSkillBrowser(state, usePersonaService().fetch);
+const query = ref<string | null>('');
+const detailOpen = ref(false);
+const selected = ref<RoleSkill>();
+const matches = computed(() => {
+  const terms = (query.value ?? '').trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  return state.items.filter(item => {
+    const text = [item.title, item.id, item.summary, ...item.keywords].join(' ').toLocaleLowerCase();
+    return terms.every(term => text.includes(term));
+  });
+});
+const countLabel = computed(() => {
+  const total = state.items.length;
+  const count = matches.value.length;
+  return count === total ? label(`${total} 项`, `${total} skills`) : `${count} / ${total}`;
+});
+const detailTitle = computed(() => selected.value?.title || selected.value?.id || label('技能详情', 'Skill details'));
+const detailHtml = computed(() => detailOpen.value && state.detail?.content ? renderMarkdownPreview(state.detail.content) : '');
+
+function openDetail(item: RoleSkill) {
+  selected.value = item;
+  detailOpen.value = true;
+  void browser.select(item.id);
+}
+
+watch(() => props.roleId, role => {
+  query.value = '';
+  detailOpen.value = false;
+  selected.value = undefined;
+  void browser.load(role);
+}, { immediate: true });
+onBeforeUnmount(browser.dispose);
 </script>
 
 <template>
-  <v-card class="role-skill-browser">
-    <v-card-title class="skill-heading">{{ label('角色 Skill 目录', 'Persona Skill catalog') }}</v-card-title>
-    <v-card-text>
-      <v-alert type="info" variant="tonal" class="mb-4">{{ label('这里展示角色保存的技能资料，仅供查看；不代表 Agent 已加载。此处不安装、启停或修改技能。', 'These are skill resources saved for the persona, not proof that the Agent has loaded them. This view does not install, enable, disable or edit skills.') }}</v-alert>
-      <div class="skill-heading mb-3">
-        <span>{{ state.roleId }}</span>
-        <v-btn variant="text" prepend-icon="mdi-refresh" :disabled="!roleId" :loading="state.loading" @click="browser.load(roleId)">{{ label('刷新目录', 'Refresh catalog') }}</v-btn>
+  <section :aria-label="label('角色技能', 'Role skills')" class="skill-catalog">
+    <div class="skill-toolbar">
+      <div class="skill-title">
+        <h2>{{ label('角色技能', 'Role skills') }}</h2>
+        <span v-if="!state.loading && !state.error" class="skill-count" aria-live="polite">{{ countLabel }}</span>
       </div>
-      <v-alert v-if="!roleId" type="warning" variant="tonal">{{ label('当前路线尚未绑定角色。', 'This route has no bound persona.') }}</v-alert>
-      <v-progress-linear v-else-if="state.loading" indeterminate :aria-label="label('正在读取技能目录', 'Loading skills')" />
-      <v-alert v-else-if="state.error" type="error" variant="tonal" role="alert">{{ label('目录读取失败，请检查连接与访问权限后刷新。', 'Could not load the catalog. Check connection and access, then refresh.') }}</v-alert>
-      <p v-else-if="!state.items.length">{{ label('此角色暂无可读取的技能。', 'No readable skills for this persona.') }}</p>
-      <v-list v-else aria-label="Skills">
-        <v-list-item v-for="item in state.items" :key="item.id" :title="item.title || item.id" :subtitle="item.summary" class="skill-item" @click="browser.select(item.id)">
-          <template #append><v-icon icon="mdi-chevron-right" /></template>
-        </v-list-item>
-      </v-list>
-      <section class="mt-4" aria-live="polite">
-        <v-progress-linear v-if="state.detailLoading" indeterminate :aria-label="label('正在读取技能正文', 'Loading skill detail')" />
-        <v-alert v-else-if="state.detailError" type="error" variant="tonal">{{ label('正文读取失败，请重新选择技能重试。', 'Could not load the detail. Select the skill again to retry.') }}</v-alert>
-        <template v-else-if="state.detail">
-          <h3>{{ state.detail.title }}</h3>
-          <p>{{ label('资料状态（不是加载状态）：', 'Resource status (not loading status): ') }}{{ state.detail.status }}</p>
-          <p>{{ state.detail.keywords.join(' · ') }}</p>
-          <pre class="skill-content">{{ state.detail.content }}</pre>
-        </template>
-      </section>
-    </v-card-text>
-  </v-card>
+      <div class="skill-actions">
+        <v-text-field
+          v-model="query" clearable density="compact" variant="outlined" hide-details
+          prepend-inner-icon="mdi-magnify" :label="label('搜索技能', 'Search skills')" class="skill-search"
+        />
+        <v-btn icon="mdi-refresh" variant="text" :aria-label="label('刷新技能', 'Refresh skills')" :title="label('刷新技能', 'Refresh skills')"
+          :disabled="!roleId" :loading="state.loading" @click="browser.load(roleId)" />
+      </div>
+    </div>
+    <v-alert v-if="!roleId" type="warning" variant="tonal">{{ label('请先选择角色。', 'Select a role first.') }}</v-alert>
+    <v-progress-linear v-else-if="state.loading" indeterminate :aria-label="label('正在读取技能目录', 'Loading skills')" />
+    <v-alert v-else-if="state.error" type="error" variant="tonal" role="alert">{{ label('技能读取失败，请刷新重试。', 'Could not load skills. Refresh to retry.') }}</v-alert>
+    <p v-else-if="!state.items.length" class="skill-empty">{{ label('这个角色还没有保存技能。', 'This role has no saved skills.') }}</p>
+    <p v-else-if="!matches.length" class="skill-empty">{{ label('没有找到匹配的技能。', 'No matching skills.') }}</p>
+    <ul v-else class="skill-grid">
+      <li v-for="item in matches" :key="item.id">
+        <button type="button" class="skill-card" @click="openDetail(item)">
+          <span class="skill-card-heading">
+            <span class="skill-card-title">{{ item.title || item.id }}</span>
+            <v-icon icon="mdi-chevron-right" size="18" aria-hidden="true" />
+          </span>
+          <span v-if="item.summary" class="skill-card-summary">{{ item.summary }}</span>
+          <span v-if="item.keywords.length || item.status !== 'active'" class="skill-tags">
+            <span v-if="item.status === 'draft'" class="skill-tag skill-tag-status">{{ label('草稿', 'Draft') }}</span>
+            <span v-else-if="item.status === 'archived'" class="skill-tag skill-tag-status">{{ label('已归档', 'Archived') }}</span>
+            <span v-for="(tag, index) in item.keywords.slice(0, 3)" :key="index" class="skill-tag">{{ tag }}</span>
+          </span>
+        </button>
+      </li>
+    </ul>
+
+    <v-dialog v-model="detailOpen" scrollable max-width="900" :aria-label="detailTitle">
+      <v-card v-if="selected">
+        <v-card-title class="skill-dialog-heading">
+          <h2>{{ detailTitle }}</h2>
+          <v-btn icon="mdi-close" variant="text" :aria-label="label('关闭技能详情', 'Close skill details')" @click="detailOpen = false" />
+        </v-card-title>
+        <v-divider />
+        <v-card-text class="skill-dialog-content">
+          <v-progress-linear v-if="state.detailLoading" indeterminate :aria-label="label('正在读取技能正文', 'Loading skill details')" />
+          <v-alert v-else-if="state.detailError" type="error" variant="tonal">
+            {{ label('技能正文读取失败。', 'Could not load the skill details.') }}
+            <v-btn size="small" variant="text" @click="browser.select(selected.id)">{{ label('重试', 'Retry') }}</v-btn>
+          </v-alert>
+          <template v-else-if="state.detail">
+            <div v-if="state.detail.keywords.length" class="skill-tags skill-detail-tags">
+              <span v-for="(tag, index) in state.detail.keywords" :key="index" class="skill-tag">{{ tag }}</span>
+            </div>
+            <article v-if="detailHtml" class="knowledge-plan-markdown-document skill-markdown" data-no-i18n v-html="detailHtml" />
+            <p v-else>{{ label('这项技能没有正文。', 'This skill has no body text.') }}</p>
+          </template>
+        </v-card-text>
+      </v-card>
+    </v-dialog>
+  </section>
 </template>
 
 <style scoped>
-.skill-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; white-space: normal; overflow-wrap: anywhere; }
-.skill-item { min-height: 48px; }
-.skill-item :deep(.v-list-item-title), .skill-item :deep(.v-list-item-subtitle) { white-space: normal; overflow-wrap: anywhere; }
-.skill-content { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; max-height: 55vh; overflow: auto; }
-.role-skill-browser { width: 100%; }
+.skill-toolbar,
+.skill-dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+.skill-toolbar {
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.skill-title,
+.skill-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.skill-title h2,
+.skill-dialog-heading h2 {
+  font-size: 1.15rem;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.skill-count {
+  color: rgba(var(--v-theme-on-surface), 0.72);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+.skill-actions {
+  flex: 0 1 330px;
+  min-width: 0;
+}
+.skill-search { min-width: 0; }
+.skill-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
+  gap: 12px;
+  padding: 0;
+  list-style: none;
+}
+.skill-grid li { min-width: 0; }
+.skill-card {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  width: 100%;
+  min-height: 132px;
+  height: 100%;
+  padding: 14px;
+  border: 1px solid rgba(var(--v-theme-on-surface), 0.14);
+  border-radius: 10px;
+  background: rgb(var(--v-theme-surface));
+  color: rgb(var(--v-theme-on-surface));
+  text-align: start;
+}
+.skill-card:hover,
+.skill-card:focus-visible {
+  border-color: rgb(var(--v-theme-primary));
+}
+.skill-card:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 2px;
+}
+.skill-card-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+.skill-card-title {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.skill-card-summary {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: rgba(var(--v-theme-on-surface), 0.75);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.skill-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: auto;
+  min-width: 0;
+}
+.skill-tag {
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(var(--v-theme-on-surface), 0.08);
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.skill-tag-status {
+  color: rgb(var(--v-theme-secondary));
+  background: rgba(var(--v-theme-secondary), 0.12);
+}
+.skill-empty {
+  padding: 24px 0;
+  color: rgba(var(--v-theme-on-surface), 0.72);
+}
+.skill-dialog-content { min-height: 5rem; }
+.skill-detail-tags {
+  margin: 0 0 16px;
+}
+.skill-detail-tags .skill-tag {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.skill-markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.skill-markdown :deep(pre),
+.skill-markdown :deep(table) { overflow-x: auto; }
+@media (max-width: 600px) {
+  .skill-actions { flex-basis: 100%; }
+}
 </style>

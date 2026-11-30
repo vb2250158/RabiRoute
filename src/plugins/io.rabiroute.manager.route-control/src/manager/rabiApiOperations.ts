@@ -166,6 +166,9 @@ export function createRabiControlOperations(context: RabiApiContext, managerConf
     define("instances.list", "GET", "/api/rabi/instances", empty, ignoredBody, input => owner.instances(input.request, input.url), { query: instanceQuery }),
     define("routes.list", "GET", "/api/rabi/instances/:guid/routes", pathSchema(), ignoredBody, input => owner.routes(input.request, input.url, input.path.guid), { response: proxiedJson, query: routeQuery }),
     define("agent-options.read", "GET", routeBase + "/agent-options", pathSchema(true), ignoredBody, input => owner.agentOptions(input.request, input.url, input.path.guid, input.path.routeId), { response: proxiedJson }),
+    define("agent-activity.read", "GET", routeBase + "/agent-activity", pathSchema(true), ignoredBody, input => owner.agentActivity(input.request, input.url, input.path.guid, input.path.routeId, input.signal), {
+      response: proxiedJson, effects: "Read activity or a specific failure state for the Route's bound Agent session without exposing its identity."
+    }),
     define("rabilink-replies.list", "GET", routeBase + "/rabilink-replies", pathSchema(true), ignoredBody, input => owner.replies(input.request, input.url, input.path.guid, input.path.routeId), { response: proxiedJson, query: repliesQuery }),
     ...(["PATCH", "POST"] as const).map(method => define("agent-binding." + (method === "PATCH" ? "update" : "post"), method, routeBase + "/agent-binding", pathSchema(true), nativeBody({ agentAdapter: {}, codexCwd: {}, codexThreadId: {}, codexThreadName: {}, copilotThreadName: {}, copilotCwd: {}, copilotCliBin: {}, marvisAppId: {}, agentInstanceBindings: {}, remoteAgentTargets: {}, primaryAgentTarget: {}, astrbotUrl: {}, astrbotUsername: {}, astrbotPassword: {}, astrbotProjectId: {}, astrbotSessionId: {}, grokBotProfilePath: {}, grokBotBackendUrl: {}, grokBotAgentId: {}, grokBotSessionId: {}, grokBotSessionName: {}, dshSessionId: {}, dshSessionName: {}, dshCwd: {}, dshBaseUrl: {} }), (input, mutation, guard) => owner.agentBinding(input.request, input.url, input.path.guid, input.path.routeId, input.body as any, mutation!, guard), { mutation: true, response: proxiedJson, effects: "Change the existing Route Agent binding through writeConfig's atomic catalog CAS and idempotency receipt, preserve explicit remote targets, then synchronize native gateways. No Agent prompt or fallback Runtime is started." })),
     define("message-processing.read", "GET", routeBase + "/message-processing", pathSchema(true), ignoredBody, (input, _, guard) => owner.messageProcessing(input.request, input.url, input.path.guid, input.path.routeId, undefined, undefined, guard), { response: proxiedJson }),
@@ -191,7 +194,7 @@ export function createRabiControlOperations(context: RabiApiContext, managerConf
         origin: { deviceId: device.id, deviceGuid: device.guid }, detailUrl,
         handle: { detailUrl, operationId: linkHomeDeviceId, deviceId: device.id, deviceGuid: device.guid,
           ...(computer ? { relatedOperations: ["manager.lan-agent.computers.list", "manager.lan-agent.terminals.list", "manager.lan-agent.computer.execute"] } : {}) },
-        searchText: fields.join(" "), searchScore: matched * 1000 + (exact ? 300 : 0),
+        searchText: fields.join(" "), searchNames: [device.name, device.labels?.alias ?? ""], searchKeywords: device.labels?.tags, searchScore: matched * 1000 + (exact ? 300 : 0),
         evidence: { observedAt: checkedAt, state: "confirmed" as const, evidenceRefs: [detailUrl] } }];
     });
     return { items, complete: true, version: apiDigest([scope, devices]) };

@@ -1,9 +1,15 @@
 using System.Text.Json;
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 
 namespace RabiRoute.WindowsBootstrap;
 
-internal sealed record StartupDisplay(string Message, bool IsError = false);
+internal enum StartupStage { Checking, Connecting, Launching, Starting, Ready }
+
+internal sealed record StartupDisplay(string Message, StartupStage Stage = StartupStage.Checking, bool IsError = false)
+{
+    internal static StartupDisplay Ready { get; } = new("RabiRoute 已就绪", StartupStage.Ready);
+}
 
 internal interface IStartupWindow : IDisposable
 {
@@ -86,7 +92,7 @@ internal sealed class StartupPresentation : IAsyncDisposable
 
     internal void ApplyTheme(string stateRoot) => _window.ApplyTheme(StartupTheme.Load(stateRoot));
 
-    internal void Present(string message) => _window.Present(new StartupDisplay(message));
+    internal void Present(string message, StartupStage stage) => _window.Present(new StartupDisplay(message, stage));
 
     internal void ObserveHost() => _monitor ??= MonitorAsync();
 
@@ -100,7 +106,11 @@ internal sealed class StartupPresentation : IAsyncDisposable
 
     internal async Task FollowActivationAsync(int activationExitCode)
     {
-        if (activationExitCode == 0) Complete();
+        if (activationExitCode == 0)
+        {
+            _window.Present(StartupDisplay.Ready);
+            await _window.Closed;
+        }
         else await WaitForHandoffAsync(); // An already-starting Host has no active surface yet.
     }
 
@@ -115,17 +125,28 @@ internal sealed class StartupPresentation : IAsyncDisposable
 
     private async Task MonitorAsync()
     {
+        var statusSilence = Stopwatch.StartNew();
+        // Give a handed-off launcher a way out if its Host never opens the status pipe.
+        var statusSilenceLimit = RabiRoute.WindowsHost.HostTimeouts.Get("host.command.startGrace", TimeSpan.FromSeconds(90));
         try
         {
             while (!_lifetime.IsCancellationRequested)
             {
                 var result = await _probe(_lifetime.Token);
+                _lifetime.Token.ThrowIfCancellationRequested();
                 if (result.ReceivedResponse)
                 {
+                    statusSilence.Restart();
                     using var document = JsonDocument.Parse(result.Json);
                     var root = document.RootElement;
                     var state = root.TryGetProperty("state", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-                    if (result.Ok && state is "healthy" or "degraded" or "stopped")
+                    if (result.Ok && state is "healthy" or "degraded")
+                    {
+                        _window.Present(StartupDisplay.Ready);
+                        await _window.Closed;
+                        return;
+                    }
+                    if (result.Ok && state == "stopped")
                     {
                         _window.Close();
                         return;
@@ -138,12 +159,14 @@ internal sealed class StartupPresentation : IAsyncDisposable
                         "faulted" => "RabiRoute 启动未完成，请查看宿主日志。可关闭此窗口并在后台处理。",
                         _ => "正在等待 RabiRoute 就绪…"
                     };
-                    _window.Present(new StartupDisplay(message, state == "faulted"));
+                    _window.Present(new StartupDisplay(message, StartupStage.Starting, IsError: state == "faulted"));
                 }
                 else
                 {
-                    // A disconnected/busy pipe is not evidence of startup failure or completion.
-                    _window.Present(new StartupDisplay("正在连接 RabiRoute 宿主…"));
+                    if (statusSilence.Elapsed < statusSilenceLimit)
+                        Present("正在连接 RabiRoute 宿主…", StartupStage.Connecting);
+                    else
+                        _window.Present(new StartupDisplay("长时间未收到 RabiRoute 启动状态。请查看宿主日志。", IsError: true));
                 }
                 await _delay(TimeSpan.FromMilliseconds(500), _lifetime.Token);
             }

@@ -1,4 +1,4 @@
-import { CodexNativeHistoryReader, createCodexNativeOperations } from "../manager/providerNativeOperations.js";
+import { CodexNativeHistoryReader, createCodexDesktopActivityOperation, createCodexNativeOperations } from "../manager/providerNativeOperations.js";
 import { CodexRemoteTaskOwner } from "./codexRemoteTask.js";
 import type { CodexDesktopProgressMessage, CodexDesktopTurnOutcome } from "../codexDesktopProgress.js";
 import * as endpointOwner from "./codexOwnerExecution.js";
@@ -14,7 +14,11 @@ import { commonManagerOperations, nativeOperations, createAgentScanOperations, t
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
 import type { AgentManagerDescriptor } from '@rabiroute/host-api/manager/agentManagerProviders';
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
-  const runtime = createCodexRuntime();
+  const runtime = createCodexRuntime({ desktopBridgeOptions: {
+    onThreadActivity(threadId, active) {
+      if (!signal.aborted) options.host.publishManagerEvent('codex_session_activity', { threadId, active });
+    }
+  } });
   const historyReader = new CodexNativeHistoryReader();
   const remoteTasks = new CodexRemoteTaskOwner(options.host);
   let unsubscribe: (() => void) | undefined;
@@ -74,7 +78,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     },
     apiOperations: invoke => [...createAgentScanOperations(descriptor.type, {
       codexLimit: 200, codexOffset: 0, codexQuery: null, codexCatalogTimeoutMs: null
-    }, invoke), ...createCodexNativeOperations()],
+    }, invoke), ...createCodexNativeOperations({ readActivity: runtime.readCodexSessionActivity }), createCodexDesktopActivityOperation(runtime.countActiveCodexDesktopSessions)],
     start() {
       unsubscribe ??= subscribeCodexDesktopDelivery(event => {
         options.host.publishManagerEvent('agent.delivery-receipt', { ...event, provider: 'codex' });

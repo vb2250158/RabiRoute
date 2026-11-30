@@ -5,6 +5,7 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 import { promisify } from "node:util";
+import { randomUUID } from "node:crypto";
 import { DEFAULT_COMPUTER_SETTINGS } from "./computer-control-contract.mjs";
 import { RecordingStorage, recordingMovieName, recordingIdPattern as idPattern, recordingIsTerminal as isTerminal } from "./screen-recording-storage.mjs";
 
@@ -13,17 +14,28 @@ const actions = new Set(["recording.start", "recording.status", "recording.pause
   "recording.save", "recording.clip", "recording.cache.status"]);
 const lossless = ["-an", "-c:v", "ffv1", "-level", "3", "-pix_fmt", "bgr0"];
 
-function capture(executable, target, file, fps, durationSeconds, captureWindow, byteLimit) {
+function capture(executable, target, file, fps, durationSeconds, captureWindow, byteLimit, automatic) {
   const input = target
-    ? ["-f", "image2pipe", "-vcodec", "png", "-framerate", String(fps), "-i", "pipe:0"]
-    : ["-f", "gdigrab", "-draw_mouse", "0", "-framerate", String(fps), "-i", "desktop"];
-  const child = spawn(executable, ["-hide_banner", "-loglevel", "error", "-n", ...input,
-    "-t", String(durationSeconds), "-fs", String(byteLimit), ...lossless, file],
-  { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
+    ? ["-f", "image2pipe", "-vcodec", "png", "-framerate", String(fps),
+      ...(automatic ? ["-probesize", "32", "-analyzeduration", "0", "-fpsprobesize", "0"] : []), "-i", "pipe:0"]
+    : ["-f", "gdigrab", "-draw_mouse", automatic ? "1" : "0", "-framerate", String(fps), "-i", "desktop"];
+  const encoding = automatic ? ["-an", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "23",
+    "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", "-movflags", "+faststart"] : lossless;
+  const child = spawn(executable, ["-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-stats_period", "0.1", "-n", ...input,
+    "-t", String(durationSeconds), "-fs", String(byteLimit), ...encoding, file],
+  { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
   const stopping = new AbortController();
   let diagnostic = "", producerError;
   child.stderr.on("data", bytes => { diagnostic = (diagnostic + bytes.toString()).slice(-1500); });
   child.stdin.on("error", () => {});
+  let firstFrame;
+  const ready = new Promise(resolve => { firstFrame = resolve; });
+  let progress = "";
+  child.stdout.setEncoding("utf8").on("data", text => {
+    const lines = (progress + text).split("\n");
+    progress = lines.pop();
+    if (lines.some(line => /^frame=\s*[1-9]\d*\s*$/.test(line))) firstFrame(true);
+  });
   const done = new Promise(resolve => {
     child.once("error", error => { stopping.abort(); resolve({ error: error.message }); });
     child.once("close", code => {
@@ -31,6 +43,7 @@ function capture(executable, target, file, fps, durationSeconds, captureWindow, 
       resolve(code === 0 && !producerError ? {} : { error: producerError || diagnostic.trim() || "Recorder exited with code " + code });
     });
   });
+  void done.then(() => firstFrame(false));
   const pump = target && (async () => {
     let dimensions;
     try {
@@ -43,6 +56,7 @@ function capture(executable, target, file, fps, durationSeconds, captureWindow, 
         dimensions = size;
         await new Promise((resolve, reject) => child.stdin.write(Buffer.from(frame.data, "base64"),
           error => error ? reject(error) : resolve()));
+        firstFrame(true);
         await delay(Math.max(0, 1000 / fps - (performance.now() - start)), undefined, { signal: stopping.signal });
       }
     } catch (error) {
@@ -51,7 +65,7 @@ function capture(executable, target, file, fps, durationSeconds, captureWindow, 
       child.stdin.end();
     }
   })();
-  return { done, async stop() {
+  return { ready, done, async stop() {
     stopping.abort();
     if (child.exitCode === null && child.signalCode === null) child.stdin.end(target ? undefined : "q\n");
     const kill = setTimeout(() => child.kill(), 8000);
@@ -89,7 +103,6 @@ export class ScreenRecording {
     if (root && process.platform === "win32") {
       this.cleanup = setInterval(() => {
         void this.serialize(() => {
-          if (!this.storage.policy().retentionDays) return;
           const active = [...this.jobs.values()].find(job => !isTerminal(job));
           return this.storage.inventory([active?.id, active?.sourceRecordingId], true);
         }).catch(() => {});
@@ -102,6 +115,46 @@ export class ScreenRecording {
 
   get activeCount() {
     return [...this.jobs.values()].some(job => !isTerminal(job)) ? 1 : 0;
+  }
+
+  async startForOperation(input, sourceLabel) {
+    const windows = input.action === "input.background" && input.windowId && input.pid
+      ? [{ windowId: input.windowId, pid: input.pid }] : [];
+    const target = JSON.stringify(windows);
+    let automatic = this.automatic;
+    if (automatic && (automatic.target !== target || this.now() >= automatic.endAt)) {
+      return { evidence: { coverage: "unavailable", reason: "another-recording-target" }, release() {} };
+    }
+    if (!automatic) {
+      const recordingId = randomUUID();
+      const endAt = this.now() + this.storage.policy().maxDurationMinutes * 60_000;
+      const candidate = { recordingId, endAt, target, users: 0 };
+      this.automatic = automatic = candidate;
+      const settings = { action: "recording.start", recordingId, endAt, fps: 10, windows };
+      candidate.ready = this.execute(settings, undefined, sourceLabel, true).then(async result => {
+        const job = this.jobs.get(recordingId);
+        if (result.state !== "recording" || !job?.tracks.length) return false;
+        return (await Promise.all(job.tracks.map(track => track.capture.ready ?? false))).every(Boolean);
+      }).catch(() => false);
+    }
+    clearTimeout(automatic.stopTimer);
+    automatic.users++;
+    let timeout;
+    const ready = await Promise.race([automatic.ready, new Promise(resolve => { timeout = setTimeout(() => resolve(null), 500); })]);
+    clearTimeout(timeout);
+    const current = this.jobs.get(automatic.recordingId);
+    const coverage = ready === null ? "startup-pending" : ready && current?.state === "recording" ? "recording" : "unavailable";
+    const evidence = { recordingId: automatic.recordingId, coverage };
+    return { evidence, release: () => {
+      if (--automatic.users !== 0 || this.automatic !== automatic) return;
+      // Keep a short tail to capture the result or the start of the next batch.
+      automatic.stopTimer = setTimeout(() => {
+        if (this.automatic !== automatic || automatic.users) return;
+        this.automatic = undefined;
+        void this.execute({ action: "recording.stop", recordingId: automatic.recordingId }).catch(() => {});
+      }, 900);
+      automatic.stopTimer.unref();
+    } };
   }
 
   serialize(action) {
@@ -119,7 +172,7 @@ export class ScreenRecording {
       files: job.files.slice(), ...(job.error ? { error: job.error } : {}) };
   }
 
-  execute(input, guard, sourceLabel = "Rabi Agent") {
+  execute(input, guard, sourceLabel = "Rabi Agent", automatic = false) {
     return this.serialize(async () => {
       guard?.();
       if (this.closed) throw new Error("Recording service is stopped.");
@@ -155,7 +208,7 @@ export class ScreenRecording {
         const directory = path.join(this.root, id);
         guard?.();
         await fs.mkdir(directory);
-        const next = { ...options, id, directory, permanent: input.permanent === true, state: "scheduled", sourceLabel: String(sourceLabel).slice(0, 120), files: [], tracks: [], segment: 0, manualPause: false };
+        const next = { ...options, id, directory, automatic, permanent: input.permanent === true, state: "scheduled", sourceLabel: String(sourceLabel).slice(0, 120), files: [], tracks: [], segment: 0, manualPause: false };
         await this.register(next, guard);
         await this.advance(next);
         return this.view(next);
@@ -274,7 +327,7 @@ export class ScreenRecording {
     const outputs = await Promise.all(tracks.map(async track => {
       const result = await track.capture.stop();
       const stat = await fs.stat(track.path).catch(() => null);
-      const file = !result.error && stat?.size ? { path: track.path, size: stat.size, window: track.window, mimeType: "video/x-matroska",
+      const file = !result.error && stat?.size ? { path: track.path, size: stat.size, window: track.window, mimeType: job.automatic ? "video/mp4" : "video/x-matroska",
         startedAt: track.startedAt, endedAt: Math.min(this.now(), track.deadline) } : null;
       return { file, error: result.error };
     }));
@@ -317,10 +370,10 @@ export class ScreenRecording {
           if (this.now() >= deadline) { await this.advance(job); return; }
           job.segment++;
           for (const [index, window] of (job.windows.length ? job.windows : [null]).entries()) {
-            const file = path.join(job.directory, "segment-" + job.segment + "-track-" + (index + 1) + ".mkv");
+            const file = path.join(job.directory, "segment-" + job.segment + "-track-" + (index + 1) + (job.automatic ? ".mp4" : ".mkv"));
             const startedAt = this.now();
             const track = { path: file, window, startedAt, deadline,
-              capture: this.openCapture(this.executable, window, file, job.fps, (deadline - startedAt) / 1000 + 2, this.captureWindow, byteLimit) };
+              capture: this.openCapture(this.executable, window, file, job.fps, (deadline - startedAt) / 1000 + 2, this.captureWindow, byteLimit, job.automatic) };
             job.tracks.push(track);
             void track.capture.done.then(result => this.serialize(async () => {
               if (!job.tracks.includes(track)) return;
@@ -353,6 +406,8 @@ export class ScreenRecording {
   close() {
     this.closed = true;
     clearInterval(this.cleanup);
+    clearTimeout(this.automatic?.stopTimer);
+    this.automatic = undefined;
     return this.serialize(async () => {
       for (const job of this.jobs.values()) {
         if (isTerminal(job)) continue;

@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 
 export const recordingIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-export const recordingMovieName = /^segment-[1-9]\d*-track-[1-9]\d*\.mkv$/;
+export const recordingMovieName = /^segment-[1-9]\d*-track-[1-9]\d*\.(?:mkv|mp4)$/;
 const dayMs = 86_400_000;
 const gib = 1024 ** 3;
 export const recordingIsTerminal = job => ["completed", "failed", "cancelled", "expired"].includes(job.state);
@@ -46,7 +46,7 @@ export class RecordingStorage {
       ? receipt.finishedAt + policy.retentionDays * dayMs : null;
   }
 
-  async inventory(protectedIds, clean) {
+  async inventory(protectedIds, clean, reserveBytes = 0) {
     const policy = this.policy();
     let cacheBytes = 0, permanentBytes = 0, cleanupPending = 0;
     if (!this.root) return { cacheBytes, permanentBytes, ...policy };
@@ -54,6 +54,17 @@ export class RecordingStorage {
       if (error.code === "ENOENT") return [];
       throw error;
     });
+    const evictable = [];
+    const expire = async (receipt, directory, files) => {
+      // Keep the receipt so a historical link still resolves after the video is removed.
+      if (receipt.state !== "expired") await this.write({ ...receipt, state: "expired", files: [] });
+      let removed = 0;
+      for (const { name, size } of files) {
+        try { await fs.unlink(path.join(directory, name)); removed += size; }
+        catch (error) { if (error.code === "ENOENT") removed += size; else cleanupPending++; }
+      }
+      return removed;
+    };
     for (const dir of directories) {
       if (!dir.isDirectory() || !recordingIdPattern.test(dir.name)) continue;
       const receipt = await this.read(dir.name).catch(error => {
@@ -65,36 +76,42 @@ export class RecordingStorage {
       const staleInterrupted = receipt && !recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.endAt)
         && policy.retentionDays > 0 && this.now() >= receipt.endAt + Math.max(30_000, policy.retentionDays * dayMs);
       const expired = receipt && (receipt.state === "expired" || expiry != null && this.now() >= expiry || staleInterrupted);
-      if (clean && expired && !receipt.permanent && !protectedIds?.includes(dir.name)) {
-        // Commit expiry first. If any unlink is interrupted the next pass resumes this same expiry.
-        if (receipt.state !== "expired") await this.write({ ...receipt, state: "expired", files: [] });
-        for (const name of await fs.readdir(directory)) {
-          if (recordingMovieName.test(name)) await fs.unlink(path.join(directory, name)).catch(error => {
-            if (error.code !== "ENOENT") cleanupPending++;
-          });
-        }
-      }
-      const files = await fs.readdir(directory);
-      for (const name of files) {
+      const files = [];
+      let bytes = 0;
+      for (const name of await fs.readdir(directory)) {
         if (!recordingMovieName.test(name)) continue;
         const stat = await fs.lstat(path.join(directory, name)).catch(error => {
           if (error.code === "ENOENT") return null;
           throw error;
         });
-        if (stat?.isFile()) {
-          if (receipt?.permanent) permanentBytes += stat.size;
-          else cacheBytes += stat.size;
-        }
+        if (!stat?.isFile()) continue;
+        bytes += stat.size;
+        files.push({ name, size: stat.size });
+      }
+      if (receipt?.permanent) { permanentBytes += bytes; continue; }
+      cacheBytes += bytes;
+      if (!clean || !receipt || protectedIds?.includes(dir.name)) continue;
+      if (expired) cacheBytes -= await expire(receipt, directory, files);
+      else if (bytes && recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.finishedAt)) {
+        evictable.push({ receipt, directory, files });
+      }
+    }
+    if (clean && policy.cacheMaxGiB > 0 && cacheBytes + reserveBytes > policy.cacheMaxGiB * gib) {
+      evictable.sort((a, b) => a.receipt.finishedAt - b.receipt.finishedAt || a.receipt.recordingId.localeCompare(b.receipt.recordingId));
+      for (const { receipt, directory, files } of evictable) {
+        cacheBytes -= await expire(receipt, directory, files);
+        if (cacheBytes + reserveBytes <= policy.cacheMaxGiB * gib) break;
       }
     }
     return { cacheBytes, permanentBytes, cleanupPending, ...policy };
   }
 
   async availableBytes(view, tracks, clean = true) {
-    const current = await this.inventory([view.recordingId, view.sourceRecordingId], clean);
+    const minimumPerTrack = 48 * 1024 ** 2;
+    const current = await this.inventory([view.recordingId, view.sourceRecordingId], clean, view.permanent ? 0 : tracks * minimumPerTrack);
     const disk = await fs.statfs(this.root);
     const diskBytes = disk.bavail * disk.bsize - 256 * 1024 ** 2;
-    const available = view.permanent ? diskBytes : Math.min(diskBytes, current.cacheMaxGiB * gib - current.cacheBytes);
+    const available = view.permanent || current.cacheMaxGiB === 0 ? diskBytes : Math.min(diskBytes, current.cacheMaxGiB * gib - current.cacheBytes);
     // Each lossless encoder may write a final packet and container index after its byte limit.
     const perTrack = Math.floor(available / tracks) - 32 * 1024 ** 2;
     if (perTrack < 16 * 1024 ** 2) throw new Error("Recording capacity reached. Save cached videos permanently, change the cache limit, or free disk space.");

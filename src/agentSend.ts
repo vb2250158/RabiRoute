@@ -24,6 +24,9 @@ import {
 import { normalizeStyleValidationMode, type StyleValidationMode } from "./shared/languageStyle.js";
 import type { LanguageStyleValidationResult } from "./languageStyleValidation.js";
 import { agentSendVariantType, scopedAgentSendVariant } from "./agentSendVariant.js";
+import { isAgentThreadCapableAdapter } from "./shared/agentAdapterCapabilities.js";
+
+export type AgentQuestionOption = { id: string; label: string };
 
 export type AgentSendSender = {
   agentType: string;
@@ -163,9 +166,34 @@ function planAttachmentReference(
   return { ...(roleId ? { roleId } : {}), planId, attachmentId };
 }
 
-function payloadFields(payload: Record<string, unknown>, channel: AgentSendChannel): Pick<AgentReplyRequest, "payload" | "payloadType" | "text"> {
+function questionOptions(payload: Record<string, unknown>, channel: AgentSendChannel, type: string): AgentQuestionOption[] | undefined {
+  if (!Object.hasOwn(payload, "questionOptions")) return undefined;
+  if (channel !== "rabilink" || type !== "text"
+    || Object.keys(payload).some(key => !["type", "text", "questionOptions"].includes(key))) {
+    throw new Error("payload.questionOptions requires a RabiLink text payload.");
+  }
+  const entries = payload.questionOptions;
+  if (!Array.isArray(entries) || entries.length < 1 || entries.length > 6) {
+    throw new Error("payload.questionOptions must contain 1–6 options.");
+  }
+  const options = entries.map(entry => {
+    const option = objectValue(entry, "question option");
+    assertOnlyFields(option, ["id", "label"], "question option");
+    const { id, label } = option;
+    if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)
+      || typeof label !== "string" || !label.trim() || label.length > 200) {
+      throw new Error("Each question option requires a stable id and a non-empty label up to 200 characters.");
+    }
+    return { id, label: label.trim() };
+  });
+  if (new Set(options.map(option => option.id)).size !== options.length) throw new Error("Question option ids must be unique.");
+  return options;
+}
+
+function payloadFields(payload: Record<string, unknown>, channel: AgentSendChannel): Pick<AgentReplyRequest, "payload" | "payloadType" | "text" | "questionOptions"> {
   assertOnlyFields(payload, AGENT_SEND_FIELD_NAMES.payload, "payload");
   const type = textValue(payload.type, "payload.type") as typeof AGENT_SEND_PAYLOAD_TYPES[number];
+  const options = questionOptions(payload, channel, type);
   if (!(AGENT_SEND_PAYLOAD_TYPES as readonly string[]).includes(type)) {
     throw new Error("payload.type must be text, image, voice, file, markdown, or sticker.");
   }
@@ -266,6 +294,7 @@ function payloadFields(payload: Record<string, unknown>, channel: AgentSendChann
   return {
     payloadType: type,
     text,
+    ...(options ? { questionOptions: options } : {}),
     payload: {
       type,
       text,
@@ -390,6 +419,9 @@ function normalizeAgentSend(request: AgentSendRequest): NormalizedAgentSend {
     const sourceMessageId = textValue(params.sourceMessageId, "params.sourceMessageId", false);
     const targetDeviceIds = stringList(params.targetDeviceIds, "params.targetDeviceIds");
     const targetDeviceKinds = stringList(params.targetDeviceKinds, "params.targetDeviceKinds");
+    if (internal.questionOptions && (!isAgentThreadCapableAdapter(sender.agentType) || targetDeviceIds.length !== 1 || Object.hasOwn(params, "targetDeviceKinds"))) {
+      throw new Error("A RabiLink question requires a concrete sender session and exactly one target device ID.");
+    }
     if (!proactive && !sourceMessageId) throw new Error("RabiLink non-proactive sends require params.sourceMessageId.");
     if (targetDeviceIds.length === 0 && targetDeviceKinds.length === 0) {
       throw new Error("RabiLink sends require params.targetDeviceIds or params.targetDeviceKinds.");

@@ -12,6 +12,7 @@ export function createOwnedRuntime(ports) {
             hostAccountRelay: () => ports.rabiLinkHostAccount.relay(),
             runtimes: () => ports.runtimes.values(),
             runtimeStatus: ports.runtimeStatus,
+            readRouteAgentActivity: ports.readRouteAgentActivity,
             readConfig: ports.readConfig,
             writeConfig: ports.writeConfig,
             loadRuntimes: ports.loadRuntimes,

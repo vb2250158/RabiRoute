@@ -12,7 +12,6 @@ export type WebCommandState = Readonly<{
 export type WebCommandContext = Readonly<{
   createRole: () => void;
   openQuickSetup: () => void;
-  addRoute: () => void;
   openManagerConfig: () => void;
   savePage: () => Promise<void>;
   pageSaveState: () => WebCommandState;
@@ -144,6 +143,7 @@ function parseWebCommandContribution(value: unknown): WebCommandContribution | u
   const instanceId = controlledSymbol(value.instanceId);
   const pluginId = controlledSymbol(value.pluginId);
   const handlerId = controlledSymbol(value.handlerId);
+  if (pluginId === "io.rabiroute.manager.route-control" && handlerId === "web.add-route") return undefined;
   const slot = controlledSymbol(value.slot, 80);
   const icon = controlledSymbol(value.icon, 80);
   const label = isRecord(value.label) ? controlledText(value.label.fallback, 80) : "";
@@ -195,9 +195,7 @@ export function webCommandsInSlot(
   return commands.filter(command => {
     if (command.slot !== slot) return false;
     if (currentPath === undefined) return true;
-    // Older Route Control packages did not include their route scope.
-    const legacyRouteControl = command.pluginId === "io.rabiroute.manager.route-control" && command.handlerId === "web.add-route";
-    const root = command.routeRoot ?? (legacyRouteControl ? "/routes" : undefined);
+    const root = command.routeRoot;
     return !root || currentPath === root || currentPath.startsWith(root + "/");
   });
 }

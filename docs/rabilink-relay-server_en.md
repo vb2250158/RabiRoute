@@ -44,6 +44,8 @@ The bundle includes `rollback-rabilink-relay.ps1 -Root <service-directory> -Back
 
 Android Messages reads the signed-in profile from `GET /api/rabilink/mobile/account`. The request uses the application credential in `X-RabiLink-Token`. Relay resolves its owner and returns the account ID, username, nickname, status, and optional 160 × 160 PNG avatar (Base64). `PATCH /api/rabilink/mobile/account/status` uses the same credential to save the account's status. Send `online`, `away`, `busy`, or `do-not-disturb` in the `status` field. Relay returns the account ID and the saved status. The default is Online.
 
+`PATCH /api/rabilink/mobile/account` uses the same application credential to save profile changes. Send the current `accountId` and either or both of `nickname` and `avatar`. An empty nickname restores the username display. The response has the same format as GET. The phone and PC share the avatar and nickname. Relay notifies the account's phones when either client saves a change.
+
 | Endpoint | Purpose |
 | --- | --- |
 | `GET /api/rabilink/mobile/state` | Connection directory, targets and service advertisements; no battery, persona or ASR priority |
@@ -105,7 +107,13 @@ Writes durably record operationId before dispatch through the existing WebGUI HT
 
 ## Tasks, output and service forwarding
 
-Actual Rokid/Lingzhu wire entries remain as transport codecs. `/rokid/rabilink/input` and `/api/rabilink/devices/input` preserve raw bodies and task IDs, leases, destinations and verified identities. Workers must declare taskFormat=opaque-v1; old decoder requests receive 426. PCs interpret text aliases, health metrics, processingPolicy, routeProfileId and record-first before using existing message and health owners. Relay does not invent those fields.
+The Rokid/Lingzhu endpoints `/rokid/rabilink/input` and `/api/rabilink/devices/input` preserve raw bodies and task IDs, leases, destinations and verified identities. Unsupported claim formats return 426. PCs interpret text aliases, health metrics, processingPolicy, routeProfileId and record-first before invoking the existing message and health handlers.
+
+Android persona text chats read the original `eventId` at `GET /rokid/rabilink/tasks/{eventId}`. Relay admission leaves the message in Sending. The PC reports `host_received` after recording the message, and `delivered` requires acceptance by the configured Primary Agent. The optional `chatDeliveryStatus` carries this evidence. While Relay retains the task, retrying the same payload from the same phone and destination with the original `clientMessageId` returns its existing task.
+
+Mobile chat is built in. Configure the Primary Agent for an enabled Route in Message Connectors, then select that Route on the phone and send a text message. The PC delivers it to the Primary Agent and uses the existing mobile reply channel. The RabiLink endpoint card configures the standalone callback and all-day recording.
+
+PCs use `taskFormat=opaque-route-v1` to claim tasks for a specific Route. The task envelope remains `opaque-v1`. The Relay matches mobile chat by the selected PC and Route ID and preserves the raw body. Update the Relay first, then the PC. The existing mobile send interface continues to work.
 
 `/worker/messages`, device messages/cursors/receipts and blobs provide generic output transport. Device received/played/failed states are delivery evidence, not proof of correct Agent processing. PCs choose content, delivery channels and recipients. See [AIUI documentation](../apps/rabilink-aiui/README_en.md) for the complete Agent, Rokid model, TTS/ASR and steering behavior.
 

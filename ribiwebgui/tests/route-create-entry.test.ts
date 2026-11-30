@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { createPinia, setActivePinia } from "pinia";
 import { activate as activateRouteControl } from "../../src/plugins/io.rabiroute.manager.route-control/web/entry";
 import { registerTrustedWebCommand, resolveWebCommandCatalog, webCommandsInSlot } from "../src/pluginCommands";
 import { availableWebContributions } from "../src/pluginContributions";
 import { registerPluginTranslations } from "../src/i18n/translationRegistry";
 import type { WebPluginCatalog } from "../src/pluginCatalogClient";
 
-test("the real route-control package exposes its create command with no routes and releases it with its Web entry", async () => {
+test("the route-control package exposes role creation without a separate Add Route command", async () => {
   const owner = { instanceId: "manager:route-control", pluginId: "io.rabiroute.manager.route-control" };
   const root = new URL("../../src/plugins/io.rabiroute.manager.route-control/", import.meta.url);
   const manifest = JSON.parse(fs.readFileSync(new URL("rabi.plugin.json", root), "utf8"));
@@ -27,32 +26,18 @@ test("the real route-control package exposes its create command with no routes a
   }) });
   try {
     const commands = resolveWebCommandCatalog(availableWebContributions(catalog));
-    const create = webCommandsInSlot(commands, "topbar-primary").find(command => command.handlerId === "web.add-route");
-    assert.ok(create, "Create must remain in the topbar when the route list is empty");
-    assert.equal(create.label, "新增路由");
-    Object.assign(globalThis, { window: Object.assign(new EventTarget(), { location: { pathname: "/", hash: "" }, navigator: { language: "zh-CN" } }) });
-    const { useGatewayStore } = await import("../src/stores/gatewayStore");
-    setActivePinia(createPinia());
-    const store = useGatewayStore();
-    assert.equal(store.gateways.length, 0);
-    await create.execute({
-      createRole() {}, addRoute: () => store.addGatewayAndOpenQuickSetup(), openQuickSetup() {}, openManagerConfig() {},
-      savePage: async () => {}, pageSaveState: () => ({}), notify() {}
-    });
-    assert.equal(store.gateways.length, 1);
-    assert.equal(store.selectedGatewayId, store.gateways[0].id);
-    assert.equal(store.quickSetupDialogOpen, true);
+    assert.equal(contributions.some((item: any) => item.handlerId === "web.add-route"), false);
+    assert.deepEqual(webCommandsInSlot(commands, "topbar-primary", "/routes"), []);
     const addPersona = webCommandsInSlot(commands, "sidebar-footer-primary").find(command => command.handlerId === "web.create-role");
     assert.ok(addPersona);
     assert.equal(addPersona.label, "新建角色");
     let openedPersona = 0;
     await addPersona.execute({
-      createRole: () => { openedPersona++; }, addRoute() { throw new Error("Persona creation must not create a Route"); },
+      createRole: () => { openedPersona++; },
       openQuickSetup() { throw new Error("Persona creation must not open Route quick setup"); }, openManagerConfig() {},
       savePage: async () => {}, pageSaveState: () => ({}), notify() {}
     });
     assert.equal(openedPersona, 1);
-    assert.equal(store.gateways.length, 1);
   } finally { dispose(); }
   assert.deepEqual(resolveWebCommandCatalog(availableWebContributions(catalog)), []);
 });

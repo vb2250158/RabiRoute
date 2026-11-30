@@ -6,7 +6,7 @@ import { readRolloutUserMessages } from "../agentRequests/rolloutReceipt.js";
 import { agentDeliveryPromptHash } from "@rabiroute/host-api/agentRequests/store";
 import { deliveryIdFromPrompt } from "@rabiroute/host-api/shared/deliveryIdentity";
 import type { CodexNativeOperations } from "@rabiroute/host-api/agentAdapters/codexContracts";
-import { CodexDesktopPromptNotSentError, codexDesktopLateStartAccepted, readCodexDesktopThread } from "../codexDesktopBridge.js";
+import { CodexDesktopPromptNotSentError, codexDesktopLateStartAccepted, readCodexDesktopOwnerThread } from "../codexDesktopBridge.js";
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
 import type { EndpointDeliveryReceipt } from "@rabiroute/host-api/agentRequests/endpointDelivery";
 import type { NativeOwnerDelivery, NativeOwnerDeliveryEvidence } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
@@ -23,7 +23,7 @@ export async function recoverEndpointOwnerReceipt(delivery: NativeOwnerDeliveryE
     return { deliveryId: delivery.deliveryId, generation: delivery.generation, endpoint: delivery.target, promptHash: delivery.promptHash, executionOptionsHash: delivery.executionOptionsHash,
       accepted: true, action: "receipt_recovered", transport: "desktop-ipc" };
   }
-  const owner = readCodexDesktopThread(delivery.target.sessionId);
+  const owner = readCodexDesktopOwnerThread(delivery.target.sessionId);
   if (!owner || !owner.rolloutPath) return undefined;
   await assertAuthorized();
   const { withoutLegacyTransportSuffix } = await import("@rabiroute/host-api/shared/deliveryIdentity");
@@ -53,7 +53,7 @@ export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, _opt
   const endpoint = delivery.target;
   const { cwd, model, reasoningEffort, sandbox, codexDeliveryMode } = delivery.executionOptions;
   await assertAuthorized();
-  const thread = readCodexDesktopThread(endpoint.sessionId);
+  const thread = readCodexDesktopOwnerThread(endpoint.sessionId);
   if (!thread || thread.id !== endpoint.sessionId || thread.archived) {
     throw new EndpointDeliveryNotSentError("Exact Codex owner is unavailable.");
   }

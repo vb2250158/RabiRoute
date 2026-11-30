@@ -412,23 +412,33 @@ export class GrokBotClient {
     if (new Set(bots.map(bot => bot.agentId)).size !== bots.length) throw new GrokBotError("GROK_BOT_DUPLICATE_OWNER_ID");
     return { bots, truncated: response.truncated === true };
   }
-  async listSessions(agentId: string, expectedAccountScope?: string): Promise<GrokBotNativeSession[]> {
+  async listSessions(agentId: string, expectedAccountScope?: string, exact?: {
+    bot: GrokBotNativeBot;
+    sessionId: string;
+    defaultMain?: true;
+  }): Promise<GrokBotNativeSession[]> {
     opaque(agentId);
     const scope = expectedAccountScope || (await this.profileStatus()).accountScope;
-    const bots = (await this.listBots(scope)).bots.filter(bot => bot.agentId === agentId);
-    if (bots.length !== 1) throw new GrokBotError("GROK_BOT_SESSION_NOT_FOUND");
-    if (isGrokBotRoom(bots[0])) return [{ agentId, sessionId: "", defaultMain: true, kind: "MAIN" }];
+    const bots = exact ? [exact.bot] : (await this.listBots(scope)).bots.filter(bot => bot.agentId === agentId);
+    if (bots.length !== 1 || bots[0].agentId !== agentId) throw new GrokBotError("GROK_BOT_SESSION_NOT_FOUND");
+    const bot = bots[0];
+    if (isGrokBotRoom(bot)) return [{ agentId, sessionId: "", defaultMain: true, kind: "MAIN" }];
+    if (exact?.defaultMain) {
+      if (bot.harness !== "temporal") return [];
+      await this.readTranscript(agentId, "", { defaultMain: true, accountScope: scope, limit: 1 });
+      return [{ agentId, sessionId: "", defaultMain: true, kind: "MAIN" }];
+    }
     const response = await this.call("ListGrokBotAgentSessions", { agentId }, scope);
     const sessions = response.sessions ?? [];
     if (!Array.isArray(sessions)) throw new GrokBotError("GROK_BOT_RESPONSE_INVALID");
     const listed: GrokBotNativeSession[] = sessions.flatMap(value => {
       const session = record(value);
       if (session.agentId !== agentId) throw new GrokBotError("GROK_BOT_SESSION_OWNER_MISMATCH");
-      if (session.sessionId === "") return [];
+      if (session.sessionId === "" || (exact && session.sessionId !== exact.sessionId)) return [];
       return [{ agentId, sessionId: opaque(session.sessionId), kind: typeof session.kind === "string" || typeof session.kind === "number" ? session.kind : undefined,
         createdAtMs: int64(session.createdAtMs), updatedAtMs: int64(session.updatedAtMs), lastActivityAtMs: int64(session.lastActivityAtMs) }];
     });
-    if (bots[0].harness === "temporal") {
+    if (!exact && bot.harness === "temporal") {
       // Temporal's existing main transcript uses the native empty address. The
       // canonical marker is emitted only after owner roster and transcript proof.
       await this.readTranscript(agentId, "", { defaultMain: true, accountScope: scope, limit: 1 });
@@ -514,7 +524,9 @@ export class GrokBotClient {
     }
     const nativeAgentId = target.agentId, nativeSession = roomAlias ? "" : sessionId;
     const nativeMain = roomAlias ? true : input.defaultMain;
-    const sessions = await this.listSessions(nativeAgentId, account.accountScope);
+    const sessions = await this.listSessions(nativeAgentId, account.accountScope, {
+      bot: target, sessionId: nativeSession, ...(nativeMain ? { defaultMain: true } : {})
+    });
     if (!sessions.some(session => session.sessionId === nativeSession && session.defaultMain === nativeMain)) throw new GrokBotError("GROK_BOT_SESSION_NOT_FOUND");
     let response: Record<string, unknown>;
     try {

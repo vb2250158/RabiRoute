@@ -5,7 +5,8 @@ export function normalizeRabiLinkTaskInput(envelope: Record<string, unknown>): R
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('RABILINK_INPUT_OBJECT_REQUIRED');
   const input = raw as Record<string, unknown>;
   const string = (value: unknown) => typeof value === 'string' ? value.trim() : '';
-  const portable = envelope.ingressPath === '/api/rabilink/devices/input';
+  const questionAnswer = envelope.ingressPath === '/api/rabilink/devices/question-answer';
+  const portable = envelope.ingressPath === '/api/rabilink/devices/input' || questionAnswer;
   const rokid = ['/rokid/rabilink/input', '/api/rokid/rabilink/input'].includes(String(envelope.ingressPath));
   const health = input.health && typeof input.health === 'object' && !Array.isArray(input.health) ? input.health as Record<string, unknown> : null;
   const hasHealth = health && Array.isArray(health.samples) && health.samples.length > 0;
@@ -17,7 +18,7 @@ export function normalizeRabiLinkTaskInput(envelope: Record<string, unknown>): R
   const lastValue = last && typeof last === 'object' ? last as Record<string, unknown> : {};
   const connection = envelope.source && typeof envelope.source === 'object' ? envelope.source as Record<string, unknown> : {};
   const bindingId = string(connection.connectionDeviceId);
-  const text = [input.text, input.message, input.query, input.prompt, input.input, input.question, input.content, nested.text, nested.message, last, lastValue.content, lastValue.text, lastValue.message].map(string).find(Boolean)
+  const text = (questionAnswer ? string(input.answerText) : [input.text, input.message, input.query, input.prompt, input.input, input.question, input.content, nested.text, nested.message, last, lastValue.content, lastValue.text, lastValue.message].map(string).find(Boolean))
     || (hasHealth ? 'Wearable health observation' : '');
   if (!text) throw new Error('RABILINK_INPUT_TEXT_REQUIRED');
   return {

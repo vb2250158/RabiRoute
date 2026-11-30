@@ -105,11 +105,19 @@ export function createDeviceAgentOwner(options: DeviceAgentOwnerOptions) {
     const row = agent?.deliveries.find(row => row.deliveryId === deliveryId);
     return row ? receipt(row) : null;
   }
-  function sessions(scope: string) { return readableEntries(resource.read(scope)).flatMap(([agentId,agent]) => agent.session ? [{agentId,sessionId:agent.session.sessionId,name:agent.session.name,loaded:live(agent.session),ownerEpoch:agent.session.ownerEpoch,updatedAt:new Date(agent.session.expiresAt-DEVICE_AGENT_LIMITS.leaseMs).toISOString()}] : []); }
+  const sessionSummary = (agentId: string, session: Session) => ({agentId,sessionId:session.sessionId,name:session.name,loaded:live(session),
+    ownerEpoch:session.ownerEpoch,updatedAt:new Date(session.expiresAt-DEVICE_AGENT_LIMITS.leaseMs).toISOString()});
+  function sessions(scope: string) {
+    return readableEntries(resource.read(scope)).flatMap(([agentId,agent]) => agent.session ? [sessionSummary(agentId,agent.session)] : []);
+  }
+  function readSessionSummary(scope: string, agentId: string, sessionId: string) {
+    const session = readableAgent(resource.read(scope),agentId)?.session;
+    return session?.sessionId===sessionId ? sessionSummary(agentId,session) : undefined;
+  }
   function readSession(scope: string, agentId: string, sessionId: string) {
     const stored=resource.read(scope), agent=readableAgent(stored,agentId);
     if(agent?.session?.sessionId!==sessionId) return null;
-    return {...sessions(scope).find(row=>row.agentId===agentId),deliveries:agent.deliveries.filter(row=>row.sessionId===sessionId).map(row=>({...receipt(row),envelope:structuredClone(row.envelope),prompt:row.prompt}))};
+    return {...sessionSummary(agentId,agent.session),deliveries:agent.deliveries.filter(row=>row.sessionId===sessionId).map(row=>({...receipt(row),envelope:structuredClone(row.envelope),prompt:row.prompt}))};
   }
   async function enqueueRecord(scope: string, agentId: string, envelope: RabiDeliveryEnvelope, prompt: string, fingerprint: string,
     assertAuthority: () => Promise<void>, prepared?: PreparedTransport, assertWrite?:()=>void, onWrite?:()=>void) {
@@ -178,7 +186,7 @@ export function createDeviceAgentOwner(options: DeviceAgentOwnerOptions) {
       await waitChange(scope,remaining,signal);
     }
   }
-  return { storageDiagnostics: (scope: string) => recordIssues(resource.read(scope)), agents, sessions, readSession, enqueue, enqueuePrepared, readPreparedReceipt, readDelivery, waitReceipt,
+  return { storageDiagnostics: (scope: string) => recordIssues(resource.read(scope)), agents, sessions, readSessionSummary, readSession, enqueue, enqueuePrepared, readPreparedReceipt, readDelivery, waitReceipt,
     async prepare(request: http.IncomingMessage, action: DeviceAgentAction, requestedAgentId?: string, signal?: AbortSignal) {
       options.assertCurrent?.(); signal?.throwIfAborted();
       if (options.connectionContextAvailable?.() === false) throw failure('DEVICE_AGENT_CONTEXT_UNAVAILABLE',503);

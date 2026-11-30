@@ -59,7 +59,7 @@ export class PluginPackageLoader {
   constructor(private readonly options: PluginPackageLoadingOptions = {}) {
     this.#maxConcurrency = limit(options.maxConcurrency, 2, 1, 16);
     this.#maxQueue = limit(options.maxQueue, 32, 0, 1024);
-    this.#timeoutMs = limit(options.timeoutMs, getTimeoutMs("plugin.packageLoad", 30000), 1, 2147483647);
+    this.#timeoutMs = limit(options.timeoutMs, getTimeoutMs("plugin.packageLoad", 60000), 1, 2147483647);
     this.#cleanupTimeoutMs = limit(options.cleanupTimeoutMs, getTimeoutMs("plugin.packageCleanup", 5000), 1, 2147483647);
   }
 

@@ -1,6 +1,21 @@
+import { setImmediate as yieldImmediate } from "node:timers/promises";
 import { createImplementation as createEgress, hostModules as egressModules } from "./egress-runtime.mjs";
 import { definePlugin, ownMessageEndpointEgress, ownMessageEndpointScan } from "@rabiroute/plugin-sdk";
 import { createImplementation, hostModules } from "./manager-runtime.mjs";
+
+async function collectApiOperations(operations, signal) {
+  const results = [];
+  await yieldImmediate(undefined, { signal });
+  const sliceMs = 8;
+  let nextYield = performance.now() + sliceMs;
+  for (const operation of operations) {
+    results.push(operation);
+    if (performance.now() < nextYield) continue;
+    await yieldImmediate(undefined, { signal });
+    nextYield = performance.now() + sliceMs;
+  }
+  return results;
+}
 
 export const activate = definePlugin({ async activate(context) {
   const host = context.services.require("host.message-endpoints@4");
@@ -135,6 +150,7 @@ export const activate = definePlugin({ async activate(context) {
   })();
   context.effects.adopt(dispose, "release exact NapCat endpoint resources");
   context.effects.add(async () => {
+    const signal = context.lifecycle.signal;
     const operations = implementation.createNapcatControlOperations({
       assertCurrent: assertAccepting,
       repairAll: () => run(owner.repair),
@@ -196,7 +212,8 @@ export const activate = definePlugin({ async activate(context) {
     const egressContext = { ...apiContext, submitAgentSendVariant: host.manager.submitAgentSendVariant };
     const nativeContext = { ...apiContext, resolveQuickRequest: (selection, eventRef, signal) =>
       implementation.readNapcatQuickRequestContext(host.manager.protectedResourceObjects, selection, eventRef, selection.assertCurrent, signal) };
-    const nativeOperations = implementation.createNapcatApiOperations(nativeContext, implementation.createNapcatApiDescriptors(manifest));
+    const nativeOperations = await collectApiOperations(
+      implementation.iterateNapcatApiOperations(nativeContext, implementation.createNapcatApiDescriptors(manifest)), signal);
     const nativeByAction = new Map(nativeOperations.map(operation => [operation.contract.operationId, operation]));
     const specific = [
       ...sourceFileOperations, ...artifactOperations,
@@ -216,6 +233,9 @@ export const activate = definePlugin({ async activate(context) {
         } })
     ];
     const specificNames = new Set(specific.flatMap(operation => [operation.contract.operationId, ...(operation.contract.aliases ?? [])]));
+    const webuiReads = await collectApiOperations(implementation.iterateNapcatWebuiApiOperations({
+      ...apiContext, openWebuiSession: (selection, requestSignal) => implementation.openNapcatWebuiApiSession(controlContext, selection, requestSignal)
+    }), signal);
     reactive = implementation.createNapcatWebuiReactiveOwner(managementContext);
     const protocolOperations = [
       ...nativeOperations.filter(operation => ![operation.contract.operationId, ...(operation.contract.aliases ?? [])].some(name => specificNames.has(name))), ...specific,
@@ -224,11 +244,9 @@ export const activate = definePlugin({ async activate(context) {
       implementation.createNapcatWebuiManagementReceiptOperation(managementContext),
       ...implementation.createNapcatWebuiExtendedOperations(managementContext),
       ...implementation.createNapcatWebuiFileOperations(managementContext),
-      ...implementation.createNapcatWebuiAuthOperations(managementContext), ...reactive.operations,
-      ...implementation.createNapcatWebuiApiOperations({ ...apiContext,
-        openWebuiSession: (selection, signal) => implementation.openNapcatWebuiApiSession(controlContext, selection, signal) })
+      ...implementation.createNapcatWebuiAuthOperations(managementContext), ...reactive.operations, ...webuiReads
     ];
-    registration = await host.operations.registerOperationsAsync(context.identity.instanceId, [...operations, ...qqOperations, ...protocolOperations], context.lifecycle.signal);
+    registration = await host.operations.registerOperationsAsync(context.identity.instanceId, [...operations, ...qqOperations, ...protocolOperations], signal);
     return dispose;
   }, "prepare NapCat endpoint API operations");
   context.publication.add({

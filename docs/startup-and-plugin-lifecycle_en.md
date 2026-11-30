@@ -2,7 +2,7 @@
 
 [简体中文](startup-and-plugin-lifecycle.md)
 
-An interactive double-click starts the RabiRoute brand window asynchronously alongside installation checks and the original Host startup. It reports real stages without a fixed display duration or invented percentage. It closes when the service is available. Closing the window or choosing “Continue in background” hides the presentation while the original Host continues. Command queries, background autostart and elevated scheduled tasks do not open another startup window.
+Double-clicking RabiRoute opens a centered, borderless splash screen. Light fills the logo as startup progresses, with a short message for the current stage. Once the Host reports readiness, the light finishes filling the logo and the splash closes automatically. The launcher controls when the splash closes during startup. If an error appears, you can dismiss it. Command queries, background autostart and elevated scheduled tasks keep their windowless launch paths.
 
 Window creation and its first paint are presentation work and do not gate Host startup, including launches explicitly hidden by the caller.
 
@@ -47,6 +47,8 @@ Do not register services after cancellation. Late resources still belong to the 
 
 Kernel `.switch()` retains its default completion semantics. Manager uses `initialization: "background"` for optional initialization. `settle(instanceId?)` joins existing work and `pendingRetirements()` reports actual resource owners. Initialization and cleanup run outside the global mutation queue; publication and rollback retain the original transaction.
 
+Plugin package loading, Kernel activation and initialization steps default to 60 seconds. To register an API batch, Manager captures the definitions, compiles each operation while yielding to the event loop, then validates the new routes and publishes the batch atomically. Cancellation or failed validation preserves the existing API catalog.
+
 ## Independent Web module initialization and retirement
 
 The Web shell explicitly submits catalog intent with `refreshWebPluginModules({ initialization: "background" })`; the default call still awaits its module work. Each module initializes or retires independently. A pending activation, rejection or slow cleanup does not hold unrelated modules or later catalog reads. Registered healthy pages remain navigable, while a target still missing its renderer shows its actual initialization state.
@@ -85,6 +87,6 @@ Startup follows the existing `desktop settings.webTheme` selection. A theme adds
 
 Use the existing `{"contributions": [...]}` resource wrapper. Both `entries.manager` and `entries.desktop` can declare `execution: "declarative"` and reference this file. A theme selectable in the Web UI also registers matching `themeId` and `webResourceId` through the original Web `api.registerTheme`. The launcher does not execute that Web code.
 
-ICO frames and durations provide custom frame animation. Without frames, `none`, `breathe` and `orbit` provide built-in presentation. System animation preferences retain a static image. The native window displays the brand first, preloads theme icons asynchronously and reuses in-memory handles. Closing, replacing a theme and exiting release the original resources.
+Themes can supply ICO logos and frame durations. The light follows the shape of the current logo. Existing `orbit` and `breathe` settings both use the fill effect, with a slower and faster pulse respectively. Choose `none` or turn off system animations to show each stage as a still image. The launcher shows the brand logo first, preloads theme frames asynchronously and releases them when the window closes or the theme changes.
 
 After settings, membership or package changes, Manager rebuilds `data/desktop/startup-theme.json` and the current SHA icon cache. Cold startup reads only this local presentation. Disabled, removed or unavailable themes use the brand without delaying Host startup. Unreferenced derived icons are cleaned; authoritative configuration and original plugin resources are retained.

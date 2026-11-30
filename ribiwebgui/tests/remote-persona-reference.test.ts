@@ -291,11 +291,13 @@ test("an offline saved PC remains the owner and is not queried as a local person
 
 test("local and remote persona editors share all tabs and write to the explicit source PC", () => {
   const page = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/pages/PersonaTemplatePage.vue", import.meta.url), "utf8");
+  const identityWorkspace = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/RoleIdentityWorkspace.vue", import.meta.url), "utf8");
   const store = fs.readFileSync(new URL("../src/stores/roleStore.ts", import.meta.url), "utf8");
   assert.match(page, /providePersonaService/);
   assert.doesNotMatch(page, /v-if="!isRemotePersona"|hasPersona && !isRemotePersona|远端角色配置为只读/);
   assert.match(page, /createPersonaAvatarClient\(personaService.fetch\)/);
-  assert.match(page, /createPersonaVoiceIdentityClient\(personaService.fetch\)/);
+  assert.match(identityWorkspace, /providePersonaService\(props.sourceDeviceId\)/);
+  assert.match(identityWorkspace, /createPersonaVoiceIdentityClient\(personaService.fetch\)/);
   assert.match(store, /mutateRole<RoleDetail>\(id, "configuration",[\s\S]*?source\)/);
   assert.match(store, /remotePersonaServicePath\(sourceDeviceId.value/);
 });

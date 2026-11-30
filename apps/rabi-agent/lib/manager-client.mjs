@@ -245,7 +245,7 @@ function buildManagerClient({ managerUrl, credential, agentType, sessionId, conf
     ? createEndpointSession({ config: config || { managerUrl, nodeCredential: credential }, configPath, fetchImpl, discover, timeoutMs: Math.min(timeoutMs, 5000), timeoutSettings: timeouts })
     : null);
   if (localHost) {
-    if (!endpointSession || credential || agentType || sessionId || config || discover) throw new Error("Local Host transport requires an explicit Host endpoint session without remote credentials.");
+    if (!endpointSession || credential || config || discover) throw new Error("Local Host transport requires an explicit Host endpoint session without remote credentials.");
   } else if (!credential) throw new Error("An enrolled computer credential is required.");
   const completeIdentity = typeof agentType === "string" && agentType.trim() && typeof sessionId === "string" && sessionId.trim();
   if (completeIdentity && /[\x00-\x1f\x7f]/.test(agentType + sessionId)) throw new Error("Caller metadata must contain valid HTTP header text.");
@@ -307,10 +307,10 @@ function buildManagerClient({ managerUrl, credential, agentType, sessionId, conf
     if (!validApiHttpMethod(method)) throw new Error("Invalid Manager HTTP method.");
     const url = relativeTarget(requestOrigin, target);
     if (!nativeBinding && localHost && (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))) throw new Error("Local Host transport requires HTTP loopback.");
-    const outgoing = localHost || nativeBinding ? { accept: "application/json" } : {
-      authorization: `Bearer ${credential}`,
-      ...(agentType ? { "x-rabiroute-agent-type": agentType, "x-rabiroute-session-id": sessionId } : {}),
-      accept: "application/json"
+    const outgoing = {
+      accept: "application/json",
+      ...(!localHost && !nativeBinding ? { authorization: `Bearer ${credential}` } : {}),
+      ...(!nativeBinding && agentType ? { "x-rabiroute-agent-type": agentType, "x-rabiroute-session-id": sessionId } : {})
     };
     Object.assign(outgoing, callerHeaders(headers));
     if (nativeBinding && nativeCredentials) Object.assign(outgoing, nativeCredentials);

@@ -2,15 +2,16 @@ import { createAiuiAssistantRuntime } from './sdk/aiui-runtime.js';
 import { createVoiceIdleTimer, createVoiceInteraction } from './sdk/voice-interaction.js';
 import { snapshotRecentSpeech } from './sdk/speech-observation.js';
 import { createPhoneCapture } from './capture.js';
-import { createStreamingRecognition, matchWakeWord } from './asr-stream.js';
+import { createStreamingRecognition, matchWakeWord, newRequestId } from './asr-stream.js';
 import { createLocalWakeRecognition } from './wake-stream.js';
 import { createLocalAsrAvailabilityRefresh } from './local-asr-availability.js';
+import { createCanvasCard, drawCanvas } from './canvas-card.js';
 
 const ui = Object.fromEntries([...document.querySelectorAll('[id]')].map(node => [node.id, node]));
 const native = globalThis.RabiMobile;
 let enabled = native.voiceEnabled();
 let muted = false;
-let keywordWake = native.keywordWake?.() === true;
+let canReceive = true;
 let transcriptionStatus = native.transcriptionStatus?.() ?? '';
 let pendingSwitch;
 let capturing = false;
@@ -21,10 +22,21 @@ let visible = true;
 let running = false;
 let profile = null;
 let connection = null;
+let connected = false;
+let capabilities = {};
+let historyLoaded = false;
+let loadingHistory = false;
+let hasMoreHistory = false;
+let pendingText;
+let sendingText = false;
+let clearingContext = false;
+let conversationBusy = false;
 let generation = 0;
 let refreshSerial = 0;
+let sharedConversationPoll;
 const submitted = new Map();
 let messages = [];
+let activeCanvas = null;
 const pending = new Map();
 const rows = new Map();
 let playingCue = null;
@@ -41,22 +53,26 @@ const label = { MOBILE_COMPUTER_REQUIRED: '请返回消息页，选择一台已�
   MOBILE_STREAM_SAMPLE_RATE_UNAVAILABLE: '此设备无法以 16 kHz 采集。',
   MOBILE_MODEL_CHANGED: '模型选择已更改，请重新开始实时语音。',
   MOBILE_AUDIO_RESPONSE_INVALID: '电脑返回的播报音频无法播放。',
-  MOBILE_WAKE_UNAVAILABLE: '手机暂时无法检测唤醒词。请刷新连接或开启电脑转写。',
-  MOBILE_WAKE_ENGINE_FAILED: '手机唤醒模型启动失败。请重新开启关键词监听。',
-  MOBILE_WAKE_BACKLOG: '手机唤醒处理延迟，请重新开启关键词监听。',
+  MOBILE_WAKE_UNAVAILABLE: '关键词监听暂不可用。可手动开始实时语音，或刷新连接重试。',
+  MOBILE_WAKE_ENGINE_FAILED: '手机唤醒模型启动失败。请刷新连接重试。',
+  MOBILE_WAKE_BACKLOG: '手机唤醒识别延迟。请刷新连接重试。',
   ASSISTANT_VOICE_DISABLED: '所选电脑的语音助手已关闭。',
   ASSISTANT_CONTEXT_CHANGED: '电脑端已切换对话，请刷新连接。',
+  ASSISTANT_CONTEXT_BUSY: '助手正在处理消息，稍后可以清除上下文。',
+  ASSISTANT_CANVAS_CHANGED: '画布已更新，请查看当前图形。',
   MOBILE_REPLY_TIMEOUT: '这条消息仍在处理中。请稍后刷新查看结果。',
   NotAllowedError: '请允许麦克风权限，再点击开始实时语音。',
   NotReadableError: '系统暂时无法使用麦克风。' };
 
+const abortReason = signal => signal.reason ?? new DOMException('Request aborted', 'AbortError');
+
 function request(operation, body = {}, signal) {
-  if (signal?.aborted) return Promise.reject(signal.reason);
+  if (signal?.aborted) return Promise.reject(abortReason(signal));
   return new Promise((resolve, reject) => {
-    const id = crypto.randomUUID();
+    const id = newRequestId();
     const stop = () => {
       pending.delete(id);
-      reject(signal.reason);
+      reject(abortReason(signal));
     };
     signal?.addEventListener('abort', stop, { once: true });
     pending.set(id, (ok, text) => {
@@ -81,8 +97,8 @@ const localAsrRefresh = createLocalAsrAvailabilityRefresh({
     if (!visible || !enabled || sessionId !== connection || !profile?.mobileAudio) return;
     const { passiveAsrStatus, ...current } = profile.mobileAudio;
     profile = { ...profile, mobileAudio:{ ...current,
-      ...(audio?.passiveModel ? { passiveModel:audio.passiveModel, dictionary:audio.dictionary,
-        wakeAliases:audio.wakeAliases } : {}) } };
+      ...(audio ?? {}) } };
+    ensureWake();
     renderControls();
   },
 });
@@ -134,7 +150,7 @@ function selectedModel(kind) {
 }
 let pcmObservation;
 function observePcm(handlers) {
-  const id = crypto.randomUUID();
+  const id = newRequestId();
   if (!native.observePcm(id)) throw new Error('MOBILE_MICROPHONE_IN_USE');
   pcmObservation = { id, ...handlers };
   return { close() {
@@ -194,13 +210,13 @@ const tts = {
     const operation = profile.ttsOperation;
     const body = operation === 'assistant-tts'
       ? { sessionId: connection, responseId, input: text }
-      : { model: profile.ttsModel, voice: profile.personaId, input: text, sessionId: 'mobile.' + crypto.randomUUID(),
+      : { model: profile.ttsModel, voice: profile.personaId, input: text, sessionId: 'mobile.' + newRequestId(),
         ...(profile.ttsDeviceId == null ? {} : {computeDeviceId:profile.ttsDeviceId}),
         ...(profile.ttsOverride ? {machine:profile.ttsOverride.machine, selectedModel:profile.ttsOverride.model} : {}),
         ...(typeof expression.instructions === 'string' ? { instructions: expression.instructions } : {}),
         ...(typeof expression.speed === 'number' ? { speed: expression.speed } : {}) };
     const audioBytes = await request(operation, body, signal);
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw abortReason(signal);
     const blob = new Blob([Uint8Array.from(atob(audioBytes), char => char.charCodeAt(0))], { type: 'audio/wav' });
     const source = URL.createObjectURL(blob);
     const audio = new Audio(source);
@@ -252,6 +268,7 @@ const voice = createVoiceInteraction({
         if (previous) drawReply(previous);
         if (status.type === 'error' && running) report(status.error);
       }
+      renderPlaybackControl();
     }
     if (event.type === 'transcript') {
       ui.transcript.textContent = event.text;
@@ -306,29 +323,51 @@ function wakePolicy() {
     aliases:profile?.mobileAudio?.wakeAliases ?? [], kws:edgeWakeConfig(profile) };
 }
 
+function renderPlaybackControl() {
+  ui.interrupt.hidden = !running || !voice.getState().playback.active;
+}
+
+function renderVoiceHint() {
+  ui.empty.textContent = wakeArmed ? '说出唤醒词，或点击「开始实时语音」。' : '点击「开始实时语音」，说完会自动发送。';
+  ui.empty.hidden = !enabled || !profile || running || !canReceive || rows.size > 0;
+}
+
 function renderControls() {
   ui.enabled.checked = pendingSwitch ?? enabled;
   ui.enabled.disabled = pendingSwitch !== undefined;
-  ui.start.disabled = !enabled || !visible || !profile;
+  ui.start.disabled = !enabled || !visible || !profile || !canReceive;
   ui.start.textContent = running ? '结束实时语音' : '开始实时语音';
-  ui.mute.disabled = !running;
+  ui.mute.disabled = !visible || !profile;
   ui.mute.textContent = muted ? '恢复播报' : '播报静音';
-  ui.wake.checked = keywordWake;
-  ui.wake.disabled = !visible || running;
-  ui.aliases.hidden = !keywordWake;
+  renderPlaybackControl();
+  renderVoiceHint();
+  ui.aliases.hidden = !enabled || !profile || running;
   const aliases = Array.isArray(profile?.mobileAudio?.wakeAliases) ? profile.mobileAudio.wakeAliases : [];
   const local = edgeWakeConfig(profile);
   ui.aliases.textContent = profile?.mobileAudio?.passiveAsrStatus === 'checking' && !local
     ? '正在检查电脑的本机语音识别…' : aliases.length === 0 ? '请在电脑上的人格设置中添加唤醒词。' : wakeAvailable(profile)
-    ? `${local ? '手机检测' : '电脑转写'} · ${aliases.join('、')}`
-    : '当前没有可用的关键词识别。';
+    ? `唤醒词：${aliases.join('、')}`
+    : '关键词识别暂不可用，可以手动开始实时语音。';
   ui.background.textContent = enabled ? (transcriptionStatus || '正在准备后台转写') : '';
   ui.waveform.hidden = !running || streaming(profile) && !fallback;
   if (!running) ui.playing.hidden = true;
+  renderConversationControls();
+}
+
+function renderConversationControls() {
+  ui.composer.hidden = capabilities.mobileTextSubmit !== true;
+  ui.messageText.disabled = sendingText || clearingContext || Boolean(pendingText);
+  ui.sendText.disabled = !connected || sendingText || clearingContext || (!pendingText && !ui.messageText.value.trim());
+  ui.sendText.textContent = pendingText && !sendingText ? '核对并重试' : sendingText ? '发送中' : '发送';
+  ui.clearContext.hidden = capabilities.contextManagement !== true;
+  ui.clearContext.disabled = !connected || clearingContext || conversationBusy || submitted.size > 0 || sendingText;
+  ui.confirmClear.disabled = ui.clearContext.disabled;
+  ui.older.hidden = capabilities.messageHistory !== true || !hasMoreHistory || !messages.length;
+  ui.older.disabled = !connected || loadingHistory;
 }
 
 const idle = createVoiceIdleTimer({
-  isEligible: () => wakeArmed && running,
+  isEligible: () => running,
   isBusy() {
     const { inputPending, playback } = voice.getState();
     return submitted.size > 0 || inputPending || playback.active;
@@ -347,7 +386,11 @@ function enterRealtime() {
 }
 
 function returnToWake() {
-  if (!wakeArmed) { stopVoice(); return; }
+  if (!wakeAvailable(profile) || !enabled || !visible || !canReceive || !native.microphoneAvailable()) {
+    stopVoice();
+    return;
+  }
+  wakeArmed = true;
   idle.clear();
   running = false;
   generation++;
@@ -378,7 +421,7 @@ function stopVoice() {
 }
 
 function drawReply(id) {
-  const node = rows.get(id)?.lastChild;
+  const node = rows.get(id)?.children[1];
   if (!node) return;
   const text = messages.find(message => message.id === id)?.text || '';
   if (playingCue?.responseId !== id || !playingCue.segment) {
@@ -393,12 +436,65 @@ function drawReply(id) {
   node.replaceChildren(text.slice(0, start), highlighted, text.slice(until));
 }
 
+function enlargeCanvas(drawing) {
+  ui.canvasZoomTitle.textContent = drawing.title || '图形';
+  drawCanvas(ui.canvasZoomDrawing, drawing);
+  if (!ui.canvasZoom.open) ui.canvasZoom.showModal();
+}
+
+async function closeActiveCanvas(button, sessionId, revision) {
+  button.disabled = true;
+  try {
+    const canvas = await request('close-canvas', { sessionId, revision });
+    if (visible && connection === sessionId) renderMessages({ messages, canvas });
+  } catch (error) {
+    if (!visible || connection !== sessionId) return;
+    if (error?.message === 'ASSISTANT_CANVAS_CHANGED') {
+      try {
+        const latest = await request('messages');
+        if (visible && connection === sessionId && latest.sessionId === sessionId) renderMessages(latest);
+      } catch (refreshError) {
+        if (visible && connection === sessionId) report(refreshError);
+      }
+    } else {
+      report(error);
+    }
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderActiveCanvas(canvas) {
+  if (canvas === undefined || (canvas && canvas.revision < (activeCanvas?.revision ?? -1))) return;
+  activeCanvas = canvas;
+  const show = canvas?.visible && canvas.persistent && canvas.document;
+  ui.activeCanvas.hidden = !show;
+  if (!show) {
+    if (ui.activeCanvas.firstElementChild) ui.activeCanvas.replaceChildren();
+  } else if (ui.activeCanvas.firstElementChild?.dataset.revision !== String(canvas.revision)) {
+    const sessionId = connection;
+    ui.activeCanvas.replaceChildren(createCanvasCard(canvas, {
+      enlarge: enlargeCanvas, close: button => closeActiveCanvas(button, sessionId, canvas.revision),
+    }));
+  }
+}
+
 function renderMessages(payload) {
-  messages = Array.isArray(payload) ? payload : payload?.messages ?? [];
+  const latest = Array.isArray(payload) ? payload : payload?.messages ?? [];
+  if (historyLoaded && latest.length) {
+    messages = [...new Map([...messages, ...latest].map(message => [message.id, message])).values()];
+  } else {
+    messages = latest;
+  }
+  if (!historyLoaded && typeof payload?.hasMore === 'boolean') hasMoreHistory = payload.hasMore;
+  if (payload?.activity) {
+    conversationBusy = ['thinking', 'responding', 'searching', 'executing-tool', 'finishing'].includes(payload.activity.status);
+  }
   const scrollToLatest = ui.messages.scrollHeight - ui.messages.scrollTop - ui.messages.clientHeight < 90;
+  renderActiveCanvas(payload?.canvas);
   const seen = new Set();
   for (const message of messages) {
-    if (!message.id || !message.text || message.notice) continue;
+    if (!message.id || (!message.text && !message.canvas?.document) || message.notice) continue;
     seen.add(message.id);
     let item = rows.get(message.id);
     if (!item) {
@@ -410,10 +506,44 @@ function renderMessages(payload) {
     }
     item.firstChild.textContent = message.role === 'user' ? '我' : profile?.personaLabel || '语音助手';
     drawReply(message.id);
+    item.children[1].hidden = !message.text;
+    const pinnedHere = !ui.activeCanvas.hidden && activeCanvas?.responseId === message.id;
+    const showCanvas = message.role === 'assistant' && message.canvas?.document && !pinnedHere;
+    const card = item.children[2];
+    if (showCanvas && card?.dataset.revision !== String(message.canvas.revision)) {
+      card?.remove();
+      item.append(createCanvasCard(message.canvas, { enlarge: enlargeCanvas }));
+    } else if (!showCanvas) card?.remove();
+    item.classList.toggle('has-canvas', Boolean(showCanvas));
   }
   for (const [id, row] of rows) if (!seen.has(id)) { row.remove(); rows.delete(id); }
   if (scrollToLatest) ui.messages.scrollTop = ui.messages.scrollHeight;
-  ui.empty.hidden = rows.size > 0;
+  renderVoiceHint();
+  renderConversationControls();
+}
+
+async function loadEarlierMessages() {
+  const session = connection;
+  const before = messages[0]?.id;
+  if (!session || !before || loadingHistory) return;
+  loadingHistory = true;
+  renderConversationControls();
+  try {
+    const page = await request('history', { before });
+    if (!visible || connection !== session || page.sessionId !== session) return;
+    const ids = new Set(messages.map(message => message.id));
+    const top = ui.messages.scrollTop, height = ui.messages.scrollHeight;
+    historyLoaded = true;
+    hasMoreHistory = page.hasMore;
+    messages = [...page.messages.filter(message => !ids.has(message.id)), ...messages];
+    renderMessages(messages);
+    ui.messages.scrollTop = top + ui.messages.scrollHeight - height;
+  } catch (error) {
+    if (visible && connection === session) report(error);
+  } finally {
+    loadingHistory = false;
+    renderConversationControls();
+  }
 }
 
 async function refresh() {
@@ -425,8 +555,21 @@ async function refresh() {
   try {
     const state = await request('state');
     if (serial !== refreshSerial || !visible) return;
+    const changedSession = connection !== state.sessionId;
     connection = state.sessionId;
+    connected = Boolean(connection);
+    capabilities = state.capabilities ?? {};
+    conversationBusy = state.context?.busy === true;
     profile = mobileVoiceProfile(state);
+    if (changedSession) {
+      if (capturing) stopVoice();
+      if (ui.canvasZoom.open) ui.canvasZoom.close();
+      if (ui.clearDialog.open) ui.clearDialog.close();
+      pendingText = undefined;
+      historyLoaded = false;
+      hasMoreHistory = false;
+      renderMessages({ messages: [], canvas: null });
+    }
     syncLocalAsrRefresh();
     ui.source.textContent = profile ? [profile.personaLabel, streaming(profile) ? '流式识别' : '整句识别', '手机播放'].filter(Boolean).join(' · ') : 'RabiLink';
     if (!profile) {
@@ -439,12 +582,23 @@ async function refresh() {
     }
     phase(enabled ? profile ? '可以开始实时语音' : '等待电脑配置' : '语音已关闭');
     ensureWake();
-    const result = await request('messages');
-    if (serial === refreshSerial && visible) renderMessages(result);
+    try {
+      const result = await request('messages');
+      if (serial === refreshSerial && visible) {
+        if (result.sessionId && result.sessionId !== connection) throw new Error('ASSISTANT_CONTEXT_CHANGED');
+        renderMessages(Array.isArray(result) ? { messages: result, canvas: state.canvas }
+          : { ...result, canvas: result.canvas ?? state.canvas });
+        scheduleSharedConversationPoll();
+      }
+    } catch (error) {
+      if (serial === refreshSerial && visible) report(error);
+    }
   } catch (error) {
     if (serial !== refreshSerial || !visible) return;
     profile = null;
+    connected = false;
     localAsrRefresh.stop();
+    if (capturing) stopVoice();
     phase('未连接');
     report(error);
   } finally {
@@ -472,7 +626,27 @@ function appendSpeechText(turn, text, boundaries) {
 }
 
 let reading = false;
-// The current Manager only publishes a request/reply read endpoint. Read only during locally submitted work.
+function scheduleSharedConversationPoll() {
+  if (!visible || !connected || capabilities.mobileTextSubmit !== true || sharedConversationPoll) return;
+  sharedConversationPoll = setTimeout(async () => {
+    sharedConversationPoll = undefined;
+    const session = connection, serial = refreshSerial;
+    if (!visible || !session) return;
+    try {
+      if (reading || ui.refresh.disabled || clearingContext) return;
+      const payload = await request('messages');
+      if (!visible || connection !== session || refreshSerial !== serial || reading || clearingContext) return;
+      if (payload.sessionId && payload.sessionId !== session) await refresh();
+      else renderMessages(payload);
+    } catch {
+      // Keep the last shared history visible while the paired computer reconnects.
+    } finally {
+      scheduleSharedConversationPoll();
+    }
+  }, 3000);
+}
+
+// Locally submitted work is read more frequently to keep subtitles and playback in sync.
 async function readOutstandingTurns() {
   if (reading || !visible) return;
   reading = true;
@@ -516,6 +690,11 @@ async function readOutstandingTurns() {
       for (const [id, turn] of submitted) {
         const row = messages.find(item => item.id === 'reply-' + id);
         const input = messages.find(item => item.id === id);
+        if ((row || input) && pendingText?.requestId === id) {
+          pendingText = undefined;
+          ui.messageText.value = '';
+          renderConversationControls();
+        }
         if (!row && !input && turn.uncertain) {
           if (Date.now() - turn.at > 12000) submitted.delete(id);
           continue;
@@ -560,32 +739,85 @@ async function readOutstandingTurns() {
   } finally {
     reading = false;
     ui.tool.hidden = true;
+    renderConversationControls();
   }
 }
 
-async function sendSpeech(text, result) {
-  if (!profile || !running || !visible) return;
-  const session = connection;
-  const requestId = crypto.randomUUID();
-  const now = Date.now();
-  const context = pendingWakeContext;
-  pendingWakeContext = undefined;
-  const recentSpeech = snapshotRecentSpeech(context?.map(item => ({
-    text:item.text, ageMs:Math.max(0, now - item.capturedAt),
-  })).filter(item => item.ageMs <= 90_000 && item.text !== text.trim()));
-  const turn = { generation, session, spoken: '', at: now };
+async function submitTurn(command) {
+  const { sessionId:session, requestId } = command;
+  const turn = submitted.get(requestId) ?? { generation, session, spoken: '', at: Date.now() };
   submitted.set(requestId, turn);
+  renderConversationControls();
   try {
-    const response = await request('submit', { action: 'mobile-voice-submit', text, requestId,
-      sessionId: session, observation: observationOf(result), recentSpeech });
+    const response = await request('submit', command);
     if (!response?.accepted || response.sessionId !== session || response.requestId !== requestId) {
       throw new Error('MOBILE_ASSISTANT_RECEIPT_UNCONFIRMED');
     }
   } catch (error) {
     turn.uncertain = true;
     if (visible && connection === session) report(error);
+    throw error;
+  } finally {
+    void readOutstandingTurns();
   }
-  void readOutstandingTurns();
+}
+
+async function sendSpeech(text, result) {
+  if (!profile || !running || !visible) return;
+  const now = Date.now();
+  const context = pendingWakeContext;
+  pendingWakeContext = undefined;
+  const recentSpeech = snapshotRecentSpeech(context?.map(item => ({
+    text:item.text, ageMs:Math.max(0, now - item.capturedAt),
+  })).filter(item => item.ageMs <= 90_000 && item.text !== text.trim()));
+  try {
+    await submitTurn({ action: 'mobile-voice-submit', text, requestId:newRequestId(),
+      sessionId:connection, observation:observationOf(result), recentSpeech });
+  } catch { /* submitTurn keeps the original receipt available for reconciliation. */ }
+}
+
+async function sendText() {
+  if (ui.sendText.disabled || !visible || capabilities.mobileTextSubmit !== true) return;
+  const command = pendingText ?? { action:'mobile-text-submit', text:ui.messageText.value.trim(),
+    requestId:newRequestId(), sessionId:connection };
+  pendingText = command;
+  sendingText = true;
+  ui.issue.hidden = true;
+  try {
+    await submitTurn(command);
+    if (pendingText === command) {
+      ui.messageText.value = '';
+      pendingText = undefined;
+    }
+  } catch {
+    // Another click retries the same request ID.
+  } finally {
+    sendingText = false;
+    renderConversationControls();
+  }
+}
+
+async function clearConversation() {
+  if (ui.confirmClear.disabled || !ui.clearDialog.open || !visible) return;
+  const sessionId = connection;
+  clearingContext = true;
+  renderConversationControls();
+  try {
+    await request('clear-context', { sessionId, confirm:true });
+    if (!visible || connection !== sessionId) return;
+    if (capturing) stopVoice();
+    ui.clearDialog.close();
+    ui.messageText.value = '';
+    await refresh();
+  } catch (error) {
+    if (visible && connection === sessionId) {
+      ui.clearDialog.close();
+      report(error);
+    }
+  } finally {
+    clearingContext = false;
+    renderConversationControls();
+  }
 }
 
 ui.enabled.addEventListener('change', () => {
@@ -595,14 +827,17 @@ ui.enabled.addEventListener('change', () => {
   if (pendingSwitch === undefined) window.mobileTranscriptionChanged(next);
   renderControls();
 });
-window.mobileTranscriptionChanged = (next, status, error, canReceive = true) => {
-  const changed = enabled !== next;
+window.mobileTranscriptionChanged = (next, status, error, microphoneAvailable = true) => {
+  const canResume = next && microphoneAvailable && (!enabled || !canReceive);
   enabled = next;
+  canReceive = microphoneAvailable;
   pendingSwitch = undefined;
   transcriptionStatus = status || '';
   syncLocalAsrRefresh();
-  if ((!enabled || !canReceive) && capturing) stopVoice();
-  else if (enabled && changed && !capturing) {
+  if (!enabled || !canReceive) {
+    if (capturing) stopVoice();
+    phase(enabled ? '麦克风被占用' : '语音已关闭');
+  } else if (canResume && !capturing) {
     phase(profile ? '可以开始实时语音' : '等待电脑配置');
     ensureWake();
   }
@@ -627,19 +862,12 @@ function startCapture() {
 }
 
 function ensureWake() {
-  if (!keywordWake || capturing || !profile || !enabled || !visible || !wakeAvailable(profile) || !native.microphoneAvailable()) return;
+  if (capturing || !enabled || !visible || !canReceive || !wakeAvailable(profile) || !native.microphoneAvailable()) return;
   wakeArmed = true;
   ui.issue.hidden = true;
   startCapture();
 }
 
-ui.wake.addEventListener('change', () => {
-  keywordWake = ui.wake.checked;
-  native.setKeywordWake?.(keywordWake);
-  if (!keywordWake && wakeArmed) stopVoice();
-  else ensureWake();
-  renderControls();
-});
 ui.asrSettings.addEventListener('click', () => native.openAsrSettings?.());
 ui.recordings.addEventListener('click', () => native.openRecordingHistory?.());
 ui.liveModels.hidden = typeof native.selectModel !== 'function';
@@ -733,13 +961,30 @@ ui.mute.addEventListener('click', () => {
   voice.setOutputEnabled(running && !muted);
   renderControls();
 });
+ui.interrupt.addEventListener('click', () => voice.interruptSpeech());
+ui.older.addEventListener('click', () => void loadEarlierMessages());
+ui.clearContext.addEventListener('click', () => ui.clearDialog.showModal());
+ui.keepContext.addEventListener('click', () => ui.clearDialog.close());
+ui.confirmClear.addEventListener('click', () => void clearConversation());
+ui.messageText.addEventListener('input', renderConversationControls);
+ui.messageText.addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  void sendText();
+});
+ui.sendText.addEventListener('click', () => void sendText());
 ui.refresh.addEventListener('click', () => {
   if (capturing) stopVoice();
   void refresh();
 });
 ui.back.addEventListener('click', () => { localAsrRefresh.stop(); stopVoice(); native.close(); });
+ui.canvasZoomClose.addEventListener('click', () => ui.canvasZoom.close());
 window.mobileHidden = () => {
   visible = false;
+  if (sharedConversationPoll) clearTimeout(sharedConversationPoll);
+  sharedConversationPoll = undefined;
+  if (ui.canvasZoom.open) ui.canvasZoom.close();
+  if (ui.clearDialog.open) ui.clearDialog.close();
   localAsrRefresh.stop();
   stopVoice();
 };

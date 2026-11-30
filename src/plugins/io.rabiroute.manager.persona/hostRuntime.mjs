@@ -12,6 +12,7 @@ import { createPersonaHealthOperations } from "./src/manager/personaHealthOperat
 import { createPersonaIdentityOperations } from "./src/manager/personaIdentityOperations.js";
 import { createPersonaKnowledgeOperations } from "./src/manager/personaKnowledgeOperations.js";
 import { createPersonaSkillOperations } from "./src/manager/personaSkillOperations.js";
+import { createPersonaShortcutOperations } from "./src/manager/personaShortcutOperations.js";
 import { createAutomationTemplateOperations } from "./src/manager/automationTemplateOperations.js";
 import { createPersonaMessagingOperations } from "./src/manager/personaMessagingRoutes.js";
 import { createPersonaDirectoryOperation } from "./src/manager/personaMessagingRoutes.js";
@@ -59,7 +60,7 @@ export function createOwnedRuntime(ports) {
                 ports.publishManagerEvent("role_catalog_changed", { roleId });
                 assertCurrent();
             }
-        }),
+        }, ports.languageStyleValidator.describeOutbound?.bind(ports.languageStyleValidator)),
         personaResourceOperations: createPersonaResourceOperations({
             get rolesRoot() { return ports.rolesRoot; },
             roleDirectory: ports.roleDirForApi,
@@ -161,6 +162,12 @@ export function createOwnedRuntime(ports) {
                 type: "role_skill_archive", roleDir: directory, skillId, outputPath
             }, options),
             reportCleanupError: () => console.error("[role-skill-download] Private archive cleanup failed.")
+        }),
+        personaShortcutOperations: createPersonaShortcutOperations({
+            rolesRoot: () => ports.rolesRoot,
+            identity: () => ({ applicationGenerationId: ports.managerHostIdentity?.applicationGenerationId ?? ports.managerInstanceId, managerInstanceId: ports.managerInstanceId }),
+            isReadOnly: () => ports.managerReadOnly,
+            changed: roleId => ports.publishManagerEvent("role_catalog_changed", { roleId })
         }),
         personaAutomationTemplateOperations: createAutomationTemplateOperations({ readAutomationTemplates }),
         personaMessagingOperations: createPersonaMessagingOperations(() => {

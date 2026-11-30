@@ -83,6 +83,15 @@ object RabiLinkRelaySettings {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().remove(KEY_ACCOUNT_ID).apply()
     }
 
+    @Synchronized fun signOut(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .remove(KEY_ACCOUNT_ID)
+            .remove(KEY_TOKEN)
+            .remove(KEY_STATUS_SYNC_ENABLED)
+            .remove("computers")
+            .apply()
+    }
+
     fun confirmExisting(context: Context, connection: RabiLinkRelayConfig, accountId: String) {
         check(load(context) == connection && accountId.isNotBlank()) { "旧连接已变化，请重新登录" }
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().putString(KEY_ACCOUNT_ID, accountId).apply()

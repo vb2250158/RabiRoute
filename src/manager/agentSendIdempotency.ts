@@ -399,7 +399,10 @@ export async function executeIdempotentAgentSend(
     deliveryId,
     payload,
     ...(variant ? { audit: { sendVariant: variant.receipt, routeId: prepared.routeId, channel: prepared.channel,
-      sender: prepared.sender, target: prepared.target } } : {}),
+      sender: prepared.sender, target: prepared.target } } : prepared.internal.questionOptions ? {
+      audit: { mobileQuestion: { sender: prepared.sender, routeId: prepared.routeId,
+        target: prepared.target, text: prepared.internal.text, options: prepared.internal.questionOptions } }
+    } : {}),
     deliver: async () => {
       const coalesced = await coalesceMessageProcessingContent(contentKey, options.deliver, options.requestAuthority);
       contentDuplicate = coalesced.duplicate;

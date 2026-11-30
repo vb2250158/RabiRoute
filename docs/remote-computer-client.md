@@ -120,4 +120,8 @@ Windows 构建通过 `scripts/build-agent-native-assets.mjs` 将托盘、终端�
 
 在「远程控制 → 窗口、截图与录屏」选择目标 Windows 电脑。可录桌面或选择多个窗口。Agent 调用 `manager.lan-agent.computer.execute`，路径传目标 `instanceId`，正文传 `action: "recording.start"`、`recordingId`（UUID）及必填 `endAt`。可选 `startAt`、`pauses: [{startAt,endAt}]` 和 `windows: [{windowId,pid}]`。时间为 Unix 毫秒，窗口身份取自 `windows.list`。用 `recording.status/pause/resume/stop` 查询或控制原任务。目标机需要可访问 `ffmpeg.exe`，也可通过 `RABI_AGENT_FFMPEG` 指定。每个窗口、每段连续采集产生一份原始尺寸的无损 FFV1 MKV，通过同一设备的文件接口下载。录屏和暂停期间，目标电脑显示发起者及「结束录屏」按钮。
 
-每台电脑可在「窗口、截图与录屏」设置缓存上限、保留天数和单次最长录屏时间。默认 8 GiB、保留天数 0（关闭定时删除）、最长 60 分钟。保留时间从完成起算。启用后每 5 分钟以及开始下一次录像时清理过期缓存。Agent 可调用 `recording.cache.status` 查看使用量，通过 `manager.lan-agent.computer-settings.patch` 修改 `recording.cacheMaxGiB`、`recording.retentionDays`、`recording.maxDurationMinutes`。开始时传 `permanent: true`，或用 `recording.save` 永久保存。`recording.clip` 用源 ID、新录像 ID 和起止 Unix 毫秒提取片段，可指定永久保存，保留原录像。暂停区间没有画面，跨暂停裁剪返回多段文件。
+每台电脑可在「窗口、截图与录屏」设置缓存上限、保留天数和单次最长录屏时间。默认 10 GiB，填 0 取消容量上限。空间不足时按完成时间优先清理最旧的缓存录像，保留操作回执和已永久保存的录像。保留天数默认为 0，设置为正数后从录像完成起计算。Agent 可调用 `recording.cache.status` 查看用量，通过 `manager.lan-agent.computer-settings.patch` 修改上述设置。开始时传 `permanent: true`，或用 `recording.save` 永久保存。`recording.clip` 使用源 ID、新录像 ID 和起止 Unix 毫秒提取片段，跨暂停区间返回多段文件。
+
+Windows 电脑收到前台批量输入、会话输入、后台输入、手柄或窗口激活时自动尝试录制 MP4。录屏最多等待首帧 500 毫秒，录像不可用时操作继续。短时间内连续操作可共用同一录像，各有自己的操作时间。后台输入录制目标窗口，其他输入录制桌面。
+
+Agent 可用 `GET /api/search?scope=device-control&q=<设备、操作、请求或录像ID>` 查找记录，按结果中的 `handle.detailUrl` 查看原调用。用原目标和 `requestId` 查询 `input.status`，回执提供已脱敏的 `operationData`、`recordingId` 和操作起止时间。再用 `recording.status` 查询片段，按 `file.stat` 和 `file.read` 下载。将操作开始时间减去片段开始时间，可以定位回放位置或者提取关键帧供 Agent 复盘。录像启动时尚无首帧的回执会明确标出，仍可查看已保存的后续画面。

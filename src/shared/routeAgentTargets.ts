@@ -7,6 +7,7 @@ export type RouteAgentTarget = AgentTargetSession & { id: string; provider: Agen
 export type RouteAgentTargetsDefinition = {
   agentAdapters?: AgentAdapterType[];
   remoteAgentTargets?: RemoteAgentTarget[];
+  disabledAgentTargets?: string[];
   primaryAgentTarget?: string;
   primaryAgentAdapter?: AgentAdapterType;
   /** Input-only migration for pre-instance-target configurations. */
@@ -43,17 +44,42 @@ export function normalizeRouteAgentTargets<T extends RouteAgentTargetsDefinition
   const oldPrimary = definition.primaryAgentAdapter ?? agentAdapters[0];
   const requested = definition.primaryAgentTarget ?? (oldPrimary && legacy?.[oldPrimary] ? remoteAgentTargetKey(legacy[oldPrimary]) : oldPrimary ? localAgentTargetKey(oldPrimary) : undefined);
   const selected = candidates.find(target => target.id === requested) ?? (definition.primaryAgentTarget === undefined ? candidates[0] : undefined);
-  const { agentInstanceBindings: _legacy, ...rest } = definition;
-  return { ...rest, agentAdapters, remoteAgentTargets, primaryAgentTarget: selected?.id ?? "", primaryAgentAdapter: selected?.provider } as T & { agentAdapters: AgentAdapterType[]; remoteAgentTargets: RemoteAgentTarget[]; primaryAgentTarget: string };
+  const disabledAgentTargets = Array.isArray(definition.disabledAgentTargets)
+    ? [...new Set(definition.disabledAgentTargets)].filter(id => candidates.some(target => target.id === id)).sort()
+    : [];
+  const { agentInstanceBindings: _legacy, disabledAgentTargets: _disabled, ...rest } = definition;
+  return { ...rest, agentAdapters, remoteAgentTargets,
+    ...(disabledAgentTargets.length ? { disabledAgentTargets } : {}),
+    primaryAgentTarget: selected?.id ?? "",
+    primaryAgentAdapter: selected && !disabledAgentTargets.includes(selected.id) ? selected.provider : undefined
+  } as T & { agentAdapters: AgentAdapterType[]; remoteAgentTargets: RemoteAgentTarget[]; primaryAgentTarget: string };
 }
-export function resolvePrimaryAgentTarget(definition: RouteAgentTargetsDefinition): RouteAgentTarget | undefined {
-  const normalized = normalizeRouteAgentTargets(definition);
-  const remote = normalized.remoteAgentTargets.find(target => target.id === normalized.primaryAgentTarget);
+
+export function isRouteAgentTargetEnabled(definition: RouteAgentTargetsDefinition, targetId: string): boolean {
+  return !definition.disabledAgentTargets?.includes(targetId);
+}
+
+/** Resolve a configured target even when its Route delivery is paused. */
+export function configuredRouteAgentTarget(definition: RouteAgentTargetsDefinition, targetId: string): RouteAgentTarget | undefined {
+  const remote = definition.remoteAgentTargets?.find(target => target.id === targetId);
   if (remote) return { id: remote.id, provider: remote.provider, binding: normalizeAgentInstanceBinding(remote),
     ...(remote.sessionId !== undefined ? { sessionId: remote.sessionId } : {}),
     ...(remote.sessionName !== undefined ? { sessionName: remote.sessionName } : {}),
     ...(remote.workspace !== undefined ? { workspace: remote.workspace } : {}) };
-  return normalized.primaryAgentAdapter ? { id: localAgentTargetKey(normalized.primaryAgentAdapter), provider: normalized.primaryAgentAdapter } : undefined;
+  const provider = definition.agentAdapters?.find(type => localAgentTargetKey(type) === targetId);
+  return provider ? { id: targetId, provider } : undefined;
+}
+
+export function resolvePrimaryAgentTarget(definition: RouteAgentTargetsDefinition): RouteAgentTarget | undefined {
+  const normalized = normalizeRouteAgentTargets(definition);
+  const targetId = normalized.primaryAgentTarget;
+  return isRouteAgentTargetEnabled(normalized, targetId) ? configuredRouteAgentTarget(normalized, targetId) : undefined;
+}
+
+export function setRouteAgentTargetEnabled<T extends RouteAgentTargetsDefinition>(definition: T, targetId: string, enabled: boolean) {
+  const disabled = (definition.disabledAgentTargets ?? []).filter(id => id !== targetId);
+  if (!enabled) disabled.push(targetId);
+  return normalizeRouteAgentTargets({ ...definition, disabledAgentTargets: disabled });
 }
 /** A connected host target owns its session reference; missing values never borrow another computer's provider defaults. */
 export function peerRouteAgentSession(definition: RouteAgentTargetsDefinition, provider?: AgentAdapterType): AgentTargetSession | undefined {

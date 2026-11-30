@@ -732,6 +732,19 @@ test("RabiLink is a named webhook-like message adapter", () => {
   assert.equal(claims.find(claim => claim.kind === "rabilink-webhook")?.port, 8794);
 });
 
+test("mobile chat starts a Gateway for the primary Agent without reserving a callback port", () => {
+  const route = normalizeGatewayDefinition(gateway({
+    messageAdapters: [], agentAdapters: ["dsh"], primaryAgentAdapter: "dsh", rabiLinkWebhookPort: 8794
+  }));
+  assert.deepEqual(gatewayAdapterTypes(route), []);
+  assert.deepEqual(gatewayMessageAdapterTypes(route, declaredGatewayTypes), []);
+  assert.deepEqual(gatewayMessageAdapterTypes(route, declaredGatewayTypes, true), ["rabilink"]);
+  assert.deepEqual(gatewayMessageAdapterTypes({ ...route, enabled: false }, declaredGatewayTypes, true), []);
+  assert.deepEqual(gatewayMessageAdapterTypes({ ...route, primaryAgentTarget: "" }, declaredGatewayTypes, true), []);
+  assert.deepEqual(gatewayMessageAdapterTypes({ ...route, messageInputsDisabled: true }, declaredGatewayTypes, true), []);
+  assert.ok(!collectGatewayPortClaims([route], { managerPort: 8790 }).some(claim => claim.kind === "rabilink-webhook"));
+});
+
 test("wearable health is a Relay-backed message adapter without its own listener", () => {
   const normalized = normalizeGatewayDefinition(gateway({
     id: "Rabi__wearable",

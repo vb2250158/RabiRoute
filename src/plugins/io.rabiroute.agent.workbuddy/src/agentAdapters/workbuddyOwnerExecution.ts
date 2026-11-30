@@ -1,4 +1,5 @@
-import { readWorkbuddyThread, sendWorkbuddyThreadMessage } from "../workbuddyThreads.js";
+import { sendWorkbuddyThreadMessage } from "../workbuddyThreads.js";
+import { readWorkbuddyTask } from "../workbuddySessionStore.js";
 import { prepareWorkbuddyReplyText } from "../workbuddySessionBridge.js";
 import { requestWorkbuddyDesktopMessage, WorkbuddyDesktopInactiveError, WorkbuddyDesktopMessageNotSentError } from "../workbuddyDesktopRelay.js";
 import type { NativeOwnerDelivery, NativeOwnerDeliveryEvidence } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
@@ -18,8 +19,6 @@ export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, _opt
   if (model !== undefined || reasoningEffort !== undefined || sandbox !== undefined || dshDeliveryMode !== undefined) {
     throw new Error("WorkBuddy owner protocol cannot apply model, reasoningEffort, sandbox or dshDeliveryMode.");
   }
-  const thread = readWorkbuddyThread(endpoint.sessionId) as { cwd?: string; archived?: boolean };
-  if (!thread?.cwd || thread.archived || !sameCodexWorkspace(thread.cwd, cwd)) throw new Error("Exact WorkBuddy owner is unavailable.");
   const imagePaths = localImages?.map(image => image.path);
   const dispatchDesktop = async (mode: "steer" | "continue") => {
     try {
@@ -34,6 +33,10 @@ export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, _opt
     }
   };
   if (workbuddyDeliveryMode) {
+    const task = readWorkbuddyTask(endpoint.sessionId, { descriptors: [] });
+    if (!task?.workspace || task.archived || !sameCodexWorkspace(task.workspace, cwd)) {
+      throw new EndpointDeliveryNotSentError(new Error("Exact WorkBuddy owner is unavailable."));
+    }
     try {
       await dispatchDesktop("steer");
       return { threadId: endpoint.sessionId, action: "steer_requested", transport: "workbuddy_desktop" };

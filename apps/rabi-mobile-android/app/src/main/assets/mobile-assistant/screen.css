@@ -29,7 +29,13 @@ li strong { font-size:12px; color:#aeccd1; }
 li p { white-space:pre-wrap; }
 mark { color:#a5ffeb; background:transparent; }
 footer { border-top:1px solid #31434d; }
-.actions { display:flex; gap:8px; }
+.actions { display:flex; gap:8px; flex-wrap:wrap; }
+.composer { margin-top:8px; flex-wrap:nowrap; }
+.composer input { flex:1; min-width:0; min-height:44px; padding:8px 12px; color:inherit; font:inherit; background:#111b23; border:1px solid #496673; border-radius:8px; }
+#older { display:block; margin:0 auto 12px; }
+#clearDialog { width:min(420px, calc(100% - 32px)); padding:18px; color:inherit; background:#182730; border:1px solid #496673; border-radius:10px; }
+#clearDialog h2 { margin:0; font-size:18px; }
+#clearDialog .actions { margin-top:14px; }
 #start { flex:1; background:#75d6c7; color:#09302f; border-color:#75d6c7; font-weight:650; }
 #waveform { display:flex; gap:4px; height:30px; margin-bottom:7px; align-items:center; justify-content:center; }
 #waveform i { width:3px; height:calc(3px + 24px * var(--level, 0)); border-radius:4px; background:#75d6c7; }
@@ -42,3 +48,17 @@ footer { border-top:1px solid #31434d; }
 .voice-mode select { min-height:44px; font:inherit; padding:6px 9px; color:inherit; background:#243943; border:1px solid #496673; border-radius:8px; }
 #aliases { font-size:14px; color:#b0c4ce; }
 #transcript { color:#a5ffeb; margin:0 0 7px; overflow-wrap:anywhere; }
+
+#activeCanvas { position:sticky; z-index:1; top:0; margin-bottom:12px; }
+li.assistant.has-canvas { width:100%; max-width:100%; }
+.assistant-canvas, #canvasZoom { border:1px solid #496673; border-radius:10px; background:#08151b; color:#edf5f7; }
+.assistant-canvas { overflow:hidden; }
+li .assistant-canvas { margin-top:8px; }
+.canvas-bar { padding:4px 8px 4px 12px; display:flex; align-items:center; gap:6px; }
+.canvas-bar strong { flex:1; min-width:0; font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.canvas-bar button { flex:none; padding-inline:10px; }
+.assistant-canvas canvas, #canvasZoom canvas { width:100%; height:auto; display:block; aspect-ratio:16 / 9; }
+.assistant-canvas p, .assistant-canvas details { margin:0; padding:6px 12px; font-size:13px; color:#b0c4ce; overflow-wrap:anywhere; }
+.assistant-canvas details p { padding-inline:0; }
+#canvasZoom { width:calc(100% - 16px); max-width:1100px; max-height:90dvh; padding:0; overflow:auto; }
+#canvasZoom::backdrop { background:#000b; }

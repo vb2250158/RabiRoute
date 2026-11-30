@@ -10,6 +10,7 @@ import { userFacingError } from '../../../../../ribiwebgui/src/userFacingError';
 import { chatHistoryScroller, chatHistoryViewport, waitForChatHistoryFrame } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
 import { renderMarkdownPreview } from '../../../../../ribiwebgui/src/markdownPreview';
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
+import { managerEventSource } from '../../../../../ribiwebgui/src/managerApi';
 import { deviceSystemIcon } from '../../../../../ribiwebgui/src/deviceSystem';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import HistoryConversationLayout from './HistoryConversationLayout.vue';
@@ -36,6 +37,7 @@ const loadedDevices = reactive(new Set<string>());
 /** Every node keeps its own client so a read can never borrow another computer's owner. */
 const clients = new Map<string, ReturnType<typeof createAgentSessionClient>>();
 const deviceRequests = new Map<string, AbortController>();
+const activitySources = new Map<string, EventSource>();
 function clientFor(node: AgentNode) {
   let client = clients.get(node.id);
   if (!client) {
@@ -46,6 +48,63 @@ function clientFor(node: AgentNode) {
     clients.set(node.id, client);
   }
   return client;
+}
+
+function isNativeCodex(agent: PersonaSessionAgent) {
+  return agent.provider === 'codex' && agentSessionMembersAvailable(agent);
+}
+
+function readActivityEvent(event: Event): { threadId: string | null; active: boolean } | undefined {
+  try {
+    const { threadId, active } = JSON.parse((event as MessageEvent).data);
+    if ((typeof threadId === 'string' || threadId === null) && typeof active === 'boolean') return { threadId, active };
+  } catch { /* A malformed notification leaves the current rows intact. */ }
+}
+
+function activitySource(node: AgentNode) {
+  let source = activitySources.get(node.id);
+  if (source) return source;
+  source = managerEventSource(peerManagerPath(node.kind === 'peer' ? node.deviceId || '' : '', '/api/events'));
+  activitySources.set(node.id, source);
+  function update(threadId: string | null, active: boolean) {
+    for (const entry of entries.values()) {
+      if (entry.node.id !== node.id || !isNativeCodex(entry.agent)) continue;
+      for (const task of entry.tasks) {
+        if ((threadId === null || task.id === threadId) && agentSessionRunning(task) !== active) task.active = active;
+      }
+    }
+  }
+  source.addEventListener('codex_session_activity', event => {
+    const change = readActivityEvent(event);
+    if (change) update(change.threadId, change.active);
+  });
+  return source;
+}
+
+async function readTaskPage(node: AgentNode, agent: PersonaSessionAgent, offset: number, signal: AbortSignal) {
+  const client = clientFor(node);
+  if (!isNativeCodex(agent)) return client.tasks(agent, '', offset, signal);
+  const source = activitySource(node);
+  const changes = new Map<string, boolean>();
+  let disconnected = false;
+  const observe = (event: Event) => {
+    const change = readActivityEvent(event);
+    if (!change) return;
+    if (change.threadId !== null) changes.set(change.threadId, change.active);
+    else disconnect();
+  };
+  const disconnect = () => { disconnected = true; changes.clear(); };
+  source.addEventListener('codex_session_activity', observe);
+  try {
+    const page = await client.tasks(agent, '', offset, signal);
+    for (const task of page.items) {
+      const change = changes.get(task.id);
+      if (change !== undefined || disconnected) task.active = change ?? false;
+    }
+    return page;
+  } finally {
+    source.removeEventListener('codex_session_activity', observe);
+  }
 }
 
 const devices = computed<HistoryConversationDevice[]>(() => nodes.value.map(node => ({
@@ -194,7 +253,7 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
       // Warm start: a recent read paints immediately and the live page replaces it when it lands.
       const cached = force ? undefined : cachedSessionPage(key);
       if (cached) entries.set(key, { key, node, agent: item, tasks: cached.tasks, nextOffset: cached.nextOffset, loading: true, error: '' });
-      pages.push(client.tasks(item, '', 0, request.signal).then(page => {
+      pages.push(readTaskPage(node, item, 0, request.signal).then(page => {
         if (request.signal.aborted) return;
         // An empty endpoint is not a tab; it is dropped without leaving a blank row behind.
         if (!page.items.length && !cached) { entries.delete(key); return; }
@@ -228,7 +287,7 @@ async function loadMore(entry: SessionEntry) {
   const request = new AbortController();
   moreRequests.set(key, request);
   try {
-    const page = await clientFor(entry.node).tasks(entry.agent, '', offset, request.signal);
+    const page = await readTaskPage(entry.node, entry.agent, offset, request.signal);
     // A refresh, a role change or a newer page read replaces the entry; late rows must not land there.
     if (request.signal.aborted || entries.get(key) !== entry) return;
     entry.tasks = [...new Map([...entry.tasks, ...page.items].map(task => [task.id, task])).values()];
@@ -359,6 +418,8 @@ onBeforeUnmount(() => {
   for (const request of deviceRequests.values()) request.abort();
   for (const request of moreRequests.values()) request.abort();
   deviceRequests.clear(); moreRequests.clear(); deviceFlights.clear();
+  for (const source of activitySources.values()) source.close();
+  activitySources.clear();
 });
 </script>
 

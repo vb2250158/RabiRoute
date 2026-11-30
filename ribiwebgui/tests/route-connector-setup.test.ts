@@ -1,0 +1,116 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { createRequire } from "node:module";
+import test from "node:test";
+import vm from "node:vm";
+import { compileScript, parse } from "@vue/compiler-sfc";
+import { transformSync } from "esbuild";
+import * as vue from "vue";
+import type { GatewayDefinition } from "../src/types";
+
+const file = new URL("../../src/plugins/io.rabiroute.manager.message-adapter-control/web/pages/RouteConfigPage.vue", import.meta.url);
+const descriptor = parse(fs.readFileSync(file, "utf8")).descriptor;
+const script = transformSync(compileScript(descriptor, { id: "route-connector-setup" }).content, {
+  loader: "ts", format: "cjs", target: "es2022"
+}).code;
+
+function fixture(t: test.TestContext) {
+  const route = vue.reactive<GatewayDefinition>({
+    id: "fixture", configName: "fixture", messageAdapters: [], agentAdapters: ["codex"], primaryAgentTarget: "local:codex"
+  } as GatewayDefinition);
+  const saves: GatewayDefinition[] = [];
+  let saveError = "";
+  const store = vue.reactive({
+    selectedGateway: route, selectedRuntime: {}, saving: false, dirty: false, error: "",
+    touch() { store.dirty = true; },
+    async save(id: string) {
+      assert.equal(id, route.id);
+      if (saveError) throw new Error(saveError);
+      saves.push(JSON.parse(JSON.stringify(route)));
+      store.dirty = false;
+    }
+  });
+  const catalog = {
+    settingsRenderers: vue.ref(["weixin", "webhook"].map(endpointType => ({
+      endpointType, catalog: { title: endpointType, order: 1, group: { id: "chat", title: "Chat", order: 1 } }
+    }))),
+    agentAdapters: vue.ref(["codex", "dsh"].map(type => ({
+      type, title: type, location: "local", renderer: { key: type }, manifest: { capabilities: {} }
+    })))
+  };
+  const require = createRequire(file);
+  const module = { exports: {} as { default: { setup: (...args: any[]) => any } } };
+  vm.runInNewContext(script, {
+    module, exports: module.exports,
+    require(id: string) {
+      if (id.endsWith(".vue")) return {};
+      if (id === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
+      if (id === "vue-router") return { useRoute: () => ({ query: {}, params: {} }), useRouter: () => ({}) };
+      if (id.endsWith("/stores/gatewayStore")) return { useGatewayStore: () => store };
+      if (id.endsWith("/pluginCatalogStore")) return { pluginCatalogStore: catalog };
+      if (id.endsWith("/pageSaveAction")) return { registerPageSaveAction: () => () => {} };
+      return require(id);
+    }
+  });
+  const scope = vue.effectScope();
+  t.after(() => scope.stop());
+  const model = scope.run(() => module.exports.default.setup({ embedded: true }, { expose() {} }));
+  return { model, route, saves, failSave(message: string) { saveError = message; } };
+}
+
+test("message endpoint setup stages membership, and a switch preserves configuration", async t => {
+  const { model, route, saves } = fixture(t);
+  await model.openEndpointSetup("webhook");
+  assert.equal(model.openEndpoint.value.type, "webhook");
+  assert.equal(route.messageAdapters?.includes("webhook"), false);
+  model.closeEndpoint();
+  assert.equal(saves.length, 0);
+
+  await model.openEndpointSetup("webhook");
+  await model.connectEndpoint("webhook");
+  assert.equal(saves.at(-1)?.messageAdapters?.includes("webhook"), true);
+  route.webhookPath = "/fixture";
+  model.closeEndpoint();
+  await model.setAdapterEnabled("webhook", false);
+  assert.equal(saves.at(-1)?.messageAdaptersDisabled?.includes("webhook"), true);
+  assert.equal(saves.at(-1)?.webhookPath, "/fixture");
+  await model.setAdapterEnabled("webhook", true);
+  assert.equal(saves.at(-1)?.messageAdaptersDisabled?.includes("webhook"), false);
+});
+
+test("WeChat setup requests its login UI only after the Route save succeeds", async t => {
+  const { model, saves, failSave } = fixture(t);
+  failSave("save rejected");
+  const setup = model.openEndpointSetup("weixin");
+  assert.equal(model.openEndpoint.value.type, "weixin");
+  assert.equal(model.endpointLoginRequested.value, false);
+  await setup;
+  assert.equal(saves.length, 0);
+  assert.equal(model.endpointLoginRequested.value, false);
+  assert.ok(model.endpointDialogError.value);
+  failSave("");
+  await model.connectEndpoint("weixin");
+  assert.equal(saves[0]?.messageAdapters?.includes("weixin"), true);
+  assert.equal(model.endpointLoginRequested.value, true);
+});
+
+test("Agent setup previews the candidate and only adds it on confirmation", async t => {
+  const { model, route, saves } = fixture(t);
+  const candidate = model.availableAgentsToAdd.value.find((entry: { type: string }) => entry.type === "dsh");
+  assert.ok(candidate);
+  model.openAgentSetup(candidate);
+  assert.equal(model.agentSettingsTarget.value, "local:dsh");
+  assert.equal(model.localAgentSettingsItems.value.some((entry: { type: string }) => entry.type === "dsh"), true);
+  assert.deepEqual([...route.agentAdapters!], ["codex"]);
+  model.closeAgentSettings();
+  assert.equal(saves.length, 0);
+
+  model.openAgentSetup(candidate);
+  await model.saveAgentSettings();
+  assert.equal(model.agentSettingsTarget.value, undefined);
+  assert.deepEqual(saves[0]?.agentAdapters, ["codex", "dsh"]);
+  model.setAgentEnabled("local:dsh", false);
+  assert.equal(route.agentAdapters?.includes("dsh"), true);
+  assert.equal(route.disabledAgentTargets?.includes("local:dsh"), true);
+  assert.equal(route.primaryAgentTarget, "local:codex");
+});

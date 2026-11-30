@@ -152,6 +152,50 @@ test("startup storage conflicts block their real package without discarding eith
   assert.equal(fs.readFileSync(target, "utf8"), "existing-owner-raw");
 });
 
+test("a missing startup package can be replaced live when its verified replacement has no storage migration", async t => {
+  const { layout, temporary } = fixture(t);
+  const pluginId = "io.fixture.selection", packages = path.join(temporary, "packages"), profilePath = path.join(temporary, "profile.json");
+  const instance = (id: string, version: string) => ({ id, package: pluginId, version, enabled: true, config: { label: id }, grants: [] });
+  const saveProfile = (instances: ReturnType<typeof instance>[]) => write(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances }));
+  const addPackage = (version: string) => {
+    const root = path.join(packages, pluginId, version);
+    write(path.join(root, "rabi.plugin.json"), JSON.stringify({ schemaVersion: 2, id: pluginId, version,
+      entries: { manager: { execution: "in_process", module: "./manager.mjs" } }, provides: [], requires: [], optional: [], permissions: [] }));
+    write(path.join(root, "manager.mjs"), "export function activate() {}");
+    return root;
+  };
+  addPackage("2.0.0");
+  const requiresMigration = addPackage("3.0.0");
+  write(path.join(requiresMigration, "storage-migrations.json"), JSON.stringify({ schemaVersion: 1, scope: "instance",
+    migrations: [{ id: "move", kind: "file", source: { root: "state", path: "data/legacy.json" }, target: "current.json" }] }));
+  const legacy = path.join(layout.stateRoot, "data/legacy.json");
+  write(legacy, "legacy-bytes");
+  saveProfile([instance("old", "1.0.0"), instance("healthy", "2.0.0")]);
+  const results = await prepareApplicationPluginStorage({ phase: "owners-retired", layout, profilePath, packageRoots: [packages] });
+  assert.deepEqual(results.map(row => [row.instanceId, row.status]), [["old", "failed"]]);
+
+  const catalog = new PluginPackageCatalog([packages]);
+  t.after(() => catalog.dispose());
+  const input = { profilePath, packageCatalog: catalog, runtimeRoot: path.join(temporary, "runtime"), host: "manager" as const,
+    preparationFailure: (id: string, instanceId?: string) => pluginStorageMigrationFailure(id, layout.stateRoot, instanceId) };
+  const initial = await loadPluginProfile(input);
+  assert.deepEqual(initial.packages.map(row => row.instance.id), ["healthy"], JSON.stringify(initial.loadFailures));
+  assert.match(initial.loadFailures[0]?.error.message ?? "", /could not inspect .*@1\.0\.0 at startup/);
+
+  saveProfile([instance("old", "2.0.0"), instance("healthy", "2.0.0")]);
+  const recovered = await loadPluginProfile({ ...input, previous: initial });
+  assert.deepEqual(recovered.packages.map(row => [row.instance.id, row.instance.version]), [["old", "2.0.0"], ["healthy", "2.0.0"]]);
+  assert.deepEqual(recovered.loadFailures, []);
+
+  saveProfile([instance("old", "3.0.0"), instance("healthy", "2.0.0")]);
+  const blocked = await loadPluginProfile({ ...input, previous: recovered });
+  assert.deepEqual(blocked.packages.map(row => [row.instance.id, row.instance.version]), [["old", "2.0.0"], ["healthy", "2.0.0"]]);
+  assert.equal(blocked.loadFailures[0]?.instanceId, "old");
+  assert.equal(blocked.loadFailures[0]?.retainedRevision, recovered.packages[0]?.package.revision);
+  assert.equal(fs.readFileSync(legacy, "utf8"), "legacy-bytes");
+  assert.equal(fs.existsSync(path.join(pluginStorageRoot(pluginId, "old", layout), "current.json")), false);
+});
+
 test("one conflicting instance migration preserves a healthy candidate from the same package and its private failure across subgraphs", async t => {
   const { layout, temporary } = fixture(t), pluginId = "io.rabiroute.manager.bilibili-history", packages = path.join(temporary, "packages");
   const packageRoot = path.join(packages, pluginId, "0.1.1"), declared = declaration(pluginId);

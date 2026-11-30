@@ -94,6 +94,25 @@ async function fixture(initialRows: any[] = [{ id: "a", configName: "a", enabled
   };
 }
 
+test("an empty role can configure a connection without creating a named route", async () => {
+  const state = await fixture([]);
+  const { store } = state;
+  store.prepareRoleConnection("Example");
+  const draft = store.gateways[0];
+  assert.equal(draft.id, "Example");
+  assert.deepEqual(draft.agentAdapters, []);
+  assert.deepEqual(draft.messageAdapters, []);
+  assert.equal(store.dirty, false);
+  await store.saveChangedRoutes();
+  assert.equal(state.writes, 0);
+  draft.messageAdapters = ["speech"];
+  await store.save(draft.id);
+  assert.equal(store.gateways[0].roleConnection, true);
+  assert.equal(store.dirty, false);
+  store.discardEmptyRoleConnections();
+  assert.equal(store.gateways.length, 1);
+});
+
 test("a committed save displays the native activation outcome and keeps the Route editable", async () => {
   for (const [state, message] of [
     ["applied", "当前路线已保存并生效"],
@@ -397,7 +416,8 @@ test("editing after an unresolved response recovers the earlier baseline before 
 
 test("cancelling an unsaved new route confirms absence and clears the empty-page draft without a delete write", async () => {
   const f = await fixture([]);
-  f.store.addGatewayAndOpenQuickSetup();
+  f.store.addGateway();
+  f.store.openQuickSetup();
   const id = f.store.selectedGatewayId;
   const reads = f.catalogReads;
   assert.equal(f.store.dirty, true);

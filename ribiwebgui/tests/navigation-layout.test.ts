@@ -17,15 +17,15 @@ test("sidebar renders only catalog navigation backed by activated pages", () => 
   const primaryIndex = appSource.indexOf("const navItems = computed");
   const utilityIndex = appSource.indexOf("const utilityNavItems = computed");
   const footerIndex = appSource.indexOf("const footerNavItems = computed");
-  const utilityRenderIndex = appSource.indexOf("v-for=\"item in utilityNavItems\"");
+  const sidebarRenderIndex = appSource.indexOf("v-for=\"group in sidebarGroups\"");
   const footerRenderIndex = appSource.indexOf("v-for=\"item in footerNavItems\"");
   const configDirectoryIndex = appSource.indexOf("v-for=\"command in sidebarCommands\"");
 
   assert.ok(primaryIndex >= 0);
   assert.ok(utilityIndex > primaryIndex);
   assert.ok(footerIndex > utilityIndex);
-  assert.ok(utilityRenderIndex > footerIndex);
-  assert.ok(footerRenderIndex > utilityRenderIndex);
+  assert.ok(sidebarRenderIndex > footerIndex);
+  assert.ok(footerRenderIndex > sidebarRenderIndex);
   assert.ok(configDirectoryIndex > footerRenderIndex);
   assert.match(mainSource, /void refreshWebPluginCatalog\(\)/);
   assert.match(pluginCatalogStoreSource, /pluginCatalogClient\.readWeb\(\)/);

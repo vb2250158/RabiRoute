@@ -11,6 +11,7 @@ export type DataUpgradeItem = Readonly<{
   bytes?: number;
   /** Private-owner metadata revision used to bind confirmation to the discovered inputs. */
   inputFingerprint?: string;
+  retryable?: boolean;
   state: DataUpgradeItemState;
   error?: string;
 }>;
@@ -25,6 +26,7 @@ export type DataUpgradeOperation = Readonly<{
   currentItemId?: string;
   error?: string;
   requiresRestart?: boolean;
+  resumeOnline?: boolean;
 }>;
 export type DataUpgradeStatus = Readonly<{
   revision: number;

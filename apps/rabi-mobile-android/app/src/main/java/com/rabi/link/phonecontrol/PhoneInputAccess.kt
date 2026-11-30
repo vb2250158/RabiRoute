@@ -55,7 +55,8 @@ class PhoneInputAccess(context: Context) {
         val steps = if (appId == null) requireNotNull(input.optJSONArray("actions")) else null
         if (appId == null || input.has("source")) requireNotNull(source)
         val captureAfter = captureOptions(input.opt("captureAfter"))
-        if (captureAfter?.has("waitMs") == true) requireNotNull(source)
+        val captureSource = captureAfter?.optJSONObject("source") ?: source
+        if (captureAfter?.has("waitMs") == true) requireNotNull(captureSource)
         val changes = if (appId == null) canonical(steps) else "apps.open\n" + canonical(appId)
         val intent = digest(canonical(source) + "\n" + changes + (captureAfter?.let { "\n" + canonical(it) } ?: ""))
         val prior = synchronized(lock) { receipt(key, id) }
@@ -69,6 +70,9 @@ class PhoneInputAccess(context: Context) {
             value
         }
         val epoch = reference?.epoch ?: projection.currentEpoch() ?: return result(id, "target-changed", 0)
+        if (captureAfter?.has("waitMs") == true &&
+            (captureSource == null || captureSource.optString("instanceId") != instanceId || captureSource.optString("layoutRevision") != epoch ||
+                projection.reference(captureSource.optString("frameId")) == null)) return result(id, "target-changed", 0)
         val actions = if (appId == null) readActions(checkNotNull(steps), source?.optJSONObject("imageView"), checkNotNull(reference)) else {
             if (!driver.canOpen(appId)) return result(id, "app-unavailable", 0, appId)
             listOf(PhoneTouchAction("open-app", appId = appId))
@@ -134,7 +138,7 @@ class PhoneInputAccess(context: Context) {
         if (readback && captureAfter != null) {
             try {
                 val compareContent = reference != null && (appId != null || actions.all { insideAppArea(it, reference) })
-                capture = readAfterInput(captureAfter, source, reference?.maxWidth ?: 960, label, instanceId, compareContent, Runnable {
+                capture = readAfterInput(captureAfter, captureSource, reference?.maxWidth ?: 960, label, instanceId, compareContent, Runnable {
                     guard.run()
                     if (work.cancelled) throw java.util.concurrent.CancellationException()
                     if (!projection.ownsEpoch(epoch)) throw RabiPhoneFiles.Failure(409, "PHONE_SCREEN_TARGET_CHANGED")
@@ -179,7 +183,14 @@ class PhoneInputAccess(context: Context) {
     private fun captureOptions(raw: Any?): JSONObject? = when (raw) {
         null, false -> null
         true -> JSONObject()
-        is JSONObject -> JSONObject().put("waitMs", integer(raw, "waitMs", 100..5000))
+        is JSONObject -> JSONObject().put("waitMs", integer(raw, "waitMs", 100..5000)).apply {
+            if (raw.has("condition")) {
+                val condition = raw.getString("condition")
+                require(condition == "changed" || condition == "matches-reference")
+                if (condition != "changed") put("condition", condition)
+            }
+            if (raw.has("source")) put("source", raw.getJSONObject("source"))
+        }
         else -> throw IllegalArgumentException("Invalid captureAfter")
     }
 
@@ -204,9 +215,11 @@ class PhoneInputAccess(context: Context) {
             if (!options.has("waitMs")) {
                 access.execute("screen.capture", input.put("maxWidth", maxWidth), guard, instanceId, afterInput = true).put("state", "captured")
             } else {
-                val result = access.execute("screen.wait", input.put("source", source).put("waitMs", options.getInt("waitMs")),
+                val result = access.execute("screen.wait", input.put("source", source).put("waitMs", options.getInt("waitMs"))
+                    .put("condition", options.optString("condition", "changed")),
                     guard, instanceId, afterInput = true, compareContent = compareContent)
-                result.optJSONObject("capture")?.put("state", "captured") ?: captureState(result.getString("state"))
+                val state = result.getString("state")
+                result.optJSONObject("capture")?.put("state", if (state == "matched") "matched" else "captured") ?: captureState(state)
             }
         } catch (_: java.util.concurrent.CancellationException) {
             captureState("cancelled")

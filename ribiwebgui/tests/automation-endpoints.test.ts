@@ -1,7 +1,8 @@
+import { DEFAULT_ALL_DAY_SETTINGS } from "@shared/allDayRecording";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { automationEndpoint, automationEndpoints } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/automationEndpoints";
+import { automationEndpoint, automationEndpoints, automationTriggerOptions } from "../../src/plugins/io.rabiroute.manager.persona/web/persona/automationEndpoints";
 import type { PersonaAutomationRuleDefinition } from "../src/types";
 
 function messageRule(routeKinds: string[]): PersonaAutomationRuleDefinition {
@@ -62,4 +63,10 @@ test("creating a rule offers manual and template previews with an explicit Creat
   assert.match(page, /if \(open\) return;[\s\S]*automationEdit\.value = null/);
   assert.match(page, /<AutomationEndpointNav v-model="selectedAutomationEndpoint"/);
   assert.match(page, /<AutomationEndpointNav v-model="selectedEndpoint"/);
+});
+
+test("rule trigger tabs require configuration except for built-in schedules and webhooks", () => {
+  assert.deepEqual(automationTriggerOptions(new Set()).map(item => item.value), ["schedule", "webhook"]);
+  const recording = { ...DEFAULT_ALL_DAY_SETTINGS, sources: { ...DEFAULT_ALL_DAY_SETTINGS.sources, camera: true } };
+  assert.deepEqual(automationTriggerOptions(new Set(["wecom"]), recording).map(item => item.value), ["wecom", "schedule", "webhook", "camera", "session"]);
 });

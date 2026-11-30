@@ -199,6 +199,7 @@ export function parseWorkbuddySessionDescriptor(
  */
 export function listWorkbuddySessionDescriptors(options: {
   sessionsDir?: string;
+  sessionId?: string;
   now?: number;
   alive?: (pid: number) => boolean;
 } = {}): WorkbuddySessionDescriptor[] {
@@ -218,6 +219,8 @@ export function listWorkbuddySessionDescriptors(options: {
     } catch {
       continue;
     }
+    if (options.sessionId && (!parsed || typeof parsed !== "object"
+      || nonEmptyString((parsed as Record<string, unknown>).sessionId) !== options.sessionId)) continue;
     const descriptor = parseWorkbuddySessionDescriptor(parsed, options);
     if (descriptor) descriptors.push(descriptor);
   }
@@ -365,7 +368,7 @@ export function readWorkbuddyTask(
   const id = nonEmptyString(taskId);
   if (!id) return null;
   const row = readWorkbuddyTaskRow(id, options.databasePath);
-  return row ? toWorkbuddyTask(row, options.descriptors ?? listWorkbuddySessionDescriptors()) : null;
+  return row ? toWorkbuddyTask(row, options.descriptors ?? listWorkbuddySessionDescriptors({ sessionId: id })) : null;
 }
 
 /**
@@ -383,7 +386,6 @@ export function resolveWorkbuddyTask(input: {
   databasePath?: string;
   descriptors?: WorkbuddySessionDescriptor[];
 }): WorkbuddyResolveResult {
-  const descriptors = input.descriptors ?? listWorkbuddySessionDescriptors();
   const requestedId = nonEmptyString(input.sessionId);
   if (requestedId) {
     const byId = readWorkbuddyTaskRow(requestedId, input.databasePath);
@@ -396,11 +398,12 @@ export function resolveWorkbuddyTask(input: {
         reason: `绑定工作目录 ${workspace} 与任务实际目录 ${byId.cwd} 不一致，已停止投递。`
       };
     }
-    return { outcome: "bound", task: toWorkbuddyTask(byId, descriptors) };
+    return { outcome: "bound", task: toWorkbuddyTask(byId, input.descriptors ?? listWorkbuddySessionDescriptors({ sessionId: requestedId })) };
   }
   const requestedName = nonEmptyString(input.sessionName);
   if (!requestedName) return { outcome: "invalid", reason: "缺少任务 ID，也没有可用于查找的任务名称。" };
   const normalizedWorkspace = normalizeWorkbuddyWorkspace(input.workspace);
+  const descriptors = input.descriptors ?? listWorkbuddySessionDescriptors();
   const rows = readWorkbuddyTaskRows(input.databasePath);
   const matches = rows
     .filter(row => !row.deletedAt)

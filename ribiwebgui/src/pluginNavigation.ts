@@ -23,6 +23,7 @@ export type WebNavigationGroups = Readonly<{
   routePrimary: readonly WebNavigationItem[];
   personaSecondary: readonly WebNavigationItem[];
   utility: readonly WebNavigationItem[];
+  interconnection: readonly WebNavigationItem[];
   footer: readonly WebNavigationItem[];
 }>;
 
@@ -42,6 +43,7 @@ type NavigationTemplate = Readonly<{
 type JsonRecord = Record<string, unknown>;
 
 const renderedSlots = new Set(["route-primary", "persona-secondary", "utility", "footer"]);
+const interconnectionRoutes = new Set<WebPageRouteId>(["role.message-history", "global.lan-agents", "global.model-services"]);
 
 function isRecord(value: unknown): value is JsonRecord {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -148,7 +150,7 @@ export function buildWebNavigation(
         title: item.title,
         icon: item.icon,
         to,
-        slot: item.slot,
+        slot: interconnectionRoutes.has(item.routeId) ? "interconnection" : item.slot,
         order: item.order
       }];
     });
@@ -157,6 +159,7 @@ export function buildWebNavigation(
     routePrimary: items.filter(item => item.slot === "route-primary"),
     personaSecondary: items.filter(item => item.slot === "persona-secondary"),
     utility: items.filter(item => item.slot === "utility"),
+    interconnection: items.filter(item => item.slot === "interconnection"),
     footer: items.filter(item => item.slot === "footer")
   };
 }

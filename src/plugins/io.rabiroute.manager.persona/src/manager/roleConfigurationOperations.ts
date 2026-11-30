@@ -5,6 +5,7 @@ import { ReadSettingsError } from "@rabiroute/host-api/shared/readSettingsError"
 import { RoleLifecycleError } from "@rabiroute/host-api/roleLifecycle";
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import { ROLE_CONFIGURATION_KEYS } from "@rabiroute/host-api/shared/roleConfiguration";
+import type { OutboundLanguageStylePreview } from "@rabiroute/host-api/shared/languageStyle";
 import type { ApiOperationContract, ApiOperationDefinition, ApiOperationInput, ApiOperationResult, ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 
 const string = { type: "string" };
@@ -66,6 +67,7 @@ const rolePurposes: Record<string, string> = {
   "list": "查询角色目录",
   "create": "创建角色",
   "detail": "读取角色配置与版本",
+  "language-style": "查看角色外发语言风格",
   "references": "查询角色引用与运行任务",
   "config": "保存完整角色配置",
   "config-patch": "修改部分角色配置",
@@ -77,10 +79,19 @@ const rolePurposes: Record<string, string> = {
 };
 
 const commands = ["config", "config-patch", "document", "archive", "restore", "delete"] as const;
-type Action = "list" | "create" | "detail" | "document-read" | "references" | typeof commands[number];
+type Action = "list" | "create" | "detail" | "document-read" | "references" | "language-style" | typeof commands[number];
 const entries: readonly [Action, "GET" | "POST" | "PUT" | "PATCH", string, ApiSchema][] = [
   ["list", "GET", "/api/roles", roleList], ["create", "POST", "/api/roles", roleDetail],
   ["detail", "GET", "/api/roles/:roleId/configuration", roleDetail],
+  ["language-style", "GET", "/api/roles/:roleId/language-style", {
+    anyOf: [{ type: "null" }, {
+      type: "object", required: ["status", "styleSkillUrl"], properties: {
+        status: { enum: ["ready", "unavailable"] }, styleSkillUrl: string, targetLanguage: string,
+        error: string, checks: { type: "array", items: { type: "object", required: ["id", "message", "examples"],
+          properties: { id: string, message: string, examples: { type: "array", items: string } } } }
+      }
+    }]
+  }],
   ["references", "GET", "/api/roles/:roleId/references", references],
   ["config", "PUT", "/api/roles/:roleId/configuration", roleDetail],
   ["config-patch", "PATCH", "/api/roles/:roleId/configuration", roleDetail],
@@ -126,13 +137,15 @@ function failed(error: unknown, action: Action, selectedRole: string | undefined
 }
 
 /** The eight native routes are executable registrations, including their complete async lifetime. */
-export function createRoleConfigurationOperations(context: RoleConfigurationContext): readonly ApiOperationDefinition[] {
+export function createRoleConfigurationOperations(context: RoleConfigurationContext,
+  describeLanguageStyle?: (styleSkillUrl: string) => Promise<OutboundLanguageStylePreview>): readonly ApiOperationDefinition[] {
   const owner = createRoleConfigurationOwner(context);
-  const definitions: ApiOperationDefinition[] = entries.map(([action, method, pathTemplate, data]) => {
+  const definitions: ApiOperationDefinition[] = entries.filter(([action]) => action !== "language-style" || describeLanguageStyle).map(([action, method, pathTemplate, data]) => {
     const mutation = method !== "GET", nativeCommand = commands.includes(action as typeof commands[number]);
     const contract: ApiOperationContract = {
       operationId: `manager.roles.${action}`, contractVersion: "1.0.0", method, pathTemplate, exposure: "public", transport: "http",
-      description: "Manage role configuration and lifecycle independently of Route bindings using the original role storage.",
+      description: action === "language-style" ? "Read the saved role's outbound validation rules from its bound style source."
+        : "Manage role configuration and lifecycle independently of Route bindings using the original role storage.",
       request: {
         path: { type: "object", additionalProperties: false, ...(pathTemplate.includes(":roleId") ? { required: ["roleId"], properties: { roleId } } : {}) },
         query: action === "list" ? { type: "object", properties: { scope: string, query: string, cursor: string, limit: string, activity: string } } : { type: "object" },
@@ -171,6 +184,13 @@ export function createRoleConfigurationOperations(context: RoleConfigurationCont
         try {
           bound.assertCurrent();
           const operationId = mutation ? String(parsed.request.headers["idempotency-key"] || randomUUID()) : "";
+          if (action === "language-style") {
+            const { config } = await bound.detail(parsed.path.roleId);
+            const source = config.languageStyle?.styleSkillUrl;
+            const preview = source ? await describeLanguageStyle!(source) : null;
+            bound.assertCurrent();
+            return { status: 200, headers: { "cache-control": "no-store" }, body: { code: 0, data: preview } };
+          }
           const value = action === "list" ? await bound.list(parsed.url) : action === "create" ? await bound.create(parsed.body as RoleConfigurationCommand, operationId)
             : action === "detail" ? await bound.detail(parsed.path.roleId) : action === "document-read" ? await bound.document(parsed.path.roleId) : action === "references" ? await bound.references(parsed.path.roleId)
             : await bound.command(parsed.path.roleId, action, parsed.body as RoleConfigurationCommand, String(parsed.request.headers["idempotency-key"]));

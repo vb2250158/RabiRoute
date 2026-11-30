@@ -3,6 +3,7 @@ import AutomationParameterHelp from "../components/AutomationParameterHelp.vue";
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { normalizeAllDaySettings, type AllDaySettings } from "@shared/allDayRecording";
 import { normalizeDailyScheduleTimes } from "@shared/dailyScheduleTimes";
 import type { CustomAutomationDeliveryTemplate } from "@shared/roleConfiguration";
 import SpeechParameterSlider from "../../../../../ribiwebgui/src/components/SpeechParameterSlider.vue";
@@ -16,7 +17,8 @@ import AutomationEndpointSettings from "../components/AutomationEndpointSettings
 import { messageEndpointCatalog } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
 import AutomationMessageFilters from "../components/AutomationMessageFilters.vue";
 import AutomationRuleTest from "../components/AutomationRuleTest.vue";
-import { automationEndpoint, automationEndpoints } from "../persona/automationEndpoints";
+import { personaMessagesLocation } from "../persona/personaMessageRoutes";
+import { automationEndpoint, automationEndpoints, automationTriggerOptions } from "../persona/automationEndpoints";
 import PersonaAgentHooks from "../components/PersonaAgentHooks.vue";
 import QqAvatar from "../components/QqAvatar.vue";
 import type { HistoryQqRoute } from "@shared/qqConversationHistory";
@@ -24,8 +26,10 @@ import { qqNavigationRead } from "../../../../../ribiwebgui/src/qqPreviewQueue";
 import { automationQqDirectory, automationRuleConversation, automationPrivateContactChoices, automationQqContactChoices, type AutomationQqDirectory } from "../persona/automationRuleConversation";
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
 import PersonaDesktopPetPanel from "../components/PersonaDesktopPetPanel.vue";
-import PersonaIdentityRelationsCard from "../components/PersonaIdentityRelationsCard.vue";
+import RoleSkillBrowser from "../components/RoleSkillBrowser.vue";
+import RoleShortcutBrowser from "../components/RoleShortcutBrowser.vue";
 import PersonaCompanionActivity from "../components/PersonaCompanionActivity.vue";
+import PersonaLanguageStylePreview from "../components/PersonaLanguageStylePreview.vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { buildWebNavigation } from "../../../../../ribiwebgui/src/pluginNavigation";
@@ -34,21 +38,6 @@ import { providePersonaService } from "../persona/personaServiceClient";
 import { createSpeechControlClient } from "../../../io.rabiroute.manager.speech/web/speech/speechControlClient";
 import type { SpeechPersona } from "@shared/speechControlContract";
 import { loadPersonaDocument } from "../persona/personaDocumentClient";
-import type { IdentityEndpointAccount, IdentityParticipant } from "../persona/personaIdentityRelationClient";
-import {
-  createPersonaVoiceIdentityClient,
-  type PersonaVoiceIdentity,
-  type PersonaVoiceIdentityPatch,
-  type PersonaVoiceTranscriptSummary
-} from "../persona/personaVoiceIdentityClient";
-import {
-  beginPersonaVoiceConfirmation,
-  idlePersonaVoiceConfirmation,
-  isPersonaVoiceConfirmationCandidate,
-  observePersonaVoiceConfirmation,
-  orderPersonaVoiceConfirmationCandidates,
-  personaVoiceprintEvidenceKey
-} from "../persona/personaVoiceConfirmation";
 import { useRoleStore } from "../../../../../ribiwebgui/src/stores/roleStore";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { MESSAGE_ENDPOINT_TYPES } from "@shared/messageEndpointTypes";
@@ -94,7 +83,6 @@ const router = useRouter();
 const route = useRoute();
 const personaService = providePersonaService(String(route.query.source || ""));
 const personaAvatarClient = createPersonaAvatarClient(personaService.fetch);
-const personaVoiceIdentityClient = createPersonaVoiceIdentityClient(personaService.fetch);
 const personaSpeech = createSpeechControlClient(personaService.fetch);
 const remoteVoiceProfiles = ref<SpeechPersona[]>([]);
 const automationPreview = ref<PersonaAutomationRuleDefinition | null>(null);
@@ -107,7 +95,7 @@ watch([() => store.selectedRoleId, () => store.sourceDeviceId], () => {
 }, { flush: "sync" });
 const PersonaMessages = defineAsyncComponent(() => import("../components/PersonaMessages.vue"));
 const speech = useSpeechStore();
-const { t } = useI18n();
+const { isEnglish, t } = useI18n();
 const ruleDialog = ref(false);
 const automationDialog = ref(false);
 const automationCreationDialog = ref(false);
@@ -135,10 +123,10 @@ watch(automationDialog, open => {
 }, { flush: "sync" });
 const automationWorkspaceTab = ref<"messages" | "hooks">("messages");
 const templateVariablesDialog = ref(false);
-type PersonaPageTab = "profile" | "messages" | "expression" | "avatar" | "identity" | "automation";
+type PersonaPageTab = "profile" | "messages" | "expression" | "avatar" | "skills" | "shortcuts" | "automation";
 const activePersonaPageTab = ref<PersonaPageTab>("profile");
 function personaTabFromQuery(tab: unknown): PersonaPageTab | undefined {
-  return tab === "messages" || tab === "automation" ? tab : undefined;
+  return tab === "messages" || tab === "automation" || tab === "skills" || tab === "shortcuts" ? tab : undefined;
 }
 
 watch(() => route.query.tab, tab => {
@@ -174,28 +162,12 @@ const voiceProfileCopyResult = ref("");
 const avatarInput = ref<HTMLInputElement | null>(null);
 const avatarSaving = ref(false);
 const avatarError = ref("");
-const voiceIdentityLoading = ref(false);
-const voiceIdentityLoaded = ref(false);
-const voiceIdentityError = ref("");
-const voiceIdentityNotice = ref("");
-const voiceIdentitySummary = ref<PersonaVoiceTranscriptSummary | null>(null);
-const voiceIdentities = ref<PersonaVoiceIdentity[]>([]);
-const voiceIdentityBusyKey = ref("");
-const voiceParticipantSelections = ref<Record<string, string>>({});
-const voiceConfirmation = ref(idlePersonaVoiceConfirmation());
-const identityRelationsVersion = ref(0);
-const identityParticipants = ref<IdentityParticipant[]>([]);
-const identityEndpointAccounts = ref<IdentityEndpointAccount[]>([]);
-const voiceToolsDialog = ref(false);
 const personaMarkdownContent = ref("");
 const personaMarkdownLoading = ref(false);
 const personaMarkdownLoadError = ref("");
 let releaseSpeech: (() => void) | null = null;
 let managerEvents: EventSource | null = null;
 let managerEventsReady = false;
-let voiceIdentityRefreshRunning = false;
-let voiceIdentityRefreshQueued = false;
-let voiceIdentityRefreshObserveQueued = false;
 let personaMarkdownRequestVersion = 0;
 const PERSONA_SUMMARY_MAX_CHARACTERS = 420;
 
@@ -266,44 +238,6 @@ const voiceLanguageLabel = computed(() => {
 });
 const selectedRoleTitle = computed(() => store.catalog.find(role => role.roleId === store.selectedRoleId)?.title || store.selectedRoleId);
 const hasPersona = computed(() => Boolean(gateway.value?.agentRoleId));
-const authoritativeIdentityParticipantIds = computed(() => new Set(identityParticipants.value
-  .filter(item => !item.conflicted && (item.status === "confirmed" || item.status === "corrected"))
-  .map(item => item.id)));
-const genericVoiceAccountKeys = computed(() => new Set(identityEndpointAccounts.value
-  .filter(account => !account.conflicted && ["voice", "speech", "voiceprint"].includes(account.platform.trim().toLocaleLowerCase()))
-  .map(account => `${account.endpointIdentityNamespace}|${account.senderStableId}`)));
-function hasGenericVoiceAccount(sourceHostId: string | undefined, voiceprintId: string): boolean {
-  return Boolean(sourceHostId && genericVoiceAccountKeys.value.has(`host:${sourceHostId}|${voiceprintId}`));
-}
-const assignedVoiceIdentityKeys = computed(() => new Set(
-  voiceIdentities.value
-    .filter(identity => !identity.conflicted && identity.participantId && authoritativeIdentityParticipantIds.value.has(identity.participantId))
-    .map(identity => voiceIdentityKey(identity.sourceHostId, identity.voiceprintId))
-));
-const unresolvedVoiceprints = computed(() => (voiceIdentitySummary.value?.unresolvedVoiceprints || []).filter(item =>
-  !assignedVoiceIdentityKeys.value.has(voiceIdentityKey(item.sourceHostId, item.voiceprintId))
-  && !hasGenericVoiceAccount(item.sourceHostId, item.voiceprintId)
-));
-const orderedUnresolvedVoiceprints = computed(() => orderPersonaVoiceConfirmationCandidates(
-  voiceConfirmation.value,
-  unresolvedVoiceprints.value
-));
-const voiceConfirmationCandidateCount = computed(() => voiceConfirmation.value.candidateKeys.length);
-const sortedVoiceIdentities = computed(() => [...voiceIdentities.value].sort((left, right) => {
-  if (Boolean(left.conflicted) !== Boolean(right.conflicted)) return left.conflicted ? -1 : 1;
-  return right.updatedAt.localeCompare(left.updatedAt);
-}));
-const unassignedVoiceIdentities = computed(() => sortedVoiceIdentities.value.filter(identity =>
-  !identity.participantId || !authoritativeIdentityParticipantIds.value.has(identity.participantId)
-));
-const unresolvedVoiceIdentityKeys = computed(() => new Set(unresolvedVoiceprints.value.map(item =>
-  voiceIdentityKey(item.sourceHostId, item.voiceprintId)
-)));
-const storedUnassignedVoiceIdentities = computed(() => unassignedVoiceIdentities.value.filter(identity =>
-  !unresolvedVoiceIdentityKeys.value.has(voiceIdentityKey(identity.sourceHostId, identity.voiceprintId))
-  && !hasGenericVoiceAccount(identity.sourceHostId, identity.voiceprintId)
-));
-const unidentifiedVoiceCount = computed(() => unresolvedVoiceprints.value.length + storedUnassignedVoiceIdentities.value.length);
 const rules = computed(() => gateway.value ? notificationRulesForGateway(gateway.value) : []);
 const automations = computed(() => gateway.value ? automationRulesForGateway(gateway.value) : []);
 const activeAutomation = computed(() => automationPreview.value ?? automationEdit.value);
@@ -390,8 +324,11 @@ watch([activePersonaPageTab, () => store.selectedRoleId, () => store.sourceDevic
 
 const automationDeliveryIncomplete = computed(() => {
   const action = activeAutomation.value?.action;
-  return action?.type === "deliver_agent" && action.target?.kind === "session"
-    && (!action.target.agentTargetId || !action.target.sessionId);
+  if (action?.type !== "deliver_agent") return false;
+  if (action.target?.kind === "session") return !action.target.agentTargetId || !action.target.sessionId;
+  if (!automationPreview.value || action.target?.kind === "ds_bot") return false;
+  return !automationPrimaryRoutes.value.some(item => item.primaryAgent
+    && linkedAutomationRoutes.value.some(route => route.id === item.id && route.enabled !== false));
 });
 const automationDsBotIncomplete = computed(() => Boolean(activeAutomation.value
   && hasIncompleteDsBotTargetDraft({ automationRules: [activeAutomation.value] })));
@@ -454,6 +391,28 @@ const configurableAutomationEndpoints = computed(() => {
         icon: entry?.icon ?? category?.icon ?? "mdi-connection" };
     });
 });
+const automationRecordingSettings = ref<AllDaySettings>();
+const automationRecordingError = ref(false);
+watch([activePersonaPageTab, () => store.selectedRoleId], ([tab, roleId], previous, onCleanup) => {
+  if (roleId !== previous?.[1]) automationRecordingSettings.value = undefined;
+  automationRecordingError.value = false;
+  if (tab !== "automation" || !roleId) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  void personaService.fetch(`/api/roles/${encodeURIComponent(roleId)}/all-day-recording`, { signal: controller.signal })
+    .then(async response => {
+      const body = await response.json();
+      if (!response.ok || body.code !== 0) throw new Error("Recording settings unavailable");
+      if (!controller.signal.aborted) automationRecordingSettings.value = normalizeAllDaySettings(body.data?.settings);
+    })
+    .catch(() => { if (!controller.signal.aborted) automationRecordingError.value = true; });
+}, { immediate: true });
+const automationTriggerChoices = computed(() => automationTriggerOptions(new Set(linkedAutomationRoutes.value
+  .filter(route => route.enabled !== false)
+  .flatMap(route => (route.messageAdapters ?? [route.messageAdapterType ?? "napcat"])
+    .filter(type => !route.messageAdaptersDisabled?.includes(type)))), automationRecordingSettings.value));
+const automationTriggerKeys = computed(() => automationTriggerChoices.value.map(option => option.value));
+const automationConnectionsLocation = computed(() => gateway.value ? personaMessagesLocation(automationRoute.value ?? gateway.value, Boolean(automationRoute.value)) : undefined);
 const extraAutomationEndpoints = computed(() => configurableAutomationEndpoints.value
   .filter(entry => !automationEndpoints.some(option => option.value === entry.value)));
 const configurableAutomationEndpoint = computed(() => configurableAutomationEndpoints.value
@@ -476,7 +435,7 @@ const automationEndpointCounts = computed(() => Object.fromEntries(
 const visibleAutomations = computed(() => automationEndpointGroups.value.get(selectedAutomationEndpoint.value) ?? []);
 const selectedAutomationEndpointTitle = computed(() => configurableAutomationEndpoint.value?.title
   ?? automationEndpoints.find(option => option.value === selectedAutomationEndpoint.value)?.title ?? "消息规则");
-const canCreateAutomationForEndpoint = computed(() => automationEndpoints.some(option => option.value === selectedAutomationEndpoint.value));
+const canCreateAutomationForEndpoint = computed(() => automationTriggerKeys.value.includes(selectedAutomationEndpoint.value));
 const activeRuleHasHeartbeat = computed(() => activeRule.value?.routeKinds?.includes("heartbeat") === true);
 const visibleRouteKindDefinitions = computed(() => {
   const query = routeKindQuery.value.trim().toLowerCase();
@@ -883,7 +842,7 @@ const selectedEndpoint = computed({
     return activeAutomation.value ? automationEndpoint(activeAutomation.value) : "napcat";
   },
   set(endpoint: string) {
-    if (!activeAutomation.value) return;
+    if (!activeAutomation.value || !automationTriggerKeys.value.includes(endpoint)) return;
     if (endpoint === "schedule") {
       setAutomationTriggerType("schedule");
     } else {
@@ -988,7 +947,7 @@ function beginAutomationPreview(definition?: AutomationTemplateChoice, selection
   if (!automationCreationDialog.value || !gateway.value) return;
   const originalEndpoint = automationCreationEndpoint.value;
   const triggerType = definition?.triggerType ?? (originalEndpoint === "schedule" ? "schedule" : "message");
-  const endpoint = triggerType === "schedule" ? "schedule" : originalEndpoint === "schedule" ? "napcat" : originalEndpoint;
+  const endpoint = triggerType === "schedule" ? "schedule" : originalEndpoint === "schedule" ? "webhook" : originalEndpoint;
   let draft = newAutomationDraft(gateway.value, triggerType, "deliver_agent");
   if (definition?.action) draft = applyAutomationPatch(draft, {
     name: definition.title,
@@ -1491,240 +1450,16 @@ async function loadPersonaMarkdown(): Promise<void> {
   }
 }
 
-function clearVoiceIdentityReview(): void {
-  voiceIdentitySummary.value = null;
-  voiceIdentities.value = [];
-  voiceIdentityError.value = "";
-  voiceIdentityNotice.value = "";
-  voiceConfirmation.value = idlePersonaVoiceConfirmation();
-}
-
-async function refreshVoiceIdentityReview(observeConfirmation = false): Promise<void> {
-  voiceIdentityLoaded.value = true;
-  if (observeConfirmation) voiceIdentityRefreshObserveQueued = true;
-  if (voiceIdentityRefreshRunning) {
-    voiceIdentityRefreshQueued = true;
-    return;
-  }
-  voiceIdentityRefreshRunning = true;
-  voiceIdentityLoading.value = true;
-  voiceIdentityError.value = "";
-  try {
-    do {
-      voiceIdentityRefreshQueued = false;
-      const shouldObserveConfirmation = voiceIdentityRefreshObserveQueued;
-      voiceIdentityRefreshObserveQueued = false;
-      const roleId = gateway.value?.agentRoleId || "";
-      if (!roleId) {
-        clearVoiceIdentityReview();
-        break;
-      }
-      const now = Date.now();
-      const from = new Date(now - 24 * 60 * 60 * 1_000).toISOString();
-      const to = new Date(now).toISOString();
-      const [summary, identities] = await Promise.all([
-        personaVoiceIdentityClient.summary(roleId, from, to),
-        personaVoiceIdentityClient.identities(roleId)
-      ]);
-      if (gateway.value?.agentRoleId !== roleId) {
-        voiceIdentityRefreshQueued = true;
-        continue;
-      }
-      voiceIdentitySummary.value = summary.summary;
-      voiceIdentities.value = identities.identities;
-      if (shouldObserveConfirmation) {
-        voiceConfirmation.value = observePersonaVoiceConfirmation(
-          voiceConfirmation.value,
-          summary.summary.unresolvedVoiceprints
-        );
-      }
-    } while (voiceIdentityRefreshQueued);
-  } catch (error) {
-    voiceIdentityError.value = userFacingError(error);
-  } finally {
-    voiceIdentityLoading.value = false;
-    voiceIdentityRefreshRunning = false;
-  }
-}
-
-function voiceIdentityKey(sourceHostId: string | undefined, voiceprintId: string): string {
-  return personaVoiceprintEvidenceKey(sourceHostId, voiceprintId);
-}
-
-async function startVoiceConfirmation(): Promise<void> {
-  if (!voiceIdentityLoaded.value) await refreshVoiceIdentityReview();
-  voiceIdentityNotice.value = "";
-  voiceIdentityError.value = "";
-  voiceConfirmation.value = beginPersonaVoiceConfirmation(unresolvedVoiceprints.value);
-}
-
-function cancelVoiceConfirmation(): void {
-  voiceConfirmation.value = idlePersonaVoiceConfirmation();
-}
-
-function shortVoiceprint(value: string): string {
-  if (value.length <= 14) return value;
-  return `${value.slice(0, 8)}…${value.slice(-4)}`;
-}
-
-function shortHost(value: string | undefined): string {
-  if (!value) return "缺少主机标识";
-  if (value.length <= 16) return value;
-  return `${value.slice(0, 8)}…${value.slice(-4)}`;
-}
-
-function compactTime(value: string): string {
-  const date = new Date(value);
-  if (!Number.isFinite(date.getTime())) return value;
-  return date.toISOString().replace("T", " ").slice(0, 16);
-}
-
-function compactDuration(value: number): string {
-  const seconds = Math.max(0, Number(value) || 0);
-  return `${seconds >= 10 ? Math.round(seconds) : Math.round(seconds * 10) / 10} s`;
-}
-
-function voiceIdentityLabel(identity: PersonaVoiceIdentity): string {
-  if (identity.conflicted) return "有冲突";
-  if (identity.isUser === true) return "这是我";
-  if (identity.isUser === false) return "其他人";
-  return "未判断";
-}
-
-function voiceIdentityColor(identity: PersonaVoiceIdentity): string | undefined {
-  if (identity.conflicted) return "warning";
-  if (identity.isUser === true) return "success";
-  if (identity.isUser === false) return "secondary";
-  return undefined;
-}
-
-function voiceParticipantOptions(items: IdentityParticipant[]): Array<{ title: string; value: string }> {
-  return items
-    .filter(item => !item.conflicted && (item.status === "confirmed" || item.status === "corrected"))
-    .map(item => ({ title: item.displayName || item.id, value: item.id }));
-}
-
-function voiceParticipantName(items: IdentityParticipant[], participantId: string | undefined): string {
-  if (!participantId) return "未关联身份";
-  const participant = items.find(item => item.id === participantId);
-  return participant?.displayName || participantId;
-}
-
-function updateIdentityParticipants(items: IdentityParticipant[]): void {
-  identityParticipants.value = items;
-}
-
-function updateIdentityEndpointAccounts(items: IdentityEndpointAccount[]): void {
-  identityEndpointAccounts.value = items;
-}
-
-function voiceIdentityAssignmentIssue(items: IdentityParticipant[], identity: PersonaVoiceIdentity): string {
-  if (!identity.participantId) return "";
-  const participant = items.find(item => item.id === identity.participantId);
-  if (!participant) return "原来关联的身份已不存在，需要重新确认。";
-  if (participant.conflicted) return "原来关联的身份存在冲突，需要重新确认。";
-  if (participant.status === "retired") return "原来关联的身份已停用，需要重新确认。";
-  if (participant.status === "candidate") return "原来关联的身份仍是候选，不能作为已识别身份。";
-  return "";
-}
-
-async function openVoiceTools(): Promise<void> {
-  voiceToolsDialog.value = true;
-  if (!voiceIdentityLoaded.value) await refreshVoiceIdentityReview();
-}
-
-async function setVoiceIdentity(
-  sourceHostId: string | undefined,
-  sourceHostName: string | undefined,
-  voiceprintId: string,
-  isUser?: boolean | null,
-  participantId?: string | null
-): Promise<void> {
-  const roleId = gateway.value?.agentRoleId || "";
-  if (!roleId || !sourceHostId) return;
-  const key = voiceIdentityKey(sourceHostId, voiceprintId);
-  voiceIdentityBusyKey.value = key;
-  voiceIdentityError.value = "";
-  voiceIdentityNotice.value = "";
-  try {
-    const patch: PersonaVoiceIdentityPatch = {
-      sourceHostId,
-      sourceHostName,
-      voiceprintId
-    };
-    if (isUser !== undefined) patch.isUser = isUser;
-    if (participantId !== undefined) patch.participantId = participantId;
-    const result = await personaVoiceIdentityClient.update(roleId, patch);
-    voiceIdentityNotice.value = result.appended ? "语音消息端账号归类已更新。" : "当前角色已经是这个判断。";
-    if (participantId) delete voiceParticipantSelections.value[key];
-    if (voiceConfirmation.value.candidateKeys.includes(key)) cancelVoiceConfirmation();
-    await refreshVoiceIdentityReview();
-  } catch (error) {
-    voiceIdentityError.value = userFacingError(error);
-  } finally {
-    voiceIdentityBusyKey.value = "";
-  }
-}
-
-
-async function linkVoiceIdentity(
-  sourceHostId: string | undefined,
-  sourceHostName: string | undefined,
-  voiceprintId: string
-): Promise<void> {
-  const key = voiceIdentityKey(sourceHostId, voiceprintId);
-  const participantId = voiceParticipantSelections.value[key];
-  if (!participantId) {
-    voiceIdentityError.value = "请先选择要关联的身份。";
-    return;
-  }
-  await setVoiceIdentity(sourceHostId, sourceHostName, voiceprintId, undefined, participantId);
-}
-
-async function unlinkVoiceIdentity(identity: PersonaVoiceIdentity): Promise<void> {
-  await setVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId, undefined, null);
-}
-
-function personaEventData(raw: Event): { roleId?: string; path?: string } | null {
-  try {
-    return JSON.parse((raw as MessageEvent).data || "{}") as { roleId?: string; path?: string };
-  } catch {
-    return null;
-  }
-}
-
-function relevantPersonaEvent(raw: Event): boolean {
-  const data = personaEventData(raw);
-  if (!data) return false;
-  try {
-    const roleId = gateway.value?.agentRoleId || "";
-    if (!roleId || data.roleId !== roleId) return false;
-    const relativePath = String(data.path || "").replace(/\\/g, "/");
-    return !relativePath
-      || relativePath === "voice/voice-identities.jsonl"
-      || relativePath === "voice-transcripts.jsonl"
-      || relativePath.startsWith("conversation/");
-  } catch {
-    return false;
-  }
-}
-
 function startPersonaEvents(): void {
   if (managerEvents) return;
   managerEvents = personaService.events("/api/events");
   managerEvents.addEventListener("ready", () => {
     if (managerEventsReady) {
-      if (voiceIdentityLoaded.value) void refreshVoiceIdentityReview();
       if (activePersonaPageTab.value === "automation") void refreshAutomationQqDirectories();
     }
     else managerEventsReady = true;
   });
-  managerEvents.addEventListener("persona_voice_identity_changed", (raw) => {
-    if (voiceIdentityLoaded.value && relevantPersonaEvent(raw)) void refreshVoiceIdentityReview();
-  });
-  managerEvents.addEventListener("identity_relation_changed", (raw) => {
-    if (relevantPersonaEvent(raw)) identityRelationsVersion.value += 1;
-  });
+
 }
 
 
@@ -1732,29 +1467,14 @@ function startPersonaEvents(): void {
 watch(() => gateway.value ? personaReferenceIdentity(gateway.value) : "", () => {
   const roleId = gateway.value?.agentRoleId || "";
   voiceProfileCopyResult.value = "";
-  voiceIdentityNotice.value = "";
-  voiceConfirmation.value = idlePersonaVoiceConfirmation();
-  voiceIdentityLoaded.value = false;
-  identityParticipants.value = [];
-  identityEndpointAccounts.value = [];
-  voiceToolsDialog.value = false;
-  if (roleId) {
-    void refreshVoiceProfile();
-    clearVoiceIdentityReview();
-  } else {
-    voiceProfileError.value = "";
-    clearVoiceIdentityReview();
-  }
+  if (roleId) void refreshVoiceProfile();
+  else voiceProfileError.value = "";
 }, { immediate: true });
 
 watch(hasPersona, (enabled) => {
-  if (!enabled && ["expression", "avatar", "identity"].includes(activePersonaPageTab.value)) {
+  if (!enabled && ["expression", "avatar", "skills", "shortcuts"].includes(activePersonaPageTab.value)) {
     activePersonaPageTab.value = "profile";
   }
-});
-
-watch(() => speech.recordsVersion, () => {
-  if (hasPersona.value && voiceIdentityLoaded.value) void refreshVoiceIdentityReview(true);
 });
 
 watch(
@@ -1780,7 +1500,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <fieldset class="page-shell" :disabled="store.archived" style="border: 0; padding: 0; min-width: 0">
+  <fieldset class="page-shell persona-config-shell" :disabled="store.archived" style="border: 0; padding: 0; min-width: 0">
     <v-alert v-if="store.error" type="error" variant="tonal">{{ store.error }}</v-alert>
     <v-alert v-if="store.archived" type="warning" variant="tonal">角色已归档，配置只读，新任务已暂停。</v-alert>
     <v-alert v-if="!gateway && !store.loading && !store.error" type="info" variant="tonal">请选择或新建角色。</v-alert>
@@ -1800,7 +1520,8 @@ onBeforeUnmount(() => {
           <v-tab value="messages" prepend-icon="mdi-message-outline" :disabled="!hasPersona">消息连接器</v-tab>
           <v-tab value="expression" prepend-icon="mdi-account-voice" :disabled="!hasPersona">表达与语音</v-tab>
           <v-tab value="avatar" prepend-icon="mdi-account-box-outline" :disabled="!hasPersona">虚拟形象</v-tab>
-          <v-tab value="identity" prepend-icon="mdi-account-group-outline" :disabled="!hasPersona">身份关系</v-tab>
+          <v-tab value="skills" prepend-icon="mdi-book-open-page-variant-outline" :disabled="!hasPersona">{{ isEnglish ? "Skills" : "技能" }}</v-tab>
+          <v-tab value="shortcuts" prepend-icon="mdi-lightning-bolt-outline" :disabled="!hasPersona">{{ isEnglish ? "Shortcuts" : "快捷操作" }}</v-tab>
           <v-tab value="automation" prepend-icon="mdi-robot-outline">自动化</v-tab>
         </v-tabs>
         <div class="persona-page-actions">
@@ -1965,12 +1686,19 @@ onBeforeUnmount(() => {
               <v-card class="app-card glass-card section-card">
                 <div class="section-title-row">
                   <div>
-                    <div class="section-title">语言风格风控</div>
-                    <div class="section-note">角色外发消息默认按目标 Skill 校验。</div>
+                    <div class="section-title">语言风格</div>
+                    <div class="section-note">查看角色的表达指引与外发消息校验规则。</div>
                   </div>
                   <v-chip size="small" variant="tonal" :color="gateway.languageStyle?.styleSkillUrl ? 'secondary' : undefined">{{ gateway.languageStyle?.styleSkillUrl ? "已配置" : "未配置" }}</v-chip>
                 </div>
+                <PersonaLanguageStylePreview
+                  v-if="activePersonaPageTab === 'expression'"
+                  :role-id="store.selectedRoleId"
+                  :saved-source="store.detail?.config.languageStyle?.styleSkillUrl || ''"
+                  :draft-source="gateway.languageStyle?.styleSkillUrl || ''"
+                />
                 <v-text-field
+                  class="mt-3"
                   :model-value="gateway.languageStyle?.styleSkillUrl || ''"
                   label="目标语言风格 Skill URL"
                   placeholder="file:///.../Skill 或 https://.../Skill"
@@ -1979,7 +1707,6 @@ onBeforeUnmount(() => {
                   clearable
                   @update:model-value="setLanguageStyleSkillUrl"
                 />
-                <p class="persona-card-hint mt-1">校验失败会先返回原因；确认原文合适后，用同一 deliveryId 并传 styleValidation=0。</p>
               </v-card>
 
               <v-card class="app-card glass-card section-card">
@@ -2015,113 +1742,15 @@ onBeforeUnmount(() => {
           </div>
         </v-window-item>
 
-        <v-window-item value="identity">
-          <div class="persona-tab-panel">
-
-      <PersonaIdentityRelationsCard
-        v-if="hasPersona"
-        :role-id="gateway.agentRoleId || ''"
-        :version="identityRelationsVersion"
-        :voice-identities="voiceIdentities"
-        :unidentified-voice-count="unidentifiedVoiceCount"
-        @unlink-voice="unlinkVoiceIdentity"
-        @participants-change="updateIdentityParticipants"
-        @accounts-change="updateIdentityEndpointAccounts"
-      >
-        <template #unidentified-actions>
-          <v-btn size="small" variant="text" prepend-icon="mdi-account-voice" @click="openVoiceTools">声纹工具</v-btn>
-        </template>
-        <template #voice-endpoint="{ participants }">
-          <div class="identity-voice-channel">
-            <div class="identity-channel-panel-head">
-              <div><strong>待确认声纹</strong><span>声纹只显示缩写、出现情况和处理主机；关联后会进入对应的人物卡。</span></div>
-              <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="voiceIdentityLoading" @click="refreshVoiceIdentityReview(true)">刷新声纹</v-btn>
-            </div>
-            <v-alert v-if="voiceIdentityError" type="error" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityError }}</v-alert>
-            <v-alert v-if="voiceIdentityNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityNotice }}</v-alert>
-            <v-progress-linear v-if="voiceIdentityLoading" indeterminate color="secondary" class="mb-3" />
-
-            <div class="identity-unrecognized-grid">
-              <article
-                v-for="item in orderedUnresolvedVoiceprints"
-                :key="voiceIdentityKey(item.sourceHostId, item.voiceprintId)"
-                class="identity-endpoint-card identity-voice-card"
-              >
-                <div class="identity-endpoint-card-main">
-                  <div class="min-w-0">
-                    <div class="d-flex ga-2 align-center flex-wrap">
-                      <strong data-no-i18n>{{ shortVoiceprint(item.voiceprintId) }}</strong>
-                      <v-chip size="x-small" :color="item.classification === 'conflict' ? 'warning' : 'secondary'" variant="tonal">{{ item.classification === "conflict" ? "有冲突" : "未判断" }}</v-chip>
-                      <v-chip v-if="isPersonaVoiceConfirmationCandidate(voiceConfirmation, item)" size="x-small" color="success" variant="tonal">本次出现</v-chip>
-                    </div>
-                    <div class="identity-endpoint-id">{{ item.segments }} 段 · <span data-no-i18n>{{ compactDuration(item.speakerDurationSeconds) }}</span> · <span data-no-i18n>{{ item.sourceHostName || shortHost(item.sourceHostId) }}</span></div>
-                    <div v-if="!item.sourceHostId" class="text-warning text-caption mt-1">旧记录缺少处理主机标识，不能建立稳定关联。</div>
-                  </div>
-                </div>
-                <div class="identity-voice-actions">
-                  <v-select v-model="voiceParticipantSelections[voiceIdentityKey(item.sourceHostId, item.voiceprintId)]" :items="voiceParticipantOptions(participants)" label="关联到身份" density="compact" hide-details :disabled="!item.sourceHostId" />
-                  <v-btn size="small" color="secondary" variant="tonal" :disabled="!item.sourceHostId || !voiceParticipantSelections[voiceIdentityKey(item.sourceHostId, item.voiceprintId)]" :loading="voiceIdentityBusyKey === voiceIdentityKey(item.sourceHostId, item.voiceprintId)" @click="linkVoiceIdentity(item.sourceHostId, item.sourceHostName, item.voiceprintId)">关联</v-btn>
-                  <v-btn size="small" variant="text" :disabled="!item.sourceHostId" :loading="voiceIdentityBusyKey === voiceIdentityKey(item.sourceHostId, item.voiceprintId)" @click="setVoiceIdentity(item.sourceHostId, item.sourceHostName, item.voiceprintId, true)">这是我</v-btn>
-                  <v-btn size="small" variant="text" :disabled="!item.sourceHostId" :loading="voiceIdentityBusyKey === voiceIdentityKey(item.sourceHostId, item.voiceprintId)" @click="setVoiceIdentity(item.sourceHostId, item.sourceHostName, item.voiceprintId, false)">其他人</v-btn>
-                </div>
-              </article>
-
-              <article v-for="identity in storedUnassignedVoiceIdentities" :key="identity.identityKey" class="identity-endpoint-card identity-voice-card">
-                <div class="identity-endpoint-card-main">
-                  <div class="min-w-0">
-                    <div class="d-flex ga-2 align-center flex-wrap">
-                      <strong data-no-i18n>{{ shortVoiceprint(identity.voiceprintId) }}</strong>
-                      <v-chip size="x-small" :color="voiceIdentityColor(identity)" variant="tonal">{{ voiceIdentityLabel(identity) }}</v-chip>
-                    </div>
-                    <div class="identity-endpoint-id"><span data-no-i18n>{{ identity.sourceHostName || shortHost(identity.sourceHostId) }}</span><template v-if="identity.displayName"> · <span data-no-i18n>{{ identity.displayName }}</span></template></div>
-                    <div v-if="voiceIdentityAssignmentIssue(participants, identity)" class="text-warning text-caption mt-1">{{ voiceIdentityAssignmentIssue(participants, identity) }}</div>
-                  </div>
-                </div>
-                <div class="identity-voice-actions">
-                  <v-select v-model="voiceParticipantSelections[voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)]" :items="voiceParticipantOptions(participants)" label="关联到身份" density="compact" hide-details />
-                  <v-btn size="small" color="secondary" variant="tonal" :disabled="!voiceParticipantSelections[voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)]" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="linkVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId)">关联</v-btn>
-                  <v-btn size="small" variant="text" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="setVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId, true)">这是我</v-btn>
-                  <v-btn size="small" variant="text" :loading="voiceIdentityBusyKey === voiceIdentityKey(identity.sourceHostId, identity.voiceprintId)" @click="setVoiceIdentity(identity.sourceHostId, identity.sourceHostName, identity.voiceprintId, false)">其他人</v-btn>
-                </div>
-              </article>
-            </div>
+        <v-window-item value="skills">
+          <div v-if="hasPersona && activePersonaPageTab === 'skills'" class="persona-tab-panel">
+            <RoleSkillBrowser :role-id="gateway.agentRoleId || ''" />
           </div>
-        </template>
-      </PersonaIdentityRelationsCard>
+        </v-window-item>
 
-      <v-dialog v-model="voiceToolsDialog" max-width="780">
-        <v-card class="app-card identity-support-dialog">
-          <v-card-title class="identity-dialog-title">
-            <div><strong>声纹识别工具</strong><span>辅助找到待确认声纹；统计和捕获结果都不会自动判断一个人是谁。</span></div>
-            <v-btn icon="mdi-close" variant="text" @click="voiceToolsDialog = false" />
-          </v-card-title>
-          <v-card-text>
-            <div class="d-flex justify-end mb-3"><v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="voiceIdentityLoading" @click="refreshVoiceIdentityReview(true)">刷新最近 24 小时</v-btn></div>
-            <v-alert v-if="voiceIdentityError" type="error" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityError }}</v-alert>
-            <v-alert v-if="voiceIdentityNotice" type="success" variant="tonal" density="compact" class="mb-3">{{ voiceIdentityNotice }}</v-alert>
-            <v-progress-linear v-if="voiceIdentityLoading" indeterminate color="secondary" class="mb-3" />
-            <div class="persona-speech-summary">
-              <div><span>归类覆盖率</span><b>{{ Math.round((voiceIdentitySummary?.coverageRate || 0) * 100) }}%</b></div>
-              <div><span>我的发言</span><b>{{ voiceIdentitySummary?.byClassification.user.segments || 0 }} 个分段</b><small data-no-i18n>{{ compactDuration(voiceIdentitySummary?.byClassification.user.speakerDurationSeconds || 0) }}</small></div>
-              <div><span>其他人</span><b>{{ voiceIdentitySummary?.byClassification.other.segments || 0 }} 个分段</b><small data-no-i18n>{{ compactDuration(voiceIdentitySummary?.byClassification.other.speakerDurationSeconds || 0) }}</small></div>
-              <div><span>未判断 / 冲突</span><b>{{ (voiceIdentitySummary?.byClassification.unknown.segments || 0) + (voiceIdentitySummary?.byClassification.conflict.segments || 0) }} 个分段</b><small data-no-i18n>{{ compactDuration((voiceIdentitySummary?.byClassification.unknown.speakerDurationSeconds || 0) + (voiceIdentitySummary?.byClassification.conflict.speakerDurationSeconds || 0)) }}</small></div>
-            </div>
-            <v-alert class="mt-4" :type="voiceConfirmation.status === 'found' ? 'success' : 'info'" variant="tonal" density="compact">
-              <div class="d-flex justify-space-between ga-3 align-center flex-wrap">
-                <div v-if="voiceConfirmation.status === 'idle'"><strong>不知道哪个声纹是自己？</strong><div>开始后，只让本人连续说一句；下一次录音会把本次新出现的未归类声纹标出来。</div></div>
-                <div v-else-if="voiceConfirmation.status === 'waiting'"><strong>正在等待下一段未归类声纹</strong><div>请尽量保持环境安静，只让本人说话。系统只标记候选，不会自动确认身份。</div></div>
-                <div v-else><strong>已找到 {{ voiceConfirmationCandidateCount }} 个本次候选</strong><div>返回“未识别身份”的声纹分类，只确认你能确定的项。</div></div>
-                <div class="d-flex ga-2 flex-wrap">
-                  <v-btn v-if="voiceConfirmation.status !== 'waiting'" size="small" color="secondary" variant="tonal" prepend-icon="mdi-account-voice" @click="startVoiceConfirmation">{{ voiceConfirmation.status === "found" ? "重新捕获" : "标记下一段" }}</v-btn>
-                  <v-btn v-if="voiceConfirmation.status !== 'idle'" size="small" variant="text" @click="cancelVoiceConfirmation">取消</v-btn>
-                </div>
-              </div>
-            </v-alert>
-            <div class="section-note mt-3">页面只读取统计、声纹缩写和角色关系，不读取或展示转写正文。</div>
-          </v-card-text>
-        </v-card>
-      </v-dialog>
-
+        <v-window-item value="shortcuts">
+          <div v-if="hasPersona && activePersonaPageTab === 'shortcuts'" class="persona-tab-panel">
+            <RoleShortcutBrowser :key="gateway.agentRoleId" :role-id="gateway.agentRoleId || ''" :english="isEnglish" />
           </div>
         </v-window-item>
 
@@ -2154,7 +1783,7 @@ onBeforeUnmount(() => {
           <v-window-item value="messages">
             <div class="automation-rule-layout" :class="{ 'automation-rule-layout-empty': !automations.length }">
               <AutomationEndpointNav v-model="selectedAutomationEndpoint" :counts="automationEndpointCounts"
-                :configured="configurableAutomationEndpoints.map(item => item.value)" :additional="extraAutomationEndpoints"
+                :configured="automationTriggerKeys" :additional="extraAutomationEndpoints"
                 :requested-endpoint="typeof route.query.endpoint === 'string' ? route.query.endpoint : undefined" />
               <section class="automation-rule-content" :aria-label="selectedAutomationEndpointTitle">
                 <div class="automation-toolbar">
@@ -2298,8 +1927,14 @@ onBeforeUnmount(() => {
 
         <v-card-text>
           <div class="automation-rule-layout automation-editor-layout">
-            <AutomationEndpointNav v-model="selectedEndpoint" />
+            <div>
+              <AutomationEndpointNav v-model="selectedEndpoint" :options="automationTriggerChoices" :auto-select="false" />
+              <v-btn :to="automationConnectionsLocation" size="small" variant="text" class="mt-2" prepend-icon="mdi-plus" @click="automationDialog = false">{{ t('前往消息连接器') }}</v-btn>
+            </div>
             <div class="automation-rule-content">
+              <v-alert v-if="!automationTriggerKeys.includes(selectedEndpoint)" type="warning" variant="tonal" density="compact" class="mb-4">
+                {{ t(automationRecordingError ? '暂时无法核对记录来源配置。' : '原触发来源尚未配置，请检查对应的连接或记录设置。') }}
+              </v-alert>
               <v-alert v-if="automationDiagnostics(activeAutomation).length" type="warning" variant="tonal" density="compact" class="mb-4">
                 <div v-for="issue in automationDiagnostics(activeAutomation)" :key="issue">{{ issue }}</div>
               </v-alert>
@@ -2663,6 +2298,7 @@ onBeforeUnmount(() => {
 
                   <template v-if="activeAutomation.action.type === 'deliver_agent'">
                     <AutomationAgentTarget v-if="gateway" :gateway="gateway" :model-value="activeAutomation.action.target" :primary-routes="automationPrimaryRoutes"
+                      :routes="linkedAutomationRoutes" :settings-location="automationConnectionsLocation" @open-settings="automationDialog = false"
                       @update:model-value="target => patchAutomationAction({ target })" />
                     <p v-if="automationDsBotIncomplete" class="text-error text-caption mt-2">{{ t('请先完成 DSBot 目标选择。') }}</p>
                     <div v-if="activeAutomation.trigger.type === 'message'" class="mt-4">
@@ -2787,7 +2423,7 @@ onBeforeUnmount(() => {
             @click="removeActiveAutomation()"
           >删除规则</v-btn>
           <v-spacer />
-          <span v-if="automationDeliveryIncomplete" class="text-caption mr-2">请选择 Agent 和会话</span>
+          <span v-if="automationDeliveryIncomplete" class="text-caption mr-2">{{ t('请选择可用的投递目标') }}</span>
           <v-btn variant="text" @click="automationDialog = false">{{ t('取消') }}</v-btn>
           <v-btn color="primary" :disabled="!store.ready || automationTemplateLoading || automationDraftIncomplete"
             @click="confirmAutomation">{{ t(automationPreview ? '新建' : '确定') }}</v-btn>
@@ -2812,6 +2448,10 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: 8px;
   min-width: 0;
+}
+
+.persona-config-shell {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .persona-page-tabs {

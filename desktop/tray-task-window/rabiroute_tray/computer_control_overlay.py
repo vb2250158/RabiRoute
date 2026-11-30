@@ -1,6 +1,8 @@
 """Qt presentation for the original ComputerService; it never injects input or owns tasks."""
 from __future__ import annotations
 
+import base64
+import binascii
 import ctypes
 import json
 import math
@@ -11,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QObject, Signal, QTimer
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QSizePolicy
 
 # The installed standalone entry uses its own packaged parent, never the caller's cwd.
@@ -185,6 +187,41 @@ class ElidedLabel(QLabel):
         painter.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
 
 
+class AgentIcon(QLabel):
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("controlAvatar")
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._appearance = None
+
+    def set_icon(self, data, size, colors):
+        key = (data, size, colors)
+        if self._appearance == key:
+            return
+        self._appearance = key
+        self.setFixedSize(size, size)
+        self.setPixmap(QPixmap())
+        self.setText("")
+        self.setStyleSheet("")
+        pixmap = QPixmap()
+        if isinstance(data, str) and data.startswith("data:image/") and len(data) <= 700_000:
+            try:
+                pixmap.loadFromData(base64.b64decode(data.split(",", 1)[1], validate=True))
+            except (IndexError, binascii.Error, ValueError):
+                pass
+        if not pixmap.isNull():
+            scale = self.devicePixelRatioF()
+            pixels = round(size * scale)
+            pixmap = pixmap.scaled(pixels, pixels, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+            pixmap.setDevicePixelRatio(scale)
+            self.setPixmap(pixmap)
+        else:
+            color, background = colors
+            self.setText("?")
+            self.setStyleSheet(f"color: {color}; background: {background}; border-radius: {size // 2}px;"
+                               f"font-size: {size // 2 + 2}px; font-weight: 600;")
+
+
 class ControlBar(QWidget):
     def __init__(self, stop):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
@@ -192,10 +229,8 @@ class ControlBar(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setObjectName("computerControlBar")
-        self.avatar = QLabel()
-        self.avatar.setObjectName("controlAvatar")
-        self.avatar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.avatar.setFixedSize(8, 8)
+        self.avatar = AgentIcon()
+        self._icon_data = None
         self.title_label = ElidedLabel()
         self.title_label.setObjectName("controlTitle")
         self.subtitle_label = ElidedLabel()
@@ -204,7 +239,7 @@ class ControlBar(QWidget):
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setMinimumWidth(0)
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self.button = QPushButton("■")
+        self.button = QPushButton("停止")
         self.button.setObjectName("controlStop")
         self.button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.button.clicked.connect(stop)
@@ -230,23 +265,28 @@ class ControlBar(QWidget):
 
     def apply_appearance(self, large: bool) -> None:
         palette = QApplication.palette()
-        color = lambda role: palette.color(role).name()
         self.background_color = palette.color(QPalette.ColorRole.Window)
         self.large_text = large
+        self.icon_size = 32 if large else 26
         foreground = palette.color(QPalette.ColorRole.WindowText)
         tint = lambda alpha: f"rgba({foreground.red()}, {foreground.green()}, {foreground.blue()}, {alpha})"
-        self.setStyleSheet(
-            "QWidget#computerControlBar { background: transparent; color: " + color(QPalette.ColorRole.WindowText) + "; }"
-            "QLabel { border: none; background: transparent; }"
-            "QLabel#controlSubtitle { color: " + tint(165) + "; }"
-            "QLabel#controlAvatar { background: " + color(QPalette.ColorRole.Highlight) +
-            "; border-radius: 4px; }"
-            "QPushButton#controlStop { background: " + tint(18) +
-            "; color: " + color(QPalette.ColorRole.WindowText) +
-            "; border: none; border-radius: " + str(18 if large else 14) + "px; padding: 0; font-size: 10px; }"
-            "QPushButton#controlStop:hover { background: " + tint(36) + "; }"
-            "QPushButton#controlStop:pressed { background: " + tint(58) + "; }"
+        foreground_name = foreground.name()
+        self.icon_colors = (foreground_name, tint(24))
+        self.button_style = (
+            "QPushButton#controlStop { background: " + tint(20) +
+            "; color: " + foreground_name + "; border: none; border-radius: " +
+            str(17 if large else 14) + "px; padding: 0; font-size: " + str(13 if large else 11) + "px; }"
+            "QPushButton#controlStop:hover { background: " + tint(40) + "; }"
+            "QPushButton#controlStop:pressed { background: " + tint(62) + "; }"
         )
+        self.button.setStyleSheet(self.button_style)
+        subdued = QColor(foreground)
+        subdued.setAlpha(186)
+        for label, text_color in ((self.title_label, foreground), (self.subtitle_label, subdued)):
+            colors = label.palette()
+            colors.setColor(label.foregroundRole(), text_color)
+            label.setPalette(colors)
+        self.avatar.set_icon(self._icon_data, self.icon_size, self.icon_colors)
         title_font = QFont(self.font())
         title_font.setPixelSize(16 if large else 13)
         title_font.setWeight(QFont.Weight.DemiBold)
@@ -254,10 +294,15 @@ class ControlBar(QWidget):
         subtitle_font = QFont(self.font())
         subtitle_font.setPixelSize(13 if large else 11)
         self.subtitle_label.setFont(subtitle_font)
-        self.button.setFixedSize(36 if large else 28, 36 if large else 28)
+        self._resize_button()
         self.resize_secondary()
         self.update_height()
         self.update()
+
+    def _resize_button(self):
+        height = 34 if self.large_text else 28
+        width = height + 18 if self.button.text() == "停止" else height
+        self.button.setFixedSize(width, height)
 
     def update_height(self):
         primary = not self.title_label.isHidden()
@@ -282,8 +327,13 @@ class ControlBar(QWidget):
             label.setObjectName("controlTitle")
             label.setTextFormat(Qt.TextFormat.PlainText)
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-            name = activity.get("label") or "Rabi"
             mode = activity.get("mode")
+            name = activity.get("label") or ("Rabi" if mode == "observation" else "未知 Agent")
+            icon = AgentIcon()
+            icon.setVisible(mode != "observation")
+            layout.addWidget(icon)
+            widget.agent_icon = icon
+            widget.agent_icon_data = activity.get("agentIcon")
             phase = activity.get("phase")
             if mode == "observation":
                 text = f"{name} 截图未完成" if phase == "failed" else f"{name} 正在看你的屏幕"
@@ -294,7 +344,7 @@ class ControlBar(QWidget):
                 text = f"{name} {'已发送输入' if phase == 'completed' else '正在操作'} · {target}"
             label.setText(text)
             label.setToolTip(text)
-            button = QPushButton("■", widget)
+            button = QPushButton("停止", widget)
             button.setObjectName("controlStop")
             button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.setAccessibleName(f"停止 {name} 的操作")
@@ -314,13 +364,16 @@ class ControlBar(QWidget):
         size = 36 if self.large_text else 28
         for widget, label, button in self.secondary_controls:
             label.setFont(self.title_label.font())
+            label.setPalette(self.title_label.palette())
+            widget.agent_icon.set_icon(widget.agent_icon_data, self.icon_size, self.icon_colors)
             widget.setFixedHeight(size)
-            button.setFixedSize(size, size)
+            button.setStyleSheet(self.button_style)
+            button.setFixedSize(size + 18, size)
 
     def preferred_width(self) -> int:
         labels = (self.title_label, self.subtitle_label, *(label for _, label, _ in self.secondary_controls))
         text_width = max(label.fontMetrics().horizontalAdvance(label.text()) for label in labels)
-        return min(440 if self.large_text else 360, max(320 if self.large_text else 280, text_width + 88))
+        return min(460 if self.large_text else 400, max(320 if self.large_text else 280, text_width + 136))
 
     def paintEvent(self, _event):
         painter = QPainter(self)
@@ -336,16 +389,19 @@ class ControlBar(QWidget):
         painter.setBrush(self.background_color)
         painter.drawRoundedRect(body, radius, radius)
 
-    def set_content(self, title: str, subtitle: str, action: str) -> None:
+    def set_content(self, title: str, subtitle: str, action: str, *, agent_icon=None, show_agent=False) -> None:
         if self.title_label.text() != title:
             self.title_label.setText(title)
         if self.subtitle_label.text() != subtitle:
             self.subtitle_label.setText(subtitle)
         self.title_label.setVisible(bool(title))
-        self.avatar.setVisible(bool(title))
+        self._icon_data = agent_icon
+        self.avatar.set_icon(agent_icon, self.icon_size, self.icon_colors)
+        self.avatar.setVisible(show_agent and bool(title))
         self.subtitle_label.setVisible(bool(subtitle))
         self.button.setVisible(bool(action))
-        self.button.setText("×" if action == "关闭提示" else "■")
+        self.button.setText("×" if action == "关闭提示" else "停止")
+        self._resize_button()
         self.button.setAccessibleName(action)
         self.button.setToolTip(f"{action}\n{title}\n{subtitle}")
         self.setAccessibleName(title)
@@ -523,7 +579,9 @@ class Presentation:
             self._notice_expired = False
             if timed:
                 self._notice_timer.start(round(settings.get("noticeDurationMs", 2500)))
-        if phase and not self._notice_expired:
+        if state.get("nativeControlBar"):
+            self.bar.hide()
+        elif phase and not self._notice_expired:
             source = state.get("source", {})
             label = source.get("label") or source.get("id") or "已连接来源"
             remaining = state.get("remainingMs")
@@ -566,7 +624,13 @@ class Presentation:
                 title = f"{observer} 截图未完成" if phase == "failed" else f"{observer} 正在看你的屏幕"
                 detail = display_id or ""
                 action_label = ""
-            self.bar.set_content(title, detail, action_label)
+            show_agent = bool(state.get("controlSessionId")) or (
+                phase in ("returning", "returned", "stopped") and bool(source.get("label"))
+            )
+            if show_agent:
+                detail = f"{title} · {shortcut}{suffix}" if action_label != "关闭提示" else title
+                title = source.get("label") or "未知 Agent"
+            self.bar.set_content(title, detail, action_label, agent_icon=source.get("agentIcon"), show_agent=show_agent)
             self.reposition()
             self.bar.show()
             self.bar.ensure_native_visible()

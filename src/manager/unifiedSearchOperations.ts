@@ -25,7 +25,7 @@ const itemSchema = { type: 'object', required: ['source', 'kind', 'agent', 'labe
         confidence: { type: ['number', 'null'], description: 'Owner-reported fact reliability. Unknown is null.' }, userConfirmed: { type: 'boolean' },
         observedAt: { ...nullableTime, description: 'Original observation time, independently of record modification and retrieval.' }, retrievedAt: { type: 'string', description: 'Time this adapter read the result.' },
         expiresAt: { ...nullableTime, description: 'Owner-provided validity end. Null means unknown.' }, updatedAt: string,
-        evidenceRefs: { type: 'array', items: string }, sourceKinds: { type: 'array', items: string }, score: { type: 'number', description: 'Query-local ranking score, with matched terms as the highest weight.' }
+        evidenceRefs: { type: 'array', items: string }, sourceKinds: { type: 'array', items: string }, score: { type: 'number', description: 'Query-local relevance score based on exact identity, field matches, coverage, and query intent. Scores are comparable within the query.' }
     } };
 const successSchema = { type: 'object', required: ['code', 'requestId', 'data'], properties: { code: { const: 0 }, requestId: string, data: { type: 'object',
             required: ['capabilities', 'legend', 'facets', 'coverage', 'degraded', 'warnings', 'conflicts', 'items', 'nextCursor'], properties: {

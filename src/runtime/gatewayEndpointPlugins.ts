@@ -151,7 +151,7 @@ export async function mountGatewayEndpointPlugins(host: RabiCordisHost, options:
     if (update && !appliedRoute) throw new GatewayRouteSnapshotApplyRejected("The original boot Route snapshot is unavailable; a lifecycle restart is required.");
     const before = kernel.current();
     const route = update?.definition ?? appliedRoute;
-    const activeTypes = new Set(route ? gatewayRuntimeAdapterTypes(route) : options.adapterTypes);
+    const activeTypes = new Set(route ? gatewayRuntimeAdapterTypes(route, config.rabiLinkRelayEnabled) : options.adapterTypes);
     const snapshot = await settings.snapshot();
     const installed = await readInstalledEndpointRouteDeclarations(snapshot.profile, catalog, (id, version) => readPluginManagementManifest(catalog, id, version));
     const installedAgents = await loadInstalledAgentManagerDescriptors(snapshot.profile, catalog);

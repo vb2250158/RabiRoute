@@ -1,11 +1,13 @@
 package com.rabi.link
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
+import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
@@ -44,6 +46,7 @@ import com.rabi.link.modules.conversation.RabiPhoneAudioCapture
 class MainActivity : Activity() {
     private val requestPhoneMedia = 9032
     private val requestNotifications = 9033
+    private val requestAccountAvatar = 9034
     private val managerTransport = lazy { com.rabi.link.transport.RabiManagerHttpTransport(applicationContext) }
     private val sdk by lazy { RabiRouteSdk(managerTransport = managerTransport.value) }
     private val discoverySdk = RabiRouteSdk(timeoutMs = 160, discoveryTimeout = { key, fallback -> com.rabi.link.transport.ScopedManagerTimeouts.active(this).get(key,fallback) })
@@ -85,7 +88,6 @@ class MainActivity : Activity() {
         val unread: Int,
         val route: RabiRouteInfo? = null,
         val pinned: Boolean = false,
-        val destinationHint: String = "",
     )
     private data class AvatarTarget(
         val routeId: String,
@@ -94,7 +96,7 @@ class MainActivity : Activity() {
     )
     private data class ConversationRowViewState(
         val id: String, val title: String, val destination: String, val preview: String, val time: String,
-        val unread: Int, val pinned: Boolean, val hint: String, val source: String, val avatarRevision: String,
+        val unread: Int, val pinned: Boolean, val source: String, val avatarRevision: String,
     )
 
     private var selectedPc: RabiLinkPc? = null
@@ -118,6 +120,8 @@ class MainActivity : Activity() {
     private var restoringChatViewport = false
     private var chatRenderGeneration = 0
     private var renderedLastMessageId = ""
+    private val submittingQuestionAnswers = mutableSetOf<String>()
+    private val questionDrafts = mutableMapOf<String, String>()
     private var lastReadChatSignature = ""
     private var pendingCallRouteId = ""
     private var composer: EditText? = null
@@ -139,8 +143,13 @@ class MainActivity : Activity() {
     private var accountRequestAt = 0L
     private var accountRequestVersion = 0
     private var pendingAccountStatus: RabiLinkMobileAccountStatus? = null
+    private var accountProfileEditor: RabiMobileAccountDialog? = null
+    private var accountProfileSaving = false
     private var accountRefreshPending = false
     private var availableRoutes: List<RabiRouteInfo> = emptyList()
+    private var routeComputers: Pair<RabiLinkRelayConfig, Map<String, RabiLinkPc>>? = null
+    private var chatAgentActivity: String? = null
+    private var chatActivityLoading = false
     private var routeRequest: RabiLinkRelayConfig? = null
     private var routeRequestAt = 0L
     private var routeRefreshPending = false
@@ -156,6 +165,7 @@ class MainActivity : Activity() {
         }
     }
     private val refreshComputerCatalog = Runnable { loadRouteTargets(force = true) }
+    private val refreshChatActivity = Runnable { loadChatAgentActivity() }
     private val avatarTargets = mutableMapOf<String, MutableList<AvatarTarget>>()
     private data class AvatarDirectory(val relay: RabiLinkRelayConfig, val loadedAt: Long, val workers: List<RabiLinkPc>)
     private val avatarDirectoryLock = Any()
@@ -165,8 +175,7 @@ class MainActivity : Activity() {
             when (intent?.action) {
                 RabiConversationService.ACTION_ACCOUNT_PROFILE_CHANGED -> {
                     if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) {
-                        if (pendingAccountStatus == null) refreshAccountProfile(force = true)
-                        else accountRefreshPending = true
+                        refreshAccountProfile(force = true)
                     }
                 }
                 RabiConversationService.ACTION_COMPUTER_DIRECTORY_CHANGED -> {
@@ -368,10 +377,14 @@ class MainActivity : Activity() {
             accountProfile = null
             accountRequestAt = 0L
             pendingAccountStatus = null
+            accountProfileSaving = false
             accountRefreshPending = false
         }
         drawAccountProfile()
-        if (pendingAccountStatus != null) return
+        if (pendingAccountStatus != null || accountProfileSaving) {
+            accountRefreshPending = accountRefreshPending || force
+            return
+        }
         val now = android.os.SystemClock.elapsedRealtime()
         if (!force && accountRequestAt != 0L && now - accountRequestAt < 60_000L) return
         accountRequestAt = now
@@ -401,7 +414,7 @@ class MainActivity : Activity() {
                 RabiMobileAccountCache.save(this, scope.first, snapshot.profile)
                 show(snapshot)
             }
-        }, error = {})
+        }, error = { if (current()) accountProfileEditor?.showReadError() })
     }
 
     private fun bindOwnAvatar(avatar: ImageView) {
@@ -417,6 +430,7 @@ class MainActivity : Activity() {
     }
 
     private fun drawAccountProfile() {
+        accountProfile?.let { accountProfileEditor?.update(it) }
         if (screen == Screen.CONVERSATIONS) {
             accountHeaderName?.text = accountProfile?.profile?.displayName?.ifBlank { "已登录" } ?: "已登录"
             accountHeaderAvatar?.let(::bindOwnAvatar)
@@ -428,12 +442,107 @@ class MainActivity : Activity() {
                     text = android.text.SpannableString("●  $label  ⌄").apply {
                         setSpan(android.text.style.ForegroundColorSpan(accountStatusColor(status)), 0, 1, 0)
                     }
-                    isEnabled = pendingAccountStatus == null
-                    contentDescription = if (isEnabled) "我的状态，$label，点按修改" else "正在保存状态，$label"
+                    isEnabled = pendingAccountStatus == null && !accountProfileSaving
+                    contentDescription = if (pendingAccountStatus != null) "正在保存状态，$label" else "我的状态，$label，点按修改"
                 }
             }
         }
         if (screen == Screen.CHAT) outgoingAvatars.forEach(::bindOwnAvatar)
+    }
+
+    private fun openAccountProfile() {
+        if (accountProfileEditor != null || RabiLinkRelaySettings.accountId(this).isBlank()) return
+        lateinit var editor: RabiMobileAccountDialog
+        editor = RabiMobileAccountDialog(this, ::pickAccountAvatar,
+            { nickname, avatar -> saveAccountProfile(editor, nickname, avatar) },
+            ::confirmAccountLogout,
+            { if (accountProfileEditor === editor) accountProfileEditor = null })
+        accountProfileEditor = editor
+        editor.show()
+        refreshAccountProfile(force = accountProfile == null || accountProfile?.profile?.id != RabiLinkRelaySettings.accountId(this))
+    }
+
+    private fun pickAccountAvatar() {
+        val editor = accountProfileEditor ?: return
+        editor.setChoosing(true)
+        try {
+            startActivityForResult(Intent(Intent.ACTION_GET_CONTENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }, requestAccountAvatar)
+        } catch (_: android.content.ActivityNotFoundException) {
+            editor.setChoosing(false, error = "手机上没有可用的图片选择器。")
+        }
+    }
+
+    private fun saveAccountProfile(editor: RabiMobileAccountDialog, nickname: String?, avatar: Bitmap?) {
+        val previous = accountProfile ?: return
+        val relay = RabiLinkRelaySettings.load(this)
+        val id = previous.profile.id
+        if (pendingAccountStatus != null || accountProfileSaving) {
+            editor.setSaving(false, "正在保存状态，请稍候再保存资料。")
+            return
+        }
+        if (id != RabiLinkRelaySettings.accountId(this) || accountProfileConnection != relay) return
+        val version = ++accountRequestVersion
+        accountProfileSaving = true
+        editor.setSaving(true)
+        drawAccountProfile()
+        fun current() = !isDestroyed && !isFinishing && version == accountRequestVersion &&
+            RabiLinkRelaySettings.accountId(this) == id && RabiLinkRelaySettings.load(this) == relay
+        runAsync({
+            val encoded = avatar?.let {
+                val bytes = java.io.ByteArrayOutputStream()
+                check(it.compress(Bitmap.CompressFormat.PNG, 100, bytes)) { "Avatar PNG encoding failed" }
+                android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP)
+            }
+            val saved = sdk.updateMobileAccountProfile(relay.baseUrl, relay.token, id, nickname, encoded)
+            when {
+                avatar != null -> MobileAccountSnapshot(saved, avatar)
+                previous.profile.avatarPng == saved.avatarPng -> previous.copy(profile = saved)
+                else -> RabiMobileAccountCache.snapshot(saved)
+            }
+        }, { saved ->
+            if (current()) {
+                accountProfileSaving = false
+                accountProfile = saved
+                RabiMobileAccountCache.save(this, relay.baseUrl, saved.profile)
+                accountProfileEditor = null
+                editor.dismiss()
+                drawAccountProfile()
+                if (accountRefreshPending) {
+                    accountRefreshPending = false
+                    refreshAccountProfile(force = true)
+                }
+            }
+        }, error = { error ->
+            if (current()) {
+                accountProfileSaving = false
+                accountRefreshPending = false
+                val detail = when ((error as? RabiHttpException)?.statusCode) {
+                    404, 405 -> "更新 RabiLink 服务器后可保存个人资料。"
+                    401, 403, 409 -> "当前登录已失效，请退出后重新登录。"
+                    else -> "暂时无法确认保存结果，请检查网络后重试。"
+                }
+                editor.setSaving(false, detail)
+                drawAccountProfile()
+                refreshAccountProfile(force = true)
+            }
+        })
+    }
+
+    private fun confirmAccountLogout() {
+        AlertDialog.Builder(this).setTitle("退出登录")
+            .setMessage("退出后，这台手机上的 RabiLink 连接和全天记录会停止。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("退出登录") { _, _ ->
+                RabiLinkRelaySettings.signOut(this)
+                RabiConversationService.stop(this)
+                accountProfileEditor?.dismiss()
+                startActivity(Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                finish()
+            }.show()
     }
 
     private fun accountStatusLabel(status: RabiLinkMobileAccountStatus): String = when (status) {
@@ -452,7 +561,7 @@ class MainActivity : Activity() {
 
     private fun chooseAccountStatus() {
         val current = accountProfile?.profile?.status ?: return
-        if (pendingAccountStatus != null) return
+        if (pendingAccountStatus != null || accountProfileSaving) return
         val choices = RabiLinkMobileAccountStatus.entries
         android.app.AlertDialog.Builder(this)
             .setTitle("我的状态")
@@ -566,6 +675,7 @@ class MainActivity : Activity() {
     }
 
     private fun showConversationList() {
+        runtimeHandler.removeCallbacks(refreshChatActivity)
         if (screen == Screen.CHAT) currentFocus?.let { focused ->
             getSystemService(android.view.inputmethod.InputMethodManager::class.java)
                 .hideSoftInputFromWindow(focused.windowToken, 0)
@@ -610,6 +720,8 @@ class MainActivity : Activity() {
         root.addView(row().apply {
             setPadding(dp(16), dp(5), dp(8), dp(4))
             accountHeaderAvatar = RabiConversationListUi(this@MainActivity).avatar("我的头像", 36).also {
+                it.isFocusable = true
+                it.setOnClickListener { openAccountProfile() }
                 addView(it, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) })
             }
             addView(LinearLayout(this@MainActivity).apply {
@@ -658,6 +770,7 @@ class MainActivity : Activity() {
         showingSettings = false
         activeRouteId = routeId
         chatSignature = ""
+        chatAgentActivity = null
         renderedLastMessageId = ""
         lastReadChatSignature = ""
         followNextMessage = true
@@ -761,9 +874,12 @@ class MainActivity : Activity() {
             )).apply { setOnClickListener { showSettings() } })
         }
         setContentView(root)
+        root.isFocusableInTouchMode = true
+        root.requestFocus()
         refreshAccountProfile()
         renderChat()
         loadRouteTargets()
+        loadChatAgentActivity()
     }
 
     private fun showConfigurationAssistant() {
@@ -896,7 +1012,9 @@ class MainActivity : Activity() {
                     if (screen == Screen.CHAT) chatHeaderName = this
                 })
                 if (subtitle.isNotBlank()) addView(TextView(this@MainActivity).apply {
-                    text = subtitle; textSize = 12f; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                    text = subtitle; textSize = 12f; maxLines = 1
+                    ellipsize = if (screen == Screen.CHAT) android.text.TextUtils.TruncateAt.MIDDLE
+                        else android.text.TextUtils.TruncateAt.END
                     setTextColor(RabiMobileUi.muted)
                     if (screen == Screen.CHAT) chatHeaderStatus = this
                 })
@@ -930,29 +1048,35 @@ class MainActivity : Activity() {
                 } }
                 requests.mapNotNull { (id, request) -> runCatching { id to request.get() }.getOrNull() }.toMap()
             } finally { pool.shutdown() }
-            if (online.isNotEmpty() && catalogs.isEmpty()) error("No computer catalog could be refreshed")
-            RabiConversationRules.mergeComputerCatalogs(previous, workers, catalogs)
-        }, { routes ->
+            val catalogUnavailable = online.isNotEmpty() && catalogs.isEmpty()
+            val routes = if (catalogUnavailable) previous else RabiConversationRules.mergeComputerCatalogs(previous, workers, catalogs)
+            Triple(routes, workers.associateBy { it.id }, catalogUnavailable)
+        }, { (routes, workers, catalogUnavailable) ->
             if (routeRequest == relay) routeRequest = null
             if (isDestroyed || RabiLinkRelaySettings.load(this) != relay) return@runAsync
-            routesLoaded = true; routeLoadFailed = false
+            routesLoaded = true; routeLoadFailed = catalogUnavailable
+            if (catalogUnavailable) routeLoadMessage = "暂时无法更新电脑上的聊天角色，已保留本机数据。"
+            routeComputers = relay to workers
             // The PC catalog includes personas without a configured mobile chat route.
             // Listing a persona does not enable or alter its chat configuration.
             availableRoutes = routes
-            RabiRouteMetadataCache.save(this@MainActivity, relay, routes)
-            syncAiuiChatHistory()
+            if (!catalogUnavailable) {
+                RabiRouteMetadataCache.save(this@MainActivity, relay, routes)
+                syncAiuiChatHistory()
+            }
             if (screen == Screen.CONVERSATIONS) renderConversationList()
             if (screen == Screen.CHAT) {
                 val route = routes.firstOrNull { it.id == activeRouteId }
                 chatHeaderName?.text = routeTitle(activeRouteId)
                 chatHeaderStatus?.text = routeStatus(route)
+                if (!runtimeHandler.hasCallbacks(refreshChatActivity)) loadChatAgentActivity()
                 if (route != null) chatHeaderAvatar?.let { avatar ->
                     val oldTarget = avatarTargets[route.agentRoleId]?.any { it.image === avatar } == true
                     bindPersonaAvatar(route, avatar, null, register = !oldTarget)
                 }
                 renderChat()
             }
-            if(screen == Screen.CHAT && pendingCallRouteId.isNotBlank() && pendingCallRouteId == activeRouteId) {
+            if(!catalogUnavailable && screen == Screen.CHAT && pendingCallRouteId.isNotBlank() && pendingCallRouteId == activeRouteId) {
                 val pending = pendingCallRouteId
                 pendingCallRouteId = ""
                 beginCall(pending)
@@ -965,6 +1089,8 @@ class MainActivity : Activity() {
             if (routeRequest == relay) routeRequest = null
             if (isDestroyed || RabiLinkRelaySettings.load(this) != relay) return@runAsync
             routesLoaded = true; routeLoadFailed = true
+            routeComputers = null
+            chatAgentActivity = null
             val unauthorized = error.message.orEmpty().contains("unauthorized", ignoreCase = true) || error.message.orEmpty().contains("401")
             routeLoadMessage = if (unauthorized) {
                 "移动端登录已失效，请到设置重新粘贴登录码。"
@@ -973,7 +1099,7 @@ class MainActivity : Activity() {
             }
             if (screen == Screen.CONVERSATIONS) renderConversationList()
             if (screen == Screen.CHAT) {
-                chatHeaderStatus?.text = if (unauthorized) "连接验证失败" else "暂时无法更新会话状态"
+                chatHeaderStatus?.text = routeStatus(availableRoutes.firstOrNull { it.id == activeRouteId })
                 renderChat()
             }
         })
@@ -1005,13 +1131,11 @@ class MainActivity : Activity() {
         }
         val chatRoutes = RabiConversationRules.personaConversations(availableRoutes)
         val activity = RabiConversationRules.lastActivityByConversation(availableRoutes, summaries.mapValues { it.value.latest?.createdAt ?: 0L })
-        val titleCounts = chatRoutes.groupingBy(::personaTitle).eachCount()
         val rows = chatRoutes.map { route ->
             val summary = summaries[route.id]
             ConversationRow(route.id, personaTitle(route),
                 isRouteChatCapable(route), route.running,
-                summary?.latest, summary?.unread ?: 0, route, summary?.pinned ?: false,
-                if ((titleCounts[personaTitle(route)] ?: 0) > 1) "${route.rawJson.optString("ownerComputerName")} · ${route.routeName.ifBlank { route.name }}" else "")
+                summary?.latest, summary?.unread ?: 0, route, summary?.pinned ?: false)
         }.sortedWith(compareByDescending<ConversationRow> { activity[it.id] ?: 0L }.thenBy { it.title }.thenBy { it.id })
         if (rows.isEmpty()) {
             clearRows()
@@ -1028,7 +1152,7 @@ class MainActivity : Activity() {
         val presentation = matching.map { item ->
             val route = item.route
             ConversationRowViewState(item.id, item.title, conversationDestination(item), preview(item.latest),
-                formatListTime(item.latest?.createdAt ?: 0), item.unread, item.pinned, item.destinationHint,
+                formatListTime(item.latest?.createdAt ?: 0), item.unread, item.pinned,
                 RabiConversationRules.personaComputerName(route),
                 route?.let { "${it.avatarConfigured}:${personaAvatarVersion(it)}:${it.rawJson.optString("personaSourceWorkerId")}:${it.rawJson.optString("ownerWorkerId")}" }.orEmpty())
         }
@@ -1059,7 +1183,7 @@ class MainActivity : Activity() {
         val avatar = ui.avatar(item.title, 46)
         item.route?.let { bindPersonaAvatar(it, avatar, null) }
         return ui.row(item.title, preview(item.latest), formatListTime(item.latest?.createdAt ?: 0), conversationDestination(item), avatar, item.unread,
-            { showConversationDetail(item.id) }, { showConversationActions(item) }, item.destinationHint,
+            { showConversationDetail(item.id) }, { showConversationActions(item) },
             sourceComputer = RabiConversationRules.personaComputerName(item.route), pinned = item.pinned)
     }
 
@@ -1129,10 +1253,13 @@ class MainActivity : Activity() {
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val use24HourClock = android.text.format.DateFormat.is24HourFormat(this)
+        val answers = messages.filter { it.role == "user" }.associateBy { it.clientMessageId }
+        submittingQuestionAnswers.removeAll(answers.keys)
         val signature = messages.joinToString("|", prefix = "$today|$zone|$use24HourClock|") {
             "${it.id}:${it.deliveryState}:${it.failure}:${it.playbackState}:${it.playbackFailure}:${it.text.hashCode()}:${it.localPath}"
         }
         if(signature == chatSignature && !followNextMessage) return
+        val focusedAnswer = (host.findFocus() as? EditText)?.takeIf { it.tag is String }
         val oldScrollY = chatScroll?.scrollY ?: 0
         val following = followNextMessage || isChatAtBottom()
         val newLastMessageId = messages.lastOrNull()?.id.orEmpty()
@@ -1182,6 +1309,13 @@ class MainActivity : Activity() {
                 android.text.util.Linkify.addLinks(this, android.text.util.Linkify.WEB_URLS)
                 setLinkTextColor(RabiMobileUi.secondary)
             })
+            val question = message.kind == "question" && message.questionId.isNotBlank()
+            if (question) {
+                val answerId = questionAnswerId(message)
+                if (!message.questionAnswered && answerId !in answers && answerId !in submittingQuestionAnswers) {
+                    addQuestionAnswerFields(bubble, message, answerId)
+                }
+            }
             bubble.setOnLongClickListener {
                 val copyText = message.text.ifBlank { message.fileName }
                 (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
@@ -1204,9 +1338,9 @@ class MainActivity : Activity() {
                 bubble.isClickable = true; bubble.contentDescription = "打开附件 ${message.fileName}"
                 bubble.setOnClickListener { openAttachment(message) }
             }
-            group.addView(bubble, LinearLayout.LayoutParams(-2, -2))
+            group.addView(bubble, LinearLayout.LayoutParams(if (question) -1 else -2, -2))
             val failed = mine && message.deliveryState == "failed"
-            val footer = listOf(item.footerTime, if (mine && !item.joinsNext) deliveryLabel(message) else "")
+            val footer = listOf(item.footerTime, if (mine) deliveryLabel(message) else "")
                 .filter(String::isNotEmpty).joinToString(" · ")
             if (footer.isNotEmpty()) group.addView(TextView(this).apply {
                 text = footer; textSize = 11f
@@ -1229,6 +1363,8 @@ class MainActivity : Activity() {
                 if (mine) {
                     outgoingAvatars.add(it)
                     bindOwnAvatar(it)
+                    it.isFocusable = true
+                    it.setOnClickListener { openAccountProfile() }
                 } else {
                     incomingAvatars.add(it)
                     bindIncomingAvatar(it)
@@ -1257,9 +1393,90 @@ class MainActivity : Activity() {
         val scroll = chatScroll
         scroll?.post {
             if(chatMessages !== host || chatScroll !== scroll || chatRenderGeneration != renderGeneration) return@post
-            if(following) scroll.fullScroll(View.FOCUS_DOWN) else scroll.scrollTo(0,oldScrollY)
+            if (focusedAnswer != null) {
+                host.findViewWithTag<EditText>(focusedAnswer.tag)?.apply {
+                    requestFocus()
+                    setSelection(focusedAnswer.selectionEnd.coerceIn(0, text.length))
+                }
+            }
+            scroll.scrollTo(0, if (following) host.height else oldScrollY)
             restoringChatViewport = false
         }
+    }
+
+    private fun questionAnswerId(message: RabiChatStore.Message): String {
+        val key = "${message.routeProfileId}\u0000${message.id}\u0000${message.questionId}"
+        return "phone-question-${java.util.UUID.nameUUIDFromBytes(key.toByteArray(Charsets.UTF_8))}"
+    }
+
+    private fun addQuestionAnswerFields(bubble: LinearLayout, message: RabiChatStore.Message, answerId: String) {
+        fun submit(text: String = "", optionId: String = "", skipped: Boolean = false) {
+            val answer = text.trim()
+            if ((!skipped && answer.isEmpty()) || answer.length > 2000 || !submittingQuestionAnswers.add(answerId)) return
+            try {
+                RabiConversationService.sendQuestionAnswer(this, answer, message.routeProfileId, answerId, message.questionId, optionId, skipped)
+                questionDrafts.remove(answerId)
+                followNextMessage = true
+                renderChat()
+            } catch (_: Exception) {
+                submittingQuestionAnswers.remove(answerId)
+                toast("回答未能发送，请重试")
+            }
+        }
+        val options = message.questionOptions
+        for (index in 0 until (options?.length() ?: 0)) {
+            val option = options?.optJSONObject(index) ?: continue
+            val id = option.optString("id")
+            val label = option.optString("label")
+            if (id.isBlank() || label.isBlank()) continue
+            val choice = RabiMobileUi.secondary(this, label) { submit(label, id) }.apply {
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+            }
+            bubble.addView(choice, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        }
+        val answerInput = input("输入其他答案").apply {
+            tag = answerId
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            isSingleLine = true
+            minHeight = dp(44)
+            minimumHeight = dp(44)
+            imeOptions = EditorInfo.IME_ACTION_SEND
+            filters = arrayOf(android.text.InputFilter.LengthFilter(2000))
+            setTextSize(15f)
+            setText(questionDrafts[answerId].orEmpty())
+            setOnEditorActionListener { _, action, _ ->
+                if (action != EditorInfo.IME_ACTION_SEND) false else {
+                    submit(text.toString())
+                    true
+                }
+            }
+        }
+        bubble.addView(answerInput, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(5) })
+        bubble.addView(row().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val skip = RabiMobileUi.compactAction(this@MainActivity, "跳过问题") { submit(skipped = true) }
+                .apply { setTextColor(RabiMobileUi.muted) }
+            addView(skip, LinearLayout.LayoutParams(0, dp(48), 1f))
+            val send = RabiMobileUi.secondary(this@MainActivity, "发送") { submit(answerInput.text.toString()) }.apply {
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+            }
+            fun updateSend() {
+                send.isEnabled = !answerInput.text.isNullOrBlank()
+                send.alpha = if (send.isEnabled) 1f else 0.5f
+            }
+            updateSend()
+            answerInput.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(value: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(value: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (value.isNullOrEmpty()) questionDrafts.remove(answerId) else questionDrafts[answerId] = value.toString()
+                    updateSend()
+                }
+                override fun afterTextChanged(value: Editable?) = Unit
+            })
+            addView(send, LinearLayout.LayoutParams(0, dp(48), 1f).apply { marginStart = dp(6) })
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
     }
 
     private fun chatBubbleBackground(mine: Boolean, item: RabiChatTimeline.Row, rtl: Boolean): GradientDrawable {
@@ -1416,21 +1633,58 @@ class MainActivity : Activity() {
         ?: getSharedPreferences("aiui_history_titles:"+AiuiGlassesClient.accountScope(RabiLinkRelaySettings.load(this)), MODE_PRIVATE).getString(routeId,null)
         ?: if (routeId == RabiConversationRules.LEGACY_CONVERSATION_ID) "Rabi（旧会话）" else "Rabi"
 
-    private fun routeStatus(route: RabiRouteInfo?): String = when {
-        route == null && !routesLoaded -> "正在确认聊天状态…"
-        route == null -> "历史会话 · 只读"
-        else -> {
-            val current = RabiConversationRules.routeStatus(
-                isRouteChatCapable(route),
-                route.running,
-                routeAdapterStates(route),
-            )
-            when {
-                routeLoadFailed -> "上次状态 · 暂未刷新 · $current"
-                !routesLoaded -> "上次状态 · 正在刷新 · $current"
-                else -> current
-            }
+    private fun routeStatus(route: RabiRouteInfo?): String {
+        if (route == null) return if (!routesLoaded) "正在确认角色状态…" else "历史会话 · 只读"
+        val computers = routeComputers?.takeIf { it.first == RabiLinkRelaySettings.load(this) }?.second.orEmpty()
+        return RabiConversationRules.personaStatus(route, computers, chatAgentActivity)
+    }
+
+    private fun loadChatAgentActivity() {
+        if (!resumed || screen != Screen.CHAT || chatActivityLoading) return
+        runtimeHandler.removeCallbacks(refreshChatActivity)
+        val header = chatHeaderStatus ?: return
+        val route = availableRoutes.firstOrNull { it.id == activeRouteId } ?: return
+        val relay = RabiLinkRelaySettings.load(this)
+        val computers = routeComputers?.takeIf { it.first == relay }?.second ?: return
+        val worker = computers[route.rawJson.optString("ownerWorkerId")]
+        if (worker?.online != true || route.rawJson.optBoolean("isPersonaOnly")) {
+            chatAgentActivity = null
+            header.text = routeStatus(route)
+            return
         }
+        chatActivityLoading = true
+        fun update(status: String?) {
+            if (isDestroyed || !resumed || screen != Screen.CHAT || chatHeaderStatus !== header ||
+                RabiLinkRelaySettings.load(this) != relay) return
+            chatAgentActivity = status
+            header.text = routeStatus(availableRoutes.firstOrNull { it.id == activeRouteId })
+        }
+        val timeout = Runnable { update("timeout") }
+        runtimeHandler.postDelayed(timeout, 15_000L)
+        runAsync({
+            sdk.getMobileRouteAgentActivity(relay.baseUrl, relay.token, worker, RabiConversationRules.wireRouteId(route))
+        }, ::update, complete = {
+            runtimeHandler.removeCallbacks(timeout)
+            chatActivityLoading = false
+            if (resumed && !isDestroyed && screen == Screen.CHAT) {
+                runtimeHandler.postDelayed(refreshChatActivity, if (chatHeaderStatus === header) 15_000L else 0L)
+            }
+        }, error = { error ->
+            val status = when {
+                error is RabiHttpException -> when (error.statusCode) {
+                    401, 403 -> "manager_unauthorized"
+                    404 -> if (error.errorCode == "ROUTE_NOT_FOUND") "route_missing" else "manager_upgrade"
+                    408, 504 -> "timeout"
+                    else -> "manager_unreachable"
+                }
+                generateSequence(error) { it.cause }.any {
+                    it is java.net.SocketTimeoutException || it is java.util.concurrent.TimeoutException ||
+                        Regex("timed out|timeout", RegexOption.IGNORE_CASE).containsMatchIn(it.message.orEmpty())
+                } -> "timeout"
+                else -> "manager_unreachable"
+            }
+            update(status)
+        })
     }
 
     private fun isRouteChatCapable(route: RabiRouteInfo): Boolean {
@@ -1441,20 +1695,6 @@ class MainActivity : Activity() {
             jsonStringList(route.rawJson.optJSONArray("messageAdaptersDisabled")),
             advertised,
         )
-    }
-
-    private fun routeAdapterStates(route: RabiRouteInfo): List<RabiAdapterPresentation> {
-        val values = route.rawJson.optJSONArray("adapterStates") ?: return emptyList()
-        return (0 until values.length()).mapNotNull { index ->
-            values.optJSONObject(index)?.let { item ->
-                val type = item.optString("type").trim()
-                val label = item.optString("label").trim()
-                val state = item.optString("state").trim()
-                val summary = item.optString("summary").trim()
-                if (type.isBlank() || summary.isBlank()) null
-                else RabiAdapterPresentation(type, label, state, summary)
-            }
-        }
     }
 
     private fun jsonStringList(values: org.json.JSONArray?): List<String> =
@@ -1470,13 +1710,8 @@ class MainActivity : Activity() {
         else -> messageKindLabel(message.kind).ifBlank { "新消息" }
     }
 
-    private fun deliveryLabel(message: RabiChatStore.Message): String = when (message.deliveryState) {
-        "queued" -> "等待发送"
-        "sending" -> "正在发送"
-        "sent" -> "已交给 Rabi PC"
-        "failed" -> "发送失败"
-        else -> ""
-    }
+    private fun deliveryLabel(message: RabiChatStore.Message): String =
+        RabiConversationRules.deliveryStateLabel(message.deliveryState)
 
     private fun formatMessageDay(createdAt: Long): String = if (createdAt <= 0) "" else SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(createdAt))
     private fun formatMessageTime(createdAt: Long): String = if (createdAt <= 0) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(createdAt))
@@ -1571,7 +1806,8 @@ class MainActivity : Activity() {
             return
         }
         registerRuntime()
-        if (screen == Screen.CONVERSATIONS) loadRouteTargets()
+        if (screen == Screen.CONVERSATIONS || screen == Screen.CHAT) loadRouteTargets()
+        if (screen == Screen.CHAT) loadChatAgentActivity()
     }
 
     private fun registerRuntime() {
@@ -1610,6 +1846,7 @@ class MainActivity : Activity() {
     private fun unregisterRuntime() {
         runtimeHandler.removeCallbacks(refreshFromChatStore)
         runtimeHandler.removeCallbacks(refreshComputerCatalog)
+        runtimeHandler.removeCallbacks(refreshChatActivity)
         if (runtimeReceiverRegistered) {
             unregisterReceiver(runtimeReceiver)
             runtimeReceiverRegistered = false
@@ -1839,6 +2076,20 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == requestAccountAvatar) {
+            val editor = accountProfileEditor ?: return
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                editor.setChoosing(false)
+            } else {
+                runAsync({ RabiMobileAccountDialog.readAvatar(this, uri) }, { avatar ->
+                    if (accountProfileEditor === editor) editor.setChoosing(false, avatar)
+                }, error = {
+                    if (accountProfileEditor === editor) editor.setChoosing(false, error = "无法读取这张图片，请换一张。")
+                })
+            }
+            return
+        }
         if (requestCode != requestPhoneMedia || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         try { contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: Throwable) { }
@@ -2113,6 +2364,7 @@ class MainActivity : Activity() {
     private fun panel(color: Int, stroke: Int, radius: Int) = RabiMobileUi.panel(this, color, stroke, radius)
     private fun dp(value: Int) = RabiMobileUi.dp(this, value)
     override fun onDestroy() {
+        accountProfileEditor?.dismiss()
         pcHistory?.close()
         if(managerTransport.isInitialized()) managerTransport.value.close()
         super.onDestroy()

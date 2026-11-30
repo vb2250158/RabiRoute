@@ -42,7 +42,7 @@ function fixture(name: "Speech" | "Rabilink" | "Weixin" | "QqBot", fetchImpl: ty
       if (id === "../utils/gatewayHelpers") return { configNameFor: (row: any) => row.id, isAdapterDisabled: () => false };
       if (id === "../browserUuid") return { browserUuid: () => "test-request" };
       if (id === "../clipboard") return {};
-      if (id === "../webhookRuntimeEndpoint" || id === "../routeScopedNavigation") return {};
+      if (id === "../webhookRuntimeEndpoint" || id === "../routeScopedNavigation" || id === "../roleScopedNavigation") return {};
       throw new Error(`Unexpected card import: ${id}`);
     }
   });

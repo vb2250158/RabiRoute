@@ -3,7 +3,10 @@ import { hostname } from "node:os";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { config } from "@rabiroute/host-api/config";
+import { config, runtimeLayout } from "@rabiroute/host-api/config";
+import { readAgentSendReceipt } from "@rabiroute/host-api/manager/agentSendIdempotency";
+import { isAgentThreadCapableAdapter } from "@rabiroute/host-api/shared/agentAdapterCapabilities";
+import type { AgentSessionDestination } from "@rabiroute/host-api/shared/agentDeliveryTarget";
 import { forwardMessage } from "@rabiroute/host-api/forwarding";
 import { appendAdapterLog, type VoiceTranscriptEventRecord } from "@rabiroute/host-api/history";
 import {
@@ -45,10 +48,11 @@ export type RabiLinkRelayWorkerLease = {
 
 type RelayWorkerStatusPatch = Parameters<typeof patchRelayStatus>[1];
 type RelayWorkerLogEntry = Parameters<typeof appendAdapterLog>[1];
+type RelayClaimScope = { routeId: string; legacyRouteIds: string[]; chatOnly: boolean };
 
 type RabiLinkRelayWorkerDependencies = {
-  consumeEvents(signal: AbortSignal, onEvent: (eventType: string) => void): Promise<void>;
-  claimTask(signal: AbortSignal): Promise<RelayTask | null>;
+  consumeEvents(signal: AbortSignal, onEvent: (eventType: string) => void, scope?: RelayClaimScope): Promise<void>;
+  claimTask(signal: AbortSignal, scope?: RelayClaimScope): Promise<RelayTask | null>;
   handleTask(profile: WebhookAdapterProfile, webhookPath: string, task: RelayTask, signal: AbortSignal): Promise<void>;
   delay(ms: number, signal: AbortSignal): Promise<void>;
   patchStatus(profile: WebhookAdapterProfile, patch: RelayWorkerStatusPatch): void;
@@ -60,6 +64,7 @@ type RelayWorkerState = {
   workerKey: string;
   profile: WebhookAdapterProfile;
   webhookPath: string;
+  claimScope?: RelayClaimScope;
   controller: AbortController;
   leases: Set<symbol>;
   dependencies: RabiLinkRelayWorkerDependencies;
@@ -73,6 +78,9 @@ const runningRelayWorkers = new Map<string, RelayWorkerState>();
 const acceptedTasksKey = Symbol.for("rabi.rabilink.accepted-relay-tasks.v1");
 const relayGlobals = globalThis as unknown as Record<symbol, Set<string>>;
 const acceptedRelayTasks = relayGlobals[acceptedTasksKey] ??= new Set<string>();
+const acceptedChatStatusKey = Symbol.for("rabi.rabilink.accepted-chat-status.v1");
+const chatStatusGlobals = globalThis as unknown as Record<symbol, Map<string, "host_received" | "delivered">>;
+const acceptedChatStatus = chatStatusGlobals[acceptedChatStatusKey] ??= new Map();
 const MAX_ACCEPTED_RELAY_TASKS = 2048;
 const RELAY_WRITE_ATTEMPTS = 4;
 const RELAY_WRITE_TIMEOUT_MS = 5000;
@@ -157,7 +165,7 @@ async function fetchRelayJson(
     const text = await response.text();
     const body = text.trim() ? JSON.parse(text) as Record<string, unknown> : {};
     if (!response.ok) {
-      throw new Error(String(body.message || body.error || `${response.status} ${response.statusText}`));
+      throw Object.assign(new Error(String(body.message || body.error || `${response.status} ${response.statusText}`)), { statusCode: response.status });
     }
     return body;
   } finally {
@@ -166,13 +174,14 @@ async function fetchRelayJson(
   }
 }
 
-async function consumeRelayEvents(signal: AbortSignal, onEvent: (eventType: string) => void): Promise<void> {
+async function consumeRelayEvents(signal: AbortSignal, onEvent: (eventType: string) => void, scope?: RelayClaimScope): Promise<void> {
   const params = new URLSearchParams({
     deviceId: config.rabiLinkRelayDeviceId,
     deviceGuid: config.rabiLinkRelayDeviceGuid,
     deviceName: hostname(),
     capabilities: "tasks"
   });
+  if (scope) params.set("subscription", "route-tasks");
   const response = await fetch(`${normalizedRelayBaseUrl()}/api/rabilink/events?${params}`, {
     method: "GET",
     headers: { ...relayHeaders(), accept: "text/event-stream" },
@@ -232,6 +241,7 @@ function rememberAcceptedRelayTask(taskKey: string): void {
     const oldest = acceptedRelayTasks.values().next().value;
     if (typeof oldest !== "string") break;
     acceptedRelayTasks.delete(oldest);
+    acceptedChatStatus.delete(oldest);
   }
 }
 
@@ -332,6 +342,12 @@ async function finishRelayTask(taskId: string, body: Record<string, unknown>): P
     headers: relayHeaders(true),
     body: JSON.stringify({ ...body, ...relayWorkerIdentityPayload() })
   });
+}
+
+async function reportRelayHostReceived(taskId: string, signal: AbortSignal): Promise<void> {
+  await fetchRelayJson(`/worker/tasks/${encodeURIComponent(taskId)}/host-received`, {
+    method: "POST", headers: relayHeaders(true), signal, body: JSON.stringify(relayWorkerIdentityPayload())
+  }, undefined, normalizedRelayBaseUrl(), RELAY_WRITE_TIMEOUT_MS);
 }
 
 function relayTaskField(task: RelayTask, key: string): string {
@@ -553,6 +569,33 @@ export async function uploadRabiLinkRelayAttachment(
   return body.attachment as Record<string, unknown>;
 }
 
+function resolveQuestionAnswer(deliveryId: string, task: RelayTask): { target: AgentSessionDestination; text: string } {
+  const receipt = readAgentSendReceipt(runtimeLayout.stateRoot, deliveryId);
+  const question = (receipt?.audit as { mobileQuestion?: unknown } | undefined)?.mobileQuestion as {
+    sender: { agentType: string; sessionId: string };
+    routeId: string;
+    target: { targetDeviceIds: string[] };
+    text: string;
+    options: Array<{ id: string; label: string }>;
+  } | undefined;
+  const optionId = relayTaskField(task, "questionOptionId");
+  const answer = relayTaskText(task);
+  const skipped = task.questionSkipped === true;
+  if (!question || receipt?.state === "reserved" || !isAgentThreadCapableAdapter(question.sender.agentType)
+    || task.routeProfileId !== question.routeId || task.sourceDeviceId !== question.target.targetDeviceIds[0]
+    || !answer || answer.length > 2000
+    || (optionId && (skipped || !question.options.some(option => option.id === optionId && option.label === answer)))) {
+    throw new Error("The answer does not match a RabiLink question sent by this PC.");
+  }
+  return {
+    target: {
+      kind: "session", agentTargetId: `local:${question.sender.agentType}`, agentAdapter: question.sender.agentType,
+      sessionId: question.sender.sessionId, sessionName: question.sender.sessionId, workspace: ""
+    },
+    text: `Agent 提问：\n${question.text}\n\n${skipped ? "用户跳过了此问题。" : `用户回答：\n${answer}`}`
+  };
+}
+
 async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: string, task: RelayTask, signal: AbortSignal): Promise<void> {
   throwIfAborted(signal);
   const taskId = relayTaskId(task);
@@ -560,7 +603,15 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
     throw new Error("Relay task has no id.");
   }
   const taskKey = JSON.stringify([normalizedRelayBaseUrl(), config.rabiLinkRelayDeviceId, config.rabiLinkRelayDeviceGuid, taskId]);
-  try { task = normalizeRabiLinkTaskInput(task); }
+  const questionDeliveryId = relayTaskField(task, "questionDeliveryId");
+  let questionAnswer: ReturnType<typeof resolveQuestionAnswer> | undefined;
+  try {
+    task = normalizeRabiLinkTaskInput(task);
+    if (task.ingressPath === "/api/rabilink/devices/question-answer") {
+      if (!questionDeliveryId) throw new Error("The Relay question receipt is absent.");
+      questionAnswer = resolveQuestionAnswer(questionDeliveryId, task);
+    }
+  }
   catch (error) {
     await finishRelayTask(taskId, { ok: false, status: 'done', accepted: false, error: error instanceof Error ? error.message : 'Invalid RabiLink input' });
     return;
@@ -600,15 +651,38 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
       ? `rabilink-control:${clientMessageId || taskId}`
       : `rabilink-user:${clientMessageId || taskId}`;
     let acceptedRecord: VoiceTranscriptEventRecord | undefined;
+    let chatDeliveryStatus: "host_received" | "delivered" | undefined;
+    let hostReceipt: Promise<unknown> | undefined;
     if (!reviewRequested) {
       const payload = rabiLinkRelayPayloadFromTask(task, taskId);
-      acceptedRecord = await acceptWebhookPayload(
-        profile,
-        webhookPath,
-        payload,
-        Buffer.byteLength(JSON.stringify(payload)),
-        { forward: !recordOnly, recordFirst: false, trustedSenderIdentity: true }
-      );
+      const mobileChat = disposition === "direct" && (task.ingressPath === "/api/rabilink/devices/input" || Boolean(questionAnswer))
+        && task.deliveryMode === "direct"
+        && (task.type === "rabilink.message" || task.type === "rabilink.configuration_request")
+        && Boolean(payload.routeProfileId);
+      if (questionAnswer) payload.text = questionAnswer.text;
+      try {
+        acceptedRecord = await acceptWebhookPayload(
+          profile,
+          webhookPath,
+          payload,
+          Buffer.byteLength(JSON.stringify(payload)),
+          { forward: !recordOnly, recordFirst: false, trustedSenderIdentity: true, builtinRabiLinkChat: mobileChat, rabiLinkAnswerTarget: questionAnswer?.target,
+            ...(mobileChat && !questionAnswer && task.type === "rabilink.message" &&
+              relayTaskField(task, "sourceDeviceKind") === "phone" && clientMessageId && !clientMessageId.startsWith("rabi-call-v1.") && {
+              onRabiLinkChatStatus: (status: "host_received" | "delivered") => {
+                chatDeliveryStatus = status;
+                if (status === "host_received") {
+                  hostReceipt = reportRelayHostReceived(taskId, signal).catch(() => undefined);
+                }
+              }
+            }) }
+        );
+      } catch (error) {
+        if (!questionAnswer) throw error;
+        await finishRelayTask(taskId, { ok: false, status: "done", accepted: false,
+          error: error instanceof Error ? error.message : "The Agent could not receive the answer." });
+        return;
+      }
     }
     appendRabiLinkConversationEntry(config.memoryDataDir, {
       entryId,
@@ -640,7 +714,9 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
         : undefined,
       attachments
     }, { splitAfterMs: conversationSplitAfterMs() });
+    if (chatDeliveryStatus) acceptedChatStatus.set(taskKey, chatDeliveryStatus);
     rememberAcceptedRelayTask(taskKey);
+    await hostReceipt;
     if (rabiLinkRelayTaskNeedsReviewWake(disposition)) {
       startDefaultRabiLinkConversationReviewer()?.wake();
     }
@@ -663,11 +739,12 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
   await finishRelayTask(taskId, {
     ok: true,
     status: "done",
-    accepted: true
+    accepted: true,
+    ...(acceptedChatStatus.has(taskKey) && { chatDeliveryStatus: acceptedChatStatus.get(taskKey) })
   });
 }
 
-async function claimRelayTask(signal: AbortSignal): Promise<RelayTask | null> {
+async function claimRelayTask(signal: AbortSignal, scope?: RelayClaimScope): Promise<RelayTask | null> {
   const params = new URLSearchParams({
     limit: "1",
     deviceId: config.rabiLinkRelayDeviceId,
@@ -676,12 +753,21 @@ async function claimRelayTask(signal: AbortSignal): Promise<RelayTask | null> {
     waitMs: "0",
     taskFormat: 'opaque-v1'
   });
-  const body = await fetchRelayJson(`/worker/tasks?${params}`, {
-    method: "GET",
-    headers: relayHeaders(),
-    signal
-  });
-  return taskFromClaimResponse(body);
+  const claim = async () => taskFromClaimResponse(await fetchRelayJson(`/worker/tasks?${params}`, {
+    method: "GET", headers: relayHeaders(), signal
+  }));
+  if (!scope) return claim();
+  params.set("taskFormat", "opaque-route-v1");
+  params.set("routeId", scope.routeId);
+  if (scope.chatOnly) params.set("chatOnly", "1");
+  for (const id of scope.legacyRouteIds) params.append("legacyRouteId", id);
+  try {
+    return await claim();
+  } catch (error) {
+    if ((error as { statusCode?: number }).statusCode !== 426 || scope.chatOnly) throw error;
+    params.set("taskFormat", "opaque-v1");
+    return claim();
+  }
 }
 
 let relayWorkerDependencyOverrides: Partial<RabiLinkRelayWorkerDependencies> = {};
@@ -707,7 +793,7 @@ function drainAvailableTasks(state: RelayWorkerState): Promise<void> {
   if (state.drainPromise) return state.drainPromise;
   const drain = (async () => {
     while (workerIsActive(state)) {
-      const task = await state.dependencies.claimTask(state.controller.signal);
+      const task = await state.dependencies.claimTask(state.controller.signal, state.claimScope);
       if (!task || !workerIsActive(state)) return;
       await state.dependencies.handleTask(state.profile, state.webhookPath, task, state.controller.signal);
     }
@@ -747,7 +833,7 @@ async function runRelayWorker(state: RelayWorkerState): Promise<void> {
             error
           });
         });
-      });
+      }, state.claimScope);
       if (!workerIsActive(state)) break;
       throw new Error("RabiLink Relay event stream closed.");
     } catch (error) {
@@ -827,7 +913,8 @@ function createRelayWorkerLease(state: RelayWorkerState): RabiLinkRelayWorkerLea
 
 export async function acquireRabiLinkRelayWorker(
   profile: WebhookAdapterProfile,
-  webhookPath: string
+  webhookPath: string,
+  legacyInputs = true
 ): Promise<RabiLinkRelayWorkerLease> {
   const relayBaseUrl = normalizedRelayBaseUrl();
   const workerKey = relayBaseUrl
@@ -845,17 +932,20 @@ export async function acquireRabiLinkRelayWorker(
   const existing = runningRelayWorkers.get(workerKey);
   if (existing?.stoppingPromise) {
     await existing.stoppingPromise;
-    return acquireRabiLinkRelayWorker(profile, webhookPath);
+    return acquireRabiLinkRelayWorker(profile, webhookPath, legacyInputs);
   }
   if (existing) return createRelayWorkerLease(existing);
   if (profile.type !== "rabilink" || profile.routeKind !== "rabilink") {
     throw new Error("The first RabiLink Relay worker lease must use the rabilink profile.");
   }
 
+  const routeId = process.env.GATEWAY_ID;
+  const route = config.routeProfiles.find(item => item.id === routeId);
   const state: RelayWorkerState = {
     workerKey,
     profile,
     webhookPath,
+    claimScope: routeId ? { routeId, legacyRouteIds: [route?.name, route?.agentRoleId].filter((id): id is string => Boolean(id)), chatOnly: !legacyInputs } : undefined,
     controller: new AbortController(),
     leases: new Set<symbol>(),
     dependencies: relayWorkerDependencies(),

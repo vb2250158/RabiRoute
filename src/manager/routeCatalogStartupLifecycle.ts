@@ -485,6 +485,10 @@ export class RouteCatalogStartupLifecycle {
     return this.enqueue({ kind: "capture", resolveOperationId: operationId });
   }
 
+  migrateRoleConnection(roleId: string, inputFingerprint: string, operationId: string): Promise<RouteCatalogSnapshot> {
+    return this.enqueue({ kind: "migrate_role_connection", roleId, inputFingerprint }, operationId);
+  }
+
   remove(routeId: string, expectedContentHash?: string, operationId?: string): Promise<RouteCatalogSnapshot> {
     return this.enqueue({ kind: "remove", routeId, expectedContentHash }, operationId);
   }

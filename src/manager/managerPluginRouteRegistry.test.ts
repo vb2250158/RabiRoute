@@ -83,6 +83,27 @@ test("async API registration rejects a later invalid schema atomically and captu
   await registration.dispose();
 });
 
+test("concurrent API batches validate aliases against routes published during preparation", async () => {
+  const registry = new ManagerPluginRouteRegistry();
+  const signal = new AbortController().signal;
+  const first = asynchronousOperation(0);
+  const second = asynchronousOperation(1);
+  const pending = registry.registerOperationsAsync("first", [{
+    ...first, contract: { ...first.contract, aliases: [second.contract.operationId] }
+  }], signal);
+  const conflicting = registry.registerOperationsAsync("second", [second, asynchronousOperation(2)], signal);
+
+  await assert.rejects(conflicting, /API operationId already registered/);
+  const registration = await pending;
+  try {
+    assert.deepEqual(registry.catalogSnapshot().operations.map(operation => operation.contract.operationId), [first.contract.operationId]);
+  } finally {
+    await registration.dispose();
+  }
+  const retried = await registry.registerOperationsAsync("second", [second], signal);
+  await retried.dispose();
+});
+
 test("async host facade retains the captured Manager activation across yields", async () => {
   const published = new Set(["live"]), registry = new ManagerPluginRouteRegistry(() => published);
   const service = createManagerApiOperationsService(registry), controller = new AbortController();

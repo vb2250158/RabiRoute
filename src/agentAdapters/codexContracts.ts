@@ -71,7 +71,7 @@ export type CodexNativeOperations = {
   stateDbOnly?: boolean;
   signal?: AbortSignal;
 }): Promise<CodexThreadSummary[]>;
-  readCodexThread(threadId: string): Promise<unknown>;
+  readCodexThread(threadId: string, options?: { ownerOnly?: boolean }): Promise<unknown>;
   renameCodexThread(params: {
   threadId: string;
   title: string;

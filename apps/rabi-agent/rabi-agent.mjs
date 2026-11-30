@@ -1401,6 +1401,10 @@ class RabiAgentRuntime {
       });
       return;
     }
+    if (message.type === "computerAgentPresentation") {
+      if (this.connected && !this.stopped) this.computer.updateAgentPresentation(message.presentationId, message.presentation);
+      return;
+    }
     if (message.type === "manageAgent" && ["terminal", "computer", "computer.settings", "computer.task.end", "computer.source.end"].includes(message.operation)) {
       if (!this.connected || this.stopped) return;
       const socket = this.socket;

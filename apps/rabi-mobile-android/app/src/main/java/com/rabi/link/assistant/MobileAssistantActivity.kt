@@ -307,9 +307,29 @@ class MobileAssistantActivity : Activity() {
             "models" -> Request("/api/speech/models?computeDeviceId=")
             "state" -> Request("/api/voice-assistant/state?view=mobile")
             "messages" -> Request("/api/voice-assistant/messages?view=mobile")
+            "close-canvas" -> {
+                val sessionId = body.getString("sessionId")
+                val revision = body.getLong("revision")
+                require(sessionId.length in 1..128 && revision >= 0) { "MOBILE_REQUEST_INVALID" }
+                val command = JSONObject().put("action", "canvas-close").put("sessionId", sessionId).put("revision", revision)
+                Request("/api/voice-assistant/command", command.toString().toByteArray(Charsets.UTF_8), "application/json")
+            }
             "submit" -> {
-                check(body.optString("action") == "mobile-voice-submit" && body.optString("requestId").isNotBlank())
+                check(body.optString("action") in listOf("mobile-voice-submit", "mobile-text-submit") &&
+                    body.optString("requestId").isNotBlank())
                 Request("/api/voice-assistant/command", body.toString().toByteArray(Charsets.UTF_8), "application/json")
+            }
+            "history" -> {
+                val before = body.getString("before")
+                require(before.length in 1..256) { "MOBILE_REQUEST_INVALID" }
+                val command = JSONObject().put("action", "message-history").put("before", before)
+                Request("/api/voice-assistant/command", command.toString().toByteArray(Charsets.UTF_8), "application/json")
+            }
+            "clear-context" -> {
+                val sessionId = body.getString("sessionId")
+                require(sessionId.length in 1..128 && body.optBoolean("confirm")) { "MOBILE_REQUEST_INVALID" }
+                val command = JSONObject().put("action", "clear-context").put("sessionId", sessionId).put("confirm", true)
+                Request("/api/voice-assistant/command", command.toString().toByteArray(Charsets.UTF_8), "application/json")
             }
             "asr" -> {
                 val sessionId = body.getString("sessionId")
@@ -435,12 +455,6 @@ class MobileAssistantActivity : Activity() {
         }
 
         @JavascriptInterface fun wakeCancel(id: String) = stopLocalWake(id)
-
-        @JavascriptInterface fun keywordWake(): Boolean =
-            localSwitch.getBoolean("keywordWake", localSwitch.getString("startMode", "manual") == "keyword")
-
-        @JavascriptInterface fun setKeywordWake(enabled: Boolean) =
-            localSwitch.edit().putBoolean("keywordWake", enabled).apply()
 
         @JavascriptInterface fun microphoneAvailable(): Boolean {
             return transcriptionEnabled() && !runtime.getBoolean("callActive", false)

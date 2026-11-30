@@ -27,6 +27,12 @@ Locally, run `node scripts/resolve-manager.mjs` and verify identity with `/meta`
 
 Keep filters and page size unchanged across pages. A change in Manager identity, role scope, or the original source snapshot expires the cursor; restart from the first page on 409. Message appends preserve the initial committed prefix, as described below. `expand` is not implemented. `scripts/lib/query-rabi-search.mjs` shares one caller budget across discovery, identity checks, the request, and response reading. It reserves 20% of the remaining budget, capped at 500 milliseconds, for response delivery and body reading so a slow source can expire while other results and coverage gaps still reach the caller.
 
+## Relevance ranking
+
+With a query, unified search prioritizes exact identifiers and names, then compares topic matches in titles, aliases, keywords, and text. Requests for procedures favor relevant guidance. Requests for past events or current status favor relevant original records and receipts. Owners still retrieve candidates, and their raw scores are not compared across sources. The first three picks prioritize relevance. Later picks diversify sources only when scores are close. Browsing without a query rotates sources, and `sort=recent` orders by time.
+
+The message index continues using its original snapshot and position. The host merges candidates available from each source, and scores apply within the current query. Cursors issued before the ranking upgrade return 409. Start again from the first page.
+
 ## Test from the page
 
 On a persona’s Message history page, select Search API test beside All-day recording. Choose a caller identity and persona scope, enter keywords and select a source, then search. Leave the keywords blank to browse. Advanced settings contains matching, sorting, page size, search budget, caller overrides and full JSON editing. A numeric page size outside the shared 1–200 bound is rejected before sending, while unparsable values still reach the server's own error. Reopening the dialog retains the current persona’s conditions and results. Switching personas initializes a new context.

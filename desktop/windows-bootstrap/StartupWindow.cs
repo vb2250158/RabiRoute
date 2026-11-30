@@ -72,6 +72,8 @@ internal sealed class StartupWindow : IStartupWindow
 {
     private const uint UpdateMessage = 0x8001;
     private const uint FramesLoadedMessage = 0x8002;
+    private const uint CloseMessage = 0x8003;
+    private const int StageTransitionMs = 280, ReadyTransitionMs = 210, ReadyHoldMs = 65;
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly WindowProcedure _procedure;
@@ -80,8 +82,9 @@ internal sealed class StartupWindow : IStartupWindow
     private StartupDisplay _display = new("正在检查 RabiRoute 启动环境…");
     private StartupTheme _theme = StartupTheme.Default;
     private StartupTheme? _appliedTheme;
-    private IntPtr _handle, _button, _icon, _titleFont, _bodyFont;
-    private bool _ownsIcon;
+    private IntPtr _handle, _button, _icon, _brandIcon, _titleFont, _bodyFont;
+    private StartupArtwork? _artwork;
+    private bool _ownsIcon, _ownsBrandIcon;
     private int _scale = 100;
     private readonly object _frameOwnership = new();
     private readonly List<Task> _frameLoads = new();
@@ -92,11 +95,14 @@ internal sealed class StartupWindow : IStartupWindow
     private bool _closing, _reducedMotion;
     private int _closeRequested;
     private readonly Func<string, IntPtr> _decodeFrame;
+    private double _fillFrom = 0.08, _fillTarget = 0.19;
+    private long _fillStartedAt;
+    private long? _completedPaintAt;
 
     internal StartupWindow(StartupTheme? theme = null, Func<string, IntPtr>? frameDecoder = null)
     {
         _theme = theme ?? StartupTheme.Default;
-        _decodeFrame = frameDecoder ?? (file => LoadImage(IntPtr.Zero, file, 1, 56, 56, 0x0010));
+        _decodeFrame = frameDecoder ?? DecodeLogo;
         _procedure = Dispatch;
         var thread = new Thread(Run) { IsBackground = true, Name = "RabiRoute startup window" };
         thread.SetApartmentState(ApartmentState.STA);
@@ -122,7 +128,7 @@ internal sealed class StartupWindow : IStartupWindow
     public void Close()
     {
         Interlocked.Exchange(ref _closeRequested, 1);
-        if (_handle != IntPtr.Zero) PostMessage(_handle, 0x0010, UIntPtr.Zero, IntPtr.Zero);
+        if (_handle != IntPtr.Zero) PostMessage(_handle, CloseMessage, UIntPtr.Zero, IntPtr.Zero);
     }
 
     public void Dispose() => Close();
@@ -146,19 +152,30 @@ internal sealed class StartupWindow : IStartupWindow
             };
             registered = RegisterClassEx(ref type);
             if (registered == 0) throw new Win32Exception(Marshal.GetLastWin32Error());
-            _handle = CreateWindowEx(0, className, "RabiRoute", 0x02c80000,
-                int.MinValue, int.MinValue, S(480), S(235), IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
+            GetCursorPos(out var cursor);
+            var monitor = new MonitorInfo { Size = (uint)Marshal.SizeOf<MonitorInfo>() };
+            if (!GetMonitorInfo(MonitorFromPoint(cursor, 2), ref monitor))
+                throw new Win32Exception(Marshal.GetLastWin32Error());
+            var work = monitor.Work;
+            var width = S(StartupArtwork.Width);
+            var height = S(StartupArtwork.Height);
+            _handle = CreateWindowEx(0x00000080, className, "RabiRoute", 0x82000000,
+                (work.Left + work.Right - width) / 2, (work.Top + work.Bottom - height) / 2,
+                width, height, IntPtr.Zero, IntPtr.Zero, instance, IntPtr.Zero);
             if (_handle == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
             if (Volatile.Read(ref _closeRequested) != 0) return;
-            _titleFont = CreateFont(-S(22), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
-            _bodyFont = CreateFont(-S(14), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
-            _button = CreateWindowEx(0, "BUTTON", "后台继续", 0x5001000b,
-                S(340), S(150), S(105), S(30), _handle, new IntPtr(1), instance, IntPtr.Zero);
-            SendMessage(_button, 0x0030, _bodyFont, new IntPtr(1));
+            _artwork = new StartupArtwork();
+            _brandIcon = StartupArtwork.LoadBrandIcon();
+            _ownsBrandIcon = _brandIcon != IntPtr.Zero;
+            if (_brandIcon == IntPtr.Zero) _brandIcon = LoadIcon(IntPtr.Zero, new IntPtr(32512));
+            _titleFont = CreateFont(-42, 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 4, 0, "Segoe UI");
+            _bodyFont = CreateFont(-14, 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 4, 0, "Segoe UI");
+            _button = CreateWindowEx(0, "BUTTON", "关闭", 0x4001000b,
+                S(250), S(312), S(100), S(30), _handle, new IntPtr(1), instance, IntPtr.Zero);
             ApplyNativeTheme();
+            UpdateDisplay(_handle);
             if (Volatile.Read(ref _closeRequested) != 0) return;
             ShowWindow(_handle, 1);
-            SetFocus(_button);
             UpdateWindow(_handle);
             while (GetMessage(out var message, IntPtr.Zero, 0, 0) > 0)
             {
@@ -186,6 +203,8 @@ internal sealed class StartupWindow : IStartupWindow
             if (_handle != IntPtr.Zero && IsWindow(_handle)) DestroyWindow(_handle);
             _handle = IntPtr.Zero;
             if (_ownsIcon && _icon != IntPtr.Zero) DestroyIcon(_icon);
+            if (_ownsBrandIcon) DestroyIcon(_brandIcon);
+            _artwork?.Dispose();
             if (_titleFont != IntPtr.Zero) DeleteObject(_titleFont);
             if (_bodyFont != IntPtr.Zero) DeleteObject(_bodyFont);
             if (registered != 0) UnregisterClass(className, instance);
@@ -212,20 +231,10 @@ internal sealed class StartupWindow : IStartupWindow
         _frames?.Dispose(); _frames = null;
         lock (_frameOwnership) { _frameVersion++; _pendingFrames?.Dispose(); _pendingFrames = null; }
         if (_ownsIcon && _icon != IntPtr.Zero) DestroyIcon(_icon);
-        _icon = string.IsNullOrWhiteSpace(theme.LogoPath) ? IntPtr.Zero
-            : LoadImage(IntPtr.Zero, theme.LogoPath, 1, S(56), S(56), 0x0010);
+        _icon = string.IsNullOrWhiteSpace(theme.LogoPath) ? IntPtr.Zero : DecodeLogo(theme.LogoPath);
         _ownsIcon = _icon != IntPtr.Zero;
         var decodedLogo = _ownsIcon ? theme.LogoPath : null;
-        if (_icon == IntPtr.Zero && Environment.ProcessPath is { } executable)
-        {
-            var icons = new IntPtr[1];
-            if (ExtractIconEx(executable, 0, icons, null, 1) > 0) { _icon = icons[0]; _ownsIcon = true; }
-        }
-        if (_icon == IntPtr.Zero) _icon = LoadIcon(IntPtr.Zero, new IntPtr(32512));
-        SendMessage(_handle, 0x0080, new IntPtr(1), _icon);
-        var darkCaption = ((theme.Background >> 16) + ((theme.Background >> 8) & 255) + (theme.Background & 255)) < 384 ? 1 : 0;
-        _ = DwmSetWindowAttribute(_handle, 20, ref darkCaption, sizeof(int));
-        ScheduleAnimation();
+        if (_icon == IntPtr.Zero) _icon = _brandIcon;
         if (theme.Frames is { Count: > 0 })
         {
             var lifetime = new CancellationTokenSource();
@@ -245,23 +254,62 @@ internal sealed class StartupWindow : IStartupWindow
         }
     }
 
+    private static IntPtr DecodeLogo(string file) => LoadImage(IntPtr.Zero, file, 1, 256, 256, 0x0010);
+
+    private StartupDisplay CurrentDisplay
+    {
+        get { lock (_presentationLock) return _display; }
+    }
+
+    private bool Still => _reducedMotion || _appliedTheme?.Motion == "none";
+
+    private double FillAt(long now)
+    {
+        if (Still) return _fillTarget;
+        var duration = _fillTarget == 1 ? ReadyTransitionMs : StageTransitionMs;
+        var t = Math.Clamp((now - _fillStartedAt) / (double)duration, 0, 1);
+        return _fillFrom + (_fillTarget - _fillFrom) * t * (2 - t);
+    }
+
+    private void UpdateDisplay(IntPtr window)
+    {
+        var display = CurrentDisplay;
+        var target = display.Stage switch
+        {
+            StartupStage.Connecting => 0.33,
+            StartupStage.Launching => 0.49,
+            StartupStage.Starting => 0.67,
+            StartupStage.Ready => 1,
+            _ => 0.19
+        };
+        if (!display.IsError && target > _fillTarget)
+        {
+            _fillFrom = FillAt(_clock.ElapsedMilliseconds);
+            _fillStartedAt = _clock.ElapsedMilliseconds;
+            _fillTarget = target;
+        }
+        ShowWindow(_button, display.IsError ? 5 : 0);
+        ScheduleAnimation();
+        InvalidateRect(window, IntPtr.Zero, false);
+    }
+
     private void ScheduleAnimation()
     {
-        StartupDisplay display; lock (_presentationLock) display = _display;
-        if (_reducedMotion || display.IsError || _appliedTheme?.Motion == "none")
+        var display = CurrentDisplay;
+        if (display.IsError || (Still && display.Stage != StartupStage.Ready))
+            KillTimer(_handle, new UIntPtr(1));
+        else
         {
-            KillTimer(_handle, new UIntPtr(1)); return;
+            var interval = _frames?.NextDelay(_clock.ElapsedMilliseconds - _framesStartedAt) ?? 20;
+            SetTimer(_handle, new UIntPtr(1), (uint)Math.Min(interval, 20), IntPtr.Zero);
         }
-        var interval = _frames?.NextDelay(_clock.ElapsedMilliseconds - _framesStartedAt) ?? 80;
-        if (_appliedTheme?.Motion != "none") interval = Math.Min(interval, 80);
-        SetTimer(_handle, new UIntPtr(1), (uint)interval, IntPtr.Zero);
     }
 
     private IntPtr Dispatch(IntPtr window, uint message, UIntPtr word, IntPtr value)
     {
-        if (message == 0x0010 || (message == 0x0111 && (word.ToUInt64() & 0xffff) == 1))
+        if (message == CloseMessage || message == 0x0010 || (message == 0x0111 && value == _button))
         {
-            DestroyWindow(window); // Only dismiss this presentation; never terminate the Host.
+            if (message == CloseMessage || CurrentDisplay.IsError) DestroyWindow(window);
             return IntPtr.Zero;
         }
         if (message == 0x0002)
@@ -276,21 +324,8 @@ internal sealed class StartupWindow : IStartupWindow
         if (message == UpdateMessage)
         {
             ApplyNativeTheme();
-            StartupDisplay display; lock (_presentationLock) display = _display;
-            if (display.IsError)
-            {
-                _currentFrameLifetime?.Cancel();
-                lock (_frameOwnership) { _frameVersion++; _pendingFrames?.Dispose(); _pendingFrames = null; }
-                _frames?.Dispose(); _frames = null;
-            }
-            ScheduleAnimation();
-            SetWindowText(_button, display.IsError ? "关闭" : "后台继续");
-            InvalidateRect(window, IntPtr.Zero, false); return IntPtr.Zero;
-        }
-        if (message == 0x0005)
-        {
-            if (word.ToUInt64() == 1) KillTimer(window, new UIntPtr(1));
-            else ScheduleAnimation();
+            UpdateDisplay(window);
+            return IntPtr.Zero;
         }
         if (message == FramesLoadedMessage)
         {
@@ -302,7 +337,18 @@ internal sealed class StartupWindow : IStartupWindow
             _framesStartedAt = _clock.ElapsedMilliseconds;
             ScheduleAnimation(); InvalidateRect(window, IntPtr.Zero, false); return IntPtr.Zero;
         }
-        if (message == 0x0113) { ScheduleAnimation(); InvalidateRect(window, IntPtr.Zero, false); return IntPtr.Zero; }
+        if (message == 0x0113)
+        {
+            if (!CurrentDisplay.IsError && _fillTarget == 1 && _completedPaintAt is { } finalPaint
+                && _clock.ElapsedMilliseconds - finalPaint >= (Still ? 0 : ReadyHoldMs))
+                DestroyWindow(window);
+            else
+            {
+                ScheduleAnimation();
+                InvalidateRect(window, IntPtr.Zero, false);
+            }
+            return IntPtr.Zero;
+        }
         if (message == 0x000f) { Paint(window); return IntPtr.Zero; }
         if (message == 0x0318) { PaintContent(window, new IntPtr(unchecked((long)word.ToUInt64()))); return IntPtr.Zero; }
         return DefWindowProc(window, message, word, value);
@@ -311,40 +357,40 @@ internal sealed class StartupWindow : IStartupWindow
     private void Paint(IntPtr window)
     {
         var dc = BeginPaint(window, out var paint);
-        try { PaintContent(window, dc); }
+        try
+        {
+            if (PaintContent(window, dc)) _completedPaintAt ??= _clock.ElapsedMilliseconds;
+        }
         finally { EndPaint(window, ref paint); }
         _ready.TrySetResult();
     }
 
-    private void PaintContent(IntPtr window, IntPtr dc)
+    private bool PaintContent(IntPtr window, IntPtr dc)
     {
-        StartupDisplay display; StartupTheme theme;
-        lock (_presentationLock) { display = _display; theme = _theme; }
-            GetClientRect(window, out var bounds);
-            var background = CreateSolidBrush(ColorRef(theme.Background));
-            FillRect(dc, ref bounds, background); DeleteObject(background);
-            SetBkMode(dc, 1); SetTextColor(dc, ColorRef(theme.Foreground));
-            SelectObject(dc, _titleFont);
-            var title = new Rectangle(S(116), S(25), S(445), S(58));
-            DrawText(dc, "RabiRoute", -1, ref title, 0x0800);
-            SelectObject(dc, _bodyFont);
-            var text = new Rectangle(S(116), S(64), S(445), S(132));
-            DrawText(dc, display.Message, -1, ref text, 0x0810);
-            var hint = new Rectangle(S(24), S(155), S(330), S(190));
-            DrawText(dc, display.IsError ? "关闭此提示不会修改服务状态。" : "关闭窗口后将继续在后台启动。", -1, ref hint, 0x0810);
-            var still = _reducedMotion || theme.Motion == "none";
-            var currentIcon = _frames?.At(still ? 0 : _clock.ElapsedMilliseconds - _framesStartedAt) ?? _icon;
-            if (currentIcon != IntPtr.Zero) DrawIconEx(dc, S(34), S(46), currentIcon, S(48), S(48), 0, IntPtr.Zero, 3);
-            var accent = display.IsError ? 0xdc2626u : theme.Accent;
-            var width = !still && theme.Motion == "breathe" ? 2 + (int)(1 + Math.Sin(_clock.Elapsed.TotalSeconds * 3)) : 3;
-            var pen = CreatePen(0, S(width), ColorRef(accent));
-            var oldPen = SelectObject(dc, pen);
-            var oldBrush = SelectObject(dc, GetStockObject(5));
-            var angle = !_reducedMotion && theme.Motion == "orbit" ? _clock.Elapsed.TotalSeconds * 2 : 0;
-            int X(double a) => S(58 + (int)(36 * Math.Cos(a)));
-            int Y(double a) => S(70 + (int)(36 * Math.Sin(a)));
-            Arc(dc, S(22), S(34), S(94), S(106), X(angle), Y(angle), X(angle + 4), Y(angle + 4));
-            SelectObject(dc, oldPen); SelectObject(dc, oldBrush); DeleteObject(pen);
+        if (_artwork is not { } artwork || _appliedTheme is not { } theme || dc == IntPtr.Zero) return false;
+        var display = CurrentDisplay;
+        var now = _clock.ElapsedMilliseconds;
+        var fill = FillAt(now);
+        var complete = !display.IsError && display.Stage == StartupStage.Ready && fill >= 1;
+        var pulse = 0.36 + 0.24 * (1 + Math.Sin(now / (theme.Motion == "breathe" ? 230d : 390d)));
+        var beam = Still || display.IsError ? 0 : pulse;
+        var icon = _frames?.At(Still || display.IsError ? 0 : now - _framesStartedAt) ?? _icon;
+        artwork.Render(theme, icon, fill, beam, display.IsError, icon != _brandIcon);
+        var buffer = artwork.Dc;
+        SetBkMode(buffer, 1);
+        SetTextColor(buffer, ColorRef(StartupArtwork.Blend(theme.Foreground, 0xffffff, 0.08)));
+        var oldFont = SelectObject(buffer, _titleFont);
+        var title = new Rectangle(30, 216, 570, display.IsError ? 265 : 276);
+        DrawText(buffer, "RabiRoute", -1, ref title, 0x0825);
+        SelectObject(buffer, _bodyFont);
+        var status = new Rectangle(40, display.IsError ? 263 : 280, 560, display.IsError ? 308 : 322);
+        SetTextColor(buffer, ColorRef(StartupArtwork.Blend(theme.Foreground, theme.Accent, 0.30)));
+        var statusMessage = display.Stage == StartupStage.Ready && !complete ? "正在完成启动…" : display.Message;
+        DrawText(buffer, statusMessage, -1, ref status, display.IsError ? 0x8811u : 0x8825u);
+        SelectObject(buffer, oldFont);
+        GetClientRect(window, out var bounds);
+        StretchBlt(dc, 0, 0, bounds.Right, bounds.Bottom, buffer, 0, 0, StartupArtwork.Width, StartupArtwork.Height, 0x00CC0020);
+        return complete;
     }
 
     internal sealed class IconFrames : IDisposable
@@ -455,6 +501,8 @@ internal sealed class StartupWindow : IStartupWindow
         internal int Left, Top, Right, Bottom;
         internal Rectangle(int left, int top, int right, int bottom) { Left = left; Top = top; Right = right; Bottom = bottom; }
     }
+    [StructLayout(LayoutKind.Sequential)] private struct Point { internal int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct MonitorInfo { internal uint Size; internal Rectangle Monitor, Work; internal uint Flags; }
     [StructLayout(LayoutKind.Sequential)] private struct Message
     {
         internal IntPtr Window; internal uint Id; internal UIntPtr Word; internal IntPtr Value;
@@ -480,16 +528,16 @@ internal sealed class StartupWindow : IStartupWindow
     [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Point point);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(Point point, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
     [DllImport("user32.dll")] private static extern bool SystemParametersInfo(uint action, uint parameter, out int value, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetMessage(out Message message, IntPtr window, uint minimum, uint maximum);
     [DllImport("user32.dll")] private static extern bool TranslateMessage(ref Message message);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr DispatchMessage(ref Message message);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool IsDialogMessage(IntPtr window, ref Message message);
-    [DllImport("user32.dll")] private static extern IntPtr SetFocus(IntPtr window);
     [DllImport("user32.dll")] private static extern void PostQuitMessage(int code);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool PostMessage(IntPtr window, uint message, UIntPtr word, IntPtr value);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr word, IntPtr value);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool SetWindowText(IntPtr window, string text);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr window, System.Text.StringBuilder text, int count);
     [DllImport("user32.dll")] private static extern bool DrawFocusRect(IntPtr dc, ref Rectangle rectangle);
     [DllImport("user32.dll")] private static extern UIntPtr SetTimer(IntPtr window, UIntPtr id, uint interval, IntPtr callback);
@@ -504,8 +552,6 @@ internal sealed class StartupWindow : IStartupWindow
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadIcon(IntPtr instance, IntPtr name);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadImage(IntPtr instance, string name, uint type, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
-    [DllImport("user32.dll")] private static extern bool DrawIconEx(IntPtr dc, int x, int y, IntPtr icon, int width, int height, uint step, IntPtr brush, uint flags);
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[]? small, uint count);
     [DllImport("gdi32.dll")] private static extern IntPtr CreateSolidBrush(uint color);
     [DllImport("gdi32.dll")] private static extern IntPtr CreatePen(int style, int width, uint color);
     [DllImport("gdi32.dll")] private static extern IntPtr SelectObject(IntPtr dc, IntPtr value);
@@ -513,8 +559,8 @@ internal sealed class StartupWindow : IStartupWindow
     [DllImport("gdi32.dll")] private static extern IntPtr GetStockObject(int index);
     [DllImport("gdi32.dll")] private static extern int SetBkMode(IntPtr dc, int mode);
     [DllImport("gdi32.dll")] private static extern uint SetTextColor(IntPtr dc, uint color);
-    [DllImport("gdi32.dll")] private static extern bool Arc(IntPtr dc, int left, int top, int right, int bottom, int startX, int startY, int endX, int endY);
+    [DllImport("gdi32.dll")] private static extern bool StretchBlt(IntPtr dc, int x, int y, int width, int height,
+        IntPtr source, int sourceX, int sourceY, int sourceWidth, int sourceHeight, uint operation);
     [DllImport("gdi32.dll")] private static extern bool RoundRect(IntPtr dc, int left, int top, int right, int bottom, int ellipseWidth, int ellipseHeight);
-    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
     [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateFont(int height, int width, int escapement, int orientation, int weight, uint italic, uint underline, uint strikeOut, uint charset, uint output, uint clip, uint quality, uint family, string face);
 }

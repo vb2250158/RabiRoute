@@ -95,7 +95,8 @@ export async function sendWorkbuddyThreadMessage(params: {
   transport: "http" | "desktop-ipc";
   warning: string;
 }> {
-  const task = readWorkbuddyTask(params.threadId);
+  // The connection step joins live metadata once. This read only checks the persisted task and workspace.
+  const task = readWorkbuddyTask(params.threadId, { descriptors: [] });
   if (!task) throw new Error(`WorkBuddy task ${params.threadId} was not found.`);
   const requestedWorkspace = params.cwd.trim();
   if (requestedWorkspace

@@ -162,10 +162,13 @@ test("local Host mode uses verified loopback without fabricated node credentials
   let calls = 0;
   const endpointSession = { ensure: async () => ({ managerUrl: "http://127.0.0.1:1234", meta }) };
   const client = createManagerClient({ managerUrl: "http://127.0.0.1:1234", localHost: true, endpointSession,
+    agentType: "codex", sessionId: "local-session",
     fetchImpl: async (url, options) => {
       calls++;
       assert.equal(options.headers.authorization, undefined);
       assert.equal(options.headers["x-rabiroute-agent-id"], undefined);
+      assert.equal(options.headers["x-rabiroute-agent-type"], "codex");
+      assert.equal(options.headers["x-rabiroute-session-id"], "local-session");
       return Response.json(new URL(url).pathname === "/meta" ? meta : { code: 0 });
     }
   });

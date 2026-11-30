@@ -333,13 +333,16 @@ export class ManagerPluginRouteRegistry {
     signal.throwIfAborted();
     // Capture all caller-owned contracts/callbacks before the first yield.
     const preparation = definitions.map(prepareApiOperation);
+    const compileTimeoutMs = getTimeoutMs("api.contractCompile", 1000);
     const compiled: CompiledApiOperation[] = [];
     for (const prepare of preparation) {
       await yieldImmediate(undefined, { signal });
       signal.throwIfAborted();
-      compiled.push(runPluginSynchronousWork(prepare, "API operation contract compilation", getTimeoutMs("api.contractCompile", 1000)));
-      signal.throwIfAborted();
+      compiled.push(runPluginSynchronousWork(prepare, "API operation contract compilation", compileTimeoutMs));
     }
+    // Leave a turn for cancellation and outstanding requests before validating
+    // the batch against the latest routes and publishing it atomically.
+    await yieldImmediate(undefined, { signal });
     signal.throwIfAborted();
     const registration = this.registerCompiledOperations(instanceId, compiled);
     try { signal.throwIfAborted(); }
@@ -759,47 +762,64 @@ export class ManagerPluginRouteRegistry {
       }
       routeIds.set(route.routeId, normalizedInstanceId);
     }
-    const combined = [...existingRoutes, ...routes];
-    for (const route of routes) {
-      if (!route.operation) continue;
-      const operation = route.operation.contract;
-      if (operation.pathTemplate.startsWith(NATIVE_LISTENER_HTTP_PREFIX)) throw new Error("The native listener transport namespace is owned by verified listener bindings.");
-      const identifiers = new Set([operation.operationId, ...(operation.aliases ?? [])]);
-      if (this.externalListeners.some(owner => owner.accepting
-        && !(owner.instanceId === normalizedInstanceId && owner.activationId && activationId && owner.activationId !== activationId)
-        && owner.registry.catalogSnapshot().operations.some(value => [value.contract.operationId, ...(value.contract.aliases ?? [])].some(id => identifiers.has(id))))) {
-        throw new Error("API operationId already registered in another address space.");
-      }
-      for (const other of combined) {
-        const previousBatch = this.batches.find(batch => batch.routes.includes(other));
-        const replacingActivation = activationId && previousBatch?.activationId && previousBatch.activationId !== activationId
-          && other.instanceId === route.instanceId;
-        if (other === route || !other.operation || replacingActivation) continue;
-        const candidate = other.operation.contract;
-        const identifiers = new Set([operation.operationId, ...(operation.aliases ?? [])]);
-        if ([candidate.operationId, ...(candidate.aliases ?? [])].some(identifier => identifiers.has(identifier))) {
-          throw new Error(`API operationId already registered: ${operation.operationId}`);
-        }
-        const finalDispatch = route.finalFallback || other.finalFallback;
-        if (finalDispatch && route.finalFallback !== other.finalFallback) continue;
-        if (route.finalFallback && other.finalFallback) throw new Error("Only one final HTTP fallback may be registered.");
-        const equivalent = compiledApiPathsEquivalent(other.operation, route.operation);
-        const sameDispatch = Boolean(route.upgradeHandler) === Boolean(other.upgradeHandler);
-        if (!sameDispatch && candidate.method === operation.method && equivalent
-          && candidate.pathTemplate !== operation.pathTemplate) throw new Error("HTTP and upgrade operations sharing a URL must use the same path parameter names.");
-        const overlappingMethods = candidate.method === operation.method || candidate.method === "*" || operation.method === "*";
-        const nativeFallback = (candidate.method === "*") !== (operation.method === "*") && route.instanceId === other.instanceId;
-        if (sameDispatch && overlappingMethods && !nativeFallback && (equivalent
-          || compiledApiTailPathsOverlap(other.operation, route.operation))) {
-          throw new Error(`API operation routes overlap: ${operation.method} ${operation.pathTemplate}`);
+    const existingOperations = this.batches.flatMap(batch =>
+      activationId && batch.activationId && batch.activationId !== activationId && batch.instanceId === normalizedInstanceId
+        ? [] : batch.routes.filter(route => route.operation));
+    const operationIdentifiers = new Set(existingOperations.flatMap(route => {
+      const { operationId, aliases } = route.operation!.contract;
+      return [operationId, ...(aliases ?? [])];
+    }));
+    const incomingOperations = routes.filter(route => route.operation);
+    const externalIdentifiers = new Set<string>();
+    if (incomingOperations.length) {
+      for (const owner of this.externalListeners) {
+        if (!owner.accepting || owner.instanceId === normalizedInstanceId && owner.activationId && activationId && owner.activationId !== activationId) continue;
+        for (const { contract } of owner.registry.catalogSnapshot().operations) {
+          externalIdentifiers.add(contract.operationId);
+          for (const alias of contract.aliases ?? []) externalIdentifiers.add(alias);
         }
       }
     }
-    for (let leftIndex = 0; leftIndex < combined.length; leftIndex += 1) {
-      const left = combined[leftIndex]!;
-      for (let rightIndex = leftIndex + 1; rightIndex < combined.length; rightIndex += 1) {
-        const right = combined[rightIndex]!;
-        if (left.instanceId === right.instanceId) continue;
+    const comparedOperations = [...existingOperations];
+    for (const route of incomingOperations) {
+      const compiled = route.operation!;
+      const operation = compiled.contract;
+      if (operation.pathTemplate.startsWith(NATIVE_LISTENER_HTTP_PREFIX)) throw new Error("The native listener transport namespace is owned by verified listener bindings.");
+      const identifiers = [operation.operationId, ...(operation.aliases ?? [])];
+      if (identifiers.some(identifier => externalIdentifiers.has(identifier))) {
+        throw new Error("API operationId already registered in another address space.");
+      }
+      if (identifiers.some(identifier => operationIdentifiers.has(identifier))) {
+        throw new Error(`API operationId already registered: ${operation.operationId}`);
+      }
+      for (const other of comparedOperations) {
+        if (route.finalFallback !== other.finalFallback) continue;
+        if (route.finalFallback && other.finalFallback) throw new Error("Only one final HTTP fallback may be registered.");
+        const otherCompiled = other.operation!;
+        const candidate = otherCompiled.contract;
+        const sameMethod = candidate.method === operation.method;
+        const sameDispatch = Boolean(route.upgradeHandler) === Boolean(other.upgradeHandler);
+        if (!sameDispatch) {
+          if (sameMethod && candidate.pathTemplate !== operation.pathTemplate && compiledApiPathsEquivalent(otherCompiled, compiled)) {
+            throw new Error("HTTP and upgrade operations sharing a URL must use the same path parameter names.");
+          }
+          continue;
+        }
+        const nativeFallback = (candidate.method === "*") !== (operation.method === "*") && route.instanceId === other.instanceId;
+        if (!nativeFallback && (sameMethod || candidate.method === "*" || operation.method === "*")
+          && (compiledApiPathsEquivalent(otherCompiled, compiled) || compiledApiTailPathsOverlap(otherCompiled, compiled))) {
+          throw new Error(`API operation routes overlap: ${operation.method} ${operation.pathTemplate}`);
+        }
+      }
+      for (const identifier of identifiers) operationIdentifiers.add(identifier);
+      comparedOperations.push(route);
+    }
+    // Existing batches have already passed this check. All incoming routes share
+    // one owner, and dynamic routes are checked through their API contracts above.
+    const staticPeers = existingRoutes.filter(route => route.instanceId !== normalizedInstanceId && route.match.kind !== "dynamic");
+    for (const right of routes) {
+      if (right.match.kind === "dynamic") continue;
+      for (const left of staticPeers) {
         if (!methodsOverlap(left.methods, right.methods) || !staticPathsOverlap(left, right)) continue;
         throw new Error(
           `Manager plugin routes overlap: ${left.routeId} (${left.methods.join("|")} ${routeDescription(left)}) and ${right.routeId} (${right.methods.join("|")} ${routeDescription(right)})`

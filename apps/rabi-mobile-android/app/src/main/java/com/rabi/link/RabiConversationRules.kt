@@ -4,16 +4,26 @@ import com.rabiroute.sdk.RabiRouteInfo
 import com.rabiroute.sdk.RabiLinkPc
 import org.json.JSONObject
 
-data class RabiAdapterPresentation(
-    val type: String,
-    val label: String,
-    val state: String,
-    val summary: String,
-)
-
 /** Pure conversation rules shared by the UI and local unit tests. */
 object RabiConversationRules {
     const val LEGACY_CONVERSATION_ID = "__legacy_rabi__"
+
+    fun deliveryStateLabel(state: String): String = when (state) {
+        "queued", "sending" -> "发送中"
+        "host_received" -> "主机已接收"
+        "delivered" -> "已送达"
+        "sent", "unconfirmed" -> "送达待确认"
+        "submitted" -> "回答已提交"
+        "failed" -> "发送失败"
+        else -> ""
+    }
+
+    @JvmStatic
+    fun canUpdateDeliveryState(current: String, next: String): Boolean = when (current) {
+        "delivered" -> next == "delivered"
+        "host_received" -> next == "host_received" || next == "delivered"
+        else -> true
+    }
 
     fun wireRouteId(route: RabiRouteInfo): String = route.rawJson.optString("wireRouteId").ifBlank { route.id }
     fun scopedRouteId(workerId: String, wireRouteId: String): String = "pc-route:${workerId.length}:$workerId:$wireRouteId"
@@ -106,27 +116,44 @@ object RabiConversationRules {
         return changed.isNotBlank() && changed == targetRoleId.orEmpty().trim()
     }
 
-    fun adapterStatusSummary(states: List<RabiAdapterPresentation>): String =
-        states.joinToString(" · ") { state ->
-            "${state.label.ifBlank { state.type }} ${state.summary}".trim()
-        }
-
-    fun routeStatus(
-        chatAvailable: Boolean,
-        running: Boolean,
-        adapterStates: List<RabiAdapterPresentation>,
+    fun personaStatus(
+        route: RabiRouteInfo,
+        computers: Map<String, RabiLinkPc>,
+        agentActivity: String?,
     ): String {
-        if (!chatAvailable) return if (adapterStates.isEmpty()) {
-            "聊天入口尚未配置"
-        } else {
-            "手机聊天未启用 · ${adapterStatusSummary(adapterStates)}"
+        val ownerId = route.rawJson.optString("ownerWorkerId")
+        val sourceId = route.rawJson.optString("personaSourceWorkerId").ifBlank { ownerId }
+        val computer = computers[sourceId]
+        val presence = when (computer?.online) {
+            true -> "在线"
+            false -> "离线"
+            null -> "在线状态未知"
         }
-        if (!running) return "手机聊天已配置 · 等待 Rabi PC 启动"
-        return adapterStatusSummary(adapterStates).ifBlank { "手机聊天已就绪" }
+        val name = computer?.name?.trim().orEmpty().ifBlank { personaComputerName(route) }
+        val workStatus = when (computers[ownerId]?.online) {
+            false -> "computer_offline"
+            null -> "computer_unknown"
+            true -> if (route.rawJson.optBoolean("isPersonaOnly")) "unconfigured" else agentActivity
+        }
+        val work = when (workStatus) {
+            "working" -> "工作中"
+            "idle" -> "空闲"
+            "unconfigured" -> "主人格会话未配置"
+            "session_missing" -> "主人格会话找不到"
+            "agent_unreachable" -> "Agent 无法连接"
+            "timeout" -> "查询工作状态超时"
+            "unsupported" -> "Agent 不支持状态查询"
+            "manager_upgrade" -> "电脑端需更新"
+            "manager_unreachable" -> "电脑端无法连接"
+            "manager_unauthorized" -> "电脑端连接验证失败"
+            "route_missing" -> "电脑端找不到此角色"
+            "computer_offline" -> "离线时无法查询"
+            "computer_unknown" -> "电脑状态暂不可读"
+            null -> "正在查询工作状态"
+            else -> "工作状态读取失败"
+        }
+        return "$presence · $name · $work"
     }
-
-    fun adapterStatusNeedsAttention(states: List<RabiAdapterPresentation>): Boolean =
-        states.any { it.state in setOf("login_required", "waiting", "stopped", "disabled", "attention") }
 
     /** A chat is addressed to a persona, not to its historical gateway label. */
     fun personaDisplayName(preferredName: String?, agentRoleId: String?, routeName: String?, configName: String?, routeId: String?): String {

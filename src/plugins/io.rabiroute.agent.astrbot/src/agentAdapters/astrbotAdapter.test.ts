@@ -17,6 +17,7 @@ test("AstrBot delivery requires a ChatUI session and uses only /api/chat/send", 
   const originalError = console.error;
   const previousEnvironment = new Map(managedEnvironment.map(key => [key, process.env[key]]));
   const requests: Array<{ url: string; init?: RequestInit }> = [];
+  let sendResponse = () => new Response('data: {"type":"plain","data":"reply"}\n\n', { status: 200 });
 
   process.env.ASTRBOT_URL = "http://127.0.0.1:6185/";
   process.env.ASTRBOT_USERNAME = "tester";
@@ -36,7 +37,7 @@ test("AstrBot delivery requires a ChatUI session and uses only /api/chat/send", 
       });
     }
     if (url === "http://127.0.0.1:6185/api/chat/send") {
-      return new Response('data: {"type":"plain","data":"reply"}\n\n', { status: 200 });
+      return sendResponse();
     }
     throw new Error(`Unexpected AstrBot request: ${url}`);
   }) as typeof fetch;
@@ -46,9 +47,7 @@ test("AstrBot delivery requires a ChatUI session and uses only /api/chat/send", 
       notifyAstrbot("missing session"),
       /ASTRBOT_SESSION_ID is required/
     );
-    assert.deepEqual(requests.map(item => item.url), [
-      "http://127.0.0.1:6185/api/auth/login"
-    ]);
+    assert.equal(requests.length, 0);
 
     process.env.ASTRBOT_SESSION_ID = "session-123";
     await notifyAstrbot("hello");
@@ -66,8 +65,23 @@ test("AstrBot delivery requires a ChatUI session and uses only /api/chat/send", 
       message: "hello",
       enable_streaming: false
     });
+    assert.ok(requests[0]?.init?.signal instanceof AbortSignal);
+    assert.equal(requests[0]?.init?.signal, requests[1]?.init?.signal, "login and send share one deadline");
     assert.equal(requests.some(item => item.url.includes("rabiroute_agent")), false);
     assert.equal(requests.some(item => item.url.includes("/api/plug/")), false);
+
+    sendResponse = () => Response.json({ status: "error", message: "Session is missing" });
+    await assert.rejects(notifyAstrbot("known rejection"), /rejected the bound session/);
+    sendResponse = () => new Response('data: {"type":"error","data":"failed"}\n\n');
+    await assert.rejects(notifyAstrbot("stream error"), /stream reported an error/);
+    sendResponse = () => new Response('data: {"type":"plain","chain_type":"tool_call","data":"progress"}\n\n');
+    await assert.rejects(notifyAstrbot("progress only"), /is unconfirmed/);
+    sendResponse = () => { throw new DOMException("deadline elapsed", "TimeoutError"); };
+    await assert.rejects(notifyAstrbot("response lost"), /is unconfirmed/);
+    sendResponse = () => new Response('data: {"type":"message_saved","data":{"id":"native-1"}}\n\n');
+    await notifyAstrbot("saved reply without text", "original-call-target");
+    assert.equal(JSON.parse(String(requests.at(-1)?.init?.body)).session_id, "original-call-target");
+    assert.equal(requests.filter(item => item.url.endsWith("/api/chat/send")).length, 6, "each call sends at most once");
   } finally {
     globalThis.fetch = originalFetch;
     console.log = originalLog;

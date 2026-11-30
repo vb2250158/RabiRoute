@@ -44,6 +44,8 @@ Windows 部署使用 `scripts/deploy-rabilink-relay-windows.ps1`。`scripts/rabi
 
 Android 消息页通过 `GET /api/rabilink/mobile/account` 读取登录账号的资料。请求使用 `X-RabiLink-Token` 中的应用凭据，Relay 根据应用所有者返回账号 ID、用户名、昵称、状态和可空的 160 × 160 PNG 头像（Base64）。`PATCH /api/rabilink/mobile/account/status` 使用相同凭据保存该账号的状态，请求体以 `status` 传入 `online`、`away`、`busy` 或 `do-not-disturb`，保存后返回账号 ID 和状态。账号尚未设置时默认在线。
 
+`PATCH /api/rabilink/mobile/account` 使用同一应用凭据保存个人资料。传入当前 `accountId` 和要更改的 `nickname` 或 `avatar`，允许同时提交两项。昵称留空恢复显示用户名。保存结果与 GET 返回格式相同。头像和昵称与 PC 端共用，任一端保存后，Relay 通知该账号的手机刷新资料。
+
 | 接口 | 用途 |
 | --- | --- |
 | `GET /api/rabilink/mobile/state` | 连接目录、目标和服务广告；无设备电量、角色或 ASR 排序 |
@@ -105,7 +107,13 @@ Android 使用安装时生成的稳定设备 ID。Manager 从 `GET /api/rabilink
 
 ## 任务、下行和服务中转
 
-Rokid/Lingzhu 外部 wire 入口仍作为传输 codec 保留：`/rokid/rabilink/input`、`/api/rabilink/devices/input` 接受原正文，创建带原 ID、lease、目标和身份的任务信封。worker 必须声明 `taskFormat=opaque-v1`，旧 decoder 请求返回 426。PC 解释文本别名、健康指标、processingPolicy、routeProfileId 和 record-first，随后调用既有消息/健康处理 owner。Relay 不补写这些业务字段。
+Rokid/Lingzhu 外部入口 `/rokid/rabilink/input` 和 `/api/rabilink/devices/input` 接受原正文，创建带原 ID、租约、目标和身份的任务信封。不支持当前领取格式的请求返回 426。PC 解释文本别名、健康指标、processingPolicy、routeProfileId 和 record-first，随后调用既有消息和健康处理模块。
+
+Android 角色文字聊天继续按原 `eventId` 读取 `GET /rokid/rabilink/tasks/{eventId}`。Relay 入队保留发送中，PC 写入收信记录后上报 `host_received`，主人格接收回执才产生 `delivered`。两者通过可选的 `chatDeliveryStatus` 返回。Relay 保留任务期间，同一手机、目标和 `clientMessageId` 重复提交相同正文返回原任务。
+
+手机聊天是内置入口。在消息连接器为已启用的路线配置主控 Agent 后，从手机选中该路线发送文字即可。PC 直接投递给该主控 Agent，沿用原手机回复通道。RabiLink 消息端卡片用于配置独立回调和全天记录。
+
+PC 通过 `taskFormat=opaque-route-v1` 按路线领取任务，任务信封仍是 `opaque-v1`。Relay 按已选电脑和路线 ID 匹配手机聊天，保留原正文。部署时先更新 Relay，再更新 PC。手机现有发消息接口继续可用。
 
 `/worker/messages`、设备 messages/cursor/receipt 和 blob 保留通用下行传输。设备记录的“收到/播放完成/失败”是投递状态；不能当作 Agent 已正确处理。PC 决定下行内容、渠道和实际接收目标。AIUI 的完整 Agent、乐奇模型、TTS/ASR 和引导行为见[AIUI 客户端文档](../apps/rabilink-aiui/README.md)。
 
