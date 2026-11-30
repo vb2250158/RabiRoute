@@ -1,0 +1,79 @@
+import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
+
+const domesticDomains = new Set([
+  'copilot.tencent.com', 'codebuddy.cn', 'www.codebuddy.cn', 'workbuddy.cn', 'www.workbuddy.cn',
+]);
+const maxDocumentBytes = 256 * 1024;
+
+async function readAccountDocument(file) {
+  if (!(await lstat(file)).isFile()) return;
+  const handle = await open(file, 'r');
+  try {
+    const buffer = Buffer.alloc(maxDocumentBytes + 1);
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length);
+    if (bytesRead > maxDocumentBytes) return;
+    return JSON.parse(buffer.subarray(0, bytesRead).toString('utf8'));
+  } finally {
+    await handle.close();
+  }
+}
+
+function isDomestic(domain) {
+  if (typeof domain !== 'string') return false;
+  try {
+    const url = new URL(domain.includes('://') ? domain : `https://${domain}`);
+    return url.protocol === 'https:' && !url.username && !url.password && !url.port && domesticDomains.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Read the locally approved DSH replay credential without copying it or changing either account. */
+export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles }) {
+  if (![dshHome, localAppData, programFiles].every(path => typeof path === 'string' && isAbsolute(path))) {
+    const unavailable = async () => { throw Error('WORKBUDDY_CLI_AUTH_SOURCE_INVALID'); };
+    return { resolveLauncher: unavailable, desktopAuth: unavailable };
+  }
+  const entry = join(programFiles, 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy');
+  const desktop = join(localAppData, 'CodeBuddyExtension', 'Data', 'Public', 'auth', 'workbuddy-desktop.info');
+  const vault = join(dshHome, 'workbuddy-vault', 'cn');
+
+  async function resolveLauncher() {
+    try {
+      if ((await lstat(entry)).isFile() && resolve(await realpath(entry)).toLowerCase() === resolve(entry).toLowerCase()) {
+        return { executable: process.execPath, prefix: [entry], bundled: true };
+      }
+    } catch { /* Give every unresolved bundled install the same safe diagnostic. */ }
+    throw Error('WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID');
+  }
+
+  async function desktopAuth(command) {
+    if (!command.bundled || command.executable !== process.execPath || command.prefix?.length !== 1 ||
+      resolve(command.prefix[0]).toLowerCase() !== resolve(entry).toLowerCase()) {
+      throw Error('WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID');
+    }
+    try {
+      await resolveLauncher();
+      const current = await readAccountDocument(desktop);
+      const uid = current?.account?.uid;
+      if (typeof uid !== 'string' || !uid || !isDomestic(current.auth?.domain)) return;
+      if (resolve(await realpath(vault)).toLowerCase() !== resolve(vault).toLowerCase()) return;
+      const files = await readdir(vault, { withFileTypes: true });
+      const matches = [];
+      for (const file of files) {
+        if (!file.isFile() || !file.name.endsWith('.json')) continue;
+        const saved = await readAccountDocument(join(vault, file.name)).catch(() => undefined);
+        const token = saved?.auth?.accessToken;
+        if (saved?.account?.uid === uid && isDomestic(saved.auth?.domain) &&
+          typeof token === 'string' && token.trim() && token.length <= 16384 && !/[\r\n\0]/.test(token)) {
+          matches.push(token.trim());
+        }
+      }
+      if (matches.length === 1) return matches[0];
+    } catch (error) {
+      if (error.message === 'WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID') throw error;
+    }
+  }
+  return { resolveLauncher, desktopAuth };
+}

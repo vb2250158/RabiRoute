@@ -3,10 +3,18 @@ import { mkdtemp, mkdir, writeFile, rm, stat, readFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { createHash } from 'node:crypto';
 import {snapshotModelContext} from './model-context.mjs';
 import {workBuddyUsage} from './model-usage.mjs';
 
 const outstanding = new Set();
+const authorizedCatalogs = new WeakMap();
+const nativeModelId = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
+const desktopAuthEnvironmentKeys = new Set([
+  'APPDATA', 'COMSPEC', 'HOMEDRIVE', 'HOMEPATH', 'HOME', 'LOCALAPPDATA',
+  'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'SYSTEMDRIVE',
+  'SYSTEMROOT', 'TEMP', 'TMP', 'USERDOMAIN', 'USERNAME', 'USERPROFILE', 'WINDIR',
+]);
 let operationTail=Promise.resolve();
 const unstructuredAuthErrors = new Set([
   'Authentication required. Please use /login command to sign in to your account',
@@ -17,7 +25,7 @@ const unstructuredAuthErrors = new Set([
 export function runWorkBuddyCli(options){
   const signal=options?.signal;if(signal?.aborted)return Promise.reject(Error('WORKBUDDY_REQUEST_CANCELLED'));
   let entered=false;
-  const operation=operationTail.then(()=>{entered=true;signal?.throwIfAborted();return runOwnedWorkBuddyCli(options)});
+  const operation=operationTail.then(()=>{entered=true;signal?.throwIfAborted();return runWorkBuddyOperation(options)});
   operationTail=operation.catch(()=>{});
   if(!signal)return operation;
   return new Promise((resolve,reject)=>{
@@ -26,6 +34,31 @@ export function runWorkBuddyCli(options){
     operation.then(resolve,reject).finally(()=>signal.removeEventListener('abort',aborted));
     if(signal.aborted)aborted();
   });
+}
+
+async function runWorkBuddyOperation(options) {
+  const { cli, executable, model, prompt, signal, spawnProcess } = options;
+  if (outstanding.size) throw Error('WORKBUDDY_CLI_EXIT_UNCONFIRMED');
+  if (!cli?.desktopAuth) return runOwnedWorkBuddyCli(options);
+  const catalog = prompt === undefined;
+  if (!catalog && (typeof model !== 'string' || !nativeModelId.test(model))) {
+    throw Error('WORKBUDDY_CLI_AUTH_MODEL_UNAVAILABLE');
+  }
+  const command = executable || await cli.resolveLauncher();
+  const token = await cli.desktopAuth(command);
+  if (!token) throw Error('WORKBUDDY_CLI_AUTH_UNAVAILABLE');
+  signal?.throwIfAborted();
+  const fingerprint = createHash('sha256').update(token).digest('hex');
+  let cached = authorizedCatalogs.get(cli);
+  if (!cached || cached.fingerprint !== fingerprint || cached.expiresAt <= Date.now()) {
+    const models = await runOwnedWorkBuddyCli({ executable:command, signal, spawnProcess, timeoutMs:20000 },token);
+    cached = { fingerprint, expiresAt:Date.now()+5*60*1000,
+      models:models.filter(item=>nativeModelId.test(item.id)) };
+    authorizedCatalogs.set(cli,cached);
+  }
+  if (catalog) return cached.models;
+  if (!cached.models.some(item=>item.id===model)) throw Error('WORKBUDDY_CLI_AUTH_MODEL_UNAVAILABLE');
+  return runOwnedWorkBuddyCli({...options,executable:command},token);
 }
 
 /** Official domestic login owns credentials. No application API keys are inherited. */
@@ -46,9 +79,10 @@ export async function resolveWorkBuddyCli(config = {}) {
   return { node, entry };
 }
 
-function environment() {
+function environment(desktopAuth) {
   const values = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-    !/TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|AUTHORIZATION|^CODEBUDDY_|^ANTHROPIC_/i.test(key)));
+    desktopAuth ? desktopAuthEnvironmentKeys.has(key.toUpperCase())
+      : !/TOKEN|SECRET|PASSWORD|API_KEY|APIKEY|AUTHORIZATION|^CODEBUDDY_|^ANTHROPIC_/i.test(key)));
   values.CODEBUDDY_INTERNET_ENVIRONMENT = 'internal';
   return values;
 }
@@ -67,12 +101,14 @@ function authorizationError(message) {
 
 /** One owned CLI operation. Output is projected to text/models, never account payloads. */
 async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, onText = () => {}, onUsage,
-  timeoutMs = 120000, spawnProcess = spawn, executable, directory, cli, nativeWebSearch = false }) {
+  timeoutMs = 120000, spawnProcess = spawn, executable, directory, cli, nativeWebSearch = false }, token) {
   if (outstanding.size) throw Error('WORKBUDDY_CLI_EXIT_UNCONFIRMED');
   signal?.throwIfAborted();
   const command = executable || (cli?.resolveLauncher ? await cli.resolveLauncher() : await resolveWorkBuddyCli(cli));
   const node = command.executable || command.node;
   const prefix = command.prefix || [command.entry];
+  const catalog = prompt === undefined;
+  if (!catalog && (typeof model !== 'string' || !model.trim())) throw Error('ASSISTANT_MODEL_REQUIRED');
   const work = directory || join(tmpdir(), 'rabi-assistant-workbuddy');
   await mkdir(work, { recursive: true });
   const temporary = await mkdtemp(join(tmpdir(), 'rabi-workbuddy-prompt-'));
@@ -80,12 +116,11 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
     '--setting-sources', '', '--permission-mode', 'dontAsk', '--tools', nativeWebSearch ? 'WebSearch' : '',
     '--strict-mcp-config', '--no-session-persistence'];
   if(nativeWebSearch)args.push('--allowedTools','WebSearch','--max-turns','3');
-  const catalog = prompt === undefined;
-  if (catalog) args.push('--input-format', 'stream-json',
-    '--settings', '{"disableAllHooks":true,"enabledPlugins":{}}', '--mcp-config', '{"mcpServers":{}}');
+  if (catalog || token) args.push('--settings', '{"disableAllHooks":true,"enabledPlugins":{}}', '--mcp-config', '{"mcpServers":{}}');
+  if (catalog) args.push('--input-format', 'stream-json');
   else {
-    if (typeof model !== 'string' || !model.trim()) throw Error('ASSISTANT_MODEL_REQUIRED');
-    args.push('--include-partial-messages', '--model', model);
+    if (!token) args.push('--include-partial-messages');
+    args.push('--model', model);
     const file = join(temporary, 'system.txt');
     await writeFile(file, systemPrompt, { mode: 0o600 });
     args.push('--system-prompt-file', file);
@@ -105,6 +140,7 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
   const operation = new Promise((resolve, reject) => {
     rejectOperation = reject;
     const fail = error => { failure ||= error; cancel(); };
+    const withoutCredential = value => token ? value.replaceAll(token,'[redacted]') : value;
     const receive = message => {
       if(message.type==='error'){
         const detail=typeof message.error==='string'?message.error:'';
@@ -125,8 +161,8 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
         const values = response.response?.models;
         if (!Array.isArray(values)) { fail(Error('WORKBUDDY_CATALOG_INVALID')); return; }
         models = values.map(item => ({ id: item.id || item.value,
-          label: String(item.displayName || item.name || item.id || item.value).slice(0, 256) }))
-          .filter(item => typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 256);
+          label: withoutCredential(String(item.displayName || item.name || item.id || item.value)).slice(0, 256) }))
+          .filter(item => typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 256 && (!token || !item.id.includes(token)));
         child.stdin.end();
       }
       if (message.type === 'system' && message.subtype === 'init' && !catalog && message.model !== model) {
@@ -141,12 +177,12 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
         if(message.type==='user')for(const block of message.message?.content||[])if(block.type==='tool_result'&&searchCalls.has(block.tool_use_id)){
           if(block.is_error){fail(Error('WORKBUDDY_SEARCH_FAILED'));return;}
           const content=typeof block.content==='string'?block.content:(block.content||[]).filter(item=>item.type==='text').map(item=>item.text).join('\n');
-          if(typeof content==='string'&&content.length<=128000)searchResults.push(content);
+          if(typeof content==='string'&&content.length<=128000)searchResults.push(withoutCredential(content));
         }
       }
       const delta = message.type === 'stream_event' && message.event?.type === 'content_block_delta'
         && message.event.delta?.type === 'text_delta' ? message.event.delta.text : '';
-      if (!nativeWebSearch && typeof delta === 'string' && delta && !failure) {
+      if (!nativeWebSearch && !token && typeof delta === 'string' && delta && !failure) {
         emitted += delta;
         if (emitted.length > 128000) { fail(Error('ASSISTANT_MODEL_RESPONSE_LIMIT')); return; }
         onText(delta);
@@ -155,12 +191,16 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
         // The final per-turn receipt is cumulative. Do not add intermediate usage events.
         const success=message.subtype==='success'&&message.is_error===false;
         result = { success, authError:success?undefined:authorizationError(message),
-          text: typeof message.result === 'string' ? message.result : '', usage: onUsage ? workBuddyUsage(message,model) : undefined };
+          text: typeof message.result === 'string' ? withoutCredential(message.result) : '', usage: onUsage ? workBuddyUsage(message,model) : undefined };
       }
     };
     try {
-      const env = environment();
+      const env = environment(Boolean(token));
       if (command.bundled) env.CODEBUDDY_FORCE_LITE_WB_BUNDLE = '1';
+      if (token) {
+        env.CODEBUDDY_AUTH_TOKEN = token;
+        env.CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS = '1';
+      }
       child = spawnProcess(node, args, { cwd: work, env, windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe'] });
       outstanding.add(child);

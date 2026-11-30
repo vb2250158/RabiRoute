@@ -10,6 +10,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Clarify the Windows installer download, Start menu shortcut, and tray steps in Getting Started. Document Windows source and Linux prerequisites separately, and align the Chinese, English, and Japanese entry points.
 
+## 0.15.114 - 2026-11-30
+
+- Voice Assistant can explicitly enable local WorkBuddy domestic conversation authorization. It checks the desktop account against the configured local authorization and uses the bundled WorkBuddy CLI with the account's available models.
+
 ## 0.15.113 - 2026-11-30
 
 - Workbench nodes can declare `acceptExitCodes`. Some tools use a non-zero exit as "nothing more to do" — the revision-round scheduler returns 2 after queueing the next round. Those codes were always treated as failures; now a node can accept them, and anything undeclared stays strict.

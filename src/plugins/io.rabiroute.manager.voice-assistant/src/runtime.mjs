@@ -10,6 +10,7 @@ import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-ass
 import {createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
 import {createCodexCliModel} from './codex-cli-model.mjs';
 import {discoverLocalCli} from '../../io.rabiroute.manager.video/workbenchCli.mjs';
+import {createWorkBuddyDesktopAuth} from './workbuddy-desktop-auth.mjs';
 import {assistantServiceKinds,defaultModelServiceId,modelServiceIdField,serviceSettings} from '../../../../apps/desktop-assistant/src/model-services.mjs';
 import {createHostEndpointSession} from '../../../../apps/rabi-agent/lib/host-endpoint.mjs';
 import {createManagerClient} from '../../../../apps/rabi-agent/lib/manager-client.mjs';
@@ -73,7 +74,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   try{profile={...profile,...JSON.parse(await readFile(profilePath,'utf8'))}}catch(error){if(error.code!=='ENOENT')throw Error('ASSISTANT_HOST_PROFILE_INVALID')}
   if(!validSource(profile.asrSource)||!validSource(profile.ttsSource)||typeof profile.wakeEnabled!=='boolean')throw Error('ASSISTANT_HOST_PROFILE_INVALID');
   try{hostOptions={...JSON.parse(await readFile(join(directory,'host-options.json'),'utf8')),...hostOptions}}catch(error){if(error.code!=='ENOENT')throw Error('ASSISTANT_HOST_OPTIONS_INVALID')}
-  if(!hostOptions.workbuddyCli?.node&&!hostOptions.workbuddyCli?.entry&&!process.env.ASSISTANT_WORKBUDDY_NODE&&!process.env.ASSISTANT_WORKBUDDY_CLI){
+  if(hostOptions.workbuddyDshHome&&process.platform==='win32'){
+    const workbuddyCli=createWorkBuddyDesktopAuth({dshHome:hostOptions.workbuddyDshHome,localAppData:process.env.LOCALAPPDATA,programFiles:process.env.ProgramFiles});
+    hostOptions={...hostOptions,workbuddyCli};
+  }else if(!hostOptions.workbuddyCli?.node&&!hostOptions.workbuddyCli?.entry&&!process.env.ASSISTANT_WORKBUDDY_NODE&&!process.env.ASSISTANT_WORKBUDDY_CLI){
     hostOptions={...hostOptions,workbuddyCli:{async resolveLauncher(){
       const command=await discoverLocalCli('workbuddy');
       if(!command)throw Error('WORKBUDDY_CLI_NOT_INSTALLED');
@@ -537,8 +541,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         .map(row=>({value:row.id,title:row.name,subtitle:row.model}));
       if(kind==='llm'&&group==='host/'){
         const inventory=await call('manager.video.workbench.cli-list').catch(()=>undefined);
+        let providers=inventory?.providers||[];
+        if(hostOptions.workbuddyCli?.desktopAuth){
+          const models=await modelCatalog({kind:'llm',provider:'workbuddy-cli',endpoint:'codebuddy://cn',workbuddyCli:hostOptions.workbuddyCli}).catch(()=>[]);
+          providers=[...providers.filter(row=>row.id!=='workbuddy'),{id:'workbuddy',label:'WorkBuddy CLI',ready:models.length>0,models}];
+        }
         assertCurrent();
-        return [...localCliModelOptions(inventory?.providers||[]),...apiModels];
+        return [...localCliModelOptions(providers),...apiModels];
       }
       if (group==='api'||!hostModelKinds.includes(kind)) return apiModels;
     }

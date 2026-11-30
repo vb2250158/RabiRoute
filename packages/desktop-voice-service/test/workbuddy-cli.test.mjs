@@ -37,6 +37,58 @@ test('catalog projects model fields and discards account secrets; nonzero CLI ex
   }
 });
 
+test('desktop authorization verifies a native model and delivers a scrubbed final reply', async t => {
+  const credential = 'synthetic-desktop-credential';
+  const originalNodeOptions = process.env.NODE_OPTIONS;
+  const originalModelEndpoint = process.env.CODEBUDDY_API_BASE_URL;
+  process.env.NODE_OPTIONS = '--require=fixture';
+  process.env.CODEBUDDY_API_BASE_URL = 'https://untrusted.invalid';
+  t.after(() => {
+    if (originalNodeOptions === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = originalNodeOptions;
+    if (originalModelEndpoint === undefined) delete process.env.CODEBUDDY_API_BASE_URL;
+    else process.env.CODEBUDDY_API_BASE_URL = originalModelEndpoint;
+  });
+  const requests=[];
+  const executable={node:process.execPath,entry:'fixture',bundled:true};
+  const cli={resolveLauncher:async()=>executable,desktopAuth:async command=>{
+    assert.equal(command,executable);
+    return credential;
+  }};
+  const spawnProcess=(_node,args,options)=>{
+    const catalog=args.includes('--input-format');
+    requests.push(catalog?'catalog':'reply');
+    assert.equal(options.env.CODEBUDDY_AUTH_TOKEN,credential);
+    assert.equal(options.env.NODE_OPTIONS,undefined);
+    assert.equal(options.env.CODEBUDDY_API_BASE_URL,undefined);
+    assert.equal(args[args.indexOf('--tools')+1],'');
+    assert.equal(JSON.parse(args[args.indexOf('--settings')+1]).disableAllHooks,true);
+    assert.equal(args.includes('--include-partial-messages'),false);
+    const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();
+    const write=value=>child.stdout.write(JSON.stringify(value)+'\n');
+    if(catalog) child.stdin.once('data',()=>queueMicrotask(()=>write({type:'control_response',response:{
+      request_id:'models',subtype:'success',response:{models:[
+        {id:'fixture',name:'Fixture'},{id:'custom-local:fixture',name:credential},{id:credential},
+      ]},
+    }})));
+    child.stdin.on('finish',()=>queueMicrotask(()=>{
+      if(!catalog){
+        write({type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:credential}}});
+        write({type:'result',subtype:'success',is_error:false,result:'reply '+credential});
+      }
+      child.emit('close',0,null);
+    }));
+    return child;
+  };
+  await assert.rejects(runWorkBuddyCli({cli,model:'custom-local:fixture',prompt:'test',spawnProcess}), /WORKBUDDY_CLI_AUTH_MODEL_UNAVAILABLE/);
+  assert.deepEqual(requests,[]);
+  const chunks=[];
+  assert.equal(await runWorkBuddyCli({cli,model:'fixture',prompt:'test',spawnProcess,onText:value=>chunks.push(value)}),'reply [redacted]');
+  assert.deepEqual(chunks,['reply [redacted]']);
+  assert.deepEqual(await runWorkBuddyCli({cli,spawnProcess}),[{id:'fixture',label:'Fixture'}]);
+  assert.deepEqual(requests,['catalog','reply']);
+});
+
 test('an incomplete official CLI installation fails before starting a conversation',async()=>{
  const {mkdtemp,mkdir,writeFile,rm}=await import('node:fs/promises');const {tmpdir}=await import('node:os');const {join}=await import('node:path');const {resolveWorkBuddyCli}=await import('../src/workbuddy-cli.mjs');const directory=await mkdtemp(join(tmpdir(),'workbuddy-incomplete-'));
  try{const entry=join(directory,'bin','codebuddy');await mkdir(join(directory,'bin'));await writeFile(entry,'');await assert.rejects(resolveWorkBuddyCli({node:process.execPath,entry}),/WORKBUDDY_CLI_INSTALL_INVALID/)}finally{await rm(directory,{recursive:true,force:true})}
