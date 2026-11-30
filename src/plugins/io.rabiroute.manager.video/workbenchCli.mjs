@@ -305,17 +305,18 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
     observe();
     return pending ?? (inspected && !invalidated && age(snapshot) < catalogFreshMs ? inspected : scan());
   };
-  const listWithDesktopModels = async inventory => {
+  const listWithDesktopModels = async (inventory, refresh) => {
     const cli = await workBuddyDesktopAuth?.().catch(() => undefined);
     if (!cli) return { providers: inventory };
-    const models = await readWorkBuddyCatalog({ cli }).catch(() => []);
+    const models = await readWorkBuddyCatalog({ cli, refresh }).catch(() => []);
     return { providers: inventory.map(provider => provider.id === "workbuddy" && models.length
-      ? { ...provider, ready: true, models: [...new Map([...provider.models, ...models].map(model => [model.id, model])).values()] }
+      ? { ...provider, ready: true, models: [...new Map([...provider.models,
+        ...models.map(model => ({ ...model, desktopAuthorized: true }))].map(model => [model.id, model])).values()] }
       : provider) };
   };
-  const listSnapshot = inventory => {
-    if (desktopInventory?.inventory !== inventory) {
-      desktopInventory = { inventory, result: listWithDesktopModels(inventory) };
+  const listSnapshot = (inventory, refresh = false) => {
+    if (refresh || desktopInventory?.inventory !== inventory) {
+      desktopInventory = { inventory, result: listWithDesktopModels(inventory, refresh) };
     }
     return desktopInventory.result;
   };
@@ -334,7 +335,7 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
         }
       }
       await scan();
-      return listSnapshot(snapshot.providers);
+      return listSnapshot(snapshot.providers, refresh);
     },
     close() {
       closed = true;
@@ -366,7 +367,8 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
         const cli = await workBuddyDesktopAuth?.();
         if (cli) {
           const selectedModel = model || "auto";
-          const models = await readWorkBuddyCatalog({ cli });
+          let models = await readWorkBuddyCatalog({ cli });
+          if (!models.some(row => row.id === selectedModel)) models = await readWorkBuddyCatalog({ cli, refresh: true });
           if (models.some(row => row.id === selectedModel)) {
             const command = await cli.resolveLauncher();
             for (const file of [command.executable, ...command.prefix]) await validateExecutable?.(file);

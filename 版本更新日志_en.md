@@ -7,6 +7,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.117 - 2026-11-30
+
+- Fix incomplete WorkBuddy model lists during CLI initialization. Model Services, Voice Assistant, and Workbench share the authorized WorkBuddy catalog.
+- Workbench audio nodes can use speech synthesis connections saved in Model Services.
+
 ## 0.15.116 - 2026-11-30
 
 - Expression and voice shows the role's writing guidance and outbound checks. Open the full role Skill or expand a check to see the phrases it matches.

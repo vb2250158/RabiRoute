@@ -9,7 +9,7 @@ import {normalizeTtsParameters,ttsCommandSettings,type TtsParameters} from "../.
 import AudioPromptEditor from "../components/AudioPromptEditor.vue";
 import { synthesizeWithPauses } from "../../../io.rabiroute.manager.speech/web/speech/audioPause";
 import { createSpeechControlClient } from "../../../io.rabiroute.manager.speech/web/speech/speechControlClient";
-import type { SpeechModel } from "@shared/speechControlContract";
+import { readRegisteredSpeechModels, synthesizeRegisteredSpeech, type WorkbenchSpeechModel } from "./workbenchSpeechModels";
 import { readDraft, restoreMediaComputeSelection, writeDraft, type DraftRecord } from "./videoDraftStorage";
 import { useVideoCanvas, type NodeLayout } from "./useVideoCanvas";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
@@ -419,7 +419,7 @@ async function useGeneratedImage(item: CanvasItem) {
   }
   useCanvasReference(item); if (activeVideo.value) selectCard(activeVideo.value);
 }
-const audioModels = ref<SpeechModel[]>([]);
+const audioModels = ref<WorkbenchSpeechModel[]>([]);
 const audioCatalogError = ref("");
 const audioEditors = new Map<string, InstanceType<typeof AudioPromptEditor>>();
 const audioInsertGroups = [
@@ -437,7 +437,8 @@ function loadAudioModels() {
   if (audioCatalogFlight) return audioCatalogFlight;
   if (Date.now() - audioCatalogAt < 30_000) return Promise.resolve();
   const revision = mediaService.selectionRevision();
-  const flight = speechControlClient.models({ signal: AbortSignal.timeout(10000) }).then(({ models }) => {
+  const signal = AbortSignal.timeout(10000);
+  const flight = readAudioModels(speechControlClient, serviceDeviceId.value, signal).then(models => {
     if (disposed || revision !== mediaService.selectionRevision()) return;
     audioModels.value = models.filter(row => row.capability === "tts");
     audioCatalogAt = Date.now();
@@ -450,13 +451,21 @@ function loadAudioModels() {
   audioCatalogFlight = flight;
   return flight;
 }
+async function readAudioModels(speech: typeof speechControlClient, deviceId: string, signal: AbortSignal) {
+  const pending = speech.models({ signal });
+  if (deviceId) return (await pending).models;
+  const [native, registered] = await Promise.allSettled([pending, readRegisteredSpeechModels(signal)]);
+  signal.throwIfAborted();
+  if (native.status === "rejected" && registered.status === "rejected") throw native.reason;
+  return [...(native.status === "fulfilled" ? native.value.models : []), ...(registered.status === "fulfilled" ? registered.value : [])];
+}
 function selectedAudioModel(item:CanvasItem){return audioModels.value.find(row=>row.id===item.audioModel) || (!item.audioModel ? audioModels.value.find(row=>row.available) : undefined);}
 async function loadModelOptions(kind: "image" | "video" | "audio", deviceId: string, signal: AbortSignal) {
   const preview = createMediaServiceClient(() => deviceId);
   if (kind === "audio") {
     const speech = createSpeechControlClient((input, init) => preview.fetchManager(String(input), init));
     const models = deviceId === serviceDeviceId.value && Date.now() - audioCatalogAt < 30_000
-      ? audioModels.value : (await speech.models({ signal })).models;
+      ? audioModels.value : await readAudioModels(speech, deviceId, signal);
     return models.filter(row => row.capability === "tts").map(row => ({
       value: row.id, title: row.name, subtitle: `${row.note || row.family} · ${row.available ? "可用" : "未就绪"}`
     }));
@@ -501,12 +510,15 @@ async function generateAudioCard(item: CanvasItem) {
   item.audioBusy = true; item.audioError = "";
   try {
     const chosen=selectedAudioModel(item);if(!chosen?.available)throw new Error("所选 TTS 模型尚未就绪。");
-    const settings=ttsCommandSettings(chosen,audioParameterValues(item));
+    const apiServiceId = chosen.apiServiceId;
+    const synthesize = apiServiceId
+      ? (input: string) => synthesizeRegisteredSpeech(apiServiceId, input, AbortSignal.timeout(65000))
+      : async (input: string) => (await speechControlClient.synthesize({ ...ttsCommandSettings(chosen,audioParameterValues(item)), input })).audio;
     const audio = await synthesizeWithPauses(text, async input=>{
       if (selectionRevision !== mediaService.selectionRevision()) throw new MediaServiceChangedError();
-      const result=await speechControlClient.synthesize({...settings,input});
-      if(!result.audio?.size)throw new Error("语音服务没有返回音频。");
-      return result.audio;
+      const audio = await synthesize(input);
+      if(!audio?.size)throw new Error("语音服务没有返回音频。");
+      return audio;
     });
     if (selectionRevision !== mediaService.selectionRevision()) throw new MediaServiceChangedError();
     const url=URL.createObjectURL(audio);generatedAudio.set(url,audio);
@@ -2275,11 +2287,11 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
                   :model-label="selectedAudioModel(item)?.name" :disabled="serviceBusy"
                   :load-models="(device, signal) => loadModelOptions('audio', device, signal)"
                   :choose="(device, id) => chooseMediaModel(item, device, id)" />
-                <button v-if="item.audioMode!=='reference'" class="media-picker" :class="{active:item.audioSettingsOpen}" aria-label="音频参数设置" :aria-expanded="!!item.audioSettingsOpen" :aria-controls="`audio-settings-${item.id}`" @click="item.audioSettingsOpen=!item.audioSettingsOpen;openPopover='';if(item.audioSettingsOpen)loadAudioModels()">参数设置<v-icon :icon="item.audioSettingsOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="16" /></button>
+                <button v-if="item.audioMode!=='reference' && !selectedAudioModel(item)?.apiServiceId" class="media-picker" :class="{active:item.audioSettingsOpen}" aria-label="音频参数设置" :aria-expanded="!!item.audioSettingsOpen" :aria-controls="`audio-settings-${item.id}`" @click="item.audioSettingsOpen=!item.audioSettingsOpen;openPopover='';if(item.audioSettingsOpen)loadAudioModels()">参数设置<v-icon :icon="item.audioSettingsOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="16" /></button>
                 <a v-if="audioSource(item)" class="media-picker" :href="audioSource(item)" :download="`${item.title}.wav`" aria-label="下载音频"><v-icon icon="mdi-download" size="16" /></a>
                 <v-btn v-if="item.audioMode!=='reference'" class="generate-button" color="white" size="x-small" icon="mdi-arrow-up" aria-label="生成音频" :loading="item.audioBusy" :disabled="item.audioBusy || !mediaPrompt(item.id, item.text).trim() || !audioModels.some(row=>row.available && row.id===(item.audioModel || audioModels.find(row=>row.available)?.id))" @click="generateAudioCard(item)" />
               </div>
-              <TtsModelParameters v-if="item.audioSettingsOpen && item.audioMode!=='reference'" :id="`audio-settings-${item.id}`" class="audio-settings-panel" :model="selectedAudioModel(item)" :model-value="audioParameterValues(item)" @update:model-value="item.audioParameters=$event" :disabled="item.audioBusy" />
+              <TtsModelParameters v-if="item.audioSettingsOpen && item.audioMode!=='reference' && !selectedAudioModel(item)?.apiServiceId" :id="`audio-settings-${item.id}`" class="audio-settings-panel" :model="selectedAudioModel(item)" :model-value="audioParameterValues(item)" @update:model-value="item.audioParameters=$event" :disabled="item.audioBusy" />
               <p v-if="selectedAudioModel(item) && !selectedAudioModel(item)?.available" class="audio-catalog-message">所选模型尚未就绪，可先配置参数。</p>
               <p v-if="item.audioError || audioCatalogError" class="audio-catalog-message" role="status">{{ item.audioError || audioCatalogError }}</p>
               <button v-if="audioSource(item)" class="canvas-card-action" :disabled="!activeVideo || busy || uploading || item.audioBusy" @click="action(()=>useAudioReference(item))">用作视频参考</button>

@@ -60,6 +60,7 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
       "manager.model-services.api-models.save",
       "manager.model-services.assistant-selection.save",
       "manager.model-services.models.read",
+      "manager.model-services.synthesize",
       "manager.model-services.usage.read",
       "manager.voice-assistant.command",
       "manager.voice-assistant.messages",
@@ -83,6 +84,12 @@ async function activateReadOnlyPackage(directory: string, packageRoot: string) {
     const blockedTts = await mobileTts.handler({ body: { sessionId: "unopened", responseId: "reply", input: "fixture" } });
     assert.equal(blockedTts.status, 409);
     assert.deepEqual(blockedTts.body, { code: -1, message: "ASSISTANT_READ_ONLY" });
+    const registeredTts = operations.find(item => item.contract.operationId === "manager.model-services.synthesize");
+    const blockedRegisteredTts = await registeredTts.handler({
+      body: { id: "fixture", input: "fixture" }, request: { headers: { host: "localhost" }, socket: { remoteAddress: "127.0.0.1" } }
+    });
+    assert.equal(blockedRegisteredTts.status, 409);
+    assert.deepEqual(blockedRegisteredTts.body, { code: -1, message: "ASSISTANT_READ_ONLY" });
     assert.equal(endpointCalls, 0); assert.equal(dispatches, 0);
     assert.deepEqual(await fs.readdir(path.join(directory, "state/data/voice-assistant")), ["connection"]);
     assert.deepEqual(await fs.readdir(path.join(directory, "state/data/voice-assistant/connection")), []);
@@ -141,6 +148,52 @@ if (process.argv[2] === childFlag) {
     assert.equal(reply.headers.get("content-type"), "audio/wav");
     assert.equal(reply.headers.get("cache-control"), "no-store");
     assert.deepEqual(Buffer.from(await reply.arrayBuffer()), wave);
+    assert.equal(calls, 1);
+  });
+
+  test("registered synthesis only admits local model settings access and returns WAV bytes", async t => {
+    const registry = new ManagerPluginRouteRegistry();
+    const wave = Buffer.alloc(46);
+    wave.write("RIFF");
+    wave.writeUInt32LE(wave.length - 8, 4);
+    wave.write("WAVE", 8);
+    const input = { id: "saved-fixture", input: "Hello." };
+    let calls = 0;
+    const operations = createVoiceAssistantOperations({ async synthesizeModelService(body: unknown) {
+      calls++;
+      assert.deepEqual(body, input);
+      return wave;
+    } }, (run: () => unknown) => run());
+    const operation = operations.find((item: { contract: { operationId: string } }) => item.contract.operationId === "manager.model-services.synthesize");
+    const registration = registry.registerOperations("registered-speech-fixture", [operation]);
+    const server = http.createServer((request, response) => {
+      if (!registry.handle(request, new URL(request.url!, "http://localhost"), response)) response.writeHead(404).end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    t.after(async () => {
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+      await registration.dispose();
+    });
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const post = (body: unknown, headers: Record<string, string> = {}) =>
+      fetch(`http://127.0.0.1:${address.port}/api/model-services/synthesize`, {
+        method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body)
+      });
+    const foreign = await post(input, { origin: "https://fixture.test" });
+    assert.equal(foreign.status, 403);
+    await foreign.arrayBuffer();
+    const extra = await post({ ...input, voice: "caller-voice" });
+    assert.equal(extra.status, 400);
+    await extra.arrayBuffer();
+    assert.equal(calls, 0);
+    const admitted = await post(input);
+    assert.equal(admitted.status, 200);
+    assert.equal(admitted.headers.get("content-type"), "audio/wav");
+    assert.equal(admitted.headers.get("cache-control"), "no-store");
+    assert.deepEqual(Buffer.from(await admitted.arrayBuffer()), wave);
     assert.equal(calls, 1);
   });
 

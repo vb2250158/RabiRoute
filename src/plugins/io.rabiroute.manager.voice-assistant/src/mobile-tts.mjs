@@ -42,7 +42,7 @@ function pcmWave(bytes,sampleRate){
   return Buffer.concat([header,bytes]);
 }
 
-async function renderWav(provider,config,input,expression,signal,onRequest){
+export async function renderWav(provider,config,input,expression,signal,onRequest){
   if(!provider.openSpeechStream)return provider.synthesize(input,signal,expression,{onRequest});
   let stream,bytes=0;const chunks=[];
   try{

@@ -20,7 +20,8 @@ import {openDesktopDevice} from '@rabilink/desktop-voice-service/node';
 import {createRabiOperationTools} from './operation-tools.mjs';
 import {createResidentWake,normalizeWakeAliases} from '../../../../packages/desktop-voice-service/src/resident-wake.mjs';
 import {mobileAsrSampleRate,openMobileAsrStream} from './mobile-asr-stream.mjs';
-import {createMobileTts,mobileCustomTtsReady} from './mobile-tts.mjs';
+import {createMobileTts,mobileCustomTtsReady,mobileTtsAudioLimit,mobileTtsTextLimit,renderWav} from './mobile-tts.mjs';
+import {initialAssistantSettings} from '@rabilink/desktop-voice-service/settings';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const payload=result=>{if(!result.ok)throw Object.assign(Error(result.data?.message||'RABI_OPERATION_FAILED'),{receipt:result});return result.data?.data??result.data};
@@ -544,7 +545,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const inventory=await call('manager.video.workbench.cli-list').catch(()=>undefined);
         let providers=inventory?.providers||[];
         if(hostOptions.workbuddyCli?.desktopAuth){
-          const models=await modelCatalog({kind:'llm',provider:'workbuddy-cli',endpoint:'codebuddy://cn',workbuddyCli:hostOptions.workbuddyCli}).catch(()=>[]);
+          const shared=providers.find(row=>row.id==='workbuddy')?.models?.filter(model=>model.desktopAuthorized===true);
+          const models=shared?.length?shared:await modelCatalog({kind:'llm',provider:'workbuddy-cli',endpoint:'codebuddy://cn',workbuddyCli:hostOptions.workbuddyCli}).catch(()=>[]);
           providers=[...providers.filter(row=>row.id!=='workbuddy'),{id:'workbuddy',label:'WorkBuddy CLI',ready:models.length>0,models}];
         }
         assertCurrent();
@@ -723,6 +725,33 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         return {requests:rows.length,metrics:{},source:'manager-media-jobs'};
       }
       return {requests:null,metrics:{},source:'unavailable'};
+    },
+    async synthesizeModelService({id,input}, requestSignal){
+      if(typeof input!=='string'||!input.trim()||input.length>mobileTtsTextLimit)throw Error('MODEL_SERVICE_TTS_INPUT_INVALID');
+      assertWritable();
+      const abort=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(60000)].filter(Boolean));
+      const settings=await connectionSettings();
+      const row=settings.modelServices.get(id,'tts');
+      const config={...initialAssistantSettings(),...serviceSettings(row),ttsEncoding:'pcm'};
+      if(!row||!mobileCustomTtsReady('custom',config,settings.modelServices.describe(id)))throw Error('MODEL_SERVICE_TTS_UNAVAILABLE');
+      const fingerprint=JSON.stringify(row);
+      const guard=()=>{
+        assertWritable();abort.throwIfAborted();
+        if(JSON.stringify(settings.modelServices.get(id,'tts'))!==fingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+      };
+      const credentials={async resolve(kind,endpoint,provider){
+        guard();
+        if(kind!=='tts'||endpoint!==row.endpoint||provider!==row.provider)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+        const token=await settings.modelServices.resolve(id);
+        guard();return token;
+      }};
+      guard();
+      const provider=customProviderFactory({config,credentials});
+      const wav=Buffer.from(await renderWav(provider,config,input,undefined,abort));
+      guard();
+      if(wav.length<44||wav.length>mobileTtsAudioLimit||wav.toString('ascii',0,4)!=='RIFF'||wav.toString('ascii',8,12)!=='WAVE'||wav.readUInt32LE(4)+8!==wav.length)throw Error('MODEL_SERVICE_TTS_AUDIO_INVALID');
+      recordUsage(row,{});
+      return wav;
     },
     async saveModelService(request, guard){
       return withModelSelection(async()=>{

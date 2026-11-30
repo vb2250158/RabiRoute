@@ -687,9 +687,10 @@
         "1.1.39",
         "1.1.40",
         "1.1.41",
-        "1.1.42"
+        "1.1.42",
+        "1.1.43"
       ],
-      "toVersion": "1.1.43"
+      "toVersion": "1.1.44"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -761,9 +762,10 @@
         "0.2.61",
         "0.2.60-cli-cache-rollback.1",
         "0.2.61-cli-cache.1",
-        "0.2.62"
+        "0.2.62",
+        "0.2.63"
       ],
-      "toVersion": "0.2.63"
+      "toVersion": "0.2.64"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

@@ -66,11 +66,14 @@ test('desktop authorization verifies a native model and delivers a scrubbed fina
     assert.equal(args.includes('--include-partial-messages'),false);
     const child=new EventEmitter();child.stdin=new PassThrough();child.stdout=new PassThrough();child.stderr=new PassThrough();
     const write=value=>child.stdout.write(JSON.stringify(value)+'\n');
-    if(catalog) child.stdin.once('data',()=>queueMicrotask(()=>write({type:'control_response',response:{
-      request_id:'models',subtype:'success',response:{models:[
-        {id:'fixture',name:'Fixture'},{id:'custom-local:fixture',name:credential},{id:credential},
-      ]},
-    }})));
+    if(catalog) child.stdin.on('data',chunk=>queueMicrotask(()=>{
+      const request=JSON.parse(chunk);
+      write({type:'control_response',response:{request_id:request.request_id,subtype:'success',response:{
+        models:request.request_id==='models'?[{id:'startup-model'}]:[
+          {id:'fixture',name:'Fixture'},{id:'custom-local:fixture',name:credential},{id:credential},
+        ],
+      }}});
+    }));
     child.stdin.on('finish',()=>queueMicrotask(()=>{
       if(!catalog){
         write({type:'stream_event',event:{type:'content_block_delta',delta:{type:'text_delta',text:credential}}});

@@ -19,6 +19,24 @@ async function fixture(overrides={}){
   let owner=await createVoiceAssistantOwner(args);
   return {requests,modelPrompts,modelRequests,args,get owner(){return owner},async restart(){await owner.dispose();owner=await createVoiceAssistantOwner(args)},async close(){await owner.dispose();await rm(stateRoot,{recursive:true,force:true})}};
 }
+test('registered TTS synthesizes through its own saved provider without changing the assistant selection',async()=>{
+  const wave=Buffer.alloc(48);wave.write('RIFF');wave.writeUInt32LE(40,4);wave.write('WAVE',8);
+  const fixtureKey=randomUUID();
+  const f=await fixture({customProviderFactory:({config,credentials})=>({async synthesize(input){
+    assert.equal(input,'工作台测试');
+    assert.equal(config.ttsVoice,'registered-voice');
+    await assert.rejects(credentials.resolve('tts','https://other.test/speech','compatible'),/MODEL_SERVICE_CONNECTION_CHANGED/);
+    assert.equal(await credentials.resolve('tts',config.ttsEndpoint,'compatible'),fixtureKey);
+    return wave;
+  }})});
+  try{
+    const row=await f.owner.saveModelService({kind:'tts',provider:'compatible',name:'Fixture TTS',endpoint:'https://fixture.test/speech',model:'fixture',voice:'registered-voice',apiKey:fixtureKey},()=>{});
+    const before=(await f.owner.state()).hostSettings.modelSelections.tts.id;
+    assert.deepEqual(await f.owner.synthesizeModelService({id:row.id,input:'工作台测试'}),wave);
+    assert.equal((await f.owner.state()).hostSettings.modelSelections.tts.id,before);
+    await assert.rejects(f.owner.synthesizeModelService({id:'unknown',input:'测试'}),/MODEL_SERVICE_TTS_UNAVAILABLE/);
+  }finally{await f.close()}
+});
 test('mobile custom TTS capability and endpoint use saved provider and authoritative current reply without a desktop device',async()=>{
   let calls=0;
   const wave=Buffer.alloc(48);wave.write('RIFF');wave.writeUInt32LE(40,4);wave.write('WAVE',8);

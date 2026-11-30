@@ -10,6 +10,7 @@ import {workBuddyUsage} from './model-usage.mjs';
 const outstanding = new Set();
 const authorizedCatalogs = new WeakMap();
 const nativeModelId = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
+const catalogSettleMs = 2300;
 const desktopAuthEnvironmentKeys = new Set([
   'APPDATA', 'COMSPEC', 'HOMEDRIVE', 'HOMEPATH', 'HOME', 'LOCALAPPDATA',
   'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'SYSTEMDRIVE',
@@ -37,7 +38,7 @@ export function runWorkBuddyCli(options){
 }
 
 async function runWorkBuddyOperation(options) {
-  const { cli, executable, model, prompt, signal, spawnProcess } = options;
+  const { cli, executable, model, prompt, signal, spawnProcess, refresh = false } = options;
   if (outstanding.size) throw Error('WORKBUDDY_CLI_EXIT_UNCONFIRMED');
   if (!cli?.desktopAuth) return runOwnedWorkBuddyCli(options);
   const catalog = prompt === undefined;
@@ -50,7 +51,8 @@ async function runWorkBuddyOperation(options) {
   signal?.throwIfAborted();
   const fingerprint = createHash('sha256').update(token).digest('hex');
   let cached = authorizedCatalogs.get(cli);
-  if (!cached || cached.fingerprint !== fingerprint || cached.expiresAt <= Date.now()) {
+  if (refresh || !cached || cached.fingerprint !== fingerprint || cached.expiresAt <= Date.now() ||
+    (!catalog && !cached.models.some(item=>item.id===model))) {
     const models = await runOwnedWorkBuddyCli({ executable:command, signal, spawnProcess, timeoutMs:20000 },token);
     cached = { fingerprint, expiresAt:Date.now()+5*60*1000,
       models:models.filter(item=>nativeModelId.test(item.id)) };
@@ -125,11 +127,14 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
     await writeFile(file, systemPrompt, { mode: 0o600 });
     args.push('--system-prompt-file', file);
   }
-  let child, timer, cancelTimer, buffer = '', bytes = 0, emitted = '', result, models, failure;
+  let child, timer, cancelTimer, catalogTimer, buffer = '', bytes = 0, emitted = '', result, models, failure;
   const searchCalls=new Set(),searchResults=[];
   const decoder = new StringDecoder('utf8');
+  const askCatalog = id => child.stdin.write(JSON.stringify({ type: 'control_request', request_id: id,
+    request: { subtype: 'initialize', hasPrompt: false } }) + '\n');
   const cancel = () => {
     failure ||= Error(signal?.aborted ? 'WORKBUDDY_REQUEST_CANCELLED' : 'WORKBUDDY_REQUEST_TIMEOUT');
+    clearTimeout(catalogTimer);
     // This child has no tools and no durable CLI transcript. EOF does not
     // cancel a running turn; terminate only our owned child and await close.
     child?.stdin.end();
@@ -154,12 +159,18 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
       }
       if (catalog && message.type === 'control_response') {
         const response = message.response;
-        if (response?.request_id !== 'models') return;
+        if (!['models','models-ready'].includes(response?.request_id)) return;
         if (response.subtype !== 'success') {
           fail(Error(authorizationError(response) ?? 'WORKBUDDY_CATALOG_INVALID')); return;
         }
         const values = response.response?.models;
         if (!Array.isArray(values)) { fail(Error('WORKBUDDY_CATALOG_INVALID')); return; }
+        if (token && response.request_id === 'models') {
+          // The bundled CLI can return its startup model list while the account
+          // catalog is still loading. Re-read in the same authorized process.
+          catalogTimer ??= setTimeout(()=>askCatalog('models-ready'),catalogSettleMs);
+          return;
+        }
         models = values.map(item => ({ id: item.id || item.value,
           label: withoutCredential(String(item.displayName || item.name || item.id || item.value)).slice(0, 256) }))
           .filter(item => typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 256 && (!token || !item.id.includes(token)));
@@ -224,7 +235,7 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
       child.on('error', () => { failure ||= Error('WORKBUDDY_CLI_START_FAILED'); });
       child.on('close', (code, exitSignal) => {
         outstanding.delete(child);
-        clearTimeout(timer); clearTimeout(cancelTimer);
+        clearTimeout(timer); clearTimeout(cancelTimer); clearTimeout(catalogTimer);
         signal?.removeEventListener('abort', cancel);
         if (failure) { reject(failure); return; }
         if (code !== 0 || exitSignal) { reject(Error(result?.authError ?? 'WORKBUDDY_CLI_FAILED')); return; }
@@ -246,8 +257,7 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
       timer = setTimeout(cancel, timeoutMs);
       signal?.addEventListener('abort', cancel, { once: true });
       if (signal?.aborted) cancel();
-      else if (catalog) child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'models',
-        request: { subtype: 'initialize', hasPrompt: false } }) + '\n');
+      else if (catalog) askCatalog('models');
       else child.stdin.end(prompt);
     } catch { reject(Error('WORKBUDDY_CLI_START_FAILED')); }
   });
