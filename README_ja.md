@@ -79,7 +79,7 @@ sequenceDiagram
 
 | 必要なもの | 入口 |
 | --- | --- |
-| **メインアプリ**：Manager・WebGUI・Windows デスクトップ | [Windows のインストールとビルド（英語）](docs/windows-launcher-and-packaging_en.md) · [ソース起動](docs/getting-started_ja.md) |
+| **メインアプリ**：Manager・WebGUI・Windows デスクトップ | [インストールと初回起動](docs/getting-started_ja.md) · [Windows のパッケージ作成（英語）](docs/windows-launcher-and-packaging_en.md) |
 | メインアプリに**別のコンピューター**を接続 | [コンピューターの接続（英語）](docs/lan-rabi-agent-bootstrap_en.md) |
 | **Linux のブラウザー画面** | [Linux Host（英語）](docs/linux-host_en.md) |
 

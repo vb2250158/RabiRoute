@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## Unreleased
+
+- Clarify the Windows installer download, Start menu shortcut, and tray steps in Getting Started. Document Windows source and Linux prerequisites separately, and align the Chinese, English, and Japanese entry points.
+
 ## 0.15.112 - 2026-11-30
 
 - When a local Codex is the primary Agent, model and reasoning effort now update with the session binding. Submitted deliveries keep the session, workspace and execution options they were accepted with, and later messages use the new settings without restarting the whole Gateway.
