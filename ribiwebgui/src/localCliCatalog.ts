@@ -6,7 +6,7 @@ export type LocalCliProvider = {
   installUrl: string;
   installed: boolean;
   ready?: boolean;
-  models: { id: string; label: string }[];
+  models: { id: string; label: string; workspaceAvailable?: boolean }[];
   imageModels?: { id: string; label: string }[];
 };
 

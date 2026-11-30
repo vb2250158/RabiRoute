@@ -112,6 +112,16 @@ test("video package preserves the workbench JSON definition through selected bui
     const manifest = JSON.parse(await fs.readFile(path.join(source, "rabi.plugin.json"), "utf8"));
     const pluginRoot = path.join(root, "src/plugins", pluginId);
     await fs.cp(source, pluginRoot, { recursive: true });
+    for (const relative of [
+      "packages/desktop-voice-service/src/workbuddy-cli.mjs",
+      "packages/desktop-voice-service/src/model-context.mjs",
+      "packages/desktop-voice-service/src/model-usage.mjs",
+      "src/plugins/io.rabiroute.manager.voice-assistant/src/workbuddy-desktop-auth.mjs",
+    ]) {
+      const target = path.join(root, relative);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.copyFile(path.resolve(import.meta.dirname, "..", relative), target);
+    }
     const hostInputs = new Set(["plugin-kernel/runtimeTimeouts"]);
     for (const relative of await fs.readdir(source, { recursive: true })) {
       if (!/\.(?:ts|mjs)$/.test(relative) || /\.test\./.test(relative)) continue;
@@ -160,6 +170,13 @@ test("route-control package includes the Manager and independently generated Web
       if (!/\.(?:ts|mjs)$/.test(relative) || /\.test\./.test(relative)) continue;
       const content = await fs.readFile(path.join(source, relative), "utf8");
       for (const match of content.matchAll(/["']@rabiroute\/host-api\/([^"']+)["']/g)) hostInputs.add(match[1]);
+    }
+    // The Host interactive-protocol facade re-exports the Agent protocol.
+    for (const filename of ["interactive-protocol.mjs", "computer-control-contract.mjs"]) {
+      const relative = path.join("apps", "rabi-agent", "lib", filename);
+      const target = path.join(root, relative);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.copyFile(path.resolve(import.meta.dirname, "..", relative), target);
     }
     // shared/timeoutSettings re-exports the Host-owned timeout defaults.
     hostInputs.add("plugin-kernel/runtimeTimeouts");

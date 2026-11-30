@@ -40,6 +40,57 @@ function deferred() {
   const promise=new Promise(done=>{resolve=done;});
   return{promise,resolve};
 }
+test("registered API text requires local model authority and uses only the selected ID and text", async t => {
+  const f = await fixture(t);
+  const checks = [], calls = [];
+  f.owner.modelServices = {
+    async revision(id) { checks.push(id); return "model-revision"; },
+    async generate(input, signal) { calls.push(input); assert.equal(signal.aborted, false); return "工作台 API 回复"; },
+  };
+  const node = { id: "text", kind: "agent", config: {
+    apiModelId: "registered-text", textOutput: true, textPrompt: "仅发送该提示词",
+    context: { path: f.root },
+  } };
+  const denied = { assert() {}, beforeMutation() {}, modelServicesAllowed: false };
+  const allowed = { ...denied, modelServicesAllowed: true };
+  await assert.rejects(f.start([node], [], {}, denied), { status: 403 });
+  assert.deepEqual(checks, []);
+  const result = await f.run([node], [], {}, allowed);
+  assert.equal(result.state, "succeeded");
+  assert.equal(result.attempts.text.outputText, "工作台 API 回复");
+  const resumed = await f.run([node], [], { resumeRunId: result.id }, allowed);
+  assert.equal(resumed.attempts.text.outputText, result.attempts.text.outputText);
+  assert.equal(resumed.attempts.text.reusedFromAttemptId, result.attempts.text.id);
+  assert.deepEqual(checks, ["registered-text", "registered-text"]);
+  assert.deepEqual(calls, [{ id: "registered-text", revision: "model-revision", input: "仅发送该提示词" }]);
+  await assert.rejects(f.start([{...node, config:{...node.config, cli:{provider:"codex"}}}], [], {}, allowed), /已登记 API/);
+});
+
+test("cancelling a registered API text node aborts the original request without retrying", async t => {
+  const f = await fixture(t);
+  const started = deferred();
+  let calls = 0;
+  f.owner.modelServices = {
+    async revision() { return "model-revision"; },
+    generate(_input, signal) {
+      calls++;
+      const outcome = new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      started.resolve();
+      return outcome;
+    },
+  };
+  const run = await f.start([{ id:"text", kind:"agent", config:{apiModelId:"registered-text", textOutput:true, textPrompt:"测试"} }], [], {},
+    { assert() {}, beforeMutation() {}, modelServicesAllowed:true });
+  await started.promise;
+  const flight = f.owner.flights.get(run.id);
+  await f.owner.cancel(run.id);
+  await flight;
+  const final = await f.owner.read(run.id);
+  assert.equal(final.state, "cancelled");
+  assert.equal(final.attempts.text.state, "cancelled");
+  assert.equal(calls, 1);
+});
+
 test("a declared command receives only this run's previous evidence and then releases the file", async t => {
   const f = await fixture(t);
   const check = { id: "check", kind: "command", config: { toolKey: "node", importedNodeId: "check", argv: ["-e", "console.log('[WARN] verified check')"] } };

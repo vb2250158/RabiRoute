@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  agentEntriesFromInstances, agentSelectionFromConfig, applyAgentSelection, loadWorkbenchAgentCatalog, selectedEntryKey,
+  agentEntriesFromInstances, agentSelectionFromConfig, applyAgentSelection, loadWorkbenchAgentCatalog, readWorkbenchChatModels, selectedEntryKey,
   workbenchAgentCatalog, workbenchAgentGroups, type WorkbenchAgentEntry,
 } from "./workbenchAgentCatalog";
 import type { AgentInstance } from "@shared/agentInstance";
@@ -26,6 +26,29 @@ const localEntry: WorkbenchAgentEntry = { key: "session:local:instance-local:cod
   label: "工作台 Codex", binding: { instanceId: "instance-local", agentId: "codex:work" } };
 const remoteEntry: WorkbenchAgentEntry = { key: "session:pc-b:instance-remote:dsh:main", group: "remote", kind: "session", provider: "dsh",
   label: "书房 DSH", deviceName: "书房电脑", binding: { instanceId: "instance-remote", agentId: "dsh:main", ownerDeviceId: "pc-b" } };
+
+test("registered chat rows use their model service ID and never retain another execution target", async () => {
+  const originalFetch = globalThis.fetch;
+  const row = { id: "registered", kind: "llm", provider: "compatible", name: "团队模型", model: "team-model", configured: true };
+  globalThis.fetch = async (url) => {
+    assert.equal(url, "/api/model-services/api-models");
+    return Response.json({ code: 0, data: { services: [
+      row, { ...row, id: "unconfigured", configured: false }, { ...row, id: "voice", kind: "tts" },
+    ] } });
+  };
+  try {
+    const rows = await readWorkbenchChatModels(new AbortController().signal);
+    assert.deepEqual(rows.map(item => [item.provider, item.label, item.detail]), [[row.id, row.name, row.model]]);
+    const selected = { kind: "model-service", id: row.id } as const;
+    const config = applyAgentSelection({ cli: { provider: "codex" }, agentBindingKey: "old" }, selected);
+    assert.deepEqual(config, { apiModelId: row.id });
+    assert.deepEqual(agentSelectionFromConfig(config), selected);
+    assert.equal(selectedEntryKey(rows, selected), rows[0].key);
+    assert.deepEqual(applyAgentSelection(config, { kind: "cli", provider: "workbuddy" }), { cli: { provider: "workbuddy" } });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("connected instances become selectable sessions; only the owning side decides local versus remote", () => {
   const entries = agentEntriesFromInstances([localInstance, remoteInstance]);

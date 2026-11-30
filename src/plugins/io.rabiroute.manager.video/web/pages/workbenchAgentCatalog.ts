@@ -15,13 +15,14 @@ const directoryError = "无法读取已接入的 Agent 会话。";
 /** Node identity for one selectable Agent: a local CLI or an existing Agent session. */
 export type WorkbenchAgentSelection =
   | { kind: "cli"; provider: string; model?: string }
+  | { kind: "model-service"; id: string }
   | { kind: "session"; provider: string; threadId: string; instanceBinding?: AgentInstanceBinding; cwd?: string; deviceName?: string; agentName?: string };
 
-export type WorkbenchAgentGroup = "cli" | "local" | "remote";
+export type WorkbenchAgentGroup = "cli" | "api" | "local" | "remote";
 export type WorkbenchAgentEntry = {
   key: string;
   group: WorkbenchAgentGroup;
-  kind: "cli" | "session";
+  kind: "cli" | "session" | "model-service";
   provider: string;
   label: string;
   detail?: string;
@@ -43,6 +44,7 @@ export type WorkbenchAgentCatalog = {
 
 export const groupLabels: Record<WorkbenchAgentGroup, string> = {
   cli: "本机 CLI",
+  api: "已登记的 API 模型",
   local: "本机已接入 Agent",
   remote: "其他电脑",
 };
@@ -152,9 +154,20 @@ export function workbenchAgentEntry(entries: readonly WorkbenchAgentEntry[], key
   return entries.find(entry => entry.key === key);
 }
 
+type ChatService = { id: string; kind: string; provider: string; model: string; name: string; configured?: boolean };
+export async function readWorkbenchChatModels(signal: AbortSignal): Promise<WorkbenchAgentEntry[]> {
+  const response = await fetch("/api/model-services/api-models", { signal });
+  const body = await response.json();
+  if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) throw Error("无法读取已登记的 API 模型。");
+  return (body.data.services as ChatService[])
+    .filter(row => row.kind === "llm" && row.configured && ["compatible", "workbuddy-cn"].includes(row.provider))
+    .map(row => ({ key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label: row.name, detail: row.model }));
+}
+
 /** Session identity is the binding plus the exact thread; a CLI node carries no binding at all. */
 export function agentSelectionFromConfig(config: Record<string, any> | undefined): WorkbenchAgentSelection | undefined {
   if (!config) return undefined;
+  if (typeof config.apiModelId === "string" && config.apiModelId) return { kind: "model-service", id: config.apiModelId };
   if (config.cli && typeof config.cli.provider === "string" && config.cli.provider) {
     return { kind: "cli", provider: config.cli.provider, ...(typeof config.cli.model === "string" && config.cli.model ? { model: config.cli.model } : {}) };
   }
@@ -176,6 +189,14 @@ export function agentSelectionFromConfig(config: Record<string, any> | undefined
 /** Switching target kind removes the other kind's fields so a node never claims two execution owners. */
 export function applyAgentSelection(config: Record<string, any>, selection: WorkbenchAgentSelection | undefined): Record<string, any> {
   const next = JSON.parse(JSON.stringify(config ?? {}));
+  delete next.apiModelId;
+  if (selection?.kind === "model-service") {
+    delete next.cli;
+    delete next.target;
+    delete next.agentBindingKey;
+    next.apiModelId = selection.id;
+    return next;
+  }
   if (selection?.kind === "cli") {
     delete next.target;
     next.cli = { provider: selection.provider, ...(selection.model ? { model: selection.model } : {}) };
@@ -202,6 +223,7 @@ export function applyAgentSelection(config: Record<string, any>, selection: Work
 export function selectedEntryKey(entries: readonly WorkbenchAgentEntry[], selection: WorkbenchAgentSelection | undefined): string {
   if (!selection) return "";
   if (selection.kind === "cli") return `cli:${selection.provider}`;
+  if (selection.kind === "model-service") return `model-service:${selection.id}`;
   const binding = selection.instanceBinding;
   const key = entries.find(entry => entry.kind === "session" && entry.provider === selection.provider
     && (!binding || entry.binding?.instanceId === binding.instanceId && entry.binding.agentId === binding.agentId && entry.binding.ownerDeviceId === binding.ownerDeviceId))?.key;

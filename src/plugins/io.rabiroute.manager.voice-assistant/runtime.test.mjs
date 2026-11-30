@@ -19,6 +19,24 @@ async function fixture(overrides={}){
   let owner=await createVoiceAssistantOwner(args);
   return {requests,modelPrompts,modelRequests,args,get owner(){return owner},async restart(){await owner.dispose();owner=await createVoiceAssistantOwner(args)},async close(){await owner.dispose();await rm(stateRoot,{recursive:true,force:true})}};
 }
+test('registered API text uses the saved model and its exact credential, independently of assistant selection',async()=>{
+  const fixtureKey=randomUUID(),requests=[];
+  const f=await fixture({createModel:options=>createChatModel({...options,fetcher:async(endpoint,init)=>{
+    requests.push({endpoint,model:JSON.parse(init.body),authenticated:init.headers.authorization==='Bearer '+fixtureKey});
+    return new Response('data: {"choices":[{"delta":{"content":"工作台回复"}}]}\n\ndata: [DONE]\n\n');
+  }})});
+  try{
+    const row=await f.owner.saveModelService({kind:'llm',provider:'compatible',name:'Fixture Chat',endpoint:'https://fixture.test/chat/completions',model:'fixture-chat',apiKey:fixtureKey},()=>{});
+    const before=(await f.owner.state()).hostSettings.modelSelections.llm.id;
+    const revision=await f.owner.chatModelServiceRevision(row.id);
+    await assert.rejects(f.owner.generateModelServiceText({id:'unknown',input:'测试'}),/MODEL_SERVICE_LLM_UNAVAILABLE/);
+    await assert.rejects(f.owner.generateModelServiceText({id:row.id,revision:'changed',input:'测试'}),/MODEL_SERVICE_CONNECTION_CHANGED/);
+    assert.equal(await f.owner.generateModelServiceText({id:row.id,revision,input:'模型服务测试'}),'工作台回复');
+    assert.deepEqual(requests,[{endpoint:'https://fixture.test/chat/completions',model:{model:'fixture-chat',messages:[{role:'user',content:'模型服务测试'}],stream:true},authenticated:true}]);
+    assert.equal((await f.owner.state()).hostSettings.modelSelections.llm.id,before);
+    assert.equal((await f.owner.modelUsage({id:row.id,kind:'llm'})).requests,1);
+  }finally{await f.close()}
+});
 test('registered TTS synthesizes through its own saved provider without changing the assistant selection',async()=>{
   const wave=Buffer.alloc(48);wave.write('RIFF');wave.writeUInt32LE(40,4);wave.write('WAVE',8);
   const fixtureKey=randomUUID();
@@ -184,6 +202,18 @@ test('the shared CLI catalogue selects both providers and migrates the WorkBuddy
   for(let n=0;n<80&&(await f.owner.state()).activity.pending;n++)await new Promise(resolve=>setTimeout(resolve,5));
   assert.deepEqual(called,[['codex-cli','fixture-codex']]);
  } finally {await f.close();}
+});
+test('the live shared WorkBuddy catalogue owns the account model list even when empty',async()=>{
+  const workbuddy={id:'workbuddy',label:'WorkBuddy CLI',ready:true,models:[{id:'authorized',label:'Authorized',desktopAuthorized:true},{id:'startup-only',label:'Startup only'}]};
+  const f=await fixture({fixtureCliProviders:[workbuddy,{id:'codex',label:'Codex CLI',ready:true,models:[{id:'codex',label:'Codex'}]}],
+    hostOptions:{workbuddyCli:{node:process.execPath,desktopAuth:async()=>assert.fail('the model picker must not request a credential')}},
+    modelCatalog:async()=>assert.fail('the picker must reuse the published Workbench list'),
+  });
+  try{
+    assert.deepEqual((await f.owner.modelOptions('llm','host/')).map(model=>model.value),['cli:codex:codex','cli:workbuddy:authorized']);
+    workbuddy.models=[];
+    assert.deepEqual((await f.owner.modelOptions('llm','host/')).map(model=>model.value),['cli:codex:codex']);
+  }finally{await f.close()}
 });
 test('unavailable inherited voice models use a ready default while explicit unavailable choices remain visible and block capture',async()=>{
  const f=await fixture();try{

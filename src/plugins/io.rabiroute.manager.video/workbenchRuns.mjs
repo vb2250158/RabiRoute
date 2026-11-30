@@ -71,11 +71,12 @@ export function multiTurnContext(conversation) {
 
 /** One published plugin activation owns graph execution. Process/Agent/media owners retain their receipts. */
 export class WorkbenchRuns {
-  constructor(runtime, projects, media, publish) {
-    this.runtime = runtime; this.projects = projects; this.media = media; this.publish = publish;
+  constructor(runtime, projects, media, publish, modelServices) {
+    this.runtime = runtime; this.projects = projects; this.media = media; this.publish = publish; this.modelServices = modelServices;
     this.root = runtime.workbenchRuntimeRoot; this.runs = new Map(); this.flights = new Map(); this.repump = new Set(); this.writes=new Map(); this.logWrites=new Map(); this.mediaWaiters=new Map(); this.processes = new Map(); this.releases = new Map(); this.serial = Promise.resolve(); this.closing = false;
     this.recordIssues=[]; this.agentEventStream=undefined; this.agentEventFlight=undefined;
     this.agentRetryRequests = new Set();
+    this.modelRequests = new Map();
     this.cli = runtime.workbenchCli ?? createWorkbenchCliCatalog({
       validateExecutable: file => runtime.validateWorkbenchExecutable?.(file),
       readWorkBuddyCatalog: runtime.readWorkBuddyCatalog,
@@ -180,7 +181,7 @@ export class WorkbenchRuns {
     return {trigger:record,...(record.runId?{run:await this.read(record.runId)}:{})};
   }
   trigger(projectId,canvasId,body,access) { return triggerWorkbench(this,projectId,canvasId,body,access); }
-  async start(projectId, canvasId, body, access) {
+  async start(projectId, canvasId, body, access, inheritedModelAccess = false) {
     access?.beforeMutation();
     if (this.closing || this.runtime.readOnly || !this.root) throw new VideoError("运行拥有者不可用或只读。", 423);
     const operation = async () => {
@@ -225,6 +226,10 @@ export class WorkbenchRuns {
         selected.has(node.id) && node.enabled !== false && node.kind === "generate" && isCliImageModel(node.config.command?.model));
       if (requiresCliImage && !access?.cliImageAllowed) throw new VideoError("当前请求没有调用本机 CLI 生图的权限。", 403);
       const agents = snapshot.graph.nodes.filter(node => selected.has(node.id) && node.enabled !== false && node.kind === "agent");
+      const modelServicesAllowed = access?.modelServicesAllowed === true || inheritedModelAccess;
+      const modelNodes = agents.filter(node => node.config.apiModelId);
+      if (modelNodes.length && !modelServicesAllowed) throw new VideoError("当前请求没有调用本机 API 模型的权限。", 403);
+      if (modelNodes.length && !this.modelServices) throw new VideoError("模型服务暂不可用。", 503);
       const contentLinks = canvas.mediaLinks ?? [];
       const receivesContent = new Set(contentLinks.map(link => link.to));
       if (agents.some(node => receivesContent.has(node.id))) {
@@ -240,13 +245,18 @@ export class WorkbenchRuns {
       }
       for (const node of agents.filter(node => typeof node.config.textPrompt === "string")) {
         const target = agentTarget(node, binding), source = agentSource(node, binding);
-        if (!node.config.cli && (!this.runtime.agentTasks || !target?.threadId || !target.agentAdapter || !source?.sourceThreadId || !source.sourceAgentType)) throw new VideoError("请先为此节点选择 CLI 或配置 Agent 会话。", 409);
+        if (!node.config.cli && !node.config.apiModelId && (!this.runtime.agentTasks || !target?.threadId || !target.agentAdapter || !source?.sourceThreadId || !source.sourceAgentType)) throw new VideoError("请先为此节点选择模型或 Agent 会话。", 409);
         if (node.config.textPrompt.length > 10000) throw new VideoError("提示词最多 10,000 字符。", 400);
         if (!node.config.textPrompt.trim() && !node.config.linkedMediaContext) throw new VideoError("请输入提示词或连接有内容的文本。", 400);
       }
       for (const node of agents.filter(node => node.config.cli)) {
         try { await this.resolveCli(node,binding); }
         catch (error) { throw new VideoError(`${node.title || "Agent"}：${error.message}`, 409); }
+      }
+      const apiModelRevisions = Object.create(null);
+      for (const id of new Set(modelNodes.map(node => node.config.apiModelId))) {
+        try { apiModelRevisions[id] = await this.modelServices.revision(id); }
+        catch { throw new VideoError("所选 API 模型不可用，请在模型服务检查连接。", 409); }
       }
       // A sub-canvas node names another canvas and the parameters to hand it. Validate the
       // reference now, so a typo fails before the run starts instead of at that node.
@@ -261,7 +271,9 @@ export class WorkbenchRuns {
       const run = { id: body.id, intent, projectId, canvasId, projectRevision: project.revision, canvasRevision: canvas.revision,
         generation: this.runtime.generation, machineId: this.runtime.machineId, createdAt: timestamp(), state: "running", snapshot,
         binding: structuredClone(binding), selected: [...selected], concurrency, attempts: {}, sequence: 0,
-        ...(requiresCliImage ? { cliImageAllowed: true } : {}), ...(previous ? { resumedFromRunId: previous.id } : {}) };
+        ...(requiresCliImage ? { cliImageAllowed: true } : {}), ...(modelServicesAllowed ? { modelServicesAllowed: true } : {}),
+        ...(modelNodes.length ? { apiModelRevisions } : {}),
+        ...(previous ? { resumedFromRunId: previous.id } : {}) };
       run.frozenInputs={};
       for(const node of snapshot.graph.nodes.filter(node=>selected.has(node.id))) {
         const refs=[...(node.inputs||[]).filter(input=>input.ref).map(input=>input.ref),...(node.kind==="agent"&&typeof node.config.textPrompt!=="string"&&node.config.briefRef?[node.config.briefRef]:[])];
@@ -346,13 +358,16 @@ export class WorkbenchRuns {
         if(!current || current.sha256!==frozen.sha256 || current.bytes!==frozen.bytes)throw new Error("输入在运行受理后发生变化。");
       }
       }catch(error){attempt.state="blocked";attempt.reason=error.message;continue;}
-      attempt.signature = hash({ node, variables: run.snapshot.variables, binding: run.binding, inputs: inputEvidence });
+      attempt.signature = hash({ node, variables: run.snapshot.variables, binding: run.binding, inputs: inputEvidence,
+        ...(node.config.apiModelId ? { modelServiceRevision: run.apiModelRevisions[node.config.apiModelId] } : {}) });
       const old = previous?.attempts[id];
       const parentsReused = [...edges.map(edge => edge.from), ...(node.inputs || []).map(input => input.producerNodeId).filter(Boolean)].every(parentId => run.attempts[parentId]?.reusedFromAttemptId);
       if (old?.state === "succeeded" && old.signature === attempt.signature && parentsReused) {
         const fingerprints = await Promise.all((old.artifacts || []).map(async row => ({ row, current: await fingerprint(run.binding.roots[row.root], row.path).catch(() => null) })));
         if (fingerprints.every(({ row, current }) => current?.sha256 === row.sha256 && current.bytes === row.bytes)) {
-          attempt.state = "succeeded"; attempt.reusedFromAttemptId = old.id; attempt.artifacts = old.artifacts; attempt.validation = old.validation; await this.persist(run); continue;
+          attempt.state = "succeeded"; attempt.reusedFromAttemptId = old.id; attempt.artifacts = old.artifacts; attempt.validation = old.validation;
+          if (old.outputText !== undefined) attempt.outputText = old.outputText;
+          await this.persist(run); continue;
         }
       }
       attempt.inputEvidence = inputEvidence;
@@ -369,7 +384,7 @@ export class WorkbenchRuns {
         }
         continue;
       }
-      if (node.kind === "agent" && !node.config.cli) {
+      if (node.kind === "agent" && !node.config.cli && !node.config.apiModelId) {
         await this.agent(run,node,attempt); await this.persist(run); continue;
       }
       attempt.state = "running"; attempt.startedAt = timestamp(); await this.persist(run);
@@ -385,6 +400,7 @@ export class WorkbenchRuns {
         else if (node.kind === "command") receipt = await this.command(run, node, attempt);
         else if (node.kind === "canvas") receipt = await this.subCanvas(run, node, attempt);
         else if (node.kind === "agent" && node.config.cli) receipt = await this.cliAgent(run, node, attempt);
+        else if (node.kind === "agent" && node.config.apiModelId) receipt = await this.apiModelText(run, node, attempt);
         else if (node.kind === "generate") {
           if(!attempt.jobId) {
             attempt.jobId=node.config.jobId;
@@ -599,7 +615,7 @@ export class WorkbenchRuns {
       id: randomUUID(),
       revision: target.revision,
       variables: Object.fromEntries(overrides),
-    }, undefined);
+    }, undefined, run.modelServicesAllowed === true);
     attempt.subRunId = child.id;
     if (node.config.waitForCompletion !== false) {
       const settled = await this.waitForRun(child.id);
@@ -629,6 +645,24 @@ export class WorkbenchRuns {
       const waiting = Object.values(current.attempts ?? {}).find(row => isWaitingHuman(row.state));
       if (waiting) return `${current.state}:${waiting.nodeId}`;
       await new Promise(resolve => setTimeout(resolve, 2000));
+    }
+  }
+  async apiModelText(run, node, attempt) {
+    if (!run.modelServicesAllowed || !this.modelServices) throw new Error("模型服务暂不可用。");
+    if (run.cancelRequested || this.closing) return;
+    const id = node.config.apiModelId;
+    const input = [node.config.textPrompt, node.config.linkedMediaContext, node.config.multiTurn === true ? multiTurnContext(node.config.conversation) : ""]
+      .filter(Boolean).join("\n\n");
+    const controller = new AbortController();
+    this.modelRequests.set(attempt.id, controller);
+    try {
+      const outputText = await this.modelServices.generate({ id, revision: run.apiModelRevisions[id], input }, controller.signal);
+      return { completed: true, provider: "model-service", modelServiceId: id, outputText };
+    } catch (error) {
+      const code = /^(?:MODEL_SERVICE|ASSISTANT_MODEL)_[A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : "MODEL_SERVICE_LLM_REQUEST_FAILED";
+      throw new Error(`模型请求失败（${code}）。`);
+    } finally {
+      this.modelRequests.delete(attempt.id);
     }
   }
   async cliAgent(run,node,attempt) {
@@ -770,7 +804,7 @@ export class WorkbenchRuns {
     if(run.cancelRequested) {
       for(const attempt of Object.values(run.attempts).filter(attempt=>attempt.uncertain)) {
         const node=run.snapshot.graph.nodes.find(node=>node.id===attempt.nodeId);
-        const exited=node.kind==="agent"&&!node.config.cli? await this.reconcileCancelledAgent(run,node,attempt)
+        const exited=node.kind==="agent"&&!node.config.cli&&!node.config.apiModelId? await this.reconcileCancelledAgent(run,node,attempt)
           :node.kind==="generate"? this.media.catalog?.states[this.media.jobs.get(attempt.jobId)?.status]?.terminal
           :this.runtime.queryWorkbenchProcess?.(attempt.id)?.state==="exited";
         if(exited){attempt.state="cancelled";delete attempt.uncertain;}
@@ -926,7 +960,12 @@ export class WorkbenchRuns {
     run.cancelRequested = true; run.state = "cancelling";
     for (const attempt of Object.values(run.attempts)) {
       const process = this.processes.get(attempt.id);
-      if (process) {
+      const modelRequest = this.modelRequests.get(attempt.id);
+      if (modelRequest) {
+        attempt.state = "cancelling";
+        modelRequest.abort();
+      }
+      else if (process) {
         attempt.state = "cancelling";let timer;
         try {await Promise.race([process.cancel(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("termination_unconfirmed")),3000);})]);attempt.state="cancelled";}
         catch {attempt.uncertain=true;}finally{clearTimeout(timer);}

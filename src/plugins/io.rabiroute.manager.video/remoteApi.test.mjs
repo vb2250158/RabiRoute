@@ -41,7 +41,7 @@ test("HTTP workspace keeps projects, jobs, output and SSE local while invoking t
   const { activate, shared } = await prepareVideoEntryFixture(t, { rootDir: root, runtimeFor: () => runtime });
   const services={"host.manager.http@1":api,"host.manager.video@2":shared,"host.manager.operations@1":{registerOperationsAsync:(definitions,signal)=>registry.registerOperationsAsync("manager:video",definitions,signal),registerHttpProxies:definitions=>registry.registerHttpProxies("manager:video",definitions)}};
   const effects=new EffectScope(),publication=new PublicationScope(effects);cleanup=()=>effects.dispose();
-  await activate({identity:{instanceId:"manager:video"},lifecycle:{signal:effects.signal()},services:{require:key=>{assert.ok(services[key],key);return services[key];},provide(){}},contributions:{register(){}},effects,publication});
+  await activate({identity:{instanceId:"manager:video"},lifecycle:{signal:effects.signal()},services:{require:key=>{assert.ok(services[key],key);return services[key];},optional:key=>services[key],provide(){}},contributions:{register(){}},effects,publication});
   await effects.commit();publication.publish();publication.seal()();await publication.afterPublish(Promise.resolve());
   assert.equal(registry.catalogSnapshot().operations.filter(row=>!row.contract.operationId.startsWith("manager.video.workbench.")).length,35);
   assert.ok(registry.catalogSnapshot().operations.some(row=>row.contract.operationId==="manager.video.workbench.canvas-save"));

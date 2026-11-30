@@ -127,6 +127,14 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   function selectedModelService(settings,id,kind){
     return (kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
   }
+  async function registeredChatModel(id) {
+    assertWritable();
+    const {modelServices}=await connectionSettings();
+    assertWritable();
+    const row=modelServices.get(id,'llm');
+    if(!row||!['compatible','workbuddy-cn'].includes(row.provider)||!modelServices.describe(id)?.configured)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+    return {modelServices,row};
+  }
   const selectedServiceId=(bound,kind)=>['asr','tts'].includes(kind)&&bound[kind+'Source']==='host'?'':bound[modelServiceIdField(kind)]||defaultModelServiceId(kind);
   const supportsResidentCapture=()=>typeof speech.speechRuntimeControl?.setAssistantResident==='function';
   const residentOwner=identity.activationId||identity.managerInstanceId;
@@ -546,7 +554,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         let providers=inventory?.providers||[];
         if(hostOptions.workbuddyCli?.desktopAuth){
           const shared=providers.find(row=>row.id==='workbuddy')?.models?.filter(model=>model.desktopAuthorized===true);
-          const models=shared?.length?shared:await modelCatalog({kind:'llm',provider:'workbuddy-cli',endpoint:'codebuddy://cn',workbuddyCli:hostOptions.workbuddyCli}).catch(()=>[]);
+          const models=inventory?shared||[]:await modelCatalog({kind:'llm',provider:'workbuddy-cli',endpoint:'codebuddy://cn',workbuddyCli:hostOptions.workbuddyCli}).catch(()=>[]);
           providers=[...providers.filter(row=>row.id!=='workbuddy'),{id:'workbuddy',label:'WorkBuddy CLI',ready:models.length>0,models}];
         }
         assertCurrent();
@@ -725,6 +733,44 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         return {requests:rows.length,metrics:{},source:'manager-media-jobs'};
       }
       return {requests:null,metrics:{},source:'unavailable'};
+    },
+    async chatModelServiceRevision(id){return hash(JSON.stringify((await registeredChatModel(id)).row));},
+    async generateModelServiceText({id,revision,input}, requestSignal){
+      if(typeof input!=='string'||!input.trim()||input.length>48000)throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
+      const {modelServices,row}=await registeredChatModel(id);
+      const abort=AbortSignal.any([signal,requestSignal].filter(Boolean));
+      const fingerprint=JSON.stringify(row);
+      if(hash(fingerprint)!==revision)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+      const guard=()=>{
+        assertWritable();abort.throwIfAborted();
+        if(JSON.stringify(modelServices.get(id,'llm'))!==fingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+      };
+      guard();
+      const model=(createModel||createChatModel)({provider:row.provider,endpoint:row.endpoint,model:row.model,signal:abort,
+        async resolveCredential(endpoint){
+          guard();
+          if(endpoint!==row.endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+          const token=await modelServices.resolve(id);
+          guard();
+          if(!token)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+          return token;
+        },
+        onUsage:usage=>recordUsage(row,usage),
+      });
+      let reply;
+      try{
+        reply=await model.promptStreaming([{role:'user',content:input}]);
+        let text='';
+        for(;;){
+          const part=await reply.read();
+          if(part.done)break;
+          text+=part.value;
+          if(text.length>24000)throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
+        }
+        guard();
+        if(!text.trim())throw Error('MODEL_SERVICE_LLM_EMPTY');
+        return text;
+      }finally{try{await reply?.cancel();}finally{model.destroy();}}
     },
     async synthesizeModelService({id,input}, requestSignal){
       if(typeof input!=='string'||!input.trim()||input.length>mobileTtsTextLimit)throw Error('MODEL_SERVICE_TTS_INPUT_INVALID');

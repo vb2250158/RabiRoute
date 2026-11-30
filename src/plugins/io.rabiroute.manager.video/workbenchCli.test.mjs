@@ -58,6 +58,37 @@ test("the WorkBuddy model catalog takes precedence over incomplete help output",
   assert.deepEqual(models, [rows[0], rows[2], rows[3]]);
 });
 
+test("the public WorkBuddy catalog shows only account models and keeps private execution compatibility", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-authorized-catalog-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const cacheFile = path.join(directory, "catalog.json");
+  const base = [
+    { id: "codex", installed: true, ready: true, models: [{ id: "codex-model", label: "Codex model" }], imageModels: [] },
+    { id: "workbuddy", installed: true, ready: true, models: [
+      { id: "startup-only", label: "Startup fallback" },
+      { id: "account-model", label: "Account model with workspace support" },
+      { id: "custom-local:account-only", label: "Private saved alias" },
+    ], imageModels: [{ id: "image-model", label: "Image generation" }] },
+  ];
+  const account = [{ id: "account-model", label: "Account model" }, { id: "account-only", label: "Account only" }];
+  await fs.writeFile(cacheFile, JSON.stringify({ checkedAt: Date.now(), scope: "machine", providers: base }));
+  const auth = {};
+  const owner = createWorkbenchCliCatalog({ cacheFile, cacheScope: "machine", workBuddyDesktopAuth: async () => auth,
+    readWorkBuddyCatalog: async ({ cli }) => { assert.equal(cli, auth); return account; },
+  });
+  const list = await owner.list();
+  const workbuddy = list.providers.find(row => row.id === "workbuddy");
+  assert.deepEqual(workbuddy.models, account.map((model,index) => ({ ...model, desktopAuthorized: true, workspaceAvailable: index === 0 })));
+  assert.deepEqual(workbuddy.imageModels, base[1].imageModels);
+  assert.deepEqual(list.providers.find(row => row.id === "codex").models, base[0].models);
+  assert.deepEqual(JSON.parse(await fs.readFile(cacheFile, "utf8")).providers, base);
+  assert.deepEqual(await owner.list(), list);
+  const unavailable = createWorkbenchCliCatalog({ cacheFile, cacheScope: "machine", workBuddyDesktopAuth: async () => auth,
+    readWorkBuddyCatalog: async () => { throw Error("fixture account unavailable"); },
+  });
+  assert.deepEqual((await unavailable.list()).providers.find(row => row.id === "workbuddy").models, []);
+});
+
 test("CLI file changes refresh and publish without a new list request", async t => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-cli-events-"));
   const previous = { PATH: process.env.PATH, APPDATA: process.env.APPDATA, CODEX_HOME: process.env.CODEX_HOME };

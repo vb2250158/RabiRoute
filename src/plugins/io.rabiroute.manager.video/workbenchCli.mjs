@@ -309,10 +309,14 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
     const cli = await workBuddyDesktopAuth?.().catch(() => undefined);
     if (!cli) return { providers: inventory };
     const models = await readWorkBuddyCatalog({ cli, refresh }).catch(() => []);
-    return { providers: inventory.map(provider => provider.id === "workbuddy" && models.length
-      ? { ...provider, ready: true, models: [...new Map([...provider.models,
-        ...models.map(model => ({ ...model, desktopAuthorized: true }))].map(model => [model.id, model])).values()] }
-      : provider) };
+    return { providers: inventory.map(provider => {
+      if (provider.id !== "workbuddy") return provider;
+      const workspaceIds = new Set(provider.models.map(row => row.id));
+      return { ...provider, installed: provider.installed || models.length > 0, ready: provider.ready || models.length > 0, models: models.map(model => ({
+        ...model, desktopAuthorized: true,
+        workspaceAvailable: provider.ready && workspaceIds.has(model.id),
+      })) };
+    }) };
   };
   const listSnapshot = (inventory, refresh = false) => {
     if (refresh || desktopInventory?.inventory !== inventory) {

@@ -10,7 +10,7 @@ import { RemoteVideoCompute } from "./remoteCompute.mjs";
 import { createVideoApiEvents, createVideoOperationsOwner } from "./apiOwner.mjs";
 
 /** Candidate state is read-only; shared recovery and component preparation belong to the published activation. */
-export function createVideoPluginLifecycle({ identity, signal, http, host, api, runtime, catalog }) {
+export function createVideoPluginLifecycle({ identity, signal, http, host, api, runtime, catalog, modelServices }) {
   const events = createVideoApiEvents(catalog), registrations = [];
   let service, models, assets, computeAssets, runs, prepared = false, published = false, ready = false;
   let retiring = false, closeFlight, startup;
@@ -63,7 +63,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
         computeAssets = new VideoAssets({ ...runtime, stateRoot: path.join(runtime.stateRoot, "compute"), inspectAsset: (id, kind, access) => runtime.inspectAsset(id, kind, access, true) });
         service.computeAssets = computeAssets; service.remote = remote();
         const projects = new VideoProjects({...runtime,workbenchProjectsRoot:await runtime.workbenchProjectRoot?.()});
-        runs = new WorkbenchRuns(runtime, projects, service, publish);
+        runs = new WorkbenchRuns(runtime, projects, service, publish, modelServices);
         service.cli = runs.cli;
         stage = "model snapshot";
         models = new VideoModels(runtime, catalog, () => publish("video.models", {})); await prepare(() => models.initialize());

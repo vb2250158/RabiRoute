@@ -26,6 +26,10 @@ export function validateGraph(graph, definition) {
     if (!definition.capabilities[node.kind]) fail(`不支持的节点能力：${node.kind}`);
     if (!object(node.config)) fail(`节点 ${node.id} 缺少配置。`);
     const cli = node.config.cli;
+    const apiModelId = node.config.apiModelId;
+    if (apiModelId !== undefined && (node.kind !== "agent" || node.config.textOutput !== true || typeof node.config.textPrompt !== "string"
+      || typeof apiModelId !== "string" || !/^[\w-]{1,64}$/.test(apiModelId) || cli !== undefined || node.config.target || node.config.agentBindingKey
+      || node.config.contextProjection || node.requirements?.length || node.inputs?.length)) fail("已登记 API 模型仅用于纯文本生成。请先移除会话绑定、文件输入及产物检查。");
     if (cli !== undefined && (node.kind !== "agent" || !object(cli) || !["workbuddy","codex"].includes(cli.provider)
       || Object.keys(cli).some(key=>key!=="provider" && key!=="model")
       || cli.model !== undefined && (typeof cli.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$/.test(cli.model)))) fail("CLI 和模型选择无效。");

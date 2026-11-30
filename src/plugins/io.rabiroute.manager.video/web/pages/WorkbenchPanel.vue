@@ -509,6 +509,8 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
             <div v-if="parsedNode" class="node-panel-advanced">
               <p v-if="bindingSummary" class="node-panel-binding">{{ bindingSummary }}</p>
               <WorkbenchAgentPicker v-if="activeNode.kind === 'agent'" :config="parsedNode.config"
+                :allow-chat-models="parsedNode.config.textOutput === true && typeof parsedNode.config.textPrompt === 'string' && !parsedNode.config.contextProjection && !parsedNode.requirements?.length && !parsedNode.inputs?.length"
+                :text-only-cli="parsedNode.config.textOutput === true && !parsedNode.requirements?.length"
                 :model-value="agentSelectionFromConfig(parsedNode.config)"
                 @update:model-value="selection=>updateConfig(applyAgentSelection(parsedNode!.config, selection))" @settings="emit('cliSettings')"/>
               <WorkbenchNodeFields :kind="activeNode.kind" :fields="advancedFields" :model-value="parsedNode.config" @update:model-value="updateConfig"/>

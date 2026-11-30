@@ -7,6 +7,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.118 - 2026-11-30
+
+- Workbench text-only nodes can use chat APIs saved in Model Services. Each run checks the selected connection revision before sending its request.
+
+- Workbench, Voice Assistant, and Model Services show the same authorized WorkBuddy catalog. Existing canvases retain their saved selections.
+
 ## 0.15.117 - 2026-11-30
 
 - Fix incomplete WorkBuddy model lists during CLI initialization. Model Services, Voice Assistant, and Workbench share the authorized WorkBuddy catalog.

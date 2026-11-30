@@ -13,12 +13,13 @@ import { recordDataMutationAudit, type DataMutationAuditRecord } from "@rabirout
 import type { PluginIdentity } from "@rabiroute/host-api/plugin-kernel/types";
 import type { ProcessLease, ProcessLeaseRegistry } from "@rabiroute/host-api/runtime/processLeaseRegistry";
 
-export type VideoRequestAccess = { assert(): void; beforeMutation(): void; readonly denied: boolean; readonly mutationStarted: boolean; readonly cliImageAllowed?: boolean };
+export type VideoRequestAccess = { assert(): void; beforeMutation(): void; readonly denied: boolean; readonly mutationStarted: boolean; readonly cliImageAllowed?: boolean; readonly modelServicesAllowed?: boolean };
 export function createVideoRequestAccess(request: IncomingMessage): VideoRequestAccess {
   let denied = false, mutationStarted = false;
   const access = {
     get denied() { return denied; }, get mutationStarted() { return mutationStarted; },
     get cliImageAllowed() { access.assert(); return localModelSettingsRequestAllowed(request); },
+    get modelServicesAllowed() { return access.cliImageAllowed; },
     assert() {
       if (!denied) { try { assertTrustedLanAgentPrincipal(request); hasAuthenticatedConnectionRequest(request); } catch { denied = true; } }
       if (denied) throw Object.assign(new Error("Video request forbidden"), { status: 403, code: "VIDEO_REQUEST_FORBIDDEN" });
