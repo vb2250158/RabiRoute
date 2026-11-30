@@ -530,7 +530,11 @@ export class WorkbenchRuns {
       // call, so a non-zero exit must not discard a completed answer and its artifacts.
       // Native tool commands keep the strict exit-code rule.
       if (receipt.timedOut) throw new Error("命令超时。");
-      if (!cli && receipt.exitCode !== 0) throw new Error(`命令退出码：${receipt.exitCode}`);
+      // Some tools use a non-zero code for "nothing more to do" (review-loop exits 2 when it
+      // has scheduled the next revision round). A node may declare those codes as accepted;
+      // the default stays strict so an unexpected failure still fails the node.
+      const accepted = Array.isArray(node.config.acceptExitCodes) ? node.config.acceptExitCodes : [];
+      if (!cli && receipt.exitCode !== 0 && !accepted.includes(receipt.exitCode)) throw new Error(`命令退出码：${receipt.exitCode}`);
       return { ...receipt, completed: true, ...(node.config.validationOnly ? { validated: attempt.inputEvidence.filter(row => row.ref).map(row => ({ path: row.ref.path, sha256: row.sha256 })) } : {}) };
     } finally {
       this.processes.delete(attempt.id);
