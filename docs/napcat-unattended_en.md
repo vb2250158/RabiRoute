@@ -32,6 +32,8 @@ One Route binds one NapCat; another QQ account belongs in another Route. **Start
 6. Quick login lists only identities already saved by NapCat. Password login keeps Tencent CAPTCHA and new-device QR confirmation in the card. QR login renders NapCat's QR content as a local image.
 7. Once QQ is logged in, Rabi writes and applies the instance's OneBot HTTP/WebSocket configuration and rechecks both OneBot and the RabiRoute WebSocket.
 
+On Windows, Rabi gives the NapCat Shell launcher a windowless console. QQNT attaches to that console and startup logs stay off the desktop.
+
 The browser calls only `/api/message/napcat-login-panel` and `/api/message/napcat-login-action`. The WebUI token and authenticated Credential remain inside Manager, and login responses use `Cache-Control: no-store`. The Route card does not own a NapCat management session or preserve the WebUI as a second control plane.
 
 Manager reuses short-lived management sessions and combines concurrent authentication requests so status refreshes do not repeatedly log in and trigger NapCat authentication limits. Expired management credentials are renewed. Only explicit authentication rejection permits a retry; ordinary failures never replay accepted QQ login or configuration actions.

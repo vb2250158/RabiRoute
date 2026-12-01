@@ -32,6 +32,8 @@ RabiRoute 负责接收 NapCat / OneBot 事件、记录消息、路由和投递�
 6. 快速登录只列出 NapCat 已保存的身份；密码登录遇到腾讯验证码或新设备验证时，卡片显示相应安全步骤；扫码登录由 Manager 把 NapCat 的二维码内容转换为本地图片后显示。
 7. QQ 已登录但 OneBot 未连通：Rabi 自动写入并应用该实例的 HTTP / WebSocket 配置，再复查 OneBot 和 RabiRoute WS。
 
+Windows 上，Rabi 为 NapCat Shell 的启动器提供无窗口控制台。QQNT 附加同一个控制台，启动日志不会弹出独立黑窗。
+
 前端只调用 `/api/message/napcat-login-panel` 和 `/api/message/napcat-login-action`。WebUI token 与鉴权 Credential 留在 Manager 内部，登录响应使用 `Cache-Control: no-store`；Route 卡片不持有 NapCat 管理会话，也不把 WebUI 当第二个控制面。
 
 Manager 复用短期管理会话，并合并同时发起的认证请求，避免每次刷新状态都重新登录、触发 NapCat 的认证限制。管理凭据失效时重新认证；只有明确的认证拒绝会重试，已受理的 QQ 登录或配置操作不会因普通错误重复提交。

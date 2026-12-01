@@ -470,6 +470,34 @@ export function resolveNapcatLaunchPlan(instance: NapCatInstanceDefinition, root
 
 export function launchNapcatProcess(plan: NapcatLaunchPlan, _visible = false): ChildProcess {
   if (process.platform === "win32") {
+    if (path.basename(plan.commandPath).toLowerCase() === "napcatwinbootmain.exe") {
+      // QQNT attaches to its boot launcher's console for logging. Let the launcher
+      // inherit PowerShell's windowless console so QQNT won't allocate a visible one.
+      const args = plan.args.map(value => '"' + value
+        .replace(/(\\*)"/g, '$1$1\\"')
+        .replace(/\\+$/, "$&$&") + '"').join(" ");
+      const script = [
+        "$ErrorActionPreference = 'Stop'",
+        "$launch = New-Object System.Diagnostics.ProcessStartInfo",
+        "$launch.UseShellExecute = $false",
+        "$launch.FileName = $env:RABIROUTE_NAPCAT_BOOT",
+        "$launch.Arguments = [string]$env:RABIROUTE_NAPCAT_BOOT_ARGS",
+        "$launch.WorkingDirectory = [Environment]::CurrentDirectory",
+        "$launch.EnvironmentVariables.Remove('RABIROUTE_NAPCAT_BOOT')",
+        "$launch.EnvironmentVariables.Remove('RABIROUTE_NAPCAT_BOOT_ARGS')",
+        "$boot = [Diagnostics.Process]::Start($launch)",
+        "try { $boot.WaitForExit(); exit $boot.ExitCode } finally { $boot.Dispose() }"
+      ].join("; ");
+      const powershell = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      const child = spawn(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+        cwd: plan.cwd,
+        env: { ...process.env, RABIROUTE_NAPCAT_BOOT: plan.commandPath, RABIROUTE_NAPCAT_BOOT_ARGS: args },
+        stdio: "ignore",
+        windowsHide: true
+      });
+      child.unref();
+      return child;
+    }
     const commandExt = path.extname(plan.commandPath).toLowerCase();
     const child = commandExt === ".bat" || commandExt === ".cmd"
       ? spawn("cmd.exe", ["/d", "/c", plan.commandPath, ...plan.args], {
