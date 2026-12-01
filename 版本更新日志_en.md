@@ -9,7 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
-- The three READMEs now cover all 12 sidebar pages in four groups, with a localized SVG and a detailed guide for each page. Connected services also include screenshots with fictional data. The first-delivery guide covers both connector layouts.
+- The three READMEs now cover all 12 sidebar pages in four groups, with a visible sample screenshot, localized diagram and detailed guide for every page. The first-delivery guide covers both connector layouts.
 
 ## 0.15.122 - 2026-12-01
 

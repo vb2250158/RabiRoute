@@ -21,9 +21,9 @@
 
 你坐在笔记本前，想接着查昨天的构建问题。讨论留在聊天里，Codex 会话开在测试机上，生成素材要用的 GPU 又在另一台电脑上。**RabiRoute 把这些记录、电脑和服务接起来，供你和 Agent 一起使用。** 你可以回到已有会话继续工作，Agent 也可以在任务中查记录、操作已连接的电脑。
 
-[开始使用](#开始使用) · [当前角色](#当前角色) · [本机服务](#本机服务) · [互联服务](#互联服务) · [系统](#系统)
+[开始使用](#开始使用) · [功能导航](#功能导航) · [支持范围与扩展](#支持范围与扩展)
 
-<p align="center"><img src="assets/diagrams/connected-work-zh.svg" alt="你 / 已有 Agent → RabiRoute → 查找记录 / 继续原任务 / 使用目标电脑" width="660"></p>
+<img src="assets/diagrams/connected-work-zh.svg" alt="你 / 已有 Agent → RabiRoute → 查找记录 / 继续原任务 / 使用目标电脑" width="100%">
 
 ## 开始使用
 
@@ -37,23 +37,35 @@
 
 接下来可以[接入第二台电脑](docs/lan-rabi-agent-bootstrap.md)、[配置聊天或定时规则](docs/user-guide/personas-and-rules.md)，也可以从[客户端目录](apps/README.md)了解手机和语音入口。
 
+## 功能导航
+
+这些截图使用虚拟数据，点击可查看原图。
+
+**当前角色**　[角色配置](#角色配置) · [计划与记忆](#计划与记忆)
+
+**本机服务**　[角色列表](#角色列表) · [语音助手](#语音助手) · [工作台](#工作台)
+
+**互联服务**　[消息记录](#消息记录) · [设备控制](#设备控制) · [互联设置](#互联设置) · [模型服务](#模型服务)
+
+**系统**　[日志诊断](#日志诊断) · [设置](#设置) · [插件](#插件)
+
 ## 当前角色
 
 ### 角色配置
 
 选择这个角色接收哪些聊天消息或定时事件，再把它绑定到具体的 Agent、工作区和已有任务。可以先发一条投递测试，确认消息到了哪里。
 
-<p align="center"><img src="assets/feature-guide/role-settings-zh.svg" alt="发布助手 · 角色资料 · 整理测试结果 · 消息连接器 · 项目群消息 · Codex 原有任务 · 自动化规则 · 每天 17:00 · 提醒 Agent 汇总进度" width="660"></p>
+[配置角色和消息规则](docs/user-guide/personas-and-rules.md) · [功能图解](assets/feature-guide/role-settings-zh.svg)
 
-[配置角色和消息规则](docs/user-guide/personas-and-rules.md)
+[![角色配置的 WebGUI 示例界面](assets/screenshots/guide-role-settings.png)](assets/screenshots/guide-role-settings.png)
 
 ### 计划与记忆
 
 打开角色的计划查看目标、进度和关联任务。把需要下次仍能找到的决定写进记忆，之后可以按主题检索。
 
-<p align="center"><img src="assets/feature-guide/plans-memory-zh.svg" alt="当前计划 · 验证候选版 · 完成构建 · 测试机安装回归 · 向原任务提交反馈 · 角色记忆 · 近期记忆 · 本次安装通过 · 沉淀记忆 · 发布前先做全新安装" width="660"></p>
+[管理计划、记忆与任务关联](docs/plan-and-memory-model.md) · [功能图解](assets/feature-guide/plans-memory-zh.svg)
 
-[管理计划、记忆与任务关联](docs/plan-and-memory-model.md)
+[![计划与记忆的 WebGUI 示例界面](assets/screenshots/guide-plans-memory.png)](assets/screenshots/guide-plans-memory.png)
 
 ## 本机服务
 
@@ -61,25 +73,25 @@
 
 按电脑查看本机和已连接电脑上的角色。同名角色也能通过所在电脑区分，选中后进入对应角色的配置。
 
-<p align="center"><img src="assets/feature-guide/roles-zh.svg" alt="本机 · 已连接的工作电脑 · 写作助手 · 项目助理 · 构建助手 · 评审助手" width="660"></p>
+[查找和切换角色](docs/user-guide/interface-and-status.md) · [功能图解](assets/feature-guide/roles-zh.svg)
 
-[查找和切换角色](docs/user-guide/interface-and-status.md)
+[![角色列表的 WebGUI 示例界面](assets/screenshots/guide-roles.png)](assets/screenshots/guide-roles.png)
 
 ### 语音助手
 
 对着麦克风说话，助手识别语音、交给选定的对话模型，再把回答读出来。语音助手保留自己的对话记录。
 
-<p align="center"><img src="assets/feature-guide/voice-zh.svg" alt="说出问题 · 助手对话 · 听到回答 · 语音识别 · 选定的对话模型 · 语音合成" width="660"></p>
+[配置语音助手与对话模型](src/plugins/io.rabiroute.manager.voice-assistant/README.md) · [功能图解](assets/feature-guide/voice-zh.svg)
 
-[配置语音助手与对话模型](src/plugins/io.rabiroute.manager.voice-assistant/README.md)
+[![语音助手的 WebGUI 示例界面](assets/screenshots/guide-voice.png)](assets/screenshots/guide-voice.png)
 
 ### 工作台
 
 把素材、提示词和生成步骤连成一张画布，运行后在项目里预览作品。命令、Agent 任务和人工检查也可以接进同一流程。
 
-<p align="center"><img src="assets/feature-guide/workbench-zh.svg" alt="文本提示 · 参考图像 · 生成节点 · 生成图像" width="660"></p>
+[搭建并运行工作台画布](docs/workbench-canvas.md) · [功能图解](assets/feature-guide/workbench-zh.svg)
 
-[搭建并运行工作台画布](docs/workbench-canvas.md)
+[![工作台的 WebGUI 示例界面](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
 
 ## 互联服务
 
@@ -87,55 +99,33 @@
 
 忘了昨天的讨论在哪儿？用关键词查群消息、计划和可检索的会话，沿结果回到来源。也可以选一台电脑浏览原会话，查看任务之间的收发记录和回执。
 
-<p align="center"><img src="assets/feature-guide/history-zh.svg" alt="测试机 · 群消息 · Agent 会话 · 发布计划" width="660"></p>
+[查看会话与投递记录](docs/message-history.md) · [按来源搜索](docs/agent-search-architecture.md) · [功能图解](assets/feature-guide/history-zh.svg)
 
-[查看会话与投递记录](docs/message-history.md) · [按来源搜索](docs/agent-search-architecture.md)
-
-<details>
-<summary>看界面：搜索结果与任务间投递（示例数据）</summary>
-
-![同一关键词匹配的示例群消息、Agent 会话与计划](assets/screenshots/readme-search.png)
-
-![发布任务与安装回归、资源检查任务的往来](assets/screenshots/readme-history.png)
-
-</details>
+[![消息记录的 WebGUI 示例界面](assets/screenshots/guide-history.png)](assets/screenshots/guide-history.png)
 
 ### 设备控制
 
 看哪台电脑在线，从列表发起手动控制。Agent 也可以按设备名或标签找到目标，使用那台设备支持的终端、文件或桌面操作。
 
-<p align="center"><img src="assets/feature-guide/devices-zh.svg" alt="当前电脑 · 测试机 · GPU 工作站 · 打包机 · 在线 · 离线" width="660"></p>
+[选择设备、开始控制与查看记录](docs/user-guide/computer-control.md) · [功能图解](assets/feature-guide/devices-zh.svg)
 
-[选择设备、开始控制与查看记录](docs/user-guide/computer-control.md)
-
-![示例环境中的电脑及在线状态](assets/screenshots/readme-devices-zh.png)
-
-*示例设备：GPU 工作站和测试机在线，Mac 打包机离线。*
+[![设备控制的 WebGUI 示例界面](assets/screenshots/guide-devices.png)](assets/screenshots/guide-devices.png)
 
 ### 互联设置
 
 把第二台电脑接进来。已有 RabiRoute 主机可以通过 RabiLink 配对；只需提供电脑操作能力的机器可以安装轻量连接器。这里还可以管理已授权设备和共享范围。
 
-<p align="center"><img src="assets/feature-guide/connections-zh.svg" alt="本机 · 远端节点 · 安装轻量连接器 · RabiPC 主机 · 通过 RabiLink 配对完整主机" width="660"></p>
+[连接另一台电脑](docs/lan-rabi-agent-bootstrap.md) · [配对 RabiLink 主机](docs/rabilink-pc-pairing.md) · [功能图解](assets/feature-guide/connections-zh.svg)
 
-[连接另一台电脑](docs/lan-rabi-agent-bootstrap.md) · [配对 RabiLink 主机](docs/rabilink-pc-pairing.md)
+[![互联设置的 WebGUI 示例界面](assets/screenshots/guide-connections.png)](assets/screenshots/guide-connections.png)
 
 ### 模型服务
 
 按服务电脑和用途查看可用模型，包括对话、语音和媒体生成。工作台可以使用已登记的对话 API；远端电脑共享生成模型时，推理在那台电脑执行，作品回到本机项目。
 
-<p align="center"><img src="assets/feature-guide/models-zh.svg" alt="服务电脑 · 共享模型 · 语音合成 · 图像生成 · 视频生成" width="660"></p>
+[选择服务电脑并使用共享模型](docs/video-generation-plugin.md) · [远端语音模型调用](docs/user-guide/speech-api.md) · [功能图解](assets/feature-guide/models-zh.svg)
 
-[选择服务电脑并使用共享模型](docs/video-generation-plugin.md) · [远端语音模型调用](docs/user-guide/speech-api.md)
-
-<details>
-<summary>看界面：服务电脑的模型列表与推理流程（示例数据）</summary>
-
-![Studio GPU 上共享的语音合成模型](assets/screenshots/readme-models.png)
-
-<p align="center"><img src="assets/diagrams/remote-inference-zh.svg" alt="选择项目与素材 → 运行模型 → 在本机预览作品" width="660"></p>
-
-</details>
+[![模型服务的 WebGUI 示例界面](assets/screenshots/guide-models.png)](assets/screenshots/guide-models.png)
 
 ## 系统
 
@@ -143,28 +133,27 @@
 
 消息发出却没有收到回复时，按顺序查看接收事件、Agent 投递回执和外发记录，找出需要处理的那一步。
 
-<p align="center"><img src="assets/feature-guide/diagnostics-zh.svg" alt="收到消息 · 查消息来源 · 送达 Agent · 查任务回执 · 发出回复 · 查外发记录 · 找到第一个缺失的记录，就能缩小排查范围。" width="660"></p>
+[按投递阶段排查问题](docs/user-guide/operations-and-troubleshooting.md) · [功能图解](assets/feature-guide/diagnostics-zh.svg)
 
-[按投递阶段排查问题](docs/user-guide/operations-and-troubleshooting.md)
+[![日志诊断的 WebGUI 示例界面](assets/screenshots/guide-diagnostics.png)](assets/screenshots/guide-diagnostics.png)
 
 ### 设置
 
 调整当前主机的桌面快捷键、数据存储位置和局域网访问等选项。多台电脑互联时，先确认正在配置哪台主机。
 
-<p align="center"><img src="assets/feature-guide/settings-zh.svg" alt="桌面交互 · 快捷键与划词菜单 · 存储 · 运行数据目录 · 局域网访问 · WebGUI 访问密钥 · 超时 · 请求等待时间" width="660"></p>
+[查看主机配置项](docs/configuration.md) · [界面主题与桌面快捷操作](docs/user-guide/interface-and-status.md) · [功能图解](assets/feature-guide/settings-zh.svg)
 
-[查看主机配置项](docs/configuration.md) · [界面主题与桌面快捷操作](docs/user-guide/interface-and-status.md)
+[![设置的 WebGUI 示例界面](assets/screenshots/guide-settings.png)](assets/screenshots/guide-settings.png)
 
 ### 插件
 
 查看已安装的插件及运行版本。需要更新时可以为实例切换插件包，核对实际运行结果，必要时切回原版本。
 
-<p align="center"><img src="assets/feature-guide/plugins-zh.svg" alt="已导入的包 · 选择版本 · 原插件实例 · 沿用实例设置 · 运行版本 · 核对切换结果 · 需要回退时，为同一个实例选回旧版本。" width="660"></p>
+[安装、切换和回退插件](docs/user-guide/plugins.md) · [功能图解](assets/feature-guide/plugins-zh.svg)
 
-[安装、切换和回退插件](docs/user-guide/plugins.md)
+[![插件的 WebGUI 示例界面](assets/screenshots/guide-plugins.png)](assets/screenshots/guide-plugins.png)
 
 ## 支持范围与扩展
-
 仓库当前版本为 `0.15.122`。Windows 安装包和源码分别发布，下载时以发行页列出的版本为准。
 
 | 用途 | 当前范围 |
