@@ -234,12 +234,19 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 <template>
   <div class="page-shell plugins-page">
     <header class="plugins-toolbar">
-      <div>
-        <v-btn v-if="selected" variant="text" size="small" prepend-icon="mdi-chevron-left" class="plugins-back" @click="selectPlugin()">{{ t("返回插件") }}</v-btn>
-        <h1 v-else class="page-title">{{ t("插件") }}</h1>
-        <v-tabs v-if="!selected" v-model="tab" color="primary"><v-tab value="installed">{{ t("已安装") }}</v-tab><v-tab value="market">{{ t("插件市场") }}</v-tab></v-tabs>
+      <v-btn v-if="selected" variant="text" size="small" prepend-icon="mdi-chevron-left" @click="selectPlugin()">{{ t("返回插件") }}</v-btn>
+      <v-tabs v-else v-model="tab" class="plugin-tabs" height="38" hide-slider>
+        <v-tab value="installed" prepend-icon="mdi-puzzle-outline">{{ t("已安装") }}</v-tab>
+        <v-tab value="market" prepend-icon="mdi-storefront-outline">{{ t("插件市场") }}</v-tab>
+      </v-tabs>
+      <div class="plugin-filters">
+        <template v-if="!selected">
+          <v-text-field v-if="tab === 'installed'" v-model="query" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable />
+          <v-text-field v-else v-model="marketQuery" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable />
+          <v-autocomplete v-if="tab === 'installed'" v-model="status" :items="statusOptions" :label="t('运行状态')" variant="outlined" density="compact" hide-details class="plugin-status-filter" />
+        </template>
+        <v-btn variant="text" icon="mdi-refresh" density="comfortable" :aria-label="t('刷新')" :title="t('刷新')" @click="refresh(); if (tab === 'market') loadMarket()" />
       </div>
-      <v-btn variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="refresh(); if (tab === 'market') loadMarket()">{{ t("刷新") }}</v-btn>
     </header>
 
     <v-alert v-if="error" type="error" variant="tonal" class="mb-5" role="alert">{{ error }}</v-alert>
@@ -290,19 +297,24 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     </template>
 
     <template v-else-if="loaded && tab === 'installed'">
-      <div class="plugin-list-heading"><h2>{{ t("插件实例") }}</h2><span class="text-medium-emphasis">{{ plugins.length }} · {{ t("运行中") }} {{ activeCount }}</span></div>
-      <div class="plugin-filters">
-        <v-text-field v-model="query" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable @click:clear="query = ''" />
-        <v-autocomplete v-model="status" :items="statusOptions" :label="t('运行状态')" variant="outlined" density="compact" hide-details class="plugin-status-filter" />
-      </div>
+      <div class="plugin-list-heading"><strong>{{ t("已安装") }} <b>{{ plugins.length }}</b></strong><span class="running-count">{{ t("运行中") }} {{ activeCount }}</span></div>
       <ul class="plugin-list">
-        <li v-for="plugin in visiblePlugins" :key="plugin.instanceId" class="plugin-list-row" :class="{ 'plugin-row-has-error': rowErrors[plugin.instanceId] || plugin.error }">
-          <button class="plugin-open" type="button" :aria-label="`${t('查看插件')} ${pluginDisplayName(plugin)}`" @click="selectPlugin(plugin)">
-            <span class="plugin-icon"><v-icon :icon="plugin.manifest.icon || 'mdi-puzzle-outline'" /></span>
-            <span class="plugin-row-copy"><span class="plugin-name">{{ t(pluginDisplayName(plugin)) }}</span><span v-if="plugin.manifest.description" class="plugin-description">{{ t(plugin.manifest.description) }}</span><span v-if="plugin.retiringActivations?.length" class="plugin-description">{{ t("旧运行实例正在停止") }} · {{ plugin.retiringActivations.length }}</span></span>
-          </button>
-          <div class="plugin-row-state"><span v-if="plugin.manifest.version" class="plugin-version">{{ plugin.runningVersion && plugin.runningVersion !== plugin.manifest.version ? `${t("配置版本")} ` : "" }}v{{ plugin.manifest.version }}<template v-if="plugin.runningVersion && plugin.runningVersion !== plugin.manifest.version"> · {{ t("运行版本") }} v{{ plugin.runningVersion }}</template></span><v-chip :color="statusColor(plugin)" size="small" variant="tonal">{{ statusLabel(plugin) }}</v-chip><v-switch :model-value="plugin.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(plugin)}`" color="primary" hide-details density="compact" :loading="saving.has(plugin.instanceId)" :disabled="saving.has(plugin.instanceId) || !plugin.installed" @update:model-value="togglePlugin(plugin, $event === true)" /></div>
-          <p v-if="rowErrors[plugin.instanceId] || plugin.error" class="plugin-row-error" :class="plugin.status === 'active' && !rowErrors[plugin.instanceId] ? 'text-warning' : 'text-error'" role="alert">{{ rowErrors[plugin.instanceId] || errorText(plugin.error) }}</p>
+        <li v-for="plugin in visiblePlugins" :key="plugin.instanceId" class="plugin-list-row">
+          <div class="card-heading">
+            <button class="plugin-open" type="button" :aria-label="`${t('查看插件')} ${pluginDisplayName(plugin)}`" @click="selectPlugin(plugin)">
+              <span class="plugin-icon"><v-icon :icon="plugin.manifest.icon || 'mdi-puzzle-outline'" size="22" /></span>
+              <strong class="plugin-name">{{ t(pluginDisplayName(plugin)) }}</strong>
+            </button>
+            <v-switch :model-value="plugin.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(plugin)}`" color="success" hide-details density="compact" :loading="saving.has(plugin.instanceId)" :disabled="saving.has(plugin.instanceId) || !plugin.installed" @update:model-value="togglePlugin(plugin, $event === true)" />
+          </div>
+          <p class="card-description" :title="t(plugin.manifest.description || '')">{{ t(plugin.manifest.description || "") }}</p>
+          <div class="card-footer">
+            <span class="card-status" :class="`status-${statusColor(plugin)}`">{{ statusLabel(plugin) }}</span>
+            <button v-if="rowErrors[plugin.instanceId] || plugin.error || plugin.retiringActivations?.length" class="card-warning" type="button" :title="rowErrors[plugin.instanceId] || errorText(plugin.error) || t('旧运行实例正在停止')" @click="selectPlugin(plugin)">
+              <v-icon icon="mdi-alert-circle-outline" size="15" />{{ t("查看详情") }}
+            </button>
+            <span class="plugin-version" :title="`${t('配置版本')} ${plugin.manifest.version} · ${t('运行版本')} ${plugin.runningVersion || '—'}`">v{{ plugin.manifest.version }}</span>
+          </div>
         </li>
       </ul>
       <div v-if="!visiblePlugins.length" class="plugin-empty"><v-icon icon="mdi-puzzle-outline" size="36" /><p>{{ t(query || status !== 'all' ? "没有匹配的插件" : "没有可用的插件记录") }}</p></div>
@@ -310,7 +322,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     <v-alert v-if="packageNotice" type="success" variant="tonal" class="mt-4" role="status">{{ packageNotice }}</v-alert>
     <v-alert v-if="packageError" type="error" variant="tonal" class="mt-4" role="alert">{{ packageError }}</v-alert>
     <section v-if="!selected && loaded && tab === 'market'" :aria-label="t('插件市场')">
-      <v-text-field v-model="marketQuery" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable class="mb-4" />
+      <div class="plugin-list-heading"><strong>{{ t("插件市场") }} <b>{{ visibleMarket.length }}</b></strong></div>
       <v-progress-linear v-if="marketLoading" indeterminate :aria-label="t('正在读取插件')" />
       <v-alert v-if="marketError" type="warning" variant="tonal" class="mb-4">{{ t("开源索引读取失败") }} · {{ marketError }}</v-alert>
       <ul class="plugin-list">
@@ -318,7 +330,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
           <div class="market-heading"><span class="plugin-icon"><v-icon :icon="pack.manifest.icon || 'mdi-puzzle-outline'" /></span>
             <span class="plugin-row-copy"><strong class="plugin-name">{{ t(pack.manifest.displayName || pack.pluginId) }}</strong>
               <span class="plugin-identifier">{{ pack.pluginId }}</span></span></div>
-          <p v-if="pack.manifest.description" class="plugin-description">{{ t(pack.manifest.description) }}</p>
+          <p class="card-description" :title="t(pack.manifest.description || '')">{{ t(pack.manifest.description || '') }}</p>
           <a v-if="pack.release" :href="pack.release.repository" target="_blank" rel="noopener noreferrer">{{ t("源码仓库") }}</a>
           <div class="market-footer"><span class="plugin-version">v{{ pack.version }}</span>
             <v-btn v-if="action" variant="tonal" color="primary" size="small" :disabled="marketBusy.has(pack.pluginId) || !!error" :loading="marketBusy.has(pack.pluginId)" @click="applyMarketPackage(pack)">{{ t(action === 'install' ? '安装' : '更新') }}</v-btn>
@@ -333,32 +345,51 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 
 <style scoped>
 .plugin-import { display:flex; align-items:center; gap:12px; margin-block:16px; }
-.plugins-page { max-width: 1480px; container-type: inline-size; margin-inline: auto; }
-.plugins-toolbar, .plugin-list-heading, .plugin-name-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.plugins-toolbar { margin-bottom: 28px; min-height: 64px; }
-.plugins-back { margin-inline-start: -12px; }
-.plugin-list-heading { justify-content: flex-start; margin-bottom: 16px; }
-.plugin-list-heading h2, .plugin-detail-section h2 { font-size: 1rem; font-weight: 600; }
-.plugin-filters { display: flex; gap: 12px; margin-bottom: 14px; }
-.plugin-status-filter { max-width: 190px; }
-.plugin-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0; list-style: none; }
-.plugin-list-row { display: flex; flex-direction: column; gap: 14px; padding: 18px; border: 1px solid rgba(var(--v-theme-on-surface), .14); border-radius: 12px; background: rgb(var(--v-theme-surface)); }
-.market-heading, .market-footer { display: flex; align-items: center; gap: 12px; }
-.market-footer, .plugin-list-row .plugin-row-state { margin-top: auto; justify-content: space-between; flex-wrap: wrap; }
-.plugin-list-row .v-switch { flex: 0 0 auto; }
-@container (max-width: 860px) { .plugin-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@container (max-width: 560px) { .plugin-list { grid-template-columns: minmax(0, 1fr); } }
-.plugin-row-error { overflow-wrap: anywhere; font-size: .85rem; }
-.plugin-open { display: flex; flex: 1; align-items: center; gap: 16px; text-align: start; min-width: 0; border-radius: 8px; padding: 6px; margin: -6px; }
-.plugin-open:hover { background: rgba(var(--v-theme-on-surface), .035); }
-.plugin-open:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 3px; }
-.plugin-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 42px; height: 42px; border: 1px solid rgba(var(--v-theme-on-surface), .15); border-radius: 10px; color: rgb(var(--v-theme-primary)); }
+.plugins-page { max-width: 1480px; margin-inline: auto; container-type: inline-size; gap: 0; }
+.plugins-toolbar, .plugin-filters, .card-heading, .market-heading, .card-footer, .market-footer, .plugin-open, .plugin-list-heading, .plugin-name-line, .plugin-row-state { display: flex; align-items: center; }
+.plugins-toolbar { justify-content: space-between; flex-wrap: wrap; gap: 12px 24px; padding-block: 4px 16px; border-bottom: 1px solid var(--rr-border-soft); }
+.plugin-tabs { flex: none; padding: 3px; height: auto; background: var(--rr-subtle); border-radius: 10px; }
+.plugin-tabs :deep(.v-tab) { border-radius: 7px; font-weight: 600; }
+.plugin-tabs :deep(.v-tab--selected) { color: var(--rr-accent-text); background: var(--rr-accent-surface); }
+.plugin-filters { flex: 1 1 330px; max-width: 520px; min-width: 0; gap: 10px; }
+.plugin-filters > :last-child { margin-left: auto; }
+.plugin-status-filter { flex: 0 1 150px; }
+.plugin-list-heading { gap: 14px; margin: 18px 0 12px; font-size: .84rem; color: var(--rr-muted-soft); }
+.plugin-list-heading strong { color: var(--rr-heading); font-weight: 600; }
+.plugin-list-heading b { margin-left: 4px; font-variant-numeric: tabular-nums; }
+.running-count, .card-status { display: inline-flex; align-items: center; gap: 6px; }
+.running-count::before, .card-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.running-count::before, .status-success { color: var(--rr-success-text); }
+.status-error { color: var(--rr-error-text); }
+.status-info { color: var(--rr-info-text); }
+.plugin-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 0; list-style: none; }
+.plugin-list-row { min-width: 0; display: flex; flex-direction: column; padding: 15px 17px 10px; border: 1px solid var(--rr-border-soft); border-radius: 12px; background: var(--rr-surface); }
+.plugin-list-row:focus-within { border-color: var(--rr-accent-border); }
+.card-heading, .market-heading { gap: 10px; min-height: 36px; }
+.plugin-open { flex: 1; min-width: 0; text-align: start; gap: 11px; border-radius: 7px; }
+.plugin-open:hover .plugin-name { color: var(--rr-accent-text); }
+.plugin-open:focus-visible, .card-warning:focus-visible { outline: 2px solid var(--rr-accent); outline-offset: 3px; }
+.plugin-icon { display: inline-grid; place-items: center; flex: 0 0 36px; height: 36px; border-radius: 9px; color: var(--rr-accent-text); background: var(--rr-accent-surface); }
 .plugin-icon-large { flex-basis: 56px; height: 56px; border-radius: 14px; }
-.plugin-row-copy { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.plugin-name { font-weight: 600; overflow-wrap: anywhere; }
-.plugin-description, .plugin-identifier, .plugin-version, .plugin-count { font-size: .8rem; color: rgba(var(--v-theme-on-surface), .6); }
-.plugin-description, .plugin-identifier { overflow-wrap: anywhere; }
-.plugin-row-state { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+.plugin-name { color: var(--rr-heading); font-size: 1rem; font-weight: 650; line-height: 1.35; overflow-wrap: anywhere; }
+.plugin-row-copy { display: grid; gap: 2px; min-width: 0; }
+.card-heading .v-switch { flex: none; margin-left: auto; }
+.card-description { margin: 9px 0 12px; line-height: 1.5; font-size: .875rem; color: var(--rr-muted); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.card-footer, .market-footer { margin-top: auto; min-height: 29px; gap: 10px; padding-top: 7px; border-top: 1px solid var(--rr-border-faint); font-size: .75rem; }
+.plugin-version, .plugin-identifier, .plugin-description, .plugin-count { font-size: .75rem; color: var(--rr-muted-faint); }
+.plugin-version, .plugin-identifier { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.card-footer .plugin-version, .market-footer > :last-child { margin-left: auto; }
+.card-status, .card-warning { flex: none; }
+.card-warning { display: inline-flex; align-items: center; gap: 4px; color: var(--rr-warning-text); }
+.plugin-row-state { gap: 14px; }
+.plugin-name-line { gap: 12px; }
+@container (max-width: 860px) { .plugin-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 620px) {
+  .plugin-list { grid-template-columns: minmax(0, 1fr); }
+  .plugin-filters { flex-basis: 100%; max-width: none; }
+  .plugin-status-filter { flex-basis: 115px; }
+  .plugins-toolbar { gap: 10px; }
+}
 .plugin-detail-header { display: flex; align-items: flex-start; gap: 20px; margin-block: 14px 40px; }
 .plugin-detail-title { flex: 1; min-width: 0; }
 .plugin-name-line { justify-content: flex-start; flex-wrap: wrap; margin-bottom: 10px; }
@@ -375,8 +406,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 .plugin-empty { text-align: center; color: rgba(var(--v-theme-on-surface), .6); padding: 60px 16px; }
 @media (max-width: 600px) {
   .plugin-import { flex-direction: column; align-items: stretch; }
-  .plugin-filters { flex-direction: column; }
-  .plugin-status-filter { max-width: none; }
+
 
 
   .plugin-detail-header { flex-wrap: wrap; gap: 12px; }
