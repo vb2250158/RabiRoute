@@ -12,6 +12,7 @@ import { createAgentThreadControlOperations } from "../plugins/io.rabiroute.mana
 import { createAgentDeliveryRecordOperations } from "./agentDeliveryRecords.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
+import { listenForFixtureFetch } from "./nativeHttpTestClient.js";
 
 async function fixture(t: test.TestContext) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-client-manager-")), ledger = path.join(root, "manager.json"), configPath = path.join(root, "config.json");
@@ -73,8 +74,9 @@ async function fixture(t: test.TestContext) {
       }
       if (!registry.handle(request, url, response)) response.writeHead(404).end();
     });
-    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); servers.push(server);
-    base = `http://127.0.0.1:${(server.address() as { port: number }).port}`; return server;
+    const port = await listenForFixtureFetch(server);
+    servers.push(server);
+    base = `http://127.0.0.1:${port}`; return server;
   }
   let server = await listen();
   fs.writeFileSync(configPath, JSON.stringify({ managerUrl: base, managerGuid: "fixture-guid", nodeId: "source", nodeCredential: "fixture-only" }));
