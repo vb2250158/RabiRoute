@@ -14,7 +14,7 @@ import {
   RouteCatalogIdempotencyConflictError
 } from "./routeCatalogDurableTransaction.js";
 import { routeCatalogSnapshotIdentities } from "./routeCatalogIdentity.js";
-import { confirmedLegacyConnectionId } from "./roleConnectionUpgrade.js";
+import { prepareRoleConnectionMove } from "./roleConnectionUpgrade.js";
 
 export type RouteCatalogTransactionOperation =
   | Readonly<{ kind: "capture"; resolveOperationId?: string }>
@@ -430,20 +430,17 @@ export function executeRouteCatalogTransaction(input: RouteCatalogTransactionInp
     }
     case "migrate_role_connection": {
       requireWritable(input);
-      let runtimeId: string;
+      let connection: ReturnType<typeof prepareRoleConnectionMove>;
       return executeDurableRouteCatalogMutation(input, {
         capture: () => capture(repository, false, input),
         prepare: current => {
-          runtimeId = confirmedLegacyConnectionId(input, operation.roleId, operation.inputFingerprint);
-          if (!current.gateways.some(route => route.id === runtimeId && route.agentRoleId === operation.roleId && !route.roleConnection)) {
+          connection = prepareRoleConnectionMove(input, operation.roleId, operation.inputFingerprint);
+          if (!current.gateways.some(route => route.id === connection.runtimeId && route.agentRoleId === operation.roleId && !route.roleConnection)) {
             throw new Error("Confirmed legacy connection is missing.");
           }
+          return connection.files;
         },
-        mutate: current => {
-          repository.writeConfig({ gateways: current.gateways.map(route =>
-            route.id === runtimeId ? { ...route, roleConnection: true } : route
-          ) }, undefined, current.gateways);
-        }
+        mutate: () => connection.move()
       });
     }
     case "remove": {

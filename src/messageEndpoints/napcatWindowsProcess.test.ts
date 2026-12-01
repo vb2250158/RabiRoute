@@ -86,7 +86,7 @@ class Boot {
   const { launchNapcatProcess } = await import("../plugins/io.rabiroute.endpoint.napcat/src/messageEndpoints/napcatManager.js");
   const args = ["12345", 'quoted "text"\\'];
   const child = launchNapcatProcess({
-    commandPath: boot, args, cwd: root, commandLine: boot, redirectedFromOuterShell: false, warnings: []
+    command: boot, commandPath: boot, args, cwd: root, commandLine: boot, redirectedFromOuterShell: false, warnings: []
   });
   child.ref();
   const [exitCode] = await once(child, "close", { signal: AbortSignal.timeout(12_000) });

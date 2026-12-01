@@ -16,6 +16,7 @@ import {
   routeCatalogOperationDigest
 } from "./routeCatalogDurableTransaction.js";
 import { canonicalRouteCatalogDigest, routeCatalogSnapshotIdentities } from "./routeCatalogIdentity.js";
+import { discoverRoleConnectionUpgrades } from "./roleConnectionUpgrade.js";
 
 function transaction(
   rootDir: string,
@@ -53,6 +54,48 @@ test("remote references survive committed catalog reload without materializing l
     assert.equal(reload.routeConfigHash, saved.routeConfigHash);
     assert.equal(reload.personas.some(persona => persona.roleId === "RemoteOnly"), false);
   } finally { fs.rmSync(rootDir, { recursive: true, force: true }); }
+});
+
+test("a failed connector move restores just its source and destination before retry", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-connector-rollback-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const input = transaction(rootDir, "move", "attempt", { kind: "capture" });
+  const roleDir = path.join(input.rolesRoot, "Example");
+  const legacyFile = path.join(input.routeRoot, "old-route", "adapterConfig.json");
+  const otherFile = path.join(input.routeRoot, "other", "adapterConfig.json");
+  const connectionFile = path.join(roleDir, "connections.json");
+  for (const directory of [roleDir, path.dirname(legacyFile), path.dirname(otherFile)]) {
+    fs.mkdirSync(directory, { recursive: true });
+  }
+  fs.writeFileSync(path.join(roleDir, "persona.md"), "# Example");
+  const legacy = '{"agentRoleId":"Example","gatewayPort":23001,"messageAdapters":["speech"]}';
+  fs.writeFileSync(legacyFile, legacy);
+  fs.writeFileSync(otherFile, '{"gatewayPort":23002,"messageAdapters":["speech"]}');
+  const [candidate] = discoverRoleConnectionUpgrades(input);
+  const mutation = { ...input, operation: {
+    kind: "migrate_role_connection" as const, roleId: "Example", inputFingerprint: candidate.inputFingerprint!
+  } };
+  const unlinkSync = fs.unlinkSync;
+  const otherEdit = '{"gatewayPort":23003,"messageAdapters":["speech"]}';
+  const unlink = t.mock.method(fs, "unlinkSync", (filename: fs.PathLike) => {
+    if (filename === legacyFile) {
+      fs.writeFileSync(otherFile, otherEdit);
+      throw new Error("Simulated source unlink failure");
+    }
+    return unlinkSync(filename);
+  });
+  try {
+    assert.throws(() => executeRouteCatalogTransaction(mutation), /Simulated source unlink failure/);
+    assert.equal(fs.readFileSync(legacyFile, "utf8"), legacy);
+    assert.equal(fs.existsSync(connectionFile), false);
+    assert.equal(fs.readFileSync(otherFile, "utf8"), otherEdit);
+  } finally {
+    unlink.mock.restore();
+  }
+  const migrated = executeRouteCatalogTransaction(mutation);
+  assert.ok(migrated.gateways.some(gateway => gateway.id === "old-route" && gateway.roleConnection));
+  assert.equal(fs.existsSync(legacyFile), false);
+  assert.equal(executeRouteCatalogTransaction(mutation).routeConfigHash, migrated.routeConfigHash);
 });
 
 test("scoped upsert changes only one route file, supports rename, and exposes durable recovery", () => {

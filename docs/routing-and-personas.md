@@ -18,6 +18,7 @@
 
 - `data/roles/<RoleId>/connections.json` 保存消息端、端口、Agent、会话绑定和管线设置。角色目录同时保存 `persona.md`、`personaConfig.json`、计划和记忆。
 - 旧版的 `data/route/<配置名>/adapterConfig.json` 仍可读取。打开 WebGUI 的「数据升级」，确认后 Manager 会在后台将符合条件的连接配置迁入角色目录，并在线应用配置。迁移保留运行 ID、会话绑定和原日志目录，无需重启 Host。一个角色有多条旧路由时，先核对各自的连接和会话，再合并配置。
+- 旧版 Agent 投递规则可以随现有配置继续读取。消息连接器升级只迁移该连接器的存放位置，旧规则可另行按[自动化投递说明](automation-agent-delivery.md)更新。
 
 一个角色目录通常包含：
 

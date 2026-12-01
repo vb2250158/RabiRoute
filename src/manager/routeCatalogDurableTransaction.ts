@@ -194,19 +194,19 @@ function operationSpecificDirectories(input: RouteCatalogTransactionInput): stri
   return [];
 }
 
-function capturePendingJournal(input: RouteCatalogTransactionInput, operationDigest: string): PendingJournal {
-  const fullConfigSet = ["replace", "upsert", "remove", "migrate_role_connection"].includes(input.operation.kind);
-  const targets = new Set<string>(operationSpecificTargets(input).map(target => path.resolve(target)));
+function capturePendingJournal(input: RouteCatalogTransactionInput, operationDigest: string, preparedTargets?: readonly string[]): PendingJournal {
+  const fullConfigSet = ["replace", "upsert", "remove"].includes(input.operation.kind);
+  const targets = new Set<string>((preparedTargets ?? operationSpecificTargets(input)).map(target => path.resolve(target)));
   if (fullConfigSet) {
     for (const target of existingRouteConfigFiles(input.routeRoot)) targets.add(path.resolve(target));
     for (const target of existingRoleConnectionFiles(input.rolesRoot)) targets.add(path.resolve(target));
     for (const target of existingPersonaConfigFiles(input.rolesRoot)) targets.add(path.resolve(target));
   }
-  const directoryTargets = new Set<string>([
+  const directoryTargets = new Set<string>((preparedTargets ? [] : [
     ...existingImmediateDirectories(input.routeRoot),
     ...existingImmediateDirectories(input.rolesRoot),
     ...operationSpecificDirectories(input)
-  ].map(target => path.resolve(target)));
+  ]).map(target => path.resolve(target)));
   const directories = [...directoryTargets]
     .sort((left, right) => left.localeCompare(right))
     .map(target => Object.freeze({ target, existed: fs.existsSync(target) }));
@@ -286,8 +286,8 @@ function restorePendingJournal(journal: PendingJournal): void {
   const existingBefore = new Set(journal.directories.filter(item => item.existed).map(item => path.resolve(item.target)));
   const directoriesNow = new Set([
     ...journal.directories.filter(item => !item.existed).map(item => path.resolve(item.target)),
-    ...existingImmediateDirectories(journal.routeRoot),
-    ...existingImmediateDirectories(journal.rolesRoot)
+    ...(journal.fullRouteConfigSet ? existingImmediateDirectories(journal.routeRoot) : []),
+    ...(journal.fullPersonaConfigSet ? existingImmediateDirectories(journal.rolesRoot) : [])
   ]);
   for (const directory of [...directoriesNow].sort((left, right) =>
     right.length - left.length || right.localeCompare(left)
@@ -370,7 +370,7 @@ export function executeDurableRouteCatalogMutation(
   input: RouteCatalogTransactionInput,
   hooks: Readonly<{
     capture(): RouteCatalogSnapshot;
-    prepare(current: RouteCatalogSnapshot): void;
+    prepare(current: RouteCatalogSnapshot): readonly string[] | void;
     mutate(current: RouteCatalogSnapshot): void;
   }>
 ): RouteCatalogSnapshot {
@@ -381,8 +381,8 @@ export function executeDurableRouteCatalogMutation(
     return hooks.capture();
   }
   const current = hooks.capture();
-  hooks.prepare(current);
-  const pending = capturePendingJournal(input, operationDigest);
+  const preparedTargets = hooks.prepare(current);
+  const pending = capturePendingJournal(input, operationDigest, preparedTargets ?? undefined);
   const pendingFile = pendingPath(input.routeRoot, input.operationId);
   writeJson(pendingFile, pending);
   let committed = false;

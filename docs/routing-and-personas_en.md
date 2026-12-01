@@ -18,6 +18,8 @@ Open **Role configuration → Message connectors** and add message endpoints or 
 
 The Manager can still read legacy `data/route/<configName>/adapterConfig.json` files. Confirm eligible role connectors in the WebGUI's Data upgrade dialog. The Manager moves the settings into the role directory and applies them online without a Host restart. The migration preserves the runtime ID, session bindings, and original log directory. If a role has multiple legacy routes, review their connections and session bindings before consolidating them.
 
+Existing Agent delivery rules remain readable during the upgrade. The connector upgrade changes where its settings are stored. See [Automation Agent delivery](automation-agent-delivery_en.md) for updating rules separately.
+
 ## Role-owned data
 
 `data/roles/<RoleId>/` owns reusable role semantics:

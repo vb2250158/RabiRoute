@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import type { DataUpgradeItem } from "../shared/dataUpgradeContract.js";
 import { adapterConfigPath, roleConnectionConfigPath, roleFilePath } from "../shared/routePaths.js";
 import { sanitizeConfigName, sanitizeRoleId } from "../shared/routeIdentity.js";
+import { atomicWriteFileSync } from "../shared/filePersistence.js";
 import { readCommittedReceipt } from "./routeCatalogDurableTransaction.js";
 
 export type RoleConnectionUpgradeRoots = { rootDir: string; routeRoot: string; rolesRoot: string };
@@ -43,7 +44,7 @@ function connectionCandidates({ routeRoot, rolesRoot }: RoleConnectionUpgradeRoo
       inputFingerprint: createHash("sha256").update(runtimeId).update("\0").update(bytes).digest("hex"),
       recordCount: 1, bytes: bytes.length, state: "pending"
     };
-    return [{ item, runtimeId }];
+    return [{ item, runtimeId, bytes }];
   });
 }
 
@@ -59,8 +60,27 @@ export function roleConnectionUpgradeCommitted(routeRoot: string, operationId: s
   return Boolean(readCommittedReceipt({ routeRoot, operationId: roleConnectionTransactionId(operationId, itemId) }));
 }
 
-export function confirmedLegacyConnectionId(roots: RoleConnectionUpgradeRoots, roleId: string, inputFingerprint: string): string {
+export function prepareRoleConnectionMove(roots: RoleConnectionUpgradeRoots, roleId: string, inputFingerprint: string) {
   const candidate = connectionCandidates(roots).find(entry => entry.item.id === `role-connection:${roleId}`);
   if (!candidate || candidate.item.inputFingerprint !== inputFingerprint) throw new Error("Role connection source changed after confirmation.");
-  return candidate.runtimeId;
+  const { runtimeId, bytes } = candidate;
+  const legacyFile = adapterConfigPath(roots.routeRoot, runtimeId);
+  const connectionFile = roleConnectionConfigPath(roots.rolesRoot, roleId);
+  const {
+    id: _id, configName: _configName, runtimeId: _runtimeId, roleConnection: _roleConnection,
+    agentRoleId: _agentRoleId, agentRoleDeviceId: _agentRoleDeviceId, ...settings
+  } = JSON.parse(bytes.toString("utf8")) as Record<string, unknown>;
+  return {
+    runtimeId,
+    files: [legacyFile, connectionFile],
+    move() {
+      // The connector schema changes ownership only. Keep persisted settings so
+      // older rules and unrelated defaults are not revalidated or rewritten.
+      atomicWriteFileSync(connectionFile, JSON.stringify({
+        ...(runtimeId !== sanitizeConfigName(roleId) ? { runtimeId } : {}),
+        ...settings
+      }, null, 2));
+      fs.unlinkSync(legacyFile);
+    }
+  };
 }

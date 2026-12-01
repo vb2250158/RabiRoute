@@ -64,6 +64,17 @@ test("online confirmation migrates the role through its active catalog and defer
   fs.writeFileSync(legacyFile, JSON.stringify(config));
   fs.writeFileSync(path.join(legacyDir, "history.log"), "original history");
   fs.writeFileSync(path.join(roleDir, "persona.md"), "# Example");
+  const legacyPersonaFile = path.join(roleDir, "personaConfig.json");
+  const legacyPersona = JSON.stringify({
+    automationRules: [{ id: "legacy", trigger: { type: "message", routeKinds: ["private"] },
+      action: { type: "deliver_agent", template: "keep" } }]
+  });
+  fs.writeFileSync(legacyPersonaFile, legacyPersona);
+  const otherDir = path.join(routeRoot, "other");
+  fs.mkdirSync(otherDir, { recursive: true });
+  const otherFile = path.join(otherDir, "adapterConfig.json");
+  const otherConfig = '{ "gatewayPort": 23004, "messageAdapters": ["speech"] }\n';
+  fs.writeFileSync(otherFile, otherConfig);
   const profile = path.join(options.layout.packageRoot, "dist", "plugins", "profiles", "desktop.json");
   fs.mkdirSync(path.dirname(profile), { recursive: true });
   fs.writeFileSync(profile, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [] }));
@@ -74,7 +85,8 @@ test("online confirmation migrates the role through its active catalog and defer
   const input = { rootDir: options.layout.stateRoot, routeRoot, rolesRoot: options.rolesRoot, managerPort: 31337, readOnly: false };
   let installed = executeRouteCatalogTransaction({ ...input, requestId: "fixture", attemptToken: "fixture",
     operationId: "fixture", operation: { kind: "capture" } });
-  const original = installed.gateways[0]!;
+  const original = installed.gateways.find(gateway => gateway.id === "legacy")!;
+  assert.ok(original.automationRules?.some(rule => rule.id === "legacy"));
   let releaseMigration!: () => void;
   const allowMigration = new Promise<void>(resolve => { releaseMigration = resolve; });
   let restarts = 0;
@@ -102,10 +114,13 @@ test("online confirmation migrates the role through its active catalog and defer
   response.emit("finish");
   releaseMigration();
   assert.equal(await completed, "succeeded", JSON.stringify(service.snapshot()));
-  const migrated = installed.gateways[0]!;
+  const migrated = installed.gateways.find(gateway => gateway.id === original.id)!;
   assert.equal(migrated.id, original.id);
   assert.equal(migrated.roleConnection, true);
   assert.equal(migrated.codexThreadId, config.codexThreadId);
+  assert.deepEqual(migrated, { ...original, roleConnection: true });
+  assert.equal(fs.readFileSync(legacyPersonaFile, "utf8"), legacyPersona);
+  assert.equal(fs.readFileSync(otherFile, "utf8"), otherConfig);
   assert.equal(fs.readFileSync(path.join(legacyDir, "history.log"), "utf8"), "original history");
   assert.equal(fs.existsSync(legacyFile), false);
   assert.equal(fs.existsSync(path.join(roleDir, "connections.json")), true);
