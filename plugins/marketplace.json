@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "plugins": [
+    {
+      "pluginId": "example.manager.echo",
+      "version": "1.0.0",
+      "name": "Manager Echo",
+      "description": "Open the Echo page to check a Manager plugin connection.",
+      "repository": "https://github.com/vb2250158/RabiRoute/tree/main/examples/plugin-bundles/manager-echo",
+      "archive": "https://raw.githubusercontent.com/vb2250158/RabiRoute/main/examples/plugin-bundles/manager-echo-1.0.0.zip",
+      "sha256": "e790aa417cd2b91f61f9329213254c46299f0ecf539191323acb339911944911"
+    }
+  ]
+}

@@ -91,7 +91,7 @@ test("toggle uses the original instance ID and profile revision without replacin
 function pageFixture() {
   const source = fs.readFileSync(new URL("../src/pages/PluginsPage.vue", import.meta.url), "utf8");
   const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)![1].replace(/^import .*;\r?\n/gm, "");
-  const code = ts.transpileModule(script + "\nreturn { refresh, togglePlugin, selectPlugin, selectVersion, versionChoice, restorableInstances, plugins, selected, query, visiblePlugins, error, loading, saving, rowErrors, importDirectory, installPackage, uninstallPlugin, packages, sourceDirectory, packageError, packageNotice, installing, importing };", { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
+  const code = ts.transpileModule(script + "\nreturn { refresh, togglePlugin, selectPlugin, selectVersion, versionChoice, removedInstances, plugins, selected, query, visiblePlugins, error, loading, saving, rowErrors, installPackage, uninstallPlugin, packages, packageError, packageNotice, installing };", { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   let fail = false, fetches = 0, unmount = () => {}, enabled = true, revision = "revision-1", catalogRefreshes = 0;
   const updates: Array<{ instanceId: string; expectedRevision: string; value: boolean | { version: string } }> = [];
   let configuredVersion: string | undefined;
@@ -107,7 +107,7 @@ function pageFixture() {
     return parsePluginInstances({ ...value, data: { ...value.data, removedInstances: lifecycle.removed } });
   };
   const state = vm.runInNewContext(`(function(){${code}})()`, {
-    watch: () => {}, crypto: { randomUUID: () => "synthetic-install-id" },
+    watch: () => {}, browserUuid: () => "synthetic-install-id",
     ref: (value: unknown) => ({ value }), computed: (getter: () => unknown) => ({ get value() { return getter(); } }),
     useI18n: () => ({ t: (value: string) => value }), useRoute: () => route,
     useRouter: () => ({ push: (to: { query: Record<string, string> }) => { route.query = to.query; } }),
@@ -170,10 +170,10 @@ test("plugin details switch the selected instance and restore uses the exact ret
   assert.equal((f.updates[0]?.value as { version: string }).version, pack.version);
   assert.equal(f.state.selected.value.manifest.version, pack.version);
   assert.equal(f.state.selected.value.runningVersion, "1.2.0", "a saved selection does not claim adoption");
-  const [{ instance }] = f.state.restorableInstances.value;
+  const [instance] = f.state.removedInstances.value;
   await f.state.installPackage(pack, instance.instanceId);
   assert.equal(f.lifecycle.installs[0]?.instanceId, "plugin:original");
-  assert.equal(f.state.restorableInstances.value.length, 0);
+  assert.equal(f.state.removedInstances.value.length, 0);
 });
 
 test("page confirms a toggle through independent owner readback and keeps errors local on failure", async () => {
@@ -236,10 +236,8 @@ test("package import and instance install or uninstall use exact original endpoi
   } finally { globalThis.fetch = original; }
 });
 
-test("actual page lifecycle imports a directory and preserves stable installed identity through uncertain readback", async () => {
+test("actual page lifecycle preserves stable installed identity through uncertain readback", async () => {
   const f = pageFixture(); await f.state.refresh();
-  f.state.sourceDirectory.value = " C:/fixture/runtime-plugin "; await f.state.importDirectory();
-  assert.deepEqual(f.lifecycle.imports, ["C:/fixture/runtime-plugin"]); assert.equal(f.state.sourceDirectory.value, "");
   f.lifecycle.uncertainInstall = true;
   await f.state.installPackage({ pluginId: "io.test.theme", version: "0.1.1", source: "local", instanceIds: [], manifest: { hosts: [] } });
   assert.equal(f.lifecycle.installs.length, 1); assert.equal(f.lifecycle.installs[0]!.instanceId, "plugin:synthetic-install-id");

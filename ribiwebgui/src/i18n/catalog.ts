@@ -1,6 +1,12 @@
 import { pluginTranslation } from "./translationRegistry";
 
 export const englishCatalog: Record<string, string> = {
+  "发布包与市场索引不匹配": "Release does not match the index",
+  "开源索引读取失败": "Open-source index unavailable",
+  "源码仓库": "Source repository",
+  "已是最新版": "Up to date",
+  "更新": "Update",
+  "插件市场": "Plugin market",
   "上次读取": "Last loaded",
   "手机：录像接收器启动": "Phone: recording receiver startup",
   "0 表示自动分配；启动后从运行状态读取实际地址": "0 allocates an available port; read the actual address from runtime status after startup.",

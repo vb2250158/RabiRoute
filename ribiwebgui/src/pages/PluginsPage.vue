@@ -3,7 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "../i18n/index";
 import { userFacingError } from "../userFacingError";
-import { filterManagedPlugins, pluginDisplayName, readPluginManagementCatalog, updateManagedPlugin, readAvailablePluginPackages, importPluginPackage, inspectPluginPackageUrl, importPluginPackageUrl, installManagedPlugin, uninstallManagedPlugin, type AvailablePluginPackage, type RemoteArchiveInspection, type ManagedPlugin, type RemovedPluginInstance } from "../pluginManagementClient";
+import { filterManagedPlugins, pluginDisplayName, readPluginManagementCatalog, updateManagedPlugin, readAvailablePluginPackages, inspectPluginPackageUrl, importPluginPackageUrl, installManagedPlugin, uninstallManagedPlugin, type AvailablePluginPackage, type ManagedPlugin, type RemovedPluginInstance } from "../pluginManagementClient";
+import { browserUuid } from "../browserUuid";
+import { readMarketIndex, marketRows, type MarketPackage } from "../pluginMarket";
 import { pluginCatalogStore } from "../pluginCatalogStore";
 import { refreshWebPluginCatalog } from "../pluginModuleBootstrap";
 
@@ -16,18 +18,27 @@ const removedInstances = ref<readonly RemovedPluginInstance[]>([]);
 const versionChoice = ref("");
 const packageError = ref("");
 const packageNotice = ref("");
-const sourceDirectory = ref("");
-const importing = ref(false);
-const urlDialog = ref(false);
-const packageUrl = ref("");
-const packageSubdirectory = ref("");
-const inspectingUrl = ref(false);
-const installingUrl = ref(false);
-const urlError = ref("");
-const inspectedArchive = ref<RemoteArchiveInspection | null>(null);
-const selectedPackagePath = ref("");
-const inspectedPackage = computed(() =>
-  inspectedArchive.value?.packages.find(entry => entry.packagePath === selectedPackagePath.value) ?? null);
+const tab = ref("installed");
+const marketQuery = ref("");
+const onlinePackages = ref<MarketPackage[]>([]);
+const marketLoading = ref(false);
+const marketError = ref("");
+const marketBusy = ref(new Set<string>());
+const market = computed(() => marketRows([...packages.value, ...onlinePackages.value], plugins.value));
+const visibleMarket = computed(() => {
+  const term = (marketQuery.value || "").trim().toLocaleLowerCase();
+  return market.value.filter(({ pack }) => [pack.pluginId, t(pack.manifest.displayName || ""), t(pack.manifest.description || "")]
+    .some(value => value.toLocaleLowerCase().includes(term)));
+});
+async function loadMarket() {
+  if (marketLoading.value) return;
+  marketLoading.value = true;
+  marketError.value = "";
+  try { onlinePackages.value = await readMarketIndex(); }
+  catch (cause) { marketError.value = userFacingError(cause); }
+  finally { marketLoading.value = false; }
+}
+watch(tab, value => { if (value === "market") void loadMarket(); });
 const installing = ref(new Set<string>());
 const query = ref("");
 const status = ref("all");
@@ -48,13 +59,6 @@ const otherVersions = computed(() => {
   if (!plugin) return [];
   return packages.value.filter(pack => pack.pluginId === plugin.pluginId
     && (pack.version !== plugin.manifest.version || plugin.error && pack.version !== plugin.runningVersion)).map(pack => pack.version);
-});
-const restorableInstances = computed(() => {
-  const available = new Map(packages.value.map(pack => [packageKey(pack), pack]));
-  return removedInstances.value.flatMap(instance => {
-    const pack = available.get(packageKey(instance));
-    return pack ? [{ instance, pack }] : [];
-  });
 });
 const visiblePlugins = computed(() => filterManagedPlugins(plugins.value, query.value || "", status.value));
 const activeCount = computed(() => plugins.value.filter(plugin => plugin.status === "active").length);
@@ -145,59 +149,35 @@ async function refreshResources(): Promise<void> {
   try { packages.value = await readAvailablePluginPackages(); } catch (cause) { packageError.value = userFacingError(cause); }
   void refreshWebPluginCatalog(true);
 }
-async function importDirectory(): Promise<void> {
-  if (importing.value || !sourceDirectory.value.trim()) return;
-  importing.value = true; packageError.value = ""; packageNotice.value = "";
+async function applyMarketPackage(pack: MarketPackage): Promise<void> {
+  if (marketBusy.value.has(pack.pluginId)) return;
+  marketBusy.value = new Set([...marketBusy.value, pack.pluginId]);
+  packageError.value = ""; packageNotice.value = "";
   try {
-    const result = await importPluginPackage(sourceDirectory.value.trim());
-    if (!live) return;
-    packages.value = result; sourceDirectory.value = ""; packageNotice.value = t("插件包已导入，可在下方安装。");
-  } catch (cause) { if (live) { packageError.value = userFacingError(cause); try { packages.value = await readAvailablePluginPackages(); } catch { /* Preserve the original import result. */ } } }
-  finally { importing.value = false; }
-}
-function openUrlDialog(): void {
-  urlDialog.value = true; packageUrl.value = ""; packageSubdirectory.value = "";
-  inspectedArchive.value = null; selectedPackagePath.value = ""; urlError.value = "";
-}
-async function inspectUrlPackage(): Promise<void> {
-  const url = packageUrl.value.trim();
-  if (inspectingUrl.value || installingUrl.value || !url) return;
-  inspectingUrl.value = true; urlError.value = ""; inspectedArchive.value = null; selectedPackagePath.value = "";
-  try {
-    const inspection = await inspectPluginPackageUrl(url, packageSubdirectory.value);
-    inspectedArchive.value = inspection;
-    const preferred = inspection.packages.find(entry => entry.runnable) ?? inspection.packages[0];
-    selectedPackagePath.value = preferred?.packagePath ?? "";
-  } catch (cause) {
-    urlError.value = userFacingError(cause);
-  } finally { inspectingUrl.value = false; }
-}
-async function installUrlPackage(): Promise<void> {
-  const inspection = inspectedArchive.value;
-  const chosen = inspectedPackage.value;
-  if (!inspection || !chosen || installingUrl.value) return;
-  if (!chosen.runnable) { urlError.value = t("这个目录是插件源码，缺少构建产物，不能直接安装。"); return; }
-  installingUrl.value = true; urlError.value = ""; packageError.value = ""; packageNotice.value = "";
-  try {
-    const result = await importPluginPackageUrl(inspection.sourceUrl, inspection.archiveSha256, chosen.packagePath);
-    packages.value = result;
-    urlDialog.value = false;
-    packageNotice.value = t("插件包已下载并导入，可在下方安装。");
-    void refreshWebPluginCatalog(true);
-  } catch (cause) {
-    urlError.value = userFacingError(cause);
-  } finally { installingUrl.value = false; }
-}
-function formatBytes(bytes: number): string {
-  if (!bytes) return "";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1048576).toFixed(1)} MB`;
+    if (pack.release) {
+      const archive = await inspectPluginPackageUrl(pack.release.archive);
+      const entry = archive.packages.find(item => item.id === pack.pluginId && item.version === pack.version && item.runnable);
+      if (!entry || archive.archiveSha256 !== pack.release.sha256) throw new Error(t("发布包与市场索引不匹配"));
+      packages.value = await importPluginPackageUrl(pack.release.archive, pack.release.sha256, entry.packagePath);
+      if (!packages.value.some(item => item.pluginId === pack.pluginId && item.version === pack.version)) throw new Error(t("发布包与市场索引不匹配"));
+    }
+    const row = marketRows([pack], plugins.value)[0];
+    if (row.action === "install") {
+      const original = removedInstances.value.find(item => item.pluginId === pack.pluginId);
+      await installPackage(pack, original?.instanceId);
+    } else {
+      for (const instance of row.outdated) {
+        await togglePlugin(instance, { version: pack.version });
+        if (rowErrors.value[instance.instanceId]) throw new Error(rowErrors.value[instance.instanceId]);
+      }
+    }
+  } catch (cause) { packageError.value = userFacingError(cause); }
+  finally { marketBusy.value = new Set([...marketBusy.value].filter(id => id !== pack.pluginId)); }
 }
 async function installPackage(plugin: AvailablePluginPackage, originalInstanceId?: string): Promise<void> {
   const key = originalInstanceId ?? packageKey(plugin);
   if (installing.value.has(key)) return;
-  const instanceId = originalInstanceId ?? `plugin:${crypto.randomUUID()}`;
+  const instanceId = originalInstanceId ?? `plugin:${browserUuid()}`;
   installing.value = new Set([...installing.value, key]); packageError.value = ""; packageNotice.value = "";
   saveQueue = saveQueue.then(async () => {
     if (!live) return;
@@ -257,9 +237,9 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
       <div>
         <v-btn v-if="selected" variant="text" size="small" prepend-icon="mdi-chevron-left" class="plugins-back" @click="selectPlugin()">{{ t("返回插件") }}</v-btn>
         <h1 v-else class="page-title">{{ t("插件") }}</h1>
-        <p v-if="!selected" class="page-subtitle">{{ t("查看插件的运行状态、能力和版本。") }}</p>
+        <v-tabs v-if="!selected" v-model="tab" color="primary"><v-tab value="installed">{{ t("已安装") }}</v-tab><v-tab value="market">{{ t("插件市场") }}</v-tab></v-tabs>
       </div>
-      <v-btn variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="refresh">{{ t("刷新") }}</v-btn>
+      <v-btn variant="text" prepend-icon="mdi-refresh" :loading="loading" @click="refresh(); if (tab === 'market') loadMarket()">{{ t("刷新") }}</v-btn>
     </header>
 
     <v-alert v-if="error" type="error" variant="tonal" class="mb-5" role="alert">{{ error }}</v-alert>
@@ -282,7 +262,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
       </v-alert>
       <section class="plugin-detail-section">
         <form v-if="selected.installed && otherVersions.length" class="plugin-import" @submit.prevent="selectVersion(selected)">
-          <v-select v-model="versionChoice" :items="otherVersions" :label="t('已导入版本')" variant="outlined" density="compact" hide-details />
+          <v-autocomplete v-model="versionChoice" :items="otherVersions" :label="t('已导入版本')" variant="outlined" density="compact" hide-details />
           <v-btn type="submit" variant="tonal" :loading="saving.has(selected.instanceId)" :disabled="!versionChoice || saving.has(selected.instanceId)">{{ t("切换版本") }}</v-btn>
         </form>
         <v-btn v-if="selected.installed" variant="outlined" color="error" :loading="saving.has(selected.instanceId)" :disabled="saving.has(selected.instanceId)" @click="uninstallPlugin(selected)">{{ t("卸载插件") }}</v-btn>
@@ -309,11 +289,11 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
       </section>
     </template>
 
-    <template v-else-if="loaded">
+    <template v-else-if="loaded && tab === 'installed'">
       <div class="plugin-list-heading"><h2>{{ t("插件实例") }}</h2><span class="text-medium-emphasis">{{ plugins.length }} · {{ t("运行中") }} {{ activeCount }}</span></div>
       <div class="plugin-filters">
         <v-text-field v-model="query" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable @click:clear="query = ''" />
-        <v-select v-model="status" :items="statusOptions" :label="t('运行状态')" variant="outlined" density="compact" hide-details class="plugin-status-filter" />
+        <v-autocomplete v-model="status" :items="statusOptions" :label="t('运行状态')" variant="outlined" density="compact" hide-details class="plugin-status-filter" />
       </div>
       <ul class="plugin-list">
         <li v-for="plugin in visiblePlugins" :key="plugin.instanceId" class="plugin-list-row" :class="{ 'plugin-row-has-error': rowErrors[plugin.instanceId] || plugin.error }">
@@ -329,95 +309,31 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     </template>
     <v-alert v-if="packageNotice" type="success" variant="tonal" class="mt-4" role="status">{{ packageNotice }}</v-alert>
     <v-alert v-if="packageError" type="error" variant="tonal" class="mt-4" role="alert">{{ packageError }}</v-alert>
-    <section v-if="!selected" class="plugin-packages" aria-labelledby="plugin-packages-heading">
-      <h2 id="plugin-packages-heading">{{ t("安装插件") }}</h2>
-      <p class="section-note">{{ t("导入这台电脑上的插件运行包目录，或选择已有插件包安装。") }}</p>
-      <form class="plugin-import" @submit.prevent="importDirectory">
-        <v-text-field v-model="sourceDirectory" :label="t('本机插件包目录')" variant="outlined" density="compact" hide-details />
-        <v-btn type="submit" variant="tonal" :loading="importing" :disabled="importing || !sourceDirectory.trim()">{{ t("导入目录") }}</v-btn>
-      </form>
-      <v-btn variant="text" prepend-icon="mdi-link-variant" class="plugin-url-button" @click="openUrlDialog">{{ t("从 URL 安装") }}</v-btn>
-      <template v-if="restorableInstances.length">
-        <h3>{{ t("已卸载实例") }}</h3>
-        <ul class="plugin-list">
-          <li v-for="{ instance, pack } in restorableInstances" :key="instance.instanceId" class="plugin-list-row">
-            <span class="plugin-icon"><v-icon :icon="pack.manifest.icon || 'mdi-puzzle-outline'" /></span>
-            <span class="plugin-row-copy"><strong>{{ t(pack.manifest.displayName || pack.pluginId) }}</strong><span class="plugin-identifier">{{ instance.instanceId }} · v{{ instance.version }}</span></span>
-            <v-btn variant="tonal" class="plugin-install-button" :loading="installing.has(instance.instanceId)" :disabled="installing.has(instance.instanceId)" @click="installPackage(pack, instance.instanceId)">{{ t("恢复实例") }}</v-btn>
-          </li>
-        </ul>
-      </template>
+    <section v-if="!selected && loaded && tab === 'market'" :aria-label="t('插件市场')">
+      <v-text-field v-model="marketQuery" :label="t('搜索插件')" prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details clearable class="mb-4" />
+      <v-progress-linear v-if="marketLoading" indeterminate :aria-label="t('正在读取插件')" />
+      <v-alert v-if="marketError" type="warning" variant="tonal" class="mb-4">{{ t("开源索引读取失败") }} · {{ marketError }}</v-alert>
       <ul class="plugin-list">
-        <li v-for="plugin in packages" :key="packageKey(plugin)" class="plugin-list-row">
-          <span class="plugin-icon"><v-icon :icon="plugin.manifest.icon || 'mdi-puzzle-outline'" /></span>
-          <span class="plugin-row-copy"><strong>{{ t(plugin.manifest.displayName || plugin.pluginId) }}</strong><span class="plugin-description">{{ t(plugin.manifest.description || '') }}</span><span class="plugin-identifier">{{ plugin.pluginId }} · v{{ plugin.version }}</span></span>
-          <v-btn variant="tonal" class="plugin-install-button" :loading="installing.has(packageKey(plugin))" :disabled="installing.has(packageKey(plugin))" @click="installPackage(plugin)">{{ t(plugin.instanceIds.length ? '添加实例' : '安装') }}</v-btn>
+        <li v-for="{ pack, action } in visibleMarket" :key="pack.pluginId" class="plugin-list-row">
+          <div class="market-heading"><span class="plugin-icon"><v-icon :icon="pack.manifest.icon || 'mdi-puzzle-outline'" /></span>
+            <span class="plugin-row-copy"><strong class="plugin-name">{{ t(pack.manifest.displayName || pack.pluginId) }}</strong>
+              <span class="plugin-identifier">{{ pack.pluginId }}</span></span></div>
+          <p v-if="pack.manifest.description" class="plugin-description">{{ t(pack.manifest.description) }}</p>
+          <a v-if="pack.release" :href="pack.release.repository" target="_blank" rel="noopener noreferrer">{{ t("源码仓库") }}</a>
+          <div class="market-footer"><span class="plugin-version">v{{ pack.version }}</span>
+            <v-btn v-if="action" variant="tonal" color="primary" size="small" :disabled="marketBusy.has(pack.pluginId) || !!error" :loading="marketBusy.has(pack.pluginId)" @click="applyMarketPackage(pack)">{{ t(action === 'install' ? '安装' : '更新') }}</v-btn>
+            <span v-else class="plugin-description">{{ t("已是最新版") }}</span>
+          </div>
         </li>
       </ul>
+      <p v-if="!visibleMarket.length && !marketLoading" class="plugin-empty">{{ t("没有匹配的插件") }}</p>
     </section>
-    <v-dialog v-model="urlDialog" max-width="620">
-      <v-card>
-        <v-card-title>{{ t("从 URL 安装插件") }}</v-card-title>
-        <v-card-text>
-          <p class="section-note">{{ t("粘贴插件包归档的 https 地址（.zip 或 .tar.gz）。仓库里插件在子目录时，填上子目录再查找。") }}</p>
-          <v-text-field v-model="packageUrl" :label="t('插件包地址')" variant="outlined" density="compact" hide-details
-            placeholder="https://github.com/user/repo/releases/download/v1.0.0/plugin.zip"
-            :disabled="installingUrl" @keyup.enter="inspectUrlPackage" />
-          <v-text-field v-model="packageSubdirectory" :label="t('子目录（可选）')" variant="outlined" density="compact" hide-details class="mt-3"
-            :placeholder="t('例如 src/plugins/io.rabiroute.manager.video')"
-            :disabled="installingUrl" @keyup.enter="inspectUrlPackage" />
-          <v-alert v-if="urlError" type="error" variant="tonal" density="compact" class="mt-3" role="alert">{{ urlError }}</v-alert>
-          <div v-if="inspectedArchive" class="url-preview">
-            <p class="plugin-identifier">{{ formatBytes(inspectedArchive.archiveBytes) }} · {{ t("归档校验值") }}：{{ inspectedArchive.archiveSha256.slice(0, 16) }}…</p>
-            <p v-if="inspectedArchive.packages.length > 1" class="section-note">{{ t("归档里有多个插件，选一个安装。") }}</p>
-            <label v-for="entry in inspectedArchive.packages" :key="entry.packagePath" class="url-package-row"
-              :class="{ 'is-selected': entry.packagePath === selectedPackagePath, 'is-disabled': !entry.runnable }">
-              <input type="radio" :value="entry.packagePath" v-model="selectedPackagePath" :disabled="!entry.runnable || installingUrl" />
-              <span class="url-package-copy">
-                <strong>{{ entry.manifest.displayName || entry.manifest.name || entry.id }}</strong>
-                <span class="plugin-identifier">{{ entry.id }} · v{{ entry.version }}<template v-if="entry.packagePath"> · {{ entry.packagePath }}</template></span>
-                <span v-if="!entry.runnable" class="url-package-warning">{{ t("源码目录，缺少构建产物（例如 web/client.mjs），不能直接安装。") }}</span>
-              </span>
-            </label>
-            <div v-if="inspectedPackage && inspectedPackage.runnable" class="url-package-detail">
-              <p v-if="inspectedPackage.manifest.description" class="plugin-description">{{ inspectedPackage.manifest.description }}</p>
-              <div v-if="inspectedPackage.manifest.capabilities?.length" class="url-capabilities">
-                <span class="url-capabilities-label">{{ t("提供的能力") }}</span>
-                <v-chip v-for="capability in inspectedPackage.manifest.capabilities" :key="capability" size="x-small" variant="outlined">{{ capability }}</v-chip>
-              </div>
-            </div>
-          </div>
-        </v-card-text>
-        <v-card-actions>
-          <v-spacer />
-          <v-btn variant="text" :disabled="installingUrl" @click="urlDialog = false">{{ t("取消") }}</v-btn>
-          <v-btn v-if="!inspectedArchive" variant="tonal" :loading="inspectingUrl" :disabled="inspectingUrl || !packageUrl.trim()" @click="inspectUrlPackage">{{ t("查找") }}</v-btn>
-          <v-btn v-else variant="flat" color="primary" :loading="installingUrl" :disabled="installingUrl || !inspectedPackage || !inspectedPackage.runnable" @click="installUrlPackage">{{ t("确认安装") }}</v-btn>
-        </v-card-actions>
-      </v-card>
-    </v-dialog>
   </div>
 </template>
 
 <style scoped>
-.plugin-packages { margin-top: 36px; }
-.plugin-packages h2 { font-size: 1rem; }
-.plugin-import { display: flex; align-items: center; gap: 12px; margin-block: 16px; }
-.plugin-install-button { margin-inline-start: auto; flex-shrink: 0; }
-.plugin-url-button { margin-inline-start: -8px; margin-bottom: 8px; }
-.url-preview { margin-top: 16px; padding: 14px; border: 1px solid rgba(var(--v-theme-on-surface), .12); border-radius: 10px; max-height: 46vh; overflow-y: auto; }
-.url-package-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer; }
-.url-package-row:hover { background: rgba(var(--v-theme-on-surface), .05); }
-.url-package-row.is-selected { background: rgba(var(--v-theme-primary), .1); }
-.url-package-row.is-disabled { cursor: not-allowed; opacity: .6; }
-.url-package-copy { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.url-package-warning { font-size: .78rem; color: rgb(var(--v-theme-error)); }
-.url-package-detail { margin-top: 10px; padding-top: 10px; border-top: 1px solid rgba(var(--v-theme-on-surface), .1); }
-.url-preview-title { display: flex; align-items: center; gap: 10px; }
-.url-capabilities { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
-.url-capabilities-label { font-size: .8rem; opacity: .7; margin-inline-end: 4px; }
-.url-digest { font-size: .78rem; opacity: .6; margin-top: 10px; }
-.plugins-page { max-width: 1140px; margin-inline: auto; }
+.plugin-import { display:flex; align-items:center; gap:12px; margin-block:16px; }
+.plugins-page { max-width: 1480px; container-type: inline-size; margin-inline: auto; }
 .plugins-toolbar, .plugin-list-heading, .plugin-name-line { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .plugins-toolbar { margin-bottom: 28px; min-height: 64px; }
 .plugins-back { margin-inline-start: -12px; }
@@ -425,10 +341,14 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
 .plugin-list-heading h2, .plugin-detail-section h2 { font-size: 1rem; font-weight: 600; }
 .plugin-filters { display: flex; gap: 12px; margin-bottom: 14px; }
 .plugin-status-filter { max-width: 190px; }
-.plugin-list { padding: 0; list-style: none; }
-.plugin-list-row { display: flex; align-items: center; gap: 18px; padding-block: 18px; border-bottom: 1px solid rgba(var(--v-theme-on-surface), .1); }
-.plugin-row-has-error { flex-wrap: wrap; }
-.plugin-row-error { flex-basis: 100%; font-size: .85rem; }
+.plugin-list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding: 0; list-style: none; }
+.plugin-list-row { display: flex; flex-direction: column; gap: 14px; padding: 18px; border: 1px solid rgba(var(--v-theme-on-surface), .14); border-radius: 12px; background: rgb(var(--v-theme-surface)); }
+.market-heading, .market-footer { display: flex; align-items: center; gap: 12px; }
+.market-footer, .plugin-list-row .plugin-row-state { margin-top: auto; justify-content: space-between; flex-wrap: wrap; }
+.plugin-list-row .v-switch { flex: 0 0 auto; }
+@container (max-width: 860px) { .plugin-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 560px) { .plugin-list { grid-template-columns: minmax(0, 1fr); } }
+.plugin-row-error { overflow-wrap: anywhere; font-size: .85rem; }
 .plugin-open { display: flex; flex: 1; align-items: center; gap: 16px; text-align: start; min-width: 0; border-radius: 8px; padding: 6px; margin: -6px; }
 .plugin-open:hover { background: rgba(var(--v-theme-on-surface), .035); }
 .plugin-open:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: 3px; }
@@ -457,8 +377,8 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
   .plugin-import { flex-direction: column; align-items: stretch; }
   .plugin-filters { flex-direction: column; }
   .plugin-status-filter { max-width: none; }
-  .plugin-list-row { align-items: flex-start; gap: 8px; }
-  .plugin-row-state { flex-direction: column; align-items: flex-end; gap: 6px; }
+
+
   .plugin-detail-header { flex-wrap: wrap; gap: 12px; }
   .plugin-detail-title { flex-basis: calc(100% - 80px); }
 }
