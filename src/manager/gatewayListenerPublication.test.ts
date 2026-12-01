@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { listenForFixtureFetch } from "./nativeHttpTestClient.js";
 import http from "node:http";
 import { createGatewayListenerPublicationHost } from "./gatewayListenerPublication.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
@@ -16,23 +17,23 @@ const childCode = `
   import http from 'node:http';
   import {createInterface} from 'node:readline';
   import {getGatewayListenerRuntime,GATEWAY_LISTENER_PUBLICATION_PREFIX} from ${JSON.stringify(new URL("../runtime/gatewayListenerRuntime.ts", import.meta.url).href)};
+  import {listenForFixtureFetch} from ${JSON.stringify(new URL("./nativeHttpTestClient.ts", import.meta.url).href)};
   import {fixtureApiContract} from ${JSON.stringify(new URL("./apiOperationContractFixtures.ts", import.meta.url).href)};
   const runtime=getGatewayListenerRuntime(); let lease;
   const server=http.createServer((request,response)=>lease.handle(request,new URL(request.url,'http://native'),response));
-  server.listen(0,'127.0.0.1',()=>{
-    lease=runtime.registerExternalListener('fixture-native-owner',{
-      listenerId:runtime.operationId('listener'),address:{protocol:'http',hostname:'127.0.0.1',port:server.address().port},
-      protocol:'fixture-native',invocation:'native',authentication:{kind:'none',description:'Original native owner.'}
-    });
-    lease.registerHttpProxies([{contract:fixtureApiContract({operationId:runtime.operationId('message'),pathTemplate:'/native',
-      request:{path:true,query:true,headers:true,body:{kind:'passthrough'}},
-      httpProxy:{wire:{dataFrameBytes:1024,streamWindowBytes:4096,maxConcurrentStreams:2},completion:'Response closes.',cancellation:'Close native response.'},
-      responses:{default:{mediaType:'*/*',passthrough:true}}}),async handler(input){
-      let body=''; for await(const bytes of input.request)body+=Buffer.from(bytes).toString('utf8');
-      input.prepareResponse(200,{'content-type':'application/json'});
-      input.response.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({body,nodeBearerPresent:input.request.headers.authorization!==undefined,pid:process.pid}));
-    }}]);
+  const port=await listenForFixtureFetch(server);
+  lease=runtime.registerExternalListener('fixture-native-owner',{
+    listenerId:runtime.operationId('listener'),address:{protocol:'http',hostname:'127.0.0.1',port},
+    protocol:'fixture-native',invocation:'native',authentication:{kind:'none',description:'Original native owner.'}
   });
+  lease.registerHttpProxies([{contract:fixtureApiContract({operationId:runtime.operationId('message'),pathTemplate:'/native',
+    request:{path:true,query:true,headers:true,body:{kind:'passthrough'}},
+    httpProxy:{wire:{dataFrameBytes:1024,streamWindowBytes:4096,maxConcurrentStreams:2},completion:'Response closes.',cancellation:'Close native response.'},
+    responses:{default:{mediaType:'*/*',passthrough:true}}}),async handler(input){
+    let body=''; for await(const bytes of input.request)body+=Buffer.from(bytes).toString('utf8');
+    input.prepareResponse(200,{'content-type':'application/json'});
+    input.response.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({body,nodeBearerPresent:input.request.headers.authorization!==undefined,pid:process.pid}));
+  }}]);
   let customRevision=100,tail;
   const customLine=()=>GATEWAY_LISTENER_PUBLICATION_PREFIX+JSON.stringify({schemaVersion:1,gatewayId:process.env.GATEWAY_ID,
     gatewayGenerationId:process.env.RABIROUTE_GATEWAY_GENERATION_ID,pid:process.pid,revision:customRevision++,listeners:[{
@@ -238,7 +239,7 @@ test("real Gateway child publishes native contracts through its owned stdout gen
     if (url.pathname === "/meta") { response.setHeader("content-type", "application/json"); response.end(JSON.stringify({ ...identity, health: { live: true, requiredReady: true, state: "healthy" } })); return; }
     if (!registry.handle(request, url, response)) response.writeHead(404).end();
   });
-  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const managerPort = await listenForFixtureFetch(server);
   t.after(async () => {
     detach(); await runtime.dispose(); publication.dispose();
     if (child.exitCode === null && child.signalCode === null) { child.kill(); await once(child, "exit"); }
@@ -248,7 +249,7 @@ test("real Gateway child publishes native contracts through its owned stdout gen
   assert.equal(child.exitCode, null, errors);
   const operation = registry.catalogSnapshot().operations.find(value => value.binding)!;
   assert.ok(operation); assert.equal(registry.catalogSnapshot().listeners.length, 1);
-  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const origin = `http://127.0.0.1:${managerPort}`;
   const client = createManagerClient({ managerUrl: origin, credential: "fixture-node", fetchImpl: (url, options) => {
     assert.equal(new URL(url instanceof Request ? url.url : url).origin, origin); return fetch(url, options);
   } });
