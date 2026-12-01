@@ -6,6 +6,8 @@ import { deliveryIdFromPrompt, deliveryUserMessagesFromRollout } from "@rabirout
 import { findRolloutDeliveryReceipt } from "./agentRequests/rolloutReceipt.js";
 import { CodexDesktopProgress, type CodexDesktopProgressMessage, type CodexDesktopTurnOutcome } from "./codexDesktopProgress.js";
 import net from "node:net";
+import type { Duplex } from "node:stream";
+import { connectWindowsDesktopPipe } from "./windowsDesktopPipe.js";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -63,6 +65,7 @@ type CodexDesktopThreadRow = {
 type IpcResponse = {
   type: "response";
   requestId: string;
+  handledByClientId?: string;
   resultType: "success" | "error";
   method?: string;
   result?: unknown;
@@ -133,6 +136,8 @@ export type CodexDesktopDeliveryEvent = {
 
 export type CodexDesktopBridgeOptions = {
   pipePaths?: string[];
+  platform?: NodeJS.Platform;
+  connectVerifiedWindowsPipe?: typeof connectWindowsDesktopPipe;
   requestTimeoutMs?: number;
   /** How long a timed-out open turn keeps watching for the original acceptance. `0` disables the watch. */
   lateStartReconcileMs?: number;
@@ -727,8 +732,9 @@ function defaultDeliveryReceiptReader(threadId: string, marker: string, signal?:
 export class CodexDesktopBridge {
   private readonly options: Required<Pick<CodexDesktopBridgeOptions,
     "requestTimeoutMs" | "lateStartReconcileMs" | "deliveryReceiptGraceMs" | "deliveryReceiptPollMs" | "deliveryReceiptReader" | "loadRetryAttempts" | "loadRetryDelayMs" | "openThread">> & CodexDesktopBridgeOptions;
-  private socket: net.Socket | null = null;
+  private socket: Duplex | null = null;
   private connecting: Promise<void> | null = null;
+  private readonly desktopClients = new Set<string>();
   private clientId = "initializing-client";
   private readBuffer = Buffer.alloc(0);
   private nextFrameLength: number | null = null;
@@ -814,6 +820,14 @@ export class CodexDesktopBridge {
       return;
     }
     if (message.type === "broadcast") {
+      if (message.method === "client-status-changed") {
+        const status = message.params as { clientId?: string; clientType?: string; status?: string } | null;
+        if (status?.clientId && status.clientId === message.sourceClientId) {
+          if (status.status === "connected" && status.clientType === "desktop") this.desktopClients.add(status.clientId);
+          else this.desktopClients.delete(status.clientId);
+        }
+        return;
+      }
       if (message.method === "thread-stream-state-changed" && message.params && typeof message.params === "object") {
         const params = message.params as { conversationId?: unknown; threadId?: unknown; change?: unknown };
         const threadId = nonEmptyString(params.conversationId) || nonEmptyString(params.threadId);
@@ -943,33 +957,41 @@ export class CodexDesktopBridge {
   }
 
   private async connectPath(pipePath: string): Promise<void> {
-    await new Promise<void>((resolve, reject) => {
-      const socket = net.connect(pipePath);
-      const onError = (error: Error) => {
-        socket.destroy();
-        reject(error);
-      };
-      socket.once("error", onError);
-      socket.once("connect", () => {
-        socket.off("error", onError);
-        this.socket = socket;
-        socket.unref();
-        this.readBuffer = Buffer.alloc(0);
-        this.nextFrameLength = null;
-        socket.on("data", (data) => this.handleData(data));
-        socket.on("error", (error) => this.rejectPending(error));
-        socket.on("close", () => {
-          if (this.socket === socket) this.socket = null;
-          this.clientId = "initializing-client";
-          this.activeThreads.clear();
-          this.activeThreadSinceMs.clear();
-          this.progressWatchers.clear();
-          this.rejectPending(new Error("Codex Desktop IPC connection closed"));
-          this.notifyThreadActivity(null, false);
-        });
-        resolve();
+    const socket = this.windowsDesktop()
+      ? await (this.options.connectVerifiedWindowsPipe ?? connectWindowsDesktopPipe)(pipePath)
+      : await new Promise<net.Socket>((resolve, reject) => {
+        const client = net.connect(pipePath);
+        client.once("error", reject);
+        client.once("connect", () => { client.off("error", reject); client.unref(); resolve(client); });
       });
+    this.desktopClients.clear();
+    this.socket = socket;
+    this.readBuffer = Buffer.alloc(0);
+    this.nextFrameLength = null;
+    socket.on("data", (data: Buffer) => { if (this.socket === socket) this.handleData(data); });
+    socket.on("error", error => { if (this.socket === socket) this.rejectPending(error); });
+    socket.on("close", () => {
+      if (this.socket !== socket) return;
+      this.socket = null;
+      this.clientId = "initializing-client";
+      this.activeThreads.clear();
+      this.activeThreadSinceMs.clear();
+      this.progressWatchers.clear();
+      this.rejectPending(new Error("Codex Desktop IPC connection closed"));
+      this.notifyThreadActivity(null, false);
     });
+  }
+
+  private windowsDesktop(): boolean {
+    return (this.options.platform ?? process.platform) === "win32";
+  }
+
+  private async threadOwner(threadId: string): Promise<string> {
+    const response = await this.request("thread-owner-discovery", { hostId: "local", conversationId: threadId });
+    if (response.resultType !== "success" || !response.handledByClientId || !this.desktopClients.has(response.handledByClientId)) {
+      throw new Error("Codex Desktop IPC has no confirmed receiver for the selected chat.");
+    }
+    return response.handledByClientId;
   }
 
   async connect(): Promise<void> {
@@ -1004,7 +1026,13 @@ export class CodexDesktopBridge {
 
   private async request(method: string, params: unknown, version = 1, beforeInitialized = false, requestId = randomUUID(), assertAuthorized?: () => void | Promise<void>, lateArrival?: { holdMs: number; onResponse: (response: IpcResponse) => void }, promptAttempt?: PromptWriteAttempt): Promise<IpcResponse> {
     if (!beforeInitialized) await this.connect();
+    const connection = this.socket;
+    const targetClientId = promptAttempt && this.windowsDesktop()
+      ? await this.threadOwner((params as { conversationId: string }).conversationId) : undefined;
     await assertAuthorized?.();
+    if (connection !== this.socket || (targetClientId && !this.desktopClients.has(targetClientId))) {
+      throw new Error("Desktop IPC receiver changed before dispatch.");
+    }
     const response = new Promise<IpcResponse>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(requestId);
@@ -1019,7 +1047,7 @@ export class CodexDesktopBridge {
     });
     try {
       if (promptAttempt) promptAttempt.requestId = requestId;
-      this.write({ type: "request", requestId, sourceClientId: this.clientId, version, method, params }, promptAttempt);
+      this.write({ type: "request", requestId, sourceClientId: this.clientId, targetClientId, version, method, params }, promptAttempt);
     } catch (error) {
       const pending = this.pending.get(requestId);
       if (pending) { clearTimeout(pending.timer); this.pending.delete(requestId); }
@@ -1030,9 +1058,10 @@ export class CodexDesktopBridge {
     return response;
   }
 
-  async isReady(): Promise<boolean> {
+  async isReady(threadId?: string): Promise<boolean> {
     try {
       await this.connect();
+      if (threadId && this.windowsDesktop()) await this.threadOwner(threadId);
       return true;
     } catch {
       return false;

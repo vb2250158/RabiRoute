@@ -13,6 +13,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.123 - 2026-12-01
 
+- io.rabiroute.agent.codex 0.1.24 — Windows Codex delivery verifies the connected Desktop pipe and its chat receiver before sending. VS Code pipes are excluded. Desktop queue discovery supports the running app’s cached CLI.
+
 - Workbench `io.rabiroute.manager.video` 0.2.74 applies the canvas theme to the language model picker and its placeholder.
 
 - Workbench (`io.rabiroute.manager.video` 0.2.73) groups canvas creation into eight node types. Edit text directly or use a language model with attachments. Media composers float beside their cards. Image and video settings can become workflow steps. Model Services (`io.rabiroute.manager.voice-assistant` 1.1.50) accepts media attachments alongside prompts.

@@ -14,15 +14,22 @@ function Owned($row) {
   $owner = Invoke-CimMethod -InputObject $row -MethodName GetOwnerSid
   return $owner.ReturnValue -eq 0 -and $owner.Sid -eq $sid
 }
-$owners = @(Get-CimInstance Win32_Process -Filter "Name='codex.exe'" | Where-Object {
-  $_.CommandLine -match '(?:^|\s)app-server(?:\s|$)' -and (Owned $_)
+$owners = @(foreach ($row in Get-CimInstance Win32_Process -Filter "Name='codex.exe'") {
+  if ($row.CommandLine -notmatch '(?:^|\s)app-server(?:\s|$)' -or !(Owned $row)) { continue }
+  $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($row.ParentProcessId)"
+  if (!(Owned $parent) -or $parent.Name -notin 'ChatGPT.exe','Codex.exe' -or $parent.CreationDate -gt $row.CreationDate) { continue }
+  $app = Split-Path -Parent $parent.ExecutablePath
+  $resources = (Join-Path $app 'resources') + '\'
+  $bundled = $row.ExecutablePath -and $row.ExecutablePath.StartsWith($resources, [StringComparison]::OrdinalIgnoreCase)
+  $package = Split-Path -Parent $app
+  $official = (Split-Path -Parent $package) -eq (Join-Path $env:ProgramFiles 'WindowsApps') -and
+    (Split-Path -Leaf $package) -like 'OpenAI.Codex_*__2p2nqsd0c76g0' -and (Split-Path -Leaf $app) -eq 'app'
+  $bin = Join-Path $env:LOCALAPPDATA 'OpenAI\Codex\bin'
+  $cached = $row.ExecutablePath -and (Split-Path -Parent (Split-Path -Parent $row.ExecutablePath)) -eq $bin
+  if ($bundled -or ($official -and $cached)) { $row }
 })
-if ($self.SessionId -eq 0 -or $owners.Count -ne 1) { exit 1 }
+if ($self.SessionId -eq 0 -or $owners.Count -ne 1) { throw 'Expected one verified Codex Desktop app-server in this Windows session.' }
 $owner = $owners[0]
-$parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($owner.ParentProcessId)"
-if (!(Owned $parent) -or $parent.Name -notin 'ChatGPT.exe','Codex.exe' -or $parent.CreationDate -gt $owner.CreationDate) { exit 1 }
-$resources = Join-Path (Split-Path -Parent $parent.ExecutablePath) 'resources'
-if (!$owner.ExecutablePath -or !(($owner.ExecutablePath).StartsWith($resources + '\', [StringComparison]::OrdinalIgnoreCase))) { exit 1 }
 [pscustomobject]@{exe=$owner.ExecutablePath; pid=$owner.ProcessId; started=$owner.CreationDate.ToUniversalTime().ToString('o')} | ConvertTo-Json -Compress
 `;
 

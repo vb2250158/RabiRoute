@@ -8,6 +8,8 @@ The manifest declares `entries.web.module: "./web/client.mjs"` directly. The com
 
 See the [Agent integration requirements](../../../../docs/agent-adapter-standard-requirements_en.md) for configuration switching and shared-task dependencies, and the [SDK](../../../contracts/plugin-sdk/README_en.md) for lifecycle contracts.
 
+On Windows, delivery verifies the connected pipe server and its login session, then discovers the client for the original chat. IPC input requires an identified Desktop client. The Desktop queue uses the original chat and workspace when available. Per-message model, sandbox and attachment options require a transport that supports them.
+
 ## 0.1.3: delivery receipt reading
 
 Receipt lookup continues past large tool output, image records, and complete user messages without a fixed per-record size cutoff. It still verifies the original task identity and accepted user messages. Incomplete JSONL tails, cancellation, and read errors retain the original receipt contract; they do not trigger a resend.

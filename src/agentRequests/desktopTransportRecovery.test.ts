@@ -58,7 +58,7 @@ const reply = (socket: net.Socket, request: Request, error?: string) => socket.w
 const turn = { threadId: "fixture-owner", prompt: "Frozen original body", cwd: os.tmpdir(), sandbox: "workspace-write" as const };
 
 test("real IPC connect/initialize failures prove zero prompt frames; prompt timeouts and any earlier steer never do", async t => {
-  const missing = new CodexDesktopBridge({ pipePaths: [pipe()], requestTimeoutMs: 30 });
+  const missing = new CodexDesktopBridge({ platform: "linux", pipePaths: [pipe()], requestTimeoutMs: 30 });
   t.after(() => missing.close());
   await assert.rejects(missing.deliver(turn), CodexDesktopPromptNotSentError);
   // The protocol timeout starts at the client write; Windows may schedule that
@@ -75,7 +75,7 @@ test("real IPC connect/initialize failures prove zero prompt frames; prompt time
   const initializeObserved = new Promise<void>(resolve => { sawInitialize = resolve; });
   const initAddress = pipe();
   const initRouter = await desktop(initAddress, request => { assert.equal(request.method, "initialize"); sawInitialize(); }); t.after(() => initRouter.close());
-  const init = new CodexDesktopBridge({ pipePaths: [initAddress], requestTimeoutMs: 25 }); t.after(() => init.close());
+  const init = new CodexDesktopBridge({ platform: "linux", pipePaths: [initAddress], requestTimeoutMs: 25 }); t.after(() => init.close());
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const failed = assert.rejects(init.deliver(turn), CodexDesktopPromptNotSentError);
@@ -93,7 +93,7 @@ test("real IPC connect/initialize failures prove zero prompt frames; prompt time
     else { assert.equal(request.method, "thread-follower-steer-turn"); sawPrompt(); }
   });
   t.after(() => writtenRouter.close());
-  const written = new CodexDesktopBridge({ pipePaths: [writtenAddress], requestTimeoutMs: 25, deliveryReceiptGraceMs: 0, lateStartReconcileMs: 0 });
+  const written = new CodexDesktopBridge({ platform: "linux", pipePaths: [writtenAddress], requestTimeoutMs: 25, deliveryReceiptGraceMs: 0, lateStartReconcileMs: 0 });
   t.after(() => written.close());
   t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
@@ -108,7 +108,7 @@ test("real IPC connect/initialize failures prove zero prompt frames; prompt time
   const fallbackRouter = await desktop(fallbackAddress, (request, socket) => reply(socket, request,
     request.method === "thread-follower-steer-turn" ? "no active turn to steer" : undefined));
   t.after(() => fallbackRouter.close());
-  const fallback = new CodexDesktopBridge({ pipePaths: [fallbackAddress], requestTimeoutMs: 30 }); t.after(() => fallback.close());
+  const fallback = new CodexDesktopBridge({ platform: "linux", pipePaths: [fallbackAddress], requestTimeoutMs: 30 }); t.after(() => fallback.close());
   let authorizations = 0;
   await assert.rejects(fallback.deliver({ ...turn, assertAuthorized: () => { if (++authorizations === 2) throw new Error("start pre-write authority changed"); } }),
     error => error instanceof Error && !(error instanceof CodexDesktopPromptNotSentError));
@@ -119,7 +119,7 @@ test("real IPC connect/initialize failures prove zero prompt frames; prompt time
     if (request.method === "initialize") reply(socket, request);
     else reply(socket, request, "no-client-found");
   }); t.after(() => earlierRouter.close());
-  earlier = new CodexDesktopBridge({ pipePaths: [earlierAddress], requestTimeoutMs: 30, loadRetryAttempts: 2, loadRetryDelayMs: 1,
+  earlier = new CodexDesktopBridge({ platform: "linux", pipePaths: [earlierAddress], requestTimeoutMs: 30, loadRetryAttempts: 2, loadRetryDelayMs: 1,
     openThread: async () => { earlier.close(); await earlierRouter.close(); } });
   t.after(() => earlier.close());
   // First steer frame was written, then owner loading and reconnect failed.
@@ -147,7 +147,7 @@ test("real owner IPC no-frame proof survives Manager commit crash, restores orig
   const target = { kind: "local", managerInstanceId: "manager", agentId: "receiver", provider: "codex", sessionId: turn.threadId, authorizationIncarnation: "target-epoch" } as const;
   const persistence = new Memory(); let store = new AgentRequestStore(persistence); const directory = path.join(root, "transport");
   let ledger = new EndpointTransportReceipts(directory); const address = pipe(); let crash = true, failProof = false, sends = 0;
-  let bridge = new CodexDesktopBridge({ pipePaths: [address], requestTimeoutMs: 50, deliveryReceiptGraceMs: 0, deliveryReceiptReader: () => true });
+  let bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [address], requestTimeoutMs: 50, deliveryReceiptGraceMs: 0, deliveryReceiptReader: () => true });
   t.after(() => bridge.close());
   const context = () => ({ endpoint: target, assertAuthorized: () => {}, readReceipt: (d: Parameters<typeof executePreparedEndpointDelivery>[0]) => ledger.readReceipt(d),
     beginAttempt: (d: Parameters<typeof executePreparedEndpointDelivery>[0]) => ledger.beginAttempt(d),
@@ -182,7 +182,7 @@ test("real owner IPC no-frame proof survives Manager commit crash, restores orig
   const proven = JSON.parse(fs.readFileSync(evidenceFile, "utf8")); assert.equal(proven.state, "not_sent");
   assert.equal(proven.noFrameProof.attemptId, proven.attemptId);
   const router = await desktop(address, (r, socket) => reply(socket, r)); t.after(() => router.close());
-  bridge.close(); bridge = new CodexDesktopBridge({ pipePaths: [address], requestTimeoutMs: 50, deliveryReceiptGraceMs: 0, deliveryReceiptReader: () => true });
+  bridge.close(); bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [address], requestTimeoutMs: 50, deliveryReceiptGraceMs: 0, deliveryReceiptReader: () => true });
   const recovery = new EndpointDeliveryRecovery(options(), { minimumDelayMs: 10 }); t.after(() => recovery.stop()); await recovery.start();
   const deadline = Date.now() + 3500;
   while (store.getEndpointDelivery(frozen.deliveryId)?.state !== "committed" && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
@@ -199,7 +199,7 @@ test("real owner IPC no-frame proof survives Manager commit crash, restores orig
 
   // A new attempt must first consume the old proof durably. A crash immediately
   // afterwards cannot use the previous attempt's zero-frame proof a second time.
-  bridge.close(); bridge = new CodexDesktopBridge({ pipePaths: [pipe()], requestTimeoutMs: 30 });
+  bridge.close(); bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [pipe()], requestTimeoutMs: 30 });
   assert.equal((await executeEndpointAgentDelivery({ ...request, deliveryId: "consume-crash" }, options())).statusCode, 503);
   const second = (await store.listEndpointDeliveries()).find(d => d.callerDeliveryId === "consume-crash")!;
   assert.equal(await ledger.readNotSent(second), true);
@@ -239,7 +239,7 @@ test("authenticated remote management recovers its durable no-frame proof after 
   t.after(async () => { for (const socket of clients) socket.terminate(); registry.close(); await new Promise<void>(resolve => server.close(() => resolve())); });
   const persistence = new Memory(); let store = new AgentRequestStore(persistence);
   const directory = path.join(root, "remote", "transport"); let ledger = new EndpointTransportReceipts(directory);
-  const address = pipe(); let bridge = new CodexDesktopBridge({ pipePaths: [address], requestTimeoutMs: 40 }); t.after(() => bridge.close());
+  const address = pipe(); let bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [address], requestTimeoutMs: 40 }); t.after(() => bridge.close());
   let loseFirstProof = true, alteration: string | undefined, originalProof: Record<string, unknown> | undefined;
   let other!: WebSocket; let preparedCalls = 0, reconcileCalls = 0;
   const connect = async (nodeId: string): Promise<WebSocket> => {
@@ -307,7 +307,7 @@ test("authenticated remote management recovers its durable no-frame proof after 
   const nextAttempt = new AgentRequestStore(forkPersistence); await nextAttempt.markEndpointDispatching(frozen.deliveryId);
   await assert.rejects(nextAttempt.markEndpointNotSent(frozen.deliveryId, prepared.lastNoFrameProof), /proof does not match/);
   const router = await desktop(address, (r, socket) => reply(socket, r)); t.after(() => router.close());
-  bridge.close(); bridge = new CodexDesktopBridge({ pipePaths: [address], requestTimeoutMs: 80, deliveryReceiptGraceMs: 0, deliveryReceiptReader: () => true });
+  bridge.close(); bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [address], requestTimeoutMs: 80, deliveryReceiptGraceMs: 0, deliveryReceiptReader: () => true });
   await manager.recovery.start(); t.after(() => manager.recovery.stop());
   const deadline = Date.now() + 3500;
   while (store.getEndpointDelivery(frozen.deliveryId)?.state !== "committed" && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));

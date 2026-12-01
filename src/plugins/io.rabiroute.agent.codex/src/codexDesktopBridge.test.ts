@@ -273,6 +273,7 @@ test("sidebar cache: failed post-read observation keeps the successful read usab
 });
 
 type IpcRequest = {
+  targetClientId?: string;
   type?: string;
   requestId?: string;
   method?: string;
@@ -365,7 +366,7 @@ test("Desktop activity reports start and terminal patches for the same session",
   const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,
     resultType: "success", result: { clientId: "test-client" } }), null);
   const activity: [string | null, boolean][] = [];
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath],
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath],
     onThreadActivity: (id, active) => activity.push([id, active]) });
   t.after(async () => { bridge.close(); await router.close(); });
   assert.equal(await bridge.isReady(), true);
@@ -382,7 +383,7 @@ test("Desktop activity reports start and terminal patches for the same session",
 test("Desktop progress and terminal outcome come from the original live turn", async t => {
   const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,
     resultType: "success", result: { clientId: "test-client" } }), null);
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath] });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath] });
   t.after(async () => { bridge.close(); await router.close(); });
   const sent: string[] = [];
   const outcomes: string[] = [];
@@ -500,7 +501,7 @@ test("Desktop bridge steers an active task instead of starting a concurrent turn
   const router = await createMockDesktopRouter((request) => request.method === "initialize"
     ? { type: "response", requestId: request.requestId, resultType: "success", method: "initialize", result: { clientId: "rabi" } }
     : { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} });
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath] });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath] });
 
   try {
     const result = await bridge.deliver({
@@ -522,7 +523,7 @@ for (const wake of ["owner event", "log event"] as const) test("Codex queued del
   const router = await createMockDesktopRouter(request => request.method === "initialize"
     ? { type: "response", requestId: request.requestId, resultType: "success", method: "initialize", result: { clientId: "rabi" } }
     : { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} });
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath] });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath] });
   const threadId = "019f0000-0000-7000-8000-000000000050";
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-queued-codex-"));
   const activity = path.join(temp, "activity.jsonl");
@@ -562,7 +563,7 @@ test("Desktop bridge starts a new turn when the task is idle", async () => {
     }
     return { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} };
   });
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath] });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath] });
 
   try {
     const result = await bridge.deliver({
@@ -597,7 +598,7 @@ test("Desktop bridge never resends an accepted steer when its receipt is delayed
     return { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} };
   });
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     deliveryReceiptGraceMs: 0,
     deliveryReceiptReader: async () => ++receiptReads >= 2,
     onDeliveryEvent: event => { events.push(event); }
@@ -644,7 +645,7 @@ test("receipt reader deadline releases the same task queue when the reader never
     result: request.method === "initialize" ? { clientId: "rabi" } : {}
   }));
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath], deliveryReceiptGraceMs: 30, lateStartReconcileMs: 0,
+    platform: "linux", pipePaths: [router.pipePath], deliveryReceiptGraceMs: 30, lateStartReconcileMs: 0,
     deliveryReceiptReader: (_threadId, _marker, signal) => {
       signals.push(signal!);
       return new Promise<boolean>(() => {});
@@ -701,7 +702,7 @@ for (const [action, timesOut] of [["started", false], ["steered", false], ["stee
       return { type: "response", requestId: request.requestId, resultType: "success", result: {} };
     });
     const bridge = new CodexDesktopBridge({
-      pipePaths: [router.pipePath], deliveryReceiptGraceMs: 0,
+      platform: "linux", pipePaths: [router.pipePath], deliveryReceiptGraceMs: 0,
       lateStartReconcileMs: 300, deliveryReceiptPollMs: 10,
       deliveryReceiptReader: (id, deliveryMarker) => {
         assert.equal(id, threadId); assert.equal(deliveryMarker, marker);
@@ -731,7 +732,7 @@ for (const [action, timesOut] of [["started", false], ["steered", false], ["stee
       let afterVisible = false, afterConfirmed = false;
       const afterMarker = marker.slice(0, -1) + (action === "started" ? "8" : "9");
       afterUnpublishBridge = new CodexDesktopBridge({
-        pipePaths: [router.pipePath], deliveryReceiptGraceMs: 0, lateStartReconcileMs: 300, deliveryReceiptPollMs: 10,
+        platform: "linux", pipePaths: [router.pipePath], deliveryReceiptGraceMs: 0, lateStartReconcileMs: 300, deliveryReceiptPollMs: 10,
         deliveryReceiptReader: () => afterVisible,
         onDeliveryEvent: event => { if (event.late && event.deliveryMarker === afterMarker) afterConfirmed = true; }
       });
@@ -757,7 +758,7 @@ test("late native observation keeps missing or mismatched evidence unconfirmed",
   const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,
     resultType: "success", result: request.method === "initialize" ? { clientId: "rabi" } : {} }));
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath], deliveryReceiptGraceMs: 0, lateStartReconcileMs: 40, deliveryReceiptPollMs: 10,
+    platform: "linux", pipePaths: [router.pipePath], deliveryReceiptGraceMs: 0, lateStartReconcileMs: 40, deliveryReceiptPollMs: 10,
     deliveryReceiptReader: (id, deliveryMarker, signal) => {
       assert.equal(id, threadId); assert.equal(deliveryMarker, marker);
       signals.push(signal!);
@@ -787,7 +788,7 @@ test("late observation bounds a hanging reader and close discards its eventual r
   const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,
     resultType: "success", result: request.method === "initialize" ? { clientId: "rabi" } : {} }));
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath], deliveryReceiptGraceMs: 0, lateStartReconcileMs: 40,
+    platform: "linux", pipePaths: [router.pipePath], deliveryReceiptGraceMs: 0, lateStartReconcileMs: 40,
     deliveryReceiptReader: (_id, _marker, signal) => {
       signals.push(signal!);
       if (++reads === 1) return false;
@@ -819,7 +820,7 @@ test("close during receipt grace cannot recreate a background observer", async (
   const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,
     resultType: "success", result: request.method === "initialize" ? { clientId: "rabi" } : {} }));
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath], deliveryReceiptGraceMs: 1000, lateStartReconcileMs: 300,
+    platform: "linux", pipePaths: [router.pipePath], deliveryReceiptGraceMs: 1000, lateStartReconcileMs: 300,
     deliveryReceiptReader: (_id, _marker, signal) => {
       reads++; observedSignal = signal;
       return new Promise<boolean>(() => {});
@@ -860,7 +861,7 @@ test("Desktop bridge starts a new turn when current Desktop reports NoActiveTurn
     return { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} };
   });
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     onDeliveryEvent: (event) => events.push(event)
   });
 
@@ -918,7 +919,7 @@ for (const scenario of ["delayed-receipt", "timeout-confirmed", "timeout-unconfi
       return { type: "response", requestId: request.requestId, resultType: "success", result: {} };
     });
     const bridge = new CodexDesktopBridge({
-      pipePaths: [router.pipePath],
+      platform: "linux", pipePaths: [router.pipePath],
       deliveryReceiptGraceMs: 40,
       deliveryReceiptPollMs: 10,
       deliveryReceiptReader: (_threadId, deliveryId) => {
@@ -967,7 +968,7 @@ test("Desktop bridge accepts a timed-out start when the exact Agent delivery mar
     return { type: "response", requestId: request.requestId, resultType: "error", error: "thread-follower-start-turn-timeout" };
   });
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     deliveryReceiptGraceMs: 0,
     deliveryReceiptReader: (threadId, marker) => {
       seen.push({ threadId, marker });
@@ -1004,7 +1005,7 @@ test("Desktop bridge keeps a timed-out Agent delivery failed when its marker is 
     return { type: "response", requestId: request.requestId, resultType: "error", error: "thread-follower-start-turn-timeout" };
   });
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     deliveryReceiptGraceMs: 0,
     deliveryReceiptReader: () => false
   });
@@ -1038,7 +1039,7 @@ test("timed-out open turn stays unconfirmed and reconciles a late Desktop accept
     return { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} };
   });
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     requestTimeoutMs: 30,
     deliveryReceiptGraceMs: 0,
     lateStartReconcileMs: 500,
@@ -1077,7 +1078,7 @@ test("timed-out open turn reconciles when the rollout marker appears after the c
     return { type: "response", requestId: request.requestId, resultType: "error", error: "thread-follower-start-turn-timeout" };
   });
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     deliveryReceiptGraceMs: 0,
     lateStartReconcileMs: 500,
     deliveryReceiptPollMs: 10,
@@ -1122,7 +1123,7 @@ test("Desktop bridge sends local images as model input for both start and restor
     }
     return { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} };
   });
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath] });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath] });
   const imagePath = path.join(os.tmpdir(), "rabiroute-message-image.png");
 
   try {
@@ -1160,7 +1161,7 @@ test("Desktop bridge drops connection-scoped active state when it closes", async
     }
     return { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} };
   });
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath] });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath] });
   const threadId = "019f0000-0000-7000-8000-000000000053";
 
   try {
@@ -1194,7 +1195,7 @@ for (const snapshot of [null, {}, { latestModel: "" }, {
         result: { clientId: "rabi" }
       };
     }, snapshot);
-    const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath], requestTimeoutMs: 100, onDeliveryEvent: event => events.push(event) });
+    const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath], requestTimeoutMs: 100, onDeliveryEvent: event => events.push(event) });
     try {
       const result = await bridge.deliver({ threadId: "model-test", prompt: "private message", cwd: process.cwd(), sandbox: "workspace-write" });
       assert.equal(result.threadId, "model-test");
@@ -1216,7 +1217,7 @@ test("Desktop bridge rejects an explicitly blank model before start", async () =
     error: request.method === "thread-follower-steer-turn" ? "NoActiveTurn" : undefined,
     result: { clientId: "rabi" }
   }), null);
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath], onDeliveryEvent: event => events.push(event) });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath], onDeliveryEvent: event => events.push(event) });
   try {
     await assert.rejects(bridge.deliver({ threadId: "model-test", prompt: "private message", cwd: process.cwd(), sandbox: "workspace-write", model: "  " }), { name: "CodexDesktopModelSettingsError" });
     assert.equal(router.methods.includes("thread-follower-start-turn"), false);
@@ -1236,7 +1237,7 @@ test("Desktop bridge starts a message processing turn with the configured Luna m
     if (request.method === "thread-follower-start-turn") turnStartParams = request.params?.turnStart?.request;
     return { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} };
   });
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath] });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath] });
 
   try {
     await bridge.deliver({
@@ -1283,7 +1284,7 @@ test("Desktop bridge serializes deliveries to the same task across requested wor
     }
     return { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} };
   });
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath] });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath] });
   const threadId = "019f0000-0000-7000-8000-000000000061";
 
   try {
@@ -1338,7 +1339,7 @@ test("Desktop bridge delivers to different tasks concurrently", async () => {
     }
     return { type: "response", requestId: request.requestId, resultType: "success", method: request.method, result: {} };
   });
-  const bridge = new CodexDesktopBridge({ pipePaths: [router.pipePath] });
+  const bridge = new CodexDesktopBridge({ platform: "linux", pipePaths: [router.pipePath] });
   const firstThreadId = "019f0000-0000-7000-8000-000000000062";
   const secondThreadId = "019f0000-0000-7000-8000-000000000063";
 
@@ -1382,7 +1383,7 @@ test("Desktop bridge loads an unowned task and delivers through the Desktop owne
   });
   const opened: string[] = [];
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     loadRetryAttempts: 2,
     loadRetryDelayMs: 1,
     openThread: async (threadId) => { opened.push(threadId); }
@@ -1426,7 +1427,7 @@ test("Desktop bridge opens a bound task only once while waiting for its owner", 
   });
   const opened: string[] = [];
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     loadRetryAttempts: 6,
     loadRetryDelayMs: 1,
     openThread: async (threadId) => { opened.push(threadId); }
@@ -1467,7 +1468,7 @@ test("Desktop bridge retries a freshly created task until its rollout owner is r
   });
   const opened: string[] = [];
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     loadRetryAttempts: 2,
     loadRetryDelayMs: 1,
     openThread: async (openedThreadId) => { opened.push(openedThreadId); }
@@ -1501,7 +1502,7 @@ test("Desktop bridge fails closed when no Desktop owner loads the task", async (
     : { type: "response", requestId: request.requestId, resultType: "error", error: "no-client-found" });
   let openCount = 0;
   const bridge = new CodexDesktopBridge({
-    pipePaths: [router.pipePath],
+    platform: "linux", pipePaths: [router.pipePath],
     loadRetryAttempts: 2,
     loadRetryDelayMs: 1,
     openThread: async () => { openCount += 1; }
@@ -1527,4 +1528,48 @@ test("Desktop task deep link keeps the opaque thread id intact", () => {
     codexDesktopDeepLinkForTest("019f0000-0000-7000-8000-000000000003"),
     "codex://threads/019f0000-0000-7000-8000-000000000003"
   );
+});
+
+test("Windows Desktop transport refuses a foreign pipe before any protocol frame", { skip: process.platform !== "win32" }, async t => {
+  const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,
+    resultType: "success", result: { clientId: "wrong-host" } }), null);
+  t.after(router.close);
+  const bridge = new CodexDesktopBridge({ platform: "win32", pipePaths: [router.pipePath] });
+  t.after(() => bridge.close());
+  await assert.rejects(bridge.connect(), /expected Codex Desktop/i);
+  assert.deepEqual(router.methods, []);
+});
+
+test("Windows checks the chat receiver type and addresses the prompt only to that Desktop client", async t => {
+  const threadId = "019f0000-0000-7000-8000-000000000050";
+  let owner = "editor";
+  const prompts: IpcRequest[] = [];
+  const router = await createMockDesktopRouter(request => {
+    if (request.method === "initialize") return { type: "response", requestId: request.requestId,
+      resultType: "success", result: { clientId: "rabi" } };
+    if (request.method === "thread-owner-discovery") {
+      assert.deepEqual(request.params, { hostId: "local", conversationId: threadId });
+      return { type: "response", requestId: request.requestId, resultType: "success", handledByClientId: owner };
+    }
+    prompts.push(request);
+    return { type: "response", requestId: request.requestId, resultType: "success", result: {} };
+  });
+  const bridge = new CodexDesktopBridge({ platform: "win32", pipePaths: [router.pipePath],
+    connectVerifiedWindowsPipe: async name => net.connect(name) });
+  t.after(async () => { bridge.close(); await router.close(); });
+  await bridge.connect();
+  for (const [clientId, clientType] of [["editor", "vscode"], ["app", "desktop"]]) {
+    router.broadcast({ type: "broadcast", method: "client-status-changed", sourceClientId: clientId,
+      params: { clientId, clientType, status: "connected" } });
+  }
+  const delivery = { threadId, prompt: "fixture only", cwd: process.cwd(), sandbox: "workspace-write" as const };
+  assert.equal(await bridge.isReady(threadId), false);
+  await assert.rejects(bridge.deliver(delivery));
+  assert.equal(prompts.length, 0);
+  owner = "unidentified";
+  assert.equal(await bridge.isReady(threadId), false);
+  owner = "app";
+  assert.equal(await bridge.isReady(threadId), true);
+  await bridge.deliver(delivery);
+  assert.deepEqual(prompts.map(request => request.targetClientId), ["app"]);
 });

@@ -47,7 +47,7 @@ export async function recoverEndpointOwnerReceipt(delivery: NativeOwnerDeliveryE
 }
 
 export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, _options: Pick<AgentThreadRequestOptions, "dshBaseUrl">,
-  assertAuthorized: () => void | Promise<void>, transport: { sendCodex: CodexNativeOperations["sendCodexThreadMessage"]; ipcReady?: () => Promise<boolean>;
+  assertAuthorized: () => void | Promise<void>, transport: { sendCodex: CodexNativeOperations["sendCodexThreadMessage"]; ipcReady?: (threadId: string) => Promise<boolean>;
     selectTransport?: (transport: "desktop-ipc" | "desktop-queue") => void },
   queue = { platform: process.platform, prepare: prepareCodexDesktopQueue, wait: () => sleep(2_000) }) {
   const endpoint = delivery.target;
@@ -72,7 +72,7 @@ export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, _opt
     throw new EndpointDeliveryNotSentError(error);
   }
   if (endpoint.kind !== "local" && !sameCodexWorkspace(thread.cwd, cwd)) throw agentWorkspaceMismatch(endpoint);
-  if (queue.platform === "win32" && transport.selectTransport && transport.ipcReady && !await transport.ipcReady()) {
+  if (queue.platform === "win32" && transport.selectTransport && transport.ipcReady && !await transport.ipcReady(thread.id)) {
     let enqueue: Awaited<ReturnType<typeof prepareCodexDesktopQueue>>;
     try {
       if (model !== undefined || reasoningEffort !== undefined || sandbox !== undefined || delivery.executionOptions.localImages?.length) {
