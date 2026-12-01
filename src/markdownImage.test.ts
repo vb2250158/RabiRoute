@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { EventEmitter } from "node:events";
@@ -7,6 +8,23 @@ import type WebSocket from "ws";
 import { markdownImageHtml, markdownImageInternals, renderMarkdownToPng, renderMarkdownToPngPages, readMarkdownImageSettings, checkMarkdownQuota } from "./markdownImage.js";
 
 type Command = { id: number; method: string };
+
+test("Markdown discovers a delayed page on the browser's own loopback listener", async t => {
+  let queries = 0;
+  const server = http.createServer((request, response) => {
+    assert.equal(request.url, "/json/list");
+    response.end(JSON.stringify(++queries === 1 ? [] : [{ type: "page", webSocketDebuggerUrl: debuggerUrl }]));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>(resolve => server.close(() => resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const debuggerUrl = `ws://127.0.0.1:${address.port}/devtools/page/fixture`;
+  const fetch = t.mock.method(globalThis, "fetch", () => { throw new TypeError("bad port"); });
+  assert.equal(await markdownImageInternals.pageWebSocketUrl(address.port), debuggerUrl);
+  assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(queries, 2);
+});
 
 test("Markdown browser shutdown joins the owned process before cleanup", async () => {
   let killed = false, completed = false;

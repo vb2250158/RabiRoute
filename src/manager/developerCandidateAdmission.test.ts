@@ -3,15 +3,19 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
-import test from "node:test";
+import test, { before } from "node:test";
 import { DeveloperCandidateAdmission } from "./developerCandidateAdmission.js";
 import { PluginPackageCatalog, loadPluginProfile } from "../plugin-kernel/profile.js";
-import { diagnosticsCandidateForTests, pluginSourceVersionForTests } from "./diagnosticsCandidate.fixture.js";
+import { diagnosticsCandidateForTests, pluginBuildHookOptions, pluginSourceVersionForTests } from "./diagnosticsCandidate.fixture.js";
 
 const diagnosticsVersion = pluginSourceVersionForTests("io.rabiroute.manager.diagnostics");
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+let built: string;
+before(async () => {
+  built = await diagnosticsCandidateForTests("io.rabiroute.manager.diagnostics");
+}, pluginBuildHookOptions);
+
 async function fixture(t: any) {
-  const built = await diagnosticsCandidateForTests("io.rabiroute.manager.diagnostics");
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-admission-integration-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const candidateRoot = path.join(root, "candidate"); await fs.cp(built, candidateRoot, { recursive: true });

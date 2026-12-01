@@ -26,7 +26,7 @@ public class LocalMediaReceiverStartupTest {
         command[1] = "-cp"; command[2] = System.getProperty("java.class.path");
         command[3] = LocalMediaReceiverStartupTest.class.getName(); command[4] = "fixture";
         System.arraycopy(args, 0, command, 5, args.length);
-        return new ProcessBuilder(command).redirectErrorStream(true).start();
+        return new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start();
     }
     private static void stopped(Process child) throws Exception {
         child.getOutputStream().close();

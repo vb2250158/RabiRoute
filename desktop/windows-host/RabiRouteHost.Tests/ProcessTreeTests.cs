@@ -4,12 +4,20 @@ using RabiRoute.WindowsHost;
 
 internal static class ProcessTreeTests
 {
+    // Readers use existence as the readiness signal. Publish only after closing the writer.
+    private static void PublishReceipt(string path, string contents)
+    {
+        var pending = path + ".pending";
+        File.WriteAllText(pending, contents);
+        File.Move(pending, path);
+    }
+
     internal static async Task<int> FixtureAsync(string[] args)
     {
         var directory = args[1];
         if (args[0] == "--tree-leaf")
         {
-            File.WriteAllText(Path.Combine(directory, "leaf"), Environment.ProcessId.ToString());
+            PublishReceipt(Path.Combine(directory, "leaf"), Environment.ProcessId.ToString());
             await Task.Delay(Timeout.Infinite);
             return 0;
         }
@@ -21,7 +29,7 @@ internal static class ProcessTreeTests
             if (!string.IsNullOrEmpty(speech))
             {
                 leafStart.ArgumentList.Add("-c");
-                leafStart.ArgumentList.Add("import os,pathlib,time;pathlib.Path(os.environ['RABIROUTE_TREE_RECEIPT']).write_text(str(os.getpid()));time.sleep(120)");
+                leafStart.ArgumentList.Add("import os,pathlib,time;dest=pathlib.Path(os.environ['RABIROUTE_TREE_RECEIPT']);pending=dest.with_suffix('.pending');pending.write_text(str(os.getpid()));pending.rename(dest);time.sleep(120)");
                 leafStart.Environment["RABIROUTE_TREE_RECEIPT"] = Path.Combine(directory, "leaf");
             }
             using var leaf = Process.Start(leafStart)!;
@@ -37,7 +45,7 @@ internal static class ProcessTreeTests
         var leafPid = uint.Parse(File.ReadAllText(Path.Combine(directory, "leaf")));
         await WaitUntilAsync(() => job.MemberProcessIds().Contains(leafPid));
         if (args[2] == "parent-exit") await parent.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10));
-        File.WriteAllText(Path.Combine(directory, "ready"), JsonSerializer.Serialize(new {
+        PublishReceipt(Path.Combine(directory, "ready"), JsonSerializer.Serialize(new {
             parentPid = parent.ProcessId, leafPid, members = job.MemberProcessIds(), parentExited = parent.HasExited
         }));
         await Console.In.ReadLineAsync();

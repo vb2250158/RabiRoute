@@ -2,6 +2,8 @@ import { ReadSettingsError } from "./shared/readSettingsError.js";
 import { getTimeoutMs } from "./shared/timeoutSettings.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
+import { json as readJson } from "node:stream/consumers";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -201,16 +203,26 @@ async function launchBrowser(profileDir: string, diagrams = false): Promise<{ pr
 }
 
 async function pageWebSocketUrl(port: number): Promise<string> {
-  for (let attempt = 0; attempt < 20; attempt++) {
+  const deadline = performance.now() + markdownImageSettings.timeoutMs;
+  let lastError: unknown;
+  while (performance.now() < deadline) {
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(getTimeoutMs("backend.markdownImage.pageWebSocketUrl.AbortSignal.timeout.request", 1000)) });
-      const targets = await response.json() as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+      const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
+      const timeout = Math.min(remaining, getTimeoutMs("backend.markdownImage.pageWebSocketUrl.AbortSignal.timeout.request", 1000));
+      // The port comes directly from our spawned browser. DevTools can bind an
+      // OS-assigned port that a browser-style Fetch client would reject.
+      const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        http.get({ hostname: "127.0.0.1", port, path: "/json/list", signal: AbortSignal.timeout(timeout) }, resolve)
+          .once("error", reject);
+      });
+      const targets = await readJson(response) as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
       const page = targets.find(target => target.type === "page" && target.webSocketDebuggerUrl);
       if (page?.webSocketDebuggerUrl) return page.webSocketDebuggerUrl;
-    } catch { /* Browser target may not be registered yet. */ }
-    await new Promise(resolve => setTimeout(resolve, 100));
+    } catch (error) { lastError = error; }
+    const remaining = deadline - performance.now();
+    if (remaining > 0) await new Promise(resolve => setTimeout(resolve, Math.min(100, remaining)));
   }
-  throw new Error("Markdown browser did not expose a page target.");
+  throw new Error("Markdown browser did not expose a page target.", { cause: lastError });
 }
 
 type DiagramLabelBounds = { top: number; bottom: number };
@@ -396,7 +408,7 @@ async function captureHtmlPagesOnSocket(socket: WebSocket, html: string, timeout
 }
 
 /** @internal Socket-level seam for deterministic CDP lifecycle tests. */
-export const markdownImageInternals = { captureHtmlOnSocket, browserCandidates, validateMarkdownSource, diagramPageCuts, removeBrowserProfile, stopMarkdownBrowser };
+export const markdownImageInternals = { captureHtmlOnSocket, browserCandidates, validateMarkdownSource, diagramPageCuts, removeBrowserProfile, stopMarkdownBrowser, pageWebSocketUrl };
 
 /** Capture the first viewport from an already self-contained HTML share snapshot. */
 export async function renderHtmlShareThumbnail(snapshot: string): Promise<Buffer> {

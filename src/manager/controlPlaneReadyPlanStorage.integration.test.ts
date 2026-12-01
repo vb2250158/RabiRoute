@@ -7,7 +7,7 @@ import path from "node:path";
 import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
 // Register this owner's cleanup on the test file, rather than inside its before-hook.
-import { pluginPackagesCandidateForTests, pluginSourceVersionForTests } from "./diagnosticsCandidate.fixture.js";
+import { pluginBuildHookOptions, pluginPackagesCandidateForTests, pluginSourceVersionForTests } from "./diagnosticsCandidate.fixture.js";
 import type { PlanStorageStartupGateSummary } from "./planStorageStartupGate.js";
 
 const WORKER_ARGUMENT = "--rabiroute-hung-plan-storage-worker";
@@ -106,7 +106,7 @@ if (process.argv.includes(WORKER_ARGUMENT)) {
   let pluginCandidateRoot: string;
   before(async () => {
     pluginCandidateRoot = await pluginPackagesCandidateForTests(["core", "persona"].map(name => `io.rabiroute.manager.${name}`));
-  }, { timeout: 30_000 });
+  }, pluginBuildHookOptions);
   for (const partial of [false, true]) {
   test(`Manager emits structured READY before hung plan storage without role-wide mutation gates (partial=${partial})`, { timeout: 45_000 }, async t => {
     const fixtureStartedAt = Date.now();

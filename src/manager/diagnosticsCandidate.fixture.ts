@@ -7,6 +7,8 @@ import { after } from "node:test";
 // @ts-expect-error The formal ESM builder is also the CLI implementation.
 import { buildPluginPackages } from "../../scripts/build-plugin-packages.mjs";
 
+// Compiling plugins on a cold CI worker is separate from the operations under test.
+export const pluginBuildHookOptions = { timeout: 300_000 };
 let ownedRoot: string | undefined;
 let preparation: Promise<string> | undefined;
 let preparedPackages: string | undefined;

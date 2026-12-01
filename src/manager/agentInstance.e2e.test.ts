@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
+import { listenForFixtureFetch } from "./nativeHttpTestClient.js";
 import { spawn } from "node:child_process";
 import { LanAgentRegistry } from "./lanAgentRegistry.js";
 import { LanAgentAuthority } from "./lanAgentAuthority.js";
@@ -17,8 +18,7 @@ import { registerLanAgentBodyGuard } from "./lanAgentBodyAuthority.js";
 import type { LanAgentReleaseStore } from "./lanAgentReleaseStore.js";
 
 async function listen(server: http.Server) {
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  return `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
+  return `http://127.0.0.1:${await listenForFixtureFetch(server)}`;
 }
 test("headless instance lists sessions and dispatches an explicit target without rebinding the Agent", { timeout: 30_000 }, async t => {
   const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rabi-instance-e2e-")));

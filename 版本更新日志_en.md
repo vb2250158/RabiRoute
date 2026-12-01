@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.128 - 2026-12-01
+
+- Markdown image and diagram rendering now discovers the page on the browser's own local port and waits for readiness within the configured browser timeout.
+
 ## 0.15.127 - 2026-12-01
 
 - Update the Windows process-launch dependency cross-spawn used by the MCP SDK to address CVE-2026-137199.

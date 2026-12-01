@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 import { createHash } from "node:crypto";
-import { nativeHttpTestFetch as fetchHttp } from "../../../../manager/nativeHttpTestClient.js";
+import { listenForFixtureFetch, nativeHttpTestFetch as fetchHttp } from "../../../../manager/nativeHttpTestClient.js";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 import { apiCatalogOpenApi } from "../../../../manager/apiOperationCatalog.js";
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
@@ -41,8 +41,7 @@ async function fixture(options: FixtureOptions = {}) {
       response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ status: "ok", retcode: 0, data }));
     } catch { response.writeHead(500).end(); }
   });
-  await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
-  const providerBase = `http://127.0.0.1:${(provider.address() as { port: number }).port}`;
+  const providerBase = `http://127.0.0.1:${await listenForFixtureFetch(provider)}`;
   const definition = { id: routeId, enabled: true, messageAdapters: ["napcat"],
     napcatInstances: [{ id: "forward-instance", enabled: true, httpUrl: providerBase, accessToken: "fixture-private-token" }] } as GatewayDefinition;
   const context: QqMessageRoutesContext = { local: () => options.local !== false, route: () => routeEnabled ? definition : undefined,

@@ -1,5 +1,23 @@
 import http from "node:http";
+import { randomInt } from "node:crypto";
+import { once } from "node:events";
 import { Readable } from "node:stream";
+
+/** Bind the real fixture in the private port range when its client uses Fetch.
+ * The OS can assign a Fetch-blocked port when asked for port zero. */
+export async function listenForFixtureFetch(server: http.Server): Promise<number> {
+  for (let attempt = 0; ; attempt++) {
+    const port = randomInt(49152, 65536);
+    try {
+      server.listen(port, "127.0.0.1");
+      await once(server, "listening");
+      return port;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (attempt >= 15 || (code !== "EADDRINUSE" && code !== "EACCES")) throw error;
+    }
+  }
+}
 
 function requestFixture(input: string | URL, init: RequestInit,
   receive: (response: http.IncomingMessage) => Response | Promise<Response>): Promise<Response> {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import http from "node:http";
-import { once } from "node:events";
+import { listenForFixtureFetch as listen } from "./nativeHttpTestClient.js";
 import { WebSocketServer } from "ws";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 import { createApiDiscoveryOperations } from "../plugins/io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryRoutes.js";
@@ -24,10 +24,6 @@ const raw = (operationId: string): ApiOperationContract => fixtureApiContract({ 
   httpProxy: { wire: { dataFrameBytes: 1024, streamWindowBytes: 4096, maxConcurrentStreams: 2 }, completion: "Native response ends.", cancellation: "Caller disconnect closes native request." },
   responses: { default: { mediaType: "*/*", passthrough: true } }
 });
-async function listen(server: http.Server) {
-  server.listen(0, "127.0.0.1"); await once(server, "listening");
-  return (server.address() as { port: number }).port;
-}
 async function close(server: http.Server) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 async function manager(registry: ManagerPluginRouteRegistry) {
   const registration = registry.registerOperations("discovery", createApiDiscoveryOperations(registry));

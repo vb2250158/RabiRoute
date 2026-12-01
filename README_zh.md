@@ -15,7 +15,7 @@
 <p align="center">
   <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="最近提交" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
   <a href="./LICENSE"><img alt="许可证：MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
-  <img alt="当前版本：0.15.127" src="https://img.shields.io/badge/version-0.15.127-3178c6">  <img alt="状态：积极开发中" src="https://img.shields.io/badge/status-active%20development-19bfc1">
+  <img alt="当前版本：0.15.128" src="https://img.shields.io/badge/version-0.15.128-3178c6">  <img alt="状态：积极开发中" src="https://img.shields.io/badge/status-active%20development-19bfc1">
   <a href="#交流与反馈"><img alt="QQ 交流群：1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
 
@@ -154,7 +154,7 @@
 [![插件的 WebGUI 示例界面](assets/screenshots/guide-plugins.png)](assets/screenshots/guide-plugins.png)
 
 ## 支持范围与扩展
-仓库当前版本为 `0.15.127`。Windows 安装包和源码分别发布，下载时以发行页列出的版本为准。
+仓库当前版本为 `0.15.128`。Windows 安装包和源码分别发布，下载时以发行页列出的版本为准。
 
 | 用途 | 当前范围 |
 | --- | --- |

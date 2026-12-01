@@ -1,3 +1,4 @@
+import { listenForFixtureFetch } from "./nativeHttpTestClient.js";
 import type {ComputerSettingsDefinition} from "../../apps/rabi-agent/lib/computer-control-contract.mjs";
 import {normalizeComputerSettings as normalizeSettingsForAssertion} from "../../apps/rabi-agent/lib/computer-control-contract.mjs";
 import assert from "node:assert/strict";
@@ -33,7 +34,8 @@ async function fixture(t: import("node:test").TestContext, makeLocal?: (instance
  const registrations=[api.registerOperations("computer-settings",createLanAgentManagementOperations(context)),api.registerOperations("discovery",createApiDiscoveryOperations(api)),api.registerOperations("computer",createLanAgentComputerOperations(context))];
  const server=http.createServer((request,response)=>{markAuthenticatedConnectionRequest(request);if(!api.handle(request,new URL(request.url!,"http://localhost"),response))response.writeHead(404).end();});
  const detach=registry.attach(server,{getToken:()=>"fixture",enabled:()=>true});
- server.listen(0,"127.0.0.1");await once(server,"listening");const address=server.address();assert.ok(address&&typeof address!=="string");const base=`http://127.0.0.1:${address.port}`;
+ const port = await listenForFixtureFetch(server);
+ const base = `http://127.0.0.1:${port}`;
  t.after(async()=>{for(const registration of registrations)await registration.dispose();await registry.stopLocalComputer();detach();registry.close();await new Promise<void>(resolve=>server.close(()=>resolve()));fs.rmSync(root,{recursive:true,force:true});});
  const settingsPath=`/api/lan-agent/instances/${registry.localInstanceId}/computer-settings`;
  return {base,config,authority,registry,api,settingsPath,changedEvents,context,async replaceComputerDefinition(definition:ComputerSettingsDefinition){await registrations[2]!.dispose();registrations[2]=api.registerOperations("computer-B",createLanAgentComputerOperations({...context,computerSettingsDefinition:definition}));}};

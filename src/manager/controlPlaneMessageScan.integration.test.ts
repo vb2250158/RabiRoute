@@ -7,7 +7,7 @@ import path from "node:path";
 import test, { before } from "node:test";
 import { fileURLToPath } from "node:url";
 // Register this owner's cleanup on the test file, rather than inside its before-hook.
-import { pluginPackagesCandidateForTests, pluginSourceVersionForTests } from "./diagnosticsCandidate.fixture.js";
+import { pluginBuildHookOptions, pluginPackagesCandidateForTests, pluginSourceVersionForTests } from "./diagnosticsCandidate.fixture.js";
 
 const WORKER_ARGUMENT = "--rabiroute-scan-history-worker";
 const SCAN_READ_MARKER = "RABIROUTE_TEST_MAIN_THREAD_HISTORY_READ";
@@ -100,7 +100,7 @@ if (process.argv.includes(WORKER_ARGUMENT)) {
   let pluginCandidateRoot: string;
   before(async () => {
     pluginCandidateRoot = await pluginPackagesCandidateForTests(SCAN_PLUGIN_IDS);
-  }, { timeout: 30_000 });
+  }, pluginBuildHookOptions);
   test("message-adapter scan does not read message history on the Manager HTTP thread", { timeout: 120_000 }, async t => {
     const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-manager-message-scan-"));
     const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");

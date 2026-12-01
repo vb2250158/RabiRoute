@@ -8,18 +8,19 @@ import test, { before } from "node:test";
 import { GenerationRuntime } from "../plugin-kernel/generationRuntime.js";
 import { loadPluginProfile, PluginPackageCatalog } from "../plugin-kernel/profile.js";
 import { ManagerPluginRouteRegistry, createManagerApiOperationsService } from "./managerPluginRouteRegistry.js";
-import { diagnosticsCandidateForTests, pluginSourceVersionForTests } from "./diagnosticsCandidate.fixture.js";
+import { diagnosticsCandidateForTests, pluginBuildHookOptions, pluginSourceVersionForTests } from "./diagnosticsCandidate.fixture.js";
 
 const diagnosticsVersion = pluginSourceVersionForTests("io.rabiroute.manager.diagnostics");
 let preparedSource: string;
-before(async () => { preparedSource = await diagnosticsCandidateForTests("io.rabiroute.manager.diagnostics"); }, { timeout: 30_000 });
+before(async () => { preparedSource = await diagnosticsCandidateForTests("io.rabiroute.manager.diagnostics"); }, pluginBuildHookOptions);
 
 test("built diagnostics package survives replacement and failed candidate, drains and unloads", { timeout: 30000 }, async t => {
   const source = preparedSource;
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-diagnostics-loader-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  await fs.cp(source, root, { recursive: true });
   const packageRoot = path.join(root, "packages");
+  const packageDir = path.join("io.rabiroute.manager.diagnostics", diagnosticsVersion);
+  await fs.cp(path.join(source, "packages", packageDir), path.join(packageRoot, packageDir), { recursive: true });
   const profilePath = path.join(root, "profile.json");
   const instance = { id: "manager:diagnostics", package: "io.rabiroute.manager.diagnostics", version: diagnosticsVersion, enabled: true, config: {}, grants: [] };
   const profile = (instances: unknown[]) => fs.writeFile(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances }));
