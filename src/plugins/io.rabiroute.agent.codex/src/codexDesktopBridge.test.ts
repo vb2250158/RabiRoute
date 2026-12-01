@@ -305,9 +305,9 @@ function encodeFrame(value: unknown): Buffer {
 
 async function createMockDesktopRouter(
   handler: (request: IpcRequest, methods: string[]) => Record<string, unknown> | Promise<Record<string, unknown>>,
-  snapshot: Record<string, unknown> | null = { latestModel: "test-owner-model" }
+  snapshot: Record<string, unknown> | null = { latestModel: "test-owner-model" },
+  pipePath = testPipePath("rabiroute-codex-desktop")
 ): Promise<{ pipePath: string; methods: string[]; broadcast: (message: unknown) => void; close: () => Promise<void> }> {
-  const pipePath = testPipePath("rabiroute-codex-desktop");
   const methods: string[] = [];
   const sockets = new Set<net.Socket>();
   const server = net.createServer((socket) => {
@@ -1530,12 +1530,14 @@ test("Desktop task deep link keeps the opaque thread id intact", () => {
   );
 });
 
-test("Windows Desktop transport refuses a foreign pipe before any protocol frame", { skip: process.platform !== "win32" }, async t => {
-  const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,
-    resultType: "success", result: { clientId: "wrong-host" } }), null);
-  t.after(router.close);
-  const bridge = new CodexDesktopBridge({ platform: "win32", pipePaths: [router.pipePath] });
+test("Windows skips an absent pipe and verifies its owner when it appears", { skip: process.platform !== "win32" }, async t => {
+  const pipePath = testPipePath("rabiroute-codex-desktop");
+  const bridge = new CodexDesktopBridge({ platform: "win32", pipePaths: [pipePath] });
   t.after(() => bridge.close());
+  await assert.rejects(bridge.connect(), /pipe is not present/i);
+  const router = await createMockDesktopRouter(request => ({ type: "response", requestId: request.requestId,
+    resultType: "success", result: { clientId: "wrong-host" } }), null, pipePath);
+  t.after(router.close);
   await assert.rejects(bridge.connect(), /expected Codex Desktop/i);
   assert.deepEqual(router.methods, []);
 });

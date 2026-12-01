@@ -15,6 +15,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - io.rabiroute.endpoint.napcat 0.1.31 gives QQNT a windowless console on Windows so background startup keeps logs off the desktop.
 
+- io.rabiroute.agent.codex 0.1.26 — Skip PowerShell startup and the connection timeout when the Windows Desktop pipe is absent. Check the receiver on the next connection as soon as the pipe appears.
 - io.rabiroute.agent.codex 0.1.25 — Recognize both standard and extended-length Windows paths for the original desktop chat while preserving user and directory checks.
 - io.rabiroute.agent.codex 0.1.24 — Windows Codex delivery verifies the connected Desktop pipe and its chat receiver before sending. VS Code pipes are excluded. Desktop queue discovery supports the running app’s cached CLI.
 

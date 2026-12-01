@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { readdir } from "node:fs/promises";
 import path from "node:path";
 import { Duplex } from "node:stream";
 
@@ -37,6 +38,13 @@ export async function connectWindowsDesktopPipe(pipePath: string): Promise<Duple
   const prefix = "\\\\.\\pipe\\";
   if (!pipePath.toLowerCase().startsWith(prefix) || !pipePath.slice(prefix.length) || pipePath.slice(prefix.length).includes("\\")) {
     throw new Error("Expected a local Windows Desktop named pipe.");
+  }
+  // A directory snapshot can rule out a missing pipe, but cannot authenticate one.
+  // If enumeration is unavailable, let the existing handle verifier try directly.
+  const pipeName = pipePath.slice(prefix.length).toLowerCase();
+  const names = await readdir(prefix).catch(() => undefined);
+  if (names && !names.some(name => name.toLowerCase() === pipeName)) {
+    throw new Error("Codex Desktop IPC pipe is not present.");
   }
   const shell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
   const child = spawn(shell, ["-NoProfile", "-NonInteractive", "-Command", relay], {
