@@ -4,9 +4,11 @@ import asyncio
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from rabispeech.contracts import TranscriptionResult
 from rabispeech.microphone import MicrophoneConfig, MicrophoneService
+from rabispeech.model_sharing import ModelSharingPolicy
 
 
 class FakeStream:
@@ -295,7 +297,12 @@ def test_resident_microphone_segments_transcribes_and_submits(tmp_path: Path) ->
     asyncio.run(scenario())
 
 
-def test_remote_mobile_audio_uses_rabilink_message_endpoint_metadata(tmp_path: Path) -> None:
+@pytest.mark.parametrize("share_asr_model", [False, True])
+def test_remote_mobile_audio_uses_rabilink_message_endpoint_metadata(
+    tmp_path: Path, share_asr_model: bool
+) -> None:
+    policy = ModelSharingPolicy(tts=False, asr=True, overrides={}) if share_asr_model else None
+
     class RemoteMobile:
         def assert_selection_available(self): pass
         selected_client_id = "phone-one"
@@ -306,6 +313,10 @@ def test_remote_mobile_audio_uses_rabilink_message_endpoint_metadata(tmp_path: P
         selected_route_profile_id = "mobile-main"
         selected_session_id = "phone-one"
 
+        def virtual_model_policy(self, client_id: str) -> ModelSharingPolicy | None:
+            assert client_id == self.selected_client_id
+            return policy
+
         async def start_capture(self, _sample_rate: int, _chunk_ms: int) -> None:
             return None
 
@@ -314,8 +325,14 @@ def test_remote_mobile_audio_uses_rabilink_message_endpoint_metadata(tmp_path: P
 
     async def scenario() -> None:
         sources = []
+        transcriptions: list[tuple[str, ModelSharingPolicy | None]] = []
 
         async def transcribe(_path: Path, _config) -> TranscriptionResult:
+            transcriptions.append(("default", None))
+            return TranscriptionResult(text="手机语音", language="zh", duration=0.3, provider="fake-asr", model="local")
+
+        async def transcribe_shared(_path: Path, _config, received_policy: ModelSharingPolicy) -> TranscriptionResult:
+            transcriptions.append(("shared", received_policy))
             return TranscriptionResult(text="手机语音", language="zh", duration=0.3, provider="fake-asr", model="local")
 
         async def submit(_result: TranscriptionResult, _session_id: str, _recorded_at: float, input_source) -> dict[str, object]:
@@ -326,6 +343,7 @@ def test_remote_mobile_audio_uses_rabilink_message_endpoint_metadata(tmp_path: P
             state_path=tmp_path / "microphone.json",
             temp_dir=tmp_path / "temp",
             transcriber=transcribe,
+            stream_transcriber=transcribe_shared,
             submitter=submit,
             playback_active=lambda: False,
             remote_audio=RemoteMobile(),
@@ -350,6 +368,8 @@ def test_remote_mobile_audio_uses_rabilink_message_endpoint_metadata(tmp_path: P
             await asyncio.sleep(0.01)
         await service.stop()
         assert len(sources) == 1
+        assert transcriptions == ([("shared", policy)] if share_asr_model else [("default", None)])
+        assert sources[0].stream_model_policy is policy
         assert sources[0].message_adapter_type == "rabilink"
         assert sources[0].channel_type == "rabilink.mobile_audio"
         assert sources[0].device_id == "phone-stable"
