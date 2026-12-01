@@ -1,6 +1,7 @@
 import unittest
 import os
 from contextlib import ExitStack
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -46,6 +47,17 @@ class CompanionFailureNoticeTest(unittest.TestCase):
                     app.processEvents()
                 self.assertEqual(shown, ["陪伴资料读取失败", "陪伴资料读取失败"])
                 self.assertTrue(pet.window._bubble.isVisible())
+                pet._binding_snapshot = DesktopPetBinding(companion_bubbles_enabled=False)
+                pet._companion.failed.emit("fixture operation failure")
+                self.assertEqual(len(shown), 2)
+                pet._show_system_bubble("managerInterrupted")
+                self.assertEqual(shown[-1], "Rabi Manager 连接暂时中断")
+                pet._binding_snapshot = replace(pet._binding_snapshot,
+                    companion_bubbles_enabled=True, system_bubbles_enabled=False)
+                pet._show_system_bubble("managerInterrupted")
+                self.assertEqual(len(shown), 3)
+                pet._companion.failed.emit("fixture operation failure")
+                self.assertEqual(shown[-1], "陪伴操作未完成，请稍后重试")
             finally:
                 pet.close()
                 app.processEvents()
@@ -59,6 +71,7 @@ class CompanionFailureNoticeTest(unittest.TestCase):
             _present_work_bubble=Mock(),
             _context_menu=None, _resume_context=Mock(), _arm_wander=Mock(), visible=True,
             _muted_until=0, _companion_failure_notice=CompanionFailureNotice(), _dialogue=DesktopPetDialogue())
+        controller._show_companion_bubble = DesktopPetController._show_companion_bubble.__get__(controller)
         failed = {"status": "failed", "error": "catalog unavailable", "errorCode": "COMPANION_CONTEXT_FAILED"}
         for version, review in enumerate((failed, None, {"status": "dispatching"}, failed,
                                          {"status": "replied"}, failed), 1):

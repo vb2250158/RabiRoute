@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { createRequire } from "node:module";
 import { Worker } from "node:worker_threads";
+import { createHash } from "node:crypto";
 import { WindowsJobTree } from "../runtime/windowsJobObject.mjs";
 import { AutomaticCodeService } from "./automaticCodeService.js";
 import type { WebPatchService } from "./webPatchService.js";
@@ -25,6 +26,49 @@ test("native discovery needs no opt-in and preserves explicit disable and unowne
     assert.equal(service.snapshot().state, state);
     await service.stop();
   }
+});
+
+test("startup review survives an old worker and clears after a saved baseline restoration in the same owner", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "automatic-restored-source-"));
+  const filename = path.join(root, "src", "input.txt");
+  const workerModule = new URL("../../scripts/automatic-update-worker.mjs", import.meta.url).href;
+  const webInputsModule = new URL("../../scripts/lib/automatic-web-build.mjs", import.meta.url).href;
+  await fs.mkdir(path.dirname(filename), { recursive: true });
+  await fs.mkdir(path.join(root, "dist/automatic-code"), { recursive: true });
+  await fs.mkdir(path.join(root, "scripts"));
+  await fs.writeFile(path.join(root, "tsconfig.json"), "{}");
+  await fs.writeFile(filename, "old unreviewed edit");
+  const { captureAutomaticWebInputs } = await import(webInputsModule);
+  const { webDigest } = await captureAutomaticWebInputs(root);
+  await fs.writeFile(path.join(root, "dist/automatic-code/catalog.json"), JSON.stringify({
+    modules: [], webInputDigest: webDigest,
+    inputHashes: {
+      "src/input.txt": createHash("sha256").update("installed baseline").digest("hex"),
+      "tsconfig.json": createHash("sha256").update("{}").digest("hex")
+    }
+  }));
+  const workerEntry = path.join(root, "scripts/automatic-update-worker.mjs");
+  const oldReceipt = { state: "prepared", definitions: [], webInputDigest: webDigest, digest: createHash("sha256").update("[]").digest("hex") };
+  await fs.writeFile(workerEntry, `import { parentPort } from "node:worker_threads"; parentPort.postMessage(${JSON.stringify(oldReceipt)});`);
+  const publish = t.mock.fn();
+  const publication = { registerCodePublication: () => {}, ready: Promise.resolve(), status: () => ({ state: "ready" }), publish } as unknown as WebPatchService;
+  const service = new AutomaticCodeService({ packageRoot: root, stateRoot: path.join(root, "state"), watch: true, publication, onError: () => {} });
+  t.after(async () => { await service.stop(); await fs.rm(root, { recursive: true, force: true }); });
+  await service.start();
+  assert.equal(service.snapshot().state, "requires_review");
+  const waitFor = async (matches: () => boolean) => {
+    const deadline = Date.now() + 15000;
+    while (!matches() && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 25));
+    }
+    assert.ok(matches(), JSON.stringify(service.snapshot().reasons));
+  };
+  await fs.writeFile(filename, "unreviewed second edit");
+  await waitFor(() => service.snapshot().state === "requires_review" && /compiler did not confirm/.test(JSON.stringify(service.snapshot().reasons)));
+  await fs.writeFile(workerEntry, `import ${JSON.stringify(workerModule)};`);
+  await fs.writeFile(filename, "installed baseline");
+  await waitFor(() => service.snapshot().state === "ready");
+  assert.equal(publish.mock.callCount(), 0, "restoring the exact baseline does not need a publication");
 });
 
 for (const state of ["prepared", "superseded", "requires_switch"]) {
@@ -92,7 +136,16 @@ for (const mode of ["timeout", "stop", "worker-crash"] as const) {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "automatic-process-owner-"));
     const receipt = path.join(root, "child-pid");
     const previousTimeouts = readTimeoutOverrides();
-    configureTimeouts({ ...previousTimeouts, "deadline.manager.automaticCodeService.compile": mode === "timeout" ? 1000 : 10_000 });
+    const compileTimeoutMs = mode === "timeout" ? 120_123 : 10_000;
+    configureTimeouts({ ...previousTimeouts, "deadline.manager.automaticCodeService.compile": compileTimeoutMs });
+    let expireCompiler: (() => void) | undefined;
+    if (mode === "timeout") {
+      const setTimeout = globalThis.setTimeout;
+      t.mock.method(globalThis, "setTimeout", (callback: () => void, delay?: number, ...args: unknown[]) => {
+        if (delay === compileTimeoutMs) expireCompiler = callback;
+        return setTimeout(callback, delay, ...args);
+      });
+    }
     t.after(() => configureTimeouts(previousTimeouts));
     t.after(async () => {
       const pid = Number(await fs.readFile(receipt, "utf8").catch(() => ""));
@@ -117,10 +170,14 @@ for (const mode of ["timeout", "stop", "worker-crash"] as const) {
     t.after(() => service.stop());
     const compile = (service as unknown as { compile(): Promise<unknown> }).compile();
     const failed = assert.rejects(compile, mode === "timeout" ? /deadline/ : mode === "stop" ? /cancelled/ : /exited without a result/);
-    const deadline = Date.now() + 5000;
+    const deadline = Date.now() + 10_000;
     while (!nativeFs.existsSync(receipt)) {
       if (Date.now() > deadline) throw new Error("Fixture Node child did not start");
       await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    if (mode === "timeout") {
+      assert.ok(expireCompiler, "the real compiler deadline must be scheduled");
+      expireCompiler();
     }
     if (mode === "stop") await service.stop();
     await failed;

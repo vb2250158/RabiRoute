@@ -2,6 +2,8 @@
 
 # Antigravity CLI
 
+Model Services → Large Language Models automatically reads the models advertised by the local Antigravity CLI. Open Details, select a model and reasoning level, and run a connection test. The official CLI makes a real request in a separate session.
+
 Add **Antigravity CLI** in Rabi’s route settings and save the route. Install Google’s CLI with support for `agy acp`. Rabi discovers the CLI and its sessions when you open the settings page. Use the refresh button in the upper-right corner to scan again.
 
 Select an existing session or enter a working directory for a new one, then enter and send a message. Rabi continues the exact session ID. Replies appear in the card, and Antigravity CLI stores the native conversation. You can save the returned session ID to the route. The card cancels tool requests that require user approval. The CLI’s own permission settings still apply.

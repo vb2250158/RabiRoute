@@ -24,8 +24,8 @@ export class HotPatchModule {
   private compiled: CompiledHotPatchModule;
   private previous?: CompiledHotPatchModule;
 
-  constructor(readonly id: string, compiled: CompiledHotPatchModule, dependencies: Readonly<Record<string, unknown>> = {}, contract: Readonly<Record<string, unknown>> = {}) {
-    this.runtime = new HotPatchRuntime(32, contract, compiled.resources);
+  constructor(readonly id: string, compiled: CompiledHotPatchModule, dependencies: Readonly<Record<string, unknown>> = {}, contract: Readonly<Record<string, unknown>> = {}, initialRevision = 0) {
+    this.runtime = new HotPatchRuntime(32, contract, compiled.resources, initialRevision);
     const resolvedDependencies: Record<string, unknown> = { ...dependencies };
     if (Object.hasOwn(resolvedDependencies, "__rabiResources")) throw new Error("Hot patch resources are a runtime-owned dependency.");
     if (compiled.dependencies.includes("__rabiResources")) {

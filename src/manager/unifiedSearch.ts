@@ -18,6 +18,8 @@ export type SearchItem = {
         detailUrl: string;
         [key: string]: unknown;
     };
+    sameRoleReferenceCount?: number;
+    relatedItems?: import("../shared/knowledgeRelations.js").RelatedItem[];
     evidence?: SearchEvidence;
     updatedAt?: string;
     archived?:boolean;
@@ -409,6 +411,7 @@ export async function runUnifiedSearch(options: {
                 coverage: { state: incomplete ? 'partial' : 'complete', completenessUnknown: incomplete || selectedScopes.has('messages'), sources: coverageSources, notQueried, excluded },
                 degraded, warnings: options.identity?.agentType?.trim() && options.identity?.id?.trim() ? [] : [{ code: 'AGENT_IDENTITY_MISSING', message: '尽量填写调用方 agentType 和完整 id。当前连接可正常检索全部已选择来源。' }],
                 conflicts: [...new Map(conflicts.map(conflict => [apiDigest(conflict), conflict])).values()],
-                items: page.map(({ key: _key, sortTime: _time, sortKey: _sortKey, sourcePosition: _position, ...item }) => item), nextCursor: hasMore || successful.some(outcome => outcome.batch.hasMore) ? Buffer.from(JSON.stringify(next)).toString('base64url') : null, queryTime
+                relationGuide: "Save source, origin and detailUrl from relevant hits in relatedItems on plan or memory writes. Include why in reason. Read linked detailUrl and match origin IDs in collections. Follow referencedByUrl for incoming links.",
+                items: page.map(({ key, sortTime: _time, sortKey: _sortKey, sourcePosition: _position, ...item }) => ({ ...item, referencedByUrl: "/api/search?scope=knowledge&mode=keywords&q=" + encodeURIComponent("linked:" + key) })), nextCursor: hasMore || successful.some(outcome => outcome.batch.hasMore) ? Buffer.from(JSON.stringify(next)).toString('base64url') : null, queryTime
             } } };
 }

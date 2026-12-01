@@ -10,6 +10,7 @@ export type HotPatchChildRequest = Readonly<{
   symbol?: string;
   arguments?: readonly unknown[];
   expectedRevision?: number;
+  initialRevision?: number;
   contract?: Readonly<Record<string, unknown>>;
   dependencies?: Readonly<Record<string, unknown>>;
   stateDependency?: string;
@@ -40,7 +41,7 @@ async function dispatch(request: HotPatchChildRequest): Promise<unknown> {
   if (request.operation === "initialize") {
     if (module || !request.moduleId || !request.compiled) throw new Error("Invalid hot patch child initialization.");
     dependencies = request.dependencies ?? {};
-    module = new HotPatchModule(request.moduleId, request.compiled, dependencies, request.contract);
+    module = new HotPatchModule(request.moduleId, request.compiled, dependencies, request.contract, request.initialRevision);
     return { pid: process.pid, executionId, snapshot: module.snapshot() };
   }
   if (!module) throw new Error("Hot patch child has not initialized.");

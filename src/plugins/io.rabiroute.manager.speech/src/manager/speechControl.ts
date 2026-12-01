@@ -728,10 +728,10 @@ export class ManagerSpeechControl {
     }));
   }
 
-  async models(guard?: SpeechAuthorityGuard): Promise<SpeechModel[]> {
+  async models(guard?: SpeechAuthorityGuard, headers?: Record<string, string>): Promise<SpeechModel[]> {
     guard = stickySpeechAuthority(guard);
     guard();
-    const raw = assertSuccess(await awaitSpeechAuthority(guard, () => this.localSpeech.requestJson(this.dependencies.serviceUrl(), "/v1/models", {}, 10_000, guard)));
+    const raw = assertSuccess(await awaitSpeechAuthority(guard, () => this.localSpeech.requestJson(this.dependencies.serviceUrl(), "/v1/models", { headers }, 10_000, guard)));
     return rows(raw.data).map(normalizeModel).filter(model => Boolean(model.id));
   }
 
@@ -1197,7 +1197,7 @@ export class ManagerSpeechControl {
     return normalizeMicrophoneStatus(raw);
   }
 
-  synthesize(command: SpeechSynthesisCommand, guard?: SpeechAuthorityGuard, signal?: AbortSignal): Promise<LocalSpeechResponse> {
+  synthesize(command: SpeechSynthesisCommand, guard?: SpeechAuthorityGuard, signal?: AbortSignal, sharingHeaders?: Record<string, string>): Promise<LocalSpeechResponse> {
     guard = stickySpeechAuthority(guard);
     guard();
     const input = stringValue(command?.input).trim();
@@ -1208,7 +1208,7 @@ export class ManagerSpeechControl {
       "/v1/audio/speech",
       {
         method: "POST",
-        headers: { "content-type": "application/json; charset=utf-8" },
+        headers: { "content-type": "application/json; charset=utf-8", ...sharingHeaders },
         signal,
         body: JSON.stringify(synthesisPayload({
           ...command,
@@ -1223,7 +1223,7 @@ export class ManagerSpeechControl {
     ));
   }
 
-  transcribe(contentType: string, body: Buffer, guard?: SpeechAuthorityGuard, signal?: AbortSignal): Promise<LocalSpeechResponse> {
+  transcribe(contentType: string, body: Buffer, guard?: SpeechAuthorityGuard, signal?: AbortSignal, sharingHeaders?: Record<string, string>): Promise<LocalSpeechResponse> {
     guard = stickySpeechAuthority(guard);
     guard();
     if (!contentType.toLowerCase().startsWith("multipart/form-data;")) {
@@ -1231,7 +1231,7 @@ export class ManagerSpeechControl {
     }
     return awaitSpeechAuthority(guard, () => this.localSpeech.requestBinary(this.dependencies.serviceUrl(), "/v1/audio/transcriptions", {
       method: "POST",
-      headers: { "content-type": contentType },
+      headers: { "content-type": contentType, ...sharingHeaders },
       signal,
       body: new Uint8Array(body)
     }, undefined, guard));

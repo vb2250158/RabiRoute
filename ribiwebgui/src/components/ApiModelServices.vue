@@ -1,7 +1,5 @@
 <script lang="ts">
-type Provider = { id: string; label: string; credentialMode?: string; modes?: { id:string; label:string; endpoint:string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
-type Service = { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string };
-type Catalog = { services: Service[]; providers: Record<string, Provider[]> };
+import { isApiModelProvider as isApiProvider, readApiModelCatalog, requestApiModel as request, type ApiModelCatalog as Catalog, type ApiModelService as Service } from "./apiModelCatalog";
 let cachedCatalog: Catalog | undefined;
 let catalogRead: Promise<Catalog> | undefined;
 </script>
@@ -30,9 +28,6 @@ const saving = ref(false);
 const error = ref("");
 const formError = ref("");
 const controller = new AbortController();
-function isApiProvider(id: string, credentialMode?: string) {
-  return id !== "model-native" && credentialMode !== "official-login";
-}
 const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => isApiProvider(item.id, item.credentialMode)));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
 const rows = computed<ApiModelLibraryRow[]>(() => {
@@ -66,20 +61,12 @@ function serviceError(cause: unknown) {
   return messages[code] || userFacingError(cause);
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, init);
-  if (!response.ok && response.status === 404) throw Error("HTTP_404");
-  const body = await response.json();
-  if (!response.ok || body.code !== 0) throw Error(body.message || `HTTP_${response.status}`);
-  return body.data as T;
-}
-
 async function load(refresh = false) {
   if (loading.value) return;
   if (!refresh && cachedCatalog) { catalog.value = cachedCatalog; return; }
   loading.value = true;
   error.value = "";
-  catalogRead ??= request<Catalog>("/api/model-services/api-models").then(value => {
+  catalogRead ??= readApiModelCatalog().then(value => {
     cachedCatalog = value;
     return value;
   }).finally(() => { catalogRead = undefined; });

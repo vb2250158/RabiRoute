@@ -198,13 +198,33 @@ function Wait-Ready([string]$HostExe, [string]$CurrentPath, [string]$ExpectedRel
                 [int]$manager[0].ParentProcessId -ne [int]$hostProcesses[0].ProcessId -or
                 [int]$tray[0].ParentProcessId -ne [int]$hostProcesses[0].ProcessId) { continue }
             Assert-CurrentPointerReleaseId $CurrentPath $ExpectedReleaseId
-            return [pscustomobject]@{ Status = $status; HostPid = [int]$hostProcesses[0].ProcessId }
+            return [pscustomobject]@{
+                Status = $status
+                HostPid = [int]$hostProcesses[0].ProcessId
+                ManagerCommandLine = [string]$manager[0].CommandLine
+            }
         } catch {
             $lastError = $_.Exception.Message
         }
     } while ([DateTime]::UtcNow -lt $deadline)
     $errorSuffix = if ($lastError) { "; last error=$lastError" } else { "" }
     throw "Host did not publish a complete ready generation within $TimeoutSeconds seconds; last state=$lastState$errorSuffix."
+}
+
+function Write-ActivationResult($Manifest, $Ready, [bool]$Changed) {
+    [pscustomobject]@{
+        ok = $true
+        channel = "developer"
+        changed = $Changed
+        releaseId = [string]$Manifest.releaseId
+        payloadSha256 = [string]$Manifest.payloadSha256
+        applicationGenerationId = [string]$Ready.Status.applicationGenerationId
+        managerInstanceId = [string]$Ready.Status.managerInstanceId
+        managerBaseUrl = [string]$Ready.Status.managerBaseUrl
+        hostPid = [int]$Ready.HostPid
+        managerPid = [int]$Ready.Status.managerPid
+        trayPid = [int]$Ready.Status.trayPid
+    } | ConvertTo-Json -Depth 4
 }
 
 $InstallRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd("\")
@@ -245,6 +265,30 @@ try {
     $previousStatus = Get-HostStatus $hostExe
     if ($previousStatus.ExitCode -ne 0 -or $previousStatus.Response.ok -ne $true) {
         throw "Cannot query the current Host before Developer activation."
+    }
+    $previousPointer = [Text.UTF8Encoding]::new($false).GetString($previousPointerBytes) | ConvertFrom-Json
+    $expectedVersionPath = "versions/$([string]$manifest.releaseId)"
+    $expectedCandidateRoot = Join-Path $versionsRoot ([string]$manifest.releaseId)
+    if ($previousStatus.Response.state -in @("healthy", "degraded") -and
+        $previousReleaseId -ceq $manifest.releaseId -and $previousPointer.versionPath -ceq $expectedVersionPath -and
+        $previousPointer.payloadSha256 -ceq $manifest.payloadSha256 -and
+        $CandidateRoot.Equals($expectedCandidateRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        $ready = Wait-Ready $hostExe $currentPath $manifest.releaseId $ReadyTimeoutSeconds
+        Assert-CurrentPointerToken -CurrentPath $currentPath -ExpectedToken $previousPointerToken
+        if ($ready.Status.applicationGenerationId -cne $previousStatus.Response.applicationGenerationId -or
+            $ready.Status.managerInstanceId -cne $previousStatus.Response.managerInstanceId -or
+            $ready.Status.managerPid -ne $previousStatus.Response.managerPid) {
+            throw "The active Host generation changed during readback; query the current status before retrying."
+        }
+        $loadedReleaseMatches = $ready.Status.applicationReleaseId -ceq $manifest.releaseId
+        if (-not $ready.Status.applicationReleaseId) {
+            $managerEntry = [regex]::Escape((Join-Path $expectedCandidateRoot "dist\manager.js"))
+            $loadedReleaseMatches = $ready.ManagerCommandLine -match ('(?:^|\s)(?:"{0}"|{0})(?:\s|$)' -f $managerEntry)
+        }
+        if ($loadedReleaseMatches) {
+            Write-ActivationResult $manifest $ready $false
+            return
+        }
     }
     $sourcePatchPreflight = Join-Path $CandidateRoot "scripts\check-source-patch-upgrade.mjs"
     if (Test-Path -LiteralPath $sourcePatchPreflight -PathType Leaf) {
@@ -325,18 +369,7 @@ try {
         throw "Developer activation failed; releaseId '$previousReleaseId' was restored and its runtime recovered. candidate=$($candidateFailure.Exception.Message)"
     }
 
-    [pscustomobject]@{
-        ok = $true
-        channel = "developer"
-        releaseId = [string]$manifest.releaseId
-        payloadSha256 = [string]$manifest.payloadSha256
-        applicationGenerationId = [string]$ready.Status.applicationGenerationId
-        managerInstanceId = [string]$ready.Status.managerInstanceId
-        managerBaseUrl = [string]$ready.Status.managerBaseUrl
-        hostPid = [int]$ready.HostPid
-        managerPid = [int]$ready.Status.managerPid
-        trayPid = [int]$ready.Status.trayPid
-    } | ConvertTo-Json -Depth 4
+    Write-ActivationResult $manifest $ready $true
 }
 finally {
     $installMutex.ReleaseMutex()

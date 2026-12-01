@@ -148,6 +148,7 @@ test("DSH actual loopback native RPC retains cookie, rpcId, method, result and c
   const missing = await requestHttp(publicRoot + "/sessions/" + missingSessionId);
   assert.equal(missing.status, 404);
   assert.equal((await missing.json()).errorCode, "DSH_SESSION_NOT_FOUND");
+  await verifySessionTitleSearch(t, origin, existingSessionId, missingSessionId);
   const install = await requestHttp(publicRoot + "/plugins/install", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -251,7 +252,7 @@ const sessionRows = [
   sessionRow("session-00000000-0000-0000-0000-000000000003", "早报交付复盘 · 2026-11-28 21:30", "2026-11-28T13:30:00.000Z", { cwd: "E:\\zbroot", active: true, status: { type: "active" } }),
   sessionRow("session-00000000-0000-0000-0000-000000000004", "画布浮层架构重做", "2026-11-28T10:00:00.000Z", { cwd: "G:\\DigitalLife\\RabiRoute" })
 ];
-async function searchFixture(t: test.TestContext, options: { ttlMs?: number; readDelayMs?: number } = {}) {
+async function searchFixture(t: test.TestContext, options: { ttlMs?: number; readDelayMs?: number; baseUrl?: string } = {}) {
   let reads = 0, failNext = false;
   const readAllSessions = async ({ baseUrl }: { baseUrl: string }) => {
     reads++;
@@ -259,7 +260,7 @@ async function searchFixture(t: test.TestContext, options: { ttlMs?: number; rea
     if (failNext) { failNext = false; throw new Error("DSH session list failed: owner offline"); }
     return sessionRows.map(row => ({ ...row }));
   };
-  const operations = createDshNativeOperations({ baseUrl: "http://127.0.0.1:3810", catalogTtlMs: options.ttlMs ?? 10_000, readAllSessions });
+  const operations = createDshNativeOperations({ baseUrl: options.baseUrl ?? "http://127.0.0.1:3810", catalogTtlMs: options.ttlMs ?? 10_000, readAllSessions });
   // A healthy peer source proves session failures degrade only their own lane.
   const peer: ApiOperationDefinition = {
     contract: {
@@ -312,24 +313,29 @@ async function searchFixture(t: test.TestContext, options: { ttlMs?: number; rea
   };
 }
 
-test("Agent session titles are a first-class search source with a real detail handle", async t => {
-  const f = await searchFixture(t);
+async function verifySessionTitleSearch(t: test.TestContext, baseUrl: string, existingId: string, missingId: string) {
+  const f = await searchFixture(t, { baseUrl });
   const response = await f.search("q=" + encodeURIComponent("新闻池") + "&budgetMs=10000");
   assert.equal(response.status, 200);
   const sessions = response.data.items.filter((item: any) => item.source === "sessions");
-  assert.ok(sessions.length >= 2, "every matching session title must return, not just the newest");
+  assert.equal(sessions.length, 2, "both matching session titles must return");
   for (const item of sessions) {
     assert.match(item.label, /新闻池每小时增量采集/);
     assert.equal(item.kind, "session");
     assert.equal(item.handle.operationId, "agent.providers.dsh.sessions.read");
-    // The handle must resolve against this same Manager; a copied stub would 404.
     const detail = await requestHttp(f.base + item.detailUrl);
-    assert.equal(detail.status, 404, "the owner read still validates the native session id");
-    assert.equal((await detail.json()).errorCode, "DSH_SESSION_NOT_FOUND");
+    if (item.detailUrl.endsWith(existingId)) {
+      assert.equal(detail.status, 200);
+      assert.equal((await detail.json()).data.id, existingId);
+    } else {
+      assert.ok(item.detailUrl.endsWith(missingId));
+      assert.equal(detail.status, 404);
+      assert.equal((await detail.json()).errorCode, "DSH_SESSION_NOT_FOUND");
+    }
   }
   assert.ok(response.data.coverage.sources.some((source: any) => source.source === "sessions" && source.status === "ok"));
   assert.ok(response.data.capabilities.scopes.includes("sessions"));
-});
+}
 
 test("session catalog is read once per TTL and the shared read is not poisoned by a cancelled caller", async t => {
   const f = await searchFixture(t, { ttlMs: 60_000, readDelayMs: 40 });

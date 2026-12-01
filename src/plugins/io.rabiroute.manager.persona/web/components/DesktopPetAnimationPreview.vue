@@ -6,7 +6,7 @@ import { usePersonaService } from "../persona/personaServiceClient";
 const personaService = usePersonaService();
 const { locale } = useI18n();
 
-const props = defineProps<{ animation: DesktopPetAnimation; name: string; playing: boolean; staticImage: boolean }>();
+const props = defineProps<{ animation: DesktopPetAnimation; name: string; uses: string[]; playing: boolean; staticImage: boolean }>();
 const emit = defineEmits<{ toggle: []; stop: [] }>();
 const frame = ref(0);
 const hasPlaybackFrame = ref(false);
@@ -109,6 +109,9 @@ onBeforeUnmount(resetPlayback);
     <span class="pet-preview-caption">
       <strong>{{ name }}</strong>
       <small v-if="duration" class="pet-preview-duration" data-no-i18n>{{ duration }}</small>
+      <span v-if="uses.length" class="pet-preview-triggers">
+        <span v-for="use in uses" :key="use">{{ use }}</span>
+      </span>
       <span v-if="playbackError" class="pet-preview-feedback" role="status">素材加载失败，请重试。</span>
     </span>
   </component>
@@ -185,6 +188,7 @@ button.pet-preview:focus-visible { outline: 2px solid rgb(var(--v-theme-secondar
 }
 .pet-preview-caption strong { color: var(--rr-heading); font-size: 13px; }
 .pet-preview-duration { color: var(--rr-muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pet-preview-triggers { grid-column: 1 / -1; display: grid; gap: 3px; margin-top: 3px; color: var(--rr-muted); font-size: 12px; line-height: 1.45; }
 .pet-preview-caption .pet-preview-feedback { grid-column: 1 / -1; }
 .pet-preview-feedback { padding: 4px; color: var(--rr-muted); font-size: 12px; }
 </style>

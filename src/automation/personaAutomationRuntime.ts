@@ -8,6 +8,7 @@ import type { PersonaAutomationActionDefinition, PersonaAutomationRuleDefinition
 import { notificationRuleMatches } from "../routing/routeDecision.js";
 import type { ForwardRecord, ForwardRouteKind, ForwardTemplateValues } from "../routing/types.js";
 import { recordDataMutationAudit } from "../observability/dataMutationAudit.js";
+import { recordPersonaAutomationMessage, type AutomationMessage } from "./personaAutomationHistory.js";
 
 export type ScheduledAutomationTask = {
   route: RouteProfile;
@@ -161,12 +162,16 @@ export function matchingMessageScriptAutomations(
     .map((rule) => ({ route, rule }));
 }
 
-export function matchesRecordOnlyAutomation(route: RouteProfile, routeKind: ForwardRouteKind, record: ForwardRecord, extraValues: ForwardTemplateValues): boolean {
-  return (route.automationRules ?? []).some(rule => {
+export function matchingRecordOnlyAutomations(route: RouteProfile, routeKind: ForwardRouteKind, record: ForwardRecord, extraValues: ForwardTemplateValues): PersonaAutomationRuleDefinition[] {
+  return (route.automationRules ?? []).filter(rule => {
     if (rule.action.type !== "record_history") return false;
     const matcher = messageTriggerRule(rule);
     return matcher ? notificationRuleMatches(matcher, routeKind, record, extraValues, route) : false;
   });
+}
+
+export function matchesRecordOnlyAutomation(route: RouteProfile, routeKind: ForwardRouteKind, record: ForwardRecord, extraValues: ForwardTemplateValues): boolean {
+  return matchingRecordOnlyAutomations(route, routeKind, record, extraValues).length > 0;
 }
 
 function isInside(parent: string, candidate: string): boolean {
@@ -249,14 +254,24 @@ function stopProcessTree(pid: number | undefined): void {
   try { process.kill(-pid, "SIGKILL"); } catch { /* process may already be gone */ }
 }
 
-export async function executeScriptAutomation(task: ScriptAutomationTask): Promise<ScriptExecutionResult> {
+export async function executeScriptAutomation(task: ScriptAutomationTask, message?: AutomationMessage): Promise<ScriptExecutionResult> {
   const runningKey = `${task.route.id}:${task.rule.id}`;
   if (runningRuleIds.has(runningKey)) return { status: "skipped", reason: "already_running" };
   runningRuleIds.add(runningKey);
   const startedAt = Date.now();
   let releaseRoleWork: (() => Promise<void>) | undefined;
   try {
-    releaseRoleWork = await beginRoleWork(rolePathsForRoute(task.route).roleDir);
+    const { roleDir } = rolePathsForRoute(task.route);
+    releaseRoleWork = await beginRoleWork(roleDir);
+    if (message) {
+      recordPersonaAutomationMessage(roleDir, message);
+    } else if (task.rule.trigger.type === "schedule") {
+      const name = task.rule.name || task.rule.id;
+      recordPersonaAutomationMessage(roleDir, {
+        adapter: "heartbeat", ruleId: task.rule.id, ruleName: name, eventId: String(startedAt), routeId: task.route.id,
+        text: `定时任务触发：${name}`, time: Math.floor(startedAt / 1000), kind: "heartbeat"
+      });
+    }
     const launch = resolvePersonaScript(task.route, task.rule.action.scriptPath || "");
     const timeoutSeconds = Math.min(3600, Math.max(5, Number(task.rule.action.timeoutSeconds || 300)));
     const args = [...launch.argsPrefix, ...(task.rule.action.arguments ?? [])];

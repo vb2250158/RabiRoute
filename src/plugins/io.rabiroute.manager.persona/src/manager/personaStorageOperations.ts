@@ -44,8 +44,8 @@ type Admission = {
   command: RoleStorageCommandContext; assertCurrent(): void; committedId?: string; commitState?: "committed" | "not_committed";
 };
 type Spec = Readonly<{ id: string; method: ApiMethod; suffix: string; action: string; fields?: readonly string[]; maxBytes?: number; failure?: "worker" | "page"; mutates?: boolean }>;
-const planFields = ["id", "title", "focus", "status", "activationStatus", "markerStatus", "archiveStatus", "importance", "urgency", "priority", "kind", "currentStep", "currentStepId", "nextAction", "waitingFor", "isBlocked", "blockedBy", "attachments", "steps", "project", "source", "secretaryBinding", "taskBinding", "dueAt", "completedAt", "archivedAt", "createdAt", "updatedAt", "messageChannels", "keywords", "messageSource", "actor"];
-const memoryFields = ["id", "title", "focus", "content", "source", "keywords"];
+const planFields = ["id", "title", "focus", "status", "activationStatus", "markerStatus", "archiveStatus", "importance", "urgency", "priority", "kind", "currentStep", "currentStepId", "nextAction", "waitingFor", "isBlocked", "blockedBy", "attachments", "steps", "project", "source", "secretaryBinding", "taskBinding", "dueAt", "completedAt", "archivedAt", "createdAt", "updatedAt", "messageChannels", "keywords", "relatedItems", "messageSource", "actor"];
+const memoryFields = ["id", "title", "focus", "content", "source", "keywords", "relatedItems"];
 const workflowFields = ["key", "state", "label", "labelEn", "description", "descriptionEn", "order", "palette", "views", "currentStep", "requiresApproval", "acceptsGuidance", "setsCompletedAt", "terminal", "archiveEligible", "legacyAliases"];
 const feedbackFields = ["feedbackId", "stepId", "gatewayId", "kind", "author", "source", "text", "formData", "reuseFeedbackId", "notifyAgent", "planAttachmentIds", "attachments"];
 const specs: readonly Spec[] = [

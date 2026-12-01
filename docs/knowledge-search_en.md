@@ -46,3 +46,9 @@ Full rebuilds retain the previous valid index and reject results superseded by n
 ## Validation
 
 The index, service and HTTP route tests cover keyword removal, view metadata, isolation, cursors, automatic file watching, zero document reads for unchanged reconciliation, storage-free hot search, concurrent rebuilds and summary contracts. Measure actual latency using the same dataset; structural tests alone do not establish production speedups.
+
+## Related items
+
+Plans, recent memories and consolidation outputs accept an optional `relatedItems` array. Copy the exact `source`, complete `origin` and `detailUrl` from a unified search hit. An optional `reason` explains its relevance. Omitting the field in a plan or recent memory update preserves the links. An array replaces the links and an empty array clears them. Merge existing links using the original write operation’s revision condition.
+
+Read the relevant linked detail on the current Manager. For collection responses match the original identity, including the record ID for messages in the same conversation and second. Follow a hit’s `referencedByUrl` to find plans and memories pointing to it across roles, respecting coverage and pagination. Consult relevant decisions when resuming work or checking scope. Plugin search results use the same format.

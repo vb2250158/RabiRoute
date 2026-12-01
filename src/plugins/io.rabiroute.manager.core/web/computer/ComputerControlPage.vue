@@ -95,7 +95,7 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
   <section ref="section" class="computer-page" aria-labelledby="computer-title">
     <header class="computer-heading">
       <div class="computer-heading-copy">
-        <h2 id="computer-title">{{ t('设备控制') }}</h2>
+        <h2 id="computer-title">{{ t('设备列表') }}</h2>
         <p>{{ t('本机、RabiPC 主机、远端节点与手机会一起展示。展开只读取设置，不开始操作。') }}</p>
       </div>
       <v-btn prepend-icon="mdi-refresh" variant="text" :loading="state.loading" @click="refresh">{{ t('刷新状态') }}</v-btn>

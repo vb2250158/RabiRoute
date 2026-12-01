@@ -13,7 +13,7 @@ Each PC needs its own instance ID and connection key. The display name, local co
 ## Use the local page
 
 1. Save configuration changes you want to keep. Reset uses saved data and does not save page drafts for you.
-2. Open **RabiLink → Configuration** and click **Reset instance ID** beside the instance ID.
+2. Open **Connectivity Settings → Configuration** and click **Reset instance ID** beside the instance ID.
 3. Read the confirmation and confirm. The application backs up the old identity, stops the current runtime, creates a new instance ID and connection key, and restarts.
 4. Wait for completion and a newly read instance ID. If the address changes, reopen RabiRoute from the tray. Do not repeat the reset because the page briefly disconnects.
 5. Check both PCs on the RabiLink home page and refresh persona sources. The source PC must still be online and support remote personas.

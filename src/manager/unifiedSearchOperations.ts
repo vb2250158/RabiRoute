@@ -18,7 +18,8 @@ const descriptions = {
 const string = { type: 'string' };
 const nullableTime = { type: ['string', 'null'] };
 const itemSchema = { type: 'object', required: ['source', 'kind', 'agent', 'label', 'excerpt', 'origin', 'detailUrl', 'handle', 'state', 'confidence', 'userConfirmed', 'observedAt', 'retrievedAt', 'expiresAt', 'evidenceRefs', 'sourceKinds', 'score'], properties: {
-        source: string, kind: string, agent: { type: ['string', 'null'] }, label: string, excerpt: string, detailUrl: string,
+        source: string, kind: string, agent: { type: ['string', 'null'] }, label: string, excerpt: string, detailUrl: string, referencedByUrl: string, sameRoleReferenceCount: { type: "integer", minimum: 1 },
+        relatedItems: { type: "array", items: { type: "object", required: ["source", "origin", "detailUrl"], properties: { source: string, origin: { type: "object" }, detailUrl: string, reason: string } } },
         origin: { type: 'object', minProperties: 1, description: 'Stable identity and original ownership supplied by the source.' },
         handle: { type: 'object', required: ['detailUrl'], properties: { detailUrl: string, operationId: string, contractUrl: string, resourceId: string, stateUrl: string, actionsUrl: string, stateVersion: string } },
         state: { enum: ['confirmed', 'candidate', 'inferred', 'unknown', 'unavailable'], description: 'Original content confirmation state. Ordinary unverified speech remains unknown.' },
@@ -29,7 +30,7 @@ const itemSchema = { type: 'object', required: ['source', 'kind', 'agent', 'labe
     } };
 const successSchema = { type: 'object', required: ['code', 'requestId', 'data'], properties: { code: { const: 0 }, requestId: string, data: { type: 'object',
             required: ['capabilities', 'legend', 'facets', 'coverage', 'degraded', 'warnings', 'conflicts', 'items', 'nextCursor'], properties: {
-                capabilities: { type: 'object', description: 'Active registered sources, defaults, supported filters and real catalog/contract URLs.' }, legend: { type: 'object' },
+                capabilities: { type: 'object', description: 'Active registered sources, defaults, supported filters and real catalog/contract URLs.' }, legend: { type: 'object' }, relationGuide: string,
                 facets: { type: 'object', required: ['countScope'], properties: { countScope: { const: 'page' } } },
                 coverage: { type: 'object', required: ['sources', 'notQueried', 'excluded', 'completenessUnknown'], properties: {
                     sources:{type:'array',items:{type:'object'}},notQueried:{type:'array',items:{type:'object'}},excluded:{type:'array',items:{type:'object'}},completenessUnknown:{type:'boolean'}

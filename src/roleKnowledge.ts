@@ -1,3 +1,4 @@
+import { readRelatedItems, type RelatedItem } from "./shared/knowledgeRelations.js";
 import { normalizeSearchEvidence } from './shared/searchEvidence.js';
 import { createPlanUpdatePreparation } from "./plugins/io.rabiroute.manager.persona/worker/plan-update.mjs";
 import type { PlanUpdatePreparation } from "./manager/planUpdateExecutor.js";
@@ -195,6 +196,7 @@ export type PlanSecretaryBinding = {
 };
 
 export type PlanItem = {
+  relatedItems?: RelatedItem[];
   searchEvidence?: import('./shared/searchEvidence.js').SearchEvidence;
   activationStatus?: import("./planState.js").PlanActivationStatus;
   markerStatus?: string;
@@ -274,6 +276,7 @@ function notifyPlanUpdated(event: PlanUpdatedEvent): void {
 }
 
 export type RecentMemoryItem = {
+  relatedItems?: RelatedItem[];
   searchEvidence?: import('./shared/searchEvidence.js').SearchEvidence;
   id: string;
   title: string;
@@ -292,6 +295,7 @@ export type RecentMemoryItem = {
 };
 
 export type ConsolidatedMemoryItem = {
+  relatedItems?: RelatedItem[];
   searchEvidence?: import('./shared/searchEvidence.js').SearchEvidence;
   id: string;
   title: string;
@@ -1637,6 +1641,7 @@ function normalizePlan(raw: Partial<PlanItem> & Record<string, unknown>, fallbac
     storageMutationRequestId: typeof raw.storageMutationRequestId === "string" && raw.storageMutationRequestId
       ? raw.storageMutationRequestId
       : undefined,
+    relatedItems: readRelatedItems(raw.relatedItems),
     searchEvidence: normalizeSearchEvidence(raw.searchEvidence),
     keywords: normalizeKeywords(raw.keywords)
   });
@@ -1665,6 +1670,7 @@ function normalizeRecentMemory(raw: Partial<RecentMemoryItem> & Record<string, u
     recalledAt: typeof raw.recalledAt === "string" ? raw.recalledAt : undefined,
     consolidatedAt: typeof raw.consolidatedAt === "string" ? raw.consolidatedAt : undefined,
     consolidationRunId: typeof raw.consolidationRunId === "string" ? raw.consolidationRunId : undefined,
+    relatedItems: readRelatedItems(raw.relatedItems),
     searchEvidence: normalizeSearchEvidence(raw.searchEvidence),
     keywords: normalizeKeywords(raw.keywords)
   };
@@ -1693,6 +1699,7 @@ function normalizeConsolidatedMemory(raw: Partial<ConsolidatedMemoryItem> & Reco
     recalledAt: typeof raw.recalledAt === "string" ? raw.recalledAt : undefined,
     inputMemoryIds: Array.isArray(raw.inputMemoryIds) ? raw.inputMemoryIds.map(String) : undefined,
     consolidationRunId: typeof raw.consolidationRunId === "string" ? raw.consolidationRunId : undefined,
+    relatedItems: readRelatedItems(raw.relatedItems),
     searchEvidence: normalizeSearchEvidence(raw.searchEvidence),
     keywords: normalizeKeywords(raw.keywords)
   };

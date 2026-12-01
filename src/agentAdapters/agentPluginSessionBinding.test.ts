@@ -38,7 +38,7 @@ test("disabled-package metadata preserves opaque IDs and workspace without norma
 
 test("all shipped Agent packages preserve their own saved binding fields", async () => {
   const packages = (await canonicalPluginSourcesFixture()).filter(source => source.manifest.id.startsWith("io.rabiroute.agent."));
-  assert.equal(packages.length, 9);
+  assert.equal(packages.length, 10);
   const types = new Set<string>();
   for (const source of packages) {
     const descriptor = JSON.parse(await fs.readFile(path.join(source.directory, "agent-adapter.json"), "utf8"));

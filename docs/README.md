@@ -148,7 +148,7 @@
 
 ## 实验集成
 
-- [远端智能体接入与更新](lan-rabi-agent-bootstrap.md) — **实验集成**。从“RabiLink → 远端智能体”复制提示词接入其他电脑，管理实例内 Agent，并在路由中选择处理端。
+- [远端智能体接入与更新](lan-rabi-agent-bootstrap.md) — **实验集成**。从“互联设置 → 远端智能体”复制提示词接入其他电脑，管理实例内 Agent，并在路由中选择处理端。
 - [移动端记录界面](rabilink-mobile-recording-ui.md) — 四页导航、三档采集、离线保存、会话回看与兼容边界。
 - [眼镜离线录像与实时预览](rabilink-offline-recording.md)：把眼镜直播保存在手机并实时查看；真机验收进行中。
 - [乐奇开发依据与排障](rokid-development.md) — SDK 路线、官方资料读取状态、安装证据及对应开发 Skill；当前不采用 CXR-M。

@@ -27,10 +27,11 @@ class DesktopPetModeAnimationSetsTest(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self) -> None:
-        patches = [patch.object(DesktopPetCompanion, "reconnect"), patch.object(DesktopPetSpeech, "reconnect"),
-            patch.object(DesktopPetCompanion, "_enabled", return_value=False),
-            patch.object(DesktopPetEventStream, "start"), patch.object(DesktopPetEventStream, "stop"),
-            patch.object(DesktopPetController, "_persist"), patch.object(DesktopPetController, "_enqueue_animation_preloads")]
+        patches = [patch.object(DesktopPetCompanion, "reconnect", autospec=True), patch.object(DesktopPetSpeech, "reconnect", autospec=True),
+            patch.object(DesktopPetCompanion, "_enabled", autospec=True, return_value=False),
+            patch.object(DesktopPetEventStream, "start", autospec=True), patch.object(DesktopPetEventStream, "stop", autospec=True),
+            patch.object(DesktopPetController, "_persist", autospec=True), patch.object(DesktopPetController, "_load_dialogue", autospec=True),
+            patch.object(DesktopPetController, "_enqueue_animation_preloads", autospec=True)]
         for item in patches:
             item.start()
             self.addCleanup(item.stop)
@@ -39,7 +40,7 @@ class DesktopPetModeAnimationSetsTest(unittest.TestCase):
         self.addCleanup(self.controller.close)
         states = {name: DesktopPetState(name, "png-sequence", ("/1.png", "/2.png"), 12, True)
                   for name in ("idle", "thinking", "talking", "drag", "move", "run", "sleep", "work-idle", "quiet-idle")}
-        for name, target in (("attention", "idle"), ("work-type", "work-idle"),
+        for name, target in (("attention", "idle"), ("success", "idle"), ("concerned", "idle"), ("work-type", "work-idle"),
                              ("work-read", "work-idle"), ("work-nod", "work-idle")):
             states[name] = DesktopPetState(name, "png-sequence", ("/1.png", "/2.png"), 12, False, target)
         self.group = DesktopPetModeAnimationSet("work-idle", 10, 20, ("work-type", "work-read"), ("work-nod", "work-read"))
@@ -110,6 +111,53 @@ class DesktopPetModeAnimationSetsTest(unittest.TestCase):
             self.enter(version=4, revision=3)
         self.assertEqual(configure.call_count, 0)
         self.assertLess(scheduler._random_timer.remainingTime(), before)
+
+    def test_bound_agent_work_reports_progress_and_completion_during_work_companionship(self) -> None:
+        self.enter()
+        for phase, state, text in (
+            ("thinking", "thinking", "正在想下一步"),
+            ("reviewing", "work-idle", "正在整理结果"),
+            ("completed", "success", "这轮忙完啦"),
+        ):
+            self.controller._events.work_changed.emit({
+                "roleId": "sample", "sessionKey": "codex-session", "turnKey": "turn",
+                "phase": phase,
+            })
+            self.assertEqual(self.controller.window.active_state, state)
+            self.assertEqual(self.controller.window._work_bubble_text, text)
+            self.assertTrue(self.controller.window._work_bubble.isVisible())
+        self.controller._animation_finished("idle")
+        self.assertEqual(self.controller.window.active_state, "work-idle")
+        self.assertTrue(self.controller._idle_scheduler._random_timer.isActive())
+
+    def test_work_companionship_honors_bubble_only_and_legacy_completion(self) -> None:
+        self.controller._binding_snapshot = DesktopPetBinding(enabled=True, pack_id=self.pack.pack_id,
+            work_animations_enabled=False)
+        self.enter(presetId="adaptive")
+        emit = self.controller._events.work_changed.emit
+        turn = {"roleId": "sample", "sessionKey": "session", "turnKey": "turn"}
+        emit({**turn, "phase": "thinking"})
+        self.assertEqual(self.controller.window.active_state, "work-idle")
+
+        self.assertEqual(self.controller.window._work_bubble_text, "正在想下一步")
+        idle = self.controller._idle_scheduler
+        idle._random_timer.stop()
+        idle._request_random_animation()
+        self.assertIn(self.controller.window.active_state, self.group.random_states)
+        self.controller._animation_finished("work-idle")
+        emit({**turn, "phase": "cleared"})
+        with patch.object(self.controller.window, "show_bubble") as bubble:
+            self.controller._events.work_ended.emit({"personaId": "sample", "status": "completed", "summary": "任务完成"})
+            bubble.assert_called_once_with("任务完成", duration_ms=10000)
+        self.assertEqual(self.controller.window.active_state, "work-idle")
+
+    def test_quiet_companionship_does_not_show_agent_task_feedback(self) -> None:
+        self.enter(presetId="quiet")
+        self.controller._events.work_changed.emit({
+            "roleId": "sample", "sessionKey": "session", "turnKey": "turn", "phase": "thinking",
+        })
+        self.assertEqual(self.controller.window.active_state, "quiet-idle")
+        self.assertFalse(self.controller.window._work_bubble_text)
 
     def test_click_uses_mode_pool_and_repeated_click_restarts_the_selected_action(self) -> None:
         self.enter()

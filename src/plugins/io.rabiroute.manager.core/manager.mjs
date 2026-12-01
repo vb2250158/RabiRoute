@@ -48,7 +48,7 @@ export const activate = definePlugin({
                 "value": {
                     "surface": "web.pages",
                     "label": {
-                        "fallback": "RabiLink"
+                        "fallback": "互联设置"
                     },
                     "routeId": "global.lan-agents",
                     "rendererId": "builtin.web-page.lan-agents.v1",
@@ -65,7 +65,7 @@ export const activate = definePlugin({
                 "value": {
                     "surface": "web.navigation",
                     "label": {
-                        "fallback": "RabiLink"
+                        "fallback": "互联设置"
                     },
                     "routeId": "global.lan-agents",
                     "icon": "mdi-lan-connect",
@@ -75,6 +75,16 @@ export const activate = definePlugin({
                     ],
                     "order": 65
                 }
+            },
+            {
+                kind: "page", id: "device-link-page",
+                value: { surface: "web.pages", label: { fallback: "设备控制" }, routeId: "global.device-link",
+                    rendererId: "builtin.web-page.device-link.v1", slot: "global", hosts: ["web"], order: 64 }
+            },
+            {
+                kind: "navigation", id: "device-link",
+                value: { surface: "web.navigation", label: { fallback: "设备控制" }, routeId: "global.device-link",
+                    icon: "mdi-monitor-cellphone", slot: "utility", hosts: ["web"], order: 64 }
             },
             {
                 kind: "page",

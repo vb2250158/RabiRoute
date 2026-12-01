@@ -144,6 +144,30 @@ test("desktop settings keep persona-scoped pet bindings bounded and isolated", (
   assert.equal(settings.pets.YeYu?.opacity, 0.2);
   assert.equal(settings.pets.YeYu?.placement?.screen, "DISPLAY-2");
   assert.equal(settings.pets.YeYu?.fpsCap, 24);
+  assert.equal(settings.pets.YeYu?.conversationBubblesEnabled, true);
+  assert.equal(settings.pets.YeYu?.companionBubblesEnabled, true);
+  assert.equal(settings.pets.YeYu?.systemBubblesEnabled, true);
+});
+
+test("desktop pet bubble preferences survive storage independently of the master switch", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-pet-bubbles-"));
+  try {
+    const store = new DesktopSettingsStore(path.join(root, "settings.json"));
+    store.write({ pets: { sample: { bubbleEnabled: false, conversationBubblesEnabled: false,
+      companionBubblesEnabled: false, systemBubblesEnabled: true, workBubblesEnabled: true,
+      workBubbleProgress: "hidden", workBubbleOpenSession: false, workBubbleResultSeconds: 0 } } });
+    const binding = store.read().pets.sample!;
+    assert.equal(binding.bubbleEnabled, false);
+    assert.equal(binding.conversationBubblesEnabled, false);
+    assert.equal(binding.companionBubblesEnabled, false);
+    assert.equal(binding.systemBubblesEnabled, true);
+    assert.equal(binding.workBubblesEnabled, true);
+    assert.equal(binding.workBubbleProgress, "hidden");
+    assert.equal(binding.workBubbleOpenSession, false);
+    assert.equal(binding.workBubbleResultSeconds, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("desktop settings disable legacy pet bindings that have no runnable pack", () => {

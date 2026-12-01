@@ -87,6 +87,9 @@ export type DesktopPetBinding = {
   locked: boolean;
   hideOnFullscreen: boolean;
   bubbleEnabled: boolean;
+  conversationBubblesEnabled: boolean;
+  companionBubblesEnabled: boolean;
+  systemBubblesEnabled: boolean;
   bubbleStyle: DesktopPetBubbleStyle;
   fpsCap: 6 | 12 | 15 | 24;
   randomIdleEnabled: boolean;
@@ -95,6 +98,9 @@ export type DesktopPetBinding = {
   clickAnimations: string[];
   workAnimationsEnabled: boolean;
   workBubblesEnabled: boolean;
+  workBubbleProgress: "step" | "phase" | "hidden";
+  workBubbleResultSeconds: number;
+  workBubbleOpenSession: boolean;
   workAnimations: DesktopPetWorkAnimations;
   autoSleepEnabled: boolean;
   wanderEnabled: boolean;
@@ -153,6 +159,9 @@ export const DEFAULT_DESKTOP_PET_BINDING: DesktopPetBinding = {
   locked: false,
   hideOnFullscreen: true,
   bubbleEnabled: true,
+  conversationBubblesEnabled: true,
+  companionBubblesEnabled: true,
+  systemBubblesEnabled: true,
   bubbleStyle: { ...DEFAULT_DESKTOP_PET_BUBBLE_STYLE },
   fpsCap: 15,
   randomIdleEnabled: true,
@@ -161,6 +170,9 @@ export const DEFAULT_DESKTOP_PET_BINDING: DesktopPetBinding = {
   clickAnimations: [],
   workAnimationsEnabled: true,
   workBubblesEnabled: true,
+  workBubbleProgress: "step",
+  workBubbleResultSeconds: 10,
+  workBubbleOpenSession: true,
   workAnimations: {},
   autoSleepEnabled: true,
   wanderEnabled: false,
@@ -242,6 +254,9 @@ export function normalizeDesktopPetBinding(value: unknown): DesktopPetBinding {
     locked: row.locked === true,
     hideOnFullscreen: row.hideOnFullscreen !== false,
     bubbleEnabled: row.bubbleEnabled !== false,
+    conversationBubblesEnabled: row.conversationBubblesEnabled !== false,
+    companionBubblesEnabled: row.companionBubblesEnabled !== false,
+    systemBubblesEnabled: row.systemBubblesEnabled !== false,
     bubbleStyle: normalizeDesktopPetBubbleStyle(row.bubbleStyle),
     fpsCap: fps,
     randomIdleEnabled: row.randomIdleEnabled !== false,
@@ -250,6 +265,9 @@ export function normalizeDesktopPetBinding(value: unknown): DesktopPetBinding {
     clickAnimations: desktopPetAnimationIds(row.clickAnimations, 128),
     workAnimationsEnabled: row.workAnimationsEnabled !== false,
     workBubblesEnabled: row.workBubblesEnabled !== false,
+    workBubbleProgress: row.workBubbleProgress === "hidden" || row.workBubbleProgress === "phase" ? row.workBubbleProgress : "step",
+    workBubbleResultSeconds: Math.round(boundedNumber(row.workBubbleResultSeconds, 10, 0, 60)),
+    workBubbleOpenSession: row.workBubbleOpenSession !== false,
     workAnimations,
     autoSleepEnabled: row.autoSleepEnabled !== false,
     wanderEnabled: row.wanderEnabled === true,

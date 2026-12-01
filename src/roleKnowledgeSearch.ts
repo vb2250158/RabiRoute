@@ -1,3 +1,4 @@
+import { relationKey, type RelatedItem } from "./shared/knowledgeRelations.js";
 import type { SearchEvidence } from './shared/searchEvidence.js';
 import { searchTerms, textMatches } from './manager/searchText.js';
 import type { ConsolidatedMemoryItem, PlanItem, RecentMemoryItem } from "./roleKnowledge.js";
@@ -9,9 +10,11 @@ export type KnowledgeSummary = {
   id: string; kind: KnowledgeKind; title: string; focus: string; keywords: string[];
   status?: string; archived: boolean; updatedAt: string; viewedAt?: string;
   revision?: string; excerpt: string; detailUrl: string;
+  relatedItems?: RelatedItem[];
+  sameRoleReferenceCount?: number;
   searchEvidence?: SearchEvidence;
 };
-type Entry = { summary: KnowledgeSummary; terms: string[]; text: string; contentKey: string };
+type Entry = { identityKey: string; linkKeys: string[]; summary: KnowledgeSummary; terms: string[]; text: string; contentKey: string };
 export type KnowledgeSearchOptions = {
   query: string; mode?: "keywords" | "fulltext"; kind?: KnowledgeKind;
   archived?: boolean; limit?: number; cursor?: string;
@@ -38,6 +41,7 @@ export function knowledgeSearchRecordText(value: unknown): string {
 export class RoleKnowledgeSearchIndex {
   private readonly entries = new Map<string, Entry>();
   private readonly keywords = new Map<string, Set<string>>();
+  private readonly incomingLinks = new Map<string, Set<string>>();
   private generation = 0;
   private indexedUpdates = 0;
   private queries = 0;
@@ -63,6 +67,7 @@ export class RoleKnowledgeSearchIndex {
         ? `/api/roles/${encodeURIComponent(this.roleId)}/memory?kind=archived&limit=10&query=${encodeURIComponent(item.id)}`
         : `/api/roles/${encodeURIComponent(this.roleId)}/${kind === "plan" ? "plans" : `memory/${kind}`}/${encodeURIComponent(item.id)}`
     };
+    if (item.relatedItems?.length) summary.relatedItems = structuredClone(item.relatedItems);
     if (item.searchEvidence) summary.searchEvidence = structuredClone(item.searchEvidence);
     if (old?.contentKey === contentKey && JSON.stringify(old.summary) === JSON.stringify(summary)) return;
     if (!old || JSON.stringify(old.terms) !== JSON.stringify(terms)) {
@@ -74,7 +79,15 @@ export class RoleKnowledgeSearchIndex {
       }
       this.indexedUpdates += 1;
     }
-    this.entries.set(ref, { summary, terms, text, contentKey });
+    this.removeLinks(ref, old);
+    const linkKeys = (item.relatedItems ?? []).map(relationKey);
+    for (const key of linkKeys) {
+      const sources = this.incomingLinks.get(key) ?? new Set<string>();
+      sources.add(ref);
+      this.incomingLinks.set(key, sources);
+    }
+    const identityKey = relationKey({ source: "knowledge", origin: { agent: this.roleId, kind, recordId: item.id } });
+    this.entries.set(ref, { identityKey, linkKeys, summary, terms, text, contentKey });
     this.generation += 1;
   }
 
@@ -86,10 +99,19 @@ export class RoleKnowledgeSearchIndex {
     }
   }
 
+  private removeLinks(ref: string, entry?: Entry): void {
+    for (const key of entry?.linkKeys ?? []) {
+      const sources = this.incomingLinks.get(key);
+      sources?.delete(ref);
+      if (!sources?.size) this.incomingLinks.delete(key);
+    }
+  }
+
   remove(ref: string): void {
     const old = this.entries.get(ref);
     if (!old) return;
     this.removeTerms(ref, old);
+    this.removeLinks(ref, old);
     this.entries.delete(ref);
     this.generation += 1;
   }
@@ -101,13 +123,18 @@ export class RoleKnowledgeSearchIndex {
     if (!this.ready) throw new Error("KNOWLEDGE_INDEX_WARMING");
     const terms = searchTerms(options.query ?? "");
     const items: (KnowledgeSummary & { searchText: string })[] = [];
-    for (const entry of this.entries.values()) {
+    // An explicit backlink lookup touches only referencing records.
+    const incoming = /^linked:(sha256:[a-f0-9]{64})$/.exec(options.query ?? "");
+    const candidates = incoming
+      ? [...(this.incomingLinks.get(incoming[1]) ?? [])].map(ref => this.entries.get(ref)!)
+      : this.entries.values();
+    for (const entry of candidates) {
       options.signal?.throwIfAborted();
       if (options.deadlineAt !== undefined && performance.now() >= options.deadlineAt) {
         throw Object.assign(new Error("DEADLINE_EXCEEDED"), { code: "DEADLINE_EXCEEDED" });
       }
-      const text = options.mode === "fulltext" ? entry.text : entry.terms.join("\n");
-      if (textMatches(text, terms, options.match)) items.push({ ...entry.summary, keywords: [...entry.summary.keywords], searchText: text });
+      const text = incoming ? incoming[0] : options.mode === "fulltext" ? entry.text : entry.terms.join("\n");
+      if (textMatches(text, terms, options.match)) items.push({ ...entry.summary, keywords: [...entry.summary.keywords], ...this.referenceCount(entry), searchText: text });
     }
     return { version: this.generation, items };
   }
@@ -116,6 +143,11 @@ export class RoleKnowledgeSearchIndex {
     for (const ref of this.entries.keys()) if (!references.has(ref)) this.remove(ref);
     this.generation += 1;
   }
+  private referenceCount(entry: Entry) {
+    const count = this.incomingLinks.get(entry.identityKey)?.size;
+    return count ? { sameRoleReferenceCount: count } : {};
+  }
+
   status() {
     return { ready: this.ready, version: this.generation, entries: this.entries.size,
       keywords: this.keywords.size, indexedUpdates: this.indexedUpdates, queries: this.queries,
@@ -153,7 +185,7 @@ export class RoleKnowledgeSearchIndex {
     return {
       version: this.generation, mode, total: matched.length,
       items: matched.slice(offset, offset + limit).map(entry => ({ ...entry.summary, keywords: [...entry.summary.keywords],
-        matchedBy: mode === "fulltext" ? ["fulltext"] : terms.filter(term => entry.terms.includes(term)) })),
+        ...this.referenceCount(entry), matchedBy: mode === "fulltext" ? ["fulltext"] : terms.filter(term => entry.terms.includes(term)) })),
       nextCursor: offset + limit < matched.length ? `${this.generation}:${offset + limit}` : ""
     };
   }

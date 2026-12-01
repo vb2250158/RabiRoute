@@ -13,8 +13,14 @@ export function activateCore(api: WebContributionApi): readonly (() => void)[] {
       {
         routeId: "global.lan-agents", rendererId: "builtin.web-page.lan-agents.v1",
         loader: () => import("./pages/RabiLinkPage.vue"),
-        paths: [{ path: "/rabilink", title: "RabiLink" }],
+        paths: [{ path: "/rabilink", title: "互联设置" }],
         navigation: { resolvePath: () => "/rabilink", allowedSlots: ["utility"], allowedIcons: ["mdi-lan-connect"] }
+      },
+      {
+        routeId: "global.device-link", rendererId: "builtin.web-page.device-link.v1",
+        loader: () => import("./pages/RabiLinkPage.vue"),
+        paths: [{ path: "/device-link", title: "设备控制" }],
+        navigation: { resolvePath: () => "/device-link", allowedSlots: ["utility"], allowedIcons: ["mdi-monitor-cellphone"] }
       },
       {
         routeId: "global.model-services", rendererId: "builtin.web-page.model-services.v1",

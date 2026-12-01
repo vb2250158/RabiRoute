@@ -6,12 +6,13 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.126 - 2026-12-01
 
-## Unreleased
+- Integrate Antigravity CLI sessions and model discovery, device control history, persona knowledge relations and automation history, and speech model sharing. Android acceptance builds use distinct app labels.
 
-- Record the io.rabiroute.agent.antigravity-cli 0.1.1 implementation for ACP session discovery and delivery.
+- Device control history localizes actions in Chinese, English and Japanese and distinguishes WebGUI from Agent sessions. Agent reads and writes require both an adapter type and session ID.
 
-## Unreleased
+- Desktop pet task bubbles can follow checklist steps, show phases, or hide progress. Each persona has its own result duration and click-to-open preference for local sessions.
 
 - The three READMEs now cover all 12 sidebar pages in four groups, with a visible sample screenshot, localized diagram and detailed guide for every page. The first-delivery guide covers both connector layouts.
 
@@ -47,6 +48,32 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Workbench 0.2.72 restores the parameter panel when selecting legacy text cards and empty video cards. Double-clicking another empty video card selects it and opens its file picker.
 
 - Workbench 0.2.71 supports dragging nodes by their bodies. Double-click text to edit it or an empty video card to upload a video.
+
+- Settings now has Desktop & chat, Storage & folders, LAN access, and Timeouts tabs. Switching tabs keeps form drafts in the current page.
+
+- The WebGUI sidebar entry and page title now read Connectivity Settings.
+
+- Connectivity Settings → Configuration → Model services uses the model library's categories, names, and aliases. Sharing can be switched off by category or for an individual remotely available model.
+
+- Starting NapCat Shell in the background on Windows keeps the QQNT startup console off the desktop.
+
+- Reapplying the same running Windows candidate preserves the active application generation. Saving after restoring the source workspace to the installed baseline resumes automatic hot-update checks.
+
+- The top-right refresh button in Model Services → Language models rechecks local CLIs and their model lists. WorkBuddy's CLI startup list is labeled in the model library.
+
+- Manager detects supported local CLIs at startup and saves the results. On Windows it finds existing authorization for the signed-in WorkBuddy desktop account and allows its model catalog time to load.
+
+- Agents include a purpose with every computer call. Device control history filters by controller, target and action type, with video previews and ordered input details.
+
+- Message history adds an Automation message history group with Message rules, Scheduled tasks, Agent rules and Task replies in the same row. Select the leftmost label to return to the main tabs.
+
+- The plugin catalog recovers from worker failures in the background and reopens the page when the user is still waiting.
+
+## 0.15.123 - 2026-12-01
+
+- Workbench (`io.rabiroute.manager.video` 0.2.73) groups canvas creation into eight node types. Edit text directly or use a language model with attachments. Media composers float beside their cards. Image and video settings can become workflow steps. Model Services (`io.rabiroute.manager.voice-assistant` 1.1.50) accepts media attachments alongside prompts.
+
+## 0.15.121 - 2026-12-01
 
 - Clarify delivery for agent implementation tasks. After relevant tests pass, apply and verify the local change, then commit the task diff, push to the configured Git upstream, and verify the remote commit.
 - Inline rename focuses the active node input and selects its name on canvases with multiple nodes.

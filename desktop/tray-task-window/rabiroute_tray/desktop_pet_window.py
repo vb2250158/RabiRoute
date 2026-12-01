@@ -14,7 +14,7 @@ from .desktop_pet_gait import SoleFrame, WalkingGait, running_gait, walking_gait
 from .desktop_pet_drag import DragFollow, NativeDrag, preserve_dpi_size
 from .desktop_pet_physics import DisplayArea, PetFlight, ReleaseTrail
 from .desktop_pet_bubble import (
-    DesktopPetBubble, DesktopPetTranscriptBubble, normalize_bubble_style,
+    DesktopPetBubble, DesktopPetWorkBubble, DesktopPetTranscriptBubble, normalize_bubble_style,
     place_dialogue_bubble, place_transcript_bubble,
 )
 
@@ -73,6 +73,7 @@ _DIRECT_MOTION_STATES = frozenset({"move", "run", "lift", "drag", "throw", "airb
 
 
 class DesktopPetWindow(QWidget):
+    work_session_requested = Signal(str)
     clicked = Signal()
     double_clicked = Signal()
     animation_finished = Signal(str)
@@ -180,10 +181,12 @@ class DesktopPetWindow(QWidget):
         self._bubble_timer.setSingleShot(True)
         self._bubble_timer.timeout.connect(self._expire_bubbles)
         self._bubble = DesktopPetBubble(self.windowFlags())
-        self._work_bubble = DesktopPetBubble(self.windowFlags())
+        self._work_bubble = DesktopPetWorkBubble(self.windowFlags())
+        self._work_bubble.open_requested.connect(self.work_session_requested)
         self._transcript_bubble = DesktopPetTranscriptBubble(self.windowFlags())
         self._transcript_preview: tuple[str, bool] | None = None
         self._work_bubble_text = ""
+        self._work_bubble_terminal = False
         self._bubble_style = normalize_bubble_style({})
         self._previous_bubbles: list[tuple[DesktopPetBubble, float]] = []
         self._bubble_key: str | None = None
@@ -541,7 +544,11 @@ class DesktopPetWindow(QWidget):
         self.raise_()
         self._place_bubble()
 
-    def set_work_bubble(self, text: str) -> None:
+    def set_work_bubble(self, text: str, *, terminal: bool = False, open_key: str = "") -> None:
+        self._work_bubble.set_open_key(open_key if text else "")
+        if text and open_key:
+            text += "  ↗"
+        self._work_bubble_terminal = bool(text and terminal)
         if text != self._work_bubble_text:
             self._work_bubble_text = text
             if text:
@@ -557,7 +564,6 @@ class DesktopPetWindow(QWidget):
         self._bubble.set_content(normalized)
         self._bubble_displayed = True
         self._place_bubble()
-        self._bubble.show()
         self._bubble.raise_()
         self._bubble_deadline = time.monotonic() + (self._bubble.display_ms if duration_ms is None else max(1500, min(30000, int(duration_ms)))) / 1000
         self._arm_bubble_expiry()
@@ -576,7 +582,6 @@ class DesktopPetWindow(QWidget):
         self._trim_bubbles()
         self._bubble.set_content(text)
         self._place_bubble()
-        self._bubble.show()
         self._bubble.raise_()
         if playing:
             self._bubble_deadline = None
@@ -660,19 +665,27 @@ class DesktopPetWindow(QWidget):
         if screen is None:
             return
         bubbles = [bubble for bubble, _ in self._previous_bubbles] + ([self._bubble] if self._bubble_displayed else [])
-        show_work = bool(self._work_bubble_text and not bubbles and self._bubble_enabled and self.isVisible()
-                         and not self.travelling and not self.pointer_engaged)
-        self._work_bubble.setVisible(show_work)
-        if show_work:
-            bubbles.append(self._work_bubble)
-        if not bubbles and self._transcript_preview is None:
-            return
         area = screen.availableGeometry()
         while len(bubbles) > 1 and sum(b.height() + 8 for b in bubbles) > area.height() - 24:
             bubble, _ = self._previous_bubbles.pop(0)
             bubble.close()
             bubble.deleteLater()
             bubbles.pop(0)
+        conversation_bubbles = bubbles.copy()
+        work_available = bool(self._work_bubble_text and self._bubble_enabled and self.isVisible()
+                              and not self.travelling and not self.pointer_engaged)
+        if work_available and self._work_bubble_terminal:
+            while bubbles and not self._can_place_work_bubble(bubbles, area):
+                # Lay out the result first, preserving the original dialogue and expiration times.
+                bubbles.pop(0)
+        show_work = work_available and self._can_place_work_bubble(bubbles, area)
+        for bubble in conversation_bubbles:
+            bubble.setVisible(bubble in bubbles)
+        self._work_bubble.setVisible(show_work)
+        if show_work:
+            bubbles.append(self._work_bubble)
+        if not bubbles and self._transcript_preview is None:
+            return
         anchor = self._visible_sprite_rect()
         if bubbles:
             size = QSize(max(b.width() for b in bubbles), sum(b.height() for b in bubbles) + 8 * (len(bubbles) - 1))
@@ -681,7 +694,7 @@ class DesktopPetWindow(QWidget):
             for bubble in (list(reversed(bubbles)) if upward else bubbles):
                 x = max(area.left(), min(anchor.center().x() - bubble.width() // 2, area.right() - bubble.width() + 1))
                 bubble.set_tail_anchor(anchor.center().x() - x, upward)
-                bubble.set_tail_visible(bubble is self._bubble or bubble is self._work_bubble)
+                bubble.set_tail_visible(bubble is (self._bubble if self._bubble in bubbles else self._work_bubble))
                 bubble.transition_to(QPoint(x, y))
                 y += bubble.height() + 8
         if self._transcript_preview is not None:
@@ -694,6 +707,11 @@ class DesktopPetWindow(QWidget):
                 if not transcript.isVisible():
                     transcript.show()
 
+
+    def _can_place_work_bubble(self, bubbles: list[DesktopPetBubble], area: QRect) -> bool:
+        return len(bubbles) < self._bubble_style["maxVisible"] and (
+            not bubbles or sum(bubble.height() + 8 for bubble in bubbles) + self._work_bubble.height() + 8 <= area.height() - 24
+        )
 
     def _visible_sprite_rect(self) -> QRect:
         pixmap = self._label.pixmap()
@@ -721,6 +739,7 @@ class DesktopPetWindow(QWidget):
         bubble_visible = self._bubble.isVisible()
         self.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)
         self._bubble.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)
+        self._work_bubble.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)
         for bubble, _ in self._previous_bubbles:
             visible = bubble.isVisible()
             bubble.setWindowFlag(Qt.WindowType.WindowTransparentForInput, enabled)

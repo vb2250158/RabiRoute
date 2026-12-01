@@ -36,6 +36,68 @@ function write(root, relative, content) {
   fs.writeFileSync(target, content);
 }
 
+test("Developer activation preserves the exact running candidate but still switches a different loaded payload", { skip: process.platform !== "win32" }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-developer-readback-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const releaseId = "1.0.0-aaaaaaaaaaaa";
+  const candidate = path.join(root, "versions", releaseId);
+  const manifest = { schemaVersion: 1, appId: "io.rabiroute.windows", releaseId, payloadSha256: "a".repeat(64) };
+  const pointer = JSON.stringify({ ...manifest, versionPath: `versions/${releaseId}` });
+  write(root, "current.json", pointer);
+  write(root, "RabiRouteHost.exe", "fixture, never executed");
+  write(candidate, "release-manifest.json", JSON.stringify(manifest));
+  const source = fs.readFileSync(new URL("./Invoke-RabiRouteDeveloperApply.ps1", import.meta.url), "utf8");
+  const main = '$InstallRoot = [IO.Path]::GetFullPath($InstallRoot)';
+  assert.ok(source.includes(main));
+  const stubs = `
+function Get-HostStatus($HostExe) {
+    [pscustomobject]@{ ExitCode = 0; Response = [pscustomobject]@{
+        ok = $true; state = $env:RABI_FIXTURE_STATE; applicationGenerationId = "generation-a";
+        managerInstanceId = "manager-a"; managerBaseUrl = "http://127.0.0.1:9000"; managerPid = 11; trayPid = 12
+    } }
+}
+function Wait-Ready($HostExe, $CurrentPath, $ExpectedReleaseId, $TimeoutSeconds) {
+    $status = (Get-HostStatus $HostExe).Response
+    $packageRoot = $CandidateRoot
+    if ($env:RABI_FIXTURE_SCENARIO -eq "different") { $packageRoot += "-different" }
+    if ($env:RABI_FIXTURE_SCENARIO -eq "concurrent") { $status.applicationGenerationId = "generation-b" }
+    $commandLine = 'node "{0}" --flag' -f (Join-Path $packageRoot "dist\\manager.js")
+    if ($env:RABI_FIXTURE_SCENARIO -eq "elevated") {
+        $status | Add-Member -NotePropertyName applicationReleaseId -NotePropertyValue $ExpectedReleaseId
+        $commandLine = ""
+    }
+    if ($env:RABI_FIXTURE_SCENARIO -eq "different-id") {
+        $status | Add-Member -NotePropertyName applicationReleaseId -NotePropertyValue "different-release"
+    }
+    [pscustomobject]@{ Status = $status; HostPid = 10; ManagerCommandLine = $commandLine }
+}
+function Stop-HostGeneration($HostExe, $Status) { throw "fixture reached fenced apply" }
+`;
+  const fixture = path.join(root, "apply-fixture.ps1");
+  fs.writeFileSync(fixture, source.replace(main, stubs + main));
+  const run = (scenario, state = "healthy") => spawnSync("powershell.exe", [
+    "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fixture,
+    "-CandidateRoot", candidate, "-InstallRoot", root,
+  ], { env: { ...process.env, RABI_FIXTURE_SCENARIO: scenario, RABI_FIXTURE_STATE: state }, encoding: "utf8", windowsHide: true, timeout: 20000 });
+  for (const scenario of ["same", "elevated"]) {
+    const same = run(scenario, "degraded");
+    assert.equal(same.status, 0, same.stderr);
+    const receipt = JSON.parse(same.stdout);
+    assert.equal(receipt.changed, false);
+    assert.equal(receipt.applicationGenerationId, "generation-a");
+    assert.equal(receipt.managerPid, 11);
+  }
+  for (const [scenario, state] of [["different", "healthy"], ["different-id", "healthy"], ["same", "stopped"]]) {
+    const result = run(scenario, state);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /fixture reached fenced apply/);
+  }
+  const concurrent = run("concurrent");
+  assert.notEqual(concurrent.status, 0);
+  assert.match(concurrent.stderr, /generation changed during readback/);
+  assert.equal(fs.readFileSync(path.join(root, "current.json"), "utf8"), pointer);
+});
+
 const knowledgeRuntimeFiles = [
   "packages/rabi-knowledge-contract/schema.mjs",
   "packages/rabi-knowledge-contract/tools.mjs",
@@ -47,7 +109,7 @@ const knowledgeRuntimeFiles = [
   "apps/rabi-mcp/lib/knowledge-tools.mjs",
   "apps/rabi-mcp/lib/knowledge-receipt.mjs"
 ];
-const developerMaintenanceFiles = ['scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', 'src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1'];
+const developerMaintenanceFiles = ['scripts/automatic-update-worker.mjs', 'scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', 'src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1'];
 function writeKnowledgeRuntime(build) {
   for (const relative of developerMaintenanceFiles) {
     write(build, relative, fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8'));
@@ -107,6 +169,7 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     write(base, 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'obsolete path helper\n');
     write(base, 'scripts/lib/rabilink-relay-runtime-paths.json', 'obsolete path rules\n');
     write(base, 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'obsolete activation budget\n');
+    write(base, 'scripts/automatic-update-worker.mjs', 'obsolete compiler worker\n');
     write(base, 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', 'obsolete publisher budget\n');
     write(base, 'src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1', 'obsolete visible recovery launcher\n');
     const wsSource = new URL('../node_modules/ws', import.meta.url);

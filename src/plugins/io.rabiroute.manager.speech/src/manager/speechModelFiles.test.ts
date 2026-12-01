@@ -117,6 +117,8 @@ test("worker path discovery reads existing command and working_directory without
     { id: "gpt-sovits", command: ["python", "worker.py", "--repository-root", "sovits"], working_directory: "runtime" }
   ] } } } }));
   assert.deepEqual(configuredModelPaths({ ...spec, alias: "tts-indextts2" }, config), [path.join(root, "runtime/weights")]);
+  assert.deepEqual(configuredModelPaths({ ...spec, alias: "custom-voice", runtime_model: "indextts2" }, config), [path.join(root, "runtime/weights")]);
+  assert.deepEqual(configuredModelPaths({ ...spec, alias: "tts-indextts2", runtime_model: "missing" }, config), []);
   assert.deepEqual(configuredModelPaths({ ...spec, alias: "tts-gpt-sovits" }, config), [path.join(root, "runtime/sovits/GPT_SoVITS/pretrained_models")]);
 }));
 

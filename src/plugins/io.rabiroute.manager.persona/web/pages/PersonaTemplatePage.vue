@@ -29,6 +29,7 @@ import PersonaDesktopPetPanel from "../components/PersonaDesktopPetPanel.vue";
 import RoleSkillBrowser from "../components/RoleSkillBrowser.vue";
 import RoleShortcutBrowser from "../components/RoleShortcutBrowser.vue";
 import PersonaCompanionActivity from "../components/PersonaCompanionActivity.vue";
+import type { CompanionSession } from "@shared/companionActivity";
 import PersonaLanguageStylePreview from "../components/PersonaLanguageStylePreview.vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
@@ -85,6 +86,7 @@ const personaService = providePersonaService(String(route.query.source || ""));
 const personaAvatarClient = createPersonaAvatarClient(personaService.fetch);
 const personaSpeech = createSpeechControlClient(personaService.fetch);
 const remoteVoiceProfiles = ref<SpeechPersona[]>([]);
+const petCompanionSession = ref<CompanionSession | null>(null);
 const automationPreview = ref<PersonaAutomationRuleDefinition | null>(null);
 const automationTestOpen = ref(false);
 const dailyTimeDrafts = ref<Record<string, string[]>>({});
@@ -1737,8 +1739,13 @@ onBeforeUnmount(() => {
 
         <v-window-item value="avatar">
           <div class="persona-tab-panel">
-            <PersonaCompanionActivity v-if="hasPersona && activePersonaPageTab === 'avatar'" :role-id="gateway.agentRoleId || ''" :gateway-id="gateway.id" />
-            <PersonaDesktopPetPanel v-if="hasPersona" :key="`${store.sourceDeviceId}:${gateway.agentRoleId}`" :persona-id="gateway.agentRoleId || ''" />
+            <PersonaDesktopPetPanel v-if="hasPersona" :key="`${store.sourceDeviceId}:${gateway.agentRoleId}`" :persona-id="gateway.agentRoleId || ''"
+              :companion-session="petCompanionSession">
+              <template #companion>
+                <PersonaCompanionActivity v-if="activePersonaPageTab === 'avatar'" :role-id="gateway.agentRoleId || ''" :gateway-id="gateway.id"
+                  @session-changed="petCompanionSession = $event" />
+              </template>
+            </PersonaDesktopPetPanel>
           </div>
         </v-window-item>
 

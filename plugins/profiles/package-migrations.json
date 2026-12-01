@@ -182,9 +182,10 @@
         "0.1.3",
         "0.1.4",
         "0.1.5",
-        "0.1.6"
+        "0.1.6",
+        "0.1.7"
       ],
-      "toVersion": "0.1.7"
+      "toVersion": "0.1.9"
     },
     {
       "packageId": "io.rabiroute.endpoint.napcat",
@@ -327,9 +328,10 @@
         "0.1.8",
         "0.1.9",
         "0.1.10",
-        "0.1.11"
+        "0.1.11",
+        "0.1.12"
       ],
-      "toVersion": "0.1.12"
+      "toVersion": "0.1.13"
     },
     {
       "packageId": "io.rabiroute.manager.agent-state-control",
@@ -409,9 +411,10 @@
         "0.1.46-agent-control.1.cli-cache.1",
         "0.1.46-agent-control.2.cli-cache.1",
         "0.1.46-device-control.1",
-        "0.1.46"
+        "0.1.46",
+        "0.1.47"
       ],
-      "toVersion": "0.1.47"
+      "toVersion": "0.1.50"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -450,9 +453,10 @@
         "0.1.3",
         "0.1.11",
         "0.1.12",
-        "0.1.13"
+        "0.1.13",
+        "0.1.14"
       ],
-      "toVersion": "0.1.14"
+      "toVersion": "0.1.15"
     },
     {
       "packageId": "io.rabiroute.manager.gateway-runtime",
@@ -494,9 +498,11 @@
         "0.1.11",
         "0.1.12",
         "0.1.13",
-        "0.1.14"
+        "0.1.14",
+        "0.1.15",
+        "0.1.16"
       ],
-      "toVersion": "0.1.15"
+      "toVersion": "0.1.17"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -598,9 +604,10 @@
         "0.1.71-shortcuts.3",
         "0.1.72",
         "0.1.73",
-        "0.1.74"
+        "0.1.74",
+        "0.1.75"
       ],
-      "toVersion": "0.1.75"
+      "toVersion": "0.1.76"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -624,9 +631,10 @@
         "0.1.4",
         "0.1.5",
         "0.1.6",
-        "0.1.7"
+        "0.1.7",
+        "0.1.9"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.10"
     },
     {
       "packageId": "io.rabiroute.manager.remote-agent",
@@ -653,9 +661,10 @@
         "0.1.8",
         "0.1.9",
         "0.1.11",
-        "0.1.12"
+        "0.1.12",
+        "0.1.13"
       ],
-      "toVersion": "0.1.13"
+      "toVersion": "0.1.14"
     },
     {
       "packageId": "io.rabiroute.manager.voice-assistant",
@@ -724,9 +733,10 @@
         "0.1.12",
         "0.1.13",
         "0.1.14",
-        "0.1.15"
+        "0.1.15",
+        "0.1.17"
       ],
-      "toVersion": "0.1.17"
+      "toVersion": "0.1.18"
     },
     {
       "packageId": "io.rabiroute.manager.video",
@@ -787,9 +797,10 @@
         "0.2.70",
         "0.2.71",
         "0.2.72",
-        "0.2.73"
+        "0.2.73",
+        "0.2.74"
       ],
-      "toVersion": "0.2.74"
+      "toVersion": "0.2.75"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

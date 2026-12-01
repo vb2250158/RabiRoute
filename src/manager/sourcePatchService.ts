@@ -3,8 +3,9 @@ import type { DeveloperCandidateAdmission } from "./developerCandidateAdmission.
 import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { HotPatchCandidateStore } from "../plugin-kernel/hotPatchCandidateStore.js";
-import { HotPatchProcess, type HotPatchInvocation, type HotPatchProcessSnapshot } from "../plugin-kernel/hotPatchProcess.js";
+import { HotPatchProcess, type HotPatchInvocation, type HotPatchProcessSnapshot, type HotPatchWorkerDiagnostic } from "../plugin-kernel/hotPatchProcess.js";
 import type { GenerationRuntime } from "../plugin-kernel/generationRuntime.js";
 import { HotPatchProcessBundle } from "../plugin-kernel/hotPatchProcessBundle.js";
 import { HotPatchBundleJournal } from "../plugin-kernel/hotPatchBundleJournal.js";
@@ -44,7 +45,7 @@ export type SourcePatchBundleRequest = Readonly<{
   managerInstanceId: string;
   pluginGenerationId: string;
 }>;
-type ModuleState = { worker: HotPatchProcess; pointer: Pointer; dependencyHash: string; uncertainOperation?: string };
+type ModuleState = { recoverable?: true; worker: HotPatchProcess; pointer: Pointer; dependencyHash: string; uncertainOperation?: string };
 export type SourcePatchOperation = Readonly<{
   operationId: string;
   fingerprint: string;
@@ -91,6 +92,8 @@ export class ManagerSourcePatchService {
   private readonly publications = new Set<Promise<unknown>>();
   private readonly baselines: HotPatchCandidateStore;
   private readonly ready: Promise<void>;
+  private recovery?: Promise<void>;
+  private retryRecoveryAfter = 0;
   private loadError = false;
   private loaded = false;
   private closed = false;
@@ -105,6 +108,12 @@ export class ManagerSourcePatchService {
     stateRoot: string;
     runtime: GenerationRuntime;
     workerTimeoutMs?: number;
+    recoverableRead?: Readonly<{
+      moduleId: string;
+      symbol: string;
+      onAvailable(): void;
+      onDiagnostic?(diagnostic: HotPatchWorkerDiagnostic | Readonly<{ event: "recovery_failed" }>): void;
+    }>;
     audit?: (event: string, fields: Readonly<{ operationId: string; moduleId: string; state: string }>) => void;
     bundleJournalRoot?: string;
   }>) {
@@ -151,9 +160,12 @@ export class ManagerSourcePatchService {
       queued: this.queued, modules };
   }
 
-  async invoke<T>(moduleId: string, symbol: string, arguments_: readonly unknown[]): Promise<HotPatchInvocation<T>> {
+  async invoke<T>(moduleId: string, symbol: string, arguments_: readonly unknown[], requestId?: string): Promise<HotPatchInvocation<T>> {
     await this.ready;
-    return (await this.module(moduleId)).worker.invoke<T>(symbol, arguments_);
+    const state = await this.module(moduleId);
+    const recoverable = state.recoverable && this.options.recoverableRead?.symbol === symbol;
+    if (recoverable && !state.uncertainOperation && state.worker.hasExited) this.scheduleRecovery(moduleId, state.worker);
+    return state.worker.invoke<T>(symbol, arguments_, recoverable ? { requestId } : undefined);
   }
 
   async ensureModule(moduleId: string, candidateSha256: string, contract: Readonly<Record<string, unknown>> = {}, dependencies: Readonly<Record<string, unknown>> = {}): Promise<void> {
@@ -391,6 +403,7 @@ export class ManagerSourcePatchService {
     await this.options.runtime.publishSourcePatch(this.options.runtime.current().id, async () => {}).catch(() => {});
     await this.ready.catch(() => {});
     await Promise.allSettled(this.moduleReady.values());
+    await this.recovery;
     await Promise.all([...this.modules.values()].map(state => state.worker.stop()));
   }
 
@@ -463,7 +476,7 @@ export class ManagerSourcePatchService {
     }
     await this.restoreBundleFences();
     for (const entry of catalog.modules) {
-      const ready = this.loadModule(entry).catch(async error => {
+      const ready = this.loadModule(entry, entry.id === this.options.recoverableRead?.moduleId).catch(async error => {
         this.moduleErrors.add(entry.id);
         this.moduleErrorMessages.set(entry.id, error instanceof Error ? error.message : String(error));
         await this.modules.get(entry.id)?.worker.stop({ force: true });
@@ -522,7 +535,7 @@ export class ManagerSourcePatchService {
     }
   }
 
-  private async loadModule(entry: { id: string; sha256: string; contract: Readonly<Record<string, unknown>>; dependencies?: Readonly<Record<string, unknown>> }): Promise<ModuleState> {
+  private async loadModule(entry: { id: string; sha256: string; contract: Readonly<Record<string, unknown>>; dependencies?: Readonly<Record<string, unknown>> }, recoverable = false): Promise<ModuleState> {
       let pointer: Pointer = { baselineSha256: entry.sha256, active: { sha256: entry.sha256, contract: entry.contract } };
       let retiredPointer: Pointer | undefined;
       const saved = await fs.readFile(this.pointerPath(entry.id), "utf8").catch(error => {
@@ -539,8 +552,8 @@ export class ManagerSourcePatchService {
       }
       const compiled = await this.readCandidate(pointer.active.sha256, entry.sha256);
       const dependencyHash = sourcePatchDependencyHash(entry.dependencies);
-      const worker = new HotPatchProcess(entry.id, compiled, { contract: pointer.active.contract, dependencies: entry.dependencies, timeoutMs: this.options.workerTimeoutMs });
-      const state: ModuleState = { worker, pointer, dependencyHash, uncertainOperation: this.bundleFences.get(entry.id) };
+      const worker = this.startWorker(entry.id, compiled, pointer, entry.dependencies, recoverable);
+      const state: ModuleState = { worker, pointer, dependencyHash, ...(recoverable ? { recoverable: true } : {}), uncertainOperation: this.bundleFences.get(entry.id) };
       this.modules.set(entry.id, state);
       try {
         const pending = JSON.parse(await fs.readFile(this.pendingPath(entry.id), "utf8")) as { operationId: string };
@@ -557,6 +570,73 @@ export class ManagerSourcePatchService {
         await this.writeJson(this.pointerPath(entry.id), pointer);
       }
       return state;
+  }
+
+  private startWorker(
+    moduleId: string,
+    compiled: Awaited<ReturnType<ManagerSourcePatchService["readCandidate"]>>,
+    pointer: Pointer,
+    dependencies: Readonly<Record<string, unknown>> | undefined,
+    recoverable: boolean,
+    initialRevision?: number
+  ): HotPatchProcess {
+    const recovery = recoverable ? this.options.recoverableRead : undefined;
+    const worker = new HotPatchProcess(moduleId, compiled, {
+      contract: pointer.active.contract, dependencies, timeoutMs: this.options.workerTimeoutMs, initialRevision,
+      onDiagnostic: recovery?.onDiagnostic,
+      onExit: recovery && (() => this.scheduleRecovery(moduleId, worker)),
+      onReadResponsive: recovery && (() => {
+        if (!this.closed && this.modules.get(moduleId)?.worker === worker) recovery.onAvailable();
+      })
+    });
+    return worker;
+  }
+
+  private scheduleRecovery(moduleId: string, exited: HotPatchProcess): void {
+    if (this.closed || this.recovery || Date.now() < this.retryRecoveryAfter) return;
+    this.recovery = this.recoverWorker(moduleId, exited).catch(() => {
+      if (this.closed) return;
+      this.retryRecoveryAfter = Date.now() + 30_000;
+      this.options.recoverableRead?.onDiagnostic?.({ event: "recovery_failed" });
+    }).finally(() => { this.recovery = undefined; });
+  }
+
+  private async recoverWorker(moduleId: string, exited: HotPatchProcess): Promise<void> {
+    const state = await this.moduleReady.get(moduleId);
+    if (!state?.recoverable || state.worker !== exited || !exited.hasExited || state.uncertainOperation) return;
+    const last = exited.status().active;
+    if (!last) return;
+    const pointer = state.pointer;
+    const compiled = await this.readCandidate(pointer.active.sha256, pointer.baselineSha256);
+    if (compiled.sourceHash !== last.snapshot.sourceHash || state.dependencyHash !== sourcePatchDependencyHash(undefined)) {
+      throw new Error("The failed worker cannot be reconstructed from the confirmed stateless candidate.");
+    }
+    for (const retryDelayMs of [0, 500, 1_000]) {
+      if (retryDelayMs) await delay(retryDelayMs, undefined, { signal: this.admissionAbort.signal });
+      if (this.closed || state.worker !== exited || state.uncertainOperation || state.pointer !== pointer) return;
+      const generation = this.options.runtime.current().id;
+      const replacement = this.startWorker(moduleId, compiled, pointer, undefined, true, last.snapshot.revision + 1);
+      let adopted = false;
+      try {
+        await replacement.snapshot();
+        adopted = await this.options.runtime.publishSourcePatch(generation, async () => {
+          if (this.closed || state.worker !== exited || state.pointer !== pointer || state.uncertainOperation
+            || replacement.status().state !== "ready") return false;
+          state.worker = replacement;
+          return true;
+        });
+      } catch {
+        // A failed candidate or a concurrent generation change is retried with backoff.
+      } finally {
+        if (!adopted) await replacement.stop({ force: true });
+      }
+      if (adopted) {
+        this.retryRecoveryAfter = 0;
+        if (!this.closed && replacement.status().state === "ready") this.options.recoverableRead?.onAvailable();
+        return;
+      }
+    }
+    throw new Error("Source patch worker recovery budget exhausted.");
   }
 
   static async validateBaselineUpgrade(stateRoot: string, moduleId: string, pointer: Pointer, contract: Readonly<Record<string, unknown>>, unresolvedBundle = false): Promise<void> {
@@ -682,7 +762,10 @@ export class ManagerSourcePatchService {
       if (pending.operationId === operation.operationId) await fs.unlink(this.pendingPath(operation.moduleId));
     } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     const state = this.modules.get(operation.moduleId);
-    if (state?.uncertainOperation === operation.operationId) state.uncertainOperation = undefined;
+    if (state?.uncertainOperation === operation.operationId) {
+      state.uncertainOperation = undefined;
+      if (state.recoverable && state.worker.hasExited) this.scheduleRecovery(operation.moduleId, state.worker);
+    }
   }
 
   private audit(operation: SourcePatchOperation): void {

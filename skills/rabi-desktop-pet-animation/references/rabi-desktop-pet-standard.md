@@ -14,7 +14,7 @@ For a request asking where an animation, installed action, or old workflow is, c
 2. Persona authoring and generation records: `RabiRoute/data/roles/<personaId>/designs/desktop-pet/working/`.
 3. Rabi desktop-pet overview: `RabiRoute/data/roles/<personaId>/desktop-pet/README.md`.
 4. H3 scripts and templates: `<MediaWorkspace>/scripts/` and `<MediaWorkspace>/workflows/`.
-5. Manager plugin: `RabiRoute/plugins/builtin/io.rabiroute.manager.desktop-pet/`.
+5. Manager plugin: `RabiRoute/src/plugins/io.rabiroute.manager.desktop-pet/`.
 6. Desktop playback implementation: `RabiRoute/desktop/tray-task-window/rabiroute_tray/`.
 7. Installed pack/cache: resolve it from the current local installation and Manager runtime DTO. It is a deployment copy, not source truth.
 
@@ -66,6 +66,14 @@ Desktop-pet media normally preserves:
 - Random idle playback does not redefine click behavior, work-state mapping, wake rules, or long-idle sleep timing.
 
 For hands near the face, specify palm direction, target area, features that remain uncovered, finger/wrist consistency, peak gesture, hold, and recovery.
+
+## Playback controls and feedback
+
+- Use the same playback controls for every persona. Group them by ordinary behavior, companion mode, Agent task, movement, and asset preview. Place each trigger, wait range, setting, and affected action preview together. Display clip length separately and link asset cards to their playback rules.
+- Derive the rules from the selected pack and the current binding. Companion playback resolves the explicit preset before the activity type. A legacy companion mapping or the work fallback uses a looping idle and ordinary click settings. New packs declare mode groups in `modeAnimationSets`. Label assets with no default trigger and keep their previews available.
+- Show the active scene, which modes a switch affects, whether a value is editable or set by the pack, and why playback is paused. A random wait applies once the pet is eligible to idle. Gestures return to their scene after playing.
+- Associate task feedback with the bound persona and show short phase, success, or failure cues. Ordinary mode and work companionship support task feedback. Animations and bubbles follow separate settings. Progress yields to dialogue. Completion and failure get priority when the display limit is reached. Temporarily hidden dialogue returns within its original lifetime.
+- Verify representative packs from more than one persona, including a static asset, a legacy companion mapping, a custom mode, and an action with multiple triggers. Exercise settings readback, asset links, and runtime triggers. Test active work, dialogue, success, and failure with a one-bubble display limit.
 
 ## Media-generation boundary
 

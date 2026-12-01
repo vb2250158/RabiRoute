@@ -1,4 +1,5 @@
 import { getTimeoutMs } from "../shared/timeoutSettings.js";
+import { COMPUTER_WEBGUI_HEADER } from "../shared/peerTunnelContract.js";
 import { apiRequestHeaderAllowed, apiRequestTimingPolicy } from '../../packages/rabi-api-contract/request.mjs';
 import { createHash } from 'node:crypto';
 import { issueInternalManagerHopHeaders } from '../shared/internalManagerHop.js';
@@ -6,6 +7,7 @@ import { APPLICATION_ACCESS_CAPABILITY } from '../peerTunnel/runtime.js';
 import { PERSONA_REFERENCE_CAPABILITY } from "../shared/personaPeerService.js";
 import { normalizeRabiPcVersion, rabiPcVersionAdvertisement } from "../shared/rabiPcVersionContract.js";
 import { allowsRabiLinkSpeechModelRequest, providesRabiLinkModel, rabiLinkModelScope, rabiLinkSpeechCatalogScope, type RabiLinkModelSettings } from "../shared/rabiLinkModelServices.js";
+import { assertRabiLinkSpeechPolicySupport, rabiLinkSpeechPolicyHeaders } from "./rabiLinkSpeechModelPolicy.js";
 type RelayProxyRequest = {
   remainingBudgetMs?: number;
   singleAttempt?: boolean;
@@ -566,6 +568,7 @@ async function proxyWebguiRequest(
       && typeof identity.deviceId === 'string'
       && (identity.deviceId === '$application' || /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(identity.deviceId));
     if (request.publicApiTransport === true && (!hasIdentity || !config.applicationGenerationId)) throw new Error('RELAY_CONNECTION_IDENTITY_INVALID');
+    if (request.publicApiTransport !== true) headers[COMPUTER_WEBGUI_HEADER] = "1";
     const sourceDeviceId = request.publicApiTransport === true ? identity!.deviceId! : '$application';
     const scope = createHash('sha256').update(config.url.replace(/\/+$/, '') + '\n' + config.token).digest('hex');
     if (isWebguiEventStreamProxy(localPath, headers)) {
@@ -733,7 +736,13 @@ async function proxySpeechRequest(
         if (!allowsRabiLinkSpeechModelRequest(config, localPath)) throw new Error("RabiLink model permission changed.");
       });
       if (!resolveSpeechUrl(config)) throw new Error("Local speech service is not configured.");
+      const policy = rabiLinkSpeechPolicyHeaders(config, localPath);
+      if (Object.keys(policy).length) {
+        await assertRabiLinkSpeechPolicySupport(new URL(safeSpeechUrl(config, "/health")).origin, signal);
+        if (!allowsRabiLinkSpeechModelRequest(config, localPath)) throw new Error("RabiLink model permission changed.");
+      }
       headers["x-rabilink-tunnel-local"] = "relay-speech";
+      Object.assign(headers, rabiLinkSpeechPolicyHeaders(config, localPath));
       if (method === "GET") {
         headers["x-rabilink-speech-catalog-scope"] = rabiLinkSpeechCatalogScope(config).join(",");
       }
@@ -864,8 +873,8 @@ export class RabiLinkRelayRuntime {
 
   sync(input: RabiLinkRelayRuntimeConfig): Promise<void> {
     const config = normalizeConfig(input);
-    const { provideModelServices, modelScope, ...connection } = config;
-    this.modelSettings = { provideModelServices, modelScope: rabiLinkModelScope(modelScope) };
+    const { provideModelServices, modelScope, modelOverrides, modelCategoryScope, ...connection } = config;
+    this.modelSettings = { provideModelServices, modelScope: rabiLinkModelScope(modelScope), modelOverrides, modelCategoryScope };
     const signature = JSON.stringify(connection);
     if (signature === this.signature) {
       if (this.currentConfig) {

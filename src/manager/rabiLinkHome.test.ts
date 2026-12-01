@@ -330,8 +330,8 @@ test("unified device control keeps the selected owner, action, and receipt ident
     { kind: "computer", instanceId: "remote-instance", ownerDeviceId: "remote-host" },
     { kind: "phone", deviceId: phoneId, guid: "" },
   ]);
-  const post = (body: unknown) => fetch(base + "/api/device-control/execute", { method: "POST",
-    headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const post = (body: unknown, headers = {}) => fetch(base + "/api/device-control/execute", { method: "POST",
+    headers: { "content-type": "application/json", origin: base, ...headers }, body: JSON.stringify(body) });
   const body = { action: "input.status", requestId: "original-request" };
   for (const target of data.targets.slice(0, 2).map((row: { target: unknown }) => row.target)) {
     const response = await post({ target, ...body });
@@ -341,6 +341,15 @@ test("unified device control keeps the selected owner, action, and receipt ident
   const listed = await post({ target: data.targets[0].target, action: "windows.list" });
   assert.equal(listed.status, 200, await listed.clone().text());
   assert.deepEqual((await listed.json()).data, { windows, truncated: false });
+  const agentHeaders = { "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "fixture-agent" };
+  const previous = calls.length;
+  const rejected = await post({ target: data.targets[1].target, ...body }, agentHeaders);
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json()).errorCode, "COMPUTER_INTENT_REQUIRED");
+  assert.equal(calls.length, previous);
+  const explained = { ...body, intent: "Check the outcome of the original remote operation" };
+  assert.equal((await post({ target: data.targets[1].target, ...explained }, agentHeaders)).status, 200);
+  assert.deepEqual(calls.at(-1), { target: data.targets[1].target, body: explained });
   assert.equal((await post({ target: data.targets[2].target, ...body })).status, 200);
   const phoneStatus = await post({ target: data.targets[2].target, action: "screen.status" });
   assert.equal(phoneStatus.status, 200);

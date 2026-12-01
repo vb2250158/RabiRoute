@@ -2464,7 +2464,7 @@ If disk permissions or file locks prevent temporary reservation cleanup, its quo
 
 
 
-Large files use backpressured binary streaming, disk writes, and incremental SHA-256 verification, not whole-package buffers or JSON/Base64 bodies. The upload deadline is 30 minutes. In RabiLink → Configuration, save `agentUploads.maxFileMiB` as an integer from `1..8589934591` (default `2048`); it is persisted in `data/Config.json` and takes effect after Manager restarts. Authenticated connections may also configure the limit through `PATCH /api/rabi/identity`; uploads continue following the current server limit. Manager applies no additional 2 GiB hard cap; use a client that supports the configured size. Default storage capacity accommodates at least one maximum-size file. Storage bytes, file count, and expiry are configurable through [public environment settings](./connection-access_en.md).
+Large files use backpressured binary streaming, disk writes, and incremental SHA-256 verification, not whole-package buffers or JSON/Base64 bodies. The upload deadline is 30 minutes. In Connectivity Settings → Configuration, save `agentUploads.maxFileMiB` as an integer from `1..8589934591` (default `2048`); it is persisted in `data/Config.json` and takes effect after Manager restarts. Authenticated connections may also configure the limit through `PATCH /api/rabi/identity`; uploads continue following the current server limit. Manager applies no additional 2 GiB hard cap; use a client that supports the configured size. Default storage capacity accommodates at least one maximum-size file. Storage bytes, file count, and expiry are configurable through [public environment settings](./connection-access_en.md).
 
 
 

@@ -368,6 +368,25 @@ test('scenario 3 — tentative original speech stays unknown and retains its sou
     assert.equal(item.origin.recordId, 'message-0');
     assert.ok(item.evidenceRefs.includes(item.detailUrl));
 });
+test("search offers exact cross-role backlinks without confusing same-ID records", async t => {
+    const f = await fixture(t, 1);
+    const hit = (await f.read("agent=first&scope=knowledge&q=location")).data.items[0];
+    const other = (await f.read("agent=second&scope=knowledge&q=location")).data.items[0];
+    const relatedItems = [{ source: hit.source, origin: hit.origin, detailUrl: hit.detailUrl, reason: "Current scope" }];
+    const item = { id: "scope-change", title: "Scope change", focus: "Schedule", content: "Next release",
+        keywords: ["release"], createdAt: updated, updatedAt: updated, relatedItems };
+    const index = f.service.ensure("second", f.roleDirectory("second"));
+    index.upsert({ kind: "recent", item });
+    const readIncoming = async (url: string) => (await (await nativeHttpTestFetch(f.base + url)).json()).data;
+    const result = await readIncoming(hit.referencedByUrl);
+    assert.match(result.relationGuide, /relatedItems/);
+    assert.deepEqual(result.items.map((row: any) => row.origin.recordId), ["scope-change"]);
+    assert.deepEqual(result.items[0].relatedItems, relatedItems);
+    assert.equal((await readIncoming(other.referencedByUrl)).items.length, 0);
+    index.upsert({ kind: "recent", item: { ...item, relatedItems: [] } });
+    assert.equal((await readIncoming(hit.referencedByUrl)).items.length, 0);
+});
+
 test('scenario 4 — knowledge modification preserves the original observation and unknown observations remain null', async (t) => {
     const f = await fixture(t), response = await f.read('scope=knowledge');
     const item = response.data.items[0];

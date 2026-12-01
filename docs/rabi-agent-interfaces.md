@@ -2646,7 +2646,7 @@ node rabi-agent.mjs --api GET /api/agent/uploads/<UUID> --agent-type codex --id 
 
 
 
-大文件通过有背压的二进制流上传、落盘和增量 SHA-256 校验，不把完整安装包读入内存，也不使用 JSON/Base64 传包。上传期限为 30 分钟。可在「RabiLink → 配置」保存 `agentUploads.maxFileMiB`，整数范围 `1..8589934591`，默认 `2048`；值保存在 `data/Config.json`，重启 Manager 后生效。已鉴权连接也可通过 `PATCH /api/rabi/identity` 修改该配置；上传请求仍遵守服务器当前限制。Manager 不另加 2 GiB 硬上限；使用支持该额度的客户端。默认存储总容量至少容纳一个已配置的最大文件，存储容量、文件数和过期时间可通过[公开环境变量](./connection-access.md)调整。
+大文件通过有背压的二进制流上传、落盘和增量 SHA-256 校验，不把完整安装包读入内存，也不使用 JSON/Base64 传包。上传期限为 30 分钟。可在「互联设置 → 配置」保存 `agentUploads.maxFileMiB`，整数范围 `1..8589934591`，默认 `2048`；值保存在 `data/Config.json`，重启 Manager 后生效。已鉴权连接也可通过 `PATCH /api/rabi/identity` 修改该配置；上传请求仍遵守服务器当前限制。Manager 不另加 2 GiB 硬上限；使用支持该额度的客户端。默认存储总容量至少容纳一个已配置的最大文件，存储容量、文件数和过期时间可通过[公开环境变量](./connection-access.md)调整。
 
 
 

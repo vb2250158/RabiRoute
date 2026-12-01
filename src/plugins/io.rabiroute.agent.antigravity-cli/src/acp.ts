@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
+import { acpProcessEnvironment } from "./windowsProxy.js";
 
 export const cliAdapterType = "antigravityCli";
 export const cliDownload = "https://antigravity.google/docs/cli/tutorial/";
@@ -45,14 +46,44 @@ type Connection = {
   onMessage(handler: (message: Message) => void): void;
 };
 
+type SelectValue = { value: string };
+type ConfigOption = { id: string; category?: string; currentValue?: string; options?: (SelectValue | { options: SelectValue[] })[] };
+type SessionConfig = { sessionId?: string; configOptions?: ConfigOption[] };
+
+async function selectModel(connection: Connection, sessionId: string, state: SessionConfig, modelId: string): Promise<void> {
+  const model = state.configOptions?.find(option => option.category === "model");
+  const models = model?.options?.flatMap(option => "options" in option ? option.options : [option]) ?? [];
+  const separator = modelId.lastIndexOf("-");
+  const selected = models.find(option => option.value === modelId) ?? models.find(option => option.value === modelId.slice(0, separator));
+  if (!model || !selected) throw new Error("当前 Antigravity 登录没有提供所选模型。");
+  async function setOption(option: ConfigOption, value: string): Promise<SessionConfig> {
+    if (option.currentValue === value) return state;
+    const updated = await connection.request<SessionConfig>("session/set_config_option", { sessionId, configId: option.id, value });
+    if (!updated.configOptions?.some(item => item.id === option.id && item.currentValue === value)) {
+      throw new Error("Antigravity CLI 未确认所选模型设置。");
+    }
+    return updated;
+  }
+  state = await setOption(model, selected.value);
+  if (modelId === selected.value) return;
+  const effort = state.configOptions?.find(option => option.id === "thought_level");
+  const value = modelId.slice(separator + 1);
+  if (!effort?.options?.flatMap(option => "options" in option ? option.options : [option]).some(option => option.value === value)) {
+    throw new Error("当前模型没有提供所选推理档位。");
+  }
+  await setOption(effort, value);
+}
+
 type AcpOptions = { cwd?: string; signal?: AbortSignal; useApiKey?: boolean; executable?: string; env?: NodeJS.ProcessEnv };
 
 export async function withAcp<T>(options: AcpOptions, run: (connection: Connection) => Promise<T>): Promise<T> {
-  const env = options.env ?? process.env;
-  if (options.useApiKey && !env.GEMINI_API_KEY?.trim()) {
+  const sourceEnv = options.env ?? process.env;
+  if (options.useApiKey && !sourceEnv.GEMINI_API_KEY?.trim()) {
     throw new Error("为 Rabi 自动执行配置 GEMINI_API_KEY 后再重试。Antigravity CLI 支持 Google AI Studio 签发的 Gemini API Key。");
   }
   const signal = AbortSignal.any([AbortSignal.timeout(600_000), ...(options.signal ? [options.signal] : [])]);
+  signal.throwIfAborted();
+  const env = options.env ?? await acpProcessEnvironment(sourceEnv, signal);
   signal.throwIfAborted();
   const child = spawn(options.executable ?? cliExecutable(env), ["acp"], {
     cwd: options.cwd ?? os.homedir(), env, stdio: ["pipe", "pipe", "pipe"], windowsHide: true
@@ -112,7 +143,7 @@ export async function withAcp<T>(options: AcpOptions, run: (connection: Connecti
     if (message.error) item.reject(new AcpError(item.method, message.error.code));
     else item.resolve(message.result);
   });
-  const startupTimer = setTimeout(() => fail(new Error("Antigravity ACP did not initialize in time.")), 12_000);
+  const startupTimer = setTimeout(() => fail(new Error("Antigravity ACP did not initialize in time.")), 30_000);
   try {
     const init = await request<Init>("initialize", {
       protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: "rabiroute", version: "1.0.0" }
@@ -158,22 +189,25 @@ export async function listSessions(connection: Connection, cwd?: string): Promis
   return [...sessions.values()];
 }
 
-export async function runTurn(options: AcpOptions & { cwd: string; sessionId?: string; prompt: string; assertCurrent?(): void }) {
+export async function runTurn(options: AcpOptions & { cwd: string; sessionId?: string; prompt: string; modelId?: string; assertCurrent?(): void }) {
   const { cwd, prompt } = options;
   if (!path.isAbsolute(cwd) || !prompt.trim()) throw new Error("请选择工作目录并填写要发送的消息。");
   return withAcp(options, async connection => {
     options.assertCurrent?.();
     const sessionOptions = { cwd, mcpServers: [] };
     let sessionId = options.sessionId;
+    let state: SessionConfig;
     if (sessionId) {
       const capabilities = connection.init.agentCapabilities;
       const method = capabilities?.sessionCapabilities?.resume ? "session/resume" : capabilities?.loadSession ? "session/load" : undefined;
       if (!method) throw new Error("此版本的 Antigravity ACP 无法继续现有会话。");
-      await connection.request(method, { ...sessionOptions, sessionId });
+      state = await connection.request<SessionConfig>(method, { ...sessionOptions, sessionId });
     } else {
-      sessionId = (await connection.request<{ sessionId: string }>("session/new", sessionOptions))?.sessionId;
+      state = await connection.request<SessionConfig>("session/new", sessionOptions);
+      sessionId = state?.sessionId;
       if (typeof sessionId !== "string" || !sessionId) throw new Error("Antigravity ACP did not return a new session ID.");
     }
+    if (options.modelId) await selectModel(connection, sessionId, state, options.modelId);
     const output: string[] = [];
     connection.onMessage(message => {
       const update = message.params?.update;
@@ -185,7 +219,7 @@ export async function runTurn(options: AcpOptions & { cwd: string; sessionId?: s
     try {
       const result = await connection.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: prompt }] });
       if (typeof result?.stopReason !== "string") throw new Error("Antigravity ACP returned no turn status.");
-      return { sessionId, text: output.join(""), stopReason: result.stopReason };
+      return { sessionId, text: output.join(""), stopReason: result.stopReason, ...(options.modelId ? { modelId: options.modelId } : {}) };
     } catch (error) {
       if (error instanceof AcpError) throw Object.assign(error, { sessionId });
       throw Object.assign(new Error(`Antigravity CLI 会话 ${sessionId} 的投递结果待确认。请在原会话检查后再重试。`), {

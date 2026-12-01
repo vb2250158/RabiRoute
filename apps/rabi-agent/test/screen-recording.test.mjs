@@ -16,6 +16,51 @@ import { ScreenRecording } from "../lib/screen-recording.mjs";
 
 const exec = promisify(execFile);
 
+test("uses the current user's WinGet FFmpeg with a stale PATH", { skip: process.platform !== "win32" }, async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-recording-winget-"));
+  const original = { LOCALAPPDATA: process.env.LOCALAPPDATA, RABI_AGENT_FFMPEG: process.env.RABI_AGENT_FFMPEG };
+  t.after(async () => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  process.env.LOCALAPPDATA = root;
+  delete process.env.RABI_AGENT_FFMPEG;
+  assert.equal(new ScreenRecording({}).executable, "ffmpeg.exe");
+  const executable = path.join(root, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
+  await fs.mkdir(path.dirname(executable), { recursive: true });
+  await fs.writeFile(executable, "");
+  assert.equal(new ScreenRecording({}).executable, executable);
+  process.env.RABI_AGENT_FFMPEG = "override.exe";
+  assert.equal(new ScreenRecording({}).executable, "override.exe");
+});
+
+test("a saved operation video returns a JPEG preview and reports a removed segment", async t => {
+  const executable = process.env.RABI_AGENT_FFMPEG || (process.platform === "win32" ? "ffmpeg.exe" : "ffmpeg");
+  try { await exec(executable, ["-version"]); }
+  catch (error) { if (error.code === "ENOENT") return t.skip("FFmpeg is unavailable"); throw error; }
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-recording-preview-"));
+  const service = new ScreenRecording({ root, executable });
+  t.after(async () => { await service.close(); await fs.rm(root, { recursive: true, force: true }); });
+  const recordingId = randomUUID(), startedAt = Date.now();
+  const directory = path.join(root, recordingId);
+  await fs.mkdir(directory);
+  const file = path.join(directory, "segment-1-track-1.mp4");
+  await exec(executable, ["-loglevel", "error", "-f", "lavfi", "-i", "color=blue:s=320x180:r=10", "-t", "1", "-pix_fmt", "yuv420p", file]);
+  const finishedAt = startedAt + 1000;
+  await service.storage.write({ recordingId, state: "completed", finishedAt,
+    files: [{ path: file, size: (await fs.stat(file)).size, mimeType: "video/mp4", startedAt, endedAt: finishedAt }] });
+  const request = { action: "recording.status", recordingId, previewAt: startedAt + 400 };
+  const result = await service.execute(request);
+  assert.equal(result.state, "completed");
+  assert.equal(result.preview?.mimeType, "image/jpeg");
+  assert.deepEqual([...Buffer.from(result.preview.data, "base64").subarray(0, 2)], [255, 216]);
+  await fs.unlink(file);
+  assert.equal((await service.execute(request)).state, "expired");
+});
+
 async function waitFor(read, accept) {
   for (let attempt = 0; attempt < 120; attempt++) {
     const value = await read();

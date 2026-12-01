@@ -39,6 +39,7 @@ from .contracts import SpeechSynthesisRequest, TranscriptionRequest, Transcripti
 from .extensions import load_provider_extensions
 from .events import SpeechEventHub
 from .model_discovery import api_index, model_rows, public_capabilities
+from .model_sharing import ModelSharingPolicy, request_model_policy, shared_model_rows
 from .microphone import MicrophoneBusyError, MicrophoneConfig, MicrophoneService, SpeechInputSource, SpeechUtteranceMetadata
 from .persona_voice import (
     persona_speech_defaults_for_role,
@@ -280,8 +281,11 @@ def create_app(
 
     pending_audio_ids: dict[str, str] = {}
 
+    def speaker_model_shared(policy: ModelSharingPolicy | None) -> bool:
+        return policy is None or policy.allows("speaker", "speaker", speaker_recognizer.settings.model_id)
+
     async def microphone_transcriber(audio_path: Path, config: MicrophoneConfig, *, assistant_local=False,
-                                     compute_device_id: str | None = None) -> TranscriptionResult:
+                                     compute_device_id: str | None = None, policy: ModelSharingPolicy | None = None) -> TranscriptionResult:
         record_id = pending_audio_ids.get(str(audio_path)) or f"speech-{uuid4().hex}"
         remote = None
         manager_configured = os.environ.get("RABIROUTE_MANAGER_URL", "").strip() or os.environ.get("GATEWAY_MANAGER_URL", "").strip()
@@ -298,14 +302,13 @@ def create_app(
             # Hot-delivery quality decisions require auditable word confidence.
             # Providers without it remain fail-closed and record-only.
             word_timestamps=True,
+            policy=policy,
         )
-        result = speaker_recognizer.analyze(
-            audio_path,
-            result,
-            record_id=record_id,
-            session_id=config.session_id,
-            profile_names=speaker_profiles.profile_names(),
-        )
+        if speaker_model_shared(policy):
+            result = speaker_recognizer.analyze(
+                audio_path, result, record_id=record_id, session_id=config.session_id,
+                profile_names=speaker_profiles.profile_names(),
+            )
         return speaker_profiles.resolve_transcription(
             result,
             session_id=config.session_id,
@@ -455,6 +458,7 @@ def create_app(
         transcriber=(lambda audio, config: microphone_transcriber(audio, config, assistant_local=True)) if capture_only else microphone_transcriber,
         submitter=record_privately if capture_only else microphone_submitter,
         assistant_transcriber=lambda audio, config: microphone_transcriber(audio, config, assistant_local=True),
+        stream_transcriber=lambda audio, config, policy: microphone_transcriber(audio, config, assistant_local=capture_only, policy=policy),
         background_transcriber=lambda audio, config, device: microphone_transcriber(audio, config, compute_device_id=device),
         playback_active=lambda: bool(playback_queue.snapshot().get("current")),
         stop_playback=lambda: playback_queue.stop(clear_pending=True),
@@ -639,8 +643,9 @@ def create_app(
     close_all_day_capture = register_all_day_capture(api, microphone, _require_loopback)
 
     @api.get("/health")
-    async def health() -> dict[str, object]:
+    async def health(response: Response) -> dict[str, object]:
         provider_warmup_gate.set()
+        response.headers["x-rabispeech-model-sharing"] = "2"
         return {
             "ok": True,
             "service": "RabiSpeech",
@@ -652,34 +657,45 @@ def create_app(
         return StreamingResponse(event_hub.stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
 
     @api.get("/v1/capabilities")
-    async def capabilities() -> dict[str, object]:
+    async def capabilities(request: Request) -> dict[str, object]:
         provider_capabilities = await asyncio.to_thread(providers.capabilities)
+        public_providers = public_capabilities(provider_capabilities)
+        if request.headers.get("x-rabilink-tunnel-local"):
+            rows = shared_model_rows(request, model_rows(provider_capabilities))
+            allowed = {(row["capability"], row["provider"], row["model"]) for row in rows}
+            for kind in ("tts", "asr"):
+                for provider, detail in list(public_providers[kind].items()):
+                    if isinstance(detail.get("models"), list):
+                        detail["models"] = [model for model in detail["models"] if (kind, provider, model.get("id")) in allowed]
+                    if (kind, provider, detail.get("model")) not in allowed:
+                        detail.pop("model", None)
+                        if public_providers["defaults"].get(kind) == provider:
+                            public_providers["defaults"].pop(kind, None)
+                    if not any(row[0] == kind and row[1] == provider for row in allowed):
+                        del public_providers[kind][provider]
+        policy = request_model_policy(request)
         return {
             "object": "rabispeech.capabilities",
             "rabilinkAudioStream": {"version": 1, "processingPolicies": ["transcribe", "agent"], "processingPolicyFrozen": True},
-            "providers": public_capabilities(provider_capabilities),
+            "providers": public_providers,
             "api": api_index(),
             "relay_safe": _provider_capabilities_are_local(provider_capabilities),
             "streaming": False,
             "microphone": {"running": microphone.snapshot()["running"], "state": microphone.snapshot()["state"], "scope": "loopback-only"},
             "audio_stream": remote_audio.snapshot(),
-            "speaker_identity": speaker_capability(),
+            "speaker_identity": speaker_capability() if speaker_model_shared(policy) else {"voiceprint": {"enabled": False}},
         }
 
     @api.get("/v1/models")
     async def models(request: Request) -> dict[str, object]:
         rows = await asyncio.to_thread(lambda: model_rows(providers.capabilities()))
-        scope = request.headers.get("x-rabilink-speech-catalog-scope")
-        if scope is not None and request.headers.get("x-rabilink-tunnel-local"):
-            allowed = frozenset(scope.split(","))
-            rows = [row for row in rows if row.get("capability") in allowed]
-        return {"object": "list", "data": rows, "api": api_index()}
+        return {"object": "list", "data": shared_model_rows(request, rows), "api": api_index()}
 
     @api.get("/v1/models/{model_id:path}")
-    async def model_detail(model_id: str) -> dict[str, object]:
+    async def model_detail(model_id: str, request: Request) -> dict[str, object]:
         normalized = model_id.strip().strip("/").lower()
         rows = await asyncio.to_thread(lambda: model_rows(providers.capabilities()))
-        for row in rows:
+        for row in shared_model_rows(request, rows):
             if str(row.get("id") or "").lower() == normalized:
                 return row
         raise HTTPException(status_code=404, detail=f"Unknown local model: {model_id}")
@@ -740,6 +756,7 @@ def create_app(
     @api.post("/v1/audio-streams/rabilink/start")
     async def rabilink_audio_stream_start(request: Request, body: RabiLinkAudioStreamBody) -> dict[str, object]:
         _require_loopback(request)
+        policy = request_model_policy(request)
         async with virtual_audio_lock:
             was_running = bool(microphone.snapshot().get("running"))
             try:
@@ -755,6 +772,7 @@ def create_app(
                     capture_id=body.captureId,
                     session_id=body.session_id or "",
                     resume_running=was_running,
+                    model_policy=policy,
                 )
                 if not was_running and remote_audio.source != "unavailable":
                     await microphone.start({}, persist=False)
@@ -1293,7 +1311,7 @@ def create_app(
     async def microphone_stop() -> dict[str, object]:
         return await microphone.stop()
 
-    async def synthesize(body: SpeechBody, background_tasks: BackgroundTasks) -> FileResponse:
+    async def synthesize(body: SpeechBody, background_tasks: BackgroundTasks, policy: ModelSharingPolicy | None = None) -> FileResponse:
         try:
             persona_role_dir = resolve_persona_role_dir(persona_roles_root, body.voice)
             persona_defaults = persona_speech_defaults_for_role(persona_role_dir)
@@ -1306,6 +1324,8 @@ def create_app(
                     "speed": persona_defaults.get("speed") or body.speed,
                 })
             provider, selection = providers.tts(body.provider, body.model)
+            if policy is not None:
+                policy.check("tts", provider, selection)
             artifact = await providers.run_with_capability_events(provider, lambda: provider.synthesize(
                 SpeechSynthesisRequest(
                     text=body.input,
@@ -1323,6 +1343,8 @@ def create_app(
             selected_tts_audio = tts_audio_stores.get(cache_dir) if cache_dir is not None else fallback_tts_audio
             retained = selected_tts_audio.retain(prepared.path)
             arm_tts_cleanup_deadline(selected_tts_audio.expires_at(retained))
+        except HTTPException:
+            raise
         except KeyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except ValueError as exc:
@@ -1380,17 +1402,17 @@ def create_app(
         )
 
     @api.post("/v1/audio/speech")
-    async def audio_speech(body: SpeechBody, background_tasks: BackgroundTasks) -> FileResponse:
-        return await synthesize(body, background_tasks)
+    async def audio_speech(body: SpeechBody, background_tasks: BackgroundTasks, request: Request) -> FileResponse:
+        return await synthesize(body, background_tasks, request_model_policy(request))
 
     @api.post("/api/v1/services/audio/tts/SpeechSynthesizer")
-    async def dashscope_speech(body: DashScopeBody, background_tasks: BackgroundTasks) -> FileResponse:
+    async def dashscope_speech(body: DashScopeBody, background_tasks: BackgroundTasks, request: Request) -> FileResponse:
         input_data = body.input
         parameters = body.parameters
         text = str(input_data.get("text") or "").strip()
         if not text:
             raise HTTPException(status_code=422, detail="input.text is required.")
-        request = SpeechBody(
+        command = SpeechBody(
             model=body.model,
             input=text,
             voice=str(input_data.get("voice") or parameters.get("voice") or "default"),
@@ -1404,7 +1426,7 @@ def create_app(
             session_id=str(input_data.get("session_id") or parameters.get("session_id") or "") or None,
             route_id=str(input_data.get("route_id") or parameters.get("route_id") or "") or None,
         )
-        return await synthesize(request, background_tasks)
+        return await synthesize(command, background_tasks, request_model_policy(request))
 
     def batch_selection(form: Any, model: str | None, provider: str | None,
                         language: str | None, prompt: str | None) -> tuple[str, str | None, str | None]:
@@ -1439,7 +1461,7 @@ def create_app(
         try:
             result = await _transcribe(providers, audio_path, model=model, provider=provider,
                 language=language, prompt=prompt, word_timestamps="word" in (timestamp_granularities or []),
-                speaker_count=speaker_count)
+                speaker_count=speaker_count, policy=request_model_policy(request))
             return _transcription_response(result, "verbose_json")
         finally:
             audio_path.unlink(missing_ok=True)
@@ -1460,6 +1482,7 @@ def create_app(
         route_id: Annotated[str | None, Form()] = None,
     ) -> Response:
         model, language, prompt = batch_selection(await request.form(), model, provider, language, prompt)
+        policy = request_model_policy(request)
         audio_path = await _store_upload(file, current)
         background_tasks.add_task(audio_path.unlink, missing_ok=True)
         record_id = f"speech-{uuid4().hex}"
@@ -1472,14 +1495,13 @@ def create_app(
             prompt=prompt,
             word_timestamps="word" in (timestamp_granularities or []),
             speaker_count=speaker_count,
+            policy=policy,
         )
-        result = speaker_recognizer.analyze(
-            audio_path,
-            result,
-            record_id=record_id,
-            session_id=session_id,
-            profile_names=speaker_profiles.profile_names(),
-        )
+        if speaker_model_shared(policy):
+            result = speaker_recognizer.analyze(
+                audio_path, result, record_id=record_id, session_id=session_id,
+                profile_names=speaker_profiles.profile_names(),
+            )
         result = speaker_profiles.resolve_transcription(
             result,
             session_id=session_id,
@@ -1499,7 +1521,8 @@ def create_app(
         return _transcription_response(result, response_format)
 
     @api.post("/api/v1/services/audio/asr/transcription")
-    async def dashscope_transcription(body: DashScopeBody, background_tasks: BackgroundTasks) -> JSONResponse:
+    async def dashscope_transcription(body: DashScopeBody, background_tasks: BackgroundTasks, request: Request) -> JSONResponse:
+        policy = request_model_policy(request)
         payload, suffix = _dashscope_audio(body.input)
         if len(payload) > current.server.max_upload_bytes:
             raise HTTPException(status_code=413, detail="Audio upload is too large.")
@@ -1517,15 +1540,14 @@ def create_app(
             prompt=str(body.parameters.get("prompt") or "") or None,
             word_timestamps=bool(body.parameters.get("enable_words")),
             speaker_count=int(body.parameters.get("speaker_count")) if body.parameters.get("speaker_count") else None,
+            policy=policy,
         )
         session_id = str(body.parameters.get("session_id") or "") or None
-        result = speaker_recognizer.analyze(
-            audio_path,
-            result,
-            record_id=record_id,
-            session_id=session_id,
-            profile_names=speaker_profiles.profile_names(),
-        )
+        if speaker_model_shared(policy):
+            result = speaker_recognizer.analyze(
+                audio_path, result, record_id=record_id, session_id=session_id,
+                profile_names=speaker_profiles.profile_names(),
+            )
         result = speaker_profiles.resolve_transcription(
             result,
             session_id=session_id,
@@ -1663,9 +1685,12 @@ async def _transcribe(
     prompt: str | None,
     word_timestamps: bool,
     speaker_count: int | None = None,
+    policy: ModelSharingPolicy | None = None,
 ) -> TranscriptionResult:
     try:
         selected, selection = registry.asr(provider, model)
+        if policy is not None:
+            policy.check("asr", selected, selection)
         return await registry.run_with_capability_events(selected, lambda: selected.transcribe(
             TranscriptionRequest(
                 audio_path=audio_path,
@@ -1676,6 +1701,10 @@ async def _transcribe(
                 speaker_count=speaker_count,
             )
         ))
+    except HTTPException:
+        if policy is not None:
+            audio_path.unlink(missing_ok=True)
+        raise
     except KeyError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:

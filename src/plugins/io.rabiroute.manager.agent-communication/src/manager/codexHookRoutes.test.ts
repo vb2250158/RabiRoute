@@ -75,6 +75,28 @@ test("bound Hook lifecycle publishes desktop pet states without forwarding conve
   assert.doesNotMatch(JSON.stringify(events), /Fixture|pet-session|tool-1|turn-1/);
 });
 
+test("task bubbles take only the public current checklist step and keep the original opening identity", async () => {
+  const { desktopPetWorkEvent } = await import("./desktopPetWorkEvent.js");
+  const request = { eventName: "PostToolUse" as const, agentType: "dsh", sessionId: "测试-a", turnId: "turn",
+    toolName: "todo_write", toolInput: { todos: [{status: "in_progress", content: "old"}, {status: "pending", content: "later"},
+      {status: "in_progress", content: "校验\n界面"}] }, toolResponse: "private output" };
+  const result = { action: "none" as const, binding: {sessionId: request.sessionId, roleId: "pet", createdAt: "", updatedAt: ""}, additionalContext: "" };
+  const cue = desktopPetWorkEvent(request, result);
+  assert.ok(cue && "taskStep" in cue);
+  assert.equal(cue.taskStep, "校验 界面");
+  assert.ok(cue.openKey);
+  assert.doesNotMatch(JSON.stringify(cue), /private|测试-a|later|old/);
+  const pending = desktopPetWorkEvent({...request, agentType: "codex", toolName: "functions.update_plan",
+    toolInput: { plan: [{status: "pending", step: "read"}] }}, result);
+  assert.ok(pending && "taskStep" in pending);
+  assert.equal(pending.taskStep, "接下来 · read");
+  assert.notEqual(cue.openKey, pending.openKey);
+  const finished = desktopPetWorkEvent({...request, toolInput: {todos: []}, sourceInstance: {instanceId: "remote"}}, result);
+  assert.ok(finished && "taskStep" in finished);
+  assert.equal(finished.taskStep, "");
+  assert.equal(finished.openKey, undefined);
+});
+
 test("progress Hook HTTP ingress uses the selected session and message ID without changing lifecycle state", async t => {
   const forwarded: unknown[] = [];
   const app = await fixture(undefined, async (request, roles) => {

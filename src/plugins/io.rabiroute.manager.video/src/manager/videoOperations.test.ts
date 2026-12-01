@@ -63,6 +63,7 @@ async function fixture(t: test.TestContext, allowLoopback = false) {
     workbenchRuntimeRoot:path.join(root,"workbench-runtime"),machineId:"fixture-machine",generation:"fixture-generation",
     workbenchBindings:async()=>({workspaces:{fixture:{roots:{runtime:root,output:root,materials:root}}}}),
     requestAccess: createVideoRequestAccess, localSettingsAllowed: localModelSettingsRequestAllowed, alive: () => alive, installed: async () => true,
+    sharedModelAllowed: (request: http.IncomingMessage, id: string) => request.headers["x-fixture-unshared-model"] !== id,
     validateModelRoot: async () => null, inspectAsset: async (_id: string, kind: string) => ({ width: 16, height: 16, ...(kind === "audio" ? { duration: 1, channels: 1 } : {}) }),
     start: async () => { throw new Error("No real inference process is permitted."); }, stop: async () => { alive = false; }, stopInstaller: async () => {}, stopMediaProbe: async () => {},
     install: async () => { throw new Error("No real installation is permitted."); },
@@ -125,6 +126,17 @@ test("original Video contracts and separate Workbench contracts register with pu
   assert.ok(rows.every(row => row.contract.exposure === "public"));
   for (const path of ["/jobs/:mediaId", "/projects/:mediaId", "/assets/:mediaId"]) assert.ok(rows.some(row => row.contract.aliases?.includes("video:GET:/api/video" + path)));
   assert.equal((await f.request("/status")).status, 200); assert.equal((await f.request("/models/settings")).status, 200); assert.equal((await f.request("/compute/status")).status, 200);
+});
+
+test("a disabled compute model is omitted from discovery and cannot start a new job", async t => {
+  const f = await fixture(t);
+  const headers = { "x-fixture-unshared-model": f.model.id, "idempotency-key": "model-sharing-disabled" };
+  const catalog = await (await f.request("/compute/status", "GET", undefined, headers)).json();
+  assert.deepEqual(catalog.models.map((model: { id: string }) => model.id), f.catalog.models.map((model: { id: string }) => model.id).filter((id: string) => id !== f.model.id));
+  const denied = await f.request("/compute/jobs", "POST", { model: f.model.id, prompt: "fixture image" }, headers);
+  assert.equal(denied.status, 403);
+  assert.equal(f.service.jobs.size, 0);
+  assert.ok((await (await f.request("/compute/status")).json()).models.some((model: { id: string }) => model.id === f.model.id));
 });
 
 test("direct CLI image submission admits the same trusted local request as model settings", async t => {

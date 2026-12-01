@@ -21,7 +21,7 @@
 
 ## 远端调用前准备
 
-1. 在目标 Rabi PC 的“RabiLink → 配置”中连接 Relay。
+1. 在目标 Rabi PC 的“互联设置 → 配置”中连接 Relay。
 2. 在“语音服务”页启动 RabiSpeech，确认目标 PC 已上报 `speech` 能力。本机语音地址在 RabiLink 高级连接参数中保持 `http://127.0.0.1:8781`。
 3. 在 Relay `/manage` 的目标应用中选择这台在线 Rabi PC。
 4. 复制该应用的 token。只把它放入当前进程的临时变量或密钥存储，不写进仓库、日志或 URL。

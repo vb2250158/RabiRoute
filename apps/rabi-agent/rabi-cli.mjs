@@ -32,8 +32,10 @@ export async function runCli(args, dependencies = {}) {
   } else if (!client) {
     const endpointSession = createHostEndpointSession({ hostExecutable: process.env.RABIROUTE_HOST_EXE });
     const endpoint = await endpointSession.ensure({ diagnostic: true });
+    const codexThread = process.env.CODEX_SHELL && !args.includes('--agent-type') && !args.includes('--id')
+      ? process.env.CODEX_THREAD_ID?.trim() : undefined;
     client = createManagerClient({ managerUrl: endpoint.managerUrl, endpointSession, localHost: true,
-      agentType: option('--agent-type'), sessionId: option('--id'), callHistory: { source: 'cli' } });
+      agentType: codexThread ? 'codex' : option('--agent-type'), sessionId: codexThread || option('--id'), callHistory: { source: 'cli' } });
   }
   const redact = value => {
     if (!protectedCredential) return value;

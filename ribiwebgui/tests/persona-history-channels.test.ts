@@ -3,32 +3,44 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { parse } from '@vue/compiler-sfc';
 import { baseParse, NodeTypes, type ElementNode } from '@vue/compiler-dom';
-import { deviceControlHistoryChannelId, historyChannels } from '../src/personaHistoryChannels';
+import { automationHistoryGroup, historyChannels, historyChannelTabs } from '../src/personaHistoryChannels';
 import { translateText } from '../src/i18n';
 import { registerSourcePluginTranslations } from './plugin-translation-test-host';
 import type { MessageEndpointCatalogEntry } from '../src/messageEndpoints/messageEndpointCatalog';
 
 test.after(await registerSourcePluginTranslations());
 
-const endpoints=[{type:'napcat',title:'NapCat / OneBot',icon:'mdi-message-badge-outline'},{type:'speech',title:'语音消息端',icon:'mdi-microphone-message'},{type:'heartbeat',title:'定时触发',icon:'mdi-timer-outline'}] as MessageEndpointCatalogEntry[];
+const endpoints=[{type:'napcat',title:'NapCat / OneBot',icon:'mdi-message-badge-outline'},{type:'speech',title:'语音消息端',icon:'mdi-microphone-message'}] as MessageEndpointCatalogEntry[];
 test('built-in delivery history stays available alongside configured endpoint names and icons',()=>{
   const channels=historyChannels({adapters:['speech','napcat','heartbeat','napcat'],chatCategories:['agent','panel','replies','aiui']},endpoints);
-  assert.equal(channels.length,9);
+  assert.equal(channels.length,10);
   const planFeedback = channels.find(channel => channel.category === 'panel')!;
   assert.equal(planFeedback.label, '计划审批与反馈');
   assert.equal(translateText(planFeedback.label, 'en'), 'Plan approvals and feedback');
   assert.equal(translateText(planFeedback.label, 'ja'), '計画の承認とフィードバック');
   for(const endpoint of endpoints){const channel=channels.find(item=>item.adapter===endpoint.type)!;assert.equal(channel.label,endpoint.title);assert.equal(channel.icon,endpoint.icon);}
   assert.equal(channels.some(channel=>/全部|all/i.test(channel.id+channel.label)),false);
-  assert.deepEqual(historyChannels({adapters:[],chatCategories:['agent','replies']}).map(row=>row.id),['chat:agent','agent:sessions','chat:panel','chat:replies','endpoint:system',deviceControlHistoryChannelId]);
+  assert.deepEqual(historyChannelTabs(channels, false).map(row => row.id), [
+    'chat:agent', 'agent:sessions', 'chat:panel', automationHistoryGroup.id, 'endpoint:system',
+  ]);
+  const automationTabs = ['endpoint:automation-message', 'endpoint:heartbeat', 'endpoint:automation-agent', 'chat:replies'];
+  assert.deepEqual(historyChannelTabs(channels, true).map(row => row.id), [...automationTabs, 'endpoint:speech', 'endpoint:napcat']);
+  assert.deepEqual(historyChannelTabs(historyChannels({ adapters: [], chatCategories: [] }), true).map(row => row.id), automationTabs);
+  assert.equal(translateText(automationHistoryGroup.label, 'en'), 'Automation message history');
   assert.equal(historyChannels({adapters:['speech'],chatCategories:[]},endpoints).some(item=>item.adapter==='napcat'),false);
 });
-test('device control has a localized, emoji-marked tab independent of message endpoints', () => {
-  const channel = historyChannels({ adapters: [], chatCategories: [] }).find(item => item.id === deviceControlHistoryChannelId)!;
-  assert.deepEqual(channel, { id: deviceControlHistoryChannelId, label: '设备操控', emoji: '🖥️' });
-  assert.equal(translateText(channel.label, 'en'), 'Device control');
-  assert.equal(translateText(channel.label, 'ja'), 'デバイス操作');
+test('configured automation destinations appear once inside automation with their original adapter', () => {
+  const adapters = ['napcat', 'speech', 'qqbot', 'weixin', 'wecom', 'feishu'];
+  const channels = historyChannels({ adapters: [...adapters, 'weixin', 'other-plugin'], chatCategories: [] });
+  const primary = historyChannelTabs(channels, false);
+  const nested = historyChannelTabs(channels, true);
+  for (const adapter of adapters) {
+    assert.equal(primary.some(tab => tab.id === 'endpoint:' + adapter), false);
+    assert.equal(nested.filter(tab => tab.adapter === adapter).length, 1);
+  }
+  assert.ok(primary.some(tab => tab.id === 'endpoint:other-plugin'));
 });
+
 test('new plugin metadata and missing-plugin rows keep the original configured endpoint identity',()=>{
   const plugin={type:'example-plugin',title:'Example endpoint',icon:'mdi-star-outline'} as MessageEndpointCatalogEntry;
   assert.deepEqual(historyChannels({adapters:['example-plugin'],chatCategories:[]},[plugin]).filter(row=>row.adapter==='example-plugin'),[{id:'endpoint:example-plugin',adapter:'example-plugin',label:plugin.title,icon:plugin.icon}]);
@@ -46,7 +58,9 @@ test('channel tabs and accessible actions share one responsive sticky header', (
   const header = elements.find(node => node.props.some(prop => prop.type === NodeTypes.ATTRIBUTE && prop.name === 'class' && prop.value?.content === 'history-channel-header'))!;
   assert.ok(header);
   const children = header.children.filter(node => node.type === NodeTypes.ELEMENT) as ElementNode[];
-  assert.deepEqual(children.map(node => node.tag), ['v-tabs', 'div']);
+  assert.deepEqual(children.map(node => node.tag), ['div', 'div']);
+  const navigation = children[0].children.filter(node => node.type === NodeTypes.ELEMENT) as ElementNode[];
+  assert.deepEqual(navigation.map(node => node.tag), ['v-btn', 'v-tabs']);
   const actions = children[1].children.filter(node => node.type === NodeTypes.ELEMENT) as ElementNode[];
   assert.deepEqual(actions.map(node => node.tag), ['v-btn', 'v-btn', 'v-select']);
   const buttons = actions.filter(node => node.tag === 'v-btn');

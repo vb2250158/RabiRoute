@@ -1,0 +1,98 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { useI18n } from "../i18n/index";
+import { pageRefreshEvent } from "../pageRefreshEvent";
+import { cachedAntigravityCliProvider, readAntigravityCliProvider, testAntigravityCliModel } from "../antigravityCliModelService";
+import type { CliModelLibraryRow } from "./modelLibraryPresentation";
+
+const props = defineProps<{ search: string }>();
+defineSlots<{ default(props: { rows: CliModelLibraryRow[]; loading: boolean; details: (modelId?: string) => void }): unknown }>();
+const { isEnglish } = useI18n();
+const provider = ref(cachedAntigravityCliProvider());
+const loading = ref(false);
+const open = ref(false);
+const modelId = ref("");
+const testing = ref(false);
+const result = ref<{ ok: boolean; message: string } | undefined>();
+
+const copy = computed(() => isEnglish.value ? {
+  ready: "Models available", missing: "Not detected", unavailable: "Model list unavailable", models: "Models",
+  dialogue: "Text dialogue", detail: "Run a real connection test through the official Antigravity CLI.",
+  test: "Test connection", testing: "Running a real model request…", passed: "Connection passed", failed: "Unexpected model reply",
+  close: "Close", install: "Official installation",
+} : {
+  ready: "已读取模型", missing: "本机未检测到", unavailable: "暂未读取到模型", models: "模型",
+  dialogue: "文字对话", detail: "可选择模型和推理档位，通过官方 Antigravity CLI 发起连接测试。",
+  test: "连接测试", testing: "正在实际调用模型…", passed: "连接通过", failed: "模型返回了非预期内容",
+  close: "关闭", install: "官方安装",
+});
+
+const status = computed(() => provider.value?.ready ? copy.value.ready : provider.value?.installed ? copy.value.unavailable : copy.value.missing);
+const rows = computed<CliModelLibraryRow[]>(() => {
+  const cli = provider.value;
+  if (!cli) return [];
+  const query = props.search.trim().toLocaleLowerCase();
+  const matches = (text: string) => text.toLocaleLowerCase().includes(query);
+  const providerMatches = matches(cli.label) || matches(cli.id);
+  const models = providerMatches ? cli.models : cli.models.filter(model => matches(model.label) || matches(model.id));
+  if (!providerMatches && !models.length) return [];
+  const count = cli.models.length;
+  return [{ id: cli.id, name: cli.label, runtime: status.value, runtimeIcon: "mdi-console", size: "—", sourceUrl: cli.installUrl,
+    models, modelCount: isEnglish.value ? `${count} ${count === 1 ? "model" : "models"}` : `${count} 个模型`,
+    abilities: [{ id: "dialogue", icon: "mdi-chat-processing-outline", label: copy.value.dialogue, description: copy.value.detail }] }];
+});
+
+async function load(refresh = false) {
+  if (loading.value) return;
+  loading.value = true;
+  try { provider.value = await readAntigravityCliProvider(refresh); }
+  catch { provider.value = cachedAntigravityCliProvider(); }
+  finally { loading.value = false; }
+}
+
+function details(selected = "") {
+  modelId.value = selected || provider.value?.models[0]?.id || "";
+  result.value = undefined;
+  open.value = true;
+}
+
+async function testModel() {
+  const selected = modelId.value;
+  if (!selected || testing.value) return;
+  testing.value = true;
+  result.value = undefined;
+  try {
+    const response = await testAntigravityCliModel(selected);
+    if (modelId.value === selected) result.value = {
+      ok: response.ok, message: [response.ok ? copy.value.passed : copy.value.failed, response.text.trim()].filter(Boolean).join(" · ")
+    };
+  } catch (error) {
+    if (modelId.value === selected) result.value = { ok: false, message: error instanceof Error ? error.message : String(error) };
+  } finally { testing.value = false; }
+}
+
+const refresh = () => { void load(true); };
+onMounted(() => { window.addEventListener(pageRefreshEvent, refresh); void load(); });
+onBeforeUnmount(() => window.removeEventListener(pageRefreshEvent, refresh));
+</script>
+
+<template>
+  <slot :rows="rows" :loading="loading" :details="details" />
+  <v-dialog v-model="open" :aria-label="provider?.label" max-width="600">
+    <v-card v-if="provider" :title="provider.label" :subtitle="status">
+      <v-card-text class="d-flex flex-column ga-3">
+        <v-autocomplete v-if="provider.models.length" v-model="modelId" :items="provider.models"
+          item-title="label" item-value="id" :label="copy.models" :disabled="testing"
+          @update:model-value="result = undefined" />
+        <v-btn v-if="provider.ready" variant="tonal" color="primary" :disabled="!modelId" :loading="testing" @click="testModel">{{ copy.test }}</v-btn>
+        <p v-if="testing" role="status">{{ copy.testing }}</p>
+        <v-alert v-else-if="result" :type="result.ok ? 'success' : 'error'" density="compact" variant="tonal">{{ result.message }}</v-alert>
+      </v-card-text>
+      <v-card-actions>
+        <v-btn v-if="!provider.installed" :href="provider.installUrl" target="_blank" rel="noopener noreferrer">{{ copy.install }}</v-btn>
+        <v-spacer />
+        <v-btn @click="open = false">{{ copy.close }}</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+</template>

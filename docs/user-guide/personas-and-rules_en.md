@@ -26,7 +26,7 @@ If contacts or members cannot be updated, the current account retains loaded nam
 
 New messages incrementally update the current conversation and its list entry. Reading at the bottom follows new messages; reading earlier messages preserves the current position. Select Back to latest messages to return to the latest page.
 
-Open Message history in the sidebar to view system messages, Agent deliveries, plan approvals and feedback, and task replies. Each additional endpoint tab represents one message endpoint added to the selected role, using the same name and icon as its configuration card, with original capitalization. There is no All tab or tab for an endpoint that has not been added. Removing NapCat hides its tab; adding it again restores access to retained records. Plugin endpoints use their plugin metadata.
+Open Message history in the sidebar to switch directly between system messages, Agent deliveries, and plan approvals and feedback. Open Automation message history for message rule, scheduled task, and Agent rule triggers, replies grouped by their source task, and configured automation delivery channels. Endpoint tabs use the name and icon from their configuration cards. Removing NapCat hides its tab. Adding it again restores access to retained records. [Review message history](../message-history_en.md)
 
 Each channel loads and filters independently using browser-page scrolling. Switching tabs retains loaded messages, conversation filters and reading position. Load earlier messages continues backwards; Refresh returns to the channel’s latest page. Copy a Conversation ID from Conversation and source to filter it. Incoming and outgoing messages appear together. Endpoint history preserves original conversation and send/receive identities without inventing shared receipts.
 
@@ -140,13 +140,17 @@ Open **Virtual avatar**, select or import a GIF, PNG, or ZIP animation pack for 
 
 Animation assets live under the current role's `desktop-pet/packs/` directory and are retained after synchronization retirement. Size, position, opacity, always-on-top, click-through, locking, fullscreen hiding, result bubbles, and frame rate are display preferences for this PC. A size of 100% means a 512-pixel canvas height, with the width adjusted proportionally. Existing sizes display as percentages of the new reference.
 
-Under **Display on this PC → Idle behavior**, you can control random idle actions, continuous rotation, and automatic rest independently. In ordinary mode with a compatible pack, the pet picks a gesture, turns in place, or keeps idling when its standing loop finishes. Wandering follows its own interval. Turning off rotation uses the action pack's random-action interval. The pack also defines the inactivity timeout. If it includes a sleep animation, right-click the pet and choose **Rest now**. Click or drag the pet, or choose **Wake up**, to wake it.
+**Virtual avatar** groups the controls into **Animation settings**, **Bubble settings**, **Action assets**, **Display on this PC**, and **Shared activity**. Under **Animation settings**, set the frame rate and choose ordinary mode or a companion mode to see its playback rules. Each rule puts its controls next to its animations. The random playback switch applies across modes. Companion-mode delays come from the action pack. Ordinary mode also lets you choose random and click actions, change idle rotation, and control automatic rest.
 
-Expand the idle and click controls to choose action pools from the current pack's one-shot actions.
+**Movement and teleporting** shows the wandering switch, wait range, and movement actions. Wandering pauses during companionship.
 
-Under **Agent work activity**, work animations and status bubbles are on by default and can be turned off separately. In ordinary mode, when a session bound to this role reports Hook events, the pet shows thinking, tool use, result review, waiting for input, and the end of the turn. It plays a failure reaction when Codex Desktop reports a failed turn. Expand the animation controls to choose one or more actions from the current pack for each phase. When a phase has multiple actions, they rotate as clips finish. Bubbles show the phase and a general tool category.
+In **Action assets**, select a card to preview it. The duration on a card is the clip length. A card's rule link opens its playback scene. **Shared activity** shows and controls the companion session.
 
-Category filters show how many actions are available. Each card shows the action name. PNG animations also show how long one playthrough takes.
+**Agent task activity** displays and edits the animations for each task phase. A role-bound Agent session can trigger feedback through Hook events in ordinary mode and work companionship. Task animations and status bubbles have separate switches. The pet returns to its companion idle after the task animation.
+
+Under **Bubble settings**, use **Behavior** to choose which sources show bubbles and to set their duration and maximum count. Companion notices include openings, reactions, and failures. System notices include Manager connection status. Role messages and voice captions, and task feedback, each have a switch. **Show bubbles** controls all sources. Use **Style** to change the appearance, font, size, and colors.
+
+Under **Task bubbles**, show the current checklist step, show only the work phase, or hide progress. Without a checklist, the pet shows the phase. Completion and failure notices stay for 10 seconds by default. Choose 0–60 seconds, with 0 to hide them. Enable opening the original session to click a bubble marked ↗ and return to its local Codex or DSH session.
 
 The action gallery shows all cards by default. Use the category filters to narrow the grid. PNG sequences use their middle frame as a cover, and GIF and WebP files have still covers. Hover over an animation card and click to play it in place. Click again to stop. PNG sequences follow the pack's frame rate and loop settings. GIF and WebP follow the file's own settings. Playback is confined to the page and stops when you switch actions, categories, packs, or personas.
 
@@ -162,7 +166,7 @@ User-facing copy uses **role**. Existing `roleId`, `/api/roles/*`, and `data/rol
 
 Role data synchronization is retired: the feature is removed, not disabled by default. **Multi-PC role sync**, Changed Files, **Pull and synchronize**, and the conflict-resolution workspace are no longer operating entry points. No background persona-file merge remains.
 
-Use [RabiLink](interface-and-status_en.md#rabilink-home-remote-agent-and-configuration) to access roles, Agents, and data on the target PC without creating a synchronized copy. Remote access remains subject to target permissions and connection state; it does not authorize arbitrary writes.
+Use [Connectivity Settings](interface-and-status_en.md#connectivity-settings) to access roles, Agents, and data on the target PC without creating a synchronized copy. Remote access remains subject to target permissions and connection state; it does not authorize arbitrary writes.
 
 Existing roles, plans, memories, conversations, pet assets, historical synchronization archives, and conflict evidence are retained. Retirement requires no deletion or relocation of user data. See [Synchronization retirement and data retention](../persona-data-sync_en.md). This describes source boundaries, not an installed update or completed physical-device acceptance.
 

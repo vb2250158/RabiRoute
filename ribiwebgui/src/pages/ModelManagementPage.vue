@@ -14,9 +14,12 @@ import { useI18n } from "../i18n/index";
 import ModelLibraryTable from "../components/ModelLibraryTable.vue";
 import ApiModelServices from "../components/ApiModelServices.vue";
 import LocalCliCatalog from "../components/LocalCliCatalog.vue";
+import AntigravityCliCatalog from "../components/AntigravityCliCatalog.vue";
+import { antigravityCliProviderId } from "../antigravityCliModelService";
 import PeerServerSelect from "../components/PeerServerSelect.vue";
 import { speechControlClient } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
 import { speechLibraryAbilities, type ModelLibraryRow } from "../components/modelLibraryPresentation";
+import { modelLibraryCategories, type ModelLibraryCategory } from "../components/modelLibraryCategories";
 import { speechModelManagementClient, SpeechModelManagementRequestError } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechModelManagementClient";
 
 const WorkbenchModels = defineAsyncComponent(() => import("../../../src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchModelService.vue"));
@@ -30,7 +33,7 @@ const speechDiagnosticsOpen = computed(() => route.query.section === "speech-dia
 function setSpeechDiagnostics(open: boolean) {
   void router.replace({ query: { ...route.query, section: open ? "speech-diagnostics" : undefined } });
 }
-type CapabilityFilter = SpeechManagedModelCapability | "image" | "video" | "llm" | "search";
+type CapabilityFilter = ModelLibraryCategory;
 const capability = computed<CapabilityFilter>(() => {
   const tab = route.query.tab;
   if (tab === "workbench") return "video";
@@ -138,15 +141,7 @@ const copy = computed(() => isEnglish.value ? {
   jobFailed: "失败"
 });
 
-const capabilityItems = computed<{ value: CapabilityFilter; label: string; icon: string }[]>(() => [
-  { value: "llm", label: isEnglish.value ? "Language models" : "大语言模型", icon: "mdi-chat-processing-outline" },
-  { value: "tts", label: copy.value.tts, icon: "mdi-account-voice" },
-  { value: "asr", label: copy.value.asr, icon: "mdi-waveform" },
-  { value: "speaker", label: copy.value.speaker, icon: "mdi-account-search-outline" },
-  { value: "image", label: isEnglish.value ? "Image generation" : "图片生成模型", icon: "mdi-image-outline" },
-  { value: "video", label: isEnglish.value ? "Video generation" : "视频生成模型", icon: "mdi-video-outline" },
-  { value: "search", label: isEnglish.value ? "Web search" : "联网搜索", icon: "mdi-web" }
-]);
+const capabilityItems = computed(() => modelLibraryCategories.map(item => ({ ...item, label: isEnglish.value ? item.en : item.zh })));
 const settingsLabel = computed(() => isEnglish.value ? "Model service settings" : "模型服务设置");
 
 const models = computed(() => (snapshot.value?.models ?? []).filter(model => model.capability === capability.value));
@@ -474,12 +469,17 @@ watch(() => settings.value || ["tts", "asr", "speaker"].includes(capability.valu
           <v-alert v-if="!mediaKind && remoteSpeechError" type="error" variant="tonal" density="compact">{{ remoteSpeechError }}</v-alert>
           <WorkbenchModels v-if="mediaKind" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''"
             :api-rows="apiRows" :api-loading="apiLoading" @api-details="editApiModel" />
-          <LocalCliCatalog v-else-if="capability === 'llm'" :focus-on-open="route.query.section === 'local-cli'" :search="search ?? ''">
-            <template #default="{ rows, loading: cliLoading, details }">
-              <ModelLibraryTable :rows="[]" :cli-rows="rows" :api-rows="apiRows" :labels="copy"
-                :loading="apiLoading || cliLoading" usage-kind="llm" @api-details="editApiModel" @cli-details="details" />
+          <AntigravityCliCatalog v-else-if="capability === 'llm'" :search="search ?? ''">
+            <template #default="{ rows: antigravityRows, loading: antigravityLoading, details: antigravityDetails }">
+              <LocalCliCatalog :focus-on-open="route.query.section === 'local-cli'" :search="search ?? ''">
+                <template #default="{ rows, loading: cliLoading, details }">
+                  <ModelLibraryTable :rows="[]" :cli-rows="[...rows.filter(row => row.id !== antigravityCliProviderId), ...antigravityRows]" :api-rows="apiRows" :labels="copy"
+                    :loading="apiLoading || cliLoading || antigravityLoading" usage-kind="llm" @api-details="editApiModel"
+                    @cli-details="(id, modelId) => id === antigravityCliProviderId ? antigravityDetails(modelId) : details(id, modelId)" />
+                </template>
+              </LocalCliCatalog>
             </template>
-          </LocalCliCatalog>
+          </AntigravityCliCatalog>
           <ModelLibraryTable v-else :rows="hasDeviceModels ? speechRows : []" :api-rows="apiRows" :labels="copy"
             :loading="apiLoading || (hasDeviceModels && (loading || remoteSpeechLoading))" :usage-kind="capability" :device-id="deviceId"
             @api-details="editApiModel">

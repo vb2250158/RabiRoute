@@ -24,6 +24,13 @@ import {
 } from "../../../../../ribiwebgui/src/chatComposerShortcuts";
 
 const store = useGatewayStore();
+const settingsTabs = [
+  { value: "desktop", label: "桌面与聊天" },
+  { value: "storage", label: "存储与目录" },
+  { value: "lan", label: "局域网访问" },
+  { value: "timeouts", label: "超时设置" }
+] as const;
+const activeSettingsTab = ref<(typeof settingsTabs)[number]["value"]>("desktop");
 const settingsRenderers = computed(() => webRenderersAt(pluginCatalogStore.settingsRenderers.value, "global.settings.sections"));
 const chatShortcuts = ref(readChatComposerShortcuts());
 const chatShortcutError = ref(false);
@@ -230,20 +237,26 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
 <template>
   <ArchivedRoles v-if="currentSettingsRoute.path === '/settings/archived-roles'" />
   <div v-else class="page-shell">
-    <div class="page-header">
-      <div>
-        <div class="eyebrow">RABIROUTE</div>
-        <h1 class="page-title">设置</h1>
-          <v-btn :to="{ path: '/settings/archived-roles', query: settingsRoleStore.sourceDeviceId ? { source: settingsRoleStore.sourceDeviceId } : {} }" prepend-icon="mdi-archive-outline" variant="tonal" class="mt-3">已归档角色</v-btn>
-        <div class="page-subtitle">管理界面、目录和局域网访问。RabiLink 连接与实例身份请前往 RabiLink 配置。</div>
-      </div>
+    <header class="page-header settings-heading">
+      <h1 class="page-title">{{ translateText('设置') }}</h1>
+    </header>
+    <div class="settings-toolbar">
+      <v-tabs v-model="activeSettingsTab" color="primary" show-arrows class="settings-tabs"
+        :aria-label="translateText('设置分类')">
+        <v-tab v-for="tab in settingsTabs" :id="`settings-tab-${tab.value}`" :key="tab.value"
+          :value="tab.value" :aria-controls="`settings-panel-${tab.value}`">
+          {{ translateText(tab.label) }}
+        </v-tab>
+      </v-tabs>
+      <v-btn :to="{ path: '/settings/archived-roles', query: settingsRoleStore.sourceDeviceId ? { source: settingsRoleStore.sourceDeviceId } : {} }"
+        prepend-icon="mdi-archive-outline" variant="tonal" size="small">
+        {{ translateText('已归档角色') }}
+      </v-btn>
     </div>
 
-    <div class="two-column">
+    <section v-show="activeSettingsTab === 'desktop'" id="settings-panel-desktop" role="tabpanel"
+      aria-labelledby="settings-tab-desktop" :class="{ 'two-column': settingsRenderers.length }">
       <TrustedWebRendererHost :renderers="settingsRenderers" />
-      <ResourceCacheSettings />
-      <TimeoutSettings />
-
       <v-card class="app-card glass-card section-card">
         <div class="section-title-row">
           <div>
@@ -257,7 +270,11 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
           <v-select :model-value="chatShortcuts.newline" :items="chatComposerKeys.filter(key => key !== chatShortcuts.send)" :label="translateText('换行快捷键')" density="compact" hide-details @update:model-value="updateChatShortcut('newline', $event)" />
         </div>
       </v-card>
+    </section>
 
+    <section v-show="activeSettingsTab === 'storage'" id="settings-panel-storage" role="tabpanel"
+      aria-labelledby="settings-tab-storage" class="two-column">
+      <ResourceCacheSettings />
       <v-card class="app-card glass-card section-card">
         <div class="section-title-row">
           <div>
@@ -270,10 +287,15 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
           <v-text-field v-model="routeDir" :disabled="!directoriesLoaded" @blur="requestedDirectories = readDirectories()" label="路由数据目录" placeholder="data/route" density="compact" hide-details />
           <v-text-field v-model="rolesDir" :disabled="!directoriesLoaded" @blur="requestedDirectories = readDirectories()" label="角色目录" placeholder="data/roles" density="compact" hide-details />
         </div>
-        <v-divider class="my-4" />
+      </v-card>
+    </section>
+
+    <section v-show="activeSettingsTab === 'lan'" id="settings-panel-lan" role="tabpanel"
+      aria-labelledby="settings-tab-lan">
+      <v-card class="app-card glass-card section-card">
         <div class="section-title-row compact-row mb-2">
           <div>
-            <div class="section-title small-title">局域网访问 WebGUI</div>
+            <div class="section-title">局域网访问 WebGUI</div>
             <div class="section-note">让同一局域网中的手机或电脑直接访问这台 Rabi PC；访问密钥由 Manager 统一校验。</div>
           </div>
           <v-switch
@@ -368,6 +390,53 @@ onBeforeUnmount(() => { stopDirectorySave(); stopLanSave(); });
           其他设备必须使用这台 Rabi PC 的局域网 IP，不能使用 127.0.0.1。若重启后仍无法连接，请确认 RabiRouteHost.exe 正在运行，并按 Host READY 当前发布的动态 Manager 地址检查 Windows 防火墙。
         </div>
       </v-card>
-    </div>
+    </section>
+
+    <section v-show="activeSettingsTab === 'timeouts'" id="settings-panel-timeouts" role="tabpanel"
+      aria-labelledby="settings-tab-timeouts">
+      <TimeoutSettings />
+    </section>
   </div>
 </template>
+
+<style scoped>
+.shell-main:not(.is-embedded) .settings-heading {
+  display: none;
+}
+
+.settings-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  border-bottom: 1px solid var(--rr-border);
+}
+
+.settings-tabs {
+  flex: 1 1 30rem;
+  min-width: 0;
+}
+
+.settings-toolbar > .v-btn {
+  margin-block: 4px;
+}
+
+@media (max-width: 600px) {
+  .settings-tabs {
+    flex-basis: 100%;
+    height: auto;
+  }
+
+  .settings-tabs :deep(.v-slide-group__content) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings-tabs :deep(.v-tab) {
+    min-width: 0;
+    padding-inline: 8px;
+    letter-spacing: normal;
+    font-size: var(--rr-text-sm);
+  }
+}
+</style>

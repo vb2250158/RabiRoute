@@ -12,8 +12,9 @@ import type { SpeechApiContext } from "../manager/speechApiContext.js";
 import { ManagerPluginRouteRegistry } from "../manager/managerPluginRouteRegistry.js";
 import { issueInternalManagerHopHeaders, validateInternalManagerHop } from "../shared/internalManagerHop.js";
 import { listenManagerEndpoint } from "../managerEndpointPolicy.js";
-import { COMPUTER_PEER_SOURCE_HEADER } from "../shared/peerTunnelContract.js";
+import { COMPUTER_WEBGUI_HEADER, COMPUTER_PEER_INTENT_HEADER, COMPUTER_PEER_SOURCE_HEADER } from "../shared/peerTunnelContract.js";
 import { encodeComputerPeerSource, rabiLinkPeerComputerSource } from "../manager/rabiLinkAgentDeviceConnection.js";
+import { observeDeviceControlInput, observedDeviceControlInput, recordTrustedPeerComputerIntent } from "../manager/deviceControlCall.js";
 
 test('message history tunnel deadline includes the response body and cancels the upstream', { timeout: 2500 }, async t => {
   const { caller, receiver } = sessions(t);
@@ -110,26 +111,35 @@ test("the Manager-owned computer call carries two named sessions over one authen
   const generation = "computer-fixture", scope = "b".repeat(64);
   const endpoint = "/api/lan-agent/instances/windows-fixture/computer";
   const deviceId = "origin-fixture";
+  const intent = "核对原窗口是否响应";
+  const encodedIntent = Buffer.from(intent).toString("base64url");
   const baseUrl = await server(t, (request, response) => {
-    response.end(JSON.stringify(rabiLinkPeerComputerSource(request, generation, scope)));
+    const peer = rabiLinkPeerComputerSource(request, generation, scope);
+    const header = request.headers[COMPUTER_PEER_INTENT_HEADER];
+    if (peer && typeof header === "string") recordTrustedPeerComputerIntent(request, header);
+    const body = { action: "input.background", agentType: "codex", id: "fixture-task" };
+    const accepted = observeDeviceControlInput("manager.lan-agent.computer.execute", request, endpoint, body);
+    response.end(JSON.stringify({ ...peer, accepted, webGuiMarker: request.headers[COMPUTER_WEBGUI_HEADER], intent: observedDeviceControlInput(request)?.intent }));
   });
   const internalHeaders = (method: string, target: string) =>
     issueInternalManagerHopHeaders({ kind: "peer", generation, scope, deviceId, method, target });
   serveTunnel(receiver, () => ({ manager: { baseUrl, internalHeaders } }));
   const send = async (sourceId: string, label: string) => (await tunnelFetch(caller, "manager", endpoint, {
-    method: "POST", headers: { [COMPUTER_PEER_SOURCE_HEADER]: encodeComputerPeerSource(sourceId, label) },
+    method: "POST", headers: { [COMPUTER_WEBGUI_HEADER]: "1", [COMPUTER_PEER_SOURCE_HEADER]: encodeComputerPeerSource(sourceId, label), [COMPUTER_PEER_INTENT_HEADER]: encodedIntent },
     body: JSON.stringify({ action: "input.background" })
-  })).json() as Promise<{ sourceId: string; sourceLabel: string }>;
+  })).json() as Promise<{ sourceId: string; sourceLabel: string; accepted: boolean; webGuiMarker: string; intent: string }>;
   const [first, second, renamed] = await Promise.all([
     send("session-a", "设备会话甲"), send("session-b", "设备会话乙"), send("session-a", "设备会话甲新名称")
   ]);
   assert.deepEqual([first.sourceLabel, second.sourceLabel, renamed.sourceLabel], ["设备会话甲", "设备会话乙", "设备会话甲新名称"]);
+  assert.equal(first.webGuiMarker, "1");
   assert.notEqual(first.sourceId, second.sourceId);
   assert.equal(first.sourceId, renamed.sourceId);
+  assert.ok([first, second, renamed].every(item => item.accepted && item.intent === intent));
   const header = encodeComputerPeerSource("untrusted", "任意窗口会话");
   assert.deepEqual(peerProxyRequestHeaders({
-    [COMPUTER_PEER_SOURCE_HEADER]: header, "x-future-contract": "keep",
-    "x-rabiroute-target-headers": JSON.stringify({ [COMPUTER_PEER_SOURCE_HEADER]: header })
+    [COMPUTER_PEER_SOURCE_HEADER]: header, [COMPUTER_PEER_INTENT_HEADER]: encodedIntent, "x-future-contract": "keep",
+    "x-rabiroute-target-headers": JSON.stringify({ [COMPUTER_PEER_SOURCE_HEADER]: header, [COMPUTER_PEER_INTENT_HEADER]: encodedIntent })
   }), { "x-future-contract": "keep" });
 });
 function deferred<T>() {

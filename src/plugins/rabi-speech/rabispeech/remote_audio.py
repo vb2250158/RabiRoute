@@ -19,6 +19,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
+from .model_sharing import ModelSharingPolicy
 
 import numpy as np
 
@@ -553,6 +554,7 @@ class _VirtualClient:
     processing_policy: str = "agent"
     capture_id: str = ""
     frozen_contract: str = ""
+    model_policy: ModelSharingPolicy | None = None
     last_audio_at: float = 0.0
     last_sequence: int = 0
     last_chunk_id: str = ""
@@ -730,6 +732,10 @@ class RemoteAudioHub:
 
     def has_virtual_client(self, client_id: str) -> bool:
         return _safe_id(client_id) in self._virtual_clients
+
+    def virtual_model_policy(self, client_id: str) -> ModelSharingPolicy | None:
+        client = self._virtual_clients.get(_safe_id(client_id))
+        return client.model_policy if client else None
 
     def _selected_virtual_client(self) -> _VirtualClient | None:
         return self._virtual_clients.get(self._selected_client_id or "")
@@ -1019,6 +1025,7 @@ class RemoteAudioHub:
         resume_running: bool = False,
         processing_policy: str = "agent",
         capture_id: str = "",
+        model_policy: ModelSharingPolicy | None = None,
     ) -> dict[str, object]:
         normalized_id = _safe_id(client_id)
         normalized_source_device_id = _safe_id(source_device_id or normalized_id)
@@ -1043,6 +1050,7 @@ class RemoteAudioHub:
             previous_virtual.message_adapter_type = _message_adapter_type(message_adapter_type, previous_virtual.kind)
             previous_virtual.route_profile_id = str(route_profile_id or "").strip()[:200]
             previous_virtual.session_id = str(session_id or "").strip()[:200]
+            previous_virtual.model_policy = model_policy
         else:
             self._virtual_clients[normalized_id] = _VirtualClient(
                 id=normalized_id,
@@ -1060,6 +1068,7 @@ class RemoteAudioHub:
                 processing_policy=processing_policy,
                 capture_id=str(capture_id or "").strip()[:200],
                 frozen_contract=frozen_contract,
+                model_policy=model_policy,
             )
         # The existing zero-config/same-device handoff policy is evaluated
         # against the current formal selection inside its commit transaction.

@@ -18,14 +18,46 @@ function toolActivity(name: string): string {
   return "tool";
 }
 
-/** Derive a screen-safe animation cue from an accepted, persona-bound hook. */
+/** Only the current checklist label is intended for display. Commands, replies and tool output stay private. */
+function checklistStep(name: string, input: unknown): string | undefined {
+  const tool = name.toLowerCase().split(/__|\./).at(-1);
+  if (!input || typeof input !== "object") return;
+  const args = input as Record<string, unknown>;
+  if (name.endsWith("codex_app__update_running_summary") && Array.isArray(args.labels)) {
+    const [active, , subject] = args.labels;
+    if (typeof active !== "string") return;
+    return shortLabel(typeof subject === "string" ? active + " " + subject : active);
+  }
+  const rows = tool === "update_plan" ? args.plan : ["todo_write", "todowrite", "todo/write"].includes(tool ?? "") ? args.todos : undefined;
+  if (!Array.isArray(rows)) return;
+  const labelKey = tool === "update_plan" ? "step" : "content";
+  let current = "";
+  let pending = "";
+  for (const row of rows) {
+    if (typeof row?.[labelKey] !== "string") continue;
+    const text = row[labelKey].replace(/\s+/gu, " ").trim();
+    if (row.status === "in_progress" && text) current = text;
+    if (row.status === "pending" && !pending) pending = text;
+  }
+  const label = shortLabel(current || pending);
+  return label && !current ? "接下来 · " + label : label;
+}
+
+function shortLabel(value: string): string {
+  const points = Array.from(value.replace(/\s+/gu, " ").trim());
+  return points.length > 40 ? points.slice(0, 40).join("") + "…" : points.join("");
+}
+
 export function desktopPetWorkEvent(request: CodexHookContextRequest, result: HookResult) {
   const { binding } = result;
   if (!binding || binding.cwd && request.cwd
     && normalizePathForComparison(binding.cwd) !== normalizePathForComparison(request.cwd)) return;
   if (!request.sessionId.trim() || !request.turnId?.trim() || result.action !== "none") return;
   const sessionKey = desktopPetWorkSessionKey(request);
-  const cue = { roleId: binding.roleId, sessionKey, turnKey: desktopPetWorkKey(sessionKey, request.turnId) };
+  const provider = request.agentType || "codex";
+  const canOpen = !request.sourceInstance && (provider === "codex" || provider === "dsh");
+  const cue = { roleId: binding.roleId, sessionKey, turnKey: desktopPetWorkKey(sessionKey, request.turnId),
+    ...(canOpen ? { openKey: desktopPetWorkKey(provider, request.sessionId) } : {}) };
   switch (request.eventName) {
     case "UserPromptSubmit":
       return { ...cue, phase: "thinking" };
@@ -35,9 +67,12 @@ export function desktopPetWorkEvent(request: CodexHookContextRequest, result: Ho
       return { ...cue, phase: activity === "waiting" ? "waiting" : "working", activity,
         toolKey: request.toolUseId ? desktopPetWorkKey(sessionKey, request.toolUseId) : "" };
     }
-    case "PostToolUse":
+    case "PostToolUse": {
+      const step = checklistStep(request.toolName ?? "", request.toolInput);
       return { ...cue, phase: "reviewing",
+        ...(step !== undefined ? { taskStep: step } : {}),
         toolKey: request.toolUseId ? desktopPetWorkKey(sessionKey, request.toolUseId) : "" };
+    }
     case "Stop":
       if (result.followup || result.completionDeferred || result.additionalContext?.trim()) {
         return { ...cue, phase: "thinking", clearTools: true };

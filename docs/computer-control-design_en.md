@@ -252,7 +252,7 @@ Extend the original computer configuration owner with `terminal`, `files`, `obse
 
 WebGUI, public API, CLI/MCP, Peer forwarding, ManagerLocalComputer and lightweight-client dispatch must reach the original executor's shared admission check. Reuse checks within a process while their conditions remain valid. Queued input rechecks current policy before execution and between actions to handle revocation and connection loss.
 
-Local execution must not skip policy because it is local. Cross-host forwarding retains the target reference and is checked by the target Manager. Disabled-operation errors identify the feature, computer and recovery path: RabiLink → Computer control.
+Local execution must not skip policy because it is local. Cross-host forwarding retains the target reference and is checked by the target Manager. Disabled-operation errors identify the feature, computer and recovery path: Connectivity Settings → Computer control.
 
 The master switch leaves Manager settings, connection diagnostics, health, knowledge services and application lifecycle available. Authenticated policy read/update, original-request status, stopping and resource cleanup remain available for recovery, without admitting new computer work.
 

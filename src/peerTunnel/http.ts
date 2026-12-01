@@ -5,7 +5,7 @@ import https from "node:https";
 import { Duplex, Transform, Writable, pipeline } from "node:stream";
 import type { TunnelSession, TunnelStream, TunnelRequest } from "./session.js";
 import type { ApiUpgradeInput, ApiHttpProxyInput } from "../manager/apiOperationContract.js";
-import { COMPUTER_PEER_SOURCE_HEADER } from "../shared/peerTunnelContract.js";
+import { COMPUTER_WEBGUI_HEADER, COMPUTER_PEER_INTENT_HEADER, COMPUTER_PEER_SOURCE_HEADER } from "../shared/peerTunnelContract.js";
 
 export const PEER_PROXY_UPGRADE_HANDSHAKE_MS = 10_000;
 export const PEER_PROXY_CONTRACT_HEADER = "x-rabiroute-proxy-contract";
@@ -32,6 +32,8 @@ export function peerProxyRequestHeaders(headers: http.IncomingHttpHeaders): Reco
     forwarded = { ...forwarded, ...tunnelHeaders(target as Record<string, unknown>) };
   }
   delete forwarded[COMPUTER_PEER_SOURCE_HEADER];
+  delete forwarded[COMPUTER_WEBGUI_HEADER];
+  delete forwarded[COMPUTER_PEER_INTENT_HEADER];
   return forwarded;
 }
 
@@ -128,6 +130,8 @@ export function serveTunnel(session: TunnelSession, services: () => Record<strin
       // Remote headers cannot create a local identity; application-owned headers are added last.
       const headers: Record<string, string | string[]> = { ...tunnelHeaders(request.headers || {}), ...service.headers, "x-rabiroute-peer-proxy": "1",
         ...(typeof service.internalHeaders === "function" ? service.internalHeaders(request.method, endpoint.pathname + endpoint.search) : {}) };
+      if (service.internalHeaders && request.headers?.[COMPUTER_WEBGUI_HEADER] === "1")
+        headers[COMPUTER_WEBGUI_HEADER] = "1";
       if (request.upgrade) { headers.connection = "Upgrade"; headers.upgrade = "websocket"; }
       upstream = (endpoint.protocol === "https:" ? https : http).request(endpoint, { method: request.method, headers }, response => {
         session.trackProducer(new Promise<void>(resolve => response.once("close", resolve)));
@@ -177,6 +181,8 @@ export async function proxyTunnel(session: TunnelSession, service: string, pathn
   const timing = apiRequestTimingPolicy({ method: request.method, path: pathname }, { defaultBudgetMs: getTimeoutMs("history.transport", 3000) });
   const headers = { ...(binding?.requestHeaders ?? tunnelHeaders(request.headers)) };
   delete headers[COMPUTER_PEER_SOURCE_HEADER];
+  delete headers[COMPUTER_WEBGUI_HEADER];
+  delete headers[COMPUTER_PEER_INTENT_HEADER];
   const stream = session.open({ service, path: pathname, method: request.method || "GET", headers }, assertCurrent);
   const streamClosed = stream.closed ? Promise.resolve() : new Promise<void>(resolve => stream.once("close", resolve));
   const cancel = () => { if (!response.writableFinished) stream.destroy(); };
@@ -269,6 +275,8 @@ export async function proxyTunnelUpgrade(session: TunnelSession, service: string
   try { assertCurrent(); } catch { socket.destroy(); return; }
   const headers = { ...(binding?.requestHeaders ?? (binding ? peerProxyRequestHeaders(request.headers) : tunnelHeaders(request.headers))) };
   delete headers[COMPUTER_PEER_SOURCE_HEADER];
+  delete headers[COMPUTER_WEBGUI_HEADER];
+  delete headers[COMPUTER_PEER_INTENT_HEADER];
   const stream = session.open({ service, path: pathname, method: "GET", headers, upgrade: true }, assertCurrent);
   const timer = setTimeout(() => stream.destroy(new Error("WebSocket upgrade timed out.")), getTimeoutMs("peer.proxyHandshake", PEER_PROXY_UPGRADE_HANDSHAKE_MS));
   const guards: Transform[] = [];

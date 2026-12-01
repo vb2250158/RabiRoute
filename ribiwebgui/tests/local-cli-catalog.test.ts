@@ -5,8 +5,9 @@ import test from "node:test";
 import vm from "node:vm";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
-import { cachedLocalCliProviders, readLocalCliProviders } from "../src/localCliCatalog";
+import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../src/localCliCatalog";
 import { readPreview, writePreview } from "../src/readPreviewCache";
+import { pageRefreshEvent } from "../src/pageRefreshEvent";
 
 test("CLI catalog paints the saved preview and replaces or clears it after a live read", async t => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -45,32 +46,40 @@ test("CLI catalog paints the saved preview and replaces or clears it after a liv
   assert.deepEqual(requests, ["/api/video/v2/cli", "/api/video/v2/cli?refresh=1", "/api/video/v2/cli?refresh=1"]);
 });
 
-test("the model service reads the CLI catalog on a change event and closes its subscription", async t => {
+test("the model service coalesces catalog changes and forces a scan on page refresh", async t => {
   const url = new URL("../src/components/LocalCliCatalog.vue", import.meta.url);
   const require = createRequire(url);
   const vue = require("vue");
   const component = compileScript(parse(fs.readFileSync(url, "utf8")).descriptor, { id: "cli-catalog-events-test" });
   const code = transformSync(component.content, { loader: "ts", format: "cjs" }).code;
-  const mod = { exports: {} as { default?: { setup: Function } } };
+  const mod = { exports: {} as { default?: { setup: (...args: unknown[]) => { rows: { value: { modelCount: string }[] } } } } };
   const events = Object.assign(new EventTarget(), { close: t.mock.fn() });
+  const window = new EventTarget();
   let mount!: () => void, unmount!: () => void;
   const firstRead = Promise.withResolvers<unknown[]>();
-  const read = t.mock.fn(() => firstRead.promise);
+  const forcedRead = Promise.withResolvers<unknown[]>();
+  const workbuddy: LocalCliProvider = { id: "workbuddy", label: "WorkBuddy CLI", installUrl: "", installed: true, ready: true,
+    models: [{ id: "auto", label: "Auto" }] };
+  const read = t.mock.fn((_refresh: boolean) => forcedRead.promise);
+  read.mock.mockImplementationOnce(() => firstRead.promise);
   vm.runInNewContext(code, {
-    module: mod, exports: mod.exports,
+    module: mod, exports: mod.exports, window,
     require(name: string) {
       if (name === "vue") return { ...vue, onMounted(fn: () => void) { mount = fn; },
         onBeforeUnmount(fn: () => void) { unmount = fn; } };
       if (name.endsWith("/managerApi")) return { managerEventSource: () => events };
-      if (name.endsWith("/localCliCatalog")) return { readLocalCliProviders: read, cachedLocalCliProviders: () => [] };
+      if (name.endsWith("/pageRefreshEvent")) return { pageRefreshEvent };
+      if (name.endsWith("/localCliCatalog")) return { readLocalCliProviders: read, cachedLocalCliProviders: () => [workbuddy] };
       if (name.endsWith("/i18n/index")) return { useI18n: () => ({ isEnglish: vue.ref(true) }) };
       return {};
     },
   });
   const scope = vue.effectScope();
   t.after(() => scope.stop());
-  scope.run(() => mod.exports.default!.setup({ focusOnOpen: false, search: "" }, { expose() {} }));
+  const state = scope.run(() => mod.exports.default!.setup({ focusOnOpen: false, search: "" }, { expose() {} }))!;
   mount();
+  assert.equal(state.rows.value[0].modelCount, "CLI startup list · 1");
+  const refresh = () => window.dispatchEvent(new Event(pageRefreshEvent));
   const send = (name: string, instanceId = "manager:video") => events.dispatchEvent(
     new MessageEvent("plugin_event", { data: JSON.stringify({ data: { instanceId, name } }) }));
   send("video.changed");
@@ -78,11 +87,21 @@ test("the model service reads the CLI catalog on a change event and closes its s
   assert.equal(read.mock.callCount(), 1);
   send("workbench.cli_catalog_changed");
   send("workbench.cli_catalog_changed");
-  firstRead.resolve([]);
+  refresh();
+  refresh();
+  firstRead.resolve([workbuddy]);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(read.mock.callCount(), 2, "changes during a read coalesce into one follow-up");
+  assert.deepEqual(Array.from(read.mock.calls[1].arguments), [true, true]);
+  refresh();
   send("workbench.cli_catalog_changed");
+  forcedRead.resolve([{ ...workbuddy, models: [{ id: "account-model", label: "Account model", desktopAuthorized: true }] }]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(state.rows.value[0].modelCount, "1 model");
   assert.equal(read.mock.callCount(), 3);
+  assert.deepEqual(Array.from(read.mock.calls[2].arguments), [false, true]);
   unmount();
+  refresh();
+  assert.equal(read.mock.callCount(), 3);
   assert.equal(events.close.mock.callCount(), 1);
 });

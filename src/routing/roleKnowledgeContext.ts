@@ -30,6 +30,8 @@ export function planMemoryApiHint(roleId: unknown): string[] {
   return [
     "可用 API 提示",
     `当前角色为 ${String(roleId || ":roleId")}。先核对动态 Manager 身份，再用 GET /api/search?q=<关键词> 检索本次任务，读取 label、excerpt、coverage 和 handle。`,
+    "恢复任务、核对范围或处理冲突时，按 relatedItems 的 reason 选择原文，GET detailUrl 并核对 origin；需要后来引用它的记录时读取 referencedByUrl。根据当前问题按需展开，复用已读记录。",
+    "创建或更新计划、记忆时，把影响后续判断的搜索结果用 source、完整 origin、detailUrl 和简短 reason 存入 relatedItems。先合并原有关联，写后核对。",
     "执行功能前，按 scope=operations 或 GET /api/agent/operations 发现接口。用返回的 operationId 读取 /api/agent/operations/{operationId}?view=input，沿 inputSources、relatedOperations 和 examples 取得实际参数。",
     "按当前授权调用合同指定的业务接口，再按实际结果、回执和写后回读确认完成。写入沿用动态 Manager 身份、Idempotency-Key 和适用的强 ETag / If-Match。",
     "局部来源或操作失败时保留错误与原回执，继续其它可用入口。不确定写入先查原 ID。发现、连接或检索工具不可用时记录一次实际错误，继续原任务。",

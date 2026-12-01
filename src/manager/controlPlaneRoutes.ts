@@ -11,7 +11,8 @@ import { resolvePluginPackageRoots } from "../shared/pluginPackageRoots.js";
 import { WebSocketServer } from "ws";
 import { TunnelRtc } from "../peerTunnel/rtc.js";
 import { websocketChannel, connectWebsocket } from "../peerTunnel/channel.js";
-import { COMPUTER_PEER_SOURCE_HEADER, PEER_TRANSPORT_PRIORITY } from "../shared/peerTunnelContract.js";
+import { COMPUTER_WEBGUI_HEADER, COMPUTER_PEER_INTENT_HEADER, COMPUTER_PEER_SOURCE_HEADER, PEER_TRANSPORT_PRIORITY } from "../shared/peerTunnelContract.js";
+import { markForwardedWebGui, observedDeviceControlInput, recordTrustedPeerComputerIntent } from "./deviceControlCall.js";
 import { joinChildProcess } from "../runtime/joinedChildProcess.js";
 import { MessageEndpointManagers } from "../plugin-runtime-host/messageEndpointManagers.js";
 import { createMessageEndpointHostPorts } from "../runtime/messageEndpointHostPorts.js";
@@ -161,6 +162,7 @@ import type { DeliveryReplayRequest } from "../deliveryReplay.js";
 
 import { RemoteAgentHub, type RemoteAgentTask, type RemoteAgentTaskEvent, type RemoteAgentTaskRequest } from "../plugins/io.rabiroute.manager.remote-agent/src/messageEndpoints/remoteAgentManager.js";
 import { appendMessageContextToDir } from "../messageContextStore.js";
+import { recordActivePersonaAutomationMessage, recordPersonaAutomationMessage } from "../automation/personaAutomationHistory.js";
 
 import { managerRuntimeDiagnosticsSummary } from "../managerRuntimeDiagnostics.js";
 import { createManagerOperationalLog, installOperationalMutationAuditSink, managerOperationalError } from "./operationalLog.js";
@@ -172,6 +174,7 @@ import { measureSyncPerformanceOperation } from "../performance/performanceInstr
 import { PERFORMANCE_OPERATIONS } from "../shared/performanceOperations.js";
 import {
   createOperationContext,
+  currentOperationContext,
   recordDataMutationAudit,
   runWithOperationContext
 } from "../observability/dataMutationAudit.js";
@@ -503,7 +506,8 @@ import { createGatewayRouteActivationOwner } from "./gatewayRouteActivationOwner
 import { mergeEndpointRouteDeclarations, readEndpointRouteDeclarations, readInstalledEndpointRouteDeclarations, type EndpointRouteConfigDeclaration } from "../plugin-runtime-host/messageEndpointRouteConfig.js";
 import type { RouteCatalogApplicationContext } from "./routeCatalogStartupLifecycle.js";
 import { RabiLinkRelayRuntime } from "./rabiLinkRelayRuntime.js";
-import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel, rabiLinkSpeechCatalogScope, speechRequestNeedsEngine } from "../shared/rabiLinkModelServices.js";
+import { assertRabiLinkSpeechPolicySupport, rabiLinkSpeechPolicyHeaders } from "./rabiLinkSpeechModelPolicy.js";
+import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel, rabiLinkModelOverrideKey, rabiLinkModelSharingEnabled, rabiLinkSpeechCatalogScope, speechRequestNeedsEngine } from "../shared/rabiLinkModelServices.js";
 import { RuntimeRegistry, type GatewayRuntime } from "./runtimeRegistry.js";
 import {
   gatewayRuntimeStartDecision,
@@ -1949,7 +1953,8 @@ const agentCompletionDelivery = new AgentCompletionDeliveryService({
       if (managed && !managed.has(runtime.definition.id)) return [];
       roles.add(roleId);
       return [
-        ...(agentHookSettingsFor(runtime.definition.codexHooks, request.agentType).completionDeliveries ?? []).map(rule => ({ roleId, rule })),
+        ...(agentHookSettingsFor(runtime.definition.codexHooks, request.agentType).completionDeliveries ?? [])
+          .map(rule => ({ roleId, rule, personaAutomation: true as const })),
         ...(request.eventName === "Stop" ? planCompletionDeliveryRules(roleId, listPlans(roleDirForApi(roleId)), request.sessionId, completionHookPlanSource(request)) : [])
       ];
     });
@@ -1978,7 +1983,14 @@ const agentCompletionDelivery = new AgentCompletionDeliveryService({
     }
     return context;
   },
-  deliver: async ({ rule }, hook, deliveryId, context, assertRuleCurrent) => {
+  deliver: async ({ roleId, rule, personaAutomation }, hook, deliveryId, context, assertRuleCurrent) => {
+    if (personaAutomation && !managerReadOnly) {
+      assertRuleCurrent?.();
+      await recordActivePersonaAutomationMessage(roleDirForApi(roleId), {
+        adapter: "automation-agent", ruleId: rule.id, ruleName: rule.name, eventId: deliveryId,
+        text: hook.lastAssistantMessage ?? "", time: Math.floor(Date.now() / 1000), kind: hook.eventName
+      });
+    }
     const original = context.originalChat;
     const runtime = runtimes.get(original?.gatewayId ?? rule.destination.gatewayId);
     if (!runtime || runtime.definition.enabled === false) throw new Error("目标消息路线未启用。");
@@ -2657,7 +2669,10 @@ function firstRouteLevelRabiLinkRelayConfig(): RabiLinkRelayGlobalConfig | null 
 function rabiLinkRelayConfigForMeta(): RabiLinkRelayGlobalConfig {
   const globalRelay = rabiGlobalConfig.read().rabiLinkRelay;
   if (hasGlobalRabiLinkRelayConfig(globalRelay)) return globalRelay;
-  return firstRouteLevelRabiLinkRelayConfig() || globalRelay;
+  const routeRelay = firstRouteLevelRabiLinkRelayConfig();
+  if (!routeRelay) return globalRelay;
+  const { provideModelServices, modelScope, modelOverrides, modelCategoryScope } = globalRelay;
+  return { ...routeRelay, provideModelServices, modelScope, modelOverrides, modelCategoryScope };
 }
 
 function rabiLinkRequestScope(request: http.IncomingMessage, generation: string): string | undefined {
@@ -2779,7 +2794,7 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
         if (target.ownerDeviceId === rabiLinkRelayConfigForMeta().deviceId) {
           return { status: 409, body: { code: -1, errorCode: "DEVICE_CONTROL_TARGET_CHANGED", message: "Refresh the device directory and select its local target." } };
         }
-        const body = input.body as Record<string, unknown>;
+        const { intent, ...body } = input.body as Record<string, unknown>;
         const { action } = body;
         const control = computerControlRequiresAgent(action);
         const source = computerAgentSession(input.request, registry.localInstanceId, body);
@@ -2791,6 +2806,11 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
           input.signal?.throwIfAborted();
           hasAuthenticatedConnectionRequest(input.request);
           targetHeaders = { [COMPUTER_PEER_SOURCE_HEADER]: encodeComputerPeerSource(source.sourceId, control ? title : title || source.sourceLabel) };
+        }
+        if (observedDeviceControlInput(input.request)?.webgui) (targetHeaders ??= {})[COMPUTER_WEBGUI_HEADER] = "1";
+        // Audit metadata uses a separate peer header so an older owner receives the original command and receipt hash.
+        if (typeof intent === "string") {
+          (targetHeaders ??= {})[COMPUTER_PEER_INTENT_HEADER] = Buffer.from(intent.trim(), "utf8").toString("base64url");
         }
         return withPeerManagerResponse(target.ownerDeviceId, "POST", pathname,
           source ? { ...body, agentType: source.agentType, id: source.taskId } : body,
@@ -2886,6 +2906,8 @@ async function syncRabiLinkRelayRuntime(onLanReady?: () => void | Promise<void>)
   const workerConfig = {
     provideModelServices: globalConfig.rabiLinkRelay.provideModelServices,
     modelScope: globalConfig.rabiLinkRelay.modelScope,
+    modelOverrides: globalConfig.rabiLinkRelay.modelOverrides,
+    modelCategoryScope: globalConfig.rabiLinkRelay.modelCategoryScope,
     deviceGuid: globalConfig.rabiGuid,
     deviceName: globalConfig.rabiName || os.hostname(),
     rabiPcVersion: rabiRoutePackageVersion(),
@@ -8426,9 +8448,26 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
           guard();
           if (computeDeviceId !== undefined && computeDeviceId.length > 200) throw new SpeechControlError("模型服务电脑编号无效。", 400);
           const targetLocal = Boolean(rabiLinkRequestScope(request, generation));
+          const computeTarget = computeDeviceId ?? (targetLocal ? "" : selected);
           return { guard, targetLocal, ...(peer && selected ? { selectedPeer: { runtime: peer, deviceId: selected } } : {}),
-            ...(targetLocal ? { catalogScope: () => rabiLinkSpeechCatalogScope(rabiGlobalConfig.read().rabiLinkRelay) } : {}),
-            run: operation => speechComputeTarget.run(computeDeviceId ?? (targetLocal ? "" : selected), operation) };
+            ...(targetLocal && !computeTarget ? {
+              catalogScope: () => rabiLinkSpeechCatalogScope(rabiGlobalConfig.read().rabiLinkRelay),
+              modelHeaders: async (pathname: string, signal?: AbortSignal) => {
+                const readHeaders = () => {
+                  guard();
+                  signal?.throwIfAborted();
+                  const settings = rabiGlobalConfig.read().rabiLinkRelay;
+                  if (!allowsRabiLinkSpeechModelRequest(settings, pathname)) throw new SpeechControlError("此电脑未提供该模型服务。", 403);
+                  return rabiLinkSpeechPolicyHeaders(settings, pathname);
+                };
+                const headers = readHeaders();
+                if (!Object.keys(headers).length) return headers;
+                await preparePublishedSpeech(request.method ?? "GET", pathname, guard);
+                await assertRabiLinkSpeechPolicySupport(speechServiceUrl(), signal);
+                return readHeaders();
+              }
+            } : {}),
+            run: operation => speechComputeTarget.run(computeTarget, operation) };
         }
 
           })
@@ -8458,6 +8497,9 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     Object.freeze({ capability: "host.manager.voice-assistant@1", value: voiceAssistantHostPort }),
     Object.freeze({ capability: "host.manager.voice-assistant@2", value: voiceAssistantHostPort }),
     Object.freeze({ capability: "host.manager.video@2", value: Object.freeze({ ...managerFeatureHostPorts, get rootDir() { return rootDir; },
+sharedVideoModelAllowed: (request: http.IncomingMessage, id: string, mode?: string) =>
+  !rabiLinkRequestScope(request, managerHostIdentity?.applicationGenerationId ?? managerInstanceId)
+  || rabiLinkModelSharingEnabled(rabiGlobalConfig.read().rabiLinkRelay, "workbench", rabiLinkModelOverrideKey(mode === "image" ? "image" : "video", id)),
 agentTasks: Object.freeze({
   events: () => managerEventHub.open(),
   send: (request: AgentThreadRequest) => {
@@ -8742,6 +8784,8 @@ get speechServiceUrl() { return speechServiceUrl; },
 get speechEngineInstalled() { return speechEngineInstalled; },
 get preparePublishedSpeech() { return preparePublishedSpeech; },
 get getSpeechCatalogScope() { return () => rabiLinkSpeechCatalogScope(rabiGlobalConfig.read().rabiLinkRelay); },
+get getSpeechModelHeaders() { return (pathname: string) => rabiLinkSpeechPolicyHeaders(rabiGlobalConfig.read().rabiLinkRelay, pathname); },
+get assertSpeechModelPolicySupport() { return assertRabiLinkSpeechPolicySupport; },
 get allowsSpeechModelRequest() { return (pathname: string) => allowsRabiLinkSpeechModelRequest(rabiGlobalConfig.read().rabiLinkRelay, pathname); },
 get resourceCacheKey() { return resourceCacheKey; },
 get createManagerApiOperationsService() { return createManagerApiOperationsService; },
@@ -8878,7 +8922,11 @@ get publishManagerEvent() { return publishManagerEvent; },
 get readJsonBody() { return readJsonBody; },
 get rootDir() { return rootDir; } }) }),
     Object.freeze({ capability: "host.manager.agent-thread-control@2", value: Object.freeze({ ...managerFeatureHostPorts, get agentRequests() { return agentRequests; },
-recordScheduledEvent(roleId: string, id: string, time: number, text: string) {
+recordScheduledEvent(roleId: string, id: string, time: number, text: string, rule?: { id: string; name?: string }) {
+  if (rule) recordPersonaAutomationMessage(roleDirForApi(roleId), {
+    adapter: "heartbeat", ruleId: rule.id, ruleName: rule.name, eventId: id,
+    time: Math.floor(time / 1000), text, kind: "heartbeat"
+  });
   void allDayRecording.service.receiveMessage(roleId, "schedule", { id, time, text }).catch(() => {
     managerOperationalLog.record("warn", "recording_schedule_projection_failed", { action: roleId });
   });
@@ -9084,6 +9132,9 @@ get roleDirForApi() { return roleDirForApi; } }) }),
       return { applicationGenerationId: current.applicationGenerationId, managerInstanceId: current.managerInstanceId, pluginGenerationId: current.id };
     }
   });
+  const pluginCatalogModuleId = "manager.plugin-catalog";
+  const pluginCatalogSymbol = "renderPluginCatalog";
+  const pluginCatalogWorkerLog = managerOperationalLog.bind("source_patch_worker", "warn");
   const managerSourcePatches = new ManagerSourcePatchService({
     developerSourceRoot: process.env.RABIROUTE_HOT_PATCH_SOURCE_ROOT || packageRoot,
     developerAdmission: developerCandidateAdmission,
@@ -9092,6 +9143,23 @@ get roleDirForApi() { return roleDirForApi; } }) }),
     baselineRoot: path.join(packageRoot, "dist", "source-patches"),
     stateRoot: path.join(rootDir, "data", ".runtime", "source-patches"),
     bundleJournalRoot: path.join(rootDir, "data", ".runtime", "source-patches", "bundles"),
+    recoverableRead: {
+      moduleId: pluginCatalogModuleId,
+      symbol: pluginCatalogSymbol,
+      onAvailable: () => {
+        const current = managerPluginKernel!.current();
+        publishManagerEvent("plugin_catalog_changed", {
+          reason: "plugin catalog worker responsive", generation: current.id,
+          revision: { plugins: current.sequence, contributions: current.contributions.revision }
+        });
+      },
+      onDiagnostic: diagnostic => pluginCatalogWorkerLog.record("source_patch_worker_" + diagnostic.event, diagnostic, detail => ({
+        owner: pluginCatalogModuleId,
+        requestId: "requestId" in detail ? detail.requestId : undefined,
+        childPid: "pid" in detail ? detail.pid : undefined,
+        result: JSON.stringify(detail)
+      }))
+    },
     runtime: managerPluginKernel!,
     audit: (event, fields) => managerOperationalLog.record("info", event, { result: JSON.stringify(fields) })
   });
@@ -9327,7 +9395,7 @@ createPluginCatalogOperations: () => createPluginCatalogOperations({
         root: () => packageRoot,
         renderCatalog: async (input, host, invocation) => {
           invocation?.assertCurrent();
-          const value = await managerSourcePatches.invoke("manager.plugin-catalog", "renderPluginCatalog", [input, host]);
+          const value = await managerSourcePatches.invoke(pluginCatalogModuleId, pluginCatalogSymbol, [input, host], currentOperationContext()?.requestId);
           invocation?.assertCurrent(); return value;
         },
         reconciliation: {
@@ -9521,7 +9589,19 @@ createManagerEventOperationDefinition
       peerPort: request.socket.remotePort
     });
     response.setHeader("x-rabiroute-request-id", requestId);
-    agentCallHistory.observeHttp(request, response, requestId, () => operationForObservedRequest(request));
+    agentCallHistory.observeHttp(request, response, requestId, () => operationForObservedRequest(request), () => {
+      const control = observedDeviceControlInput(request);
+      const agent = control?.agentType && control.sessionId ? { agentType: control.agentType, taskId: control.sessionId } : undefined;
+      const source = agent && lanAgentRegistry.computerExecutionSource(request, { agentType: agent.agentType, id: agent.taskId });
+      const title = agent && source ? lanAgentRegistry.computerAgentPresentation(request, source.sourceId, agent).agentPresentation.then(value => value?.label) : undefined;
+      if (request.headers["x-rabilink-internal-hop"] !== undefined) {
+        const peer = readPeerComputerSource(request);
+        return { title, deviceId: peer?.peerDeviceId ?? (peer?.sourceId.startsWith("peer:") ? peer.sourceId.slice(5) : undefined), agentName: peer?.sourceName !== agent?.agentType ? peer?.sourceName : undefined };
+      }
+      const { remoteAddress, localAddress } = request.socket;
+      if (remoteAddress && (remoteAddress === localAddress || isLoopbackRemoteAddress(remoteAddress))) return { title, deviceId: lanAgentRegistry.localInstanceId };
+      return { title };
+    });
     const transportContext = managerClientTransportIdentity.capture(response);
     observeManagerHttpAbort(response, () => managerOperationalLog.record("warn", "http_request_aborted", {
       requestId, method, pathname, durationMs: Math.max(0, Date.now() - requestStartedAt), result: "aborted"
@@ -9750,6 +9830,15 @@ createManagerEventOperationDefinition
       }
       // Generation publication removes the failed owner and its actual dependents.
       // Unrelated registered operations retain their own authority and storage gates.
+      if (incomingScope && request.headers[COMPUTER_WEBGUI_HEADER] === "1") markForwardedWebGui(request);
+      delete request.headers[COMPUTER_WEBGUI_HEADER];
+      const peerComputerIntent = request.headers[COMPUTER_PEER_INTENT_HEADER];
+      if (peerComputerIntent !== undefined) {
+        delete request.headers[COMPUTER_PEER_INTENT_HEADER];
+        if (typeof peerComputerIntent === "string" && incomingScope && readPeerComputerSource(request)) {
+          recordTrustedPeerComputerIntent(request, peerComputerIntent);
+        }
+      }
       if (managerPluginRoutes.handle(request, requestUrl, response)) {
         return;
       }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { getTimeoutMs } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { CompanionSession, CompanionSnapshot } from "@shared/companionActivity";
 import { companionRequest as requestCompanion, setCompanionMode as changeCompanionMode } from "../../../../../ribiwebgui/src/companionActivityClient";
 import { usePersonaService } from "../persona/personaServiceClient";
@@ -9,6 +9,7 @@ import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 
 const props = defineProps<{ roleId: string; gatewayId: string }>();
+const emit = defineEmits<{ "session-changed": [session: CompanionSession | null] }>();
 const personaService = usePersonaService();
 const fetch = personaService.fetch;
 const managerEventSource = personaService.events;
@@ -17,6 +18,7 @@ const companionRequest = (...args: Parameters<typeof requestCompanion>) => reque
 const setCompanionMode = (...args: Parameters<typeof changeCompanionMode>) => changeCompanionMode(args[0], args[1], args[2], args[3], fetch);
 const snapshot = ref<CompanionSnapshot>({ presets: [], session: null });
 const session = computed(() => snapshot.value.session);
+watch(session, value => emit("session-changed", value), { immediate: true });
 const active = computed(() => !!session.value && session.value.status !== "ended");
 const busy = ref(false), error = ref(""), mode = ref("adaptive"), title = ref(""), discussion = ref("");
 const working = computed(() => session.value?.activityKind === "work"

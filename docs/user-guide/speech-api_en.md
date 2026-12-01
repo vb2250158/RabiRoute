@@ -21,7 +21,7 @@ Do not copy the loopback address to another device. Do not use a glasses device 
 
 ## Prepare the remote path
 
-1. Connect the target Rabi PC to Relay from **RabiLink → Configuration**.
+1. Connect the target Rabi PC to Relay from **Connectivity Settings → Configuration**.
 2. Start RabiSpeech from **Speech Service** and confirm that the target PC advertises `speech`. Keep the local speech address under RabiLink's advanced connection parameters at `http://127.0.0.1:8781`.
 3. In the application's Relay `/manage` page, select that online Rabi PC.
 4. Copy the application's token. Keep it in a temporary process variable or secret store, not in the repository, logs, or URL.

@@ -149,7 +149,7 @@ Start with the user guide for everyday operation, use the API reference for inte
 
 ## Experimental integrations
 
-- [Remote Agent setup and updates](lan-rabi-agent-bootstrap_en.md) — **Experimental integration**. Open RabiLink → Remote Agent (远端智能体 in Chinese) to copy a setup prompt, connect another computer, manage its Agents, and select them as route handlers.
+- [Remote Agent setup and updates](lan-rabi-agent-bootstrap_en.md) — **Experimental integration**. Open Connectivity Settings → Remote Agent (远端智能体 in Chinese) to copy a setup prompt, connect another computer, manage its Agents, and select them as route handlers.
 - [Mobile recording interface](rabilink-mobile-recording-ui_en.md) — Four-page navigation, capture modes, offline storage, session replay and compatibility boundaries.
 - [Offline glasses recording and live preview](rabilink-offline-recording_en.md): record glasses streams on the phone and watch locally; device acceptance is in progress.
 - [Rokid development sources and troubleshooting](rokid-development_en.md) — SDK route, official-source reading status, installation evidence and development skill; CXR-M is excluded.

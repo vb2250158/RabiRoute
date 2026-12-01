@@ -6,11 +6,12 @@ import { gzip, gunzip } from "node:zlib";
 import { promisify } from "node:util";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { redactCallValue } from "../../apps/rabi-agent/lib/call-observation.mjs";
+import { deviceControlCallMetadata, deviceControlOperations, observedDeviceControlInput } from "./deviceControlCall.js";
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
 const identifier = /^[a-zA-Z0-9._:-]{1,160}$/;
-const sources = new Set(["mcp", "cli", "http", "sdk"]);
+const sources = new Set(["mcp", "cli", "http", "sdk", "webgui"]);
 const defaults = { enabled: true, captureBodies: true, maxBodyBytes: 4 * 1024 * 1024 };
 
 export type CallObservation = {
@@ -25,6 +26,11 @@ export type CallObservation = {
   toolName?: string;
   operationId?: string;
   requestId?: string;
+  controlAction?: string;
+  intent?: string;
+  targetKey?: string;
+  controllerDeviceId?: string;
+  agentName?: string;
   method?: string;
   pathname?: string;
   status: string;
@@ -36,9 +42,10 @@ export type CallObservation = {
   truncated?: boolean;
 };
 
-export type CallHistoryQuery = { limit?: number; cursor?: string; source?: string; status?: string; sessionId?: string; query?: string; from?: string; to?: string; deviceControl?: "1"; match?: "any" | "all" };
-
-const deviceControlOperations = ["manager.device-control.execute", "manager.lan-agent.computer.execute"];
+export type CallHistoryQuery = { limit?: number; cursor?: string; source?: string; status?: string; sessionId?: string; query?: string; from?: string; to?: string; deviceControl?: "1"; match?: "any" | "all"; controller?: string; targetKey?: string; action?: string };
+// Device-control summaries start with the recorded action, including in older databases.
+const actionColumn = "substr(summary, 1, instr(summary || ' · ', ' · ') - 1)";
+const controllerColumn = "COALESCE('device:' || controller_device_id || '/', '') || CASE WHEN NULLIF(session_id,'') IS NOT NULL AND NULLIF(agent_type,'') IS NOT NULL THEN 'session:' || agent_type || ':' || session_id WHEN NULLIF(agent_type,'') IS NOT NULL THEN 'agent:' || agent_type ELSE 'source:' || source END";
 
 function boundedText(value: unknown, limit = 500): string {
   return typeof value === "string" ? value.slice(0, limit) : "";
@@ -93,7 +100,7 @@ export class AgentCallHistory {
           method TEXT, pathname TEXT, status TEXT NOT NULL, status_code INTEGER,
           duration_ms REAL, response_bytes INTEGER, truncated INTEGER NOT NULL DEFAULT 0,
           boundary TEXT NOT NULL, request_id TEXT, summary TEXT NOT NULL DEFAULT '',
-          capture_state TEXT NOT NULL DEFAULT 'complete', business_code TEXT
+          capture_state TEXT NOT NULL DEFAULT 'complete', business_code TEXT, intent TEXT, target_key TEXT, controller_device_id TEXT, agent_name TEXT
         );
         CREATE INDEX IF NOT EXISTS calls_session ON calls(session_id, sequence DESC);
         CREATE INDEX IF NOT EXISTS calls_source ON calls(source, sequence DESC);
@@ -107,6 +114,10 @@ export class AgentCallHistory {
       const columns = database.prepare("PRAGMA table_info(calls)").all() as { name: string }[];
       if (!columns.some(column => column.name === "capture_state")) database.exec("ALTER TABLE calls ADD COLUMN capture_state TEXT NOT NULL DEFAULT 'complete'");
       if (!columns.some(column => column.name === "business_code")) database.exec("ALTER TABLE calls ADD COLUMN business_code TEXT");
+      if (!columns.some(column => column.name === "intent")) database.exec("ALTER TABLE calls ADD COLUMN intent TEXT");
+      if (!columns.some(column => column.name === "target_key")) database.exec("ALTER TABLE calls ADD COLUMN target_key TEXT");
+      if (!columns.some(column => column.name === "controller_device_id")) database.exec("ALTER TABLE calls ADD COLUMN controller_device_id TEXT");
+      if (!columns.some(column => column.name === "agent_name")) database.exec("ALTER TABLE calls ADD COLUMN agent_name TEXT");
       const spanColumns = database.prepare("PRAGMA table_info(spans)").all() as { pk: number }[];
       if (spanColumns.filter(column => column.pk > 0).length === 2) database.exec(`BEGIN IMMEDIATE;
         ALTER TABLE spans RENAME TO previous_spans;
@@ -181,6 +192,16 @@ export class AgentCallHistory {
     const record = { ...safe, source: sources.has(safe.source) ? safe.source : "http", pathname: boundedText(safe.pathname, 4096),
       toolName: boundedText(safe.toolName), operationId: boundedText(safe.operationId), agentType: boundedText(safe.agentType),
       sessionId: boundedText(safe.sessionId), status: boundedText(safe.status, 40) };
+    const operation = deviceControlOperations.includes(record.operationId);
+    const metadata = operation && record.boundary === "server"
+      ? deviceControlCallMetadata(record.operationId, record.pathname, (record.request as { body?: Record<string, unknown> })?.body ?? {})
+      : {};
+    const intentValue = operation && record.boundary === "server" ? input.intent ?? metadata.intent : undefined;
+    const intent = typeof intentValue === "string" ? (redactCallValue("Intent: " + intentValue, 0, new WeakSet(), secrets) as string).slice(8) : "";
+    if (intent) record.intent = intent;
+    const targetKey = operation && record.boundary === "server" ? boundedText(record.targetKey ?? metadata.targetKey, 272) : "";
+    const controllerDeviceId = operation && record.boundary === "server" ? boundedText(record.controllerDeviceId, 256) : "";
+    const agentName = operation && record.boundary === "server" ? boundedText(record.agentName, 240) : "";
     if (!this.config.captureBodies) { record.request = { captured: "disabled" }; record.response = { captured: "disabled" }; }
     for (const side of ["request", "response"] as const) {
       const bytes = Buffer.byteLength(JSON.stringify(record[side]) ?? "");
@@ -209,9 +230,8 @@ export class AgentCallHistory {
     const items = result?.items;
     const request = record.request as any;
     const query = boundedText(request?.query?.q ?? request?.query?.query, 300);
-    const operation = deviceControlOperations.includes(record.operationId ?? "");
     const details = operation ? [
-      boundedText(request?.body?.action, 80), boundedText(request?.body?.target?.kind, 80),
+      boundedText(record.controlAction ?? request?.body?.action, 80), boundedText(request?.body?.target?.kind, 80),
       boundedText(request?.body?.target?.instanceId ?? request?.body?.target?.deviceId ?? request?.body?.target?.bridgeId, 160),
       boundedText(request?.body?.requestId, 160), boundedText(result?.recording?.recordingId, 40),
     ] : [];
@@ -236,8 +256,8 @@ export class AgentCallHistory {
       db.prepare(`INSERT INTO spans(call_id, span_id, boundary, started_at, payload_path) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(call_id, span_id, boundary) DO UPDATE SET payload_path=excluded.payload_path`).run(record.callId, record.spanId, record.boundary, record.startedAt, relative);
       db.prepare(`INSERT INTO calls(call_id, started_at, updated_at, source, agent_type, session_id, tool_name, operation_id,
-        method, pathname, status, status_code, duration_ms, response_bytes, truncated, boundary, request_id, summary, capture_state, business_code)
-        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        method, pathname, status, status_code, duration_ms, response_bytes, truncated, boundary, request_id, summary, capture_state, business_code, intent, target_key, controller_device_id, agent_name)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
         ON CONFLICT(call_id) DO UPDATE SET updated_at=excluded.updated_at,
         source=CASE WHEN excluded.source='http' THEN calls.source ELSE excluded.source END,
         agent_type=COALESCE(NULLIF(excluded.agent_type,''), calls.agent_type), session_id=COALESCE(NULLIF(excluded.session_id,''), calls.session_id),
@@ -247,11 +267,13 @@ export class AgentCallHistory {
         response_bytes=COALESCE(excluded.response_bytes,calls.response_bytes), truncated=MAX(calls.truncated,excluded.truncated),
         boundary=excluded.boundary, request_id=COALESCE(NULLIF(excluded.request_id,''),calls.request_id),
         summary=COALESCE(NULLIF(excluded.summary,''),calls.summary), capture_state=excluded.capture_state,
-        business_code=COALESCE(excluded.business_code,calls.business_code)`)
+        business_code=COALESCE(excluded.business_code,calls.business_code),
+        intent=COALESCE(excluded.intent,calls.intent), target_key=COALESCE(excluded.target_key,calls.target_key),
+        controller_device_id=COALESCE(excluded.controller_device_id,calls.controller_device_id), agent_name=COALESCE(excluded.agent_name,calls.agent_name)`)
         .run(record.callId, record.startedAt, record.endedAt ?? record.startedAt, record.source, record.agentType || null,
           record.sessionId || null, record.toolName || null, record.operationId || null, record.method ?? null, record.pathname || null,
           record.status, record.statusCode ?? null, record.durationMs ?? null, record.responseBytes ?? null, record.truncated ? 1 : 0,
-          record.boundary, record.requestId ?? null, summary, captureState, businessCode);
+          record.boundary, record.requestId ?? null, summary, captureState, businessCode, intent || null, targetKey || null, controllerDeviceId || null, agentName || null);
       db.prepare("INSERT OR REPLACE INTO recording_state(id, dropped, conflicts) VALUES (1,?,?)").run(this.droppedObservations, this.observationConflicts);
       db.exec("COMMIT");
     } catch (error) { db.exec("ROLLBACK"); throw error; }
@@ -264,7 +286,8 @@ export class AgentCallHistory {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw Object.assign(new Error("limit must be between 1 and 200."), { statusCode: 400 });
     const filters = { source: query.source || "", status: query.status || "", sessionId: query.sessionId || "", query: query.query || "", from: query.from || "", to: query.to || "" };
     const deviceControl = query.deviceControl === "1";
-    const scope = createHash("sha256").update(JSON.stringify(deviceControl ? { ...filters, deviceControl, match: query.match } : filters)).digest("hex");
+    const scope = createHash("sha256").update(JSON.stringify(deviceControl
+      ? { ...filters, deviceControl, match: query.match, controller: query.controller, targetKey: query.targetKey, action: query.action } : filters)).digest("hex");
     let before = Number.MAX_SAFE_INTEGER;
     let watermark = Number((this.database!.prepare("SELECT MAX(sequence) AS value FROM calls").get() as any)?.value ?? 0);
     if (query.cursor) {
@@ -284,9 +307,23 @@ export class AgentCallHistory {
     if (deviceControl) {
       where.push("operation_id IN (?, ?)");
       values.push(...deviceControlOperations);
+      if (query.action) {
+        where.push(`${actionColumn} = ?`);
+        values.push(query.action);
+      }
+      if (query.controller) {
+        where.push(`(${controllerColumn}) = ?`);
+        values.push(query.controller);
+      }
+      if (query.targetKey) {
+        const separator = query.targetKey.indexOf(":");
+        const kind = query.targetKey.slice(0, separator), id = query.targetKey.slice(separator + 1);
+        where.push("(target_key = ? OR (target_key IS NULL AND (instr(' · ' || summary || ' · ', ?) > 0 OR pathname = ?)))");
+        values.push(query.targetKey, ` · ${kind} · ${id} · `, kind === "computer" ? `/api/lan-agent/instances/${encodeURIComponent(id)}/computer` : "");
+      }
       const terms = [...new Set(filters.query.split(/[\s,，、]+/u).filter(Boolean))].slice(0, 20);
       if (terms.length) {
-        const matchTerm = `instr(lower(${columns} || ' ' || COALESCE(summary,'') || ' ' || COALESCE(request_id,'') || ' ' || status), lower(?)) > 0`;
+        const matchTerm = `instr(lower(${columns} || ' ' || COALESCE(summary,'') || ' ' || COALESCE(intent,'') || ' ' || COALESCE(target_key,'') || ' ' || COALESCE(request_id,'') || ' ' || status), lower(?)) > 0`;
         where.push("(" + terms.map(() => matchTerm).join(query.match === "all" ? " AND " : " OR ") + ")");
         values.push(...terms);
       }
@@ -300,9 +337,17 @@ export class AgentCallHistory {
       source: row.source, agentType: row.agent_type, sessionId: row.session_id, toolName: row.tool_name, operationId: row.operation_id,
       method: row.method, pathname: row.pathname, status: row.status, statusCode: row.status_code, durationMs: row.duration_ms,
       responseBytes: row.response_bytes, truncated: Boolean(row.truncated), boundary: row.boundary, requestId: row.request_id, summary: row.summary,
-      captureState: row.truncated ? "partial" : row.capture_state, businessCode: row.business_code }));
+      captureState: row.truncated ? "partial" : row.capture_state, businessCode: row.business_code, intent: row.intent, targetKey: row.target_key,
+      controllerDeviceId: row.controller_device_id, agentName: row.agent_name }));
+    const controllers = deviceControl && !query.cursor ? (this.database!.prepare(
+      `SELECT ${controllerColumn} AS key, controller_device_id AS deviceId, agent_type AS agentType,
+        session_id AS sessionId, MIN(agent_name) AS agentName, MIN(source) AS source FROM calls WHERE operation_id IN (?, ?) AND sequence <= ? GROUP BY key ORDER BY key`
+    ).all(...deviceControlOperations, watermark) as { key: string; deviceId: string | null; agentType: string | null; sessionId: string | null; agentName: string | null; source: string }[]) : undefined;
+    const actions = deviceControl && !query.cursor ? (this.database!.prepare(
+      `SELECT DISTINCT ${actionColumn} AS action FROM calls WHERE operation_id IN (?, ?) AND sequence <= ? AND summary != '' ORDER BY action`
+    ).all(...deviceControlOperations, watermark) as { action: string }[]).map(row => row.action) : undefined;
     return { items, nextCursor: more ? Buffer.from(JSON.stringify({ scope, watermark, before: rows[limit - 1].sequence })).toString("base64url") : null,
-      recording: { ...this.configuration(), pending: this.pending, dropped: this.droppedObservations, conflicts: this.observationConflicts, lastError: this.lastError ?? null }, revision: this.revision };
+      controllers, actions, recording: { ...this.configuration(), pending: this.pending, dropped: this.droppedObservations, conflicts: this.observationConflicts, lastError: this.lastError ?? null }, revision: this.revision };
   }
 
   async listStages(callId: string) {
@@ -356,7 +401,8 @@ export class AgentCallHistory {
     })() };
   }
 
-  observeHttp(request: IncomingMessage, response: ServerResponse, requestId: string, resolveOperation: () => string | undefined): void {
+  observeHttp(request: IncomingMessage, response: ServerResponse, requestId: string, resolveOperation: () => string | undefined,
+    resolveController?: () => { deviceId?: string; agentName?: string; title?: Promise<string | undefined> } | undefined): void {
     let url: URL;
     try { url = new URL(request.url ?? "/", "http://manager"); } catch { return; }
     if (!this.config.enabled || url.pathname.startsWith("/api/diagnostics/calls") || url.pathname === "/api/events" || url.pathname.endsWith("/events") || url.pathname === "/meta"
@@ -397,14 +443,32 @@ export class AgentCallHistory {
       if (completed) return;
       completed = true;
       const body = bodyValue(responseChunks, String(response.getHeader("content-type") ?? ""), responseBytes > limit);
-      this.record({ callId: identifier.test(supplied) ? supplied : requestId, spanId: requestId, boundary: "server", source,
-        startedAt, endedAt: new Date().toISOString(), agentType: header("x-rabiroute-agent-type"), sessionId: header("x-rabiroute-session-id"),
+      const control = observedDeviceControlInput(request);
+      let controller: ReturnType<NonNullable<typeof resolveController>>;
+      try { if (control) controller = resolveController?.(); }
+      catch { /* Controller attribution can expire while the request is settling. */ }
+      this.record({ callId: identifier.test(supplied) ? supplied : requestId, spanId: requestId, boundary: "server", source: control?.webgui ? "webgui" : source,
+        startedAt, endedAt: new Date().toISOString(), agentType: control?.agentType ?? header("x-rabiroute-agent-type"), sessionId: control?.sessionId ?? header("x-rabiroute-session-id"),
+        controlAction: control?.controlAction, intent: control?.intent, targetKey: control?.targetKey,
+        agentName: control?.agentName ?? controller?.agentName, controllerDeviceId: control?.controllerDeviceId ?? controller?.deviceId,
         toolName: header("x-rabiroute-tool-name"), operationId: resolveOperation(), requestId, method: request.method, pathname: url.pathname,
         status: cancelled ? "cancelled" : responseStatus(response.statusCode, body), statusCode: response.statusCode,
         durationMs: Math.max(0, Date.now() - Date.parse(startedAt)), responseBytes,
         request: { query: Object.fromEntries(url.searchParams), queryValues: Object.fromEntries([...new Set(url.searchParams.keys())].map(key => [key, url.searchParams.getAll(key)])), headers: { ...request.headers },
           body: bodyValue(requestChunks, String(request.headers["content-type"] ?? ""), requestBytes > limit) },
         response: { statusCode: response.statusCode, headers: response.getHeaders(), body }, truncated: limit > 0 && (requestBytes > limit || responseBytes > limit) });
+      if (controller?.title && control?.agentType && control.sessionId) {
+        const callId = identifier.test(supplied) ? supplied : requestId;
+        const written = this.writes;
+        void Promise.all([written, controller.title]).then(([, title]) => {
+          if (!title || this.closing || !this.config.enabled) return;
+          const name = boundedText(redactCallValue(title), 240);
+          const updated = this.database?.prepare(
+            "UPDATE calls SET agent_name=? WHERE call_id=? AND agent_type=? AND session_id=? AND agent_name IS NOT ?"
+          ).run(name, callId, control.agentType!, control.sessionId!, name);
+          if (updated?.changes) this.changed();
+        }).catch(() => { /* Preserve the recorded adapter when its session title is unavailable. */ });
+      }
       requestChunks.length = 0; responseChunks.length = 0;
     };
     response.once("finish", () => finish(false));

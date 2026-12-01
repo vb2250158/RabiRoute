@@ -158,7 +158,9 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
         <p class="section-note mb-3">让已授权设备使用这台电脑提供的模型。</p>
         <v-switch v-model="draft.provideModelServices" label="提供模型服务" color="success" inset density="compact" hide-details />
         <v-divider class="my-3" />
-        <ModelServiceScope v-model="draft.modelScope" :providing="draft.provideModelServices" />
+        <ModelServiceScope v-if="section === 'models' && active && ready" v-model="draft.modelOverrides"
+          v-model:category-scope="draft.modelCategoryScope"
+          :scope="draft.modelScope" :providing="draft.provideModelServices" />
       </section>
       <section v-show="section === 'uploads'">
         <h2 class="section-title mb-2">远端智能体上传</h2>

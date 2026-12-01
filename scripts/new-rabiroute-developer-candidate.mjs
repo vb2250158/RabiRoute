@@ -24,6 +24,7 @@ const relayRuntimePathRules = JSON.parse(fs.readFileSync(new URL('./lib/rabilink
 const relayRuntimePath = new RegExp(relayRuntimePathRules.runtime, 'i');
 const retiredRelayFiles = Object.freeze(['scripts/rabilink-knowledge-grant.mjs', 'scripts/rabilink-knowledge-grant-ui.mjs']);
 const developerMaintenanceFiles = Object.freeze([
+  'scripts/automatic-update-worker.mjs',
   'scripts/new-rabiroute-developer-candidate.mjs',
   'scripts/lib/rabilink-relay-runtime-paths.ps1',
   'scripts/lib/rabilink-relay-runtime-paths.json',

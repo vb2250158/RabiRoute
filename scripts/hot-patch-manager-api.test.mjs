@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
@@ -30,7 +30,11 @@ async function fixture(options = {}) {
   };
   const source = await fs.readFile(new URL("../src/manager/pluginCatalogPresentation.ts", import.meta.url), "utf8");
   const sourcePath = fileURLToPath(new URL("../src/manager/pluginCatalogPresentation.ts", import.meta.url));
-  const baseline = compileHotPatchModule(source, sourcePath);
+  const baselineSource = options.stallCatalog ? source.replace(
+    "const presentation = contributionPayload(generation, host);",
+    'if (host === "desktop") { for (;;) {} } const presentation = contributionPayload(generation, host);'
+  ) : source;
+  const baseline = compileHotPatchModule(baselineSource, sourcePath);
   const baselineHash = await store(baselineRoot, baseline);
   await store(path.join(stateRoot, "candidates"), baseline);
   const candidateHash = await store(path.join(stateRoot, "candidates"), compileHotPatchModule(source.replace('host || "all"', 'host || "web"'), sourcePath));
@@ -42,7 +46,19 @@ async function fixture(options = {}) {
     { id: "manager.plugin-catalog", sha256: baselineHash, contract: { responseSchema: 2, label: "original" } }
   ] }));
   const runtime = new GenerationRuntime({ host: "manager" });
-  const makeService = () => new ManagerSourcePatchService({ baselineRoot, stateRoot, runtime, workerTimeoutMs: 2000 });
+  const catalogEvents = new EventEmitter();
+  const workerDiagnostics = [];
+  const makeService = () => new ManagerSourcePatchService({
+    baselineRoot, stateRoot, runtime, workerTimeoutMs: 2000,
+    recoverableRead: options.recoverable ? {
+      moduleId: "manager.plugin-catalog", symbol: "renderPluginCatalog",
+      onAvailable: () => catalogEvents.emit("available"),
+      onDiagnostic: diagnostic => {
+        workerDiagnostics.push(diagnostic);
+        if (diagnostic.event === "exit") catalogEvents.emit("exit");
+      }
+    } : undefined
+  });
   let service = makeService();
   const identity = { applicationGenerationId: runtime.current().applicationGenerationId, controlToken: randomUUID() };
   const json = (response, status, body) => { response.writeHead(status, { "content-type": "application/json" }); response.end(JSON.stringify(body)); };
@@ -75,7 +91,7 @@ async function fixture(options = {}) {
   const publish = (body, token = identity.controlToken, suffix = "") => fetch(`${baseUrl}/_rabiroute/host/source-patches${suffix}`, {
     method: "POST", headers: { "content-type": "application/json", "x-rabiroute-host-token": token }, body: JSON.stringify(body)
   });
-  return { root, stateRoot, baselineRoot, baseline, baselineHash, runtime, baseUrl, request, publish, store,
+  return { root, stateRoot, baselineRoot, baseline, baselineHash, runtime, baseUrl, request, publish, store, catalogEvents, workerDiagnostics,
     reconcile: body => publish(body, identity.controlToken, "/reconcile"),
     service: () => service,
     async restart() { await service.stop(); service = makeService(); },
@@ -210,6 +226,55 @@ test("the formal interface publishes and rolls back documentation without changi
     const rollback = await app.publish({ ...app.request(), action: "rollback", expectedRevision: 1 });
     assert.equal(rollback.status, 200, JSON.stringify(await rollback.json()));
     assert.equal(app.service().status().modules[0].active.snapshot.contract.label, "original");
+  } finally { await app.close(); }
+});
+
+test("catalog worker recovers a stall and an exit with fresh revisions and the confirmed candidate", { timeout: 30000 }, async () => {
+  const app = await fixture({ recoverable: true, stallCatalog: true });
+  const get = path => fetch(app.baseUrl + path, { signal: AbortSignal.timeout(10000) });
+  const workerStatus = () => app.service().status().modules.find(item => item.id === "manager.plugin-catalog");
+  const available = () => once(app.catalogEvents, "available", { signal: AbortSignal.timeout(15000) });
+  try {
+    const before = await get("/api/plugins/catalog?host=web");
+    assert.equal(before.status, 200);
+    await before.arrayBuffer();
+    const original = workerStatus();
+    const recovery = available();
+    const stalled = await Promise.all(Array.from({ length: 3 }, () => get("/api/plugins/catalog?host=desktop")));
+    for (const response of stalled) {
+      assert.equal(response.status, 503);
+      await response.arrayBuffer();
+    }
+    assert.equal((await get("/health")).status, 200);
+    await recovery;
+    const restored = workerStatus();
+    assert.notEqual(restored.active.executionId, original.active.executionId);
+    assert.equal(restored.active.snapshot.revision, 1);
+    assert.equal(restored.activeCandidateSha256, original.activeCandidateSha256);
+    assert.equal(app.workerDiagnostics.filter(item => item.event === "failed").length, 1);
+    const stale = await app.publish(app.request());
+    assert.equal(stale.status, 409);
+    const patch = { ...app.request(), expectedRevision: 1 };
+    const published = await app.publish(patch);
+    assert.equal(published.status, 200);
+    const initialReceipt = await app.service().operation(patch.operationId);
+    assert.equal(initialReceipt.state, "committed");
+    const patched = workerStatus();
+    assert.equal(patched.active.snapshot.revision, 2);
+
+    const secondRecovery = available();
+    assert.ok(patched.active.pid > 0 && patched.active.pid !== process.pid);
+    process.kill(patched.active.pid);
+    await secondRecovery;
+    const recoveredPatch = workerStatus();
+    assert.equal(recoveredPatch.activeCandidateSha256, patch.candidateSha256);
+    assert.notEqual(recoveredPatch.active.executionId, patched.active.executionId);
+    assert.equal(recoveredPatch.active.snapshot.revision, 3);
+    const response = await get("/api/plugins/catalog");
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("x-rabiroute-source-revision"), "3");
+    assert.equal((await response.json()).data.host, "web");
+    assert.deepEqual(await app.service().operation(patch.operationId), initialReceipt);
   } finally { await app.close(); }
 });
 
@@ -364,6 +429,38 @@ test("reconciliation waits for the target module recovery reader before replacin
     assert.equal(response.status, 200, JSON.stringify(await response.json()));
     assert.equal(app.service().status().modules[0].uncertainOperation, undefined);
   } finally { releaseReader(); fs.rename = rename; fs.readFile = readFile; await app.close(); }
+});
+
+test("automatic catalog recovery respects an unconfirmed publication after the original worker exits", { timeout: 15000 }, async () => {
+  const app = await fixture({ recoverable: true });
+  const rename = fs.rename;
+  try {
+    const request = app.request();
+    const pointer = path.join(app.stateRoot, "active", `${request.moduleId}.json`);
+    fs.rename = async (source, target) => {
+      if (target === pointer) throw Object.assign(new Error("Injected pointer failure"), { code: "EIO" });
+      return rename(source, target);
+    };
+    assert.equal((await app.publish(request)).status, 202);
+    fs.rename = rename;
+    const worker = app.service().status().modules[0];
+    assert.equal(worker.uncertainOperation, request.operationId);
+    const exited = once(app.catalogEvents, "exit", { signal: AbortSignal.timeout(10000) });
+    assert.ok(worker.active.pid > 0 && worker.active.pid !== process.pid);
+    process.kill(worker.active.pid);
+    await exited;
+
+    const catalog = await fetch(`${app.baseUrl}/api/plugins/catalog`);
+    assert.equal(catalog.status, 503);
+    const recovery = await app.reconcile(request);
+    assert.equal(recovery.status, 202);
+    assert.equal((await recovery.json()).data.commitState, "unknown");
+    assert.equal((await app.publish(app.request())).status, 409);
+    const stillFenced = app.service().status().modules[0];
+    assert.equal(stillFenced.state, "failed");
+    assert.equal(stillFenced.active.executionId, worker.active.executionId);
+    assert.equal(stillFenced.uncertainOperation, request.operationId);
+  } finally { fs.rename = rename; await app.close(); }
 });
 
 test("a restarted worker without durable commit proof cannot manufacture a successful receipt", async () => {

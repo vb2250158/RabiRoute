@@ -28,7 +28,7 @@ Android 关键词监听在内存中保留开门前最近 950 毫秒，并容许�
 
 手机精简包通过下方的导出脚本加入本机关键词唤醒。直接构建时，Gradle 的 `-PmobileWakeAar` 和 `-PmobileWakeModelDir` 需同时传入，运行库、权重和词表都会核对哈希。省略这两项的构建支持手动进入实时语音，以及通过已就绪的配对电脑转写识别唤醒词。 [官方 Android 运行库](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.2) · [中英关键词模型](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/)
 
-调试与验收使用独立的 APK 应用 ID。先构建 :app:assembleDebug 和 :app:assembleDebugAndroidTest，附加 -PmobileSlim -PmobileAssistantAcceptance -PmobileTestRunner=com.rabi.link.test.MobileAssistantInstrumentation。将两个 APK 安装到测试模拟器后执行 adb shell am instrument -w com.rabi.link.assistantacceptance.test/com.rabi.link.test.MobileAssistantInstrumentation。测试使用 Android 真权限和浏览器实际收音与播放，另以生成信号和测试夹具验证识别、模型回执与合成。
+在测试模拟器构建并安装 `:app:assembleDebug` 和 `:app:assembleDebugAndroidTest` 的产物，传入 `-PmobileSlim -PmobileTestRunner=com.rabi.link.test.MobileAssistantInstrumentation`。执行 `adb shell am instrument -w com.rabi.link.test/com.rabi.link.test.MobileAssistantInstrumentation`。测试使用 Android 真权限和浏览器实际收音与播放，另以生成信号和测试夹具验证识别、模型回执与合成。需要隔离时按[手机测试包](#手机测试包)执行。
 
 ## 记录与设备
 
@@ -173,6 +173,12 @@ Rokid ASR/TTS 的最新资料结论见 `docs/rokid-asr-tts-communication-researc
 Rabi Link 只让用户安装一个手机 APK，正式手机包名只有 `com.rabi.link`。小米、Rokid 和后续设备都作为 APK 内部模块接入；记录页统一采集开关与时间线回看，右上角进入记录设备，消息页负责会话与聊天；设备连接负责 Rabi PC、健康消息端与眼镜授权，高级接口测试集中在独立诊断中心，各模块把结果写成统一 `ProbeResult`。
 
 `modules/rokid/`、`modules/xiaomi/` 只是源码目录和 Java package 边界，不是第二个手机应用包名。Rokid 的 Glass3 / CustomApp 验证存在一个内置眼镜端测试 APK，包名为 `com.rabi.link.glass`；它是随手机 APK 打包、运行时交给 Rokid SDK 安装到眼镜侧的测试负载，不是用户需要单独安装的第二个手机 APK。
+
+### 手机测试包
+
+- 日常验收在模拟器或专用测试机上沿用 `com.rabi.link`。个人手机只按已授权的范围、用兼容签名和版本覆盖更新，保留应用数据。签名不兼容或测试需要清空数据时，改用模拟器或测试机。
+- 确需并装以隔离硬件验收时，复用现有隔离包。`-PvideoAcceptance` 对应 `com.rabi.link.videoacceptance`，显示「Rabi 视频测试」。`-PmobileAssistantAcceptance` 对应 `com.rabi.link.assistantacceptance`，显示「Rabi 语音助手测试」。单次构建只用一种隔离参数，instrumentation 包名在对应应用 ID 后加 `.test`。
+- 安装前记录目标设备、已有包名和本轮安装的包。通过、失败或中止后，先收集证据，再卸载本轮临时安装的隔离包和 instrumentation 包，用 `adb shell pm list packages` 回读。设备离线时将清理记为待完成。已有包及其数据按用户确认的范围清理。
 
 ## 当前模块结构
 

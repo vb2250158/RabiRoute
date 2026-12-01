@@ -5,7 +5,9 @@ const object = (properties, required = []) => ({ type: 'object', properties, req
 const source = object({ kind: short, summary: text });
 const keywords = { type: 'array', items: short, minItems: 1, maxItems: 100 };
 const step = object({ id: short, title: short, detail: text, waitingFor: text, blockedBy: text, startedAt: short, completedAt: short }, ['id', 'title']);
-const common = { title: short, focus: short, keywords, source };
+const relatedItem = object({ source: short, origin: { type: 'object', minProperties: 1, additionalProperties: true },
+  detailUrl: text, reason: text }, ['source', 'origin', 'detailUrl']);
+const common = { title: short, focus: short, keywords, source, relatedItems: { type: 'array', items: relatedItem } };
 const plan = { ...common, activationStatus: { enum: ['进行中', '已完成'] }, markerStatus: short, importance: { type: 'integer', minimum: 0, maximum: 4 }, urgency: { type: 'integer', minimum: 0, maximum: 4 }, kind: short, currentStep: text, currentStepId: short, nextAction: text, waitingFor: text, blockedBy: text, dueAt: short, steps: { type: 'array', items: step, minItems: 1, maxItems: 100 } };
 const memory = { ...common, content: text };
 const role = { roleId: short };
@@ -26,6 +28,10 @@ export function validate(value, schema, label = 'arguments') {
   if (schema.enum) { if (!schema.enum.includes(value)) throw new TypeError(`Invalid ${label}.`); return; }
   if (schema.type === 'object') {
     if (!value || typeof value !== 'object' || Array.isArray(value) || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) throw new TypeError(`Invalid ${label}.`);
+    if (schema.additionalProperties === true) {
+      if (Object.keys(value).length < (schema.minProperties ?? 0)) throw new TypeError(`Invalid ${label}.`);
+      return;
+    }
     for (const key of Object.keys(value)) { if (!Object.hasOwn(schema.properties, key)) throw new TypeError(`Unknown field in ${label}.`); validate(value[key], schema.properties[key], `${label}.${key}`); }
     for (const key of schema.required) if (!Object.hasOwn(value, key)) throw new TypeError(`Missing ${label}.${key}.`);
   } else if (schema.type === 'array') {

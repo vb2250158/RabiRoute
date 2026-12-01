@@ -4,9 +4,11 @@ English | [简体中文](computer-control.md) | [日本語](computer-control_ja.
 
 # Computer control
 
-RabiLink Home displays authorized devices as cards, three per row on wide screens. Select a device card to open its settings in Device control.
+Control history shows action types in the selected language. Controller shows the adapter icon followed by the session name. Hover over a truncated name to read it in full. Actions from the web interface show WebGUI. Agent device-control calls require both the Agent type and session ID, including recording status checks and file uploads. Missing identity returns HTTP 400 before execution.
 
-Open **RabiLink → Device control**. The local PC, connected RabiPC hosts, lightweight computer nodes and connected phones share one list; the leading icon reports Windows, Mac, Linux, Android or iOS, while a device without a reported system keeps a generic computer or phone icon. Expanding a row reads settings and work status only. Failed reads retain recent information and show unknown status separately from offline devices.
+RabiLink Home displays authorized devices as cards, three per row on wide screens. Select a device card to open its settings in Device list.
+
+Open **Connected services → Device control → Device list**. The local PC, connected RabiPC hosts, lightweight computer nodes and connected phones share one list; the leading icon reports Windows, Mac, Linux, Android or iOS, while a device without a reported system keeps a generic computer or phone icon. Expanding a row reads settings and work status only. Failed reads retain recent information and show unknown status separately from offline devices.
 
 The complete feature ships with 0.13.0 and updated Windows executors. Older nodes retain their declared capabilities; being online does not prove an update. Use actual capabilities, rather than names, IP addresses or an empty terminal-session list.
 

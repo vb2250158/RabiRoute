@@ -37,7 +37,8 @@ internal sealed record HostResponse(
     string? WebPatchOperationId = null,
     JsonElement? WebPatch = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TrayRelease = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TrayState = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? TrayState = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ApplicationReleaseId = null);
 
 internal static class HostIdentity
 {

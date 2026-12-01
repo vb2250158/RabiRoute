@@ -14,7 +14,7 @@
 2. 角色创作与生成记录：`RabiRoute/data/roles/<personaId>/designs/desktop-pet/working/`。
 3. Rabi 桌宠概览：`RabiRoute/data/roles/<personaId>/desktop-pet/README.md`。
 4. H3 脚本与模板：`<MediaWorkspace>/scripts/` 和 `<MediaWorkspace>/workflows/`。
-5. Manager 插件：`RabiRoute/plugins/builtin/io.rabiroute.manager.desktop-pet/`。
+5. Manager 插件：`RabiRoute/src/plugins/io.rabiroute.manager.desktop-pet/`。
 6. Desktop 播放实现：`RabiRoute/desktop/tray-task-window/rabiroute_tray/`。
 7. 已安装资源包或缓存：从当前本地安装及 Manager 运行时 DTO 解析。这是部署副本，不是源资源的权威来源。
 
@@ -66,6 +66,14 @@
 - 随机待机播放不重新定义点击行为、工作状态映射、唤醒规则或长时间待机后的入睡时机。
 
 手部靠近脸部时，应明确掌心朝向、目标区域、必须保持无遮挡的特征、手指／手腕的一致性、手势峰值、停留与恢复过程。
+
+## 播放规则、设置与反馈
+
+- 所有角色共用同一个播放规则界面。按日常、陪伴方式、Agent 任务、移动及素材预览组织。每条规则把触发条件、等待范围、可改设置、受影响的场景和动作预览放在一起。卡片上的片段时长单独显示。素材卡可跳到对应规则。
+- 从当前动作包和当前绑定生成规则。陪伴先匹配显式预设，再匹配活动类型。旧包的 `companionStates` 和旧工作模式的循环回退沿用 Desktop 的选择，显示为循环待机，点击沿用日常设置。新包的模式动作由 `modeAnimationSets` 声明。没有配置的触发应明确显示，素材仍可预览。
+- 界面注明当前生效的场景、随机与点击开关的范围、参数是可编辑还是来自动作包，以及暂停原因。随机等待表示符合待机条件后何时抽选，小动作播完返回所属场景。
+- 任务反馈按角色绑定，只展示阶段、完成或失败等简短状态。日常和工作陪伴支持任务反馈。动画与气泡各自遵循开关。进行中气泡给会话气泡留位，完成／失败在容量冲突时优先显示。被暂时隐藏的对话在原有效期内恢复。
+- 使用不同角色的代表性动作包验收，包括只有一张图的动作包、旧陪伴映射、自定义陪伴方式及同一个动作有多个触发的动作包。核对设置回读、素材跳转和播放条件。用单气泡上限覆盖进行中、已有对话、完成和失败的切换。
 
 ## 媒体生成边界
 

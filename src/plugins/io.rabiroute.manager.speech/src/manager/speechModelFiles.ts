@@ -8,6 +8,7 @@ export type ModelFileSpec = {
   target: string;
   repository?: string;
   download_mode?: string;
+  runtime_model?: string;
 };
 
 type JsonObject = Record<string, unknown>;
@@ -79,7 +80,8 @@ export function modelFilesPresent(root: string, model: ModelFileSpec): boolean {
   return false;
 }
 
-const workerIds: Readonly<Record<string, string>> = {
+// Catalogs shipped before runtime_model used these worker IDs.
+const legacyWorkerIds: Readonly<Record<string, string>> = {
   "tts-qwen3-0.6b": "qwen3-tts-0.6b-base", "tts-qwen3-1.7b": "qwen3-tts-1.7b-base",
   "tts-cosyvoice3-0.5b": "cosyvoice3-0.5b", "tts-gpt-sovits": "gpt-sovits", "tts-indextts2": "indextts2",
   "asr-qwen3-0.6b": "qwen3-asr-0.6b", "asr-qwen3-1.7b": "qwen3-asr-1.7b",
@@ -106,7 +108,8 @@ export function configuredModelPaths(model: ModelFileSpec, configPath: string): 
     if (typeof value === "string" && value.trim()) result.push(path.resolve(relativeBase, value));
   };
   const models = [...rows(localTts.models), ...rows(asr.http_providers).flatMap(provider => rows(provider.models))];
-  const row = models.find(item => item.id === workerIds[model.alias]);
+  const workerId = model.runtime_model ?? legacyWorkerIds[model.alias];
+  const row = workerId && models.find(item => item.id === workerId);
   if (row) {
     const command = Array.isArray(row.command) ? row.command.filter((item): item is string => typeof item === "string") : [];
     const cwd = typeof row.working_directory === "string" ? path.resolve(base, row.working_directory) : base;

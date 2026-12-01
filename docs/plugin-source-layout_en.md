@@ -44,6 +44,7 @@ The following index points to authoritative manifests. Read their current values
 | Plugin | Source folder | Version authority |
 | --- | --- | --- |
 | `io.rabiroute.agent.antigravity` | [source](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.agent.antigravity) | [rabi.plugin.json](https://github.com/vb2250158/RabiRoute/blob/main/src/plugins/io.rabiroute.agent.antigravity/rabi.plugin.json) |
+| `io.rabiroute.agent.antigravity-cli` | [source](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.agent.antigravity-cli) | [rabi.plugin.json](https://github.com/vb2250158/RabiRoute/blob/main/src/plugins/io.rabiroute.agent.antigravity-cli/rabi.plugin.json) |
 | `io.rabiroute.agent.astrbot` | [source](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.agent.astrbot) | [rabi.plugin.json](https://github.com/vb2250158/RabiRoute/blob/main/src/plugins/io.rabiroute.agent.astrbot/rabi.plugin.json) |
 | `io.rabiroute.agent.codex` | [source](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.agent.codex) | [rabi.plugin.json](https://github.com/vb2250158/RabiRoute/blob/main/src/plugins/io.rabiroute.agent.codex/rabi.plugin.json) |
 | `io.rabiroute.agent.copilot-cli` | [source](https://github.com/vb2250158/RabiRoute/tree/main/src/plugins/io.rabiroute.agent.copilot-cli) | [rabi.plugin.json](https://github.com/vb2250158/RabiRoute/blob/main/src/plugins/io.rabiroute.agent.copilot-cli/rabi.plugin.json) |

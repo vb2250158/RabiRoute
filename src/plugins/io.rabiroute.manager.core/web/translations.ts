@@ -1,5 +1,13 @@
 export const pluginTranslations = {
   "en": {
+    "设置分类": "Settings categories",
+    "桌面与聊天": "Desktop & chat",
+    "存储与目录": "Storage & folders",
+    "局域网访问": "LAN access",
+    "超时设置": "Timeouts",
+    "互联设置": "Connectivity Settings",
+    "设备列表": "Device list",
+    "操控记录": "Control history",
     "设备控制": "Device control",
     "手机控制": "Phone control",
     "已连接设备": "Connected devices",
@@ -547,6 +555,14 @@ export const pluginTranslations = {
     "通过此电脑查看和管理手机上的文件。": "Browse and manage files on the phone from this computer."
   },
   "ja": {
+    "设置分类": "設定カテゴリ",
+    "桌面与聊天": "デスクトップとチャット",
+    "存储与目录": "ストレージとフォルダー",
+    "局域网访问": "LAN アクセス",
+    "超时设置": "タイムアウト設定",
+    "互联设置": "接続設定",
+    "设备列表": "デバイス一覧",
+    "操控记录": "操作履歴",
     "设备控制": "デバイス操作",
     "手机控制": "スマートフォン操作",
     "已连接设备": "接続済みデバイス",

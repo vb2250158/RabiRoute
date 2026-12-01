@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useI18n } from "../i18n/index";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../localCliCatalog";
 import { managerEventSource } from "../managerApi";
+import { pageRefreshEvent } from "../pageRefreshEvent";
 import type { CliModelLibraryRow, ModelLibraryCapability } from "./modelLibraryPresentation";
 import ModelUsage from "./ModelUsage.vue";
 
@@ -12,9 +13,10 @@ const { isEnglish } = useI18n();
 const panel = ref<HTMLElement>();
 const providers = ref<LocalCliProvider[]>(cachedLocalCliProviders() ?? []);
 const loading = ref(false);
+const refreshing = ref(false);
 const failed = ref(false);
 let events: EventSource | undefined;
-let changedDuringRead = false;
+let pendingReload: "read" | "refresh" | undefined;
 const copy = computed(() => isEnglish.value ? {
   checking: "Checking local CLIs…",
   failed: "Could not check local CLIs.",
@@ -23,7 +25,6 @@ const copy = computed(() => isEnglish.value ? {
   missing: "Not detected",
   cannotLaunch: "Launch check failed",
   install: "Official installation",
-  refresh: "Check again",
   account: "Account access is verified by the connection test.",
   models: "Models",
   close: "Close",
@@ -35,7 +36,6 @@ const copy = computed(() => isEnglish.value ? {
   missing: "本机未检测到",
   cannotLaunch: "启动检查失败",
   install: "官方安装",
-  refresh: "重新检测",
   account: "账号能否使用，以实际连接测试为准。",
   models: "模型",
   close: "关闭",
@@ -52,11 +52,19 @@ const rows = computed<CliModelLibraryRow[]>(() => {
     if (!providerMatches && !models.length) return [];
     return [{
       id: cli.id, name: cli.label, runtime: cliStatus(cli), runtimeIcon: "mdi-console",
-      modelCount: isEnglish.value ? `${cli.models.length} ${cli.models.length === 1 ? "model" : "models"}` : `${cli.models.length} 个模型`,
+      modelCount: modelCountLabel(cli),
       models, size: "—", sourceUrl: cli.installUrl, abilities: cliAbilities(cli),
     }];
   });
 });
+
+function modelCountLabel(cli: LocalCliProvider): string {
+  const count = cli.models.length;
+  if (cli.id === "workbuddy" && count > 0 && !cli.models.some(model => model.desktopAuthorized)) {
+    return isEnglish.value ? `CLI startup list · ${count}` : `CLI 启动清单 · ${count} 项`;
+  }
+  return isEnglish.value ? `${count} ${count === 1 ? "model" : "models"}` : `${count} 个模型`;
+}
 
 function cliAbilities(cli: LocalCliProvider): ModelLibraryCapability[] {
   const provider = cli.id;
@@ -94,8 +102,13 @@ function details(id: string, modelId = "") {
 }
 
 async function load(refresh = false) {
-  if (loading.value) return;
+  if (loading.value) {
+    if (refresh && !refreshing.value) pendingReload = "refresh";
+    if (!refresh) pendingReload ??= "read";
+    return;
+  }
   loading.value = true;
+  refreshing.value = refresh;
   failed.value = false;
   try {
     providers.value = await readLocalCliProviders(refresh, true);
@@ -104,10 +117,10 @@ async function load(refresh = false) {
     failed.value = true;
   } finally {
     loading.value = false;
-    if (changedDuringRead && events) {
-      changedDuringRead = false;
-      void load();
-    }
+    refreshing.value = false;
+    const reload = pendingReload;
+    pendingReload = undefined;
+    if (reload && events) void load(reload === "refresh");
   }
 }
 
@@ -117,9 +130,8 @@ function cliStatus(cli: LocalCliProvider) {
   return copy.value.ready;
 }
 
-function reloadOnEvent() {
-  if (loading.value) changedDuringRead = true;
-  else void load();
+function refreshFromPage() {
+  void load(true);
 }
 
 onMounted(() => {
@@ -129,12 +141,14 @@ onMounted(() => {
     try {
       const payload = JSON.parse(event.data);
       const update = payload?.data?.instanceId ? payload.data : payload;
-      if (update?.instanceId === "manager:video" && update.name === "workbench.cli_catalog_changed") reloadOnEvent();
+      if (update?.instanceId === "manager:video" && update.name === "workbench.cli_catalog_changed") void load();
     } catch { /* The shared stream can carry other plugin events. */ }
   });
+  window.addEventListener(pageRefreshEvent, refreshFromPage);
   void load();
 });
 onBeforeUnmount(() => {
+  window.removeEventListener(pageRefreshEvent, refreshFromPage);
   events?.close();
   events = undefined;
 });
@@ -148,12 +162,7 @@ watch(() => props.focusOnOpen, async focused => {
 
 <template>
   <div ref="panel" class="cli-panel" tabindex="-1">
-    <div class="cli-header">
-      <v-btn variant="text" size="small" prepend-icon="mdi-refresh" :loading="loading" @click="load(true)">
-        {{ copy.refresh }}
-      </v-btn>
-    </div>
-    <p v-if="loading && !providers.length" role="status">{{ copy.checking }}</p>
+    <p v-if="refreshing || (loading && !providers.length)" role="status">{{ copy.checking }}</p>
     <v-alert v-else-if="failed" type="error" variant="tonal" density="compact">{{ copy.failed }}</v-alert>
     <p v-else-if="!providers.length">{{ copy.empty }}</p>
     <slot :rows="rows" :loading="loading" :details="details" />
@@ -179,5 +188,4 @@ watch(() => props.focusOnOpen, async focused => {
 
 <style scoped>
 .cli-panel, .cli-details { display: grid; gap: 12px; min-width: 0; }
-.cli-header { display: flex; justify-content: flex-end; }
 </style>

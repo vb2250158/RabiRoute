@@ -14,6 +14,7 @@ const {fetch,deviceId}=usePersonaService(),{t}=useI18n();
 const previewKey = ['message-conversations', deviceId, props.roleId, props.adapter];
 const cached = readPreview<QqConversation[]>(previewKey);
 const usingPreview = ref(Boolean(cached));
+const detailOpen = ref(false);
 const conversations=ref<QqConversation[]>(cached ?? []),selectedKey=ref(cached?.[0]?.conversationKey ?? ''),search=ref(''),cursor=ref<string|null>(null),loading=ref(false),error=ref('');
 const selected=computed(()=>conversations.value.find(item=>item.conversationKey===selectedKey.value));
 const items=computed(()=>conversations.value.filter(item=>!search.value||(item.title||item.target).toLocaleLowerCase().includes(search.value.toLocaleLowerCase())).map(item=>({key:item.conversationKey,title:item.title||item.target,preview:item.preview,time:endpointHistoryTime(item.time),subtitle:item.instanceId})));
@@ -45,7 +46,7 @@ watch(()=>[props.version,props.messageVersion,props.active] as const,()=>{if(pro
 onBeforeUnmount(()=>request?.abort());
 </script>
 <template>
-  <HistoryConversationLayout :items="items" v-model:search="search" :selected="selectedKey" :loading="loading" :has-details="Boolean(selected)" details-title="会话与来源" @select="selectedKey=$event">
+  <HistoryConversationLayout :items="items" v-model:search="search" v-model:detail-open="detailOpen" :selected="selectedKey" :loading="loading" :has-details="Boolean(selected)" details-title="会话与来源" @select="selectedKey=$event">
     <template #list-actions><v-btn icon="mdi-refresh" size="small" variant="text" :aria-label="t('刷新会话')" @click="load()" /></template>
     <template #list-notice><span v-if="usingPreview" class="text-caption">{{ t('上次读取') }}</span><QqReadNotice v-if="error" summary="会话暂时无法更新，已有记录仍可查看。" :detail="error" @retry="load()" /></template>
     <template #list-footer><v-btn v-if="cursor" variant="text" :disabled="loading" @click="load(true)">{{t('更多会话')}}</v-btn></template>

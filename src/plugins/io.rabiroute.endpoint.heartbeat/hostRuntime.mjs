@@ -18,7 +18,8 @@ export function createOwnedRuntime(ports) {
                         ...(target.dshBaseUrl ? { dshBaseUrl: target.dshBaseUrl } : {})
                     };
                     assertCurrent();
-                    ports.recordScheduledEvent?.(task.sourceRoleId, runId, scheduledAt.getTime(), `定时任务触发：${task.rule.name || task.rawRuleId}`);
+                    ports.recordScheduledEvent?.(task.sourceRoleId, runId, scheduledAt.getTime(), `定时任务触发：${task.rule.name || task.rawRuleId}`,
+                        { id: task.rawRuleId, name: task.rule.name });
                     return ports.handleAgentThreadRequest(request, ports.agentThreadRequestOptions(request, { requestAuthority: assertCurrent }));
                 }
             });

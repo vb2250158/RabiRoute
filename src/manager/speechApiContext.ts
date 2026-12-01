@@ -12,6 +12,7 @@ export type SpeechApiAdmission = Readonly<{
   guard: SpeechAuthorityGuard;
   run<T>(operation: () => T): T;
   catalogScope?(): readonly ("tts" | "asr")[];
+  modelHeaders?(pathname: string, signal?: AbortSignal): Promise<Record<string, string>>;
   selectedPeer?: Readonly<{ runtime: Pick<PeerTunnelRuntime, "session">; deviceId: string }>;
   targetLocal: boolean;
 }>;

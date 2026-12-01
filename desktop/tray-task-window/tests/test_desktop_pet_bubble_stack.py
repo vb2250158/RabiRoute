@@ -1,12 +1,18 @@
 import os
 import time
 import unittest
+import hashlib
+import io
+import json
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 from rabiroute_tray.desktop_pet_window import DesktopPetWindow
+from rabiroute_tray.desktop_pet_work import DesktopPetWork
+from rabiroute_tray.desktop_pet_client import DesktopPetClient
 from rabiroute_tray.desktop_pet_assistant import speech_bubble_segment, AssistantPresentation
 
 
@@ -14,6 +20,82 @@ class BubbleStackTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_concurrent_steps_results_and_click_targets(self):
+        work = DesktopPetWork()
+        first = dict(sessionKey="a", turnKey="1", openKey="open-a")
+        second = dict(sessionKey="b", turnKey="2", openKey="open-b")
+        work.accept(dict(first, phase="working", activity="editing", taskStep="检查桌宠"), 10)
+        self.assertEqual(work.bubble(10, "step", 10)[:2], ("检查桌宠", "open-a"))
+        self.assertEqual(work.bubble(10, "phase", 10)[0], "正在修改文件")
+        self.assertFalse(work.bubble(10, "hidden", 10)[0])
+        work.accept(dict(second, phase="thinking"), 11)
+        work.accept(dict(first, phase="completed"), 12)
+        self.assertEqual(work.bubble(13, "hidden", 4), ("这轮忙完啦", "open-a", True, 16))
+        self.assertEqual(work.bubble(13, "step", 0)[:2], ("正在想下一步", "open-b"))
+        self.assertEqual(work.bubble(16, "step", 4)[:2], ("正在想下一步", "open-b"))
+        work.accept(dict(first, phase="detached"), 14)
+        self.assertEqual(work.bubble(14, "step", 4)[:2], ("正在想下一步", "open-b"))
+
+    def test_click_opens_only_the_displayed_work_bubble(self):
+        window = DesktopPetWindow()
+        opened = []
+        window.work_session_requested.connect(opened.append)
+        window.show()
+        try:
+            window.set_work_bubble("校验设置", open_key="original")
+            bubble = window._work_bubble
+            QTest.mouseClick(bubble, Qt.MouseButton.LeftButton)
+            self.assertEqual(opened, ["original"])
+            QTest.mousePress(bubble, Qt.MouseButton.LeftButton)
+            window.set_work_bubble("校验设置", open_key="other")
+            QTest.mouseRelease(bubble, Qt.MouseButton.LeftButton)
+            window.set_work_bubble("校验设置")
+            QTest.mouseClick(bubble, Qt.MouseButton.LeftButton)
+            self.assertEqual(opened, ["original"])
+        finally:
+            window.close()
+
+    def test_open_resolves_the_binding_again_at_click_time(self):
+        client = DesktopPetClient("http://localhost", "sample")
+        session = {"sessionId": "任务", "roleId": "sample", "agentType": "dsh", "cwd": "workspace"}
+        key = hashlib.sha256('["dsh","任务"]'.encode()).hexdigest()
+        sessions = [dict(session, roleId="other"), dict(session, agentType="codex"),
+                    dict(session, sourceInstance={"instanceId": "other-device"}), session]
+        with patch.object(client, "_get", return_value=json.dumps({"data": {"sessions": sessions}}).encode()), patch(
+                "rabiroute_tray.desktop_pet_client.urlopen", return_value=io.BytesIO(b'{"code":0}')) as send:
+            client.open_work_session(key)
+            self.assertEqual(json.loads(send.call_args.args[0].data), {
+                "action": "open", "agentAdapter": "dsh", "agentTargetId": "local:dsh", "threadId": "任务", "cwd": "workspace"})
+        with patch.object(client, "_get", return_value=json.dumps({"data": {"sessions": sessions[:-1]}}).encode()), patch(
+                "rabiroute_tray.desktop_pet_client.urlopen") as send:
+            with self.assertRaises(LookupError):
+                client.open_work_session(key)
+            send.assert_not_called()
+
+    def test_task_result_temporarily_uses_the_only_slot_and_restores_dialogue(self):
+        window = DesktopPetWindow()
+        window.show()
+        window.set_bubble_style({"maxVisible": 1, "displaySeconds": 12})
+        try:
+            window.show_bubble("正在显示的对话")
+            deadline = window._bubble_deadline
+            window.set_work_bubble("正在处理")
+            self.assertTrue(window._bubble.isVisible())
+            self.assertFalse(window._work_bubble.isVisible())
+            window.set_work_bubble("任务完成", terminal=True)
+            self.assertTrue(window._work_bubble.isVisible())
+            self.assertFalse(window._bubble.isVisible())
+            self.assertEqual(window._bubble_deadline, deadline)
+            window.show_speech_bubble("新的语音回复", playing=True, key="reply")
+            self.assertTrue(window._work_bubble.isVisible())
+            self.assertFalse(window._bubble.isVisible())
+            window.set_work_bubble("")
+            self.assertFalse(window._work_bubble.isVisible())
+            self.assertTrue(window._bubble.isVisible())
+            self.assertEqual(window._bubble._text.text(), "新的语音回复")
+        finally:
+            window.close()
 
     def test_new_sentences_push_old_bubbles_up_and_expire_independently(self):
         window = DesktopPetWindow()

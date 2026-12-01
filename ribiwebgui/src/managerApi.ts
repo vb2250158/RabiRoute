@@ -3,6 +3,7 @@ import { errorResponsePresentation } from "../../src/shared/errorPresentation";
 import { appendWebguiTokenQuery, captureWebguiTokenFromHref } from "./webguiAccessToken";
 import { subscribeToManagerEvents } from "./sharedManagerEvents";
 import { clearReadPreviews } from "./readPreviewCache";
+export { pageRefreshEvent } from "./pageRefreshEvent";
 
 declare global {
   interface Window {

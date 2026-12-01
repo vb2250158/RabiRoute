@@ -86,7 +86,7 @@ const directoryResponse = {
     type: "object", required: ["targets", "sourceErrors"], properties: {
       targets: { type: "array", items: {
         type: "object", required: ["name", "online", "capabilities", "target"], properties: {
-          name: { type: "string" }, online: { type: "boolean" }, capabilities: { type: "array", items: { type: "string" } },
+          name: { type: "string" }, platform: { type: "string" }, online: { type: "boolean" }, capabilities: { type: "array", items: { type: "string" } },
           target: { anyOf: [computerTarget, phoneTarget, displayTarget(false), displayTarget(true)] }
         }
       } },
@@ -138,7 +138,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
       return ["input.gamepad", "input.gamepad.status", "input.gamepad.close"].includes(action?.const ?? "");
     }) : [];
   const requests = {
-    description: "Select a target from manager.device-control.targets.list and use the action supported by that device, retaining the same request ID for input status.",
+    description: "Select a target from manager.device-control.targets.list. Agent calls to a computer require body.intent on every request. Retain the original request ID for input status.",
     anyOf: [...targetBranches(computer.operation, computerTarget), ...targetBranches(phoneLocation, phoneTarget, "targetGuid"), ...phoneScreenBranches,
       ...(computer.androidDisplays ? [...androidDisplayBranches, ...displayGamepadBranches] : [])]
   };
@@ -199,7 +199,8 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
         sourceErrors.push(...computers.value.sourceErrors);
         for (const row of computers.value.computers) {
           if (typeof row.instanceId !== "string" || !row.instanceId) continue;
-          targets.push({ name: row.name || row.hostname || row.instanceId, online: row.status === "online", capabilities: row.capabilities ?? [],
+          targets.push({ name: row.name || row.hostname || row.instanceId, ...(typeof row.platform === "string" ? { platform: row.platform } : {}),
+            online: row.status === "online", capabilities: row.capabilities ?? [],
             target: { kind: "computer", instanceId: row.instanceId, ...(row.ownerDeviceId ? { ownerDeviceId: row.ownerDeviceId } : {}) } });
         }
       } else sourceErrors.push({ source: "computers", message: "Unable to read the computer directory." });

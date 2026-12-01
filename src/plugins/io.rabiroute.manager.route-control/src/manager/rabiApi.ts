@@ -1054,15 +1054,15 @@ export function createRabiApiOwner(ctx: RabiApiContext) {
         const current = ctx.globalConfig.read();
         const relayPatch = body.rabiLinkRelay && typeof body.rabiLinkRelay === "object" && !Array.isArray(body.rabiLinkRelay) ? body.rabiLinkRelay as Record<string, unknown> : undefined;
         const nextRelay = relayPatch ? { ...current.rabiLinkRelay, ...relayPatch } : current.rabiLinkRelay;
-        const { provideModelServices: _previousOffering, modelScope: _previousScope, ...previousConnection } = current.rabiLinkRelay;
-        const { provideModelServices: _nextOffering, modelScope: _nextScope, ...nextConnection } = nextRelay;
+        const { provideModelServices: _previousOffering, modelScope: _previousScope, modelOverrides: _previousOverrides, modelCategoryScope: _previousCategories, ...previousConnection } = current.rabiLinkRelay;
+        const { provideModelServices: _nextOffering, modelScope: _nextScope, modelOverrides: _nextOverrides, modelCategoryScope: _nextCategories, ...nextConnection } = nextRelay;
         if (JSON.stringify(previousConnection) !== JSON.stringify(nextConnection)
           && nextRelay.enabled === true && (!String(nextRelay.url || "").trim() || !String(nextRelay.token || "").trim())) throw new Error("开启 RabiLink Relay 前，请先填写服务器地址和应用 token。");
         const config = ctx.globalConfig.patch({ rabiName: body.rabiName, rabiLinkRelay: body.rabiLinkRelay as any, agentUploads: body.agentUploads });
         if (current.rabiLinkRelay.speechServiceMode !== config.rabiLinkRelay.speechServiceMode
           || current.rabiLinkRelay.speechServiceUrl !== config.rabiLinkRelay.speechServiceUrl) ctx.reconcileSpeechConfiguration?.();
         await ctx.syncRabiLinkRelay();
-        const { provideModelServices: _savedOffering, modelScope: _savedScope, ...savedConnection } = config.rabiLinkRelay;
+        const { provideModelServices: _savedOffering, modelScope: _savedScope, modelOverrides: _savedOverrides, modelCategoryScope: _savedCategories, ...savedConnection } = config.rabiLinkRelay;
         if (JSON.stringify(previousConnection) !== JSON.stringify(savedConnection)) {
           for (const runtime of ctx.runtimes()) {
             if (hasBuiltinRabiLinkChat(runtime.definition) || gatewayAdapterTypes(runtime.definition).includes("rabilink")) runtime.needsRestart = true;

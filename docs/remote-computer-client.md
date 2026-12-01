@@ -4,7 +4,7 @@
 
 # 主机与远端电脑客户端
 
-完整 Rabi 主机通过 RabiLink 连接后直接提供自身电脑能力，无需再安装一个自连接的客户端。当前源码在 **RabiLink → 设备控制** 页面把本机、完整主机、轻量节点与已连接手机列在同一个列表里，电脑行按上报的系统显示 Windows、Mac 或 Linux 图标；设置和执行保持在各自原 Manager；轻量客户端只用于未运行完整主机的电脑。使用方法见[电脑控制](user-guide/computer-control.md)，安装版与真实双机仍按实际版本和证据验收，见[架构与验收范围](connected-host-agent-architecture.md)。
+完整 Rabi 主机通过 RabiLink 连接后直接提供自身电脑能力，无需再安装一个自连接的客户端。当前源码在 **互联设置 → 设备控制** 页面把本机、完整主机、轻量节点与已连接手机列在同一个列表里，电脑行按上报的系统显示 Windows、Mac 或 Linux 图标；设置和执行保持在各自原 Manager；轻量客户端只用于未运行完整主机的电脑。使用方法见[电脑控制](user-guide/computer-control.md)，安装版与真实双机仍按实际版本和证据验收，见[架构与验收范围](connected-host-agent-architecture.md)。
 
 已配置且鉴权的电脑连接默认可调用 Manager 的全部公开接口，无需逐 Agent／会话登记。每台电脑有总开关，以及桌面操作、指定窗口操作、独立输入设备和其他电脑能力下的功能开关。未配置项默认开启，保留已有显式关闭值。原结果查询与停止、取消、清理入口保留。来源任务存在时记录真实来源。
 
@@ -29,13 +29,15 @@ flowchart LR
 
 ## 接入与使用
 
+Agent 调用电脑接口时，每次在请求正文的 `intent` 写一句话说明目的，最多 240 字，包括截图、文件读取和查询回执。例如「确认导出的录像已保存」。消息记录会保存这句说明，请省略凭据和敏感内容。统一设备入口选择电脑时使用同一字段。
+
 完整主机沿用当前 RabiLink 连接；未运行完整主机的电脑按[远端客户端接入步骤](lan-rabi-agent-bootstrap.md)安装，每台轻量电脑保持一个主程序。连接器、托盘、终端宿主和截图辅助程序均为其子程序。关联 Agent 可以稍后启动；私有配置 `agents: []` 也能建立电脑连接。
 
 接入页面先选择 Windows、Mac（macOS）或 Linux，仅安装电脑客户端；安装关联智能体的勾选已移除。首次不提供 `RABI_AGENT_TYPE` 或会话变量时，`--bootstrap` 保存空 Agent 列表。普通电脑接口不要求来源 Agent／会话登记；向智能体投递工作时，明确指定目标处理端类型和完整会话 ID。
 
 Mac 使用当前用户 LaunchAgent，支持文件互传与连接器 0.2.4 的 Zsh/Bash/sh 终端。终端依赖 node-pty；Mac 原生编译可能需要 Xcode Command Line Tools。窗口查询和截图仍仅支持 Windows。Mac 原生终端与 Desktop IPC 仍待在线真机验收。
 
-当前源码的主机 WebGUI 在 **RabiLink → 设备控制 → 展开电脑行** 提供终端、文件、窗口与画面入口；终端沿用原面板查询和操作目标实际支持的 Shell。“节点管理”保留接入电脑、连接器维护和原智能体任务配置，不保留第二套电脑控制。鼠标键盘、静态标注和动态跟踪需目标执行端实际声明支持；旧节点继续使用原有真实能力，在线不代表已经升级。沿用已鉴权连接和用户可见设置，不增加功能白名单或管理密码；执行使用目标系统用户权限。上述新页面与功能的正式安装、真实桌面和双机行为仍需匹配运行版本验收。
+当前源码的主机 WebGUI 在 **互联设置 → 设备控制 → 展开电脑行** 提供终端、文件、窗口与画面入口；终端沿用原面板查询和操作目标实际支持的 Shell。“节点管理”保留接入电脑、连接器维护和原智能体任务配置，不保留第二套电脑控制。鼠标键盘、静态标注和动态跟踪需目标执行端实际声明支持；旧节点继续使用原有真实能力，在线不代表已经升级。沿用已鉴权连接和用户可见设置，不增加功能白名单或管理密码；执行使用目标系统用户权限。上述新页面与功能的正式安装、真实桌面和双机行为仍需匹配运行版本验收。
 
 首次连接或 Manager 变化时，从当前 Host 状态取得完整 `managerBaseUrl` 并核对 `/meta`。通过 `GET /api/computers` 读取平级电脑列表，通过目标 Manager 的 `/api/lan-agent/instances` 取得执行实例与能力；已有稳定目标和原连接时直接复用。CLI、MCP 与其他客户端查询同一运行目录：搜索“电脑控制”或读取 `manager.lan-agent.computer.execute` 的当前合同，新增动作通过其 `body.action` 调用，不把动作名当作 operation ID。见[统一接口](unified-agent-api.md)与[电脑控制](user-guide/computer-control.md)。
 
@@ -118,7 +120,7 @@ Windows 构建通过 `scripts/build-agent-native-assets.mjs` 将托盘、终端�
 
 ## 录屏
 
-在「远程控制 → 窗口、截图与录屏」选择目标 Windows 电脑。可录桌面或选择多个窗口。Agent 调用 `manager.lan-agent.computer.execute`，路径传目标 `instanceId`，正文传 `action: "recording.start"`、`recordingId`（UUID）及必填 `endAt`。可选 `startAt`、`pauses: [{startAt,endAt}]` 和 `windows: [{windowId,pid}]`。时间为 Unix 毫秒，窗口身份取自 `windows.list`。用 `recording.status/pause/resume/stop` 查询或控制原任务。目标机需要可访问 `ffmpeg.exe`，也可通过 `RABI_AGENT_FFMPEG` 指定。每个窗口、每段连续采集产生一份原始尺寸的无损 FFV1 MKV，通过同一设备的文件接口下载。录屏和暂停期间，目标电脑显示发起者及「结束录屏」按钮。
+在「远程控制 → 窗口、截图与录屏」选择目标 Windows 电脑。可录桌面或选择多个窗口。Agent 调用 `manager.lan-agent.computer.execute`，路径传目标 `instanceId`，正文传 `action: "recording.start"`、`recordingId`（UUID）及必填 `endAt`。可选 `startAt`、`pauses: [{startAt,endAt}]` 和 `windows: [{windowId,pid}]`。时间为 Unix 毫秒，窗口身份取自 `windows.list`。用 `recording.status/pause/resume/stop` 查询或控制原任务。连接器优先使用 `RABI_AGENT_FFMPEG` 指定的路径，其次查找当前用户的 WinGet FFmpeg，再从 PATH 查找 `ffmpeg.exe`。每个窗口、每段连续采集产生一份原始尺寸的无损 FFV1 MKV，通过同一设备的文件接口下载。录屏和暂停期间，目标电脑显示发起者及「结束录屏」按钮。
 
 每台电脑可在「窗口、截图与录屏」设置缓存上限、保留天数和单次最长录屏时间。默认 10 GiB，填 0 取消容量上限。空间不足时按完成时间优先清理最旧的缓存录像，保留操作回执和已永久保存的录像。保留天数默认为 0，设置为正数后从录像完成起计算。Agent 可调用 `recording.cache.status` 查看用量，通过 `manager.lan-agent.computer-settings.patch` 修改上述设置。开始时传 `permanent: true`，或用 `recording.save` 永久保存。`recording.clip` 使用源 ID、新录像 ID 和起止 Unix 毫秒提取片段，跨暂停区间返回多段文件。
 

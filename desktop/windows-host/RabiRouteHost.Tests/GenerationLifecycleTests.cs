@@ -48,11 +48,12 @@ internal static class GenerationLifecycleTests
         internal readonly HostLog Log;
         internal readonly HostRuntime Runtime;
         internal Task<int>? Loop;
-        internal Fixture()
+        internal Fixture(string? releaseId = null)
         {
             Directory.CreateDirectory(DirectoryPath);
             Log = new HostLog(Path.Combine(DirectoryPath,"logs"));
-            Runtime = new HostRuntime(DirectoryPath, DirectoryPath, Log, Audit, Commands, (id, _, _, _) => {
+            var packageRoot = releaseId is null ? DirectoryPath : Path.Combine(DirectoryPath, "versions", releaseId);
+            Runtime = new HostRuntime(packageRoot, DirectoryPath, Log, Audit, Commands, (id, _, _, _) => {
                 var generation = new Generation(id) { CanExit = Started.Count != 0 };
                 Started.Add(generation);
                 return Task.FromResult<IApplicationGeneration>(generation);
@@ -92,15 +93,17 @@ internal static class GenerationLifecycleTests
 
     internal static async Task RunAsync(Action<bool,string> check)
     {
-        await using(var f=new Fixture())
+        await using(var f=new Fixture("1.2.3-aaaaaaaaaaaa"))
         {
             f.Run();var ready=await f.Ready();var original=f.Started.Single();
+            check(ready.ApplicationReleaseId=="1.2.3-aaaaaaaaaaaa", "ready status identifies the package root actually loaded by this Host");
             var restart=await f.Send("restart",ready.ControlFenceGenerationId,"restart-original");
             check(!restart.Ok && restart.State=="generation_exit_unconfirmed" && restart.OperationId=="restart-original",
                 "active restart returns the original operation's unconfirmed-exit result instead of timing out");
             var status=await f.Send("status");
             check(status.State=="faulted" && status.ManagerBaseUrl is null && !f.Loop!.IsCompleted,
                 "failed restart retains a live Host control loop and revokes the original endpoint");
+            check(status.ApplicationReleaseId is null, "faulted status does not claim a ready release");
             check(f.Started.Count==1 && original.Disposals==0,"failed restart cannot create a new generation or release original native handles");
             var quit=await f.Send("quit",ready.ControlFenceGenerationId,"quit-still-pending");
             check(!quit.Ok && quit.State=="generation_exit_unconfirmed" && quit.OperationId=="quit-still-pending" && !f.Loop!.IsCompleted,

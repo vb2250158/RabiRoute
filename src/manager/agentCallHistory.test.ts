@@ -14,6 +14,7 @@ import { createManagerMetadataOperation } from "./corePublicOperations.js";
 import { fixtureApiContract } from "./apiOperationContractFixtures.js";
 // @ts-expect-error The CLI executable exposes its runtime integration entry without TypeScript declarations.
 import { runManagerCommand } from "../../apps/rabi-agent/lib/manager-cli.mjs";
+import { observeDeviceControlInput } from "./deviceControlCall.js";
 import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -30,6 +31,29 @@ async function fixture(t: test.TestContext) {
 const observation = (id: string, extra: Partial<CallObservation> = {}): CallObservation => ({
   callId: id, spanId: id, boundary: "server", source: "http", startedAt: "2026-11-16T00:00:00.000Z",
   status: "succeeded", method: "GET", pathname: "/api/search", ...extra
+});
+
+test("control history attaches the resolved session title to its original call after completion", async t => {
+  const { history } = await fixture(t);
+  const operation = "manager.lan-agent.computer.execute";
+  let resolveTitle!: (name: string) => void;
+  const title = new Promise<string>(resolve => { resolveTitle = resolve; });
+  const server = http.createServer((request, response) => {
+    history.observeHttp(request, response, "title-call", () => operation, () => ({ title }));
+    observeDeviceControlInput(operation, request, "/api/lan-agent/instances/local/computer", {
+      action: "recording.status", intent: "Check the recording", agentType: "codex", id: "test-session"
+    });
+    response.end();
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => server.close());
+  const port = (server.address() as { port: number }).port;
+  await fetch(`http://127.0.0.1:${port}/api/lan-agent/instances/local/computer`, { method: "POST" });
+  assert.equal((await history.list()).items[0].sessionId, "test-session");
+  resolveTitle("Session display name");
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal((await history.list()).items[0].agentName, "Session display name");
 });
 
 test("durable call details preserve returned values and isolate credential fields before storage", async t => {
@@ -104,6 +128,32 @@ test("device history search projects a replay reference without returning typed 
   const found = await lane.read({ signal: new AbortController().signal, query: { q: "设备操控 original-input", match: "all" } });
   assert.equal(found.items[0]?.handle.detailUrl, "/api/diagnostics/calls/replay-call");
   assert.ok(!JSON.stringify(found).includes("private operation text"));
+});
+
+test("device history combines controller and target filters with redacted intent even without recorded bodies", async t => {
+  const { history } = await fixture(t);
+  await history.configure({ enabled: true, captureBodies: false, maxBodyBytes: 1024 });
+  const operationId = "manager.device-control.execute";
+  for (const [callId, controllerDeviceId, agentType, targetKey] of [
+    ["match", "controller-a", "codex", "computer:target-a"],
+    ["other-agent", "controller-a", "dsh", "computer:target-a"],
+    ["other-target", "controller-a", "codex", "computer:target-b"],
+  ]) history.record(observation(callId, { operationId, controllerDeviceId, agentType, targetKey, controlAction: "screen.wait",
+    intent: "[QA] 确认画面变化，Bearer fixture-private-token", request: { body: { debug: "body omitted" } } }));
+  history.record(observation("similar-action", { operationId, controllerDeviceId: "controller-a", agentType: "codex",
+    targetKey: "computer:target-a", controlAction: "screen.wait.other" }));
+  const filtered = await history.list({ deviceControl: "1", action: "screen.wait", controller: "device:controller-a/agent:codex", targetKey: "computer:target-a" });
+  assert.deepEqual(filtered.items.map(call => call.callId), ["match"]);
+  assert.equal(filtered.items[0]!.intent, "[QA] 确认画面变化，Bearer [redacted]");
+  assert.equal(filtered.items[0]!.summary, "screen.wait");
+  assert.equal(filtered.items[0]!.captureState, "disabled");
+  assert.equal(filtered.controllers?.length, 2);
+  assert.deepEqual(filtered.actions, ["screen.wait", "screen.wait.other"]);
+  const first = await history.list({ deviceControl: "1", action: "screen.wait", limit: 1 });
+  const cursor = first.nextCursor!;
+  assert.equal((await history.list({ deviceControl: "1", action: "screen.wait", cursor })).items.length, 2);
+  await assert.rejects(history.list({ deviceControl: "1", action: "screen.wait.other", cursor }), /cursor/);
+  assert.equal((await history.list({ deviceControl: "1", query: "画面变化" })).items.length, 3);
 });
 
 test("HTTP capture preserves delayed body readers, successful searches and exact response bytes", async t => {

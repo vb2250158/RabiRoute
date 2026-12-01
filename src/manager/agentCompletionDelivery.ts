@@ -24,7 +24,7 @@ import type { OriginalChat } from "../automation/originalChat.js";
 import { originalChatChannel } from "../shared/agentHookAutomation.js";
 
 export type CompletionDeliveryResult = { ruleId: string; status: "sent" | "failed" | "skipped"; reason?: string };
-export type CompletionRuleOwner = { roleId: string; rule: AgentCompletionDeliveryRule };
+export type CompletionRuleOwner = { roleId: string; rule: AgentCompletionDeliveryRule; personaAutomation?: true };
 export function planCompletionDeliveryRules(roleId: string, plans: readonly Pick<PlanItem, "id" | "taskBinding" | "messageChannels">[], sessionId: string, source?: PlanBindingSource): CompletionRuleOwner[] {
   return plans.filter(plan => source ? planBindingMatchesSource(plan.taskBinding, source, true)
     : plan.taskBinding?.sessionId === sessionId && !plan.taskBinding.instanceBinding)

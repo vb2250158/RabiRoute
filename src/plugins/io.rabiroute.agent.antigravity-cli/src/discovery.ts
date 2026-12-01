@@ -9,7 +9,7 @@ export async function scanAntigravityCli(ctx: { signal?: AbortSignal } = {}) {
     warnings: []
   };
   try {
-    const timeout = AbortSignal.timeout(18_000);
+    const timeout = AbortSignal.timeout(45_000);
     const signal = ctx.signal ? AbortSignal.any([ctx.signal, timeout]) : timeout;
     const sessions = await withAcp({ signal }, async connection => {
       agent.installed = true;

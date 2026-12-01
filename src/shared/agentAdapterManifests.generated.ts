@@ -25,6 +25,20 @@ export const installedAgentAdapterManifests = [
     }
   },
   {
+    "type": "antigravityCli",
+    "label": "Antigravity CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "acp",
+      "mode": "stdio"
+    },
+    "host": {
+      "name": "Antigravity CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
     "type": "astrbot",
     "label": "AstrBot",
     "maturity": "experimental",

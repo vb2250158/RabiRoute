@@ -94,13 +94,37 @@ test("API search and describe expose the computer workflow and control lifecycle
   assert.match(operation.recovery.description, /input\.status.*original requestId/);
 });
 
+test("identified computer calls require an intent before reaching the executor", async t => {
+  const f = await fixture(t);
+  const execute = t.mock.method(f.registry, "manageAgent", async () => ({ state: "completed" }));
+  const endpoint = f.base + "/api/lan-agent/instances/" + f.registry.localInstanceId + "/computer";
+  const send = (parameters: Record<string, unknown>, identity: Record<string, string> = agentHeaders) => fetch(endpoint, { method: "POST",
+    headers: { "content-type": "application/json", ...identity }, body: JSON.stringify({ action: "windows.list", ...parameters }) });
+  const rejected = await send({});
+  assert.equal(rejected.status, 400);
+  assert.equal((await rejected.json() as any).errorCode, "COMPUTER_INTENT_REQUIRED");
+  assert.equal((await send({ intent: "   " })).status, 400);
+  assert.equal((await send({ intent: "a".repeat(241) })).status, 400);
+  assert.equal(execute.mock.callCount(), 0);
+  assert.equal((await send({ intent: "查看测试窗口的标题" })).status, 200);
+  assert.deepEqual(execute.mock.calls[0]!.arguments[2], { action: "windows.list" });
+  const incomplete: Record<string, string>[] = [{}, { "x-rabiroute-call-source": "cli" }, { "x-rabiroute-agent-type": "codex" }, { "x-rabiroute-session-id": "only-id" }];
+  for (const identity of incomplete) {
+    const invalid = await send({ intent: "Inspect windows" }, identity);
+    assert.equal(invalid.status, 400);
+    assert.equal((await invalid.json() as any).errorCode, "COMPUTER_AGENT_IDENTITY_REQUIRED");
+  }
+  assert.equal(execute.mock.callCount(), 1);
+  assert.equal((await send({}, { origin: f.base })).status, 200);
+});
+
 test("Agent recording schedules on its selected device and exposes cache policy in the same contract", { skip: process.platform !== "win32" }, async t => {
   const f = await fixture(t, (instanceId, emit, config, root) => new ManagerLocalComputer({
     instanceId, emit, stateDirectory: path.join(root, "local-computer"), getSettings: () => config.readComputerSettingsRaw(),
   }));
   const endpoint = f.base + "/api/lan-agent/instances/" + f.registry.localInstanceId + "/computer";
   const post = (body: Record<string, unknown>) => fetch(endpoint, { method: "POST",
-    headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    headers: { "content-type": "application/json", origin: f.base }, body: JSON.stringify(body) });
   const cache = await post({ action: "recording.cache.status" });
   assert.equal(cache.status, 200);
   assert.equal((await cache.json() as any).data.retentionDays, 0);
@@ -131,7 +155,7 @@ test("screen wait uses the observation owner and keeps the returned capture in t
   const endpoint = `${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`;
   const source = { kind: "window", scope: "window", coordinateSpace: "capture", instanceId: f.registry.localInstanceId,
     windowId: "bad1", pid: 123, frameId: "frame", imageItemId: "image", width: 100, height: 100 };
-  const post = (body: unknown) => fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const post = (body: unknown) => fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", origin: f.base }, body: JSON.stringify(body) });
   assert.equal((await post({ action: "screen.wait", source: { frameId: "frame" } })).status, 400);
   assert.equal((await post({ action: "screen.wait", source, waitMs: 6000 })).status, 400);
   const result = await post({ action: "screen.wait", source, waitMs: 200 });
@@ -172,7 +196,7 @@ test("change-aware input readback waits after release and preserves the original
   }));
   const endpoint = `${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`;
   const post = async (body: unknown) => {
-    const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...agentHeaders }, body: JSON.stringify(body) });
+    const r = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...agentHeaders }, body: JSON.stringify({ intent: "Inspect the test operation", ...(body as object) }) });
     return { status: r.status, body: await r.json() as any };
   };
   const source = { kind: "desktop", scope: "region", coordinateSpace: "capture", instanceId: f.registry.localInstanceId,
@@ -234,7 +258,7 @@ test("disabled remote computer retains its original authenticated status/cleanup
  const disabled=await fetch(settingsUrl,{method:"PATCH",headers:{"content-type":"application/json","if-match":etag},body:JSON.stringify({enabled:false})});assert.equal(disabled.status,200);assert.equal((await disabled.json() as any).data.execution,"applied");
  assert.equal(checkedSettings(f.authority.getComputerSettings(credential.nodeId)).enabled,false);assert.ok(f.authority.acquireConnectionLease(credential.token));
  const url=`${f.base}/api/lan-agent/instances/${credential.nodeId}/computer`;
- const invoke=(body:unknown)=>fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+ const invoke=(body:unknown)=>fetch(url,{method:"POST",headers:{"content-type":"application/json",origin:f.base},body:JSON.stringify(body)});
  const before=calls.length;assert.equal((await invoke({action:"file.stat",path:"C:/synthetic/blocked-by-setting"})).status,403);assert.equal(calls.length,before);
  for(const action of ["control.status","input.status","input.cancel","control.end","annotation.clear","annotation.track.stop"]){const response=await invoke({action,requestId:"original-request",controlSessionId:"original-session",trackingId:"original-tracking"});assert.equal(response.status,200,await response.clone().text());}
  const selected=calls.filter(value=>value.operation==="computer");assert.equal(selected.length,6);assert.ok(selected.every(value=>value.params._computerContext.settings===undefined),"metadata recovery does not parse or reset authoritative settings");
@@ -256,11 +280,11 @@ test("native computer faults preserve uncertainty and conflict instead of becomi
   {error:Object.assign(Error("Original request content conflicts"),{code:"COMPUTER_REQUEST_CONFLICT"}),status:409,uncertain:undefined},
   {error:Object.assign(Error("Native target is unavailable before dispatch"),{code:"COMPUTER_NATIVE_START_FAILED",uncertain:false,deliveryFrameSent:false}),status:503,uncertain:false}
  ];
- for(const value of cases){failure=value.error;const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({action:"input.execute",requestId:"original-request",controlSessionId:"original-control",actions:[{type:"text",text:"not executed"}]})});const body=await response.json() as any;
+ for(const value of cases){failure=value.error;const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({intent:"Verify the original receipt error",action:"input.execute",requestId:"original-request",controlSessionId:"original-control",actions:[{type:"text",text:"not executed"}]})});const body=await response.json() as any;
  assert.equal(response.status,value.status);assert.equal(body.errorCode,value.error.code);assert.equal(body.uncertain,value.uncertain);assert.notEqual(response.status,403);assert.doesNotMatch(body.repair,/update this target's visible settings/);
  if(value.uncertain)assert.match(body.repair,/original.*Do not repeat/);if(value.error.code==="COMPUTER_NATIVE_START_FAILED")assert.equal(body.mutationOutcome,"not_started");}
  failure=Object.assign(Error("Status lookup unavailable"),{code:"COMPUTER_RESULT_UNCERTAIN",uncertain:true});
- const read=await fetch(url,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({action:"input.status",requestId:"original-request"})});const readError=await read.json() as any;
+ const read=await fetch(url,{method:"POST",headers:{"content-type":"application/json",origin:f.base},body:JSON.stringify({action:"input.status",requestId:"original-request"})});const readError=await read.json() as any;
  assert.equal(read.status,503);assert.equal(readError.errorCode,"COMPUTER_RESULT_UNCERTAIN");assert.equal(readError.mutationOutcome,undefined);assert.notEqual(readError.uncertain,true);
 });
 
@@ -297,7 +321,7 @@ test("Core and local real computer owner return accepted same-ID receipts after 
  t.mock.method(f.registry,"computerCapabilities",()=>["input","annotation","tracking"]);
  f.config.patchComputerSettings({annotation:{dynamicEnabled:true}},f.config.readComputerSettings().revision);
  const url=`${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`;
- const invoke=async(body:any)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as any};};
+ const invoke=async(body:any)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({ intent: "Inspect the test operation", ...(body as object) })});return {status:response.status,body:await response.json() as any};};
  const begin={action:"control.begin",requestId:"accepted-control"},opened=await invoke(begin);assert.equal(opened.status,200,JSON.stringify(opened.body));
  const source={instanceId:f.registry.localInstanceId,kind:"desktop",coordinateSpace:"desktop",frameId:"source-frame",width:100,height:100,bounds:{x:0,y:0,width:100,height:100}};
  const input={action:"input.execute",requestId:"accepted-input",controlSessionId:opened.body.data.controlSessionId,actions:[{type:"text",text:"synthetic"}]};
@@ -336,7 +360,7 @@ test("computer control requires identity fields and never waits for its display 
   t.mock.method(f.registry, "computerAgentIcon", async () => "data:image/png;base64,fixture");
   const endpoint = f.base + "/api/lan-agent/instances/" + f.registry.localInstanceId + "/computer";
   const post = async (body: Record<string, unknown>, headers = {}) => {
-    const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body), signal: AbortSignal.timeout(2000) });
+    const response = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json", origin: f.base, ...headers }, body: JSON.stringify({ intent: "Verify the test control session", ...body }), signal: AbortSignal.timeout(2000) });
     return { status: response.status, body: await response.json() as any };
   };
   const begin = { action: "control.begin", requestId: "source-required" };
@@ -347,7 +371,7 @@ test("computer control requires identity fields and never waits for its display 
     assert.equal(missing.body.mutationOutcome, "not_started");
   }
   assert.equal(calls.filter(call => call.action === "control.begin").length, 0);
-  assert.equal((await post({ action: "control.status" })).status, 200);
+  assert.equal((await post({ action: "control.status" }, agentHeaders)).status, 200);
 
   const known = await post(begin, agentHeaders);
   assert.equal(known.status, 200, JSON.stringify(known.body));
@@ -393,7 +417,7 @@ test("one input.perform owns shared press, move, hold and release and replays on
  const f=await fixture(t,(id,emit,config,root)=>new ManagerLocalComputer({stateDirectory:path.join(root,"local"),instanceId:id,emit,getSettings:()=>config.readComputerSettingsRaw(),computerServiceOptions:{nativeFactory:()=>native}}));
  t.mock.method(f.registry,"computerObservationLabel",async()=>undefined);
  const url=`${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`;
- const post=async(body:unknown)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as any};};
+ const post=async(body:unknown)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({ intent: "Inspect the test operation", ...(body as object) })});return {status:response.status,body:await response.json() as any};};
  const source={frameId:"observed-frame",imageItemId:"shown-image",imageView:{width:640,height:360}};
  const input={action:"input.perform",requestId:"shared-held-batch",source,captureAfter:true,actions:[
    {type:"press",x:100,y:100},{type:"move",x:130,y:100,durationMs:50},{type:"wait",durationMs:90},{type:"release"},
@@ -431,7 +455,7 @@ test("malformed Manager settings leave accepted status/end/clear/upload metadata
  const native=Object.assign(new EventEmitter(),{request:async(action:string)=>({state:action.endsWith("end")?"ended":"visible"}),close:async()=>{}});
  const f=await fixture(t,(id,emit,config,root)=>new ManagerLocalComputer({stateDirectory:path.join(root,"local"),instanceId:id,emit,getSettings:()=>checkedSettings(config.readComputerSettings()),computerServiceOptions:{nativeFactory:()=>native}}));
  t.mock.method(f.registry,"computerCapabilities",()=>["files","input","annotation"]);
- const post=async(body:any)=>{const response=await fetch(`${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify(body)});return{response,body:await response.json() as any};};
+ const post=async(body:any)=>{const response=await fetch(`${f.base}/api/lan-agent/instances/${f.registry.localInstanceId}/computer`,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({ intent: "Inspect the test operation", ...(body as object) })});return{response,body:await response.json() as any};};
  const started=await post({action:"control.begin",requestId:"before-invalid-settings"});assert.equal(started.response.status,200);const controlSessionId=started.body.data.controlSessionId;
  await post({action:"annotation.show",requestId:"before-invalid-layer",layerId:"before-invalid-layer",source:{instanceId:f.registry.localInstanceId,kind:"desktop",coordinateSpace:"desktop"},objects:[]});
  const raw=Buffer.from('{"computerSettings":');fs.mkdirSync(path.dirname(f.config.managerConfigPath),{recursive:true});fs.writeFileSync(f.config.managerConfigPath,raw);assert.throws(()=>f.config.readComputerSettings(true));
@@ -468,7 +492,7 @@ test("an unavailable capability catalog does not preempt the actual owner or ori
  const f=await fixture(t,(instanceId,emit,config,root)=>new ManagerLocalComputer({instanceId,emit,stateDirectory:path.join(root,"local-computer"),getSettings:()=>config.readComputerSettingsRaw(),computerServiceOptions:{nativeFactory:()=>Object.assign(new EventEmitter(),{async request(action:string){nativeCalls.push(action);return action==="capabilities"?{protocolVersion:2}:action==="control.begin"?{visible:true,hotkey:{registered:false}}:{state:"completed",releaseState:"released"};},async close(){}})}}));
  t.mock.method(f.registry,"computerCapabilities",()=>[]);
  const url=f.base+`/api/lan-agent/instances/${f.registry.localInstanceId}/computer`;
- const post=async(body:Record<string,unknown>)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify(body)});return {status:response.status,body:await response.json() as {data?:Record<string,unknown>;errorCode?:string}};};
+ const post=async(body:Record<string,unknown>)=>{const response=await fetch(url,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({ intent: "Inspect the test operation", ...(body as object) })});return {status:response.status,body:await response.json() as {data?:Record<string,unknown>;errorCode?:string}};};
  const request={action:"control.begin",requestId:"accepted-with-unavailable-discovery"};
  const first=await post(request);assert.equal(first.status,200,JSON.stringify(first.body));assert.equal(first.body.data?.state,"active");
  const snapshot=f.config.readComputerSettings();f.config.patchComputerSettings({features:{input:false}},snapshot.revision);
@@ -498,14 +522,14 @@ test("candidate B input contract reaches the actual target with a new backend wh
  const enabled=await fetch(f.base+f.settingsPath,{method:"PATCH",headers:{"content-type":"application/json","if-match":etag},body:JSON.stringify({annotation:{dynamicEnabled:true}})});assert.equal(enabled.status,200,await enabled.clone().text());
  const endpoint=f.base+"/api/lan-agent/instances/"+f.registry.localInstanceId+"/computer";
  const request={action:"annotation.track.start",requestId:"api-definition-request",layerId:"api-definition-layer",taskId:"api-definition-fixture-task",backend:"fixture-backend",source:{frameId:"fixture-frame",instanceId:f.registry.localInstanceId,kind:"desktop",coordinateSpace:"capture",width:100,height:100,bounds:{x:0,y:0,width:100,height:100}},targets:[{id:"moving",bounds:{x:1,y:1,width:20,height:20}}]};
- const rejected=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(request)});assert.equal(rejected.status,400);assert.equal(native.calls.filter(row=>row.action==="annotation.track.start").length,0);
+ const rejected=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({...request,intent:"Check tracking with the selected backend"})});assert.equal(rejected.status,400);assert.equal(native.calls.filter(row=>row.action==="annotation.track.start").length,0);
  selected=b;await f.replaceComputerDefinition(b);
  const describe=await fetch(f.base+"/api/agent/operations/"+encodeURIComponent("manager.lan-agent.computer.execute")+"?view=input");assert.equal(describe.status,200);assert.match(JSON.stringify(await describe.json()),/fixture-backend/);
- const reply=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(request)});
+ const reply=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({...request,intent:"Check tracking with the selected backend"})});
  assert.equal(reply.status,200,await reply.clone().text());
  assert.equal(native.calls.find(row=>row.action==="annotation.track.start")?.body.backend,"fixture-backend");
  assert.equal((BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION.defaults.annotation.backend),"kcf");
  assert.equal(BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION.data.schema===b.data.schema,false);
- const again=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(request)});assert.equal(again.status,200);
+ const again=await fetch(endpoint,{method:"POST",headers:{"content-type":"application/json",...agentHeaders},body:JSON.stringify({...request,intent:"Check tracking with the selected backend"})});assert.equal(again.status,200);
  assert.equal(native.calls.filter(row=>row.action==="annotation.track.start").length,1);
 });

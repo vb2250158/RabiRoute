@@ -26,10 +26,32 @@ function hasNoEmittedRuntime(source, filename, options, host) {
       && statement.exportClause.elements.length === 0);
 }
 
-export async function prepareAutomaticCodeUpdate({ sourceRoot, packageRoot }) {
+async function unreviewedStartupFiles(packageRoot, inputHashes, files, startupReviewFiles) {
+  const remaining = [];
+  for (const filename of startupReviewFiles) {
+    const bytes = files.get(filename);
+    const expected = inputHashes[filename];
+    if (bytes && hash(bytes) === expected) continue;
+    if (["package.json", "package-lock.json", "tsconfig.json"].includes(filename)
+      && !await automaticConfigurationChangeReason(packageRoot, filename, expected, bytes)) continue;
+    remaining.push(filename);
+  }
+  return remaining;
+}
+
+export async function prepareAutomaticCodeUpdate({ sourceRoot, packageRoot, startupReviewFiles = [] }) {
   const catalog = JSON.parse(await fs.readFile(path.join(packageRoot, "dist/automatic-code/catalog.json"), "utf8"));
   if (!catalog.inputHashes) throw new Error("The installed compiler baseline has no frozen input inventory; install a baseline with inventory support.");
+  if (startupReviewFiles.length) {
+    const review = await captureAutomaticInputs(sourceRoot, startupReviewFiles);
+    const files = await unreviewedStartupFiles(packageRoot, catalog.inputHashes, review.files, startupReviewFiles);
+    if (files.length) return { state: "requires_review", reasons: [{ reason: "Startup inputs still differ from the installed baseline.", files }] };
+  }
   const input = await captureAutomaticInputs(sourceRoot, ["src", "package.json", "package-lock.json", "tsconfig.json"]);
+  if (startupReviewFiles.length) {
+    const files = await unreviewedStartupFiles(packageRoot, catalog.inputHashes, input.files, startupReviewFiles);
+    if (files.length) return { state: "requires_review", reasons: [{ reason: "Startup inputs changed while preparing the candidate.", files }] };
+  }
   const changes = [];
   const addedSources = [];
   const reasons = [];
@@ -107,7 +129,8 @@ export async function prepareAutomaticCodeUpdate({ sourceRoot, packageRoot }) {
   }
   if (!await automaticInputsUnchanged(sourceRoot, input)) return { state: "superseded", reasons: [] };
   if (reasons.length) return { state: "requires_switch", reasons };
-  return { state: "prepared", definitions, digest: hash(JSON.stringify(definitions)), inputDigest: input.digest, changedFiles: changes.map(change => change.entry.sourcePath) };
+  return { state: "prepared", definitions, digest: hash(JSON.stringify(definitions)), inputDigest: input.digest,
+    startupReviewComplete: startupReviewFiles.length > 0, changedFiles: changes.map(change => change.entry.sourcePath) };
 }
 
 export async function prepareAutomaticUpdate(options) {

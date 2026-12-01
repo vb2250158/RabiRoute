@@ -56,21 +56,23 @@ test("identity draft never echoes stored tokens; blank token preserves server cr
 });
 test("the model service switch and scope use the same RabiLink settings draft", () => {
   const settings = source("components/RabiLinkSettings.vue");
-  assert.match(settings, /v-show="section === 'models'"[\s\S]*v-model="draft\.provideModelServices"[\s\S]*<ModelServiceScope v-model="draft\.modelScope"/);
+  assert.match(settings, /v-show="section === 'models'"[\s\S]*v-model="draft\.provideModelServices"[\s\S]*<ModelServiceScope[^>]*v-model="draft\.modelOverrides"/);
+  assert.match(settings, /v-model:category-scope="draft\.modelCategoryScope"/);
   assert.doesNotMatch(source("pages/ModelServicesPage.vue"), /ModelServiceScope|value="scope"/);
 
   const meta: MetaPayload = {
     version: "test", githubUrl: "", managerPort: 0, rabiName: "Example PC",
-    rabiLinkRelay: { provideModelServices: true, modelScope: { tts: false } }
+    rabiLinkRelay: { provideModelServices: true, modelScope: { tts: false }, modelOverrides: { "video:existing": false } }
   };
   const baseline = rabiLinkDraftFromMeta(meta);
   const draft = rabiLinkDraftFromMeta(meta);
   assert.deepEqual(draft.modelScope, { tts: false, asr: true, workbench: true });
   assert.equal("modelScope" in rabiLinkIdentityPatch(draft, baseline).rabiLinkRelay, false);
   draft.provideModelServices = false;
-  draft.modelScope.asr = false;
+  draft.modelOverrides["tts:tts-qwen3-0.6b"] = true;
+  draft.modelCategoryScope.tts = false;
   assert.deepEqual(JSON.parse(JSON.stringify(rabiLinkIdentityPatch(draft, baseline))), {
-    rabiLinkRelay: { provideModelServices: false, modelScope: { asr: false } }
+    rabiLinkRelay: { provideModelServices: false, modelOverrides: { "tts:tts-qwen3-0.6b": true }, modelCategoryScope: { tts: false } }
   });
   assert.deepEqual(baseline.modelScope, { tts: false, asr: true, workbench: true });
 });
@@ -99,7 +101,7 @@ test("Settings retires identity editing; RabiLink has one persistent draft and l
   assert.doesNotMatch(source("pages/SettingsPage.vue"), /api\/rabi\/identity|saveRabiIdentity|rabiLinkRelayAppToken|RabiRoute GUID/);
   const page = source("pages/RabiLinkPage.vue");
   assert.equal((page.match(/<RabiLinkSettings\b/g) || []).length, 1);
-  assert.match(page, /<RabiLinkSettings v-show=/);
+  assert.match(page, /<RabiLinkSettings v-if="!deviceLink" v-show=/);
   assert.match(page, /<LanAgentsPage v-if="tab === 'agents'"/);
   assert.match(source("components/RabiLinkSettings.vue"), /registerPageSaveAction/);
   assert.doesNotMatch(source("components/RabiLinkSettings.vue"), /onBeforeRouteLeave/);
@@ -124,10 +126,20 @@ test("device control lists computers and phones in one list without a second tab
   assert.match(page, /<ComputerControlPage[^>]*:phones="phones"/);
   assert.match(page, /phoneId: device\.id/);
   const control = source("computer/ComputerControlPage.vue");
-  assert.match(control, /t\('设备控制'\)/);
+  assert.match(control, /t\('设备列表'\)/);
   assert.match(control, /<RabiPhoneControlRow\b/);
   assert.doesNotMatch(control, /selectControl|deviceType/);
   const row = source("computer/RabiPhoneControlRow.vue");
   assert.match(row, /deviceSystemIcon\(/);
   assert.match(source("computer/ComputerControlRow.vue"), /deviceSystemIcon\(/);
+});
+
+test("device connections separates control and history from connection settings", () => {
+  const page = source("pages/RabiLinkPage.vue");
+  const group = page.match(/<template v-if="deviceLink">([\s\S]*?)<\/template>/)?.[1] ?? "";
+  assert.deepEqual([...group.matchAll(/<v-tab value="([^"]+)"/g)].map(match => match[1]), ["computer", "history"]);
+  assert.match(page, /<DeviceControlHistory v-if="tab === 'history'"/);
+  assert.match(page, /path: '\/device-link', query: \{ tab: 'computer'/);
+  const router = fs.readFileSync(new URL("../src/router.ts", import.meta.url), "utf8");
+  assert.match(router, /to.path === "\/rabilink" && to.query.tab === "computer"/);
 });

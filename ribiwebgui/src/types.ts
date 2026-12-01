@@ -251,6 +251,8 @@ export type MetaPayload = {
     speechServiceMode?: "managed" | "configured";
     provideModelServices?: boolean;
     modelScope?: Partial<Record<"tts" | "asr" | "workbench", boolean>>;
+    modelOverrides?: Record<string, boolean>;
+    modelCategoryScope?: import("@shared/rabiLinkModelServices").RabiLinkModelCategoryScope;
   };
   rabiLinkRelayRuntime?: {
     state?: "disabled" | "incomplete" | "connecting" | "online" | "error";

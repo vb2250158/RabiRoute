@@ -34,7 +34,13 @@ If the first command after keyword wake falls back to local transcription on the
 
 The slim export below includes handset keyword detection. For direct Gradle builds, supply `-PmobileWakeAar` and `-PmobileWakeModelDir` together. Gradle verifies the runtime, weights, and token-table hashes. Builds that omit both properties support manual live voice and wake-word detection through transcription on a ready paired PC. [Official Android runtime](https://github.com/k2-fsa/sherpa-onnx/releases/tag/v2.0.2) · [Bilingual keyword model](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/)
 
-For emulator acceptance, assemble :app:assembleDebug and :app:assembleDebugAndroidTest with -PmobileSlim -PmobileAssistantAcceptance -PmobileTestRunner=com.rabi.link.test.MobileAssistantInstrumentation. Install both APKs on the test emulator and run adb shell am instrument -w com.rabi.link.assistantacceptance.test/com.rabi.link.test.MobileAssistantInstrumentation. The instrumented test uses Android’s actual permission, browser capture and playback with a generated input and fixture recognition, model and synthesis responses.
+For emulator acceptance, assemble `:app:assembleDebug` and `:app:assembleDebugAndroidTest` with `-PmobileSlim -PmobileTestRunner=com.rabi.link.test.MobileAssistantInstrumentation`. Install both APKs on the test emulator and run `adb shell am instrument -w com.rabi.link.test/com.rabi.link.test.MobileAssistantInstrumentation`. The instrumented test uses Android’s actual permission, browser capture and playback with a generated input and fixture recognition, model and synthesis responses. If isolation is required, follow the [phone test packages](#phone-test-packages) procedure.
+
+### Phone test packages
+
+- Use `com.rabi.link` for routine acceptance on an emulator or a dedicated test device. On a personal phone, install in place only within the authorized scope, with a compatible signature and version, to preserve app data. Use an emulator or a test device if the signatures differ or the test requires clearing data.
+- For hardware acceptance that requires installing apps side by side, reuse an existing isolated package. `-PvideoAcceptance` builds `com.rabi.link.videoacceptance` with the label `Rabi 视频测试` (Rabi video test). `-PmobileAssistantAcceptance` builds `com.rabi.link.assistantacceptance` with the label `Rabi 语音助手测试` (Rabi voice assistant test). Use one isolation flag per build. The instrumentation package ID adds `.test` to the corresponding app ID.
+- Record the target device, existing package IDs, and the packages installed for this run. After a pass, failure, or cancellation, collect the evidence, uninstall the isolated and instrumentation packages installed temporarily for the run, and verify with `adb shell pm list packages`. If the device is offline, record cleanup as pending. Confirm the scope with the user before cleaning up pre-existing packages and their data.
 
 ## Recording and devices
 

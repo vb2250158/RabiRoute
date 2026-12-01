@@ -54,9 +54,11 @@ function createCallHistoryRoutes(owner) {
   const ok = data => ({ status: 200, headers: { "cache-control": "private, no-store" }, body: { code: 0, data } });
   const list = define("list", "GET", "", "查询 Agent 调用记录，按来源、会话、状态、接口和时间筛选。", {
     query: object({ limit: { anyOf: [{ type: "integer", minimum: 1, maximum: 200 }, { type: "string", pattern: "^[0-9]+$" }] }, cursor: string, source: string, status: string, sessionId: string, query: string, from: string, to: string,
-      deviceControl: { const: "1" }, match: { enum: ["any", "all"] } })
+      deviceControl: { const: "1" }, action: { type: "string", minLength: 1, maxLength: 80 }, match: { enum: ["any", "all"] },
+      controller: { type: "string", maxLength: 520, pattern: "^(device:.+/)?(agent|source):.+" },
+      targetKey: { type: "string", maxLength: 272, pattern: "^(computer|phone|android-display):.+" } })
   }, async input => ok(await owner.list(input.query)));
-  const searchable = { scope: "device-control", legend: "设备操控调用，按操作、设备、请求或录像 ID 查询 / recorded device control calls", kinds: ["device_control"] };
+  const searchable = { scope: "device-control", legend: "设备操控调用，按意图、操作、设备、请求或录像 ID 查询 / recorded device control calls", kinds: ["device_control"] };
   list.contract.searchable = searchable;
   list.searchLanes = () => [{
     key: "device-control-calls", source: searchable.scope, agent: null,
@@ -72,10 +74,10 @@ function createCallHistoryRoutes(owner) {
         const detailUrl = "/api/diagnostics/calls/" + encodeURIComponent(call.callId);
         const label = "设备操控";
         return { source: searchable.scope, kind: "device_control", agent: null, label,
-          excerpt: [call.summary, call.status].filter(Boolean).join(" · "),
+          excerpt: [call.intent, call.summary, call.status].filter(Boolean).join(" · "),
           origin: { recordId: call.callId }, detailUrl,
           handle: { detailUrl, operationId: "manager.calls.read", relatedOperations: ["manager.device-control.execute"] },
-          searchText: [label, "电脑操控 设备控制 电脑控制 device-control", call.operationId, call.pathname, call.toolName, call.summary, call.callId, call.requestId, call.status].filter(Boolean).join(" "),
+          searchText: [label, "电脑操控 设备控制 电脑控制 device-control", call.operationId, call.pathname, call.toolName, call.intent, call.targetKey, call.summary, call.callId, call.requestId, call.status].filter(Boolean).join(" "),
           evidence: { observedAt: call.startedAt, state: "confirmed", evidenceRefs: [detailUrl] } };
       });
       const complete = !page.nextCursor && !page.recording.lastError && !page.recording.dropped && page.recording.enabled;

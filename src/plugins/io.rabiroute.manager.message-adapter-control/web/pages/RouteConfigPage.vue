@@ -20,6 +20,7 @@ import { routeAgentOperationGuard } from "../../../../../ribiwebgui/src/routeAge
 import { agentInstanceDisplayName, type AgentInstance } from "@shared/agentInstance";
 import type { AgentTargetSession, RemoteAgentTarget } from "@shared/routeAgentTargets";
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
+import { pageRefreshEvent } from "../../../../../ribiwebgui/src/pageRefreshEvent";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
 import type { MessageAdapterType, MessageEndpointType, AgentAdapterType, AgentDeliveryTestResult, AgentMaturity, AgentScanResult, GatewayDefinition, MessageAdapterScanResult } from "../../../../../ribiwebgui/src/types";
@@ -176,8 +177,6 @@ async function refreshLanAgentNodes(): Promise<void> {
   }
 }
 
-function refreshAgentScan(type: AgentAdapterType): void { void runAgentTypeScan(type); }
-
 function scanAgentsOnEntry(): void { agentScanner.enter(); }
 
 let connectionEvents: EventSource | undefined;
@@ -207,6 +206,7 @@ function onGatewayConnectionChanged(event: MessageEvent<string>): void {
 
 onMounted(() => {
   scanAgentsOnEntry();
+  window.addEventListener(pageRefreshEvent, runAgentScan);
   void refreshLanAgentNodes();
   connectionEvents = managerEventSource("/api/events");
   connectionEvents.addEventListener("ready", requestConnectionRefresh);
@@ -216,6 +216,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener(pageRefreshEvent, runAgentScan);
   document.removeEventListener("visibilitychange", requestConnectionRefresh);
   connectionEvents?.close();
   connectionEvents = undefined;
@@ -1286,9 +1287,6 @@ watch(() => gateway.value?.id, () => {
                       <v-chip size="small" :color="agentConnectionColor(agent.type)" variant="tonal">
                         {{ agentConnectionLabel(agent.type) }}
                       </v-chip>
-                      <v-btn size="small" variant="text" prepend-icon="mdi-refresh" :loading="agentScanLoading[agent.type]" @click="refreshAgentScan(agent.type)">
-                        重新扫描
-                      </v-btn>
                     </div>
                   </div>
                   <v-alert v-if="agentScanErrors[agent.type]" type="warning" variant="tonal" density="compact">{{ agentScanErrors[agent.type] }}</v-alert>

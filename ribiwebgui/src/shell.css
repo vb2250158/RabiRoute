@@ -116,6 +116,15 @@
   transition: color var(--rr-duration-fast) var(--rr-ease-out), transform var(--rr-duration-base) var(--rr-ease-out);
 }
 
+.sidebar-link[href$="#/device-link"] .v-icon::before {
+  content: "";
+  width: 22px;
+  height: 22px;
+  flex: none;
+  background-color: currentColor;
+  mask: url("./device-control-icon.svg") center / contain no-repeat;
+}
+
 .sidebar-link::before {
   content: "";
   position: absolute;

@@ -26,6 +26,8 @@ export function rabiLinkDraftFromMeta(meta: MetaPayload) {
     enabled: relay?.enabled === true,
     provideModelServices: relay?.provideModelServices !== false,
     modelScope: rabiLinkModelScope(relay?.modelScope),
+    modelOverrides: { ...relay?.modelOverrides },
+    modelCategoryScope: { ...relay?.modelCategoryScope },
     url: relay?.url || "",
     token: "",
     deviceId: relay?.deviceId || meta.computerName || "",
@@ -39,6 +41,9 @@ export function rabiLinkDraftFromMeta(meta: MetaPayload) {
 export function rabiLinkIdentityPatch(draft: RabiLinkDraft, baseline?: RabiLinkDraft) {
   const { rabiName, maxFileMiB, token, ...relay } = draft;
   const changedServices = rabiLinkModelServices.filter(id => relay.modelScope[id] !== baseline?.modelScope[id]);
+  const changedModels = Object.entries(relay.modelOverrides).filter(([id, enabled]) => enabled !== baseline?.modelOverrides[id]);
+  const changedCategories = Object.entries(relay.modelCategoryScope).filter(([id, enabled]) =>
+    enabled !== baseline?.modelCategoryScope[id as keyof typeof relay.modelCategoryScope]);
   return {
     rabiName: baseline?.rabiName === rabiName ? undefined : rabiName,
     agentUploads: baseline?.maxFileMiB === maxFileMiB ? undefined : { maxFileMiB: Number(maxFileMiB) },
@@ -48,6 +53,8 @@ export function rabiLinkIdentityPatch(draft: RabiLinkDraft, baseline?: RabiLinkD
       deviceId: baseline?.deviceId === relay.deviceId ? undefined : relay.deviceId,
       provideModelServices: baseline?.provideModelServices === relay.provideModelServices ? undefined : relay.provideModelServices,
       ...(changedServices.length ? { modelScope: Object.fromEntries(changedServices.map(id => [id, relay.modelScope[id]])) } : {}),
+      ...(changedModels.length ? { modelOverrides: Object.fromEntries(changedModels) } : {}),
+      ...(changedCategories.length ? { modelCategoryScope: Object.fromEntries(changedCategories) } : {}),
       claimWaitMs: baseline?.claimWaitMs === relay.claimWaitMs ? undefined : Number(relay.claimWaitMs),
       replyIdleTimeoutMs: baseline?.replyIdleTimeoutMs === relay.replyIdleTimeoutMs ? undefined : Number(relay.replyIdleTimeoutMs),
       speechServiceUrl: baseline?.speechServiceUrl === relay.speechServiceUrl ? undefined : relay.speechServiceUrl,

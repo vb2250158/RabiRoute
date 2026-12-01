@@ -4,7 +4,7 @@ import type { createVideoRuntime, VideoRequestAccess } from "./videoRuntime.js";
 import { ApiContractError } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { ApiHttpProxyDefinition, ApiOperationContract, ApiOperationDefinition, ApiOperationInput, ApiOperationResult, ApiOperationStream, ApiSchema, ApiMethod } from "@rabiroute/host-api/manager/apiOperationContract";
 
-type Admission = Readonly<{ access: VideoRequestAccess; deviceId: string }>;
+type Admission = Readonly<{ access: VideoRequestAccess; deviceId: string; modelAllowed(id: string): boolean }>;
 export type VideoNativeJob = { id: string; model: string; status: string; computeOnly?: boolean; [field: string]: unknown };
 export type VideoNativeService = {
   jobs: Map<string, VideoNativeJob>;
@@ -30,9 +30,10 @@ export type VideoOperationsOwner = {
   result(saved: Admission, method: string, operation: () => unknown | Promise<unknown>, status?: number, headers?: Readonly<Record<string, string>>): Promise<ApiOperationResult>;
   error(cause: unknown, access?: VideoRequestAccess, method?: string): ApiOperationResult;
   readModelBody(request: IncomingMessage, access: VideoRequestAccess): Promise<unknown>;
-  computeStatus(): unknown;
+  computeStatus(allowed: Admission["modelAllowed"]): unknown;
+  filterModels(snapshot: unknown, allowed: Admission["modelAllowed"]): unknown;
   startLocal(access: VideoRequestAccess): Promise<unknown>;
-  submit(input: unknown, key: string | string[] | undefined, access: VideoRequestAccess, options: { deviceId?: string; computeOnly?: boolean }): Promise<unknown>;
+  submit(input: unknown, key: string | string[] | undefined, access: VideoRequestAccess, options: { deviceId?: string; computeOnly?: boolean; modelAllowed?: Admission["modelAllowed"] }): Promise<unknown>;
   installRuntime(access: VideoRequestAccess): Promise<unknown>;
   remoteModel(saved: Admission, path: string, method: string, body: unknown, signal?: AbortSignal): Promise<unknown>;
   unmatchedModel(): never;
@@ -240,15 +241,15 @@ export function createVideoOperations(context: VideoOperationsContext) {
   add("workbench.run-logs", "GET", "/v2/runs/:mediaId/logs", input => runs.logs(input.path.mediaId,Number(input.url.searchParams.get("after")||0),Number(input.url.searchParams.get("limit")||100)), {noStore:true});
   add("workbench.run-cancel", "POST", "/v2/runs/:mediaId/cancel", (input,saved) => runs.cancel(input.path.mediaId,saved.access), {noStore:true});
   add("workbench.run-human", "POST", "/v2/runs/:mediaId/complete", (input,saved) => runs.completeHuman(input.path.mediaId,input.body,saved.access), workbenchBody);
-  add("compute.status", "GET", "/compute/status", () => owner.computeStatus(), { compute: true });
-  add("compute.runtime-start", "POST", "/compute/runtime/start", async (_, saved) => { await owner.startLocal(saved.access); return owner.computeStatus(); }, { compute: true });
-  add("compute.runtime-stop", "POST", "/compute/runtime/stop", async (_, saved) => { await service.stop(saved.access); return owner.computeStatus(); }, { compute: true });
+  add("compute.status", "GET", "/compute/status", (_, saved) => owner.computeStatus(saved.modelAllowed), { compute: true });
+  add("compute.runtime-start", "POST", "/compute/runtime/start", async (_, saved) => { await owner.startLocal(saved.access); return owner.computeStatus(saved.modelAllowed); }, { compute: true });
+  add("compute.runtime-stop", "POST", "/compute/runtime/stop", async (_, saved) => { await service.stop(saved.access); return owner.computeStatus(saved.modelAllowed); }, { compute: true });
   add("compute.asset-remove", "DELETE", "/compute/assets/:mediaId", (input, saved) => owner.removeComputeAsset(input.path.mediaId, saved.access), { compute: true });
-  add("compute.job-submit", "POST", "/compute/jobs", (input, saved) => owner.submit(input.body, input.request.headers["idempotency-key"], saved.access, { computeOnly: true }), { body: json(25 * 1024 ** 2, contracts.requests.command), status: 202, compute: true });
+  add("compute.job-submit", "POST", "/compute/jobs", (input, saved) => owner.submit(input.body, input.request.headers["idempotency-key"], saved.access, { computeOnly: true, modelAllowed: saved.modelAllowed }), { body: json(25 * 1024 ** 2, contracts.requests.command), status: 202, compute: true });
   add("compute.job-read", "GET", "/compute/jobs/:mediaId", (input) => service.view(owner.job(input.path.mediaId, true)), { compute: true });
   add("compute.job-remove", "DELETE", "/compute/jobs/:mediaId", (input, saved) => { owner.job(input.path.mediaId, true); return service.removeCompute(input.path.mediaId, saved.access); }, { compute: true });
   const model = (name: string, method: ApiMethod, suffix: string, local: (input: ApiOperationInput, saved: Admission) => unknown, body?: Options["body"]) => add(name, method, suffix, (input, saved) => saved.deviceId ? owner.remoteModel(saved, input.url.pathname.slice(root.length), method, ["POST", "PATCH"].includes(method) ? input.body : undefined, input.signal) : local(input, saved), { model: true, ...(body ? { body } : {}) });
-  model("models.read", "GET", "/models", (_, saved) => models.snapshot(saved.access));
+  model("models.read", "GET", "/models", async (_, saved) => owner.filterModels(await models.snapshot(saved.access), saved.modelAllowed));
   model("models.initialization", "GET", "/models/initialization", (_, saved) => models.downloadPlan(undefined, saved.access));
   model("models.initialize", "POST", "/models/initialize", (input, saved) => service.exclusive(() => models.initializeModels(input.body, saved.access), saved.access), json(4096, contracts.requests.initialization));
   model("models.settings-read", "GET", "/models/settings", () => models.directories());
@@ -256,7 +257,7 @@ export function createVideoOperations(context: VideoOperationsContext) {
   add("status", "GET", "/status", (_, saved) => service.snapshotFor(saved.deviceId, saved.access));
   add("runtime.start", "POST", "/runtime/start", (_, saved) => saved.deviceId ? service.startRemote(saved.deviceId, saved.access) : owner.startLocal(saved.access));
   add("runtime.stop", "POST", "/runtime/stop", async (_, saved) => { if (!saved.deviceId) return service.stop(saved.access); await service.remote.json(saved.deviceId, "/compute/runtime/stop", { method: "POST" }, saved.access); return service.snapshotFor(saved.deviceId, saved.access); });
-  add("jobs.submit", "POST", "/jobs", (input, saved) => owner.submit(input.body, input.request.headers["idempotency-key"], saved.access, { deviceId: saved.deviceId }), { status: 202, body: json(25 * 1024 ** 2, contracts.requests.command) });
+  add("jobs.submit", "POST", "/jobs", (input, saved) => owner.submit(input.body, input.request.headers["idempotency-key"], saved.access, { deviceId: saved.deviceId, ...(saved.deviceId ? {} : { modelAllowed: saved.modelAllowed }) }), { status: 202, body: json(25 * 1024 ** 2, contracts.requests.command) });
   add("jobs.list", "GET", "/jobs", () => ({ jobs: service.snapshot().jobs }));
   add("job.read", "GET", "/jobs/:mediaId", input => service.view(owner.job(input.path.mediaId)));
   add("job.cancel", "POST", "/jobs/:mediaId/cancel", (input, saved) => { owner.job(input.path.mediaId); return service.cancel(input.path.mediaId, saved.access); });

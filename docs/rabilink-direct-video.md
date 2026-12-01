@@ -46,6 +46,8 @@ SDK 请求为 15 fps、2 Mbit/s。发送缓冲最多 1 MiB，超限立即结束�
 
 代码验证：`node --import tsx --test src/plugins/io.rabiroute.manager.rabilink-relay/src/manager/rabiDirectVideo.test.ts`，并运行 `src/manager/rabiLinkRelayRuntime.test.ts` 与 `scripts/rabilink-relay-speech-messages.test.mjs`。覆盖直连字节完整性、会话释放、重复会话拒绝、信令限界、认证以及拒绝 TURN 配置。
 
-隔离手机测试使用 `-PmobileSlim -PvideoAcceptance` 构建 `:app:assembleDebug` 和 `:app:assembleDebugAndroidTest`，生成独立的 `com.rabi.link.videoacceptance` 包，不覆盖用户应用。启动 `node --import tsx scripts/test-rabi-direct-video-receiver.ts`，从它的 READY 输出读取实际端口，再用 `adb reverse` 只转发此 TCP 协商端口。通过 instrumentation 参数 `signalPort` 指定该端口；`camera=false` 测试合成数据，`camera=true` 进行约 40 秒摄像头测试。二者必须分开记录。ICE 视频数据仍走网络，不走这条 USB TCP 转发。
+在测试机上用 `-PmobileSlim -ProkidVideo` 构建 `:app:assembleDebug` 和 `:app:assembleDebugAndroidTest`，沿用 `com.rabi.link`。确需并装时改用 `-PmobileSlim -PvideoAcceptance`，测试结束后卸载隔离包并回读。[手机测试包规范](../apps/rabi-mobile-android/README.md#手机测试包)
+
+启动 `node --import tsx scripts/test-rabi-direct-video-receiver.ts`，从 READY 输出读取实际端口，再用 `adb reverse` 只转发此 TCP 协商端口。通过 instrumentation 参数 `signalPort` 指定该端口。`camera=false` 测试合成数据，`camera=true` 进行约 40 秒摄像头测试。分开记录两项结果。ICE 视频数据走网络。
 
 完成真机验收需同时有摄像头回调、电脑持续接收、实际 H.264 解码、停止后摄像头释放，以及局域网和移动网络各自的证据。当前仅完成手机到电脑的数据通道验证。

@@ -19,6 +19,8 @@ Stopping the Web marker watcher closes event admission and timers, cancels its u
 
 The automatic source owner checks its stop fence after asynchronous startup reads and publication readiness. If shutdown wins that race, startup cannot acquire a new source watcher after the owner has stopped.
 
+Existing source differences at startup return `requires_review`. Later saves recheck those files in the compiler Worker. Existing changes remain held for review. When files return to the installed baseline, or package and compiler configuration is proven execution-equivalent, the Worker rechecks the frozen inputs and resumes preparation. Restoring identical inputs requires neither a publication nor a Manager restart.
+
 - Installing this capability for the first time, or changing the hot-patch runtime itself, still requires a Host-managed version switch. Subsequent compatible source and resource edits in the catalog publish automatically without a restart for every edit.
 - Developer Channel fully replaces packaged documentation, plugins, Skills, and source patch catalogs; removed files must not reappear from the old package. Build and acceptance must use the same frozen source, not another task's changing `dist/`.
 - After installation, rediscover the Host address, match the generation/instance in `/meta`, and verify `/api/source-patches`, watcher state, and the actual asset hashes referenced by the WebGUI root HTML.
@@ -76,7 +78,7 @@ Named functions and ordinary class methods support synchronous and asynchronous 
 
 ## Trust and lifecycle
 
-`src/plugin-kernel/hotPatchProcess.ts` provides an isolated child-process execution unit with bounded request and mutation queues. Applying or rolling back a patch preserves the PID and module state. A synchronous infinite loop blocks only its execution unit; a timeout terminates that unit without replaying accepted calls. Default shutdown closes admission and drains accepted calls and queued mutations. Forced shutdown cannot establish business outcomes; callers must retain uncertain results. This is not a security sandbox. The read-only plugin catalog presentation route is connected; business writes are not.
+`src/plugin-kernel/hotPatchProcess.ts` provides an isolated child-process execution unit with bounded request and mutation queues. Applying or rolling back a patch preserves the PID and module state. A synchronous infinite loop blocks only its execution unit. The process owner terminates a failed worker and keeps prior requests under their original execution. Default shutdown closes admission and drains accepted calls and queued mutations. Forced shutdown cannot establish business outcomes; callers must retain uncertain results. This is not a security sandbox. The read-only plugin catalog presentation route is connected; business writes are not.
 
 Compiled output is executable local code, not sandboxed data. `node:vm` creates implementation functions without providing a security boundary. Only trusted developers may create candidates for the managed publishing flow. Never pass untrusted HTTP bodies into compilation or installation. The publishing API accepts neither source code nor paths: only hashes already placed in the managed directory, with local Host authority.
 
@@ -99,6 +101,12 @@ Documentation-only publication keeps the current `candidateSha256` and supplies 
 Publication persists the module admission latch before the operation journal and executes only after both succeed. Preparation failure returns `not_started` when its failure receipt can be saved. If the latch persists but neither the journal nor failure receipt can be saved, restarting still blocks further publication for that module. The missing operation returns 404; recovery neither removes the latch automatically nor invents a successful receipt. Reconciliation waits for the same module's startup recovery reader, without making health or unrelated modules wait for reconciliation.
 
 Host source now accepts `--command source-patch` and `--command source-patch-reconcile`, together with `--application-generation-id <freshly discovered generation>` and `--source-patch-request <absolute JSON file path>`. The file contains the publication or reconciliation fields described above and is limited to 16 KiB. Host forwards the unchanged payload using its private authority to the published Manager without starting another Host or restarting the application. At most four forwards run concurrently without blocking the main Host command loop. Timeouts, oversized responses, and identity mismatches remain unconfirmed without replay. CLI `ok` means a valid response arrived, not that the operation committed; inspect its `state` and `commitState`. Never extract or copy the real Host token. Isolated transport tests pass; installed-runtime acceptance remains outstanding.
+
+### Plugin catalog worker recovery
+
+When a read-only catalog request reaches its deadline, the Manager ends that wait and probes the same worker once with a bounded deadline. A responsive worker stays in service. After confirming the old process exited, the Manager starts the last confirmed catalog candidate and contract, then checks the current plugin generation before adopting the replacement. Only one catalog replacement starts at a time, with backoff after failed attempts. This recovery applies to the catalog, which has no runtime state dependencies.
+
+Recovery assigns a higher source revision within the same Manager so stale publication requests fail their revision check. An unconfirmed publication still requires reconciliation under its original receipt. Recovery keeps prior requests under their original execution. A successful probe or replacement emits a catalog refresh event so the WebGUI can resume a page that is still waiting. The `source_patch_worker` log group records the first failure, request ID, IPC deadline, timer delay, and process exit status.
 
 ## Remaining acceptance scope
 

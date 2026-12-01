@@ -1,5 +1,7 @@
 export type TunnelTransport = "lan" | "p2p" | "relay";
 export const COMPUTER_PEER_SOURCE_HEADER = "x-rabiroute-computer-peer-source";
+export const COMPUTER_WEBGUI_HEADER = "x-rabilink-computer-webgui";
+export const COMPUTER_PEER_INTENT_HEADER = "x-rabiroute-computer-peer-intent";
 /** One priority for persistent peers and capability-scoped browser shares. */
 export const PEER_TRANSPORT_PRIORITY: readonly TunnelTransport[] = ["lan", "p2p", "relay"];
 export type PeerConnectionStatus = {

@@ -6,6 +6,12 @@ RabiRoute 把 Agent 接到用户已有的一切：聊天消息、桌面操作、
 
 核心接口是统一能力目录 `GET /api/search`；MCP（`rabi_categories` 等五动作）、CLI（`--operation manager.search`）与 HTTP 同源。Agent 先发现能力、读合同、再调用，新增插件自动进入目录，不必为每个能力新增协议。
 
+## 插件开发与发布
+
+- 写插件、适配器、插件页面或平台能力前读[现有扩展点](skills/source-hot-patch-development/SKILL.md#先定扩展点)。平台实现放 `src/plugins/`，复用安装版公开合同，指出具体缺口。
+- “实装”“更新到本机”“部署生效”“重启”按[构建与部署](skills/rabiroute-build/SKILL.md#按变更选择发布入口)核对安装基线和差量，优先独立更新。确有不兼容或明确要求时切代。
+- 手机验收默认沿用正式应用 ID。必须独立安装时标明「测试」，收尾[卸载并回读](apps/rabi-mobile-android/README.md#手机测试包)。
+
 ## 设计与执行
 
 - 界面设计、实现和审查按 [RabiRoute UI 设计规范](skills/rabiroute-ui-design/SKILL.md)执行。页面内容水平居中，下拉可搜索，二级下拉同一面板左选一级、右显二级。
@@ -50,9 +56,8 @@ RabiRoute 把 Agent 接到用户已有的一切：聊天消息、桌面操作、
 ## 开发、构建与运行
 
 - Agent 适配器改动先读 `skills/create-rabiroute-agent-adapter/SKILL.md`；Rokid/CXR 改动先读 `skills/rokid-development/SKILL.md`，采用项目当前 CXR 技术路线。
-- 平台实现放 `src/plugins/`，按[宿主与插件边界](docs/host-plugin-boundaries.md)声明能力。路由、授权、共享账本和生命周期由宿主负责。平台兼容改动按原包独立构建、换版和验收。
+- 路由、授权、共享账本和生命周期由[宿主](docs/host-plugin-boundaries.md)负责。
 - 公共实现采用通用配置、契约与插件。私有业务、凭据和运行数据保存在经 git check-ignore 与跟踪状态确认的本地私有位置；公开代码、示例、日志和产物使用通用标识与脱敏值。
-- 按变更边界发布。插件（含插件页面）使用选包构建与选版，Web 壳使用 `npm run webgui:build`。按 [热补丁发布流程](skills/source-hot-patch-development/SKILL.md) 核对契约、迁移与生效版本；需要切换进程时由对应生命周期拥有者执行。
 - 回读健康与目标行为。热补丁核对同一 Manager/PID 的代码版本和候选 hash，切换核对新 generation；页面核对根 HTML 及实际资源 hash。
 - 清理本次调用链的过期代码、配置、路由和资源。确需兼容时记录用户、迁移路径、退出条件及验证。
 

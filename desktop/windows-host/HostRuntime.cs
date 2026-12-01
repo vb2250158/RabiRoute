@@ -722,6 +722,7 @@ internal sealed class HostRuntime
 
     private readonly string _packageRoot;
     private readonly string _stateRoot;
+    private readonly string? _applicationReleaseId;
     private readonly HostLog _log;
     private readonly IHostLifecycleAudit _audit;
     private readonly string? _controlPipeName;
@@ -756,6 +757,10 @@ internal sealed class HostRuntime
             await ApplicationGeneration.StartAsync(packageRoot, stateRoot, id, log, health, failed, token, acceptanceMode));
         _packageRoot = packageRoot;
         _stateRoot = stateRoot;
+        var activePackagePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(packageRoot));
+        var versionsPath = Path.GetFullPath(Path.Combine(stateRoot, "versions"));
+        if (string.Equals(Path.GetDirectoryName(activePackagePath), versionsPath, StringComparison.OrdinalIgnoreCase))
+            _applicationReleaseId = Path.GetFileName(activePackagePath);
         _controlPipeName = controlPipeName;
         _endpointCache = new ManagerEndpointCache(Path.Combine(stateRoot, "manager-endpoint.json"));
         _log = log;
@@ -1103,7 +1108,7 @@ internal sealed class HostRuntime
             switch (command.Command)
             {
                 case "status":
-                    command.Completion.TrySetResult(CurrentResponse(true));
+                    command.Completion.TrySetResult(CurrentResponse(true) with { ApplicationReleaseId = _applicationReleaseId });
                     break;
                 case "activate":
                     if (TryGetPublishedManagerUrl(generation.Id, out var managerUrl))

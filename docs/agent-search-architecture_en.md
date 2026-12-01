@@ -6,7 +6,7 @@ English | [简体中文](agent-search-architecture.md)
 
 ## Find a remote computer
 
-In **RabiLink → Home → Authorized devices**, select the tag icon on a device card to edit its alias and tags. The alias becomes the card title. The original name remains in advanced information. The current Manager saves the labels by RabiLink application and device identity.
+In **Connectivity Settings → Home → Authorized devices**, select the tag icon on a device card to edit its alias and tags. The alias becomes the card title. The original name remains in advanced information. The current Manager saves the labels by RabiLink application and device identity.
 
 For work on another computer, start with the Rabi CLI using `--operation manager.search --query '{"scope":"devices","q":"device name or tag"}'`. The same source participates in default and role-scoped search. Use the result's `handle.deviceId` and device detail to identify the target, then follow the related terminal or desktop operations. On an older Manager, use the CLI to read the authorized device directory if the `devices` scope is unavailable.
 

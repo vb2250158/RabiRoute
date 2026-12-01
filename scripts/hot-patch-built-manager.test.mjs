@@ -293,6 +293,44 @@ test("built Manager keeps its identity while discovering modules and updating so
     if (pollError) throw pollError;
     assert.ok(healthReads > 0);
     checkpoint("Web rollback and uninterrupted health verified");
+
+    const catalogStatus = async () => (await request("/api/source-patches")).value.data.modules
+      .find(module => module.id === "manager.plugin-catalog");
+    const beforeExit = await catalogStatus();
+    const eventsAbort = new AbortController();
+    try {
+      const events = await fetch(`${ready.baseUrl}/api/events`, {
+        signal: AbortSignal.any([eventsAbort.signal, AbortSignal.timeout(15000)])
+      });
+      assert.equal(events.status, 200);
+      const reader = events.body.getReader();
+      const decoder = new TextDecoder();
+      let received = "";
+      const readUntil = async pattern => {
+        while (!pattern.test(received)) {
+          const { done, value } = await reader.read();
+          assert.equal(done, false, "The event stream ended before the expected notification.");
+          received += decoder.decode(value, { stream: true });
+        }
+      };
+      await readUntil(/event: ready/);
+      assert.ok(beforeExit.active.pid > 0 && beforeExit.active.pid !== ready.pid);
+      process.kill(beforeExit.active.pid);
+      await readUntil(/event: plugin_catalog_changed\r?\ndata: .*plugin catalog worker responsive/);
+      const recovered = await catalogStatus();
+      assert.equal(recovered.state, "ready");
+      assert.equal(recovered.activeCandidateSha256, beforeExit.activeCandidateSha256);
+      assert.notEqual(recovered.active.executionId, beforeExit.active.executionId);
+      assert.equal(recovered.active.snapshot.revision, beforeExit.active.snapshot.revision + 1);
+      const catalog = await request("/api/plugins/catalog?host=web");
+      assert.equal(catalog.response.status, 200);
+      assert.equal(catalog.value.data.host, "web");
+      const live = (await request("/meta")).value;
+      assert.equal(live.applicationGenerationId, initial.applicationGenerationId);
+      assert.equal(live.managerInstanceId, initial.managerInstanceId);
+      assert.equal(live.health.pid, ready.pid);
+      checkpoint("Catalog worker exit recovered without replacing the Manager, and Web refresh was notified");
+    } finally { eventsAbort.abort(); }
   } catch (error) {
     failures.push(error);
     context.diagnostic(`Primary built Manager gate failure: ${error?.stack ?? String(error)}`);

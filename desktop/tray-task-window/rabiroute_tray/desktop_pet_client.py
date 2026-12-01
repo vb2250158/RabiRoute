@@ -3,6 +3,7 @@ from __future__ import annotations
 from .timeout_settings import get_timeout_seconds
 
 import json
+import hashlib
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -86,6 +87,9 @@ class DesktopPetBinding:
     locked: bool = False
     hide_on_fullscreen: bool = True
     bubble_enabled: bool = True
+    conversation_bubbles_enabled: bool = True
+    companion_bubbles_enabled: bool = True
+    system_bubbles_enabled: bool = True
     bubble_style: dict[str, object] = field(default_factory=dict)
     fps_cap: int = 15
     wander_enabled: bool = False
@@ -100,6 +104,9 @@ class DesktopPetBinding:
     click_animations: tuple[str, ...] = ()
     work_animations_enabled: bool = True
     work_bubbles_enabled: bool = True
+    work_bubble_progress: str = "step"
+    work_bubble_result_seconds: int = 10
+    work_bubble_open_session: bool = True
     work_animations: dict[str, tuple[str, ...]] = field(default_factory=dict)
     display_height_px: float | None = None
 
@@ -143,6 +150,9 @@ def parse_desktop_pet_binding(value: object) -> DesktopPetBinding:
         locked=row.get("locked") is True,
         hide_on_fullscreen=row.get("hideOnFullscreen") is not False,
         bubble_enabled=row.get("bubbleEnabled") is not False,
+        conversation_bubbles_enabled=row.get("conversationBubblesEnabled") is not False,
+        companion_bubbles_enabled=row.get("companionBubblesEnabled") is not False,
+        system_bubbles_enabled=row.get("systemBubblesEnabled") is not False,
         bubble_style=dict(row["bubbleStyle"]) if isinstance(row.get("bubbleStyle"), dict) else {},
         fps_cap=int(_bounded_number(row.get("fpsCap"), 15, 6, 24)),
         wander_enabled=row.get("wanderEnabled") is True,
@@ -160,6 +170,9 @@ def parse_desktop_pet_binding(value: object) -> DesktopPetBinding:
         click_animations=animation_ids(row.get("clickAnimations")),
         work_animations_enabled=row.get("workAnimationsEnabled") is not False,
         work_bubbles_enabled=row.get("workBubblesEnabled") is not False,
+        work_bubble_progress=row["workBubbleProgress"] if row.get("workBubbleProgress") in ("phase", "hidden") else "step",
+        work_bubble_result_seconds=int(_bounded_number(row.get("workBubbleResultSeconds"), 10, 0, 60)),
+        work_bubble_open_session=row.get("workBubbleOpenSession") is not False,
         work_animations={
             phase: animation_ids(states, 32)
             for phase, states in raw_work_animations.items() if isinstance(states, list)
@@ -377,6 +390,28 @@ class DesktopPetClient:
             payload = json.loads(response.read().decode("utf-8"))
         data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else {}
         return parse_desktop_pet_binding(data.get("binding"))
+
+    def open_work_session(self, open_key: str) -> None:
+        payload = json.loads(self._get("/api/codex-hook/sessions").decode("utf-8"))
+        for binding in payload["data"]["sessions"]:
+            provider = binding.get("agentType") or "codex"
+            session_id = binding.get("sessionId")
+            if (binding.get("roleId") != self.persona_id or binding.get("sourceInstance")
+                    or provider not in ("codex", "dsh") or not isinstance(session_id, str)):
+                continue
+            identity = json.dumps([provider, session_id], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            if hashlib.sha256(identity).hexdigest() != open_key:
+                continue
+            target = dict(action="open", agentAdapter=provider, agentTargetId=f"local:{provider}", threadId=session_id)
+            if binding.get("cwd"):
+                target["cwd"] = binding["cwd"]
+            request = Request(f"{self.manager_url}/api/agent/threads", method="POST",
+                              headers={"content-type": "application/json"}, data=json.dumps(target).encode())
+            with urlopen(request, timeout=get_timeout_seconds("desktop.pet.request", self.timeout_seconds)) as response:
+                if json.load(response).get("code") != 0:
+                    raise ValueError("Manager could not open the work session.")
+            return
+        raise LookupError("The original work session is no longer bound to this persona.")
 
     def start_voice_assistant(self) -> None:
         body = json.dumps({"action": "start-for-persona", "personaId": self.persona_id}).encode("utf-8")

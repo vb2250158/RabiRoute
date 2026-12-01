@@ -28,7 +28,7 @@ Windows 连接器 0.2.10 修复状态／恢复命令在状态历史超过 512 �
 
 Mac/Linux 的连接器 0.2.4 新增 POSIX 交互终端，按远端实际 shell 返回 Zsh/Bash/sh；依赖 node-pty，安装时保留 optional dependencies。Mac 使用当前用户 LaunchAgent；原生编译可能需要 Xcode Command Line Tools。Windows 的窗口查询与截图尚未迁移到 Mac。Mac 真机终端与 Desktop IPC 验收仍待节点在线。
 
-连接器 0.2.2 在 Windows 默认提供两种终端。主机页面 **RabiLink → 远端智能体 → 在线电脑 → 远端终端** 可新增、查询、切换和退出会话。关闭窗口保留会话，退出终端结束其子程序；断线和主程序退出结束所有终端。操作使用原连接鉴权，命令在远端连接器用户身份下执行。使用与容量边界见 [远端终端](../apps/rabi-agent/README.md#远端终端022实验实现)。
+连接器 0.2.2 在 Windows 默认提供两种终端。主机页面 **互联设置 → 远端智能体 → 在线电脑 → 远端终端** 可新增、查询、切换和退出会话。关闭窗口保留会话，退出终端结束其子程序；断线和主程序退出结束所有终端。操作使用原连接鉴权，命令在远端连接器用户身份下执行。使用与容量边界见 [远端终端](../apps/rabi-agent/README.md#远端终端022实验实现)。
 
 
 ## 用户只需三步
@@ -39,7 +39,7 @@ Mac/Linux 的连接器 0.2.4 新增 POSIX 交互终端，按远端实际 shell �
 
 Windows 连接器 `0.2.1` 提供本地托盘：双击查看状态与日志，菜单控制连接器、打开主机管理页和设置开机启动。一个主程序拥有连接器及托盘子程序，退出时统一释放；Codex/DSH 保持独立。旧节点升级后正常退出原主程序，再用既有启动器启动一次；身份和任务绑定保留。托盘已通过本机隔离验证，真实双机升级和登录启动待验收。详见 [Windows 托盘](../apps/rabi-agent/README.md#windows-托盘021实验实现)。
 
-1. 打开 **RabiLink → 节点管理**（`#/rabilink?tab=agents`；旧 `#/lan-agents` 自动跳转至此），点击 **接入节点**，选择系统后点击 **复制接入提示词**。一次点击即签发并复制包含完整接入指令与一次性票据的提示词（签发后 30 分钟有效，只能成功兑换一次，成功后立即失效），无需手填 WebGUI 密钥；提示词使用当前 Manager 的局域网地址和发布公钥指纹；本机回环地址会替换为当前局域网地址。Manager 须先启用局域网访问。票据过期或 Manager 重启后重新复制，不复用旧提示词。
+1. 打开 **互联设置 → 节点管理**（`#/rabilink?tab=agents`；旧 `#/lan-agents` 自动跳转至此），点击 **接入节点**，选择系统后点击 **复制接入提示词**。一次点击即签发并复制包含完整接入指令与一次性票据的提示词（签发后 30 分钟有效，只能成功兑换一次，成功后立即失效），无需手填 WebGUI 密钥；提示词使用当前 Manager 的局域网地址和发布公钥指纹；本机回环地址会替换为当前局域网地址。Manager 须先启用局域网访问。票据过期或 Manager 重启后重新复制，不复用旧提示词。
 2. 先选择目标系统 Windows、Mac（macOS）或 Linux，再复制对应提示词。目标智能体先检查已有安装；首次安装才保存空 Agent 列表的私有配置并注册当前用户登录启动，已有安装迁移旧绑定并保留电脑身份及执行设置。检查 Node.js 22.13+ 与 CPU 架构，需要下载时校验签名、内容摘要和文件。安装时不新增关联智能体、不设置默认任务、不要求 Codex/DSH 已启动。旧提示词的“先下载再检查配置”流程已替换。
 3. 电脑上线后可使用电脑接口；需要远端 Agent 执行消息时，明确选择类型与完整会话 Id，并从当前路由的 **消息适配器 → 添加 AGENT** 选择 **远端Agent(<IP地址>)**。没有节点时菜单引导接入；电脑使用稳定 instanceId，消息执行另绑定 agentId。
 
@@ -109,6 +109,10 @@ Codex owner 不可用时失败，不使用 `codex app-server`。DSH API 或绑�
 被共同记录引用的旧不可变包，以及被节点选择引用的归档，是仍需保留的外部兼容资源，不是可随 Manager 升级清除的构建缓存。共同版本的唯一推进入口是上述本机 owner 方法；节点专属版本继续使用原 `assignRelease`。只有确认旧包或归档已无共同版本、节点选择引用，并完成原下载与升级事务后，才可清理；不要手改或删除选择记录来绕过失败。
 
 现有 `POST /api/lan-agent/nodes/:nodeId/update` 可在不传 `version` 时提交 `releaseDigest` 与必需的 `expectedReleaseDigest`，只为该已连接节点选择既有签名快照，再发原更新通知；冲突返回 409。签名清单、重连通知和不带快照参数的资源读取按可信凭据中的 nodeId 选择；未知节点、无分配节点、普通应用连接和 bootstrap 继续共同版本。已签名下载 URL 的 `release` 参数固定不可变快照，分配变化不混入新文件。分配不是接口权限；其他鉴权连接仍可使用全部公开接口。选择已提交但通知失败时响应标记 `uncertain`，先核对该节点的清单，不能当作指针未变重复操作。此项仅有源码与隔离 HTTP/WS 测试证据；旧安装版需要由原维护 owner 回移植合同，真实签名、分配和升级另行验收。
+
+选定签名版本后，在 Manager 主机运行 `node scripts/update-lan-agent-nodes.mjs <私有回执路径> <版本> <摘要> [节点 ID ...]`，再运行 `node scripts/restore-lan-agent-nodes.mjs <同一回执> [等待秒数]`。更新脚本保留仍有活动或无法确认空闲的终端，按已选版本请求连接器交接。恢复脚本核对该次请求及实际运行版本，按原 Shell 和工作目录重新打开本次关闭的空闲终端，回执保留新旧终端 ID。终端内存中的变量和正在执行的命令无法从工作目录恢复。
+
+维护窗口允许关闭活动终端时，更新脚本可追加 `--close-open-terminals`。可在节点上用 `prepare-lan-agent-node-release.mjs` 预先校验和暂存已分配的签名版本，再由更新脚本发起正常交接。Mac 旧版启动器迁移期间断连且无法从 Manager 恢复时，在 Mac 当前登录用户下运行 `sh restore-lan-agent-macos-local.sh <尝试发布的摘要前 12 位> <迁移前版本>`，用迁移备份恢复原 LaunchAgent，再从 Manager 回读连接。
 
 旧连接器缺少内容摘要、IPC 交接或动态发现能力时，不能仅凭新清单宣称自动迁移完成。必要的首次安装只更新连接器及稳定启动器，保留原 `nodeCredential`、nodeId、实际任务、执行程序设置和工作目录；已有有效凭据不兑换新票据、不删除或重绑节点。旧 DSH 进程可能缓存 helper，磁盘替换不等于该进程已热更新；按原宿主受管重载并核对实际摘要与 Hook 行为。
 
@@ -194,7 +198,7 @@ node rabi-agent.mjs --api POST /api/agent/send --agent-type codex --id "<FULL_SE
 
 `--upload-id` 为必填、预先保存的稳定 UUID，不自动生成。上传 HTTP 使用 `PUT /api/agent/uploads/<UUID>`、`application/octet-stream`、同 UUID 的 `Idempotency-Key`、URI 编码 basename 的 `x-rabiroute-file-name` 和内容摘要 `x-rabiroute-content-sha256`。同路径 GET 返回 `{code:0,data:{id,fileName,size,sha256,expiresAt}}`，到期时间为 ISO，不返回本地 path。默认单文件 2 GiB（2048 MiB，硬上限）、总量 4 GiB、最多 100 个、TTL 24 小时；HTTP 上传总并发上限为 4，跨 owner 合计。超时、503、切代或不确定回执后先重新发现并核对 Manager，再 GET 原 UUID；不自动重试或换 ID。
 
-大包上传使用流式二进制传输、流式落盘及增量 SHA-256 校验，期限 30 分钟，不把整包装进 JSON 或内存。可在「RabiLink → 配置」保存 `agentUploads.maxFileMiB`（整数 `1..2048`，默认 `2048`），持久化到 `data/Config.json`，重启 Manager 后生效；已鉴权且未被显式禁用的远端 Agent 同样可通过 `PATCH /api/rabi/identity` 修改，遵守共同参数、强 ETag 与幂等合同，不另申请功能许可。
+大包上传使用流式二进制传输、流式落盘及增量 SHA-256 校验，期限 30 分钟，不把整包装进 JSON 或内存。可在「互联设置 → 配置」保存 `agentUploads.maxFileMiB`（整数 `1..2048`，默认 `2048`），持久化到 `data/Config.json`，重启 Manager 后生效；已鉴权且未被显式禁用的远端 Agent 同样可通过 `PATCH /api/rabi/identity` 修改，遵守共同参数、强 ETag 与幂等合同，不另申请功能许可。
 
 已用 734 MiB（769654784 字节）的受控文件完成真实客户端到 loopback Manager、磁盘及模拟 NapCat 的 size/SHA-256 集成验收；生成和接收均按 64 KiB 小块，大于 8 MiB 的 Buffer 分配/拼接被测试防线拒绝。大测试由 `RABI_TEST_LARGE_UPLOAD=1` 显式启用，临时文件自动清理。**尚未验证真实 QQ 平台接收这一大小的文件**，仍须核对 NapCat/QQ 限制及群权限。旧连接器需要新版 bootstrap（保留已有节点凭据），旧 Hook 缓存需要重载宿主；仅更新 Manager 不会让旧客户端支持大包。
 

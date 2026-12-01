@@ -3,6 +3,8 @@
   "models": [
     {
       "alias": "tts-qwen3-0.6b",
+      "runtime_provider": "local-tts",
+      "runtime_model": "qwen3-tts-0.6b-base",
       "capability": "tts",
       "name": "Qwen3-TTS 0.6B Base",
       "family": "Qwen3-TTS",
@@ -16,6 +18,8 @@
     },
     {
       "alias": "tts-qwen3-1.7b",
+      "runtime_provider": "local-tts",
+      "runtime_model": "qwen3-tts-1.7b-base",
       "capability": "tts",
       "name": "Qwen3-TTS 1.7B Base",
       "family": "Qwen3-TTS",
@@ -29,6 +33,8 @@
     },
     {
       "alias": "tts-cosyvoice3-0.5b",
+      "runtime_provider": "local-tts",
+      "runtime_model": "cosyvoice3-0.5b",
       "capability": "tts",
       "name": "Fun-CosyVoice3 0.5B",
       "family": "CosyVoice",
@@ -42,6 +48,8 @@
     },
     {
       "alias": "tts-gpt-sovits",
+      "runtime_provider": "local-tts",
+      "runtime_model": "gpt-sovits",
       "capability": "tts",
       "name": "GPT-SoVITS",
       "family": "GPT-SoVITS",
@@ -55,6 +63,8 @@
     },
     {
       "alias": "tts-indextts2",
+      "runtime_provider": "local-tts",
+      "runtime_model": "indextts2",
       "capability": "tts",
       "name": "IndexTTS2",
       "family": "IndexTTS",
@@ -68,6 +78,8 @@
     },
     {
       "alias": "asr-whisper-tiny",
+      "runtime_provider": "faster-whisper",
+      "runtime_model": "tiny",
       "capability": "asr",
       "name": "faster-whisper tiny",
       "family": "faster-whisper",
@@ -82,6 +94,8 @@
     },
     {
       "alias": "asr-whisper-small",
+      "runtime_provider": "faster-whisper",
+      "runtime_model": "small",
       "capability": "asr",
       "name": "faster-whisper small",
       "family": "faster-whisper",
@@ -96,6 +110,8 @@
     },
     {
       "alias": "asr-whisper-large-v3-turbo",
+      "runtime_provider": "faster-whisper",
+      "runtime_model": "large-v3-turbo",
       "capability": "asr",
       "name": "faster-whisper large-v3-turbo",
       "family": "faster-whisper",
@@ -109,6 +125,8 @@
     },
     {
       "alias": "asr-qwen3-0.6b",
+      "runtime_provider": "qwen3-asr",
+      "runtime_model": "qwen3-asr-0.6b",
       "capability": "asr",
       "name": "Qwen3-ASR 0.6B",
       "family": "Qwen3-ASR",
@@ -122,6 +140,8 @@
     },
     {
       "alias": "asr-qwen3-1.7b",
+      "runtime_provider": "qwen3-asr",
+      "runtime_model": "qwen3-asr-1.7b",
       "capability": "asr",
       "name": "Qwen3-ASR 1.7B",
       "family": "Qwen3-ASR",
@@ -135,6 +155,8 @@
     },
     {
       "alias": "asr-sensevoice-small",
+      "runtime_provider": "sensevoice",
+      "runtime_model": "sensevoice-small",
       "capability": "asr",
       "name": "SenseVoiceSmall",
       "family": "SenseVoice",
@@ -148,6 +170,8 @@
     },
     {
       "alias": "asr-fireredasr2-aed",
+      "runtime_provider": "fireredasr2",
+      "runtime_model": "fireredasr2-aed",
       "capability": "asr",
       "name": "FireRedASR2-AED",
       "family": "FireRedASR2",
@@ -161,6 +185,8 @@
     },
     {
       "alias": "speaker-eres2netv2-zh",
+      "runtime_provider": "speaker",
+      "runtime_model": "3dspeaker-eres2netv2-zh-16k",
       "capability": "speaker",
       "name": "3D-Speaker ERes2NetV2 中文 16k",
       "family": "3D-Speaker",
@@ -175,6 +201,8 @@
     },
     {
       "alias": "speaker-campplus-zh",
+      "runtime_provider": "speaker",
+      "runtime_model": "3dspeaker-campplus-zh-16k",
       "capability": "speaker",
       "name": "3D-Speaker CAM++ 中文 16k",
       "family": "3D-Speaker",

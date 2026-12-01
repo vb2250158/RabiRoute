@@ -12,7 +12,7 @@ export function decidePlanFollowup(input: {
   sessionId: string; turnId?: string; stopHookActive?: boolean;
   sourceInstance?: PlanBindingSourceInstance;
   previous?: PlanFollowupReceipt; now: number;
-}): { reason: string; receipt: PlanFollowupReceipt } | null {
+}): { reason: string; receipt: PlanFollowupReceipt; ruleId: string; ruleName?: string } | null {
   const settings = normalizePlanFollowup(input.config);
   const { plan, previous } = input;
   if (!settings.enabled || input.stopHookActive || !input.turnId
@@ -31,6 +31,8 @@ export function decidePlanFollowup(input: {
   if (previous && (previous.turnId === input.turnId || previous.fingerprint === fingerprint
     || input.now - previous.at < settings.cooldownSeconds * 1000)) return null;
   return {
+    ruleId: rule.id,
+    ruleName: rule.name,
     reason: `角色自动化追问 · ${plan.title} · ${status.label}\n${rule.prompt}\n仅在当前授权内推进；外部依赖没有变化且无独立工作时，可记录阻塞并结束本轮。`,
     receipt: { fingerprint, turnId: input.turnId, at: input.now }
   };

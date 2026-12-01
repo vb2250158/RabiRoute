@@ -37,15 +37,23 @@ android {
 
     defaultConfig {
         applicationId "com.rabi.link"
-        if (project.hasProperty("videoAcceptance")) applicationIdSuffix ".videoacceptance"
-        else if (project.hasProperty("mobileAssistantAcceptance")) applicationIdSuffix ".assistantacceptance"
+        def phoneAppLabel = "Rabi 移动端"
+        if (project.hasProperty("videoAcceptance")) {
+            applicationIdSuffix ".videoacceptance"
+            phoneAppLabel = "Rabi 视频测试"
+        } else if (project.hasProperty("mobileAssistantAcceptance")) {
+            applicationIdSuffix ".assistantacceptance"
+            phoneAppLabel = "Rabi 语音助手测试"
+        }
+        manifestPlaceholders["phoneAppLabel"] = phoneAppLabel
+        manifestPlaceholders["phoneUnderTestId"] = applicationId + (applicationIdSuffix ?: "")
         minSdk 31
         targetSdk 34
         testInstrumentationRunner project.findProperty("mobileTestRunner") ?: "com.rabi.link.test.DirectVideoInstrumentation"
         // The thin-phone package must always be an installable upgrade over
         // the prior diagnostic build.  Keep the normal build metadata intact.
-        versionCode mobileSlim ? 88 : 9
-        versionName mobileSlim ? "0.3.85-dev" : "0.3.6"
+        versionCode mobileSlim ? 89 : 10
+        versionName mobileSlim ? "0.3.86-dev" : "0.3.7"
         buildConfigField "boolean", "MOBILE_SLIM", mobileSlim ? "true" : "false"
         buildConfigField "boolean", "ROKID_VIDEO", (!mobileSlim || rokidVideo) ? "true" : "false"
         buildConfigField "String", "BUILD_TIME", "\"${new Date().format("yyyy-MM-dd HH:mm:ss Z")}\""

@@ -222,6 +222,15 @@
       "install": true
     },
     {
+      "name": "rabiroute-ui-design",
+      "source": "skills/rabiroute-ui-design",
+      "audience": "repository-development",
+      "hosts": [
+        "*"
+      ],
+      "install": true
+    },
+    {
       "name": "rabiroute-voice-workstation",
       "source": "skills/rabiroute-voice-workstation",
       "audience": "repository-development",

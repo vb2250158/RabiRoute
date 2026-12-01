@@ -37,22 +37,23 @@ export class HotPatchRuntime {
   private migrationInProgress = false;
   private migrationState?: Record<string, unknown>;
 
-  constructor(private readonly maximumRetainedRevisions = 32, contract: Readonly<Record<string, unknown>> = {}, resources: HotPatchResourceData = {}) {
+  constructor(private readonly maximumRetainedRevisions = 32, contract: Readonly<Record<string, unknown>> = {}, resources: HotPatchResourceData = {}, initialRevision = 0) {
     if (!Number.isSafeInteger(maximumRetainedRevisions) || maximumRetainedRevisions < 2) {
       throw new Error("Hot patch retention limit must be at least two revisions.");
     }
-    this.current = { ...this.current, contract: freezeContract(contract), resources: new HotPatchResourceStore(resources) };
-    this.retained.set(0, this.current);
+    if (!Number.isSafeInteger(initialRevision) || initialRevision < 0) throw new RangeError("Invalid initial hot patch revision.");
+    this.current = { ...this.current, sequence: initialRevision, contract: freezeContract(contract), resources: new HotPatchResourceStore(resources) };
+    this.retained.set(initialRevision, this.current);
   }
 
   register(id: string, implementation: HotPatchImplementation): void {
     this.assertOpen();
-    if (this.registrationClosed || this.current.sequence !== 0) throw new Error("Initial hot patch registration is closed.");
+    if (this.registrationClosed || this.previous) throw new Error("Initial hot patch registration is closed.");
     if (!id.trim() || this.current.implementations.has(id) || typeof implementation !== "function") {
       throw new Error(`Invalid or duplicate hot patch symbol: ${id}`);
     }
     this.current = { ...this.current, implementations: new Map([...this.current.implementations, [id, implementation]]) };
-    this.retained.set(0, this.current);
+    this.retained.set(this.current.sequence, this.current);
   }
 
   bind(id: string, environment: object = {}): (...arguments_: unknown[]) => unknown {

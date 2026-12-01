@@ -36,7 +36,7 @@ import {
 } from "./pluginThemes";
 import { isWebPageRouteActive, webPageDataRequirements } from "./pluginPages";
 import { PLUGIN_RECOVERY_ROUTE_NAME } from "./router";
-import { managerEventSource } from "./managerApi";
+import { managerEventSource, pageRefreshEvent } from "./managerApi";
 import { API_REFERENCE_CHANGED } from "./docs/apiReferenceClient";
 import { disposeWebPluginModules } from "./pluginModules";
 import { refreshWebPluginCatalog, webPluginPageLoading } from "./pluginModuleBootstrap";
@@ -377,7 +377,16 @@ onMounted(() => {
     window.dispatchEvent(new Event(API_REFERENCE_CHANGED));
     void dataUpgradeController.reconnected();
   });
-  managerEvents.addEventListener("ready", () => { void refreshManagementMetadata(); });
+  managerEvents.addEventListener("ready", async () => {
+    void refreshManagementMetadata();
+    // Subscribe before rereading so recovery between page boot and SSE readiness is visible.
+    if (pluginCatalogStore.status.value === "loading" || pluginCatalogStore.status.value === "idle") {
+      await refreshWebPluginCatalog();
+    }
+    if (pluginCatalogStore.status.value === "unavailable" || pluginCatalogStore.lastRefreshError.value) {
+      await handlePluginCatalogChanged();
+    }
+  });
   managerEvents.addEventListener("plugin_catalog_changed", () => { void handlePluginCatalogChanged(); });
   managerEvents.addEventListener("role_catalog_changed", raw => {
     if (!roles.sourceDeviceId || routeScopedPageFromPath(route.path) === "overview") void roles.loadCatalog("").catch(() => {});
@@ -455,6 +464,7 @@ async function restoreSidebarRole(): Promise<void> {
 }
 
 async function refresh(): Promise<void> {
+  window.dispatchEvent(new Event(pageRefreshEvent));
   if (routeScopedPageFromPath(route.path) === "overview") roles.requestCatalogRefresh();
   await Promise.all([
     refreshManagementMetadata(),

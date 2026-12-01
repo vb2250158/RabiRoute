@@ -19,6 +19,7 @@ export function presentVideoError(cause, access, method = "GET") {
 /** Original services own all state, queues, files, processes and durable receipts. */
 export function createVideoOperationsOwner(context) {
   const { runtime, service, models, assets, computeAssets, projects, catalog, events } = context;
+  const modelsById = new Map(catalog.models.map(model => [model.id, model]));
   const localRuntime = {
     modelRoot: () => models.runtimeRoots(),
     async beforeStart(access) {
@@ -36,13 +37,22 @@ export function createVideoOperationsOwner(context) {
       const deviceId = url.searchParams.get("computeDeviceId") || "";
       if (deviceId.length > 200) throw new VideoError("模型服务电脑编号无效。");
       if (model && !runtime.localSettingsAllowed(request)) throw new VideoError("模型管理仅允许本机页面或已认证启用的 Agent 访问。", 403);
-      return { access, deviceId };
+      const modelAllowed = id => runtime.sharedModelAllowed?.(request, id, modelsById.get(id)?.mode) !== false;
+      return { access, deviceId, modelAllowed };
     },
     async result(saved, method, operation, status = 200, headers) {
       try { saved.access.assert(); const body = await operation(); saved.access.assert(); return { status, body, ...(headers ? { headers } : {}) }; }
       catch (cause) { return presentVideoError(cause, saved.access, method); }
     },
-    computeStatus() { const { jobs, ...status } = service.snapshot(); return { ...status, computeProtocol: 1, frameAdaptationAvailable: service.frameAdaptationAvailable }; },
+    filterModels(snapshot, allowed) {
+      return { ...snapshot, models: snapshot.models.filter(model => allowed(model.id)) };
+    },
+    computeStatus(allowed) {
+      const { jobs, ...status } = service.snapshot();
+      return { ...this.filterModels(status, allowed), availableModels: status.availableModels.filter(allowed),
+        availableWorkflows: status.availableWorkflows.filter(workflow => allowed(workflow.model)),
+        computeProtocol: 1, frameAdaptationAvailable: service.frameAdaptationAvailable };
+    },
     async startLocal(access) {
       if (models.flight) throw new VideoError("请等待安装结束。", 409);
       return service.start(localRuntime.modelRoot, () => localRuntime.beforeStart(access), access);

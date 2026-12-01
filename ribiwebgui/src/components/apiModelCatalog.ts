@@ -1,0 +1,19 @@
+type Provider = { id: string; label: string; credentialMode?: string; modes?: { id: string; label: string; endpoint: string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
+export type ApiModelService = { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string };
+export type ApiModelCatalog = { services: ApiModelService[]; providers: Record<string, Provider[]> };
+
+export function isApiModelProvider(id: string, credentialMode?: string) {
+  return id !== "model-native" && credentialMode !== "official-login";
+}
+
+export async function requestApiModel<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(path, init);
+  if (!response.ok && response.status === 404) throw Error("HTTP_404");
+  const body = await response.json();
+  if (!response.ok || body.code !== 0) throw Error(body.message || `HTTP_${response.status}`);
+  return body.data as T;
+}
+
+export function readApiModelCatalog() {
+  return requestApiModel<ApiModelCatalog>("/api/model-services/api-models");
+}

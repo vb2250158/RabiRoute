@@ -65,6 +65,35 @@ test("compiler errors cannot produce a partial candidate", async context => {
   await assert.rejects(prepareAutomaticCodeUpdate(roots), /missing/);
 });
 
+test("startup review clears only when the frozen candidate restores the old inputs", async context => {
+  const roots = await detachedSource(context);
+  const filename = path.join(roots.sourceRoot, "src/module.ts");
+  const original = await fs.readFile(filename);
+  const priorEdit = 'export function read(value: number) { return value+2; }';
+  const options = { ...roots, startupReviewFiles: ["src/module.ts", "package.json"] };
+  const packageFile = path.join(roots.sourceRoot, "package.json");
+  const metadata = JSON.parse(await fs.readFile(packageFile, "utf8"));
+  await fs.writeFile(packageFile, JSON.stringify({ ...metadata, version: "1.0.1" }));
+  await fs.writeFile(filename, priorEdit);
+  const held = await prepareAutomaticCodeUpdate(options);
+  assert.equal(held.state, "requires_review");
+  assert.deepEqual(held.reasons[0].files, ["src/module.ts"]);
+
+  await fs.writeFile(filename, original);
+  const readFile = fs.readFile;
+  let reads = 0;
+  const transient = context.mock.method(fs, "readFile", async (...args) => {
+    if (args[0] === filename && ++reads === 2) await fs.writeFile(filename, priorEdit);
+    return readFile(...args);
+  });
+  const changedDuringCapture = await prepareAutomaticCodeUpdate(options);
+  assert.equal(changedDuringCapture.state, "requires_review");
+  assert.deepEqual(changedDuringCapture.reasons[0].files, ["src/module.ts"]);
+  transient.mock.restore();
+  await fs.writeFile(filename, original);
+  assert.equal((await prepareAutomaticCodeUpdate(options)).state, "prepared");
+});
+
 async function detachedSource(context) {
   const installed=await baseline(context);
   const sourceRoot=await fs.mkdtemp(path.join(os.tmpdir(),"automatic-source-"));

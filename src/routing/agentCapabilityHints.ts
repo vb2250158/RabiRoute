@@ -27,7 +27,7 @@ export function remoteComputerCapabilityHint(text: string, context: AgentCapabil
     `- 终端操作：POST ${base}/api/lan-agent/instances/<instanceId>/terminals；action=open|list|get|input|resize|close。`,
     "open 携带稳定 terminalId 和 shell=cmd|powershell；input 携带 terminalId、递增 sequence 和 data，执行命令以 \\r 结尾。",
     `- 读取输出：GET ${base}/api/lan-agent/instances/<instanceId>/terminals/<terminalId>?after=<nextOutputSequence>&waitMs=25000；返回 terminal、outputEvents、nextOutputSequence、truncated。`,
-    `- 文件与画面：POST ${base}/api/lan-agent/instances/<instanceId>/computer；按 capabilities 中 remote-computer 合同读取分块文件、上传文件、查询窗口和截图。`,
+    `- 文件与画面：POST ${base}/api/lan-agent/instances/<instanceId>/computer。每次在 body.intent 简述本次目的。按 remote-computer 合同读取分块文件、上传文件、查询窗口和截图。`,
     "这些接口由远端客户端直接执行，不依赖 Codex、DSH 或其他 Agent 后端启动。客户端及主控连接必须在线。",
     "超时先查询现有终端和 nextInputSequence，不自动重建或重发输入；输出有界，重要结果应写文件后互传。"
   ];

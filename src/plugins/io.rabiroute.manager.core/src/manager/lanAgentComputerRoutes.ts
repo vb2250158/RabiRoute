@@ -21,7 +21,7 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
     // Cached discovery metadata is not a permission or a substitute for that owner.
     if (!capability) throw new Error("Unknown computer action; read the current computer action contract.");
     assertTrustedLanAgentPrincipal(input.request);
-    const { agentType: _agentType, id: _agentId, ...command } = body;
+    const { agentType: _agentType, id: _agentId, intent: _intent, ...command } = body;
     const execution: ComputerExecutionContext = { ...context.registry.computerExecutionSource(input.request, body), signal: input.signal };
     if (computerControlRequiresAgent(body.action)) {
       const { agentType, taskId } = execution;

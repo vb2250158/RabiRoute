@@ -87,7 +87,7 @@ test('remote file lookup transport failure is not a parameter or missing-file re
   const f = await fixture(t);
   t.mock.method(f.computers, 'manageAgent', () => Promise.reject(Object.assign(new Error('Fixture remote transport failed'), { code: 'LAN_AGENT_MANAGEMENT_NOT_SENT' })));
   const failed = await f.client.invokeOperation('manager.lan-agent.computer.execute', {
-    path: { instanceId: f.instanceId }, body: { action: 'file.stat', path: 'fixture-path' } });
+    path: { instanceId: f.instanceId }, body: { action: 'file.stat', path: 'fixture-path', intent: 'Check the test file metadata' } });
   assert.equal(failed.statusCode, 503, String(failed.body));
   const body = JSON.parse(String(failed.body)); assert.equal(body.errorCode, 'LAN_AGENT_MANAGEMENT_NOT_SENT');
   assert.equal(body.reason, 'remote_query_failed'); assert.equal(body.uncertain, undefined); assert.equal(f.calls.length, 0);
@@ -151,7 +151,7 @@ test("five discovered operations use the original authenticated node, ordered te
   await started; assert.equal((await f.execute({ action: "input", sequence: 1, data: "fixture input" })).statusCode, 200);
   const read = await f.client.invokeOperation("manager.lan-agent.terminals.read", { path: f.target, query: { after: 0, waitMs: 0 } });
   assert.equal(read.statusCode, 200); assert.equal(JSON.parse(String(read.body)).data.nextOutputSequence, 1);
-  const stat = await f.client.invokeOperation("manager.lan-agent.computer.execute", { path: { instanceId: f.instanceId }, body: { action: "file.stat", path: "fixture-remote-path" } });
+  const stat = await f.client.invokeOperation("manager.lan-agent.computer.execute", { path: { instanceId: f.instanceId }, body: { action: "file.stat", path: "fixture-remote-path", intent: "Check the remote test file" } });
   assert.equal(stat.statusCode, 200); assert.equal(JSON.parse(String(stat.body)).data.chunkBytes, 65536);
   await f.execute({ action: "close" }); assert.equal((await stream).statusCode, 200);
   assert.match(output, /id: 1\ndata: .*fixture terminal output 汉字/); assert.match(output, /"type":"exit"/);

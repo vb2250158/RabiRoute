@@ -1,14 +1,30 @@
 <script setup lang="ts">
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { DESKTOP_PET_BASE_HEIGHT_PX, DESKTOP_PET_CORNERS, DESKTOP_PET_WORK_PHASES, type DesktopPetBinding } from "@shared/desktopSettingsContract";
+import { DESKTOP_PET_BASE_HEIGHT_PX, DESKTOP_PET_CORNERS, type DesktopPetBinding } from "@shared/desktopSettingsContract";
+import type { CompanionSession } from "@shared/companionActivity";
 import { createDesktopPetClient, type DesktopPetPackSummary } from "../../../../../ribiwebgui/src/desktopPetClient";
 import { usePersonaService } from "../persona/personaServiceClient";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
-import { desktopPetActions } from "../../../../../ribiwebgui/src/desktopPetActions";
+import { desktopPetActions, desktopPetActiveCompanionMode, desktopPetCompanionPlayback, desktopPetDailyPlayback, desktopPetModeName, desktopPetWorkRows } from "../../../../../ribiwebgui/src/desktopPetActions";
 import DesktopPetAnimationPreview from "./DesktopPetAnimationPreview.vue";
 
-const props = defineProps<{ personaId: string }>();
+const props = defineProps<{ personaId: string; companionSession?: CompanionSession | null }>();
+const avatarTabs = [
+  { id: "rules", label: "动画设置" },
+  { id: "bubbles", label: "气泡设置" },
+  { id: "assets", label: "动作素材" },
+  { id: "display", label: "本机显示" },
+  { id: "companion", label: "共同活动" }
+] as const;
+const avatarTab = ref<typeof avatarTabs[number]["id"]>("rules");
+const tabId = (tab: string) => `desktop-pet-${props.personaId}-${tab}`;
+const bubbleSources = [
+  { key: "companionBubblesEnabled", label: "陪伴提示", description: "陪伴开场、互动短评和结果，例如「陪伴操作未完成，请稍后重试」。" },
+  { key: "conversationBubblesEnabled", label: "角色消息与语音字幕", description: "角色面板回复、语音播报文本和语音输入字幕。" },
+  { key: "systemBubblesEnabled", label: "系统提示", description: "Manager 连接状态、桌宠动作加载和气泡样式保存提示。" },
+  { key: "workBubblesEnabled", label: "任务反馈", description: "在日常和工作陪伴模式中，提示本角色的任务进度、完成或失败。" }
+] as const;
 const desktopPetClient = createDesktopPetClient(usePersonaService().fetch);
 const binding = ref<DesktopPetBinding | null>(null);
 const packs = ref<DesktopPetPackSummary[]>([]);
@@ -45,30 +61,70 @@ function choosePack(packId: string | null): void {
 }
 
 const idleBehavior = computed(() => selectedPack.value?.idleBehavior);
-const hasRandomIdle = computed(() => Boolean(idleBehavior.value?.randomStates.length || binding.value?.idleAnimations?.length)
-  || Object.values(selectedPack.value?.modeAnimationSets || {}).some(group => group.randomStates.length));
-const actions = computed(() => selectedPack.value ? desktopPetActions(selectedPack.value) : []);
+const actions = computed(() => selectedPack.value ? desktopPetActions(selectedPack.value, binding.value ?? undefined) : []);
+const workRows = computed(() => selectedPack.value ? desktopPetWorkRows(selectedPack.value, binding.value ?? undefined) : []);
 const gestureActions = computed(() => actions.value.filter(item =>
   !item.animation.loop && (!item.animation.next || item.animation.next === "idle")));
-const actionGroups = computed(() => {
-  const groups = new Map<string, typeof actions.value>();
-  for (const action of actions.value) {
-    const group = groups.get(action.group) ?? [];
-    group.push(action);
-    groups.set(action.group, group);
+const daily = computed(() => selectedPack.value ? desktopPetDailyPlayback(selectedPack.value, binding.value ?? undefined) : undefined);
+const modes = computed<ReturnType<typeof desktopPetCompanionPlayback>>(() =>
+  selectedPack.value ? desktopPetCompanionPlayback(selectedPack.value, binding.value ?? undefined) : new Map());
+const activeMode = computed(() => {
+  const session = props.companionSession;
+  if (session?.status !== "active" || session.roleId !== props.personaId) return "";
+  return desktopPetActiveCompanionMode(modes.value, session.presetId, session.activityKind);
+});
+const companionshipActive = computed(() => props.companionSession?.roleId === props.personaId
+  && ["active", "paused"].includes(props.companionSession.status));
+const activeScene = computed(() => activeMode.value ? `mode:${activeMode.value}` : "daily");
+const selectedScene = ref("");
+const scene = computed(() => selectedScene.value || activeScene.value);
+const isDaily = computed(() => scene.value === "daily");
+const mode = computed(() => scene.value.startsWith("mode:") ? modes.value.get(scene.value.slice(5)) : undefined);
+const scenePlayback = computed(() => isDaily.value ? daily.value : mode.value);
+const canRotate = computed(() => {
+  const base = selectedPack.value?.states.idle;
+  return Boolean(base?.loop && (base.type !== "png-sequence" || base.assets.length > 1));
+});
+const waitRange = computed(() => {
+  const playback = scenePlayback.value;
+  return playback?.randomMinSeconds && playback.randomMaxSeconds
+    ? `${playback.randomMinSeconds}～${playback.randomMaxSeconds} 秒` : "";
+});
+const sceneSections = computed(() => {
+  if (avatarTab.value === "assets") return [{ id: "library", actions: actions.value }];
+  const playback = scenePlayback.value;
+  if (playback) {
+    return [
+      { id: "random", actions: actions.value.filter(action => playback.randomStates.includes(action.id)) },
+      { id: "click", actions: actions.value.filter(action => playback.clickStates.includes(action.id)) },
+      { id: "idle", actions: actions.value.filter(action => action.id === playback.idleState) },
+      ...(isDaily.value && idleBehavior.value?.sleepState
+        ? [{ id: "sleep", actions: actions.value.filter(action => action.id === idleBehavior.value?.sleepState) }] : [])
+    ];
   }
-  return groups;
+  if (scene.value === "agent") {
+    const ids = new Set(workRows.value.flatMap(phase => phase.ids));
+    return [{ id: "agent", actions: actions.value.filter(action => ids.has(action.id)) }];
+  }
+  if (scene.value === "movement") {
+    return [{ id: "movement", actions: actions.value.filter(action => action.ruleScene === "movement") }];
+  }
+  return [];
 });
-const selectedGroup = ref("");
-const visibleActions = computed(() => actionGroups.value.get(selectedGroup.value) ?? actions.value);
+const playbackHeading = ref<HTMLElement | null>(null);
+async function showRules(target = ""): Promise<void> {
+  avatarTab.value = "rules";
+  selectedScene.value = target;
+  await nextTick();
+  playbackHeading.value?.focus({ preventScroll: true });
+  playbackHeading.value?.scrollIntoView({ block: "start" });
+}
 const previewId = ref("");
-watch(selectedGroup, () => { previewId.value = ""; });
+watch(scene, () => { previewId.value = ""; });
+watch(avatarTab, () => { previewId.value = ""; });
 watch(() => selectedPack.value?.id, () => {
-  selectedGroup.value = "";
+  selectedScene.value = "";
   previewId.value = "";
-});
-watch(actionGroups, groups => {
-  if (!groups.has(selectedGroup.value)) selectedGroup.value = "";
 });
 let loadRevision = 0;
 let unregisterSaveAction: (() => void) | undefined;
@@ -186,7 +242,13 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="virtual-avatar-layout">
-    <v-card class="app-card glass-card section-card">
+    <v-tabs v-model="avatarTab" color="secondary" density="compact" show-arrows class="virtual-avatar-tabs" aria-label="虚拟形象设置">
+      <v-tab v-for="tab in avatarTabs" :id="tabId(tab.id)" :key="tab.id" :value="tab.id" :aria-controls="`${tabId(tab.id)}-panel`">
+        {{ tab.label }}
+      </v-tab>
+    </v-tabs>
+    <v-card v-if="avatarTab === 'rules' || avatarTab === 'assets'" :id="`${tabId(avatarTab)}-panel`"
+      role="tabpanel" :aria-labelledby="tabId(avatarTab)" class="app-card glass-card section-card">
       <div class="section-title-row virtual-avatar-heading">
         <div>
           <div class="section-title">桌宠</div>
@@ -230,33 +292,152 @@ onBeforeUnmount(() => {
         <small v-if="selectedPack" class="virtual-avatar-pack-id" data-no-i18n>{{ selectedPack.id }}</small>
         <v-alert v-if="!selectedPack" type="info" variant="tonal" density="compact" class="my-3">
           先选择或导入动作素材，再开启桌宠。
+          <v-btn v-if="avatarTab === 'rules'" variant="text" size="small" color="secondary" @click="avatarTab = 'assets'">导入素材</v-btn>
         </v-alert>
         <section v-else class="mb-4">
-          <h3 class="section-title small-title mb-2">动作列表</h3>
-          <div v-if="actions.length" class="pet-action-filters" role="group" aria-label="动作分类">
-            <button type="button" :aria-pressed="selectedGroup === ''" @click="selectedGroup = ''">
-              <span>全部</span><small>{{ actions.length }}</small>
-            </button>
-            <button v-for="[group, items] in actionGroups" :key="group" type="button"
-              :aria-pressed="selectedGroup === group" @click="selectedGroup = group">
-              <span>{{ group }}</span><small>{{ items.length }}</small>
-            </button>
+          <div v-if="avatarTab === 'rules'" class="pet-rule-heading pet-animation-heading">
+            <h3 ref="playbackHeading" tabindex="-1" class="section-title small-title">桌宠怎么播</h3>
+            <div class="pet-fps-setting">
+              <span class="virtual-avatar-field-label">动画帧率</span>
+              <v-btn-toggle v-model="binding.fpsCap" aria-label="动画帧率" color="secondary" density="compact" mandatory divided :disabled="!binding.enabled">
+                <v-btn v-for="fps in [6, 12, 15, 24]" :key="fps" :value="fps">{{ fps }} FPS</v-btn>
+              </v-btn-toggle>
+            </div>
           </div>
-          <p v-else class="section-note">此动作包暂无动作。</p>
-          <div class="pet-action-grid">
-            <DesktopPetAnimationPreview
-              v-for="action in visibleActions"
-              :key="`${selectedPack.id}:${action.id}`"
-              :animation="action.animation"
-              :name="action.name"
-              :playing="previewId === action.id"
-              :static-image="action.staticImage"
-              @toggle="previewId = previewId === action.id ? '' : action.id"
-              @stop="previewId === action.id && (previewId = '')"
-            />
+          <p v-if="avatarTab === 'rules' && !binding.enabled" class="section-note mb-2">本机桌宠未启用。可在这里预览动作。</p>
+          <p v-else-if="avatarTab === 'rules' && activeMode" class="section-note mb-2">当前是{{ desktopPetModeName(activeMode) }}。可从桌宠右键菜单切换陪伴方式。</p>
+          <div v-if="avatarTab === 'rules' && actions.length" class="pet-action-filters" role="group" aria-label="查看播放场景">
+            <button type="button" :aria-pressed="scene === 'daily'" @click="selectedScene = 'daily'">日常</button>
+            <button v-for="[id] in modes" :key="id" type="button"
+              :aria-pressed="scene === `mode:${id}`" @click="selectedScene = `mode:${id}`">
+              {{ desktopPetModeName(id) }}
+            </button>
+            <button type="button" :aria-pressed="scene === 'agent'" @click="selectedScene = 'agent'">Agent 任务联动</button>
+            <button type="button" :aria-pressed="scene === 'movement'" @click="selectedScene = 'movement'">移动与传送</button>
           </div>
+          <p v-if="!actions.length" class="section-note">此动作包暂无动作。</p>
+          <section v-for="rule in sceneSections" :key="rule.id" class="pet-playback-rule">
+            <template v-if="rule.id === 'idle'">
+              <h4>平时播放</h4>
+              <p v-if="rule.actions[0]?.animation.loop" class="section-note">没有其他动作时一直循环。</p>
+            </template>
+            <template v-else-if="rule.id === 'random'">
+              <div class="pet-rule-heading">
+                <h4>随机播放</h4>
+                <v-switch v-model="binding.randomIdleEnabled" label="启用随机播放" color="secondary" density="compact"
+                  hide-details :disabled="!binding.enabled || (!rule.actions.length && !gestureActions.length && ![...modes.values()].some(item => item.randomStates.length))" />
+              </div>
+              <p v-if="rule.actions.length" class="pet-rule-timing">
+                <template v-if="!binding.randomIdleEnabled">已关闭。开启后，</template>
+                <template v-if="isDaily && daily?.rotate">待机每轮播完时</template>
+                <template v-else-if="waitRange">待机 <strong>{{ waitRange }}</strong>后</template>
+                <template v-else>待机时</template>
+                ，从下方动作里随机选一个播放。
+              </p>
+              <p v-else class="section-note">{{ mode?.source === 'legacy' ? "这个动作包在此陪伴方式中只提供循环待机，不抽选随机动作。" : "这个场景没有随机动作。" }}</p>
+              <p v-if="mode && rule.actions.length" class="section-note">等待范围由当前动作包设定。随机开关同时影响日常和各陪伴模式。</p>
+              <v-switch v-if="isDaily && canRotate && rule.actions.length" v-model="binding.idleRotationEnabled"
+                label="待机每轮播完时抽选" color="secondary" density="compact" hide-details
+                :disabled="!binding.enabled || !binding.randomIdleEnabled" />
+              <v-autocomplete v-if="isDaily && gestureActions.length" v-model="binding.idleAnimations"
+                label="选择随机动作" :items="gestureActions" item-title="name" item-value="id" multiple chips clearable
+                density="compact" variant="outlined" hide-details placeholder="使用动作包默认动作"
+                :disabled="!binding.enabled || !binding.randomIdleEnabled" />
+            </template>
+            <template v-else-if="rule.id === 'click'">
+              <div class="pet-rule-heading">
+                <h4>单击播放</h4>
+                <v-switch :model-value="!binding.clickThrough" @update:model-value="binding.clickThrough = !$event"
+                  label="允许点击桌宠" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />
+              </div>
+              <p class="section-note" v-if="rule.actions.length">
+                {{ binding.clickThrough ? "点击会穿透桌宠。允许点击后，可以播放下方动作。" : "点一下桌面上的桌宠，就会播放下方动作。" }}
+              </p>
+              <p v-else class="section-note">这个场景没有单独的点击动作。</p>
+              <v-btn v-if="mode?.source === 'legacy'" variant="text" color="secondary" density="compact"
+                append-icon="mdi-arrow-right" @click="showRules('daily')">沿用日常点击设置</v-btn>
+              <v-autocomplete v-if="isDaily && gestureActions.length" v-model="binding.clickAnimations"
+                label="选择点击动作" :items="gestureActions" item-title="name" item-value="id" multiple chips clearable
+                density="compact" variant="outlined" hide-details placeholder="使用默认动作" :disabled="!binding.enabled" />
+            </template>
+            <template v-else-if="rule.id === 'sleep'">
+              <div class="pet-rule-heading">
+                <h4>休息</h4>
+                <v-switch v-model="binding.autoSleepEnabled" label="空闲后自动休息" color="secondary" density="compact" hide-details
+                  :disabled="!binding.enabled || !idleBehavior?.sleepAfterSeconds" />
+              </div>
+              <p class="section-note">
+                <template v-if="binding.autoSleepEnabled && idleBehavior?.sleepAfterSeconds">空闲 {{ idleBehavior.sleepAfterSeconds }} 秒后休息。 </template>
+                右键可选择「现在休息」，点一下桌宠即可唤醒。
+              </p>
+            </template>
+            <template v-else-if="rule.id === 'agent'">
+              <h4>跟随 Agent 任务阶段</h4>
+              <p class="section-note">日常和工作陪伴模式会播放绑定到本角色的任务动画。播放结束后恢复当前陪伴动作。</p>
+              <div class="pet-rule-heading">
+                <v-switch v-model="binding.workAnimationsEnabled" label="播放任务动画" color="secondary"
+                  density="compact" hide-details :disabled="!binding.enabled" />
+                <v-btn variant="text" density="compact" color="secondary" append-icon="mdi-arrow-right"
+                  @click="avatarTab = 'bubbles'">任务气泡设置</v-btn>
+              </div>
+              <div v-for="phase in workRows" :key="phase.id" class="pet-work-phase">
+                <v-autocomplete v-model="binding.workAnimations[phase.id]" :label="phase.label" :items="actions"
+                  item-title="name" item-value="id" multiple chips clearable density="compact" variant="outlined" hide-details
+                  :placeholder="phase.names.join('、') || '无默认动作'" :disabled="!binding.enabled || !binding.workAnimationsEnabled" />
+                <span class="section-note">{{ phase.names.length ? phase.names.join("、") : "无默认动作" }}</span>
+              </div>
+            </template>
+            <template v-else-if="rule.id === 'movement'">
+              <div class="pet-rule-heading">
+                <h4>桌宠闲逛</h4>
+                <v-switch v-model="binding.wanderEnabled" label="允许闲逛" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />
+              </div>
+              <p v-if="binding.wanderEnabled" class="pet-rule-timing">日常待机时，每隔 <strong>{{ binding.wanderWaitMinSeconds }}～{{ binding.wanderWaitMaxSeconds }} 秒</strong>尝试移动一次。</p>
+              <p v-if="binding.wanderEnabled && companionshipActive" class="section-note">陪伴期间暂停闲逛。结束陪伴后恢复。</p>
+              <p v-if="binding.wanderEnabled && binding.locked" class="section-note">当前位置已锁定。可在「本机显示方式」解锁。</p>
+              <p v-if="!selectedPack.states.move" class="section-note">当前动作包没有走路动作。</p>
+              <div class="pet-wait-grid">
+                <v-number-input v-model="binding.wanderWaitMinSeconds" label="最短等待（秒）" :min="5" :max="3600" :step="5"
+                  density="compact" hide-details :disabled="!binding.enabled || !binding.wanderEnabled" />
+                <v-number-input v-model="binding.wanderWaitMaxSeconds" label="最长等待（秒）" :min="binding.wanderWaitMinSeconds" :max="3600" :step="5"
+                  density="compact" hide-details :disabled="!binding.enabled || !binding.wanderEnabled" />
+              </div>
+              <v-checkbox v-model="binding.wanderToActiveWindow" label="尝试走到激活窗口" color="secondary" density="compact" hide-details
+                :disabled="!binding.enabled || !binding.wanderEnabled" />
+              <div v-if="binding.wanderToActiveWindow" class="desktop-pet-switch-grid pet-corner-settings">
+                <v-checkbox v-for="corner in DESKTOP_PET_CORNERS" :key="corner.id" v-model="binding.wanderCorners" :value="corner.id" :label="corner.label"
+                  color="secondary" density="compact" hide-details :disabled="!binding.enabled || !binding.wanderEnabled" />
+              </div>
+              <p v-if="binding.wanderEnabled && binding.wanderToActiveWindow && !binding.wanderCorners.length" class="section-note">勾选至少一个角落后才会自动移动。</p>
+              <p class="section-note">任务进行、说话、休息或全屏隐藏时暂停闲逛。拖动后暂留 30 秒。</p>
+            </template>
+            <template v-else>
+              <div class="pet-rule-heading">
+                <h4>素材库</h4>
+                <v-btn variant="text" color="secondary" density="compact" append-icon="mdi-arrow-right" @click="showRules()">查看当前播放规则</v-btn>
+              </div>
+              <p class="section-note">点卡片可预览。卡片标的是片段时长。</p>
+            </template>
+            <div v-if="rule.actions.length" class="pet-action-grid" :class="{ 'pet-action-grid--rule': rule.id !== 'library' }">
+              <div v-for="action in rule.actions" :key="`${selectedPack.id}:${action.id}`" class="pet-action-item">
+                <DesktopPetAnimationPreview
+                  :animation="action.animation"
+                  :name="action.name"
+                  :uses="['library', 'movement'].includes(rule.id) ? action.uses : []"
+                  :playing="previewId === `${rule.id}:${action.id}`"
+                  :static-image="action.staticImage"
+                  @toggle="previewId = previewId === `${rule.id}:${action.id}` ? '' : `${rule.id}:${action.id}`"
+                  @stop="previewId === `${rule.id}:${action.id}` && (previewId = '')"
+                />
+                <v-btn v-if="rule.id === 'library' && action.ruleScene" variant="text" color="secondary"
+                  size="small" append-icon="mdi-arrow-right" :aria-label="`查看${action.name}的播放规则`"
+                  @click="showRules(action.ruleScene)">查看播放规则</v-btn>
+              </div>
+            </div>
+          </section>
         </section>
 
+        <template v-if="avatarTab === 'assets'">
         <div class="section-title small-title mb-2">导入动作素材</div>
         <div class="section-note mb-3">单个 GIF 或 PNG 会作为待机动作；ZIP 需要包含 pet-pack.json。</div>
         <div class="desktop-pet-import-grid">
@@ -277,15 +458,19 @@ onBeforeUnmount(() => {
             @click="importDesktopPetPack"
           >导入并选用</v-btn>
         </div>
+        </template>
       </template>
     </v-card>
 
-    <v-card class="app-card glass-card section-card">
+    <v-card v-if="avatarTab === 'display'" :id="`${tabId('display')}-panel`" role="tabpanel" :aria-labelledby="tabId('display')"
+      class="app-card glass-card section-card">
       <div class="section-title-row">
         <div>
           <div class="section-title">本机显示方式</div>
           <div class="section-note">大小、位置和窗口行为只影响这台电脑。</div>
         </div>
+        <v-btn v-if="selectedPack" variant="text" density="compact" color="secondary" append-icon="mdi-arrow-right"
+          @click="showRules()">动画设置</v-btn>
       </div>
       <div
         v-if="binding"
@@ -305,117 +490,108 @@ onBeforeUnmount(() => {
         </div>
         <div class="desktop-pet-switch-grid">
           <v-switch v-model="binding.alwaysOnTop" label="总在最前" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />
-          <v-switch v-model="binding.clickThrough" label="鼠标点透" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />
           <v-switch v-model="binding.locked" label="锁定位置" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />
           <v-switch v-model="binding.hideOnFullscreen" label="全屏时隐藏" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />
-          <v-switch v-model="binding.bubbleEnabled" label="显示气泡" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />
-        </div>
-        <div class="section-title small-title mt-6 mb-3">气泡样式</div>
-        <v-select v-model="binding.bubbleStyle.skin" label="外观" :items="[{ title: '猫爪', value: 'cat-paw' }, { title: '纯色', value: 'plain' }]" density="compact" :disabled="!binding.enabled" />
-        <v-text-field v-model="binding.bubbleStyle.fontFamily" label="字体" placeholder="系统默认" maxlength="80" density="compact" :disabled="!binding.enabled" />
-        <div class="desktop-pet-slider-grid">
-          <v-number-input v-model="binding.bubbleStyle.fontSize" label="字号（px）" :min="12" :max="24" :disabled="!binding.enabled" />
-          <v-number-input v-model="binding.bubbleStyle.maxWidth" label="宽度（px）" :min="220" :max="480" :step="10" :disabled="!binding.enabled" />
-          <v-number-input v-model="binding.bubbleStyle.displaySeconds" label="停留时间（秒）" :min="2" :max="30" :disabled="!binding.enabled" />
-          <v-number-input v-model="binding.bubbleStyle.maxVisible" label="最多同时显示气泡" :min="1" :max="6" :disabled="!binding.enabled" />
-          <div>
-            <div class="virtual-avatar-field-label">气泡不透明度：{{ Math.round(binding.bubbleStyle.opacity * 100) }}%</div>
-            <v-slider v-model="binding.bubbleStyle.opacity" :min="0.5" :max="1" :step="0.05" hide-details :disabled="!binding.enabled" />
-          </div>
-        </div>
-        <div class="pet-bubble-colors">
-          <label>文字颜色 <input v-model="binding.bubbleStyle.textColor" type="color" :disabled="!binding.enabled"></label>
-          <template v-if="binding.bubbleStyle.skin === 'plain'">
-            <label>背景 <input v-model="binding.bubbleStyle.backgroundColor" type="color" :disabled="!binding.enabled"></label>
-            <label>描边 <input v-model="binding.bubbleStyle.borderColor" type="color" :disabled="!binding.enabled"></label>
-          </template>
-        </div>
-        <div class="virtual-avatar-field-label mt-4 mb-2">动画帧率</div>
-        <v-btn-toggle v-model="binding.fpsCap" color="secondary" density="compact" mandatory divided :disabled="!binding.enabled">
-          <v-btn v-for="fps in [6, 12, 15, 24]" :key="fps" :value="fps">{{ fps }} FPS</v-btn>
-        </v-btn-toggle>
-        <div class="section-title small-title mt-6">待机行为</div>
-        <v-switch
-          v-model="binding.randomIdleEnabled"
-          label="随机播放待机动作"
-          color="secondary"
-          density="compact"
-          hide-details
-          :disabled="!binding.enabled || !hasRandomIdle"
-        />
-        <v-switch v-if="idleBehavior?.randomStates.length || binding.idleAnimations?.length" v-model="binding.idleRotationEnabled"
-          label="待机动作连续轮播" color="secondary" density="compact" hide-details
-          :disabled="!binding.enabled || !binding.randomIdleEnabled" />
-        <details v-if="gestureActions.length && binding.idleAnimations && binding.clickAnimations" class="mt-2">
-          <summary>选择待机和点击动作</summary>
-          <v-select v-model="binding.idleAnimations" label="随机待机动作" :items="gestureActions"
-            item-title="name" item-value="id" multiple chips clearable density="compact"
-            placeholder="使用动作包默认池" :disabled="!binding.enabled || !binding.randomIdleEnabled" />
-          <v-select v-model="binding.clickAnimations" label="点击回应动作" :items="gestureActions"
-            item-title="name" item-value="id" multiple chips clearable density="compact"
-            placeholder="使用默认动作" :disabled="!binding.enabled" />
-        </details>
-        <div v-if="!binding.idleRotationEnabled && idleBehavior?.randomMaxSeconds && idleBehavior.randomStates.length" class="section-note">
-          动作包间隔 {{ idleBehavior.randomMinSeconds }}–{{ idleBehavior.randomMaxSeconds }} 秒
-        </div>
-        <v-switch
-          v-model="binding.autoSleepEnabled"
-          label="长时间空闲后休息"
-          color="secondary"
-          density="compact"
-          hide-details
-          :disabled="!binding.enabled || !idleBehavior?.sleepAfterSeconds"
-        />
-        <div v-if="idleBehavior?.sleepState" class="section-note">
-          <template v-if="binding.autoSleepEnabled && idleBehavior.sleepAfterSeconds">空闲 {{ idleBehavior.sleepAfterSeconds }} 秒后休息。 </template>
-          可右键选择「现在休息」，点一下桌宠即可唤醒。
-        </div>
-        <div class="section-title small-title mt-6">Agent 工作联动</div>
-        <v-switch v-model="binding.workAnimationsEnabled" label="播放工作动画" color="secondary"
-          density="compact" hide-details :disabled="!binding.enabled" />
-        <v-switch v-model="binding.workBubblesEnabled" label="显示工作气泡" color="secondary"
-          density="compact" hide-details :disabled="!binding.enabled || !binding.bubbleEnabled" />
-        <details v-if="binding.workAnimationsEnabled && binding.workAnimations && actions.length" class="mt-2">
-          <summary>选择各阶段的动画</summary>
-          <v-select v-for="phase in DESKTOP_PET_WORK_PHASES" :key="phase.id"
-            v-model="binding.workAnimations[phase.id]" :label="phase.label" :items="actions"
-            item-title="name" item-value="id" multiple chips clearable
-            density="compact" placeholder="使用默认动作" :disabled="!binding.enabled" />
-        </details>
-        <div class="section-title small-title mt-6">移动与传送</div>
-        <v-switch v-model="binding.wanderEnabled" label="桌宠闲逛" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />
-        <div v-if="binding.wanderEnabled" class="pet-wander-settings">
-        <div v-if="!selectedPack?.states.move" class="section-note mt-2">当前动作包没有走路动作，请选择包含走路动作的动作包。</div>
-        <v-checkbox v-model="binding.wanderToActiveWindow" label="尝试走到激活窗口" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />
-        <div v-if="binding.wanderToActiveWindow" class="desktop-pet-switch-grid pet-corner-settings">
-          <v-checkbox v-for="corner in DESKTOP_PET_CORNERS" :key="corner.id" v-model="binding.wanderCorners" :value="corner.id" :label="corner.label" color="secondary" density="compact" hide-details :disabled="!binding.enabled || !binding.wanderToActiveWindow" />
-        </div>
-        <div v-if="binding.wanderToActiveWindow && !binding.wanderCorners.length" class="section-note">勾选至少一个角落后才会自动移动。</div>
-        <div class="pet-wait-grid mt-4">
-          <v-number-input v-model="binding.wanderWaitMinSeconds" label="最短等待（秒）" :min="5" :max="3600" :step="5" :disabled="!binding.enabled" />
-          <v-number-input v-model="binding.wanderWaitMaxSeconds" label="最长等待（秒）" :min="binding.wanderWaitMinSeconds" :max="3600" :step="5" :disabled="!binding.enabled" />
-        </div>
-        <div class="section-note mt-2">近处走过去，超过一屏距离时传送。锁定位置、拖动、休眠或全屏隐藏时暂停闲逛；拖动后暂留 30 秒。</div>
         </div>
       </div>
     </v-card>
+    <v-card v-if="avatarTab === 'bubbles'" :id="`${tabId('bubbles')}-panel`" role="tabpanel" :aria-labelledby="tabId('bubbles')"
+      class="app-card glass-card section-card">
+      <div class="section-title-row">
+        <div>
+          <h3 class="section-title">桌宠气泡</h3>
+          <p class="section-note">总开关控制所有桌宠气泡。下方可选择哪些情况会弹出。</p>
+        </div>
+        <v-switch v-if="binding" v-model="binding.bubbleEnabled" label="显示气泡" color="secondary" density="compact"
+          hide-details :disabled="!binding.enabled" />
+      </div>
+      <div v-if="binding" class="pet-bubble-settings">
+        <section class="pet-playback-rule">
+          <h4>气泡行为</h4>
+          <div class="desktop-pet-slider-grid pet-bubble-sources my-3">
+            <template v-for="source in bubbleSources" :key="source.key">
+              <div v-if="typeof binding[source.key] === 'boolean'">
+                <v-switch v-model="binding[source.key]" :label="source.label" color="secondary" density="compact"
+                  hide-details :disabled="!binding.enabled || !binding.bubbleEnabled"
+                  :aria-describedby="`${tabId(source.key)}-help`" />
+                <p :id="`${tabId(source.key)}-help`" class="section-note">{{ source.description }}</p>
+              </div>
+            </template>
+          </div>
+          <p v-if="typeof binding.companionBubblesEnabled !== 'boolean'" class="section-note mb-3">当前服务版本支持总开关和任务反馈。更新后可单独设置陪伴、角色消息和系统提示。</p>
+          <div class="desktop-pet-slider-grid">
+            <v-number-input v-model="binding.bubbleStyle.displaySeconds" label="普通提示停留时间（秒）" :min="2" :max="30"
+              density="compact" hide-details :disabled="!binding.enabled" />
+            <v-number-input v-model="binding.bubbleStyle.maxVisible" label="最多同时显示气泡" :min="1" :max="6"
+              density="compact" hide-details :disabled="!binding.enabled" />
+          </div>
+        </section>
+        <section class="pet-playback-rule">
+          <h4 v-if="typeof binding.workBubbleProgress === 'string'">任务气泡</h4>
+          <fieldset v-if="typeof binding.workBubbleProgress === 'string'" class="pet-work-bubble-controls"
+            :disabled="!binding.enabled || !binding.bubbleEnabled || !binding.workBubblesEnabled">
+            <v-radio-group v-model="binding.workBubbleProgress" label="任务进行时" density="compact" hide-details>
+              <v-radio label="显示当前步骤，有清单时跟随清单更新" value="step" />
+              <v-radio label="只显示工作阶段，如「正在修改文件」" value="phase" />
+              <v-radio label="隐藏进行中的提示" value="hidden" />
+            </v-radio-group>
+            <v-number-input v-model="binding.workBubbleResultSeconds" label="完成或失败后停留（秒）"
+              :min="0" :max="60" density="compact" hint="设为 0 可关闭结果提示。" persistent-hint />
+            <v-switch v-model="binding.workBubbleOpenSession" label="点击任务气泡打开原会话"
+              hint="适用于本机已绑定的 Codex 和 DSH 会话。开启鼠标点透时无法点击。" persistent-hint color="secondary" density="compact" />
+          </fieldset>
+        </section>
+        <section class="pet-playback-rule">
+          <h4>气泡样式</h4>
+          <div class="desktop-pet-slider-grid mt-3">
+            <v-autocomplete v-model="binding.bubbleStyle.skin" label="外观"
+              :items="[{ title: '猫爪', value: 'cat-paw' }, { title: '纯色', value: 'plain' }]" density="compact" hide-details :disabled="!binding.enabled" />
+            <v-text-field v-model="binding.bubbleStyle.fontFamily" label="字体" placeholder="系统默认" maxlength="80"
+              density="compact" hide-details :disabled="!binding.enabled" />
+            <v-number-input v-model="binding.bubbleStyle.fontSize" label="字号（px）" :min="12" :max="24"
+              density="compact" hide-details :disabled="!binding.enabled" />
+            <v-number-input v-model="binding.bubbleStyle.maxWidth" label="宽度（px）" :min="220" :max="480" :step="10"
+              density="compact" hide-details :disabled="!binding.enabled" />
+          </div>
+          <div class="pet-bubble-colors">
+            <label>文字颜色 <input v-model="binding.bubbleStyle.textColor" type="color" :disabled="!binding.enabled"></label>
+            <template v-if="binding.bubbleStyle.skin === 'plain'">
+              <label>背景 <input v-model="binding.bubbleStyle.backgroundColor" type="color" :disabled="!binding.enabled"></label>
+              <label>描边 <input v-model="binding.bubbleStyle.borderColor" type="color" :disabled="!binding.enabled"></label>
+            </template>
+          </div>
+          <div class="virtual-avatar-field-label">气泡不透明度：{{ Math.round(binding.bubbleStyle.opacity * 100) }}%</div>
+          <v-slider v-model="binding.bubbleStyle.opacity" aria-label="气泡不透明度" :min="0.5" :max="1" :step="0.05"
+            color="secondary" hide-details :disabled="!binding.enabled" />
+        </section>
+      </div>
+    </v-card>
+    <div v-show="avatarTab === 'companion'" :id="`${tabId('companion')}-panel`" role="tabpanel" :aria-labelledby="tabId('companion')">
+      <slot name="companion" />
+    </div>
   </div>
 </template>
 
 <style scoped>
 .virtual-avatar-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(320px, .8fr);
-  gap: 18px;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
 
-.pet-wander-settings { padding-left: 16px; border-left: 2px solid var(--rr-border-soft); }
+.virtual-avatar-tabs { min-width: 0; border-bottom: 1px solid var(--rr-border-soft); }
+.pet-animation-heading { margin-bottom: 8px; }
+.pet-fps-setting { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.pet-fps-setting :deep(.v-btn) { min-width: 0; padding-inline: 8px; }
+.pet-bubble-settings { display: grid; grid-template-columns: 1fr; }
+.pet-bubble-sources { align-items: start; }
+.pet-work-bubble-controls { display: grid; gap: 12px; padding: 0; margin-top: 8px; border: 0; min-width: 0; }
+.pet-work-bubble-controls:disabled { opacity: .55; pointer-events: none; }
 .pet-bubble-colors { display: flex; flex-wrap: wrap; gap: 16px; margin: 8px 0 16px; }
 .pet-bubble-colors label { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .pet-bubble-colors input { width: 40px; height: 28px; cursor: pointer; }
 .pet-corner-settings { padding-left: 16px; }
-.pet-wait-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.pet-wait-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 8px 0; }
 
 .pet-action-filters { display: flex; flex-wrap: wrap; gap: 4px 5px; margin-bottom: 8px; }
 .pet-action-filters button {
@@ -435,8 +611,21 @@ onBeforeUnmount(() => {
   border-color: rgb(var(--v-theme-secondary));
   background: rgba(var(--v-theme-secondary), .14);
 }
-.pet-action-filters small { color: var(--rr-muted); font-variant-numeric: tabular-nums; }
+.pet-action-filters { margin-bottom: 14px; }
 .pet-action-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 144px), 1fr)); gap: 8px; }
+.pet-action-item { display: flex; min-width: 0; flex-direction: column; align-items: stretch; }
+.pet-action-item > :first-child { flex: 1 1 auto; }
+.pet-action-grid--rule { grid-template-columns: repeat(auto-fill, minmax(min(100%, 135px), 155px)); margin-top: 8px; }
+.pet-playback-rule { border: 1px solid var(--rr-border-soft); border-radius: var(--rr-card-radius, 8px); padding: 12px; margin-top: 10px; }
+.pet-playback-rule h4 { color: var(--rr-heading); font-size: 14px; }
+.pet-rule-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; }
+.pet-rule-heading :deep(.v-switch) { flex: 0 0 auto; }
+.pet-rule-timing { margin: 0 0 3px; color: var(--rr-text); font-size: 14px; }
+.pet-rule-timing strong { color: var(--rr-heading); }
+.pet-playback-rule :deep(.v-autocomplete) { margin-top: 7px; }
+.pet-work-phase { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: center; gap: 10px; }
+.pet-work-phase .section-note { overflow-wrap: anywhere; }
+[tabindex="-1"].section-title { scroll-margin-block-start: 80px; }
 
 .virtual-avatar-heading {
   align-items: flex-start;
@@ -502,17 +691,16 @@ onBeforeUnmount(() => {
   font-weight: 800;
 }
 
-@media (max-width: 1100px) {
-  .virtual-avatar-layout {
-    grid-template-columns: 1fr;
-  }
-}
-
 @media (max-width: 760px) {
   .desktop-pet-slider-grid,
   .desktop-pet-switch-grid,
   .desktop-pet-import-grid {
     grid-template-columns: 1fr;
   }
+}
+
+@media (max-width: 500px) {
+  .pet-action-grid--rule { grid-template-columns: repeat(auto-fill, minmax(min(100%, 122px), 1fr)); }
+  .pet-work-phase { grid-template-columns: 1fr; gap: 3px; }
 }
 </style>

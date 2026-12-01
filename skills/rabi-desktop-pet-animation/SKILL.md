@@ -1,11 +1,11 @@
 ---
 name: rabi-desktop-pet-animation
-description: Locate, inspect, design, repair, package, and activate Rabi or RabiRoute desktop-pet animations. Use for “桌宠动画在哪”, “Rabi 里实装的”, active-pack or workflow lookup, idle/click/drag/work/sleep actions, random idle behavior, playback or trigger defects, and Rabi desktop-pet pack/runtime updates. Use MiniMax H3 only when the media itself must change.
+description: Locate, inspect, design, repair, package, and activate Rabi desktop-pet actions, playback settings, and task feedback. Use for active-pack lookup, idle/click/drag/work/sleep rules, confusing playback controls, task bubbles, and pack or runtime updates. Use MiniMax H3 when the media itself must change.
 ---
 
 # Rabi Desktop Pet Animation
 
-This skill owns Rabi-specific desktop-pet semantics, source locations, resource packs, Manager contracts, and runtime acceptance. It does not assume that every animation request needs new media.
+This skill owns Rabi desktop-pet behavior, playback controls, task feedback, resource packs, Manager contracts, and runtime acceptance.
 
 Resolve disagreements by owner: Manager binding and runtime DTOs answer what is enabled now; the matching `pet-pack.json` answers pack content and behavior; accepted guards and review evidence answer visual identity; code answers trigger/playback behavior. README text, directory recency, runtime cache, screenshots, old logs, and prior chat claims are discovery clues rather than authority for current state.
 

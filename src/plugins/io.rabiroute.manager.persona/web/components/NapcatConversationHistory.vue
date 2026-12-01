@@ -187,17 +187,17 @@ onBeforeUnmount(()=>{restorePosition?.abort();request?.abort();memberRequest?.ab
 </script>
 
 <template>
-  <HistoryConversationLayout ref="conversationLayout" :items="[]" :selected="selectedKey" v-model:search="search" :loading="loading" :has-details="selected?.kind==='group'" details-title="群成员" v-model:detail-open="detailOpen" v-model:info-open="membersOpen" @back="showList">
+  <HistoryConversationLayout ref="conversationLayout" :items="[]" :conversation-count="visible.length" :selected="selectedKey" v-model:search="search" :loading="loading" :has-details="selected?.kind==='group'" details-title="群成员" v-model:detail-open="detailOpen" v-model:info-open="membersOpen" @back="showList">
     <template #list-actions><v-btn icon="mdi-refresh" size="small" variant="text" :aria-label="t('刷新会话')" @click="load();loadContacts()" /></template>
     <template #list-notice>
       <QqReadNotice v-if="error" summary="会话暂时无法更新，已有记录仍可查看。" :detail="error" @retry="load()" />
       <QqReadNotice v-if="directoryWarning" :summary="directoryWarning" :detail="directoryDetail" @retry="loadContacts();loadMembers()" />
     </template>
     <template #list>
-        <component :is="section.historical?'details':'div'" v-for="section in conversationSections" v-show="section.rows.length" :key="section.id" :class="{'qq-historical-conversations':section.historical}" :open="section.historical?historyOpen:undefined" @toggle="section.historical&&(historyOpen=($event.target as HTMLDetailsElement).open)">
+        <component :is="section.historical?'details':'div'" v-for="section in conversationSections" v-show="section.rows.length" :key="section.id" class="qq-conversation-list" :class="{'qq-historical-conversations':section.historical}" :open="section.historical?historyOpen:undefined" @toggle="section.historical&&(historyOpen=($event.target as HTMLDetailsElement).open)">
           <summary v-if="section.historical&&section.rows.length" class="qq-history-summary">{{ t('历史记录') }} · {{ section.rows.length }}</summary>
-        <v-list-item v-for="conversation in section.rows" :key="conversation.conversationKey" :active="selectedKey===conversation.conversationKey" @click="choose(conversation)">
-          <template #prepend><QqAvatar :id="conversation.kind==='unknown'?undefined:conversation.target" :kind="conversation.kind==='group'?'group':'private'" :name="nameFor(conversation)" :size="44" /></template>
+        <v-list-item v-for="conversation in section.rows" :key="conversation.conversationKey" class="qq-conversation-row" :active="selectedKey===conversation.conversationKey" @click="choose(conversation)">
+          <template #prepend><QqAvatar :id="conversation.kind==='unknown'?undefined:conversation.target" :kind="conversation.kind==='group'?'group':'private'" :name="nameFor(conversation)" /></template>
           <v-list-item-title class="qq-conversation-title" data-no-i18n><span :title="nameFor(conversation)">{{ nameFor(conversation) }}</span><small v-if="!routeFor(conversation)" class="qq-source-badge" :title="`${conversation.gatewayId??''} ${conversation.instanceId??''}`">{{ t('历史记录') }}</small><small v-else-if="routes.length>1" class="qq-source-badge" :title="routeFor(conversation)?.name">{{ routeFor(conversation)?.name }}</small><time v-if="conversation.time" :title="new Date(conversation.time*1000).toLocaleString(locale)">{{ qqConversationTime(conversation.time,undefined,locale) }}</time></v-list-item-title>
           <v-list-item-subtitle data-no-i18n>{{ conversation.preview }}</v-list-item-subtitle>
         </v-list-item>
@@ -215,11 +215,18 @@ onBeforeUnmount(()=>{restorePosition?.abort();request?.abort();memberRequest?.ab
 </template>
 
 <style scoped>
-.qq-conversation-title{display:flex;align-items:baseline;gap:6px;min-width:0;font-size:14px;line-height:22px;}
+.qq-conversation-list .qq-conversation-row.v-list-item {
+  min-height:56px;
+  padding:8px 10px;
+}
+.qq-conversation-row :deep(.v-list-item__prepend) {
+  margin-inline-end:10px;
+}
+.qq-conversation-title{display:flex;align-items:baseline;gap:8px;min-width:0;font-size:14px;line-height:20px;}
 .qq-conversation-title>span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .qq-conversation-title>time{flex:none;font-size:10px;opacity:.6;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.qq-source-badge{font-size:10px;opacity:.6;max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.qq-source-badge{flex:none;font-size:10px;opacity:.6;max-width:48px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .qq-historical-conversations{margin-top:8px;border-top:1px solid rgba(var(--v-theme-on-surface),.08);}
-.qq-history-summary{cursor:pointer;padding:10px;font-size:12px;opacity:.65;}
+.qq-history-summary{cursor:pointer;padding:10px 14px;font-size:12px;opacity:.65;}
 .qq-conversation-detail{min-width:0;}
 </style>

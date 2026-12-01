@@ -88,7 +88,7 @@ QQ、Markdown 和发送分段额度按使用该字段的功能读取。非法值
 | `RABIROUTE_AGENT_UPLOAD_MAX_FILES` | 100 | 上传存储及进行中预留的文件数量 |
 | `RABIROUTE_AGENT_UPLOAD_TTL_MS` | 86400000 | 新上传文件保留时间，毫秒 |
 
-上传存储三个变量为正安全整数；已有文件保持原过期时间。单文件额度在 WebGUI「RabiLink → 配置」或 `data/Config.json` 的 `agentUploads.maxFileMiB` 设置，默认 2048 MiB，接受 1–8589934591 的整数（上界来自精确字节计数能力），不再额外截到 2 GiB。保存后重启 Manager 生效。降低新上传额度不会把已接收文件判成损坏。目标平台是否接受该大小由其实际接口结果决定。
+上传存储三个变量为正安全整数；已有文件保持原过期时间。单文件额度在 WebGUI「互联设置 → 配置」或 `data/Config.json` 的 `agentUploads.maxFileMiB` 设置，默认 2048 MiB，接受 1–8589934591 的整数（上界来自精确字节计数能力），不再额外截到 2 GiB。保存后重启 Manager 生效。降低新上传额度不会把已接收文件判成损坏。目标平台是否接受该大小由其实际接口结果决定。
 
 QQ 表情预览保留上游合法的 `image/*` MIME，包括 AVIF、BMP、SVG；非图片响应或无效 MIME 会明确失败。客户端是否能显示该格式取决于其图片呈现能力，不通过固定扩展名集合隐藏图片。
 

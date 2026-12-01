@@ -5,13 +5,13 @@ description: RabiRoute WebGUI 构建、打包和开发注意事项，包括常�
 
 # RabiRoute WebGUI 构建注意事项
 
-普通 WebGUI 修改默认按[Web 热补丁](../../../docs/web-hot-patches.md)构建不可变候选，校验后热替换，核对活动 hash、回执和根 HTML 资源。原生热补丁不要求额外开启开关、设置环境变量或另起 watcher；当前安装版是否完成激活，以实际接口和运行证据为准。
+先确认改动归属。插件私有页面沿[独立插件 Web 资源包](../../../docs/web-hot-patches.md#独立插件-web-资源包)选包构建、导入和选版。Web 壳及随页资源沿[Web 热补丁](../../../docs/web-hot-patches.md)发布并回读活动 hash、回执和根 HTML 资源。原生热补丁使用现有运行入口。
 
 包含后端、共享合同或新增模块变化时读取[源码热补丁工作流](../../../skills/source-hot-patch-development/SKILL.md)，按实际兼容性和状态迁移校验处理，不一律重启。当前运行版存在能力缺口时交原维护 owner 修复并验证，不将目标能力写成已经上线。
 
 ## 构建命令
 
-在本轮隔离源码目录执行匹配测试和项目要求的完整构建：
+Web 壳先执行匹配测试和 `npm run webgui:build`。共享后端或完整应用候选按影响范围执行完整构建：
 
 ```powershell
 npm run build

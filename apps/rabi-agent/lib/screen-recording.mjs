@@ -1,5 +1,6 @@
 
 import { execFile, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -13,6 +14,15 @@ const exec = promisify(execFile);
 const actions = new Set(["recording.start", "recording.status", "recording.pause", "recording.resume", "recording.stop",
   "recording.save", "recording.clip", "recording.cache.status"]);
 const lossless = ["-an", "-c:v", "ffv1", "-level", "3", "-pix_fmt", "bgr0"];
+
+function defaultRecorderExecutable() {
+  if (process.env.RABI_AGENT_FFMPEG) return process.env.RABI_AGENT_FFMPEG;
+  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
+    const winget = path.join(process.env.LOCALAPPDATA, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
+    if (existsSync(winget)) return winget;
+  }
+  return "ffmpeg.exe";
+}
 
 function capture(executable, target, file, fps, durationSeconds, captureWindow, byteLimit, automatic) {
   const input = target
@@ -97,7 +107,7 @@ function recordingOptions(input, now) {
 
 /** Owns schedules and native encoders on the selected Windows device. */
 export class ScreenRecording {
-  constructor({ root, listWindows, captureWindow, authorize, present = async () => ({ visible: true }), changed = () => {}, policy = () => DEFAULT_COMPUTER_SETTINGS.recording, executable = process.env.RABI_AGENT_FFMPEG || "ffmpeg.exe", openCapture = capture, now = Date.now }) {
+  constructor({ root, listWindows, captureWindow, authorize, present = async () => ({ visible: true }), changed = () => {}, policy = () => DEFAULT_COMPUTER_SETTINGS.recording, executable = defaultRecorderExecutable(), openCapture = capture, now = Date.now }) {
     Object.assign(this, { root, listWindows, captureWindow, authorize, present, changed, executable, openCapture, now });
     this.storage = new RecordingStorage(root, policy, now);
     if (root && process.platform === "win32") {
@@ -173,7 +183,7 @@ export class ScreenRecording {
   }
 
   execute(input, guard, sourceLabel = "Rabi Agent", automatic = false) {
-    return this.serialize(async () => {
+    const result = this.serialize(async () => {
       guard?.();
       if (this.closed) throw new Error("Recording service is stopped.");
       if (!actions.has(input.action)) throw new Error("Unsupported recording action.");
@@ -224,6 +234,36 @@ export class ScreenRecording {
       await this.advance(job);
       return this.view(job);
     });
+    return input.action === "recording.status" && Number.isSafeInteger(input.previewAt)
+      ? result.then(view => this.preview(view, input.previewAt, guard)) : result;
+  }
+
+  async preview(view, at, guard) {
+    const files = view.files?.filter(file => file.mimeType === "video/mp4");
+    if (!files?.length) return view;
+    const file = files.find(file => file.startedAt <= at && at < file.endedAt) ?? files[0];
+    const name = path.basename(file.path);
+    if (!idPattern.test(view.recordingId) || !recordingMovieName.test(name)) return view;
+    const source = path.join(this.root, view.recordingId, name);
+    const seek = file.startedAt <= at && at < file.endedAt ? (at - file.startedAt) / 1000 : 0;
+    try {
+      const stat = await fs.lstat(source);
+      if (!stat.isFile()) return view;
+      guard?.();
+      const { stdout } = await exec(this.executable, ["-hide_banner", "-loglevel", "error", "-nostdin",
+        "-ss", String(seek), "-i", source, "-map", "0:v:0", "-frames:v", "1",
+        "-vf", "scale=320:180:force_original_aspect_ratio=decrease", "-threads", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"],
+      { encoding: "buffer", maxBuffer: 256 * 1024, timeout: 5000, windowsHide: true });
+      guard?.();
+      return stdout.length ? { ...view, preview: { mimeType: "image/jpeg", data: stdout.toString("base64") } } : view;
+    } catch {
+      guard?.();
+      if (files.length === 1 && isTerminal(view)
+        && await fs.lstat(source).then(() => false, cause => cause.code === "ENOENT")) {
+        return { ...view, state: "expired", files: [] };
+      }
+      return view;
+    }
   }
 
   async latestId() {

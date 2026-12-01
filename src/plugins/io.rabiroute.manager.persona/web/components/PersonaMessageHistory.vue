@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import type { MessageHistoryChannelCatalog } from '@shared/personaHistoryChannels';
-import { deviceControlHistoryChannelId, historyChannels } from '../../../../../ribiwebgui/src/personaHistoryChannels';
+import { automationHistoryGroup, historyChannels, historyChannelTabs } from '../../../../../ribiwebgui/src/personaHistoryChannels';
 import { messageEndpointCatalog } from '../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog';
 import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogStore';
 import { usePersonaService } from '../persona/personaServiceClient';
@@ -15,7 +15,6 @@ import NapcatConversationHistory from './NapcatConversationHistory.vue';
 import PersonaAgentSessions from './PersonaAgentSessions.vue';
 import PersonaSearchTestDialog from './PersonaSearchTestDialog.vue';
 import PersonaRoleTimeline from './PersonaRoleTimeline.vue';
-import PersonaDeviceControlHistory from './PersonaDeviceControlHistory.vue';
 
 const props = defineProps<{ roleId: string; version: number; messageVersion: number; catalogVersion: number; captureVersion: number }>();
 const { fetch, deviceId } = usePersonaService(), { t } = useI18n();
@@ -32,6 +31,33 @@ function selectChannel(channelId: string) {
 const catalog = ref<MessageHistoryChannelCatalog>({ adapters: [], chatCategories: [] });
 const channels = computed(() => historyChannels(catalog.value,messageEndpointCatalog(pluginCatalogStore.settingsRenderers.value)));
 const selected = ref(''), visited = ref(new Set<string>());
+const automationOpen = ref(false);
+const automationChannel = ref('');
+const channelNavigation = ref<HTMLElement>();
+const tabs = computed(() => historyChannelTabs(channels.value, automationOpen.value));
+const activeTab = computed(() => {
+  if (recordingOpen.value) return null;
+  if (!automationOpen.value && channels.value.some(channel => channel.automation && channel.id === selected.value)) {
+    return automationHistoryGroup.id;
+  }
+  return selected.value;
+});
+async function openAutomation() {
+  automationOpen.value = true;
+  selectChannel(automationChannel.value || tabs.value[0]!.id);
+  await nextTick();
+  channelNavigation.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+}
+async function closeAutomation() {
+  automationOpen.value = false;
+  await nextTick();
+  channelNavigation.value?.querySelector<HTMLElement>('[data-history-automation-group]')?.focus();
+}
+function selectTab(value: unknown) {
+  if (typeof value !== 'string' || value === automationHistoryGroup.id) return;
+  if (automationOpen.value) automationChannel.value = value;
+  selectChannel(value);
+}
 const timelineSource = ref('all');
 const timelineFilters = computed(() => [
   { value: 'all', title: t('全部'), source: undefined },
@@ -71,6 +97,8 @@ watch(() => props.roleId, () => {
   catalog.value = cached ?? { adapters: [], chatCategories: [] };
   catalogPreview.value = Boolean(cached);
   visited.value = new Set<string>();
+  automationOpen.value = false;
+  automationChannel.value = '';
   selected.value = '';
   void refreshCatalog();
 }, { immediate: true });
@@ -78,20 +106,32 @@ watch(channels,list=>{
   const available=new Set(list.map(channel=>channel.id));
   visited.value=new Set([...visited.value].filter(id=>available.has(id)));
   if(!available.has(selected.value))selected.value=list[0]?.id??'';
-});
+}, { immediate: true });
 watch(timelineFilter, option => { timelineSource.value = option.value; });
-watch(selected, id => { visited.value.add(id); });
+watch(selected, id => { visited.value.add(id); }, { immediate: true });
 onBeforeUnmount(() => { request?.abort(); });
 </script>
 
 <template>
   <div class="persona-message-history">
     <div class="history-channel-header">
-      <v-tabs :model-value="recordingOpen ? null : selected" :mandatory="recordingOpen ? false : 'force'" @update:model-value="value => { if (typeof value === 'string') selectChannel(value); }" color="secondary" show-arrows class="history-channel-tabs" :aria-label="t('消息渠道')">
-        <v-tab v-for="channel in channels" :key="channel.id" :value="channel.id" :prepend-icon="channel.icon">
-          <span v-if="channel.emoji" class="me-2" aria-hidden="true">{{ channel.emoji }}</span>{{ t(channel.label) }}
-        </v-tab>
-      </v-tabs>
+      <div ref="channelNavigation" class="history-channel-navigation">
+        <v-btn v-if="automationOpen" variant="text" prepend-icon="mdi-arrow-left" class="history-automation-back"
+          :aria-label="t('返回消息渠道')" :title="t('返回消息渠道')" @click="closeAutomation">
+          <span class="history-automation-back-label">{{ t(automationHistoryGroup.label) }}</span>
+        </v-btn>
+        <v-tabs :key="String(automationOpen)" :model-value="activeTab" :mandatory="!recordingOpen" @update:model-value="selectTab"
+          color="secondary" show-arrows class="history-channel-tabs" :class="{ 'history-automation-tabs': automationOpen }"
+          :aria-label="t(automationOpen ? automationHistoryGroup.label : '消息渠道')">
+          <v-tab v-for="tab in tabs" :key="tab.id" :value="tab.id" :prepend-icon="tab.icon"
+            :append-icon="tab.id === automationHistoryGroup.id ? 'mdi-chevron-right' : undefined"
+            :aria-expanded="tab.id === automationHistoryGroup.id ? false : undefined"
+            :data-history-automation-group="tab.id === automationHistoryGroup.id ? '' : undefined"
+            @click="tab.id === automationHistoryGroup.id && openAutomation()">
+            {{ t(tab.label) }}
+          </v-tab>
+        </v-tabs>
+      </div>
       <div class="history-channel-toolbar">
         <v-btn variant="text" prepend-icon="mdi-magnify" :aria-label="t('搜索接口测试')" :title="t('搜索接口测试')" @click="searchTestOpen = true">
           <span class="history-channel-action-label">{{ t('搜索接口测试') }}</span>
@@ -114,7 +154,6 @@ onBeforeUnmount(() => { request?.abort(); });
     <template v-for="channel in channels" :key="channel.id">
       <div v-if="visited.has(channel.id)" v-show="!recordingOpen && selected === channel.id" class="history-channel-panel" :data-history-channel="channel.id" role="tabpanel" :aria-label="t(channel.label)">
         <PersonaAgentSessions v-if="channel.agentSessions" :role-id="roleId" :active="!recordingOpen && selected === channel.id" />
-        <PersonaDeviceControlHistory v-else-if="channel.id === deviceControlHistoryChannelId && !recordingOpen && selected === channel.id" :version="version" />
         <PersonaTaskHistory v-else-if="channel.category" :role-id="roleId" :version="version" :active="!recordingOpen && selected === channel.id" :category="channel.category" />
         <NapcatConversationHistory v-else-if="channel.adapter==='napcat'" :role-id="roleId" :version="catalogVersion" :active="!recordingOpen && selected === channel.id" :routes="catalog.qqRoutes??[]" :message-version="messageVersion" />
         <EndpointConversationHistory v-else-if="channel.adapter" :role-id="roleId" :adapter="channel.adapter" :title="channel.label" :version="catalogVersion" :message-version="messageVersion" :active="!recordingOpen && selected === channel.id" />
@@ -126,7 +165,9 @@ onBeforeUnmount(() => { request?.abort(); });
 <style scoped>
 .persona-message-history{display:flex;flex-direction:column;min-height:0;min-width:0;height:100%;}
 .history-channel-header{display:flex;align-items:center;gap:8px;flex:none;min-width:0;margin-bottom:16px;position:sticky;top:var(--v-layout-top, 0px);z-index:5;background:rgb(var(--v-theme-background));}
+.history-channel-navigation{display:flex;align-items:center;flex:1;min-width:0;}
 .history-channel-tabs{flex:1;min-width:0;}
+.history-automation-back{flex:none;border-inline-end:1px solid var(--rr-border);text-transform:none;letter-spacing:normal;}
 .history-channel-toolbar{display:flex;align-items:center;gap:8px;flex:none;}
 .history-timeline-filter{width:clamp(115px,20vw,210px);}
 .history-channel-panel{display:flex;flex-direction:column;flex:1;min-height:0;min-width:0;}
@@ -137,5 +178,10 @@ onBeforeUnmount(() => { request?.abort(); });
   .history-channel-action-label{display:none;}
   .history-channel-toolbar :deep(.v-btn){min-width:36px;width:36px;padding:6px;}
   .history-channel-toolbar :deep(.v-btn__prepend){margin-inline:0;}
+}
+@media(max-width:640px){
+  .history-automation-back{min-width:40px;width:40px;padding:0;}
+  .history-automation-back-label{display:none;}
+  .history-automation-back :deep(.v-btn__prepend){margin-inline:0;}
 }
 </style>

@@ -121,6 +121,9 @@ router.afterEach(async (_to, _from, failure) => {
 });
 
 router.beforeEach((to) => {
+  if (to.path === "/rabilink" && to.query.tab === "computer") {
+    return { path: "/device-link", query: to.query, hash: to.hash };
+  }
   const routeId = typeof to.meta.pluginRouteId === "string" ? to.meta.pluginRouteId : "";
   if (!routeId || isWebPageRouteActive(pluginCatalogStore.pages.value, routeId)) return true;
   return {

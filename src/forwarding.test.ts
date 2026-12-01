@@ -10,7 +10,7 @@ import { deliverPacketToPrimaryAgentAdapter, forwardMessage, forwardMessageAndWa
 import { DesktopPetOwner } from "./plugins/io.rabiroute.manager.desktop-pet/src/manager/desktopPetRoutes.js";
 import { createDesktopPetOperations } from "./plugins/io.rabiroute.manager.desktop-pet/src/manager/desktopPetOperations.js";
 import { ManagerPluginRouteRegistry } from "./manager/managerPluginRouteRegistry.js";
-import { conversationMessageWindow } from "./messageContextStore.js";
+import { conversationMessageWindow, recentMessageContextItems } from "./messageContextStore.js";
 import type { GroupMessageRecord, HeartbeatEventRecord, PlanFeedbackMessageRecord, VoiceTranscriptEventRecord } from "./history.js";
 import { ManagerSpeechControl } from "./plugins/io.rabiroute.manager.speech/src/manager/speechControl.js";
 import { handleAgentReply } from "./endpointEgress.fixture.js";
@@ -396,8 +396,8 @@ test("two rules deliver to distinct sessions and replay keeps the original targe
   const target = (sessionId: string, provider: "codex" | "dsh") => ({ kind: "session" as const, agentTargetId: `local:${provider}`, agentAdapter: provider,
     sessionId, sessionName: "Same name", workspace: root });
   const route = routeProfile(root, { notificationRules: [
-    { id: "one", name: "One", enabled: true, routeKinds: ["private"], template: "first", agentTarget: target("session-a", "codex") },
-    { id: "two", name: "Two", enabled: true, routeKinds: ["private"], template: "second", agentTarget: target("session-b", "dsh") }
+    { id: "one", name: "One", enabled: true, routeKinds: ["private"], regex: "^hello$", template: "first", agentTarget: target("session-a", "codex") },
+    { id: "two", name: "Two", enabled: true, routeKinds: ["private"], regex: "^hello$", template: "second", agentTarget: target("session-b", "dsh") }
   ] });
   await withForwardingConfig({ agentAdapters: ["codex", "dsh"], dataDir: path.join(root, "data"), routeProfiles: [route] }, async () => {
     const result = await forwardMessageAndWait("private", { time: 1710000000, userId: 42, rawMessage: "hello", messageId: "custom-message" });
@@ -412,6 +412,12 @@ test("two rules deliver to distinct sessions and replay keeps the original targe
     assert.deepEqual(sends.map(item => [item.agentTargetId, item.threadId]), [["local:codex", "session-a"], ["local:dsh", "session-b"], ["local:codex", "session-a"]]);
     assert.equal(sends[0].deliveryId, sends[2].deliveryId);
     assert.equal(sends[0].prompt, sends[2].prompt);
+    await forwardMessageAndWait("private", { time: 1710000001, userId: 42, rawMessage: "unmatched", messageId: "not-triggered" });
+    const roleDirectory = rolePathsForRoute(route).roleDir;
+    const automationMessages = recentMessageContextItems([roleDirectory], { adapter: "automation-message", limit: 10, includeArchives: true });
+    assert.deepEqual(automationMessages.map(item => [item.target, item.text]).sort(), [["One", "hello"], ["Two", "hello"]]);
+    const endpointMessages = recentMessageContextItems([roleDirectory], { adapter: "napcat", limit: 10, includeArchives: true });
+    assert.deepEqual(endpointMessages.map(item => item.text), ["hello", "unmatched"]);
   });
 });
 
@@ -1271,8 +1277,10 @@ test("mobile PCM speech ingress reaches only its RabiLink persona with a stable 
     assert.equal((voiceRows[0].segments as Array<Record<string, unknown>>)[0]?.voiceprintId, "voiceprint-phone-speaker");
     assert.equal(((voiceRows[0].segments as Array<Record<string, unknown>>)[0]?.words as Array<Record<string, unknown>>)[0]?.probability, 0.93);
 
-    const conversationRows = fs.readFileSync(path.join(mobileRoleDir, "conversation", "current.jsonl"), "utf8")
+    const historyRows = fs.readFileSync(path.join(mobileRoleDir, "conversation", "current.jsonl"), "utf8")
       .trim().split(/\r?\n/).map(line => JSON.parse(line) as Record<string, unknown>);
+    const conversationRows = historyRows.filter(row => row.adapter === "rabilink");
+    assert.deepEqual(historyRows.filter(row => row.adapter === "automation-message").map(row => row.text), [petTranscript.text]);
     assert.equal(conversationRows.length, 1);
     assert.equal(conversationRows[0].direction, "inbound");
     assert.equal(conversationRows[0].adapter, "rabilink");
@@ -1338,7 +1346,8 @@ test("mobile PCM speech ingress reaches only its RabiLink persona with a stable 
       assert.equal(relayBody.taskId, "mobile-audio-one");
 
       const repliedConversationRows = fs.readFileSync(path.join(mobileRoleDir, "conversation", "current.jsonl"), "utf8")
-        .trim().split(/\r?\n/).map(line => JSON.parse(line) as Record<string, unknown>);
+        .trim().split(/\r?\n/).map(line => JSON.parse(line) as Record<string, unknown>)
+        .filter(row => row.adapter === "rabilink");
       assert.equal(repliedConversationRows.length, 2);
       assert.deepEqual(repliedConversationRows.map(row => row.direction), ["inbound", "outbound"]);
       assert.equal(repliedConversationRows[1].adapter, "rabilink");

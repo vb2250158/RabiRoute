@@ -15,6 +15,7 @@ import { appendPersonaChatReply } from "../personaChatHistory.js";
 import { readPersonaConfigFragment } from "./configMigration.js";
 import { decidePlanFollowup, type PlanFollowupReceipt } from "./planFollowup.js";
 import { agentHookSettingsFor } from "../shared/gatewayConfigModel.js";
+import { recordActivePersonaAutomationMessage } from "../automation/personaAutomationHistory.js";
 import { planBindingDeliveryIdentity, planBindingMatchesSource, planBindingSourceKey, type PlanBindingSource, type PlanBindingSourceInstance } from "../shared/planBindingOwner.js";
 import type { AgentThreadRemoteSource } from "../agentThreads.js";
 
@@ -1174,7 +1175,7 @@ export class CodexHookContextService {
     }
   }
 
-  private planFollowup(request: CodexHookContextRequest, planRoleIds?: readonly string[]): CodexHookContextResult["followup"] {
+  private async planFollowup(request: CodexHookContextRequest, planRoleIds?: readonly string[]): Promise<CodexHookContextResult["followup"]> {
     if (request.stopHookActive || !request.turnId) return undefined;
     const source = this.resolveFollowupSource ? this.resolveFollowupSource(request) : request;
     if (!source) return undefined;
@@ -1200,6 +1201,10 @@ export class CodexHookContextService {
     if (!result) return undefined;
     store.planFollowups = { ...store.planFollowups, [key]: result.receipt };
     this.writeStore(store);
+    await recordActivePersonaAutomationMessage(roleDir, {
+      adapter: "automation-agent", ruleId: result.ruleId, ruleName: result.ruleName, eventId: JSON.stringify([key, request.turnId]),
+      text: result.reason, time: Math.floor(result.receipt.at / 1000), kind: "plan_followup"
+    });
     return { decision: "block", reason: result.reason };
   }
 

@@ -101,9 +101,11 @@ test("authenticated HTTP/WS terminal lifecycle streams a real Windows shell and 
   const read = await (await fetch(`${url}/${terminalId}?after=0&waitMs=1000`,{headers:hostHeaders})).json();
   assert.equal(read.code,0); assert.match(read.data.outputEvents.map((item:{data?:string})=>item.data||"").join(""),/HTTP_TERM_921/);
   const computerUrl = `${base}/api/lan-agent/instances/fixture-node/computer`;
-  assert.equal((await fetch(computerUrl,{method:"POST",headers:{"content-type":"application/json"},body:'{"action":"windows.list"}'})).status,401);
-  const computer = async (body:unknown) => {
-    const receipt = await (await fetch(computerUrl,{method:"POST",headers:hostHeaders,body:JSON.stringify(body)})).json();
+  const computerHeaders = { "content-type": "application/json", "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "fixture-session" };
+  const anonymous = await fetch(computerUrl, { method: "POST", headers: computerHeaders, body: JSON.stringify({ action: "windows.list", intent: "List the fixture windows" }) });
+  assert.equal(anonymous.status, 401, await anonymous.text());
+  const computer = async (body: Record<string, unknown>) => {
+    const receipt = await (await fetch(computerUrl,{method:"POST",headers:{...computerHeaders,...hostHeaders},body:JSON.stringify({ ...body, intent: "Verify the fixture file transfer" })})).json();
     assert.equal(receipt.code,0,JSON.stringify(receipt));return receipt.data;
   };
   const bytes = Buffer.from([0,255,128,1,13,10]), uploadId = randomUUID(), target = path.join(root,"remote-file.bin");

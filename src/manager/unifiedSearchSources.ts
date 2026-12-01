@@ -33,6 +33,8 @@ export function createSearchLanes(context: UnifiedSearchSourceContext, snapshot:
                 return { version: String(result.version), complete: errors === 0, gaps: errors ? [{ code: 'KNOWLEDGE_COVERAGE_PARTIAL', message: `${errors} knowledge records could not be read.` }] : [], ...(result.items.some(item=>item.searchEvidence?.conflicts!==undefined) ? { conflicts } : {}), items: result.items.map(item => ({
                         source: 'knowledge', kind: item.kind, agent: roleId, label: item.title, excerpt: item.excerpt, updatedAt: item.updatedAt,archived:item.archived,...(item.status?{status:item.status}:{}),
                         origin: { agent: roleId, kind: item.kind, recordId: item.id }, detailUrl: item.detailUrl, handle: { detailUrl: item.detailUrl },
+                        ...(item.sameRoleReferenceCount ? { sameRoleReferenceCount: item.sameRoleReferenceCount } : {}),
+                        ...(item.relatedItems?.length ? { relatedItems: item.relatedItems } : {}),
                         searchText: item.searchText, evidence: item.searchEvidence
                     })) };
             } },

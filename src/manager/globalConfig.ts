@@ -16,7 +16,7 @@ import {
 import { recordDataMutationAudit } from "../observability/dataMutationAudit.js";
 import { deviceIdentityConfigField } from "./deviceIdentity.js";
 import { atomicWriteFileSync } from "../shared/filePersistence.js";
-import { rabiLinkModelScope, rabiLinkModelServices, type RabiLinkModelSettings } from "../shared/rabiLinkModelServices.js";
+import { isRabiLinkModelOverrideKey, rabiLinkModelCategories, rabiLinkModelScope, rabiLinkModelServices, type RabiLinkModelSettings } from "../shared/rabiLinkModelServices.js";
 
 export type RabiGlobalConfig = {
   rabiGuid: string;
@@ -194,6 +194,14 @@ export class RabiGlobalConfigStore {
       || Object.entries(relayPatch.modelScope).some(([id, enabled]) => !rabiLinkModelServices.some(service => service === id) || typeof enabled !== "boolean"))) {
       throw new Error("Invalid modelScope.");
     }
+    if (relayPatch?.modelOverrides !== undefined && (!relayPatch.modelOverrides || typeof relayPatch.modelOverrides !== "object" || Array.isArray(relayPatch.modelOverrides)
+      || Object.entries(relayPatch.modelOverrides).some(([id, enabled]) => !isRabiLinkModelOverrideKey(id) || typeof enabled !== "boolean"))) {
+      throw new Error("Invalid modelOverrides.");
+    }
+    if (relayPatch?.modelCategoryScope !== undefined && (!relayPatch.modelCategoryScope || typeof relayPatch.modelCategoryScope !== "object" || Array.isArray(relayPatch.modelCategoryScope)
+      || Object.entries(relayPatch.modelCategoryScope).some(([id, enabled]) => !rabiLinkModelCategories.some(category => category === id) || typeof enabled !== "boolean"))) {
+      throw new Error("Invalid modelCategoryScope.");
+    }
     if (relayPatch?.speechServiceMode !== undefined && !["managed", "configured"].includes(relayPatch.speechServiceMode)) throw new Error("Invalid speechServiceMode.");
     const explicitSpeechUrl = relayPatch && Object.hasOwn(relayPatch, "speechServiceUrl") && relayPatch.speechServiceMode === undefined;
     const next: RabiGlobalConfig = {
@@ -207,6 +215,8 @@ export class RabiGlobalConfigStore {
           ...current.rabiLinkRelay,
           ...relayPatch,
           modelScope: { ...current.rabiLinkRelay.modelScope, ...relayPatch?.modelScope },
+          modelOverrides: { ...current.rabiLinkRelay.modelOverrides, ...relayPatch?.modelOverrides },
+          modelCategoryScope: { ...current.rabiLinkRelay.modelCategoryScope, ...relayPatch?.modelCategoryScope },
           ...(explicitSpeechUrl ? { speechServiceMode: "configured" } : {})
         })
         : current.rabiLinkRelay,
@@ -375,6 +385,14 @@ function normalizeRabiLinkRelayConfig(raw: unknown): RabiLinkRelayGlobalConfig {
     speechServiceUrl,
     provideModelServices: source.provideModelServices !== false,
     modelScope: Object.freeze(rabiLinkModelScope(source.modelScope)),
+    modelCategoryScope: Object.freeze(Object.fromEntries(rabiLinkModelCategories.flatMap(category => {
+      const enabled = source.modelCategoryScope?.[category];
+      return typeof enabled === "boolean" ? [[category, enabled]] : [];
+    }))),
+    ...(source.modelOverrides && typeof source.modelOverrides === "object" && !Array.isArray(source.modelOverrides) ? {
+      modelOverrides: Object.freeze(Object.fromEntries(Object.entries(source.modelOverrides)
+        .filter(([id, value]) => isRabiLinkModelOverrideKey(id) && typeof value === "boolean")))
+    } : {}),
     speechServiceMode: source.speechServiceMode === "managed" || source.speechServiceMode === "configured"
       ? source.speechServiceMode : !speechServiceUrl || legacyManagedDefault ? "managed" : "configured"
   };

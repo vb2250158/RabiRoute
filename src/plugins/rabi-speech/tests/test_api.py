@@ -465,6 +465,7 @@ def test_health_does_not_wait_for_full_provider_discovery(tmp_path: Path) -> Non
     assert response.status_code == 200
     assert response.json()["ok"] is True
     assert set(response.json()) == {"ok", "service"}
+    assert response.headers["x-rabispeech-model-sharing"] == "2"
     assert asr.capability_reads == 0
     assert elapsed < 0.2
 
@@ -1020,6 +1021,48 @@ def test_public_discovery_redacts_private_paths_and_urls(tmp_path: Path) -> None
     assert "model_root" not in encoded
     assert "base_url" not in encoded
     assert capabilities["api"]["models"]["endpoint"] == "/v1/models"
+
+
+def test_model_sharing_uses_runtime_model_identity_before_inference(tmp_path: Path, monkeypatch) -> None:
+    from rabispeech import model_sharing
+
+    client, tts, asr = fixture(tmp_path)
+    monkeypatch.setattr(tts, "capabilities", lambda: {"models": [{"id": "local"}, {"id": "other"}]})
+    monkeypatch.setattr(model_sharing, "_catalog_ids", lambda: {
+        ("tts", "fake-tts", "local"): "tts-fixture-local",
+        ("asr", "fake-asr", "test"): "asr-fixture-test",
+    })
+    encoded = base64.urlsafe_b64encode(json.dumps({
+        "tts": True, "asr": True, "overrides": {
+            "tts:tts-fixture-local": False, "asr:asr-fixture-test": False,
+        }
+    }).encode()).decode()
+    headers = {**auth(), "x-rabilink-tunnel-local": "test-owner", "x-rabilink-speech-model-policy": encoded}
+    rows = client.get("/v1/models", headers=headers).json()["data"]
+    assert {row["id"] for row in rows} == {"fake-tts/other"}
+    assert client.get("/v1/models/fake-tts/local", headers=headers).status_code == 404
+    before = len(tts.requests)
+    body = {"model": "fake-tts/local", "input": "fixture text"}
+    assert client.post("/v1/audio/speech", headers=headers, json=body).status_code == 403
+    assert len(tts.requests) == before
+    assert client.post("/v1/audio/speech", headers=auth(), json=body).status_code == 200
+    audio = wav_file(tmp_path / "input.wav")
+    response = client.post("/v1/audio/transcriptions", headers=headers, data={"model": "fake-asr/test"},
+                           files={"file": ("input.wav", audio.read_bytes(), "audio/wav")})
+    assert response.status_code == 403
+    assert not asr.requests
+
+    encoded = base64.urlsafe_b64encode(json.dumps({
+        "tts": True, "asr": True, "overrides": {"tts:tts-fixture-local": True},
+        "disabledCategories": ["tts", "speaker"],
+    }).encode()).decode()
+    headers["x-rabilink-speech-model-policy"] = encoded
+    assert {row["id"] for row in client.get("/v1/models", headers=headers).json()["data"]} == {"fake-asr/test"}
+    assert client.post("/v1/audio/speech", headers=headers, json=body).status_code == 403
+    assert client.get("/v1/capabilities", headers=headers).json()["speaker_identity"]["voiceprint"]["enabled"] is False
+    response = client.post("/v1/audio/transcriptions", headers=headers, data={"model": "fake-asr/test"},
+                           files={"file": ("input.wav", audio.read_bytes(), "audio/wav")})
+    assert response.status_code == 200
 
 
 def test_local_speaker_profile_api_resolves_diarization_labels_in_response_and_records(tmp_path: Path) -> None:

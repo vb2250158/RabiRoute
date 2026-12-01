@@ -17,6 +17,7 @@ import { DEFAULT_PLUGIN_SYNCHRONOUS_TIMEOUT_MS, runPluginSynchronousWork } from 
 import { preparedApiJson } from "./apiPreparedJson.js";
 import { ManagerPluginRequestTracker } from "./managerPluginRequestTracker.js";
 import { validateLanAgentRequestBody } from "./lanAgentBodyAuthority.js";
+import { observeDeviceControlInput } from "./deviceControlCall.js";
 import { businessConnectionRequestUrl, hasAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
 import { writeApiOperationStream } from "./apiOperationStream.js";
 import { cancelDefaultRequestBodyTimer } from "./agentUploadDeadline.js";
@@ -515,6 +516,10 @@ export class ManagerPluginRouteRegistry {
             if (operation.contract.request.body.kind === "json") {
               try { validateLanAgentRequestBody(request, input.body); }
               catch { throw new ApiContractError(400, "API_REQUEST_SOURCE_INVALID", "body", operation.contract.operationId); }
+              if (!observeDeviceControlInput(operation.contract.operationId, request, businessUrl.pathname, input.body, input.path.instanceId)) {
+                throw new ApiContractError(400, "COMPUTER_INTENT_REQUIRED", "body.intent", operation.contract.operationId, false,
+                  "not_started", "Provide a short, user-readable reason for this computer operation in body.intent");
+              }
             }
             assertAuthority();
             assertDeadline();

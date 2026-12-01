@@ -40,8 +40,9 @@ import {
   executeScriptAutomation,
   finishAutomationRun,
   matchingMessageScriptAutomations,
-  matchesRecordOnlyAutomation
+  matchingRecordOnlyAutomations
 } from "./automation/personaAutomationRuntime.js";
+import { recordPersonaAutomationMessage, type AutomationMessage } from "./automation/personaAutomationHistory.js";
 import { buildAgentPacket } from "./routing/agentPacket.js";
 import { fetchRoleContextProjection } from "./manager/roleContextProjection.js";
 import { projectAllDayMessage } from "./manager/allDayMessageIngress.js";
@@ -938,6 +939,19 @@ function appendRecordToRoleDataDir(record: ForwardRecord, dataDir: string): void
   }
 }
 
+function messageRuleHistory(routeId: string, rule: { id: string; name?: string }, routeKind: ForwardRouteKind, record: ForwardRecord): AutomationMessage {
+  return {
+    adapter: "automation-message", ruleId: rule.id, ruleName: rule.name, routeId,
+    eventId: JSON.stringify([routeKind, recordId(record), record.time]),
+    kind: routeKind, text: record.rawMessage, time: record.time
+  };
+}
+
+function recordMessageRuleTrigger(route: RouteProfile, rule: { id: string; name?: string }, routeKind: ForwardRouteKind, record: ForwardRecord): void {
+  if (route.agentRoleDeviceId) return;
+  recordPersonaAutomationMessage(rolePathsForRoute(route).roleDir, messageRuleHistory(route.id, rule, routeKind, record));
+}
+
 function appendRecordToPersonaConversation(route: RouteProfile, routeKind: ForwardRouteKind, record: ForwardRecord): boolean {
   const roleContext = rolePathsForRoute(route);
   const dataDir = roleContext.personaDataDir;
@@ -1129,8 +1143,10 @@ async function forwardMessageToRouteInternal(
   if (builtinChat) route = { ...route, notificationRules: [options.rabiLinkAnswerTarget
     ? { ...builtinRabiLinkChatRule, agentTarget: options.rabiLinkAnswerTarget }
     : builtinRabiLinkChatRule] };
-  const recordOnly = !builtinChat && !options.replayPackets && matchesRecordOnlyAutomation(route, routeKind, record, extraValues);
+  const recordOnlyRules = builtinChat || options.replayPackets ? [] : matchingRecordOnlyAutomations(route, routeKind, record, extraValues);
+  const recordOnly = recordOnlyRules.length > 0;
   if (recordOnly) {
+    for (const rule of recordOnlyRules) recordMessageRuleTrigger(route, rule, routeKind, record);
     if (routeKind === "voice_received") {
       appendRecordToPersonaConversation(route, routeKind, { ...record, messageId: `${recordId(record)}:received` });
     }
@@ -1229,7 +1245,12 @@ async function forwardMessageToRouteInternal(
   const imagePaths = imagePathsForRecord(record);
   let sentPacketCount = 0;
   let situationRecorded = false;
+  const messageRules = new Map(route.automationRules?.filter(rule => rule.trigger.type === "message").map(rule => [rule.id, rule]));
   for (const rule of decision.matchedRules) {
+    const messageRule = messageRules.get(rule.id);
+    if (messageRule && !builtinChat && !replayPackets && !options.scheduledAutomation) {
+      recordMessageRuleTrigger(route, messageRule, routeKind, record);
+    }
     const packet = measureSyncPerformanceOperation(
       PERFORMANCE_OPERATIONS.gatewayPacketBuild,
       () => buildAgentPacket(decision, rule, roleContext, { roleKnowledge, remotePersona })
@@ -1395,7 +1416,7 @@ async function forwardMessageAndWaitInternal(
           message: `Persona automation script started route=${route.id} rule=${task.rule.id}`,
           data: { runId, routeId: route.id, automationRuleId: task.rule.id, routeKind, messageId: recordId(record) }
         }, config.dataDir);
-        void executeScriptAutomation(task).then((result) => {
+        void executeScriptAutomation(task, messageRuleHistory(route.id, task.rule, routeKind, record)).then((result) => {
           finishAutomationRun(runId, result.status, {
             routeId: route.id,
             automationRuleId: task.rule.id,

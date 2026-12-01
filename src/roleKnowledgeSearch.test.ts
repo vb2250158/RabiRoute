@@ -87,3 +87,20 @@ test("roles and memory kinds remain isolated; archive is explicit and cursors re
   assert.throws(() => index.search({ query: "launch", cursor }), /CURSOR_EXPIRED/);
   assert.throws(() => new RoleKnowledgeSearchIndex("Other").search({ query: "launch" }), /WARMING/);
 });
+
+test("incoming links distinguish messages sharing a timeline URL and expire on replacement", async () => {
+  const { relationKey, readRelatedItems } = await import("./shared/knowledgeRelations.js");
+  const index = new RoleKnowledgeSearchIndex("Example");
+  const message = { source: "messages", origin: { agent: "Example", conversationKey: "room", recordId: "a" },
+    detailUrl: "/api/roles/Example/message-endpoint-timeline?from=123&to=123", reason: "Scope decision" };
+  const other = { ...message, origin: { ...message.origin, recordId: "b" } };
+  const item = { ...memory("release"), relatedItems: readRelatedItems([message, message, other]) };
+  index.upsert({ kind: "recent", item });
+  index.ready = true;
+  const incoming = (link: typeof message) => index.candidates({ query: "linked:" + relationKey(link), mode: "keywords" }).items;
+  assert.deepEqual(incoming(message)[0].relatedItems, [message, other]);
+  index.upsert({ kind: "recent", item: { ...item, relatedItems: [other] } });
+  assert.equal(incoming(message).length, 0);
+  assert.equal(incoming(other).length, 1);
+  assert.throws(() => readRelatedItems([{ source: "messages", reason: "similar title" }]), /origin/);
+});

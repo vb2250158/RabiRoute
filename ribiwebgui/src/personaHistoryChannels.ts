@@ -1,3 +1,4 @@
+import { AGENT_HOOK_DESTINATIONS, originalChatChannel } from '@shared/agentHookAutomation';
 import type { ChatHistoryCategory, MessageHistoryChannelCatalog } from '@shared/personaHistoryChannels';
 import type { MessageEndpointCatalogEntry } from './messageEndpoints/messageEndpointCatalog';
 
@@ -8,21 +9,33 @@ export const chatHistoryLabels = {
   aiui: 'AIUI',
 } satisfies Record<ChatHistoryCategory, string>;
 
-export const deviceControlHistoryChannelId = 'device:control';
-export type HistoryChannel = { id: string; label: string; icon?: string; emoji?: string; adapter?: string; category?:'agent'|'panel'|'replies'; agentSessions?: boolean };
+export const automationHistoryGroup = { id: 'group:automation', label: '自动化消息记录', icon: 'mdi-robot-outline' };
+export type HistoryChannel = { id: string; label: string; icon: string; adapter?: string; category?:'agent'|'panel'|'replies'; agentSessions?: boolean; automation?: true };
 export function historyChannels(catalog: MessageHistoryChannelCatalog, endpoints:readonly MessageEndpointCatalogEntry[]=[]): HistoryChannel[] {
   const channels:HistoryChannel[] = [
     {id:'chat:agent',label:chatHistoryLabels.agent,icon:'mdi-send-outline',category:'agent'},
     {id:'agent:sessions',label:'Agent 会话',icon:'mdi-forum-outline',agentSessions:true},
     {id:'chat:panel',label:chatHistoryLabels.panel,icon:'mdi-clipboard-check-outline',category:'panel'},
-    {id:'chat:replies',label:chatHistoryLabels.replies,icon:'mdi-reply',category:'replies'},
+    {id:'endpoint:automation-message',label:'消息规则',icon:'mdi-message-cog-outline',adapter:'automation-message',automation:true},
+    {id:'endpoint:heartbeat',label:'定时任务',icon:'mdi-calendar-clock',adapter:'heartbeat',automation:true},
+    {id:'endpoint:automation-agent',label:'Agent 规则',icon:'mdi-robot-outline',adapter:'automation-agent',automation:true},
+    {id:'chat:replies',label:chatHistoryLabels.replies,icon:'mdi-reply',category:'replies',automation:true},
     {id:'endpoint:system',label:'系统消息',icon:'mdi-cog-outline',adapter:'system'},
-    {id:deviceControlHistoryChannelId,label:'设备操控',emoji:'🖥️'}
   ];
+  const builtInAdapters = new Set(channels.map(channel => channel.adapter));
   for (const adapter of new Set(catalog.adapters)) {
-    if (!adapter || adapter === 'disabled' || adapter === 'system') continue;
+    if (!adapter || adapter === 'disabled' || builtInAdapters.has(adapter)) continue;
     const presentation=endpoints.find(endpoint=>endpoint.type===adapter);
-    channels.push({ id:`endpoint:${adapter}`, adapter, label:presentation?.title??adapter,icon:presentation?.icon??'mdi-puzzle-outline' });
+    const automation = AGENT_HOOK_DESTINATIONS.some(target => target.value !== originalChatChannel && target.value === adapter);
+    channels.push({ ...(automation ? { automation: true as const } : {}), id:`endpoint:${adapter}`, adapter, label:presentation?.title??adapter,icon:presentation?.icon??'mdi-puzzle-outline' });
   }
   return channels;
+}
+
+export function historyChannelTabs(channels: HistoryChannel[], expanded: boolean) {
+  if (expanded) return channels.filter(channel => channel.automation);
+  const firstAutomationChannel = channels.find(channel => channel.automation);
+  return channels.flatMap(channel => channel === firstAutomationChannel
+    ? [automationHistoryGroup]
+    : channel.automation ? [] : [channel]);
 }

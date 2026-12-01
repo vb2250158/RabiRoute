@@ -4,7 +4,8 @@ export interface KnowledgeSchema {
   enum?: readonly unknown[];
   properties?: Record<string, KnowledgeSchema>;
   required?: readonly string[];
-  additionalProperties?: false;
+  additionalProperties?: boolean;
+  minProperties?: number;
   items?: KnowledgeSchema;
   minItems?: number;
   maxItems?: number;

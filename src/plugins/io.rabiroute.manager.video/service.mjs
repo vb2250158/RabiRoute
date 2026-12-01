@@ -276,6 +276,7 @@ export class VideoService {
         if (previous.commandHash !== commandHash) throw new VideoError("同一个幂等键已用于不同参数。", 409);
         return this.view(previous);
       }
+      if (options.modelAllowed?.(command.model) === false) throw new VideoError("此电脑未提供所选模型。", 403);
       if (this.unknownKeyScopes.has(scope)) throw new VideoError("该任务目录存在无法识别幂等键的原记录，请恢复原文件后再提交；已有回执仍可查询。", 409);
       if (this.closing) throw new VideoError("视频插件正在停止。", 503);
       if ([...this.jobs.values()].filter(job => !this.catalog.states[job.status].terminal).length >= 8) throw new VideoError("生成队列已满，最多接受 8 个待完成任务。", 429);
@@ -311,6 +312,7 @@ export class VideoService {
       try { resolved = resolveWorkflow(this.catalog.models.find(model=>model.id===command.model), routingCommand, availableWorkflows); }
       catch(error) { throw new VideoError(error.message,409); }
       if (availableWorkflows && !availableWorkflows.some(row=>row.model===command.model && row.workflowId===resolved.workflowId && row.generateAudio===!!command.generateAudio)) throw new VideoError("工作流依赖尚未就绪。",409);
+      if (options.modelAllowed?.(command.model) === false) throw new VideoError("此电脑未提供所选模型。", 403);
       return this.enqueue({ ...command, ...(deviceId ? {computeDeviceId:deviceId} : {}), ...(options.computeOnly ? {computeOnly:true} : {}), workflowId: resolved.workflowId, samplingSteps: resolved.steps, keyHash, commandHash }, access);
     }, access);
   }

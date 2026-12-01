@@ -7,7 +7,7 @@ import test from "node:test";
 import { RabiGlobalConfigStore } from "./globalConfig.js";
 import { DeviceIdentityOwner, deviceIdentityConfigField } from "./deviceIdentity.js";
 import { createRabiApiOwner, publicRabiLinkRelayConfig, type RabiApiContext } from "../plugins/io.rabiroute.manager.route-control/src/manager/rabiApi.js";
-import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel } from "../shared/rabiLinkModelServices.js";
+import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel, rabiLinkModelSharingEnabled } from "../shared/rabiLinkModelServices.js";
 
 function tempRoot(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-global-config-"));
@@ -120,6 +120,24 @@ test("model services default on and persist independent scope updates", t => {
   assert.equal(isNewRabiLinkWorkbenchModelRequest("/api/video/compute/jobs/", "POST"), true);
   assert.equal(isNewRabiLinkWorkbenchModelRequest("/api/video/compute/jobs/original/video", "GET"), false);
   assert.throws(() => store.patch({ rabiLinkRelay: { modelScope: { tts: "false" as any } } }), /Invalid modelScope/);
+  store.patch({ rabiLinkRelay: { modelOverrides: { "asr:asr-whisper-tiny": true, "tts:tts-qwen3-0.6b": false } } });
+  store.patch({ rabiLinkRelay: { modelOverrides: { "asr:asr-whisper-small": false } } });
+  const savedModels = new RabiGlobalConfigStore(root).read().rabiLinkRelay;
+  assert.deepEqual(publicRabiLinkRelayConfig(savedModels).modelOverrides, {
+    "asr:asr-whisper-tiny": true, "tts:tts-qwen3-0.6b": false, "asr:asr-whisper-small": false
+  });
+  assert.equal(savedModels.modelScope?.asr, false);
+  assert.equal(allowsRabiLinkSpeechModelRequest(savedModels, "/v1/audio/transcriptions"), true);
+  store.patch({ rabiLinkRelay: { modelCategoryScope: { asr: false, image: false }, modelOverrides: { "image:z-image-turbo": true, "video:fixture": true } } });
+  const paused = new RabiGlobalConfigStore(root).read().rabiLinkRelay;
+  assert.deepEqual(publicRabiLinkRelayConfig(paused).modelCategoryScope, { asr: false, image: false });
+  assert.equal(allowsRabiLinkSpeechModelRequest(paused, "/v1/audio/transcriptions"), false);
+  assert.equal(rabiLinkModelSharingEnabled(paused, "workbench", "image:z-image-turbo"), false);
+  assert.equal(rabiLinkModelSharingEnabled(paused, "workbench", "video:fixture"), true);
+  const resumed = store.patch({ rabiLinkRelay: { modelCategoryScope: { asr: true } } }).rabiLinkRelay;
+  assert.equal(rabiLinkModelSharingEnabled(resumed, "asr", "asr:asr-whisper-tiny"), true);
+  assert.equal(rabiLinkModelSharingEnabled(resumed, "asr", "asr:asr-whisper-small"), false);
+  assert.equal(resumed.modelCategoryScope?.image, false);
 });
 
 test("identity API applies model settings without restarting Routes or disclosing credentials", async t => {

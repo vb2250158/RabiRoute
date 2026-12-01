@@ -23,7 +23,7 @@ First and last images may differ from the output dimensions and from each other.
 
 ## Choose a model-serving computer
 
-Use **RabiLink → Configuration → Model Services** to offer this computer’s models to authorized devices. Use **Model Scope** on the same page to configure TTS, ASR, and Workbench models individually. New installations enable these settings by default. Availability depends on connectivity and model readiness. Disabling a scope rejects new remote model requests. Submitted Workbench jobs still allow their original results to be retrieved.
+Use **Connectivity Settings → Configuration → Model Services** to offer this computer’s models to authorized devices. Use **Model Scope** on the same page to configure TTS, ASR, and Workbench models individually. New installations enable these settings by default. Availability depends on connectivity and model readiness. Disabling a scope rejects new remote model requests. Submitted Workbench jobs still allow their original results to be retrieved.
 
 When you return to the workbench, the project and canvas lists show the last loaded entries while they refresh in the background. The lists also offer a manual refresh. Service events update canvas run and media job status. Consecutive edits are saved together, and switching canvases saves the latest changes first.
 

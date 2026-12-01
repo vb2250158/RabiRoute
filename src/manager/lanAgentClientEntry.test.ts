@@ -74,7 +74,15 @@ test("first enrollment and real CLI worker provide computer I/O with no Agent bi
   const connectorReadyMs=Date.now()-connectingAt;
   assert.deepEqual(registry.getNode("client-entry-node")!.agents,[]);
   const terminals=`${base}/api/lan-agent/instances/client-entry-node/terminals`,computer=`${base}/api/lan-agent/instances/client-entry-node/computer`;
-  const post=async(url:string,body:unknown)=>{const result=await(await fetch(url,{method:"POST",headers:{"content-type":"application/json","x-fixture-controller":"verified"},body:JSON.stringify(body)})).json();assert.equal(result.code,0,JSON.stringify(result));return result.data;};
+  const post = async (url: string, body: Record<string, unknown>) => {
+    const payload = url === computer
+      ? { ...body, agentType: "codex", id: "fixture-controller-session", intent: "Verify file transfer on the enrolled device" }
+      : body;
+    const response = await fetch(url, { method: "POST", headers: { "content-type": "application/json", "x-fixture-controller": "verified" }, body: JSON.stringify(payload) });
+    const result = await response.json();
+    assert.equal(result.code, 0, JSON.stringify(result));
+    return result.data;
+  };
   const terminalId=randomUUID();await post(terminals,{action:"open",terminalId,shell:"cmd"});
   await post(terminals,{action:"input",terminalId,sequence:1,data:"echo CLIENT_ENTRY_463\r"});
   let cursor=0,output="";

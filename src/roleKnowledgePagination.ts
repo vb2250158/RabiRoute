@@ -368,6 +368,7 @@ export function summarizeRolePlan(plan: RolePlanSummarySource) {
     createdAt: plan.createdAt,
     updatedAt: plan.updatedAt,
     keywords: plan.keywords,
+    ...(plan.relatedItems?.length ? { relatedItems: plan.relatedItems } : {}),
     ...planProgressSummary(plan),
     detailLevel: "summary" as const,
     presentation: planPresentationWithoutContract(plan)

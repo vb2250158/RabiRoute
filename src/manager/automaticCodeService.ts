@@ -13,7 +13,7 @@ import type { WebPatchService } from "./webPatchService.js";
 import { stopChildProcessTree } from "../runtime/windowsProcessTree.js";
 
 type WebCandidate = { workspace: string; directory: string; revision: string };
-type Prepared = { state: string; definitions?: AutomaticCodeDefinition[]; digest?: string; webInputDigest?: string; web?: WebCandidate; changedFiles?: string[]; reasons?: unknown[] };
+type Prepared = { state: string; definitions?: AutomaticCodeDefinition[]; digest?: string; webInputDigest?: string; web?: WebCandidate; changedFiles?: string[]; reasons?: unknown[]; startupReviewComplete?: boolean };
 type Candidate = { schemaVersion: 1; baseline: string; digest: string; webInputDigest: string; definitions: AutomaticCodeDefinition[] };
 type CompileCommand = { type: "run-node"; id: number; root: string; arguments: string[] };
 
@@ -161,6 +161,7 @@ export class AutomaticCodeService {
     return new Promise((resolve, reject) => {
       const worker = new Worker(path.join(this.options.packageRoot, "scripts/automatic-update-worker.mjs"), {
         workerData: { sourceRoot: this.sourceRoot ?? this.options.sourceRoot, packageRoot: this.options.packageRoot, webInputDigest: this.webInputDigest,
+          startupReviewFiles: this.startupDirtyInputs,
           workRoot: path.join(this.options.stateRoot, "builds") }, execArgv: []
       });
       this.worker = worker;
@@ -279,10 +280,6 @@ export class AutomaticCodeService {
 
   private async update(isCurrent: () => boolean): Promise<void> {
     if (this.stopped || this.options.publication.status().state !== "ready") return;
-    if (this.startupDirtyInputs.length) {
-      this.state = { state: "requires_review", reasons: [{ reason: "Unowned changes existed when this source owner started; preserve the running service until an exact candidate is reviewed.", files: this.startupDirtyInputs }] };
-      return;
-    }
     this.state = { state: "building" };
     let result: Prepared;
     try {
@@ -293,7 +290,16 @@ export class AutomaticCodeService {
     }
     try {
       if (result.state !== "prepared") { this.state = result; return; }
-      if (result.digest === this.digest && result.webInputDigest === this.webInputDigest) { this.state = { state: "ready" }; return; }
+      if (this.startupDirtyInputs.length && result.startupReviewComplete !== true) {
+        this.state = { state: "requires_review", reasons: [{ reason: "The compiler did not confirm the startup review.", files: this.startupDirtyInputs }] };
+        return;
+      }
+      if (result.digest === this.digest && result.webInputDigest === this.webInputDigest) {
+        if (!isCurrent() || this.stopped) return;
+        this.startupDirtyInputs = [];
+        this.state = { state: "ready" };
+        return;
+      }
       const candidate: Candidate = { schemaVersion: 1, baseline: this.baseline, digest: result.digest!, webInputDigest: result.webInputDigest!, definitions: result.definitions! };
       this.validate(candidate);
       const revision = hash(JSON.stringify(candidate));
@@ -309,6 +315,7 @@ export class AutomaticCodeService {
       const current = this.options.publication.status();
       await this.options.publication.publish({ ...current.identity, operationId: randomUUID(),
         candidate: result.web?.revision ?? current.active!, expectedRevision: current.revision! }, revision);
+      this.startupDirtyInputs = [];
       this.state = { state: "ready", changedFiles: result.changedFiles };
     } catch (error) {
       this.state = { state: "failed", reasons: [String(error)] };

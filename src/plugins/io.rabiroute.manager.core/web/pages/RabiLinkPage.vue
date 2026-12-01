@@ -18,6 +18,7 @@ import {
   type RabiLinkHomeDevice
 } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import { createRabiLinkHomeLoader, type RabiLinkHomeState } from "../../../../../ribiwebgui/src/rabiLinkHomeState";
+import DeviceControlHistory from "../../../io.rabiroute.manager.persona/web/components/PersonaDeviceControlHistory.vue";
 import ComputerControlPage from "../computer/ComputerControlPage.vue";
 import { phoneDeepLink } from "../computer/phoneDevice";
 import LanAgentsPage from "../../../../../ribiwebgui/src/pages/LanAgentsPage.vue";
@@ -27,7 +28,10 @@ const route = useRoute();
 const router = useRouter();
 const store = useGatewayStore();
 const { t } = useI18n();
-const tab = computed(() => rabiLinkTab(route.query.tab));
+const deviceLink = computed(() => route.path === "/device-link");
+const tab = computed(() => deviceLink.value
+  ? (route.query.tab === "history" ? "history" : "computer")
+  : rabiLinkTab(route.query.tab));
 const deviceDirectoryActive = computed(() => tab.value === "home" || tab.value === "computer");
 const ready = ref(false);
 const computerActive = computed(() => tab.value === "computer");
@@ -168,14 +172,19 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
 <template>
   <div class="page-shell rabilink-page">
     <div class="rabilink-tab-bar mb-4">
-      <v-tabs :model-value="tab" color="primary" show-arrows class="rabilink-tabs" aria-label="RabiLink"
+      <v-tabs :model-value="tab" color="primary" show-arrows class="rabilink-tabs" :aria-label="t(deviceLink ? '设备控制' : '互联设置')"
         @update:model-value="value => router.replace({ query: { ...route.query, tab: String(value) } })">
-        <v-tab value="home">主页</v-tab>
-        <v-tab value="agents">节点管理</v-tab>
-        <v-tab value="computer">{{ t('设备控制') }}</v-tab>
-        <v-tab value="config">配置</v-tab>
+        <template v-if="deviceLink">
+          <v-tab value="computer">{{ t('设备列表') }}</v-tab>
+          <v-tab value="history">{{ t('操控记录') }}</v-tab>
+        </template>
+        <template v-else>
+          <v-tab value="home">主页</v-tab>
+          <v-tab value="agents">节点管理</v-tab>
+          <v-tab value="config">配置</v-tab>
+        </template>
       </v-tabs>
-      <div class="rabilink-toolbar-actions">
+      <div v-if="!deviceLink" class="rabilink-toolbar-actions">
         <v-btn size="small" prepend-icon="mdi-refresh" variant="text" :aria-label="t('刷新')" :title="t('刷新')"
           :disabled="saving" :loading="refreshing || home.phase === 'loading'" @click="refresh">
           <span class="rabilink-action-label">{{ t('刷新') }}</span>
@@ -224,7 +233,7 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
                 <RouterLink
                   v-if="device.kind !== 'glasses'"
                   class="rabilink-device-link"
-                  :to="{ path: '/rabilink', query: { tab: 'computer', ...(device.kind === 'phone' ? { phoneId: device.id } : { deviceId: device.isLocal ? '' : device.id }) } }"
+                  :to="{ path: '/device-link', query: { tab: 'computer', ...(device.kind === 'phone' ? { phoneId: device.id } : { deviceId: device.isLocal ? '' : device.id }) } }"
                 >{{ device.displayName }}</RouterLink>
                 <strong v-else>{{ device.displayName }}</strong>
               </div>
@@ -284,7 +293,8 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
     <ComputerControlPage v-if="computerVisited" v-show="computerActive" :active="computerActive"
       :phones="phones" :phones-loading="home.phase === 'loading' || !ready"
       :phones-error="home.phase === 'error' ? home.error : ''" :phone-id="selectedPhoneId" @refresh="refreshHome" />
-    <RabiLinkSettings v-show="tab === 'config'" :ready="ready" :active="tab === 'config'" @saving="onSaving" />
+    <DeviceControlHistory v-if="tab === 'history'" :version="0" />
+    <RabiLinkSettings v-if="!deviceLink" v-show="tab === 'config'" :ready="ready" :active="tab === 'config'" @saving="onSaving" />
   </div>
 </template>
 

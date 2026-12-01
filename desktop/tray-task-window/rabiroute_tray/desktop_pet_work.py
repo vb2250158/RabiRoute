@@ -40,6 +40,8 @@ class _WorkTurn:
     deadline: float
     tools: dict[str, tuple[str, str]] = field(default_factory=dict)
     activity: str = ""
+    step: str = ""
+    open_key: str = ""
 
     @property
     def presentation(self) -> tuple[str, str]:
@@ -55,6 +57,7 @@ class DesktopPetWork:
         self._ended: OrderedDict[tuple[str, str], tuple[str, float]] = OrderedDict()
         self._finished_phase = ""
         self._finished_until = 0.0
+        self._result: tuple[str, str, str, str, float] | None = None
 
     def _remember_end(self, session: str, turn: str, phase: str, now: float) -> None:
         key = (session, turn)
@@ -66,10 +69,13 @@ class DesktopPetWork:
     def accept(self, event: dict, now: float) -> bool:
         session, turn, phase = (event.get(key) for key in ("sessionKey", "turnKey", "phase"))
         if phase == "detached" and isinstance(session, str):
+            had_result = self._result is not None and self._result[0] == session
+            if had_result:
+                self._result = None
             previous = self._turns.pop(session, None)
             if previous:
                 self._remember_end(session, previous.key, "detached", now)
-            return previous is not None
+            return previous is not None or had_result
         if not all(isinstance(value, str) and value for value in (session, turn, phase)):
             return False
         previous = self._turns.get(session)
@@ -84,6 +90,11 @@ class DesktopPetWork:
             self._remember_end(session, turn, phase, now)
             self._finished_phase = phase if phase in WORK_TERMINAL_PHASES and not self._turns else ""
             self._finished_until = now + _FINISH_DISPLAY_SECONDS if self._finished_phase else 0
+            if phase in WORK_TERMINAL_PHASES:
+                open_key = previous.open_key if previous else ""
+                if self._result and self._result[:2] == (session, turn):
+                    open_key = self._result[3]
+                self._result = (session, turn, phase, event.get("openKey") or open_key, now)
             return True
         if phase not in WORK_PHASE_ACTIONS:
             return False
@@ -94,6 +105,12 @@ class DesktopPetWork:
         if previous is None or previous.key != turn:
             previous = _WorkTurn(turn, phase, now + _ACTIVE_TIMEOUT_SECONDS)
             self._turns[session] = previous
+            if self._result and self._result[0] == session:
+                self._result = None
+        if isinstance(event.get("taskStep"), str):
+            previous.step = event["taskStep"]
+        if isinstance(event.get("openKey"), str):
+            previous.open_key = event["openKey"]
         tool = event.get("toolKey")
         activity = event.get("activity")
         previous.phase = phase
@@ -127,8 +144,22 @@ class DesktopPetWork:
             return self._finished_phase, WORK_TEXT[self._finished_phase], self._finished_until
         return "", "", 0
 
+    def bubble(self, now: float, mode: str, result_seconds: int) -> tuple[str, str, bool, float]:
+        if self._result:
+            _, _, phase, open_key, finished = self._result
+            if now < finished + result_seconds:
+                return WORK_TEXT[phase], open_key, True, finished + result_seconds
+        if self._turns and mode != "hidden":
+            turn = next(reversed(self._turns.values()))
+            phase, text = turn.presentation
+            if mode == "step" and turn.step and phase != "waiting":
+                text = turn.step
+            return text, turn.open_key, False, 0
+        return "", "", False, 0
+
     def clear(self) -> None:
         self._turns.clear()
         self._ended.clear()
+        self._result = None
         self._finished_phase = ""
         self._finished_until = 0

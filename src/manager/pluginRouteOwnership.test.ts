@@ -178,7 +178,7 @@ test("plugin route modules retain every migrated endpoint family", () => {
   ]) assert.ok(napcatPaths.includes(route), `Native NapCat definitions must retain ${route}`);
 });
 
-test("catalog owns aggregate APIs while nine Agent packages independently own dedicated scan routes", async t => {
+test("catalog owns aggregate APIs while Agent packages independently own dedicated scan routes", async t => {
   const { EffectScope, PublicationScope } = await import(pathToFileURL(path.join(root, "plugins/contracts/plugin-sdk/index.mjs")).href);
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "agent-route-owners-"));
   const routes = new ManagerPluginRouteRegistry();
@@ -228,7 +228,7 @@ test("catalog owns aggregate APIs while nine Agent packages independently own de
   }
 
   const packages = (await canonicalPluginSourcesFixture()).filter(source => source.manifest.id.startsWith("io.rabiroute.agent."));
-  assert.equal(packages.length, 9);
+  assert.equal(packages.length, 10);
   const agents: Array<{ type: string; instanceId: string; remount(): Promise<void> }> = [];
   for (const { directory: sourceRoot, manifest } of packages) {
     const packageId = manifest.id;

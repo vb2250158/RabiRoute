@@ -41,14 +41,18 @@ export function createOwnedRuntime(ports) {
                         services.speech = {
                             baseUrl: endpoint || ports.managerBaseUrl, headers: { "x-rabilink-tunnel-local": generation },
                             requestAllowed: request => ports.allowsSpeechModelRequest(request.path),
-                            internalHeaders(method) {
-                                return method === "GET"
-                                    ? { "x-rabilink-speech-catalog-scope": ports.getSpeechCatalogScope().join(",") }
-                                    : {};
+                            internalHeaders(method, pathname) {
+                                return { ...(method === "GET" ? { "x-rabilink-speech-catalog-scope": ports.getSpeechCatalogScope().join(",") } : {}),
+                                    ...ports.getSpeechModelHeaders?.(pathname) };
                             },
                             async prepare(request, assertCurrent) {
                                 await ports.preparePublishedSpeech(request.method, request.path, assertCurrent);
-                                return ports.speechServiceUrl();
+                                const url = ports.speechServiceUrl();
+                                if (Object.keys(ports.getSpeechModelHeaders?.(request.path) ?? {}).length) {
+                                    await ports.assertSpeechModelPolicySupport(new URL(url).origin);
+                                    assertCurrent();
+                                }
+                                return url;
                             }
                         };
                     }

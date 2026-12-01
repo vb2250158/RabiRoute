@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QVariantAnimation
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
@@ -326,3 +326,36 @@ class DesktopPetBubble(QWidget):
         painter.setPen(QPen(QColor(self._style["borderColor"]), 1.2))
         painter.setBrush(QColor(self._style["backgroundColor"]))
         painter.drawPath(path)
+
+
+class DesktopPetWorkBubble(DesktopPetBubble):
+    open_requested = Signal(str)
+
+    def __init__(self, flags: Qt.WindowType) -> None:
+        super().__init__(flags)
+        self.open_key = ""
+        self._pressed_key = ""
+
+    def set_open_key(self, key: str) -> None:
+        if key == self.open_key:
+            return
+        self.open_key = key
+        self._pressed_key = ""
+        self._scroll.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, bool(key))
+        self.setCursor(Qt.CursorShape.PointingHandCursor if key else Qt.CursorShape.ArrowCursor)
+        self.setToolTip("点击打开原会话" if key else "")
+
+    def mousePressEvent(self, event) -> None:
+        if self.open_key and event.button() == Qt.MouseButton.LeftButton:
+            self._pressed_key = self.open_key
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        key, self._pressed_key = self._pressed_key, ""
+        if (key and key == self.open_key and event.button() == Qt.MouseButton.LeftButton
+                and self.rect().contains(event.position().toPoint())):
+            self.open_requested.emit(key)
+        else:
+            super().mouseReleaseEvent(event)

@@ -16,6 +16,7 @@ import numpy as np
 
 from .assistant_capture import AssistantAudio, AssistantCaptureWindow
 from .contracts import TranscriptionResult
+from .model_sharing import ModelSharingPolicy
 
 
 class MicrophoneBusyError(RuntimeError):
@@ -142,6 +143,7 @@ class SpeechInputSource:
     device_name: str | None = None
     device_kind: str | None = None
     stream_id: str | None = None
+    stream_model_policy: ModelSharingPolicy | None = None
     audio_format: str | None = None
     channels: int = 1
     sample_rate: int = 16_000
@@ -194,6 +196,7 @@ class MicrophoneService:
         transcriber: Transcriber,
         submitter: Submitter,
         assistant_transcriber: Transcriber | None = None,
+        stream_transcriber: Callable[[Path, MicrophoneConfig, ModelSharingPolicy], Awaitable[TranscriptionResult]] | None = None,
         background_transcriber: Callable[[Path, MicrophoneConfig, str], Awaitable[TranscriptionResult]] | None = None,
         playback_active: Callable[[], bool],
         stop_playback: PlaybackStopper | None = None,
@@ -207,6 +210,7 @@ class MicrophoneService:
         self.temp_dir = temp_dir.expanduser().resolve()
         self._transcriber = transcriber
         self._assistant_transcriber = assistant_transcriber
+        self._stream_transcriber = stream_transcriber
         self._background_transcriber = background_transcriber
         self._assistant_background: tuple[str, str, str] | None = None
         self._assistant_settings_lock = asyncio.Lock()
@@ -823,6 +827,7 @@ class MicrophoneService:
                 device_name=self._remote_audio.selected_client_name,
                 device_kind=self._remote_audio.selected_client_kind or "remote_audio_client",
                 stream_id=remote_id,
+                stream_model_policy=self._remote_audio.virtual_model_policy(remote_id),
                 audio_format="pcm_s16le",
                 channels=1,
                 sample_rate=self.config.sample_rate,
@@ -876,6 +881,8 @@ class MicrophoneService:
                     if self._assistant_transcriber is None:
                         raise RuntimeError("ASSISTANT_LOCAL_TRANSCRIPTION_UNAVAILABLE")
                     result = await self._assistant_transcriber(target, self.config)
+                elif input_source.stream_model_policy is not None and self._stream_transcriber is not None:
+                    result = await self._stream_transcriber(target, self.config, input_source.stream_model_policy)
                 else:
                     result = await transcribe(target, self.config)
                 text = result.text.strip()

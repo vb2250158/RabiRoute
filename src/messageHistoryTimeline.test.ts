@@ -9,6 +9,7 @@ import { createPersonaHistoryOperations } from './plugins/io.rabiroute.manager.p
 import { ManagerPluginRouteRegistry } from './manager/managerPluginRouteRegistry.js';
 import type { MessageContextRecord, RecentMessageContextQuery } from './messageContextStore.js';
 import { nativeHttpTestFetch as fetch } from './manager/nativeHttpTestClient.js';
+import { recordActivePersonaAutomationMessage } from './automation/personaAutomationHistory.js';
 
 function fixture(t: test.TestContext, rows: MessageContextRecord[]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'history-channel-'));
@@ -64,6 +65,11 @@ test('channel catalog discovers older adapters without projecting message bodies
 
 test('HTTP channel tabs follow configured endpoints while explicit historic queries and the Agent excerpt contract remain available', async t => {
   const f = fixture(t, [row(1), row(2, 'historic-plugin'), row(3)]);
+  const automation = { adapter: 'automation-message', ruleId: 'qq-rule', ruleName: 'Incoming QQ rule',
+    eventId: 'source-123', text: 'Matched QQ text', time: 1004, kind: 'private' } as const;
+  await recordActivePersonaAutomationMessage(f.directory, automation);
+  await recordActivePersonaAutomationMessage(f.directory, automation);
+  refreshMessageHistoryIndex(f.directory, f.index);
   const registry = new ManagerPluginRouteRegistry();
   const registration = registry.registerOperations('fixture', createPersonaHistoryOperations({ roleDir: () => f.directory,
     configuredHistoryAdapters: () => ['speech', 'napcat'], queryHistory: async (_dir, query) => f.read(query) }));
@@ -82,6 +88,13 @@ test('HTTP channel tabs follow configured endpoints while explicit historic quer
   assert.equal(page.data.coverage.paginationSupported, true); assert.equal(page.data.entries[0].id, 'id-3');
   const older = await (await fetch(base + 'message-endpoint-timeline?adapter=napcat&limit=1&includeArchives=1&cursor=' + page.data.nextCursor)).json() as any;
   assert.equal(older.data.entries[0].id, 'id-1');
+  const rules = await (await fetch(base + 'message-history-conversations?adapter=automation-message')).json() as any;
+  assert.equal(rules.data.conversations.length, 1);
+  assert.equal(rules.data.conversations[0].title, automation.ruleName);
+  const ruleHistory = await (await fetch(base + 'message-endpoint-timeline?' + new URLSearchParams({
+    adapter: automation.adapter, conversationKey: rules.data.conversations[0].conversationKey, includeArchives: '1',
+  }))).json() as any;
+  assert.deepEqual(ruleHistory.data.entries.map((entry: MessageContextRecord) => entry.text), [automation.text]);
   assert.equal((await fetch(base + 'message-endpoint-history?cursor=1')).status, 400);
 });
 

@@ -84,6 +84,7 @@ class DesktopPetController(QObject):
         self.persona_name = str(persona_name or persona_id)
         self.window = DesktopPetWindow(self.persona_name, default_slot)
         self.window.clicked.connect(self._clicked)
+        self.window.work_session_requested.connect(self._open_work_session)
         self.window.double_clicked.connect(self._double_clicked)
         self.window.animation_finished.connect(self._animation_finished)
         self.window.animation_looped.connect(self._animation_looped)
@@ -114,7 +115,7 @@ class DesktopPetController(QObject):
         self._events.work_ended.connect(self._work_ended)
         self._work = DesktopPetWork()
         self._work_phase = ""
-        self._work_text = ""
+        self._opening_work_session = False
         self._work_played_completion = False
         self._work_timer = QTimer(self)
         self._work_timer.setSingleShot(True)
@@ -131,7 +132,7 @@ class DesktopPetController(QObject):
         self._companion = DesktopPetCompanion(manager_url, persona_id, self)
         self._companion.changed.connect(self._companion_changed)
         self._companion.started_from_menu.connect(self._start_companion_voice)
-        self._companion.failed.connect(lambda message: self.window.show_bubble(self._dialogue.line("fallbacks", "companionFailed")))
+        self._companion.failed.connect(lambda _message: self._show_companion_bubble(self._dialogue.line("fallbacks", "companionFailed")))
         self._events.companion_changed.connect(self._companion_changed)
         self._events.companion_reaction.connect(self._companion_reaction)
         self._events.connection_changed.connect(self._event_connection_changed)
@@ -247,6 +248,7 @@ class DesktopPetController(QObject):
     def set_click_through(self, enabled: bool) -> None:
         self._click_through = bool(enabled)
         self.window.set_click_through(self._click_through)
+        self._present_work_bubble()
         self.click_through_changed.emit(self._click_through)
         self._persist({"clickThrough": self._click_through})
 
@@ -421,7 +423,7 @@ class DesktopPetController(QObject):
         if self.window.active_state:
             self._requested_state = self.window.active_state
             self._idle_scheduler.state_started(self._requested_state)
-            self.window.show_bubble(self._dialogue.line("fallbacks", "actionUnavailable"))
+            self._show_system_bubble("actionUnavailable")
         else:
             self.window.show_placeholder(f"{self.persona_name}\n素材暂不可用")
 
@@ -540,18 +542,27 @@ class DesktopPetController(QObject):
         else:
             self.set_state(state)
 
+    def _allows_work_feedback(self) -> bool:
+        session = self._companion_session
+        if not session:
+            return True
+        preset = session.get("presetId")
+        return session.get("status") == "active" and (
+            preset == "work" or (preset in (None, "", "adaptive") and session.get("activityKind") == "work")
+        )
+
     def _resume_context(self, fallback: str = "idle") -> None:
         self._reaction_timer.stop()
         self._transient_state = ""
         scene = self._companion_state()
-        if scene:
-            self.set_state(scene)
-        elif self._speech_job.get("status") == "playing" and time.monotonic() >= self._muted_until:
-            self.set_state("talking")
+        if self._speech_job.get("status") == "playing" and time.monotonic() >= self._muted_until:
+            self.set_state(scene or "talking")
         elif work := self._pick_work_animation():
             if self._work_phase in WORK_TERMINAL_PHASES:
                 self._work_played_completion = True
             self.set_state(work)
+        elif scene:
+            self.set_state(scene)
         else:
             mode_idles = {group.idle_state for group in self._pack.mode_animation_sets.values()} if self._pack else set()
             if self._pack and (fallback in self._pack.companion_states.values() or fallback in mode_idles):
@@ -561,17 +572,16 @@ class DesktopPetController(QObject):
     def _animation_looped(self, state: str) -> None:
         if state != self._requested_state or self._passive_action_blocked():
             return
-        if self._work_phase and not self._companion_session and not self._sleeping():
-            if action := self._pick_work_animation(rotate=True):
-                if action != state:
-                    self.set_state(action)
+        if not self._sleeping() and (action := self._pick_work_animation(rotate=True)):
+            if action != state:
+                self.set_state(action)
             return
         self._idle_scheduler.animation_looped(state)
 
     def _pick_work_animation(self, *, rotate: bool = False) -> str:
         binding = self._binding_snapshot
         if (not self._pack or not binding or not binding.work_animations_enabled or not self._work_phase
-                or time.monotonic() < self._muted_until):
+                or not self._allows_work_feedback() or time.monotonic() < self._muted_until):
             return ""
         if self._work_phase in WORK_TERMINAL_PHASES and (rotate or self._work_played_completion):
             return ""
@@ -585,11 +595,30 @@ class DesktopPetController(QObject):
             return self._random.choice([state for state in available if state != self.window.active_state])
         return available[0]
 
-    def _present_work_bubble(self) -> None:
+    def _present_work_bubble(self) -> float:
         binding = self._binding_snapshot
-        text = self._work_text if (binding and binding.work_bubbles_enabled and not self._companion_session and not self._sleeping()
-                                  and time.monotonic() >= self._muted_until) else ""
-        self.window.set_work_bubble(text)
+        now = time.monotonic()
+        if not binding:
+            self.window.set_work_bubble("")
+            return 0
+        text, key, terminal, deadline = self._work.bubble(now, binding.work_bubble_progress, binding.work_bubble_result_seconds)
+        if not (binding.work_bubbles_enabled and self._allows_work_feedback() and not self._sleeping() and now >= self._muted_until):
+            text = ""
+        self.window.set_work_bubble(text, terminal=terminal,
+                                    open_key=key if binding.work_bubble_open_session and not self._click_through else "")
+        return deadline
+
+    def _open_work_session(self, key: str) -> None:
+        if self._closed or not key or self._opening_work_session or self._click_through:
+            return
+        self._opening_work_session = True
+
+        def finished(_task, result):
+            self._opening_work_session = False
+            if isinstance(result, Exception) and not self._closed:
+                self.window.show_bubble("未能打开原会话，请检查会话是否仍已绑定。")
+
+        start_qt_task(lambda: self._client.open_work_session(key), finished)
 
     def _work_changed(self, payload: object) -> None:
         if isinstance(payload, dict) and payload.get("roleId") == self.persona_id:
@@ -598,7 +627,7 @@ class DesktopPetController(QObject):
 
     def _refresh_work(self, *, force: bool = False) -> None:
         now = time.monotonic()
-        phase, self._work_text, deadline = self._work.current(now)
+        phase, _, deadline = self._work.current(now)
         changed = phase != self._work_phase
         if changed:
             self._work_phase = phase
@@ -607,14 +636,14 @@ class DesktopPetController(QObject):
             self._configure_idle_scheduler()
             self._arm_wander()
         self._work_timer.stop()
-        if deadline:
-            self._work_timer.start(max(1, math.ceil((deadline - now) * 1000)))
-        self._present_work_bubble()
+        deadlines = [value for value in (deadline, self._present_work_bubble()) if value]
+        if deadlines:
+            self._work_timer.start(max(1, math.ceil((min(deadlines) - now) * 1000)))
         binding = self._binding_snapshot
         wake_for_work = (self._auto_rest_active and phase and phase not in WORK_TERMINAL_PHASES
                          and binding and (binding.work_animations_enabled or binding.work_bubbles_enabled)
                          and now >= self._muted_until)
-        if ((changed or force or wake_for_work) and self.visible and not self._companion_session
+        if ((changed or force or wake_for_work) and self.visible and self._allows_work_feedback()
                 and (not self._sleeping() or wake_for_work) and not self._passive_action_blocked()):
             self._resume_context()
 
@@ -637,7 +666,7 @@ class DesktopPetController(QObject):
         if job is not None:
             self._speech_changed(job)
         preview = self._assistant_presentation.input_preview
-        if preview is not previous:
+        if preview is not previous and (self._binding_snapshot is None or self._binding_snapshot.conversation_bubbles_enabled):
             self.window.set_transcript_preview(preview if self.visible and time.monotonic() >= self._muted_until else None)
 
     def _speech_changed(self, payload: object) -> None:
@@ -661,8 +690,10 @@ class DesktopPetController(QObject):
         elif was_playing:
             if self._requested_state == "talking":
                 self._resume_context()
+            elif self._companion_session and self._work_phase and not self._passive_action_blocked():
+                self._refresh_work(force=True)
             self._arm_wander()
-        if job.get("text"):
+        if job.get("text") and (self._binding_snapshot is None or self._binding_snapshot.conversation_bubbles_enabled):
             self.window.show_speech_bubble(str(job["text"]), playing=playing, **({"key": job["bubbleKey"]} if job.get("bubbleKey") else {}))
         elif was_playing:
             self.window.finish_speech_bubble()
@@ -769,6 +800,11 @@ class DesktopPetController(QObject):
             return
         pack_changed = previous is not None and previous.pack_id != binding.pack_id
         self._binding_snapshot = binding
+        if not binding.conversation_bubbles_enabled and (previous is None or previous.conversation_bubbles_enabled):
+            self._pending_panel_messages.clear()
+            self._panel_message_timer.stop()
+            self.window.set_transcript_preview(None)
+            self.window.finish_speech_bubble()
         if pack_changed:
             self.window.cancel_travel()
             # In-flight reads retain their original pack; their late callbacks
@@ -848,6 +884,10 @@ class DesktopPetController(QObject):
                 self._configure_idle_scheduler()
             if (previous.work_animations_enabled != binding.work_animations_enabled
                     or previous.work_bubbles_enabled != binding.work_bubbles_enabled
+                    or previous.work_bubble_progress != binding.work_bubble_progress
+                    or previous.work_bubble_result_seconds != binding.work_bubble_result_seconds
+                    or previous.work_bubble_open_session != binding.work_bubble_open_session
+                    or previous.click_through != binding.click_through
                     or previous.work_animations != binding.work_animations):
                 self._refresh_work(force=bool(self._work_phase))
             if previous.scale != binding.scale or previous.display_height_px != binding.display_height_px:
@@ -866,9 +906,9 @@ class DesktopPetController(QObject):
                 if not self._closed and "bubbleStyle" in outgoing:
                     if isinstance(result, DesktopPetBinding):
                         self._apply_binding(result)
-                        self.window.show_bubble(self._dialogue.line("fallbacks", "bubbleStyleSaved"))
+                        self._show_system_bubble("bubbleStyleSaved")
                     else:
-                        self.window.show_bubble(self._dialogue.line("fallbacks", "bubbleStyleFailed"))
+                        self._show_system_bubble("bubbleStyleFailed")
                 if self._pending_settings_patch:
                     self._persist({})
 
@@ -888,7 +928,8 @@ class DesktopPetController(QObject):
         if message_id in self._seen_panel_messages:
             return
         self._seen_panel_messages.append(message_id)
-        if not self._bubble_enabled or not self.visible or time.monotonic() < self._muted_until:
+        if (not self._bubble_enabled or not self.visible or time.monotonic() < self._muted_until
+                or (self._binding_snapshot is not None and not self._binding_snapshot.conversation_bubbles_enabled)):
             return
         self._pending_panel_messages.append(text)
         self._show_next_panel_message()
@@ -907,7 +948,7 @@ class DesktopPetController(QObject):
         event = payload if isinstance(payload, dict) else {}
         if str(event.get("personaId") or "") != self.persona_id:
             return
-        if self._companion_session or self._work_phase:
+        if not self._allows_work_feedback() or self._work_phase:
             return
         if not self.visible or time.monotonic() < self._muted_until:
             return
@@ -919,8 +960,9 @@ class DesktopPetController(QObject):
         if not binding or binding.work_animations_enabled:
             self._request_reaction("success" if status == "completed" else "concerned")
         summary = str(event.get("summary") or "").strip()
-        if summary and (not binding or binding.work_bubbles_enabled):
-            self.window.show_bubble(summary)
+        seconds = binding.work_bubble_result_seconds if binding else 10
+        if summary and seconds and (not binding or binding.work_bubbles_enabled):
+            self.window.show_bubble(summary, duration_ms=seconds * 1000)
 
     def _start_companion_voice(self, session: dict) -> None:
         session_id = session.get("id")
@@ -941,7 +983,7 @@ class DesktopPetController(QObject):
                 "HOST_ASR_CONFIGURATION_REQUIRED": "请先配置语音识别。",
                 "HOST_TTS_CONFIGURATION_REQUIRED": "请先配置语音播报。",
             }.get(str(result), "未能确认实时语音已开启，请查看语音助手状态。")
-            self.window.show_bubble(f"陪伴已开启。{reason}")
+            self._show_companion_bubble(f"陪伴已开启。{reason}")
 
         start_qt_task(self._client.start_voice_assistant, completed)
 
@@ -975,9 +1017,9 @@ class DesktopPetController(QObject):
             session, can_notify=self.visible and time.monotonic() >= self._muted_until)
         if self.visible and time.monotonic() >= self._muted_until:
             if kind != previous.get("activityKind") and kind in ("watch", "play", "work"):
-                self.window.show_bubble(self._dialogue.line("openers", kind))
+                self._show_companion_bubble(self._dialogue.line("openers", kind))
             if notice:
-                self.window.show_bubble(self._dialogue.line("fallbacks", notice))
+                self._show_companion_bubble(self._dialogue.line("fallbacks", notice))
 
     def _companion_reaction(self, payload: object) -> None:
         event = payload if isinstance(payload, dict) else {}
@@ -994,7 +1036,15 @@ class DesktopPetController(QObject):
         if not self._companion_state():
             self._request_reaction(str(event.get("state") or "attention"), duration_ms=remaining_ms)
         if event.get("text"):
-            self.window.show_bubble(str(event["text"])[:1000])
+            self._show_companion_bubble(str(event["text"])[:1000])
+
+    def _show_companion_bubble(self, text: str) -> None:
+        if self._binding_snapshot is None or self._binding_snapshot.companion_bubbles_enabled:
+            self.window.show_bubble(text)
+
+    def _show_system_bubble(self, notice: str) -> None:
+        if self._binding_snapshot is None or self._binding_snapshot.system_bubbles_enabled:
+            self.window.show_bubble(self._dialogue.line("fallbacks", notice))
 
     def _event_connection_changed(self, connected: bool) -> None:
         if connected:
@@ -1016,7 +1066,7 @@ class DesktopPetController(QObject):
         if self.visible and time.monotonic() >= self._muted_until:
             if not self._passive_action_blocked():
                 self._request_reaction("concerned")
-            self.window.show_bubble(self._dialogue.line("fallbacks", "managerInterrupted"))
+            self._show_system_bubble("managerInterrupted")
 
     def _desktop_settings_changed(self, payload: object) -> None:
         event = payload if isinstance(payload, dict) else {}

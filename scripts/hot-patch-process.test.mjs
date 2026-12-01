@@ -110,6 +110,32 @@ test("worker synchronous stalls do not block parent event loop and timeout calls
     await assert.rejects(process.call("stall", []), /unavailable/);
   } finally { await process.stop(); }
 });
+test("a read deadline during a parent stall leaves the responsive worker running", async () => {
+  const compiled = compileHotPatchModule("export function read() { return 42; }");
+  let available;
+  const responsive = new Promise(resolve => { available = resolve; });
+  const diagnostics = [];
+  const worker = new HotPatchProcess("read-timeout", compiled, {
+    timeoutMs: 300, initialRevision: 7, onReadResponsive: available,
+    onDiagnostic: event => diagnostics.push(event)
+  });
+  try {
+    const before = await worker.snapshot();
+    const reading = assert.rejects(worker.invoke("read", [], { requestId: "test-read" }), { code: "timeout" });
+    await new Promise(resolve => setImmediate(resolve));
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 650);
+    await reading;
+    await responsive;
+    const result = await worker.invoke("read", []);
+    assert.equal(result.value, 42);
+    assert.equal(result.revision, 7);
+    assert.equal((await worker.snapshot()).executionId, before.executionId);
+    assert.equal(diagnostics[0].requestId, "test-read");
+    assert.equal(diagnostics[0].event, "read_timeout");
+    assert.ok(diagnostics[0].timerDelayMs >= 300);
+  } finally { await worker.stop(); }
+});
+
 test("worker migrates an owned dependency without replacing the process", async () => {
   const source = `declare const state: { count: number; total?: number }; export function read() { return state.count ?? state.total; } export function add() { state.count++; return read(); }`;
   const process = new HotPatchProcess("worker-state", compileHotPatchModule(source), { dependencies: { state: { count: 2 } }, contract: { stateSchema: 1 } });

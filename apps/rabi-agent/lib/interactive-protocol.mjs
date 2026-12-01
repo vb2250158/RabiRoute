@@ -171,6 +171,7 @@ export const computerControlRequestBranches = [
   branch('annotation.track.status',['trackingId'],{trackingId}), branch('annotation.track.stop',['trackingId'],{trackingId})
 ];
 export const computerRequestSchema = { description: [
+  "Agent calls, including reads and receipt queries, must identify the calling Agent type and session ID and supply body.intent: a short, user-readable reason for this call.",
   'Observe the narrowest useful window, display or region with screen.capture. Keep displayId and layoutRevision while the layout is stable. Use the pixels of the image you inspected. Reuse its complete source, including imageView when present, or use frameId, imageItemId and any imageView when the target input.perform contract supports that reference. Refresh the observation if the target, layout or cached frame changes.',
   'Use input.perform for short input. Put actions already determined from the current, readable state in one ordered batch. If a value or target needed for a decision is unclear, capture that area again before acting on it. Use task-specific rules or local computation when available. Set captureAfter: true for immediate readback, or captureAfter: {waitMs} to release input and wait for the observed area to change in the same request. Use captureAfter.source to watch a separate previously captured region. Check capture.state when no fresh image is returned. For a drag, batch press, move, optional wait and release.',
   'Computer control requires an Agent adapter type and session ID. Supply x-rabiroute-agent-type and x-rabiroute-session-id, or send agentType and id together in the JSON body. Unresolved identities can operate and are displayed as Unknown Agent. Observation and cleanup can use the original access rules.',
@@ -204,7 +205,8 @@ export const computerRequestSchema = { description: [
     recordingId: uploadId, sourceRecordingId: uploadId, startAt: integer, endAt: integer, permanent: bool
   }),
   ...["recording.pause", "recording.resume", "recording.stop", "recording.save"].map(action => branch(action, ["recordingId"], { recordingId: uploadId })),
-  branch("recording.status", [], { recordingId: uploadId }),
+  branch("recording.status", [], { recordingId: uploadId, previewAt: { ...integer,
+    description: "Optional Unix time in milliseconds for a small JPEG preview of the saved MP4 segment." } }),
   branch("screen.wait", ["source"], {
     source: screenWaitSource,
     waitMs: { ...screenWaitMs, description: "Wait up to this many milliseconds in the same capture scope. Default 2500. Unchanged, not-matched and cancelled results omit the image." },
@@ -235,6 +237,10 @@ for (const value of [terminalIdSchema, terminalRequestSchema, terminalSnapshotSc
 
 function computerRequestSchemaForDefinitionImpl(definition) {
   const schema=structuredClone(computerRequestSchema);
+  for (const action of schema.anyOf) {
+    action.properties.intent = { type: "string", maxLength: 240, pattern: "\\S",
+      description: "Required for Agent calls. Describe the purpose of this call in one short sentence, for example: Check whether the screen recording finished. Omit credentials and sensitive values." };
+  }
   const visit=node=>{
     if(!node||typeof node!=="object")return;
     const action=node.properties?.action?.const??(node.properties?.action?.enum?.length===1?node.properties.action.enum[0]:undefined);

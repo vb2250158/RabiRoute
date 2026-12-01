@@ -14,6 +14,19 @@ export class HotPatchProcessError extends Error {
   }
 }
 
+export type HotPatchWorkerDiagnostic = Readonly<{
+  event: "read_timeout" | "failed" | "exit";
+  code?: HotPatchProcessError["code"];
+  pid?: number;
+  executionId?: string;
+  operation?: HotPatchChildRequest["operation"];
+  requestId?: string;
+  timeoutMs?: number;
+  timerDelayMs?: number;
+  exitCode?: number | null;
+  signal?: NodeJS.Signals | null;
+}>;
+
 type Pending = {
   resolve(value: unknown): void;
   reject(error: Error): void;
@@ -29,6 +42,8 @@ export class HotPatchProcess {
   private readonly ready: Promise<void>;
   private readonly exited: Promise<void>;
   private stopPromise?: Promise<void>;
+  private probe?: Promise<void>;
+  private exitConfirmed = false;
   private mutationTail: Promise<void> = Promise.resolve();
   private queuedMutations = 0;
   private admissionClosed = false;
@@ -36,6 +51,10 @@ export class HotPatchProcess {
 
   constructor(readonly moduleId: string, baseline: CompiledHotPatchModule, private readonly options: Readonly<{
     timeoutMs?: number;
+    initialRevision?: number;
+    onDiagnostic?: (diagnostic: HotPatchWorkerDiagnostic) => void;
+    onExit?: () => void;
+    onReadResponsive?: () => void;
     startupTimeoutMs?: number;
     maximumPending?: number;
     contract?: Readonly<Record<string, unknown>>;
@@ -52,9 +71,15 @@ export class HotPatchProcess {
       serialization: "advanced",
       ...{ windowsHide: true }
     });
-    this.exited = new Promise(resolve => this.child.once("close", () => {
+    this.exited = new Promise(resolve => this.child.once("close", (exitCode, signal) => {
+      const unexpected = this.state !== "closed";
+      this.exitConfirmed = true;
       this.fail(new HotPatchProcessError("Hot patch worker exited; accepted calls are not replayed.", "worker_failed"));
       resolve();
+      if (unexpected) {
+        this.diagnostic({ event: "exit", exitCode, signal });
+        this.options.onExit?.();
+      }
     }));
     this.child.on("error", error => this.fail(new HotPatchProcessError(error.message, "worker_failed")));
     this.child.on("message", (response: HotPatchChildResponse) => {
@@ -66,12 +91,12 @@ export class HotPatchProcess {
       else pending.resolve(response.value);
       this.notifyIdle();
     });
-    this.ready = this.request({ operation: "initialize", moduleId, compiled: baseline, contract: options.contract, dependencies }).then(value => {
+    this.ready = this.request({ operation: "initialize", moduleId, compiled: baseline, contract: options.contract, dependencies, initialRevision: options.initialRevision }).then(value => {
       if (this.state !== "starting") throw new HotPatchProcessError("Hot patch worker stopped during initialization.", "closed");
       this.lastSnapshot = value as HotPatchProcessSnapshot;
       this.state = "ready";
     }).catch(error => {
-      this.fail(error instanceof Error ? error : new Error(String(error)));
+      this.fail(error instanceof HotPatchProcessError ? error : new HotPatchProcessError(String(error), "worker_failed"));
       throw error;
     });
     void this.ready.catch(() => {});
@@ -102,11 +127,11 @@ export class HotPatchProcess {
     return this.mutate({ operation: "discard", token });
   }
 
-  async invoke<T>(symbol: string, arguments_: readonly unknown[]): Promise<HotPatchInvocation<T>> {
+  async invoke<T>(symbol: string, arguments_: readonly unknown[], readOnly?: Readonly<{ requestId?: string }>): Promise<HotPatchInvocation<T>> {
     if (this.admissionClosed) throw new HotPatchProcessError("Hot patch worker admission is closed.", "closed");
     const acceptedArguments = structuredClone(arguments_);
     await this.ready;
-    return this.request({ operation: "invoke", symbol, arguments: acceptedArguments }) as Promise<HotPatchInvocation<T>>;
+    return this.request({ operation: "invoke", symbol, arguments: acceptedArguments }, readOnly) as Promise<HotPatchInvocation<T>>;
   }
 
   rollback(expectedRevision: number): Promise<HotPatchProcessSnapshot> {
@@ -122,6 +147,8 @@ export class HotPatchProcess {
     if (!stateDependency.trim() || !migrationSource.trim()) return Promise.reject(new HotPatchProcessError("Hot patch state dependency and migration source are required.", "rejected"));
     return this.mutate({ operation: "rollback-migration", expectedRevision, stateDependency, migrationSource });
   }
+
+  get hasExited(): boolean { return this.exitConfirmed; }
 
   status() {
     return Object.freeze({ moduleId: this.moduleId, state: this.state, pending: this.pending.size,
@@ -169,15 +196,30 @@ export class HotPatchProcess {
     return result;
   }
 
-  private request(request: Omit<HotPatchChildRequest, "id">): Promise<unknown> {
+  private request(request: Omit<HotPatchChildRequest, "id">, readOnly?: Readonly<{ requestId?: string }>, healthProbe = false): Promise<unknown> {
     if (this.state === "failed" || this.state === "closed") return Promise.reject(new HotPatchProcessError("Hot patch worker is unavailable.", "closed"));
-    if (this.pending.size >= (this.options.maximumPending ?? 64)) return Promise.reject(new HotPatchProcessError("Hot patch request queue is full.", "busy"));
+    if (!healthProbe && this.pending.size >= (this.options.maximumPending ?? 64)) return Promise.reject(new HotPatchProcessError("Hot patch request queue is full.", "busy"));
     const id = ++this.sequence;
+    const timeoutMs = request.operation === "initialize"
+      ? this.options.startupTimeoutMs ?? getTimeoutMs("backend.plugin-kernel.hotPatchProcess.request.setTimeout.startupTimeoutMs", 15_000)
+      : this.options.timeoutMs ?? getTimeoutMs("backend.plugin-kernel.hotPatchProcess.request.setTimeout.timeoutMs", 15_000);
+    const startedAt = performance.now();
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        this.fail(new HotPatchProcessError("Hot patch worker timed out; accepted calls are not replayed.", "timeout"));
-        this.child.kill();
-      }, request.operation === "initialize" ? this.options.startupTimeoutMs ?? getTimeoutMs("backend.plugin-kernel.hotPatchProcess.request.setTimeout.startupTimeoutMs", 15_000) : this.options.timeoutMs ?? getTimeoutMs("backend.plugin-kernel.hotPatchProcess.request.setTimeout.timeoutMs", 15_000));
+        const error = new HotPatchProcessError("Hot patch worker timed out; accepted calls are not replayed.", "timeout");
+        const fields = { operation: request.operation, timeoutMs, timerDelayMs: Math.max(0, Math.round(performance.now() - startedAt - timeoutMs)) };
+        if (!readOnly) { this.fail(error, fields); return; }
+        this.pending.delete(id);
+        reject(error);
+        if (!this.probe && !this.admissionClosed) {
+          this.diagnostic({ event: "read_timeout", code: error.code, ...fields, requestId: readOnly.requestId });
+          this.probe = this.request({ operation: "snapshot" }, undefined, true).then(() => {
+            if (this.state === "ready" && !this.admissionClosed) this.options.onReadResponsive?.();
+          }).finally(() => { this.probe = undefined; });
+          void this.probe.catch(() => {});
+        }
+        this.notifyIdle();
+      }, timeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       try {
         this.child.send({ ...request, id }, error => {
@@ -189,10 +231,17 @@ export class HotPatchProcess {
     });
   }
 
-  private fail(error: Error): void {
-    if (this.state !== "closed") this.state = "failed";
+  private fail(error: HotPatchProcessError, fields?: Omit<HotPatchWorkerDiagnostic, "event" | "code">): void {
+    if (this.state === "closed" || this.state === "failed") return;
+    this.state = "failed";
     this.rejectAll(error);
-    this.child.kill();
+    this.diagnostic({ event: "failed", code: error.code, ...fields });
+    if (!this.exitConfirmed) this.child.kill();
+  }
+
+  private diagnostic(diagnostic: HotPatchWorkerDiagnostic): void {
+    try { this.options.onDiagnostic?.({ pid: this.child.pid, executionId: this.lastSnapshot?.executionId, ...diagnostic }); }
+    catch { }
   }
 
   private rejectAll(error: Error): void {

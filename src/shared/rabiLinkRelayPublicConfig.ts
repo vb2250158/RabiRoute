@@ -11,6 +11,8 @@ export function publicRabiLinkRelayConfig(config: RabiLinkRelayGlobalConfig): Re
     speechServiceUrl: config.speechServiceUrl,
     provideModelServices: config.provideModelServices !== false,
     modelScope: rabiLinkModelScope(config.modelScope),
+    modelOverrides: config.modelOverrides ?? {},
+    modelCategoryScope: config.modelCategoryScope ?? {},
     ...(config.speechServiceMode ? { speechServiceMode: config.speechServiceMode } : {}),
     tokenConfigured: Boolean(config.token)
   };
