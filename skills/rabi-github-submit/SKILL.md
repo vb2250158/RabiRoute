@@ -7,7 +7,9 @@ description: Prepares, reviews, commits, and publishes RabiRoute changes with a 
 
 协作按实际交集处理：默认沿当前统一开发线，不为避开已有改动另建分支、worktree 或重复记录。文件、接口和语义互不影响时各自推进，无需找人或通知；确有交集、冲突或集成依赖才查 Agent 归属和完成状态，直接向原会话协调改法并请其完成验证收尾，未完成项向用户说明。在已有授权内及时整合验证与同步，不积压差异；提交、推送、运行切换各守原授权。
 
-Use this skill with `github-submit-workflow` and `ai-code-security-review`; read both before changing submission state. A request to “prepare” does not authorize commit or push. A request to “commit” does not authorize push.
+Use this skill with `github-submit-workflow` and `ai-code-security-review`. Read both before changing submission state.
+
+For RabiRoute implementation tasks, passing tests starts delivery. Complete [local adoption and verification](../rabiroute-build/SKILL.md#交付与实装) for runtime changes, or sync and verify the installed copies of changed skills. Then commit only the task diff, push to the configured upstream, and verify the remote commit. Documentation with no installed copy goes straight to submission checks. Follow any limit or hold the user specifies. Standalone prepare-only or commit-only requests end at the requested step.
 
 ## Scope boundary: submission checks are not API permissions
 
@@ -85,7 +87,7 @@ Use the smallest check that proves the changed behavior, then broaden for risk:
 - backend: focused tests, `npm run build:backend`, and `npm run check:config`;
 - WebGUI: focused tests and `npm run webgui:build`;
 - cross-cutting or release candidate: `npm test`, `npm run check:config`, and `npm run build`;
-- user-facing runtime acceptance: complete build, package, install, and installed-package verification through `rabiroute-nas-windows-package`.
+- user-facing runtime acceptance: use the [component-specific adoption entry](../rabiroute-build/SKILL.md#交付与实装) and verify the active version and target behavior.
 
 Do not claim final runtime acceptance from a NAS development process.
 
@@ -100,9 +102,9 @@ Do not claim final runtime acceptance from a NAS development process.
 
 ### 7. Commit, publish, and verify
 
-- Commit only when the user authorized commit.
+- Commit the reviewed task diff after applicable validation and local adoption pass.
 - Run the staged preflight immediately before each `git commit`. A failed version gate is a hard stop; do not bypass it with `--no-verify`, a manual commit, or a second tool.
-- Push only when the user authorized push/publish and branch/remote/upstream are unambiguous.
+- Push when the project default or the user request includes upstream delivery and the branch, remote, and upstream are unambiguous.
 - After commit, capture the exact commit hash and inspect `git show --stat --oneline HEAD`.
 - After push, verify the upstream state; transport success alone is not repository acceptance.
 - Release creation, PR creation, force push, tag changes, and publication of artifacts remain separate actions requiring matching user scope.
