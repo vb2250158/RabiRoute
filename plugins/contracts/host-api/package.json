@@ -561,6 +561,9 @@
     "./shared/keyedAsyncLock": {
       "types": "./types/src/shared/keyedAsyncLock.d.ts"
     },
+    "./shared/languageStyle": {
+      "types": "./types/src/shared/languageStyle.d.ts"
+    },
     "./shared/localModelDirectory": {
       "types": "./types/src/shared/localModelDirectory.d.ts"
     },
