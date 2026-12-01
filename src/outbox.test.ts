@@ -4,6 +4,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { listenForFixtureFetch } from "./manager/nativeHttpTestClient.js";
 import { handleAgentReply, inspectAgentReplyDelivery, projectAgentReplyHistoryResult, napcatGroupReplyMessage, napcatSegmentsFromAgentText, type AgentReplyOptions } from "./endpointEgress.fixture.js";
 import { publishRabiLinkRelayMessage } from "./plugins/io.rabiroute.endpoint.rabilink/src/adapters/rabilinkRelayWorker.js";
 import { resetWeComClientFactory, setWeComClientFactory, type WeComClientLike } from "./plugins/io.rabiroute.endpoint.wecom/src/wecom.js";
@@ -35,11 +36,9 @@ async function withJsonServer<T>(
       response.end(JSON.stringify(data));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
+  const port = await listenForFixtureFetch(server);
   try {
-    return await run(`http://127.0.0.1:${address.port}/api/fennenote/playback`);
+    return await run(`http://127.0.0.1:${port}/api/fennenote/playback`);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
@@ -64,11 +63,9 @@ async function withSpeechJsonServer<T>(
       response.end(Buffer.from("RIFFtest"));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
+  const port = await listenForFixtureFetch(server);
   try {
-    return await run(`http://127.0.0.1:${address.port}`);
+    return await run(`http://127.0.0.1:${port}`);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
   }
@@ -1747,15 +1744,14 @@ test("RabiLink mobile endpoint uploads and delivers an Agent file attachment", a
       response.end(JSON.stringify({ ok: true, messages: [{ id: "out-file-1" }] }));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address(); assert.ok(address && typeof address === "object");
+  const port = await listenForFixtureFetch(server);
   try {
     const result = await handleAgentReply({
       payloadType: "file", filePath, fileName: "report.pdf", text: "报告在附件里。",
       routeProfileId: "RabiLink", targetType: "rabilink", proactive: true
     }, {
       rootDir, routeRoot: path.join(rootDir, "data", "route"), rolesRoot: path.join(rootDir, "data", "roles"),
-      runtimes: [{ id: "RabiLink", rabiLinkRelay: { enabled: true, url: `http://127.0.0.1:${address.port}`, token: "test-token", deviceId: "pc-test" },
+      runtimes: [{ id: "RabiLink", rabiLinkRelay: { enabled: true, url: `http://127.0.0.1:${port}`, token: "test-token", deviceId: "pc-test" },
         messageAdapterPolicies: { rabilink: { outputEnabled: true, supportedOutputs: ["text", "image", "voice", "file"] } } }]
     });
     assert.equal(result.ok, true);
@@ -1780,15 +1776,13 @@ test("RabiLink outbound publisher retries with one stable delivery id", async ()
       response.end(JSON.stringify({ ok: true, status: "queued", deduplicated: true }));
     });
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
+  const port = await listenForFixtureFetch(server);
   try {
     const result = await publishRabiLinkRelayMessage("主动消息可靠投递测试。", {
       proactive: true,
       relay: {
         enabled: true,
-        url: `http://127.0.0.1:${address.port}`,
+        url: `http://127.0.0.1:${port}`,
         token: "test-token",
         deviceId: "pc-test",
         deviceGuid: "guid-test"

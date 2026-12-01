@@ -3,7 +3,6 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { once } from "node:events";
 import test from "node:test";
 import { createManagerClient } from "../../apps/rabi-agent/lib/manager-client.mjs";
 import { createWebguiAccessOperations, WEBGUI_ACCESS_BODY_LIMIT } from "./webguiAccessOperations.js";
@@ -15,6 +14,7 @@ import { registerLanAgentBodyGuard } from "./lanAgentBodyAuthority.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 import { createApiDiscoveryOperations } from "../plugins/io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryRoutes.js";
 import { createManagerMetadataOperation } from "./corePublicOperations.js";
+import { listenForFixtureFetch } from "./nativeHttpTestClient.js";
 
 test("authenticated node calls WebGUI settings through discovery and original config persistence without a persona grant", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "api-webgui-access-"));
@@ -46,10 +46,9 @@ test("authenticated node calls WebGUI settings through discovery and original co
     registerLanAgentBodyGuard(request, () => {});
     if (!registry.handle(request, url, response)) response.writeHead(404).end();
   });
-  server.listen(0, "127.0.0.1"); await once(server, "listening");
+  const port = await listenForFixtureFetch(server);
   t.after(async () => { server.closeAllConnections(); await registration.dispose(); await discovery.dispose(); await diagnostics.dispose(); await new Promise<void>(resolve => server.close(() => resolve())); });
-  const address = server.address(); assert.ok(address && typeof address !== "string");
-  const base = `http://127.0.0.1:${address.port}`;
+  const base = `http://127.0.0.1:${port}`;
   const client = createManagerClient({ managerUrl: base, credential: credential.token, agentType: "codex", sessionId: "fixture-original-full-session" });
   const before = await client.invokeOperation("manager.webgui-access.read"); assert.equal(before.statusCode, 200);
   const result = await client.invokeOperation("manager.webgui-access.update", { body: { regenerateToken: true } });
