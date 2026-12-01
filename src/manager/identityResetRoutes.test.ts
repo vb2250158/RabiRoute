@@ -8,6 +8,7 @@ import { HostInstanceIdentityReset } from "./identityResetRoutes.js";
 import { createCorePublicOperations, type CorePublicOperationsContext } from "./corePublicOperations.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 import { installDataMutationAuditSink, type RecordedDataMutationAudit } from "../observability/dataMutationAudit.js";
+import { renameFileWithRetry } from "../shared/filePersistence.js";
 
 const operationId = "4dc1ac0f-12eb-4f71-9cd1-eac946a8b93f";
 const expectedGuid = "647f6388-a4dc-4327-ab17-3ccbd43ef9e2";
@@ -157,7 +158,7 @@ test("a queued status wait wakes on its operation file event and stops on cancel
   const waiting = service.waitStatus(operationId, new AbortController().signal);
   await new Promise(resolve => setTimeout(resolve, 30));
   await fs.writeFile(`${file}.tmp`, JSON.stringify({ schemaVersion: 1, operationId, oldGuid: expectedGuid, state: "committed", newGuid: operationId }));
-  await fs.rename(`${file}.tmp`, file);
+  await renameFileWithRetry(`${file}.tmp`, file);
   assert.equal((await waiting)?.state, "committed");
   await fs.writeFile(file, JSON.stringify({ schemaVersion: 1, operationId, oldGuid: expectedGuid, state: "queued" }));
   const controller = new AbortController();
