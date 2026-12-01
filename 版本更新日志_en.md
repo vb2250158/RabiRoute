@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.121 - 2026-12-01
 
+- Workbench 0.2.71 supports dragging nodes by their bodies. Double-click text to edit it or an empty video card to upload a video.
+
 - Clarify delivery for agent implementation tasks. After relevant tests pass, apply and verify the local change, then commit the task diff, push to the configured Git upstream, and verify the remote commit.
 - Inline rename focuses the active node input and selects its name on canvases with multiple nodes.
 - Include the verified Workbench 0.2.68 package selection and migration path, and export the role language-style type through the Host API.
