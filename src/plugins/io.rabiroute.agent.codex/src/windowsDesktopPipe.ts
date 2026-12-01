@@ -6,6 +6,7 @@ import { Duplex } from "node:stream";
 // net.connect(name) could select a different server after a router restart.
 const relay = String.raw`
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 Add-Type -Namespace Rabi -Name PipeOwner -MemberDefinition @'
 [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError=true)]
 public static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);

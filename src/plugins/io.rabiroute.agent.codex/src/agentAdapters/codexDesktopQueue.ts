@@ -48,9 +48,12 @@ export async function prepareCodexDesktopQueue(input: { threadId: string; cwd: s
     { platform: process.platform, findOwner: discoverOwner, run: execute, openOwner: openCodexDesktopThread }) {
   if (dependencies.platform !== "win32") throw new Error("Codex Desktop queue discovery requires Windows.");
   const home = path.join(os.homedir(), ".codex");
-  const relative = path.relative(path.join(home, "sessions"), input.rolloutPath);
+  // Windows may store the same absolute path with or without its extended-length prefix.
+  const fromHome = (directory: string, candidate: string) =>
+    path.relative(path.toNamespacedPath(directory), path.toNamespacedPath(candidate));
+  const relative = fromHome(path.join(home, "sessions"), input.rolloutPath);
   if (!relative || relative.startsWith("..") || path.isAbsolute(relative)
-    || [process.env.CODEX_HOME, process.env.CODEX_SQLITE_HOME].some(directory => directory && path.relative(home, directory))) {
+    || [process.env.CODEX_HOME, process.env.CODEX_SQLITE_HOME].some(directory => directory && fromHome(home, directory))) {
     throw new Error("Codex Desktop queue requires the original task in the current Windows user's default Codex home.");
   }
   const runOptions = { timeout: 8_000, windowsHide: true, cwd: input.cwd, env: { ...process.env, CODEX_HOME: home } };

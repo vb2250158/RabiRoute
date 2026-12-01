@@ -62,3 +62,11 @@ test("failed enqueue and revoked authorization never wake the desktop", async ()
   await assert.rejects(submit(() => { if (writes) throw new Error("authorization revoked"); }), /authorization revoked/);
   assert.equal(writes, 1);
 });
+
+test("Windows accepts the same sessions directory with an extended-length prefix", { skip: process.platform !== "win32" }, async () => {
+  const fixture = { platform: "win32", findOwner: async () => owner,
+    openOwner: async () => {}, run: async () => ({ stdout: "Usage: codex queue --thread --message" }) };
+  const prepare = (rolloutPath: string) => prepareCodexDesktopQueue({ ...input, rolloutPath }, fixture);
+  assert.equal(typeof await prepare(path.toNamespacedPath(input.rolloutPath)), "function");
+  await assert.rejects(prepare(path.toNamespacedPath(path.join(os.homedir(), ".codex", "sessions-other", "task.jsonl"))), /original task/);
+});
