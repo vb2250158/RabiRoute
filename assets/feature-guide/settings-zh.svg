@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="260" viewBox="0 0 720 260" role="img" aria-labelledby="title desc" xml:lang="zh">
+<title id="title">配置这台主机</title>
+<desc id="desc">桌面交互 · 快捷键与划词菜单 · 存储 · 运行数据目录 · 局域网访问 · WebGUI 访问密钥 · 超时 · 请求等待时间</desc>
+<g font-family="Segoe UI, Noto Sans CJK JP, Microsoft YaHei, sans-serif">
+<rect x="1" y="1" width="718" height="258" rx="18" fill="#132630" stroke="#36505b"/>
+<text x="24" y="43" text-anchor="start" font-size="29" fill="#effafa" font-weight="600">配置这台主机</text>
+<text x="692" y="39" text-anchor="end" font-size="13" fill="#a5c0c5" font-weight="650">功能示意</text>
+<rect x="24" y="66" width="330" height="74" rx="12" fill="#203943" stroke="#43616b"/>
+<g transform="translate(40 90) scale(1.15)" fill="none" stroke="#81e2cf" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></g>
+<text x="86" y="96" text-anchor="start" font-size="20" fill="#effafa" font-weight="600">桌面交互</text>
+<text x="86" y="121" text-anchor="start" font-size="16" fill="#bfced2" font-weight="450">快捷键与划词菜单</text>
+<rect x="366" y="66" width="330" height="74" rx="12" fill="#203943" stroke="#43616b"/>
+<g transform="translate(382 90) scale(1.15)" fill="none" stroke="#81e2cf" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><path d="M2 7V4h7l3 3h10v13H2z"/></g>
+<text x="428" y="96" text-anchor="start" font-size="20" fill="#effafa" font-weight="600">存储</text>
+<text x="428" y="121" text-anchor="start" font-size="16" fill="#bfced2" font-weight="450">运行数据目录</text>
+<rect x="24" y="152" width="330" height="74" rx="12" fill="#203943" stroke="#43616b"/>
+<g transform="translate(40 176) scale(1.15)" fill="none" stroke="#81e2cf" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><path d="M12 9v5M5 17v-3h14v3"/><rect x="8" y="2" width="8" height="7" rx="1"/><path d="M2 17h6v4H2zm14 0h6v4h-6z"/></g>
+<text x="86" y="182" text-anchor="start" font-size="20" fill="#effafa" font-weight="600">局域网访问</text>
+<text x="86" y="207" text-anchor="start" font-size="16" fill="#bfced2" font-weight="450">WebGUI 访问密钥</text>
+<rect x="366" y="152" width="330" height="74" rx="12" fill="#203943" stroke="#43616b"/>
+<g transform="translate(382 176) scale(1.15)" fill="none" stroke="#81e2cf" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 3"/></g>
+<text x="428" y="182" text-anchor="start" font-size="20" fill="#effafa" font-weight="600">超时</text>
+<text x="428" y="207" text-anchor="start" font-size="16" fill="#bfced2" font-weight="450">请求等待时间</text>
+</g>
+</svg>

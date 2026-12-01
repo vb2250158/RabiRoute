@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="272" viewBox="0 0 720 272" xml:lang="en" role="img" aria-labelledby="title desc">
+<title id="title">How plans and memory work together</title><desc id="desc">Current plan · Verify a release · Build the candidate · Test a clean install · Send feedback to the task · Role memory · Recent memory · This install passed. · Consolidated memory · Test a fresh install before release.</desc>
+<g font-family="Segoe UI, Microsoft YaHei, Yu Gothic, Arial, sans-serif">
+<rect x="1" y="1" width="718" height="270" rx="18" fill="#132630" stroke="#36505b"/>
+<text x="24" y="43" data-width="554" font-size="27" fill="#effafa" font-weight="700" text-anchor="start">How plans and memory work together</text><text x="694" y="41" data-width="99" font-size="14" fill="#c3d4d8" font-weight="500" text-anchor="end">Illustration</text>
+<rect x="22" y="65" width="315" height="184" rx="13" fill="#203943" stroke="#45606b"/>
+<rect x="354" y="65" width="344" height="184" rx="13" fill="#203943" stroke="#45606b"/>
+<text x="42" y="95" data-width="270" font-size="15" fill="#94e7d5" font-weight="650" text-anchor="start">Current plan</text>
+<text x="42" y="125" data-width="270" font-size="21" fill="#effafa" font-weight="650" text-anchor="start">Verify a release</text>
+<path d="M52 149v67" fill="none" stroke="#547a80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="52" cy="151" r="7" fill="#94e7d5" stroke="none" stroke-width="2"/>
+<path d="m49 151 2 2 4-5" fill="none" stroke="#143e39" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="52" cy="182" r="7" fill="#203943" stroke="#94e7d5" stroke-width="2"/>
+<circle cx="52" cy="182" r="2.7" fill="#94e7d5" stroke="none" stroke-width="2"/>
+<circle cx="52" cy="214" r="5" fill="#203943" stroke="#759098" stroke-width="2"/>
+<text x="71" y="157" data-width="250" font-size="16" fill="#c3d4d8" font-weight="500" text-anchor="start">Build the candidate</text>
+<text x="71" y="188" data-width="250" font-size="17" fill="#effafa" font-weight="650" text-anchor="start">Test a clean install</text>
+<text x="71" y="220" data-width="250" font-size="15" fill="#c3d4d8" font-weight="500" text-anchor="start">Send feedback to the task</text>
+<text x="375" y="95" data-width="298" font-size="15" fill="#94e7d5" font-weight="650" text-anchor="start">Role memory</text>
+<path d="M375 168h300" fill="none" stroke="#48626b" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M377 113h11l5 5v12h-16Zm10 0v6h6" fill="none" stroke="#94e7d5" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="404" y="127" data-width="270" font-size="16" fill="#effafa" font-weight="650" text-anchor="start">Recent memory</text>
+<text x="404" y="150" data-width="270" font-size="15" fill="#c3d4d8" font-weight="450" text-anchor="start">This install passed.</text>
+<path d="M376 181h5v16h-5zm7 0h5v16h-5zm7 1 4-1 4 15-4 1z" fill="none" stroke="#94e7d5" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="404" y="195" data-width="270" font-size="16" fill="#effafa" font-weight="650" text-anchor="start">Consolidated memory</text>
+<text x="404" y="221" data-width="270" font-size="15" fill="#c3d4d8" font-weight="450" text-anchor="start">Test a fresh install before release.</text>
+</g></svg>

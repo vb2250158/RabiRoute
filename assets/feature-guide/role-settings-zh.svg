@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="272" viewBox="0 0 720 272" xml:lang="zh" role="img" aria-labelledby="title desc">
+<title id="title">配置一个发布助手</title><desc id="desc">发布助手 · 角色资料 · 整理测试结果 · 消息连接器 · 项目群消息 · Codex 原有任务 · 自动化规则 · 每天 17:00 · 提醒 Agent 汇总进度</desc>
+<g font-family="Segoe UI, Microsoft YaHei, Yu Gothic, Arial, sans-serif">
+<rect x="1" y="1" width="718" height="270" rx="18" fill="#132630" stroke="#36505b"/>
+<text x="24" y="43" data-width="554" font-size="27" fill="#effafa" font-weight="700" text-anchor="start">配置一个发布助手</text><text x="694" y="41" data-width="99" font-size="14" fill="#c3d4d8" font-weight="500" text-anchor="end">功能示意</text>
+<rect x="22" y="65" width="202" height="184" rx="13" fill="#203943" stroke="#45606b"/>
+<circle cx="56" cy="106" r="19" fill="#284f55" stroke="none" stroke-width="2"/>
+<circle cx="56" cy="102" r="5" fill="none" stroke="#94e7d5" stroke-width="2"/>
+<path d="M46 117q1-13 10-13t10 13" fill="none" stroke="#94e7d5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="157" data-width="166" font-size="20" fill="#effafa" font-weight="650" text-anchor="start">发布助手</text>
+<text x="40" y="190" data-width="166" font-size="15" fill="#94e7d5" font-weight="600" text-anchor="start">角色资料</text>
+<text x="40" y="215" data-width="166" font-size="15" fill="#c3d4d8" font-weight="450" text-anchor="start">整理测试结果</text>
+<path d="M225 157h14V112q0-7 8-7h9M239 157v47q0 7 8 7h9" fill="none" stroke="#74989d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="256" y="65" width="442" height="82" rx="13" fill="#203943" stroke="#45606b"/>
+<rect x="256" y="164" width="442" height="85" rx="13" fill="#203943" stroke="#45606b"/>
+<text x="273" y="92" data-width="406" font-size="15" fill="#94e7d5" font-weight="650" text-anchor="start">消息连接器</text>
+<text x="273" y="125" data-width="177" font-size="17" fill="#effafa" font-weight="600" text-anchor="start">项目群消息</text>
+<path d="M455 119h30m-5-5 5 5-5 5" fill="none" stroke="#81e2cf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="500" y="125" data-width="183" font-size="17" fill="#effafa" font-weight="550" text-anchor="start">Codex 原有任务</text>
+<text x="273" y="192" data-width="406" font-size="15" fill="#94e7d5" font-weight="650" text-anchor="start">自动化规则</text>
+<text x="273" y="227" data-width="177" font-size="17" fill="#effafa" font-weight="600" text-anchor="start">每天 17:00</text>
+<path d="M455 221h30m-5-5 5 5-5 5" fill="none" stroke="#81e2cf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="499" y="227" data-width="185" font-size="15" fill="#effafa" font-weight="550" text-anchor="start">提醒 Agent 汇总进度</text>
+</g></svg>

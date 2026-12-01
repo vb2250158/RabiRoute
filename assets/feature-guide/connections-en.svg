@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="260" viewBox="0 0 720 260" role="img" aria-labelledby="title desc" xml:lang="en">
+<title id="title">Connect your computers</title>
+<desc id="desc">This host · Remote nodes · Install the lightweight connector · RabiPC peers · Pair a full host through RabiLink</desc>
+<g font-family="Segoe UI, Noto Sans CJK JP, Microsoft YaHei, sans-serif">
+<rect x="1" y="1" width="718" height="258" rx="18" fill="#132630" stroke="#36505b"/>
+<text x="24" y="43" text-anchor="start" font-size="29" fill="#effafa" font-weight="600">Connect your computers</text>
+<text x="692" y="39" text-anchor="end" font-size="13" fill="#a5c0c5" font-weight="650">DIAGRAM</text>
+<rect x="24" y="111" width="182" height="80" rx="12" fill="#a5ecdb" stroke="none"/>
+<g transform="translate(43 135) scale(1.15)" fill="none" stroke="#194e47" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></g>
+<text x="84" y="158" text-anchor="start" font-size="21" fill="#173f39" font-weight="600">This host</text>
+<path d="M207 151h44m0-49v94m0-94h36m-7-6 7 6-7 6m-29 88h36m-7-6 7 6-7 6" fill="none" stroke="#78a3aa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="291" y="66" width="405" height="75" rx="12" fill="#203943" stroke="#43616b"/>
+<g transform="translate(309 89) scale(1.15)" fill="none" stroke="#81e2cf" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8m-8 4h4m-4 5h1"/></g>
+<text x="357" y="97" text-anchor="start" font-size="21" fill="#effafa" font-weight="600">Remote nodes</text>
+<text x="357" y="122" text-anchor="start" font-size="16" fill="#bfced2" font-weight="450">Install the lightweight connector</text>
+<rect x="291" y="160" width="405" height="75" rx="12" fill="#203943" stroke="#43616b"/>
+<g transform="translate(309 183) scale(1.15)" fill="none" stroke="#81e2cf" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/></g>
+<text x="357" y="191" text-anchor="start" font-size="21" fill="#effafa" font-weight="600">RabiPC peers</text>
+<text x="357" y="216" text-anchor="start" font-size="16" fill="#bfced2" font-weight="450">Pair a full host through RabiLink</text>
+</g>
+</svg>

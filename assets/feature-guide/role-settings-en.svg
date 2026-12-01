@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="272" viewBox="0 0 720 272" xml:lang="en" role="img" aria-labelledby="title desc">
+<title id="title">Configure a release assistant</title><desc id="desc">Release assistant · Role profile · Summarize test results · Message connector · Project chat · Existing Codex task · Automation rule · Daily at 17:00 · Ask for a progress report</desc>
+<g font-family="Segoe UI, Microsoft YaHei, Yu Gothic, Arial, sans-serif">
+<rect x="1" y="1" width="718" height="270" rx="18" fill="#132630" stroke="#36505b"/>
+<text x="24" y="43" data-width="554" font-size="27" fill="#effafa" font-weight="700" text-anchor="start">Configure a release assistant</text><text x="694" y="41" data-width="99" font-size="14" fill="#c3d4d8" font-weight="500" text-anchor="end">Illustration</text>
+<rect x="22" y="65" width="202" height="184" rx="13" fill="#203943" stroke="#45606b"/>
+<circle cx="56" cy="106" r="19" fill="#284f55" stroke="none" stroke-width="2"/>
+<circle cx="56" cy="102" r="5" fill="none" stroke="#94e7d5" stroke-width="2"/>
+<path d="M46 117q1-13 10-13t10 13" fill="none" stroke="#94e7d5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="40" y="157" data-width="166" font-size="20" fill="#effafa" font-weight="650" text-anchor="start">Release assistant</text>
+<text x="40" y="190" data-width="166" font-size="15" fill="#94e7d5" font-weight="600" text-anchor="start">Role profile</text>
+<text x="40" y="215" data-width="166" font-size="15" fill="#c3d4d8" font-weight="450" text-anchor="start">Summarize test results</text>
+<path d="M225 157h14V112q0-7 8-7h9M239 157v47q0 7 8 7h9" fill="none" stroke="#74989d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="256" y="65" width="442" height="82" rx="13" fill="#203943" stroke="#45606b"/>
+<rect x="256" y="164" width="442" height="85" rx="13" fill="#203943" stroke="#45606b"/>
+<text x="273" y="92" data-width="406" font-size="15" fill="#94e7d5" font-weight="650" text-anchor="start">Message connector</text>
+<text x="273" y="125" data-width="177" font-size="17" fill="#effafa" font-weight="600" text-anchor="start">Project chat</text>
+<path d="M455 119h30m-5-5 5 5-5 5" fill="none" stroke="#81e2cf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="500" y="125" data-width="183" font-size="17" fill="#effafa" font-weight="550" text-anchor="start">Existing Codex task</text>
+<text x="273" y="192" data-width="406" font-size="15" fill="#94e7d5" font-weight="650" text-anchor="start">Automation rule</text>
+<text x="273" y="227" data-width="177" font-size="17" fill="#effafa" font-weight="600" text-anchor="start">Daily at 17:00</text>
+<path d="M455 221h30m-5-5 5 5-5 5" fill="none" stroke="#81e2cf" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="499" y="227" data-width="185" font-size="15" fill="#effafa" font-weight="550" text-anchor="start">Ask for a progress report</text>
+</g></svg>

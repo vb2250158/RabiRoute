@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="260" viewBox="0 0 720 260" role="img" aria-labelledby="title desc" xml:lang="ja">
+<title id="title">プラグインのバージョンを切り替える</title>
+<desc id="desc">導入済みパッケージ · バージョンを選ぶ · 既存のインスタンス · 設定を引き継ぐ · 実行中のバージョン · 切り替え結果を確認 · 元に戻すには、同じインスタンスで以前のパッケージを選びます。</desc>
+<g font-family="Segoe UI, Noto Sans CJK JP, Microsoft YaHei, sans-serif">
+<rect x="1" y="1" width="718" height="258" rx="18" fill="#132630" stroke="#36505b"/>
+<text x="24" y="43" text-anchor="start" font-size="25" fill="#effafa" font-weight="600">プラグインのバージョンを切り替える</text>
+<text x="692" y="39" text-anchor="end" font-size="13" fill="#a5c0c5" font-weight="650">機能のしくみ</text>
+<rect x="24" y="76" width="198" height="116" rx="14" fill="#203943" stroke="#43616b"/>
+<g transform="translate(109 87) scale(1.15)" fill="none" stroke="#81e2cf" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><path d="m2 8 10-5 10 5-10 5zm0 5 10 5 10-5M2 18l10 5 10-5"/></g>
+<text x="123" y="145" text-anchor="middle" font-size="18" fill="#effafa" font-weight="650">導入済みパッケージ</text>
+<text x="123" y="173" text-anchor="middle" font-size="16" fill="#bfced2" font-weight="450">バージョンを選ぶ</text>
+<path d="M225 134h29m-7-6 7 6-7 6" fill="none" stroke="#78a3aa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="260" y="76" width="198" height="116" rx="14" fill="#203943" stroke="#43616b"/>
+<g transform="translate(345 87) scale(1.15)" fill="none" stroke="#81e2cf" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><path d="M2 8h17l-4-4m7 12H5l4 4"/></g>
+<text x="359" y="145" text-anchor="middle" font-size="18" fill="#effafa" font-weight="650">既存のインスタンス</text>
+<text x="359" y="173" text-anchor="middle" font-size="16" fill="#bfced2" font-weight="450">設定を引き継ぐ</text>
+<path d="M461 134h29m-7-6 7 6-7 6" fill="none" stroke="#78a3aa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="496" y="76" width="198" height="116" rx="14" fill="#203943" stroke="#43616b"/>
+<g transform="translate(581 87) scale(1.15)" fill="none" stroke="#81e2cf" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7"><path d="m4 12 5 5L20 6"/></g>
+<text x="595" y="145" text-anchor="middle" font-size="18" fill="#effafa" font-weight="650">実行中のバージョン</text>
+<text x="595" y="173" text-anchor="middle" font-size="16" fill="#bfced2" font-weight="450">切り替え結果を確認</text>
+<path d="M25 213h668" fill="none" stroke="#78a3aa" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="25" y="239" text-anchor="start" font-size="17" fill="#bfced2" font-weight="460">元に戻すには、同じインスタンスで以前のパッケージを選びます。</text>
+</g>
+</svg>

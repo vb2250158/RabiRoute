@@ -21,48 +21,9 @@
 
 ノート PC で、昨日失敗したビルドの調査を再開するとします。相談の記録はチャットに、Codex の会話はテスト機に、素材の生成に使う GPU は別の PC にあります。**RabiRoute を使うと、人も Agent も、こうした記録や機器、サービスを一か所から探せます。** 元の会話に続きを送ったり、Agent に履歴を調べてもらい、そのまま対象の PC で作業を進めたりできます。
 
-[使い始める](#使い始める) · [別の PC を接続する（英語）](docs/lan-rabi-agent-bootstrap_en.md) · [対応状況（英語）](docs/current-capabilities_en.md)
+[使い始める](#使い始める) · [現在のペルソナ](#現在のペルソナ) · [ローカルサービス](#ローカルサービス) · [接続サービス](#接続サービス) · [システム](#システム)
 
-## 接続した PC を見渡す
-
-「デバイス制御」を開くと、ローカルの PC とリモートの PC、それぞれの接続状態が分かります。一覧から手動操作を開始できます。Agent も名前やタグで対象を探し、その機器で利用できる端末、ファイル、デスクトップ操作を使えます。誰がいつどの機器を操作したかは履歴で確認できます。[デバイス操作ガイド](docs/user-guide/computer-control_ja.md)
-
-![サンプルの機器一覧。用途、OS、オンライン状態、手動操作の入口が並ぶ](assets/screenshots/readme-devices-ja.png)
-
-*サンプルの機器一覧。GPU ワークステーションとテスト機はオンライン、Mac ビルド機はオフラインです。*
-
-## 手掛かりから元の作業に戻る
-
-「昨日ビルドに失敗した」ことだけ覚えていたら、まずキーワードで検索します。検索対象には、参照できるメッセージ、計画、メモリ、機器が含まれます。結果には出典が付き、元の記録を開いたり、利用できる操作を確認したりできます。どの情報源を検索できたかも画面に表示されます。[統合検索（英語）](docs/agent-search-architecture_en.md)
-
-![架空の記録を検索し、キーワードに一致する結果と出典を表示した例](assets/screenshots/readme-search-ja.png)
-
-画面のデータは架空のものです。一つの検索語でグループのメッセージ、Agent セッション、計画が見つかります。
-
-対象の PC が分かったら、「メッセージ履歴」の Agent セッション一覧でそのノードを選びます。そこで参照できる会話を開き、元のタスクに続きを送れます。Agent 間の配信履歴では、やり取りしたタスクと配信結果を確認できます。[メッセージ履歴（英語）](docs/message-history_en.md)
-
-<p align="center"><img src="assets/diagrams/connected-work-ja.svg" alt="記録を探し、元のタスクに戻り、対象機器を操作するまで" width="720"></p>
-
-<details>
-<summary>タスク間のやり取りを見る（中国語の画面例）</summary>
-
-架空のリリースタスクがインストーラーとリソースの確認を依頼し、二つのタスクから結果を受け取ります。
-
-![タスク間のやり取りを見る（中国語の画面例）](assets/screenshots/readme-history.png)
-
-</details>
-
-## 別の PC のモデルを使う
-
-手元のワークベンチでプロジェクトを作成し、モデルを共有している認証済みの PC と、利用するモデルを選びます。動画生成なら、その PC に入力素材を渡して推論を実行します。完成した動画は手元のプロジェクトに戻り、プレビューやダウンロードができます。テキストノードでは登録済みのチャット API も使えます。[モデル共有とメディア生成（英語）](docs/video-generation-plugin_en.md)
-
-<p align="center"><img src="assets/diagrams/remote-inference-ja.svg" alt="手元のプロジェクトから別の PC に素材を送り、完成した作品を受け取る流れ" width="720"></p>
-
-モデルサービスで接続先を切り替えると、その PC が共有するモデルを確認できます。画面は架空の Studio GPU が提供する音声合成モデルの一覧です。
-
-![サンプルの Studio GPU で共有された音声合成モデルの一覧](assets/screenshots/readme-models-ja.png)
-
-キャンバス上でコマンド、Agent のタスク、生成処理、人による確認をつなぐと、同じ手順を繰り返し実行できます。[ワークベンチのキャンバス（英語）](docs/workbench-canvas_en.md)
+<p align="center"><img src="assets/diagrams/connected-work-ja.svg" alt="あなた / 既存の Agent → RabiRoute → 記録を探す / タスクを再開 / 端末を操作" width="660"></p>
 
 ## 使い始める
 
@@ -75,6 +36,132 @@ Windows PC と、すでに開いている Codex Desktop のタスクで配信を
 ペルソナごとに計画、メモリ、スキルをまとめられます。チャットやスケジュールを設定すると、選択した Agent に次の作業が届きます。
 
 次に、[別の PC を接続](docs/lan-rabi-agent-bootstrap_en.md)したり、[チャットや定期実行のルール](docs/user-guide/personas-and-rules_ja.md)を設定したりできます。[クライアント一覧（英語）](apps/README_en.md)にはモバイルや音声の入口もあります。
+
+## 現在のペルソナ
+
+### ペルソナ設定
+
+チャットや定期実行の条件を選び、担当する Agent、作業フォルダー、既存タスクを指定します。配信テストで宛先を確認できます。
+
+<p align="center"><img src="assets/feature-guide/role-settings-ja.svg" alt="リリース担当 · ロールの設定 · テスト結果をまとめる · メッセージ接続 · チームのチャット · 既存の Codex タスク · 自動化ルール · 毎日 17:00 · 進捗のまとめを依頼" width="660"></p>
+
+[ペルソナとルールを設定する](docs/user-guide/personas-and-rules_ja.md)
+
+### 計画とメモリ
+
+ペルソナの計画から目標、進捗、関連タスクを確認します。次回も使う決定事項はメモリに残し、後から検索できます。
+
+<p align="center"><img src="assets/feature-guide/plans-memory-ja.svg" alt="現在の計画 · 候補版の検証 · ビルドを完了 · クリーンインストールを検証 · 元のタスクへ結果を送信 · ロールの記憶 · 最近の記憶 · 今回のインストールは成功 · 整理済みの記憶 · リリース前に新規インストールを検証" width="660"></p>
+
+[計画・メモリとタスクの関係（英語）](docs/plan-and-memory-model_en.md)
+
+## ローカルサービス
+
+### ロール一覧
+
+ローカルと接続先の PC ごとにペルソナを一覧できます。同じ名前でも所属する PC を確認して設定を開けます。
+
+<p align="center"><img src="assets/feature-guide/roles-ja.svg" alt="このコンピューター · 接続中の PC · 執筆アシスタント · プロジェクト担当 · ビルド担当 · レビュー担当" width="660"></p>
+
+[ペルソナを探して切り替える](docs/user-guide/interface-and-status_ja.md)
+
+### 音声アシスタント
+
+マイクに話しかけると音声が文字になり、選択した対話モデルの返答が読み上げられます。会話履歴は音声アシスタントで確認できます。
+
+<p align="center"><img src="assets/feature-guide/voice-ja.svg" alt="話す · 対話する · 返答を聞く · 音声認識 · 選択した対話モデル · 音声合成" width="660"></p>
+
+[音声アシスタントとモデルを設定する（英語）](src/plugins/io.rabiroute.manager.voice-assistant/README_en.md)
+
+### ワークベンチ
+
+素材、プロンプト、生成ステップをキャンバスでつなぎ、結果をプロジェクト内で確認します。コマンド、Agent タスク、人による確認も組み込めます。
+
+<p align="center"><img src="assets/feature-guide/workbench-ja.svg" alt="プロンプト · 参照画像 · 生成ノード · 出力画像" width="660"></p>
+
+[キャンバスの作成と実行（英語）](docs/workbench-canvas_en.md)
+
+## 接続サービス
+
+### メッセージ履歴
+
+キーワードからメッセージ、計画、検索対象のセッションを探し、出典を開けます。PC を選んで元の会話を開いたり、タスク間の配信結果を確認したりできます。
+
+<p align="center"><img src="assets/feature-guide/history-ja.svg" alt="テスト機 · グループチャット · Agent セッション · リリース計画" width="660"></p>
+
+[会話と配信履歴をたどる（英語）](docs/message-history_en.md) · [情報源を指定して検索する（英語）](docs/agent-search-architecture_en.md)
+
+<details>
+<summary>検索結果とタスク間の配信履歴を見る（サンプルデータ）</summary>
+
+![同じキーワードで見つかったグループメッセージ、Agent セッション、計画](assets/screenshots/readme-search-ja.png)
+
+![リリースタスクと検証タスクのやり取り（中国語の画面例）](assets/screenshots/readme-history.png)
+
+</details>
+
+### デバイス制御
+
+オンラインの PC を見つけて手動操作を開始します。Agent も名前やタグで対象を探し、その機器で使える端末、ファイル、デスクトップ操作を利用できます。
+
+<p align="center"><img src="assets/feature-guide/devices-ja.svg" alt="このコンピューター · テスト機 · GPU マシン · ビルド機 · オンライン · オフライン" width="660"></p>
+
+[機器を選択し、操作履歴を確認する](docs/user-guide/computer-control_ja.md)
+
+![サンプル機器の接続状態](assets/screenshots/readme-devices-ja.png)
+
+*サンプルの機器一覧。GPU ワークステーションとテスト機はオンライン、Mac ビルド機はオフラインです。*
+
+### 接続設定
+
+別の RabiRoute ホストは RabiLink でペアリングします。PC の操作機能を提供するだけなら軽量コネクターを導入できます。接続済みの機器と共有範囲を管理します。
+
+<p align="center"><img src="assets/feature-guide/connections-ja.svg" alt="このホスト · リモートノード · 軽量コネクタをインストール · RabiPC ホスト · RabiLink でホストをペアリング" width="660"></p>
+
+[別の PC を接続する（英語）](docs/lan-rabi-agent-bootstrap_en.md) · [RabiLink ホストをペアリングする（英語）](docs/rabilink-pc-pairing_en.md)
+
+### モデルサービス
+
+接続先と用途を選び、対話・音声・メディア生成のモデルを確認します。ワークベンチでは登録した対話 API を利用でき、別の PC で生成した作品を手元のプロジェクトに戻せます。
+
+<p align="center"><img src="assets/feature-guide/models-ja.svg" alt="サービス提供 PC · 共有モデル · 音声合成 · 画像生成 · 動画生成" width="660"></p>
+
+[接続先と共有モデルを選ぶ（英語）](docs/video-generation-plugin_en.md) · [リモート音声サービスの利用](docs/user-guide/speech-api_ja.md)
+
+<details>
+<summary>サービス提供 PC のモデル一覧と推論の流れを見る（サンプルデータ）</summary>
+
+![Studio GPU が共有する音声合成モデル](assets/screenshots/readme-models-ja.png)
+
+<p align="center"><img src="assets/diagrams/remote-inference-ja.svg" alt="プロジェクトと素材 → モデルを実行 → 手元でプレビュー" width="660"></p>
+
+</details>
+
+## システム
+
+### ログ診断
+
+返答が届かないときは、受信イベント、Agent への配信結果、送信記録を順に確認し、どこで止まったかを調べます。
+
+<p align="center"><img src="assets/feature-guide/diagnostics-ja.svg" alt="メッセージ受信 · 受信記録を確認 · Agent に配信 · タスクの受領を確認 · 返信を送信 · 送信記録を確認 · 最初に記録が途切れた段階から調べます。" width="660"></p>
+
+[配信の段階ごとに原因を調べる](docs/user-guide/operations-and-troubleshooting_ja.md)
+
+### 設定
+
+現在のホストのショートカット、保存先、LAN アクセスを設定します。複数の PC を接続しているときは設定対象のホストを確認します。
+
+<p align="center"><img src="assets/feature-guide/settings-ja.svg" alt="デスクトップ · ショートカット・選択メニュー · ストレージ · データの保存先 · LAN アクセス · WebGUI のアクセスキー · タイムアウト · リクエストの待機時間" width="660"></p>
+
+[ホストの設定項目を確認する（英語）](docs/configuration_en.md) · [テーマとデスクトップ操作](docs/user-guide/interface-and-status_ja.md)
+
+### プラグイン
+
+インストール済みのプラグインと稼働中のバージョンを確認します。更新時はインスタンスのパッケージを切り替え、必要に応じて元に戻せます。
+
+<p align="center"><img src="assets/feature-guide/plugins-ja.svg" alt="導入済みパッケージ · バージョンを選ぶ · 既存のインスタンス · 設定を引き継ぐ · 実行中のバージョン · 切り替え結果を確認 · 元に戻すには、同じインスタンスで以前のパッケージを選びます。" width="660"></p>
+
+[プラグインを導入・切り替え・復元する](docs/user-guide/plugins_ja.md)
 
 ## 対応状況と拡張
 
