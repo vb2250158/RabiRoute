@@ -1,0 +1,39 @@
+{
+  "endpointType": "agent:antigravityCli",
+  "agentType": "antigravityCli",
+  "capability": "agent.adapter.antigravity-cli@1",
+  "routeKeys": [
+    "antigravityCliSessionId",
+    "antigravityCliSessionName",
+    "antigravityCliCwd"
+  ],
+  "runtimeFields": {
+    "antigravityCliSessionId": {
+      "paths": [
+        "antigravityCliSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "antigravityCliSessionName": {
+      "paths": [
+        "antigravityCliSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "antigravityCliCwd": {
+      "paths": [
+        "antigravityCliCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace"
+    }
+  },
+  "environmentFields": {
+    "ANTIGRAVITY_ACP_SESSION_ID": "antigravityCliSessionId",
+    "ANTIGRAVITY_ACP_SESSION_NAME": "antigravityCliSessionName",
+    "ANTIGRAVITY_ACP_CWD": "antigravityCliCwd"
+  }
+}

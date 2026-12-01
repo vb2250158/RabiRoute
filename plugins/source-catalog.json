@@ -10,6 +10,13 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.agent.antigravity-cli",
+      "directory": "src/plugins/io.rabiroute.agent.antigravity-cli",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.antigravity-cli",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.agent.astrbot",
       "directory": "src/plugins/io.rabiroute.agent.astrbot",
       "ecosystem": "rabiroute",

@@ -1,0 +1,14 @@
+{
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.antigravity-cli/"
+  ],
+  "scopedEnvironment": true,
+  "hostSources": [],
+  "packageId": "io.rabiroute.agent.antigravity-cli",
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.antigravity-cli/src/gateway.ts",
+      "name": "createAgentOperations"
+    }
+  ]
+}

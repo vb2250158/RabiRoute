@@ -1,0 +1,27 @@
+{
+  "type": "antigravityCli",
+  "capability": "agent.adapter.antigravity-cli@1",
+  "initializationModes": {
+    "manager": "independent",
+    "gateway": "independent"
+  },
+  "manifest": {
+    "type": "antigravityCli",
+    "label": "Antigravity CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "acp",
+      "mode": "stdio"
+    },
+    "host": {
+      "name": "Antigravity CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "antigravityCliSessionId",
+    "sessionName": "antigravityCliSessionName",
+    "workspace": "antigravityCliCwd"
+  }
+}
