@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## Unreleased
+
+- Reworked the English, Chinese and Japanese READMEs with sample device, search and model-service screens and diagrams of cross-computer work. The first-delivery guide covers both connector layouts.
+
 ## 0.15.122 - 2026-12-01
 
 - When a candidate is behind the running component, merge the already deployed changes, rebuild and verify, then continue local adoption.

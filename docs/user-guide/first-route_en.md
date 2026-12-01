@@ -29,7 +29,7 @@ Then open the `<managerBaseUrl>` printed by Manager. The operating system assign
 
 Select **Create role** at the bottom of the sidebar, enter **Role name**, confirm the stable **Role ID**, and create it. You can also select an existing role at the top. This tutorial uses a local role; confirm that the source PC is this computer before creating it.
 
-In **Role configuration**, open the second tab, **Message adapters**, and choose **Add message Route**. The new Route belongs to the selected role; you can add more Routes to that role later.
+In **Role configuration**, open the message connectors tab to configure inputs and agents for the selected role. If the page shows **Add message Route** (as in the v0.15.99 installer), create a Route there first.
 
 ## Step 2: add a message input
 
