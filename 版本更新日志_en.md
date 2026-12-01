@@ -13,6 +13,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.121 - 2026-12-01
 
+- Workbench 0.2.72 restores the parameter panel when selecting legacy text cards and empty video cards. Double-clicking another empty video card selects it and opens its file picker.
+
 - Workbench 0.2.71 supports dragging nodes by their bodies. Double-click text to edit it or an empty video card to upload a video.
 
 - Clarify delivery for agent implementation tasks. After relevant tests pass, apply and verify the local change, then commit the task diff, push to the configured Git upstream, and verify the remote commit.
