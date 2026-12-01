@@ -23,6 +23,8 @@ Android 在现有的 `GET /api/voice-assistant/messages?view=mobile` 读取中�
 
 坐标以 `960×540` 逻辑空间表示，宿主等比缩放。每个节点提供 `kind,x,y,width,height`。文本建议不少于 24 逻辑像素。图表使用 `chartType,labels,series:[{name,values}]`，缺失数据用 `null`；饼图要求单个非负系列且总和大于零。`title,description,sources:[{label,url}]` 说明图表口径和来源。数据源仅作为文本链接显示，不自动请求。
 
+`show` 或其参数校验不通过时，工具不抛错，而是返回 `{ok:false,changed:false,error:{code:'ASSISTANT_CANVAS_INVALID',path,reason},canvas:{revision,visible}}`。当前画布保持不变，所以这是确定结果，不记作“结果待确认”。`path` 指出出错字段，例如 `document.nodes[2].height` 或 `document.nodes[0].series[0].values[3]`；`reason` 说明违反的规则，例如 `y (400) + height (200) exceeds the canvas height 540`。模型修正该字段后用完整文档重新 `show`。拒绝回执仅用于写入前的参数和文档校验。旧回合、保存和显示中的异常仍交给运行时。直接调用 `validateVisualCanvas` 时，抛出的错误同样带 `code`、`path` 和 `reason`。
+
 例如价格走势必须先通过搜索或其他已授权工具取得实际数据，再标明日期、货币、型号和报价口径。不同日期的单次搜索报价不能伪装成连续历史趋势。不得为填满图表而编造数据。
 
 画布接收结构化数据，不执行 HTML、JavaScript、任意组件事件或远程图片。单色系列通过线型、标记和编号区分，不能只依赖颜色。当前实现是上述明确列出的显示控件，并不声称支持 AIUI 全部交互控件或任意 A2UI 命令。
