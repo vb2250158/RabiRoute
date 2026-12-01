@@ -9,6 +9,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.120 - 2026-12-01
 
+- Updated io.rabiroute.manager.core (Core) to 0.1.47 so the merged model-service contract changes use a distinct version instead of conflicting with installed 0.1.46 packages.
+
 - The voice assistant reads the primary display, uses the bound persona for desktop pet movement, and checks the original motion receipt.
 - Regular Agent work uses the shared task delivery and its original receipt. Voice replies hide additional internal WorkBuddy tool markers.
 
