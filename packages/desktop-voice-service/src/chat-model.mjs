@@ -17,7 +17,7 @@ export function createChatModel({ endpoint, model, initialPrompts = [], resolveC
   const lifetime = new AbortController();
   let history = snapshotModelContext(initialHistory), busy = false;
   return {
-    async promptStreaming(input) {
+    async promptStreaming(input, { retainHistory = true } = {}) {
       if (busy) throw Error('ASSISTANT_MODEL_BUSY');
       busy = true;
       const requestSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), AbortSignal.timeout(timeoutMs)]);
@@ -45,7 +45,7 @@ export function createChatModel({ endpoint, model, initialPrompts = [], resolveC
         ended = true;
         onUsage?.(compatibleUsage(usage));
         try { await reader.cancel(); } finally { reader.releaseLock(); busy = false; }
-        if (confirmed) {
+        if (confirmed && retainHistory) {
           history=snapshotModelContext([...history,...input,{role:'assistant',content:text}]);
           onHistoryChange(snapshotModelContext(history));
         }

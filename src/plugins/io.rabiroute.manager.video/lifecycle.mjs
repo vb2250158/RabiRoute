@@ -102,6 +102,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
             await fs.copyFile(new URL("./inspect-media.py", import.meta.url), path.join(runtime.componentRoot, "inspect-media.py")); assertCurrent();
           }
           ready = true;
+          if (!runtime.readOnly) runs.cli.start?.();
         })();
       },
       retire: close

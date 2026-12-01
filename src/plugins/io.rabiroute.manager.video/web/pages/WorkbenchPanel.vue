@@ -3,7 +3,7 @@ import { previewAccessDenied, readPreview, writePreview } from "../../../../../r
 import { loadWorkbenchDefinition } from "./workbenchDefinition";
 import WorkbenchAgentPicker from "./WorkbenchAgentPicker.vue";
 import WorkbenchAgentChat from "./WorkbenchAgentChat.vue";
-import { agentSelectionFromConfig, applyAgentSelection } from "./workbenchAgentCatalog";
+import { readWorkbenchChatModels, agentSelectionFromConfig, applyAgentSelection } from "./workbenchAgentCatalog";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import WorkbenchRunPanel from "./WorkbenchRunPanel.vue";
@@ -72,6 +72,7 @@ const positions = ref<Record<string, Point>>({});
 const base=computed(()=>`/api/video/v2/projects/${encodeURIComponent(props.projectId)}`);
 const nodeIndex=computed(()=>new Map(value.value?.graph.nodes.map(node=>[node.id,node])||[]));
 const activeNode=computed(()=>nodeIndex.value.get(selected.value));
+const nodeSettingsName = computed(() => ({command:"执行设置",canvas:"调用设置",human:"检查设置",generate:"输出设置",agent:"任务设置",asset:"材料信息"})[activeNode.value?.kind as "command"|"canvas"|"human"|"generate"|"agent"|"asset"] ?? "节点设置");
 const creativeNode=computed(()=>activeNode.value?.kind==="agent" && typeof activeNode.value.config.textPrompt==="string");
 const activeEdge=computed(()=>value.value?.graph.edges.find(edge=>edge.id===selectedEdge.value));
 /**
@@ -80,11 +81,26 @@ const activeEdge=computed(()=>value.value?.graph.edges.find(edge=>edge.id===sele
  * surface as a one-line read-only summary under 高级 instead of eight empty inputs.
  */
 const BINDING_FIELD = /^(agentBindingKey|target\.|source\.|independentFromNodeId|briefRef\.)/;
+const selectableCapabilities = computed(() => Object.fromEntries(Object.entries(definition.value?.capabilities ?? {}).filter(([kind]) => kind !== "asset" && kind !== "generate")));
+const languageServices = ref<Awaited<ReturnType<typeof readWorkbenchChatModels>>>([]);
+const serviceError = ref("");
+watch(() => activeNode.value?.config.textOutput === true, async (enabled, _, cleanup) => {
+  if (!enabled) return;
+  const controller = new AbortController();
+  cleanup(() => controller.abort());
+  try { languageServices.value = await readWorkbenchChatModels(controller.signal); serviceError.value = ""; }
+  catch { if (!controller.signal.aborted) serviceError.value = "暂时无法读取语言模型服务。"; }
+}, { immediate: true });
+function chooseLanguageService(id: string) {
+  if (parsedNode.value && id) updateConfig(applyAgentSelection(parsedNode.value.config, { kind: "model-service", id }));
+}
 const mainFieldPaths = computed(() => {
   switch (activeNode.value?.kind) {
     case "agent": return ["agentBindingKey", "briefRef.root", "briefRef.path"];
     case "command": return ["toolKey", "argv"];
     case "human": return ["instructions"];
+    case "canvas": return ["canvasId","inputs"];
+    case "generate": return ["command.prompt","command.model"];
     case "asset": return ["mediaKind", "ref.root", "ref.path"];
     default: return [];
   }
@@ -422,29 +438,26 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
     </template>
     <template v-else-if="value">
       <div class="editor-layout">
-        <aside v-if="mode === 'settings'" class="tool-rail"><label>画布名称<input v-model="value.name" @input="dirty=true"/></label><v-btn variant="text" size="small" @click="action(async()=>autoLayout())">排列流程节点</v-btn><label>执行目录绑定<input v-model="value.workspaceBindingKey" @input="dirty=true"/></label><section class="variable-board" aria-label="画布参数"><header><h3>参数</h3><button type="button" class="add-variable" @click="addVariable">＋ 添加</button></header><p class="variable-hint">节点里用 <code>${参数名}</code> 引用这里的值。调用这张画布的子画布可以改这些值。</p><p v-if="variableError" class="variable-error" role="alert">{{variableError}}</p><ul v-if="variableList.length" class="variable-rows"><li v-for="(row,index) in variableList" :key="row.name+index"><input class="variable-name" :value="row.name" aria-label="参数名" @change="updateVariable(index,'name',($event.target as HTMLInputElement).value)"/><select class="variable-type" :value="row.type" aria-label="参数类型" @change="updateVariable(index,'type',($event.target as HTMLSelectElement).value)"><option value="string">文本</option><option value="number">数字</option><option value="boolean">开关</option><option value="date">日期</option></select><input v-if="row.type==='boolean'" class="variable-value" type="checkbox" :checked="row.value===true" aria-label="参数值" @change="updateVariable(index,'value',($event.target as HTMLInputElement).checked?'true':'false')"/><input v-else class="variable-value" :type="row.type==='number'?'number':row.type==='date'?'date':'text'" :value="row.value" aria-label="参数值" @input="updateVariable(index,'value',($event.target as HTMLInputElement).value)"/><button type="button" class="drop-variable" :aria-label="`删除参数 ${row.name}`" @click="removeVariable(index)">×</button></li></ul><p v-else class="variable-empty">还没有参数。日期、路径这类每期会变的值放在这里，节点里引用即可。</p></section><h3>添加节点</h3><div class="node-palette"><button v-for="(entry,kind) in definition?.capabilities" :key="kind" @click="action(async()=>add(String(kind)))"><span aria-hidden="true">＋</span>{{entry.label}}</button></div><details class="connection-tools"><summary>键盘连接</summary><select v-model="edgeFrom" aria-label="前置节点"><option value="">选择前置</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'out').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeTo" aria-label="后继节点"><option value="">选择后继</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'in').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeCondition" aria-label="连接条件"><option value="success">成功后</option><option value="completed">结束后</option></select><v-btn :disabled="!edgeFrom||!edgeTo" @click="action(async()=>connect())">连接</v-btn></details></aside>
+        <aside v-if="mode === 'settings'" class="tool-rail"><label>画布名称<input v-model="value.name" @input="dirty=true"/></label><v-btn variant="text" size="small" @click="action(async()=>autoLayout())">排列流程节点</v-btn><label>执行目录绑定<input v-model="value.workspaceBindingKey" @input="dirty=true"/></label><section class="variable-board" aria-label="画布参数"><header><h3>参数</h3><button type="button" class="add-variable" @click="addVariable">＋ 添加</button></header><p class="variable-hint">节点里用 <code>${参数名}</code> 引用这里的值。调用这张画布的子画布可以改这些值。</p><p v-if="variableError" class="variable-error" role="alert">{{variableError}}</p><ul v-if="variableList.length" class="variable-rows"><li v-for="(row,index) in variableList" :key="row.name+index"><input class="variable-name" :value="row.name" aria-label="参数名" @change="updateVariable(index,'name',($event.target as HTMLInputElement).value)"/><select class="variable-type" :value="row.type" aria-label="参数类型" @change="updateVariable(index,'type',($event.target as HTMLSelectElement).value)"><option value="string">文本</option><option value="number">数字</option><option value="boolean">开关</option><option value="date">日期</option></select><input v-if="row.type==='boolean'" class="variable-value" type="checkbox" :checked="row.value===true" aria-label="参数值" @change="updateVariable(index,'value',($event.target as HTMLInputElement).checked?'true':'false')"/><input v-else class="variable-value" :type="row.type==='number'?'number':row.type==='date'?'date':'text'" :value="row.value" aria-label="参数值" @input="updateVariable(index,'value',($event.target as HTMLInputElement).value)"/><button type="button" class="drop-variable" :aria-label="`删除参数 ${row.name}`" @click="removeVariable(index)">×</button></li></ul><p v-else class="variable-empty">还没有参数。日期、路径这类每期会变的值放在这里，节点里引用即可。</p></section><h3>添加节点</h3><div class="node-palette"><button v-for="(entry,kind) in selectableCapabilities" :key="kind" @click="action(async()=>add(String(kind)))"><span aria-hidden="true">＋</span>{{entry.label}}</button></div><details class="connection-tools"><summary>键盘连接</summary><select v-model="edgeFrom" aria-label="前置节点"><option value="">选择前置</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'out').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeTo" aria-label="后继节点"><option value="">选择后继</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'in').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeCondition" aria-label="连接条件"><option value="success">成功后</option><option value="completed">结束后</option></select><v-btn :disabled="!edgeFrom||!edgeTo" @click="action(async()=>connect())">连接</v-btn></details></aside>
         <aside v-if="mode === 'node' && activeNode" class="inspector node-panel" :class="{'creative-inspector':creativeNode}" aria-label="节点参数">
           <!-- 主操作区：每个类型只放它最常用的动作，首屏就这一块。 -->
           <section class="node-panel-main" :aria-label="mainAreaLabel">
-            <template v-if="activeNode.kind==='agent'">
-              <label class="node-panel-row">Agent 绑定
-                <input :value="activeNode.config.agentBindingKey ?? ''" placeholder="例如 scout" @input="updateConfig({...activeNode.config,agentBindingKey:($event.target as HTMLInputElement).value})"/>
-              </label>
-              <label class="node-panel-row">任务书路径
-                <input :value="activeNode.config.briefRef?.path ?? ''" placeholder="materials/briefs/scout.md" @input="updateConfig({...activeNode.config,briefRef:{...(activeNode.config.briefRef||{root:'canvas'}),path:($event.target as HTMLInputElement).value}})"/>
-              </label>
-            </template>
-
-            <template v-else-if="creativeNode && parsedNode">
-              <textarea class="creative-prompt" :value="parsedNode.config.textPrompt" aria-label="生成提示词" maxlength="10000" rows="4"
-                placeholder="写下你的要求…" @input="updateConfig({...parsedNode.config,textPrompt:($event.target as HTMLTextAreaElement).value})"/>
+            <slot name="references"/>
+            <template v-if="activeNode.kind==='agent' && parsedNode">
+              <small v-if="typeof parsedNode.config.textPrompt !== 'string' && parsedNode.config.briefRef?.path">已有任务书：{{ parsedNode.config.briefRef.path }}</small>
+              <textarea class="creative-prompt" :value="parsedNode.config.textPrompt" aria-label="任务要求" maxlength="10000" rows="2"
+                :placeholder="parsedNode.config.textOutput ? '描述要生成的文本…' : '写下交给 Agent 的任务…'" @input="updateConfig({...parsedNode.config,textPrompt:($event.target as HTMLTextAreaElement).value})"/>
               <div class="creative-footer">
-                <WorkbenchRunPanel :key="projectId+':'+value.id+':'+activeNode.id" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id"
-                  :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false && (!!String(parsedNode.config.textPrompt ?? '').trim() || !!contentCount)"
+                <v-autocomplete v-if="parsedNode.config.textOutput === true" :model-value="parsedNode.config.apiModelId" :items="languageServices"
+                  item-title="label" item-value="provider" aria-label="语言模型服务" placeholder="选择模型服务" density="compact" variant="plain" hide-details @update:model-value="chooseLanguageService"/>
+                <WorkbenchAgentPicker v-else :config="parsedNode.config" :model-value="agentSelectionFromConfig(parsedNode.config)"
+                  @update:model-value="selection=>updateConfig(applyAgentSelection(parsedNode!.config,selection))" @settings="emit('cliSettings')"/>
+                <WorkbenchRunPanel :run-label="parsedNode.config.textOutput ? '生成文本' : '运行 Agent'" :key="projectId+':'+value.id+':'+activeNode.id" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id"
+                  :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false"
                   :save-before-run="saveBeforeRun" :save-result="storeResult" :states="definition?.nodeStates" :run-states="definition?.runStates"/>
               </div>
+              <p v-if="serviceError && parsedNode.config.textOutput" role="status">{{serviceError}}</p>
             </template>
-
             <template v-else-if="activeNode.kind==='command'">
               <label class="node-panel-row">命令工具
                 <input :value="activeNode.config.toolKey ?? ''" @input="updateConfig({...activeNode.config,toolKey:($event.target as HTMLInputElement).value})"/>
@@ -454,7 +467,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
 
             <template v-else-if="activeNode.kind==='human'">
               <label class="node-panel-row">检查内容<textarea :value="activeNode.config.instructions ?? ''" rows="3" @input="updateConfig({...activeNode.config,instructions:($event.target as HTMLTextAreaElement).value})"/></label>
-              <div class="node-panel-actions"><WorkbenchRunPanel :key="projectId+':'+value.id+':'+activeNode.id" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id"
+              <div class="node-panel-actions"><WorkbenchRunPanel run-label="开始检查" :key="projectId+':'+value.id+':'+activeNode.id" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id"
                 :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false" :save-before-run="saveBeforeRun" :save-result="storeResult"
                 :states="definition?.nodeStates" :run-states="definition?.runStates"/></div>
             </template>
@@ -471,12 +484,15 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
             </template>
 
             <template v-else-if="parsedNode">
-              <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields" :model-value="parsedNode.config"
+              <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields?.filter(field=>mainFieldPaths.includes(field.path))" :model-value="parsedNode.config"
                 :generation-models="generationModels" @update:model-value="updateConfig"/>
             </template>
-            <p v-else class="muted">高级 JSON 无效，修正后可使用表单。</p>
+            <WorkbenchRunPanel v-if="parsedNode && ['command','canvas','generate'].includes(activeNode.kind)" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id" :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false" :save-before-run="saveBeforeRun" run-label="运行节点"/>
+            <p v-if="!parsedNode" class="muted">高级 JSON 无效，修正后可使用表单。</p>
           </section>
 
+          <slot name="artifacts"/>
+          <details class="node-settings"><summary>{{nodeSettingsName}}</summary>
           <!-- 三个折叠项：参数、输入材料与产物、高级。默认全部收起。 -->
           <details class="node-panel-fold">
             <summary>参数<span class="node-panel-count">{{ parameterCount }}</span></summary>
@@ -508,7 +524,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
             <summary>高级<span class="node-panel-count">{{ advancedSummary }}</span></summary>
             <div v-if="parsedNode" class="node-panel-advanced">
               <p v-if="bindingSummary" class="node-panel-binding">{{ bindingSummary }}</p>
-              <WorkbenchAgentPicker v-if="activeNode.kind === 'agent'" :config="parsedNode.config"
+              <WorkbenchAgentPicker v-if="activeNode.kind === 'agent' && parsedNode.config.textOutput && (parsedNode.config.cli || parsedNode.config.target)" :config="parsedNode.config"
                 :allow-chat-models="parsedNode.config.textOutput === true && typeof parsedNode.config.textPrompt === 'string' && !parsedNode.config.contextProjection && !parsedNode.requirements?.length && !parsedNode.inputs?.length"
                 :text-only-cli="parsedNode.config.textOutput === true && !parsedNode.requirements?.length"
                 :model-value="agentSelectionFromConfig(parsedNode.config)"
@@ -522,8 +538,10 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
           <!-- 底栏固定：移除弱化在左，保存为主在右。 -->
           <footer class="node-panel-foot">
             <button type="button" class="node-panel-remove" :disabled="busy" @click="action(async()=>{remove(); await save();})">移除节点</button>
-            <v-btn size="small" color="primary" variant="flat" :disabled="busy" @click="action(save)">保存</v-btn>
+
           </footer>
+          </details>
+          <button v-if="dirty" type="button" class="save-changes" :disabled="busy" @click="action(save)">保存修改</button>
         </aside>
       </div><div v-if="mode === 'settings' && activeEdge" class="edge-inspector"><strong>{{nodeIndex.get(activeEdge.from)?.title}} → {{nodeIndex.get(activeEdge.to)?.title}}</strong><label>触发条件<select v-model="activeEdge.condition" @change="if(activeEdge.condition!=='completed')delete activeEdge.allowSkip;dirty=true"><option value="success">前置成功后</option><option value="completed">前置结束后</option></select></label><label v-if="activeEdge.condition==='completed'&&nodeIndex.get(activeEdge.from)?.optional"><input v-model="activeEdge.allowSkip" type="checkbox" @change="dirty=true"/>允许前置跳过</label><button class="text-danger" @click="removeEdge(activeEdge.id)">移除连接</button></div>
       <section v-if="mode === 'run'" aria-label="画布运行">
@@ -606,4 +624,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
 /* 折叠区里的字段沿用 WorkbenchNodeFields 的排版，但收窄间距避免又长回去。 */
 .node-panel .node-fields label { margin:9px 0; }
 .node-panel .node-fields input, .node-panel .node-fields textarea, .node-panel .node-fields select { padding:7px 9px; font-size:12.5px; }
+
+.workbench .node-panel textarea.creative-prompt,.workbench .node-panel textarea.node-panel-argv {width:100%;background:transparent;border:0;border-radius:0;padding:6px 0;resize:none;field-sizing:content;min-height:50px;max-height:28vh;color:var(--rr-text)}
+.node-settings{font-size:12px;color:var(--rr-muted);padding:0 12px}.workbench .editor-layout .node-settings{margin:4px 0}.creative-footer{display:flex;align-items:center;gap:8px}.creative-footer .v-autocomplete{min-width:0;flex:1}.save-changes{align-self:flex-end;margin:4px 12px;color:var(--rr-accent)}
 </style>

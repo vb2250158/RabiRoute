@@ -17,8 +17,8 @@ const catalogCacheMaxBytes = 256 * 1024;
 const catalogChangeDebounceMs = 300;
 
 const providers = {
-  workbuddy: { label: "WorkBuddy CLI", installUrl: "https://www.codebuddy.cn/docs/cli/installation" },
-  codex: { label: "Codex CLI", installUrl: "https://learn.chatgpt.com/docs/codex/cli" },
+  workbuddy: { label: "WorkBuddy CLI", installUrl: "https://www.codebuddy.cn/docs/cli/installation", locate: findWorkBuddyCli },
+  codex: { label: "Codex CLI", installUrl: "https://learn.chatgpt.com/docs/codex/cli", locate: findCodexCli },
 };
 const codexHome = () => process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
 const codexModelsFile = () => path.join(codexHome(), "models_cache.json");
@@ -117,16 +117,21 @@ function workbuddyLauncherPaths() {
   ];
 }
 
-export async function discoverLocalCli(id) {
+async function findCodexCli() {
+  const executable = await installedFile(codexExecutablePaths());
+  return executable && { executable, prefix: [] };
+}
+
+async function findWorkBuddyCli() {
   const windows = process.platform === "win32";
-  if (id === "codex") {
-    const executable = await installedFile(codexExecutablePaths());
-    return executable && { executable, prefix: [] };
-  }
   const executable = await installedFile(executablePaths("codebuddy", windows));
   if (executable) return { executable, prefix: [] };
   const launcher = await installedFile(workbuddyLauncherPaths());
   return launcher ? { executable: process.execPath, prefix: [launcher], bundled: true } : windows ? npmWorkbuddy() : undefined;
+}
+
+export async function discoverLocalCli(id) {
+  if (Object.hasOwn(providers, id)) return providers[id].locate();
 }
 
 function watchCatalogFiles(changed) {
@@ -176,8 +181,8 @@ export function workbuddyModels(help) {
     .map(id => ({ id, label: id }));
 }
 
-export async function workbuddyChatModels(command, help, readCatalog) {
-  const rows = await readCatalog?.({ executable: command, timeoutMs: 10_000 }).catch(() => []) ?? [];
+export async function workbuddyChatModels(command, help, readCatalog, signal) {
+  const rows = await readCatalog?.({ executable: command, timeoutMs: 10_000, signal }).catch(() => []) ?? [];
   const models = new Map();
   for (const { id, label } of rows) {
     if (modelId.test(id) && !models.has(id)) models.set(id, { id, label });
@@ -207,18 +212,21 @@ async function workbuddyPanelKey(legacyTools) {
   return apiKey.trim();
 }
 
-async function inspectCli(id, validateExecutable, readWorkBuddyCatalog) {
-  const command = await discoverLocalCli(id);
-  const provider = { id, ...providers[id], installed: Boolean(command), ready: false, models: [], imageModels: [] };
-  if (!command) return { provider };
+async function inspectCli(id, validateExecutable, readWorkBuddyCatalog, signal) {
+  const { label, installUrl } = providers[id];
+  const provider = { id, label, installUrl, installed: false, ready: false, models: [], imageModels: [] };
+  let command;
   try {
+    command = await discoverLocalCli(id);
+    if (!command) return { provider };
+    provider.installed = true;
     for (const file of [command.executable, ...command.prefix]) await validateExecutable?.(file);
     const env = cliEnvironment(id, command, true);
-    const options = { env, cwd: os.homedir(), windowsHide: true, timeout: 10_000, maxBuffer: 256 * 1024 };
+    const options = { env, cwd: os.homedir(), windowsHide: true, timeout: 10_000, maxBuffer: 256 * 1024, signal };
     if (id === "workbuddy") {
       const { stdout } = await probe(command.executable, [...command.prefix, "--help"], options);
       [provider.models, provider.imageModels] = await Promise.all([
-        workbuddyChatModels(command, stdout, readWorkBuddyCatalog),
+        workbuddyChatModels(command, stdout, readWorkBuddyCatalog, signal),
         discoverImageModels(id, command, options, stdout),
       ]);
     } else {
@@ -248,7 +256,7 @@ async function readCatalogCache(file, scope) {
     const providerCount = Object.keys(providers).length;
     if (rows.length !== providerCount || new Set(rows.map(row => row.id)).size !== providerCount) return undefined;
     return { checkedAt: cache.checkedAt, providers: rows.map(row => ({
-      id: row.id, ...providers[row.id], installed: row.installed, ready: row.ready,
+      id: row.id, label: providers[row.id].label, installUrl: providers[row.id].installUrl, installed: row.installed, ready: row.ready,
       models: row.models.map(({ id, label }) => ({ id, label })),
       imageModels: row.imageModels.map(({ id, label }) => ({ id, label })),
     })) };
@@ -257,7 +265,8 @@ async function readCatalogCache(file, scope) {
 
 export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCatalog, workBuddyDesktopAuth, cacheFile, cacheScope, writeCache,
   watchChanges = false, onChanged } = {}) {
-  let pending, diskRead, snapshot, inspected, desktopInventory, retryAt = 0;
+  const lifetime = new AbortController();
+  let pending, diskRead, snapshot, inspected, desktopInventory, startup, retryAt = 0;
   let stopWatching, changeTimer, invalidated = false, closed = false;
   const age = value => {
     const now = Date.now();
@@ -266,7 +275,7 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
   const scan = () => {
     if (pending) return pending;
     invalidated = false;
-    pending = Promise.all(Object.keys(providers).map(id => inspectCli(id, validateExecutable, readWorkBuddyCatalog)))
+    pending = Promise.all(Object.keys(providers).map(id => inspectCli(id, validateExecutable, readWorkBuddyCatalog, lifetime.signal)))
       .then(async items => {
         inspected = items;
         const previous = snapshot;
@@ -307,8 +316,8 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
   };
   const listWithDesktopModels = async (inventory, refresh) => {
     const cli = await workBuddyDesktopAuth?.().catch(() => undefined);
-    if (!cli) return { providers: inventory };
-    const models = await readWorkBuddyCatalog({ cli, refresh }).catch(() => []);
+    if (!cli || closed) return { providers: inventory };
+    const models = await readWorkBuddyCatalog({ cli, refresh, signal: lifetime.signal }).catch(() => []);
     return { providers: inventory.map(provider => {
       if (provider.id !== "workbuddy") return provider;
       const workspaceIds = new Set(provider.models.map(row => row.id));
@@ -325,6 +334,9 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
     return desktopInventory.result;
   };
   return {
+    start() {
+      if (!closed) startup ??= this.list(true).catch(() => {});
+    },
     async list(refresh = false) {
       observe();
       if (!refresh) {
@@ -343,8 +355,10 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
     },
     close() {
       closed = true;
+      lifetime.abort();
       clearTimeout(changeTimer);
       stopWatching?.();
+      return startup;
     },
     async imageModel(id) {
       for (const { provider, command } of await load()) {

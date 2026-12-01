@@ -1,10 +1,27 @@
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
 const domesticDomains = new Set([
   'copilot.tencent.com', 'codebuddy.cn', 'www.codebuddy.cn', 'workbuddy.cn', 'www.workbuddy.cn',
 ]);
 const maxDocumentBytes = 256 * 1024;
+
+export function createWorkBuddyDesktopAuthDiscovery({ dshHome, homeDir = homedir(), env = process.env,
+  platform = process.platform } = {}) {
+  if (platform !== 'win32') return async () => undefined;
+  const auth = createWorkBuddyDesktopAuth({
+    dshHome: dshHome || env.DSH_HOME?.trim() || join(homeDir, '.dsh'),
+    localAppData: env.LOCALAPPDATA,
+    programFiles: env.ProgramFiles,
+  });
+  if (dshHome) return async () => auth;
+  return async () => {
+    try {
+      if (await auth.desktopAuth(await auth.resolveLauncher())) return auth;
+    } catch { /* The native CLI remains available when desktop authorization cannot be discovered. */ }
+  };
+}
 
 async function readAccountDocument(file) {
   if (!(await lstat(file)).isFile()) return;

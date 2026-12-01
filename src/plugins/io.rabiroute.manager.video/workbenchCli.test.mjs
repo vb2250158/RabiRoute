@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { buildCliImageArgs, createWorkbenchCliCatalog, workbuddyChatModels, workbuddyImageModels } from "./workbenchCli.mjs";
+import { buildCliImageArgs, createWorkbenchCliCatalog, discoverLocalCli, workbuddyChatModels, workbuddyImageModels } from "./workbenchCli.mjs";
 
 test("a WorkBuddy text node uses the trusted desktop owner and disables tools", async () => {
   const command = { executable: process.execPath, prefix: ["trusted-workbuddy"], bundled: true };
@@ -96,11 +96,13 @@ test("CLI file changes refresh and publish without a new list request", async t 
   process.env.APPDATA = directory;
   process.env.CODEX_HOME = directory;
   const changed = Promise.withResolvers();
+  const saved = Promise.withResolvers();
   let notifications = 0;
   const catalog = createWorkbenchCliCatalog({
     watchChanges: true,
     validateExecutable() { throw new Error("Do not execute fixture files"); },
     onChanged() { notifications++; changed.resolve(); },
+    async writeCache(_file, snapshot) { saved.resolve(snapshot); },
   });
   const deadline = new AbortController();
   t.after(async () => {
@@ -114,7 +116,9 @@ test("CLI file changes refresh and publish without a new list request", async t 
   });
   const codex = path.join(directory, process.platform === "win32" ? "codex.exe" : "codex");
   const codexStatus = async () => (await catalog.list()).providers.find(row => row.id === "codex");
-  assert.equal((await codexStatus()).installed, false);
+  catalog.start();
+  assert.equal((await saved.promise).providers.find(row => row.id === "codex").installed, false);
+  assert.equal(await discoverLocalCli("unregistered"), undefined);
   await fs.writeFile(path.join(directory, "unrelated.txt"), "ignored");
   await delay(400);
   assert.equal(notifications, 0);
@@ -233,4 +237,25 @@ test("CLI discovery validates each detected executable before probing it", async
     assert.equal(validations, files.length * 2, "parallel reads and forced refreshes share one inspection");
     assert.deepEqual(await revalidating.list(), saved);
   } finally { gate.resolve(); }
+});
+
+test("retiring the Workbench catalog cancels the authorized startup probe and joins its exit", { timeout: 8000 }, async () => {
+  const began = Promise.withResolvers();
+  const exited = Promise.withResolvers();
+  const catalog = createWorkbenchCliCatalog({
+    validateExecutable() { throw new Error("Do not launch fixture executables"); },
+    workBuddyDesktopAuth: async () => ({}),
+    readWorkBuddyCatalog: async ({ signal }) => {
+      began.resolve(signal);
+      await new Promise(resolve => signal.addEventListener("abort", resolve, { once: true }));
+      exited.resolve();
+      return [];
+    },
+  });
+  catalog.start();
+  const signal = await began.promise;
+  assert.equal(signal.aborted, false);
+  await catalog.close();
+  assert.equal(signal.aborted, true);
+  await exited.promise;
 });

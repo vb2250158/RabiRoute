@@ -11,6 +11,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The three READMEs now cover all 12 sidebar pages in four groups, with a visible sample screenshot, localized diagram and detailed guide for every page. The first-delivery guide covers both connector layouts.
 
+## 0.15.123 - 2026-12-01
+
+- Workbench (`io.rabiroute.manager.video` 0.2.73) groups canvas creation into eight node types. Edit text directly or use a language model with attachments. Media composers float beside their cards. Image and video settings can become workflow steps. Model Services (`io.rabiroute.manager.voice-assistant` 1.1.50) accepts media attachments alongside prompts.
+
 ## 0.15.122 - 2026-12-01
 
 - io.rabiroute.manager.persona 0.1.75 shows a source icon, title and snippet for each search result in Message history. Select the title to read details or use the source menu to copy call information.

@@ -12,6 +12,7 @@ import { createSpeechControlClient } from "../../../io.rabiroute.manager.speech/
 import { readRegisteredSpeechModels, synthesizeRegisteredSpeech, type WorkbenchSpeechModel } from "./workbenchSpeechModels";
 import { readDraft, restoreMediaComputeSelection, writeDraft, type DraftRecord } from "./videoDraftStorage";
 import { useVideoCanvas, type NodeLayout } from "./useVideoCanvas";
+import CanvasAttachments, { type CanvasAttachment } from "./CanvasAttachments.vue";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
 import { loadWorkbenchAgentCatalog } from "./workbenchAgentCatalog";
 import { wirePath, connectGraph, linkedText, connectWorkflowInput, workflowArtifactKeys, workflowInputLinks, workflowRunArtifacts, initialFlowNodeConfig, resolveEdgeKind as resolveDropEdgeKind, type CanvasCover, type CanvasPreview, type Point, type FlowNode, type TextPreview, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunReceipt } from "./workbenchEditor";
@@ -101,7 +102,14 @@ function referenceTags() {
   if (referenceVideoSound.value) for (const asset of references.value.filter(item => item.kind === "video" && item.hasAudio)) result.set(videoSoundLabel(asset),`${asset.id}:sound`);
   return result;
 }
-function removeReference(index: number) { changeReferences(() => references.value.splice(index, 1)); }
+const referenceTiles = computed<CanvasAttachment[]>(() => references.value.map(asset => ({
+  key: asset.id, name: referenceLabel(asset), role: referenceLabel(asset).slice(1,-1),
+  kind: asset.kind, url: managerResourceUrl("/api/video/assets/" + asset.id),
+})));
+function removeReferenceById(id: string) {
+  const index = references.value.findIndex(asset => asset.id === id);
+  if (index >= 0) changeReferences(() => references.value.splice(index, 1));
+}
 function setVideoSound(value: boolean | null) { changeReferences(() => { referenceVideoSound.value = !!value; }); }
 async function uploadReferences(event: Event, kind: AssetKind) {
   const input = event.target as HTMLInputElement, files = Array.from(input.files || []); input.value = "";
@@ -404,10 +412,13 @@ function setImageFormat(item: CanvasItem, ratio=imageRatio(item), quality=imageQ
 
 function imageJob(item: CanvasItem) { return snapshot.value?.jobs.find(row=>row.id===item.jobId); }
 function imageSource(item: CanvasItem) { const url=imageJob(item)?.imageUrl; return url ? managerResourceUrl(url) : item.asset ? managerResourceUrl(`/api/video/assets/${item.asset.id}`) : undefined; }
-async function generateImage(item: CanvasItem) {
+function imageCommand(item: CanvasItem) {
   const ratio = imageRatio(item);
   const [w,h]=hasCliImageModel(item) ? [ratio.w, ratio.h] : (item.imageSize || "1024x1024").split("x").map(Number);
-  const body=JSON.stringify({model:item.imageModel || defaultImageModel.value,prompt:mediaPrompt(item.id, item.text),width:w,height:h,seed:1});
+  return {model:item.imageModel || defaultImageModel.value,prompt:mediaPrompt(item.id, item.text),width:w,height:h,seed:1};
+}
+async function generateImage(item: CanvasItem) {
+  const body=JSON.stringify(imageCommand(item));
   if (item.imageKey && item.imageComputeDeviceId !== serviceDeviceId.value) {
     throw new Error("上次图片提交结果未确认，请切回原机器核对任务记录。");
   }
@@ -736,13 +747,14 @@ async function loadImage(event: Event, first: boolean) {
   } catch { error.value = "图片读取失败，请重新选择 PNG、JPEG、WebP 或 GIF。"; }
 }
 const videoInputPrompt = computed(() => mediaPrompt(activeVideoId.value, prompt.value));
+function videoCommand() { return { model: model.value, prompt: videoInputPrompt.value, width: width.value, height: height.value, frames: frames.value, seed: seed.value, quickGeneration: quickGeneration.value, generateAudio: generateAudio.value, ...(mode.value === "reference" ? { references: references.value.map(asset => asset.id), referenceVideoSound: referenceVideoSound.value } : {}), ...(mode.value === "image" && firstFrame.value ? { firstFrame: firstFrame.value } : {}), ...(mode.value === "image" && lastFrame.value ? { lastFrame: lastFrame.value } : {}) }; }
 async function submit() {
   if (inputProblem.value) throw new Error(inputProblem.value);
   if (mode.value === "image") {
     if (firstFrame.value) firstFrame.value = await ensurePngBase64(firstFrame.value);
     if (lastFrame.value) lastFrame.value = await ensurePngBase64(lastFrame.value);
   }
-  const body = JSON.stringify({ model: model.value, prompt: videoInputPrompt.value, width: width.value, height: height.value, frames: frames.value, seed: seed.value, quickGeneration: quickGeneration.value, generateAudio: generateAudio.value, ...(mode.value === "reference" ? { references: references.value.map(asset => asset.id), referenceVideoSound: referenceVideoSound.value } : {}), ...(mode.value === "image" && firstFrame.value ? { firstFrame: firstFrame.value } : {}), ...(mode.value === "image" && lastFrame.value ? { lastFrame: lastFrame.value } : {}) });
+  const body = JSON.stringify(videoCommand());
   if (pendingSubmission && pendingSubmission.deviceId !== serviceDeviceId.value) throw new Error("上次提交结果未确认，请切回原模型服务电脑核对任务记录。");
   if (!pendingSubmission || pendingSubmission.body !== body) pendingSubmission = { body, key: browserUuid(), deviceId:serviceDeviceId.value };
   const result = await request<Job>("/jobs", { method: "POST", headers: { "content-type": "application/json", "Idempotency-Key": pendingSubmission.key }, body });
@@ -861,12 +873,11 @@ const flowPositions = computed(() => Object.fromEntries(flowNodes.value.map(node
 type CanvasNodeEntry = { kind: string; label: string; nodeKind: string; group: "creative" | "pipeline"; icon: string; config?: () => Record<string, unknown> };
 const workflowCardKinds: CanvasNodeEntry[] = [
   { kind: "text", label: "文本", nodeKind: "agent", group: "creative", icon: "mdi-format-text", config: () => ({ textPrompt: "", textOutput: true }) },
-  { kind: "agent", label: "Agent", nodeKind: "agent", group: "creative", icon: "mdi-robot-outline" },
+  { kind: "agent", label: "Agent", nodeKind: "agent", group: "creative", icon: "mdi-robot-outline", config: () => ({ textPrompt: "", textOutput: false }) },
   { kind: "command", label: "命令", nodeKind: "command", group: "pipeline", icon: "mdi-console" },
   { kind: "human", label: "人工检查", nodeKind: "human", group: "pipeline", icon: "mdi-account-check-outline" },
-  { kind: "generate", label: "生成", nodeKind: "generate", group: "pipeline", icon: "mdi-creation" },
-  // §6.1 预演台：一份可先空跑的 agent 节点，用来验证上下文与产物路径，不产生真实发布动作。
-  { kind: "rehearsal", label: "预演台", nodeKind: "agent", group: "creative", icon: "mdi-play-circle-outline", config: () => ({ textPrompt: "", textOutput: false, rehearsal: true }) }
+  { kind: "canvas", label: "子画布", nodeKind: "canvas", group: "pipeline", icon: "mdi-layers-outline" },
+
 ];
 const pipelineNodeKinds = workflowCardKinds.filter(entry => entry.group === "pipeline");
 const showPipelineNodes = ref(false);
@@ -881,12 +892,30 @@ function portPosition(id: string, direction: "in" | "out") {
   return { x: point.x + 130 + (direction === "out" ? canvas.cardSize(id).width : 0), y: point.y + canvas.portOffsets(id).io };
 }
 /** What a drop from `from` onto `to` should create, judged from the source's own results. */
+function workflowNodeForCard(id: string) {
+  return flowNodesById.value.get(id) ?? workspaceGraph.value?.graph.nodes.find(node=>node.kind==="generate" && node.config.legacyCardId===id);
+}
+function mediaStep(item: CanvasItem) {
+  return workspaceGraph.value?.graph.nodes.find(node=>node.config.legacyCardId===item.id && node.kind==="generate");
+}
+async function configureMediaStep(item: CanvasItem) {
+  if (item.kind !== "video" && item.kind !== "image") return;
+  await saveCanvasDraft();
+  if (draftFailure.value) throw new Error(draftFailure.value);
+  const command = item.kind === "image" ? imageCommand(item) : videoCommand();
+  if (!command.model || !command.prompt.trim()) throw new Error("请先选择模型并填写生成要求。");
+  await saveWorkflowNodes(nodes=>{
+    const current=nodes.find(node=>node.config.legacyCardId===item.id);
+    if (!current) throw new Error("媒体卡片尚未保存。");
+    return nodes.map(node=>node===current ? {...node,kind:"generate",config:{...node.config,command,deviceId:serviceDeviceId.value,jobId:undefined}} : node);
+  });
+}
 function resolveEdgeKind(from: string, to: string): PortKind | undefined {
   return resolveDropEdgeKind({
     from, to,
-    sourceNode: flowNodesById.value.get(from),
-    targetNode: flowNodesById.value.get(to),
-    textSourceIds: textSources.value.map(row => row.id),
+    sourceNode: workflowNodeForCard(from),
+    targetNode: workflowNodeForCard(to),
+    textSourceIds: textSources.value.filter(row=>row.kind==="text").map(row => row.id),
     mediaIds: canvasItems.value.map(row => row.id),
   });
 }
@@ -958,7 +987,7 @@ const wireHint = computed(() => {
 const textSources = computed(() => [
   ...canvasItems.value,
   ...flowNodes.value.filter(node => node.kind === "agent" && node.config.textOutput === true).map(node => ({
-    id: node.id, kind: "text", title: node.title || "文本", text: node.textPreview?.text || "", generated: true
+    id: node.id, kind: "text", title: node.title || "文本", text: nodeText(node), generated: true
   }))
 ]);
 const contentRefs = computed(() => {
@@ -973,6 +1002,56 @@ const contentRefs = computed(() => {
   }
   return refs;
 });
+function linkedTextTiles(id: string): CanvasAttachment[] {
+  return (contentRefs.value.get(id) ?? []).map(source => ({ key: source.id, name: source.title, kind: "text", text: source.text }));
+}
+type SavedAttachment = { key:string; name:string; kind:AssetKind | "text"; assetId?:string; text?:string };
+async function attachFiles(files: File[]) {
+  const target = parameterNodeId.value, project = projectId.value, canvasId = mediaCanvasId.value;
+  const added: SavedAttachment[] = [];
+  for (const file of files) {
+    const key = browserUuid(), name = file.name;
+    if (file.type.startsWith("text/") || /\.(txt|md|json|csv|srt|vtt)$/i.test(name)) {
+      if (file.size > 96000) throw new Error("文本附件过大。");
+      const text = await file.text();
+      if (text.length > 24000) throw new Error("文本附件最多 24,000 字符。");
+      added.push({key,name,kind:"text",text});
+    } else {
+      const kind = file.type.split("/")[0];
+      if (kind!=="image" && kind!=="audio" && kind!=="video") throw new Error("请选择图片、视频、音频或文本。");
+      const response=await fetch("/api/video/assets?kind="+kind,{method:"POST",headers:{"content-type":"application/octet-stream"},body:file});
+      if (!response.ok) throw new Error("附件上传失败："+response.status);
+      const record = await response.json() as Asset;
+      if (!record.id) throw new Error("附件未取得素材编号。");
+      added.push({key,name,kind,assetId:record.id});
+    }
+  }
+  if (project!==projectId.value || canvasId!==mediaCanvasId.value) throw new Error("画布已切换。");
+  await saveWorkflowNodes(nodes=>nodes.map(node=>node.id===target ? {...node,config:{...node.config,attachments:[...(node.config.attachments??[]),...added]}} : node));
+}
+const workflowAttachments = computed<CanvasAttachment[]>(() => {
+  const sources = new Map(linkedTextTiles(parameterNodeId.value).map(item => [item.key, item]));
+  const linked = (mergedInputsByTarget.value.get(parameterNodeId.value) ?? []).map<CanvasAttachment>(row => {
+    const text = sources.get(row.from);
+    const media = canvasItems.value.find(item => item.id === row.from);
+    if (media) {
+      const url = media.kind === "image" ? imageSource(media) : media.kind === "audio" ? audioSource(media) : media.kind === "video" ? canvasVideoUrl(media) : undefined;
+      return { key: row.from, name: row.title, kind: media.kind, url, text: media.kind === "text" ? media.text : undefined };
+    }
+    return text ?? { key: row.from, name: row.title, kind: "file" };
+  });
+  const files:SavedAttachment[] = selectedWorkflowNode.value?.config.attachments ?? [];
+  return [...linked,...files.map(file=>({...file,url:file.assetId ? managerResourceUrl("/api/video/assets/"+file.assetId) : undefined}))];
+});
+function removePanelAttachment(key: string) {
+  const id = parameterNodeId.value;
+  if (selectedWorkflowNode.value?.config.attachments?.some((file:SavedAttachment)=>file.key===key)) {
+    void action(()=>saveWorkflowNodes(nodes=>nodes.map(node=>node.id===id ? {...node,config:{...node.config,attachments:node.config.attachments.filter((file:SavedAttachment)=>file.key!==key)}} : node)));
+    return;
+  }
+  const row = mergedInputsByTarget.value.get(id)?.find(item => item.from === key);
+  if (row) void action(() => removeMergedInputAction(row, id));
+}
 function mediaPrompt(id: string, value: string) {
   const upstream = linkedText(textSources.value, workspaceGraph.value?.mediaLinks ?? [], id);
   return upstream ? [upstream, value.trim()].filter(Boolean).join("\n\n") : value;
@@ -1177,7 +1256,7 @@ function saveInspectorDraft(edited: WorkbenchCanvas, nodeId?: string) {
     if (!current.graph.nodes.some(node => node.id === nodeId)) throw new Error("当前节点已移除。");
     const changed = edited.graph.nodes.find(node => node.id === nodeId);
     const stageId = edited.graph.groups.find(group => group.nodeIds.includes(nodeId))?.id;
-    const nodes = current.graph.nodes.flatMap(node => node.id !== nodeId ? [node] : changed ? [{ ...changed, layout: node.layout, textPreview: node.textPreview }] : []);
+    const nodes = current.graph.nodes.flatMap(node => node.id !== nodeId ? [node] : changed ? [{ ...changed, config: { ...changed.config, attachments: node.config.attachments, text: node.config.text }, layout: node.layout, textPreview: node.textPreview }] : []);
     const groups = current.graph.groups.map(group => {
       const belongs = !!changed && group.id === stageId;
       if (group.nodeIds.includes(nodeId) === belongs) return group;
@@ -1324,12 +1403,12 @@ const PANEL_MIN_HEIGHT = 180;
  * DOM. Project the card through the pan/zoom transform, place the panel below it,
  * flip above when the bottom would overflow, and clamp on both axes.
  */
-const parameterPanelStyle = computed(() => {
-  const id = parameterNodeId.value;
+const parameterPanelStyle = computed(() => floatingPanelStyle(parameterNodeId.value));
+function floatingPanelStyle(id: string, preferredWidth = PANEL_WIDTH) {
   const point = id ? canvas.positions.value[id] : undefined;
   if (!id || !point) return { display: "none" };
   const { x: viewportWidth, y: viewportHeight } = canvas.viewportSize.value;
-  const width = Math.min(PANEL_WIDTH, viewportWidth - PANEL_MARGIN * 2);
+  const width = Math.min(preferredWidth, viewportWidth - PANEL_MARGIN * 2);
   const availableHeight = viewportHeight - PANEL_MARGIN * 2;
   if (width <= 0 || availableHeight <= 0) return { display: "none" };
 
@@ -1362,7 +1441,7 @@ const parameterPanelStyle = computed(() => {
   // pinned, which is what keeps a long one inside the workspace.
   return { left: `${Math.round(left)}px`, top: `${roundTop}px`, width: `${Math.round(width)}px`,
     maxHeight: `${Math.min(Math.round(height), roundHeight)}px` };
-});
+}
 function closeCanvasOverlays() {
   cancelPort();
   pendingInput.value = undefined;
@@ -1443,7 +1522,7 @@ async function connectPort(target: string, forced?: PortKind) {
   const definition = workspaceDefinition.value;
   if (!definition) return;
   await commitWorkflow(current => {
-    const edge = connectGraph(current.graph, definition, { id: browserUuid(), from: wire.from, to: target, fromPort: "control", toPort: "control", condition: "success" });
+    const edge = connectGraph(current.graph, definition, { id: browserUuid(), from: workflowNodeForCard(wire.from)?.id ?? wire.from, to: workflowNodeForCard(target)?.id ?? target, fromPort: "control", toPort: "control", condition: "success" });
     return { ...current, graph: { ...current.graph, edges: [...current.graph.edges, edge] } };
   });
 }
@@ -1586,7 +1665,17 @@ async function uploadFromMenu(event: Event) {
     const kind = /\.(png|jpe?g|webp|gif)$/i.test(file.name) ? "image"
       : /\.(mp4|mov|webm)$/i.test(file.name) ? "video"
       : /\.(wav|mp3|m4a|flac|ogg)$/i.test(file.name) ? "audio" : undefined;
-    if (!kind) { notice.value = `无法判断 ${file.name} 的类型，只支持图片、视频和音频。`; continue; }
+    if (!kind && (/\.(txt|md|srt|vtt)$/i.test(file.name) || file.type.startsWith("text/"))) {
+      const canvasId=mediaCanvasId.value, project=projectId.value;
+      if (file.size>96000) throw new Error("文本文件超过节点容量。");
+      const text=await file.text();
+      if (text.length>24000) throw new Error("文本文件超过 24,000 字符。");
+      if (canvasId!==mediaCanvasId.value || project!==projectId.value) throw new Error("画布已切换。");
+      const id=browserUuid(),layout=contextMenu.value?.world ?? {x:0,y:0};
+      await saveWorkflowNodes(nodes=>[...nodes,{id,kind:"agent",title:file.name,config:{textOutput:true,textPrompt:"",text},layout}]);
+      selectedIds.value=[id];continue;
+    }
+    if (!kind) { notice.value = `无法判断 ${file.name} 的类型，支持文本、图片、视频和音频。`; continue; }
     addCanvasItem(kind as CanvasKind);
     const created = canvasItems.value[canvasItems.value.length - 1];
     if (created) await uploadCanvasAsset({ target: { files: [file], value: "" } } as unknown as Event, created);
@@ -2267,10 +2356,9 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <div v-else class="canvas-card-empty"><v-icon :icon="item.kind==='image' ? 'mdi-image-outline' : 'mdi-music-note-outline'" size="32" /><span>双击上传{{ item.kind==='audio' ? '音频' : '图片' }}</span></div>
         </div>
         <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
-        <section v-if="selectedIds.length===1 && selectedIds.includes(item.id)" class="composer node-editor" :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
-          <div v-if="contentRefs.get(item.id)?.length" class="canvas-reference-chips" aria-label="来自上游的文本">
-            <button v-for="source in contentRefs.get(item.id)" :key="source.id" :title="source.text" :aria-label="`移除来自${source.title}的输入`" @click="action(() => removeContentLink(source.id, item.id))">{{source.title}} ×</button>
-          </div>
+        <Teleport v-if="viewport" :to="viewport">
+        <section v-if="selectedIds.length===1 && selectedIds.includes(item.id)" class="composer node-editor media-floating-panel" :style="floatingPanelStyle(item.id, 390)" @wheel.stop :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
+          <CanvasAttachments :items="linkedTextTiles(item.id)" @remove="source => action(() => removeContentLink(source, item.id))"/>
           <template v-if="item.kind==='text'">
             <textarea v-model="item.text" :readonly="editingMediaTextId!==item.id" @dblclick="editMediaText(item)" @keydown.enter="editingMediaTextId!==item.id && ($event.preventDefault(), editMediaText(item))" :aria-label="`${item.title}内容`" placeholder="写下镜头、台词或创作笔记…" />
             <button class="canvas-card-action" :disabled="!activeVideo || !item.text.trim()" @click="appendCardText(item)">加入视频提示词</button>
@@ -2280,7 +2368,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
               <button v-if="imageSource(item)" class="canvas-card-action" @click="action(()=>useGeneratedImage(item))">用作视频参考</button>
               <textarea v-model="item.text" :aria-label="`${item.title}生成提示词`" placeholder="描述你想生成的画面…" />
               <div class="image-generation-controls">
-                <span class="image-mode-label"><v-icon icon="mdi-image-outline" size="15" />图片生成</span>
+
                 <ComputerModelPicker compact label="选择图片模型" :open="openPopover===`image-model-${item.id}`"
                   @update:open="updatePopover(`image-model-${item.id}`,$event)" :device-id="serviceDeviceId" :computers="computers"
                   :model-id="item.imageModel || defaultImageModel"
@@ -2292,9 +2380,10 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
                 <v-menu :model-value="openPopover===`image-format-${item.id}`" @update:model-value="updatePopover(`image-format-${item.id}`,$event)" location="top" offset="8" :close-on-content-click="false"><template #activator="{props}"><button v-bind="props" class="media-picker" :aria-label="hasCliImageModel(item) ? '图片比例' : '图片比例与清晰度'"><v-icon icon="mdi-rectangle-outline" size="16" />{{ imageRatio(item).label }}<template v-if="!hasCliImageModel(item)"> / {{ imageQuality(item) }}</template><v-icon icon="mdi-chevron-down" size="16" /></button></template>
                   <div class="image-format-menu"><div class="format-label">比例</div><div class="image-ratio-segments"><button v-for="ratio in imageRatios" :key="ratio.label" :class="{active:imageRatio(item).label===ratio.label}" :aria-label="`图片比例 ${ratio.label}`" :aria-pressed="imageRatio(item).label===ratio.label" @click="setImageFormat(item,ratio)"><span :style="{width:(ratio.w>=ratio.h ? 17 : 17*ratio.w/ratio.h)+'px',height:(ratio.h>=ratio.w ? 17 : 17*ratio.h/ratio.w)+'px'}" />{{ ratio.label }}</button></div><template v-if="!hasCliImageModel(item)"><div class="format-label">清晰度 <small>{{ (item.imageSize || '1024x1024').replace('x',' × ') }}</small></div><div class="image-quality-segments"><button v-for="quality in ['480P','720P','1K','2K']" :key="quality" :class="{active:imageQuality(item)===quality}" :aria-pressed="imageQuality(item)===quality" @click="setImageFormat(item,imageRatio(item),quality)">{{ quality }}</button></div></template></div>
                 </v-menu>
-                <span class="image-single-count">×1</span>
+
                 <v-btn class="image-generate-arrow" icon="mdi-arrow-up" size="x-small" color="white" aria-label="生成图片" :disabled="busy || uploading || (!!snapshot?.computeError && !hasCliImageModel(item)) || !mediaPrompt(item.id, item.text).trim() || !imageModels.some(row => row.id === (item.imageModel || defaultImageModel)) || (imageJob(item) && !snapshot?.states[imageJob(item)!.status]?.terminal)" @click="action(()=>generateImage(item))" />
               </div>
+              <button class="text-action" @click="action(()=>configureMediaStep(item))">{{mediaStep(item) ? "更新流程参数" : "加入工作流"}}</button>
               <p v-if="imageJob(item)" role="status">{{ snapshot?.states[imageJob(item)!.status]?.label }} {{ imageJob(item)?.error }}</p>
             </template>
             <template v-if="item.kind==='audio'">
@@ -2320,6 +2409,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             </template>
           </template>
         </section>
+        </Teleport>
       </article>
       <article v-for="node in visibleFlowNodes" :key="node.id" :data-canvas-node="node.id" class="canvas-object canvas-card workflow-card"
         :class="{ 'canvas-selected': selectedIds.includes(node.id), 'workflow-card-disabled': node.enabled === false, 'creative-card': node.kind === 'agent' && node.config.textOutput === true, 'workflow-card-processing': nodeProcessing(node.id) }" :style="canvas.position(node.id)" @pointerdown="workflowPointerDown($event,node)">
@@ -2381,7 +2471,8 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </div>
         <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         <div v-if="item.id===activeVideoId && selected" class="result-details"><div class="result-actions"><v-chip size="small" variant="tonal">{{ snapshot?.states[selected.status]?.label || selected.status }}</v-chip><span class="video-hint">{{ selected.width }} × {{ selected.height }} · {{ ((selected.frames || 0)/24).toFixed(2) }} 秒</span><v-spacer /><v-btn v-if="selected.videoUrl" :href="managerResourceUrl(selected.videoUrl)" :download="`${selected.id}.mp4`" variant="outlined" size="small" prepend-icon="mdi-download">下载</v-btn><v-btn variant="text" size="small" @click="copyPrompt(selected)">复制提示词</v-btn><v-btn variant="tonal" size="small" @click="reuse(selected)">复用参数</v-btn><v-btn v-if="selected.status==='queued'" variant="text" size="small" :disabled="busy" @click="cancelSelected">取消排队</v-btn></div><details class="result-prompt"><summary>生成提示词</summary><p class="video-prompt">{{ selected.prompt }}</p></details></div>
-      <section v-if="item.id===activeVideoId && activeVideo" v-show="selectedIds.length===1 && selectedIds.includes(item.id)" class="composer" aria-label="视频创作">
+      <Teleport v-if="viewport" :to="viewport">
+      <section v-if="item.id===activeVideoId && activeVideo" v-show="selectedIds.length===1 && selectedIds.includes(item.id)" class="composer media-floating-panel" :style="floatingPanelStyle(item.id, 430)" @pointerdown.stop @wheel.stop @contextmenu.stop aria-label="视频创作">
 
         <div class="mode-tabs" role="group" aria-label="生成模式">
           <button v-for="tab in [{id:'text',label:'文生视频'},{id:'image',label:'首尾帧'},{id:'reference',label:'多模态参考'}]" :key="tab.id" :class="{active:mode===tab.id}" :aria-pressed="mode===tab.id" @click="setMode(tab.id)">{{ tab.label }}</button>
@@ -2389,14 +2480,11 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <div class="composer-body">
           <div v-if="mode === 'image'" class="frame-pair">
             <div v-for="first in [true,false]" :key="String(first)" class="frame-slot">
-              <label class="upload-tile">
-                <img v-if="first ? firstFrame : lastFrame" :src="`data:image/png;base64,${first ? firstFrame : lastFrame}`" :alt="first ? '首帧预览' : '尾帧预览'" />
-                <v-icon v-else icon="mdi-image-plus-outline" size="28" />
-                <strong>{{ first ? '添加首帧' : '添加尾帧' }}</strong>
-                <small>{{ first ? frameShapes.first || '图片 · 最大 9 MB' : frameShapes.last || '可选 · 图片' }}</small>
-                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif" :aria-label="first ? '上传首帧' : '上传尾帧'" @change="event => loadImage(event, first)" />
+              <CanvasAttachments v-if="first ? firstFrame : lastFrame" :items="[{key:first?'first':'last',name:(first?firstName:lastName) || (first?'首帧':'尾帧'),role:first?'首帧':'尾帧',kind:'image',url:'data:image/png;base64,'+(first?firstFrame:lastFrame)}]" @remove="clearImage(first)"/>
+              <label v-else class="reference-upload frame-add">
+                {{ first ? '＋ 首帧' : '＋ 尾帧' }}
+                <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" :aria-label="first ? '上传首帧' : '上传尾帧'" @change="event => loadImage(event, first)" />
               </label>
-              <button v-if="first ? firstFrame : lastFrame" class="text-action" @click="clearImage(first)">移除{{ first ? '首帧' : '尾帧' }}</button>
             </div>
           </div>
           <v-btn v-if="mode==='image' && firstFrame && lastFrame" variant="text" size="small" prepend-icon="mdi-swap-horizontal" @click="swapFrames">交换首尾帧</v-btn>
@@ -2406,23 +2494,18 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             </div>
             <details class="asset-help"><summary>素材要求</summary><p class="video-hint">图片最多 9 张 PNG，每张 9 MB；视频最多 3 段 24 FPS、2–15 秒 MP4，每段 64 MB；音频最多 3 段不超过 15 秒的 WAV，每段 16 MB。</p></details>
             <v-progress-linear v-if="uploading" indeterminate color="primary" />
-            <div class="reference-grid">
-            <article v-for="(asset,index) in references" :key="asset.id" class="reference-card" :class="{wide:asset.kind!=='image'}">
-              <img v-if="asset.kind==='image'" :src="managerResourceUrl(`/api/video/assets/${asset.id}`)" :alt="referenceLabel(asset)" />
-              <video v-else-if="asset.kind==='video'" :src="managerResourceUrl(`/api/video/assets/${asset.id}`)" controls preload="metadata" />
-              <audio v-else :src="managerResourceUrl(`/api/video/assets/${asset.id}`)" controls preload="metadata" />
-              <div class="reference-caption"><button class="text-action" @click="prompt += ` ${referenceLabel(asset)} `">{{ referenceLabel(asset) }} ↗</button><span>{{ asset.duration ? `${asset.duration.toFixed(1)} 秒` : `${asset.width}×${asset.height}` }}</span><button class="text-action" :aria-label="`移除${referenceLabel(asset)}`" @click="removeReference(index)">移除</button></div>
-              <button v-if="asset.kind==='video' && asset.hasAudio && referenceVideoSound" class="text-action" @click="prompt += ` ${videoSoundLabel(asset)} `">原声 {{ videoSoundLabel(asset) }} ↗</button>
-            </article>
-            </div>
+            <CanvasAttachments :items="referenceTiles" :disabled="uploading" @remove="removeReferenceById"/>
+            <details v-if="references.length" class="asset-help">
+              <summary>插入素材标记</summary>
+              <button v-for="tag in referenceTags().keys()" :key="tag" type="button" class="text-action" @click="prompt += ' '+tag+' '">{{ tag }}</button>
+            </details>
             <v-checkbox v-if="references.some(a=>a.kind==='video' && a.hasAudio)" :model-value="referenceVideoSound" label="使用参考视频的原声" hide-details density="compact" @update:model-value="setVideoSound" />
           </section>
-          <div v-if="contentRefs.get(activeVideo.id)?.length" class="canvas-reference-chips" aria-label="来自上游的文本">
-            <button v-for="source in contentRefs.get(activeVideo.id)" :key="source.id" :title="source.text" :aria-label="`移除来自${source.title}的输入`" @click="action(() => removeContentLink(source.id, activeVideoId))">{{source.title}} ×</button>
-          </div>
+          <CanvasAttachments :items="linkedTextTiles(activeVideo.id)" @remove="source => action(() => removeContentLink(source, activeVideoId))"/>
           <v-textarea v-model="prompt" label="描述你想生成的画面" :placeholder="mode==='text' ? '主体、动作、场景与镜头运动…' : '描述素材如何参与生成，以及想要的动作和镜头…'" rows="3" max-rows="5" auto-grow variant="plain" :maxlength="12000" hide-details />
 
         </div>
+        <button class="text-action" @click="action(()=>configureMediaStep(item))">{{mediaStep(item) ? "更新流程参数" : "加入工作流"}}</button>
         <div class="composer-toolbar">
           <span class="image-mode-label"><v-icon icon="mdi-video-outline" size="15" />视频生成</span>
           <ComputerModelPicker compact label="选择视频模型" :open="openPopover==='video-model'"
@@ -2453,6 +2536,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </div>
         <div class="generate-feedback" role="status"><p v-if="inputProblem" class="input-warning">{{ inputProblem }}</p><p v-else-if="!videoInputPrompt.trim()" class="video-hint">写下提示词，开始创作。</p><p v-else-if="snapshot && !snapshot.online" class="video-hint">提交时会启动所选电脑的生成服务。</p><p v-else-if="mode === 'image'" class="video-hint">自动适配至 {{ width }}×{{ height }} · 等比缩放，必要时补黑边，保留完整画面。</p></div>
       </section>
+      </Teleport>
       </div>
       </div>
       <div v-if="toolbarNode" class="canvas-toolbar" role="toolbar" :aria-label="`${toolbarNode.title || '节点'}工具`" :style="toolbarStyle" @pointerdown.stop @click.stop>
@@ -2472,13 +2556,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
            transform 影响，也不会继承 canvas-world 的 pointer-events:none。 -->
       <div v-if="selectedWorkflowNode" class="composer workflow-node-parameters" role="dialog"
         :aria-label="`${selectedWorkflowNode.title || '节点'}参数`" :style="parameterPanelStyle" @pointerdown.stop @contextmenu.stop @wheel.stop>
-        <header class="workflow-parameters-head">
-          <strong>{{ selectedWorkflowNode.title || workspaceDefinition?.capabilities[selectedWorkflowNode.kind]?.label || selectedWorkflowNode.kind }}</strong>
-          <span v-if="selectedWorkflowNode.approval === true" class="workflow-parameters-flag">需人工确认</span>
-          <span v-if="selectedWorkflowNode.enabled === false" class="workflow-parameters-flag muted">已停用</span>
-          <button type="button" class="workflow-parameters-close" aria-label="关闭参数面板" @click="selectedIds=[]">关闭</button>
-        </header>
-        <div class="workflow-parameters-scroll">
+<div class="workflow-parameters-scroll">
           <WorkbenchPanel :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="openCliCatalog" :project-id="projectId" :canvas-id="mediaCanvasId"
             :generation-models="workflowGenerationModels"
             :node-id="parameterNodeId" :material-inputs="selectedWorkflowNode.inputs" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" :save-result="saveNodeResult" :content-count="contentRefs.get(parameterNodeId)?.length">
@@ -2487,14 +2565,9 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
                 <button v-for="key in pendingInput.keys" :key="key" @click="action(() => confirmPendingInput(key))">{{ key }}</button>
                 <button @click="pendingInput=undefined">取消</button>
               </div>
-              <ul v-if="mergedInputsByTarget.get(parameterNodeId)?.length" class="canvas-input-list" aria-label="输入材料">
-                <li v-for="row in mergedInputsByTarget.get(parameterNodeId)" :key="row.from">
-                  <span class="canvas-input-glyph" aria-hidden="true">{{ row.artifactKinds.map(kind => artifactGlyph(kind)).join(" ") }}</span>
-                  <span class="canvas-input-name" :title="row.title">{{ row.title }}</span>
-                  <button type="button" class="canvas-input-action" :aria-label="`定位上游节点 ${row.title}`" title="定位到源节点" @click="action(() => focusInputSourceAction(row.from))">↗</button>
-                  <button type="button" class="canvas-input-action" :aria-label="`移除来自 ${row.title} 的输入`" title="移除" @click="action(() => removeMergedInputAction(row, parameterNodeId))">×</button>
-                </li>
-              </ul>
+              <CanvasAttachments :items="workflowAttachments" :accept="selectedWorkflowNode.config.textOutput ? 'image/*,video/*,audio/*,text/*,.md,.json,.srt' : undefined" :disabled="busy" @add="files=>action(()=>attachFiles(files))" @remove="removePanelAttachment"/>
+            </template>
+            <template #artifacts>
               <details v-if="nodeArtifacts.length" class="canvas-node-artifacts" open>
                 <summary>已核验产物（{{ nodeArtifacts.length }}）</summary>
                 <a v-for="artifact in nodeArtifacts" :key="artifact.id" :href="managerResourceUrl(artifact.href)" :title="artifact.path" target="_blank" rel="noopener noreferrer">
@@ -2535,7 +2608,6 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('text'))"><v-icon icon="mdi-format-text" size="17" />文本</button>
         <button v-for="entry in mediaCanvasKinds" :key="entry.kind" role="menuitem" :disabled="busy || uploading" @click="addCanvasItem(entry.kind)"><v-icon :icon="entry.icon" size="17" />{{ entry.label }}</button>
         <button role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('agent'))"><v-icon icon="mdi-robot-outline" size="17" />Agent</button>
-        <button role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('rehearsal'))"><v-icon icon="mdi-play-circle-outline" size="17" />预演台</button>
         <hr />
         <button role="menuitem" class="menu-group-toggle" :aria-expanded="showPipelineNodes" @click.stop="showPipelineNodes = !showPipelineNodes">
           <v-icon icon="mdi-tune-variant" size="17" />自动化节点<v-icon :icon="showPipelineNodes ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="15" class="menu-caret" />
@@ -2761,12 +2833,7 @@ summary { cursor:pointer; }
 .reference-upload { position:relative; display:flex; align-items:center; justify-content:center; gap:6px; border:1px dashed var(--rr-border-strong); border-radius:8px; min-width:72px; min-height:42px; font-size:12px; }
 .asset-help { font-size:12px; color:var(--rr-muted); margin:8px 0; }
 .asset-help p { margin-top:8px; }
-.reference-grid { display:flex; gap:10px; overflow-x:auto; padding:4px 2px; }
-.reference-card { flex:0 0 140px; min-width:0; border:1px solid var(--rr-border); border-radius:9px; padding:6px; }
-.reference-card.wide { flex-basis:240px; }
-.reference-card img,.reference-card video { width:100%; height:80px; object-fit:contain; background:var(--rr-subtle); border-radius:6px; }
-.reference-card audio { width:100%; height:80px; }
-.reference-caption { display:flex; justify-content:space-between; align-items:center; gap:4px; flex-wrap:wrap; font-size:11px; }
+.reference-upload.frame-add { width:53px; min-width:53px; height:53px; }
 .output-library { position:absolute; top:14px; left:72px; bottom:16px; z-index:5; width:min(310px,calc(100% - 88px)); padding:18px; background:var(--rr-surface); border:1px solid var(--rr-border); border-radius:18px; box-shadow:var(--rr-shadow-menu); display:flex; flex-direction:column; min-height:0; }
 .library-toolbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:16px; }
 .library-toolbar h2 { font-size:17px; }
@@ -2871,7 +2938,7 @@ summary { cursor:pointer; }
 <style scoped>
 .node-text-preview { height:var(--canvas-card-height,214px); margin:0; padding:16px; white-space:pre-wrap; overflow:auto; color:var(--rr-heading); font-size:14px; user-select:none; }
 .node-editor { width:640px; margin:14px 0 0 -130px; padding:16px; cursor:default; }
-.node-editor textarea { display:block; width:100%; min-height:130px; resize:vertical; padding:8px; background:transparent; color:var(--rr-text); outline:none; cursor:text; }
+.node-editor textarea { border:none;field-sizing:content;display:block; width:100%; min-height:64px;max-height:30vh;resize:none; padding:8px; background:transparent; color:var(--rr-text); outline:none; cursor:text; }
 .node-editor audio { display:block; width:100%; margin:0; color-scheme:inherit; }
 .audio-node-editor {width:560px;margin-left:-90px;padding:12px;border-radius:20px;background:var(--rr-surface);}
 .audio-node-editor .audio-prompt-editor {min-height:90px;}
@@ -2996,4 +3063,8 @@ summary { cursor:pointer; }
 .canvas-group-resize.corner-ne { right:-6px; top:-6px; cursor:nesw-resize; }
 .canvas-group-resize.corner-sw { left:-6px; bottom:-6px; cursor:nesw-resize; }
 .canvas-group-resize.corner-se { right:-6px; bottom:-6px; cursor:nwse-resize; }
+
+.video-workspace .composer.media-floating-panel{position:absolute;z-index:8;margin:0;min-width:0;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;background:var(--rr-surface);border:1px solid var(--rr-border);border-radius:14px;color:var(--rr-text)}
+.video-workspace .composer.media-floating-panel textarea{background:transparent;border:0;resize:none;field-sizing:content}
+
 </style>

@@ -104,6 +104,21 @@ export class WorkbenchProjects {
     const record = await this.json(path.join(this.canvasDirectory(projectId, canvasId), "canvas.json"), access).catch(absent);
     if (!record) throw new VideoError("画布不存在，请返回画布列表。", 404);
     if (record.id !== canvasId || !Number.isSafeInteger(record.revision)) throw new VideoError("画布记录损坏。", 409);
+    const notes = record.graph.nodes.filter(node => node.kind === "asset" && node.config?.legacyCardId && node.config.mediaKind === "text");
+    if (notes.length && record.mediaEditor?.path) {
+      const media = await this.json(await this.material(projectId,canvasId,record.mediaEditor.path,access),access);
+      const byId = new Map(media.items.map(item => [item.id,item]));
+      const aliases = new Map();
+      for (const node of notes) {
+        const item = byId.get(node.config.legacyCardId);
+        if (item?.kind !== "text") continue;
+        const {legacyCardId, ...config} = node.config;
+        node.kind = "agent";
+        node.config = {...config,textOutput:true,textPrompt:"",text:item.text ?? "",noteSourceId:legacyCardId};
+        aliases.set(legacyCardId,node.id);
+      }
+      if (record.mediaLinks) record.mediaLinks = record.mediaLinks.map(link => ({from:aliases.get(link.from) ?? link.from,to:aliases.get(link.to) ?? link.to}));
+    }
     try { validateCanvas(record, this.definition); } catch (error) { throw new VideoError(error.message, 409); }
     return {...record,externalDependencies:externalDependencies(record)};
   }
@@ -536,7 +551,16 @@ export class WorkbenchProjects {
       if(typeof body.title==="string"&&body.title.trim())canvas.name=body.title.trim().slice(0,200);
       const previous = new Map(canvas.graph.nodes.filter(node => node.config.legacyCardId).map(node => [node.config.legacyCardId, node]));
       const other = canvas.graph.nodes.filter(node => !node.config.legacyCardId);
-      const media = value.items.map(item => ({ ...(previous.get(item.id) || {}), id: previous.get(item.id)?.id || item.id, kind: "asset", title: item.title || item.kind,
+      const upgradedNotes = new Map(other.filter(node=>node.config.noteSourceId).map(node=>[node.config.noteSourceId,node]));
+      value.items = value.items.filter(item=>{
+        const note = upgradedNotes.get(item.id);
+        if (!note || item.kind !== "text") return true;
+        note.config.text = item.text ?? note.config.text;
+        note.title = item.title ?? note.title;
+        note.layout = value.positions?.[item.id] ?? note.layout;
+        return false;
+      });
+      const media = value.items.map(item => ({ ...(previous.get(item.id) || {}), id: previous.get(item.id)?.id || item.id, kind: previous.get(item.id)?.kind === "generate" ? "generate" : "asset", title: item.title || item.kind,
         config: { ...(previous.get(item.id)?.config || {}), mediaKind: item.kind, legacyCardId: item.id, ...(item.asset ? { assetId: item.asset.id } : {}) }, layout: value.positions?.[item.id] || { x: 0, y: 0 } }));
       canvas.graph.nodes = [...other, ...media];
       if (canvas.mediaLinks) {

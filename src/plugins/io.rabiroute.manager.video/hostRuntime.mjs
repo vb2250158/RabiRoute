@@ -2,7 +2,7 @@
 import { createVideoOperations } from "./src/manager/videoOperations.js";
 import { createVideoRuntime } from "./src/manager/videoRuntime.js";
 import { runWorkBuddyCli } from "../../../packages/desktop-voice-service/src/workbuddy-cli.mjs";
-import { createWorkBuddyDesktopAuth } from "../io.rabiroute.manager.voice-assistant/src/workbuddy-desktop-auth.mjs";
+import { createWorkBuddyDesktopAuthDiscovery } from "../io.rabiroute.manager.voice-assistant/src/workbuddy-desktop-auth.mjs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -12,9 +12,7 @@ async function readDesktopAuth(root) {
     const settings = await readFile(file, "utf8").then(JSON.parse).catch(error => {
         if (error.code !== "ENOENT") throw Error("WORKBUDDY_CLI_AUTH_SOURCE_INVALID");
     });
-    if (settings?.workbuddyDshHome) return createWorkBuddyDesktopAuth({
-        dshHome: settings.workbuddyDshHome, localAppData: process.env.LOCALAPPDATA, programFiles: process.env.ProgramFiles,
-    });
+    return createWorkBuddyDesktopAuthDiscovery({ dshHome: settings?.workbuddyDshHome });
 }
 
 export function createOwnedRuntime(ports) {
@@ -28,7 +26,7 @@ export function createOwnedRuntime(ports) {
                 return ports.activePeerTunnel.fetch(deviceId, "manager", pathname, init);
             });
             return Object.freeze({ ...runtime, agentTasks: ports.agentTasks, readWorkBuddyCatalog: runWorkBuddyCli,
-                workBuddyDesktopAuth: () => desktopAuth ??= readDesktopAuth(ports.rootDir) });
+                workBuddyDesktopAuth: async () => (await (desktopAuth ??= readDesktopAuth(ports.rootDir)))?.() });
         },
     });
 }

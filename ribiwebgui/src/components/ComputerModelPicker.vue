@@ -114,7 +114,7 @@ async function chooseModel(option: ModelOption) {
         :aria-label="label">
         <span v-if="!compact" class="computer-model-label">{{ label }}</span>
         <span class="text-truncate">{{ modelLabel || label }}</span>
-        <small class="text-truncate">{{ computerLabel }}</small>
+        <small v-if="deviceId" class="text-truncate">{{ computerLabel }}</small>
         <v-icon icon="mdi-chevron-down" size="16" />
       </button>
     </template>

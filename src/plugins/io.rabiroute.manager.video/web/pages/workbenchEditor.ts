@@ -98,6 +98,7 @@ export function resolveEdgeKind(input: {
   const textSources = new Set(input.textSourceIds ?? []);
   const mediaTargets = new Set(input.mediaIds ?? []);
   if (textSources.has(input.from) && mediaTargets.has(input.to)) return "content";
+  if (input.targetNode?.config.textOutput === true && (mediaTargets.has(input.from) || input.sourceNode?.config.textOutput === true)) return "content";
   if (!input.sourceNode || !input.targetNode) return undefined;
   return workflowArtifactKeys(input.sourceNode).length ? "input" : "step";
 }

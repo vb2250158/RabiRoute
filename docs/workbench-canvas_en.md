@@ -2,6 +2,8 @@ English | [简体中文](workbench-canvas.md)
 
 # Workbench canvases
 
+Text, image, video and audio nodes can hold existing content or generate a result. Double-click text to edit it directly. Select a node to see its floating composer. Open an attachment tile to preview it or use its corner × to remove it. On images and videos, Add to workflow saves the current generation settings on the media node. Update workflow settings captures subsequent edits; execution uses the media job receipt.
+
 Click a node to show its parameters. Drag a node by its title or body to move it. Double-click text to edit it, or double-click an empty video card to choose a video file. Double-click an image or audio card to upload or replace its asset.
 
 Open a project from My Projects and choose a canvas. The editor fills the browser viewport. Select Exit Canvas in the upper-left corner to save your edits and return to the project's canvas list.
@@ -24,6 +26,21 @@ Each canvas has its own revision and CAS. Editing another canvas does not update
 The canvas list is a responsive grid ordered by recent updates and supports name searches. A tile shows its media cover when available. Other visible tiles load node and connection geometry for the requested revision from the thumbnail endpoint. On first opening an older project, the server builds a local pagination index from its summaries. The shared directory keeps at most 64 recent summary updates for other computers to apply. If the project changes during pagination, the interface retains the current cards and asks the user to reload.
 
 Copying a canvas folder includes its definition and private materials. Copy/register operations allocate new identities and remap internal graph references. Junctions, escaping paths and broken references are rejected. Shared models, external assets, machine bindings and templates remain explicit dependencies. Copies do not inherit running processes or execution claims.
+
+## Choose a node
+
+| Node | Use it for | Actions and results |
+| --- | --- | --- |
+| Text | Dialogue, narration, prompts or notes | Double-click to write. To generate, choose a language model, add attachments and enter a prompt. Connect the text to another node. |
+| Image | Reference stills and generated images | Upload or choose a model and aspect ratio to generate. Add the current settings to the workflow. |
+| Video | Source footage and generated shots | Use a prompt, first and last frames, or reference media. A workflow step can wait for the media job. |
+| Audio | Reference sounds and voice-over | Upload a recording or synthesize written lines with a voice model. Preview or download the result. |
+| Agent | Hand work to an Agent session or CLI | Enter the task, select its executor and specify input or output files when needed. |
+| Command | Run a configured workspace tool | Choose the tool and arguments. Inspect its exit state and artifacts. |
+| Human check | Pause for review | Set the review instructions. Record who confirmed the result and on what evidence. |
+| Sub-canvas | Reuse another workflow in the project | Select a canvas, pass parameters and configure whether to wait for completion. |
+
+Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing asset steps keep their file paths and output contracts. Existing generation steps retain their job records.
 
 ## Editing and execution
 

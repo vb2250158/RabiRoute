@@ -4,7 +4,7 @@ import { configFields, configValue, changeConfig, type ConfigField } from "./wor
 const props=defineProps<{kind:string;modelValue:Record<string,any>;fields?:ConfigField[];exclude?:string[];
   generationModels?: {id:string;label:string;provider?:string}[]}>();
 const emit=defineEmits<{"update:modelValue":[value:Record<string,any>]}>();
-const fields = computed(() => (props.fields?.length ? props.fields : (configFields[props.kind] || [])).filter(field => {
+const fields = computed(() => (props.fields ?? configFields[props.kind] ?? []).filter(field => {
   // Fields already rendered by the type-specific main area are not repeated here.
   if (props.exclude?.includes(field.path)) return false;
   if (props.kind === "generate" && String(props.modelValue.command?.model || "").startsWith("cli:") &&

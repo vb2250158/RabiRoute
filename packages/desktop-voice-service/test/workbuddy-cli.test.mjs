@@ -55,6 +55,7 @@ test('desktop authorization verifies a native model and delivers a scrubbed fina
     assert.equal(command,executable);
     return credential;
   }};
+  let catalogRequests = 0;
   const spawnProcess=(_node,args,options)=>{
     const catalog=args.includes('--input-format');
     requests.push(catalog?'catalog':'reply');
@@ -69,7 +70,7 @@ test('desktop authorization verifies a native model and delivers a scrubbed fina
     if(catalog) child.stdin.on('data',chunk=>queueMicrotask(()=>{
       const request=JSON.parse(chunk);
       write({type:'control_response',response:{request_id:request.request_id,subtype:'success',response:{
-        models:request.request_id==='models'?[{id:'startup-model'}]:[
+        models:++catalogRequests <= 2 ? [{id:'startup-model'}] : [
           {id:'fixture',name:'Fixture'},{id:'custom-local:fixture',name:credential},{id:credential},
         ],
       }}});
@@ -90,6 +91,7 @@ test('desktop authorization verifies a native model and delivers a scrubbed fina
   assert.deepEqual(chunks,['reply [redacted]']);
   assert.deepEqual(await runWorkBuddyCli({cli,spawnProcess}),[{id:'fixture',label:'Fixture'}]);
   assert.deepEqual(requests,['catalog','reply']);
+  assert.equal(catalogRequests, 3);
 });
 
 test('an incomplete official CLI installation fails before starting a conversation',async()=>{

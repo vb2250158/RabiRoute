@@ -416,7 +416,7 @@ test("generate nodes dispatch once through the original media job owner and awai
   const f=await fixture(t);let submissions=0;
   f.owner.media.catalog={states:{queued:{terminal:false},succeeded:{terminal:true}}};
   f.owner.media.submit=async()=>{submissions++;const job={id:randomUUID(),status:"queued"};f.owner.media.jobs.set(job.id,job);setTimeout(()=>{job.status="succeeded";f.owner.onMediaChanged(job.id);},20);return job;};
-  const result=await f.run([{id:"generate",kind:"generate",config:{command:{model:"fixture",prompt:"example"}}}]);
+  const result=await f.run([{id:"generate",kind:"generate",config:{legacyCardId:"image-card",mediaKind:"image",command:{model:"fixture",prompt:"example"}}}]);
   assert.equal(result.state,"succeeded");assert.equal(submissions,1);assert.ok(result.attempts.generate.receipt.jobId);
 });
 test("workflow CLI image nodes require admission and keep it on the accepted run",async t=>{
@@ -971,4 +971,21 @@ test("an evidence-free confirmation still checks declared artifacts and never ad
   assert.equal(done.state, "succeeded");
   assert.equal(done.attempts.review.confirmation.mode, "confirm");
   assert.equal(done.attempts.review.artifacts[0].key, "shot");
+});
+
+test("handwritten text runs as a source without opening an Agent session", async t=>{
+  const f=await fixture(t);
+  const result=await f.run([{id:"note",kind:"agent",config:{textOutput:true,textPrompt:"",text:"手写正文"}}]);
+  assert.equal(result.attempts.note.outputText,"手写正文");
+  assert.equal(result.state,"succeeded");
+});
+test("model attachments preserve literal text and submit owned image bytes",async t=>{
+  const f=await fixture(t), assetId=randomUUID(), file=path.join(f.root,"sample.png"), calls=[];
+  await fs.writeFile(file,Buffer.from([1,2,3]));
+  f.owner.media.assets={async file(id){assert.equal(id,assetId);return {record:{kind:"image",size:3},file};}};
+  f.owner.modelServices={async revision(){return "r1";},async generateWithAttachments(payload){calls.push(payload);return "ok";}};
+  const result=await f.run([{id:"text",kind:"agent",config:{textOutput:true,textPrompt:"说明",apiModelId:"model",
+    attachments:[{key:"t",kind:"text",name:"a.txt",text:"参考正文 ${literal}"},{key:"i",kind:"image",name:"i.png",assetId}]}}],[],{}, {assert(){},beforeMutation(){},modelServicesAllowed:true});
+  assert.equal(result.state,"succeeded");assert.ok(calls[0].input.includes("参考正文 ${literal}"));
+  assert.deepEqual(calls[0].parts,[{type:"image_url",image_url:{url:"data:image/png;base64,AQID"}}]);
 });

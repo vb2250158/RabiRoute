@@ -10,7 +10,7 @@ import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-ass
 import {createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
 import {createCodexCliModel} from './codex-cli-model.mjs';
 import {discoverLocalCli} from '../../io.rabiroute.manager.video/workbenchCli.mjs';
-import {createWorkBuddyDesktopAuth} from './workbuddy-desktop-auth.mjs';
+import {createWorkBuddyDesktopAuthDiscovery} from './workbuddy-desktop-auth.mjs';
 import {assistantServiceKinds,defaultModelServiceId,modelServiceIdField,serviceSettings} from '../../../../apps/desktop-assistant/src/model-services.mjs';
 import {createHostEndpointSession} from '../../../../apps/rabi-agent/lib/host-endpoint.mjs';
 import {createManagerClient} from '../../../../apps/rabi-agent/lib/manager-client.mjs';
@@ -77,10 +77,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   if(!validSource(profile.asrSource)||!validSource(profile.ttsSource))throw Error('ASSISTANT_HOST_PROFILE_INVALID');
   try{hostOptions={...JSON.parse(await readFile(join(directory,'host-options.json'),'utf8')),...hostOptions}}catch(error){if(error.code!=='ENOENT')throw Error('ASSISTANT_HOST_OPTIONS_INVALID')}
   if(hostOptions.workbuddyDshHome&&process.platform==='win32'){
-    const workbuddyCli=createWorkBuddyDesktopAuth({dshHome:hostOptions.workbuddyDshHome,localAppData:process.env.LOCALAPPDATA,programFiles:process.env.ProgramFiles});
+    const workbuddyCli=await createWorkBuddyDesktopAuthDiscovery({dshHome:hostOptions.workbuddyDshHome})();
     hostOptions={...hostOptions,workbuddyCli};
   }else if(!hostOptions.workbuddyCli?.node&&!hostOptions.workbuddyCli?.entry&&!process.env.ASSISTANT_WORKBUDDY_NODE&&!process.env.ASSISTANT_WORKBUDDY_CLI){
-    hostOptions={...hostOptions,workbuddyCli:{async resolveLauncher(){
+    const desktop=await createWorkBuddyDesktopAuthDiscovery()();
+    hostOptions={...hostOptions,workbuddyCli:desktop??{async resolveLauncher(){
       const command=await discoverLocalCli('workbuddy');
       if(!command)throw Error('WORKBUDDY_CLI_NOT_INSTALLED');
       return command;
@@ -735,8 +736,15 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       return {requests:null,metrics:{},source:'unavailable'};
     },
     async chatModelServiceRevision(id){return hash(JSON.stringify((await registeredChatModel(id)).row));},
-    async generateModelServiceText({id,revision,input}, requestSignal){
-      if(typeof input!=='string'||!input.trim()||input.length>48000)throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
+    async generateModelServiceText({id,revision,input,parts=[]}, requestSignal){
+      if(!Array.isArray(parts)||parts.length>24||typeof input!=='string'||input.length>48000||(!input.trim()&&!parts.length))throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
+      let totalLength=0;
+      for(const part of parts){
+        const value=part?.type==='image_url' ? part.image_url?.url : part?.type==='video_url' ? part.video_url?.url : part?.type==='input_audio' && part.input_audio?.format==='wav' ? part.input_audio.data : undefined;
+        if(typeof value!=='string'||(totalLength+=value.length)>90*1024*1024)throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
+        const pattern=part.type==='image_url' ? /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/ : part.type==='video_url' ? /^data:video\/mp4;base64,[A-Za-z0-9+/]+=*$/ : /^[A-Za-z0-9+/]+=*$/;
+        if(!pattern.test(value))throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
+      }
       const {modelServices,row}=await registeredChatModel(id);
       const abort=AbortSignal.any([signal,requestSignal].filter(Boolean));
       const fingerprint=JSON.stringify(row);
@@ -759,7 +767,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       });
       let reply;
       try{
-        reply=await model.promptStreaming([{role:'user',content:input}]);
+        reply=await model.promptStreaming([{role:'user',content:parts.length?[...(input?[{type:'text',text:input}]:[]),...parts]:input}], { retainHistory:false });
         let text='';
         for(;;){
           const part=await reply.read();

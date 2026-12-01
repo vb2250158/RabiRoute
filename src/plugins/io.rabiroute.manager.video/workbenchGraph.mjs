@@ -25,6 +25,19 @@ export function validateGraph(graph, definition) {
   for (const node of graph.nodes) {
     if (!definition.capabilities[node.kind]) fail(`不支持的节点能力：${node.kind}`);
     if (!object(node.config)) fail(`节点 ${node.id} 缺少配置。`);
+    if (node.config.attachments !== undefined) {
+      const files = node.config.attachments;
+      if (!Array.isArray(files) || files.length > 24) fail("每个节点最多添加 24 个附件。");
+      const keys = new Set();
+      let textLength = 0;
+      for (const file of files) {
+        if (!object(file) || file.jobId !== undefined || typeof file.key !== "string" || !file.key || keys.has(file.key) || typeof file.name !== "string" || !file.name || file.name.length > 255) fail("附件标识无效。");
+        keys.add(file.key);
+        if (file.kind === "text" && typeof file.text === "string") textLength += file.text.length;
+        else if (!["image","audio","video"].includes(file.kind) || typeof file.assetId !== "string" || !/^[a-f0-9-]{36}$/.test(file.assetId)) fail("附件素材引用无效。");
+      }
+      if (textLength > 24000) fail("文本附件总长超过 24,000 字符。");
+    }
     const cli = node.config.cli;
     const apiModelId = node.config.apiModelId;
     if (apiModelId !== undefined && (node.kind !== "agent" || node.config.textOutput !== true || typeof node.config.textPrompt !== "string"
@@ -105,7 +118,8 @@ function validateMediaLinks(value) {
   }
   const dependencies = new Map([...cards.keys()].map(id => [id, new Set()]));
   for (const link of value.mediaLinks) {
-    if (!object(link) || cards.get(link.from) !== "text" || link.from === link.to || !cards.has(link.to)) fail("内容连线需要一个文本来源和另一张卡片。");
+    const mediaToText = object(link) && ["image","video","audio"].includes(cards.get(link.from)) && cards.get(link.to) === "text";
+    if (!object(link) || (!mediaToText && cards.get(link.from) !== "text") || link.from === link.to || !cards.has(link.to)) fail("内容连线需要有效的素材来源和目标。");
     const inputs = dependencies.get(link.to);
     if (inputs.has(link.from)) fail("已经连接了这份内容。");
     inputs.add(link.from);

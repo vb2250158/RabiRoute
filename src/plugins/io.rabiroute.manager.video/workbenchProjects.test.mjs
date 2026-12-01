@@ -172,3 +172,15 @@ test("pasted junctions cannot redirect staged writes or read a foreign record",a
   await fs.mkdir(foreign);await fs.writeFile(path.join(foreign,"canvas.json"),JSON.stringify(canvas));await fs.rename(directory,`${directory}-saved`);await fs.symlink(foreign,directory,"junction");
   await assert.rejects(store.readCanvas(id,canvas.id),error=>error.status===403);
 });
+
+test("old text cards reopen as editable text nodes and retain downstream content links",async t=>{
+  const {store,id,project}=await fixture(t),canvas=await store.readCanvas(id,project.defaultCanvasId);
+  const item={id:"note",kind:"text",title:"台词",text:"原文"};
+  await store.saveMediaEditor(id,canvas.id,{revision:canvas.revision,value:{version:1,items:[item],positions:{note:{x:17,y:32}},drafts:[],selected:[],active:""}});
+  const read=await store.readCanvas(id,canvas.id);
+  assert.equal(read.graph.nodes.length,1);assert.equal(read.graph.nodes[0].kind,"agent");
+  assert.equal(read.graph.nodes[0].config.text,"原文");assert.deepEqual(read.graph.nodes[0].layout,{x:17,y:32});
+  assert.equal((await store.readMediaEditor(id,canvas.id)).value,null);
+  const edited={...read,graph:{...read.graph,nodes:read.graph.nodes.map(n=>({...n,config:{...n.config,text:"新正文"}}))}};
+  await store.saveCanvas(id,canvas.id,edited);assert.equal((await store.readCanvas(id,canvas.id)).graph.nodes[0].config.text,"新正文");
+});

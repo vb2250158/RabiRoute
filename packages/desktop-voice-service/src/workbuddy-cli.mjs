@@ -11,6 +11,7 @@ const outstanding = new Set();
 const authorizedCatalogs = new WeakMap();
 const nativeModelId = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
 const catalogSettleMs = 2300;
+const maxCatalogRereads = 5;
 const desktopAuthEnvironmentKeys = new Set([
   'APPDATA', 'COMSPEC', 'HOMEDRIVE', 'HOMEPATH', 'HOME', 'LOCALAPPDATA',
   'PROGRAMDATA', 'PROGRAMFILES', 'PROGRAMFILES(X86)', 'SYSTEMDRIVE',
@@ -128,10 +129,14 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
     args.push('--system-prompt-file', file);
   }
   let child, timer, cancelTimer, catalogTimer, buffer = '', bytes = 0, emitted = '', result, models, failure;
+  let startupCatalogIds, catalogRereads = 0, catalogRequestId;
   const searchCalls=new Set(),searchResults=[];
   const decoder = new StringDecoder('utf8');
-  const askCatalog = id => child.stdin.write(JSON.stringify({ type: 'control_request', request_id: id,
-    request: { subtype: 'initialize', hasPrompt: false } }) + '\n');
+  const askCatalog = id => {
+    catalogRequestId = id;
+    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: id,
+      request: { subtype: 'initialize', hasPrompt: false } }) + '\n');
+  };
   const cancel = () => {
     failure ||= Error(signal?.aborted ? 'WORKBUDDY_REQUEST_CANCELLED' : 'WORKBUDDY_REQUEST_TIMEOUT');
     clearTimeout(catalogTimer);
@@ -159,19 +164,29 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
       }
       if (catalog && message.type === 'control_response') {
         const response = message.response;
-        if (!['models','models-ready'].includes(response?.request_id)) return;
+        if (!catalogRequestId || response?.request_id !== catalogRequestId) return;
+        catalogRequestId = undefined;
         if (response.subtype !== 'success') {
           fail(Error(authorizationError(response) ?? 'WORKBUDDY_CATALOG_INVALID')); return;
         }
         const values = response.response?.models;
         if (!Array.isArray(values)) { fail(Error('WORKBUDDY_CATALOG_INVALID')); return; }
-        if (token && response.request_id === 'models') {
-          // The bundled CLI can return its startup model list while the account
-          // catalog is still loading. Re-read in the same authorized process.
-          catalogTimer ??= setTimeout(()=>askCatalog('models-ready'),catalogSettleMs);
-          return;
+        if (token) {
+          const ids = JSON.stringify(values.map(item => item?.id || item?.value).sort());
+          startupCatalogIds ??= ids;
+          // Account models may arrive several seconds after the startup response.
+          if (ids === startupCatalogIds && catalogRereads < maxCatalogRereads) {
+            if (!catalogTimer) {
+              catalogRereads++;
+              catalogTimer = setTimeout(() => {
+                catalogTimer = undefined;
+                askCatalog('models-ready');
+              }, catalogSettleMs);
+            }
+            return;
+          }
         }
-        models = values.map(item => ({ id: item.id || item.value,
+        models = values.filter(item => item && typeof item === 'object').map(item => ({ id: item.id || item.value,
           label: withoutCredential(String(item.displayName || item.name || item.id || item.value)).slice(0, 256) }))
           .filter(item => typeof item.id === 'string' && item.id.length > 0 && item.id.length <= 256 && (!token || !item.id.includes(token)));
         child.stdin.end();

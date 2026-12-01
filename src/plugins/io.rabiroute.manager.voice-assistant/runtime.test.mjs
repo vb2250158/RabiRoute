@@ -15,7 +15,7 @@ async function fixture(overrides={}){
   const speech={speechControl:{personas:()=>[{id:'A',voiceReady:true,defaultModel:'tts',speed:1}],models:async()=>[{id:'asr',capability:'asr',enabled:true,available:true},{id:'tts',capability:'tts',enabled:true,available:true}]}};
   const sdk={async call(id,input){requests.push({id,input});return {ok:true,data:{code:0,data:id==='manager.roles.list'?{roles:[{roleId:'A',title:'人格 A'},{roleId:'B',title:'无本机声线人格'}],nextCursor:null}:id==='manager.personas.resources.reference.read'?{document:'你是人格 '+input.pathParams.roleId,personaConfig:{}}:id==='manager.video.workbench.cli-list'?{providers:overrides.fixtureCliProviders||[]}:{value:'native'}}}}};
   sdk.describe=async id=>({operation:{id,contract:{transport:'http',method:'GET',effects:{mode:'read'},request:{body:{kind:'none'}}}}});sdk.invokeOperation=async()=>({ok:true,statusCode:200,body:'{}'});sdk.openOperation=async()=>({});
-  const args={identity,stateRoot,speech,publish(){},signal:abort.signal,clientFactory:async()=>({operations:sdk,close:async()=>{}}),modelCatalog:async()=>[{id:'fixture',label:'fixture',isDefault:true}],createModel:options=>(modelPrompts.push(options.initialPrompts),createChatModel({...options,provider:'compatible',endpoint:'https://example.test/chat/completions',resolveCredential:async()=>undefined,fetcher:async()=>(modelRequests.push(true),new Response('data: '+JSON.stringify({choices:[{delta:{content:'真实公共循环的回答'}}]})+'\n\ndata: [DONE]\n\n'))})),...overrides};
+  const args={identity,stateRoot,speech,publish(){},signal:abort.signal,clientFactory:async()=>({operations:sdk,close:async()=>{}}),modelCatalog:async()=>[{id:'fixture',label:'fixture',isDefault:true}],createModel:options=>(modelPrompts.push(options.initialPrompts),createChatModel({...options,provider:'compatible',endpoint:'https://example.test/chat/completions',resolveCredential:async()=>undefined,fetcher:async()=>(modelRequests.push(true),new Response('data: '+JSON.stringify({choices:[{delta:{content:'真实公共循环的回答'}}]})+'\n\ndata: [DONE]\n\n'))})),hostOptions:{workbuddyCli:{node:process.execPath,entry:'workbuddy-fixture'}},...overrides};
   let owner=await createVoiceAssistantOwner(args);
   return {requests,modelPrompts,modelRequests,args,get owner(){return owner},async restart(){await owner.dispose();owner=await createVoiceAssistantOwner(args)},async close(){await owner.dispose();await rm(stateRoot,{recursive:true,force:true})}};
 }
@@ -35,6 +35,10 @@ test('registered API text uses the saved model and its exact credential, indepen
     assert.deepEqual(requests,[{endpoint:'https://fixture.test/chat/completions',model:{model:'fixture-chat',messages:[{role:'user',content:'模型服务测试'}],stream:true},authenticated:true}]);
     assert.equal((await f.owner.state()).hostSettings.modelSelections.llm.id,before);
     assert.equal((await f.owner.modelUsage({id:row.id,kind:'llm'})).requests,1);
+    const parts=[{type:'image_url',image_url:{url:'data:image/png;base64,AQID'}},{type:'input_audio',input_audio:{format:'wav',data:'AQID'}},{type:'video_url',video_url:{url:'data:video/mp4;base64,AQID'}}];
+    assert.equal(await f.owner.generateModelServiceText({id:row.id,revision,input:'三份附件',parts}),'工作台回复');
+    assert.deepEqual(requests.at(-1).model.messages,[{role:'user',content:[{type:'text',text:'三份附件'},...parts]}]);
+
   }finally{await f.close()}
 });
 test('registered TTS synthesizes through its own saved provider without changing the assistant selection',async()=>{

@@ -197,18 +197,19 @@ export class WorkbenchRuns {
       const graph = validateCanvas({ ...canvas, variables: runVariables }, this.projects.definition), binding = await this.bindings({ ...canvas, variables: runVariables });
       binding.roots={...binding.roots,canvas:this.projects.canvasDirectory(projectId,canvasId)};
       const resolved=resolveTemplates(canvas,this.projects.definition);
-      const prompts = new Map();
+      const literalContent = new Map();
       resolved.graph.nodes = resolved.graph.nodes.map(resolveNodeParameters).map(node => {
         const { textPreview, ...structure } = node;
-        const { textPrompt, linkedMediaContext, ...config } = node.config;
-        if (node.kind === "agent" && typeof textPrompt === "string") prompts.set(node.id, textPrompt);
+        if (node.kind !== "agent") return structure;
+        const { textPrompt, text, attachments, linkedMediaContext, ...config } = node.config;
+        literalContent.set(node.id, Object.fromEntries(Object.entries({ textPrompt, text, attachments }).filter(([, value]) => value !== undefined)));
         return { ...structure, config };
       });
       const snapshot = expandVariables({ ...resolved, variables: runVariables }, runVariables);
-      for (const node of snapshot.graph.nodes) if (prompts.has(node.id)) node.config.textPrompt = prompts.get(node.id);
+      for (const node of snapshot.graph.nodes) if (literalContent.has(node.id)) Object.assign(node.config, literalContent.get(node.id));
       const concurrency=body.concurrency??1;
       if(!Number.isSafeInteger(concurrency)||concurrency<1||concurrency>16)throw new VideoError("并发数量须为 1–16。",400);
-      const selected = new Set(snapshot.graph.nodes.filter(node => !node.config.legacyCardId).map(node => node.id));
+      const selected = new Set(snapshot.graph.nodes.filter(node => !node.config.legacyCardId || node.kind === "generate").map(node => node.id));
       if (body.nodeId) {
         if (!selected.has(body.nodeId)) throw new VideoError("所选节点不存在。", 404);
         selected.clear(); selected.add(body.nodeId);
@@ -226,6 +227,11 @@ export class WorkbenchRuns {
         selected.has(node.id) && node.enabled !== false && node.kind === "generate" && isCliImageModel(node.config.command?.model));
       if (requiresCliImage && !access?.cliImageAllowed) throw new VideoError("当前请求没有调用本机 CLI 生图的权限。", 403);
       const agents = snapshot.graph.nodes.filter(node => selected.has(node.id) && node.enabled !== false && node.kind === "agent");
+      for (const node of agents) {
+        delete node.config.manualContent;
+        if (!body.nodeId && node.config.textOutput && typeof node.config.text === "string" && !node.config.textPrompt?.trim() && !node.config.cli && !node.config.apiModelId && !node.config.agentBindingKey && !node.config.target)
+          node.config.manualContent = true;
+      }
       const modelServicesAllowed = access?.modelServicesAllowed === true || inheritedModelAccess;
       const modelNodes = agents.filter(node => node.config.apiModelId);
       if (modelNodes.length && !modelServicesAllowed) throw new VideoError("当前请求没有调用本机 API 模型的权限。", 403);
@@ -235,23 +241,43 @@ export class WorkbenchRuns {
       if (agents.some(node => receivesContent.has(node.id))) {
         const { value } = await this.projects.readMediaEditor(projectId, canvasId, access, canvas.revision);
         const results = canvas.graph.nodes.filter(node => node.kind === "agent" && node.config.textOutput === true)
-          .map(node => ({ id: node.id, kind: "text", text: node.textPreview?.text, generated: true }));
+          .map(node => ({ id: node.id, kind: "text", text: typeof node.config.text === "string" ? node.config.text : node.textPreview?.text, generated: true }));
         const sources = [...(value?.items ?? []), ...results];
         for (const node of agents) {
+          const linkedFiles = [];
+          for (const link of contentLinks.filter(link=>link.to===node.id)) {
+            const media = value?.items.find(item=>item.id===link.from);
+            if (!media || media.kind === "text") continue;
+            if (!node.config.apiModelId) throw new VideoError("媒体附件需要选择支持该类型的语言模型服务。",409);
+            if (media.kind === "audio" && !media.asset?.id) {
+              const draft = value?.audio?.find(row => Array.isArray(row) && row[0] === media.id)?.[1]?.__rabiAudio;
+              const prefix = typeof draft === "string" && /^data:audio\/(?:x-)?wav(?:e)?;base64,/i.exec(draft);
+              if (prefix && draft.length <= 24 * 1024 ** 2) {
+                linkedFiles.push({ key:link.from, name:media.title || "音频", kind:"audio", draftAudio:draft.slice(prefix[0].length) });
+                continue;
+              }
+            }
+            if (!media.asset?.id && !media.jobId) throw new VideoError("上游媒体尚无可用结果。",409);
+            linkedFiles.push({key:link.from,name:media.title || media.kind,kind:media.kind,assetId:media.asset?.id,jobId:media.jobId});
+          }
+          if (linkedFiles.length) node.config.attachments = [...(node.config.attachments ?? []),...linkedFiles];
           const context = resolveLinkedText(sources, contentLinks, node.id);
           if (context.length > 24000) throw new VideoError("连入的文本超过 24,000 字符，请缩短后运行。", 400);
           if (context) node.config.linkedMediaContext = context;
         }
       }
-      for (const node of agents.filter(node => typeof node.config.textPrompt === "string")) {
+      for (const node of agents.filter(node => !node.config.manualContent && typeof node.config.textPrompt === "string")) {
         const target = agentTarget(node, binding), source = agentSource(node, binding);
         if (!node.config.cli && !node.config.apiModelId && (!this.runtime.agentTasks || !target?.threadId || !target.agentAdapter || !source?.sourceThreadId || !source.sourceAgentType)) throw new VideoError("请先为此节点选择模型或 Agent 会话。", 409);
         if (node.config.textPrompt.length > 10000) throw new VideoError("提示词最多 10,000 字符。", 400);
-        if (!node.config.textPrompt.trim() && !node.config.linkedMediaContext) throw new VideoError("请输入提示词或连接有内容的文本。", 400);
+        if (!node.config.textPrompt.trim() && !node.config.linkedMediaContext && !node.config.attachments?.length && !node.config.text?.trim()) throw new VideoError("请输入提示词或连接有内容的文本。", 400);
       }
       for (const node of agents.filter(node => node.config.cli)) {
         try { await this.resolveCli(node,binding); }
         catch (error) { throw new VideoError(`${node.title || "Agent"}：${error.message}`, 409); }
+      }
+      if (agents.some(node => !node.config.apiModelId && node.config.attachments?.some(file => file.kind !== "text"))) {
+        throw new VideoError("请为媒体附件选择支持该类型的语言模型服务。", 409);
       }
       const apiModelRevisions = Object.create(null);
       for (const id of new Set(modelNodes.map(node => node.config.apiModelId))) {
@@ -384,7 +410,7 @@ export class WorkbenchRuns {
         }
         continue;
       }
-      if (node.kind === "agent" && !node.config.cli && !node.config.apiModelId) {
+      if (node.kind === "agent" && !node.config.manualContent && !node.config.cli && !node.config.apiModelId) {
         await this.agent(run,node,attempt); await this.persist(run); continue;
       }
       attempt.state = "running"; attempt.startedAt = timestamp(); await this.persist(run);
@@ -397,6 +423,7 @@ export class WorkbenchRuns {
           if(!ref?.root || !ref.path) throw new Error("资产节点缺少可核验的文件引用。");
           receipt={completed:true,asset:await fingerprint(run.binding.roots[ref.root],ref.path)};
         }
+        else if (node.kind === "agent" && node.config.manualContent) receipt = {completed:true,outputText:node.config.text};
         else if (node.kind === "command") receipt = await this.command(run, node, attempt);
         else if (node.kind === "canvas") receipt = await this.subCanvas(run, node, attempt);
         else if (node.kind === "agent" && node.config.cli) receipt = await this.cliAgent(run, node, attempt);
@@ -574,6 +601,7 @@ export class WorkbenchRuns {
       const file = await ownedFile(run.binding.roots[ref.root],ref.path);
       brief = expandRootReferences(expandVariables(await fs.readFile(file,"utf8"),run.snapshot.variables),run.binding.roots);
     }
+    for (const file of node.config.attachments ?? []) if (file.kind === "text") brief += "\n\n" + file.name + "\n" + file.text;
     if (node.config.linkedMediaContext) brief += "\n\n引用的画布文本：\n" + node.config.linkedMediaContext;
     if (node.config.multiTurn === true) brief += multiTurnContext(node.config.conversation);
     const projection = node.config.contextProjection;
@@ -651,12 +679,46 @@ export class WorkbenchRuns {
     if (!run.modelServicesAllowed || !this.modelServices) throw new Error("模型服务暂不可用。");
     if (run.cancelRequested || this.closing) return;
     const id = node.config.apiModelId;
-    const input = [node.config.textPrompt, node.config.linkedMediaContext, node.config.multiTurn === true ? multiTurnContext(node.config.conversation) : ""]
+    const files = node.config.attachments ?? [];
+    const parts = [];
+    const textFiles = [];
+    let bytes = 0;
+    for (const file of files) {
+      if (file.kind === "text") { textFiles.push(file.name + "\n" + file.text); continue; }
+      if (!this.modelServices.generateWithAttachments) throw new Error("当前模型服务尚未支持媒体附件。");
+      if (file.draftAudio && file.kind === "audio") {
+        bytes += Buffer.byteLength(file.draftAudio, "base64");
+        if (bytes > 64 * 1024 ** 2) throw new Error("媒体附件总大小超过 64 MB。");
+        parts.push({type:"input_audio",input_audio:{data:file.draftAudio,format:"wav"}});
+        continue;
+      }
+      let location, record;
+      if (file.jobId && !file.assetId) {
+        const job = this.media.jobs.get(file.jobId);
+        if (!job || job.status !== "succeeded" || this.media.view(job).mediaKind !== file.kind) throw new Error("上游媒体任务没有可用结果。");
+        location = await this.media.outputPath(job);
+        record = {kind:file.kind, size:(await fs.stat(location)).size};
+      } else {
+        const asset = await this.media.assets.file(file.assetId);
+        record = asset.record; location = asset.file;
+      }
+      if (record.kind !== file.kind) throw new Error("附件类型与已保存素材不一致。");
+      bytes += record.size;
+      if (bytes > 64 * 1024 ** 2) throw new Error("媒体附件总大小超过 64 MB。");
+      const data = (await fs.readFile(location)).toString("base64");
+      if (file.kind === "image") parts.push({type:"image_url",image_url:{url:"data:image/png;base64,"+data}});
+      if (file.kind === "audio") parts.push({type:"input_audio",input_audio:{data,format:"wav"}});
+      if (file.kind === "video") parts.push({type:"video_url",video_url:{url:"data:video/mp4;base64,"+data}});
+    }
+    const input = [node.config.textPrompt, ...textFiles, node.config.linkedMediaContext, node.config.multiTurn === true ? multiTurnContext(node.config.conversation) : ""]
       .filter(Boolean).join("\n\n");
     const controller = new AbortController();
     this.modelRequests.set(attempt.id, controller);
     try {
-      const outputText = await this.modelServices.generate({ id, revision: run.apiModelRevisions[id], input }, controller.signal);
+      const request = {id, revision:run.apiModelRevisions[id], input};
+      const outputText = parts.length
+        ? await this.modelServices.generateWithAttachments({...request,parts},controller.signal)
+        : await this.modelServices.generate(request, controller.signal);
       return { completed: true, provider: "model-service", modelServiceId: id, outputText };
     } catch (error) {
       const code = /^(?:MODEL_SERVICE|ASSISTANT_MODEL)_[A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : "MODEL_SERVICE_LLM_REQUEST_FAILED";
@@ -987,5 +1049,5 @@ export class WorkbenchRuns {
       await fs.unlink(path.join(directory, "owner.json")); await fs.rmdir(directory);
     }})();this.releases.set(run.id,flight);return flight;
   }
-  async close() { this.closing = true; this.cli.close?.(); const cancellations=Promise.all([...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id))); await Promise.all([cancellations,Promise.resolve(this.agentEventStream?.cancel()).then(()=>this.agentEventFlight)]); await Promise.all([...this.flights.values()]); }
+  async close() { this.closing = true; const cliClosed = this.cli.close?.(); const cancellations=Promise.all([...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id))); await Promise.all([cliClosed,cancellations,Promise.resolve(this.agentEventStream?.cancel()).then(()=>this.agentEventFlight)]); await Promise.all([...this.flights.values()]); }
 }
