@@ -5,7 +5,7 @@ from collections import OrderedDict
 import time
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, QVariantAnimation, Signal, qInfo
-from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPen, QPixmap, QTransform
+from PySide6.QtGui import QColor, QCursor, QImage, QMouseEvent, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QWidget
 
 from .desktop_pet_client import DesktopPetPack, LoadedDesktopPetAnimation
@@ -385,6 +385,15 @@ class DesktopPetWindow(QWidget):
             "border: 1px solid rgba(181, 201, 255, 160); border-radius: 18px; "
             "font-size: 15px; padding: 12px; }"
         )
+
+    def show_startup_frame(self, target: QSize, image: QImage) -> None:
+        self._resize_pet(target)
+        self._keep_visible()
+        self._label.setGeometry(self.rect())
+        self._label.setStyleSheet("background: transparent;")
+        frame = QPixmap.fromImage(image)
+        frame.setDevicePixelRatio(self.devicePixelRatioF())
+        self._label.set_frame(frame, mirrored=False)
 
     def play(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation) -> bool:
         # Decode the complete incoming action before touching the current playback.

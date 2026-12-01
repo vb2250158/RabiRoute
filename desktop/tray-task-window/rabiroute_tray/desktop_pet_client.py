@@ -4,6 +4,7 @@ from .timeout_settings import get_timeout_seconds
 
 import json
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from math import isfinite
 from dataclasses import dataclass, field
@@ -399,6 +400,7 @@ class DesktopPetClient:
         state_name: str,
         *,
         max_concurrency: int = 1,
+        first_asset_ready: Callable[[bytes], None] | None = None,
     ) -> LoadedDesktopPetAnimation:
         if pack.persona_id != self.persona_id:
             raise ValueError("Desktop pet pack belongs to a different persona.")
@@ -408,11 +410,17 @@ class DesktopPetClient:
         workers = max(1, min(4, int(max_concurrency), len(state.asset_urls)))
         if workers > 1:
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="desktop-pet-assets") as executor:
-                assets = tuple(executor.map(self._get, state.asset_urls))
+                ordered = executor.map(self._get, state.asset_urls)
+                first = next(ordered)
+                if first_asset_ready:
+                    first_asset_ready(first)
+                assets = (first, *ordered)
         else:
             loaded_assets: list[bytes] = []
             for index, url in enumerate(state.asset_urls):
                 loaded_assets.append(self._get(url))
+                if index == 0 and first_asset_ready:
+                    first_asset_ready(loaded_assets[0])
                 if index + 1 < len(state.asset_urls) and self.asset_interval_seconds:
                     time.sleep(self.asset_interval_seconds)
             assets = tuple(loaded_assets)

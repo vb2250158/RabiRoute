@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import replace
 
 from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QSlider, QVBoxLayout, QWidget, QWidgetAction
 
 from .desktop_pet_client import DESKTOP_PET_BASE_HEIGHT_PX, DesktopPetBinding, DesktopPetClient, DesktopPetIdleBehavior, DesktopPetModeAnimationSet, DesktopPetPack, LoadedDesktopPetAnimation
@@ -345,11 +346,19 @@ class DesktopPetController(QObject):
                 self._finish_animation_load(requested_pack, requested, result)
             self._start_next_animation_preload()
 
+        preview = not self.window.active_state and requested_pack.states[requested].kind == "png-sequence"
         self._animation_task = start_qt_task(
-            lambda: self._load_frames(requested_pack, requested, target),
+            lambda: self._load_frames(requested_pack, requested, target, preview=preview),
             completed,
             on_error=lambda error: error,
         )
+
+    def _show_startup_frame(self, pack: DesktopPetPack, requested: str, target: QSize, image: QImage) -> None:
+        if self._closed or not self.visible or self._pack is not pack or self.window.active_state:
+            return
+        pending = self._requested_state if self._requested_state in pack.states else "idle"
+        if pending == requested and self._animation_task is not None and target == self.window._target_size(pack):
+            self.window.show_startup_frame(target, image)
 
     def _finish_animation_load(self, pack: DesktopPetPack, requested: str, result: object) -> None:
         pending = self._requested_state if self._requested_state in pack.states else "idle"
@@ -1329,8 +1338,15 @@ class DesktopPetController(QObject):
         return animation is not None and self.window.is_animation_prepared(self._pack, animation)
 
     def _load_frames(self, pack: DesktopPetPack, state_name: str, target: QSize,
-                     cached: LoadedDesktopPetAnimation | None = None) -> tuple[LoadedDesktopPetAnimation, DesktopPetFrames]:
-        animation = cached or self._client.load_animation(pack, state_name, max_concurrency=4)
+                     cached: LoadedDesktopPetAnimation | None = None, *, preview: bool = False) -> tuple[LoadedDesktopPetAnimation, DesktopPetFrames]:
+        def show_first(payload: bytes) -> None:
+            image = QImage.fromData(payload, "PNG")
+            if not image.isNull():
+                image = image.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                QTimer.singleShot(0, self, lambda: self._show_startup_frame(pack, state_name, target, image))
+
+        animation = cached or self._client.load_animation(
+            pack, state_name, max_concurrency=4, first_asset_ready=show_first if preview else None)
         return animation, prepare_desktop_pet_frames(pack, animation, target)
 
     def _cache_animation(self, animation: LoadedDesktopPetAnimation, frames: DesktopPetFrames | None = None) -> bool:
