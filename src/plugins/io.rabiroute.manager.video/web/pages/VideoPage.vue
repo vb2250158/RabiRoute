@@ -222,8 +222,10 @@ watch(selectedIds, ids => {
 });
 canvas.add("draft-1");
 const activeVideo = computed(() => canvasItems.value.find(item => item.id === activeVideoId.value));
-const otherItems = computed(() => canvasItems.value.filter(item => item.id !== activeVideoId.value));
-const visibleMediaItems = computed(() => otherItems.value.filter(item => canvas.visibleCardIds.value.has(item.id)));
+const visibleMediaItems = computed(() => canvasItems.value.filter(item =>
+  item.kind !== "video" && canvas.visibleCardIds.value.has(item.id)));
+const visibleVideoItems = computed(() => canvasItems.value.filter(item =>
+  item.kind === "video" && (item.id === activeVideoId.value || canvas.visibleCardIds.value.has(item.id))));
 const selected = computed(() => snapshot.value?.jobs.find(job => job.id === activeVideo.value?.jobId));
 const openPopover = ref("");
 function updatePopover(key: string, opened: boolean) {
@@ -300,13 +302,7 @@ function nodePointerDown(event: PointerEvent, id: string, select: () => void) {
   canvas.begin(event, id, select);
 }
 function cardPointerDown(event: PointerEvent, item: CanvasItem) {
-  nodePointerDown(event, item.id, () => {
-    // Keep an empty video's card mounted between the two clicks.
-    if (!(event.target as Element).closest(".canvas-drag-handle") && item.kind === "video" && !item.jobId && !canvasVideoUrl(item) && item.id !== activeVideoId.value) {
-      selectedCanvasId.value = item.id;
-      selectedIds.value = [item.id];
-    } else selectCard(item);
-  });
+  nodePointerDown(event, item.id, () => selectCard(item));
 }
 function openCanvasMenu(event: MouseEvent) {
   if ((event.target as HTMLElement).closest("input,textarea,video,audio,.v-overlay")) return;
@@ -2264,23 +2260,19 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button class="workspace-port port-out" :data-card-output="'out'" :data-card-id="item.id" aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event, item.id)" @click.stop="armPortFromKeyboard($event, item.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
         </template>
         <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && selectCard(item)" @keydown="nudgeCard($event,item.id)"><v-icon :icon="canvasKinds.find(row=>row.kind===item.kind)?.icon" size="16" />{{ item.title }}</button>
-        <div v-if="item.kind==='video'" class="canvas-video-card" data-canvas-card-body tabindex="0" @dblclick.stop="canvasVideoUrl(item) || item.jobId ? selectCard(item) : pickCanvasAsset(item)" @keydown.enter.self.prevent="canvasVideoUrl(item) || item.jobId ? selectCard(item) : pickCanvasAsset(item)">
-          <video v-if="canvasVideoUrl(item)" draggable="false" class="passive-video" :src="canvasVideoUrl(item)" preload="metadata" />
-          <div v-else class="canvas-card-empty"><v-icon icon="mdi-video-outline" size="32" /><span>双击上传视频</span></div>
-        </div>
-        <div v-else-if="item.kind==='text'" class="canvas-text-card" data-canvas-card-body tabindex="0" @dblclick.stop="editMediaText(item)" @keydown.enter.self.prevent="editMediaText(item)"><p class="node-text-preview">{{ mediaPrompt(item.id, item.text) || '双击编辑文本' }}</p></div>
+        <div v-if="item.kind==='text'" class="canvas-text-card" data-canvas-card-body tabindex="0" @dblclick.stop="editMediaText(item)" @keydown.enter.self.prevent="editMediaText(item)"><p class="node-text-preview">{{ mediaPrompt(item.id, item.text) || '双击编辑文本' }}</p></div>
         <div v-else class="canvas-media-card" data-canvas-card-body tabindex="0" @dblclick.stop="pickCanvasAsset(item)" @keydown.enter.self.prevent="pickCanvasAsset(item)">
           <img v-if="item.kind==='image' && imageSource(item)" draggable="false" :src="imageSource(item)" :alt="item.title" />
           <div v-else-if="item.kind==='audio' && audioSource(item)" class="canvas-card-empty"><v-icon icon="mdi-music-note-outline" size="32" /><audio :src="audioSource(item)" controls preload="metadata" :aria-label="`播放${item.title}`" @pointerdown.stop /></div>
           <div v-else class="canvas-card-empty"><v-icon :icon="item.kind==='image' ? 'mdi-image-outline' : 'mdi-music-note-outline'" size="32" /><span>双击上传{{ item.kind==='audio' ? '音频' : '图片' }}</span></div>
         </div>
         <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
-        <section v-if="item.kind!=='video' && (item.kind!=='text' || editingMediaTextId===item.id) && selectedIds.length===1 && selectedIds.includes(item.id)" class="composer node-editor" :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
+        <section v-if="selectedIds.length===1 && selectedIds.includes(item.id)" class="composer node-editor" :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
           <div v-if="contentRefs.get(item.id)?.length" class="canvas-reference-chips" aria-label="来自上游的文本">
             <button v-for="source in contentRefs.get(item.id)" :key="source.id" :title="source.text" :aria-label="`移除来自${source.title}的输入`" @click="action(() => removeContentLink(source.id, item.id))">{{source.title}} ×</button>
           </div>
           <template v-if="item.kind==='text'">
-            <textarea v-model="item.text" :aria-label="`${item.title}内容`" placeholder="写下镜头、台词或创作笔记…" />
+            <textarea v-model="item.text" :readonly="editingMediaTextId!==item.id" @dblclick="editMediaText(item)" @keydown.enter="editingMediaTextId!==item.id && ($event.preventDefault(), editMediaText(item))" :aria-label="`${item.title}内容`" placeholder="写下镜头、台词或创作笔记…" />
             <button class="canvas-card-action" :disabled="!activeVideo || !item.text.trim()" @click="appendCardText(item)">加入视频提示词</button>
           </template>
           <template v-else>
@@ -2376,18 +2368,20 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </button>
         <button class="canvas-resize-handle" :aria-label="`调整 ${node.title || '流程节点'} 的大小`" @pointerdown.stop="canvas.beginResize($event, node.id)" @keydown="resizeCardWithKeyboard($event, node.id)" />
       </article>
-      <div v-if="activeVideo" class="creation-stage canvas-object" :data-canvas-node="activeVideoId" :class="{'canvas-selected':selectedIds.includes(activeVideoId)}" :style="canvas.position(activeVideoId)" @pointerdown="cardPointerDown($event,activeVideo)" @contextmenu="openCardMenu($event,activeVideo)">
+      <div v-for="item in visibleVideoItems" :key="item.id" class="canvas-object" :data-canvas-node="item.id" :class="{'creation-stage':item.id===activeVideoId,'canvas-card':item.id!==activeVideoId,'canvas-selected':selectedIds.includes(item.id)}" :style="canvas.position(item.id)" @pointerdown="cardPointerDown($event,item)" @contextmenu="openCardMenu($event,item)">
         <template v-if="workspaceGraph">
-        <button class="workspace-port port-in" :data-card-port="'in'" :data-card-id="activeVideoId" aria-label="输入：控制与材料" title="输入：控制与材料" @pointerdown.stop @click.stop="action(() => connectPort(activeVideoId))"><v-icon icon="mdi-link-variant" size="13"/></button>
+        <button class="workspace-port port-in" :data-card-port="'in'" :data-card-id="item.id" aria-label="输入：控制与材料" title="输入：控制与材料" @pointerdown.stop @click.stop="action(() => connectPort(item.id))"><v-icon icon="mdi-link-variant" size="13"/></button>
+        <button v-if="item.id!==activeVideoId" class="workspace-port port-out" data-card-output="out" :data-card-id="item.id" aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event,item.id)" @click.stop="armPortFromKeyboard($event,item.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
         </template>
-        <button class="canvas-drag-handle" :aria-label="`移动${activeVideo.title}`" @click="!$event.detail && selectCard(activeVideo)" @keydown="nudgeCard($event,activeVideoId)"><v-icon icon="mdi-video-outline" size="16" />{{ activeVideo.title }}</button>
-        <div class="preview-stage" data-canvas-card-body tabindex="0" @dblclick.stop="activeVideo && !canvasVideoUrl(activeVideo) && !selected && pickCanvasAsset(activeVideo)" @keydown.enter.self.prevent="activeVideo && !canvasVideoUrl(activeVideo) && !selected && pickCanvasAsset(activeVideo)">
-          <MediaVideoPlayer v-if="canvasVideoUrl(activeVideo)" :key="activeVideo.id" :src="canvasVideoUrl(activeVideo)!" />
-          <div v-else class="preview-empty"><v-icon :icon="selected ? 'mdi-movie-open-outline' : 'mdi-play-box-outline'" size="32" /><h2>{{ selected ? snapshot?.states[selected.status]?.label || selected.status : '让想象成为镜头' }}</h2><p>{{ selected?.error || (selected ? '生成结果会出现在这里' : '从一段描述或参考素材开始') }}</p><span v-if="!selected">双击上传视频</span><VideoGenerationProgress v-if="selected && ['running','queued'].includes(selected.status)" :job="selected" /></div>
+        <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && selectCard(item)" @keydown="nudgeCard($event,item.id)"><v-icon icon="mdi-video-outline" size="16" />{{ item.title }}</button>
+        <div class="preview-stage" data-canvas-card-body tabindex="0" @dblclick.stop="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)" @keydown.enter.self.prevent="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)">
+          <MediaVideoPlayer v-if="item.id===activeVideoId && canvasVideoUrl(item)" :key="item.id" :src="canvasVideoUrl(item)!" />
+          <video v-else-if="canvasVideoUrl(item)" class="passive-video" draggable="false" :src="canvasVideoUrl(item)" preload="metadata" />
+          <div v-else class="preview-empty"><v-icon :icon="item.id===activeVideoId && selected ? 'mdi-movie-open-outline' : 'mdi-play-box-outline'" size="32" /><h2>{{ item.id===activeVideoId && selected ? snapshot?.states[selected.status]?.label || selected.status : '让想象成为镜头' }}</h2><p>{{ (item.id===activeVideoId && selected?.error) || (item.id===activeVideoId && selected ? '生成结果会出现在这里' : '从一段描述或参考素材开始') }}</p><span v-if="!item.jobId">双击上传视频</span><VideoGenerationProgress v-if="item.id===activeVideoId && selected && ['running','queued'].includes(selected.status)" :job="selected" /></div>
         </div>
-        <button class="canvas-resize-handle" :aria-label="`调整 ${activeVideo.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, activeVideoId)" @keydown="resizeCardWithKeyboard($event, activeVideoId)" />
-        <div v-if="selected" class="result-details"><div class="result-actions"><v-chip size="small" variant="tonal">{{ snapshot?.states[selected.status]?.label || selected.status }}</v-chip><span class="video-hint">{{ selected.width }} × {{ selected.height }} · {{ ((selected.frames || 0)/24).toFixed(2) }} 秒</span><v-spacer /><v-btn v-if="selected.videoUrl" :href="managerResourceUrl(selected.videoUrl)" :download="`${selected.id}.mp4`" variant="outlined" size="small" prepend-icon="mdi-download">下载</v-btn><v-btn variant="text" size="small" @click="copyPrompt(selected)">复制提示词</v-btn><v-btn variant="tonal" size="small" @click="reuse(selected)">复用参数</v-btn><v-btn v-if="selected.status==='queued'" variant="text" size="small" :disabled="busy" @click="cancelSelected">取消排队</v-btn></div><details class="result-prompt"><summary>生成提示词</summary><p class="video-prompt">{{ selected.prompt }}</p></details></div>
-      <section v-show="selectedIds.length===1 && selectedIds.includes(activeVideoId)" class="composer" aria-label="视频创作">
+        <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
+        <div v-if="item.id===activeVideoId && selected" class="result-details"><div class="result-actions"><v-chip size="small" variant="tonal">{{ snapshot?.states[selected.status]?.label || selected.status }}</v-chip><span class="video-hint">{{ selected.width }} × {{ selected.height }} · {{ ((selected.frames || 0)/24).toFixed(2) }} 秒</span><v-spacer /><v-btn v-if="selected.videoUrl" :href="managerResourceUrl(selected.videoUrl)" :download="`${selected.id}.mp4`" variant="outlined" size="small" prepend-icon="mdi-download">下载</v-btn><v-btn variant="text" size="small" @click="copyPrompt(selected)">复制提示词</v-btn><v-btn variant="tonal" size="small" @click="reuse(selected)">复用参数</v-btn><v-btn v-if="selected.status==='queued'" variant="text" size="small" :disabled="busy" @click="cancelSelected">取消排队</v-btn></div><details class="result-prompt"><summary>生成提示词</summary><p class="video-prompt">{{ selected.prompt }}</p></details></div>
+      <section v-if="item.id===activeVideoId && activeVideo" v-show="selectedIds.length===1 && selectedIds.includes(item.id)" class="composer" aria-label="视频创作">
 
         <div class="mode-tabs" role="group" aria-label="生成模式">
           <button v-for="tab in [{id:'text',label:'文生视频'},{id:'image',label:'首尾帧'},{id:'reference',label:'多模态参考'}]" :key="tab.id" :class="{active:mode===tab.id}" :aria-pressed="mode===tab.id" @click="setMode(tab.id)">{{ tab.label }}</button>
@@ -2686,6 +2680,8 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .workspace-port.port-in { left:-6px; }
 .workspace-port.port-out { right:-6px; }
 .creation-stage .workspace-port.port-in { left:119px; }
+
+.preview-stage > .passive-video { width:100%; height:100%; object-fit:contain; }
 .workspace-port:hover,.workspace-port:focus-visible { border-color:var(--rr-accent); color:var(--rr-accent); }
 .canvas-reference-chips { display:flex; flex-wrap:wrap; gap:6px; margin:0 0 10px; }
 .canvas-reference-chips button { border:1px solid var(--rr-border); border-radius:20px; padding:3px 9px; color:var(--rr-muted); font-size:12px; }
