@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.127 - 2026-12-01
+
+- Update the Windows process-launch dependency cross-spawn used by the MCP SDK to address CVE-2026-137199.
+
 ## 0.15.126 - 2026-12-01
 
 - Integrate Antigravity CLI sessions and model discovery, device control history, persona knowledge relations and automation history, and speech model sharing. Android acceptance builds use distinct app labels.
