@@ -13,6 +13,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.122 - 2026-12-01
 
+- io.rabiroute.manager.persona 0.1.75 shows a source icon, title and snippet for each search result in Message history. Select the title to read details or use the source menu to copy call information.
+
 - When a candidate is behind the running component, merge the already deployed changes, rebuild and verify, then continue local adoption.
 - Rejected assistant canvas input now identifies the field and reason while preserving the current canvas. The assistant can correct the input and complete the turn.
 
