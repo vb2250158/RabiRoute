@@ -7,6 +7,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.122 - 2026-12-01
+
+- Rejected assistant canvas input now identifies the field and reason while preserving the current canvas. The assistant can correct the input and complete the turn.
+
 ## 0.15.121 - 2026-12-01
 
 - Workbench 0.2.71 supports dragging nodes by their bodies. Double-click text to edit it or an empty video card to upload a video.
