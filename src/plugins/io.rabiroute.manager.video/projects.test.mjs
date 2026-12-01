@@ -107,14 +107,29 @@ test('automatic upgrade keeps the original media as the first canvas and joins m
   assert.equal(canvas.name, original.title);
   const savedDraft = await store.readMediaEditor(projectId, canvas.id);
   assert.equal(savedDraft.value.items[0].asset.id, assetId);
+  assert.deepEqual(savedDraft.value.items.map(item => item.id), ['v1']);
   assert.equal(savedDraft.value.drafts[0][1].prompt, 'motion');
   assert.deepEqual(savedDraft.value.positions.v1, { x: 50, y: 30 });
+  assert.deepEqual(canvas.graph.nodes.filter(node => node.config.noteSourceId).map(node => [node.id, node.config.text]), [
+    ['t1', 'subject'], ['t2', 'setting']
+  ]);
   const mediaLinks = [{ from: 't1', to: 'v1' }, { from: 't2', to: 'v1' }];
   const withLinks = await store.saveCanvas(projectId, canvas.id, { ...canvas, mediaLinks });
   assert.deepEqual((await store.readCanvas(projectId, canvas.id)).mediaLinks, mediaLinks);
   await assert.rejects(store.saveCanvas(projectId, canvas.id, { ...withLinks, mediaLinks: [{ from: 't1', to: 't2' }, { from: 't2', to: 't1' }] }), /循环/);
   const reloaded = await store.readMediaEditor(projectId, canvas.id);
-  reloaded.value.items = reloaded.value.items.filter(item => item.id !== 't1');
+  reloaded.value.positions.v1 = { x: 60, y: 40 };
   await store.saveMediaEditor(projectId, canvas.id, reloaded);
-  assert.deepEqual((await store.readCanvas(projectId, canvas.id)).mediaLinks, [mediaLinks[1]]);
+  const afterMediaEdit = await store.readCanvas(projectId, canvas.id);
+  assert.deepEqual(afterMediaEdit.mediaLinks, mediaLinks);
+  assert.equal((await store.readMediaEditor(projectId, canvas.id)).value.positions.v1.x, 60);
+
+  await store.saveCanvas(projectId, canvas.id, {
+    ...afterMediaEdit,
+    graph: { ...afterMediaEdit.graph, nodes: afterMediaEdit.graph.nodes.filter(node => node.id !== 't1') },
+    mediaLinks: afterMediaEdit.mediaLinks.filter(link => link.from !== 't1' && link.to !== 't1')
+  });
+  const afterNoteDelete = await store.readCanvas(projectId, canvas.id);
+  assert.equal(afterNoteDelete.graph.nodes.some(node => node.id === 't1'), false);
+  assert.deepEqual(afterNoteDelete.mediaLinks, [mediaLinks[1]]);
 });

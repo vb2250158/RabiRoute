@@ -11,6 +11,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The three READMEs now cover all 12 sidebar pages in four groups, with a visible sample screenshot, localized diagram and detailed guide for every page. The first-delivery guide covers both connector layouts.
 
+## 0.15.125 - 2026-12-01
+
+- Verify that legacy Workbench text cards retain their content and links through migration and media edits, and can be deleted through the workflow graph.
+
 ## 0.15.124 - 2026-12-01
 
 - Fix message connector upgrades blocked by legacy Agent delivery rules. The migration moves only the confirmed connector settings and preserves the runtime ID, session bindings, and logs.
