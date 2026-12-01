@@ -9,6 +9,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.122 - 2026-12-01
 
+- When a candidate is behind the running component, merge the already deployed changes, rebuild and verify, then continue local adoption.
 - Rejected assistant canvas input now identifies the field and reason while preserving the current canvas. The assistant can correct the input and complete the turn.
 
 ## 0.15.121 - 2026-12-01
