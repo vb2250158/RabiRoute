@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.video",
-  "version": "0.2.65",
+  "version": "0.2.68",
   "displayName": "工作台",
   "description": "管理项目、独立画布、媒体与流程任务",
   "icon": "mdi-movie-open",
@@ -24,6 +24,8 @@
     "host.manager.video@2",
     "host.manager.operations@1"
   ],
-  "optional": ["manager.model-services.text@1"],
+  "optional": [
+    "manager.model-services.text@1"
+  ],
   "permissions": []
 }

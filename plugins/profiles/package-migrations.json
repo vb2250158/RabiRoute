@@ -770,9 +770,12 @@
         "0.2.61-cli-cache.1",
         "0.2.62",
         "0.2.63",
-        "0.2.64"
+        "0.2.64",
+        "0.2.65",
+        "0.2.66",
+        "0.2.67"
       ],
-      "toVersion": "0.2.65"
+      "toVersion": "0.2.68"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

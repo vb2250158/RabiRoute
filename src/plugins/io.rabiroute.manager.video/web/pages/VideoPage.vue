@@ -1507,6 +1507,12 @@ function hideNodeTip() { nodeTip.value = undefined; }
 const renamingNodeId = ref("");
 const renameDraft = ref("");
 const renameInput = ref<HTMLInputElement>();
+// The rename input lives inside `v-for="node in visibleFlowNodes"`, so a plain `ref`
+// turns into an array of every rendered card. Bind through a function instead: only the
+// card being renamed sets it, and clearing on unmount keeps a stale element out.
+function setRenameInput(el: unknown) {
+  renameInput.value = (el instanceof HTMLInputElement ? el : undefined);
+}
 async function beginRename(node: FlowNode) {
   selectedIds.value = [node.id];
   renamingNodeId.value = node.id;
@@ -2314,7 +2320,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </button>
         <div v-else class="canvas-drag-handle canvas-rename-row">
           <v-icon :icon="nodeIcon(node)" size="16"/>
-          <input ref="renameInput" v-model="renameDraft" class="canvas-rename-input" :aria-label="`改名 ${node.title || '节点'}`"
+          <input :ref="setRenameInput" v-model="renameDraft" class="canvas-rename-input" :aria-label="`改名 ${node.title || '节点'}`"
             @pointerdown.stop @click.stop @dblclick.stop @keydown="renameKeydown($event, node)" @blur="commitRename(node)" />
         </div>
         <div class="workflow-card-body canvas-text-card" data-canvas-card-body

@@ -7,6 +7,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 # Version update
 
 
+## 0.15.121 - 2026-12-01
+
+- Inline rename focuses the active node input and selects its name on canvases with multiple nodes.
+- Include the verified Workbench 0.2.68 package selection and migration path, and export the role language-style type through the Host API.
+
 ## 0.15.120 - 2026-12-01
 
 - Updated io.rabiroute.manager.core (Core) to 0.1.47 so the merged model-service contract changes use a distinct version instead of conflicting with installed 0.1.46 packages.
