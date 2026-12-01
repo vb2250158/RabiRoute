@@ -3,7 +3,7 @@ import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import test, { after, mock } from "node:test";
+import test, { after, before, describe, mock } from "node:test";
 import type { AgentAdapterType } from "./agentAdapters/types.js";
 import { config, rolePathsForRoute, type RouteProfile } from "./config.js";
 import { deliverPacketToPrimaryAgentAdapter, forwardMessage, forwardMessageAndWait, recordMessageContextOnly, resetMessageProcessingRuntime, routeKindUsesAutomaticMessageGrouping, scheduledAutomationBusyPolicy, shouldSkipHeartbeatDelivery } from "./forwarding.js";
@@ -421,73 +421,85 @@ test("two rules deliver to distinct sessions and replay keeps the original targe
   });
 });
 
-test("the resident Gateway switches Codex workspace and model on the same conversation while an earlier send settles", { timeout: 90_000 }, async t => {
-  const root = tempDir();
-  const oldWorkspace = path.join(root, "old-workspace"), newWorkspace = path.join(root, "new-workspace");
-  const threadId = "019f0000-0000-7000-8000-000000000001";
+describe("resident Gateway", () => {
   const packageId = "io.rabiroute.agent.codex";
-  const profilePath = path.join(root, "profile.json");
-  const version = (await canonicalPluginSourceFixture(packageId)).manifest.version;
-  fs.writeFileSync(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [{ id: "agent:codex", package: packageId, version, enabled: true, config: {}, grants: [] }] }));
-  const boot = { id: "main", gatewayPort: 8789, enabled: true, codexThreadId: threadId, codexThreadName: "Same task",
-    codexCwd: oldWorkspace, agentModel: "gpt-6.1-sol", agentReasoningEffort: "medium" as const };
-  const changes = { ...boot, codexCwd: newWorkspace, agentModel: "gpt-6.2-sol", agentReasoningEffort: "xhigh" as const };
-  const requests: Array<Record<string, unknown>> = [];
-  let notifyOriginal!: () => void, releaseOriginal!: () => void;
-  const originalEntered = new Promise<void>(resolve => { notifyOriginal = resolve; });
-  const originalRelease = new Promise<void>(resolve => { releaseOriginal = resolve; });
-  const server = http.createServer(async (request, response) => {
-    const chunks: Buffer[] = [];
-    for await (const chunk of request) chunks.push(Buffer.from(chunk));
-    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    requests.push(body);
-    if (requests.length === 1) { notifyOriginal(); await originalRelease; }
-    response.writeHead(200, { "content-type": "application/json" });
-    response.end(JSON.stringify({ delivery: { status: "delivered", targetThreadId: body.threadId, deliveryId: body.deliveryId } }));
+  let root: string;
+  let packagesRoot: string;
+
+  before(async () => {
+    root = tempDir();
+    // @ts-expect-error The JavaScript package builder is outside src.
+    const { buildPluginPackages } = await import("../scripts/build-plugin-packages.mjs");
+    const built = await buildPluginPackages(process.cwd(), { packages: [packageId], outputDirectory: path.join(root, "built") });
+    packagesRoot = built.packagesRoot;
+  }, { timeout: 300_000 });
+
+  after(() => {
+    if (root) fs.rmSync(root, { recursive: true, force: true });
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const previousUrl = process.env.GATEWAY_MANAGER_URL;
-  process.env.GATEWAY_MANAGER_URL = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
-  t.after(async () => {
-    releaseOriginal();
-    process.env.GATEWAY_MANAGER_URL = previousUrl;
-    server.closeAllConnections();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  // @ts-expect-error The JavaScript package builder is outside src.
-  const { buildPluginPackages } = await import("../scripts/build-plugin-packages.mjs");
-  const built = await buildPluginPackages(process.cwd(), { packages: [packageId], outputDirectory: path.join(root, "built") });
-  const route = routeProfile(root, { notificationRules: [{ id: "chat", name: "Chat", enabled: true, routeKinds: ["private"], template: "",
-    agentTarget: { kind: "recipient", recipientId: "primary" } }] });
-  await withForwardingConfig({ agentAdapters: ["codex"], codexThreadId: threadId, codexThreadName: boot.codexThreadName,
-    codexCwd: oldWorkspace, dataDir: path.join(root, "data"), routeProfiles: [route] }, async () => {
-    const host = new RabiCordisHost();
-    const gateway = await mountGatewayEndpointPlugins(host, { profilePath, settingsRoot: path.join(root, "settings"), packageRoots: [built.packagesRoot],
-      runtimeRoot: path.join(root, "runtime"), stateRoot: root, adapterTypes: [], initialRouteDefinition: boot, watch: false });
-    const send = (messageId: string) => forwardMessageAndWait("private", { time: 1710000000, userId: 42, rawMessage: messageId, messageId });
-    const original = send("before-switch");
-    try {
-      await Promise.race([originalEntered, original.then(result => assert.fail(`Original send did not reach the Manager: ${JSON.stringify(result.adapterOutcomes)}`))]);
-      const revision = gatewayRouteSnapshotRevision(changes);
-      await gateway.applyRouteSnapshot(changes, revision);
-      assert.equal(gateway.routeRevision(), revision);
-      assert.equal((await send("after-switch")).status, "delivered");
-      assert.deepEqual(requests.map(request => [request.threadId, request.cwd, request.model, request.reasoningEffort, request.createIfMissing]), [
-        [threadId, oldWorkspace, "gpt-6.1-sol", "medium", false],
-        [threadId, newWorkspace, "gpt-6.2-sol", "xhigh", false]
-      ]);
-      assert.notEqual(requests[0]?.deliveryId, requests[1]?.deliveryId);
-    } finally {
+
+  test("the resident Gateway switches Codex workspace and model on the same conversation while an earlier send settles", { timeout: 90_000 }, async t => {
+    const oldWorkspace = path.join(root, "old-workspace"), newWorkspace = path.join(root, "new-workspace");
+    const threadId = "019f0000-0000-7000-8000-000000000001";
+    const profilePath = path.join(root, "profile.json");
+    const version = (await canonicalPluginSourceFixture(packageId)).manifest.version;
+    fs.writeFileSync(profilePath, JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [{ id: "agent:codex", package: packageId, version, enabled: true, config: {}, grants: [] }] }));
+    const boot = { id: "main", gatewayPort: 8789, enabled: true, codexThreadId: threadId, codexThreadName: "Same task",
+      codexCwd: oldWorkspace, agentModel: "gpt-6.1-sol", agentReasoningEffort: "medium" as const };
+    const changes = { ...boot, codexCwd: newWorkspace, agentModel: "gpt-6.2-sol", agentReasoningEffort: "xhigh" as const };
+    const requests: Array<Record<string, unknown>> = [];
+    let notifyOriginal!: () => void, releaseOriginal!: () => void;
+    const originalEntered = new Promise<void>(resolve => { notifyOriginal = resolve; });
+    const originalRelease = new Promise<void>(resolve => { releaseOriginal = resolve; });
+    const server = http.createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      requests.push(body);
+      if (requests.length === 1) { notifyOriginal(); await originalRelease; }
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ delivery: { status: "delivered", targetThreadId: body.threadId, deliveryId: body.deliveryId } }));
+    });
+    await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+    const previousUrl = process.env.GATEWAY_MANAGER_URL;
+    process.env.GATEWAY_MANAGER_URL = `http://127.0.0.1:${(server.address() as import("node:net").AddressInfo).port}`;
+    t.after(async () => {
       releaseOriginal();
-      try { await original; }
-      finally { await host.dispose(); }
-    }
-    assert.equal((await original).status, "delivered");
-    const attempts = await readDeliveryReplayAttempts(config.dataDir);
-    assert.deepEqual(attempts.map(attempt => [attempt.messageId, attempt.packets[0]?.model, attempt.packets[0]?.reasoningEffort]), [
-      ["after-switch", "gpt-6.2-sol", "xhigh"], ["before-switch", "gpt-6.1-sol", "medium"]
-    ]);
+      process.env.GATEWAY_MANAGER_URL = previousUrl;
+      server.closeAllConnections();
+      await new Promise<void>(resolve => server.close(() => resolve()));
+    });
+    const route = routeProfile(root, { notificationRules: [{ id: "chat", name: "Chat", enabled: true, routeKinds: ["private"], template: "",
+      agentTarget: { kind: "recipient", recipientId: "primary" } }] });
+    await withForwardingConfig({ agentAdapters: ["codex"], codexThreadId: threadId, codexThreadName: boot.codexThreadName,
+      codexCwd: oldWorkspace, dataDir: path.join(root, "data"), routeProfiles: [route] }, async () => {
+      const host = new RabiCordisHost();
+      const gateway = await mountGatewayEndpointPlugins(host, { profilePath, settingsRoot: path.join(root, "settings"), packageRoots: [packagesRoot],
+        runtimeRoot: path.join(root, "runtime"), stateRoot: root, adapterTypes: [], initialRouteDefinition: boot, watch: false });
+      const send = (messageId: string) => forwardMessageAndWait("private", { time: 1710000000, userId: 42, rawMessage: messageId, messageId });
+      const original = send("before-switch");
+      try {
+        await Promise.race([originalEntered, original.then(result => assert.fail(`Original send did not reach the Manager: ${JSON.stringify(result.adapterOutcomes)}`))]);
+        const revision = gatewayRouteSnapshotRevision(changes);
+        await gateway.applyRouteSnapshot(changes, revision);
+        assert.equal(gateway.routeRevision(), revision);
+        assert.equal((await send("after-switch")).status, "delivered");
+        assert.deepEqual(requests.map(request => [request.threadId, request.cwd, request.model, request.reasoningEffort, request.createIfMissing]), [
+          [threadId, oldWorkspace, "gpt-6.1-sol", "medium", false],
+          [threadId, newWorkspace, "gpt-6.2-sol", "xhigh", false]
+        ]);
+        assert.notEqual(requests[0]?.deliveryId, requests[1]?.deliveryId);
+      } finally {
+        releaseOriginal();
+        try { await original; }
+        finally { await host.dispose(); }
+      }
+      assert.equal((await original).status, "delivered");
+      const attempts = await readDeliveryReplayAttempts(config.dataDir);
+      assert.deepEqual(attempts.map(attempt => [attempt.messageId, attempt.packets[0]?.model, attempt.packets[0]?.reasoningEffort]), [
+        ["after-switch", "gpt-6.2-sol", "xhigh"], ["before-switch", "gpt-6.1-sol", "medium"]
+      ]);
+    });
   });
 });
 
