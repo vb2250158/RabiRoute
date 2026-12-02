@@ -72,7 +72,7 @@ async function refresh() {
       }
     }
     const display = displayId.value;
-    const capture = display ? { scope: "display", displayId: display } : { scope: "desktop" };
+    const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
     const image = await call({ action: "screen.capture", ...capture, maxWidth: 1440 }, AbortSignal.any([stop.signal, AbortSignal.timeout(7500)]));
     if (stop.signal.aborted) return;
     if (display !== displayId.value) {

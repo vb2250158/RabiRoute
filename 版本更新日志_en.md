@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.134 - 2026-12-02
 
+- Core 0.1.56 fixes the first remote desktop frame. The browser requests the virtual desktop until a display is chosen, avoiding HTTP 400 after connecting.
 - Device Control shows the local PC and directly connected nodes first, then merges other computers into the list. Core 0.1.55 preserves descending activity order and keeps visible rows while refreshing.
 
 ## 0.15.133 - 2026-12-02

@@ -112,6 +112,36 @@ test("device rows share a newest-first order and keep ties and missing dates sta
  assert.equal(rows[0]?.id, "display");
 });
 
+test("remote desktop requests a supported capture scope before display discovery and after display selection", async () => {
+ const file = new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerRemoteDesktop.vue", import.meta.url);
+ const require = createRequire(file);
+ const script = compileScript(parse(fs.readFileSync(file, "utf8")).descriptor, { id: "remote-desktop" });
+ const module = { exports: {} as any };
+ vm.runInNewContext(transformSync(script.content, { loader: "ts", format: "cjs" }).code, {
+   module, exports: module.exports, AbortController, AbortSignal, Date, document: { hidden: false },
+   setTimeout: () => 1, clearTimeout: () => {},
+   require(name: string) {
+     if (name === "vue") return { ...require(name), onMounted() {}, onBeforeUnmount() {} };
+     if (name.endsWith("/i18n/index")) return i18n;
+     if (name.endsWith("/browserUuid")) return { browserUuid: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
+     return require(name);
+   }
+ });
+ const captures: unknown[] = [];
+ const client = new ComputerControlClient(async (_url, init) => {
+   const request = JSON.parse(String(init?.body));
+   if (request.action === "control.status") return Response.json({ code: 0, data: { state: "active" } });
+   captures.push([request.scope, request.displayId]);
+   return Response.json({ code: 0, data: { mimeType: "image/png", data: "dGVzdA==", source: {}, width: 10, height: 10 } });
+ });
+ const target = { id: "test-node", instanceId: "test-node", kind: "node", local: false, status: "online" };
+ const remote = module.exports.default.setup({ target, client }, { expose() {} });
+ await remote.refresh();
+ remote.selectDisplay("second-display");
+ await remote.refresh();
+ assert.deepEqual(captures, [["virtual", undefined], ["display", "second-display"]]);
+});
+
 test("the phone preview renders named live activity, uses the exact stop ID and hides a rotated pointer", async t => {
  const file = new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/RabiPhoneScreenControl.vue", import.meta.url);
  const require = createRequire(file), vue = require("vue");
