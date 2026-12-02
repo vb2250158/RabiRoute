@@ -212,6 +212,24 @@ test("a small pointer wobble selects without moving and keeps the click", async 
   assert.equal(clickPrevented, false);
 });
 
+test("only a completed short press activates the card", async () => {
+  const canvas = await fixture();
+  canvas.add("card");
+  let activations = 0;
+  const down = () => canvas.begin({ ...pointer(10, 10), timeStamp: 100 }, "card", () => { activations++; });
+  down();
+  canvas.end({ ...pointer(10, 10), timeStamp: 600 });
+  down();
+  canvas.move({ ...pointer(25, 10), timeStamp: 150 });
+  canvas.end({ ...pointer(10, 10), timeStamp: 200 });
+  down();
+  canvas.cancel(pointer(10, 10));
+  assert.equal(activations, 0);
+  down();
+  canvas.end({ ...pointer(11, 10), timeStamp: 599 });
+  assert.equal(activations, 1);
+});
+
 test("touch uses a larger drag threshold and a canceled drag restores the layout", async () => {
   const canvas = await fixture();
   canvas.add("a");

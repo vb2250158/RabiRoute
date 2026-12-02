@@ -172,15 +172,17 @@ function applyRatio(ratio: typeof ratios[number]) {
 }
 const filteredJobs = computed(() => (snapshot.value?.jobs || []).filter(job => (filter.value === "all" || (filter.value === "pending" ? !snapshot.value?.states[job.status]?.terminal : job.status === filter.value)) && job.prompt.toLowerCase().includes((search.value || "").trim().toLowerCase())));
 /** §2.4：默认 206×128（原型尺寸），可拖拽调整，尺寸随画布保存。 */
-const NODE_DEFAULT_WIDTH = 206;
-const NODE_DEFAULT_HEIGHT = 128;
 const canvas = useVideoCanvas(id => {
   const node = flowNodesById.value.get(id);
-  return node && node.config.textOutput !== true ? 78 : 128;
+  return node && node.config.textOutput !== true ? 80 : 214;
 });
 const minimapOpen = ref(true);
 const minimap = canvas.minimap;
 const selectedIds = canvas.selectedIds;
+const openPanelId = ref("");
+watch(selectedIds, ids => {
+  if (ids.length !== 1 || ids[0] !== openPanelId.value) openPanelId.value = "";
+}, { flush: "sync" });
 const minimapShapes = computed(() => {
   if (!minimapOpen.value) return { selected: "", unselected: "" };
   const selected = new Set(selectedIds.value);
@@ -299,8 +301,13 @@ watch(selectedIds, ids => {
 });
 function editMediaText(item: CanvasItem) {
   selectCard(item);
+  openPanelId.value = item.id;
   editingMediaTextId.value = item.id;
   void nextTick(() => viewport.value?.querySelector<HTMLTextAreaElement>(".node-editor textarea")?.focus());
+}
+function openMediaPanel(item: CanvasItem) {
+  selectCard(item);
+  openPanelId.value = item.id;
 }
 function nodePointerDown(event: PointerEvent, id: string, select: () => void) {
   if (event.isPrimary === false || (event.button !== 0 && event.button !== 1)) return;
@@ -311,7 +318,10 @@ function nodePointerDown(event: PointerEvent, id: string, select: () => void) {
   cancelPort();
   contextMenu.value = undefined;
   openPopover.value = "";
-  canvas.begin(event, id, select);
+  canvas.begin(event, id, () => {
+    select();
+    openPanelId.value = id;
+  });
 }
 function cardPointerDown(event: PointerEvent, item: CanvasItem) {
   nodePointerDown(event, item.id, () => selectCard(item));
@@ -1226,7 +1236,7 @@ async function openProject(id: string, route?: CanvasRoute) {
   recentDraft = { projectId: id, canvasId, record: draft };
   await restoreCanvasDraft(draft);
   if (route?.nodeId && flowNodes.value.some(node => node.id === route.nodeId)) {
-    selectedIds.value = [route.nodeId];
+    selectNodeForPanel(route.nodeId);
     canvas.center(route.nodeId);
   } else if (route?.runId) workflowPanel.value = "run";
   else if (route?.settings) workflowPanel.value = "settings";
@@ -1346,6 +1356,7 @@ async function downloadNodeContent(node: FlowNode) {
 }
 async function openNodeEditor(node: FlowNode) {
   selectedIds.value = [node.id];
+  openPanelId.value = node.id;
   nodeEditorId.value = node.id;
   await nextTick();
   viewport.value?.querySelector<HTMLTextAreaElement>(".canvas-editor textarea")?.focus();
@@ -1354,12 +1365,13 @@ async function openNodeEditor(node: FlowNode) {
  * The toolbar sits in the workspace layer (outside the zoomed world), so it has to
  * project world coordinates the same way `.canvas-world` does: world * scale + offset.
  */
-const toolbarNode = computed(() => selectedWorkflowNode.value);
+const toolbarNode = computed(() => selectedWorkflowNode.value?.id === openPanelId.value ? selectedWorkflowNode.value : undefined);
 const toolbarStyle = computed(() => {
   const node = toolbarNode.value, point = node ? canvas.positions.value[node.id] : undefined;
   if (!node || !point) return { left: "0px", top: "0px", display: "none" };
   const scale = canvas.scale.value, offset = canvas.offset.value;
-  return { left: `${offset.x + (point.x + 130) * scale}px`, top: `${offset.y + point.y * scale - 44}px` };
+  const card = canvas.cardRect(node.id)!;
+  return { left: `${offset.x + (card.x + card.width / 2) * scale}px`, top: `${offset.y + point.y * scale - 44}px` };
 });
 async function addWorkflowCard(entry: string) {
   const preset = workflowCardKinds.find(row => row.kind === entry);
@@ -1434,34 +1446,32 @@ function floatingPanelStyle(id: string, preferredWidth = PANEL_WIDTH) {
   if (width <= 0 || availableHeight <= 0) return { display: "none" };
 
   const scale = canvas.scale.value, offset = canvas.offset.value;
-  const cardLeft = offset.x + (point.x + 130) * scale;
-  const cardTop = offset.y + point.y * scale;
-  const cardHeight = (34 + canvas.cardSize(id).height) * scale;
-  const below = cardTop + cardHeight + 10;
-  const above = cardTop - 10;
-  const belowSpace = viewportHeight - PANEL_MARGIN - below;
-  const aboveSpace = above - PANEL_MARGIN;
-  let top = PANEL_MARGIN;
-  let height = availableHeight;
-  if (belowSpace >= PANEL_MIN_HEIGHT) {
-    height = Math.min(belowSpace, availableHeight);
-    top = below;
-  } else if (aboveSpace >= PANEL_MIN_HEIGHT) {
-    height = Math.min(aboveSpace, availableHeight);
-    top = above - height;
+  const card = canvas.cardRect(id)!;
+  const centerX = offset.x + (card.x + card.width / 2) * scale;
+  const below = offset.y + (card.y + card.height) * scale + 10;
+  const above = offset.y + point.y * scale - (toolbarNode.value?.id === id ? 54 : 10);
+  const bottomSpace = viewportHeight - PANEL_MARGIN - below;
+  const topSpace = above - PANEL_MARGIN;
+  const left = Math.max(PANEL_MARGIN, Math.min(centerX - width / 2, viewportWidth - PANEL_MARGIN - width));
+  if (Math.max(bottomSpace, topSpace) < PANEL_MIN_HEIGHT) {
+    const cardLeft = offset.x + card.x * scale;
+    const right = cardLeft + card.width * scale + 10;
+    const side = right + width <= viewportWidth - PANEL_MARGIN ? right : cardLeft - width - 10;
+    if (side >= PANEL_MARGIN && side + width <= viewportWidth - PANEL_MARGIN) {
+      return { left: `${Math.round(side)}px`, top: `${PANEL_MARGIN}px`, width: `${width}px`, maxHeight: `${availableHeight}px` };
+    }
   }
-
-  const left = Math.max(PANEL_MARGIN, Math.min(cardLeft, viewportWidth - PANEL_MARGIN - width));
-  const clampedTop = Math.max(PANEL_MARGIN, Math.min(top, viewportHeight - PANEL_MARGIN - height));
-  // Height and position are decided together, then trimmed after rounding: doing
-  // them independently lets the minimum-height floor push the panel past the edge.
-  height = Math.max(PANEL_MIN_HEIGHT, Math.min(height, viewportHeight - PANEL_MARGIN - clampedTop));
-  const roundTop = Math.round(clampedTop);
-  const roundHeight = Math.max(PANEL_MIN_HEIGHT, Math.floor(viewportHeight - PANEL_MARGIN - roundTop));
-  // `height` stays auto so a short panel shrinks to its content; only the cap is
-  // pinned, which is what keeps a long one inside the workspace.
-  return { left: `${Math.round(left)}px`, top: `${roundTop}px`, width: `${Math.round(width)}px`,
-    maxHeight: `${Math.min(Math.round(height), roundHeight)}px` };
+  const horizontal = { left: `${Math.round(left)}px`, width: `${width}px` };
+  // A card can fill the entire viewport at high zoom. Keep its controls reachable at the edge.
+  if (Math.max(bottomSpace, topSpace) <= 0) {
+    return { ...horizontal, bottom: `${PANEL_MARGIN}px`, top: "auto", maxHeight: `${Math.min(PANEL_MIN_HEIGHT, availableHeight)}px` };
+  }
+  if (bottomSpace >= PANEL_MIN_HEIGHT || bottomSpace >= topSpace) {
+    const top = Math.max(PANEL_MARGIN, below);
+    return { ...horizontal, top: `${top}px`, maxHeight: `${Math.max(0, viewportHeight - PANEL_MARGIN - top)}px` };
+  }
+  const bottom = Math.max(PANEL_MARGIN, viewportHeight - above);
+  return { ...horizontal, bottom: `${bottom}px`, top: "auto", maxHeight: `${Math.max(0, viewportHeight - PANEL_MARGIN - bottom)}px` };
 }
 function closeCanvasOverlays() {
   cancelPort();
@@ -1472,8 +1482,9 @@ function closeCanvasOverlays() {
   selectedIds.value = [];
 }
 /** A badge click selects the card so its parameter panel shows the same list. */
-async function selectNodeForPanel(id: string) {
+function selectNodeForPanel(id: string) {
   selectedIds.value = [id];
+  openPanelId.value = id;
   contextMenu.value = undefined;
 }
 /** Preview which edge the current pointer position would create. */
@@ -1534,7 +1545,7 @@ async function connectPort(target: string, forced?: PortKind) {
   if (kind === "input") {
     const keys = workflowArtifactKeys(flowNodesById.value.get(wire.from));
     if (!keys.length) return;
-    selectedIds.value = [target];
+    selectNodeForPanel(target);
     const input = { from: wire.from, to: target, keys };
     if (keys.length === 1) await linkWorkflowInput(input, keys[0]!);
     else pendingInput.value = input;
@@ -1572,7 +1583,7 @@ async function removeMergedInput(row: MergedInput, target: string) {
 }
 function selectWire(wire: { id: string; kind: PortKind; from: string; to: string }) {
   if (wire.kind === "step") void action(() => openWorkflowPanel("settings", wire.id));
-  else selectedIds.value = [wire.to];
+  else selectNodeForPanel(wire.to);
 }
 /** A log line belongs to a node: select it, center it, and keep the run panel reachable. */
 async function focusRunNode(nodeId: string) {
@@ -2230,6 +2241,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("keydown", canvasClipboardShortcut);
 });
 watch([projectId, mediaCanvasId], () => {
+  openPanelId.value = "";
   canvas.clearHistory();
   releaseCanvasSpace();
 });
@@ -2369,7 +2381,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button class="workspace-port port-in" :data-card-port="'in'" :data-card-id="item.id" aria-label="输入：控制与材料" title="输入：控制与材料" @pointerdown.stop @click.stop="action(() => connectPort(item.id))"><v-icon icon="mdi-link-variant" size="13"/></button>
         <button class="workspace-port port-out" :data-card-output="'out'" :data-card-id="item.id" aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event, item.id)" @click.stop="armPortFromKeyboard($event, item.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
         </template>
-        <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && selectCard(item)" @keydown="nudgeCard($event,item.id)"><v-icon :icon="canvasKinds.find(row=>row.kind===item.kind)?.icon" size="16" />{{ item.title }}</button>
+        <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && openMediaPanel(item)" @keydown="nudgeCard($event,item.id)"><v-icon :icon="canvasKinds.find(row=>row.kind===item.kind)?.icon" size="16" />{{ item.title }}</button>
         <div v-if="item.kind==='text'" class="canvas-text-card" data-canvas-card-body tabindex="0" @dblclick.stop="editMediaText(item)" @keydown.enter.self.prevent="editMediaText(item)"><p class="node-text-preview">{{ mediaPrompt(item.id, item.text) || '双击编辑文本' }}</p></div>
         <div v-else class="canvas-media-card" data-canvas-card-body tabindex="0" @dblclick.stop="pickCanvasAsset(item)" @keydown.enter.self.prevent="pickCanvasAsset(item)">
           <img v-if="item.kind==='image' && imageSource(item)" draggable="false" :src="imageSource(item)" :alt="item.title" />
@@ -2378,7 +2390,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </div>
         <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         <Teleport v-if="viewport" :to="viewport">
-        <section v-if="selectedIds.length===1 && selectedIds.includes(item.id)" class="composer node-editor media-floating-panel" :style="floatingPanelStyle(item.id, 390)" @wheel.stop :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
+        <section v-if="openPanelId===item.id" class="composer node-editor media-floating-panel" :style="floatingPanelStyle(item.id, 390)" @wheel.stop :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
           <CanvasAttachments :items="linkedTextTiles(item.id)" @remove="source => action(() => removeContentLink(source, item.id))"/>
           <template v-if="item.kind==='text'">
             <textarea v-model="item.text" :readonly="editingMediaTextId!==item.id" @dblclick="editMediaText(item)" @keydown.enter="editingMediaTextId!==item.id && ($event.preventDefault(), editMediaText(item))" :aria-label="`${item.title}内容`" placeholder="写下镜头、台词或创作笔记…" />
@@ -2438,7 +2450,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           aria-label="输入：控制与材料" title="输入：控制与材料" @pointerdown.stop @click.stop="action(() => connectPort(node.id))"><v-icon icon="mdi-link-variant" size="13"/></button>
         <button class="workspace-port port-out" data-card-output="out" :data-card-id="node.id"
           aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event, node.id)" @click.stop="armPortFromKeyboard($event, node.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
-        <button v-if="renamingNodeId !== node.id" class="canvas-drag-handle" :aria-label="node.title || '流程节点'" @click="!$event.detail && (selectedIds=[node.id])" @dblclick.stop="action(() => beginRename(node))" @keydown="nudgeCard($event,node.id)">
+        <button v-if="renamingNodeId !== node.id" class="canvas-drag-handle" :aria-label="node.title || '流程节点'" @click="!$event.detail && selectNodeForPanel(node.id)" @dblclick.stop="action(() => beginRename(node))" @keydown="nudgeCard($event,node.id)">
           <v-icon :icon="nodeIcon(node)" size="16"/>{{ node.title || workspaceDefinition?.capabilities[node.kind]?.label || node.kind }}
           <!-- §2.1: 硬闸 / 需确认 / 已禁用 are states on the title row, not new node types. -->
           <span v-if="node.gate === true || node.config?.gate === true" class="workflow-title-badge gate">硬闸</span>
@@ -2469,12 +2481,12 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </div>
         <button v-if="nodeBadge(node).inputCount" type="button" class="canvas-badge canvas-badge-in"
           :aria-label="`输入材料 ${nodeBadge(node).inputCount} 份`" :title="`输入材料 ${nodeBadge(node).inputCount} 份`"
-          @pointerdown.stop @click.stop="action(() => selectNodeForPanel(node.id))">
+          @pointerdown.stop @click.stop="selectNodeForPanel(node.id)">
           <span v-for="(glyph, index) in nodeBadge(node).inputGlyphs" :key="index" aria-hidden="true">{{ glyph }}</span>
         </button>
         <button v-if="nodeBadge(node).outputCount" type="button" class="canvas-badge canvas-badge-out"
           :aria-label="`产物 ${nodeBadge(node).outputCount} 份`" :title="`产物 ${nodeBadge(node).outputCount} 份`"
-          @pointerdown.stop @click.stop="action(() => selectNodeForPanel(node.id))">
+          @pointerdown.stop @click.stop="selectNodeForPanel(node.id)">
           <span v-for="(glyph, index) in nodeBadge(node).outputGlyphs" :key="index" aria-hidden="true">{{ glyph }}</span>
         </button>
         <button class="canvas-resize-handle" :aria-label="`调整 ${node.title || '流程节点'} 的大小`" @pointerdown.stop="canvas.beginResize($event, node.id)" @keydown="resizeCardWithKeyboard($event, node.id)" />
@@ -2484,7 +2496,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button class="workspace-port port-in" :data-card-port="'in'" :data-card-id="item.id" aria-label="输入：控制与材料" title="输入：控制与材料" @pointerdown.stop @click.stop="action(() => connectPort(item.id))"><v-icon icon="mdi-link-variant" size="13"/></button>
         <button v-if="item.id!==activeVideoId" class="workspace-port port-out" data-card-output="out" :data-card-id="item.id" aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event,item.id)" @click.stop="armPortFromKeyboard($event,item.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
         </template>
-        <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && selectCard(item)" @keydown="nudgeCard($event,item.id)"><v-icon icon="mdi-video-outline" size="16" />{{ item.title }}</button>
+        <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && openMediaPanel(item)" @keydown="nudgeCard($event,item.id)"><v-icon icon="mdi-video-outline" size="16" />{{ item.title }}</button>
         <div class="preview-stage" data-canvas-card-body tabindex="0" @dblclick.stop="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)" @keydown.enter.self.prevent="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)">
           <MediaVideoPlayer v-if="item.id===activeVideoId && canvasVideoUrl(item)" :key="item.id" :src="canvasVideoUrl(item)!" />
           <video v-else-if="canvasVideoUrl(item)" class="passive-video" draggable="false" :src="canvasVideoUrl(item)" preload="metadata" />
@@ -2493,7 +2505,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         <div v-if="item.id===activeVideoId && selected" class="result-details"><div class="result-actions"><v-chip size="small" variant="tonal">{{ snapshot?.states[selected.status]?.label || selected.status }}</v-chip><span class="video-hint">{{ selected.width }} × {{ selected.height }} · {{ ((selected.frames || 0)/24).toFixed(2) }} 秒</span><v-spacer /><v-btn v-if="selected.videoUrl" :href="managerResourceUrl(selected.videoUrl)" :download="`${selected.id}.mp4`" variant="outlined" size="small" prepend-icon="mdi-download">下载</v-btn><v-btn variant="text" size="small" @click="copyPrompt(selected)">复制提示词</v-btn><v-btn variant="tonal" size="small" @click="reuse(selected)">复用参数</v-btn><v-btn v-if="selected.status==='queued'" variant="text" size="small" :disabled="busy" @click="cancelSelected">取消排队</v-btn></div><details class="result-prompt"><summary>生成提示词</summary><p class="video-prompt">{{ selected.prompt }}</p></details></div>
       <Teleport v-if="viewport" :to="viewport">
-      <section v-if="item.id===activeVideoId && activeVideo" v-show="selectedIds.length===1 && selectedIds.includes(item.id)" class="composer media-floating-panel" :style="floatingPanelStyle(item.id, 430)" @pointerdown.stop @wheel.stop @contextmenu.stop aria-label="视频创作">
+      <section v-if="item.id===activeVideoId && activeVideo" v-show="openPanelId===item.id" class="composer media-floating-panel" :style="floatingPanelStyle(item.id, 430)" @pointerdown.stop @wheel.stop @contextmenu.stop aria-label="视频创作">
 
         <div class="mode-tabs" role="group" aria-label="生成模式">
           <button v-for="tab in [{id:'text',label:'文生视频'},{id:'image',label:'首尾帧'},{id:'reference',label:'多模态参考'}]" :key="tab.id" :class="{active:mode===tab.id}" :aria-pressed="mode===tab.id" @click="setMode(tab.id)">{{ tab.label }}</button>
@@ -2576,7 +2588,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
       </div>
       <!-- 参数浮层是 video-workspace 的直接子层：不在 canvas-world 内，所以既不受画布
            transform 影响，也不会继承 canvas-world 的 pointer-events:none。 -->
-      <div v-if="selectedWorkflowNode" class="composer workflow-node-parameters" role="dialog"
+      <div v-if="selectedWorkflowNode && openPanelId === selectedWorkflowNode.id" class="composer workflow-node-parameters" role="dialog"
         :aria-label="`${selectedWorkflowNode.title || '节点'}参数`" :style="parameterPanelStyle" @pointerdown.stop @contextmenu.stop @wheel.stop>
 <div class="workflow-parameters-scroll">
           <WorkbenchPanel :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="openCliCatalog" :project-id="projectId" :canvas-id="mediaCanvasId"
@@ -2729,7 +2741,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .canvas-input-action { flex-shrink:0; width:20px; height:20px; border-radius:6px; color:var(--rr-muted); }
 .canvas-input-action:is(:hover,:focus-visible) { color:var(--rr-accent); background:var(--rr-surface); }
 /* §5.2：工具条是画布浮层，浮在卡片上方 8px，不进卡片内部。 */
-.canvas-toolbar { position:absolute; z-index:7; display:flex; gap:2px; padding:3px; border:1px solid var(--rr-border); border-radius:999px; background:var(--rr-surface-glass); box-shadow:var(--rr-shadow-menu); }
+.canvas-toolbar { transform:translateX(-50%); position:absolute; z-index:7; display:flex; gap:2px; padding:3px; border:1px solid var(--rr-border); border-radius:999px; background:var(--rr-surface-glass); box-shadow:var(--rr-shadow-menu); }
 .canvas-toolbar button { padding:3px 9px; border-radius:999px; color:var(--rr-muted); font-size:12px; line-height:1.4; }
 .canvas-toolbar button:is(:hover,:focus-visible) { color:var(--rr-heading); background:var(--rr-subtle); }
 /* §1.1：内容窗口是画布级覆盖层，编辑全文后写回节点自身。 */
@@ -2805,7 +2817,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
    layout. The dot colour stays on the theme token so light and dark both work. */
 .video-workspace { position:relative; flex:1; min-height:0; overflow:clip; touch-action:none;
   background-image:radial-gradient(circle, var(--rr-grid-line) 0 1px, transparent 1px);
-  background-size:78px 78px; }
+  background-size:78px 78px; background-repeat:repeat; }
 .video-workspace:focus { outline:none; }
 .creation-stage { position:absolute; width:calc(var(--canvas-card-width,206px) + 260px); display:flex; flex-direction:column; align-items:center; }
 .preview-stage { flex-shrink:0; width:var(--canvas-card-width,206px); height:var(--canvas-card-height,214px); background:var(--rr-surface); border:1px solid var(--rr-border-strong); border-radius:10px; overflow:hidden; display:flex; align-items:center; justify-content:center; color:var(--rr-text); box-shadow:var(--rr-shadow-card); }

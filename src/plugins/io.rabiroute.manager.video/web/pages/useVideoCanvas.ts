@@ -8,6 +8,7 @@ const CARD_HEADER = 34;
 const MIN_SCALE = 0.05;
 const MAX_SCALE = 2;
 const HISTORY_LIMIT = 50;
+const LONG_PRESS_MS = 500;
 
 type SelectionMode = "replace" | "add" | "toggle";
 type LayoutChange = { before: Record<string, NodeLayout>; after: Record<string, NodeLayout> };
@@ -47,6 +48,7 @@ type Gesture = {
   pointer: number;
   start: Point;
   origin: NodeLayout;
+  pressedAt: number;
   threshold: number;
   kind: "card" | "pan" | "selection" | "resize";
   id?: string;
@@ -149,7 +151,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     const { width, height } = cardSize(id);
     const ports = portOffsets(id);
     return { left: `${point.x}px`, top: `${point.y}px`, "--canvas-card-width": point.width === undefined ? undefined : `${width}px`,
-      "--canvas-card-height": point.height === undefined ? undefined : `${height}px`,
+      "--canvas-card-height": `${height}px`,
       "--canvas-port": `${ports.io}px` };
   }
   function zoom(value: number, anchor?: Point) {
@@ -194,7 +196,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
       start: { x: event.clientX, y: event.clientY },
       origin: { ...(kind === "card" ? positions.value[id!]! : offset.value) },
       threshold: event.pointerType === "touch" ? 10 : 5,
-      kind, id, select, started: false,
+      kind, id, select, started: false, pressedAt: event.timeStamp,
       selectionMode: event.metaKey || event.ctrlKey ? "toggle" : event.shiftKey ? "add" : "replace",
     };
   }
@@ -207,7 +209,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     event.preventDefault();
     viewport.value?.focus?.({ preventScroll: true });
     gesture = { pointer: event.pointerId, start: { x: event.clientX, y: event.clientY }, origin: { ...positions.value[id]! },
-      threshold: event.pointerType === "touch" ? 10 : 4, kind: "resize", id, started: false,
+      threshold: event.pointerType === "touch" ? 10 : 4, kind: "resize", id, started: false, pressedAt: event.timeStamp,
       size: { width: body.offsetWidth, height: body.offsetHeight } };
   }
   function resizeWithKeyboard(event: KeyboardEvent, id: string) {
@@ -239,7 +241,6 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
       if (current.kind === "card") {
         const id = current.id!;
         if (!selectedIds.value.includes(id)) {
-          if (current.selectionMode === "replace") current.select?.();
           selectedIds.value = selectionWith(selectionBeforeDrag, [id], current.selectionMode ?? "replace");
         }
         const ids = selectedIds.value.filter(selected => positions.value[selected]);
@@ -287,8 +288,11 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     move(event);
     const current = finish(event);
     if (!current) return false;
-    if (current.started) suppressClick = true;
+    if (current.started || (current.kind === "card" && event.timeStamp - current.pressedAt >= LONG_PRESS_MS)) suppressClick = true;
     else if (current.kind === "card") {
+      const document = viewport.value?.ownerDocument;
+      const releasedCard = document?.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>("[data-canvas-node]");
+      if (document && releasedCard?.dataset.canvasNode !== current.id) return false;
       if (current.selectionMode === "replace") current.select?.();
       selectedIds.value = selectionWith(selectedIds.value, [current.id!], current.selectionMode ?? "replace");
     } else if (current.kind === "selection" && current.selectionMode === "replace") selectedIds.value = [];

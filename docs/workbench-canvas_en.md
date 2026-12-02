@@ -4,7 +4,7 @@ English | [简体中文](workbench-canvas.md)
 
 Text, image, video and audio nodes can hold existing content or generate a result. Double-click text to edit it directly. Select a node to see its floating composer. Open an attachment tile to preview it or use its corner × to remove it. On images and videos, Add to workflow saves the current generation settings on the media node. Update workflow settings captures subsequent edits; execution uses the media job receipt.
 
-Click a node to show its parameters. Drag a node by its title or body to move it. Double-click text to edit it, or double-click an empty video card to choose a video file. Double-click an image or audio card to upload or replace its asset.
+Press briefly and release on the same node to open its parameters, centered below the card when space permits. Holding for half a second or dragging a closed card keeps its panel closed. Drag a node by its title or body to move it. Double-click text to edit it, or double-click an empty video card to choose a video file. Double-click an image or audio card to upload or replace its asset.
 
 Open a project from My Projects and choose a canvas. The editor fills the browser viewport. Select Exit Canvas in the upper-left corner to save your edits and return to the project's canvas list.
 

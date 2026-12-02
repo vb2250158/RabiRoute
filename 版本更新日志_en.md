@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench 0.2.77 restores the dotted canvas and centers node controls on the card. A short click opens parameters. Holding or dragging a node keeps a closed panel closed.
+
 - Clarify target selection, installer waits, peer connectivity checks and timing for updates to existing installations.
 
 - Codex Agent io.rabiroute.agent.codex 0.1.32 verifies the restarted Codex Desktop against the approved launch before reporting a successful repair.
