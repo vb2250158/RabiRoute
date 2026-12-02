@@ -35,6 +35,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.140 - 2026-12-02
+
+- The Windows download entry resolves the public installer. A helper compares versions, verifies the download and opens Setup. Release automation checks all components and gates publication on clean-install and upgrade tests.
+
 ## 0.15.139 - 2026-12-02
 
 - Search the model library by name and save any of the 28 AutoDL ComfyUI workflows. The video workbench offers 27 workflows; the speech workbench offers IndexTTS2. Each shows its own parameters and media requirements. Existing CUDA models remain available.

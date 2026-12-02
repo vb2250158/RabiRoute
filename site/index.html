@@ -139,8 +139,8 @@
       <span class="en">RabiRoute routes chat messages from QQ, WeChat, WeCom and Feishu into the agent task you already have running. Not a fresh session per message — the same task, the same context.</span>
     </p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/vb2250158/RabiRoute#get-started">
-        <span class="zh">从 GitHub 开始</span><span class="en">Get started on GitHub</span>
+      <a id="windows-download" class="btn primary" data-windows-setup href="https://github.com/vb2250158/RabiRoute/releases/latest">
+        <span class="zh">Windows 安装包</span><span class="en">Windows installer</span>
       </a>
       <a class="btn" href="https://github.com/vb2250158/RabiRoute">
         <span class="zh">看源码</span><span class="en">Read the source</span>
@@ -271,8 +271,8 @@
         </tbody>
       </table>
       <p class="note">
-        <span class="zh">安装门槛：Node.js 22.13 以上；Windows 源码构建另需 .NET 9 SDK。这不是双击就能用的软件。</span>
-        <span class="en">Requirements: Node.js 22.13+, plus the .NET 9 SDK for a Windows source build. This is not a double-click installer.</span>
+        <span class="zh">Windows x64 用户下载安装包，双击运行，再从托盘打开 RabiRoute。</span>
+        <span class="en">On Windows x64, download and run Setup, then open RabiRoute from the system tray.</span>
       </p>
     </div>
   </section>
@@ -280,9 +280,9 @@
   <section class="alt">
     <div class="wrap final" style="padding:0">
       <h2><span class="zh">自己机器上的东西，自己拿主意</span><span class="en">Your machine, your call</span></h2>
-      <p><span class="zh">MIT 协议，没有账号体系，没有额度，没有中转服务器。跑起来要花点时间，但跑起来之后它就是你的。</span><span class="en">MIT licensed. No accounts, no quota, no relay server. Setup takes effort — afterwards it is yours.</span></p>
+      <p><span class="zh">安装时可选择需要的组件。已有安装可用同一渠道的新版安装包升级。</span><span class="en">Choose your components during setup. To update, use a newer installer from the same channel.</span></p>
       <div class="cta" style="justify-content:center">
-        <a class="btn primary" href="https://github.com/vb2250158/RabiRoute"><span class="zh">去 GitHub</span><span class="en">Open GitHub</span></a>
+        <a class="btn primary" data-windows-setup href="https://github.com/vb2250158/RabiRoute/releases/latest"><span class="zh">Windows 安装包</span><span class="en">Windows installer</span></a>
         <a class="btn" href="https://github.com/vb2250158/RabiRoute/blob/main/docs/user-guide/first-route_en.md"><span class="zh">第一条路由怎么配</span><span class="en">First Route walkthrough</span></a>
       </div>
     </div>
@@ -314,6 +314,25 @@
     localStorage.setItem('rabiroute-lang', en ? 'en' : 'zh');
     document.documentElement.lang = en ? 'en' : 'zh-CN';
   });
+})();
+</script>
+<script>
+(async function resolveWindowsSetup() {
+  const repository = 'vb2250158/RabiRoute';
+  try {
+    const response = await fetch('https://api.github.com/repos/' + repository + '/releases/latest', { credentials: 'omit' });
+    if (!response.ok) return;
+    const release = await response.json();
+    const tag = release.tag_name;
+    if (release.draft || release.prerelease || !/^v\d+\.\d+\.\d+$/.test(tag)) return;
+    const name = 'RabiRoute-' + tag.slice(1) + '-windows-x64-setup.exe';
+    const url = 'https://github.com/' + repository + '/releases/download/' + tag + '/' + name;
+    if (release.assets.some(asset => asset.name === name && asset.browser_download_url === url)) {
+      document.querySelectorAll('[data-windows-setup]').forEach(link => { link.href = url; });
+    }
+  } catch {
+    // Keep the public release page available when discovery is offline or rate limited.
+  }
 })();
 </script>
 </body>

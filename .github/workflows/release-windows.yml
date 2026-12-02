@@ -15,11 +15,15 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows-x64:
     runs-on: windows-2022
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,14 +55,18 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ("${{ github.ref_type }}" -eq "tag" -and "${{ github.ref_name }}" -ne "v$version") {
-            throw "Tag ${{ github.ref_name }} does not match package.json version $version"
+          if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match package.json version $version"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Install Node dependencies
         shell: pwsh
         run: npm ci
+
+      - name: Simulate Windows install and update decisions
+        shell: powershell
+        run: ./scripts/Test-WindowsInstallGuidance.ps1
 
       - name: Build application
         shell: pwsh
@@ -84,24 +92,66 @@ jobs:
         run: |
           ./scripts/build-windows-release.ps1 -Version "${{ steps.version.outputs.version }}" -NodeVersion "22.17.1" -OutputRoot $env:RABIROUTE_RELEASE_OUTPUT -SkipBuild
 
+      - name: Verify and collect the installer and all release components
+        shell: pwsh
+        run: ./scripts/Stage-WindowsReleaseAssets.ps1 -BuildRoot $env:RABIROUTE_RELEASE_OUTPUT -Destination "$env:RUNNER_TEMP/release-assets" -Version "${{ steps.version.outputs.version }}"
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: RabiRoute-${{ steps.version.outputs.version }}-windows-x64
           if-no-files-found: error
-          path: |
-            ${{ env.RABIROUTE_RELEASE_OUTPUT }}/*.exe
-            ${{ env.RABIROUTE_RELEASE_OUTPUT }}/*.zip
-            ${{ env.RABIROUTE_RELEASE_OUTPUT }}/SHA256SUMS.txt
+          path: ${{ runner.temp }}/release-assets/*
+          compression-level: 0
 
-      - name: Publish GitHub Release
-        if: github.ref_type == 'tag' || inputs.publish_release == true
+  verify-setup:
+    needs: windows-x64
+    permissions:
+      contents: read
+    runs-on: windows-2022
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [clean, upgrade]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: RabiRoute-${{ needs.windows-x64.outputs.version }}-windows-x64
+          path: ${{ runner.temp }}/release-assets
+      - name: Install and verify on disposable Windows
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+        run: ./scripts/Test-WindowsSetupOnRunner.ps1 -Assets "$env:RUNNER_TEMP/release-assets" -Version "${{ needs.windows-x64.outputs.version }}" -Scenario "${{ matrix.scenario }}"
+      - name: Preserve Setup diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: setup-diagnostics-${{ matrix.scenario }}
+          path: ${{ runner.temp }}/setup-*.log
+          retention-days: 7
+
+  publish:
+    needs: [windows-x64, verify-setup]
+    if: inputs.publish_release == true
+    runs-on: windows-2022
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: RabiRoute-${{ needs.windows-x64.outputs.version }}-windows-x64
+          path: ${{ runner.temp }}/release-assets
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          $tag = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}" } else { "v${{ steps.version.outputs.version }}" }
-          $files = Get-ChildItem -LiteralPath $env:RABIROUTE_RELEASE_OUTPUT -File | Where-Object { $_.Extension -in '.exe', '.zip', '.txt' } | ForEach-Object FullName
+          $tag = "v${{ needs.windows-x64.outputs.version }}"
+          $files = Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/release-assets" -File | Where-Object { $_.Extension -in '.exe', '.zip', '.txt' } | ForEach-Object FullName
           gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber

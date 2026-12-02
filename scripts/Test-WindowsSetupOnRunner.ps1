@@ -1,0 +1,68 @@
+﻿# Runs only on the disposable Windows VM used by the release workflow.
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$Assets,
+    [Parameter(Mandatory)][version]$Version,
+    [Parameter(Mandatory)][ValidateSet('clean','upgrade')][string]$Scenario
+)
+
+$ErrorActionPreference = 'Stop'
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:RUNNER_OS -ne 'Windows') {
+    throw 'Run this install test on a disposable GitHub-hosted Windows runner.'
+}
+$root = Join-Path $env:RUNNER_TEMP 'Rabi Setup QA'
+if (Test-Path -LiteralPath $root) { throw "Installation destination must be empty: $root" }
+
+function Install-AndCheck([string]$Setup, [version]$Expected, [string]$Components) {
+    $log = Join-Path $env:RUNNER_TEMP "setup-$Expected.log"
+    $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$root`" /COMPONENTS=`"$Components`" /LOG=`"$log`""
+    $process = Start-Process $Setup -ArgumentList $arguments -PassThru
+    if (-not $process.WaitForExit(900000)) { throw "Setup timed out. See $log" }
+    if ($process.ExitCode) { throw "Setup failed with code $($process.ExitCode). See $log" }
+    $pointer = Get-Content (Join-Path $root 'current.json') -Raw | ConvertFrom-Json
+    if ($pointer.appId -ne 'io.rabiroute.windows' -or $pointer.releaseId -notmatch ('^' + [regex]::Escape([string]$Expected) + '-[0-9a-f]{12}$')) {
+        throw "Setup did not install the expected release $Expected"
+    }
+    $hostExe = Join-Path $root 'RabiRouteHost.exe'
+    Start-Process $hostExe -WorkingDirectory $root -WindowStyle Hidden
+    $deadline = [datetime]::UtcNow.AddMinutes(3)
+    do {
+        try {
+            $state = (& $hostExe --command status --json | Out-String) | ConvertFrom-Json
+            if ($state.applicationGenerationId -and $state.managerInstanceId -and $state.managerBaseUrl) {
+                $meta = Invoke-RestMethod "$($state.managerBaseUrl)/meta" -TimeoutSec 5
+                if ($meta.health.live -and $meta.version -eq [string]$Expected -and $meta.applicationGenerationId -eq $state.applicationGenerationId -and $meta.managerInstanceId -eq $state.managerInstanceId) {
+                    $page = Invoke-WebRequest $state.managerBaseUrl -UseBasicParsing -TimeoutSec 5
+                    if ($page.StatusCode -eq 200 -and $page.Content -match '(?i)<html') { return $state.applicationGenerationId }
+                }
+            }
+        } catch { Write-Verbose $_ }
+        Start-Sleep -Seconds 2
+    } while ([datetime]::UtcNow -lt $deadline)
+    throw "The installed $Expected Host, Manager and WebGUI did not become ready. See $log"
+}
+
+if ($Scenario -eq 'upgrade') {
+    $releases = gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --exclude-pre-releases --limit 100 --json tagName | ConvertFrom-Json
+    if ($LASTEXITCODE) { throw 'Could not list public releases.' }
+    $previous = $releases | Where-Object { $_.tagName -match '^v(\d+\.\d+\.\d+)$' -and [version]$Matches[1] -lt $Version } |
+        Sort-Object { [version]$_.tagName.Substring(1) } -Descending | Select-Object -First 1
+    if (-not $previous) { throw 'No earlier public release found for the upgrade test.' }
+    $oldVersion = $previous.tagName.Substring(1)
+    $name = "RabiRoute-$oldVersion-windows-x64-setup.exe"
+    $old = Join-Path $env:RUNNER_TEMP 'previous-release'
+    gh release download $previous.tagName --repo $env:GITHUB_REPOSITORY --dir $old --pattern $name --pattern SHA256SUMS.txt
+    if ($LASTEXITCODE) { throw 'Could not obtain the previous release.' }
+    $setup = Join-Path $old $name
+    $hash = (Get-FileHash -LiteralPath $setup).Hash
+    if (-not (Select-String -LiteralPath (Join-Path $old 'SHA256SUMS.txt') -Pattern ("^$hash\s+\*?" + [regex]::Escape($name) + '$'))) { throw 'Previous setup checksum mismatch.' }
+    $previousGeneration = Install-AndCheck $setup $oldVersion 'core,desktop'
+    $marker = Join-Path $root 'data\upgrade-qa.txt'
+    $value = [guid]::NewGuid().ToString()
+    Set-Content -LiteralPath $marker -Value $value -NoNewline
+}
+$generation = Install-AndCheck (Join-Path $Assets "RabiRoute-$Version-windows-x64-setup.exe") $Version 'core,desktop,agentcodex,agentcli'
+if ($Scenario -eq 'upgrade' -and ($generation -eq $previousGeneration -or (Get-Content -LiteralPath $marker -Raw) -ne $value)) {
+    throw 'Upgrade did not adopt the new generation or retain existing data.'
+}
+Write-Host "$Scenario passed for $Version. Host, Manager and WebGUI are ready."

@@ -8,11 +8,19 @@
 
 ## Windows 安装包
 
-1. 打开 [GitHub 最新发布](https://github.com/vb2250158/RabiRoute/releases/latest)，在 **Assets** 里下载 `RabiRoute-<版本号>-windows-x64-setup.exe`，运行安装。已有安装也用这个文件升级。
+1. [Windows 安装包](https://vb2250158.github.io/RabiRoute/#windows-download) — 点击下载并运行安装向导。若打开 GitHub 发布页，在 **Assets** 选择 `RabiRoute-<版本号>-windows-x64-setup.exe`。
 2. 从 Windows 开始菜单打开 **RabiRoute**。
 3. 在任务栏通知区域右键点击 RabiRoute 图标，选择 **打开 RabiRoute WebGUI**。如果图标被折叠，先展开隐藏图标。
 
 浏览器打开 WebGUI 即完成安装。接下来可以按[跑通第一条 Route](user-guide/first-route.md)创建角色、绑定 Codex，并用投递编号确认同一个任务收到消息。第一次验证可只用定时触发，QQ 按需接入。绑定 QQ 后可在 NapCat 卡片管理登录并检查 OneBot 连接。需要重新验证时按卡片提示操作。[NapCat 登录说明](napcat-unattended.md)
+
+### 检查公开版更新
+
+已有安装先比较当前版本和公开版，本机版本较新时继续使用当前版本。普通用户直接运行上面的安装包。Agent 已有源码时，可用下方命令查看安装位置、当前版本、目标版本及建议操作。追加 `-Install` 会下载、核对 SHA-256 并打开安装向导。自定义目录或便携安装请传 `-InstallRoot`。使用内部渠道的电脑沿用其渠道。
+
+```powershell
+.\scripts\Install-PublicWindowsRelease.ps1
+```
 
 ## Windows 源码启动
 

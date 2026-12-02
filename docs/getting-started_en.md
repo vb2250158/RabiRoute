@@ -8,11 +8,19 @@ English | <a href="./getting-started.md">简体中文</a> | <a href="./getting-s
 
 ## Install on Windows
 
-1. Open the [latest GitHub release](https://github.com/vb2250158/RabiRoute/releases/latest). Under **Assets**, download and run `RabiRoute-<version>-windows-x64-setup.exe`. Use the same installer to upgrade an existing installation.
+1. [Windows installer](https://vb2250158.github.io/RabiRoute/#windows-download) — Download and run Setup. If the link opens the GitHub release, choose `RabiRoute-<version>-windows-x64-setup.exe` under **Assets**.
 2. Open **RabiRoute** from the Windows Start menu.
 3. Right-click the RabiRoute icon in the notification area and choose **Open RabiRoute WebGUI** (打开 RabiRoute WebGUI). Expand the hidden icons if needed.
 
 When WebGUI opens in your browser, follow [Run your first route](user-guide/first-route_en.md) to create a role, bind a Codex task, and verify delivery by matching the test ID in that task. Start with scheduled triggers and add QQ when needed. Once you bind a QQ account, use the NapCat card to sign in and check the OneBot connection. Follow the card prompts if QQ requires fresh verification. [NapCat sign-in guide](napcat-unattended_en.md)
+
+### Check for a public Windows update
+
+Keep the installed version when it is newer than the public release. Use the installer above for a regular installation. An agent with a source checkout can run the command below to see the installation path, installed version, available version and suggested action. Add `-Install` to download, verify SHA-256 and open Setup. Pass `-InstallRoot` for custom or portable installations. Use the configured channel for internal updates.
+
+```powershell
+.\scripts\Install-PublicWindowsRelease.ps1
+```
 
 ## Run from source on Windows
 

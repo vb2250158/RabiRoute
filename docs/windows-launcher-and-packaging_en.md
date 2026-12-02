@@ -71,6 +71,8 @@ Manifest mode rejects duplicates, path escapes, private data/environment paths, 
 
 ### Release and acceptance criteria for installation and updates
 
+See [Getting Started](getting-started_en.md#check-for-a-public-windows-update) to check the public channel. The Windows release workflow collects the installer, portable ZIP and each component against the checksum list. Separate disposable Windows runners test a clean install and an upgrade from an earlier public release. Both check the Host, Manager and WebGUI before the optional publication step. Run **Release Windows package** in GitHub Actions with the default `publish_release=false` to check a candidate. Setup logs from a failed installation are available in the run artifacts.
+
 “Update to latest” means the latest published version for this computer's selected channel and platform. Check the installed version, channel and target before updating. Use the published installer or component for routine installs and updates. When a specifically requested version exists only in source, report the gap and have the release owner prepare the missing artifact.
 
 The release owner builds the installer and its required components from fixed source, dependencies and tooling in the release environment. Qualify the same candidate against the scenarios below before marking it available. Record the version, artifact digest, starting state, elapsed time, manual steps and outcome. Compiling source, editing lockfiles and adjusting build safeguards belong in the release environment. A user installation that requires these steps fails acceptance.

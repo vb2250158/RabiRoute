@@ -40,10 +40,11 @@ test("Windows workflow shares the explicit local artifact root and builds before
   const packageStep = releaseWorkflow.indexOf("-OutputRoot $env:RABIROUTE_RELEASE_OUTPUT");
   assert.ok(outputAssignment >= 0 && outputAssignment < packageStep);
   assert.match(releaseWorkflow, /build-windows-release\.ps1[^\r\n]*-OutputRoot \$env:RABIROUTE_RELEASE_OUTPUT/);
-  for (const file of ["*.exe", "*.zip", "SHA256SUMS.txt"]) {
-    assert.ok(releaseWorkflow.includes("${{ env.RABIROUTE_RELEASE_OUTPUT }}/" + file));
-  }
-  assert.match(releaseWorkflow, /Get-ChildItem -LiteralPath \$env:RABIROUTE_RELEASE_OUTPUT -File/);
+  assert.match(releaseWorkflow, /Stage-WindowsReleaseAssets\.ps1 -BuildRoot \$env:RABIROUTE_RELEASE_OUTPUT -Destination "\$env:RUNNER_TEMP\/release-assets"/);
+  assert.ok(releaseWorkflow.includes("path: ${{ runner.temp }}/release-assets/*"));
+  assert.match(releaseWorkflow, /scenario: \[clean, upgrade\]/);
+  assert.match(releaseWorkflow, /publish:\s+needs: \[windows-x64, verify-setup\]/);
+  assert.match(releaseWorkflow, /Get-ChildItem -LiteralPath "\$env:RUNNER_TEMP\/release-assets" -File/);
   assert.doesNotMatch(releaseWorkflow, /output\/windows/);
   const commands = [...releaseWorkflow.matchAll(/^\s+run: (npm[^\r\n]+)$/gm)].map(match => match[1]);
   assert.deepEqual(commands, ["npm ci", "npm run build", "npm test", "npm run check:config"]);

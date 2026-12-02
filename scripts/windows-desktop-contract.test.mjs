@@ -861,7 +861,7 @@ test("Windows portable archive includes dotfiles and round-trips the complete di
   assert.match(windowsReleaseBuild, /Get-ChildItem -LiteralPath \$sourceFull -Recurse -Force -File/);
   assert.match(windowsReleaseBuild, /ZipFileExtensions\]::CreateEntryFromFile/);
   assert.match(windowsReleaseBuild, /function Assert-PortableArchiveRoundTrip/);
-  assert.match(windowsReleaseBuild, /Expand-Archive -LiteralPath \$ArchivePath/);
+  assert.match(windowsReleaseBuild, /ZipFile\]::ExtractToDirectory\(\$ArchivePath, \$verificationFull, \[Text.Encoding\]::UTF8\)/);
   assert.match(windowsReleaseBuild, /Portable archive round-trip does not match the complete distribution/);
   assert.match(windowsReleaseBuild, /Portable archive round-trip changed file content/);
   assert.ok(

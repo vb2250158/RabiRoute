@@ -262,7 +262,7 @@ function Assert-PortableArchiveRoundTrip([string]$SourceRoot, [string]$ArchivePa
     }
 
     try {
-        Expand-Archive -LiteralPath $ArchivePath -DestinationPath $verificationFull
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($ArchivePath, $verificationFull, [Text.Encoding]::UTF8)
         $expected = @{}
         foreach ($sourceFile in @(Get-ChildItem -LiteralPath $sourceFull -Recurse -Force -File)) {
             $relative = Get-PortableRelativePath -RootPath $sourceFull -FilePath $sourceFile.FullName
