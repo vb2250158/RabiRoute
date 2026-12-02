@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.134 - 2026-12-02
 
+- WebGUI uses consistent body type, line height, block spacing, and list spacing for Agent, channel, and QQ messages, memories, plan attachments, role documents, and the user guide. Messages use 15 px type with 22.5 px line height. Standalone documents use 16 px type with 24 px line height.
 - Message connectors plugin io.rabiroute.manager.message-adapter-control 0.1.23 shows four two-line cards per row on wide screens. The gear opens connection settings. Open session, working directory, model, and reasoning settings from Profile → Settings details.
 - Core 0.1.57 keeps the standard system cursor over the remote desktop, including while browser input is paused or resumed.
 - Core 0.1.56 fixes the first remote desktop frame. The browser requests the virtual desktop until a display is chosen, avoiding HTTP 400 after connecting.

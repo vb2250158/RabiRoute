@@ -1,6 +1,7 @@
 import "@mdi/font/css/materialdesignicons.css";
 import "vuetify/styles";
 import "./styles.css";
+import "./themes/reading.css";
 import { loadTimeoutSettings } from "./timeoutSettingsClient";
 
 import { createPinia } from "pinia";

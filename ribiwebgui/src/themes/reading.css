@@ -1,0 +1,42 @@
+/* Reading rhythm for installed WebGUI modules, including independently versioned readers. */
+:root :is(.session-bubble .markdown-preview, .session-instruction .markdown-preview, .chat-reply-text, .endpoint-body, .qq-message-content, .persona-summary-preview, .knowledge-memory-markdown) {
+  --rr-reading-size: .9375rem;
+  --rr-reading-block-gap: .75rem;
+  font-size: var(--rr-reading-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+:root :is(.knowledge-plan-markdown-document, .markdown-body) {
+  --rr-reading-block-gap: 1rem;
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+:root :is(.knowledge-memory-markdown:not(.knowledge-memory-detail-body *)) {
+  --rr-reading-size: .875rem;
+  --rr-reading-block-gap: .5rem;
+}
+:root :is(.knowledge-memory-detail-body .knowledge-memory-markdown) {
+  --rr-reading-size: .9375rem;
+  --rr-reading-block-gap: .75rem;
+}
+:root :is(.session-bubble .markdown-preview, .session-instruction .markdown-preview, .chat-reply-text, .endpoint-body, .knowledge-plan-markdown-document, .knowledge-memory-markdown, .markdown-body) :is(p, li) {
+  font-size: inherit;
+  line-height: inherit;
+}
+:root :is(.session-bubble .markdown-preview, .session-instruction .markdown-preview, .chat-reply-text, .endpoint-body, .knowledge-plan-markdown-document, .knowledge-memory-markdown, .markdown-body) :is(p, ul, ol, blockquote, pre, table) {
+  margin-block: 0;
+}
+:root :is(.session-bubble .markdown-preview, .session-instruction .markdown-preview, .chat-reply-text, .endpoint-body, .knowledge-plan-markdown-document, .knowledge-memory-markdown, .markdown-body) > :not(:first-child):where(p, ul, ol, blockquote, pre, table) {
+  margin-block-start: var(--rr-reading-block-gap);
+}
+:root :is(.session-bubble .markdown-preview, .session-instruction .markdown-preview, .chat-reply-text, .endpoint-body, .knowledge-plan-markdown-document, .knowledge-memory-markdown, .markdown-body) :is(li + li, li > * + *) {
+  margin-block-start: .25rem;
+}
+:root :is(.session-bubble .markdown-preview, .session-instruction .markdown-preview, .chat-reply-text, .endpoint-body, .knowledge-plan-markdown-document, .knowledge-memory-markdown, .markdown-body) :is(pre, table) {
+  max-inline-size: 100%;
+  overflow: auto;
+}
+:root :is(.session-bubble .markdown-preview, .session-instruction .markdown-preview, .chat-reply-text, .endpoint-body, .knowledge-plan-markdown-document, .knowledge-memory-markdown, .markdown-body) table {
+  display: block;
+}
