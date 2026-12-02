@@ -21,6 +21,12 @@ Text and first/last frames use MiniMax H3 FL2VA INT8; image, video and audio ref
 
 First and last images may differ from the output dimensions and from each other. The generation workflow uses ComfyUI's `ResizeAndPadImage` to scale each original proportionally and center it with black padding at the selected output size, without cropping or stretching. Original images and drafts remain unchanged. The page displays the actual target size. Each PNG is limited to 9 MB and 1–4096 pixels per axis; extreme aspect ratios that scale an axis below one pixel are rejected explicitly. Missing adaptation nodes produce an update message before queueing a frame job, without blocking text-to-video.
 
+## Use AutoDL cloud workflows
+
+In **Model Services → Model Library**, add an API model, select AutoDL ComfyUI and a workflow, enter a ComfyUI-group token in the password field, and save. Select one of the 27 video workflows in Media Workbench, or use IndexTTS2 on the Speech page. No local CUDA installation is required and existing local models are unchanged.
+
+Fill in the required fields for the saved workflow. Use reference media URLs that AutoDL can access and that you agree to share with the provider; local paths are not uploaded automatically. Generation may incur charges. If a submission is unconfirmed, check the original task with AutoDL before starting another one. Provider result links expire after 24 hours.
+
 ## Choose a model-serving computer
 
 Use **Connectivity Settings → Configuration → Model Services** to offer this computer’s models to authorized devices. Use **Model Scope** on the same page to configure TTS, ASR, and Workbench models individually. New installations enable these settings by default. Availability depends on connectivity and model readiness. Disabling a scope rejects new remote model requests. Submitted Workbench jobs still allow their original results to be retrieved.

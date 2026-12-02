@@ -3,15 +3,17 @@ import { modelProviders, validateModelEndpoint } from '@rabilink/desktop-voice-s
 import { webSearchProviders } from '@rabilink/desktop-voice-service/web-search-catalog';
 import { speechSelectionDefinitions, volcanoCatalog } from '@rabilink/desktop-voice-service/speech-catalog';
 
+import workflows from '../../../packages/autodl-workflows/catalog.json' with {type:'json'};
 const generic = { id: 'http-api', label: 'HTTP API', defaults: {} };
+const workflowProvider = (outputType,model) => ({id:'autodl-comfyui', label:'AutoDL ComfyUI', workflows:workflows.filter(row=>row.outputType===outputType), defaults:{endpoint:'https://autodl.art',model}});
 const providers = {
   llm: modelProviders.map(({ id, label, endpoint, credentialMode }) => ({ id, label, credentialMode, defaults: { endpoint } })),
   asr: speechProviders.asr.filter(provider => provider.id !== 'native').map(provider=>provider.id==='volcengine'
     ? {...provider, modes:volcanoCatalog.asr.modes, defaults:{...provider.defaults,recognitionMode:speechSelectionDefinitions.asrRecognitionMode.default}}
     : provider),
-  tts: speechProviders.tts,
+  tts: [...speechProviders.tts, workflowProvider('audio','indextts2-v1')],
   search: webSearchProviders.map(({ id, label, endpoint }) => ({ id, label, defaults: { endpoint }, ...(endpoint ? {} : { credentialMode: 'local' }) })),
-  speaker: [generic], image: [generic], video: [generic],
+  speaker: [generic], image: [generic], video: [generic, workflowProvider('video','minimax_h3_lightx2v_no_pic')],
 };
 
 export const assistantServiceKinds = ['llm', 'search', 'asr', 'tts'];
@@ -66,12 +68,14 @@ export function validateModelService(request, id) {
   if (!definition) throw Error('MODEL_SERVICE_PROVIDER_INVALID');
   const name = field(request, 'name', 128, true);
   const configuredEndpoint = field(request, 'endpoint', 2048);
-  const endpoint = kind === 'search' ? definition.defaults.endpoint || '' : kind === 'llm'
+  if (provider === 'autodl-comfyui' && configuredEndpoint && configuredEndpoint.replace(/\/$/, '') !== definition.defaults.endpoint) throw Error('MODEL_SERVICE_ENDPOINT_INVALID');
+  const endpoint = provider === 'autodl-comfyui' ? definition.defaults.endpoint : kind === 'search' ? definition.defaults.endpoint || '' : kind === 'llm'
     ? validateModelEndpoint(configuredEndpoint, provider) : validateProviderEndpoint(configuredEndpoint, provider);
   const model = field(request, 'model', 256, kind !== 'search');
+  if (provider === 'autodl-comfyui' && !definition.workflows.some(item => item.id === model)) throw Error('MODEL_SERVICE_WORKFLOW_INVALID');
   const row = { id, kind, provider, name, endpoint, model };
   if (provider === 'volcengine') row.resourceId = field(request, 'resourceId', 256, true);
-  if (kind === 'tts') row.voice = field(request, 'voice', 256, true);
+  if (kind === 'tts' && provider !== 'autodl-comfyui') row.voice = field(request, 'voice', 256, true);
   if (kind === 'asr' && provider === 'volcengine') {
     row.recognitionMode = field(request, 'recognitionMode', 30, true);
     if (!speechSelectionDefinitions.asrRecognitionMode.enum.includes(row.recognitionMode)) throw Error('MODEL_SERVICE_INVALID');
@@ -82,6 +86,8 @@ export function validateModelService(request, id) {
 
 export function serviceSettings(row) {
   if (!row) return {};
+  // Workflow TTS requires typed inputs and its own submission/receipt path.
+  if (row.kind === 'tts' && row.provider === 'autodl-comfyui') throw Error('MODEL_SERVICE_TTS_WORKFLOW_REQUIRED');
   const { kind, provider, endpoint, model, voice, resourceId, recognitionMode } = row;
   switch (kind) {
     case 'llm': return { llmProvider: provider, llmEndpoint: endpoint, llmModel: model };

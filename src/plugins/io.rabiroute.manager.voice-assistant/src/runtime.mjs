@@ -6,6 +6,8 @@ import {openAssistantRuntime} from '../../../../apps/desktop-assistant/src/runti
 import {snapshotRecentSpeech} from '../../../../packages/assistant-runtime/src/speech-observation.js';
 import {openSettingsStore} from '../../../../apps/desktop-assistant/src/settings-store.mjs';
 import {createModelUsageStore} from '../../../../apps/desktop-assistant/src/model-usage-store.mjs';
+import {runAutodlSpeech} from './autodl-speech.mjs';
+import {createVideoModelService} from './video-model-service.mjs';
 import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
 import {createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
 import {createCodexCliModel} from './codex-cli-model.mjs';
@@ -665,6 +667,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     }
   }
   return {
+    videoModelService:createVideoModelService(connectionSettings,assertCurrent),
     startWake(){
       void Promise.resolve(speech.whenReady?.()).then(async()=>{
         assertCurrent();
@@ -779,6 +782,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if(!text.trim())throw Error('MODEL_SERVICE_LLM_EMPTY');
         return text;
       }finally{try{await reply?.cancel();}finally{model.destroy();}}
+    },
+    async synthesizeAutodlSpeech(request,requestSignal){
+      assertWritable();const settings=await connectionSettings();
+      return runAutodlSpeech({request,store:settings.modelServices,directory:join(directory,'autodl-speech'),guard:assertWritable,signal:AbortSignal.any([signal,requestSignal,AbortSignal.timeout(120000)].filter(Boolean))});
     },
     async synthesizeModelService({id,input}, requestSignal){
       if(typeof input!=='string'||!input.trim()||input.length>mobileTtsTextLimit)throw Error('MODEL_SERVICE_TTS_INPUT_INVALID');

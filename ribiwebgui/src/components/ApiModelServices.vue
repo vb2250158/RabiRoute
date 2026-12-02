@@ -42,7 +42,8 @@ const rows = computed<ApiModelLibraryRow[]>(() => {
   });
 });
 const hasKey = computed(() => Boolean(original.value?.configured && original.value.provider === draft.value?.provider && original.value.endpoint === draft.value?.endpoint));
-const usesKey = computed(() => Boolean(provider.value && !provider.value.credentialMode));
+const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
+const usesKey = computed(() => Boolean(provider.value && (!provider.value.credentialMode || isAutoDl.value)));
 const generic = computed(() => providers.value.some(item => item.id === "http-api"));
 
 function providerLabel(id: string) { return providers.value.find(item => item.id === id)?.label || id; }
@@ -121,8 +122,14 @@ function cancel() {
 
 async function save() {
   if (!draft.value || saving.value) return;
+  const model = draft.value.model;
+  if (isAutoDl.value && !provider.value?.workflows?.some(workflow => workflow.id === model)) {
+    formError.value = label("请选择列表中的工作流。", "Select a workflow from the list.");
+    return;
+  }
   const { configured, credentialMode, ...fields } = draft.value;
   const value = { ...fields, ...(key.value ? { apiKey: key.value } : {}) };
+  if (isAutoDl.value && fields.kind === 'tts') delete value.voice;
   saving.value = true;
   formError.value = "";
   try {
@@ -169,14 +176,15 @@ onBeforeUnmount(() => controller.abort());
             <p v-if="generic" class="api-note">{{ label('此类别的 API 需要支持相应协议的功能才能调用。', 'Calling this API requires a feature that supports its protocol.') }}</p>
             <v-text-field v-model="draft.name" required :label="label('服务名称', 'Service name')" maxlength="128" :disabled="saving" />
             <v-autocomplete :model-value="draft.provider" :items="providers" item-title="label" item-value="id" :label="label('接口协议', 'API protocol')" :disabled="saving" @update:model-value="chooseProvider" />
-            <v-text-field v-if="draft.endpoint || kind !== 'search'" v-model="draft.endpoint" :readonly="kind === 'search' || Boolean(provider?.credentialMode)" :label="label('完整接口地址', 'Full API endpoint')" :disabled="saving" />
-            <v-text-field v-if="kind !== 'search'" v-model="draft.model" required maxlength="256" :label="label('模型 ID', 'Model ID')" :disabled="saving" />
+            <v-text-field v-if="draft.endpoint || kind !== 'search'" v-model="draft.endpoint" :readonly="isAutoDl || kind === 'search' || Boolean(provider?.credentialMode)" :label="label('完整接口地址', 'Full API endpoint')" :disabled="saving" />
+            <v-autocomplete v-if="isAutoDl" v-model="draft.model" :items="provider?.workflows || []" item-title="name" item-value="id" :label="label('选择工作流', 'Select workflow')" :disabled="saving" />
+            <v-text-field v-else-if="kind !== 'search'" v-model="draft.model" required maxlength="256" :readonly="isAutoDl" :label="isAutoDl ? label('固定工作流', 'Fixed workflow') : label('模型 ID', 'Model ID')" :disabled="saving" />
             <template v-if="draft.provider === 'volcengine'">
               <v-autocomplete v-if="provider?.modes" :model-value="draft.recognitionMode" :items="provider.modes" item-title="label" item-value="id" :label="label('识别模式', 'Recognition mode')" :disabled="saving" @update:model-value="applyRecognitionMode" />
               <v-text-field v-model="draft.resourceId" required :label="label('资源 ID', 'Resource ID')" :disabled="saving" />
             </template>
-            <v-text-field v-if="kind === 'tts'" v-model="draft.voice" required :label="label('音色 ID', 'Voice ID')" :disabled="saving" />
-            <v-text-field v-if="usesKey" v-model="key" type="password" autocomplete="new-password" label="API Key" :disabled="saving"
+            <v-text-field v-if="kind === 'tts' && !isAutoDl" v-model="draft.voice" required :label="label('音色 ID', 'Voice ID')" :disabled="saving" />
+            <v-text-field v-if="usesKey" v-model="key" type="password" autocomplete="new-password" :required="isAutoDl && !hasKey" :label="isAutoDl ? 'AutoDL Token' : 'API Key'" :disabled="saving"
               :placeholder="hasKey ? label('留空保留已保存密钥', 'Leave blank to keep the saved key') : undefined" />
             <v-alert v-if="formError" type="error" variant="tonal" density="compact">{{ formError }}</v-alert>
           </v-card-text>

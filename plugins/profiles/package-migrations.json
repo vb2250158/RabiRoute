@@ -438,9 +438,10 @@
         "0.1.63",
         "0.1.64",
         "0.1.65",
-        "0.1.66"
+        "0.1.66",
+        "0.1.67"
       ],
-      "toVersion": "0.1.67"
+      "toVersion": "0.1.68"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -771,9 +772,10 @@
         "1.1.46",
         "1.1.47",
         "1.1.48",
-        "1.1.49"
+        "1.1.49",
+        "1.1.50"
       ],
-      "toVersion": "1.1.50"
+      "toVersion": "1.1.51"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -794,9 +796,10 @@
         "0.1.13",
         "0.1.14",
         "0.1.15",
-        "0.1.17"
+        "0.1.17",
+        "0.1.18"
       ],
-      "toVersion": "0.1.18"
+      "toVersion": "0.1.19"
     },
     {
       "packageId": "io.rabiroute.manager.video",
@@ -858,9 +861,10 @@
         "0.2.71",
         "0.2.72",
         "0.2.73",
-        "0.2.74"
+        "0.2.74",
+        "0.2.75"
       ],
-      "toVersion": "0.2.75"
+      "toVersion": "0.2.76"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

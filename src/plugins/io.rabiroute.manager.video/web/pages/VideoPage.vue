@@ -2,6 +2,10 @@
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
+import AutoDlFields from './AutoDlFields.vue';
+import { workflowDefaults } from './workflowParameters';
+import { autodlVideoModels, autodlCommand } from './autodlVideo';
+import { readApiModelCatalog } from '../../../../../ribiwebgui/src/components/apiModelCatalog';
 import { cachedLocalCliProviders, localCliCatalogRoute, localCliImageOptions, readLocalCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { wireBend } from "../../workbenchThumbnail.mjs";
 import TtsModelParameters from "../../../../../ribiwebgui/src/components/TtsModelParameters.vue";
@@ -386,13 +390,24 @@ function addJobToCanvas(job: Job) {
   }
   selectCard(item); showLibrary.value = false; canvas.center(item.id);
 }
+const cloudModels = ref<ReturnType<typeof autodlVideoModels>>([]);
+async function loadCloudModels() {
+  try { cloudModels.value = autodlVideoModels(await readApiModelCatalog()); }
+  catch { cloudModels.value = []; }
+  return cloudModels.value;
+}
+onMounted(loadCloudModels);
+const cloudOption = computed(() => cloudModels.value.find(row=>row.id === model.value));
+const cloudValues = ref<Record<string,unknown>>({});
+watch(() => cloudOption.value?.id, () => {cloudValues.value = workflowDefaults(cloudOption.value?.workflow.input_rules || {});});
+const cloudVideo = computed(() => model.value.startsWith("api:"));
 const cliImageModels = ref(localCliImageOptions(cachedLocalCliProviders() ?? []));
 const imageModels = computed(() => [
   ...(snapshot.value?.models || []).filter(row => row.mode === "image"),
   ...(!serviceDeviceId.value ? cliImageModels.value : []),
 ]);
 const defaultImageModel = computed(() => snapshot.value?.models.find(row => row.mode === "image")?.id);
-const workflowGenerationModels = computed(() => [...(snapshot.value?.models ?? []), ...cliImageModels.value]);
+const workflowGenerationModels = computed(() => [...(snapshot.value?.models ?? []), ...cliImageModels.value, ...(!serviceDeviceId.value ? cloudModels.value : [])]);
 const hasCliImageModel = (item: CanvasItem) => item.imageModel?.startsWith("cli:") === true;
 async function loadCliImageModels() {
   try { return cliImageModels.value = localCliImageOptions(await readLocalCliProviders()); }
@@ -497,6 +512,7 @@ async function loadModelOptions(kind: "image" | "video" | "audio", deviceId: str
   const cliOptions = kind === "image" && !deviceId ? (await loadCliImageModels()).map(row => ({
     value: row.id, title: row.label, subtitle: row.label === row.provider ? "默认生图" : row.provider,
   })) : [];
+  if (kind === "video" && !deviceId && mode.value === "text") cliOptions.push(...(await loadCloudModels()).map(row => ({ value: row.id, title: row.label, subtitle: "AutoDL · 云端视频" })));
   const current = status ?? await preview.request<Snapshot>("/status", { signal }).catch(error => {
     if (!cliOptions.length || signal.aborted) throw error;
     return undefined;
@@ -605,9 +621,14 @@ function resetCanvasView() {
 }
 
 const inputProblem = computed(() => {
-  if (snapshot.value?.computeError) return snapshot.value.computeError;
+  if (!cloudVideo.value && snapshot.value?.computeError) return snapshot.value.computeError;
+  if (cloudVideo.value) {
+    if(!cloudOption.value || serviceDeviceId.value) return '请选择已配置的 AutoDL 工作流。';
+    try {autodlCommand(cloudOption.value,cloudValues.value); return '';}catch(error){return (error as Error).message;}
+  }
   if (videoInputPrompt.value.length > 12000) return "当前提示词和连接的文本合计超过 12000 字。";
   if (!model.value) return "当前模式没有可用的生成方案。";
+
   if (workflowProblem.value) return workflowProblem.value;
   if (mode.value === "reference" && !references.value.length) return "请添加图片、视频或音频参考。";
   if (snapshot.value?.online && !snapshot.value.availableModels?.includes(model.value)) return "当前方案尚未就绪，请前往「模型服务 → 视频生成模型」检查下载。";
@@ -747,7 +768,7 @@ async function loadImage(event: Event, first: boolean) {
   } catch { error.value = "图片读取失败，请重新选择 PNG、JPEG、WebP 或 GIF。"; }
 }
 const videoInputPrompt = computed(() => mediaPrompt(activeVideoId.value, prompt.value));
-function videoCommand() { return { model: model.value, prompt: videoInputPrompt.value, width: width.value, height: height.value, frames: frames.value, seed: seed.value, quickGeneration: quickGeneration.value, generateAudio: generateAudio.value, ...(mode.value === "reference" ? { references: references.value.map(asset => asset.id), referenceVideoSound: referenceVideoSound.value } : {}), ...(mode.value === "image" && firstFrame.value ? { firstFrame: firstFrame.value } : {}), ...(mode.value === "image" && lastFrame.value ? { lastFrame: lastFrame.value } : {}) }; }
+function videoCommand() { if (cloudOption.value) return autodlCommand(cloudOption.value, cloudValues.value); return { model: model.value, prompt: videoInputPrompt.value, width: width.value, height: height.value, frames: frames.value, seed: seed.value, quickGeneration: quickGeneration.value, generateAudio: generateAudio.value, ...(mode.value === "reference" ? { references: references.value.map(asset => asset.id), referenceVideoSound: referenceVideoSound.value } : {}), ...(mode.value === "image" && firstFrame.value ? { firstFrame: firstFrame.value } : {}), ...(mode.value === "image" && lastFrame.value ? { lastFrame: lastFrame.value } : {}) }; }
 async function submit() {
   if (inputProblem.value) throw new Error(inputProblem.value);
   if (mode.value === "image") {
@@ -903,7 +924,7 @@ async function configureMediaStep(item: CanvasItem) {
   await saveCanvasDraft();
   if (draftFailure.value) throw new Error(draftFailure.value);
   const command = item.kind === "image" ? imageCommand(item) : videoCommand();
-  if (!command.model || !command.prompt.trim()) throw new Error("请先选择模型并填写生成要求。");
+  if (!command.model || ('prompt' in command && !command.prompt.trim())) throw new Error("请先选择模型并填写生成要求。");
   await saveWorkflowNodes(nodes=>{
     const current=nodes.find(node=>node.config.legacyCardId===item.id);
     if (!current) throw new Error("媒体卡片尚未保存。");
@@ -2502,7 +2523,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             <v-checkbox v-if="references.some(a=>a.kind==='video' && a.hasAudio)" :model-value="referenceVideoSound" label="使用参考视频的原声" hide-details density="compact" @update:model-value="setVideoSound" />
           </section>
           <CanvasAttachments :items="linkedTextTiles(activeVideo.id)" @remove="source => action(() => removeContentLink(source, activeVideoId))"/>
-          <v-textarea v-model="prompt" label="描述你想生成的画面" :placeholder="mode==='text' ? '主体、动作、场景与镜头运动…' : '描述素材如何参与生成，以及想要的动作和镜头…'" rows="3" max-rows="5" auto-grow variant="plain" :maxlength="12000" hide-details />
+          <v-textarea v-if="!cloudVideo" v-model="prompt" label="描述你想生成的画面" :placeholder="mode==='text' ? '主体、动作、场景与镜头运动…' : '描述素材如何参与生成，以及想要的动作和镜头…'" rows="3" max-rows="5" auto-grow variant="plain" :maxlength="12000" hide-details />
 
         </div>
         <button class="text-action" @click="action(()=>configureMediaStep(item))">{{mediaStep(item) ? "更新流程参数" : "加入工作流"}}</button>
@@ -2510,10 +2531,11 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <span class="image-mode-label"><v-icon icon="mdi-video-outline" size="15" />视频生成</span>
           <ComputerModelPicker compact label="选择视频模型" :open="openPopover==='video-model'"
             @update:open="updatePopover('video-model',$event)" :device-id="serviceDeviceId" :computers="computers"
-            :model-id="model" :model-label="availableModels.find(row => row.id === model)?.label" :disabled="serviceBusy"
+            :model-id="model" :model-label="cloudModels.find(row => !serviceDeviceId && row.id === model)?.label || availableModels.find(row => row.id === model)?.label" :disabled="serviceBusy"
             :load-models="(device, signal) => loadModelOptions('video', device, signal)"
             :choose="(device, id) => chooseMediaModel(undefined, device, id)" />
-          <v-menu :model-value="openPopover==='video-format'" @update:model-value="updatePopover('video-format',$event)" :close-on-content-click="false" location="top" offset="8" max-width="400">
+          <AutoDlFields v-if="cloudOption" v-model="cloudValues" :rules="cloudOption.workflow.input_rules" />
+          <v-menu v-else :model-value="openPopover==='video-format'" @update:model-value="updatePopover('video-format',$event)" :close-on-content-click="false" location="top" offset="8" max-width="400">
             <template #activator="{ props }"><button v-bind="props" class="media-picker" aria-label="视频参数"><v-icon icon="mdi-rectangle-outline" size="16" />{{ selectedRatio?.label || `${width}×${height}` }} / {{ duration }}s / {{ selectedResolution?.label || '自定义' }}<v-icon icon="mdi-chevron-down" size="16" /></button></template>
             <v-card class="parameter-popover"><v-card-text>
           <div class="duration-control">
@@ -2530,11 +2552,11 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 
             </v-card-text></v-card>
           </v-menu>
-          <v-btn size="small" variant="text" :prepend-icon="generateAudio ? 'mdi-volume-high' : 'mdi-volume-off'" :aria-pressed="generateAudio" @click="generateAudio=!generateAudio">{{ generateAudio ? '生成声音' : '无声' }}</v-btn>
-          <v-btn size="small" variant="text" :aria-pressed="quickGeneration" :disabled="!selectedWorkflow" prepend-icon="mdi-lightning-bolt" @click="quickGeneration=!quickGeneration">{{ quickGeneration ? '快速' : '标准' }}</v-btn>
+          <v-btn v-if="!cloudVideo" size="small" variant="text" :prepend-icon="generateAudio ? 'mdi-volume-high' : 'mdi-volume-off'" :aria-pressed="generateAudio" @click="generateAudio=!generateAudio">{{ generateAudio ? '生成声音' : '无声' }}</v-btn>
+          <v-btn v-if="!cloudVideo" size="small" variant="text" :aria-pressed="quickGeneration" :disabled="!selectedWorkflow" prepend-icon="mdi-lightning-bolt" @click="quickGeneration=!quickGeneration">{{ quickGeneration ? '快速' : '标准' }}</v-btn>
           <v-btn class="generate-button" size="small" color="white" icon="mdi-arrow-up" aria-label="生成视频" :disabled="busy || uploading || !videoInputPrompt.trim() || !!inputProblem" :loading="busy" @click="action(submit)" />
         </div>
-        <div class="generate-feedback" role="status"><p v-if="inputProblem" class="input-warning">{{ inputProblem }}</p><p v-else-if="!videoInputPrompt.trim()" class="video-hint">写下提示词，开始创作。</p><p v-else-if="snapshot && !snapshot.online" class="video-hint">提交时会启动所选电脑的生成服务。</p><p v-else-if="mode === 'image'" class="video-hint">自动适配至 {{ width }}×{{ height }} · 等比缩放，必要时补黑边，保留完整画面。</p></div>
+        <div class="generate-feedback" role="status"><p v-if="inputProblem" class="input-warning">{{ inputProblem }}</p><p v-else-if="!videoInputPrompt.trim()" class="video-hint">写下提示词，开始创作。</p><p v-else-if="!cloudVideo && snapshot && !snapshot.online" class="video-hint">提交时会启动所选电脑的生成服务。</p><p v-else-if="mode === 'image'" class="video-hint">自动适配至 {{ width }}×{{ height }} · 等比缩放，必要时补黑边，保留完整画面。</p></div>
       </section>
       </Teleport>
       </div>

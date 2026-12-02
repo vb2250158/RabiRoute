@@ -5,6 +5,10 @@ const field = (description, schema = {}) => Object.freeze({ description, ...sche
 export const commandFields = Object.freeze({
   model: field("Model ID from the current catalog; required.", { type: "string" }),
   prompt: field("Required nonblank string, at most 12000 characters before trimming; native owner trims it.", { type: "string", maxLength: 12000 }),
+  workflowId: field("Configured AutoDL workflow ID.", { type: "string" }),
+  parameters: field("AutoDL input fields from this workflow's contract.", { type: "object" }),
+  duration: field("Legacy AutoDL H3 duration.", { type: "integer" }),
+  resolution: field("AutoDL H3 only: currently 480p portrait.", { type: "string", enum: ["480p竖"] }),
   width: field("Safe integer >=256, multiple of 32; null/omission uses model width; width*height <= model.maxArea.", { type: ["integer", "null"], minimum: 256, multipleOf: 32 }),
   height: field("Safe integer >=256, multiple of 32; null/omission uses model height; image dimensions <=2048.", { type: ["integer", "null"], minimum: 256, multipleOf: 32 }),
   frames: field("Video safe integer 17k+5, >=22 and <=model.maxFrames; null/omission uses model frames; forbidden for image models.", { type: ["integer", "null"], minimum: 22 }),
@@ -128,7 +132,7 @@ export function createVideoContracts(catalog) {
 
 export function validateCommand(input, catalog) {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("请求必须是 JSON 对象。");
-  const allowed = new Set(Object.keys(commandFields));
+  const allowed = new Set(Object.keys(commandFields).filter(key => !['workflowId','parameters','duration','resolution'].includes(key)));
   if (Object.keys(input).some(key => !allowed.has(key))) throw new Error("请求包含不支持的参数。");
   const model = catalog.models.find(item => item.id === input.model);
   if (!model) throw new Error("请选择可用的视频模型。");

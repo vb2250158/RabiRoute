@@ -440,6 +440,42 @@ test("workflow CLI image nodes require admission and keep it on the accepted run
   assert.equal(run.state,"succeeded");
   assert.equal(submissions,1);
 });
+test("hosted video admission uses the selected record and only trusted model authority",async t=>{
+  const f=await fixture(t), calls=[];
+  const command={model:'api:configured-record',prompt:'fixture',duration:1,resolution:'480p竖'};
+  const node={id:'clip',kind:'generate',config:{command}};
+  const allowed={assert(){},beforeMutation(){},modelServicesAllowed:true};
+  let listed=0;
+  f.owner.media.videoModels={async listModels(){listed++;return [{id:'configured-record',model:'minimax_h3_lightx2v_no_pic',providerType:'autodl-comfyui'}];}};
+  f.owner.media.catalog={states:{succeeded:{terminal:true}}};
+  f.owner.media.submit=async(input,key,access,options)=>{calls.push({input,options});const job={id:randomUUID(),status:'succeeded'};f.owner.media.jobs.set(job.id,job);return job;};
+  await assert.rejects(f.start([node],[],{modelServicesAllowed:true}),{status:403});
+  assert.equal(listed,0);
+  await assert.rejects(f.start([{...node,config:{command:{...command,model:'api:minimax_h3_lightx2v_no_pic'}}}],[],{},allowed),{status:400});
+  await assert.rejects(f.start([{...node,config:{command,deviceId:'other'}}],[],{},allowed),{status:400});
+  await assert.rejects(f.start([{...node,config:{command:{...command,duration:-1}}}],[],{},allowed),{status:400});
+  assert.equal(calls.length,0);
+  assert.equal((await f.run([node],[],{},allowed)).state,'succeeded');
+  assert.deepEqual(calls,[{input:{model:command.model,workflowId:'minimax_h3_lightx2v_no_pic',parameters:{prompt:command.prompt,duration:1,resolution:command.resolution}},options:{deviceId:'',modelServicesAllowed:true}}]);
+});
+test('hosted media link maps only a matching public asset to its named workflow input',async t=>{
+  const f=await fixture(t), workflowId='minimax_h3_adl_int8', access={assert(){},beforeMutation(){},modelServicesAllowed:true};
+  const mediaUrl='http://media.example.org/ref.png';
+  const asset={id:'source',kind:'asset',config:{legacyCardId:'source',mediaKind:'image',providerUrl:mediaUrl}};
+  const clip={id:'clip',kind:'generate',config:{legacyCardId:'clip',mediaKind:'video',command:{model:'api:configured',workflowId,parameters:{prompt:'test'}}}};
+  const canvas={...f.canvas,graph:{nodes:[asset,clip],edges:[],groups:[]},mediaLinks:[{from:'source',to:'clip',parameter:'ref_image_0'}]};
+  const saved=await f.projects.saveCanvas(f.project.id,canvas.id,canvas);
+  f.owner.media.videoModels={listModels:async()=>[{id:'configured',model:workflowId}]};
+  const calls=[];f.owner.media.catalog={states:{succeeded:{terminal:true}}};
+  f.owner.media.submit=async command=>{calls.push(command);const job={id:randomUUID(),status:'succeeded'};f.owner.media.jobs.set(job.id,job);return job;};
+  const start=revision=>f.owner.start(f.project.id,canvas.id,{revision,id:randomUUID()},access);
+  const run=await start(saved.revision);await f.owner.flights.get(run.id);
+  assert.equal(calls.length,1,JSON.stringify(await f.owner.read(run.id)));assert.equal(calls[0].parameters.ref_image_0,mediaUrl);
+  const conflicting=structuredClone(canvas);conflicting.graph.nodes[1].config.command.parameters.ref_image_0=mediaUrl;
+  await assert.rejects(f.projects.saveCanvas(f.project.id,canvas.id,{...conflicting,revision:saved.revision}),/ref_image_0.*解除连线/);
+  asset.config.mediaKind='audio';const mismatch=await f.projects.saveCanvas(f.project.id,canvas.id,{...canvas,revision:saved.revision});
+  await assert.rejects(start(mismatch.revision),/类型/);assert.equal(calls.length,1);
+});
 test("environment references are redacted across stdout chunk boundaries",async t=>{
   const f=await fixture(t),secret="fixture-only-value-that-must-not-be-logged",previous=process.env.WORKBENCH_TEST_SECRET;
   process.env.WORKBENCH_TEST_SECRET=secret;t.after(()=>{if(previous===undefined)delete process.env.WORKBENCH_TEST_SECRET;else process.env.WORKBENCH_TEST_SECRET=previous;});

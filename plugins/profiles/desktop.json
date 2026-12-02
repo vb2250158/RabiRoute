@@ -8,7 +8,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.75",
+      "version": "0.2.76",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -22,7 +22,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.67",
+      "version": "0.1.68",
       "enabled": true,
       "config": {},
       "grants": []
@@ -38,7 +38,7 @@
     {
       "id": "manager:speech",
       "package": "io.rabiroute.manager.speech",
-      "version": "0.1.18",
+      "version": "0.1.19",
       "enabled": true,
       "config": {},
       "grants": []
@@ -393,7 +393,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.50",
+      "version": "1.1.51",
       "enabled": true,
       "config": {},
       "grants": []

@@ -1,0 +1,4134 @@
+[
+  {
+    "id": "minimax_h3_adl_int8",
+    "name": "H3极速生视频(质量高并发高)",
+    "uuid": "minimax_h3_adl_int8",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 15000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "default": "",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "default": "",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "default": "",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "default": "",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "default": "",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "default": "",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "default": "",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "default": "",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "default": "",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "768p竖",
+            "values": {
+              "259.inputs.aspect_ratio": "9:16 (Portrait Widescreen)"
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "259.inputs.aspect_ratio": "16:9 (Widescreen)"
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 548628410878779,
+        "min": 0,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_adl_int8"
+  },
+  {
+    "id": "minimax_h3_zm_u24",
+    "name": "H3多图多音频生视频(升级画质)",
+    "uuid": "minimax_h3_zm_u24",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p横",
+            "values": {
+              "29.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "29.inputs.megapixels": 0.4,
+              "54.inputs.value": 1
+            }
+          },
+          {
+            "label": "480p竖",
+            "values": {
+              "29.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "29.inputs.megapixels": 0.4,
+              "54.inputs.value": 1
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "29.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "29.inputs.megapixels": 0.98,
+              "54.inputs.value": 1
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "29.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "29.inputs.megapixels": 0.98,
+              "54.inputs.value": 1
+            }
+          },
+          {
+            "label": "480p(1:1)",
+            "values": {
+              "29.inputs.aspect_ratio": "1:1 (Square)",
+              "29.inputs.megapixels": 0.23,
+              "54.inputs.value": 1
+            }
+          },
+          {
+            "label": "768p(1:1)",
+            "values": {
+              "29.inputs.aspect_ratio": "1:1 (Square)",
+              "29.inputs.megapixels": 0.56,
+              "54.inputs.value": 1
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 683072603085674,
+        "min": 0,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_zm_u24"
+  },
+  {
+    "id": "minimax_h3_image_audio_to_video_v2_15s",
+    "name": "H3多图多音频生视频15秒",
+    "uuid": "minimax_h3_image_audio_to_video_v2_15s",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p竖",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 864
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 1344
+            }
+          },
+          {
+            "label": "480p横",
+            "values": {
+              "inputs.自定义宽": 864,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "inputs.自定义宽": 1344,
+              "inputs.自定义高": 768
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 731242627237534,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_image_audio_to_video_v2_15s"
+  },
+  {
+    "id": "minimax_h3_zm_nono",
+    "name": "H3多图多音频生视频(影视画质)",
+    "uuid": "minimax_h3_zm_nono",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav"
+        ]
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p横",
+            "values": {
+              "259.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "259.inputs.megapixels": 0.18
+            }
+          },
+          {
+            "label": "480p竖",
+            "values": {
+              "259.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "259.inputs.megapixels": 0.18
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "259.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "259.inputs.megapixels": 0.44
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "259.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "259.inputs.megapixels": 0.44
+            }
+          },
+          {
+            "label": "960p横",
+            "values": {
+              "259.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "259.inputs.megapixels": 0.7
+            }
+          },
+          {
+            "label": "960p竖",
+            "values": {
+              "259.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "259.inputs.megapixels": 0.7
+            }
+          }
+        ]
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_zm_nono"
+  },
+  {
+    "id": "minimax_h3_zm_u30",
+    "name": "H3多图多音频生视频(超清画质)",
+    "uuid": "minimax_h3_zm_u30",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p横",
+            "values": {
+              "198.inputs.value": 1.5,
+              "202.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "202.inputs.megapixels": 0.18
+            }
+          },
+          {
+            "label": "480p竖",
+            "values": {
+              "198.inputs.value": 1.5,
+              "202.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "202.inputs.megapixels": 0.18
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "198.inputs.value": 1.5,
+              "202.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "202.inputs.megapixels": 0.44
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "198.inputs.value": 1.5,
+              "202.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "202.inputs.megapixels": 0.44
+            }
+          },
+          {
+            "label": "960p横",
+            "values": {
+              "202.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "202.inputs.megapixels": 0.7
+            }
+          },
+          {
+            "label": "960p竖",
+            "values": {
+              "202.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "202.inputs.megapixels": 0.7
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 548628410878779,
+        "min": 0,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_zm_u30"
+  },
+  {
+    "id": "indextts2-v1",
+    "name": "indextts2",
+    "uuid": "indextts2-v1",
+    "input_rules": {
+      "emo_afraid": {
+        "required": false,
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1.4
+      },
+      "emo_angry": {
+        "required": false,
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1.4
+      },
+      "emo_calm": {
+        "required": false,
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1.4
+      },
+      "emo_control_method": {
+        "required": true,
+        "type": "enum",
+        "default": "与音色参考音频相同",
+        "options": [
+          {
+            "label": "与音色参考音频相同",
+            "values": {
+              "0": "与音色参考音频相同"
+            }
+          },
+          {
+            "label": "使用情感参考音频",
+            "values": {
+              "0": "使用情感参考音频"
+            }
+          },
+          {
+            "label": "使用情感向量控制",
+            "values": {
+              "0": "使用情感向量控制"
+            }
+          }
+        ]
+      },
+      "emo_disgusted": {
+        "required": false,
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1.4
+      },
+      "emo_happy": {
+        "required": false,
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1.4
+      },
+      "emo_melancholic": {
+        "required": false,
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1.4
+      },
+      "emo_random": {
+        "required": false,
+        "type": "boolean",
+        "default": false
+      },
+      "emo_ref_audio": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav"
+        ]
+      },
+      "emo_sad": {
+        "required": false,
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1.4
+      },
+      "emo_surprised": {
+        "required": false,
+        "type": "number",
+        "default": 0,
+        "min": 0,
+        "max": 1.4
+      },
+      "prompt_simple": {
+        "required": true,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav"
+        ]
+      },
+      "prompt_text": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 2048
+      }
+    },
+    "outputType": "audio",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/indextts2-v1"
+  },
+  {
+    "id": "minimax_h3_lightx2v_v5_15s",
+    "name": "H3多图生视频15秒",
+    "uuid": "minimax_h3_lightx2v_v5_15s",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p竖",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 864
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 1344
+            }
+          },
+          {
+            "label": "480p横",
+            "values": {
+              "inputs.自定义宽": 864,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "inputs.自定义宽": 1344,
+              "inputs.自定义高": 768
+            }
+          },
+          {
+            "label": "480p(1:1)",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p(1:1)",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 768
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 212238359716024,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_lightx2v_v5_15s"
+  },
+  {
+    "id": "minimax_h3_lightx2v_no_pic",
+    "name": "H3文生视频",
+    "uuid": "minimax_h3_lightx2v_no_pic",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p竖",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 864
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 1344
+            }
+          },
+          {
+            "label": "480p横",
+            "values": {
+              "inputs.自定义宽": 864,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "inputs.自定义宽": 1344,
+              "inputs.自定义高": 768
+            }
+          },
+          {
+            "label": "480p(1:1)",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p(1:1)",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 768
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 479044338007328,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_lightx2v_no_pic"
+  },
+  {
+    "id": "minimax_h3_803",
+    "name": "H3九图三音15s(画质增强版)",
+    "uuid": "minimax_h3_803",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "mode": {
+        "required": false,
+        "type": "enum",
+        "default": "高质模式",
+        "options": [
+          {
+            "label": "高速模式",
+            "values": {
+              "402.inputs.value": 1
+            }
+          },
+          {
+            "label": "高质模式",
+            "values": {
+              "402.inputs.value": 2
+            }
+          }
+        ]
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖(768*1376)",
+        "options": [
+          {
+            "label": "480p竖(480*864)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p竖(768*1376)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "1088p竖(1088*1920)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p竖(1440*2560)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 3.5
+            }
+          },
+          {
+            "label": "480p横(864*480)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p横(1376*768)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "1088p横(1920*1088)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p横(2560*1440)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 3.5
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 803729153365684,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_803"
+  },
+  {
+    "id": "minimax_h3_lightx2v",
+    "name": "H3首尾帧生成视频",
+    "uuid": "minimax_h3_lightx2v",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "first_frame": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "last_frame": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p竖",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 864
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 1344
+            }
+          },
+          {
+            "label": "480p横",
+            "values": {
+              "inputs.自定义宽": 864,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "inputs.自定义宽": 1344,
+              "inputs.自定义高": 768
+            }
+          },
+          {
+            "label": "480p(1:1)",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p(1:1)",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 768
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 479044338007328,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_lightx2v"
+  },
+  {
+    "id": "minimax_h3_lightx2v_v5",
+    "name": "H3多图参考生视频",
+    "uuid": "minimax_h3_lightx2v_v5",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 10
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p竖",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 864
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 1344
+            }
+          },
+          {
+            "label": "1080p竖",
+            "values": {
+              "inputs.自定义宽": 1080,
+              "inputs.自定义高": 1920
+            }
+          },
+          {
+            "label": "480p横",
+            "values": {
+              "inputs.自定义宽": 864,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "inputs.自定义宽": 1344,
+              "inputs.自定义高": 768
+            }
+          },
+          {
+            "label": "1080p横",
+            "values": {
+              "inputs.自定义宽": 1920,
+              "inputs.自定义高": 1080
+            }
+          },
+          {
+            "label": "480p(1:1)",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p(1:1)",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 768
+            }
+          },
+          {
+            "label": "1080p(1:1)",
+            "values": {
+              "inputs.自定义宽": 1080,
+              "inputs.自定义高": 1080
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 212238359716024,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_lightx2v_v5"
+  },
+  {
+    "id": "minimax_h3_image_audio_to_video_v2",
+    "name": "H3多图多音频生视频",
+    "uuid": "minimax_h3_image_audio_to_video_v2",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 10
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p竖",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 864
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 1344
+            }
+          },
+          {
+            "label": "1080p竖",
+            "values": {
+              "inputs.自定义宽": 1080,
+              "inputs.自定义高": 1920
+            }
+          },
+          {
+            "label": "480p横",
+            "values": {
+              "inputs.自定义宽": 864,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "inputs.自定义宽": 1344,
+              "inputs.自定义高": 768
+            }
+          },
+          {
+            "label": "1080p横",
+            "values": {
+              "inputs.自定义宽": 1920,
+              "inputs.自定义高": 1080
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 731242627237534,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_image_audio_to_video_v2"
+  },
+  {
+    "id": "minimax_h3_801",
+    "name": "H3九图15s(无字幕版)",
+    "uuid": "minimax_h3_801",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "mode": {
+        "required": false,
+        "type": "enum",
+        "default": "高质模式",
+        "options": [
+          {
+            "label": "高速模式",
+            "values": {
+              "706.inputs.value": 1
+            }
+          },
+          {
+            "label": "高质模式",
+            "values": {
+              "706.inputs.value": 2
+            }
+          }
+        ]
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖(768*1376)",
+        "options": [
+          {
+            "label": "480p竖(480*864)",
+            "values": {
+              "631.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "631.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p竖(768*1376)",
+            "values": {
+              "631.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "631.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "1088p竖(1088*1920)",
+            "values": {
+              "631.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "631.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p竖(1440*2560)",
+            "values": {
+              "631.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "631.inputs.megapixels": 3.5
+            }
+          },
+          {
+            "label": "480p横(864*480)",
+            "values": {
+              "631.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "631.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p横(1376*768)",
+            "values": {
+              "631.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "631.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "1088p横(1920*1088)",
+            "values": {
+              "631.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "631.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p横(2560*1440)",
+            "values": {
+              "631.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "631.inputs.megapixels": 3.5
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 803729153365684,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_801"
+  },
+  {
+    "id": "minimax_h3_zm_u08",
+    "name": "H3多图多音频生视频(高速版)",
+    "uuid": "minimax_h3_zm_u08",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p横",
+            "values": {
+              "7.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "7.inputs.megapixels": 0.4,
+              "81.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "81.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "480p竖",
+            "values": {
+              "7.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "7.inputs.megapixels": 0.4,
+              "81.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "81.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "7.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "7.inputs.megapixels": 0.98,
+              "81.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "81.inputs.megapixels": 0.98
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "7.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "7.inputs.megapixels": 0.98,
+              "81.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "81.inputs.megapixels": 0.98
+            }
+          },
+          {
+            "label": "480p(1:1)",
+            "values": {
+              "7.inputs.aspect_ratio": "1:1 (Square)",
+              "7.inputs.megapixels": 0.23,
+              "81.inputs.aspect_ratio": "1:1 (Square)",
+              "81.inputs.megapixels": 0.23
+            }
+          },
+          {
+            "label": "768p(1:1)",
+            "values": {
+              "7.inputs.aspect_ratio": "1:1 (Square)",
+              "7.inputs.megapixels": 0.4,
+              "81.inputs.aspect_ratio": "1:1 (Square)",
+              "81.inputs.megapixels": 0.56
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 806661161901022,
+        "min": 0,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_zm_u08"
+  },
+  {
+    "id": "wan2.2animate-v4-motion_retargeting",
+    "name": "动作迁移",
+    "uuid": "wan2.2animate-v4-motion_retargeting",
+    "input_rules": {
+      "ref_image": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_video": {
+        "required": true,
+        "type": "video",
+        "accept_types": [
+          "video/mp4",
+          "video/webm"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "464*832px(竖版)",
+        "options": [
+          {
+            "label": "464*832px(竖版)",
+            "values": {
+              "1001.inputs.value": 468,
+              "1002.inputs.value": 832
+            }
+          },
+          {
+            "label": "832*464px(横版)",
+            "values": {
+              "1001.inputs.value": 832,
+              "1002.inputs.value": 468
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 485581468409274,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/wan2.2animate-v4-motion_retargeting"
+  },
+  {
+    "id": "minimax_h3_zm_u22",
+    "name": "H3多图多音频生视频(短剧带货版)",
+    "uuid": "minimax_h3_zm_u22",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "prompt",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav"
+        ]
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p横",
+            "values": {
+              "290.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "290.inputs.megapixels": 0.18
+            }
+          },
+          {
+            "label": "480p竖",
+            "values": {
+              "290.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "290.inputs.megapixels": 0.18
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "290.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "290.inputs.megapixels": 0.44
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "290.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "290.inputs.megapixels": 0.44
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 836327771708943,
+        "min": 0,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_zm_u22"
+  },
+  {
+    "id": "minimax_h3_802",
+    "name": "H3九图15s(画质增强版)",
+    "uuid": "minimax_h3_802",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "mode": {
+        "required": false,
+        "type": "enum",
+        "default": "高质模式",
+        "options": [
+          {
+            "label": "高速模式",
+            "values": {
+              "402.inputs.value": 1
+            }
+          },
+          {
+            "label": "高质模式",
+            "values": {
+              "402.inputs.value": 2
+            }
+          }
+        ]
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_image_0": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖(768*1376)",
+        "options": [
+          {
+            "label": "480p竖(480*864)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p竖(768*1376)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "1088p竖(1088*1920)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p竖(1440*2560)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 3.5
+            }
+          },
+          {
+            "label": "480p横(864*480)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p横(1376*768)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "1088p横(1920*1088)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p横(2560*1440)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 3.5
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 513879206753813,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_802"
+  },
+  {
+    "id": "minimax_h3_804",
+    "name": "H3九图15s(多模式版)",
+    "uuid": "minimax_h3_804",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_image_0": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖(768*1376)",
+        "options": [
+          {
+            "label": "480p竖(480*864)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "480p横(864*480)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p竖(768*1376)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "768p横(1376*768)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "1088p竖(1088*1920)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1088p横(1920*1088)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p竖(1440*2560)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 3.5
+            }
+          },
+          {
+            "label": "1440p横(2560*1440)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 3.5
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 1022956482512850,
+        "min": 1,
+        "max": 100000000000000000
+      },
+      "style_preset": {
+        "required": false,
+        "type": "enum",
+        "default": "武打模式-真人-武戏+真实质感",
+        "options": [
+          {
+            "label": "文戏模式-真人-文戏",
+            "values": {
+              "588.inputs.value": 1
+            }
+          },
+          {
+            "label": "文戏模式-真人-文戏+真实质感",
+            "values": {
+              "588.inputs.value": 2
+            }
+          },
+          {
+            "label": "武打模式-真人-武戏",
+            "values": {
+              "588.inputs.value": 3
+            }
+          },
+          {
+            "label": "武打模式-真人-武戏+真实质感",
+            "values": {
+              "588.inputs.value": 4
+            }
+          },
+          {
+            "label": "漫剧模式-漫剧-文戏",
+            "values": {
+              "588.inputs.value": 5
+            }
+          },
+          {
+            "label": "漫剧模式-漫剧-武戏",
+            "values": {
+              "588.inputs.value": 6
+            }
+          }
+        ]
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_804"
+  },
+  {
+    "id": "minimax_h3_zm_TiTi",
+    "name": "H3全自动角色动迁替换",
+    "uuid": "minimax_h3_zm_titi",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 10,
+        "min": 5,
+        "max": 25
+      },
+      "prompt": {
+        "required": false,
+        "type": "prompt",
+        "default": " ",
+        "min_length": 1,
+        "max_length": 2048
+      },
+      "ref_image": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_video": {
+        "required": true,
+        "type": "video",
+        "accept_types": [
+          "video/mp4",
+          "video/webm"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "768p竖",
+            "values": {
+              "258.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "258.inputs.megapixels": 0.98
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "258.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "258.inputs.megapixels": 0.98
+            }
+          }
+        ]
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_zm_titi"
+  },
+  {
+    "id": "minimax_h3_805",
+    "name": "H3九图三音15s(多模式版)",
+    "uuid": "minimax_h3_805",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖(768*1376)",
+        "options": [
+          {
+            "label": "480p竖(480*864)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "480p横(864*480)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p竖(768*1376)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "768p横(1376*768)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 1
+            }
+          },
+          {
+            "label": "1088p竖(1088*1920)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1088p横(1920*1088)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p竖(1440*2560)",
+            "values": {
+              "163.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "163.inputs.megapixels": 3.5
+            }
+          },
+          {
+            "label": "1440p横(2560*1440)",
+            "values": {
+              "163.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "163.inputs.megapixels": 3.5
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 309132325113668,
+        "min": 1,
+        "max": 999999999999999
+      },
+      "style_preset": {
+        "required": false,
+        "type": "enum",
+        "default": "武打模式-真人-武戏+真实质感",
+        "options": [
+          {
+            "label": "文戏模式-真人-文戏",
+            "values": {
+              "588.inputs.value": 1
+            }
+          },
+          {
+            "label": "文戏模式-真人-文戏+真实质感",
+            "values": {
+              "588.inputs.value": 2
+            }
+          },
+          {
+            "label": "武打模式-真人-武戏",
+            "values": {
+              "588.inputs.value": 3
+            }
+          },
+          {
+            "label": "武打模式-真人-武戏+真实质感",
+            "values": {
+              "588.inputs.value": 4
+            }
+          },
+          {
+            "label": "漫剧模式-漫剧-文戏",
+            "values": {
+              "588.inputs.value": 5
+            }
+          },
+          {
+            "label": "漫剧模式-漫剧-武戏",
+            "values": {
+              "588.inputs.value": 6
+            }
+          }
+        ]
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_805"
+  },
+  {
+    "id": "minimax_h3_z0902",
+    "name": "H3六图生视频（多图一致性创作）",
+    "uuid": "minimax_h3_z0902",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖(768*1376)",
+        "options": [
+          {
+            "label": "480p竖(480*864)",
+            "values": {
+              "276.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "276.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "480p横(864*480)",
+            "values": {
+              "276.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "276.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p竖(768*1376)",
+            "values": {
+              "276.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "276.inputs.megapixels": 1.03
+            }
+          },
+          {
+            "label": "768p横(1376*768)",
+            "values": {
+              "276.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "276.inputs.megapixels": 1.03
+            }
+          },
+          {
+            "label": "1088p竖(1088*1920)",
+            "values": {
+              "276.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "276.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1088p横(1920*1088)",
+            "values": {
+              "276.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "276.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p竖(1440*2560)",
+            "values": {
+              "276.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "276.inputs.megapixels": 3.55
+            }
+          },
+          {
+            "label": "1440p横(2560*1440)",
+            "values": {
+              "276.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "276.inputs.megapixels": 3.55
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 629515677062289,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_z0902"
+  },
+  {
+    "id": "minimax_h3_image_audio_to_video",
+    "name": "H3图生视频-音频同步(自动对口型)",
+    "uuid": "minimax_h3_image_audio_to_video",
+    "input_rules": {
+      "audio_duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "ref_audio_0": {
+        "required": true,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "480p竖",
+            "values": {
+              "inputs.自定义宽": 480,
+              "inputs.自定义高": 864
+            }
+          },
+          {
+            "label": "768p竖",
+            "values": {
+              "inputs.自定义宽": 768,
+              "inputs.自定义高": 1344
+            }
+          },
+          {
+            "label": "1080p竖",
+            "values": {
+              "inputs.自定义宽": 1080,
+              "inputs.自定义高": 1920
+            }
+          },
+          {
+            "label": "480p横",
+            "values": {
+              "inputs.自定义宽": 864,
+              "inputs.自定义高": 480
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "inputs.自定义宽": 1344,
+              "inputs.自定义高": 768
+            }
+          },
+          {
+            "label": "1080p横",
+            "values": {
+              "inputs.自定义宽": 1920,
+              "inputs.自定义高": 1080
+            }
+          }
+        ]
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_image_audio_to_video"
+  },
+  {
+    "id": "minimax_h3_zm_titim",
+    "name": "H3全自动多角色动迁替换",
+    "uuid": "minimax_h3_zm_titim",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 10,
+        "min": 5,
+        "max": 25
+      },
+      "prompt": {
+        "required": false,
+        "type": "prompt",
+        "default": " ",
+        "min_length": 1,
+        "max_length": 2048
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_video": {
+        "required": true,
+        "type": "video",
+        "accept_types": [
+          "video/mp4",
+          "video/webm"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖",
+        "options": [
+          {
+            "label": "768p竖",
+            "values": {
+              "258.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "258.inputs.megapixels": 0.98
+            }
+          },
+          {
+            "label": "768p横",
+            "values": {
+              "258.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "258.inputs.megapixels": 0.98
+            }
+          }
+        ]
+      },
+      "video_subject_to_replace": {
+        "required": false,
+        "type": "string",
+        "default": "person",
+        "min_length": 1,
+        "max_length": 100
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_zm_titim"
+  },
+  {
+    "id": "minimax_h3_b99_002",
+    "name": "H3首尾帧生成视频",
+    "uuid": "minimax_h3_b99_002",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "first_frame": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "last_frame": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "736p竖",
+        "options": [
+          {
+            "label": "736p竖",
+            "values": {
+              "271.inputs.Number": 1280,
+              "272.inputs.Number": 736
+            }
+          },
+          {
+            "label": "736p横",
+            "values": {
+              "271.inputs.Number": 736,
+              "272.inputs.Number": 1280
+            }
+          },
+          {
+            "label": "736p(1:1)",
+            "values": {
+              "271.inputs.Number": 736,
+              "272.inputs.Number": 736
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 865339729647738,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_b99_002"
+  },
+  {
+    "id": "minimax_h3_z0901",
+    "name": "H3文生视频（高质量创意直出）",
+    "uuid": "minimax_h3_z0901",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖(768*1344)",
+        "options": [
+          {
+            "label": "480p竖(480*864)",
+            "values": {
+              "240.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "240.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "480p横(864*480)",
+            "values": {
+              "240.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "240.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p竖(768*1344)",
+            "values": {
+              "240.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "240.inputs.megapixels": 0.98
+            }
+          },
+          {
+            "label": "768p横(1344*768)",
+            "values": {
+              "240.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "240.inputs.megapixels": 0.98
+            }
+          },
+          {
+            "label": "1088p竖(1088*1920)",
+            "values": {
+              "240.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "240.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1088p横(1920*1088)",
+            "values": {
+              "240.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "240.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p竖(1440*2560)",
+            "values": {
+              "240.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "240.inputs.megapixels": 3.55
+            }
+          },
+          {
+            "label": "1440p横(2560*1440)",
+            "values": {
+              "240.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "240.inputs.megapixels": 3.55
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 865339729647738,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_z0901"
+  },
+  {
+    "id": "minimax_h3_z0903",
+    "name": "H3六图三音频生视频（高质量音画融合）",
+    "uuid": "minimax_h3_z0903",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_audio_0": {
+        "required": true,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_1": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_audio_2": {
+        "required": false,
+        "type": "audio",
+        "accept_types": [
+          "audio/mpeg",
+          "audio/wav",
+          "audio/flac"
+        ]
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "768p竖(768*1376)",
+        "options": [
+          {
+            "label": "480p竖(480*864)",
+            "values": {
+              "306.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "306.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "480p横(864*480)",
+            "values": {
+              "306.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "306.inputs.megapixels": 0.4
+            }
+          },
+          {
+            "label": "768p竖(768*1376)",
+            "values": {
+              "306.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "306.inputs.megapixels": 1.03
+            }
+          },
+          {
+            "label": "768p横(1376*768)",
+            "values": {
+              "306.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "306.inputs.megapixels": 1.03
+            }
+          },
+          {
+            "label": "1088p竖(1088*1920)",
+            "values": {
+              "306.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "306.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1088p横(1920*1088)",
+            "values": {
+              "306.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "306.inputs.megapixels": 2
+            }
+          },
+          {
+            "label": "1440p竖(1440*2560)",
+            "values": {
+              "306.inputs.aspect_ratio": "9:16 (Portrait Widescreen)",
+              "306.inputs.megapixels": 3.55
+            }
+          },
+          {
+            "label": "1440p横(2560*1440)",
+            "values": {
+              "306.inputs.aspect_ratio": "16:9 (Widescreen)",
+              "306.inputs.megapixels": 3.55
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 757947932117433,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_z0903"
+  },
+  {
+    "id": "minimax_h3_b99_003_12s",
+    "name": "H3多图生视频12秒",
+    "uuid": "minimax_h3_b99_003_12s",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "ref_image_0": {
+        "required": true,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_1": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_2": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_3": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_4": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_5": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_6": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_7": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "ref_image_8": {
+        "required": false,
+        "type": "image",
+        "accept_types": [
+          "image/jpeg",
+          "image/png",
+          "image/webp"
+        ]
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "736p竖",
+        "options": [
+          {
+            "label": "736p竖",
+            "values": {
+              "174.inputs.Number": 736,
+              "175.inputs.Number": 1280
+            }
+          },
+          {
+            "label": "736p横",
+            "values": {
+              "174.inputs.Number": 1280,
+              "175.inputs.Number": 736
+            }
+          },
+          {
+            "label": "736p(1:1)",
+            "values": {
+              "174.inputs.Number": 736,
+              "175.inputs.Number": 736
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 865339729647738,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_b99_003_12s"
+  },
+  {
+    "id": "minimax_h3_b99_001",
+    "name": "H3文生视频",
+    "uuid": "minimax_h3_b99_001",
+    "input_rules": {
+      "duration": {
+        "required": false,
+        "type": "integer",
+        "default": 5,
+        "min": 1,
+        "max": 15
+      },
+      "prompt": {
+        "required": true,
+        "type": "string",
+        "min_length": 1,
+        "max_length": 20000
+      },
+      "resolution": {
+        "required": false,
+        "type": "enum",
+        "default": "736p竖",
+        "options": [
+          {
+            "label": "736p竖",
+            "values": {
+              "155.inputs.Number": 736,
+              "156.inputs.Number": 1280
+            }
+          },
+          {
+            "label": "736p横",
+            "values": {
+              "155.inputs.Number": 1280,
+              "156.inputs.Number": 736
+            }
+          },
+          {
+            "label": "736p(1:1)",
+            "values": {
+              "155.inputs.Number": 736,
+              "156.inputs.Number": 736
+            }
+          }
+        ]
+      },
+      "seed": {
+        "required": false,
+        "type": "integer",
+        "default": 865339729647738,
+        "min": 1,
+        "max": 999999999999999
+      }
+    },
+    "outputType": "video",
+    "source": "https://autodl.art/api/v1/comfyui/workflows/minimax_h3_b99_001"
+  }
+]

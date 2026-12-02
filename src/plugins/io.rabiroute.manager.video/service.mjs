@@ -1,3 +1,4 @@
+import { hostedCommand, isHostedVideo, runHosted } from "./hostedVideo.mjs";
 import { commandFields, validJobView } from "./contracts.mjs";
 import fs from "node:fs/promises";
 import { checkedFs } from "./requestAccess.mjs";
@@ -105,8 +106,8 @@ export class VideoService {
       const job = record.job;
       if (this.ownsJobState && !this.catalog.states[job.status].terminal) {
         if (job.computeDeviceId && job.status === "running" && !this.catalog.states[job.computeOutcome]?.terminal) job.computeOutcome = "unknown";
-        job.status = "interrupted";
-        job.error = "服务重启，任务未自动重试。";
+        if (isHostedVideo(job.model) && !job.computeOnly && !job.computeDeviceId && job.providerJobId && job.hostedSubmitted) { job.status = "queued"; }
+        else { job.status = "interrupted"; job.error = "服务重启，任务未自动重试。"; }
         try { await this.save(job); } catch { isolate(record, "recovery_failed"); continue; }
       }
       this.jobs.set(job.id, job);
@@ -120,13 +121,14 @@ export class VideoService {
     job.updatedAt = new Date().toISOString();
     const target = path.join(this.runtime.stateRoot, ...(job.computeOnly ? ["compute"] : []), "jobs", `${job.id}.json`);
     const temporary = `${target}.${randomUUID()}.tmp`;
-    await fs.writeFile(temporary, JSON.stringify(job), { flag: "wx" });
+    const {parameters, ...receipt} = job;
+    await fs.writeFile(temporary, JSON.stringify(receipt), { flag: "wx" });
     await fs.rename(temporary, target);
     access?.assert();
     this.publish("video.changed", { jobId: job.id, status: job.status });
   }
   view(job) {
-    const { keyHash, commandHash, firstFrame, lastFrame, output, ...value } = job;
+    const { keyHash, commandHash, parameters, firstFrame, lastFrame, output, ...value } = job;
     const image = isCliImageModel(job.model) || this.catalog.models.find(row=>row.id===job.model)?.mode === "image";
     const prefix = job.computeOnly ? "/api/video/compute/jobs" : "/api/video/jobs";
     return { ...value, mediaKind: image ? "image" : "video", imageUrl: image && job.status === "succeeded" && !job.outputPurged ? `${prefix}/${job.id}/image` : undefined, hasFirstFrame: Boolean(firstFrame), hasLastFrame: Boolean(lastFrame), videoUrl: !image && job.status === "succeeded" && !job.outputPurged ? `${prefix}/${job.id}/video` : undefined };
@@ -249,7 +251,7 @@ export class VideoService {
   }
   async stop(access) {
     return this.exclusive(async () => {
-      if ([...this.jobs.values()].some(job => !isCliImageModel(job.model) && !job.computeDeviceId && !this.catalog.states[job.status].terminal)) throw new VideoError("仍有生成任务，请等待完成或取消排队任务。", 409);
+      if ([...this.jobs.values()].some(job => !isHostedVideo(job.model) && !isCliImageModel(job.model) && !job.computeDeviceId && !this.catalog.states[job.status].terminal)) throw new VideoError("仍有生成任务，请等待完成或取消排队任务。", 409);
       await this.runtime.stop(access); access?.assert();
       this.endpoint = "";
       this.online = false;
@@ -262,11 +264,12 @@ export class VideoService {
     if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{8,128}$/.test(key)) throw new VideoError("请提供 8–128 字符的 Idempotency-Key。");
     const cliImage = isCliImageModel(input?.model);
     let command;
-    try { command = cliImage ? cliImageCommand(input) : validateCommand(input, this.catalog); } catch (error) { throw new VideoError(error.message); }
+    try { command = isHostedVideo(input?.model) ? hostedCommand(input) : cliImage ? cliImageCommand(input) : validateCommand(input, this.catalog); } catch (error) { throw new VideoError(error.message); }
     const hash = value => createHash("sha256").update(value).digest("hex");
     const deviceId = options.deviceId || "";
     const keyHash = hash(`${options.computeOnly ? "compute:" : ""}${key}`), commandHash = hash(JSON.stringify(deviceId ? {...command, computeDeviceId:deviceId} : command));
     return this.exclusive(async () => {
+      if (isHostedVideo(command.model) && !(access ? access.modelServicesAllowed : options.modelServicesAllowed === true)) throw new VideoError("当前请求没有调用本机 API 模型的权限。",403);
       if (cliImage && !(access ? access.cliImageAllowed : options.cliImageAllowed === true))
         throw new VideoError("当前请求没有调用本机 CLI 生图的权限。", 403);
       const scope = options.computeOnly ? "compute" : "jobs";
@@ -280,6 +283,12 @@ export class VideoService {
       if (this.unknownKeyScopes.has(scope)) throw new VideoError("该任务目录存在无法识别幂等键的原记录，请恢复原文件后再提交；已有回执仍可查询。", 409);
       if (this.closing) throw new VideoError("视频插件正在停止。", 503);
       if ([...this.jobs.values()].filter(job => !this.catalog.states[job.status].terminal).length >= 8) throw new VideoError("生成队列已满，最多接受 8 个待完成任务。", 429);
+      if (isHostedVideo(command.model)) {
+        if (this.runtime.readOnly) throw new VideoError("只读模式下不能修改视频任务。", 423);
+        if (deviceId || options.computeOnly) throw new VideoError("AutoDL 模型仅限本机直接调用。");
+        if (!(await this.videoModels?.listModels())?.some(row => row.id === command.model.slice(4) && row.model === command.workflowId)) throw new VideoError("AutoDL 模型不可用。",409);
+        return this.enqueue({...command,keyHash,commandHash},access);
+      }
       if (cliImage) {
         if (options.computeOnly || deviceId) throw new VideoError("请在本机使用这项 CLI 生图能力。", 400);
         if (this.runtime.readOnly) throw new VideoError("只读模式下不能修改视频任务。", 423);
@@ -350,6 +359,9 @@ export class VideoService {
         return next;
       });
       if (!job) return;
+      if (isHostedVideo(job.model)) {
+        await runHosted(this,job); await this.save(job); continue;
+      }
       if (isCliImageModel(job.model)) {
         try {
           job.output = await generateCliImage(this.runtime, this.cli, job, this.controller.signal);
@@ -408,7 +420,7 @@ export class VideoService {
         // provider before accepting another job, rather than stacking unknown work.
         if (!job.computeDeviceId) { this.online = false; await this.runtime.stop(); }
         else this.remote.blocked.add(job.computeDeviceId);
-        for (const queued of this.jobs.values()) if (!isCliImageModel(queued.model) && queued.status === "queued" && (queued.computeDeviceId || "") === (job.computeDeviceId || "")) {
+        for (const queued of this.jobs.values()) if (!isHostedVideo(queued.model) && !isCliImageModel(queued.model) && queued.status === "queued" && (queued.computeDeviceId || "") === (job.computeDeviceId || "")) {
           queued.status = "interrupted";
           queued.error = "生成服务停止，任务未自动重试。";
           await this.save(queued);
@@ -482,7 +494,7 @@ export class VideoService {
     await this.serial;
     await this.runtime.stop();
     this.unsubscribeExit?.();
-    for (const job of this.jobs.values()) if (this.ownsJobState && !this.catalog.states[job.status].terminal) { job.status = "interrupted"; job.error = "插件停止，任务未自动重试。"; await this.save(job); }
+    for (const job of this.jobs.values()) if (this.ownsJobState && !(isHostedVideo(job.model) && job.providerJobId) && !this.catalog.states[job.status].terminal) { job.status = "interrupted"; job.error = "插件停止，任务未自动重试。"; await this.save(job); }
     this.online = false;
   }
 }

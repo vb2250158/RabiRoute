@@ -1,0 +1,19 @@
+<script setup lang="ts">
+import {ref,onBeforeUnmount} from 'vue';
+import catalog from '../../../../../packages/autodl-workflows/catalog.json';
+import AutoDlFields from '../../../io.rabiroute.manager.video/web/pages/AutoDlFields.vue';
+import {workflowDefaults,workflowValues,type WorkflowRules} from '../../../io.rabiroute.manager.video/web/pages/workflowParameters';
+const rules:WorkflowRules=Object.fromEntries(Object.entries(catalog.find(w=>w.id==='indextts2-v1')!.input_rules).filter((entry):entry is [string,NonNullable<typeof entry[1]>]=>entry[1]!=null));
+const values=ref(workflowDefaults(rules)),services=ref<{id:string;name:string}[]>([]),selected=ref(''),error=ref(''),busy=ref(false),audio=ref('');
+const storageKey='rabiroute.cloud-index-speech.receipt.v1', controller=new AbortController();
+type Receipt={id:string;state:'unconfirmed'|'completed'};
+const receipt=ref<Receipt|null>(null);
+function restore(){const raw=localStorage.getItem(storageKey);if(!raw){receipt.value=null;return;}const row=JSON.parse(raw);if(typeof row.id!=='string'||!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id)||!['unconfirmed','completed'].includes(row.state))throw Error('请求记录不可读，已停止提交。');receipt.value={id:row.id,state:row.state};}
+function remember(row:Receipt){localStorage.setItem(storageKey,JSON.stringify(row));receipt.value=row;}
+try{restore();}catch{error.value='无法读取请求记录，已停止提交。';}
+function startNew(){if(!busy.value&&window.confirm('新任务可能再次计费。确定放弃此页面的原请求编号吗？')){localStorage.removeItem(storageKey);receipt.value=null;error.value='';}}
+async function load(e:Event){if(!(e.target as HTMLDetailsElement).open)return;try{const r=await fetch('/api/model-services/api-models',{signal:controller.signal});if(!r.ok)throw Error();const {data}=await r.json();services.value=data.services.filter((x:{provider:string;model:string;configured:boolean})=>x.provider==='autodl-comfyui'&&x.model==='indextts2-v1'&&x.configured);if(!services.value.some(x=>x.id===selected.value))selected.value=services.value[0]?.id||'';}catch{error.value='未能读取模型服务。';}}
+async function generate(){if(busy.value||!selected.value)return;busy.value=true;error.value='';try{const parameters=workflowValues(rules,values.value);const base={model:'api:'+selected.value,workflowId:'indextts2-v1',parameters};restore();const resumeOnly=!!receipt.value;const requestId=receipt.value?.id||crypto.randomUUID();if(!resumeOnly)remember({id:requestId,state:'unconfirmed'});const response=await fetch('/api/model-services/autodl-speech',{method:'POST',signal:controller.signal,headers:{'content-type':'application/json'},body:JSON.stringify({...base,requestId,resumeOnly})});if(!response.ok)throw Error('未取得音频。保持参数不变再次查询，不会重新提交。');const blob=await response.blob();if(audio.value)URL.revokeObjectURL(audio.value);audio.value=URL.createObjectURL(blob);remember({id:requestId,state:'completed'});}catch(e){error.value=e instanceof Error?e.message:'未取得音频。';}finally{busy.value=false;}}
+onBeforeUnmount(()=>{controller.abort();if(audio.value)URL.revokeObjectURL(audio.value);});
+</script>
+<template><details @toggle="load"><summary>非本地 IndexTTS2 · 云端语音合成</summary><p>只发送填写的文本和参考音频网址，不会上传本机音频。提交可能使用 AutoDL 账户额度。</p><v-autocomplete v-model="selected" label="AutoDL 模型服务" :items="services" item-title="name" item-value="id" no-data-text="请先在模型服务中保存 AutoDL IndexTTS2 配置"/><AutoDlFields v-model="values" :rules="rules"/><v-btn :loading="busy" :disabled="!selected||busy" @click="generate">{{receipt?'用原编号查询 WAV':'提交并生成 WAV'}}</v-btn><template v-if="receipt"><p>请求编号：{{receipt.id}}。{{receipt.state==='completed'?'已取得音频。':'结果待确认。'}} 超时或刷新后，请重填原模型和参数，用原编号查询；文本和参考音频网址不会保存。</p><v-btn variant="text" :disabled="busy" @click="startNew">另开可能计费的新任务</v-btn></template><p v-if="error" role="alert">{{error}}</p><div v-if="audio"><audio :src="audio" controls/><a :href="audio" download="indextts2.wav">下载 WAV</a></div></details></template>

@@ -14,6 +14,7 @@ import {
 } from "@shared/speechControlContract";
 import SpeechParameterSlider from "../../../../../ribiwebgui/src/components/SpeechParameterSlider.vue";
 import SpeechRecordsAndSpeakers from "../components/SpeechRecordsAndSpeakers.vue";
+import CloudIndexSpeech from '../components/CloudIndexSpeech.vue';
 import SpeechHostMonitor from "../components/SpeechHostMonitor.vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
@@ -647,6 +648,7 @@ onBeforeUnmount(() => {
 
     <template v-if="serviceEnabled">
     <TrustedWebRendererHost :renderers="speechStatusRenderers" :context="speechStatusContext" />
+    <CloudIndexSpeech />
     <SpeechHostMonitor :subscriber-count="speechSubscriberRoutes.length" />
     <SpeechRecordsAndSpeakers />
     </template>

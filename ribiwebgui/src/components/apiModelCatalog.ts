@@ -1,4 +1,5 @@
-type Provider = { id: string; label: string; credentialMode?: string; modes?: { id: string; label: string; endpoint: string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
+export type AutoDlWorkflow = { id:string; name:string; uuid:string; outputType:string; input_rules:Record<string,{type:string;required?:boolean;default?:unknown;min?:number;max?:number;min_length?:number;max_length?:number;options?:{label:string}[];accept_types?:string[]}> };
+type Provider = { workflows?: AutoDlWorkflow[]; id: string; label: string; credentialMode?: string; modes?: { id: string; label: string; endpoint: string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
 export type ApiModelService = { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string };
 export type ApiModelCatalog = { services: ApiModelService[]; providers: Record<string, Provider[]> };
 

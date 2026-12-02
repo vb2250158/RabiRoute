@@ -185,6 +185,11 @@ export function createVoiceAssistantOperations(owner,run,identity){
     },
   });
   operations.push({
+    discovery:{title:'非本地 IndexTTS2 语音合成',category:{id:'model-services',title:'模型服务'},provider:'voice-assistant'},
+    contract:{operationId:'manager.model-services.autodl-speech',contractVersion:'1.0.0',method:'POST',pathTemplate:'/api/model-services/autodl-speech',transport:'http',exposure:'public',description:'Use the selected cloud IndexTTS2 workflow to synthesize WAV.',request:{path:object,query:object,headers:object,deadlineMs:125000,body:{kind:'json',maxBytes:131072,schema:{type:'object',required:['model','workflowId','requestId','parameters'],properties:{model:{type:'string',maxLength:68},workflowId:{enum:['indextts2-v1']},requestId:{type:'string',maxLength:36},resumeOnly:{type:'boolean'},parameters:object},additionalProperties:false}}},responses:{200:{mediaType:'audio/wav',binary:{minBytes:44,maxBytes:mobileTtsAudioLimit}},403:response,409:response},effects:{mode:'model-service-synthesis',description:'Submit explicitly provided text and public audio references to the selected paid service.'},recovery:{strategy:'original-request-id',description:'Reuse the same request and ID to query the original task without resubmitting.'},validators:[{id:'local-model-settings',description:'Requires trusted local access and a configured cloud model.'}]},
+    async handler(input){const headers={'cache-control':'no-store'};if(!localModelSettingsRequestAllowed(input.request))return{status:403,headers,body:{code:-1,message:'MODEL_SERVICE_ACCESS_DENIED'}};try{return await run(async()=>({status:200,headers:{...headers,'content-type':'audio/wav'},body:await owner.synthesizeAutodlSpeech(input.body,input.signal)}));}catch(e){return{status:409,headers,body:{code:-1,message:/^MODEL_SERVICE_[A-Z_]+$/.test(e?.message)?e.message:'MODEL_SERVICE_TTS_FAILED'}};}}
+  });
+  operations.push({
     discovery:{title:'使用模型服务生成语音',category:{id:'model-services',title:'模型服务'},provider:'voice-assistant'},
     contract:{operationId:'manager.model-services.synthesize',contractVersion:'1.0.0',method:'POST',pathTemplate:'/api/model-services/synthesize',exposure:'public',transport:'http',
       description:'Generate WAV from one saved speech synthesis service. The Manager owns the model configuration and credentials.',

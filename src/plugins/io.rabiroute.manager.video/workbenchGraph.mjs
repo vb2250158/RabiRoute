@@ -2,6 +2,29 @@
 export class WorkbenchValidationError extends Error {}
 const fail = message => { throw new WorkbenchValidationError(message); };
 const object = value => value && typeof value === "object" && !Array.isArray(value);
+// Validate the expanded run graph with the same command parser used by media.submit.
+export function validateHostedVideoNodes(nodes, models, parseCommand, snapshot, workflowRules) {
+  const registered = new Map(models.map(model => [`api:${model.id}`, model]));
+  for (const node of nodes) {
+    if (node.config.deviceId) fail("云端视频不能指定执行设备。");
+    const command = node.config.command, record = registered.get(command.model);
+    if (!record) fail("所选视频模型服务不可用。");
+    if (command.workflowId !== undefined && command.workflowId !== record.model) fail("所选工作流与模型配置不匹配。");
+    const target = node.config.legacyCardId || node.id;
+    for (const link of snapshot.mediaLinks ?? []) {
+      if (link.to !== target || link.parameter === undefined) continue;
+      const source = snapshot.graph.nodes.find(n => (n.config.legacyCardId || n.id) === link.from);
+      const rules = workflowRules.get(record.model);
+      if (!source || !rules || !Object.hasOwn(rules,link.parameter) || rules[link.parameter].type !== source.config.mediaKind) fail('连线素材类型与工作流字段不匹配。');
+      const url = source.config.providerUrl;
+      if (typeof url !== 'string' || !url) fail(`请为 ${link.parameter} 的来源素材指定服务商可访问的 HTTP(S) 地址。`); // URL syntax is validated once by parseCommand.
+      command.parameters = {...command.parameters,[link.parameter]:url};
+    }
+    const normalized = parseCommand(command);
+    if (normalized.workflowId !== undefined && normalized.workflowId !== record.model) fail('所选工作流与模型配置不匹配。');
+    node.config.command = normalized;
+  }
+}
 export function relativeMaterialPath(value) {
   if (typeof value !== "string" || !value || value.includes("\\") || value.includes(":") || value.startsWith("/")
     || value.split("/").some(part => !part || part === "." || part === "..") || /[\x00-\x1f]/.test(value)) fail("材料路径必须是画布内的相对路径。");
@@ -116,12 +139,24 @@ function validateMediaLinks(value) {
   for (const node of value.graph.nodes) {
     if (node.kind === "agent" && !node.config.legacyCardId) cards.set(node.id, node.config.textOutput === true ? "text" : "agent");
   }
+  const byCard = new Map(value.graph.nodes.map(n => [n.config.legacyCardId || n.id, n]));
+  const occupied = new Map();
+  for (const link of value.mediaLinks) {
+    if (!object(link) || link.parameter === undefined) continue;
+    const src = byCard.get(link.from), target = byCard.get(link.to);
+    if (src?.kind !== 'asset' || !['image','audio','video'].includes(src.config.mediaKind) || target?.kind !== 'generate' || !target.config.command?.model?.startsWith?.('api:') || !/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(link.parameter) || ['constructor','prototype','__proto__'].includes(link.parameter)) fail('云端媒体连线需要有效素材和工作流字段。');
+    const used = occupied.get(link.to) ?? new Set();
+    const direct = target.config.command.parameters?.[link.parameter];
+    if (used.has(link.parameter) || (direct !== undefined && direct !== '')) fail(`字段 ${link.parameter} 不能重复填写或连接，请清空手填值或解除连线。`);
+    used.add(link.parameter); occupied.set(link.to,used);
+    cards.set(link.from, src.config.mediaKind); cards.set(link.to, 'generate');
+  }
   const dependencies = new Map([...cards.keys()].map(id => [id, new Set()]));
   for (const link of value.mediaLinks) {
     const mediaToText = object(link) && ["image","video","audio"].includes(cards.get(link.from)) && cards.get(link.to) === "text";
-    if (!object(link) || (!mediaToText && cards.get(link.from) !== "text") || link.from === link.to || !cards.has(link.to)) fail("内容连线需要有效的素材来源和目标。");
+    if (!object(link) || (link.parameter === undefined && !mediaToText && cards.get(link.from) !== "text") || link.from === link.to || !cards.has(link.to)) fail("内容连线需要有效的素材来源和目标。");
     const inputs = dependencies.get(link.to);
-    if (inputs.has(link.from)) fail("已经连接了这份内容。");
+    if (link.parameter === undefined && inputs.has(link.from)) fail("已经连接了这份内容。");
     inputs.add(link.from);
   }
   while (dependencies.size) {

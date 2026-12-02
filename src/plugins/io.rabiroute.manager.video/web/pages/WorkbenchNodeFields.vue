@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { configFields, configValue, changeConfig, type ConfigField } from "./workbenchEditor";
+import AutoDlFields from './AutoDlFields.vue';
+import { workflowDefaults } from './workflowParameters';
+import { type CloudOption, autodlCommand } from './autodlVideo';
 const props=defineProps<{kind:string;modelValue:Record<string,any>;fields?:ConfigField[];exclude?:string[];
-  generationModels?: {id:string;label:string;provider?:string}[]}>();
+  generationModels?: {id:string;label:string;provider?:string;workflow?:CloudOption["workflow"]}[]}>();
 const emit=defineEmits<{"update:modelValue":[value:Record<string,any>]}>();
+const cloudOption=computed(()=>props.generationModels?.find(o=>o.id===props.modelValue.command?.model && o.workflow) as CloudOption|undefined);
 const fields = computed(() => (props.fields ?? configFields[props.kind] ?? []).filter(field => {
   // Fields already rendered by the type-specific main area are not repeated here.
   if (props.exclude?.includes(field.path)) return false;
+  if (props.kind === 'generate' && props.modelValue.command?.model?.startsWith('api:')) return field.path==='command.model';
   if (props.kind === "generate" && String(props.modelValue.command?.model || "").startsWith("cli:") &&
       ["command.frames", "command.seed", "deviceId"].includes(field.path)) return false;
   // The Agent picker owns the target once a CLI or an exact session is bound; a session still needs its source task.
@@ -22,6 +27,15 @@ function updateParameter(param:Record<string,any>,value:string|boolean){if(param
 function resetParameter(name:string){const values={...(props.modelValue.parameterValues||{})};delete values[name];emit('update:modelValue',{...props.modelValue,parameterValues:values});}
 function selectGenerationModel(field: ConfigField, model: string | null) {
   const config = changeConfig(props.modelValue, field, model || "");
+  if (model?.startsWith('api:')) {
+    const option=props.generationModels?.find(o=>o.id===model && o.workflow) as CloudOption|undefined;
+    if(!option)return;
+    config.command = autodlCommand(option,workflowDefaults(option.workflow.input_rules),false);
+    delete config.deviceId;
+  } else if (props.modelValue.command?.model?.startsWith('api:')) {
+    delete config.command.parameters; delete config.command.workflowId; delete config.command.duration;
+    delete config.command.resolution;
+  }
   if (model?.startsWith("cli:")) {
     const { model: selected, prompt, width, height } = config.command;
     config.command = { model: selected, prompt, width, height };
@@ -43,6 +57,7 @@ function selectGenerationModel(field: ConfigField, model: string | null) {
         <input v-else :type="field.type==='number'?'number':'text'" :value="configValue(modelValue,field.path)??''" @input="emit('update:modelValue',changeConfig(props.modelValue,field,($event.target as HTMLInputElement).value))"/>
       </template>
     </label>
+    <AutoDlFields v-if="cloudOption" :rules="cloudOption.workflow.input_rules" :model-value="modelValue.command.parameters || {}" @update:model-value="v => cloudOption && emit('update:modelValue',{...modelValue, command:autodlCommand(cloudOption,v,false)})" />
     <fieldset v-if="parameters.length"><legend>工作流参数</legend><label v-for="param in parameters" :key="param.name">{{param.label||param.name}}<small v-if="param.kind==='check'&&!modelValue.checkParameterSink">检查阈值由工具配置管理</small><input v-if="param.type==='flag'" type="checkbox" :checked="parameter(param)===true" :disabled="param.kind==='check'&&!modelValue.checkParameterSink" @change="updateParameter(param,($event.target as HTMLInputElement).checked)"/><select v-else-if="Array.isArray(param.options)" :value="parameter(param)" :disabled="param.kind==='check'&&!modelValue.checkParameterSink" @change="updateParameter(param,($event.target as HTMLSelectElement).value)"><option v-for="option in param.options" :key="String(option)" :value="option">{{option}}</option></select><input v-else :type="param.type==='number'?'number':'text'" :min="param.min" :max="param.max" :value="parameter(param)??''" :disabled="param.kind==='check'&&!modelValue.checkParameterSink" @input="updateParameter(param,($event.target as HTMLInputElement).value)"/><button v-if="Object.hasOwn(modelValue.parameterValues||{},param.name)" class="reset-param" @click="resetParameter(param.name)">恢复默认</button></label></fieldset>
   </div>
 </template>

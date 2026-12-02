@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.voice-assistant",
-  "version": "1.1.50",
+  "version": "1.1.51",
   "displayName": "语音助手",
   "description": "Rabi PC 内置模型、人格与工具的实时语音助手",
   "icon": "mdi-microphone-message",
@@ -18,6 +18,7 @@
   "provides": [
     "manager.voice-assistant@1",
     "manager.model-services.text@1",
+    "manager.model-services.video@1",
     "agent.adapter.voice-assistant@1"
   ],
   "requires": [

@@ -18,7 +18,7 @@ export async function openSettingsStore(directory, { protect = value => transfor
     settings = initialAssistantSettings({overrides:document.settings}); encrypted = document.encrypted;
     if (document.modelServices !== undefined) {
       if (!document.modelServices || typeof document.modelServices !== 'object' || Array.isArray(document.modelServices)) throw Error('MODEL_SERVICE_STORE_INVALID');
-      services = Object.fromEntries(Object.entries(document.modelServices).map(([id, row]) => [id, validateModelService(row, id)]));
+      services = Object.fromEntries(Object.entries(document.modelServices).map(([id, row]) => [id, validateModelService(row?.kind === 'video' && row.provider === 'autodl-comfyui' && row.model === 'indextts2-v1' ? {...row,kind:'tts'} : row, id)]));
     }
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   const enqueue = action => { const operation = serial.then(action); serial = operation.catch(() => {}); return operation; };

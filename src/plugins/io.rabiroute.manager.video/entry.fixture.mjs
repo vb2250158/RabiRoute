@@ -18,12 +18,15 @@ export async function prepareVideoEntryFixture(t, { rootDir, runtimeFor, onOpera
     await fs.rm(directory, { recursive: true, force: true });
   });
   const source = fileURLToPath(new URL(".", import.meta.url));
+  await fs.mkdir(path.join(directory, 'src'));
+
   for (const item of await fs.readdir(source, { withFileTypes: true })) {
     if (!item.isFile() || item.name.endsWith(".test.mjs") || item.name.endsWith(".fixture.mjs")) continue;
     await fs.copyFile(path.join(source, item.name), path.join(directory, item.name));
   }
-  const { bundleMessageEndpointRuntime } = await import(pathToFileURL(path.join(applicationRoot, "scripts/build-message-endpoint-runtime.mjs")).href);
+  const { bundleMessageEndpointRuntime,bundleMessageEndpointWorker } = await import(pathToFileURL(path.join(applicationRoot, "scripts/build-message-endpoint-runtime.mjs")).href);
   const specification = JSON.parse(await fs.readFile(path.join(source, "manager-runtime.build.json"), "utf8"));
+  for (const worker of specification.workers ?? []) await bundleMessageEndpointWorker(applicationRoot,worker,path.join(directory,worker.target));
   await bundleMessageEndpointRuntime(applicationRoot, specification, path.join(directory, "manager-runtime.actual.mjs"));
   // Like observePackagedAgentRuntimeFixture, instrument only this private package.
   // Original owned factories still construct each runtime and operation definition.

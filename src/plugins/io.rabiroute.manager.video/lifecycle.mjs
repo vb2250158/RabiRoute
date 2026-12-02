@@ -10,7 +10,7 @@ import { RemoteVideoCompute } from "./remoteCompute.mjs";
 import { createVideoApiEvents, createVideoOperationsOwner } from "./apiOwner.mjs";
 
 /** Candidate state is read-only; shared recovery and component preparation belong to the published activation. */
-export function createVideoPluginLifecycle({ identity, signal, http, host, api, runtime, catalog, modelServices }) {
+export function createVideoPluginLifecycle({ identity, signal, http, host, api, runtime, catalog, modelServices, videoModels }) {
   const events = createVideoApiEvents(catalog), registrations = [];
   let service, models, assets, computeAssets, runs, prepared = false, published = false, ready = false;
   let retiring = false, closeFlight, startup;
@@ -58,6 +58,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
       try {
         assertPreparing();
         service = new VideoService(runtime, catalog, publish);
+        service.videoModels = videoModels;
         await prepare(() => service.initialize({ recover: false }));
         assets = new VideoAssets(runtime); service.assets = assets;
         computeAssets = new VideoAssets({ ...runtime, stateRoot: path.join(runtime.stateRoot, "compute"), inspectAsset: (id, kind, access) => runtime.inspectAsset(id, kind, access, true) });
@@ -102,6 +103,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
             await fs.copyFile(new URL("./inspect-media.py", import.meta.url), path.join(runtime.componentRoot, "inspect-media.py")); assertCurrent();
           }
           ready = true;
+          if (!runtime.readOnly) service.pump();
           if (!runtime.readOnly) runs.cli.start?.();
         })();
       },

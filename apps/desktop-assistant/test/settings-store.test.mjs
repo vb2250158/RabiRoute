@@ -5,6 +5,21 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openSettingsStore } from '../src/settings-store.mjs';
+import {serviceSettings} from '../src/model-services.mjs';
+
+test('AutoDL workflow cards partition by media, preserve legacy ID and encrypted token',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'autodl-card-'));t.after(()=>rm(directory,{recursive:true,force:true}));
+  const file=join(directory,'settings.json'),id='saved-fixture',provider='autodl-comfyui';
+  const old={id,kind:'video',name:'fixture',model:'indextts2-v1',provider,endpoint:'https://autodl.art'};
+  const doc={version:1,settings:{},modelServices:{[id]:old},encrypted:{['model-service:'+id]:'old-cipher'}};
+  await writeFile(file,JSON.stringify(doc));const {modelServices:s}=await openSettingsStore(directory,{protect:key=>'enc:'+key,unprotect:key=>key});
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')),doc);assert.equal(s.describe(id).kind,'tts');assert.equal(await s.resolve(id),'old-cipher');
+  const definitions=s.definitions(),video=definitions.video.find(p=>p.id===provider).workflows,audio=definitions.tts.find(p=>p.id===provider).workflows;
+  assert.equal(video.length,27);assert.ok(video.every(x=>x.outputType==='video'));assert.deepEqual(audio.map(x=>x.id),['indextts2-v1']);
+  assert.throws(()=>serviceSettings(s.get(id,'tts')),/WORKFLOW_REQUIRED/);await s.save({...old,kind:'tts'});assert.deepEqual(JSON.parse(await readFile(file,'utf8')).encrypted,doc.encrypted);
+  for(const [kind,model] of [['video',video[0].id],['tts',audio[0].id]]){const card=await s.save({kind,provider,model,name:'new',apiKey:'fixture'});assert.ok(card.configured);assert.equal(await s.resolve(card.id),'enc:fixture');}
+  await assert.rejects(s.save({...old,id:undefined}),/WORKFLOW_INVALID/);
+});
 
 test('legacy model hotwords become one dictionary across provider changes and reloads', async () => {
   const directory = await mkdtemp(join(tmpdir(),'assistant-dictionary-fixture-'));

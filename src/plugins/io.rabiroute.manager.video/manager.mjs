@@ -13,7 +13,7 @@ export const activate = definePlugin({ async activate(context) {
   context.lifecycle.signal.throwIfAborted();
   const modelServices = context.services.optional("manager.model-services.text@1");
   const runtime = host.createRuntime(context.identity);
-  const lifecycle = createVideoPluginLifecycle({ identity: context.identity, signal: context.lifecycle.signal, http, host, api, runtime, catalog, modelServices });
+  const lifecycle = createVideoPluginLifecycle({ identity: context.identity, signal: context.lifecycle.signal, http, host, api, runtime, catalog, modelServices, videoModels: context.services.optional("manager.model-services.video@1") });
   context.effects.adopt(lifecycle.publication.retire, "prepared video native owner");
   context.services.provide("manager.video@1", Object.freeze({ instanceId: context.identity.instanceId }));
   const common = { label: { fallback: "工作台" }, routeId: "global.video", hosts: ["web"], order: 51 };

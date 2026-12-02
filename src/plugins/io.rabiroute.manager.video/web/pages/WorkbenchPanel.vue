@@ -7,6 +7,7 @@ import { readWorkbenchChatModels, agentSelectionFromConfig, applyAgentSelection 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import WorkbenchRunPanel from "./WorkbenchRunPanel.vue";
+import WorkbenchMediaBindings from './WorkbenchMediaBindings.vue';
 import WorkbenchNodeFields from "./WorkbenchNodeFields.vue";
 import WorkbenchCanvasList from "./WorkbenchCanvasList.vue";
 import { connectGraph, stageLayout, initialFlowNodeConfig, mergePage, rebaseWorkflowInputs, type CanvasCover, type CanvasPreview, type CanvasSummary, type FlowNode, type TextPreview, type Point, type WorkbenchCanvas, type WorkbenchDefinition } from "./workbenchEditor";
@@ -487,6 +488,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
               <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields?.filter(field=>mainFieldPaths.includes(field.path))" :model-value="parsedNode.config"
                 :generation-models="generationModels" @update:model-value="updateConfig"/>
             </template>
+            <WorkbenchMediaBindings v-if="parsedNode" :node="{...activeNode,config:parsedNode.config}" :nodes="value.graph.nodes" :links="value.mediaLinks ?? []" @config="updateConfig" @links="links=>{if(value){value.mediaLinks=links;dirty=true}}"/>
             <WorkbenchRunPanel v-if="parsedNode && ['command','canvas','generate'].includes(activeNode.kind)" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id" :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false" :save-before-run="saveBeforeRun" run-label="运行节点"/>
             <p v-if="!parsedNode" class="muted">高级 JSON 无效，修正后可使用表单。</p>
           </section>

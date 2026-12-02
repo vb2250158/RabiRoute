@@ -4,8 +4,11 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
+import { AUTODL_WORKFLOWS } from './src/autodlWorkflow.mjs';
+const hostedRules = new Map(AUTODL_WORKFLOWS.map(row => [row.id,row.input_rules]));
+import { isHostedVideo, hostedCommand } from "./hostedVideo.mjs";
 import { VideoError, isCliImageModel } from "./service.mjs";
-import { validateCanvas, expandVariables,resolveTemplates,resolveLinkedText } from "./workbenchGraph.mjs";
+import { validateCanvas, validateHostedVideoNodes, expandVariables,resolveTemplates,resolveLinkedText } from "./workbenchGraph.mjs";
 import { fingerprint, inspectRequirements, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
 import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
@@ -233,6 +236,17 @@ export class WorkbenchRuns {
           node.config.manualContent = true;
       }
       const modelServicesAllowed = access?.modelServicesAllowed === true || inheritedModelAccess;
+      const hostedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id) && node.enabled !== false && node.kind === "generate" && isHostedVideo(node.config.command?.model));
+      if (hostedNodes.length) {
+        if (!modelServicesAllowed) throw new VideoError("当前请求没有调用云端视频模型的权限。", 403);
+        const models = await this.media.videoModels?.listModels();
+        if (!models) throw new VideoError("视频模型服务暂不可用。", 503);
+        try { validateHostedVideoNodes(hostedNodes, models, hostedCommand, snapshot, hostedRules);
+          // The immutable run snapshot contains materialized inputs, not both a binding and its value.
+          const resolvedTargets = new Set(hostedNodes.map(n => n.config.legacyCardId || n.id));
+          if (snapshot.mediaLinks) snapshot.mediaLinks = snapshot.mediaLinks.filter(l => l.parameter === undefined || !resolvedTargets.has(l.to)); }
+        catch (error) { throw new VideoError(error.message, 400); }
+      }
       const modelNodes = agents.filter(node => node.config.apiModelId);
       if (modelNodes.length && !modelServicesAllowed) throw new VideoError("当前请求没有调用本机 API 模型的权限。", 403);
       if (modelNodes.length && !this.modelServices) throw new VideoError("模型服务暂不可用。", 503);
@@ -436,7 +450,7 @@ export class WorkbenchRuns {
               if (run.cancelRequested || this.closing) {
                 attempt.state = "cancelled"; delete attempt.mediaRequestStarted; delete attempt.uncertain; delete attempt.reason; continue;
               }
-              try{const submitted=await this.media.submit(node.config.command,attempt.id,undefined,{deviceId:node.config.deviceId||"",...(run.cliImageAllowed ? {cliImageAllowed:true} : {})});attempt.jobId=submitted.id;}
+              try{const submitted=await this.media.submit(node.config.command,attempt.id,undefined,{deviceId:node.config.deviceId||"",...(run.cliImageAllowed ? {cliImageAllowed:true} : {}),...(isHostedVideo(node.config.command.model) && run.modelServicesAllowed === true ? {modelServicesAllowed:true} : {})});attempt.jobId=submitted.id;}
               catch(error){
                 const original=this.media.submissionReceipt?.(attempt.id);
                 if(original)attempt.jobId=original.id;
