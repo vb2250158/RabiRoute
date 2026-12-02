@@ -464,8 +464,12 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
             await fs.mkdir(runDirectory, { recursive: true });
             if (!(await fs.lstat(runDirectory)).isDirectory()) throw fault(409, "SHORTCUT_STORAGE_INVALID", "Shortcut runs are not a regular directory.");
             const controller = new AbortController();
+            const provider = input.request.headers["x-rabiroute-agent-type"];
+            const initiatedBy: ShortcutExecution["initiatedBy"] = typeof provider === "string" && provider
+              ? { kind: "agent", provider }
+              : { kind: command!.webSessionToken ? "web" : "api" };
             const execution: ShortcutExecution = { executionId, roleId, shortcutId, revision: item.revision, target: command!.target,
-              intent: item.title, state: "running", startedAt: Date.now(), steps: [] };
+              intent: item.title, initiatedBy, state: "running", startedAt: Date.now(), steps: [] };
             await atomicRoleJson(receipt, { fingerprint, execution }, check);
             active.set(key, controller);
             return { controller, execution, program: item.executable, resources: item.resources ?? [] };

@@ -27,6 +27,7 @@ export type ShortcutExecution = {
   revision: string;
   intent: string;
   target: ShortcutTarget;
+  initiatedBy?: { kind: "web" | "agent" | "api"; provider?: string };
   state: Exclude<StepState, "skipped">;
   startedAt: number;
   endedAt?: number;

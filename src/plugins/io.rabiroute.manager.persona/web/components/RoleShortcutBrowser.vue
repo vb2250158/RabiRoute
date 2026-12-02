@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onScopeDispose, ref } from "vue";
+import { computed, onMounted, onScopeDispose, ref, watch } from "vue";
 import { usePersonaService } from "../persona/personaServiceClient";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import ShortcutStepEditor from './ShortcutStepEditor.vue';
@@ -15,15 +15,20 @@ type Shortcut = Labels & {
 type Catalog = { total: number; items: Shortcut[]; warnings: { id: string; code: string }[] };
 type Target = { key: string; name: string; online: boolean; target: Record<string, unknown> };
 type Run = { executionId: string; state: string; startedAt: number; completionConfirmed?: boolean; error?: string;
-  steps: { id: string; label?: string; action: string; state: string; startedAt: number; error?: string }[] };
+  target: Target["target"]; initiatedBy?: { kind: "web" | "agent" | "api"; provider?: string };
+  steps: { id: string; label?: string; action: string; state: string; startedAt: number; error?: string; detail?: { state?: string } }[] };
 const props = defineProps<{ roleId: string; english: boolean }>();
 const message = (zh: string, en: string) => props.english ? en : zh;
 const query = ref(""), catalog = ref<Catalog>();
 const loading = ref(false), unavailable = ref(false), saveError = ref("");
 const editing = ref<Shortcut>(), saving = ref(false), draft = ref({ id: "", title: "", description: "", successCondition: "", game: "", app: "",
   devices: [] as string[], tags: [] as string[], folder: "", program: "" });
-const runItem = ref<Shortcut>(), targets = ref<Target[]>([]), selectedTarget = ref<string>(), running = ref(false), runError = ref("");
+const runItem = ref<Shortcut>(), targets = ref<Target[]>([]), selectedTarget = ref<string>(), submitting = ref(false), runError = ref("");
 const execution = ref<Run>(), attempt = ref<{ id: string; item: Shortcut }>();
+const historyOnly = ref(false), stopping = ref(false);
+const activeRun = computed(() => execution.value?.executionId === attempt.value?.id && execution.value
+  ? execution.value.state === "running" : submitting.value);
+const onlineTargets = computed(() => targets.value.filter(target => target.online));
 const recentRuns = ref<Run[]>([]);
 const runLifetime = new AbortController();
 const resourceFiles = ref<File[]>([]);
@@ -40,6 +45,14 @@ const filtered = computed(() => {
 const folders = computed(() => [...new Set(catalog.value?.items.flatMap(item => item.folder?.length ? [item.folder.join(" / ")] : []) ?? [])]);
 const runLabel = (state: string) => ({ running: message("执行中", "Running"), succeeded: message("成功", "Succeeded"), failed: message("失败", "Failed"),
   cancelled: message("已取消", "Cancelled"), skipped: message("已跳过", "Skipped"), uncertain: message("结果待确认", "Result unconfirmed") })[state] ?? state;
+const observationLabel = (state = "") => ({ matched: message("已匹配", "Matched"), "not-matched": message("未匹配", "No match"),
+  ambiguous: message("找到多个匹配", "Multiple matches"), recognized: message("已识别", "Recognized") })[state] ?? "";
+const originLabel = (origin?: Run["initiatedBy"]) => origin?.kind === "agent" ? ["Agent", origin.provider].filter(Boolean).join(" · ")
+  : origin?.kind === "web" ? message("网页", "Web") : origin?.kind === "api" ? "API" : "";
+function targetLabel(target: Run["target"]) {
+  return targets.value.find(item => Object.entries(target).every(([key, value]) => item.target[key] === value))?.name
+    ?? String(target.instanceId ?? target.deviceId ?? target.surfaceId ?? target.bridgeId ?? target.kind);
+}
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
@@ -117,8 +130,12 @@ async function saveShortcut() {
 
 const itemRuns = (item: Shortcut) => `${path()}/${encodeURIComponent(item.id)}/runs`;
 
-async function prepareRun(item: Shortcut) {
-  if (running.value) return;
+async function openRunDialog(item: Shortcut, run: boolean) {
+  if (activeRun.value) {
+    if (attempt.value?.item.id === item.id) runItem.value = item;
+    return;
+  }
+  historyOnly.value = !run;
   runItem.value = item;
   attempt.value = undefined;
   execution.value = undefined;
@@ -131,45 +148,72 @@ async function prepareRun(item: Shortcut) {
   try {
     const response = await request<{ targets: Omit<Target, "key">[] }>("/api/device-control/targets", { signal: runLifetime.signal });
     if (runItem.value?.id !== item.id) return;
-    targets.value = response.targets.filter(target => target.online).map(target => ({ ...target, key: JSON.stringify(target.target) }));
-    const named = targets.value.filter(target => item.devices?.includes(target.name));
-    const available = named.length ? named : targets.value;
+    targets.value = response.targets.map(target => ({ ...target, key: JSON.stringify(target.target) }));
+    if (!run) return;
+    const named = onlineTargets.value.filter(target => item.devices?.includes(target.name));
+    const available = named.length ? named : onlineTargets.value;
     if (available.length === 1) { selectedTarget.value = available[0].key; await startRun(); }
   } catch (reason) {
     if (!runLifetime.signal.aborted) runError.value = reason instanceof Error ? reason.message : String(reason);
   }
 }
 
+function showRun(result: Run) {
+  if (attempt.value?.id !== result.executionId) return;
+  if (result.state === "running" && execution.value?.executionId === result.executionId && execution.value.state !== "running") return;
+  execution.value = result;
+}
+
 async function readRun(current = attempt.value) {
   if (!current) return;
-  const result = await request<Run>(`${itemRuns(current.item)}/${current.id}`, { signal: runLifetime.signal });
-  if (attempt.value?.id === current.id) execution.value = result;
+  showRun(await request<Run>(`${itemRuns(current.item)}/${current.id}`, { signal: runLifetime.signal }));
+}
+
+watch([activeRun, () => attempt.value?.id], ([active], _, onCleanup) => {
+  if (!active) return;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout>;
+  const poll = async () => {
+    await readRun().catch(() => {}); // The POST can still be claiming the receipt.
+    if (!stopped) timer = setTimeout(poll, 600);
+  };
+  timer = setTimeout(poll, 600);
+  onCleanup(() => { stopped = true; clearTimeout(timer); });
+});
+
+function showRecent(run: Run) {
+  if (!runItem.value || activeRun.value) return;
+  runError.value = "";
+  attempt.value = { id: run.executionId, item: runItem.value };
+  execution.value = run;
 }
 
 async function startRun() {
-  const item = runItem.value, target = targets.value.find(value => value.key === selectedTarget.value);
-  if (!item || !target || running.value || attempt.value) return;
+  const item = runItem.value, target = onlineTargets.value.find(value => value.key === selectedTarget.value);
+  if (!item || !target || activeRun.value || attempt.value) return;
   const id = browserUuid();
   attempt.value = { id, item };
-  running.value = true;
+  submitting.value = true;
   runError.value = "";
   try {
-    execution.value = await request<Run>(itemRuns(item), { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target: target.target, executionId: id, revision: item.revision, webSessionToken: browserUuid() }), signal: runLifetime.signal });
+    showRun(await request<Run>(itemRuns(item), { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target: target.target, executionId: id, revision: item.revision, webSessionToken: browserUuid() }), signal: runLifetime.signal }));
   } catch (reason) {
     if (!runLifetime.signal.aborted) {
       runError.value = reason instanceof Error ? reason.message : String(reason);
       await readRun().catch(() => {});
     }
-  } finally { running.value = false; }
+  } finally { submitting.value = false; }
 }
 
 async function stopRun() {
-  if (!attempt.value) return;
+  if (!attempt.value || stopping.value) return;
+  stopping.value = true;
   try {
     await request(`${itemRuns(attempt.value.item)}/${attempt.value.id}/stop`, { method: "POST", signal: runLifetime.signal });
     await readRun();
   } catch (reason) { runError.value = reason instanceof Error ? reason.message : String(reason); }
+  finally { stopping.value = false; }
 }
 
 async function refreshRun() {
@@ -210,7 +254,8 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.a
               <ol v-if="item.executable" class="ps-5 mb-3"><li v-for="step in item.executable.steps" :key="step.id">{{ step.label || step.action || step.kind }}</li></ol>
               <ol v-else class="ps-5 mb-3"><li v-for="(step, index) in item.steps" :key="index">{{ step }}</li></ol>
               <p><strong>{{ message("完成条件", "Success condition") }}</strong> {{ item.successCondition }}</p>
-              <v-btn v-if="item.executable" color="primary" variant="tonal" prepend-icon="mdi-play" :disabled="running" @click="prepareRun(item)">{{ message("执行", "Run") }}</v-btn>
+              <v-btn v-if="item.executable" color="primary" variant="tonal" prepend-icon="mdi-play" :disabled="activeRun" @click="openRunDialog(item, true)">{{ message("执行", "Run") }}</v-btn>
+              <v-btn variant="text" size="small" prepend-icon="mdi-history" @click="openRunDialog(item, false)">{{ message("执行记录", "Run history") }}</v-btn>
               <v-btn variant="text" size="small" prepend-icon="mdi-pencil-outline" @click="edit(item)">{{ message("编辑", "Edit") }}</v-btn>
             </v-expansion-panel-text>
           </v-expansion-panel>
@@ -246,36 +291,39 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.a
       </v-card-actions>
     </v-card>
   </v-dialog>
-  <v-dialog :model-value="!!runItem" :persistent="running" max-width="680" scrollable @update:model-value="value => { if (!value) runItem = undefined }">
+  <v-dialog :model-value="!!runItem" max-width="680" scrollable @update:model-value="value => { if (!value) runItem = undefined }">
     <v-card v-if="runItem">
       <v-card-title>{{ runItem.title }}</v-card-title>
       <v-card-text>
-        <v-autocomplete v-if="!attempt" v-model="selectedTarget" :items="targets" item-title="name" item-value="key" :label="message('选择设备', 'Choose device')" />
-        <v-progress-linear v-if="running" indeterminate />
+        <v-autocomplete v-if="!attempt && !historyOnly" v-model="selectedTarget" :items="onlineTargets" item-title="name" item-value="key" :label="message('选择设备', 'Choose device')" />
+        <v-progress-linear v-if="activeRun" indeterminate />
         <v-alert v-if="runError || execution?.error" type="warning" variant="tonal" class="my-3">{{ runError || execution?.error }}</v-alert>
         <div v-if="execution" aria-live="polite">
           <strong>{{ runLabel(execution.state) }}</strong>
+          <p class="text-caption">{{ [originLabel(execution.initiatedBy), targetLabel(execution.target)].filter(Boolean).join(" · ") }}</p>
           <ol class="ps-5 mt-2">
             <li v-for="step in execution.steps" :key="step.id">
               {{ ((step.startedAt - execution.startedAt) / 1000).toFixed(3) }}s · {{ step.label || step.action }} · {{ runLabel(step.state) }}
+              <span v-if="observationLabel(step.detail?.state)"> · {{ observationLabel(step.detail?.state) }}</span>
               <span v-if="step.error"> · {{ step.error }}</span>
             </li>
           </ol>
         </div>
         <p v-if="attempt" class="text-caption mt-3">{{ message('执行编号', 'Execution ID') }} {{ attempt.id }}</p>
-        <details v-if="recentRuns.length" class="mt-3">
+        <p v-if="historyOnly && !recentRuns.length" class="text-medium-emphasis">{{ message("暂无执行记录", "No runs yet") }}</p>
+        <details v-if="recentRuns.length" :open="historyOnly" class="mt-3">
           <summary>{{ message('最近结果', 'Recent runs') }}</summary>
           <ol class="ps-5"><li v-for="run in recentRuns" :key="run.executionId">
-            <v-btn variant="text" size="small" @click="execution = run">{{ new Date(run.startedAt).toLocaleString() }} · {{ runLabel(run.state) }}</v-btn>
+            <v-btn variant="text" size="small" :disabled="activeRun" @click="showRecent(run)">{{ [new Date(run.startedAt).toLocaleString(), runLabel(run.state), originLabel(run.initiatedBy)].filter(Boolean).join(" · ") }}</v-btn>
           </li></ol>
         </details>
       </v-card-text>
       <v-card-actions>
         <v-spacer />
-        <v-btn v-if="!attempt" color="primary" :disabled="!selectedTarget" @click="startRun">{{ message("执行", "Run") }}</v-btn>
-        <v-btn v-if="running" @click="stopRun">{{ message("停止", "Stop") }}</v-btn>
+        <v-btn v-if="!attempt && !historyOnly" color="primary" :disabled="!selectedTarget" @click="startRun">{{ message("执行", "Run") }}</v-btn>
+        <v-btn v-if="activeRun" :loading="stopping" @click="stopRun">{{ message("停止", "Stop") }}</v-btn>
         <v-btn v-else-if="attempt && runError" @click="refreshRun">{{ message("回查结果", "Check result") }}</v-btn>
-        <v-btn :disabled="running" @click="runItem = undefined">{{ message("关闭", "Close") }}</v-btn>
+        <v-btn @click="runItem = undefined">{{ message("关闭", "Close") }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>
