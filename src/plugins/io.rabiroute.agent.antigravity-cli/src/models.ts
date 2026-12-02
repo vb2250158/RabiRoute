@@ -5,6 +5,8 @@ import { cliDownload, cliExecutable } from "./acp.js";
 import { acpProcessEnvironment } from "./windowsProxy.js";
 
 const exec = promisify(execFile);
+export const antigravityCatalogInfo = { id: "antigravityCli", label: "Antigravity CLI", installUrl: cliDownload, imageModels: [] };
+export const antigravityModelIdPattern = "^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$";
 
 export function parseAntigravityModels(stdout: string) {
   const models = new Map<string, { id: string; label: string }>();
@@ -19,16 +21,15 @@ export function parseAntigravityModels(stdout: string) {
 }
 
 export async function inspectAntigravityModels(signal: AbortSignal) {
-  const base = { id: "antigravityCli", label: "Antigravity CLI", installUrl: cliDownload, imageModels: [] };
   const executable = cliExecutable();
-  const env = await acpProcessEnvironment(process.env, signal);
   try {
+    const env = await acpProcessEnvironment(process.env, signal);
     const { stdout } = await exec(executable, ["models"], { cwd: os.homedir(), env, windowsHide: true,
       timeout: 50_000, signal, maxBuffer: 128 * 1024 });
     const models = parseAntigravityModels(stdout);
-    return { ...base, installed: true, ready: models.length > 0, models };
+    return { ...antigravityCatalogInfo, installed: true, ready: models.length > 0, models };
   } catch (error) {
     signal.throwIfAborted();
-    return { ...base, installed: (error as NodeJS.ErrnoException).code !== "ENOENT", ready: false, models: [] };
+    return { ...antigravityCatalogInfo, installed: (error as NodeJS.ErrnoException).code !== "ENOENT", ready: false, models: [] };
   }
 }

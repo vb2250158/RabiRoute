@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.agent.antigravity-cli",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "displayName": "Antigravity CLI",
   "description": "通过 Google 官方 ACP 连接 Antigravity CLI 会话。",
   "icon": "mdi-robot-outline",

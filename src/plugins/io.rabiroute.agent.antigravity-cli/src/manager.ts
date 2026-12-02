@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { cliAdapterType, runTurn } from "./acp.js";
 import { scanAntigravityCli } from "./discovery.js";
-import { inspectAntigravityModels } from "./models.js";
+import { antigravityModelIdPattern } from "./models.js";
+import { createModelCatalogCache } from "./modelCatalogCache.js";
 import { commonManagerOperations, createAgentScanOperations, type AgentOperationInvoker, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import type { ApiOperationDefinition } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
@@ -21,9 +22,10 @@ function modelOperations(invoke: AgentOperationInvoker): ApiOperationDefinition[
       pathTemplate: `/api/agent-adapters/antigravityCli/models${test ? "/test" : ""}`,
       description: test ? "Run the selected native Antigravity model once with a fixed verification prompt." : "Read models advertised by the local Antigravity CLI.",
       exposure: test ? "internal" : "public", transport: "http",
-      request: { path: empty, query: empty, headers: { type: "object" }, deadlineMs: test ? 160_000 : 60_000,
+      request: { path: empty, query: test ? empty : { ...empty, properties: { refresh: { enum: ["1", "pending"] } } },
+        headers: { type: "object" }, deadlineMs: test ? 160_000 : 60_000,
         body: test ? { kind: "json", maxBytes: 1024, schema: { ...empty, required: ["modelId"],
-          properties: { modelId: { type: "string", pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$" } } } } : { kind: "none" } },
+          properties: { modelId: { type: "string", pattern: antigravityModelIdPattern } } } } : { kind: "none" } },
       responses: { "200": json, "409": json },
       effects: { mode: test ? "execute" : "explicit-scan", description: test ? "Executes one user-requested native verification turn." : "Reads the installed CLI model list." },
       recovery: { strategy: test ? "owner-read" : "repeatable-read", description: test ? "Check the original native session before retrying an uncertain test." : "Refresh the list from the same CLI owner." },
@@ -31,7 +33,8 @@ function modelOperations(invoke: AgentOperationInvoker): ApiOperationDefinition[
     },
     async handler(input) {
       try {
-        const body = await invoke(test ? "models.test" : "models.list", input.body ?? {}, { signal: input.signal, assertCurrent: () => input.signal?.throwIfAborted() });
+        const payload = test ? input.body : { refresh: input.query.refresh };
+        const body = await invoke(test ? "models.test" : "models.list", payload ?? {}, { signal: input.signal, assertCurrent: () => input.signal?.throwIfAborted() });
         return { status: 200, body };
       } catch (error) {
         const details = error as { code?: string; sessionId?: string };
@@ -44,8 +47,14 @@ function modelOperations(invoke: AgentOperationInvoker): ApiOperationDefinition[
 
 export function createManager(options: AgentManagerImplementationOptions, descriptor: AgentManagerDescriptor, signal: AbortSignal): AgentOwnedManager {
   const activeRoutes = new Set<string>();
+  const catalog = createModelCatalogCache({
+    file: path.join(options.runtimeLayout?.stateRoot ?? options.host.rootDir, "data", "plugins",
+      "io.rabiroute.agent.antigravity-cli", "model-catalog.json"),
+    signal, readOnly: () => options.host.readOnly(),
+  });
   let modelTestActive = false;
   return {
+    dispose: () => catalog.drain(),
     operations: {
       ...commonManagerOperations(options, descriptor, signal),
       async scan(_payload, invocation) {
@@ -55,7 +64,8 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         invocation?.assertCurrent?.();
         return result;
       },
-      "models.list": (_payload, invocation) => inspectAntigravityModels(invocation?.signal ? AbortSignal.any([signal, invocation.signal]) : signal),
+      "models.list": (payload: { refresh?: "1" | "pending" } | undefined, invocation) =>
+        catalog.read(payload?.refresh === "1" ? "refresh" : payload?.refresh === "pending" ? "wait" : "cached", invocation?.signal),
       async "models.test"({ modelId }: { modelId: string }, invocation) {
         const assertCurrent = () => {
           invocation?.assertCurrent?.();

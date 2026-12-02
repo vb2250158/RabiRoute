@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Antigravity CLI io.rabiroute.agent.antigravity-cli 0.1.6 saves the last successful model catalog to a local file so it can be reused across restarts, with background and manual refresh.
+
 - Codex Agent io.rabiroute.agent.codex 0.1.30 uses the Windows Desktop queue only for deliveries configured to queue. Steering reports not sent when Desktop IPC is unavailable.
 
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.

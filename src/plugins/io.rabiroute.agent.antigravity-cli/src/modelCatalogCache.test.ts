@@ -1,0 +1,70 @@
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { createModelCatalogCache } from "./modelCatalogCache.js";
+import { antigravityCatalogInfo } from "./models.js";
+
+test("persists successful discovery, reuses the file across restarts, and coalesces stale refresh", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "rabi-antigravity-catalog-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "model-catalog.json");
+  const initial = [{ id: "model-a", label: "Model A" }];
+  const updated = [{ id: "model-b", label: "Model B" }];
+  const healthy = (models: typeof initial) => ({ ...antigravityCatalogInfo, installed: true, ready: true, models });
+  let now = Date.now();
+  const clock = () => now;
+  const signal = new AbortController().signal;
+  const firstScan = t.mock.fn(async () => healthy(initial));
+  const first = createModelCatalogCache({ file, signal, readOnly: () => false, inspect: firstScan, clock });
+  const reads = await Promise.all([first.read(), first.read()]);
+  assert.deepEqual(reads.map(item => item.models), [initial, initial]);
+  assert.equal(firstScan.mock.callCount(), 1);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).models, initial);
+
+  const refresh = Promise.withResolvers<ReturnType<typeof healthy>>();
+  const secondScan = t.mock.fn(() => refresh.promise);
+  const restarted = createModelCatalogCache({ file, signal, readOnly: () => false, inspect: secondScan, clock });
+  assert.deepEqual((await restarted.read()).models, initial);
+  assert.equal(secondScan.mock.callCount(), 0);
+  now += 5 * 60_000;
+  const stale = await restarted.read();
+  assert.deepEqual(stale.models, initial);
+  assert.equal(stale.catalogState, "refreshing");
+  const joined = restarted.read("wait");
+  assert.equal(secondScan.mock.callCount(), 1);
+  refresh.resolve(healthy(updated));
+  assert.deepEqual((await joined).models, updated);
+  assert.deepEqual((await restarted.read("wait")).models, updated);
+  assert.equal(secondScan.mock.callCount(), 1);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")).models, updated);
+});
+
+test("retains a usable snapshot on temporary failure and rebuilds invalid or expired files", async t => {
+  const directory = await mkdtemp(path.join(tmpdir(), "rabi-antigravity-catalog-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "model-catalog.json");
+  const now = Date.now();
+  const models = [{ id: "model-a", label: "Model A" }];
+  const snapshot = { schemaVersion: 1, checkedAt: now, models };
+  const unavailable = { ...antigravityCatalogInfo, installed: true, ready: false, models: [] };
+  const inspect = t.mock.fn(async () => unavailable);
+  const signal = new AbortController().signal;
+  const cache = () => createModelCatalogCache({ file, signal, readOnly: () => false, inspect, clock: () => now });
+  await writeFile(file, JSON.stringify(snapshot));
+  const live = cache();
+  const failed = await live.read("refresh");
+  assert.deepEqual(failed.models, models);
+  assert.equal(failed.catalogState, "refresh-failed");
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), snapshot);
+  await live.read();
+  assert.equal(inspect.mock.callCount(), 1);
+
+  await writeFile(file, JSON.stringify({ ...snapshot, checkedAt: now - 24 * 60 * 60_000 }));
+  assert.deepEqual(await cache().read(), unavailable);
+  await writeFile(file, "{invalid");
+  inspect.mock.mockImplementationOnce(async () => ({ ...unavailable, ready: true, models }));
+  assert.deepEqual((await cache().read()).models, models);
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), snapshot);
+});
