@@ -23,7 +23,7 @@ import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgu
 import { pageRefreshEvent } from "../../../../../ribiwebgui/src/pageRefreshEvent";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
-import type { MessageAdapterType, MessageEndpointType, AgentAdapterType, AgentDeliveryTestResult, AgentMaturity, AgentScanResult, GatewayDefinition, MessageAdapterScanResult, RuntimeStatus } from "../../../../../ribiwebgui/src/types";
+import type { MessageAdapterType, MessageEndpointType, AgentAdapterType, AgentDeliveryTestResult, AgentScanResult, GatewayDefinition, MessageAdapterScanResult, RuntimeStatus } from "../../../../../ribiwebgui/src/types";
 import { isNonMessageEndpoint, adapterLabel, adapterNeedsGatewayRuntime, applyAdapterDefaults, isAdapterDisabled, setGatewayAdapters, toggleAdapterDisabled } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { DEFAULT_CODEX_MEMORY_CONSOLIDATION_AGENT_MODEL } from "@shared/codexMemoryConsolidationAgent";
 import { DEFAULT_CODEX_HOOK_SETTINGS, DEFAULT_MESSAGE_PROCESSING_AGENT_MODEL, DEFAULT_MESSAGE_PROCESSING_AGENT_REASONING_EFFORT, MAX_MESSAGE_PROCESSING_AGENTS } from "@shared/gatewayConfigModel";
@@ -761,8 +761,17 @@ function channelCheckOverallLabel(): string {
   if (messageAdapterScan.value.loading || agentScan.value.loading) return "正在检查通道";
   if (messageAdapterScan.value.error) return "通道检查失败";
   if (!messageAdapterScan.value.checkedAt) return "尚未检查";
-  if (runtime.value.running === false) return "Manager 未运行";
+  if (!connectionsOnly.value && runtime.value.running === false) return "Manager 未运行";
   const scans = enabledChannelCheckScans();
+  if (connectionsOnly.value) {
+    const local = channelCheckAgentItems.value.filter(agent => agent.enabled);
+    const remote = remoteAgentItems.value.filter(agent => agent.enabled);
+    if (!scans.length && !local.length && !remote.length) return "没有启用的通道";
+    const statuses = [...local.map(agent => localAgentTileStatus(agent.type, true)), ...remote.map(remoteAgentTileStatus)];
+    if (scans.some(scan => !scan) || statuses.some(status => status === "initializing")) return "检查完成，状态待确认";
+    const connected = statuses.every(status => status === "switch") && scans.every(scan => ["可用", "已发现"].includes(scanConnectionLabel(scan)));
+    return connected ? "连接状态正常" : "发现需要处理的通道";
+  }
   if (!scans.length) return "没有启用的通道";
   if (!primaryAgent.value) return "尚未选择主控 Agent";
   if (scans.some(scan => !scan)) return "检查完成，状态待确认";
@@ -771,7 +780,7 @@ function channelCheckOverallLabel(): string {
   }
   const agentsReady = primaryAgent.value.binding
     ? false // Instance connectivity alone does not prove delivery to its task owner.
-    : ["可投递", "已绑定", "已发现"].includes(channelAgentConnectionLabel(primaryAgent.value.provider));
+    : ["可投递", "已绑定", "已发现", "已连接"].includes(channelAgentConnectionLabel(primaryAgent.value.provider));
   if (agentsReady && scans.every(scan => ["可用", "已发现"].includes(scanConnectionLabel(scan)))) return "通道状态正常";
   return "发现需要处理的通道";
 }
@@ -780,7 +789,7 @@ function channelCheckOverallColor(): string {
   const label = channelCheckOverallLabel();
   if (label === "通道检查失败") return "error";
   if (["正在检查通道", "尚未检查", "没有启用的通道"].includes(label)) return "secondary";
-  if (label !== "通道状态正常") return "warning";
+  if (label !== "通道状态正常" && label !== "连接状态正常") return "warning";
   return "success";
 }
 
@@ -1019,6 +1028,8 @@ const channelCheckAgentItems = computed(() => visibleAgentItems.value.map(agent 
 })));
 
 function channelAgentConnectionLabel(type: AgentAdapterType): string {
+  const scan = agentScanFor(type);
+  if (connectionsOnly.value || agentScanErrors.value[type] || scan?.hostReady === false) return agentConnectionLabel(type);
   const state = agentStateFor(type);
   if (state.deliveryHealthy === true) return "可投递";
   if (state.lastNotificationError) return "投递失败";
@@ -1028,15 +1039,17 @@ function channelAgentConnectionLabel(type: AgentAdapterType): string {
 
 function channelAgentConnectionColor(type: AgentAdapterType): string {
   const label = channelAgentConnectionLabel(type);
-  if (["可投递", "已绑定", "已发现"].includes(label)) return "success";
+  if (["可投递", "已绑定", "已发现", "已连接"].includes(label)) return "success";
   if (["扫描中", "未扫描"].includes(label)) return "secondary";
-  if (["投递失败", "未安装"].includes(label)) return "error";
+  if (["投递失败", "未安装", "检查失败"].includes(label)) return "error";
   return "warning";
 }
 
 function channelAgentDetail(type: AgentAdapterType): string {
-  const state = agentStateFor(type);
-  if (typeof state.message === "string" && state.message.trim()) return state.message;
+  if (!connectionsOnly.value) {
+    const state = agentStateFor(type);
+    if (typeof state.message === "string" && state.message.trim()) return state.message;
+  }
   const scan = agentScanFor(type);
   if (scan?.auth?.message) return scan.auth.message;
   return agentDefs.value.find(agent => agent.type === type)?.note || "当前 Route 已添加的 Agent 端。";
@@ -1075,18 +1088,6 @@ function agentStateFor(type: AgentAdapterType): Record<string, any> {
 
 function agentScanFor(type: AgentAdapterType): AgentScanResult | undefined { return agentScan.value.agents[type]; }
 
-function maturityLabel(value?: AgentMaturity): string {
-  if (value === "verified") return "已验证";
-  if (value === "stub") return "占位";
-  return "实验";
-}
-
-function maturityColor(value?: AgentMaturity): string {
-  if (value === "verified") return "success";
-  if (value === "stub") return "grey";
-  return "warning";
-}
-
 function agentAuthLabel(type: AgentAdapterType): string {
   const loggedIn = agentScanFor(type)?.auth?.loggedIn;
   if (type === "grokBot" && loggedIn === undefined) return "尚未扫描";
@@ -1095,21 +1096,16 @@ function agentAuthLabel(type: AgentAdapterType): string {
 
 function agentConnectionLabel(type: AgentAdapterType): string {
   if (!agentDefs.value.some(agent => agent.type === type)) return "插件不可用";
+  if (agentScanLoading.value[type]) return "扫描中";
+  if (agentScanErrors.value[type]) return "检查失败";
   const scan = agentScanFor(type);
-  if (!scan) return agentScan.value.loading ? "扫描中" : "未扫描";
+  if (!scan) return "未扫描";
   if (type === "grokBot" && scan.auth?.loggedIn === undefined) return "尚未扫描";
   if (scan.auth?.required && scan.auth.loggedIn === false) return "未登录";
+  if (scan.hostReady !== undefined) return scan.hostReady ? "已连接" : "未连接";
   if (scan.plugins?.some(plugin => !plugin.installed)) return "插件缺失";
   if (scan.endpoints?.length && !scan.endpoints.some(endpoint => endpoint.healthy)) return "未连接";
   return scan.installed ? "已发现" : "未安装";
-}
-
-function agentConnectionColor(type: AgentAdapterType): string {
-  const label = agentConnectionLabel(type);
-  if (label === "已发现") return "success";
-  if (label === "扫描中" || label === "未扫描" || label === "尚未扫描") return "secondary";
-  if (label === "未登录" || label === "插件缺失" || label === "未连接") return "warning";
-  return "error";
 }
 
 function fallbackCodexThreadName(): string {
@@ -1125,20 +1121,23 @@ function managedAgentSessionContext(type: AgentAdapterType) {
 
 function managedAgentLabel(type: AgentAdapterType): string { return agentDefs.value.find(item => item.type === type)?.title || type; }
 
-const hookUpdate = ref({ loading: false, message: "", error: "" });
+const hookUpdates = reactive<Partial<Record<AgentAdapterType, { loading: boolean; message?: string; error?: string }>>>({});
 
 async function updateHooksToAgent(type: AgentAdapterType): Promise<void> {
-  if (hookUpdate.value.loading) return;
-  hookUpdate.value = { loading: true, message: "", error: "" };
+  if (hookUpdates[type]?.loading) return;
+  const routeId = gateway.value?.id;
+  hookUpdates[type] = { loading: true };
   try {
     const response = await fetch(`/api/agent-adapters/hooks/update?adapter=${encodeURIComponent(type)}`, { method: "POST" });
     const result = await response.json();
-    if (!response.ok || result.ok !== true) throw new Error(result.message || "Hook 更新失败");
-    hookUpdate.value.message = result.message;
+    if (!response.ok || result.ok !== true) {
+      hookUpdates[type] = { loading: false, error: userFacingError(result) };
+      return;
+    }
+    hookUpdates[type] = { loading: false, message: result.message };
+    if (gateway.value?.id === routeId) void runAgentTypeScan(type);
   } catch (error) {
-    hookUpdate.value.error = userFacingError(error);
-  } finally {
-    hookUpdate.value.loading = false;
+    hookUpdates[type] = { loading: false, error: userFacingError(error) };
   }
 }
 
@@ -1678,6 +1677,7 @@ watch(() => gateway.value?.id, () => {
                 @click="openAgentSettings(agent.type)" />
               <div class="connector-tile-controls">
               <ConnectorTileStatusControl :status="localAgentTileStatus(agent.type, agent.enabled)" :name="agent.title"
+                :offline-label="agentScanFor(agent.type)?.hostReady === false && !agentScanErrors[agent.type] ? '未连接' : undefined"
                 :disabled="store.saving" @reconnect="reconnectLocalAgent(agent.type)">
                 <v-switch :model-value="agent.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
                   :aria-label="translateText('启用此 Agent') + ' · ' + agent.title" @update:model-value="setAgentEnabled(agent.id, $event)" />
@@ -1692,33 +1692,27 @@ watch(() => gateway.value?.id, () => {
                   <v-btn variant="text" density="comfortable" icon="mdi-close" aria-label="关闭" :disabled="store.saving" @click="closeLocalAgentSettings(agent.type)" />
                 </v-card-title>
                 <v-card-text>
+                <div v-if="connectionsOnly" class="status-row mb-3">
+                  <span>{{ translateText('连接状态') }}</span>
+                  <b>{{ translateText(agentConnectionLabel(agent.type)) }}</b>
+                </div>
+                <p v-if="connectionsOnly && agent.type === 'codex' && agentScanFor(agent.type)?.hostReady === false && !agentScanErrors[agent.type]"
+                  class="section-note mb-3">{{ translateText('Rabi 尚未连到 Codex Desktop。请确认桌面端可接收本机连接，然后刷新连接状态。') }}</p>
                 <template v-if="!primaryOnly">
                 <v-btn v-if="agentScanFor(agent.type)?.auth?.loginUrl && agentScanFor(agent.type)?.auth?.loggedIn !== true"
                   size="small" variant="tonal" class="mb-3" @click="openExternalUrl(agentScanFor(agent.type)?.auth?.loginUrl)">打开登录</v-btn>
+                <v-alert v-if="agentScanErrors[agent.type]" type="warning" variant="tonal" density="compact" class="mb-3">{{ agentScanErrors[agent.type] }}</v-alert>
                 <details class="dependency-panel mb-3">
                   <summary>{{ translateText('环境和依赖') }}</summary>
-                  <div class="section-title-row compact-row">
-                    <div>
-                      <div class="section-note">{{ agent.note }}</div>
-                    </div>
-                    <div class="d-flex ga-2 flex-wrap">
-                      <v-chip size="small" :color="maturityColor(agentScanFor(agent.type)?.maturity)" variant="tonal">
-                        {{ maturityLabel(agentScanFor(agent.type)?.maturity) }}
-                      </v-chip>
-                      <v-chip size="small" :color="agentConnectionColor(agent.type)" variant="tonal">
-                        {{ agentConnectionLabel(agent.type) }}
-                      </v-chip>
-                    </div>
-                  </div>
-                  <v-alert v-if="agentScanErrors[agent.type]" type="warning" variant="tonal" density="compact">{{ agentScanErrors[agent.type] }}</v-alert>
+                  <div class="section-note mb-2">{{ agent.note }}</div>
                   <div class="dependency-list">
-                    <div class="dependency-row">
+                    <div v-if="agentScanFor(agent.type)" class="dependency-row">
                       <v-chip size="x-small" :color="agentScanFor(agent.type)?.installed ? 'success' : 'warning'" variant="tonal">
-                        {{ agentScanFor(agent.type)?.installed ? "已发现" : "未安装" }}
+                        {{ translateText(agentScanFor(agent.type)?.installed ? "已发现" : "未发现") }}
                       </v-chip>
                       <div>
-                        <strong>安装状态</strong>
-                        <span>{{ agentScanFor(agent.type)?.installed ? "已通过本机扫描发现可用入口。" : "没有发现可用安装或服务；请按下方候选入口安装/打开。" }}</span>
+                        <strong>{{ translateText('安装状态') }}</strong>
+                        <span>{{ translateText(agentScanFor(agent.type)?.installed ? '本机扫描已发现安装或服务。' : '本机扫描未发现安装或服务。') }}</span>
                       </div>
                     </div>
                     <div v-if="agentScanFor(agent.type)?.auth" class="dependency-row">
@@ -1765,10 +1759,10 @@ watch(() => gateway.value?.id, () => {
                     </div>
                   </div>
                   <div v-if="supportsManagedTaskFeature(agent.type, 'hooks')" class="mt-3">
-                    <v-btn variant="tonal" prepend-icon="mdi-update" :loading="hookUpdate.loading" @click="updateHooksToAgent(agent.type)">更新 Hook 到 Agent</v-btn>
-                    <div class="section-note mt-2">首次配置或更新时安装事件埋点。在「角色 → 自动化 → Agent 规则」中管理规则和开关。</div>
-                    <v-alert v-if="hookUpdate.error" type="error" variant="tonal" density="compact">{{ hookUpdate.error }}</v-alert>
-                    <v-alert v-else-if="hookUpdate.message" type="success" variant="tonal" density="compact">{{ hookUpdate.message }}</v-alert>
+                    <v-btn variant="tonal" prepend-icon="mdi-update" :loading="hookUpdates[agent.type]?.loading" @click="updateHooksToAgent(agent.type)">{{ translateText('更新事件 Hook') }}</v-btn>
+                    <div class="section-note mt-2">{{ translateText('Hook 向 Rabi 提供 Agent 生命周期事件。触发规则在「自动化 → Agent 规则」中配置。') }}</div>
+                    <v-alert v-if="hookUpdates[agent.type]?.error" type="error" variant="tonal" density="compact">{{ hookUpdates[agent.type]?.error }}</v-alert>
+                    <v-alert v-else-if="hookUpdates[agent.type]?.message" type="success" variant="tonal" density="compact">{{ hookUpdates[agent.type]?.message }}</v-alert>
                   </div>
                   <div v-if="agentScanFor(agent.type)?.installCandidates?.length" class="dependency-actions mt-2">
                     <v-btn
@@ -1784,10 +1778,6 @@ watch(() => gateway.value?.id, () => {
                   </div>
                 </details>
                 </template>
-                <div v-if="connectionsOnly" class="status-row">
-                  <span>连接状态</span>
-                  <b>{{ translateText(agentConnectionLabel(agent.type)) }}</b>
-                </div>
                 <template v-if="connectionsOnly && agent.type === 'dsh'">
                   <v-combobox v-model="gateway.dshBaseUrl" :items="agentScanFor('dsh')?.endpoints?.map(endpoint => endpoint.url) ?? []"
                     label="DSH 地址" @update:model-value="touch" />
@@ -2053,7 +2043,7 @@ watch(() => gateway.value?.id, () => {
           <v-icon color="secondary">mdi-connection</v-icon>
           <div>
             <div>通道检查</div>
-            <div class="section-note">检查当前 Route 从消息端经过 Manager 到 Agent 端的完整链路。</div>
+            <div class="section-note">{{ translateText(connectionsOnly ? '检查已启用的消息端和 Agent 连接。' : '检查当前 Route 从消息端经过 Manager 到 Agent 端的完整链路。') }}</div>
           </div>
           <v-spacer />
           <v-btn icon="mdi-close" variant="text" title="关闭" @click="channelCheckDialogOpen = false" />
@@ -2065,7 +2055,7 @@ watch(() => gateway.value?.id, () => {
           </v-alert>
 
           <div class="d-flex align-center ga-2 flex-wrap mb-4">
-            <v-chip :color="channelCheckOverallColor()" variant="tonal">{{ channelCheckOverallLabel() }}</v-chip>
+            <v-chip :color="channelCheckOverallColor()" variant="tonal">{{ translateText(channelCheckOverallLabel()) }}</v-chip>
             <span v-if="messageAdapterScan.checkedAt" class="section-note">
               用时 {{ messageAdapterScan.durationMs }} ms
             </span>
@@ -2151,7 +2141,7 @@ watch(() => gateway.value?.id, () => {
                   <v-chip v-else-if="agent.primary" size="x-small" color="primary" variant="tonal">主控</v-chip>
                   <v-chip v-else size="x-small" color="secondary" variant="tonal">备用</v-chip>
                   <v-chip size="x-small" :color="channelAgentConnectionColor(agent.type)" variant="tonal">
-                    {{ channelAgentConnectionLabel(agent.type) }}
+                    {{ translateText(channelAgentConnectionLabel(agent.type)) }}
                   </v-chip>
                 </span>
                 <span class="channel-topology-node-actions">

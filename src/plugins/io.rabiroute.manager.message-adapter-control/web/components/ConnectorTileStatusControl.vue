@@ -2,7 +2,7 @@
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
 import type { ConnectorTileStatus } from "../messageEndpointConnection";
 
-defineProps<{ status: ConnectorTileStatus; name: string; disabled?: boolean }>();
+defineProps<{ status: ConnectorTileStatus; name: string; disabled?: boolean; offlineLabel?: string }>();
 defineEmits<{ reconnect: [] }>();
 
 const statusLabel = {
@@ -23,7 +23,9 @@ const statusLabel = {
   </span>
   <span v-else-if="status === 'waiting'" class="text-medium-emphasis text-caption" role="status">{{ translateText(statusLabel[status]) }}</span>
   <div v-else-if="status !== 'switch'" class="d-flex flex-column align-end">
-    <span class="text-caption" :class="status === 'failed' ? 'text-error' : 'text-medium-emphasis'" role="status">{{ translateText(statusLabel[status]) }}</span>
+    <span class="text-caption" :class="status === 'failed' ? 'text-error' : 'text-medium-emphasis'" role="status">
+      {{ translateText(status === 'offline' && offlineLabel ? offlineLabel : statusLabel[status]) }}
+    </span>
     <v-btn size="x-small" variant="tonal" color="secondary" :disabled="disabled"
       :aria-label="translateText(status === 'setup' ? '连接' : '重新连接') + ' · ' + name" @click="$emit('reconnect')">
       {{ translateText(status === "setup" ? "连接" : "重新连接") }}

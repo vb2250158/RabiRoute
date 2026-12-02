@@ -7,19 +7,100 @@ import { updateHooks as updateCodexHooks } from "../plugins/io.rabiroute.agent.c
 import { updateHooks as updateDshHooks } from "../plugins/io.rabiroute.agent.dsh/src/agentAdapters/dshHookInstallation.js";
 import { updateHooks as updateWorkbuddyHooks, workbuddyHookPaths } from "../plugins/io.rabiroute.agent.workbuddy/src/agentAdapters/workbuddyHookInstallation.js";
 
-test("Codex installation is serialized and never removes other plugins", async () => {
+const codexMarketplace = "rabiroute-local";
+const codexPlugin = "rabi-codex-context";
+const codexReceipt = JSON.stringify({ pluginId: `${codexPlugin}@${codexMarketplace}`, version: "0.4.1" });
+
+function writeCodexMarket(root: string, content = "hook") {
+  const index = path.join(root, ".agents", "plugins");
+  const plugin = path.join(root, "plugins", codexPlugin);
+  fs.mkdirSync(index, { recursive: true });
+  fs.mkdirSync(path.join(plugin, ".codex-plugin"), { recursive: true });
+  fs.writeFileSync(path.join(plugin, ".codex-plugin", "plugin.json"), JSON.stringify({
+    name: codexPlugin, version: "0.4.1", repository: "https://github.com/vb2250158/RabiRoute"
+  }));
+  fs.writeFileSync(path.join(plugin, "marker.txt"), content);
+  fs.writeFileSync(path.join(index, "marketplace.json"), JSON.stringify({
+    name: codexMarketplace, plugins: [{ name: codexPlugin, source: { source: "local", path: `./plugins/${codexPlugin}` } }]
+  }));
+}
+
+function codexFixture(t: test.TestContext) {
+  const stateRoot = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rabi-codex-hook-test-")));
+  t.after(() => fs.rmSync(stateRoot, { recursive: true, force: true }));
+  const packageRoot = path.join(stateRoot, "versions", "2.0.0-123456789abc");
+  writeCodexMarket(path.join(packageRoot, "dist", "agent-hooks"));
+  return { packageRoot, stateRoot };
+}
+
+test("Codex reuses the registered source and serializes concurrent updates", async t => {
+  const layout = codexFixture(t);
+  const source = path.join(layout.stateRoot, "existing-checkout");
+  writeCodexMarket(source);
   const calls: string[][] = [];
-  const run = async (args: string[]) => { calls.push(args); };
-  const first = updateCodexHooks("test-codex", run);
-  const duplicate = updateCodexHooks("test-codex", run);
+  const run = async (args: string[]) => {
+    calls.push(args);
+    return args[2] === "list" ? JSON.stringify({ marketplaces: [{ name: codexMarketplace, root: source }] }) : codexReceipt;
+  };
+  const first = updateCodexHooks(layout, run);
+  const duplicate = updateCodexHooks(layout, run);
   assert.equal(first, duplicate);
   await first;
-  assert.deepEqual(calls.map(args => args.slice(0, 3)), [["plugin", "marketplace", "add"], ["plugin", "add", "rabi-codex-context@rabiroute-local"]]);
+  assert.deepEqual(calls, [
+    ["plugin", "marketplace", "list", "--json"],
+    ["plugin", "add", "rabi-codex-context@rabiroute-local", "--json"]
+  ]);
 });
 
-test("failed installation can be retried and DSH uses its own plugin manager", async () => {
-  await assert.rejects(updateCodexHooks("test-failure", async () => { throw new Error("installer failed"); }), /installer failed/);
-  await updateCodexHooks("test-failure", async () => {});
+test("Codex migrates its old bundled registration and adopts later bundles at the same root", async t => {
+  const layout = codexFixture(t);
+  const old = path.join(layout.stateRoot, "versions", "1.0.0-abcd12345678", "dist", "agent-hooks");
+  writeCodexMarket(old);
+  let current: string | undefined = old;
+  let failAdd = true;
+  const calls: string[][] = [];
+  const run = async (args: string[]) => {
+    calls.push(args);
+    if (args[1] === "add") return codexReceipt;
+    if (args[2] === "list") return JSON.stringify({ marketplaces: current ? [{ name: codexMarketplace, root: current }] : [] });
+    if (args[2] === "remove") current = undefined;
+    if (args[2] === "add") {
+      if (failAdd && args[3] !== old) throw new Error("add did not commit");
+      current = args[3];
+    }
+    return "";
+  };
+  await assert.rejects(updateCodexHooks(layout, run), /已恢复旧来源/);
+  assert.equal(current, old);
+  failAdd = false;
+  await updateCodexHooks(layout, run);
+  const stable = path.join(layout.stateRoot, "data", "codex-hook-marketplace");
+  assert.equal(current, stable);
+  calls.length = 0;
+  const next = { ...layout, packageRoot: path.join(layout.stateRoot, "versions", "3.0.0-fedcba987654") };
+  writeCodexMarket(path.join(next.packageRoot, "dist", "agent-hooks"), "next hook");
+  await updateCodexHooks(next, run);
+  assert.equal(current, stable);
+  assert.deepEqual(calls.map(args => args.slice(0, 3)), [["plugin", "marketplace", "list"], ["plugin", "add", "rabi-codex-context@rabiroute-local"]]);
+  const market = JSON.parse(fs.readFileSync(path.join(stable, ".agents", "plugins", "marketplace.json"), "utf8"));
+  assert.equal(fs.readFileSync(path.join(stable, market.plugins[0].source.path, "marker.txt"), "utf8"), "next hook");
+});
+
+test("Codex keeps an unknown or unreadable marketplace registration untouched", async t => {
+  const layout = codexFixture(t);
+  const commands: string[][] = [];
+  await assert.rejects(updateCodexHooks(layout, async args => {
+    commands.push(args);
+    return JSON.stringify({ marketplaces: [{ name: codexMarketplace, root: layout.stateRoot }] });
+  }), /无法验证的来源/);
+  await assert.rejects(updateCodexHooks(layout, async args => {
+    commands.push(args);
+    throw new Error("marketplace list failed");
+  }), /无法读取 Codex 的市场登记/);
+  assert.deepEqual(commands, Array(2).fill(["plugin", "marketplace", "list", "--json"]));
+});
+
+test("DSH uses its own plugin manager", async () => {
   const calls: string[][] = [];
   await updateDshHooks("test-dsh", async args => { calls.push(args); });
   assert.deepEqual(calls[0].slice(0, 4), ["plugin", "--profile", "web", "add"]);

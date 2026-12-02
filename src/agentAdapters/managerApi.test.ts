@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rmdir } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { createServer } from "node:http";
 import { scanAgentAdapters } from "./managerApi.js";
+import { runtimeLayout } from "../config.js";
 import { scanDshAgentAdapter } from "../plugins/io.rabiroute.agent.dsh/src/agentAdapters/dshManagerApi.js";
 import { scanCodexAgentAdapter } from "../plugins/io.rabiroute.agent.codex/src/agentAdapters/codexManagerApi.js";
 import type { AgentManagerApiContext, AgentScanOptions } from "./managerTypes.js";
@@ -67,6 +71,7 @@ test("Codex scan requires the Desktop owner for delivery", () => {
   });
 
   assert.equal(scan.installed, false);
+  assert.equal(scan.hostReady, false);
   assert.deepEqual(scan.transport, { protocol: "Codex Desktop IPC", mode: "desktop-owner" });
   assert.deepEqual(scan.host, { name: "Codex/ChatGPT Desktop", required: true });
   assert.match(scan.warnings?.join(" ") ?? "", /Desktop 未就绪/);
@@ -90,10 +95,31 @@ test("Codex scan exposes the project-local bootstrap runtime without changing de
   });
 
   assert.equal(scan.installed, true);
+  assert.equal(scan.hostReady, true);
   assert.deepEqual(scan.installCandidates, [{ label: "@openai/codex", path: runtimePath }]);
   assert.match(scan.label, /Codex/);
   assert.match(scan.label, /ChatGPT/);
   assert.deepEqual(scan.transport, { protocol: "Codex Desktop IPC", mode: "desktop-owner" });
+});
+
+test("Codex discovers the packaged CLI with a separate state root and reports Desktop readiness independently", async t => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "rabi-codex-scan-state-"));
+  t.after(() => rmdir(stateRoot));
+  const pinnedCli = path.join(runtimeLayout.packageRoot, "node_modules", "@openai", "codex", "bin", "codex.js");
+
+  const { agents: { codex } } = await scanCodexAgentAdapter({
+    rootDir: stateRoot,
+    runtimes: [],
+    cwdOptions: [],
+    codexSessions: [],
+    isCodexDesktopReady: async () => false
+  });
+
+  assert.equal(codex.installed, true);
+  assert.equal(codex.hostReady, false);
+  assert.deepEqual(codex.installCandidates, [{ label: "@openai/codex", path: pinnedCli }]);
+  assert.match(codex.warnings?.join(" ") ?? "", /IPC 握手未通过/);
+  assert.doesNotMatch(codex.warnings?.join(" ") ?? "", /未发现项目锁定的/);
 });
 
 test("Codex settings scan uses the Desktop user-facing task catalog", async () => {

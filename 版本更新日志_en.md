@@ -43,6 +43,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Codex Agent io.rabiroute.agent.codex 0.1.28 discovers the bundled CLI and reports Desktop IPC readiness separately. Hook updates reuse an existing source checkout, and packaged Hook updates use a stable marketplace directory across releases.
+- Message Connectors io.rabiroute.manager.message-adapter-control 0.1.24 distinguishes Codex CLI installation from Desktop connectivity. Channel checks reflect the latest connection scan, and Hook feedback stays with the Agent that received it.
+
 - The persona plugin io.rabiroute.manager.persona 0.1.86 renders Markdown headings, lists, and code when you expand Injected instructions under Message history → Agent sessions.
 
 - Desktop pets squash toward the bottom of the frame and spring back from the first frame of the click action as it crossfades from idle.

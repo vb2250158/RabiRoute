@@ -2,8 +2,10 @@ import fs from 'node:fs';import os from 'node:os';import path from 'node:path';i
 import type {AgentManagerApiContext,AgentScanOptions,AgentScanResult,AgentScanSession,AgentSessionPage,AgentSessionPageQuery,AgentScanProject,AgentScanPerformanceOperation,CopilotSessionEntry,AstrbotSessionScan,AstrbotLoginTestRequest,MarvisOpenRequest} from '@rabiroute/host-api/agentAdapters/managerTypes';
 import {agentScanManifestFields,getRuntimeList,projectOptionsFromPaths,normalizeComparablePath,checkHttpEndpoint,collectAgentCwdOptions} from '@rabiroute/host-api/agentAdapters/managerScanShared';
 import {createCodexRuntime} from '../codexRuntime.js';import type {CodexModelCatalogEntry} from '@rabiroute/host-api/agentAdapters/codexContracts';import {PERFORMANCE_OPERATIONS} from '@rabiroute/host-api/shared/performanceOperations';import type {AgentAdapterDescriptor} from '@rabiroute/plugin-sdk';
-export async function detectCodexBins(rootDir: string): Promise<string[]> {
-  const localRuntime = path.join(rootDir, "node_modules", "@openai", "codex", "bin", "codex.js");
+import { runtimeLayout } from '@rabiroute/host-api/config';
+
+export async function detectCodexBins(packageRoot: string): Promise<string[]> {
+  const localRuntime = path.join(packageRoot, "node_modules", "@openai", "codex", "bin", "codex.js");
   return fs.existsSync(localRuntime) ? [localRuntime] : [];
 }
 export function buildCodexAgentScan(input: {
@@ -15,11 +17,12 @@ export function buildCodexAgentScan(input: {
   desktopReady?: boolean;
   models?: CodexModelCatalogEntry[];
   sessionWarning?: string;
-}): AgentScanResult {
+}): AgentScanResult & { hostReady?: boolean } {
   const codexBins = [...new Set(input.codexBins.filter(Boolean))];
   return {
     ...agentScanManifestFields("codex", input.manifest),
     installed: input.desktopReady === true || codexBins.length > 0,
+    ...(input.desktopReady === undefined ? {} : { hostReady: input.desktopReady }),
     installCandidates: codexBins.map((binPath) => ({
       label: binPath.endsWith("codex.js") ? "@openai/codex" : path.basename(binPath),
       path: binPath
@@ -38,7 +41,7 @@ export function buildCodexAgentScan(input: {
       reasoningEfforts: model.reasoningEfforts
     })),
     warnings: [
-      ...(input.desktopReady === false ? ["Codex/ChatGPT Desktop 未就绪；RabiRoute 不会启动备用 Runtime，请先打开 Desktop。"] : []),
+      ...(input.desktopReady === false ? ["Codex/ChatGPT Desktop 未就绪。本机 IPC 握手未通过，RabiRoute 不会启动备用 Runtime。"] : []),
       ...(codexBins.length === 0 ? ["未发现项目锁定的 @openai/codex；已有 Desktop 任务仍可投递，但无法从新名称创建空任务。"] : []),
       ...(input.sessionWarning ? [input.sessionWarning] : [])
     ]
@@ -137,7 +140,7 @@ const codexSessionPage: AgentSessionPage = {
     ...(codexHasMore ? { nextOffset: codexOffset + codexSessions.length } : {})
   };
 const codexSessionNames = [...new Set(codexSessions.map((session) => session.name))];
-const codexBins = ctx.codexBins ?? await detectCodexBins(ctx.rootDir);
+const codexBins = ctx.codexBins ?? await detectCodexBins(runtimeLayout.packageRoot);
 const cwdOptions=ctx.cwdOptions??collectAgentCwdOptions(ctx.rootDir,runtimes,['codexCwd']);
 const projects=ctx.projects??projectOptionsFromPaths([...cwdOptions,...codexSessions.flatMap(session=>session.projectPath?[session.projectPath]:[])]);
 const threadNames=[...new Set([...codexSessionNames,...runtimes.flatMap(runtime=>runtime.definition.codexThreadName?[runtime.definition.codexThreadName]:[])])];

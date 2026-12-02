@@ -70,6 +70,14 @@ test("Agent health checks surface login and transport failures and recover indep
   assert.equal(agentTileStatus({ error: "", scan: { ...scan, plugins: [{ id: "optional", name: "Optional", installed: false }] } }), "switch");
 });
 
+test("Agent host readiness is independent of installation and respects scan failure", () => {
+  const scan = { type: "codex" as const, label: "Codex", maturity: "verified" as const, installed: true };
+  assert.equal(agentTileStatus({ error: "", scan }), "switch");
+  assert.equal(agentTileStatus({ error: "", scan: { ...scan, hostReady: false } }), "offline");
+  assert.equal(agentTileStatus({ error: "", scan: { ...scan, installed: false, hostReady: true } }), "switch");
+  assert.equal(agentTileStatus({ error: "health check failed", scan: { ...scan, hostReady: true } }), "offline");
+});
+
 test("recovery probes distinguish retained credentials and temporary transport failures from required sign-in", () => {
   const input = { route, scanComplete: true, scanError: "", type: "weixin" as const };
   const weixin = (sessionPhase: string) => runtime({ messageAdapters: { weixin: { sessionPhase, credentialsRetained: true } } });

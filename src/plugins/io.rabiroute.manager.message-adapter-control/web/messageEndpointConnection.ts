@@ -113,6 +113,8 @@ export function agentTileStatus(input: { scan?: AgentScanResult; error: string }
   if (!scan && !input.error) return "initializing";
   if (input.error) return "offline";
   if (scan?.auth?.required && scan.auth.loggedIn === false) return "login";
+  if (scan?.hostReady === false) return "offline";
+  if (scan?.hostReady === true) return "switch";
   if (!scan?.installed) return "setup";
   if (scan.endpoints?.length && scan.endpoints.every(endpoint => endpoint.healthy === false)) return "offline";
   return "switch";

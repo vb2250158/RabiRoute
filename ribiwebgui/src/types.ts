@@ -89,6 +89,7 @@ export type AgentScanResult = {
   label: string;
   maturity: AgentMaturity;
   installed: boolean;
+  hostReady?: boolean;
   installCandidates?: Array<{ label: string; path?: string; url?: string }>;
   auth?: { required: boolean; loggedIn?: boolean; loginUrl?: string; message?: string };
   endpoints?: Array<{ label: string; url: string; healthy?: boolean }>;

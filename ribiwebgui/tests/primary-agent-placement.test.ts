@@ -26,6 +26,8 @@ test("connection cards open connection settings separately from Agent session an
   assert.match(source, /<template v-if="!connectionsOnly">\s*<v-alert\s+v-for="warning in agentWarnings\(agent\.type\)"[\s\S]*<AgentAdapterCardHost :renderer="agent\.renderer"/);
   assert.match(source, /v-else-if="connectionsOnly"[\s\S]*v-else-if="target\.ownerDeviceId"/);
   assert.equal((source.match(/>\s*配置详情\s*<\/v-btn>/g) ?? []).length, 1);
+  assert.match(source, /if \(scan\.hostReady !== undefined\) return scan\.hostReady \? "已连接" : "未连接"/);
+  assert.doesNotMatch(source, /maturityLabel|maturityColor/);
 });
 
 test("Codex managed-task controls are rendered through capability gates", () => {

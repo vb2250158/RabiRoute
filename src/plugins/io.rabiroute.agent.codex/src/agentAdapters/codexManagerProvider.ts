@@ -74,7 +74,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         const thread = readCodexDesktopThread(payload.sessionId);
         return thread?.rolloutPath ? readCodexTurnImages(thread.rolloutPath, payload.turnId, invocation?.onError as ((error: Error) => void) | undefined, thread.id) : [];
       },
-      'hooks.update': (_payload, invocation) => updateHooks(options.host.packageRoot)
+      'hooks.update': () => updateHooks({ packageRoot: options.host.packageRoot, stateRoot: options.host.rootDir })
     },
     apiOperations: invoke => [...createAgentScanOperations(descriptor.type, {
       codexLimit: 200, codexOffset: 0, codexQuery: null, codexCatalogTimeoutMs: null
