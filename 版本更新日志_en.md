@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- io.rabiroute.manager.core 0.1.65 shows the purpose, input parameters, and return fields in control action details. Expand array items or try a command to inspect its actual response.
+
 - Core Manager io.rabiroute.manager.core 0.1.64 and Windows Rabi Agent 0.4.25 add direct H.264 video to the browser remote desktop, show the presented frame rate, and resume screenshots if video stops.
 
 - Message Connectors 0.1.26 reuses scan results for 30 seconds on return visits and distinguishes loading status from connecting, restoring, starting and stopping.

@@ -1,15 +1,22 @@
-type Shape = {
-  type?: string;
+export type InstructionShape = {
+  type?: string | string[];
   description?: string;
   const?: unknown;
   enum?: unknown[];
   default?: unknown;
-  properties?: Record<string, Shape>;
+  properties?: Record<string, InstructionShape>;
   required?: string[];
-  anyOf?: Shape[];
-  oneOf?: Shape[];
-  items?: Shape;
+  anyOf?: InstructionShape[];
+  oneOf?: InstructionShape[];
+  items?: InstructionShape;
+  minimum?: number;
+  maximum?: number;
+  minItems?: number;
+  maxItems?: number;
+  maxLength?: number;
 };
+
+type Shape = InstructionShape;
 
 export type InstructionContract = {
   id: string;
@@ -109,8 +116,22 @@ function example(shape: Shape): unknown {
 }
 
 export function instructionExample(item: Instruction) {
+  const primary = item.branches[0];
   return Object.fromEntries(item.required.filter(key => !supplied.has(key) && (key !== 'requestId' || existingRequest.has(item.action)))
-    .map(key => [key, example(item.parameters[key] ?? {})]));
+    .map(key => [key, example(primary.properties?.[key] ?? {})]));
+}
+
+export function instructionFields(item: Instruction) {
+  return Object.entries(item.parameters).filter(([key]) => !supplied.has(key)).map(([name, shape]) => {
+    const variants = item.branches.filter(branch => branch.properties?.[name]);
+    const required = variants.filter(branch => branch.required?.includes(name)).length;
+    const shapes = variants.map(branch => branch.properties![name]);
+    const distinct = shapes.filter((value, index) => shapes.findIndex(other => JSON.stringify(other) === JSON.stringify(value)) === index);
+    return { name, shape: distinct.length > 1 ? { anyOf: distinct, description: shape.description } : shape,
+      presence: name === 'requestId' && automaticInstructionRequestId(item) ? '自动生成'
+        : required === item.branches.length ? '必填'
+          : required || variants.length < item.branches.length ? '按用法而定' : '选填' };
+  });
 }
 
 export function automaticInstructionRequestId(item: Instruction) {

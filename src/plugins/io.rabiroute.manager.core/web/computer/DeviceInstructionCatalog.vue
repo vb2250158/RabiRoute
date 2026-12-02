@@ -4,7 +4,9 @@ import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { userFacingError } from '../../../../../ribiwebgui/src/userFacingError';
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
 import { browserUuid } from '../../../../../ribiwebgui/src/browserUuid';
-import { automaticInstructionRequestId, deviceInstructions, instructionExample, instructionAvailability, type Instruction, type InstructionContract, type InstructionTarget } from './deviceInstructionCatalog';
+import { automaticInstructionRequestId, deviceInstructions, instructionExample, instructionAvailability, instructionFields, type Instruction, type InstructionContract, type InstructionTarget } from './deviceInstructionCatalog';
+import { instructionParameterDescription, instructionPurpose, instructionReturns } from './deviceInstructionReference';
+import DeviceInstructionField from './DeviceInstructionField.vue';
 
 const { t } = useI18n();
 const versionOperations = ['manager.device-control.execute', 'manager.route-control.link-home.device.phone-files.execute', 'manager.lan-agent.terminals.execute', 'manager.device-control.vision.execute'];
@@ -14,6 +16,7 @@ const targetKey = ref<string>();
 const target = computed(() => targets.value.find(item => item.key === targetKey.value));
 const query = ref('');
 const selectedKey = ref('');
+const variantKey = ref('');
 const params = ref('');
 const result = ref<Record<string, unknown>>();
 const screenshot = computed(() => {
@@ -28,9 +31,27 @@ const runError = ref('');
 const controller = new AbortController();
 const webSessionId = browserUuid();
 const visible = computed(() => instructions.value.filter(item => (!target.value || target.value.target.kind === item.kind)
-  && query.value.trim().toLowerCase().split(/\s+/).every(term => `${item.action} ${t(item.title)} ${t(item.category)}`.toLowerCase().includes(term))));
-const categories = computed(() => [...new Set(visible.value.map(item => item.category))]);
-const selected = computed(() => visible.value.find(item => item.key === selectedKey.value));
+  && query.value.trim().toLowerCase().split(/\s+/).every(term => `${item.action} ${t(item.title)} ${t(item.category)} ${instructionPurpose[item.action] ?? ''}`.toLowerCase().includes(term))));
+const categories = computed(() => {
+  const groups = new Map<string, Map<string, Instruction[]>>();
+  for (const item of visible.value) {
+    if (!groups.has(item.category)) groups.set(item.category, new Map());
+    const actions = groups.get(item.category)!;
+    if (!actions.has(item.action)) actions.set(item.action, []);
+    actions.get(item.action)!.push(item);
+  }
+  return [...groups].map(([name, actions]) => ({ name, actions: [...actions.values()] }));
+});
+const variants = computed(() => visible.value.filter(item => item.action === selectedKey.value));
+const selected = computed(() => variants.value.find(item => item.key === variantKey.value)
+  ?? variants.value.find(item => item.kind === 'computer') ?? variants.value[0]);
+const paramsSchema = computed(() => selected.value ? instructionFields(selected.value)
+  .sort((a, b) => Number(b.presence === '必填') - Number(a.presence === '必填')) : []);
+const returns = computed(() => selected.value ? instructionReturns[selected.value.action] ?? [] : []);
+const actualFields = computed(() => result.value && Object.entries(result.value).map(([name, value]) => ({
+  name, type: value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value,
+})));
+const deviceLabel = (kind: string) => t(({ computer: '电脑', phone: '手机', 'android-display': 'Android 独立屏' } as Record<string, string>)[kind] ?? kind);
 const unavailable = computed(() => selected.value ? instructionAvailability(selected.value, target.value) : '');
 const formatJson = (body: unknown) => JSON.stringify(body, (key, value) => key === 'data' && typeof value === 'string' && value.length > 500 ? '[…]' : value, 2);
 
@@ -58,7 +79,11 @@ async function load() {
   loading.value = false;
 }
 
-watch(selected, item => {
+watch(visible, items => {
+  if (!items.some(item => item.action === selectedKey.value)) selectedKey.value = items[0]?.action ?? '';
+});
+
+watch([selected, targetKey], ([item]) => {
   params.value = item ? JSON.stringify(instructionExample(item), null, 2) : '';
   result.value = undefined;
   runError.value = '';
@@ -89,7 +114,7 @@ async function run() {
     const data = await json<Record<string, unknown>>(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(command) });
     if (item.key === selected.value?.key && device.key === target.value?.key) result.value = data;
   } catch (reason) {
-    if (!controller.signal.aborted) runError.value = userFacingError(reason);
+    if (!controller.signal.aborted && item.key === selected.value?.key && device.key === target.value?.key) runError.value = userFacingError(reason);
   } finally { running.value = false; }
 }
 
@@ -108,32 +133,59 @@ onScopeDispose(() => controller.abort());
     <div class="instruction-columns">
       <nav :aria-label="t('操控指令列表')">
         <p v-if="!loading && !visible.length" class="text-medium-emphasis">{{ t('没有匹配的操控指令') }}</p>
-        <div v-for="category in categories" :key="category">
-          <h2>{{ t(category) }}</h2>
+        <div v-for="category in categories" :key="category.name">
+          <h2>{{ t(category.name) }}</h2>
           <v-list density="compact" background="transparent">
-            <v-list-item v-for="item in visible.filter(row => row.category === category)" :key="item.key"
-              :active="item.key === selectedKey" :title="t(item.title)" :subtitle="item.action" @click="selectedKey = item.key" />
+            <v-list-item v-for="items in category.actions" :key="items[0].action"
+              :active="items[0].action === selectedKey" :title="t(items[0].title)" :subtitle="items[0].action"
+              @click="selectedKey = items[0].action; variantKey = ''" />
           </v-list>
         </div>
       </nav>
       <v-card v-if="selected" class="app-card" variant="flat">
-        <v-card-title>{{ t(selected.title) }}</v-card-title>
-        <v-card-subtitle><code>{{ selected.action }}</code></v-card-subtitle>
-        <v-card-text>
-          <p v-if="selected.description" class="mb-3">{{ selected.description }}</p>
-          <details class="mb-4">
-            <summary>{{ t('参数与批量格式') }}</summary>
-            <pre>{{ formatJson({ required: selected.required, parameters: selected.parameters }) }}</pre>
+        <v-card-text class="instruction-detail">
+          <header class="instruction-heading">
+            <div>
+              <h2>{{ t(selected.title) }}</h2>
+              <code>{{ selected.action }}</code>
+            </div>
+            <v-autocomplete v-if="variants.length > 1" class="instruction-variant" :model-value="selected.key"
+              :items="variants.map(item => ({ title: deviceLabel(item.kind), value: item.key }))"
+              variant="outlined" density="compact" hide-details :label="t('设备类型')" @update:model-value="variantKey = $event ?? ''" />
+            <span v-else class="instruction-context">{{ deviceLabel(selected.kind) }}</span>
+          </header>
+          <div class="instruction-purpose">
+            <h3>{{ t('用途说明') }}</h3>
+            <p>{{ t(instructionPurpose[selected.action] ?? selected.description ?? selected.title) }}</p>
+          </div>
+          <div class="instruction-reference">
+            <section :aria-label="t('输入参数')">
+              <h3><v-icon icon="mdi-arrow-collapse-right" size="18" /> {{ t('输入参数') }}</h3>
+              <DeviceInstructionField v-for="field in paramsSchema" :key="field.name" v-bind="field"
+                :description="instructionParameterDescription(selected, field.name)" />
+              <p v-if="!paramsSchema.length" class="instruction-context">{{ t('此指令无需填写参数。') }}</p>
+            </section>
+            <section :aria-label="t('返回值')">
+              <h3><v-icon icon="mdi-arrow-expand-right" size="18" /> {{ t('返回值') }}</h3>
+              <DeviceInstructionField v-for="[name, type, description] in returns" :key="name" :name="name"
+                :shape="{ type }" :description="description" />
+              <p v-if="!returns.length && !actualFields" class="instruction-context">{{ t('当前合同未列出该指令的专用字段。选择设备试运行后可查看实际返回值。') }}</p>
+              <DeviceInstructionField v-for="field in returns.length ? [] : actualFields" :key="field.name"
+                :name="field.name" :shape="{ type: field.type }" />
+            </section>
+          </div>
+          <details class="instruction-try">
+            <summary><v-icon icon="mdi-console" size="18" /> {{ t('调用示例与试运行') }}</summary>
+            <v-textarea v-model="params" variant="outlined" :label="t('调用参数示例')" :rows="7" spellcheck="false" class="instruction-json mt-3" />
+            <p v-if="unavailable" class="instruction-context mb-3">{{ t(unavailable) }}</p>
+            <v-btn color="primary" prepend-icon="mdi-play" :disabled="!!unavailable" :loading="running" @click="run">{{ t('试运行') }}</v-btn>
+            <v-alert v-if="runError" type="error" variant="tonal" class="mt-3">{{ runError }}</v-alert>
+            <section v-if="result" class="mt-4" aria-live="polite">
+              <h3>{{ t('执行结果') }}</h3>
+              <img v-if="screenshot" :src="screenshot" :alt="t('截取画面')" />
+              <pre>{{ formatJson(result) }}</pre>
+            </section>
           </details>
-          <v-textarea v-model="params" variant="outlined" :label="t('调用参数示例')" :rows="7" spellcheck="false" class="instruction-json" />
-          <p v-if="unavailable" class="text-medium-emphasis mb-3">{{ t(unavailable) }}</p>
-          <v-btn color="primary" prepend-icon="mdi-play" :disabled="!!unavailable" :loading="running" @click="run">{{ t('试运行') }}</v-btn>
-          <v-alert v-if="runError" type="error" variant="tonal" class="mt-3">{{ runError }}</v-alert>
-          <section v-if="result" class="mt-4" aria-live="polite">
-            <h2>{{ t('执行结果') }}</h2>
-            <img v-if="screenshot" :src="screenshot" :alt="t('截取画面')" />
-            <pre>{{ formatJson(result) }}</pre>
-          </section>
         </v-card-text>
       </v-card>
       <p v-else class="text-medium-emphasis pa-4">{{ t('选择一条指令查看参数') }}</p>
@@ -148,6 +200,19 @@ onScopeDispose(() => controller.abort());
 nav { max-height: 70dvh; overflow: auto; background: var(--rr-surface); border: 1px solid var(--rr-divider); border-radius: 8px; }
 h2 { font-size: 1rem; margin-block: 6px; }
 nav h2 { padding-inline: 16px; margin-block-start: 12px; }
+.instruction-detail { display: grid; gap: 16px; }
+.instruction-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
+.instruction-heading h2 { font-size: 1.35rem; margin: 0 0 3px; }
+.instruction-variant { flex: 0 1 12rem; min-width: 9rem; }
+.instruction-purpose p { margin-top: 5px; line-height: 1.6; }
+.instruction-reference { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); align-items: start; gap: 12px; }
+.instruction-reference > section { min-width: 0; border: 1px solid var(--rr-divider); border-radius: 8px; padding: 12px 14px 4px; }
+.instruction-detail h3 { font-size: .95rem; margin-bottom: 2px; }
+.instruction-detail h3 .v-icon { margin-inline-end: 3px; color: rgb(var(--v-theme-primary)); }
+.instruction-context { color: var(--rr-text-muted, var(--rr-text)); font-size: .85rem; }
+.instruction-reference > section > .instruction-context { padding-block: 10px; }
+.instruction-try { border-top: 1px solid var(--rr-divider); padding-top: 12px; }
+.instruction-try summary { cursor: pointer; font-weight: 600; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; margin-block-start: 8px; }
 img { display: block; max-width: 100%; max-height: 55dvh; }
 .instruction-json :deep(textarea) { font-family: monospace; }
