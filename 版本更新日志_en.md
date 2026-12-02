@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- io.rabiroute.manager.persona 0.1.77 makes Agent sessions the first tab and the default view in Message history.
 - Desktop pets can play PNG animations while loading at startup. Playback holds on the current frame if the buffer runs out and resumes as more frames arrive.
 - io.rabiroute.manager.message-adapter-control 0.1.18 shows “Initializing” on message and Agent connector cards during startup and health checks. Login, connection, and health-check failures can be retried from the affected card.
 - io.rabiroute.endpoint.qqbot 0.1.9 reports initial WebSocket setup, established connections, authorization problems, and disconnections separately.

@@ -21,7 +21,7 @@ test('built-in delivery history stays available alongside configured endpoint na
   for(const endpoint of endpoints){const channel=channels.find(item=>item.adapter===endpoint.type)!;assert.equal(channel.label,endpoint.title);assert.equal(channel.icon,endpoint.icon);}
   assert.equal(channels.some(channel=>/全部|all/i.test(channel.id+channel.label)),false);
   assert.deepEqual(historyChannelTabs(channels, false).map(row => row.id), [
-    'chat:agent', 'agent:sessions', 'chat:panel', automationHistoryGroup.id, 'endpoint:system',
+    'agent:sessions', 'chat:agent', 'chat:panel', automationHistoryGroup.id, 'endpoint:system',
   ]);
   const automationTabs = ['endpoint:automation-message', 'endpoint:heartbeat', 'endpoint:automation-agent', 'chat:replies'];
   assert.deepEqual(historyChannelTabs(channels, true).map(row => row.id), [...automationTabs, 'endpoint:speech', 'endpoint:napcat']);

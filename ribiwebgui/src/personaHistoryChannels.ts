@@ -13,8 +13,8 @@ export const automationHistoryGroup = { id: 'group:automation', label: '自动�
 export type HistoryChannel = { id: string; label: string; icon: string; adapter?: string; category?:'agent'|'panel'|'replies'; agentSessions?: boolean; automation?: true };
 export function historyChannels(catalog: MessageHistoryChannelCatalog, endpoints:readonly MessageEndpointCatalogEntry[]=[]): HistoryChannel[] {
   const channels:HistoryChannel[] = [
-    {id:'chat:agent',label:chatHistoryLabels.agent,icon:'mdi-send-outline',category:'agent'},
     {id:'agent:sessions',label:'Agent 会话',icon:'mdi-forum-outline',agentSessions:true},
+    {id:'chat:agent',label:chatHistoryLabels.agent,icon:'mdi-send-outline',category:'agent'},
     {id:'chat:panel',label:chatHistoryLabels.panel,icon:'mdi-clipboard-check-outline',category:'panel'},
     {id:'endpoint:automation-message',label:'消息规则',icon:'mdi-message-cog-outline',adapter:'automation-message',automation:true},
     {id:'endpoint:heartbeat',label:'定时任务',icon:'mdi-calendar-clock',adapter:'heartbeat',automation:true},

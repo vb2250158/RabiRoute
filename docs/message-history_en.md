@@ -2,7 +2,7 @@ English | [简体中文](message-history.md)
 
 # Review message history
 
-In the sidebar, open **Message history** under **Connected services**, select a persona and choose a channel. Tabs use a list on the left, a timeline in the center and related information on the right.
+In the sidebar, open **Message history** under **Connected services**. **Agent sessions** is the first tab and opens by default. Tabs use a list on the left, a timeline in the center and related information on the right.
 
 - **Agent sessions** reads sessions per node instead of the selected role. Nodes include this PC, remote PCs in the same RabiLink application, and Agent instances enrolled on those remote PCs. Each node lists the Agent endpoints it can actually read, keeping search, project grouping, pagination, history, sub-Agents and sending. Remote reads and sends go through that PC's Manager, so a message lands in the original remote session instead of creating a local one.
   A running session shows a spinner at the end of its row. The timestamp returns when the session reports that its turn has ended.
