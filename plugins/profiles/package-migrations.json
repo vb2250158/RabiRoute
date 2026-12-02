@@ -538,9 +538,10 @@
         "0.1.23",
         "0.1.24",
         "0.1.25",
-        "0.1.26"
+        "0.1.26",
+        "0.1.27"
       ],
-      "toVersion": "0.1.27"
+      "toVersion": "0.1.28"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -894,9 +895,10 @@
         "0.1.11",
         "0.1.12",
         "0.1.13",
-        "0.1.14"
+        "0.1.14",
+        "0.1.15"
       ],
-      "toVersion": "0.1.15"
+      "toVersion": "0.1.16"
     },
     {
       "packageId": "io.rabiroute.manager.yeyu-gamer",

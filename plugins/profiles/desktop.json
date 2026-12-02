@@ -146,7 +146,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.27",
+      "version": "0.1.28",
       "enabled": true,
       "config": {},
       "grants": []
@@ -221,7 +221,7 @@
     {
       "id": "manager:xiaomi-home",
       "package": "io.rabiroute.manager.xiaomi-home",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "enabled": true,
       "config": {
         "baseUrl": "http://127.0.0.1:8123",

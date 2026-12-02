@@ -20,6 +20,7 @@ function fixture(t: test.TestContext, roleSection?: "messages") {
   } as GatewayDefinition);
   const saves: GatewayDefinition[] = [];
   let saveError = "";
+  let xiaomiAuthorization = "authorization_required";
   const store = vue.reactive({
     selectedGateway: route, selectedRuntime: {}, saving: false, dirty: false, error: "", diagnosticsLoaded: true,
     runtimeFor() { return store.selectedRuntime; },
@@ -33,7 +34,7 @@ function fixture(t: test.TestContext, roleSection?: "messages") {
   });
   const catalog = {
     status: vue.ref("ready"),
-    settingsRenderers: vue.ref(["weixin", "webhook"].map(endpointType => ({
+    settingsRenderers: vue.ref(["weixin", "webhook", "xiaomiHome"].map(endpointType => ({
       endpointType, catalog: { title: endpointType, order: 1, group: { id: "chat", title: "Chat", order: 1 } }
     }))),
     agentAdapters: vue.ref(["codex", "dsh"].map(type => ({
@@ -51,14 +52,45 @@ function fixture(t: test.TestContext, roleSection?: "messages") {
       if (id.endsWith("/stores/gatewayStore")) return { useGatewayStore: () => store };
       if (id.endsWith("/pluginCatalogStore")) return { pluginCatalogStore: catalog };
       if (id.endsWith("/pageSaveAction")) return { registerPageSaveAction: () => () => {} };
+      if (id.endsWith("/xiaomiHomeAuthClient")) return { xiaomiHomeAuthClient: { async read() { return { state: xiaomiAuthorization }; } } };
       return require(id);
     }
   });
   const scope = vue.effectScope();
   t.after(() => scope.stop());
   const model = scope.run(() => module.exports.default.setup({ embedded: true, roleSection }, { expose() {} }));
-  return { model, route, saves, catalog, failSave(message: string) { saveError = message; } };
+  return { model, route, saves, catalog, failSave(message: string) { saveError = message; }, authorizeXiaomi() { xiaomiAuthorization = "ready"; } };
 }
+
+test("a disabled Xiaomi endpoint opens setup and resumes activation only after authorization", async t => {
+  const { model, route, saves, authorizeXiaomi } = fixture(t);
+  route.messageAdapters = ["xiaomiHome"];
+  route.messageAdaptersDisabled = ["xiaomiHome"];
+  await model.setAdapterEnabled("xiaomiHome", true);
+  assert.equal(model.openEndpoint.value.type, "xiaomiHome");
+  assert.equal(model.pendingXiaomiActivation.value, true);
+  assert.equal(saves.length, 0);
+  await model.resumeXiaomiActivation();
+  assert.equal(saves.length, 0);
+  authorizeXiaomi();
+  await model.resumeXiaomiActivation();
+  assert.equal(saves.at(-1)?.messageAdaptersDisabled?.includes("xiaomiHome"), false);
+  assert.equal(model.openEndpoint.value, undefined);
+});
+
+test("a new Xiaomi endpoint only joins the route if its setup is still open and ready", async t => {
+  const { model, route, saves, authorizeXiaomi } = fixture(t);
+  await model.openEndpointSetup("xiaomiHome");
+  assert.equal(model.pendingXiaomiActivation.value, true);
+  assert.equal(route.messageAdapters?.includes("xiaomiHome"), false);
+  model.closeEndpoint();
+  authorizeXiaomi();
+  await model.resumeXiaomiActivation();
+  assert.equal(saves.length, 0);
+  await model.openEndpointSetup("xiaomiHome");
+  assert.equal(saves.at(-1)?.messageAdapters?.includes("xiaomiHome"), true);
+  assert.equal(model.openEndpoint.value, undefined);
+});
 
 test("message endpoint setup stages membership, and a switch preserves configuration", async t => {
   const { model, route, saves } = fixture(t);

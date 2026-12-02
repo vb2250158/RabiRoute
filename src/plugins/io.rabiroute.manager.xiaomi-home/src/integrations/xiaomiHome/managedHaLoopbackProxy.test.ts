@@ -31,7 +31,7 @@ async function readBytes(socket: Socket, length: number): Promise<Buffer> {
 
 test("OS-assigned loopback endpoints coexist with an occupied local port", async t => {
   const occupied = await listener(socket => socket.destroy());
-  const a = await ManagedHaLoopbackProxy.listen();
+  const a = await ManagedHaLoopbackProxy.listen({ preferredPort: portOf(occupied) });
   const b = await ManagedHaLoopbackProxy.listen();
   t.after(async () => { await a.close(); await b.close(); await new Promise<void>(resolve => occupied.close(() => resolve())); });
   const aUrl = new URL(a.baseUrl), bUrl = new URL(b.baseUrl);

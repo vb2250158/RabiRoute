@@ -6,6 +6,7 @@ import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingErro
 import { managerEventSource } from "../../../../../../ribiwebgui/src/managerApi";
 
 const snapshot = ref<HomeAssistantDeploymentSnapshot>();
+const props = defineProps<{ guidedSetup?: boolean }>();
 const emit = defineEmits<{ state: [value: HomeAssistantDeploymentSnapshot] }>();
 watch(snapshot, value => { if (value) emit("state", value); });
 const mode = ref<HomeAssistantDeploymentConfig["mode"]>("haos");
@@ -14,20 +15,22 @@ const autoStart = ref(true);
 const busy = ref(false);
 const installing = ref(false);
 const error = ref("");
+const showAdvanced = ref(false);
 let events: EventSource | undefined;
 let unmounted = false;
 const operationActive = computed(() => installing.value || snapshot.value?.state === "installing");
+const watchingDeployment = computed(() => operationActive.value || (props.guidedSetup && snapshot.value?.state === "starting"));
 function updateProgressSubscription() {
-  if (unmounted || !operationActive.value) { events?.close(); events = undefined; return; }
+  if (unmounted || !watchingDeployment.value) { events?.close(); events = undefined; return; }
   if (events) return;
   events = managerEventSource("/api/agent/xiaomi-home/deployment/events");
   events.addEventListener("deployment", event => {
     snapshot.value = JSON.parse((event as MessageEvent).data);
     error.value = "";
   });
-  events.onerror = () => { error.value = "安装进度连接已断开，正在重新连接；恢复后会继续显示当前进度。"; };
+  events.onerror = () => { error.value = operationActive.value ? "安装进度连接已断开，正在重新连接；恢复后会继续显示当前进度。" : "正在重新连接启动进度。"; };
 }
-watch(operationActive, updateProgressSubscription);
+watch(watchingDeployment, updateProgressSubscription);
 const downloadSize = computed(() => {
   const progress = snapshot.value?.progress;
   if (progress?.totalBytes === undefined || progress.completedBytes === undefined) return "";
@@ -36,6 +39,7 @@ const downloadSize = computed(() => {
 });
 const installationLabel = computed(() => ({ installed: "已安装", not_found: "未找到安装", unknown: "安装状态未知", external: "外部服务" })[snapshot.value?.installation || "unknown"]);
 const dirty = computed(() => !snapshot.value || mode.value !== snapshot.value.config.mode || containerName.value.trim() !== snapshot.value.config.containerName || (mode.value !== "external" && autoStart.value !== snapshot.value.config.autoStart));
+const showDeploymentOptions = computed(() => !props.guidedSetup || showAdvanced.value);
 
 async function refresh() {
   busy.value = true;
@@ -78,11 +82,13 @@ onMounted(async () => {
   await refresh();
   if (snapshot.value) {
     mode.value = snapshot.value.config.mode;
-    if (mode.value === "docker" && snapshot.value.installation === "not_found") mode.value = "haos";
+    if ((props.guidedSetup && !snapshot.value.configured) || (mode.value === "docker" && snapshot.value.installation === "not_found")) mode.value = "haos";
     containerName.value = snapshot.value.config.containerName;
     autoStart.value = !snapshot.value.configured || snapshot.value.config.mode === "external" ? true : snapshot.value.config.autoStart;
   }
   updateProgressSubscription();
+  if (!unmounted && props.guidedSetup && snapshot.value?.installation === "installed"
+    && snapshot.value.state === "stopped" && snapshot.value.config.autoStart && snapshot.value.canStart) await start();
 });
 onUnmounted(() => { unmounted = true; events?.close(); });
 </script>
@@ -94,12 +100,12 @@ onUnmounted(() => { unmounted = true; events?.close(); });
       <v-chip size="small" :color="snapshot?.installation === 'installed' ? 'success' : 'info'">{{ installationLabel }}</v-chip>
     </div>
     <v-alert v-if="error" type="error" density="compact" variant="tonal">{{ error }}</v-alert>
-    <v-select v-model="mode" label="部署方式" :disabled="busy || operationActive" :items="[{ title: 'Home Assistant OS（Hyper-V，推荐）', value: 'haos' }, { title: '已有 Docker 容器', value: 'docker' }, { title: '外部服务 / 自行管理的虚拟机', value: 'external' }]" />
-    <template v-if="mode === 'docker'">
+    <v-autocomplete v-if="showDeploymentOptions" v-model="mode" label="部署方式" :disabled="busy || operationActive" :items="[{ title: 'Home Assistant OS（Hyper-V，推荐）', value: 'haos' }, { title: '已有 Docker 容器', value: 'docker' }, { title: '外部服务 / 自行管理的虚拟机', value: 'external' }]" />
+    <template v-if="showDeploymentOptions && mode === 'docker'">
       <v-text-field v-model="containerName" label="Home Assistant 容器名称" :disabled="busy || operationActive" />
       <v-switch v-model="autoStart" label="启动 Rabi 时自动启动 Home Assistant" :disabled="busy || operationActive" color="primary" hide-details />
     </template>
-    <template v-if="mode === 'haos'">
+    <template v-if="showDeploymentOptions && mode === 'haos'">
       <v-text-field :model-value="snapshot?.haosInstallPath" label="预设安装路径" readonly hide-details />
       <v-switch v-model="autoStart" label="启动 Rabi 时自动启动 Home Assistant" :disabled="busy || operationActive" color="primary" hide-details />
       <div class="section-note">需要 Windows 专业版、企业版或教育版、管理员权限及至少 40 GiB 可用空间。需要重启时会暂停，重启后再次点击安装继续。</div>
@@ -116,20 +122,21 @@ onUnmounted(() => { unmounted = true; events?.close(); });
     <v-alert v-else-if="snapshot && mode === snapshot.config.mode" :type="snapshot.state === 'ready' ? 'success' : snapshot.state === 'error' ? 'error' : 'info'" density="compact" variant="tonal">{{ snapshot.message }}</v-alert>
     <v-alert v-if="snapshot?.privilege === 'limited'" type="warning" density="compact" variant="tonal">Rabi 未获得管理员权限，HA 虚拟机、Core 自动恢复及端口转发受限。其他功能继续运行。</v-alert>
     <v-alert v-if="snapshot?.recoveryExhausted" type="error" density="compact" variant="tonal">自动恢复次数已耗尽。请检查虚拟机与 Core，处理后点击启动。</v-alert>
-    <dl v-if="snapshot && mode === snapshot.config.mode && (snapshot.installation === 'installed' || mode === 'haos')" class="deployment-paths">
+    <dl v-if="showDeploymentOptions && snapshot && mode === snapshot.config.mode && (snapshot.installation === 'installed' || mode === 'haos')" class="deployment-paths">
       <dt>{{ mode === 'haos' ? '虚拟机安装目录' : '安装目录（Docker 引擎内）' }}</dt><dd>{{ snapshot.installationPath }}</dd>
       <template v-if="snapshot.image"><dt>镜像</dt><dd>{{ snapshot.image }}</dd></template>
       <template v-if="mode !== 'haos'"><dt>配置目录（/config）</dt><dd>{{ snapshot.configPath || '未挂载持久配置目录' }}</dd></template>
       <dt>访问地址</dt><dd>{{ snapshot.baseUrl }}</dd>
     </dl>
     <div class="deployment-actions">
-      <v-btn variant="tonal" :disabled="busy || operationActive || !dirty" @click="save">保存启动配置</v-btn>
-      <v-btn variant="text" :disabled="busy || operationActive" @click="refresh">重新检测</v-btn>
-      <v-btn v-if="mode === 'haos'" color="primary" :loading="installing" :disabled="busy || operationActive || !snapshot || snapshot.canInstall === false" @click="install">{{ snapshot?.state === 'reboot_required' ? '重启后继续安装' : '安装 Home Assistant OS' }}</v-btn>
-      <v-btn v-if="mode !== 'external'" color="primary" :loading="busy && !installing" :disabled="busy || operationActive || dirty || !snapshot?.canStart" @click="start">启动并检查</v-btn>
-      <v-btn href="https://www.home-assistant.io/installation/windows" target="_blank" rel="noopener noreferrer" variant="text">查看安装文档</v-btn>
+      <v-btn v-if="showDeploymentOptions" variant="tonal" :disabled="busy || operationActive || !dirty" @click="save">保存启动配置</v-btn>
+      <v-btn v-if="showDeploymentOptions" variant="text" :disabled="busy || operationActive" @click="refresh">重新检测</v-btn>
+      <v-btn v-if="mode === 'haos' && (showDeploymentOptions || snapshot?.installation !== 'installed')" color="primary" :loading="installing" :disabled="busy || operationActive || !snapshot || snapshot.canInstall === false" @click="install">{{ snapshot?.state === 'reboot_required' ? '重启后继续安装' : '安装 Home Assistant OS' }}</v-btn>
+      <v-btn v-if="mode !== 'external' && (showDeploymentOptions || (snapshot?.installation === 'installed' && snapshot.state !== 'ready' && snapshot.state !== 'starting'))" color="primary" :loading="busy && !installing" :disabled="busy || operationActive || dirty || !snapshot?.canStart" @click="start">启动并检查</v-btn>
+      <v-btn v-if="showDeploymentOptions" href="https://www.home-assistant.io/installation/windows" target="_blank" rel="noopener noreferrer" variant="text">查看安装文档</v-btn>
+      <v-btn v-if="guidedSetup" variant="text" :aria-expanded="showAdvanced" @click="showAdvanced = !showAdvanced">{{ showAdvanced ? '收起高级部署选项' : '高级部署选项' }}</v-btn>
     </div>
-    <div v-if="dirty" class="section-note">部署方式或启动配置尚未保存。</div>
+    <div v-if="showDeploymentOptions && dirty" class="section-note">部署方式或启动配置尚未保存。</div>
   </section>
 </template>
 

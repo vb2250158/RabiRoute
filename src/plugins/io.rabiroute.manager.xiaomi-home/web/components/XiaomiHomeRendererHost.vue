@@ -11,8 +11,8 @@ const props = defineProps<{
 
 const activeTab = ref(props.context?.loginRequested ? "account" : "setup");
 const tabs = [
-  { value: "setup", title: "登录", rendererId: "builtin.xiaomi-home-auth.v1" },
-  { value: "settings", title: "设置", rendererId: "builtin.xiaomi-home-message-endpoint.v1" },
+  { value: "setup", title: "连接", rendererId: "builtin.xiaomi-home-auth.v1" },
+  { value: "settings", title: "事件与录像", rendererId: "builtin.xiaomi-home-message-endpoint.v1" },
   { value: "devices", title: "设备列表", rendererId: "builtin.xiaomi-home-devices.v1" },
   { value: "account", title: "小米账号", rendererId: "" }
 ] as const;

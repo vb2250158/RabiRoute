@@ -686,6 +686,36 @@ test("managed transport is dynamic, rejects unverified status endpoints, and clo
   await assert.rejects(owner.prepareTransport());
 });
 
+test("a verified HA origin survives a new deployment owner and is isolated from a different VM", async t => {
+  const f = fixture(t);
+  let endpoint = verifiedEndpoint;
+  const newOwner = () => new HomeAssistantDeployment(f.root, () => "", { ...f.io, ready: async () => true }, {
+    inspect: async () => ({ state: "installed", message: "installed" }),
+    run: async () => ({ state: "installed", message: "installed", endpoint })
+  });
+  const initial = newOwner();
+  t.after(() => initial.stop());
+  const saved = await initial.save({ mode: "haos", containerName: "homeassistant", autoStart: false }, (await initial.inspect()).revision);
+  const first = await initial.ensureReady(saved.revision);
+  assert.equal(first.state, "ready");
+  await initial.stop();
+
+  const restarted = newOwner();
+  t.after(() => restarted.stop());
+  const restored = await restarted.ensureReady(saved.revision);
+  assert.equal(restored.state, "ready");
+  assert.equal(restored.baseUrl, first.baseUrl);
+  await restarted.stop();
+
+  endpoint = { ...verifiedEndpoint, vmId: "a0000000-0000-0000-0000-000000000002" };
+  const replaced = newOwner();
+  t.after(() => replaced.stop());
+  const result = await replaced.ensureReady(saved.revision);
+  assert.equal(result.state, "ready");
+  assert.notEqual(result.baseUrl, first.baseUrl);
+  assert.deepEqual(replaced.managedIdentity(), endpoint);
+});
+
 test("deployment configuration changes are observable and invalidate the managed target", async t => {
   const f = fixture(t);
   const owner = new HomeAssistantDeployment(f.root, () => "http://127.0.0.1:8123", f.io, {

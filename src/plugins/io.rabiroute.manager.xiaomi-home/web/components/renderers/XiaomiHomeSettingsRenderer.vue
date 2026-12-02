@@ -4,6 +4,8 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import type { XiaomiHomeRuntimeSettings, XiaomiHomeSettingsSnapshot } from "@shared/xiaomiHomeSettingsContract";
 import { registerPageSaveAction } from "../../../../../../ribiwebgui/src/pageSaveAction";
 import { managerResourceUrl } from "../../../../../../ribiwebgui/src/managerApi";
+import { homeAssistantDeploymentClient } from "../../../../../../ribiwebgui/src/homeAssistantDeploymentClient";
+import { homeAssistantEndpointPresentation } from "../../../../../../ribiwebgui/src/xiaomiHomeCredentialHelp";
 import { createRecordingRequestScope, readLatestRecording, releaseRecordingVideo } from "../../recordingsClient";
 import { xiaomiHomeSettingsClient, type XiaomiHomeResource } from "../../../../../../ribiwebgui/src/xiaomiHomeSettingsClient";
 
@@ -32,6 +34,9 @@ const dirty = ref(false);
 const error = ref("");
 const resources = ref<readonly XiaomiHomeResource[]>([]);
 const resourceError = ref("");
+const checkingResources = ref(false);
+const recorderSetupUrl = ref("");
+let recheckAfterAuthorization = false;
 const recordingScope = createRecordingRequestScope();
 const recordingDialog = ref(false);
 const recordingLoading = ref(false);
@@ -89,8 +94,31 @@ const speechBindings = ref<Array<{ mediaPlayerEntityId: string; notifyEntityId: 
 const speakers = computed(() => resources.value.filter(item => item.kind === "media_player").map(item => ({ title: item.displayName, value: item.entityId })));
 const speechTargets = computed(() => resources.value.filter(item => item.kind === "notify").map(item => ({ title: item.displayName, value: item.entityId })));
 async function refreshResources(): Promise<void> {
+  if (checkingResources.value) return;
+  checkingResources.value = true;
   try { resources.value = await xiaomiHomeSettingsClient.listResources(); resourceError.value = ""; }
   catch (cause) { resourceError.value = userFacingError(cause); }
+  finally { checkingResources.value = false; }
+}
+
+const cameras = computed(() => resources.value.filter(item => item.kind === "camera" && item.available));
+
+async function refreshRecorderSetup(): Promise<void> {
+  try {
+    const savedAddress = snapshot.value?.settings.baseUrl ?? "";
+    const deployment = await homeAssistantDeploymentClient.read();
+    if (snapshot.value?.settings.baseUrl !== savedAddress) return;
+    const endpoint = homeAssistantEndpointPresentation(deployment, savedAddress, savedAddress);
+    recorderSetupUrl.value = endpoint.serviceReady
+      ? new URL("/_my_redirect/config_flow_start?domain=xiaomi_miot", endpoint.loginUrl).href
+      : "";
+  } catch { recorderSetupUrl.value = ""; }
+}
+
+function recheckRecorderOnReturn(): void {
+  if (!recheckAfterAuthorization || document.hidden) return;
+  recheckAfterAuthorization = false;
+  void refreshResources();
 }
 const ready = computed(() => !loading.value && !!snapshot.value && !!draft.value);
 let unregisterSaveAction: (() => void) | undefined;
@@ -135,6 +163,7 @@ async function load(): Promise<void> {
   try {
     hydrate(await xiaomiHomeSettingsClient.read());
     void refreshResources();
+    void refreshRecorderSetup();
     error.value = "";
   } catch (cause) {
     error.value = userFacingError(cause);
@@ -175,10 +204,17 @@ watch([draft, cameraMotionEntities, cameraAllowedHosts, speechBindings], () => {
 
 onMounted(() => {
   unregisterSaveAction = registerPageSaveAction({ dirty, ready, saving, save }, 350, settingsSnapshot);
+  window.addEventListener("focus", recheckRecorderOnReturn);
+  document.addEventListener("visibilitychange", recheckRecorderOnReturn);
   void load();
 });
 
-onBeforeUnmount(() => { closeRecording(); unregisterSaveAction?.(); });
+onBeforeUnmount(() => {
+  window.removeEventListener("focus", recheckRecorderOnReturn);
+  document.removeEventListener("visibilitychange", recheckRecorderOnReturn);
+  closeRecording();
+  unregisterSaveAction?.();
+});
 </script>
 
 <template>
@@ -209,7 +245,15 @@ onBeforeUnmount(() => { closeRecording(); unregisterSaveAction?.(); });
         <section aria-label="摄像头事件录像">
           <v-switch v-model="draft.cameraClipCaptureEnabled" label="保存移动事件录像" color="warning" inset hide-details />
           <div class="section-note">{{ draft.cameraClipCaptureEnabled !== snapshot?.settings.cameraClipCaptureEnabled ? '尚未保存' : draft.cameraClipCaptureEnabled ? '已开启' : '已关闭' }}</div>
-          <v-btn size="small" variant="tonal" class="mt-2" :loading="recordingLoading" :disabled="!snapshot || recordingLoading" @click="openLatestRecording">打开最新录像</v-btn>
+          <p v-if="checkingResources" role="status" class="section-note">正在检查摄像头…</p>
+          <p v-else-if="resourceError" role="status" class="section-note">暂时读不到设备。请先在「连接」页检查 Home Assistant。</p>
+          <p v-else-if="!cameras.length" role="status" class="section-note">还没有可用的摄像头实体。要接入米家云录像，请先安装 Xiaomi Miot Auto，再在授权页只选需要录像的摄像头。</p>
+          <p v-else role="status" class="section-note">已发现摄像头。触发一次移动事件，再打开最新录像确认是否保存成功。</p>
+          <div class="recording-actions mt-2">
+            <v-btn v-if="!checkingResources && !resourceError && !cameras.length && recorderSetupUrl" size="small" variant="tonal" color="primary" :href="recorderSetupUrl" target="_blank" rel="noopener noreferrer" @click="recheckAfterAuthorization = true">打开录像授权</v-btn>
+            <v-btn size="small" variant="text" :loading="checkingResources" @click="refreshResources(); refreshRecorderSetup()">检查摄像头</v-btn>
+            <v-btn size="small" variant="tonal" :loading="recordingLoading" :disabled="!snapshot || recordingLoading" @click="openLatestRecording">打开最新录像</v-btn>
+          </div>
           <div v-if="recordingNotice" role="status" class="section-note">{{ recordingNotice }}</div>
           <v-alert v-if="recordingError" type="error" variant="tonal" density="compact" class="mt-2">{{ recordingError }}</v-alert>
         </section>
@@ -308,6 +352,7 @@ onBeforeUnmount(() => { closeRecording(); unregisterSaveAction?.(); });
   background: rgba(var(--v-theme-surface), 0.4);
 }
 .recording-video { display: block; width: 100%; max-height: 70vh; }
+.recording-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 @media (max-width: 760px) {
   .xiaomi-form-grid,
   .xiaomi-switch-grid { grid-template-columns: 1fr; }

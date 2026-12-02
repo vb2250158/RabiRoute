@@ -5,6 +5,7 @@ import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataM
 export type ManagedHaTarget = Readonly<{ address: string; port: 80 | 8123 }>;
 type Connection = { client: Socket; upstream: Socket; clientClosed: boolean; upstreamClosed: boolean };
 type Options = Readonly<{
+  preferredPort?: number;
   maxConnections?: number;
   idleTimeoutMs?: number;
   connect?: (target: ManagedHaTarget) => Socket;
@@ -56,15 +57,22 @@ export class ManagedHaLoopbackProxy {
   static async listen(options: Options = {}): Promise<ManagedHaLoopbackProxy> {
     const proxy = new ManagedHaLoopbackProxy(options);
     let available = false;
+    const preferredPort = options.preferredPort ?? 0;
     for (let attempt = 0; attempt < 16; attempt++) {
-      await new Promise<void>((resolve, reject) => {
-        const failed = (error: Error) => reject(error);
-        proxy.server.once("error", failed);
-        proxy.server.listen({ host: "127.0.0.1", port: 0, exclusive: true }, () => {
-          proxy.server.off("error", failed);
-          resolve();
+      const port = attempt === 0 ? preferredPort : 0;
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const failed = (error: Error) => reject(error);
+          proxy.server.once("error", failed);
+          proxy.server.listen({ host: "127.0.0.1", port, exclusive: true }, () => {
+            proxy.server.off("error", failed);
+            resolve();
+          });
         });
-      });
+      } catch (error) {
+        if (port && ["EADDRINUSE", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) continue;
+        throw error;
+      }
       try {
         const address = proxy.server.address();
         if (!address || typeof address === "string") throw new Error("Managed HA proxy address is unavailable.");

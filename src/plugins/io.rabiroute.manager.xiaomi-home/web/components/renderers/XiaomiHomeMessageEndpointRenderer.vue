@@ -3,7 +3,7 @@ import { userFacingError } from "../../../../../../ribiwebgui/src/userFacingErro
 import HomeAssistantDeploymentPanel from "./HomeAssistantDeploymentPanel.vue";
 import type { HomeAssistantDeploymentSnapshot } from "@shared/homeAssistantDeploymentContract";
 import { homeAssistantDeploymentClient } from "../../../../../../ribiwebgui/src/homeAssistantDeploymentClient";
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type { XiaomiHomeAuthorizationSnapshot } from "@shared/xiaomiHomeAuthContract";
 import type { XiaomiHomeSettingsSnapshot } from "@shared/xiaomiHomeSettingsContract";
 import { xiaomiHomeAuthClient } from "../../../../../../ribiwebgui/src/xiaomiHomeAuthClient";
@@ -15,7 +15,7 @@ import {
 } from "../../../../../../ribiwebgui/src/xiaomiHomeCredentialHelp";
 import { xiaomiHomeSettingsClient } from "../../../../../../ribiwebgui/src/xiaomiHomeSettingsClient";
 
-const props = defineProps<{ context?: { refreshScan?: () => Promise<void> } }>();
+const props = defineProps<{ context?: { refreshScan?: () => Promise<void>; guidedSetup?: boolean; connectionReady?: () => void | Promise<void> } }>();
 
 const authorization = ref<XiaomiHomeAuthorizationSnapshot | null>(null);
 const deployment = ref<HomeAssistantDeploymentSnapshot>();
@@ -28,6 +28,8 @@ const error = ref("");
 const baseUrlError = ref("");
 const accessTokenError = ref("");
 const confirmationOpen = ref(false);
+let disposed = false;
+onBeforeUnmount(() => { disposed = true; });
 
 const stateLabel = computed(() => ({
   ready: "已连接",
@@ -62,10 +64,24 @@ const managed = computed(() => endpoint.value.managed);
 const loginUrl = computed(() => endpoint.value.loginUrl);
 const profileUrl = computed(() => endpoint.value.profileUrl);
 const serviceReady = computed(() => endpoint.value.serviceReady);
+const showConnectionForm = computed(() => !props.context?.guidedSetup || serviceReady.value
+  || (deployment.value?.configured && !managed.value));
 
 const sourceLabel = computed(() => authorization.value?.credentialSource === "protected"
   ? "本机受保护凭证"
   : "尚未保存凭证");
+
+function resumeReadyConnection(): void | Promise<void> {
+  if (!disposed && authorization.value?.state === "ready") return props.context?.connectionReady?.();
+}
+
+watch(() => deployment.value?.state, async (state, previous) => {
+  if (!props.context?.guidedSetup || previous === undefined || previous === "ready" || state !== "ready") return;
+  try {
+    authorization.value = await xiaomiHomeAuthClient.read();
+    await resumeReadyConnection();
+  } catch (cause) { error.value = userFacingError(cause); }
+});
 
 async function load(): Promise<void> {
   loading.value = true;
@@ -78,6 +94,7 @@ async function load(): Promise<void> {
     baseUrl.value = nextSettings.settings.baseUrl;
     authorization.value = nextAuthorization;
     error.value = "";
+    if (props.context?.guidedSetup) await resumeReadyConnection();
   } catch (cause) {
     error.value = userFacingError(cause);
   } finally {
@@ -128,6 +145,7 @@ async function connect(): Promise<void> {
     settings.value = await xiaomiHomeSettingsClient.read();
     baseUrl.value = settings.value.settings.baseUrl;
     error.value = "";
+    await resumeReadyConnection();
     await props.context?.refreshScan?.();
   } catch (cause) {
     error.value = userFacingError(cause);
@@ -157,6 +175,7 @@ async function refresh(): Promise<void> {
     if (!authorization.value) throw new Error("米家授权状态尚未加载。");
     authorization.value = await xiaomiHomeAuthClient.refresh(authorization.value.revision);
     error.value = "";
+    await resumeReadyConnection();
   } catch (cause) {
     error.value = userFacingError(cause);
   } finally {
@@ -185,8 +204,8 @@ onMounted(() => void load());
 
 <template>
   <div class="xiaomi-home-endpoint-auth">
-    <HomeAssistantDeploymentPanel :key="settings?.settings.baseUrl" @state="deployment = $event" />
-    <div class="section-title-row">
+    <HomeAssistantDeploymentPanel :key="settings?.settings.baseUrl" :guided-setup="!loading && context?.guidedSetup" @state="deployment = $event" />
+    <div v-if="showConnectionForm" class="section-title-row">
       <div>
         <div class="section-title small-title">连接 Home Assistant</div>
         <div class="section-note">令牌验证后仅保存在本机受保护凭证库。</div>
@@ -197,9 +216,10 @@ onMounted(() => void load());
     <v-alert v-if="error" type="error" variant="tonal" density="compact" class="my-3">{{ error }}</v-alert>
 
     <template v-if="!loading && settings && authorization">
-      <v-alert :type="stateAlertType" variant="tonal" density="compact" class="mt-3">
+      <v-alert v-if="showConnectionForm" :type="stateAlertType" variant="tonal" density="compact" class="mt-3">
         {{ stateDetail }}
       </v-alert>
+      <template v-if="showConnectionForm">
       <v-text-field
         v-if="managed"
         :model-value="endpoint.address"
@@ -296,6 +316,7 @@ onMounted(() => void load());
         <span v-if="authorization.providerName">{{ authorization.providerName }}</span>
         <span v-if="authorization.providerVersion">Home Assistant {{ authorization.providerVersion }}</span>
       </div>
+      </template>
     </template>
 
     <v-dialog v-model="confirmationOpen" max-width="480">

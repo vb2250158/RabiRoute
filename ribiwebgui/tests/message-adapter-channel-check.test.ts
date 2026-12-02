@@ -20,7 +20,8 @@ test("channel checking shows connection status and limits real delivery tests to
   assert.match(pageSource, /v-for="item in channelCheckItems"/);
   assert.match(pageSource, /v-for="agent in channelCheckAgentItems"/);
   assert.match(pageSource, /function enabledChannelCheckScans\(\)[\s\S]*filter\(item => !isAdapterDisabled/);
-  assert.match(pageSource, /@click="openChannelCheckDetails\(item\.type\)"/);
+  assert.match(pageSource, /@click="openMessageEndpointDetails\(item\.type\)"/);
+  assert.match(pageSource, /@click="openMessageEndpointDetails\(card\.type\)"/);
   assert.match(pageSource, /async function runAgentDeliveryTest\(type: AgentAdapterType, targetId = localAgentTargetKey\(type\)\): Promise<void>/);
   assert.match(pageSource, /store\.testAgentDelivery\(gateway\.value\.id, type, targetId\)/);
   assert.match(pageSource, /@click="runAgentDeliveryTest\(target\.provider, target\.id\)"/);

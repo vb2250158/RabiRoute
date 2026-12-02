@@ -41,6 +41,7 @@ import type { AgentTargetSession, RemoteAgentTarget } from "@shared/routeAgentTa
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { pageRefreshEvent } from "../../../../../ribiwebgui/src/pageRefreshEvent";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
+import { xiaomiHomeAuthClient } from "../../../../../ribiwebgui/src/xiaomiHomeAuthClient";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
 import type { MessageAdapterType, MessageEndpointType, AgentAdapterType, AgentDeliveryTestResult, AgentScanResult, GatewayDefinition, MessageAdapterScanResult, RuntimeStatus } from "../../../../../ribiwebgui/src/types";
 import { isNonMessageEndpoint, adapterLabel, adapterNeedsGatewayRuntime, applyAdapterDefaults, isAdapterDisabled, setGatewayAdapters, toggleAdapterDisabled } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
@@ -336,6 +337,7 @@ const agentCardOpened = ref<Record<string, boolean>>({});
 const openEndpointType = ref<MessageAdapterType>();
 const addingEndpoint = ref<MessageEndpointType>();
 const endpointLoginRequested = ref(false);
+const pendingXiaomiActivation = ref(false);
 const endpointSettingsOpen = ref(false);
 const endpointDraft = ref<GatewayDefinition>();
 let endpointBaseline: GatewayDefinition | undefined;
@@ -551,7 +553,7 @@ async function reconnectMessageEndpoint(type: MessageAdapterType): Promise<void>
   if ((status === "login" || status === "setup") && messageEndpointConnection(target, runtime.value, type) !== "setup" && settingsRenderersForMessageEndpoint(type).length) {
     await connectEndpoint(type);
   } else {
-    openChannelCheckDetails(type);
+    openMessageEndpointDetails(type);
   }
 }
 
@@ -601,6 +603,15 @@ async function setAdapterEnabled(type: MessageAdapterType, value: unknown): Prom
   changingEndpoint.value = type;
   messageTileError.value = "";
   try {
+    if (value && type === "xiaomiHome") {
+      const authorization = await xiaomiHomeAuthClient.read();
+      if (gateway.value?.id !== target.id) return;
+      if (authorization.state !== "ready") {
+        openMessageEndpointDetails(type);
+        pendingXiaomiActivation.value = true;
+        return;
+      }
+    }
     toggleAdapterDisabled(target, type);
     store.touch();
     queueRouteChange(target.id);
@@ -623,6 +634,7 @@ function closeEndpoint(refreshAfterLogin = true): void {
   openEndpointType.value = undefined;
   addingEndpoint.value = undefined;
   endpointLoginRequested.value = false;
+  pendingXiaomiActivation.value = false;
   endpointDialogError.value = "";
   if (refresh) {
     requestConnectionRefresh();
@@ -649,7 +661,12 @@ async function openEndpointSetup(type: MessageEndpointType): Promise<void> {
   closeEndpoint();
   addingEndpoint.value = type;
   openEndpointType.value = type;
-  if (endpointNeedsRouteForLogin.value) await connectEndpoint(type);
+  if (endpointNeedsRouteForLogin.value || type === "xiaomiHome") await connectEndpoint(type);
+}
+
+async function resumeXiaomiActivation(): Promise<void> {
+  if (!pendingXiaomiActivation.value || openEndpointType.value !== "xiaomiHome") return;
+  await connectEndpoint("xiaomiHome");
 }
 
 async function connectEndpoint(type: MessageAdapterType): Promise<void> {
@@ -663,6 +680,14 @@ async function connectEndpoint(type: MessageAdapterType): Promise<void> {
   try {
     const adding = addingEndpoint.value === type;
     const disabled = isAdapterDisabled(target, type);
+    if (type === "xiaomiHome" && (adding || disabled)) {
+      const authorization = await xiaomiHomeAuthClient.read();
+      if (gateway.value?.id !== target.id || openEndpointType.value !== type) return;
+      if (authorization.state !== "ready") {
+        pendingXiaomiActivation.value = true;
+        return;
+      }
+    }
     if (adding && !addedAdapters.value.includes(type)) {
       setGatewayAdapters(target, [...addedAdapters.value, type]);
       applyAdapterDefaults(target);
@@ -679,6 +704,7 @@ async function connectEndpoint(type: MessageAdapterType): Promise<void> {
     }
     if (adding) adapterLifecycleRevision.value[type] = 1;
     endpointLoginRequested.value = true;
+    if (type === "xiaomiHome" && (adding || pendingXiaomiActivation.value)) closeEndpoint();
   } catch (cause) {
     if (gateway.value?.id === target.id && openEndpointType.value === type) endpointDialogError.value = userFacingError(cause);
   } finally {
@@ -742,7 +768,7 @@ function openChannelCheckDialog(): void {
   void runChannelCheck();
 }
 
-function openChannelCheckDetails(type: MessageAdapterType): void {
+function openMessageEndpointDetails(type: MessageAdapterType): void {
   channelCheckDialogOpen.value = false;
   closeEndpoint();
   openEndpointType.value = type;
@@ -1588,7 +1614,7 @@ watch(() => gateway.value?.id, () => {
             <strong class="message-endpoint-name">{{ card.title }}</strong>
             <v-btn class="connector-settings-button" icon="mdi-cog-outline" variant="text" size="small"
               :title="translateText('连接配置')" :aria-label="translateText('连接配置') + ' · ' + card.title"
-              @click="openChannelCheckDetails(card.type)" />
+              @click="openMessageEndpointDetails(card.type)" />
             <div class="connector-tile-controls">
             <ConnectorTileStatusControl :status="messageTileStatus(card.type)" :name="card.title"
               :disabled="store.saving || endpointPreparing" @reconnect="reconnectMessageEndpoint(card.type)">
@@ -1613,10 +1639,11 @@ watch(() => gateway.value?.id, () => {
             <v-card-text>
               <v-progress-linear v-if="endpointPreparing" indeterminate color="primary" />
               <p v-if="endpointDialogError" role="alert" class="text-error text-body-2 mt-2">{{ endpointDialogError }}</p>
+              <p v-if="pendingXiaomiActivation" role="status" class="section-note">连接验证通过后会自动开启米家。</p>
               <AutomationEndpointSettings v-if="endpointSettingsOpen && endpointDraft" :gateway="endpointDraft" :endpoint="openEndpoint.type" expanded @speech-changed="endpointSpeechChanged = true" />
               <MessageEndpointCardHost v-if="!endpointSettingsOpen && !endpointPreparing && (!endpointNeedsRouteForLogin || endpointLoginRequested)"
                 :renderers="settingsRenderersForMessageEndpoint(openEndpoint.type)"
-                :context="{ messageEndpointType: openEndpoint.type, routeId: gateway.id, loginRequested: endpointLoginRequested || addingEndpoint === 'qqbot', scan: messageScanFor(openEndpoint.type), scanError: messageAdapterScan.error, scanLoading: messageAdapterScan.loading, refreshScan: runMessageAdapterScan }"
+                :context="{ messageEndpointType: openEndpoint.type, routeId: gateway.id, loginRequested: endpointLoginRequested || addingEndpoint === 'qqbot', scan: messageScanFor(openEndpoint.type), scanError: messageAdapterScan.error, scanLoading: messageAdapterScan.loading, refreshScan: runMessageAdapterScan, guidedSetup: pendingXiaomiActivation, connectionReady: resumeXiaomiActivation }"
                 :active="true"
                 :enabled="!isAdapterDisabled(gateway, openEndpoint.type)"
                 :lifecycle-revision="adapterLifecycleRevision[openEndpoint.type] || 0"
@@ -1632,7 +1659,7 @@ watch(() => gateway.value?.id, () => {
               <v-spacer />
               <v-btn v-if="endpointDialogError" color="primary" variant="tonal" :disabled="store.saving"
                 @click="endpointSettingsOpen ? saveEndpoint() : connectEndpoint(openEndpoint.type)">重试</v-btn>
-              <v-btn v-else-if="addingEndpoint && !endpointLoginRequested" color="primary" variant="tonal"
+              <v-btn v-else-if="addingEndpoint && !endpointLoginRequested && !pendingXiaomiActivation" color="primary" variant="tonal"
                 :disabled="store.saving || !endpointSetupReady || adapterActionBusy[openEndpoint.type]" @click="connectEndpoint(openEndpoint.type)">添加</v-btn>
               <v-btn v-else-if="endpointSettingsOpen ? endpointDraftDirty : store.dirty && openEndpoint.type !== 'weixin'"
                 color="primary" variant="tonal" :loading="store.saving" :disabled="adapterActionBusy[openEndpoint.type]" @click="saveEndpoint">确定</v-btn>
@@ -2108,7 +2135,7 @@ watch(() => gateway.value?.id, () => {
                 type="button"
                 class="channel-topology-node channel-topology-message-node"
                 :data-tone="gateway && isAdapterDisabled(gateway, item.type) ? 'secondary' : scanConnectionColor(messageScanFor(item.type))"
-                @click="openChannelCheckDetails(item.type)"
+                @click="openMessageEndpointDetails(item.type)"
               >
                 <v-icon class="channel-topology-node-icon">{{ item.icon }}</v-icon>
                 <span class="channel-topology-node-main">

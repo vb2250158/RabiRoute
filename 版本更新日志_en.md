@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Message Connectors io.rabiroute.manager.message-adapter-control 0.1.28 guides Home Assistant verification when adding or enabling Xiaomi Home and resumes activation after the connection is ready. Xiaomi Home io.rabiroute.manager.xiaomi-home 0.1.16 reuses the verified local address for the same managed VM and links to Xiaomi recording authorization from Events and Recordings.
+
 - Message Connectors io.rabiroute.manager.message-adapter-control 0.1.27 keeps the enable switch for detected Codex installations and explains delivery limits in connection details when direct access is unavailable.
 
 - Document Windows release responsibilities and acceptance criteria for clean installation, upgrades with existing settings, and recovery after failure.

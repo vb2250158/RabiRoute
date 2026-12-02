@@ -23,6 +23,7 @@ type Container = {
   Mounts: Array<{ Type: string; Source: string; Destination: string }>;
   NetworkSettings: { Ports: Record<string, Array<{ HostIp: string; HostPort: string }> | null> };
 };
+type ManagedHaPortPreference = Readonly<{ schemaVersion: 1; vmId: string; port: number }>;
 export type HomeAssistantDeploymentDriver = {
   run(args: string[]): Promise<string>;
   ready(baseUrl: string, authority?: XiaomiHomeRequestAuthority): Promise<boolean>;
@@ -314,12 +315,25 @@ export class HomeAssistantDeployment {
     try { return this.proxy?.baseUrl; } catch { return undefined; }
   }
 
+  private readPortPreference(): ManagedHaPortPreference | undefined {
+    const file = path.join(path.dirname(this.file), "home-assistant-port-preference.json");
+    try {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 512) return undefined;
+      const saved = JSON.parse(fs.readFileSync(file, "utf8")) as ManagedHaPortPreference;
+      if (saved.schemaVersion === 1 && typeof saved.vmId === "string"
+        && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(saved.vmId)
+        && Number.isInteger(saved.port) && saved.port >= 1024 && saved.port <= 65535) return saved;
+    } catch { /* Missing or invalid preferences fall back to OS allocation. */ }
+    return undefined;
+  }
+
   prepareTransport(): Promise<string> {
     if (this.stopped || !this.managedMode()) return Promise.reject(new Error("Managed Home Assistant transport is unavailable."));
     const existing = this.managedBaseUrl();
     if (existing) return Promise.resolve(existing);
     if (this.proxyFlight) return this.proxyFlight;
-    const flight = ManagedHaLoopbackProxy.listen().then(async proxy => {
+    const flight = ManagedHaLoopbackProxy.listen({ preferredPort: this.readPortPreference()?.port }).then(async proxy => {
       if (this.stopped || !this.managedMode()) {
         await proxy.close();
         throw new Error("Managed Home Assistant transport is unavailable.");
@@ -329,6 +343,23 @@ export class HomeAssistantDeployment {
     }).finally(() => { this.proxyFlight = undefined; });
     this.proxyFlight = flight;
     return flight;
+  }
+
+  private async prepareVerifiedTransport(endpoint: NonNullable<HomeAssistantOsStatus["endpoint"]>): Promise<void> {
+    this.assertManagedVm(endpoint);
+    const preference = this.readPortPreference();
+    const proxy = this.proxy;
+    if (preference && proxy && preference.vmId !== endpoint.vmId.toLowerCase()
+      && Number(new URL(proxy.baseUrl).port) === preference.port) {
+      // Keep the old browser origin isolated from a replacement VM.
+      const replacement = await ManagedHaLoopbackProxy.listen();
+      if (this.stopped || this.proxy !== proxy || !this.managedMode()) {
+        await replacement.close();
+        throw new Error("Managed Home Assistant transport is unavailable.");
+      }
+      this.proxy = replacement;
+      await proxy.close();
+    }
   }
 
   managedIdentity(): NonNullable<HomeAssistantOsStatus["endpoint"]> | undefined {
@@ -358,6 +389,14 @@ export class HomeAssistantDeployment {
     this.proxy.setTarget(endpoint);
     this.managedVmId = endpoint.vmId.toLowerCase();
     this.managedTarget = Object.freeze({ ...endpoint });
+    const port = Number(new URL(this.proxy.baseUrl).port);
+    const previous = this.readPortPreference();
+    if (previous?.port !== port || previous.vmId !== this.managedVmId) {
+      const file = path.join(path.dirname(this.file), "home-assistant-port-preference.json");
+      try {
+        atomicWriteFileSync(file, `${JSON.stringify({ schemaVersion: 1, vmId: this.managedVmId, port })}\n`);
+      } catch { this.audit("save-port-preference", "failed"); }
+    }
     this.changes.emit("target", this.managedTarget);
   }
 
@@ -387,8 +426,12 @@ export class HomeAssistantDeployment {
         const healthy = await this.io.ready(`http://${result.endpoint.address}:${result.endpoint.port}`);
         authority?.assert();
         if (healthy && !signal?.aborted && !this.stopped && this.managedMode() && this.read().revision === revision) {
-          this.setManagedTarget(result.endpoint);
-          endpointReady = true;
+          await this.prepareVerifiedTransport(result.endpoint);
+          authority?.assert();
+          if (!signal?.aborted && !this.stopped && this.managedMode() && this.read().revision === revision) {
+            this.setManagedTarget(result.endpoint);
+            endpointReady = true;
+          }
         }
       }
       if (result.deferred) { /* Keep the started audit open; a wait is not a committed start. */ }
@@ -472,6 +515,8 @@ export class HomeAssistantDeployment {
                 // this candidate; the readiness request carries no credentials.
                 const healthy = await this.io.ready(`http://${discovered.address}:${discovered.port}`);
                 if (!healthy || this.stopped || controller.signal.aborted || this.read().revision !== saved.revision) return;
+                await this.prepareVerifiedTransport(discovered);
+                if (this.stopped || controller.signal.aborted || this.read().revision !== saved.revision) return;
                 this.setManagedTarget(discovered);
                 observedHealthy = true;
               });

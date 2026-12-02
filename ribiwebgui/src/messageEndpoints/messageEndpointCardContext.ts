@@ -9,4 +9,6 @@ export type MessageEndpointCardContext = Readonly<{
   scanError?: string;
   scanLoading?: boolean;
   refreshScan?: () => void | Promise<void>;
+  guidedSetup?: boolean;
+  connectionReady?: () => void | Promise<void>;
 }>;

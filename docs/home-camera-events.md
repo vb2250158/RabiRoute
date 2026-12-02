@@ -49,6 +49,17 @@ HAOS Core 仍依赖正常的 Supervisor 启动链。自动启动不重启运行�
 
 角色自动化的米家消息触发设置中可点击“打开录像文件夹”，打开该角色的 `camera` 目录。旧 `xiaomi-media` 目录仍保留，不会自动迁移或删除。
 
+### 小米事件录像接入
+
+从「角色配置 → 消息连接器 → 米家 / Xiaomi Home → 设置」进入。添加或开启米家时先验证 Home Assistant 连接。需要配置时打开连接页，已安装并开启自动启动的服务会继续启动，验证成功后继续原来的开启操作。在「事件与录像」检查摄像头并打开最新录像。首次接入云录像从「打开录像授权」直达 Home Assistant 的 Xiaomi Miot 配置，返回拉比会重新检查设备。
+
+1. 在已安装的 Rabi 上运行 `scripts/Test-XiaomiHomePrerequisites.ps1`，确认 HA 已认证、录像抓取已启用且 FFmpeg 可用。核对目标设备在 HA 中暴露的实体。仅有 `event.*` 的「有人移动」实体时，告警可以送达，录像还缺少输入。
+2. 需要米家云事件录像时，可以在本机 HA 安装 [Xiaomi Miot Auto](https://github.com/al-one/hass-xiaomi-miot/blob/v1.1.6/README_zh.md)。使用已核对的固定版本。写入前确认目标根目录包含 Core 的 `configuration.yaml`，如果已装官方米家集成，再核对同一根目录下的 `custom_components/xiaomi_home/manifest.json`。`homeassistant_config` 的默认挂载点是 `/homeassistant`。Terminal & SSH 可能另有 `/config` 链接，可用 `readlink -f /config` 核对。把 `xiaomi_miot` 装到已核实的 `custom_components` 目录，发布前将组件目录权限与同级现有组件对齐。由 `mktemp -d` 创建的临时目录默认权限为 `0700`。通过 HA 内建检查后重启 Core，确认「添加集成」能打开 `Xiaomi Miot Auto` 的配置。文件校验、Core 重启和集成登记各有独立结果。[Home Assistant 挂载说明](https://contributors.home-assistant.io/apps/reference/configuration/#folders)
+3. 账号持有人在本机 HA 页面登录并完成小米验证。该版本把账号密码与会话凭证存于 HA 配置。选择设备所在地区和云端连接，按单台设备筛选。凭据及临时签名录像地址留在集成内部。
+4. 核对目标设备的录像实体能为一条新事件提供 `motion_video_time` 和事件播放列表，常见输入是 `motion_video_latest` 或 Xiaomi `/common/app/m3u8` 对应的 `stream_address`。随后核对 Rabi 的同源事件、`camera_clip_ready`、artifact 的 `sourceEventId` 和 Route 投递。用 artifact 读取并确认可解码。如果官方移动告警和录像由不同实体产生，分别记录两者原始 ID。关联需要同一设备和可核对的事件证据，密集触发时保留歧义。
+
+`no_matching_artifact` 表示当前查询没有匹配的录像记录。先用原事件 ID 检查抓取是否启动及其失败回执，再查实体是否提供事件录像属性。若 HA 页面有告警、抓取为零且录像输入缺失，排查录像来源。若已有 artifact 而内容读取失败，再检查内容授权、文件及解码。
+
 ## 安装后验收与旧任务清理
 
 1. 安排窗口切换到通过构建的候选；当前运行中的 Host 不由本次源码修改重启。

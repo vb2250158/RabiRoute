@@ -1,5 +1,15 @@
 export const pluginTranslations = {
   "en": {
+    "事件与录像": "Events and recordings",
+    "高级部署选项": "Advanced deployment options",
+    "收起高级部署选项": "Hide advanced deployment options",
+    "正在重新连接启动进度。": "Reconnecting to startup progress.",
+    "打开录像授权": "Open recording authorization",
+    "检查摄像头": "Check cameras",
+    "正在检查摄像头…": "Checking cameras…",
+    "暂时读不到设备。请先在「连接」页检查 Home Assistant。": "Devices are unavailable. Check Home Assistant in the Connection tab.",
+    "还没有可用的摄像头实体。要接入米家云录像，请先安装 Xiaomi Miot Auto，再在授权页只选需要录像的摄像头。": "No camera entities are available. To connect Xiaomi cloud recordings, install Xiaomi Miot Auto and select only the cameras you want to record during authorization.",
+    "已发现摄像头。触发一次移动事件，再打开最新录像确认是否保存成功。": "Cameras found. Trigger a motion event, then open the latest recording to verify capture.",
     "打开最新录像": "Open latest recording",
     "最新录像": "Latest recording",
     "关闭录像": "Close recording",
@@ -100,6 +110,16 @@ export const pluginTranslations = {
     "摄像头事件录像": "Camera event clips"
   },
   "ja": {
+    "事件与录像": "イベントと録画",
+    "高级部署选项": "詳細なデプロイ設定",
+    "收起高级部署选项": "詳細なデプロイ設定を閉じる",
+    "正在重新连接启动进度。": "起動状況に再接続しています。",
+    "打开录像授权": "録画の認証を開く",
+    "检查摄像头": "カメラを確認",
+    "正在检查摄像头…": "カメラを確認しています…",
+    "暂时读不到设备。请先在「连接」页检查 Home Assistant。": "デバイスを読み取れません。「接続」タブで Home Assistant を確認してください。",
+    "还没有可用的摄像头实体。要接入米家云录像，请先安装 Xiaomi Miot Auto，再在授权页只选需要录像的摄像头。": "利用できるカメラがありません。Xiaomi のクラウド録画を利用するには、Xiaomi Miot Auto をインストールし、認証時に録画対象のカメラだけを選択してください。",
+    "已发现摄像头。触发一次移动事件，再打开最新录像确认是否保存成功。": "カメラが見つかりました。動体検知イベントを発生させ、最新の録画を開いて保存を確認してください。",
     "打开最新录像": "最新の録画を開く",
     "最新录像": "最新の録画",
     "关闭录像": "録画を閉じる",
