@@ -7,7 +7,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { createHash } from "node:crypto";
+import { resolveTaskWorkspace } from "../lib/cwd-policy.mjs";
 import { withoutSessionBindings } from "../lib/instance-agents.mjs";
 import { __test } from "../rabi-agent.mjs";
 
@@ -57,7 +60,7 @@ const identity = (nodeId, guid = "guid-fixture") => ({ code: 0, data: { nodeId, 
 async function fixture(run) {
   const directory = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rabi-instance-bootstrap-")));
   const configPath = path.join(directory, "config.json");
-  const variables = { RABI_MANAGER_URL: "http://manager.test:54321", RABI_AGENT_BOOTSTRAP_TICKET: "fixture-ticket", RABI_AGENT_DEFAULT_CWD: directory, RABI_AGENT_ALLOWED_CWDS: JSON.stringify([directory]), RABI_AGENT_RELEASE_PUBLIC_KEY_SHA256: "a".repeat(64), RABI_AGENT_TYPE: "codex-desktop", RABI_AGENT_CODEX_THREAD_ID: "new-task", RABI_NODE_ID: "fixture-node" };
+  const variables = { ...(process.platform === "win32" ? { LOCALAPPDATA: path.join(directory, "Local") } : {}), RABI_MANAGER_URL: "http://manager.test:54321", RABI_AGENT_BOOTSTRAP_TICKET: "fixture-ticket", RABI_AGENT_DEFAULT_CWD: directory, RABI_AGENT_ALLOWED_CWDS: JSON.stringify([directory]), RABI_AGENT_RELEASE_PUBLIC_KEY_SHA256: "a".repeat(64), RABI_AGENT_TYPE: "codex-desktop", RABI_AGENT_CODEX_THREAD_ID: "new-task", RABI_NODE_ID: "fixture-node" };
   const previousEnv = Object.fromEntries(Object.keys(variables).map(key => [key, process.env[key]]));
   Object.assign(process.env, variables);
   try { await run({ directory, configPath }); }
@@ -65,6 +68,11 @@ async function fixture(run) {
     for (const [key, value] of Object.entries(previousEnv)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
     fs.rmSync(directory, { recursive: true, force: true });
   }
+}
+function expectedWorkspaces(directory, nodeId) {
+  if (process.platform !== "win32") return [directory];
+  const key = createHash("sha256").update(nodeId).digest("hex");
+  return [path.join(directory, "Local", "RabiRoute", "Cache", "Nodes", key, "Workspace"), directory];
 }
 function server(requests, nodeId = "fixture-node", guid) {
   return async (url, init) => {
@@ -137,6 +145,34 @@ test("a configured Agent catalog does not depend on a legacy global session bind
   const loaded=__test.readConfig(configPath);assert.equal(loaded.agents[0].sessionId,undefined);
 }));
 
+test("Windows enrollment creates a per-node cache without configured paths and cold readers recover a missing legacy default", { skip: process.platform !== "win32" }, async () => fixture(async ({ directory, configPath }) => {
+  delete process.env.RABI_AGENT_DEFAULT_CWD;
+  delete process.env.RABI_AGENT_ALLOWED_CWDS;
+  const config = await __test.bootstrapConfig(configPath, server([]));
+  const [workspace] = expectedWorkspaces(directory, config.nodeId);
+  assert.equal(config.defaultWorkspace, workspace);
+  assert.deepEqual(config.allowedWorkspaces, [workspace]);
+  const missing = path.join(directory, "Main");
+  const project = path.join(directory, "Project");
+  fs.mkdirSync(project);
+  fs.rmdirSync(workspace);
+  fs.writeFileSync(configPath, JSON.stringify({ ...config, defaultWorkspace: missing, allowedWorkspaces: [missing, project] }));
+  const read = "import {__test} from " + JSON.stringify(new URL("../rabi-agent.mjs", import.meta.url).href)
+    + ";console.log(__test.readConfig(process.argv[1]).defaultWorkspace)";
+  const results = await Promise.all(Array.from({ length: 3 }, () => promisify(execFile)(process.execPath,
+    ["--input-type=module", "-e", read, configPath], { windowsHide: true })));
+  for (const { stdout } of results) assert.equal(stdout.trim(), workspace);
+  assert.equal(fs.existsSync(missing), false);
+  const loaded = __test.readConfig(configPath);
+  assert.equal(resolveTaskWorkspace(undefined, loaded), workspace);
+  assert.equal(resolveTaskWorkspace(project, loaded), project);
+  assert.throws(() => resolveTaskWorkspace(directory, loaded), /outside/);
+  assert.deepEqual(loaded.allowedWorkspaces, [workspace, project]);
+  const other = path.join(directory, "second.json");
+  fs.writeFileSync(other, JSON.stringify({ ...config, nodeId: "second", defaultWorkspace: undefined, allowedWorkspaces: [] }));
+  assert.notEqual(__test.readConfig(other).defaultWorkspace, workspace);
+}));
+
 test("legacy configuration fails closed, then explicit enrollment preserves node, Agent catalog and workspaces", async () => fixture(async ({ configPath, directory }) => {
   const agents = [{ agentId: "stable-agent", provider: "codex-desktop", sessionId: "saved-task", enabled: false, workspace: directory }];
   const legacy = { schemaVersion: 1, managerUrl: process.env.RABI_MANAGER_URL, nodeId: "stable-instance", lanLinkToken: "fixture-legacy", agents, allowedWorkspaces: [directory] };
@@ -149,7 +185,7 @@ test("legacy configuration fails closed, then explicit enrollment preserves node
   const result = await __test.bootstrapConfig(configPath, server([], "stable-instance"));
   assert.equal(result.nodeId, "stable-instance");
   assert.deepEqual(result.agents, withoutSessionBindings({agents}).agents);
-  assert.deepEqual(result.allowedWorkspaces.map(item => fs.realpathSync.native(item)), [fs.realpathSync.native(directory)]);
+  assert.deepEqual(result.allowedWorkspaces.map(item => fs.realpathSync.native(item)), expectedWorkspaces(directory, result.nodeId));
   assert.equal(result.lanLinkToken, undefined);
 }));
 
@@ -211,7 +247,8 @@ test("a fresh pasted ticket repairs rejected credentials without changing node, 
     return success(url, init);
   });
   assert.equal(config.nodeId, original.nodeId); assert.deepEqual(config.agents, withoutSessionBindings({agents}).agents);
-  assert.equal(config.defaultWorkspace, directory); assert.deepEqual(config.allowedWorkspaces, [directory]);
+  const roots = expectedWorkspaces(directory, config.nodeId);
+  assert.equal(config.defaultWorkspace, roots[0]); assert.deepEqual(config.allowedWorkspaces, roots);
   assert.match(config.nodeCredential, /^lan1:stable-node:/);
   assert.equal(requests.filter(item => item.url.endsWith("/enroll")).length, 1);
   assert.equal(fs.existsSync(`${configPath}.enrollment.json`), false);

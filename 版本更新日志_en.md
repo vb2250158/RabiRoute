@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager io.rabiroute.manager.core 0.1.66 updates Windows enrollment instructions to use the workspace the node creates in the user cache.
+
+- Windows Rabi Agent 0.4.26 creates a workspace in the current user’s local RabiRoute cache for each node. Enrollment needs no workspace settings. A removed project directory no longer prevents the node from starting.
+
 - io.rabiroute.manager.core 0.1.65 shows the purpose, input parameters, and return fields in control action details. Expand array items or try a command to inspect its actual response.
 
 - Core Manager io.rabiroute.manager.core 0.1.64 and Windows Rabi Agent 0.4.25 add direct H.264 video to the browser remote desktop, show the presented frame rate, and resume screenshots if video stops.

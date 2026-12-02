@@ -94,7 +94,7 @@ Codex owner 不可用时失败，不使用 `codex app-server`。DSH API 或绑�
 
 提示词由 WebGUI 的统一模板生成，不再手工拼接文档里的第二份模板。它携带完整 Manager URL、一次性票据和固定发布公钥 SHA-256。票据可下载发布文件，成功兑换后即失效；兑换得到的独立 `nodeCredential` 只写入节点私有配置，Manager 只保存密钥 hash 与授权。登录启动项不含凭据。资源清单使用 Ed25519 签名；逐个文件验证 SHA-256 和大小，拒绝越界路径和跨源下载。签名密钥位于 Manager 私有数据中，升级须保留；轮换须重新分发可信指纹。
 
-接入进程变量：`RABI_MANAGER_URL`、`RABI_AGENT_BOOTSTRAP_TICKET`、`RABI_NODE_ID`、`RABI_AGENT_DEFAULT_CWD`、`RABI_AGENT_ALLOWED_CWDS`、`RABI_AGENT_RELEASE_PUBLIC_KEY_SHA256`。Codex 使用 `RABI_AGENT_TYPE=codex-desktop` 和 `RABI_AGENT_CODEX_THREAD_ID`；DSH 使用 `RABI_AGENT_TYPE=dsh`、`RABI_AGENT_DSH_URL`、`RABI_AGENT_DSH_SESSION_ID`。这些值由远端 Agent 发现并写入私有配置，不要求用户输入。
+接入进程变量：`RABI_MANAGER_URL`、`RABI_AGENT_BOOTSTRAP_TICKET`、`RABI_NODE_ID`、`RABI_AGENT_RELEASE_PUBLIC_KEY_SHA256`。Windows 节点自动创建 `%LOCALAPPDATA%\RabiRoute\Cache\Nodes\<节点 ID 的 SHA-256>\Workspace` 作为默认任务和终端目录。旧项目目录仍存在时，原有授权继续适用。其他平台沿用 `RABI_AGENT_DEFAULT_CWD`，额外项目根目录可通过 `RABI_AGENT_ALLOWED_CWDS` 声明。Codex 使用 `RABI_AGENT_TYPE=codex-desktop` 和 `RABI_AGENT_CODEX_THREAD_ID`；DSH 使用 `RABI_AGENT_TYPE=dsh`、`RABI_AGENT_DSH_URL`、`RABI_AGENT_DSH_SESSION_ID`。这些值由远端 Agent 发现并写入私有配置，不要求用户输入。
 
 `node rabi-agent.mjs --bootstrap` 是常驻进程，应隐藏并脱离安装终端运行。首次接入后刷新节点页面。Manager 在已认证连接事件中发布当前内容摘要；新版连接器默认自动更新，只有私有配置显式 `autoUpdate=false` 时关闭。相同版本号但内容变化也会更新，下载仍验证原固定公钥、签名及全部文件哈希。Manager 地址变化由连接器按原稳定 `guid` 有界发现并自动核验，不要求 Agent 手动检查身份、重新绑定、兑换票据或索要新 token；不能扫描或猜端口。发现失败报告具体阶段，不解释成 Manager 离线。
 

@@ -73,7 +73,13 @@ test("existing installations are inspected before download and retain their iden
     assert.match(prompt, /网络超时、服务异常或 connected=false 不等于凭据失效/);
     assert.match(prompt, /所有启动都明确 --config <同一私有配置绝对路径>/);
     assert.match(prompt, /多个配置或目标 Manager 身份不符时停止该实例的写入/);
-    assert.match(prompt, /nodeId、nodeCredential、执行程序设置、workspace、允许目录、autoUpdate 和用户禁用项/);
+    if (platform === "windows") {
+      assert.ok(prompt.includes("%LOCALAPPDATA%/RabiRoute/Cache/Nodes/<节点ID的SHA256>/Workspace"));
+      assert.doesNotMatch(prompt, /RABI_AGENT_(DEFAULT_CWD|ALLOWED_CWDS)|workspace、允许目录/);
+    } else {
+      assert.match(prompt, /nodeId、nodeCredential、执行程序设置、workspace、允许目录、autoUpdate 和用户禁用项/);
+      assert.match(prompt, /RABI_AGENT_DEFAULT_CWD、RABI_AGENT_ALLOWED_CWDS/);
+    }
     assert.match(prompt, /release-identity\.json/);
     assert.match(prompt, /不能因版本号相同跳过内容核验/);
     assert.match(prompt, /只下载新版或重跑旧 bootstrap 不会替换有效的旧指针/);

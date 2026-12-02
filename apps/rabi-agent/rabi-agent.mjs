@@ -25,7 +25,7 @@ import { ComputerSettingsReplica } from "./lib/computer-settings-replica.mjs";
 
 import { uploadHistoryDirectory } from "./lib/upload-history-store.mjs";
 import { instanceAgents, agentCatalog, configureInstanceAgent, resolveInstanceAgent, withoutSessionBindings } from "./lib/instance-agents.mjs";
-import { normalizeAllowedWorkspaces, resolveRealDirectory, resolveTaskWorkspace } from "./lib/cwd-policy.mjs";
+import { resolveNodeWorkspaces, resolveTaskWorkspace } from "./lib/cwd-policy.mjs";
 
 const packageJson = JSON.parse(fs.readFileSync(new URL("./package.json", import.meta.url), "utf8"));
 const AGENT_VERSION = String(packageJson.version || "0.0.0");
@@ -216,14 +216,15 @@ async function bootstrapLockedConfig(configPath, fetcher) {
     const config = { ...previous, managerUrl, managerGuid };
     try {
       await verifyNodeIdentity(config, fetcher);
+      if (process.platform === "win32") Object.assign(config, resolveNodeWorkspaces(config));
       return commit(config);
     } catch (error) {
       if (!(error instanceof EndpointAuthenticationError) || (!ticket && !recovery)) throw error;
     }
   }
   if (!ticket && !recovery) throw new Error(previous?.lanLinkToken ? "Legacy lanLinkToken is not accepted; re-enroll using a fresh RABI_AGENT_BOOTSTRAP_TICKET. Existing identities are preserved." : "RABI_AGENT_BOOTSTRAP_TICKET is required for bootstrap.");
-  const defaultWorkspace = resolveRealDirectory(previous?.defaultWorkspace || process.env.RABI_AGENT_DEFAULT_CWD || process.cwd(), "RABI_AGENT_DEFAULT_CWD");
-  const allowedWorkspaces = normalizeAllowedWorkspaces(parseWorkspaceList(process.env.RABI_AGENT_ALLOWED_CWDS, defaultWorkspace), defaultWorkspace);
+  const defaultWorkspace = previous?.defaultWorkspace || (process.platform === "win32" ? undefined : process.env.RABI_AGENT_DEFAULT_CWD || process.cwd());
+  const allowedWorkspaces = [...(previous?.allowedWorkspaces || []), ...parseWorkspaceList(process.env.RABI_AGENT_ALLOWED_CWDS, defaultWorkspace)];
 
   const releasePublicKeySha256 = normalizedPublicKeySha256(process.env.RABI_AGENT_RELEASE_PUBLIC_KEY_SHA256);
   const config = {
@@ -242,10 +243,8 @@ async function bootstrapLockedConfig(configPath, fetcher) {
 
   };
   // Reconnecting an installed computer must not erase its Agent identities or permitted projects.
-  if (previous) {
-    config.agents = instanceAgents(previous);
-    config.allowedWorkspaces = normalizeAllowedWorkspaces([...(previous.allowedWorkspaces || []), ...allowedWorkspaces], defaultWorkspace);
-  }
+  Object.assign(config, resolveNodeWorkspaces(config));
+  if (previous) config.agents = instanceAgents(previous);
   config.agents ??= [];
   delete config.lanLinkToken;
   delete config.bootstrapTicket;
@@ -866,11 +865,9 @@ function readConfig(configPath) {
   const nodeCredential = String(config.nodeCredential || "").trim();
   const nodeId = String(config.nodeId || "").trim();
   if (!nodeCredential || !nodeId) throw new Error("An enrolled computer credential and node ID are required.");
-  const defaultWorkspace = resolveRealDirectory(config.defaultWorkspace, "Rabi Agent default workspace");
-  return { ...config, managerUrl: normalizeManagerUrl(config.managerUrl), nodeCredential, nodeId,
+  return { ...config, ...resolveNodeWorkspaces(config), managerUrl: normalizeManagerUrl(config.managerUrl), nodeCredential, nodeId,
     releasePublicKeySha256: normalizedPublicKeySha256(config.releasePublicKeySha256, "Rabi Agent release public key fingerprint"),
-    autoUpdate: config.autoUpdate !== false, defaultWorkspace,
-    allowedWorkspaces: normalizeAllowedWorkspaces(config.allowedWorkspaces, defaultWorkspace) };
+    autoUpdate: config.autoUpdate !== false };
 }
 
 function createAgentState(configPath) {

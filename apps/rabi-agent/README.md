@@ -131,7 +131,7 @@ Windows 为每个实例显示一个托盘图标。悬停可核对主机，暂停
 node rabi-agent.mjs --bootstrap
 ```
 
-仅为安装子进程提供 `RABI_MANAGER_URL`、`RABI_AGENT_BOOTSTRAP_TICKET`、`RABI_NODE_ID`、`RABI_AGENT_DEFAULT_CWD`、`RABI_AGENT_ALLOWED_CWDS` 和 `RABI_AGENT_RELEASE_PUBLIC_KEY_SHA256`。Codex 使用 `RABI_AGENT_TYPE=codex-desktop`、`RABI_AGENT_CODEX_THREAD_ID`；DSH 使用 `RABI_AGENT_TYPE=dsh`、`RABI_AGENT_DSH_URL`、`RABI_AGENT_DSH_SESSION_ID`。不要把凭据放入命令参数、日志或仓库；票据只用于私密安装。
+仅为安装子进程提供 `RABI_MANAGER_URL`、`RABI_AGENT_BOOTSTRAP_TICKET`、`RABI_NODE_ID` 和 `RABI_AGENT_RELEASE_PUBLIC_KEY_SHA256`。Windows 节点自动创建 `%LOCALAPPDATA%\RabiRoute\Cache\Nodes\<节点 ID 的 SHA-256>\Workspace` 作为默认任务和终端目录。旧项目目录仍存在时，原有授权继续适用。其他平台沿用 `RABI_AGENT_DEFAULT_CWD`，额外项目根目录可通过 `RABI_AGENT_ALLOWED_CWDS` 声明。Codex 使用 `RABI_AGENT_TYPE=codex-desktop`、`RABI_AGENT_CODEX_THREAD_ID`；DSH 使用 `RABI_AGENT_TYPE=dsh`、`RABI_AGENT_DSH_URL`、`RABI_AGENT_DSH_SESSION_ID`。不要把凭据放入命令参数、日志或仓库；票据只用于私密安装。
 
 连接器默认根据 Manager 已签名内容摘要自动更新，显式 `autoUpdate=false` 关闭；同版本内容变化也可更新。唯一稳定启动器监管单一 worker；更新候选按 prepared → 排空 → 旧连接关闭 → 激活 → 指针提交 → 释放执行的顺序交接，失败保留旧版，不取消或重发业务。当前用户登录自启、异常保活、旧安装迁移与实机验收边界见[权威接入合同](../../docs/lan-rabi-agent-bootstrap.md)。已有有效凭据不重复兑换、不重绑；覆盖磁盘不等于宿主热更新。
 
