@@ -35,9 +35,9 @@ Settings save to the target's existing configuration owner. The UI distinguishes
 
 Select **Remote control** next to an online computer. The view refreshes automatically and fits the window. Click the desktop to focus its keyboard and mouse. Select **Pause input** to keep watching while using your own computer.
 
-Open **Picture quality** in the remote desktop toolbar to set the computer’s maximum image width and target frame rate. The browser and new recordings on computers with an updated executor use the same settings. The toolbar shows the actual received frame rate and frame latency. The browser fetches individual frames, so actual frame rate depends on the computer and network. The executor encodes recordings on the target. An explicit Agent `fps` applies to that recording.
+Open **Picture quality** to set the maximum image width. WebRTC video requests 60 FPS by default. The browser remembers the streaming frame rate for each device. Screenshot refresh and new recordings use the device’s separate target rate. The target computer encodes recordings, and an explicit Agent `fps` applies to that recording.
 
-On an updated Windows node, the browser displays a screenshot first, then tries to connect directly over WebRTC for H.264 video. When the toolbar shows WebRTC · H.264, FPS measures frames presented by the browser. Select 60 FPS in Picture quality to request it. Actual frame rate depends on capture, encoding, the network and the browser. Screenshots resume automatically if video is unavailable or interrupted.
+Windows nodes return a screenshot first, then try to stream H.264 video. The video toolbar shows presented and target frame rates, the media connection, and its network round-trip time (RTT). Capture, encoding and browser playout add to the time before an action appears on screen. A direct connection to the device’s registered LAN address is identified as such. A selected relay is shown as a server relay. If video stops, screenshots resume and latency measures the time from requesting a screenshot to receiving its PNG.
 
 Use **Send shortcut** for keys the browser may intercept, or **Type text** for pasted or composed text. **Disconnect** returns to the device list immediately and verifies the original session in the background. If the connection drops, input pauses. Use **Reconnect** once the original session has ended.
 

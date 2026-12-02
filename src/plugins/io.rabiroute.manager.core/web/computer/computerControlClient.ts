@@ -1,6 +1,21 @@
 import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
 import type { ComputerTarget } from "./computerControlPresentation";
 import type { ComputerDirectorySnapshot, ComputerSettingsSnapshot } from "./computerControlState";
+const COMPUTER_CAPTURE_TRANSPORT_HEADER = "x-rabiroute-computer-capture-transport";
+
+const computerCaptureTransportLabels = {
+  local: "本机",
+  lan: "局域网直连",
+  p2p: "P2P 直连",
+  relay: "Relay 中转",
+  "agent-websocket": "Agent WebSocket"
+} as const;
+
+function computerCaptureTransportLabelsFromHeader(header: string | null): string[] {
+  return (header ?? "").split(",").map(value => value.trim()).flatMap(value =>
+    Object.hasOwn(computerCaptureTransportLabels, value)
+      ? [computerCaptureTransportLabels[value as keyof typeof computerCaptureTransportLabels]] : []);
+}
 function computerErrorMessage(body: Record<string, unknown>, status: number): string {
  const error = body.error;
  const reason = typeof body.message === "string" && body.message || typeof error === "string" && error || error && typeof error === "object" && typeof (error as Record<string,unknown>).message === "string" && String((error as Record<string,unknown>).message) || `请求失败：HTTP ${status}`;
@@ -64,13 +79,23 @@ export class ComputerControlClient {
   }
 
   async remoteDesktop(target: ComputerTarget, webSessionId: string, command: Record<string, unknown>, signal?: AbortSignal, keepalive = false): Promise<Record<string, unknown>> {
+    const { body } = await this.remoteDesktopRequest(target, webSessionId, command, signal, keepalive);
+    return body.data;
+  }
+
+  async remoteDesktopFrame(target: ComputerTarget, webSessionId: string, capture: Record<string, unknown>, signal: AbortSignal) {
+    const { response, body } = await this.remoteDesktopRequest(target, webSessionId, { ...capture, action: "screen.capture" }, signal);
+    return { image: body.data as Record<string, unknown>,
+      transportLabels: computerCaptureTransportLabelsFromHeader(response.headers.get(COMPUTER_CAPTURE_TRANSPORT_HEADER)) };
+  }
+
+  private remoteDesktopRequest(target: ComputerTarget, webSessionId: string, command: Record<string, unknown>, signal?: AbortSignal, keepalive = false) {
     const computer = { kind: "computer", instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId || undefined };
     const polling = command.action === "screen.capture" || command.action === "control.status";
     const batch = command.action === "input.perform";
-    const result = await this.json(batch ? this.path(target, "/computer") : "/api/device-control/execute", {
+    return this.json(batch ? this.path(target, "/computer") : "/api/device-control/execute", {
       method: "POST", headers: { "content-type": "application/json", ...(polling ? { "x-rabiroute-web-desktop-poll": "1" } : {}) },
       body: JSON.stringify({ ...command, webSessionToken: webSessionId, ...(batch ? {} : { target: computer }) }), signal, keepalive
     });
-    return result.body.data;
   }
 }

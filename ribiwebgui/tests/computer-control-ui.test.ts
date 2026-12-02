@@ -123,6 +123,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  class VideoFixture {
    lastFrameAt = 0;
    constructor(_player: unknown, private presented: (fps: number) => void) {}
+   async readLink() { return {route:"P2P 直连",rttMs:0}; }
    offer() { return Promise.resolve("fixture-offer"); }
    async answer(answer: {sdp: string}) {
      assert.equal(answer.sdp, "fixture-answer");
@@ -138,9 +139,9 @@ test("remote desktop uses saved quality and closes immediately while confirming 
      if (name === "vue") return { ...require(name), onMounted() {}, onBeforeUnmount() {} };
      if (name.endsWith("/i18n/index")) return i18n;
      if (name === "@shared/agentInteractiveProtocol") return { DEFAULT_COMPUTER_SETTINGS };
+     if (name === "./computerControlPresentation") return presentation;
      if (name === "./computerControlClient") return { ComputerControlRequestError };
      if (name === "./desktopVideoReceiver") return { DesktopVideoReceiver: VideoFixture };
-     if (name === "./computerControlPresentation") return presentation;
      if (name.endsWith("/browserUuid")) return { browserUuid: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
      return require(name);
    }
@@ -161,7 +162,9 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    }
    captures.push([request.scope, request.displayId, request.maxWidth]);
    clock += 40;
-   return Response.json({ code: 0, data: { mimeType: "image/png", data: "dGVzdA==", source: {}, width: 10, height: 10 } });
+   const transport = request.displayId ? "relay, agent-websocket" : "lan";
+   return Response.json({ code: 0, data: { mimeType: "image/png", data: "dGVzdA==", source: {}, width: 10, height: 10 } },
+     { headers: { "x-rabiroute-computer-capture-transport": transport } });
  });
  const target = { id: "test-node", instanceId: "test-node", kind: "node", local: false, status: "online" };
  let confirmation: Promise<boolean> | undefined;
@@ -169,8 +172,11 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    expose() {}, emit(event: string, completion: Promise<boolean>) { if (event === "close") confirmation = completion; }
  });
  await remote.refresh();
+ assert.equal(remote.captureTransportLabel.value, "局域网直连");
  remote.selectDisplay("second-display");
+ assert.equal(remote.captureTransportLabel.value, "未知");
  await remote.refresh();
+ assert.equal(remote.captureTransportLabel.value, "Relay 中转 + Agent WebSocket");
  assert.deepEqual(captures, [["virtual", undefined, 960], ["display", "second-display", 960]]);
  assert.deepEqual(waits, [210, 210]);
  assert.equal(remote.frameStats.value.latencyMs, 40);
@@ -216,7 +222,9 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  online = true;
  await legacy.refresh();
  assert.equal(legacy.phase.value, "connected");
+ assert.equal(legacy.captureTransportLabel.value, "未知");
  assert.equal(legacyCalls.filter(action => action === "control.end").length, 1);
+
  const mediaRequests: Record<string, unknown>[] = [];
  let layoutRevision = "first";
  const streamClient = new ComputerControlClient(async (_url, init) => {
@@ -226,7 +234,8 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    return Response.json({code:0,data:{mimeType:"image/png",width:640,height:360,source:{layoutRevision},data:"dGVzdA==",
      ...(body.desktopVideoOffer ? {desktopVideoAnswer:{sdp:"fixture-answer"}} : {})}});
  });
- const stream = module.exports.default.setup({target, client:streamClient, quality:{maxWidth:640,fps:60}}, {expose(){}, emit(){}});
+ const streamProps = require("vue").shallowReactive({target, client:streamClient, quality:{maxWidth:640,fps:10}});
+ const stream = module.exports.default.setup(streamProps, {expose(){}, emit(){}});
  stream.session.value = "active-control";
  stream.video.value = {requestVideoFrameCallback(){}};
  await stream.refresh();
@@ -236,6 +245,22 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(mediaRequests[1]?.controlSessionId, "active-control");
  assert.equal(stream.videoPlaying.value, true);
  assert.equal(stream.videoFps.value, 58);
+ const originalPeer = stream.receiver;
+ streamProps.quality = {...streamProps.quality};
+ assert.equal(stream.receiver, originalPeer);
+ streamProps.quality = {maxWidth:640, fps:15};
+ assert.equal(stream.receiver, originalPeer);
+ assert.equal(videoClosed, 0);
+ assert.equal(stream.videoLink.value.rttMs, 0);
+ const replies: Array<(value:unknown)=>void> = [];
+ const active = stream.receiver;
+ active.readLink = () => new Promise(resolve => replies.push(resolve));
+ const late = stream.updateVideoLink(active);
+ const newer = stream.updateVideoLink(active);
+ replies[1]!({route:"服务器中转",rttMs:7}); await newer;
+ replies[0]!({route:"P2P 直连",rttMs:90}); await late;
+ assert.equal(stream.videoLink.value.route, "服务器中转");
+ const closedSample = stream.updateVideoLink(active);
  await stream.refresh();
  assert.equal(mediaRequests[2]?.desktopVideoOffer, undefined);
  assert.equal(mediaRequests[2]?.controlSessionId, "active-control");
@@ -243,6 +268,11 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await stream.refresh();
  assert.equal(videoClosed, 1);
  assert.equal(stream.videoPlaying.value, false);
+ replies[2]!({route:"P2P 直连",rttMs:500}); await closedSample;
+ assert.equal(stream.videoLink.value.route, "未知");
+ stream.setStreamFps(24);
+ await stream.refresh();
+ assert.deepEqual(mediaRequests.at(-1)?.desktopVideoOffer, {sdp:"fixture-offer",fps:24});
 });
 
 test("the phone preview renders named live activity, uses the exact stop ID and hides a rotated pointer", async t => {

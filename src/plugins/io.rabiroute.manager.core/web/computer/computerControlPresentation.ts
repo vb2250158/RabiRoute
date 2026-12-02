@@ -3,7 +3,7 @@ import { DEFAULT_COMPUTER_SETTINGS } from "@shared/agentInteractiveProtocol";
 export function cloneComputerValue<T>(value:T):T { return value === undefined ? value : JSON.parse(JSON.stringify(value)) as T; }
 /** View-only helpers: identities, settings, capabilities and work remain Manager-owned. */
 export type ComputerTarget = {
-  id: string; instanceId: string; ownerDeviceId?: string; name: string;
+  id: string; instanceId: string; ownerDeviceId?: string; name: string; address?: string;
   kind: "host" | "node"; local: boolean; status: "online" | "offline" | "unknown";
   lastSeenAt?: string;
   enabled?:boolean; computerSettings?:Record<string,unknown>; platform?: string; ownerName?: string; capabilities?: string[]; terminalShells?: string[]; issue?: string;

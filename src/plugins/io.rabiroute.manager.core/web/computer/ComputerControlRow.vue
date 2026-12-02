@@ -395,7 +395,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
             :label="t('画面最大宽度 (px)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
             @update:model-value="value => value != null && edit(['recording', 'maxWidth'], value)" />
           <v-autocomplete :model-value="draftQuality.fps" :items="qualityChoices([2, 4, 8, 10, 15, 24, 30, 60], draftQuality.fps)"
-            :label="t('目标帧率 (FPS)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
+            :label="t('截图和录屏帧率 (FPS)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
             @update:model-value="value => value != null && edit(['recording', 'fps'], value)" />
           <span class="computer-note" role="status">{{ saveStatus }}{{ draft.application?.state === 'unconfirmed' ? ` · ${t('设置已保存；执行应用或停止仍待确认。')}` : '' }}</span>
         </template>

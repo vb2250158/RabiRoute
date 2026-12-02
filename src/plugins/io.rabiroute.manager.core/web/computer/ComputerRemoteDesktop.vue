@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import type { DesktopVideoLink } from "./desktopVideoLink";
 import { DesktopVideoReceiver } from "./desktopVideoReceiver";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
@@ -19,6 +20,26 @@ const video = ref<HTMLVideoElement>();
 const videoBox = ref<{ width: string; height: string }>();
 const videoPlaying = ref(false);
 const videoFps = ref<number>();
+const videoLink = shallowRef<DesktopVideoLink>({ route: "未知" });
+let linkSample = 0;
+const streamRates = [5, 10, 15, 24, 30, 60];
+const streamKey = "rabi.remoteDesktop.streamFps." + JSON.stringify([target.ownerDeviceId || "", target.instanceId]);
+function savedStreamFps() {
+  try { const value = Number(localStorage.getItem(streamKey)); return streamRates.includes(value) ? value : 60; }
+  catch { return 60; }
+}
+const streamFps = ref(savedStreamFps());
+function setStreamFps(value: number) {
+  if (!streamRates.includes(value) || streamFps.value === value) return;
+  streamFps.value = value;
+  try { localStorage.setItem(streamKey, String(value)); } catch { /* The active dialog keeps the preference. */ }
+  closeVideo();
+}
+async function updateVideoLink(candidate: DesktopVideoReceiver) {
+  const sample = ++linkSample;
+  const link = await candidate.readLink(target.address);
+  if (candidate === receiver && sample === linkSample) videoLink.value = link;
+}
 let receiver: DesktopVideoReceiver | undefined;
 let retryVideoAt = 0;
 let answerAt = 0;
@@ -44,6 +65,8 @@ type Command = Record<string, unknown>;
 const frame = shallowRef<Frame>();
 const visibleFrame = shallowRef<Frame>();
 const frameStats = ref<{ fps?: number; latencyMs: number }>();
+const captureTransport = shallowRef<string[]>([]);
+const captureTransportLabel = computed(() => captureTransport.value.map(label => t(label)).join(" + ") || t("未知"));
 const frameTimes: { at: number; latencyMs: number }[] = [];
 let lastStatsAt = 0;
 const interactive = computed(() => phase.value === "connected" && !paused.value && !closing.value && !!visibleFrame.value);
@@ -90,6 +113,7 @@ function updateFrameStats(started: number, received: number) {
 function resetFrameStats() {
   frameTimes.length = 0;
   frameStats.value = undefined;
+  captureTransport.value = [];
 }
 
 function closeVideo(retryDelay = 0) {
@@ -97,11 +121,12 @@ function closeVideo(retryDelay = 0) {
   receiver = undefined;
   videoPlaying.value = false;
   videoFps.value = undefined;
+  videoLink.value = { route: "未知" };
   videoLayout = undefined;
   retryVideoAt = performance.now() + retryDelay;
 }
 
-watch(() => [displayId.value, props.quality?.fps, props.quality?.maxWidth], () => closeVideo(), { flush: "sync" });
+watch([displayId, () => props.quality?.maxWidth], () => closeVideo(), { flush: "sync" });
 watch(desktop, (image, _previous, cleanup) => {
   if (!image) return;
   const observer = new ResizeObserver(([entry]) => {
@@ -120,7 +145,8 @@ function tryVideo() {
       if (candidate !== receiver) return;
       videoPlaying.value = true;
       videoFps.value = fps;
-    }, () => { if (candidate === receiver) closeVideo(15_000); });
+      void updateVideoLink(candidate);
+    }, () => { if (candidate === receiver) closeVideo(15_000); }, streamFps.value);
     receiver = candidate;
     return candidate;
   } catch { closeVideo(60_000); }
@@ -161,10 +187,11 @@ async function refresh() {
     const negotiating = !!offer && candidate === receiver;
     const captureStarted = performance.now();
     const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
-    const image = await call({ action: "screen.capture", ...capture, maxWidth: quality.maxWidth,
+    const { image, transportLabels } = await props.client.remoteDesktopFrame(target, webSessionId, { ...capture, maxWidth: quality.maxWidth,
       ...(receiver ? { controlSessionId: session.value } : {}),
-      ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: quality.fps } } : {}) },
+      ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: streamFps.value } } : {}) },
       AbortSignal.any([stop.signal, AbortSignal.timeout(negotiating ? 15000 : 7500)]));
+    const received = performance.now();
     if (stop.signal.aborted) return;
     if (display !== displayId.value) {
       timer = setTimeout(refresh, 0);
@@ -192,7 +219,7 @@ async function refresh() {
     // An unchanged image does not emit another load event, but still has a fresh native source.
     if (visibleFrame.value?.url === nextFrame.url) visibleFrame.value = nextFrame;
     frame.value = nextFrame;
-    const received = performance.now();
+    captureTransport.value = transportLabels;
     updateFrameStats(captureStarted, received);
     failedFrames = 0;
     outageStartedAt = undefined;
@@ -570,9 +597,13 @@ onBeforeUnmount(() => {
           <v-icon icon="mdi-monitor" />
           <div><strong>{{ target.name }}</strong><div role="status">{{ statusLabel }}</div></div>
           <span v-if="frameStats && phase === 'connected'" class="remote-desktop-stats">
-            <template v-if="videoPlaying">WebRTC · H.264 · </template>
-            <template v-if="!videoPlaying">{{ t('取帧延迟') }} {{ frameStats.latencyMs }} ms · </template>
-            {{ t('当前帧率') }} {{ (videoPlaying ? videoFps : frameStats.fps)?.toFixed(1) ?? '—' }} FPS
+            <span>{{ t('连接方式') }} {{ videoPlaying ? t(videoLink.route) : captureTransportLabel }}</span> ·
+            <template v-if="videoPlaying">
+              WebRTC · H.264 · {{ t('往返时延') }} {{ videoLink.rttMs ?? '—' }} ms
+            </template>
+            <template v-else>PNG · {{ t('截图请求耗时') }} {{ frameStats.latencyMs }} ms</template>
+            · {{ t('实际帧率') }} {{ (videoPlaying ? videoFps : frameStats.fps)?.toFixed(1) ?? '—' }} FPS
+            · {{ t('目标帧率') }} {{ videoPlaying ? streamFps : (quality ?? computerRecordingQuality()).fps }} FPS
           </span>
         </div>
         <div class="remote-desktop-tools">
@@ -598,7 +629,11 @@ onBeforeUnmount(() => {
         </div>
       </header>
       <v-alert v-if="issue || inputIssue" class="remote-desktop-alert" density="compact" type="warning" variant="tonal">{{ issue || inputIssue }}</v-alert>
-      <div v-if="qualityOpen" class="remote-desktop-quality"><slot name="quality" /></div>
+      <div v-if="qualityOpen" class="remote-desktop-quality">
+        <v-autocomplete :model-value="streamFps" :items="streamRates" :label="t('视频目标帧率 (FPS)')" density="compact"
+          variant="outlined" hide-details @update:model-value="setStreamFps" />
+        <slot name="quality" />
+      </div>
       <div v-if="pasteOpen" class="remote-desktop-paste">
         <v-textarea v-model="pasteText" :label="t('发往远端窗口的文字')" rows="2" maxlength="2048" autofocus hide-details />
         <v-btn :disabled="!pasteText || !interactive" @click="paste">{{ t('发送') }}</v-btn>

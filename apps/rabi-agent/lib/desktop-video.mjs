@@ -2,6 +2,111 @@ import { spawn } from "node:child_process";
 import { createSocket } from "node:dgram";
 import { defaultRecorderExecutable } from "./screen-recording.mjs";
 
+function desktopBitrate(width, height, fps) {
+  return Math.max(500, Math.min(14000, Math.round(width * height * fps / 18000)));
+}
+
+// FFmpeg's localhost RTP muxer writes a whole encoded picture at once. Only complete
+// H.264 access units enter the paced SRTP sender, so a damaged picture never starts a new GOP.
+export function desktopRtpPacer({ send, fail, kbps, now = () => performance.now(), schedule = setTimeout, cancel = clearTimeout }) {
+  // Leave room above the encoder's VBV rate for packet headers and IDR recovery.
+  const bytesPerMs = kbps * 1.25 / 8;
+  const burst = Math.max(2300, bytesPerMs * 12);
+  const maxBytes = Math.max(64 * 1024, bytesPerMs * 220);
+  let frame, lastSeq, outputSeq, broken = false, waitingForIdr = true, closed = false;
+  let active, index = 0, busy = false, timer, credit = 2300, updated = now();
+  let queued = [], queuedBytes = 0;
+  const stats = { inputPackets: 0, inputGaps: 0, sentPackets: 0, sentFrames: 0, sentKeyframes: 0, discardedFrames: 0, pli: 0 };
+
+  function recover() {
+    stats.discardedFrames += queued.length;
+    queued = [];
+    queuedBytes = 0;
+    waitingForIdr = true;
+  }
+  async function drain() {
+    if (busy || closed) return;
+    busy = true;
+    try {
+      while (!closed) {
+        if (!active) {
+          active = queued.shift();
+          if (!active) break;
+          queuedBytes -= active.size;
+          index = 0;
+        }
+        const packet = active.packets[index];
+        const t = now();
+        credit = Math.min(burst, credit + Math.max(0, t - updated) * bytesPerMs);
+        updated = t;
+        if (credit < packet.length) {
+          timer = schedule(() => { timer = undefined; void drain(); }, Math.max(2, Math.ceil((packet.length - credit) / bytesPerMs)));
+          break;
+        }
+        credit -= packet.length;
+        // Locally discarded frames never went over the wire. Keep the outbound
+        // sequence contiguous so the browser only NACKs genuinely missing packets.
+        outputSeq ??= packet.readUInt16BE(2);
+        packet.writeUInt16BE(outputSeq, 2);
+        outputSeq = (outputSeq + 1) & 65535;
+        await send(packet);
+        stats.sentPackets++;
+        if (++index === active.packets.length) {
+          stats.sentFrames++;
+          if (active.idr) stats.sentKeyframes++;
+          active = undefined;
+        }
+      }
+    } catch (error) { if (!closed) fail(error); }
+    finally { busy = false; }
+  }
+  function push(packet) {
+    if (closed || packet.length <= 12 || packet[0] !== 0x80 || (packet[1] & 127) !== 96) return;
+    const ts = packet.readUInt32BE(4), seq = packet.readUInt16BE(2);
+    const gap = lastSeq !== undefined && seq !== ((lastSeq + 1) & 65535);
+    stats.inputPackets++;
+    if (gap) stats.inputGaps++;
+    lastSeq = seq;
+    if (frame && ts !== frame.ts) { frame = undefined; recover(); }
+    if (!frame) { frame = {ts, packets: [], size: 0, idr: false, at:now()}; broken = false; }
+    if (gap || frame.size + packet.length > maxBytes) { broken = true; recover(); }
+    if (!broken) {
+      frame.packets.push(packet);
+      frame.size += packet.length;
+      if (containsIdr(packet)) frame.idr = true;
+    }
+    if (!(packet[1] & 128)) return;
+    const complete = frame;
+    frame = undefined;
+    if (broken) { stats.discardedFrames++; return; }
+    // Keep the current partially transmitted frame intact. After dropping references
+    // only resume on a complete IDR carrying the encoder's repeated parameter sets.
+    if (queuedBytes + complete.size > maxBytes || queued.length && now() - queued[0].at > 140) recover();
+    if (waitingForIdr && !complete.idr) { stats.discardedFrames++; return; }
+    waitingForIdr = false;
+    queued.push(complete);
+    queuedBytes += complete.size;
+    if (timer === undefined) void drain();
+  }
+  return { push, stats, requestKeyframe() { stats.pli++; recover(); },
+    close() { closed = true; cancel(timer); recover(); frame = undefined; } };
+}
+
+function containsIdr(packet) {
+  const type = packet[12] & 31;
+  if (type === 5) return true;
+  if (type === 28) return packet.length > 13 && (packet[13] & 0x9f) === 0x85;
+  if (type === 24) {
+    for (let i = 13; i + 2 < packet.length;) {
+      const size = packet.readUInt16BE(i);
+      if (!size || i + 2 + size > packet.length) return false;
+      if ((packet[i + 2] & 31) === 5) return true;
+      i += 2 + size;
+    }
+  }
+  return false;
+}
+
 // Use the exact rectangle of the native capture. DXGI output 0 is unambiguous only on a single-display desktop.
 export function desktopEncoderCommands({ bounds, width, height, fps, singleDisplay, port }) {
   const even = n => Math.floor(n / 2) * 2;
@@ -9,21 +114,25 @@ export function desktopEncoderCommands({ bounds, width, height, fps, singleDispl
     || width < 2 || height < 2 || width > bounds.width || height > bounds.height || fps < 1 || fps > 60
     || port < 1 || port > 65535) throw new Error("Invalid desktop video dimensions or frame rate.");
   const outWidth = even(width), outHeight = even(height);
-  const bitrate = Math.max(500, Math.min(20000, Math.round(outWidth * outHeight * fps / 10000))) + "k";
+  const kbps = desktopBitrate(outWidth, outHeight, fps);
+  const bitrate = kbps + "k";
   const input = ["-f", "gdigrab", "-draw_mouse", "1", "-framerate", String(fps), "-offset_x", String(bounds.x),
     "-offset_y", String(bounds.y), "-video_size", bounds.width + "x" + bounds.height, "-i", "desktop"];
   const decoder = ["-f", "lavfi", "-i", "ddagrab=output_idx=0:framerate=" + fps + ":output_fmt=bgra"];
   const scale = "scale=" + outWidth + ":" + outHeight + ":flags=fast_bilinear,format=nv12";
   const candidates = [];
   const codecs = [["h264_nvenc", "-preset", "p1", "-tune", "ull"], ["h264_qsv", "-async_depth", "1"],
-    ["h264_amf", "-usage", "ultralowlatency"], ["libx264", "-preset", "ultrafast", "-tune", "zerolatency"]];
-  const attempts = [...(singleDisplay ? [{ dxgi: true, codecArgs: codecs[0] }] : []), ...codecs.map(codecArgs => ({ dxgi: false, codecArgs }))];
+    ["h264_amf", "-usage", "ultralowlatency"], ["h264_mf", "-hw_encoding", "1", "-scenario", "display_remoting", "-rate_control", "cbr"], ["libx264", "-preset", "ultrafast", "-tune", "zerolatency"]];
+  const dxgiCodecs = singleDisplay ? codecs.filter(args => ["h264_nvenc", "h264_mf"].includes(args[0])) : [];
+  const attempts = [...dxgiCodecs.map(codecArgs => ({ dxgi: true, codecArgs })),
+    ...codecs.map(codecArgs => ({ dxgi: false, codecArgs }))];
   for (const { dxgi, codecArgs: [codec, ...options] } of attempts) {
     const gpuSurface = dxgi && codec === "h264_nvenc" && bounds.width === outWidth && bounds.height === outHeight;
     const filter = gpuSurface ? [] : ["-vf", (dxgi ? "hwdownload,format=bgra," : "") + scale];
     candidates.push(["-nostdin", "-hide_banner", "-loglevel", "error", ...(dxgi ? decoder : input),
-      ...filter, "-an", "-c:v", codec, ...options, "-profile:v", "baseline", "-bf", "0", "-g", String(fps),
-      "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", bitrate, "-flush_packets", "1", "-f", "rtp",
+      ...filter, "-an", "-c:v", codec, ...options, "-profile:v", codec === "h264_mf" ? "66" : "baseline", "-bf", "0", "-g", String(Math.max(1, Math.round(fps / 2))),
+      ...(codec === "libx264" ? ["-x264-params", "slice-max-size=1050:repeat-headers=1"] : []),
+      "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", Math.max(64, Math.ceil(kbps / 8)) + "k", "-flush_packets", "1", "-f", "rtp",
       "-rtpflags", "skip_rtcp", "-payload_type", "96", "rtp://127.0.0.1:" + port + "?pkt_size=1150"]);
   }
   return candidates;
@@ -36,19 +145,20 @@ export function validDesktopOffer(offer) {
     && /^a=recvonly\s*$/m.test(offer.sdp) && /^a=rtpmap:\d+ H264\/90000\s*$/im.test(offer.sdp);
 }
 
-export async function startDesktopVideo(offer, geometry, signal) {
+export async function startDesktopVideo(offer, geometry, signal, onMediaStats) {
   const { MediaStreamTrack, RTCPeerConnection, useH264 } = await import("werift");
   signal.throwIfAborted();
   const peer = new RTCPeerConnection({ iceServers: [], codecs: { video: [useH264()] } });
   const track = new MediaStreamTrack({ kind: "video" });
   const socket = createSocket("udp4");
-  let closed = false, child, watchdog, mediaIdle, lastPacketAt;
+  let closed = false, child, watchdog, mediaIdle, lastPacketAt, pacer;
   function close() {
     if (closed) return;
     closed = true;
     signal.removeEventListener("abort", close);
     clearTimeout(watchdog);
     clearInterval(mediaIdle);
+    pacer?.close();
     child?.kill();
     track.stop();
     try { socket.close(); } catch { /* The socket may not be bound yet. */ }
@@ -79,12 +189,20 @@ export async function startDesktopVideo(offer, geometry, signal) {
       if (!delivered) {
         clearTimeout(watchdog);
         delivered = true;
-        mediaIdle = setInterval(() => { if (performance.now() - lastPacketAt > 3500) close(); }, 1000);
+        mediaIdle = setInterval(() => {
+          onMediaStats?.({ ...pacer.stats });
+          if (performance.now() - lastPacketAt > 3500) close();
+        }, 1000);
         mediaIdle.unref();
       }
-      track.writeRtp(bytes);
+      pacer.push(bytes);
     });
-    peer.addTransceiver(track, { direction: "sendonly" });
+    const { sender } = peer.addTransceiver(track, { direction: "sendonly" });
+    pacer = desktopRtpPacer({ kbps: desktopBitrate(geometry.width, geometry.height, offer.fps),
+      send: packet => sender.sendRtp(packet), fail: close });
+    // werift retransmits NACKs from its packet history. On PLI restore decoder
+    // state at the next scheduled IDR (at most half a second at normal rates).
+    sender.onPictureLossIndication.subscribe(() => pacer.requestKeyframe());
     peer.connectionStateChange.subscribe(state => {
       if (state === "connected" && !child && !closed) { clearTimeout(watchdog); encode(); }
       if (["failed", "closed", "disconnected"].includes(state)) close();

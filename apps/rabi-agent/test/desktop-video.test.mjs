@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { desktopEncoderCommands, validDesktopOffer } from "../lib/desktop-video.mjs";
+import { desktopEncoderCommands, desktopRtpPacer, validDesktopOffer } from "../lib/desktop-video.mjs";
 import { ComputerControlService } from "../lib/computer-control-service.mjs";
 
 const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
@@ -18,6 +18,64 @@ test("multi-display capture encodes exactly the selected source rectangle", () =
     assert.ok(args.includes("gdigrab"));
   }
   assert.ok(commands.at(-1).includes("libx264"));
+  const mf = commands.find(args => args.includes("h264_mf"));
+  assert.ok(mf, "Windows system encoder is tried before software encoding");
+  assert.equal(mf[mf.indexOf("-hw_encoding") + 1], "1");
+  assert.equal(mf[mf.indexOf("-profile:v") + 1], "66");
+  assert.equal(mf[mf.indexOf("-bf") + 1], "0");
+  const single = desktopEncoderCommands({bounds, width:1920,height:1080,fps:60,singleDisplay:true,port:30000});
+  assert.ok(single[0].includes("h264_nvenc"));
+  assert.ok(single[1].includes("h264_mf") && single[1].some(arg=>arg.startsWith("hwdownload,format=bgra,")));
+  assert.ok(single[1].some(arg=>arg.startsWith("ddagrab=")));
+});
+function pacerFixture() {
+  let tick = 0, timer;
+  const sent = [];
+  const pacer = desktopRtpPacer({kbps:500, now:() => tick, send:async packet => {
+    sent.push({seq:packet.readUInt16BE(2), ts:packet.readUInt32BE(4), at:tick});
+  }, fail:assert.fail, schedule(fn, wait) { timer = {fn, wait}; return timer; }, cancel() { timer = undefined; }});
+  const packet = (seq, ts, marker, payload) => {
+    const bytes = Buffer.alloc(1000);
+    bytes[0] = 0x80; bytes[1] = marker ? 0xe0 : 0x60;
+    bytes.writeUInt16BE(seq,2); bytes.writeUInt32BE(ts,4);
+    Buffer.from(payload).copy(bytes,12);
+    pacer.push(bytes);
+  };
+  async function flush() {
+    await new Promise(resolve => setImmediate(resolve));
+    for (let count = 0; timer; count++) {
+      assert.ok(count < 500);
+      const {fn, wait} = timer; timer = undefined; tick += wait; fn();
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  }
+  return {pacer, packet, sent, flush};
+}
+test("complete H.264 frames are paced, damaged access units and their dependents stay off the wire", async () => {
+  const {pacer,packet,sent,flush} = pacerFixture();
+  packet(65531,0,true,[0x61]);
+  packet(65532,1,false,[28,0x85]); packet(65533,1,false,[28,5]); packet(65534,1,true,[28,0x45]);
+  packet(65535,2,false,[28,0x81]); packet(1,2,true,[28,0x41]); // Lost FU-A in the middle of a P frame.
+  packet(2,3,true,[0x61]);
+  packet(3,4,true,[24,0,1,0x65]); // STAP-A containing an IDR
+  await flush();
+  assert.deepEqual(sent.map(p=>p.ts),[1,1,1,4]);
+  assert.deepEqual(sent.map(p=>p.seq),[65532,65533,65534,65535]);
+  assert.ok(sent[2].at > sent[0].at);
+  assert.equal(pacer.stats.inputGaps,1);
+  pacer.requestKeyframe(); packet(4,5,true,[0x61]); packet(5,6,true,[0x65]); await flush();
+  assert.deepEqual(sent.at(-1),{seq:0,ts:6,at:sent.at(-1).at});
+  assert.equal(pacer.stats.sentFrames,3); assert.equal(pacer.stats.pli,1);
+  pacer.close(); packet(6,7,true,[0x65]); await flush(); assert.equal(sent.length,5);
+});
+test("a blocked encoder burst cannot accumulate stale delta pictures ahead of a new keyframe", async () => {
+  const {pacer,packet,sent,flush} = pacerFixture();
+  packet(0,0,true,[0x65]);
+  for (let i=1;i<=200;i++) packet(i,i,true,[0x61]);
+  packet(201,201,true,[0x65]); await flush();
+  assert.deepEqual(sent.map(p=>p.ts),[0,201]);
+  assert.equal(pacer.stats.discardedFrames,200);
+  pacer.close();
 });
 test("video is scoped to the live web owner and retired on layout change, end and observation disable", async () => {
   let layout = "a", attempts = 0, last;
