@@ -58,6 +58,9 @@ test("node aliases persist offline and survive connector reconnects without chan
     registry.setNodeName("alpha", "  Build computer  ", "");
     assert.equal(registry.listInstances()[1]?.name, "Build computer");
     assert.equal(registry.listNodes()[0]?.connected, false);
+    const lastSeenAt = registry.getNode("alpha")?.lastSeenAt;
+    assert.ok(lastSeenAt);
+    assert.equal((await registry.listComputers()).computers.find(row => row.instanceId === "alpha")?.lastSeenAt, lastSeenAt);
     assert.throws(() => registry.setNodeName("alpha", "Other", ""), LanAgentNodeNameConflictError);
     for (const value of [42, "x".repeat(81), "multi\nline"]) {
       assert.throws(() => registry.setNodeName("alpha", value, "Build computer"));
@@ -65,6 +68,7 @@ test("node aliases persist offline and survive connector reconnects without chan
     assert.throws(() => registry.setNodeName("missing", "Other", ""));
     const restored = new LanAgentRegistry({ statePath });
     assert.equal(restored.listInstances()[1]?.name, "Build computer");
+    assert.equal(restored.listInstances()[1]?.lastSeenAt, lastSeenAt);
     restored.close();
     client = await connectNode(port, "fixture", "alpha", agents);
     assert.equal(registry.listInstances()[1]?.name, "Build computer");

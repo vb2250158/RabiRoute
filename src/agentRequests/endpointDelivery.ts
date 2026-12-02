@@ -67,6 +67,7 @@ export type EndpointDeliveryOptions = {
   authorize: (endpoint: AgentRequestEndpoint, role?: "source" | "target") => void;
   refreshEndpoints?: (identities: Pick<PreparedEndpointDelivery, "source" | "target">, phase?: EndpointVerificationPhase) => Promise<void>;
   dispatch: (delivery: PreparedEndpointDelivery, assertAuthorized: () => void) => Promise<EndpointDeliveryReceipt>;
+  onCommitted?: (delivery: PreparedEndpointDelivery) => Promise<void>;
   reconcile: (delivery: PreparedEndpointDelivery, assertAuthorized: () => void) => Promise<EndpointDeliveryReceipt | undefined>;
 };
 
@@ -215,7 +216,7 @@ function resolvedSourceMetadata(source: AgentRequestParty) {
     workspace: sourceDescription(source.workspace, 2_000), agentType: normalizeAgentThreadSourceType(source.agentType) };
 }
 
-function resolvedMessageSource(request: AgentThreadRequest, source: AgentRequestParty) {
+function resolvedMessageSource(request: AgentThreadRequest, source: AgentRequestParty, deliveryId?: string): RabiMessageSource {
   if (source.connection && request.messageSource?.type === 'message_adapter' && request.messageSource.messageAdapter === WEB_CHAT_ADAPTER) {
     const threadId = request.threadId!;
     const conversationId = threadId.length <= 300 ? threadId : `sha256:${createHash('sha256').update(threadId).digest('hex')}`;
@@ -223,7 +224,7 @@ function resolvedMessageSource(request: AgentThreadRequest, source: AgentRequest
       conversationId, messageId: request.deliveryId!, senderName: 'WebChat 用户' };
   }
   if (source.connection) return { type: "system" as const, eventType: "agent_connection", eventName: "Connected sender",
-    eventId: source.connection.id.slice(0, 300), actorType: source.connection.transport,
+    eventId: deliveryId ?? source.connection.id.slice(0, 300), actorType: source.connection.transport,
     actorId: source.connection.id.slice(0, 300), actorName: sourceDescription(source.threadName, 500) };
   const identity = resolvedSourceMetadata(source), declared = request.messageSource;
   if (declared?.type === "plan") {
@@ -237,7 +238,7 @@ function renderEndpointPrompt(request: AgentThreadRequest, source: AgentRequestP
   executionOptions: EndpointExecutionOptions, sentAt?: string, replyParameters = renderAgentReplyParameters(preparation), legacySystemSource?: "legacy"): string {
   const content = preparation.inReplyToRequestId ? renderAgentResponseContent(request.prompt || "", preparation.result || "", preparation.nextAction || "") : request.prompt;
   if (typeof content !== "string" || !content.trim() || content.length > 200_000) throw new Error("Endpoint delivery requires a non-empty bounded prompt.");
-  const messageSource = resolvedMessageSource(request, source);
+  const messageSource = resolvedMessageSource(request, source, legacySystemSource ? undefined : preparation.deliveryId);
   return preparation.target.endpoint!.kind === "service" && preparation.target.endpoint!.provider === "grokBot" && executionOptions.grokBotDelivery
     ? content
     : renderRabiDelivery({ messageSource, messageContent: content, sentAt,
@@ -485,7 +486,10 @@ async function verifyThenDispatch(delivery: PreparedEndpointDelivery, options: E
     assertAuthorized();
     validateEndpointReceipt(delivery, receipt);
     await options.store.commitEndpointReceipt(delivery.deliveryId, receipt);
-    return result(delivery, true);
+    const outcome = result(delivery, true);
+    try { await options.onCommitted?.(delivery); }
+    catch { outcome.data.chatHistoryWarning = "Committed endpoint receipt could not be projected to role chat history."; }
+    return outcome;
   } catch (error) {
     if (error instanceof EndpointDeliveryNotSentError) {
       try {
@@ -526,6 +530,8 @@ export async function reconcileEndpointDelivery(deliveryId: string, options: End
     assertAuthorized();
     validateEndpointReceipt(delivery, receipt);
     await options.store.commitEndpointReceipt(deliveryId, receipt);
+    // History is secondary to receipt truth. Keep the committed delivery visible through its owner.
+    await options.onCommitted?.(delivery).catch(() => undefined);
     return true;
   } catch (error) {
     try {

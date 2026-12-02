@@ -72,7 +72,10 @@ test("link home uses only saved app header and returns a positive allowlist", as
     assert.equal(request.headers["x-rabilink-token"], "test-only-app-token");
     assert.equal(request.headers.cookie, undefined);
     assert.equal(request.headers.authorization, undefined);
-    send(response, { code: 0, ok: true, appId: "private-app", peers: [{ ...peer, token: "private", tokenPreview: "private", appTokenPreview: "private", ownerAccountId: "private", notes: "private", deviceBindings: ["private"], peerUrls: ["http://private.invalid"] }] });
+    send(response, { code: 0, ok: true, appId: "private-app", peers: [
+      { ...peer, lastSeenAt: "2026-12-02T01:00:00Z", token: "private", tokenPreview: "private", appTokenPreview: "private", ownerAccountId: "private", notes: "private", deviceBindings: ["private"], peerUrls: ["http://private.invalid"] },
+      { ...peer, id: "legacy-device", lastSeenAt: "unknown" }
+    ] });
   });
   const base = await manager(t, () => config(upstream));
   const response = await fetch(`${base}/api/rabi/link-home`, { headers: { cookie: "private-cookie", authorization: "Bearer private-caller", "x-rabilink-token": "caller-token" } });
@@ -81,7 +84,8 @@ test("link home uses only saved app header and returns a positive allowlist", as
   assert.equal(body.code, 0);
   assert.match(body.data.devices[0].labelRevision, /^[a-f0-9]{64}$/);
   const { labelRevision: _revision, ...publicDevice } = body.data.devices[0];
-  assert.deepEqual(publicDevice, { ...peer, deviceKind: "unknown", rabiPcVersion: null, isLocal: false });
+  assert.deepEqual(publicDevice, { ...peer, lastSeenAt: "2026-12-02T01:00:00Z", deviceKind: "unknown", rabiPcVersion: null, isLocal: false });
+  assert.equal(body.data.devices[1].lastSeenAt, undefined);
   assert.ok(Number.isFinite(Date.parse(body.data.checkedAt)));
   assert.doesNotMatch(JSON.stringify(body), /private|token|cookie|peerUrls|appId/);
   assert.equal(calls, 1);

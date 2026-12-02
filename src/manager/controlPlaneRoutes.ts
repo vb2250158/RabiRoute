@@ -12,7 +12,7 @@ import { WebSocketServer } from "ws";
 import { TunnelRtc } from "../peerTunnel/rtc.js";
 import { websocketChannel, connectWebsocket } from "../peerTunnel/channel.js";
 import { COMPUTER_WEBGUI_HEADER, COMPUTER_PEER_INTENT_HEADER, COMPUTER_PEER_SOURCE_HEADER, PEER_TRANSPORT_PRIORITY } from "../shared/peerTunnelContract.js";
-import { markForwardedWebGui, observedDeviceControlInput, recordTrustedPeerComputerIntent } from "./deviceControlCall.js";
+import { markForwardedWebGui, observedDeviceControlInput, recordTrustedPeerComputerIntent, webGuiComputerSource } from "./deviceControlCall.js";
 import { joinChildProcess } from "../runtime/joinedChildProcess.js";
 import { MessageEndpointManagers } from "../plugin-runtime-host/messageEndpointManagers.js";
 import { createMessageEndpointHostPorts } from "../runtime/messageEndpointHostPorts.js";
@@ -126,7 +126,8 @@ import { createCorePublicOperations } from "./corePublicOperations.js";
 import { routeInstanceThread, type InstanceThreadTransport } from "./instanceThreadRouting.js";
 import { instanceWorkerStateDirectory } from "../agentAdapters/instanceClient.js";
 import { recordPersonaUserDelivery } from "./personaUserDeliveryHistory.js";
-import { recordPersonaAgentDelivery } from "./personaAgentDeliveryHistory.js";
+import { projectAgentDelivery } from "./agentDeliveryRecords.js";
+import { recordCommittedEndpointHistory, recordPersonaAgentDelivery } from "./personaAgentDeliveryHistory.js";
 import { readChatDeliveryParties } from "./personaChatDeliveryLookup.js";
 import { agentIdentityForMessageSource, type RabiAgentMessageSource, type RabiDeliveryEnvelope, type RabiMessageSource } from "../shared/rabiMessage.js";
 import { AgentRequestStore, type AgentRequestParty, type FreezeUnsentEndpointDelivery } from "../agentRequests/store.js";
@@ -1139,16 +1140,7 @@ function agentThreadRequestOptions(
     } : {}),
     onChatHistoryDelivery: (body, result) => recordPersonaAgentDelivery(body, result, {
       readDeliveryParties: ids => readChatDeliveryParties(agentRequests, ids),
-      roleForTask: (sessionId, workspace) => {
-        const configuredDefinitions = configuredPersonaDefinitionsForSession(sessionId);
-        if (configuredDefinitions.some(definition => !routeOwnsLocalPersona(definition))) return undefined;
-        const binding = codexHookContextService.getBinding(sessionId);
-        if (binding?.cwd && workspace && !hookWorkspaceMatches(binding.cwd, workspace)) return undefined;
-        const definitions = [...gatewayIdsForManagedSession(sessionId, workspace)]
-          .map(id => runtimes.get(id)?.definition)
-          .filter((definition): definition is GatewayDefinition => Boolean(definition));
-        return localPersonaRoleForAgentTask(definitions, roleIdForDefinition, binding?.roleId);
-      },
+      roleForTask: roleForAgentDeliveryTask,
       roleDir: roleDirForApi,
       changed: roleId => publishManagerEvent("persona_chat_history_changed", { roleId })
     }),
@@ -2798,7 +2790,8 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
         const { action } = body;
         const control = computerControlRequiresAgent(action);
         const source = computerAgentSession(input.request, registry.localInstanceId, body);
-        if (control && !source) return computerAgentIdentityRequired();
+        const webGui = webGuiComputerSource(input.request, body, registry.localInstanceId);
+        if (control && !source && !webGui) return computerAgentIdentityRequired();
         let targetHeaders: Record<string, string> | undefined;
         if (source) {
           const title = !control && ["screen.capture", "screen.capture.background", "screen.wait", "recording.start"].includes(String(action))
@@ -2806,6 +2799,9 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
           input.signal?.throwIfAborted();
           hasAuthenticatedConnectionRequest(input.request);
           targetHeaders = { [COMPUTER_PEER_SOURCE_HEADER]: encodeComputerPeerSource(source.sourceId, control ? title : title || source.sourceLabel) };
+        } else if (webGui) {
+          targetHeaders = { [COMPUTER_PEER_SOURCE_HEADER]: encodeComputerPeerSource(webGui.sourceId, webGui.sourceLabel) };
+          if (action === "screen.capture" || action === "control.status") targetHeaders["x-rabiroute-web-desktop-poll"] = "1";
         }
         if (observedDeviceControlInput(input.request)?.webgui) (targetHeaders ??= {})[COMPUTER_WEBGUI_HEADER] = "1";
         // Audit metadata uses a separate peer header so an older owner receives the original command and receipt hash.
@@ -7289,6 +7285,17 @@ async function inspectPlanFeedbackDelivery(
   throw new Error("Plan feedback readback returned no authoritative delivery state.");
 }
 
+function roleForAgentDeliveryTask(sessionId: string, workspace?: string): string | undefined {
+  const configuredDefinitions = configuredPersonaDefinitionsForSession(sessionId);
+  if (configuredDefinitions.some(definition => !routeOwnsLocalPersona(definition))) return undefined;
+  const binding = codexHookContextService.getBinding(sessionId);
+  if (binding?.cwd && workspace && !hookWorkspaceMatches(binding.cwd, workspace)) return undefined;
+  const definitions = [...gatewayIdsForManagedSession(sessionId, workspace)]
+    .map(id => runtimes.get(id)?.definition)
+    .filter((definition): definition is GatewayDefinition => Boolean(definition));
+  return localPersonaRoleForAgentTask(definitions, roleIdForDefinition, binding?.roleId);
+}
+
 function roleDirForApi(roleId: string): string {
   const safeRoleId = sanitizeRoleId(roleId);
   if (!safeRoleId) {
@@ -8116,6 +8123,8 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
       const source = getTrustedLanAgentSource(request);
       const actor = computerAgentSession(request, lanAgentRegistry.localInstanceId, body);
       const peer = readPeerComputerSource(request);
+      const webGui = webGuiComputerSource(request, body, peer?.sourceId ?? lanAgentRegistry.localInstanceId);
+      if (webGui) return webGui;
       if (peer) {
         const identity = readComputerAgentIdentity(request, body);
         return { ...peer, ...identity, sourceId: identity && !peer.sourceName && peer.sourceId.startsWith("peer:")
@@ -8245,6 +8254,11 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     peer: peerAgentBridge,
     service: createPublishedAgentServiceEndpointBridge(() => managerPluginKernel?.current()),
     device: createPublishedAgentDeviceEndpointBridge(() => managerPluginKernel?.current()),
+    onCommitted: delivery => recordCommittedEndpointHistory(delivery, {
+      roleForTask: roleForAgentDeliveryTask,
+      roleDir: roleDirForApi,
+      changed: roleId => publishManagerEvent("persona_chat_history_changed", { roleId }),
+    }),
     receiptDirectory: path.join(rootDir, "data", ".runtime", "endpoint-transport-receipts"),
     readLocal: readAgentEndpointSummary, localOptions: request => agentThreadRequestOptions(request) });
   const endpointRecovery = agentEndpointDelivery.recovery;
@@ -8887,6 +8901,8 @@ set agentAdapterCatalogService(value) { agentAdapterCatalogService = value; } })
         roleDirectory: roleDirForApi,
         get knowledge() { return knowledgeSearchService; },
         queryHistory: queryMessageHistory,
+        deliveryRecords: () => agentRequests.listEndpointDeliveryMetadata().map(projectAgentDelivery),
+        deliveryRole: roleForAgentDeliveryTask,
         identity: () => ({ applicationGenerationId: managerHostIdentity?.applicationGenerationId ?? managerInstanceId, managerInstanceId }),
         entities: async (request, signal) => {
           const source = resolvePublishedPluginService("manager.xiaomi-home@1") as { readSearchSnapshot?(request: http.IncomingMessage, signal: AbortSignal): Promise<import("../shared/homeDeviceDirectoryContract.js").HomeDeviceDirectory<import("../plugins/io.rabiroute.manager.xiaomi-home/src/integrations/xiaomiHome/managerApi.js").XiaomiHomeResource>> } | undefined;

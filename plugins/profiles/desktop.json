@@ -22,7 +22,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.52",
+      "version": "0.1.54",
       "enabled": true,
       "config": {},
       "grants": []
@@ -30,7 +30,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.84",
+      "version": "0.1.85",
       "enabled": true,
       "config": {},
       "grants": []
@@ -62,7 +62,7 @@
     {
       "id": "manager:route-control",
       "package": "io.rabiroute.manager.route-control",
-      "version": "0.1.15",
+      "version": "0.1.16",
       "enabled": true,
       "config": {},
       "grants": []

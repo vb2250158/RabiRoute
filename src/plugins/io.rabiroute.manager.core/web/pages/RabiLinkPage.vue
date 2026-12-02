@@ -59,6 +59,7 @@ const devices = computed(() => home.value.phase === "ready" ? home.value.data.de
 }) : []);
 const labelDevice = ref<RabiLinkHomeDevice>();
 const phones = computed(() => devices.value.filter(device => device.kind === "phone"));
+const hosts = computed(() => devices.value.filter(device => device.kind === "desktop"));
 const selectedPhoneId = computed(() => phoneDeepLink(route.query));
 const alias = ref("");
 const tags = ref("");
@@ -291,7 +292,7 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
     </v-dialog>
     <LanAgentsPage v-if="tab === 'agents'" />
     <ComputerControlPage v-if="computerVisited" v-show="computerActive" :active="computerActive"
-      :phones="phones" :phones-loading="home.phase === 'loading' || !ready"
+      :hosts="hosts" :phones="phones" :phones-loading="home.phase === 'loading' || !ready"
       :phones-error="home.phase === 'error' ? home.error : ''" :phone-id="selectedPhoneId" @refresh="refreshHome" />
     <DeviceControlHistory v-if="tab === 'history'" :version="0" />
     <RabiLinkSettings v-if="!deviceLink" v-show="tab === 'config'" :ready="ready" :active="tab === 'config'" @saving="onSaving" />

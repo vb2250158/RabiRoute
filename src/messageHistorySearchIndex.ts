@@ -16,7 +16,7 @@ import { messageHistoryFileVersion as fingerprint, messageHistoryLayoutVersion, 
 import { messageHistoryStorage, MESSAGE_CONTEXT_RECORD_OVERHEAD_CHARS, messageContextCurrentPath, messageContextArchiveIndexPath,
   messageContextArchiveDir, type MessageContextRecord, type RecentMessageContextQuery } from "./messageContextStore.js";
 
-const SCHEMA_VERSION = "7";
+const SCHEMA_VERSION = "8";
 const ANALYZER_VERSION = `utf16-grams-v1:${process.versions.unicode}:${Intl.DateTimeFormat().resolvedOptions().locale}`;
 export type MessageHistorySearchResult = {
   entries: MessageContextRecord[];
@@ -119,13 +119,15 @@ function initialize(db: DatabaseSync): void {
       adapter TEXT,channel TEXT,kind TEXT,sender TEXT,target TEXT,conversationKey TEXT,chars INTEGER,payload TEXT);
     CREATE INDEX IF NOT EXISTS document_source ON documents(source);
     CREATE INDEX IF NOT EXISTS document_identity ON documents(recordKey);
+    CREATE INDEX IF NOT EXISTS document_exact_id ON documents(lower(id));
+    CREATE INDEX IF NOT EXISTS document_exact_message_id ON documents(lower(CAST(json_extract(payload,'$.messageId') AS TEXT)));
     CREATE INDEX IF NOT EXISTS document_sequence ON documents(seq DESC,time DESC);
     CREATE INDEX IF NOT EXISTS document_conversation ON documents(conversationKey,seq DESC);
     CREATE INDEX IF NOT EXISTS document_time ON documents(time,seq DESC);
     CREATE INDEX IF NOT EXISTS document_adapter ON documents(adapter);
     CREATE VIRTUAL TABLE IF NOT EXISTS terms USING fts5(g1,g2,g3,content='',contentless_delete=1,detail=column,tokenize='ascii');`);
   const version = db.prepare("SELECT value FROM meta WHERE key='schema'").get()?.value;
-  if (version && version !== SCHEMA_VERSION && version !== "4" && version !== "5" && version !== "6") throw new Error("MESSAGE_HISTORY_INDEX_VERSION_MISMATCH");
+  if (version && version !== SCHEMA_VERSION && version !== "4" && version !== "5" && version !== "6" && version !== "7") throw new Error("MESSAGE_HISTORY_INDEX_VERSION_MISMATCH");
   const analyzer = db.prepare("SELECT value FROM meta WHERE key='analyzer'").get()?.value;
   if (version && analyzer !== ANALYZER_VERSION) throw new Error("MESSAGE_HISTORY_INDEX_VERSION_MISMATCH");
   if (!db.prepare("PRAGMA table_info(documents)").all().some(column => column.name === "sourceOrder")) {
@@ -444,6 +446,9 @@ export function searchMessageHistoryIndexResult(directory: string, query: Recent
         candidateMs: Math.max(0, performance.now() - began - snapshotMs - projectionMs) } });
     const matchExpression = terms.map(term => { const size = Math.min(3, term.length); return `(g${size}: (${messageSearchGrams(term, size).split(" ").map(gram => `"${gram}"`).join(" AND ")}))`; }).join(query.queryMatch === "all" ? " AND " : " OR ");
     if (query.page?.catalogOnly) return finish([]);
+    const exactIdentifier = terms.length === 1 ? terms[0] : undefined;
+    const identifierRows = `SELECT rowid FROM documents WHERE lower(id)=?
+      UNION SELECT rowid FROM documents WHERE lower(CAST(json_extract(payload,'$.messageId') AS TEXT))=?`;
     let orderedMembership = false;
     if (terms.length) {
       const corpus = Number(meta.get("records") || 0);
@@ -452,7 +457,7 @@ export function searchMessageHistoryIndexResult(directory: string, query: Recent
       // Count a bounded sample of the complete expression. Individual grams can
       // be common even when their intersection identifies just one document.
       const estimate = Number(frequency.get(matchExpression, threshold + 1)?.n || 0);
-      if (!estimate) return finish([]);
+      if (!estimate && exactIdentifier === undefined) return finish([]);
       // Ranked unified queries sort their candidate set. A write-order scan with
       // a correlated FTS lookup repeats the postings search for every document.
       if (!query.unified && estimate > threshold) strategy = "ordered";
@@ -463,10 +468,12 @@ export function searchMessageHistoryIndexResult(directory: string, query: Recent
     const filters: string[] = [];
     if (currentRecordLimit !== undefined) { filters.push("(s.current=0 OR d.position<?)"); args.push(currentRecordLimit); }
     if (terms.length) {
-      filters.push(strategy === "ordered"
+      const textCandidates = strategy === "ordered"
         ? "EXISTS (SELECT 1 FROM terms WHERE terms MATCH ? AND terms.rowid=d.rowid)"
-        : "d.rowid IN (SELECT rowid FROM terms WHERE terms MATCH ?)");
+        : "d.rowid IN (SELECT rowid FROM terms WHERE terms MATCH ?)";
+      filters.push(exactIdentifier === undefined ? textCandidates : `(${textCandidates} OR d.rowid IN (${identifierRows}))`);
       args.push(matchExpression);
+      if (exactIdentifier !== undefined) args.push(exactIdentifier, exactIdentifier);
     }
     for (const field of ["adapter", "channel", "kind", "sender", "target", "conversationKey"] as const) {
       if (query[field]) { filters.push(`d.${field}=?`); args.push(query[field]!); }
@@ -521,7 +528,8 @@ export function searchMessageHistoryIndexResult(directory: string, query: Recent
       const title="rabi_search_normalize(substr(json_extract(d.payload,'$.text'),1,120))";
       const hits=unifiedTerms.map(()=>`(instr(${body},?)>0)`);
       const score=unifiedTerms.length ? '('+hits.join('+')+')*'+Math.max(1000,unifiedTerms.length+1)+'+('+unifiedTerms.map(()=>`(instr(${title},?)>0)`).join('+')+')' : 'CAST(0 AS INTEGER)';
-      const exact=hits.length ? ' AND ('+hits.join(query.queryMatch==='all'?' AND ':' OR ')+')' : '';
+      const idMatch = exactIdentifier === undefined ? '' : ` OR d.rowid IN (${identifierRows})`;
+      const exact=hits.length ? ' AND ('+hits.join(query.queryMatch==='all'?' AND ':' OR ')+idMatch+')' : '';
       const kinds=query.unified.kinds.length?' AND d.kind IN ('+query.unified.kinds.map(()=>'?').join(',')+')':'';
       const stableId="COALESCE(NULLIF(d.id,''),CAST(json_extract(d.payload,'$.messageId') AS TEXT),'sequence:'||d.seq)";
       const order=query.unified.sort==='recent'?'d.time DESC':score+' DESC';
@@ -530,7 +538,7 @@ export function searchMessageHistoryIndexResult(directory: string, query: Recent
       const winner=' AND d.rowid=(SELECT winner.rowid FROM documents winner JOIN sources winner_source ON winner_source.file=winner.source WHERE winner.recordKey=d.recordKey AND '+winnerScope
         +(currentRecordLimit===undefined?'':' AND (winner_source.current=0 OR winner.position<?)')+' ORDER BY winner_source.ordinal,winner.position,winner.rowid LIMIT 1)';
       const sql=select+exact+kinds+winner+' ORDER BY '+order+','+stableId+' COLLATE BINARY ASC,d.adapter COLLATE BINARY ASC,d.conversationKey COLLATE BINARY ASC,d.rowid ASC LIMIT ? OFFSET ?';
-      const parameters=[...args,...unifiedTerms,...query.unified.kinds,...winnerArgs,...(query.unified.sort==='relevance'?[...unifiedTerms,...unifiedTerms]:[]),query.limit+1,query.unified.offset];
+      const parameters=[...args,...unifiedTerms,...(exactIdentifier === undefined ? [] : [exactIdentifier, exactIdentifier]),...query.unified.kinds,...winnerArgs,...(query.unified.sort==='relevance'?[...unifiedTerms,...unifiedTerms]:[]),query.limit+1,query.unified.offset];
       let more=false;
       for (const row of db.prepare(sql).iterate(...parameters) as Iterable<SearchRow>) {
         candidates++;

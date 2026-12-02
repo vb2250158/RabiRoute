@@ -1,4 +1,5 @@
 import { ApiContractError } from "./apiOperationContract.js";
+import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import { readComputerAgentIdentity } from "./computerTaskLifecycle.js";
 import { getTrustedLanAgentSource } from "./lanAgentBodyAuthority.js";
@@ -6,7 +7,7 @@ import { getTrustedLanAgentSource } from "./lanAgentBodyAuthority.js";
 const directComputerOperation = "manager.lan-agent.computer.execute";
 export const deviceControlOperations = ["manager.device-control.execute", directComputerOperation];
 
-type DeviceControlCall = { controlAction?: string; intent?: string; targetKey?: string; agentType?: string; sessionId?: string; controllerDeviceId?: string; agentName?: string; webgui?: boolean };
+type DeviceControlCall = { controlAction?: string; intent?: string; targetKey?: string; agentType?: string; sessionId?: string; controllerDeviceId?: string; agentName?: string; webgui?: boolean; webDesktop?: boolean };
 const observed = new WeakMap<IncomingMessage, DeviceControlCall>();
 const peerIntents = new WeakMap<IncomingMessage, string>();
 
@@ -59,6 +60,7 @@ export function observeDeviceControlInput(operationId: string, request: Incoming
     || request.headers["x-rabiroute-agent-type"] !== undefined || request.headers["x-rabiroute-session-id"] !== undefined
     || body.agentType !== undefined || body.id !== undefined;
   metadata.webgui = !declaresAgent && isWebGuiControlRequest(request);
+  metadata.webDesktop = metadata.webgui && validWebDesktopToken(body.webSessionToken);
   if (!metadata.webgui && !(metadata.agentType && metadata.sessionId)) {
     throw new ApiContractError(400, "COMPUTER_AGENT_IDENTITY_REQUIRED", "agentType,id", operationId, false, "not_started",
       "Provide x-rabiroute-agent-type and x-rabiroute-session-id, or the supported agentType and id body fields");
@@ -68,4 +70,15 @@ export function observeDeviceControlInput(operationId: string, request: Incoming
 
 export function observedDeviceControlInput(request: IncomingMessage): DeviceControlCall | undefined {
   return observed.get(request);
+}
+
+export function webGuiComputerSource(request: IncomingMessage, body: Record<string, unknown> | undefined, ownerId: string) {
+  const session = body?.webSessionToken;
+  if (!observed.get(request)?.webDesktop || !validWebDesktopToken(session)) return;
+  const id = createHash("sha256").update(JSON.stringify([ownerId, session])).digest("hex");
+  return { sourceId: `webgui:${id}`, sourceLabel: "WebGUI" };
+}
+
+function validWebDesktopToken(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 }

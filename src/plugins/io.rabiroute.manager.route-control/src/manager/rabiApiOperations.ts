@@ -76,7 +76,7 @@ const phoneLocationSchema = {
 const deviceSchema = {
   type: "object", required: ["id", "guid", "name", "deviceKind", "online", "capabilities", "rabiPcVersion", "isLocal"], additionalProperties: false,
   properties: { id: { type: "string" }, guid: { type: "string" }, name: { type: "string" }, deviceKind: { type: "string" },
-    online: { type: "boolean" }, capabilities: { type: "array", items: { type: "string" } }, rabiPcVersion: { type: ["string", "null"] }, isLocal: { type: "boolean" },
+    online: { type: "boolean" }, lastSeenAt: { type: "string" }, capabilities: { type: "array", items: { type: "string" } }, rabiPcVersion: { type: ["string", "null"] }, isLocal: { type: "boolean" },
     labelRevision: { type: "string" }, labels: { type: "object", required: ["alias", "tags"], additionalProperties: false, properties: deviceLabelsSchema } }
 };
 const homeEnvelope = (data: ApiSchema): ApiSchema => ({

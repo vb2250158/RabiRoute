@@ -14,6 +14,7 @@ import ComputerControlSchemaFields from "./ComputerControlSchemaFields.vue";
 import ComputerRecordingPanel from "./ComputerRecordingPanel.vue";
 import ComputerControlObservation from "./ComputerControlObservation.vue";
 import ComputerControlInput from "./ComputerControlInput.vue";
+import ComputerRemoteDesktop from "./ComputerRemoteDesktop.vue";
 import ComputerControlCanvas from "./ComputerControlCanvas.vue";
 import ComputerControlFiles from "./ComputerControlFiles.vue";
 import ComputerControlActionForm from "./ComputerControlActionForm.vue";
@@ -21,6 +22,9 @@ import RemoteTerminalDialog from "../../../../../ribiwebgui/src/components/Remot
 const { t } = useI18n();
 const props = defineProps<{ target: ComputerTarget; expanded: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents }>();
 const emit = defineEmits<{ toggle: [] }>();
+const remoteDesktopOpen = ref(false);
+const remoteDesktopRevision = ref(0);
+watch(() => props.active, active => { if (!active) remoteDesktopOpen.value = false; });
 const editor = createComputerControlState(reactive);
 const draft = computed(() => editor.state.drafts.get(props.target.id));
 const workReadAt=ref<number>();const workIssue=ref("");
@@ -250,7 +254,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       </div>
       <span v-if="hasControlSession" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ controlSummary }}</span>
       <span v-if="trackingRows.length" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ trackingSummary }}</span>
-      <v-btn v-if="!expanded && target.status === 'online' && located" size="small" variant="tonal" :disabled="!enabled || features.input === false || !available('input') || hasControlSession" :loading="busy === 'control.begin'" @click.stop="run({action:'control.begin',captureAfter:false})">{{ t('开始手动控制') }}</v-btn>
+      <v-btn v-if="!expanded && target.status === 'online' && located && available('input') && available('observation')" size="small" variant="tonal" :disabled="!enabled || features.input === false || features.observation === false" @click.stop="remoteDesktopOpen = true">{{ t('远程控制') }}</v-btn>
     </header>
     <div v-show="expanded" class="computer-details">
       <p v-if="!located" class="computer-note">{{ t('尚未取得此主机的执行实例。刷新连接目录后可读取设置；此条目没有猜测的执行目标。') }}</p>
@@ -282,7 +286,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
           <p v-if="workReadAt" class="computer-note">{{ t('最近状态读取：') }} {{ new Date(workReadAt).toLocaleTimeString() }}</p>
         </div>
         <div class="work-buttons">
-          <v-btn :disabled="!connected || !enabled || features.input === false || !available('input') || hasControlSession" :loading="busy === 'control.begin'" variant="tonal" @click="run({action:'control.begin',captureAfter:false})">{{ t('开始手动控制') }}</v-btn>
+          <v-btn :disabled="!connected || !enabled || features.input === false || features.observation === false || !available('input') || !available('observation')" variant="tonal" @click="remoteDesktopOpen = true">{{ t('远程控制') }}</v-btn>
           <v-btn v-if="hasControlSession" color="warning" variant="tonal" :loading="busy === 'control.end'" @click="endControl">{{ t('退出控制') }}</v-btn>
           <v-btn v-if="hasTrackingWork" variant="tonal" :disabled="!connected" :loading="busy === 'annotation.track.stop'" @click="stopTracking">{{ t('停止跟踪') }}</v-btn>
           <v-btn variant="text" :disabled="!connected" @click="refreshWork">{{ t('刷新工作状态') }}</v-btn>
@@ -360,6 +364,8 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       </details>
       <details v-if="receipt || lastRequest || control || knownLayers.length" class="computer-diagnostics"><summary>{{ t('操作结果与详情') }}</summary><pre>{{ JSON.stringify({request:lastRequest,result:receipt,control,layers:knownLayers,tracking:knownTracking,application:draft?.application},null,2) }}</pre></details>
     </div>
+    <ComputerRemoteDesktop v-if="remoteDesktopOpen && active" :key="remoteDesktopRevision" :target="target" :client="client"
+      @close="remoteDesktopOpen = false" @reconnect="remoteDesktopRevision++" />
     <RemoteTerminalDialog v-if="terminal" :instance-id="target.instanceId" :owner-device-id="target.ownerDeviceId" :name="target.name" :token="managerAccessToken()" @close="terminal=false" />
   </article>
 </template>

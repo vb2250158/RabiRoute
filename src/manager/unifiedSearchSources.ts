@@ -7,6 +7,8 @@ import type { HomeDeviceDirectory } from '../shared/homeDeviceDirectoryContract.
 import type { XiaomiHomeResource } from '../plugins/io.rabiroute.manager.xiaomi-home/src/integrations/xiaomiHome/managerApi.js';
 import type { SearchBatch, SearchItem, SearchLane } from './unifiedSearch.js';
 import { operationSearchDocument, scoreOperationSearch, searchTerms } from './searchText.js';
+import { agentDeliverySearchLane } from './agentDeliverySearch.js';
+import type { AgentDeliveryRecord } from '../shared/agentDeliveryRecord.js';
 import { normalizeSearchEvidence, type SearchConflict } from '../shared/searchEvidence.js';
 export type UnifiedSearchSourceContext = {
     roles(): readonly {
@@ -15,6 +17,8 @@ export type UnifiedSearchSourceContext = {
     roleDirectory(roleId: string): string;
     knowledge?: KnowledgeSearchService;
     queryHistory: MessageEndpointHistoryContext['queryHistory'];
+    deliveryRecords?: () => AgentDeliveryRecord[];
+    deliveryRole?: (sessionId: string) => string | undefined;
     entities(request: http.IncomingMessage, signal: AbortSignal): Promise<HomeDeviceDirectory<XiaomiHomeResource>>;
 };
 /** Each adapter reads its original owner. Only candidate summaries enter the query response. */
@@ -59,7 +63,7 @@ export function createSearchLanes(context: UnifiedSearchSourceContext, snapshot:
                     const detailUrl = '/api/roles/' + encodeURIComponent(roleId) + '/message-endpoint-timeline?' + params;
                     items.push({ source: 'messages', kind: record.kind ?? 'message', agent: roleId, label: record.text.slice(0, 120), excerpt: record.text, sourcePosition: position + recordIndex,
                         origin: { agent: roleId, adapter: record.adapter, conversationKey: record.conversationKey, recordId, messageTime: observation.toISOString() },
-                        detailUrl, handle: { detailUrl }, searchText: [record.text, record.sender, record.target].filter(Boolean).join(' '), evidence: { state: 'unknown', observedAt: observation.toISOString() } });
+                        detailUrl, handle: { detailUrl }, searchText: [record.text, record.sender, record.target, record.id, record.messageId].filter(value => value != null).join(' '), evidence: { state: 'unknown', observedAt: observation.toISOString() } });
                 }
                 return { items, gaps, version: result.page.sourceSnapshot ? apiDigest(result.page.sourceSnapshot) : apiDigest({ index: result.coverage.indexVersion, source: result.coverage.sourceVersion }),
                     ...(result.page.sourceSnapshot ? { snapshot: result.page.sourceSnapshot } : {}),
@@ -67,6 +71,7 @@ export function createSearchLanes(context: UnifiedSearchSourceContext, snapshot:
                     windowStart: position, hasMore: Boolean(result.page.nextCursor), recordsRead: result.entries.length };
             } }
     ]);
+    if (context.deliveryRecords && context.deliveryRole) lanes.unshift(agentDeliverySearchLane(context.deliveryRecords, context.deliveryRole, agent));
     lanes.push({ key: 'operations', source: 'operations', agent: null, async read({ signal, query }) {
             signal.throwIfAborted();
             return { version: snapshot.catalogDigest, complete: snapshot.coverage.complete, items: snapshot.operations.flatMap(({ contract, discovery, discoveryIssues }) => {

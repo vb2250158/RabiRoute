@@ -6,15 +6,15 @@ import { createComputerControlEvents } from "./computerControlEvents";
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { ComputerControlClient } from "./computerControlClient";
 import { createComputerControlState } from "./computerControlState";
-import { computerDeepLink, filterComputers } from "./computerControlPresentation";
+import { computerDeepLink, filterComputers, orderDevicesByLastSeen } from "./computerControlPresentation";
 import { deviceSystemName } from "./deviceSystem";
 import ComputerControlRow from "./ComputerControlRow.vue";
 import RabiPhoneControlRow from "./RabiPhoneControlRow.vue";
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
-import { readAndroidDisplayDirectory, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
+import { readAndroidDisplayDirectory, type AndroidDisplayDirectoryEntry, type RabiLinkHomeDevice } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import type { PhoneDevice } from "./phoneDevice";
 const { t } = useI18n();
-const props = defineProps<{ active?: boolean; phones?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string }>();
+const props = defineProps<{ active?: boolean; hosts?: RabiLinkHomeDevice[]; phones?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string }>();
 const emit = defineEmits<{ refresh: [] }>();
 const events = createComputerControlEvents(managerEventSource);
 const route = useRoute(); const client = new ComputerControlClient(undefined, managerAccessToken());
@@ -24,8 +24,6 @@ const section = ref<HTMLElement>();
 const expandedPhones = reactive(new Set<string>());
 const androidDisplays = ref<AndroidDisplayDirectoryEntry[]>([]);
 let displayRead: AbortController | undefined;
-// Computers and phones carry different kinds, so each list keeps its own kind scope and the
-// toolbar's type filter only decides which lists render. This stays one filter pass per list.
 const rows = computed(() => filterComputers(state.rows, query.value, "all", status.value));
 const showComputers = computed(() => kind.value !== "phone");
 const showPhones = computed(() => kind.value !== "computer");
@@ -41,8 +39,24 @@ const phones = computed(() => (props.phones ?? []).filter(phone => {
 const visibleDisplays = computed(() => androidDisplays.value.filter(entry => showPhones.value &&
   (status.value === "all" || status.value === (entry.online ? "online" : "offline")) &&
   entry.name.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())));
+const deviceRows = computed(() => {
+  const hosts = new Map((props.hosts ?? []).map(host => [host.id, host.lastSeenAt]));
+  const localHost = props.hosts?.find(host => host.isLocal);
+  return orderDevicesByLastSeen([
+    ...state.rows.map(target => {
+      const hostSeenAt = target.local ? localHost?.lastSeenAt : hosts.get(target.ownerDeviceId ?? "");
+      return { kind: "computer" as const, key: `computer:${target.id}`, target,
+        lastSeenAt: target.lastSeenAt ?? (target.kind === "host" ? hostSeenAt : undefined) };
+    }),
+    ...phones.value.map(phone => ({ kind: "phone" as const, key: `phone:${phone.id}`, phone, lastSeenAt: phone.lastSeenAt })),
+    ...visibleDisplays.value.map(entry => ({
+      kind: "display" as const, key: `display:${JSON.stringify([entry.target.ownerDeviceId, entry.target.bridgeId, entry.target.surfaceId])}`,
+      entry, lastSeenAt: undefined
+    }))
+  ]);
+});
 const totalDevices = computed(() => state.rows.length + (props.phones ?? []).length + androidDisplays.value.length);
-const filteredCount = computed(() => rows.value.length + phones.value.length + visibleDisplays.value.length);
+const filteredCount = computed(() => visibleIds.value.size + phones.value.length + visibleDisplays.value.length);
 const filtering = computed(() => !!query.value.trim() || kind.value !== "all" || status.value !== "all");
 const kindItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('电脑'), value: 'computer' }, { title: t('手机'), value: 'phone' }]);
 const statusItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('在线'), value: 'online' }, { title: t('离线'), value: 'offline' }, { title: t('状态未知'), value: 'unknown' }]);
@@ -112,12 +126,14 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
     <v-alert v-if="state.error" type="warning" variant="tonal">{{ state.error }}{{ t(' · 保留最近读取的信息。') }}</v-alert>
     <v-alert v-if="props.phonesError" type="warning" variant="tonal">{{ props.phonesError }}</v-alert>
     <v-progress-linear v-if="props.phonesLoading" indeterminate :aria-label="t('正在读取已连接设备')" />
-    <p v-if="!state.loading && !rows.length && !phones.length && !visibleDisplays.length" class="computer-empty">{{ t('没有匹配的设备。') }}</p>
+    <p v-if="!state.loading && !filteredCount" class="computer-empty">{{ t('没有匹配的设备。') }}</p>
     <p v-else-if="!state.loading && kind === 'phone' && !phones.length && !visibleDisplays.length" class="computer-empty">{{ t('暂无已连接的手机') }}</p>
-    <ComputerControlRow v-for="target in state.rows" v-show="visibleIds.has(target.id)" :key="target.id" :target="target" :client="client" :events="events" :expanded="state.expanded.has(target.id)" :active="props.active !== false && visibleIds.has(target.id)" @toggle="toggle(target.id)" />
-    <RabiPhoneControlRow v-for="phone in phones" :key="phone.id" :phone="phone" :expanded="expandedPhones.has(phone.id)" @toggle="togglePhone(phone.id)" />
-    <AndroidDisplayRow v-for="display in visibleDisplays" :key="(display.target.ownerDeviceId || '') + ':' + display.target.bridgeId + ':' + (display.target.surfaceId || '')" :entry="display"
-      :active="props.active !== false" @refresh="refreshDisplays" />
+    <template v-for="row in deviceRows" :key="row.key">
+      <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :client="client" :events="events"
+        :expanded="state.expanded.has(row.target.id)" :active="props.active !== false && visibleIds.has(row.target.id)" @toggle="toggle(row.target.id)" />
+      <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :expanded="expandedPhones.has(row.phone.id)" @toggle="togglePhone(row.phone.id)" />
+      <AndroidDisplayRow v-else :entry="row.entry" :active="props.active !== false" @refresh="refreshDisplays" />
+    </template>
   </section>
 </template>
 <style scoped>

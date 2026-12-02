@@ -35,6 +35,7 @@ export type AgentInstance = {
   enabled?: boolean;
   address?: string;
   connected: boolean;
+  lastSeenAt?: string;
   version?: string;
   agents: InstanceAgent[];
 };

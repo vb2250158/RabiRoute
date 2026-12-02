@@ -129,9 +129,13 @@ export function createPersonaHistoryOperations(context:PersonaHistoryContext):re
       if (query.adapter || (query.kinds.length && !query.kinds.some(kind => chatSearchKinds.includes(kind)))) {
         return { items: [], version: 'filtered', complete: true };
       }
-      const page = await chats.prepare(request, roleId, signal).read(undefined, 100, { recordedMetadata: true, includeOffsets: true });
+      const owner = chats.prepare(request, roleId, signal);
+      const identifier = /^[a-z0-9][a-z0-9:._-]{7,299}$/i.test(query.q) ? query.q : undefined;
+      const page = await owner.read(undefined, 100, { recordedMetadata: true, includeOffsets: true });
+      const exact = identifier ? await owner.read(undefined, 100, { recordedMetadata: true, lookupId: identifier }) : undefined;
+      const entries = [...new Map([...(exact?.entries ?? []), ...page.entries].map(entry => [entry.id, entry])).values()];
       const gaps: { code: string; message: string }[] = [];
-      const items = page.entries.flatMap(entry => {
+      const items = entries.flatMap(entry => {
         if (!Number.isSafeInteger(entry.historyCursor) || !Number.isFinite(Date.parse(entry.receivedAt))) {
           gaps.push({ code: 'ROLE_MESSAGE_HISTORY_INVALID_RECORD', message: 'A role message lacks a valid time or original read cursor.' });
           return [];
@@ -144,13 +148,13 @@ export function createPersonaHistoryOperations(context:PersonaHistoryContext):re
           origin: { agent: roleId, ledger: 'persona-chat-history', recordId: entry.id, sessionId: entry.sessionId },
           detailUrl, handle: { detailUrl, operationId: 'manager.personas.history.chat.read' },
           searchText: [label, entry.text, entry.id, entry.sourceLabel, entry.sessionId, entry.targetSessionId, entry.sessionTitle,
-            entry.targetSessionTitle, entry.deliveryId, entry.planTitle, entry.planId].join(' '),
+            entry.targetSessionTitle, entry.deliveryId, ...(entry.deliveryAliases ?? []), entry.turnId, entry.feedbackId, entry.planTitle, entry.planId].join(' '),
           evidence: { observedAt: entry.receivedAt } }];
       });
       if (page.nextCursor !== null || page.entries.some(entry => entry.textTruncated)) {
         gaps.push({ code: 'ROLE_MESSAGE_HISTORY_BOUNDED', message: 'Only the recent role message window was searched.' });
       }
-      if (page.invalidRecords) gaps.push({ code: 'ROLE_MESSAGE_HISTORY_INVALID_RECORDS', message: 'Some role messages could not be read.' });
+      if (page.invalidRecords || exact?.invalidRecords) gaps.push({ code: 'ROLE_MESSAGE_HISTORY_INVALID_RECORDS', message: 'Some role messages could not be read.' });
       return { items, version: apiDigest(items), complete: gaps.length === 0, gaps };
     }
   }));

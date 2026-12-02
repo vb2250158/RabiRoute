@@ -1190,7 +1190,8 @@ function matchesMessageQuery(item: MessageContextRecord, query: RecentMessageCon
   if (query.beforeSequence !== undefined && (item.sequence ?? 0) > query.beforeSequence) return false;
   if (terms.length) {
     const haystack = [item.text, item.sender, item.target].filter(Boolean).join(" ").toLocaleLowerCase();
-    if (query.queryMatch === "all" ? !terms.every(term => haystack.includes(term)) : !terms.some(term => haystack.includes(term))) return false;
+    const exactId = terms.length === 1 && [item.id, item.messageId].some(id => id != null && String(id).toLocaleLowerCase() === terms[0]);
+    if (!exactId && (query.queryMatch === "all" ? !terms.every(term => haystack.includes(term)) : !terms.some(term => haystack.includes(term)))) return false;
   }
   if (Number.isFinite(query.from) && item.time < Number(query.from)) return false;
   if (Number.isFinite(query.to) && item.time > Number(query.to)) return false;

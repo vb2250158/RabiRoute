@@ -6,17 +6,31 @@ English | [简体中文](computer-control.md) | [日本語](computer-control_ja.
 
 Control history shows action types in the selected language. Controller shows the adapter icon followed by the session name. Hover over a truncated name to read it in full. Actions from the web interface show WebGUI. Agent device-control calls require both the Agent type and session ID, including recording status checks and file uploads. Missing identity returns HTTP 400 before execution.
 
+The **Details** column shows available screenshot and recording thumbnails. Select a thumbnail or **Read details** to open the same dialog. Media previews appear above the operation information and input batch. Play recordings in the dialog.
+
 RabiLink Home displays authorized devices as cards, three per row on wide screens. Select a device card to open its settings in Device list.
 
 Open **Connected services → Device control → Device list**. The local PC, connected RabiPC hosts, lightweight computer nodes and connected phones share one list; the leading icon reports Windows, Mac, Linux, Android or iOS, while a device without a reported system keeps a generic computer or phone icon. Expanding a row reads settings and work status only. Failed reads retain recent information and show unknown status separately from offline devices.
 
 The complete feature ships with 0.13.0 and updated Windows executors. Older nodes retain their declared capabilities; being online does not prove an update. Use actual capabilities, rather than names, IP addresses or an empty terminal-session list.
 
+Devices are sorted by last activity, newest first. Devices without an activity timestamp appear at the end.
+
 ## Choose features
 
 Each computer has a master switch and separate switches for the desktop, individual window actions, and the player controller. Terminal commands, files, and Agent tasks have their own settings. Missing settings default to enabled. Status and cleanup remain available for previously accepted work. Update the executor on an older node to use capabilities it does not yet advertise.
 
 Settings save to the target's existing configuration owner. The UI distinguishes storage confirmation from executor application. If application remains unconfirmed, inspect original work status without repeating the settings write.
+
+## Control a desktop from the browser
+
+Select **Remote control** next to an online computer. The view refreshes automatically and fits the window. Click the desktop to focus its keyboard and mouse. Select **Pause input** to keep watching while using your own computer.
+
+Use **Send shortcut** for keys the browser may intercept, or **Type text** for pasted or composed text. Select **Disconnect** when finished. A dropped connection pauses input. Use **Reconnect** once the session ends.
+
+The computer needs foreground keyboard and mouse input and screen observation enabled. Updated Windows executors send drag movements as they happen. Older ones execute the completed gesture when you release the button.
+
+Multiple Agents can submit shared foreground input through `input.perform` while the browser stays connected. The computer applies the keyboard and mouse batches in order. An Agent batch yields with a receipt if the browser user is holding a key or dragging. Exclusive input still requires a separate control session.
 
 ## Input and observation
 
@@ -32,7 +46,7 @@ Use the window handle and PID returned by `windows.list`. Background input takes
 Foreground input arbitrates mouse and keyboard separately. People and Agents can use different channels, with physical input taking priority during a conflict on the same channel. The application still decides which player receives its desktop input. The controller requires ViGEmBus on the Windows target. Assign it to the appropriate player in the game. It returns to neutral after each batch and can be disconnected explicitly.
 
 1. Select a computer and read its windows or capture a frame.
-2. Choose “Begin manual control”, or let an Agent call `control.begin`.
+2. Call `control.begin` from the Agent.
 3. Submit an ordered batch of pointer movement, clicks, scrolling, dragging, Unicode text or shortcuts. Frame coordinates retain their source frame, instance, window and pixel extent. Observe again after a layout change.
 4. End control from the UI or the target's configured shortcut. The default is **Ctrl+Alt+Esc**; bare Esc remains an ordinary application key. Idle control ends after 120 seconds by default, with a countdown during the last 10 seconds. Both are configurable.
 

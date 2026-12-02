@@ -28,6 +28,7 @@ import { updateIdentityRelation } from '../identityRelations.js';
 import { updatePersonaVoiceIdentity } from '../personaVoiceIdentities.js';
 import { recordConversationSituation } from '../conversationSituationStore.js';
 import { conversationSituationForIdentity } from '../routing/conversationSituation.js';
+import type { UnifiedSearchSourceContext } from './unifiedSearchSources.js';
 import { listRoleSkills, getRoleSkill } from '../roleKnowledge.js';
 const observed = '2026-11-12T10:00:00.000Z', updated = '2026-11-13T10:00:00.000Z';
 test('role shortcut writes, search tags and UI count share the original role files', async t => {
@@ -191,7 +192,36 @@ test('message and identity search use original role records, types and exact det
     assert.equal(scenarioDetail.data.id, situation.id);
 });
 
-async function fixture(t: test.TestContext, messageCount = 3, nativeRoleHistory = false) {
+test('message search reads old connection IDs and old role delivery rows through the HTTP entry', async t => {
+    const f = await fixture(t, 0, true, {
+        deliveryRole: id => id === 'target-session' ? 'first' : undefined,
+        deliveryRecords: () => [{
+            id: 'original-receipt', deliveryId: 'original-receipt', intentId: 'caller-receipt',
+            state: 'awaiting_confirmation', ownerScope: 'manager',
+            source: { kind: 'connection', connection: { managerInstanceId: 'fixture', transport: 'local', id: 'connection-receipt' } },
+            target: { kind: 'local', provider: 'codex', sessionId: 'target-session' },
+        }],
+    });
+    const root = f.roleDirectory('first');
+    const delivery = await appendPersonaChatReply(root, {
+        sessionId: 'source-session', targetSessionId: 'target-session', kind: 'agent_delivery',
+        deliveryId: 'older-delivery', text: 'Older message body',
+    });
+    assert.ok(delivery);
+    fs.appendFileSync(path.join(root, 'chat-history', 'final-replies.jsonl'), Array.from({ length: 101 }, (_, i) =>
+        JSON.stringify({ id: `later-${i}`, turnId: `turn-${i}`, sessionId: 'other-session', receivedAt: observed, text: 'Newer message body' }),
+    ).join('\n') + '\n');
+    const receipt = await f.read('scope=messages&q=connection-receipt&agent=first');
+    assert.equal(receipt.data.items[0]?.status, 'awaiting_confirmation');
+    assert.deepEqual((await f.read('scope=messages&q=connection-receipt&agent=second')).data.items, []);
+    const older = await f.read('scope=messages&q=older-delivery&agent=first');
+    assert.equal(older.data.items[0]?.origin.recordId, delivery.id);
+    const detail = await (await nativeHttpTestFetch(f.base + older.data.items[0].handle.detailUrl)).json();
+    assert.equal(detail.data.entries[0]?.text, 'Older message body');
+});
+
+async function fixture(t: test.TestContext, messageCount = 3, nativeRoleHistory = false,
+    delivery: Pick<UnifiedSearchSourceContext, 'deliveryRecords' | 'deliveryRole'> = {}) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rabi-unified-search-'));
     const roles = [{ roleId: 'first' }, { roleId: 'second' }];
     const roleDirectory = (roleId: string) => path.join(directory, roleId);
@@ -211,7 +241,7 @@ async function fixture(t: test.TestContext, messageCount = 3, nativeRoleHistory 
     const resources = ['bedroom', 'living'].map((name, i) => normalizeHomeAssistantState({ entity_id: 'climate.' + name, state: 'off', attributes: { friendly_name: i ? '客厅空调' : '卧室空调' }, last_updated: observed }));
     const devices = resources.map((resource, i) => ({ deviceId: 'device-' + i, displayName: resource.displayName, areaName: i ? '客厅' : '卧室', model: 'fixture', manufacturer: 'fixture', resources: [resource] }));
     let entityError: Error | undefined, entityDelay = 0;
-    const context = { roles: () => roles, roleDirectory, knowledge: service,
+    const context = { roles: () => roles, roleDirectory, knowledge: service, ...delivery,
         queryHistory: async (dir: string, query: any) => searchMessageHistoryIndexResult(dir, query, path.join(dir, 'fixture.sqlite')),
         entities: async (_request: http.IncomingMessage, signal: AbortSignal) => {
             if (entityError)

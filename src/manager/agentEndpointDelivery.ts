@@ -57,6 +57,7 @@ export type AgentEndpointDeliveryContext = {
   registry: LanAgentRegistry;
   config: RabiGlobalConfigStore;
   receiptDirectory: string;
+  onCommitted?: EndpointDeliveryOptions["onCommitted"];
   readLocal: (provider: AgentAdapterType, sessionId: string, options: AgentThreadRequestOptions) => Promise<AgentThreadSummary>;
   localOptions: (request: AgentThreadRequest) => AgentThreadRequestOptions;
   device?: AgentDeviceEndpointBridge;
@@ -363,6 +364,7 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
         assertRequest();
         return party;
       },
+      onCommitted: context.onCommitted,
       dispatch: async (delivery, guard) => {
         const receipt = await transport(delivery, guard, false);
         if (!receipt) throw new Error("No exact owner receipt; original attempt must not be replayed.");

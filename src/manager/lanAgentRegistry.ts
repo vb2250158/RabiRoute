@@ -511,6 +511,7 @@ export class LanAgentRegistry {
     return [{ instanceId: this.localInstanceId, local: true, connected: true, agents: localAgents, hostname: hostname(), platform: process.platform, ...this.computerSettingsProjection(this.localInstanceId),
       terminalShells: this.localComputer?.terminalShells, computerCapabilities: this.localComputer?.computerCapabilities, computerSettingsDefinitionVersions: [1] }, ...this.listNodes().map(node => ({
       instanceId: node.nodeId, name: node.name, hostname: node.hostname, local: false, ...this.computerSettingsProjection(node.nodeId), address: node.remoteAddress, connected: node.connected, version: node.version,
+      lastSeenAt: node.lastSeenAt,
       agents: (node.agents ?? []).map(agent => ({ ...agent, enabled: agent.enabled })),
       terminalShells: node.terminalShells, computerCapabilities: node.computerCapabilities, computerSettingsDefinitionVersions: node.computerSettingsDefinitionVersions, platform: node.platform
     }))];

@@ -14,7 +14,8 @@ class NativeFixture extends EventEmitter {
   closed = false;
   async request(action, body) {
     this.calls.push({ action, body });
-    if (action === "control.begin") return { visible: true, hotkey: { registered: false, error: "fixture does not register OS shortcuts" } };
+    if (action === "control.begin") return { visible: true, hotkey: { registered: false, error: "fixture does not register OS shortcuts" },
+      ...(body.webDesktop ? { webLiveInput: true, sharedWebInput: true } : {}) };
     if (action === "input.execute") return this.inject ? this.inject(body) : { state: "injected", injectedEvents: body.actions.length * 2, completedActions: body.actions.length, results: body.actions.map((_, index) => ({ index, state: "injected", injectedEvents: 2 })), releaseState: "released", returnState: { state: "restored", keys: "restored", cursor: "restored", foreground: "restored" } };
     if (action === "annotation.track.start") return { trackingId: body.trackingId, state: "tracking", targets: body.targets, objects: [] };
     if (action === "annotation.track.stop") return { trackingId: body.trackingId, state: "stopped" };
@@ -31,6 +32,89 @@ function fixture(options = {}) {
   return { native, settings, context, owner };
 }
 const request = (action, extra = {}) => ({ action, requestId: randomUUID(), ...extra });
+
+test("a browser desktop and two Agents share the foreground queue with independent receipts", async () => {
+  const f = fixture();
+  const browser = { ...f.context, sourceId: "webgui:browser", sourceLabel: "WebGUI" };
+  const secondAgent = { ...f.context, sourceId: "trusted-connection-B" };
+  const opened = await f.owner.execute(request("control.begin"), browser);
+  const webBatch = request("input.execute", { controlSessionId: opened.controlSessionId, actions: [{ type: "key", keys: ["A"] }] });
+  const agentBatch = request("input.perform", { actions: [{ type: "key", keys: ["B"] }] });
+  const secondBatch = request("input.perform", { actions: [{ type: "key", keys: ["C"] }] });
+  try {
+    const results = await Promise.all([
+      f.owner.execute(webBatch, browser), f.owner.execute(agentBatch, f.context), f.owner.execute(secondBatch, secondAgent)
+    ]);
+    assert.deepEqual(results.map(result => result.state), ["injected", "injected", "injected"]);
+    const batches = f.native.calls.filter(call => call.action === "input.execute");
+    assert.deepEqual(batches.map(call => call.body.requestId), [webBatch.requestId, agentBatch.requestId, secondBatch.requestId]);
+    assert.deepEqual(batches.map(call => call.body.sharedWithBrowser), [undefined, true, true]);
+    assert.ok(batches.every(call => call.body.controlSessionId === opened.controlSessionId));
+    assert.equal(results[1].controlSessionId, undefined);
+    assert.equal(results[1].sharedControlSessionId, undefined);
+    await assert.rejects(f.owner.execute({ ...agentBatch }, secondAgent), /different content or source/);
+    assert.equal((await f.owner.execute({ action: "control.status", controlSessionId: opened.controlSessionId })).state, "active");
+    assert.equal(f.native.calls.some(call => call.action === "control.end"), false);
+    await assert.rejects(f.owner.execute(request("input.perform", { inputMode: "exclusive", actions: agentBatch.actions }), f.context), /already has a control source/);
+
+    f.native.inject = async () => ({ state: "yielded", reason: "web-user-input-held", completedActions: 0 });
+    const yielded = await f.owner.execute(request("input.perform", { actions: agentBatch.actions }), f.context);
+    assert.equal(yielded.state, "cancelled");
+    assert.equal(yielded.reason, "web-user-input-held");
+    assert.equal((await f.owner.execute({ action: "control.status", controlSessionId: opened.controlSessionId })).state, "active");
+  } finally {
+    await f.owner.stop();
+  }
+});
+
+test("opening a browser waits for the preceding short Agent batch to release", async () => {
+  const f = fixture();
+  const browser = { ...f.context, sourceId: "webgui:browser", sourceLabel: "WebGUI" };
+  let entered, finish;
+  const admitted = new Promise(resolve => { entered = resolve; });
+  f.native.inject = () => new Promise(resolve => { finish = resolve; entered(); });
+  const batch = f.owner.execute(request("input.perform", { actions: [{ type: "key", keys: ["A"] }] }), f.context);
+  await admitted;
+  try {
+    const opening = f.owner.execute(request("control.begin"), browser);
+    assert.equal(f.native.calls.filter(call => call.action === "control.begin").length, 1);
+    finish({ state: "injected", completedActions: 1 });
+    const [, opened] = await Promise.all([batch, opening]);
+    assert.equal(opened.state, "active");
+    assert.deepEqual(f.native.calls.filter(call => ["control.begin", "input.execute", "control.end"].includes(call.action))
+      .map(call => call.action), ["control.begin", "input.execute", "control.end", "control.begin"]);
+  } finally {
+    await f.owner.stop();
+  }
+});
+
+test("an Agent task stop cancels only its shared browser batch", async () => {
+  const f = fixture();
+  const browser = { ...f.context, sourceId: "webgui:browser" };
+  const agent = { ...f.context, taskId: "agent-task" };
+  const opened = await f.owner.execute(request("control.begin"), browser);
+  let entered, finish;
+  const admitted = new Promise(resolve => { entered = resolve; });
+  f.native.inject = () => new Promise(resolve => { finish = resolve; entered(); });
+  const nativeRequest = f.native.request.bind(f.native);
+  f.native.request = async (action, body) => {
+    if (action === "input.cancel") finish({ state: "cancelled", completedActions: 0 });
+    return nativeRequest(action, body);
+  };
+  const input = request("input.perform", { actions: [{ type: "key", keys: ["A"] }] });
+  const batch = f.owner.execute(input, agent);
+  await admitted;
+  try {
+    await f.owner.endTask(agent.taskId, agent.sourceId);
+    assert.equal((await batch).state, "cancelled");
+    const cancel = f.native.calls.find(call => call.action === "input.cancel");
+    assert.deepEqual(cancel.body, { requestId: input.requestId, controlSessionId: opened.controlSessionId });
+    assert.equal((await f.owner.execute({ action: "control.status", controlSessionId: opened.controlSessionId })).state, "active");
+    assert.equal(f.native.calls.some(call => call.action === "control.end"), false);
+  } finally {
+    await f.owner.stop();
+  }
+});
 
 test("one control intent joins concurrent same-ID requests and returns the ended original session", async () => {
   const f = fixture();

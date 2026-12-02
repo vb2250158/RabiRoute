@@ -91,11 +91,25 @@ test("a background-only target reads live activity without foreground control", 
 });
 test("all computer SFC templates compile and small-screen layout remains intrinsic",()=>{
  for(const name of ["Page","Row","SchemaFields","ActionForm","Files","Canvas","Input","Observation"]){const filename=`ComputerControl${name}.vue`;const source=fs.readFileSync(new URL(`../../src/plugins/io.rabiroute.manager.core/web/computer/${filename}`,import.meta.url),"utf8");const parsed=parse(source);assert.equal(parsed.errors.length,0,filename);const script=compileScript(parsed.descriptor,{id:name});const compiled=compileTemplate({source:parsed.descriptor.template!.content,filename,id:name,compilerOptions:{bindingMetadata:script.bindings}});assert.deepEqual(compiled.errors,[],filename);}
- const page=fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlPage.vue",import.meta.url),"utf8");assert.match(page,/v-show="visibleIds.has\(target.id\)"/);assert.match(page,/@media\s*\(max-width:\s*650px\)/);assert.match(page,/v-autocomplete/);assert.doesNotMatch(page,/setInterval|screen.capture|control.begin|v-select/);
+ const page=fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlPage.vue",import.meta.url),"utf8");assert.match(page,/v-show="visibleIds.has\(row.target.id\)"/);assert.match(page,/@media\s*\(max-width:\s*650px\)/);assert.match(page,/v-autocomplete/);assert.doesNotMatch(page,/setInterval|screen.capture|control.begin|v-select/);
 });
 test("the merged device list compiles with one icon-led row per device system",()=>{
  for(const file of ["pages/RabiLinkPage.vue","computer/RabiPhoneControlRow.vue","computer/AndroidDisplayRow.vue"]){const filename=file.split("/").pop()!;const parsed=parse(fs.readFileSync(new URL(`../../src/plugins/io.rabiroute.manager.core/web/${file}`,import.meta.url),"utf8"));assert.equal(parsed.errors.length,0,filename);const script=compileScript(parsed.descriptor,{id:filename});const compiled=compileTemplate({source:parsed.descriptor.template!.content,filename,id:filename,compilerOptions:{bindingMetadata:script.bindings}});assert.deepEqual(compiled.errors,[],filename);}
- const page=fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlPage.vue",import.meta.url),"utf8");assert.match(page,/<RabiPhoneControlRow v-for="phone in phones"/);assert.doesNotMatch(page,/手机控制|电脑控制/);
+ const page=fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlPage.vue",import.meta.url),"utf8");assert.match(page,/<template v-for="row in deviceRows"/);assert.match(page,/<RabiPhoneControlRow v-else-if="row.kind === 'phone'"/);assert.doesNotMatch(page,/手机控制|电脑控制/);
+});
+
+test("device rows share a newest-first order and keep ties and missing dates stable", () => {
+ const rows = [
+  { id: "display" },
+  { id: "desktop", lastSeenAt: "2026-12-02T08:00:00+08:00" },
+  { id: "offline-node", lastSeenAt: "2026-12-02T01:00:00Z" },
+  { id: "legacy", lastSeenAt: "unknown" },
+  { id: "phone", lastSeenAt: "2026-12-02T02:00:00Z" },
+  { id: "tied-node", lastSeenAt: "2026-12-02T00:00:00Z" }
+ ];
+ assert.deepEqual(presentation.orderDevicesByLastSeen(rows).map(row => row.id),
+  ["phone", "offline-node", "desktop", "tied-node", "display", "legacy"]);
+ assert.equal(rows[0]?.id, "display");
 });
 
 test("the phone preview renders named live activity, uses the exact stop ID and hides a rotated pointer", async t => {

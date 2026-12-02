@@ -557,3 +557,16 @@ test("cross-directory filtering cannot replace an earlier archived identity", t 
   fs.writeFileSync(second.current, JSON.stringify(second.record(11, "later duplicate", { id: "duplicate", time: 3000 })) + "\n");
   assert.deepEqual(recentMessageContextItems([first.directory, second.directory], { limit: 10, includeArchives: true, from: 2500 }), []);
 });
+
+test("message lookup accepts exact channel and storage IDs, including unified results", t => {
+  const f = fixture(); t.after(() => fs.rmSync(f.root, { recursive: true, force: true }));
+  fs.writeFileSync(f.current, [
+    f.record(7, "first", { id: "message-original-a", messageId: 554433 }),
+    f.record(8, "second", { id: "message-original-ab", messageId: 5544332 }),
+  ].map(record => JSON.stringify(record)).join("\n") + "\n");
+  refreshMessageHistoryIndex(f.directory, f.index);
+  for (const query of ["MESSAGE-ORIGINAL-A", "554433"]) {
+    assert.deepEqual(searchMessageHistoryIndexResult(f.directory, { limit: 10, query }, f.index).entries.map(row => row.id), ["message-original-a"]);
+    assert.deepEqual(searchMessageHistoryIndexResult(f.directory, { limit: 10, query, unified: { sort: "relevance", offset: 0, kinds: [] } }, f.index).entries.map(row => row.id), ["message-original-a"]);
+  }
+});

@@ -27,6 +27,8 @@ function parseReply(line: string): PersonaChatReply {
   const value = JSON.parse(line) as PersonaChatReply;
   const identity = (value?.kind === "agent_delivery" || value?.kind === "user_delivery") ? [value.deliveryId, value.targetSessionId] : [value?.turnId];
   if (!value || (value.kind !== undefined && typeof value.kind !== "string")
+    || (value.deliveryAliases !== undefined && (!Array.isArray(value.deliveryAliases) ||
+      !value.deliveryAliases.every(id => typeof id === "string" && id.length > 0 && id.length <= 300)))
     || ![value.id, value.receivedAt, value.sessionId, value.text, ...identity].every(item => typeof item === "string" && item.length > 0)) {
     throw new Error("Invalid persona chat history record.");
   }
@@ -35,7 +37,7 @@ function parseReply(line: string): PersonaChatReply {
 
 export async function appendPersonaChatReply(
   roleDir: string,
-  input: Pick<PersonaChatReply, "sessionId" | "turnId" | "text" | "kind" | "deliveryId" | "deliveryStatus" | "targetSessionId" | "sessionTitle" | "targetSessionTitle" | "sourceTaskOwner" | "targetTaskOwner" | "sourceLabel" | "planId" | "planTitle" | "feedbackId">
+  input: Pick<PersonaChatReply, "sessionId" | "turnId" | "text" | "kind" | "deliveryId" | "deliveryStatus" | "targetSessionId" | "sessionTitle" | "targetSessionTitle" | "sourceTaskOwner" | "targetTaskOwner" | "deliveryAliases" | "sourceLabel" | "planId" | "planTitle" | "feedbackId">
 ): Promise<PersonaChatReply | null> {
   if (!input.sessionId.trim() || !input.text.trim()) return null;
   if ((input.kind === "agent_delivery" || input.kind === "user_delivery") ? !input.deliveryId?.trim() || !input.targetSessionId?.trim() : !input.turnId?.trim()) return null;
@@ -115,10 +117,21 @@ export async function appendPersonaAiuiExchange(roleDir: string, input: { sessio
 }
 
 /** Reads backwards by byte offset, so paging never reloads the complete history. */
-export async function readPersonaChatHistory(roleDir: string, cursor?: number, limit = 50, options: { summary?: boolean; includeOffsets?: boolean; direction?: "older" | "newer"; id?: string; category?: ChatHistoryCategory; taskKey?: string } = {}): Promise<PersonaChatHistoryPage> {
+export async function readPersonaChatHistory(roleDir: string, cursor?: number, limit = 50, options: { summary?: boolean; includeOffsets?: boolean; direction?: "older" | "newer"; id?: string; category?: ChatHistoryCategory; taskKey?: string; lookupId?: string } = {}): Promise<PersonaChatHistoryPage> {
   if (options.category && !CHAT_HISTORY_CATEGORIES.includes(options.category)) throw new Error('Invalid chat history category.');
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("limit must be an integer from 1 to 100.");
   if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor < 0)) throw new Error("Invalid chat history cursor.");
+  if (options.lookupId) {
+    const file = path.resolve(roleDir, HISTORY_PATH);
+    await writes.get(file)?.catch(() => undefined);
+    return withPersonaHistoryIndex(file, parseReply, async index => {
+      const rows = index.findByIdentifier(options.lookupId!, limit + 1, cursor);
+      const entries = await Promise.all(rows.slice(0, limit).map(async row => ({
+        ...await index.read(row), historyCursor: row.start,
+      })));
+      return { entries, nextCursor: rows.length > limit ? rows[limit - 1]!.start : null, invalidRecords: index.invalidRecords };
+    });
+  }
   if (options.taskKey && !options.id) {
     const file=path.resolve(roleDir,HISTORY_PATH);
     await writes.get(file)?.catch(()=>undefined);

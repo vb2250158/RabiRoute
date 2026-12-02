@@ -62,4 +62,14 @@ export class ComputerControlClient {
     const result = await this.json(this.path(target, "/computer"), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal });
     return result.body.data;
   }
+
+  async remoteDesktop(target: ComputerTarget, webSessionId: string, command: Record<string, unknown>, signal?: AbortSignal, keepalive = false): Promise<Record<string, unknown>> {
+    const computer = { kind: "computer", instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId || undefined };
+    const polling = command.action === "screen.capture" || command.action === "control.status";
+    const result = await this.json("/api/device-control/execute", {
+      method: "POST", headers: { "content-type": "application/json", ...(polling ? { "x-rabiroute-web-desktop-poll": "1" } : {}) },
+      body: JSON.stringify({ ...command, webSessionToken: webSessionId, target: computer }), signal, keepalive
+    });
+    return result.body.data;
+  }
 }

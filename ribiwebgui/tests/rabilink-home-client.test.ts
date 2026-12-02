@@ -35,6 +35,11 @@ test("DTO projection discards unexpected credential and address fields", async (
   const result = await readRabiLinkHome(new AbortController().signal, response({ code: 0, data: { ...data, token: "fake-token", devices: [{ ...device, token: "fake-token", address: "private" }] } }));
   assert.deepEqual(result, data);
 });
+test("home devices keep the last activity reported by Manager", async () => {
+  const phone = { ...device, deviceKind: "phone", lastSeenAt: "2026-12-02T02:00:00Z" };
+  const result = await readRabiLinkHome(new AbortController().signal, response({ code: 0, data: { ...data, devices: [phone] } }));
+  assert.deepEqual(result.devices, [{ ...phone, kind: "phone" }]);
+});
 test("device labels read back and edits retain the displayed device identity and revision", async () => {
   const labels = { alias: "蓝鲸机", tags: ["开发", "QA"] };
   const input = { ...device, id: "example pc", labels, labelRevision: "a".repeat(64) };

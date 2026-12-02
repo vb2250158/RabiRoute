@@ -12,6 +12,7 @@ export type RabiLinkHomeDevice = {
   name: string;
   deviceKind: string;
   online: boolean;
+  lastSeenAt?: string;
   capabilities: string[];
   rabiPcVersion: string | null;
   isLocal: boolean;
@@ -55,6 +56,7 @@ function device(value: unknown, localDeviceId: string, local?: LocalRabiPcIdenti
     name: text(peer.name, 256, true),
     deviceKind,
     online: peer.online,
+    ...(typeof peer.lastSeenAt === "string" && Number.isFinite(Date.parse(peer.lastSeenAt)) ? { lastSeenAt: peer.lastSeenAt } : {}),
     rabiPcVersion,
     isLocal,
     capabilities: peer.capabilities.filter(value => !isRabiPcVersionAdvertisement(value)).map(value => {

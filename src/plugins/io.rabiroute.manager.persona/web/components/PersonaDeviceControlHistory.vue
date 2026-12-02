@@ -31,14 +31,19 @@ type DeviceTarget = ComputerTarget | { kind: 'phone'; deviceId: string } | { kin
 type DirectoryEntry = { target: DeviceTarget; name: string; platform?: string };
 type RecordingLink = { recordingId?: string; coverage: string; operationStartedAt?: number; operationEndedAt?: number };
 type RecordingFile = { path: string; size: number; startedAt: number; mimeType: string };
-type RecordingReceipt = { state: string; files?: RecordingFile[]; preview?: { mimeType: string; data: string } };
+type PreviewImage = { mimeType?: string; data?: string };
+type RecordingReceipt = { state: string; files?: RecordingFile[]; preview?: PreviewImage };
 type OperationData = { action?: string; actions?: Record<string, unknown>[]; frames?: Record<string, unknown>[]; requestId?: string; target?: DeviceTarget };
 type OperationReceipt = { recording?: RecordingLink; operationData?: OperationData };
+type ControlResult = OperationReceipt & PreviewImage & { state?: string; capture?: PreviewImage; preview?: PreviewImage; files?: RecordingFile[] };
+type RowPreview = { images: string[]; recording?: RecordingReceipt };
 type Stage = {
   spanId: string;
   boundary: string;
+  operationId?: string;
+  pathname?: string;
   request?: { body?: OperationData };
-  response?: { body?: { data?: { state?: string; recording?: RecordingLink } } };
+  response?: { body?: { data?: ControlResult } };
 };
 
 const props = defineProps<{ version: number }>();
@@ -46,6 +51,7 @@ const { fetch } = usePersonaService();
 const { t } = useI18n();
 const callsPath = '/api/diagnostics/calls';
 const replayActions = new Set(['input.perform', 'input.execute', 'input.background', 'input.gamepad', 'windows.activate']);
+const previewActions = new Set([...replayActions, 'input.status', 'screen.capture', 'screen.capture.background', 'screen.wait', 'recording.status']);
 const controllerFilter = ref('all');
 const targetFilter = ref('all');
 const actionFilter = ref('all');
@@ -160,10 +166,10 @@ const result = ref<CallPage>();
 const headers = computed(() => [
   { key: 'startedAt', title: t('时间'), width: '10.5rem' },
   { key: 'controller', title: t('控制方'), width: '17%' },
-  { key: 'target', title: t('被控方'), width: '20%' },
+  { key: 'target', title: t('被控方'), width: '16%' },
   { key: 'summary', title: t('操作说明') },
   { key: 'status', title: t('状态'), width: '6rem' },
-  { key: 'preview', title: t('视频预览'), width: '9rem' },
+  { key: 'preview', title: t('详细信息'), width: '11rem' },
 ]);
 const table = ref<{ scrollToIndex: (index: number) => void }>();
 const loading = ref(false);
@@ -177,7 +183,7 @@ const replayLoading = ref(false);
 const recording = ref<RecordingReceipt>();
 const operationReceipt = ref<OperationReceipt>();
 const video = ref<{ url: string; seek: number; autoplay: boolean }>();
-const previews = ref<Record<string, RecordingReceipt | null>>({});
+const previews = ref<Record<string, RowPreview | null>>({});
 const visibleCalls = new Map<string, Call>();
 const pendingPreviews = new Map<string, Call>();
 let previewRead: { id: string; controller: AbortController } | undefined;
@@ -270,14 +276,21 @@ function closeDetail() {
 async function readStage(call: Call, signal: AbortSignal) {
   const path = `${callsPath}/${encodeURIComponent(call.callId)}`;
   const stages = await read<{ stages: Stage[] }>(path, signal);
-  const server = stages.stages.find(item => item.boundary === 'server');
-  if (!server) return;
-  const params = new URLSearchParams({ spanId: server.spanId, boundary: server.boundary });
-  const detail = await read<{ stages: Stage[] }>(`${path}?${params}`, signal);
-  return detail.stages[0];
+  // A CLI call can fetch the operation contract before executing it under the same call ID.
+  for (const server of [...stages.stages].reverse()) {
+    if (server.boundary !== 'server') continue;
+    const params = new URLSearchParams({ spanId: server.spanId, boundary: server.boundary });
+    const detail = (await read<{ stages: Stage[] }>(`${path}?${params}`, signal)).stages[0];
+    if (detail && (detail.operationId === 'manager.device-control.execute'
+      || detail.operationId === 'manager.lan-agent.computer.execute'
+      || !detail.operationId && (detail.pathname === '/api/device-control/execute'
+        || /^\/api\/lan-agent\/instances\/[^/]+\/computer$/.test(detail.pathname ?? '')))) {
+      return detail;
+    }
+  }
 }
 
-async function openDetail(call: Call, autoplay = false) {
+async function openDetail(call: Call) {
   closeDetail();
   const controller = new AbortController();
   detailRequest = controller;
@@ -289,7 +302,8 @@ async function openDetail(call: Call, autoplay = false) {
     const detail = await readStage(call, controller.signal);
     if (controller.signal.aborted) return;
     stage.value = detail;
-    if (canReadRecording.value) await readRecording(autoplay);
+    recording.value = stageRecording(detail);
+    if (canReadRecording.value) await readRecording();
   } catch (failure) {
     if (!controller.signal.aborted) detailError.value = userFacingError(failure);
   } finally {
@@ -327,9 +341,16 @@ function computerTarget(call: Call, details?: Stage): ComputerTarget | undefined
 }
 const computer = computed(() => selected.value ? computerTarget(selected.value, stage.value) : undefined);
 const deviceState = computed(() => stage.value?.response?.body?.data?.state);
+const detailImages = computed(() => stageImages(stage.value));
 const recordingLink = computed(() => operationReceipt.value?.recording ?? stage.value?.response?.body?.data?.recording);
+const playableFiles = computed(() => recording.value?.files?.filter(file => file.mimeType === 'video/mp4') ?? []);
+const operationVideo = computed(() => {
+  const start = recordingLink.value?.operationStartedAt ?? 0;
+  return playableFiles.value.filter(file => file.startedAt <= start).at(-1) ?? playableFiles.value[0];
+});
 const canReadRecording = computed(() => computer.value && (recordingLink.value?.recordingId || selected.value && replayActions.has(actionName(selected.value) || '') && stage.value?.request?.body?.requestId));
-const operationData = computed(() => operationReceipt.value?.operationData ?? stage.value?.request?.body);
+const operationData = computed(() => operationReceipt.value?.operationData
+  ?? stage.value?.response?.body?.data?.operationData ?? stage.value?.request?.body);
 const steps = computed(() => operationData.value?.actions ?? operationData.value?.frames ?? []);
 const recordedRequest = computed(() => operationData.value && !Object.hasOwn(operationData.value, 'captured') ? JSON.stringify(operationData.value, null, 2) : '');
 
@@ -363,10 +384,10 @@ async function readReplay(call: Call, detail: Stage | undefined, target: Compute
     action: 'recording.status', recordingId: link.recordingId,
     previewAt: link.operationStartedAt ?? Date.parse(call.startedAt),
   }, signal) : undefined;
-  return { video, receipt, link };
+  return { video, receipt };
 }
 
-async function readRecording(autoplay = false) {
+async function readRecording() {
   await replay(async (target, signal) => {
     if (!selected.value) return;
     const call = selected.value;
@@ -374,11 +395,9 @@ async function readRecording(autoplay = false) {
     if (signal.aborted) return;
     operationReceipt.value = result.receipt;
     recording.value = result.video;
-    if (result.video) previews.value[call.callId] = result.video;
-    const files = result.video?.files?.filter(file => file.mimeType === 'video/mp4');
-    const start = result.link?.operationStartedAt ?? 0;
-    const file = files?.filter(file => file.startedAt <= start).at(-1) ?? files?.[0];
-    if (autoplay && file) await loadVideo(target, file, signal);
+    if (result.video && visibleCalls.has(call.callId)) {
+      previews.value[call.callId] = { images: detailImages.value, recording: result.video };
+    }
   });
 }
 
@@ -410,10 +429,13 @@ async function nextPreview() {
   previewRead = { id: call.callId, controller };
   try {
     const detail = await readStage(call, signal);
+    if (signal.aborted) return;
+    const images = stageImages(detail);
+    previews.value[call.callId] = { images, recording: stageRecording(detail) };
     const target = computerTarget(call, detail);
-    if (target && !signal.aborted) {
+    if (target && (detail?.response?.body?.data?.recording?.recordingId || replayActions.has(actionName(call) || ''))) {
       const receipt = await readReplay(call, detail, target, signal);
-      if (!signal.aborted && receipt.video) previews.value[call.callId] = receipt.video;
+      if (!signal.aborted && receipt.video) previews.value[call.callId] = { images, recording: receipt.video };
     }
   } catch {
     // Opening the detail retries an unavailable thumbnail.
@@ -439,7 +461,7 @@ function forgetPreview(call: Call) {
 
 const vPreviewRow: ObjectDirective<HTMLElement, Call> = {
   mounted(el, { value }) {
-    if (!replayActions.has(actionName(value) || '')) return;
+    if (!previewActions.has(actionName(value) || '')) return;
     previewObserver ??= new IntersectionObserver(entries => {
       for (const entry of entries) {
         const call = previewRows.get(entry.target);
@@ -464,9 +486,24 @@ function loadMore(visible: boolean) {
   if (visible && !error.value && result.value?.nextCursor) void load(result.value.nextCursor);
 }
 
-function poster(receipt?: RecordingReceipt | null) {
-  const image = receipt?.preview;
-  return image?.mimeType === 'image/jpeg' && /^[\w+/=]+$/.test(image.data) ? `data:image/jpeg;base64,${image.data}` : undefined;
+function imageUrl(image?: PreviewImage) {
+  return image && /^(image\/(png|jpeg|webp))$/.test(image.mimeType ?? '')
+    && typeof image.data === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(image.data)
+    ? `data:${image.mimeType};base64,${image.data}` : undefined;
+}
+
+function stageImages(detail?: Stage) {
+  const data = detail?.response?.body?.data;
+  return Array.from(new Set([imageUrl(data), imageUrl(data?.capture)].filter((url): url is string => Boolean(url))));
+}
+
+function stageRecording(detail?: Stage): RecordingReceipt | undefined {
+  const data = detail?.response?.body?.data;
+  if (detail?.request?.body?.action === 'recording.status' && data?.state) return { state: data.state, files: data.files, preview: data.preview };
+}
+
+function poster(receipt?: RecordingReceipt) {
+  return imageUrl(receipt?.preview);
 }
 
 function seekOperation(event: Event) {
@@ -522,25 +559,29 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
     <v-progress-linear v-if="loading && !result" indeterminate />
     <v-card v-if="result" class="app-card">
       <v-data-table-virtual ref="table" class="device-history-table" :items="result.items" :headers="headers"
-        item-value="callId" fixed-header disable-sort :item-height="52" :no-data-text="t('暂无设备操控记录')"
+        item-value="callId" fixed-header disable-sort :item-height="60" :no-data-text="t('暂无设备操控记录')"
         height="clamp(14rem, calc(100dvh - 18rem), 100dvh)">
         <template #item="{ item: call, itemRef }">
           <tr :key="call.callId" :ref="itemRef" v-preview-row="call">
             <td class="text-no-wrap">{{ time(call.startedAt) }}</td>
             <td>
-              <span class="device-history-identity"><v-icon size="17" :icon="icon(controllerDevice(call))" />{{ controllerLabel(call) }}</span>
+              <span class="device-history-identity"><v-icon size="17" :icon="icon(controllerDevice(call))" />
+                <span class="device-history-session" :title="controllerLabel(call)">{{ controllerLabel(call) }}</span>
+              </span>
               <span v-if="call.agentName || call.agentType" class="device-history-identity">
                 <AgentAvatar :provider="call.agentType" :size="20" />
                 <span class="device-history-session" data-no-i18n :title="controllerAgent(call, call.controllerDeviceId)">{{ controllerAgent(call, call.controllerDeviceId) }}</span>
               </span>
               <span v-else class="text-caption text-medium-emphasis">{{ controllerAgent(call, call.controllerDeviceId) }}</span>
             </td>
-            <td><span class="device-history-identity"><v-icon size="17" :icon="icon(targetDevice(call), targetKey(call))" />{{ targetLabel(call) }}</span></td>
+            <td><span class="device-history-identity"><v-icon size="17" :icon="icon(targetDevice(call), targetKey(call))" />
+              <span class="device-history-session" :title="targetLabel(call)">{{ targetLabel(call) }}</span>
+            </span></td>
             <td class="device-history-summary">
               <div class="device-history-action">
                 <v-icon size="18" :icon="actionIcon(actionName(call))" aria-hidden="true" />
                 <div>
-                  <div v-if="call.intent">{{ call.intent }}</div>
+                  <div v-if="call.intent" class="device-history-intent" :title="call.intent">{{ call.intent }}</div>
                   <div v-if="actionName(call)" :class="{ 'text-caption text-medium-emphasis': call.intent }">{{ actionLabel(call) }}</div>
                   <span v-if="!call.intent && !actionName(call)">—</span>
                 </div>
@@ -548,13 +589,18 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
             </td>
             <td class="text-no-wrap">{{ t(statusLabels[call.status] || call.status) }}</td>
             <td>
-              <button v-if="poster(previews[call.callId])" class="device-history-preview" type="button" :aria-label="t('播放录像')" @click="openDetail(call, true)">
-                <img :src="poster(previews[call.callId])" alt="" /><v-icon icon="mdi-play-circle" />
+              <button v-if="poster(previews[call.callId]?.recording) || previews[call.callId]?.images.length"
+                class="device-history-media-link" type="button" :aria-label="t('查看详情')" @click="openDetail(call)">
+                <span v-if="poster(previews[call.callId]?.recording)" class="device-history-preview">
+                  <img :src="poster(previews[call.callId]?.recording)" width="80" height="45" alt="" /><v-icon icon="mdi-play-circle" />
+                </span>
+                <span v-for="src in previews[call.callId]?.images" :key="src" class="device-history-preview">
+                  <img :src="src" width="80" height="45" alt="" />
+                </span>
               </button>
-              <div v-else-if="previews[call.callId]?.state === 'expired'" class="text-medium-emphasis">{{ t('视频已删除') }}</div>
-              <v-btn v-else-if="previews[call.callId]?.files?.some(file => file.mimeType === 'video/mp4')" variant="text" size="small" prepend-icon="mdi-play"
-                @click="openDetail(call, true)">{{ t('播放录像') }}</v-btn>
-              <v-btn v-if="!poster(previews[call.callId])" variant="text" size="small" @click="openDetail(call)">{{ t('查看详情') }}</v-btn>
+              <v-btn v-else variant="text" size="small"
+                :prepend-icon="previews[call.callId]?.recording?.files?.some(file => file.mimeType === 'video/mp4') ? 'mdi-video-outline' : undefined"
+                @click="openDetail(call)">{{ previews[call.callId]?.recording?.state === 'expired' ? t('视频已删除') : t('查看详情') }}</v-btn>
             </td>
           </tr>
         </template>
@@ -574,15 +620,20 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
         <v-card-text class="device-history-detail">
           <v-progress-linear v-if="detailLoading || replayLoading" indeterminate />
           <v-alert v-if="detailError || replayError" type="error" variant="tonal" density="compact">{{ detailError || replayError }}</v-alert>
-          <video v-if="video" :key="video.url" :src="video.url" controls playsinline preload="metadata" @loadedmetadata="seekOperation" />
-          <button v-else-if="poster(recording) && !replayLoading" class="device-history-preview device-history-preview-large" type="button"
-            :aria-label="t('播放录像')" @click="readRecording(true)">
-            <img :src="poster(recording)" alt="" /><v-icon icon="mdi-play-circle" size="42" />
-          </button>
-          <div v-if="recording?.files?.length && (recording.files.length > 1 || !video && !poster(recording))" class="device-history-segments">
-            <v-btn v-for="(file, index) in recording.files.filter(file => file.mimeType === 'video/mp4')" :key="file.path" variant="tonal" size="small"
-              :disabled="replayLoading" @click="play(file)">{{ t('回放') }} {{ index + 1 }}</v-btn>
-          </div>
+          <section v-if="video || poster(recording) || playableFiles.length || detailImages.length" class="device-history-media">
+            <video v-if="video" :key="video.url" :src="video.url" controls playsinline preload="metadata" @loadedmetadata="seekOperation" />
+            <button v-else-if="poster(recording) && operationVideo"
+              class="device-history-preview device-history-preview-large" type="button"
+              :aria-label="t('播放录像')" :disabled="replayLoading" @click="play(operationVideo)">
+              <img :src="poster(recording)" alt="" /><v-icon icon="mdi-play-circle" size="42" />
+            </button>
+            <img v-else-if="poster(recording)" :src="poster(recording)" :alt="t('录像')" />
+            <div v-if="playableFiles.length && (playableFiles.length > 1 || !video && !poster(recording))" class="device-history-segments">
+              <v-btn v-for="(file, index) in playableFiles" :key="file.path" variant="tonal" size="small"
+                :disabled="replayLoading" @click="play(file)">{{ t('回放') }} {{ index + 1 }}</v-btn>
+            </div>
+            <img v-for="src in detailImages" :key="src" :src="src" :alt="t('截取画面')" />
+          </section>
           <dl>
             <dt>{{ t('调用 ID') }}</dt><dd>{{ selected.callId }}</dd>
             <dt>{{ t('控制方') }}</dt><dd>{{ controllerLabel(selected) }} · <AgentAvatar v-if="selected.agentType" :provider="selected.agentType" :size="20" /> {{ controllerAgent(selected, selected.controllerDeviceId) }}</dd>
@@ -591,6 +642,7 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
             <dt>{{ t('调用状态') }}</dt><dd>{{ t(statusLabels[selected.status] || selected.status) }}<template v-if="selected.statusCode"> · HTTP {{ selected.statusCode }}</template><template v-if="selected.businessCode && selected.businessCode !== '0'"> · {{ selected.businessCode }}</template></dd>
             <template v-if="operation || actionName(selected)"><dt>{{ t('操作') }}</dt><dd>{{ formatAction(operation || actionName(selected) || '') }}</dd></template>
             <template v-if="deviceState"><dt>{{ t('设备回执状态') }}</dt><dd>{{ deviceState }}</dd></template>
+            <template v-if="recording || recordingLink || canReadRecording">
             <dt>{{ t('录像') }}</dt><dd>
               <span v-if="recording">{{ t(({ completed: '录像已保存', expired: '视频已删除', failed: '录屏失败',
                 recording: '录屏中', cancelled: '录屏已取消', absent: '未找到录像' } as Record<string, string>)[recording.state] || recording.state) }}</span>
@@ -600,7 +652,7 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
               <span v-else-if="!recordingLink?.recordingId">{{ t('此条记录没有关联录像') }}</span>
               <v-btn v-if="canReadRecording && (!recording || recording.state === 'recording')" variant="text" size="small"
                 :loading="replayLoading" @click="readRecording()">{{ t('读取录像') }}</v-btn>
-            </dd>
+            </dd></template>
           </dl>
           <template v-if="!detailLoading && !detailError">
             <section v-if="steps.length" class="device-history-steps">
@@ -628,24 +680,30 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
 </template>
 
 <style scoped>
-.device-history { overflow: auto; padding: 2px; }
+.device-history { min-width: 0; max-width: 100%; padding: 2px; }
 .device-history > * + * { margin-top: 12px; }
-.device-history-toolbar { display: flex; flex-wrap: wrap; gap: 16px 8px; padding-block-start: 10px; }
-.device-history-filter { flex: 0 1 240px; }
+.device-history-toolbar { display: flex; flex-wrap: wrap; gap: 12px; padding-block-start: 10px; }
+.device-history-filter { flex: 0 1 14rem; min-width: min(100%, 10rem); }
 .device-history-session { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.device-history-identity :deep(.agent-avatar) { flex: none; }
-.device-history-identity { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
-.device-history-preview { display: grid; place-items: center; position: relative; overflow: hidden; margin-block: 4px;
-  width: 112px; aspect-ratio: 16 / 9; border-radius: 6px; background: var(--rr-surface); cursor: pointer; }
+.device-history-identity :deep(.agent-avatar), .device-history-identity :deep(.v-icon) { flex: none; }
+.device-history-identity { display: flex; align-items: center; min-width: 0; gap: 6px; }
+.device-history-media-link { display: flex; align-items: center; max-width: 100%; overflow: hidden; gap: 4px; cursor: pointer; }
+.device-history-preview { display: grid; place-items: center; position: relative; overflow: hidden;
+  width: 4rem; aspect-ratio: 16 / 9; border-radius: 6px; background: var(--rr-canvas); }
+.device-history-media-link .device-history-preview:only-child { width: 5rem; }
 .device-history-preview img { width: 100%; height: 100%; object-fit: contain; }
 .device-history-preview .v-icon { position: absolute; color: white; filter: drop-shadow(0 1px 3px #000); }
-.device-history-preview-large { width: min(100%, 480px); margin: 8px auto; }
+.device-history-preview-large { width: min(100%, 480px); margin-inline: auto; cursor: pointer; }
+.device-history-media { display: grid; gap: 8px; margin-bottom: 16px; }
+.device-history-media > img { display: block; max-width: 100%; max-height: min(480px, 55vh); margin-inline: auto; object-fit: contain; }
 .device-history-segments { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
 .device-history-steps { margin-bottom: 12px; }
 .device-history-steps h3 { font-size: 1rem; margin-bottom: 4px; }
 .device-history-steps ol { padding-inline-start: 24px; }
-.device-history-table :deep(table) { min-width: 58rem; table-layout: fixed; }
-.device-history-table :deep(thead th) { background: rgb(var(--v-theme-surface)); }
+.device-history-table :deep(.v-table__wrapper) { overflow-x: auto; overscroll-behavior-inline: contain; }
+.device-history-table :deep(table) { width: 100%; min-width: 52rem; table-layout: fixed; }
+.device-history-table :deep(thead th) { white-space: nowrap; background: rgb(var(--v-theme-surface)); }
+.device-history-table :deep(tbody td) { height: 60px; }
 .device-history-load-more { min-height: 4px; text-align: center; }
 .device-history-detail dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin-bottom: 12px; }
 .device-history-detail dd { margin: 0; overflow-wrap: anywhere; }
@@ -653,4 +711,6 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
 .device-history-detail video { display: block; width: 100%; max-height: min(360px, 45vh); margin-block: 12px; background: var(--rr-canvas); }
 .device-history-summary { min-width: 158px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .device-history-action, .device-history-action-selection { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.device-history-action > div { min-width: 0; }
+.device-history-intent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

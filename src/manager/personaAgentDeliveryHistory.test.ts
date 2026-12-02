@@ -101,3 +101,34 @@ test("new delivery saves the target name and sanitized remote owner", async t =>
   assert.equal(record.targetTaskOwner?.nodeId, "remote-node");
   assert.equal(JSON.stringify(record).includes("private-proof"), false);
 });
+import { recordCommittedEndpointHistory } from "./personaAgentDeliveryHistory.js";
+import type { PreparedEndpointDelivery } from "../agentRequests/endpointDelivery.js";
+
+test("confirmed connected sends are visible in role history under both old and new IDs", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-confirmed-history-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const endpoint = { kind: "local", sessionId: target, provider: "codex", agentId: "local:codex",
+    managerInstanceId: "manager", authorizationIncarnation: "private" } as const;
+  const delivery = {
+    deliveryId: "agent-original", callerDeliveryId: "caller-original",
+    source: { kind: "connection", id: "connection-original" }, target: endpoint,
+    preparation: { requestId: "request-original", source: { threadId: "" },
+      target: { threadId: target, threadName: "Target", endpoint } },
+    prompt: "## 消息源\n- 事件 ID：agent-original\n\n## 消息内容\n已确认的投递\n\n[回传参数]\n{}",
+  } as PreparedEndpointDelivery;
+  const changed: string[] = [];
+  const dependencies = {
+    roleForTask: (id: string) => id === target ? "TargetPersona" : undefined,
+    roleDir: () => root,
+    changed: (id: string) => changed.push(id),
+  };
+  await recordCommittedEndpointHistory(delivery, dependencies);
+  await recordCommittedEndpointHistory(delivery, dependencies);
+  assert.deepEqual(changed, ["TargetPersona"]);
+  for (const lookupId of ["agent-original", "caller-original", "CONNECTION-ORIGINAL", "request-original", target]) {
+    const { entries } = await readPersonaChatHistory(root, undefined, 10, { lookupId });
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0]?.text, "已确认的投递");
+    assert.equal(entries[0]?.deliveryStatus, "delivered");
+  }
+});

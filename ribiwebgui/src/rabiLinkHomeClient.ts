@@ -3,6 +3,7 @@ export interface RabiLinkHomeDevice {
   guid: string;
   name: string;
   online: boolean;
+  lastSeenAt?: string;
   capabilities: string[];
   kind?: string;
   deviceKind?: string;
@@ -49,6 +50,7 @@ export async function readRabiLinkHome(signal: AbortSignal, request: typeof fetc
       guid: device.guid,
       name: device.name,
       online: device.online,
+      ...(typeof device.lastSeenAt === "string" ? { lastSeenAt: device.lastSeenAt } : {}),
       capabilities: [...device.capabilities],
       ...(kind ? { kind } : {}),
       ...(typeof device.deviceKind === "string" ? { deviceKind: device.deviceKind } : {}),

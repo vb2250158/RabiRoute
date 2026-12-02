@@ -109,6 +109,8 @@ public static class RabiComputer {
     static Overlay overlay; static ControlBar bar; static RecordingBar recordingBar; static SynchronizationContext ui; static Dictionary<string,object> settings=new Dictionary<string,object>();
     static string session=null; static bool stopping=false, exitOnLocal=false, showPointer=true, pointerVisible=false, externalQt=false;
     static Point pointer; static Stopwatch lastActivity=new Stopwatch(); static double idleSeconds=120,countdown=10; static bool idleEnabled=true;
+    static string webDesktopSession;
+    static long webInputExpires;
     static HookCallback keyboardHook,mouseHook; static IntPtr keyboardHandle,mouseHandle; static bool hotkeyRegistered=false; static string hotkeyError=null;
     static int presentationRevision; static int lastPhysicalX=int.MinValue,lastPhysicalY=int.MinValue; static uint exitKey; static bool physicalExitPending; static Thread trackingWorker;
     // Owned by the presentation thread. Entries use the original native request lifecycle.
@@ -344,7 +346,7 @@ public static class RabiComputer {
         trackingWake.Set();
     }
     static uint KeyCode(string key){
-        switch(key.ToUpperInvariant()){case "CTRL":case "CONTROL":return 0x11;case "ALT":return 0x12;case "SHIFT":return 0x10;case "WIN":case "META":return 0x5b;case "ESC":case "ESCAPE":return 0x1b;case "ENTER":case "RETURN":return 0x0d;case "TAB":return 9;case "SPACE":return 0x20;case "BACKSPACE":return 8;case "DELETE":return 0x2e;case "LEFT":return 0x25;case "UP":return 0x26;case "RIGHT":return 0x27;case "DOWN":return 0x28;case "HOME":return 0x24;case "END":return 0x23;case "PAGEUP":return 0x21;case "PAGEDOWN":return 0x22;}
+        switch(key.ToUpperInvariant()){case "CTRL":case "CONTROL":return 0x11;case "ALT":return 0x12;case "SHIFT":return 0x10;case "WIN":case "META":return 0x5b;case "ESC":case "ESCAPE":return 0x1b;case "ENTER":case "RETURN":return 0x0d;case "TAB":return 9;case "SPACE":return 0x20;case "BACKSPACE":return 8;case "DELETE":return 0x2e;case "LEFT":return 0x25;case "UP":return 0x26;case "RIGHT":return 0x27;case "DOWN":return 0x28;case "HOME":return 0x24;case "END":return 0x23;case "PAGEUP":return 0x21;case "PAGEDOWN":return 0x22;case "OEM1":return 0xba;case "OEM_PLUS":return 0xbb;case "OEM_COMMA":return 0xbc;case "OEM_MINUS":return 0xbd;case "OEM_PERIOD":return 0xbe;case "OEM2":return 0xbf;case "OEM3":return 0xc0;case "OEM4":return 0xdb;case "OEM5":return 0xdc;case "OEM6":return 0xdd;case "OEM7":return 0xde;}
         if(key.Length==1)return (uint)char.ToUpperInvariant(key[0]);uint number;if(key.Length>1&&key[0]=='F'&&uint.TryParse(key.Substring(1),out number)&&number>=1&&number<=24)return 0x70+number-1;throw new ArgumentException("Unknown native key: "+key);
     }
     static void RegisterExit(string shortcut){
@@ -374,17 +376,18 @@ public static class RabiComputer {
     static bool ExitsOnPhysical(bool mouse){
         if(!exitOnLocal)return false;
         if(activeSharedInput)return mouse?activePointerInput:activeKeyboardInput;
-        return !sharedControl||activeInputRequest!=null;
+        return !sharedControl||activeInputRequest!=null||Interlocked.Read(ref webInputExpires)>0;
     }
     static void ReleaseOwned(){
         lock(stateLock){
             foreach(ushort scan in new List<ushort>(ownedUnicode)){Key(0,scan,6,true);ownedUnicode.Remove(scan);}
             foreach(int key in new List<int>(ownedKeys)){if(!PhysicalHeld(key))Key((ushort)key,0,2,true);ownedKeys.Remove(key);}
             foreach(int button in new List<int>(ownedButtons)){if(!PhysicalHeld(MouseVirtualKey((uint)button)))Mouse(0,0,(uint)button,0,true);ownedButtons.Remove(button);}
+            Interlocked.Exchange(ref webInputExpires,0);
         }
     }
     static void EndControl(string id,string reason,bool announce=true){
-        lock(stateLock){if(session==null||session!=id)return;ReleaseOwned();session=null;sharedControl=false;pointerVisible=false;lastActivity.Reset();UnregisterHotKey(bar.Handle,1);hotkeyRegistered=false;}
+        lock(stateLock){if(session==null||session!=id)return;ReleaseOwned();session=null;webDesktopSession=null;sharedControl=false;pointerVisible=false;lastActivity.Reset();UnregisterHotKey(bar.Handle,1);hotkeyRegistered=false;}
         if(ui!=null)ui.Post(_=>{ClearObservation();presentationPhase="stopped";presentationStopAction=null;bar.RefreshStatus();overlay.Invalidate();PublishPresentation();},null);if(announce)Event("control-ended",new{controlSessionId=id,reason=reason});
     }
     static void CheckInput(string id,string request){lock(stateLock){
@@ -726,11 +729,26 @@ public static class RabiComputer {
         bool legacyInput=actions.Count==0&&Get(request,"input")!=null;
         if(legacyInput)actions.Add(Get(request,"input"));
         bool shared=Str(request,"inputMode")=="shared";
+        bool webLive=shared&&Bool(request,"webLiveInput")&&id==webDesktopSession;
         bool usesMouse=actions.Exists(action=>UsesPointer(Str(Obj(action),"type")));
         var result=new Dictionary<string,object>{{"batchId",requestId},{"state","injected"},{"results",results},{"completedActions",0},{"injectedEvents",0u}};
         Frame captured=null;InputAnchor anchor=null;bool released=false;uint total=0;int completed=0;
         int segment=Math.Max(1,(int)Num(Obj(Get(RequestSettings(request),"input")),"nativeSegmentMs",16));
         lock(inputGate){
+            // A browser-held gesture owns its native buttons and keys across calls.
+            // Yield before the normal batch cleanup can release those inputs.
+            if(Bool(request,"sharedWithBrowser"))lock(stateLock){
+                bool closed=id!=session;
+                bool browserHolding=id==webDesktopSession&&(ownedButtons.Count>0||ownedKeys.Count>0||ownedUnicode.Count>0);
+                if(closed||browserHolding){
+                    string reason=closed?"shared-desktop-closed":"web-user-input-held";
+                    result["state"]=closed?"cancelled":"yielded";
+                    result["reason"]=reason;
+                    result["releaseState"]="released";
+                    if(Bool(request,"captureAfter"))result["capture"]=new{state="unavailable",reason=reason};
+                    return result;
+                }
+            }
             try{
                 lock(stateLock){
                     inputWindow=IntPtr.Zero;CheckInput(id,requestId);
@@ -747,7 +765,7 @@ public static class RabiComputer {
                 }
                 if(Get(source,"windowId")!=null){lock(stateLock){inputWindow=new IntPtr(Convert.ToInt64(Str(source,"windowId"),16));inputPid=Convert.ToUInt32(Get(source,"pid"));}}
                 var control=Obj(Get(RequestSettings(request),"control"));
-                anchor=new InputAnchor{batchId=requestId,sessionId=id,generation=Interlocked.Increment(ref batchGeneration),physicalEpoch=activePhysicalEpoch,mouseEpoch=Interlocked.Read(ref physicalMouseEpoch),cursor=Cursor.Position,foreground=GetForegroundWindow(),layoutRevision=LayoutRevision(),shared=shared,returnCursor=!legacyInput&&(!shared||usesMouse)&&Bool(control,"returnCursor",true),returnForeground=!legacyInput&&!shared&&Bool(control,"returnForeground",true),returnForegroundTimeoutMs=Num(control,"returnForegroundTimeoutMs",120)};
+                anchor=new InputAnchor{batchId=requestId,sessionId=id,generation=Interlocked.Increment(ref batchGeneration),physicalEpoch=activePhysicalEpoch,mouseEpoch=Interlocked.Read(ref physicalMouseEpoch),cursor=Cursor.Position,foreground=GetForegroundWindow(),layoutRevision=LayoutRevision(),shared=shared,returnCursor=!webLive&&!legacyInput&&(!shared||usesMouse)&&Bool(control,"returnCursor",true),returnForeground=!legacyInput&&!shared&&Bool(control,"returnForeground",true),returnForegroundTimeoutMs=Num(control,"returnForegroundTimeoutMs",120)};
                 anchor.pid=Pid(anchor.foreground);Phase("operating",request,source);
                 if(actions.Count==0)throw new ArgumentException("Input actions must not be empty.");
                 for(int index=0;index<actions.Count;index++){
@@ -760,7 +778,12 @@ public static class RabiComputer {
                     if(shared)SelectSharedInputChannels("",id,requestId);
                 }
                 if(Str(result,"state")=="injected"){
-                    CheckInput(id,requestId);ReleaseOwned();released=true;
+                    lock(stateLock){
+                        CheckInput(id,requestId);
+                        if(webLive&&(ownedButtons.Count>0||ownedKeys.Count>0)&&ownedUnicode.Count==0)
+                            Interlocked.Exchange(ref webInputExpires,Stopwatch.GetTimestamp()+2*Stopwatch.Frequency);
+                        else {ReleaseOwned();released=true;}
+                    }
                     if(shared)SelectSharedInputChannels("",id,requestId);
                     if(Bool(request,"captureAfter")){
                         // Result capture uses the visible raw desktop rectangle. PrintWindow is never called while holding the user's cursor.
@@ -772,10 +795,12 @@ public static class RabiComputer {
             catch(Exception error){result["state"]="failed";result["reason"]=error.Message;}
             finally{
                 Phase("returning",request,source);
-                try{if(!released){ReleaseOwned();released=true;}}catch(Exception error){result["releaseReason"]=error.Message;}
-                var returned=ReturnInput(anchor,Str(result,"reason",Str(result,"state")),released);result["returnState"]=returned;
+                bool retained=webLive&&Str(result,"state")=="injected"&&Interlocked.Read(ref webInputExpires)>0;
+                try{if(!released&&!retained){ReleaseOwned();released=true;}}catch(Exception error){result["releaseReason"]=error.Message;}
+                var returned=retained ? new Dictionary<string,object>{{"state","held"}} : ReturnInput(anchor,Str(result,"reason",Str(result,"state")),released);
+                result["returnState"]=returned;
                 if((!shared&&Str(returned,"state")=="yielded")||Str(result,"reason")=="physical-input-takeover"){result["state"]="yielded";result["reason"]="physical-input-takeover";}
-                result["releaseState"]=released?"released":"uncertain";result["completedActions"]=completed;result["injectedEvents"]=total;
+                result["releaseState"]=released?"released":retained?"held":"uncertain";result["completedActions"]=completed;result["injectedEvents"]=total;
                 if(Str(result,"state")!="injected"&&captured!=null){captured.Dispose();captured=null;}
                 lock(stateLock){activeInputRequest=null;activeInputSession=null;inputWindow=IntPtr.Zero;activeDeadlineUtcMs=0;activeSharedInput=false;activePointerInput=false;activeKeyboardInput=false;activeRequiresForeground=false;}
                 Phase("returned",request,source,returned);
@@ -1422,7 +1447,7 @@ public static class RabiComputer {
                 if(!Bool(settings,"enabled",true)||!Bool(Obj(Get(settings,"features")),"input",true))throw new InvalidOperationException("Native input was disabled before control began.");
                 ClearObservation();
                 foregroundOwner=Str(request,"owner",Str(request,"controlSessionId"));
-                sharedControl=Str(request,"inputMode")=="shared";session=Str(request,"controlSessionId");presentationPhase="ready";presentationRequestId=Str(request,"requestId",session);nativeBarMode=Str(request,"controlRenderer","native")!="qt";initialPhysicalKeys.Clear();for(uint key=1;key<256;key++)if(GetAsyncKeyState((int)key)<0)initialPhysicalKeys.Add(key);lastActivity.Restart();bar.Source=ControlSource(Get(request,"source"));ApplyKnownAgentPresentation(bar.Source);externalQt=Str(request,"renderer")=="qt";RegisterExit(Str(Obj(Get(settings,"control")),"exitShortcut","Ctrl+Alt+Esc"));if(Str(request,"controlRenderer")!="qt"){bar.RefreshStatus();}PublishPresentation();result=new{state="active",visible=Str(request,"controlRenderer")=="qt"||IsWindowVisible(bar.Handle),pointer=showPointer,hotkey=new{registered=hotkeyRegistered,error=hotkeyError},renderRevision=externalQt?presentationRevision:0};});return result;
+                session=Str(request,"controlSessionId");webDesktopSession=Bool(request,"webDesktop")?session:null;sharedControl=webDesktopSession!=null||Str(request,"inputMode")=="shared";presentationPhase="ready";presentationRequestId=Str(request,"requestId",session);nativeBarMode=Str(request,"controlRenderer","native")!="qt";initialPhysicalKeys.Clear();for(uint key=1;key<256;key++)if(GetAsyncKeyState((int)key)<0)initialPhysicalKeys.Add(key);lastActivity.Restart();bar.Source=ControlSource(Get(request,"source"));ApplyKnownAgentPresentation(bar.Source);externalQt=Str(request,"renderer")=="qt";RegisterExit(Str(Obj(Get(settings,"control")),"exitShortcut","Ctrl+Alt+Esc"));if(Str(request,"controlRenderer")!="qt"){bar.RefreshStatus();}PublishPresentation();result=new{state="active",visible=Str(request,"controlRenderer")=="qt"||IsWindowVisible(bar.Handle),pointer=showPointer,hotkey=new{registered=hotkeyRegistered,error=hotkeyError},renderRevision=externalQt?presentationRevision:0,webLiveInput=webDesktopSession!=null,sharedWebInput=webDesktopSession!=null};});return result;
         }
         if(action=="settings.patch"){UI(()=>ApplySettingsPatch(Obj(Get(request,"patch"))));return new{state="applied"};}
         if(action=="settings.update"){UI(()=>ApplySettings(Obj(Get(request,"settings"))));return new{state="applied"};}
@@ -1627,6 +1652,10 @@ public static class RabiComputer {
             var timer=new System.Windows.Forms.Timer();timer.Interval=100;timer.Tick+=(sender,args)=>{
                 UpdateWindowLayers();
                 foreach(string layerId in new List<string>(layers.Keys)){var layer=layers[layerId];if(Get(layer,"expiresMono")!=null&&Convert.ToDouble(Get(layer,"expiresMono"))<=Stopwatch.GetTimestamp())Annotation(new Dictionary<string,object>{{"action","annotation.clear"},{"layerId",layerId},{"version",Num(layer,"version",1)}});}
+                if(Interlocked.Read(ref webInputExpires)>0)lock(stateLock){
+                    long expires=Interlocked.Read(ref webInputExpires);
+                    if(expires>0&&Stopwatch.GetTimestamp()>=expires)try{ReleaseOwned();}catch(InvalidOperationException){/* Retry release if the interactive desktop is switching. */}
+                }
                 if(session!=null&&idleEnabled&&lastActivity.Elapsed.TotalSeconds>=idleSeconds)EndControl(session,"idle");VirtualXboxPad.Expire();ExpireObservation();bar.RefreshStatus();recordingBar.Expire();};timer.Start();ready.Set();Application.Run();timer.Stop();if(keyboardHandle!=IntPtr.Zero)UnhookWindowsHookEx(keyboardHandle);if(mouseHandle!=IntPtr.Zero)UnhookWindowsHookEx(mouseHandle);overlay.Dispose();bar.Dispose();recordingBar.Dispose();});
         gui.SetApartmentState(ApartmentState.STA);gui.Start();ready.WaitOne();
         var inputWorker=new Thread(()=>{foreach(var request in inputRequests.GetConsumingEnumerable())Handle(request);});inputWorker.IsBackground=true;inputWorker.Start();

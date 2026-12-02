@@ -6,6 +6,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.133 - 2026-12-02
+
+- Device lists sort by last activity. Core 0.1.54 and Route Control 0.1.16 provide device activity timestamps.
+- Persona 0.1.85 finds original receipts by delivery, caller, or legacy connection ID and can broaden a search to all roles.
+- Open a remote desktop from the device list and use the browser keyboard, mouse, and display selector. Shared Agent batches continue to run while the browser stays connected.
+- Restore device history filters and table column widths. Captures and recordings use thumbnails, and narrow screens scroll within the table.
+- Update Core to 0.1.54 and the Windows executor to 0.4.21.
+
 ## 0.15.132 - 2026-12-02
 
 - io.rabiroute.manager.message-adapter-control 0.1.20 checks enabled Agents in order, retries temporary connection checks, and shows separate states for setup, sign-in, and temporary outages.

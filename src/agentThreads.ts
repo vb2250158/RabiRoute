@@ -959,7 +959,8 @@ export async function handleAgentThreadRequest(
     }
     result.data.warnings = warnings;
   }
-  if (request.action === "send" && (request.messageSource?.type === "agent" || request.messageSource?.type === "agent_hook")
+  if (request.action === "send" && !options.endpointDelivery
+    && (request.messageSource?.type === "agent" || request.messageSource?.type === "agent_hook")
     && (!options.remoteSource || Boolean(result.data.source && result.data.messageSource))
     && ["delivered", "delivered_tracking_failed", "delivery_unconfirmed"].includes(String(result.data.status))) {
     const historyRequest = options.remoteSource && result.data.messageSource

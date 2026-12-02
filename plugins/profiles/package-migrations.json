@@ -418,9 +418,11 @@
         "0.1.46",
         "0.1.47",
         "0.1.50",
-        "0.1.51"
+        "0.1.51",
+        "0.1.52",
+        "0.1.53-history-media.1"
       ],
-      "toVersion": "0.1.52"
+      "toVersion": "0.1.54"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -625,9 +627,12 @@
         "0.1.81-random-wait.2",
         "0.1.81",
         "0.1.82",
-        "0.1.83"
+        "0.1.83",
+        "0.1.82-session-sort.1",
+        "0.1.84",
+        "0.1.84-session-priority.1"
       ],
-      "toVersion": "0.1.84"
+      "toVersion": "0.1.85"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -683,9 +688,10 @@
         "0.1.11",
         "0.1.12",
         "0.1.13",
-        "0.1.14"
+        "0.1.14",
+        "0.1.15"
       ],
-      "toVersion": "0.1.15"
+      "toVersion": "0.1.16"
     },
     {
       "packageId": "io.rabiroute.manager.voice-assistant",

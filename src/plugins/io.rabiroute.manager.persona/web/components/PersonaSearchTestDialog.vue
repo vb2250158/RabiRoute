@@ -206,6 +206,10 @@ async function restart() {
   error.value = '';
   await search(false);
 }
+function searchAllRoles() {
+  range.value = '';
+  void search(false);
+}
 function toggle(set: Set<number>, index: number) {
   if (set.has(index)) set.delete(index);
   else set.add(index);
@@ -348,7 +352,13 @@ onBeforeUnmount(stopRequests);
       <main ref="resultScroll" class="search-test-content" :aria-busy="busy">
         <section v-if="tab === 'results'" class="search-test-results">
           <p v-if="!receipt" class="search-test-empty">{{ t('搜索后查看结果，可直接读取详情和复制调用入口。') }}</p>
-          <p v-else-if="!resultItems.length" class="search-test-empty">{{ t('没有匹配结果。') }} <span v-if="hasGaps">{{ t('部分来源未完成') }}</span></p>
+          <div v-else-if="!resultItems.length" class="search-test-empty">
+            <p>{{ t('没有匹配结果。') }} <span v-if="hasGaps">{{ t('部分来源未完成') }}</span></p>
+            <v-btn v-if="!busy && !stale && !jsonMode && range && queryWords.trim()" class="mt-3"
+              size="small" variant="tonal" prepend-icon="mdi-magnify" @click="searchAllRoles">
+              {{ t('搜索') }} · {{ t('全部角色') }}
+            </v-btn>
+          </div>
           <template v-for="group in groups" :key="group.indexes[0]">
             <article v-for="index in (expandedGroups.has(group.indexes[0]) ? group.indexes : group.indexes.slice(0, 1))" :key="index" class="search-test-result" data-no-i18n>
               <div class="search-test-meta">

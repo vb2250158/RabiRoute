@@ -15,6 +15,8 @@ import { LanAgentAuthority } from "./lanAgentAuthority.js";
 import { ManagerConfigRepository } from "./configRepository.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
+import { webGuiComputerSource } from "./deviceControlCall.js";
+import { computerAgentSession } from "./computerTaskLifecycle.js";
 import { createLanAgentManagementOperations, type LanAgentRoutesContext } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentRoutes.js";
 import { createApiDiscoveryOperations } from "../plugins/io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryRoutes.js";
 import { createLanAgentComputerOperations } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.js";
@@ -28,7 +30,7 @@ async function fixture(t: import("node:test").TestContext, makeLocal?: (instance
  const changedEvents=new EventEmitter();
  const config=new ManagerConfigRepository({rootDir:root,managerPort:1,resolveComputerDefinition:resolveDefinition});
  const authority=new LanAgentAuthority({statePath:path.join(root,"authority.json"),resolveComputerDefinition:resolveDefinition});
- const registry:LanAgentRegistry=new LanAgentRegistry({createLocalComputer:makeLocal ? (id,emit)=>makeLocal(id,emit,config,root) : undefined,statePath:path.join(root,"registry.json"),computerSettingsDefinition:()=>config.getComputerSettingsDefinition(),computerExecutionSettings:id=>id===registry.localInstanceId?config.readComputerExecutionSettings():authority.getComputerExecutionSettings(id),computerSettingsRaw:id=>id===registry.localInstanceId?config.readComputerSettingsRaw():authority.getComputerSettingsRaw(id),onComputerChanged:id=>changedEvents.emit("computer",id),authenticateNode:token=>authority.acquireConnectionLease(token),nodeEnabled:id=>authority.isNodeEnabled(id),computerSettings:(id,refresh)=>id===registry.localInstanceId?config.readComputerSettings(refresh):authority.getComputerSettings(id,refresh),patchComputerSettings:(id,patch,version,paths)=>id===registry.localInstanceId?config.patchComputerSettings(patch,version,paths):authority.patchComputerSettings(id,patch,version,paths)});
+ const registry:LanAgentRegistry=new LanAgentRegistry({executionSource:(request,body)=>webGuiComputerSource(request,body,"fixture-manager")??computerAgentSession(request,registry.localInstanceId,body)??{sourceId:"fixture-manager"},createLocalComputer:makeLocal ? (id,emit)=>makeLocal(id,emit,config,root) : undefined,statePath:path.join(root,"registry.json"),computerSettingsDefinition:()=>config.getComputerSettingsDefinition(),computerExecutionSettings:id=>id===registry.localInstanceId?config.readComputerExecutionSettings():authority.getComputerExecutionSettings(id),computerSettingsRaw:id=>id===registry.localInstanceId?config.readComputerSettingsRaw():authority.getComputerSettingsRaw(id),onComputerChanged:id=>changedEvents.emit("computer",id),authenticateNode:token=>authority.acquireConnectionLease(token),nodeEnabled:id=>authority.isNodeEnabled(id),computerSettings:(id,refresh)=>id===registry.localInstanceId?config.readComputerSettings(refresh):authority.getComputerSettings(id,refresh),patchComputerSettings:(id,patch,version,paths)=>id===registry.localInstanceId?config.patchComputerSettings(patch,version,paths):authority.patchComputerSettings(id,patch,version,paths)});
  const api=new ManagerPluginRouteRegistry(undefined,{identity:()=>({applicationGenerationId:"fixture-app",managerInstanceId:"fixture-manager",pluginGenerationId:"fixture-plugins"})});
  const context={registry,authority,enabled:()=>true,readJsonBody:async()=>{throw Error("registry owns decoding")},jsonResponse:()=>{},isReleaseRequestAuthorized:()=>false,isManagementRequestAuthorized:()=>false,releases:{} } as unknown as LanAgentRoutesContext;
  const registrations=[api.registerOperations("computer-settings",createLanAgentManagementOperations(context)),api.registerOperations("discovery",createApiDiscoveryOperations(api)),api.registerOperations("computer",createLanAgentComputerOperations(context))];
@@ -40,6 +42,56 @@ async function fixture(t: import("node:test").TestContext, makeLocal?: (instance
  const settingsPath=`/api/lan-agent/instances/${registry.localInstanceId}/computer-settings`;
  return {base,config,authority,registry,api,settingsPath,changedEvents,context,async replaceComputerDefinition(definition:ComputerSettingsDefinition){await registrations[2]!.dispose();registrations[2]=api.registerOperations("computer-B",createLanAgentComputerOperations({...context,computerSettingsDefinition:definition}));}};
 }
+test("same-origin WebGUI opens, injects and ends its own desktop session without an Agent identity", async t => {
+  const sent: { action: string; body: any }[] = [];
+  const f = await fixture(t, (instanceId, emit, config, root) => new ManagerLocalComputer({
+    instanceId, emit, stateDirectory: path.join(root, "desktop"), getSettings: () => config.readComputerSettingsRaw(),
+    computerServiceOptions: { nativeFactory: () => Object.assign(new EventEmitter(), {
+      async request(action: string, body: any) {
+        sent.push({ action, body });
+        if (action === "control.begin") return { state: "active", webLiveInput: true };
+        if (action === "input.execute") return { state: "injected", completedActions: 1 };
+        return { state: "ended" };
+      },
+      async close() {}
+    }) }
+  }));
+  const endpoint = f.base + "/api/lan-agent/instances/" + f.registry.localInstanceId + "/computer";
+  const firstTab = "96a1786e-2e67-41a6-8e83-f9b30009df3a";
+  const secondTab = "76fb50df-9316-4c75-8e9f-9da6fe92da0c";
+  async function post(command: Record<string, unknown>, token = firstTab, origin = f.base, headers = {}) {
+    const response = await fetch(endpoint, {
+      method: "POST", headers: { "content-type": "application/json", origin, ...headers },
+      body: JSON.stringify({ ...command, webSessionToken: token })
+    });
+    return { response, body: await response.json() as any };
+  }
+  const begin = { action: "control.begin", requestId: "browser-desktop" };
+  const crossOrigin = await post(begin, firstTab, "https://untrusted.invalid");
+  assert.equal(crossOrigin.response.status, 400);
+  const agent = await post({ ...begin, intent: "Test browser identity isolation" }, firstTab, f.base, agentHeaders);
+  assert.equal(agent.response.status, 403);
+  assert.equal(sent.length, 0);
+
+  const started = await post(begin);
+  assert.equal(started.response.status, 200, JSON.stringify(started.body));
+  const { controlSessionId, source, webLiveInput } = started.body.data;
+  assert.equal(source.label, "WebGUI");
+  assert.equal(webLiveInput, true);
+  assert.ok(!JSON.stringify(started.body).includes(firstTab));
+  const input = { action: "input.execute", controlSessionId, requestId: "browser-input", inputMode: "shared",
+    webLiveInput: true, actions: [{ type: "click", x: 2, y: 2 }] };
+  assert.equal((await post({ ...input, requestId: "other-tab-input" }, secondTab)).response.status, 409);
+  const injected = await post(input);
+  assert.equal(injected.response.status, 200, JSON.stringify(injected.body));
+  assert.equal(injected.body.data.state, "injected");
+  assert.equal(sent.find(item => item.action === "input.execute")?.body.webLiveInput, true);
+  const end = { action: "control.end", controlSessionId };
+  assert.equal((await post(end, secondTab)).response.status, 409);
+  assert.equal((await post(end)).body.data.state, "ended");
+  assert.equal(sent.filter(item => item.action === "input.execute").length, 1);
+});
+
 test("settings HTTP shares original owner, strong ETag and healthy public discovery",async t=>{
  const f=await fixture(t), first=await fetch(f.base+f.settingsPath);assert.equal(first.status,200);const etag=first.headers.get("etag")!;assert.match(etag,/^"sha256:[a-f0-9]{64}"$/);
  const value=await first.json() as any;assert.equal(checkedSettings(value.data).features.input,true);assert.equal(value.data.defaults.annotation.dynamicEnabled,false);assert.ok(value.data.schema.properties.features);

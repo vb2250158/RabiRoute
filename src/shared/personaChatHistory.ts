@@ -30,6 +30,7 @@ export type PersonaChatReply = {
   turnId?: string;
   kind?: "final_reply" | "agent_delivery" | "user_delivery" | "aiui_user" | "aiui_assistant";
   deliveryId?: string;
+  deliveryAliases?: string[];
   sourceLabel?: string;
   planId?: string;
   planTitle?: string;

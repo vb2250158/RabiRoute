@@ -21,9 +21,14 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
     // Cached discovery metadata is not a permission or a substitute for that owner.
     if (!capability) throw new Error("Unknown computer action; read the current computer action contract.");
     assertTrustedLanAgentPrincipal(input.request);
-    const { agentType: _agentType, id: _agentId, intent: _intent, ...command } = body;
+    const { agentType: _agentType, id: _agentId, intent: _intent, webSessionToken, webLiveInput, ...command } = body;
     const execution: ComputerExecutionContext = { ...context.registry.computerExecutionSource(input.request, body), signal: input.signal };
-    if (computerControlRequiresAgent(body.action)) {
+    const webGui = execution.sourceId.startsWith("webgui:");
+    if (webSessionToken !== undefined && !webGui) {
+      return { status: 403, body: { code: -1, errorCode: "COMPUTER_WEB_SESSION_REQUIRED", message: "Open remote control from the authenticated WebGUI.", mutationOutcome: "not_started" } };
+    }
+    const webGuiInput = webGui && (body.action === "control.begin" || body.action === "input.execute");
+    if (computerControlRequiresAgent(body.action) && !webGuiInput) {
       const { agentType, taskId } = execution;
       if (!agentType || !taskId) return computerAgentIdentityRequired();
       if (body.action !== "input.execute") {
@@ -34,7 +39,8 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
       if (label) execution.sourceLabel = label;
     }
     let data: unknown;
-    try { data = await context.registry.manageAgent(instanceId, "computer", command, 45000, guard, execution); }
+    try { data = await context.registry.manageAgent(instanceId, "computer",
+      webGui && command.action === "input.execute" && webLiveInput === true ? { ...command, webLiveInput: true } : command, 45000, guard, execution); }
     catch (error) {
       // Old connectors use an exception for an ordinary missing-upload status read.
       if (body.action !== "upload.status" || !(error instanceof Error)

@@ -49,6 +49,8 @@ export class PersonaHistoryIndex {
         this.db.exec('ALTER TABLE history ADD COLUMN summary TEXT; DELETE FROM checkpoint;');
       }
       this.db.exec(`CREATE TABLE IF NOT EXISTS task_refs (taskKey TEXT, recordId TEXT, start INTEGER, descriptor TEXT, PRIMARY KEY(taskKey,recordId));
+        CREATE TABLE IF NOT EXISTS history_alias (identifier TEXT, recordId TEXT, start INTEGER, PRIMARY KEY(identifier,recordId));
+        CREATE INDEX IF NOT EXISTS history_alias_position ON history_alias(identifier,start DESC);
         CREATE INDEX IF NOT EXISTS task_refs_record ON task_refs(recordId); CREATE INDEX IF NOT EXISTS task_refs_position ON task_refs(taskKey,start);
         CREATE TABLE IF NOT EXISTS task_summary (category TEXT, taskKey TEXT, latest INTEGER, descriptor TEXT, PRIMARY KEY(category,taskKey));
         CREATE INDEX IF NOT EXISTS task_summary_page ON task_summary(category,latest DESC,taskKey);
@@ -64,6 +66,10 @@ export class PersonaHistoryIndex {
     return this.db.prepare('SELECT DISTINCT category FROM history WHERE valid=1 AND category IS NOT NULL').all().map(row => row.category as ChatHistoryCategory);
   }
   find(id: string): HistoryIndexRow | undefined { return this.db.prepare('SELECT * FROM history WHERE id=?').get(id) as HistoryIndexRow | undefined; }
+  findByIdentifier(identifier: string, limit: number, before = Number.MAX_SAFE_INTEGER): HistoryIndexRow[] {
+    return this.db.prepare(`SELECT h.* FROM history_alias a JOIN history h ON h.id=a.recordId
+      WHERE a.identifier=? AND a.start<? AND h.valid=1 ORDER BY a.start DESC LIMIT ?`).all(identifier.toLowerCase(), before, limit) as HistoryIndexRow[];
+  }
   get unknownIdentityRecords() { return this.checkpoint.identityUnknown; }
   private insertStatement(sql: string) {
     let statement = this.insertStatements.get(sql);
@@ -73,6 +79,11 @@ export class PersonaHistoryIndex {
   private insert(record: PersonaChatReply, start: number, end: number) {
     const inserted = this.insertStatement('INSERT OR IGNORE INTO history(id,start,end,valid,textHash,category,summary) VALUES (?,?,?,?,?,?,?)').run(record.id, start, end, 1, hash(record.text), chatHistoryCategory(record), JSON.stringify({...record,text:record.text.slice(0,2000),textTruncated:record.text.length>2000,historyCursor:start,historyEndCursor:end}));
     if (inserted.changes) {
+      const identifiers = new Set([record.id, record.deliveryId, record.turnId, record.feedbackId,
+        record.sessionId, record.targetSessionId, ...(record.deliveryAliases ?? [])].filter((id): id is string => typeof id === "string" && id.length > 0).map(id => id.toLowerCase()));
+      for (const identifier of identifiers) {
+        this.insertStatement('INSERT INTO history_alias VALUES (?,?,?)').run(identifier, record.id, start);
+      }
       const tasks = personaHistoryTaskReferences(record);
       for (const task of tasks) {
         const descriptor = JSON.stringify(task);
@@ -254,7 +265,7 @@ export class PersonaHistoryIndex {
     const saved = this.db.prepare('SELECT value FROM checkpoint').get();
     if (saved) this.checkpoint = JSON.parse(String(saved.value));
     const previous = this.checkpoint;
-    const currentProjection = previous.projectionVersion === 2 && Number.isSafeInteger(previous.completeEnd)
+    const currentProjection = previous.projectionVersion === 3 && Number.isSafeInteger(previous.completeEnd)
       && Number.isFinite(previous.ctimeMs) && Number.isFinite(previous.dev);
     if (saved && currentProjection && (info ? previous.size === info.size && previous.mtimeMs === info.mtimeMs
       && previous.ctimeMs === info.ctimeMs && previous.dev === info.dev && previous.ino === info.ino
@@ -266,11 +277,11 @@ export class PersonaHistoryIndex {
       && previous.boundaryHash === await this.boundaryHash(previous.size));
     this.db.exec('BEGIN');
     try {
-      if (!incremental) this.db.exec('DELETE FROM history; DELETE FROM task_refs; DELETE FROM task_summary; DELETE FROM task_peer_summary;');
+      if (!incremental) this.db.exec('DELETE FROM history; DELETE FROM history_alias; DELETE FROM task_refs; DELETE FROM task_summary; DELETE FROM task_peer_summary;');
       this.checkpoint = {
         size: info?.size ?? 0, mtimeMs: info?.mtimeMs ?? 0, ctimeMs: info?.ctimeMs ?? 0, dev: info?.dev ?? 0, ino: info?.ino ?? 0,
         invalid: incremental ? previous.invalid - Number(Boolean(previous.incompleteTail)) : 0,
-        identityUnknown: incremental ? previous.identityUnknown - Number(Boolean(previous.incompleteTail)) : 0, projectionVersion: 2, completeEnd: 0
+        identityUnknown: incremental ? previous.identityUnknown - Number(Boolean(previous.incompleteTail)) : 0, projectionVersion: 3, completeEnd: 0
       };
       if (info) {
         const input = await fs.open(this.file, 'r');
@@ -343,7 +354,7 @@ export class PersonaHistoryIndex {
       }
       if (offset !== info.size) throw new Error('Chat history changed while recording its index.');
       this.checkpoint = { ...this.checkpoint, size: info.size, mtimeMs: info.mtimeMs, ctimeMs: info.ctimeMs, dev: info.dev, ino: info.ino,
-        projectionVersion: 2, completeEnd: info.size, incompleteTail: false, oversizedTail: false, boundaryHash: await this.boundaryHash(info.size) };
+        projectionVersion: 3, completeEnd: info.size, incompleteTail: false, oversizedTail: false, boundaryHash: await this.boundaryHash(info.size) };
       this.saveCheckpoint(); this.db.exec('COMMIT');
     } catch (error) { this.db.exec('ROLLBACK'); throw error; }
   }

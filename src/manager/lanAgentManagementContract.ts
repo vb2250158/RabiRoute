@@ -17,7 +17,7 @@ const taskProperties = { taskId: text, idempotencyKey: text, nodeId: text, targe
 const taskHistory = object(taskProperties, ["taskId", "nodeId", "status"], true);
 const task = object(taskProperties, ["taskId", "idempotencyKey", "nodeId", "targetAgent", "threadId", "message", "status", "createdAt", "updatedAt"], true);
 const instance = object({ instanceId: text, local: flag, connected: flag, agents: { type: "array", items: agent },
-  name: text, hostname: text, enabled: flag, address: text, version: text }, ["instanceId", "local", "connected", "agents"], true);
+  name: text, hostname: text, enabled: flag, address: text, version: text, lastSeenAt: text }, ["instanceId", "local", "connected", "agents"], true);
 const json = (schema: ApiSchema) => ({ mediaType: "application/json", schema });
 const credentialDiagnostics = { type: "array", items: object({ index: { type: "integer", minimum: 0 }, nodeId: text,
   reason: { enum: ["invalid_record", "duplicate_identity"] } }, ["index", "reason"]) };

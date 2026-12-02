@@ -408,13 +408,17 @@ export class AgentCallHistory {
     if (!this.config.enabled || url.pathname.startsWith("/api/diagnostics/calls") || url.pathname === "/api/events" || url.pathname.endsWith("/events") || url.pathname === "/meta"
       || !url.pathname.startsWith("/api/") && !url.pathname.startsWith("/gateways/")) return;
     const header = (name: string) => boundedText(request.headers[name], 160);
+    // The header only defers the running row. A successfully authorized desktop read
+    // is the only outcome eligible to skip persistence entirely.
+    const desktopPoll = request.method === "POST" && header("x-rabiroute-web-desktop-poll") === "1"
+      && (url.pathname === "/api/device-control/execute" || /^\/api\/lan-agent\/instances\/[^/]+\/computer$/.test(url.pathname));
     const supplied = header("x-rabiroute-call-id");
     const startedAt = new Date().toISOString();
     const source = header("x-rabiroute-call-source");
     const requestChunks: Buffer[] = [], responseChunks: Buffer[] = [];
     let requestBytes = 0, responseBytes = 0;
     const limit = this.config.captureBodies ? this.config.maxBodyBytes : 0;
-    this.record({ callId: identifier.test(supplied) ? supplied : requestId, spanId: requestId, boundary: "server", source,
+    if (!desktopPoll) this.record({ callId: identifier.test(supplied) ? supplied : requestId, spanId: requestId, boundary: "server", source,
       startedAt, agentType: header("x-rabiroute-agent-type"), sessionId: header("x-rabiroute-session-id"), toolName: header("x-rabiroute-tool-name"),
       requestId, method: request.method, pathname: url.pathname, status: "running", request: { query: Object.fromEntries(url.searchParams) } });
     const collect = (chunks: Buffer[], chunk: unknown, used: number, encoding?: BufferEncoding) => {
@@ -442,8 +446,11 @@ export class AgentCallHistory {
     const finish = (cancelled: boolean) => {
       if (completed) return;
       completed = true;
-      const body = bodyValue(responseChunks, String(response.getHeader("content-type") ?? ""), responseBytes > limit);
       const control = observedDeviceControlInput(request);
+      if (desktopPoll && control?.webDesktop && !cancelled && response.statusCode === 200
+        && (control.controlAction === "screen.capture" || control.controlAction === "control.status")) return;
+      const body = bodyValue(responseChunks, String(response.getHeader("content-type") ?? ""), responseBytes > limit);
+      const redactWebInput = control?.webDesktop && control.controlAction === "input.execute";
       let controller: ReturnType<NonNullable<typeof resolveController>>;
       try { if (control) controller = resolveController?.(); }
       catch { /* Controller attribution can expire while the request is settling. */ }
@@ -455,7 +462,8 @@ export class AgentCallHistory {
         status: cancelled ? "cancelled" : responseStatus(response.statusCode, body), statusCode: response.statusCode,
         durationMs: Math.max(0, Date.now() - Date.parse(startedAt)), responseBytes,
         request: { query: Object.fromEntries(url.searchParams), queryValues: Object.fromEntries([...new Set(url.searchParams.keys())].map(key => [key, url.searchParams.getAll(key)])), headers: { ...request.headers },
-          body: bodyValue(requestChunks, String(request.headers["content-type"] ?? ""), requestBytes > limit) },
+          body: redactWebInput ? { captured: "redacted", reason: "interactive keyboard and pointer input" }
+            : bodyValue(requestChunks, String(request.headers["content-type"] ?? ""), requestBytes > limit) },
         response: { statusCode: response.statusCode, headers: response.getHeaders(), body }, truncated: limit > 0 && (requestBytes > limit || responseBytes > limit) });
       if (controller?.title && control?.agentType && control.sessionId) {
         const callId = identifier.test(supplied) ? supplied : requestId;

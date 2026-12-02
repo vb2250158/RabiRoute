@@ -161,7 +161,7 @@ export class ComputerControlService {
   }
   viewReceipt(entry) {
     if (!entry) return { state: "absent" };
-    const { promise, bodyHash, sourceId, cancelled, ...value } = entry; return clone(value);
+    const { promise, bodyHash, sourceId, cancelled, sharedControlSessionId, ...value } = entry; return clone(value);
   }
   once(input, context, run) {
     if (typeof input.requestId !== "string" || !input.requestId) return Promise.reject(fault("COMPUTER_REQUEST_ID_REQUIRED", "A stable requestId is required."));
@@ -224,7 +224,7 @@ export class ComputerControlService {
     const session = this.session && (!id || this.session.controlSessionId === id) ? this.session : this.endedSessions.get(id);
     const activity = this.activity && (!id || this.activity.controlSessionId === id) ? { activity: clone(this.activity) } : {};
     if (!session) return { state: "absent", ...(id ? { controlSessionId: id } : {}), ...activity };
-    const { lastActivityMono, context, settingsSnapshot, agentPresentationId, ...value } = session;
+    const { lastActivityMono, context, settingsSnapshot, agentPresentationId, browserLease, ...value } = session;
     const settings = settingsSnapshot;
     return { ...clone(value), ...activity, remainingMs: session.state !== "active" || !settings || !settings.control.idleExitEnabled ? null : Math.max(0, settings.control.idleTimeoutSeconds * 1000 - (this.now() - lastActivityMono)) };
   }
@@ -235,8 +235,21 @@ export class ComputerControlService {
     return item;
   }
   touch(item) { item.lastActivityMono = this.now(); item.lastActivityAt = new Date().toISOString(); }
+  renewWebDesktop(item) {
+    clearTimeout(item.browserLease);
+    item.browserLease = setTimeout(() => {
+      if (this.session !== item || item.state !== "active") return;
+      void this.end(item.controlSessionId, "browser-disconnected").catch(error => {
+        item.state = "uncertain";
+        this.notifyControl();
+        this.native.emit?.("diagnostic", { code: error.code, message: error.message });
+      });
+    }, 20000);
+    item.browserLease.unref?.();
+  }
   nativeEnded(event) {
     if (this.session?.controlSessionId !== event.controlSessionId || this.session.state === "ended") return;
+    clearTimeout(this.session.browserLease);
     this.session.state = "ended"; this.session.reason = event.reason ?? "user-exit";
     this.cancelControlInputs(event.controlSessionId);
     this.endedSessions.set(event.controlSessionId, { ...this.session }); this.notifyControl();
@@ -244,7 +257,8 @@ export class ComputerControlService {
   cancelControlInputs(id) {
     for (const requestId of this.inflight.keys()) {
       const entry = this.receipts.get(requestId);
-      if (entry?.controlSessionId === id && ["submitted", "running"].includes(entry.state)) entry.cancelled = true;
+      if (entry && (entry.controlSessionId ?? entry.sharedControlSessionId) === id
+        && ["submitted", "running"].includes(entry.state)) entry.cancelled = true;
     }
   }
   async end(id, reason = "requested") {
@@ -266,37 +280,52 @@ export class ComputerControlService {
     const source = this.presentationSource(context);
     const item = { controlSessionId: id, requestId: input.requestId, source: { ...this.source(context), ...(source.label ? { label: source.label } : {}) }, agentPresentationId: context.agentPresentationId, state: "starting", createdAt: new Date().toISOString(), lastActivityAt: new Date().toISOString(), lastActivityMono: this.now(), context, settingsSnapshot: settings };
     this.session = item;
+    const webDesktop = context.sourceId?.startsWith("webgui:");
     try { item.presentation = await this.native.request("control.begin", { requestId: input.requestId, controlSessionId: id, source, settings, owner: this.gamepadOwner(context),
-      ...(input.action === "input.perform" ? { inputMode: batchInputMode(input) } : {}) }, { beforeSend: () => { if (this.session !== item || item.state !== "starting" || entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original control intent ended before native admission."); this.check("control.begin", context); } }); }
+      ...(webDesktop ? { webDesktop: true } : input.action === "input.perform" ? { inputMode: batchInputMode(input) } : {}) }, { beforeSend: () => { if (this.session !== item || item.state !== "starting" || entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original control intent ended before native admission."); this.check("control.begin", context); } }); }
     catch (error) { item.state = error.uncertain ? "uncertain" : "ended"; if (item.state === "ended") this.endedSessions.set(id, { ...item }); throw error; }
     if (item.state === "ended" || entry.cancelled || this.session !== item) return this.controlStatus(id);
     if (item.presentation?.state === "ended") this.nativeEnded({ controlSessionId: id, reason: item.presentation.reason });
     else {
       item.state = "active";
+      if (webDesktop) {
+        this.renewWebDesktop(item);
+        if (item.presentation?.webLiveInput === true) item.webLiveInput = true;
+      }
       const resolved = this.agentPresentations.get(item.agentPresentationId)?.value;
       if (resolved) item.source.label = resolved.label;
       this.touch(item);
     }
     return this.controlStatus(id);
   }
-  async injectInput(input, context, entry, session) {
-    this.check(input.action, context); this.ownedSession(session.controlSessionId, context);
+  async injectInput(input, context, entry, session, sharedWithBrowser = false) {
+    const verify = () => {
+      this.check(input.action, context);
+      if (sharedWithBrowser) {
+        if (this.session !== session || session.state !== "active") {
+          throw fault("COMPUTER_CONTROL_NOT_ACTIVE", "The shared desktop closed before this batch could run.");
+        }
+      } else this.ownedSession(session.controlSessionId, context);
+    };
+    verify();
     let captureIssue;
     if (input.captureAfter === true) {
       try { this.check("screen.capture", context); }
       catch (error) { captureIssue = { state: "unavailable", reason: error.message }; }
     }
     const inputMode = batchInputMode(input);
+    const webLiveInput = session.webLiveInput === true && input.webLiveInput === true;
     const useFrameScope = isComputerSourceReference(input.source) && input.captureSpec === undefined
       && Object.keys(computerCaptureFields).every(field => input[field] === undefined);
     const result = await this.native.request("input.execute", {
       requestId: input.requestId, controlSessionId: session.controlSessionId, actions: input.actions,
       source: input.source, captureSpec: useFrameScope ? undefined : normalizeComputerCaptureSpec(input),
       maxWidth: input.maxWidth, captureAfter: input.captureAfter === true && !captureIssue,
-      instanceId: this.target(context), settings: this.settings(context, input.action), ...(inputMode === undefined ? {} : { inputMode })
+      instanceId: this.target(context), settings: this.settings(context, input.action), ...(inputMode === undefined ? {} : { inputMode }),
+      ...(webLiveInput ? { webLiveInput: true } : {}),
+      ...(sharedWithBrowser ? { sharedWithBrowser: true } : {})
     }, { beforeSend: () => {
-      this.check(input.action, context);
-      this.ownedSession(session.controlSessionId, context);
+      verify();
       if (entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original input intent ended before native admission.");
     } });
     if (captureIssue) result.capture = captureIssue;
@@ -305,7 +334,7 @@ export class ComputerControlService {
     entry.releaseState = result.releaseState;
     entry.returnState = result.returnState;
     if (result.state === "cancelled" || result.state === "yielded") entry.cancelled = true;
-    if (entry.completedActions) this.touch(session);
+    if (entry.completedActions && !sharedWithBrowser) this.touch(session);
     return { ...this.viewReceipt(entry), ...result, state: entry.cancelled ? "cancelled" : result.state };
   }
   async performInput(input, context, entry) {
@@ -313,10 +342,17 @@ export class ComputerControlService {
     const cancel = () => { void this.execute({ action: "input.cancel", requestId: input.requestId }).catch(() => {}); };
     context.signal?.addEventListener("abort", cancel, { once: true });
     try {
-      const opened = await this.beginControl(input, context, entry);
-      result = opened.state !== "active" || entry.cancelled
-        ? { ...this.viewReceipt(entry), state: "cancelled", reason: opened.reason }
-        : await this.injectInput(input, context, entry, this.ownedSession(opened.controlSessionId, context));
+      const browser = this.session;
+      if (browser?.state === "active" && browser.source.id.startsWith("webgui:") && batchInputMode(input) === "shared"
+        && (!browser.webLiveInput || browser.presentation?.sharedWebInput === true)) {
+        entry.sharedControlSessionId = browser.controlSessionId;
+        result = await this.injectInput(input, context, entry, browser, true);
+      } else {
+        const opened = await this.beginControl(input, context, entry);
+        result = opened.state !== "active" || entry.cancelled
+          ? { ...this.viewReceipt(entry), state: "cancelled", reason: opened.reason }
+          : await this.injectInput(input, context, entry, this.ownedSession(opened.controlSessionId, context));
+      }
       // Ending this short control lease must not cancel input already settled by the native owner.
       entry.state = result.state ?? "completed";
     } finally {
@@ -457,9 +493,17 @@ export class ComputerControlService {
       context.signal?.throwIfAborted(); context.guard?.();
     }
     const initialLayerVersion = this.layers.get(input.layerId)?.version ?? 0;
+    if (["screen.capture", "control.status", "input.execute"].includes(input.action) && context.sourceId?.startsWith("webgui:")
+      && this.session?.state === "active" && this.session.source.id === context.sourceId) this.renewWebDesktop(this.session);
     if (input.action === "displays.list") return this.native.request("displays.list", { instanceId: this.target(context) });
     if (input.action === "control.status") return this.controlStatus(input.controlSessionId);
-    if (input.action === "control.end") return this.end(input.controlSessionId ?? this.session?.controlSessionId, "requested");
+    if (input.action === "control.end") {
+      const id = input.controlSessionId ?? this.session?.controlSessionId;
+      if (context.sourceId?.startsWith("webgui:") && this.session?.controlSessionId === id && this.session?.source.id !== context.sourceId) {
+        throw fault("COMPUTER_SOURCE_MISMATCH", "This browser did not open the selected control session.");
+      }
+      return this.end(id, "requested");
+    }
     if (input.action === "input.status") return this.viewReceipt(await this.receipt(input.requestId));
     if (input.action === "input.gamepad.status") return this.native.request(input.action, { owner: this.gamepadOwner(context) });
     if (input.action === "input.gamepad.close") return this.closeOwnedGamepad(context);
@@ -471,9 +515,10 @@ export class ComputerControlService {
         if (entry.state === "running") await this.native.request("input.detached.cancel", { requestId: input.requestId });
         return this.viewReceipt(entry);
       }
-      if (entry.action === "input.perform" && !entry.controlSessionId) return this.viewReceipt(entry);
-      if (entry.controlSessionId && this.endedSessions.has(entry.controlSessionId)) { await this.save(entry); return this.viewReceipt(entry); }
-      await this.native.request("input.cancel", { requestId: input.requestId, controlSessionId: entry.controlSessionId });
+      const controlSessionId = entry.controlSessionId ?? entry.sharedControlSessionId;
+      if (entry.action === "input.perform" && !controlSessionId) return this.viewReceipt(entry);
+      if (controlSessionId && this.endedSessions.has(controlSessionId)) { await this.save(entry); return this.viewReceipt(entry); }
+      await this.native.request("input.cancel", { requestId: input.requestId, controlSessionId });
       return this.viewReceipt(entry);
     }
     if (input.action === "annotation.status") {
@@ -503,7 +548,13 @@ export class ComputerControlService {
         return this.withOperationRecording(input, context, entry, () => this.detachedInput(input, context, entry));
       }
       if (input.action === "control.begin") {
-        const opened = await this.beginControl(input, context, entry);
+        let opening;
+        if (context.sourceId?.startsWith("webgui:")) {
+          // An existing Agent batch finishes in the same order as other foreground input.
+          opening = this.inputQueue.then(() => this.beginControl(input, context, entry));
+          this.inputQueue = opening.catch(() => {});
+        } else opening = this.beginControl(input, context, entry);
+        const opened = await opening;
         return opened.state === "active" ? this.withCapture(opened, input, context) : opened;
       }
       if (input.action === "input.execute" || input.action === "input.perform") {
@@ -631,7 +682,8 @@ export class ComputerControlService {
   async endTask(taskId, sourceId) {
     if (!sourceId) return { state: "unknown", reason: "The original sourceId is needed to identify this task's resources without affecting another source." };
     if (this.session?.source.taskId === taskId && this.session.source.id === sourceId) await this.end(this.session.controlSessionId, "task-ended");
-    const claims = [...this.inflight.values()].filter(claim => claim.taskId === taskId && claim.sourceId === sourceId && detachedActions.has(claim.action));
+    const claims = [...this.inflight.values()].filter(claim => claim.taskId === taskId && claim.sourceId === sourceId
+      && (detachedActions.has(claim.action) || claim.action === "input.perform"));
     if (claims.length) await this.retireScope(null, [], claims, "task-ended");
     if (this.gamepadContext?.taskId === taskId && this.source(this.gamepadContext).id === sourceId) await this.closeOwnedGamepad(this.gamepadContext);
     for (const layer of [...this.activeLayers.values()]) if (layer.taskId === taskId && layer.sourceId === sourceId) await this.clearLayer(layer.layerId);
@@ -640,23 +692,25 @@ export class ComputerControlService {
   async retireScope(session, layers, claims, reason) {
     for (const claim of claims) claim.cancelled = true;
     const selected = new Set(claims);
-    const pendingDetached = [];
+    const pendingCancellations = [];
     for (const [requestId, claim] of this.inflight) if (selected.has(claim)) {
       const entry = this.receipts.get(requestId);
       if (!entry) continue;
       entry.cancelled = true;
       if (entry.state === "running" && detachedActions.has(entry.action)) {
-        pendingDetached.push(this.native.request("input.detached.cancel", { requestId }));
+        pendingCancellations.push(this.native.request("input.detached.cancel", { requestId }));
+      } else if (entry.state === "running" && entry.sharedControlSessionId) {
+        pendingCancellations.push(this.native.request("input.cancel", { requestId, controlSessionId: entry.sharedControlSessionId }));
       }
     }
     const outcomes = await Promise.allSettled([
       ...(session ? [this.end(session.controlSessionId, reason)] : []),
       ...layers.map(original => this.clearLayer(original.id, original)),
-      ...pendingDetached,
+      ...pendingCancellations,
       ...claims.map(claim => claim.promise)
     ]);
     // The original call retains its business cancellation; only cleanup failures affect retirement.
-    const failures = outcomes.slice(0, Number(Boolean(session)) + layers.length + pendingDetached.length).filter(item => item.status === "rejected").map(item => item.reason);
+    const failures = outcomes.slice(0, Number(Boolean(session)) + layers.length + pendingCancellations.length).filter(item => item.status === "rejected").map(item => item.reason);
     if (failures.length) throw new AggregateError(failures, "Original computer source cleanup remains unconfirmed.");
     return { state: "ended" };
   }
