@@ -221,6 +221,8 @@ export type AgentThreadRequestOptions = {
   endpointDelivery?: EndpointDeliveryOptions;
   /** Trusted entry-point snapshot of explicit execution fields before managed defaults are applied. */
   callerExecutionOptions?: EndpointDeliveryOptions["callerExecutionOptions"];
+  /** Local API invocation metadata for sender attribution. */
+  localSourceSession?: { provider: string; sessionId: string; lookupRequired?: boolean };
   /** Original HTTP admission fence, captured by the Manager route, never by request JSON. */
   requestAuthority?: () => void;
   /** Original request cancellation for explicitly cancellable read-only history. */

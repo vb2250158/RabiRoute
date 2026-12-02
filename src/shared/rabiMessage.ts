@@ -96,9 +96,9 @@ function optionalLine(label: string, value: unknown): string | undefined {
   return text ? `${label}：${text}` : undefined;
 }
 
-function agentSourceLines(source: Omit<RabiAgentMessageSource, "type">, standalone?: "Agent" | "AgentHook"): Array<string | undefined> {
+function agentSourceLines(source: Partial<RabiAgentMessageIdentity>, standalone?: "Agent" | "AgentHook"): Array<string | undefined> {
   return [
-    `${standalone ? `类型：${standalone}｜` : ""}处理端：${source.agentAdapter === "grokBot" ? "GrokBot" : source.agentAdapter}`,
+    `${standalone ? `类型：${standalone}｜` : ""}处理端：${source.agentAdapter === "grokBot" ? "GrokBot" : source.agentAdapter ?? RABI_MESSAGE_UNKNOWN}`,
     source.agentType?.trim().toLowerCase() === "agent" ? undefined : optionalLine("角色", source.agentType),
     optionalLine("会话", source.sessionName) ?? `会话：${RABI_MESSAGE_UNKNOWN}`,
     optionalLine("会话 ID", source.sessionId) ?? `会话 ID：${RABI_MESSAGE_UNKNOWN}`,
@@ -130,10 +130,10 @@ type SystemSourceLocale = "zh-CN" | "en" | "ja";
 type SystemSourcePresentation = SystemSourceLocale | "legacy";
 
 const connectionEventLabels = {
-  "zh-CN": { eventType: "Agent 连接", eventName: "已连接的发送方" },
-  en: { eventType: "Agent connection", eventName: "Connected sender" },
-  ja: { eventType: "エージェント接続", eventName: "接続済みの送信元" }
-} satisfies Record<SystemSourceLocale, { eventType: string; eventName: string }>;
+  "zh-CN": "Agent 连接",
+  en: "Agent connection",
+  ja: "エージェント接続"
+} satisfies Record<SystemSourceLocale, string>;
 
 const connectionTransportLabels = new Map<string, Record<SystemSourceLocale, string>>([
   ["local", { "zh-CN": "本机", en: "Local device", ja: "このデバイス" }],
@@ -146,18 +146,21 @@ function systemSourceDisplay(source: RabiSystemMessageSource, presentation?: Sys
   if (source.eventType !== "agent_connection" || presentation === "legacy") return source;
   const hostLanguage = Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0];
   const locale = presentation ?? (hostLanguage === "en" || hostLanguage === "ja" ? hostLanguage : "zh-CN");
-  const labels = connectionEventLabels[locale];
   return {
-    eventType: labels.eventType,
-    eventName: source.eventName === "Connected sender" ? labels.eventName : source.eventName,
+    eventType: connectionEventLabels[locale],
+    eventName: source.eventName,
     actorType: source.actorType ? connectionTransportLabels.get(source.actorType)?.[locale] ?? source.actorType : undefined
   };
 }
 
 export function rabiMessageSourceLines(source: RabiMessageSource, sentAt?: string, systemSourcePresentation?: SystemSourcePresentation): string[] {
   const lines: Array<string | undefined> = [RABI_MESSAGE_SOURCE_HEADER];
+  const connectionOnly = source.type === "system" && source.eventType === "agent_connection"
+    && source.eventName === "Connected sender" && systemSourcePresentation !== "legacy";
   if ((source.type === "agent" || source.type === "agent_hook")) {
     lines.push(...agentSourceLines(source, source.type === "agent_hook" ? "AgentHook" : "Agent"));
+  } else if (connectionOnly) {
+    lines.push(...agentSourceLines({}, "Agent"));
   } else if (source.type === "bot") {
     lines.push(
       "消息源类型：Grok Bot",
@@ -201,7 +204,7 @@ export function rabiMessageSourceLines(source: RabiMessageSource, sentAt?: strin
     );
   }
   lines.push(...sourceContextLines(source));
-  lines.push(`${(source.type === "agent" || source.type === "agent_hook") ? "投递时间" : "消息包发送时间"}：${deliverySentAt(sentAt)}`);
+  lines.push(`${(connectionOnly || source.type === "agent" || source.type === "agent_hook") ? "投递时间" : "消息包发送时间"}：${deliverySentAt(sentAt)}`);
   return lines.filter((line): line is string => Boolean(line)).map((line, index) => index ? `- ${line}` : line);
 }
 

@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.135 - 2026-12-02
+
+- Agent deliveries use a common message header and fill the local sender session title, ID and workspace from the existing connection.
+
 ## 0.15.134 - 2026-12-02
 
 - WebGUI uses consistent body type, line height, block spacing, and list spacing for Agent, channel, and QQ messages, memories, plan attachments, role documents, and the user guide. Messages use 15 px type with 22.5 px line height. Standalone documents use 16 px type with 24 px line height.

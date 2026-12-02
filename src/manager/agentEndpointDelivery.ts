@@ -146,6 +146,24 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
         ...((request.instanceBinding?.ownerDeviceId || request.ledgerOwnerDeviceId) && context.peer ? { ownerDeviceId: context.peer.localDeviceId() } : {}),
         authorizationIncarnation: digest([managerInstanceId, agentId, provider, sessionId]) } };
   }
+  async function readLocalSourceDetails(provider: AgentAdapterType, sessionId: string) {
+    const timeout = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const lookup = { action: "read" as const, agentAdapter: provider, threadId: sessionId };
+      const summary = await Promise.race([
+        context.readLocal(provider, sessionId, { ...context.localOptions(lookup), requestSignal: timeout.signal }),
+        new Promise<undefined>(resolve => {
+          timer = setTimeout(() => { resolve(undefined); timeout.abort(); }, 1_000);
+        })
+      ]);
+      if (summary?.id === sessionId) return { threadName: summary.title, workspace: summary.cwd };
+    } catch {
+      // A missing title is display metadata and must not stop the send.
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   function remoteTargetParty(nodeId: string, agentId: string, sessionId: string, type: string, provider?: string): AgentRequestParty {
     const endpoint = remoteTargetEndpoint(nodeId, agentId, sessionId, provider);
     const catalog = context.registry.getInstanceAgent(nodeId, agentId);
@@ -217,7 +235,8 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
       } }, reconcile));
   }
   function options(remoteSource?: AgentThreadRemoteSource, requestAuthority?: () => void, deviceSource?: RabiLinkAgentPrincipal,
-    serviceSource?: AgentServiceSourcePrincipal, callerExecutionOptions?: EndpointDeliveryOptions["callerExecutionOptions"]): EndpointDeliveryOptions {
+    serviceSource?: AgentServiceSourcePrincipal, callerExecutionOptions?: EndpointDeliveryOptions["callerExecutionOptions"],
+    localSourceSession?: AgentThreadRequestOptions["localSourceSession"]): EndpointDeliveryOptions {
     if ((remoteSource || deviceSource || serviceSource) && !requestAuthority) throw new Error("Remote source requires original HTTP admission authority.");
     if ([remoteSource, deviceSource, serviceSource].filter(Boolean).length > 1) throw new Error("A request cannot assert two authenticated source owners.");
     const originalDeviceSource = deviceSource ? Object.freeze({ ...deviceSource }) : undefined;
@@ -226,6 +245,8 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
     let resolvedServiceTarget: AgentRequestEndpoint | undefined;
     requestAuthority?.();
     const originalRemoteSource = remoteSource ? Object.freeze({ ...remoteSource }) : undefined;
+    const localProvider = parseAgentAdapterType(localSourceSession?.provider);
+    const localSessionId = localSourceSession?.sessionId;
     const assertRequest = () => { requestAuthority?.(); };
     const withLedgerAddress = (source: AgentRequestParty, request: AgentThreadRequest): AgentRequestParty => {
       if (source.endpoint && context.peer && (request.instanceBinding?.ownerDeviceId || request.ledgerOwnerDeviceId || source.endpoint.ownerDeviceId)) {
@@ -284,7 +305,20 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
         }
         if (originalDeviceSource && (!provider || !sessionId)) return connection("rabilink", originalDeviceSource.sourceDeviceId);
         if (originalServiceSource && !sessionId) return connection("service", originalServiceSource.agentId, originalServiceSource.authorizationIncarnation);
-        if (!originalDeviceSource && !originalServiceSource && (!provider || !sessionId)) return connection("local", managerInstanceId);
+        if (!originalDeviceSource && !originalServiceSource && (!provider || !sessionId)) {
+          const party = connection("local", managerInstanceId);
+          if (request.messageSource && request.messageSource.type !== "agent" && request.messageSource.type !== "agent_hook") return party;
+          if (!localProvider || !localSessionId || localSessionId !== localSessionId.trim() || localSessionId.length > 4_096
+            || /[\0\r\n\u2028\u2029]/.test(localSessionId) || (sessionId && sessionId !== localSessionId)
+            || (provider && provider !== localProvider)) return party;
+
+          // Keep the original connection address for receipts and formal replies.
+          const details = metadata?.sessionName ? { threadName: metadata.sessionName, workspace: metadata.workspace }
+            : await readLocalSourceDetails(localProvider, localSessionId);
+          assertRequest();
+          if (!details && localSourceSession?.lookupRequired) return party;
+          return { ...party, agentAdapter: localProvider, threadId: localSessionId, ...details };
+        }
         const peerSource = await context.peer?.resolveSource(request, originalDeviceSource);
         assertRequest();
         if (peerSource) return peerSource;
@@ -295,9 +329,12 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
         assertRequest();
         if (service) return service;
         if (!provider || !sessionId) return connection("local", managerInstanceId);
+        const details = !metadata?.sessionName && provider === localProvider && sessionId === localSessionId
+          ? await readLocalSourceDetails(provider, sessionId) : undefined;
+        assertRequest();
         const agentId = "local:" + provider;
         return { agentAdapter: provider, agentType: sourceAgentType, threadId: sessionId,
-          threadName: metadata?.sessionName || sessionId, workspace: metadata?.workspace,
+          threadName: metadata?.sessionName || details?.threadName || sessionId, workspace: metadata?.workspace ?? details?.workspace,
           endpoint: { kind: "local", managerInstanceId, agentId, provider, sessionId,
             ...((request.instanceBinding?.ownerDeviceId || request.ledgerOwnerDeviceId) && context.peer ? { ownerDeviceId: context.peer.localDeviceId() } : {}),
             authorizationIncarnation: digest([managerInstanceId, agentId, provider, sessionId]) } };

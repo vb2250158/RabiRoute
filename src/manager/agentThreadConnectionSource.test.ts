@@ -34,8 +34,12 @@ async function connectionFixture(t: test.TestContext) {
   const factory = () => createAgentEndpointDelivery({
     store, registry: { localInstanceId: "manager" } as AgentEndpointDeliveryContext["registry"], authority,
     config: {} as AgentEndpointDeliveryContext["config"], receiptDirectory: path.join(directory, "receipts"),
-    readLocal: async () => { throw new Error("No source task owner lookup"); },
-    localOptions: () => { throw new Error("No source host options"); },
+    readLocal: async (provider, id) => {
+      assert.equal(provider, "codex");
+      if (id !== "origin-task") throw new Error("No source task metadata");
+      return { id, title: "Origin task title", cwd: "C:/Origin" };
+    },
+    localOptions: () => ({ allowedWorkspaces: [] }),
     service: {
       owns: endpoint => endpoint.provider === "astrbot", resolveSource: async () => undefined,
       resolveTarget: async () => party,
@@ -56,7 +60,7 @@ async function connectionFixture(t: test.TestContext) {
     messageProcessingBoard: { submitOutcome: () => { throw new Error("No handoff"); }, recordHandoffReturned: () => { throw new Error("No handoff"); } },
     applyManagedAgentThreadDefaults: request => request,
     agentThreadRequestOptions: (_request, extra) => ({ allowedWorkspaces: [], ...extra,
-      endpointDelivery: currentFactory.options(extra?.remoteSource, extra?.requestAuthority) }),
+      endpointDelivery: currentFactory.options(extra?.remoteSource, extra?.requestAuthority, undefined, undefined, undefined, extra?.localSourceSession) }),
     readEndpointDeliveryOptions: (source, guard) => currentFactory.options(source, guard),
     handleAgentThreadRequest: (request, options) => handleAgentThreadRequest(request, options), agentThreadRequestFailureData,
     setMessageProcessingPlanBaseline: () => {}, publishManagerEvent: () => {},
@@ -79,9 +83,9 @@ async function connectionFixture(t: test.TestContext) {
     assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
     fs.rmSync(directory, { recursive: true, force: true });
   });
-  const call = async (token: string | undefined, body?: AgentThreadRequest, lookup = "") => {
+  const call = async (token: string | undefined, body?: AgentThreadRequest, lookup = "", sourceHeaders: Record<string, string> = {}) => {
     const response = await nativeHttpTestFetch(base + (lookup || "/api/agent/threads"), {
-      method: body ? "POST" : "GET", headers: { "content-type": "application/json", ...(token ? { authorization: "Bearer " + token } : {}) },
+      method: body ? "POST" : "GET", headers: { "content-type": "application/json", ...sourceHeaders, ...(token ? { authorization: "Bearer " + token } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {})
     });
     return { status: response.status, body: await response.json() as any };
@@ -135,7 +139,48 @@ test("local source-free requests persist the actual Manager connection without a
   const id = result.body.delivery.deliveryId, row = (await f.store.readEndpointDelivery(id))!;
   assert.deepEqual(agentDeliverySourceForParty(row.preparation.source), { kind: "connection", managerInstanceId: "manager", transport: "local", id: "manager" });
   assert.equal(row.preparation.source.threadId, ""); assert.equal(row.preparation.source.agentAdapter, undefined);
+  assert.match(row.prompt, /- 类型：Agent｜处理端：未知\n- 会话：未知\n- 会话 ID：未知\n/);
   await f.restart(); assert.equal((await f.call(undefined, body)).body.delivery.deliveryId, id); assert.equal(f.sends(), 1);
+});
+
+test("local callers get the ordinary Agent header from their connection's session", async t => {
+  const f = await connectionFixture(t);
+  const body: AgentThreadRequest = { action: "send", agentAdapter: "astrbot", threadId: "target-task",
+    sourceThreadId: "origin-task", prompt: "Agent coordination", deliveryId: "auto-source" };
+  const headers = { "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "origin-task" };
+  const send = async (request: AgentThreadRequest, sourceHeaders: Record<string, string> = headers) => {
+    const response = await f.call(undefined, request, "", sourceHeaders);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return (await f.store.readEndpointDelivery(response.body.delivery.deliveryId))!;
+  };
+  const automatic = await send(body);
+  const explicit = await send({ ...body, deliveryId: "explicit-source", messageSource: {
+    type: "agent", agentAdapter: "codex", sessionName: "Origin task title", sessionId: "origin-task", workspace: "C:/Origin"
+  }});
+  const header = (prompt: string) => prompt.split("\n- 投递时间：")[0];
+  assert.equal(header(automatic.prompt), header(explicit.prompt));
+  assert.match(automatic.prompt, /- 类型：Agent｜处理端：codex\n- 会话：Origin task title\n- 会话 ID：origin-task\n- 工作目录：C:\/Origin\n/);
+  assert.equal(automatic.source.kind, "connection");
+  assert.equal(automatic.preparation.source.endpoint, undefined);
+  const idOnly = await send({ ...body, deliveryId: "only-source-id", sourceAgentType: "agent" }, {});
+  assert.equal(header(idOnly.prompt), header(explicit.prompt));
+  const implicitTitle = await send({ ...body, deliveryId: "auto-title", messageSource: {
+    type: "agent", agentAdapter: "codex", sessionName: "", sessionId: "origin-task"
+  }});
+  assert.equal(header(implicitTitle.prompt), header(explicit.prompt));
+
+  const unavailable = await send({ ...body, sourceThreadId: undefined, deliveryId: "missing-title" }, { ...headers, "x-rabiroute-session-id": "unavailable-task" });
+  assert.match(unavailable.prompt, /- 类型：Agent｜处理端：codex\n- 会话：未知\n- 会话 ID：unavailable-task\n/);
+
+  const original = await send({ ...body, deliveryId: "original-connection" }, { "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "different-task" });
+  assert.match(original.prompt, /- 会话 ID：未知\n/);
+  await f.restart();
+  const retry = await send({ ...body, deliveryId: "original-connection" });
+  assert.equal(retry.deliveryId, original.deliveryId);
+  assert.equal(retry.promptHash, original.promptHash);
+  const lookup = await f.call(undefined, undefined, "/api/agent/deliveries/caller/auto-source", headers);
+  assert.equal(lookup.body.data.deliveryId, automatic.deliveryId);
+  assert.equal(f.sends(), 6);
 });
 
 test("a sessionless required request records a delegate response in its original durable Manager record", async t => {

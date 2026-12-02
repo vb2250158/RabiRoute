@@ -148,9 +148,10 @@ export function createDeviceAgentOwner(options: DeviceAgentOwnerOptions) {
     if(delivery.target.kind!=='device' || delivery.target.provider!=='deviceAgent' || delivery.target.agentId!==agentId || delivery.target.instanceId!==options.ownerInstanceId
       || delivery.state!=='dispatching' || delivery.promptHash!==agentDeliveryPromptHash(delivery.prompt) || delivery.executionOptionsHash!==endpointExecutionOptionsHash(delivery.executionOptions)) throw failure('DEVICE_AGENT_PREPARED_INVALID',409);
     const source=delivery.preparation.source;
-    const envelope:RabiDeliveryEnvelope={deliveryId:delivery.deliveryId,messageSource:delivery.source.kind==='connection'
+    const envelope:RabiDeliveryEnvelope={deliveryId:delivery.deliveryId,messageSource:delivery.source.kind==='connection' && (!source.agentAdapter || !source.threadId)
       ? {type:'system',eventType:'agent_connection',eventName:'Connected sender',eventId:delivery.source.id.slice(0,300),actorType:delivery.source.transport,actorId:delivery.source.id.slice(0,300)}
-      : {type:'agent',agentAdapter:source.agentAdapter!,sessionId:source.threadId,sessionName:source.threadName || delivery.source.agentId},messageContent:delivery.prompt};
+      : {type:'agent',agentAdapter:source.agentAdapter!,sessionId:source.threadId,
+        sessionName:source.threadName || (delivery.source.kind==='connection' ? '未知' : delivery.source.agentId),workspace:source.workspace},messageContent:delivery.prompt};
     const prepared:PreparedTransport={generation:delivery.generation,source:delivery.source,target:delivery.target,promptHash:delivery.promptHash,executionOptionsHash:delivery.executionOptionsHash,
       ...(ledgerOwnerDeviceId ? {ledgerOwnerDeviceId:id(ledgerOwnerDeviceId)} : {})};
     return enqueueRecord(scope,agentId,envelope,delivery.prompt,hash([agentId,prepared]),async()=>assertAuthority(),prepared,assertAuthority,onWrite);

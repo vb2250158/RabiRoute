@@ -2948,6 +2948,8 @@ New deliveries use `[回传参数]` with a complete JSON request. The request st
 
 For thread bridge calls, the SDK and ingress record existing session context automatically. Source provider, session ID, name, workspace and role labels describe attribution; they do not require session registration, owner lookup or duplicate source-field matching. Without session metadata, record the real node or local connection without inventing a task. `sourceAgentType` is an optional descriptive label, defaulting to `agent`. `responsePolicy` defaults to `none`; explicit values are `required` or `none`. For `required`, supply `responseInstruction`; Manager stores the original request and provides formal reply parameters. Actual targets, content and original delivery IDs follow their execution and ledger contracts.
 
+When a local Agent supplies `x-rabiroute-agent-type` and `x-rabiroute-session-id` on its existing connection, the thread bridge can fill the standard Agent message header and look up the title and workspace by that session ID. A local request with just `sourceThreadId` can use the title and workspace when the host resolves that exact session. Unavailable fields show as unknown. This fills display metadata while the delivery ledger determines the original ID, receipt, and reply address.
+
 
 
 Creation and sending record existing attribution without another source-owner request, source-ID shape check or display-name replacement. Plan and platform metadata retain their own display formats. Source lookup availability does not grant permission.

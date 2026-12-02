@@ -1055,7 +1055,7 @@ async function handleAgentThreadRequest(request: AgentThreadRequest, options: Ag
   }
   if (request.action === "create" && request.prompt != null && request.prompt !== "" && request.agentAdapter === "codex" && request.instanceBinding && !("ownerDeviceId" in request.instanceBinding && request.instanceBinding.ownerDeviceId) && instanceThreadTransport && !instanceThreadTransport.instances().some(item => item.local && item.instanceId === request.instanceBinding!.instanceId)) {
     if (!agentEndpointDelivery) throw new Error("Manager endpoint delivery authority is unavailable.");
-    const endpoint = agentEndpointDelivery.options(options.remoteSource, options.requestAuthority, trustedDeviceSource, trustedServiceSource, options.callerExecutionOptions);
+    const endpoint = agentEndpointDelivery.options(options.remoteSource, options.requestAuthority, trustedDeviceSource, trustedServiceSource, options.callerExecutionOptions, options.localSourceSession);
     const transport = instanceThreadTransport;
     const manageCreation = async (binding: NonNullable<AgentThreadRequest["instanceBinding"]>, params: Record<string, unknown>): Promise<CallerCreationMetadataStatus> => {
       options.requestAuthority?.();
@@ -1075,7 +1075,7 @@ async function handleAgentThreadRequest(request: AgentThreadRequest, options: Ag
   if (request.action === "send" || request.action === "reconcile_delivery") {
     if (!agentEndpointDelivery) throw new Error("Manager endpoint delivery authority is unavailable.");
     return handleLocalAgentThreadRequest(request, { ...options,
-      endpointDelivery: agentEndpointDelivery.options(options.remoteSource, options.requestAuthority, trustedDeviceSource, trustedServiceSource, options.callerExecutionOptions),
+      endpointDelivery: agentEndpointDelivery.options(options.remoteSource, options.requestAuthority, trustedDeviceSource, trustedServiceSource, options.callerExecutionOptions, options.localSourceSession),
       // Return coordinates reuse ingress attribution without another source-owner lookup.
       ...(options.remoteSource ? { remoteEndpoint: agentEndpointDelivery.remoteEndpoint } : {}) });
   }

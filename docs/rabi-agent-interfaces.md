@@ -3340,6 +3340,8 @@ RabiRoute 渲染后的正文固定从以下两段开始，相关上下文和回�
 
 Agent 调用线程桥时，已有会话上下文由 SDK 和入口自动记录。来源的类型、会话 ID、名称、目录和角色标签用于归属，不要求另外登记、查询 owner 或重复匹配来源字段。没有会话信息时直接记录真实节点或本机连接，不虚构 task/session。`sourceAgentType` 是可选描述标签，缺省为 `agent`。`responsePolicy` 缺省为 `none`，显式值为 `required` 或 `none`；选择 `required` 时填写 `responseInstruction`，Manager 保存原请求并提供正式回传参数。实际目标、正文和原投递 ID 由对应执行与账本合同处理。
 
+本机 Agent 通过现有连接提供 `x-rabiroute-agent-type` 和 `x-rabiroute-session-id` 时，线程桥可用它们补全普通 Agent 消息头，并按该会话 ID 尝试读取标题和目录。本机请求只提供 `sourceThreadId` 时，宿主精确查到该会话也可补全。查不到的字段显示「未知」。自动补全用于展示，原投递编号、回执和回传地址由投递账本决定。
+
 
 
 带正文的 `create` 与 `send` 都直接使用已有连接和来源描述，不读取来源 owner 来审批发送或强制覆盖名称。Bot 的来源会话 ID 可以采用其原生形式；消息端来源仍使用其渠道字段。计划事件按计划信息展示，计划任务回传时记录已有 `sourceAgent`，不把它作为来源资格。

@@ -14,6 +14,7 @@ import type { ManagerOperationalEvent, ManagerOperationalLog } from "@rabiroute/
 import type { EndpointDeliveryOptions } from "@rabiroute/host-api/agentRequests/endpointDelivery";
 import { assertTrustedLanAgentPrincipal } from "@rabiroute/host-api/manager/lanAgentRequestAccess";
 import { hasAuthenticatedConnectionRequest } from "@rabiroute/host-api/manager/connectionRequestAccess";
+import { isLoopbackRemoteAddress } from "@rabiroute/host-api/manager/webguiLanAccess";
 import type { RabiLinkAgentPrincipal } from "@rabiroute/host-api/manager/rabiLinkAgentDevices";
 import { sourceScopedAgentDeliveryId } from "@rabiroute/host-api/agentRequests/endpointDelivery";
 import { agentDeliverySourceForParty } from "@rabiroute/host-api/agentRequests/endpoint";
@@ -72,7 +73,8 @@ async function handleAgentThreadBody(
   requestAuthority?: () => void,
   trustedDeviceSource?: RabiLinkAgentPrincipal,
   requestSignal?: AbortSignal,
-  directWebChat = false
+  directWebChat = false,
+  localSourceSession?: AgentThreadRequestOptions["localSourceSession"]
 ): Promise<AgentThreadControlResult> {
   // Capture only caller-selected execution fields before Route defaults are applied.
   // The request body cannot supply this internal snapshot itself.
@@ -86,7 +88,7 @@ async function handleAgentThreadBody(
     const result = await context.handleAgentThreadRequest(
       managedBody,
       context.agentThreadRequestOptions(managedBody, {
-        remoteSource, requestAuthority, callerExecutionOptions,
+        remoteSource, requestAuthority, callerExecutionOptions, localSourceSession,
         ...(body.action === "read" && body.history ? { requestSignal } : {}),
         agentRequests: context.agentRequests,
         onMessageProcessingHandoff: (event) => {
@@ -182,6 +184,8 @@ export function createAgentThreadControlOwner(context: AgentThreadControlRoutesC
       const remote = context.getTrustedRemoteSource?.(request), device = context.getTrustedDeviceSource?.(request);
       const connectionSource = remote ? Object.freeze({ ...remote }) : undefined;
       const devicePrincipal = device ? Object.freeze({ ...device }) : undefined;
+      const provider = request.headers["x-rabiroute-agent-type"], sessionId = request.headers["x-rabiroute-session-id"];
+      const local = !connectionSource && !devicePrincipal && isLoopbackRemoteAddress(request.socket.remoteAddress);
       const fence = () => {
         context.assertCurrent?.(); signal?.throwIfAborted();
         assertTrustedLanAgentPrincipal(request); hasAuthenticatedConnectionRequest(request);
@@ -245,6 +249,14 @@ export function createAgentThreadControlOwner(context: AgentThreadControlRoutesC
         },
         async execute(body: AgentThreadRequest, directWebChat = false): Promise<AgentThreadControlResult> {
           const sourceEvent = body.action === "send" || (body.action === "create" && Boolean(body.prompt));
+          let localSource: AgentThreadRequestOptions["localSourceSession"];
+          if (local && sourceEvent && !directWebChat) {
+            if (typeof provider === "string" && typeof sessionId === "string") localSource = { provider, sessionId };
+            else if (typeof body.sourceThreadId === "string") localSource = {
+              provider: typeof body.sourceAgentType === "string" && body.sourceAgentType !== "agent" ? body.sourceAgentType : "codex",
+              sessionId: body.sourceThreadId, lookupRequired: true
+            };
+          }
           const deviceSource = devicePrincipal?.deviceOwner ? devicePrincipal : undefined;
           const declaredSource = body.messageSource?.type === "agent" || body.messageSource?.type === "agent_hook"
             ? body.messageSource : body.messageSource?.type === "plan" ? body.messageSource.sourceAgent : undefined;
@@ -263,7 +275,8 @@ export function createAgentThreadControlOwner(context: AgentThreadControlRoutesC
             fence();
             const forwarded = await context.forwardPeerReply?.(invocationBody, fence);
             if (forwarded) return { status: forwarded.statusCode, body: forwarded.data };
-            const result = await handleAgentThreadBody(invocationBody, context, remoteSource, fence, deviceSource, signal, directWebChat);
+            const result = await handleAgentThreadBody(invocationBody, context, remoteSource, fence, deviceSource, signal, directWebChat,
+              localSource);
             try { fence(); }
             catch (error) {
               if (body.action !== "list" && body.action !== "read" && error && typeof error === "object") Object.assign(error, { uncertain: true });

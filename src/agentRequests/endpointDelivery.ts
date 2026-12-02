@@ -2,7 +2,7 @@ import type { NativeOwnerDeliveryEvidence } from "./nativeOwnerDelivery.js";
 import { createHash, randomUUID } from "node:crypto";
 import { endpointExecutionOptionsHash, normalizeEndpointExecutionOptions, type EndpointExecutionOptions } from "./executionOptions.js";
 import type { AgentThreadRequest, AgentThreadRequestResult } from "../agentThreads.js";
-import { renderRabiDelivery, normalizeRabiMessageSource, type RabiMessageSource } from "../shared/rabiMessage.js";
+import { RABI_MESSAGE_UNKNOWN, renderRabiDelivery, normalizeRabiMessageSource, type RabiMessageSource } from "../shared/rabiMessage.js";
 import { renderAgentReplyParameters } from "./replyParameters.js";
 import { renderAgentResponseContent } from "./responseContent.js";
 import { agentDeliveryPromptHash, type AgentRequestStore, type AgentRequestParty, type AgentCommunicationPreparation } from "./store.js";
@@ -223,6 +223,10 @@ function resolvedMessageSource(request: AgentThreadRequest, source: AgentRequest
     return { type: 'message_adapter' as const, messageAdapter: WEB_CHAT_ADAPTER, conversationType: 'agent_session',
       conversationId, messageId: request.deliveryId!, senderName: 'WebChat 用户' };
   }
+  if (source.connection && deliveryId && source.agentAdapter && source.threadId) return {
+    ...resolvedSourceMetadata(source), type: "agent",
+    sessionName: sourceDescription(source.threadName, 500) ?? RABI_MESSAGE_UNKNOWN
+  };
   if (source.connection) return { type: "system" as const, eventType: "agent_connection", eventName: "Connected sender",
     eventId: deliveryId ?? source.connection.id.slice(0, 300), actorType: source.connection.transport,
     actorId: source.connection.id.slice(0, 300), actorName: sourceDescription(source.threadName, 500) };
