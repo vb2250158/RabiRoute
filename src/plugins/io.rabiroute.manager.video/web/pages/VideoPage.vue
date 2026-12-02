@@ -757,13 +757,16 @@ async function action(operation: () => Promise<unknown>) {
   catch (failure) { if (!disposed && !(failure instanceof MediaServiceChangedError)) error.value = failure instanceof Error ? failure.message : "请求失败。"; }
   finally { busy.value = false; }
 }
-async function pngBase64FromBitmap(bitmap: ImageBitmap) {
+async function pngBlobFromBitmap(bitmap: ImageBitmap) {
   const canvas = document.createElement("canvas");
   canvas.width = bitmap.width; canvas.height = bitmap.height;
   const context = canvas.getContext("2d");
   if (!context) throw new Error("无法编码图片。");
   context.drawImage(bitmap, 0, 0);
-  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("无法编码 PNG。")), "image/png"));
+  return new Promise<Blob>((resolve, reject) => canvas.toBlob(value => value ? resolve(value) : reject(new Error("无法编码 PNG。")), "image/png"));
+}
+async function pngBase64FromBitmap(bitmap: ImageBitmap) {
+  const blob = await pngBlobFromBitmap(bitmap);
   const buffer = new Uint8Array(await blob.arrayBuffer());
   let encoded = "";
   for (let i = 0; i < buffer.length; i += 0x8000) encoded += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
@@ -1068,7 +1071,12 @@ async function attachFiles(files: File[]) {
     } else {
       const kind = file.type.split("/")[0];
       if (kind!=="image" && kind!=="audio" && kind!=="video") throw new Error("请选择图片、视频、音频或文本。");
-      const response=await fetch("/api/video/assets?kind="+kind,{method:"POST",headers:{"content-type":"application/octet-stream"},body:file});
+      let body: Blob = file;
+      if (kind === "image" && file.type !== "image/png") {
+        const bitmap = await createImageBitmap(file);
+        try { body = await pngBlobFromBitmap(bitmap); } finally { bitmap.close(); }
+      }
+      const response=await fetch("/api/video/assets?kind="+kind,{method:"POST",headers:{"content-type":"application/octet-stream"},body});
       if (!response.ok) throw new Error("附件上传失败："+response.status);
       const record = await response.json() as Asset;
       if (!record.id) throw new Error("附件未取得素材编号。");

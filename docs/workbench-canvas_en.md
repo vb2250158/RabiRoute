@@ -44,6 +44,8 @@ Copying a canvas folder includes its definition and private materials. Copy/regi
 | Human check | Pause for review | Set the review instructions. Record who confirmed the result and on what evidence. |
 | Sub-canvas | Reuse another workflow in the project | Select a canvas, pass parameters and configure whether to wait for completion. |
 
+Text nodes can use local Codex CLI, WorkBuddy CLI, or a registered API model. CLI generation uses the prompt, node parameters, linked text, and text or image attachments. The answer becomes the current node’s text. For audio and video, choose an API model that supports that input.
+
 Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing asset steps keep their file paths and output contracts. Existing generation steps retain their job records.
 
 ## Editing and execution

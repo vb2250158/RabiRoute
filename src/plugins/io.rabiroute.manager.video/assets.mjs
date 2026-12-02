@@ -1,5 +1,20 @@
 import { checkedFs } from "./requestAccess.mjs";
 import path from "node:path";
+import { createRequire } from "node:module";
+
+const packageRoot = process.env.RABIROUTE_PACKAGE_ROOT;
+const requireRuntime = createRequire(packageRoot && path.isAbsolute(packageRoot) ? path.join(packageRoot,"package.json") : import.meta.url);
+
+async function inspectPng(file, fs) {
+  const bytes = await fs.readFile(file);
+  if (bytes.length < 33 || !bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])) ||
+      bytes.readUInt32BE(8) !== 13 || bytes.toString("ascii",12,16) !== "IHDR") throw Error("Invalid PNG header");
+  const width = bytes.readUInt32BE(16), height = bytes.readUInt32BE(20);
+  if (!width || !height || width > 4096 || height > 4096) throw Error("Invalid PNG dimensions");
+  const { PNG } = requireRuntime("pngjs");
+  await new Promise((resolve,reject) => new PNG().parse(bytes, error => error ? reject(error) : resolve()));
+  return {width,height};
+}
 import { randomUUID } from "node:crypto";
 import { VideoError } from "./service.mjs";
 import { safeTarget } from "./models.mjs";
@@ -25,7 +40,8 @@ export class VideoAssets {
     this.pending = true;
     let uploadedFile;
     try {
-      if (!inspect && this.runtime.installed && !await this.runtime.installed(access)) throw new VideoError("请先在模型管理中安装视频运行环境，再上传参考素材。", 409);
+      const nativePng = !inspect && kind === "image" && this.runtime.installed && !await this.runtime.installed(access);
+      if (!inspect && kind !== "image" && this.runtime.installed && !await this.runtime.installed(access)) throw new VideoError("请先在模型管理中安装视频运行环境，再上传参考素材。", 409);
       await fs.mkdir(this.root, { recursive: true });
       const id = randomUUID(), file = await safeTarget(this.root, `${id}.${type.extension}`, access);
       uploadedFile = file;
@@ -36,7 +52,7 @@ export class VideoAssets {
       access?.assert();
       if (!size || this.closed) throw new VideoError("素材上传未完成。");
       let metadata;
-      try { metadata = inspect ? await inspect(kind, file, access) : await this.runtime.inspectAsset(id, kind, access); }
+      try { metadata = nativePng ? await inspectPng(file,fs) : inspect ? await inspect(kind, file, access) : await this.runtime.inspectAsset(id, kind, access); }
       catch (error) { access?.assert(); if (inspect && error instanceof VideoError) throw error; throw new VideoError("素材无法解码或超出限制，请检查格式、尺寸、帧率和时长。", 422); }
       if (this.closed) throw new VideoError("素材服务正在关闭。", 503);
       const record = { id, kind, size, ...metadata };

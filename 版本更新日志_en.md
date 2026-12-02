@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench io.rabiroute.manager.video 0.2.83 lets text nodes use Codex CLI or WorkBuddy CLI with node parameters, text and image attachments, and saves the final answer into the node. Static image uploads support standalone validation.
+
 - Core Manager io.rabiroute.manager.core 0.1.69 remembers the browser video frame rate per computer and defaults to 60 FPS. The remote desktop toolbar shows actual and target FPS, the media connection, and its network round-trip time. Screenshot mode reports frame request latency.
 - Rabi Agent 0.4.29 adds Desktop Duplication capture with Media Foundation hardware encoding on compatible Windows devices. It limits H.264 bitrate spikes, paces outgoing RTP packets, bounds the number of queued video bytes and resumes from a complete keyframe after loss.
 

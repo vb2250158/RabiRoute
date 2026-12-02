@@ -416,9 +416,11 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
         catch { throw new Error("工作区配置的 WorkBuddy 面板授权不可用。"); }
       }
       const argv = [...command.prefix];
+      const textOnly = options.textOnly === true && !options.allowShell;
       if (selection.provider === "codex") {
-        argv.push("exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "workspace-write", "--cd", cwd);
-        if (output && output !== cwd) argv.push("--add-dir", output);
+        argv.push("exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", textOnly ? "read-only" : "workspace-write", "--cd", cwd);
+        if (textOnly) argv.push("--disable", "shell_tool", "--disable", "plugins", "--disable", "hooks", "-c", "project_doc_max_bytes=0");
+        if (!textOnly && output && output !== cwd) argv.push("--add-dir", output);
         if (model) argv.push("--model", model);
         // A workflow node never uses MCP servers. The user's config can list ones that
         // need credentials this process cannot provide, and every failed handshake
@@ -429,18 +431,19 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
         // reached, codex falls back to HTTPS and then treats the dropped stream as the
         // end of the turn, exiting before the answer lands. Plain HTTPS is reliable
         // here, so the workflow turns the preference off for its own run.
-        for (const provider of ["custom", "cc-switch-official"]) {
+        for (const provider of textOnly ? [] : ["custom", "cc-switch-official"]) {
           argv.push("-c", `model_providers.${provider}.supports_websockets=false`);
         }
         argv.push("-");
       } else {
-        const tools = "Read,Write,Edit,Glob,Grep,WebFetch,WebSearch" + (options.allowShell === true ? ",Bash" : "");
+        const tools = textOnly ? "" : "Read,Write,Edit,Glob,Grep,WebFetch,WebSearch" + (options.allowShell === true ? ",Bash" : "");
         argv.push("-p", "--output-format", "stream-json", "--port", "0", "--no-session-persistence",
-          "--permission-mode", options.allowShell === true ? "dontAsk" : "acceptEdits", "--allowedTools", tools, "--tools", tools);
-        if (output && output !== cwd) argv.push("--add-dir", output);
+          "--permission-mode", textOnly || options.allowShell === true ? "dontAsk" : "acceptEdits", "--allowedTools", tools, "--tools", tools);
+        if (textOnly) argv.push("--verbose", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"disableAllHooks":true,"enabledPlugins":{}}');
+        if (!textOnly && output && output !== cwd) argv.push("--add-dir", output);
         if (model) argv.push("--model", model);
       }
-      return { executable: command.executable, argv, cwd, env };
+      return { executable: command.executable, argv, cwd, env, textOnly };
     },
   };
 }

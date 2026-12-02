@@ -101,7 +101,7 @@ export class WorkbenchRuns {
   approvalState() { return Object.hasOwn(this.projects.definition?.nodeStates ?? {}, "waiting_approval") ? "waiting_approval" : "waiting_human"; }
   resolveCli(node, binding) {
     const profile = binding.workbuddyCli;
-    return this.cli.resolve(node.config.cli,binding.roots.project || binding.roots.runtime,binding.roots.output,{
+    return this.cli.resolve(node.config.cli,binding.roots.project || binding.roots.runtime || path.join(this.root,"text-cli"),binding.roots.output,{
       legacyPanelAuth: profile?.useLegacyPanelAuth === true,
       legacyTools: binding.roots.legacyTools,
       allowShell: Array.isArray(profile?.shellNodeIds) && profile.shellNodeIds.includes(node.id),
@@ -240,9 +240,12 @@ export class WorkbenchRuns {
       scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? []);
       // Self-contained selections use the canvas itself; executable tools and external
       // file roots still come exclusively from a configured workspace binding.
-      const canvasOnly = scoped && !canvas.workspaceBindingKey && snapshot.graph.nodes.filter(node => selected.has(node.id)).every(node =>
-        ["human","agent","generate"].includes(node.kind) && !node.config.cli && !node.config.agentBindingKey &&
+      const selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
+      const canvasOnly = (scoped || selectedNodes.every(node => node.kind === "agent" && node.config.textOutput === true)) && !canvas.workspaceBindingKey && selectedNodes.every(node =>
+        ["human","agent","generate"].includes(node.kind) && (!node.config.cli || node.config.textOutput === true) && !node.config.contextProjection && !node.config.agentBindingKey &&
         !node.config.briefRef && !node.config.checkParameterSink && !node.inputs?.length && !node.requirements?.length);
+      if (canvasOnly && selectedNodes.some(node => node.config.cli) && !(access?.modelServicesAllowed || inheritedModelAccess))
+        throw new VideoError("当前请求没有调用本机 CLI 生成文本的权限。",403);
       const binding = canvasOnly ? {roots:{}} : await this.bindings({ ...canvas, variables: runVariables });
       binding.roots={...binding.roots,canvas:this.projects.canvasDirectory(projectId,canvasId)};
 
@@ -291,7 +294,7 @@ export class WorkbenchRuns {
           for (const link of contentLinks.filter(link=>link.to===node.id)) {
             const media = value?.items.find(item=>item.id===link.from);
             if (!media || media.kind === "text") continue;
-            if (!node.config.apiModelId) throw new VideoError("媒体附件需要选择支持该类型的语言模型服务。",409);
+            if (!node.config.apiModelId && !(node.config.textOutput && node.config.cli && media.kind === "image")) throw new VideoError("所选执行端不支持此媒体附件。",409);
             if (media.kind === "audio" && !media.asset?.id) {
               const draft = value?.audio?.find(row => Array.isArray(row) && row[0] === media.id)?.[1]?.__rabiAudio;
               const prefix = typeof draft === "string" && /^data:audio\/(?:x-)?wav(?:e)?;base64,/i.exec(draft);
@@ -327,7 +330,7 @@ export class WorkbenchRuns {
           inputErrors[node.id] = error.message;
         }
       }
-      if (agents.some(node => !node.config.apiModelId && node.config.attachments?.some(file => file.kind !== "text"))) {
+      if (agents.some(node => !node.config.apiModelId && node.config.attachments?.some(file => file.kind !== "text" && !(node.config.textOutput && node.config.cli && file.kind === "image")))) {
         throw new VideoError("请为媒体附件选择支持该类型的语言模型服务。", 409);
       }
       const apiModelRevisions = Object.create(null);
@@ -747,6 +750,20 @@ export class WorkbenchRuns {
       await new Promise(resolve => setTimeout(resolve, 2000));
     }
   }
+  async attachmentFile(file) {
+    let location, record;
+    if (file.jobId && !file.assetId) {
+      const job = this.media.jobs.get(file.jobId);
+      if (!job || job.status !== "succeeded" || this.media.view(job).mediaKind !== file.kind) throw new Error("上游媒体任务没有可用结果。");
+      location = await this.media.outputPath(job);
+      record = {kind:file.kind, size:(await fs.stat(location)).size};
+    } else {
+      const asset = await this.media.assets.file(file.assetId);
+      record = asset.record; location = asset.file;
+    }
+    if (record.kind !== file.kind) throw new Error("附件类型与已保存素材不一致。");
+    return { location, record };
+  }
   async apiModelText(run, node, attempt) {
     if (!run.modelServicesAllowed || !this.modelServices) throw new Error("模型服务暂不可用。");
     if (run.cancelRequested || this.closing) return;
@@ -764,17 +781,7 @@ export class WorkbenchRuns {
         parts.push({type:"input_audio",input_audio:{data:file.draftAudio,format:"wav"}});
         continue;
       }
-      let location, record;
-      if (file.jobId && !file.assetId) {
-        const job = this.media.jobs.get(file.jobId);
-        if (!job || job.status !== "succeeded" || this.media.view(job).mediaKind !== file.kind) throw new Error("上游媒体任务没有可用结果。");
-        location = await this.media.outputPath(job);
-        record = {kind:file.kind, size:(await fs.stat(location)).size};
-      } else {
-        const asset = await this.media.assets.file(file.assetId);
-        record = asset.record; location = asset.file;
-      }
-      if (record.kind !== file.kind) throw new Error("附件类型与已保存素材不一致。");
+      const {location,record} = await this.attachmentFile(file);
       bytes += record.size;
       if (bytes > 64 * 1024 ** 2) throw new Error("媒体附件总大小超过 64 MB。");
       const data = (await fs.readFile(location)).toString("base64");
@@ -802,22 +809,40 @@ export class WorkbenchRuns {
   async cliAgent(run,node,attempt) {
     await this.applyCheckParameters(run,node,attempt);
     const { roots } = run.binding, selection = node.config.cli;
-    const cwd = roots.project || roots.runtime;
+    const cwd = roots.project || roots.runtime || path.join(this.root,"text-cli");
+    if (!roots.runtime) await fs.mkdir(cwd,{recursive:true});
     await this.runtime.validateWorkbenchRuntimeRoot?.(cwd);
     const execution = await this.resolveCli(node,run.binding);
     const brief = await this.agentBrief(run,node,attempt);
     if (run.cancelRequested || this.closing) return;
-    await fs.mkdir(roots.output,{recursive:true});
+    if (roots.output) await fs.mkdir(roots.output,{recursive:true});
     let completed = false, response, authenticationRequired = false;
     // Record what the driver actually receives. A CLI that exits early leaves almost no
     // trace of why, and the argv/env are the only inputs the workflow itself controls.
     await this.log(run, { attemptId: attempt.id, stream: "status", kind: "cli",
       text: `CLI ${selection.provider}/${selection.model || "默认"} argv=${JSON.stringify(execution.argv.filter(a => !a.startsWith("-c")))} cwd=${execution.cwd} env=${Object.keys(execution.env).sort().join(",")}` }).catch(() => {});
+    let prompt = brief + (execution.textOnly
+      ? '\n\n按任务书生成文字。最终回答直接返回当前节点的正文，最多 24,000 字符。'
+      : '\n\n只执行本节点，在声明的目录保存产物。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason。把实际检查过的核验产物相对路径放入 reviewedPaths 数组，文件摘要由工作台读取。只有这次确实写出的同内容文件才能回报 writes:[{root,path,sha256,attemptId}]。' + (node.config.textOutput === true ? ' 将生成的文字放在 text 字段，最多 24,000 字符。' : ''));
+    const argv = [...execution.argv];
+    const images = (node.config.attachments ?? []).filter(file => file.kind === "image");
+    if (images.length) {
+      let bytes = 0;
+      const content = [{type:"text",text:prompt}];
+      for (const file of images) {
+        const {location,record} = await this.attachmentFile(file);
+        bytes += record.size;
+        if (bytes > 64 * 1024 ** 2) throw new Error("媒体附件总大小超过 64 MB。");
+        if (selection.provider === "codex") argv.splice(argv.length-1,0,"--image",location);
+        else content.push({type:"image",source:{type:"base64",media_type:"image/png",data:(await fs.readFile(location)).toString("base64")}});
+      }
+      if (selection.provider === "workbuddy") {
+        argv.push("--input-format","stream-json");
+        prompt = JSON.stringify({type:"user",message:{role:"user",content}}) + "\n";
+      }
+    }
     const receipt = await this.command(run,node,attempt,{
-      ...execution,
-      prompt: brief + (execution.textOnly
-        ? '\n\n按任务书生成文字。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason、text，text 最多 24,000 字符。'
-        : '\n\n只执行本节点，在声明的目录保存产物。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason。把实际检查过的核验产物相对路径放入 reviewedPaths 数组，文件摘要由工作台读取。只有这次确实写出的同内容文件才能回报 writes:[{root,path,sha256,attemptId}]。' + (node.config.textOutput === true ? ' 将生成的文字放在 text 字段，最多 24,000 字符。' : '')),
+      ...execution, argv, prompt,
       onLine(line) {
         const event = readCliEvent(selection.provider,line);
         if (typeof event?.text === "string") response = event.text;
@@ -831,6 +856,10 @@ export class WorkbenchRuns {
     if (run.cancelRequested || this.closing) return;
     if (authenticationRequired) throw new Error("WorkBuddy CLI 需要登录或补齐当前工作区的授权。");
     if (!completed || !response) throw new Error("CLI 没有返回完成回执。");
+    if (execution.textOnly) {
+      if (!response.trim() || response.length > 24000) throw new Error("CLI 没有返回有效的生成文本。");
+      return { ...receipt, provider: selection.provider, outputText: response };
+    }
     const json = response.trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i,"$1");
     let result;
     try { result = JSON.parse(json); } catch { throw new Error("CLI 没有返回结构化任务结果。"); }

@@ -3,7 +3,8 @@ import { previewAccessDenied, readPreview, writePreview } from "../../../../../r
 import { loadWorkbenchDefinition } from "./workbenchDefinition";
 import WorkbenchAgentPicker from "./WorkbenchAgentPicker.vue";
 import WorkbenchAgentChat from "./WorkbenchAgentChat.vue";
-import { readWorkbenchChatModels, agentSelectionFromConfig, applyAgentSelection } from "./workbenchAgentCatalog";
+import { readLocalCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { type WorkbenchAgentSelection, readWorkbenchChatModels, agentSelectionFromConfig, applyAgentSelection } from "./workbenchAgentCatalog";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import WorkbenchRunPanel from "./WorkbenchRunPanel.vue";
@@ -86,17 +87,37 @@ const activeEdge=computed(()=>value.value?.graph.edges.find(edge=>edge.id===sele
  */
 const BINDING_FIELD = /^(agentBindingKey|target\.|source\.|independentFromNodeId|briefRef\.)/;
 const selectableCapabilities = computed(() => Object.fromEntries(Object.entries(definition.value?.capabilities ?? {}).filter(([kind]) => kind !== "asset" && kind !== "generate")));
-const languageServices = ref<Awaited<ReturnType<typeof readWorkbenchChatModels>>>([]);
+type TextModelOption = { key: string; label: string; selection: WorkbenchAgentSelection };
+const languageServices = ref<TextModelOption[]>([]);
 const serviceError = ref("");
+const selectedTextModel = computed(() => {
+  const config = activeNode.value?.config;
+  if (config?.cli) return `cli:${config.cli.provider}:${config.cli.model ?? ""}`;
+  return config?.apiModelId ? `api:${config.apiModelId}` : undefined;
+});
 watch(() => activeNode.value?.config.textOutput === true, async (enabled, _, cleanup) => {
   if (!enabled) return;
   const controller = new AbortController();
   cleanup(() => controller.abort());
-  try { languageServices.value = await readWorkbenchChatModels(controller.signal); serviceError.value = ""; }
-  catch { if (!controller.signal.aborted) serviceError.value = "暂时无法读取语言模型服务。"; }
+  const [api, cli] = await Promise.allSettled([readWorkbenchChatModels(controller.signal), readLocalCliProviders()]);
+  if (controller.signal.aborted) return;
+  const options: TextModelOption[] = [];
+  if (api.status === "fulfilled") for (const row of api.value) {
+    options.push({key: `api:${row.provider}`, label: `API · ${row.label}`, selection: {kind: "model-service", id: row.provider}});
+  }
+  if (cli.status === "fulfilled") for (const provider of cli.value) {
+    if (!provider.ready || !["codex", "workbuddy"].includes(provider.id)) continue;
+    for (const model of [{id: "", label: "默认模型"}, ...provider.models]) {
+      options.push({key: `cli:${provider.id}:${model.id}`, label: `${provider.label} · ${model.label}`,
+        selection: {kind: "cli", provider: provider.id, ...(model.id ? {model: model.id} : {})}});
+    }
+  }
+  languageServices.value = options;
+  serviceError.value = [api.status === "rejected" && "无法读取 API 模型。", cli.status === "rejected" && "无法读取本机 CLI。"].filter(Boolean).join(" ");
 }, { immediate: true });
-function chooseLanguageService(id: string) {
-  if (parsedNode.value && id) updateConfig(applyAgentSelection(parsedNode.value.config, { kind: "model-service", id }));
+function chooseLanguageService(key: string) {
+  const selection = languageServices.value.find(row => row.key === key)?.selection;
+  if (parsedNode.value && selection) updateConfig(applyAgentSelection(parsedNode.value.config, selection));
 }
 const mainFieldPaths = computed(() => {
   switch (activeNode.value?.kind) {
@@ -495,8 +516,8 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
 
           <div class="node-parameter-toolbar">
             <template v-if="parsedNode && activeNode.kind === 'agent'">
-                <v-autocomplete v-if="parsedNode.config.textOutput === true" :model-value="parsedNode.config.apiModelId" :items="languageServices"
-                  item-title="label" item-value="provider" aria-label="语言模型服务" placeholder="选择模型服务" density="compact" variant="plain" hide-details @update:model-value="chooseLanguageService"/>
+                <v-autocomplete v-if="parsedNode.config.textOutput === true" :model-value="selectedTextModel" :items="languageServices"
+                  item-title="label" item-value="key" aria-label="文本生成模型" placeholder="选择 CLI 或 API 模型" density="compact" variant="plain" hide-details @update:model-value="chooseLanguageService"/>
                 <button v-else type="button" class="settings-trigger agent-trigger" :aria-expanded="agentExpanded" :aria-controls="`agent-${activeNode.id}`" @click="agentExpanded = !agentExpanded">
                   <v-icon icon="mdi-robot-outline" size="16" /><span>{{ agentButtonLabel }}</span><v-icon icon="mdi-chevron-down" size="14" />
                 </button>

@@ -27,7 +27,7 @@ async function fixture(t) {
   const command=(id,text=id)=>({id,kind:"command",config:{toolKey:"node",argv:["-e",`require('fs').writeFileSync(${JSON.stringify(path.join(output,`${id}.txt`))},${JSON.stringify(text)})`]},requirements:[{key:"result",root:"output",path:`${id}.txt`,type:"file",freshness:"produced",required:true}]});
   const edge=(from,to,condition="success")=>({id:randomUUID(),from,to,fromPort:"control",toPort:"control",condition});
   async function start(nodes,edges=[],options={},access) {
-    const current=await projects.readCanvas(project.id,canvas.id),saved=await projects.saveCanvas(project.id,canvas.id,{...current,workspaceBindingKey:"test",graph:{nodes,edges,groups:[]}});
+    const current=await projects.readCanvas(project.id,canvas.id),saved=await projects.saveCanvas(project.id,canvas.id,{...current,workspaceBindingKey:canvas.workspaceBindingKey,graph:{nodes,edges,groups:[]}});
     const body={id:randomUUID(),revision:saved.revision,...options};
     return owner.start(project.id,canvas.id,body,access);
   }
@@ -218,7 +218,7 @@ test("an authorized WorkBuddy text node strips credentials from its receipt and 
     assert.match(request.stdin,/按任务书生成文字/);
     const settled = (async () => {
       await output("stderr",secret+"\n");
-      const result = {type:"result",subtype:"success",result:JSON.stringify({status:"succeeded",text:"reply "+secret})};
+      const result = {type:"result",subtype:"success",result:"reply "+secret};
       await output("stdout",JSON.stringify(result)+"\n");
       return {exitCode:0,terminated:true};
     })();
@@ -1075,6 +1075,33 @@ test("model attachments preserve literal text and submit owned image bytes",asyn
     attachments:[{key:"t",kind:"text",name:"a.txt",text:"参考正文 ${literal}"},{key:"i",kind:"image",name:"i.png",assetId}]}}],[],{}, {assert(){},beforeMutation(){},modelServicesAllowed:true});
   assert.equal(result.state,"succeeded");assert.ok(calls[0].input.includes("参考正文 ${literal}"));
   assert.deepEqual(calls[0].parts,[{type:"image_url",image_url:{url:"data:image/png;base64,AQID"}}]);
+});
+
+for (const provider of ["codex", "workbuddy"]) test(provider + " generates node text from parameters, literal attachments and an image on an unbound canvas", async t => {
+  const f = await fixture(t);
+  delete f.canvas.workspaceBindingKey;
+  const assetId = randomUUID(), file = path.join(f.root, "input.png");
+  await fs.writeFile(file, Buffer.from([1,2,3]));
+  f.owner.media.assets = {async file(id) { assert.equal(id,assetId); return {record:{kind:"image",size:3},file}; }};
+  f.owner.cli = {resolve:async (choice,cwd) => ({executable:process.execPath,argv:provider === "codex" ? ["-"] : [],env:{},cwd,textOnly:true})};
+  f.owner.runtime.launchWorkbenchProcess = (request,output) => {
+    assert.match(request.stdin,/蓝色/);
+    assert.match(request.stdin,/附件正文/);
+    if (provider === "codex") assert.deepEqual(request.argv,["--image",file,"-"]);
+    else assert.equal(JSON.parse(request.stdin).message.content[1].source.data,"AQID");
+    const text = '{"answer":"这是节点正文"}';
+    const events = provider === "codex" ? [{type:"item.completed",item:{type:"agent_message",text}},{type:"turn.completed"}]
+      : [{type:"result",subtype:"success",result:text}];
+    const settled = (async () => {
+      for (const event of events) await output("stdout",JSON.stringify(event)+"\n");
+      return {exitCode:0,terminated:true};
+    })();
+    return {id:randomUUID(),settled};
+  };
+  const result = await f.run([{id:"text",kind:"agent",config:{textOutput:true,textPrompt:"描述图片",cli:{provider},context:{color:"蓝色"},
+    attachments:[{key:"t",kind:"text",name:"a.txt",text:"附件正文"},{key:"i",kind:"image",name:"a.png",assetId}]}}],[],{nodeId:"text"},
+    {assert(){},beforeMutation(){},modelServicesAllowed:true});
+  assert.equal(result.attempts.text.outputText,'{"answer":"这是节点正文"}', result.attempts.text.reason);
 });
 
 test("explicit scope validates node IDs and leaves unrelated nodes outside the run", async t => {

@@ -130,7 +130,7 @@ export function resolveScopedContent(node, entry, attempts) {
       if (typeof value !== 'string' || !value.trim()) throw missing();
       text.push(value.trim());
     } else {
-      if (!config.apiModelId) throw new Error('媒体附件需要选择支持该类型的语言模型服务。');
+      if (!config.apiModelId && !(config.textOutput && config.cli && source.kind === 'image')) throw new Error('所选执行端不支持此媒体附件。');
       const jobId = source.current ? attempt.jobId : source.jobId;
       if (!jobId && !source.assetId && !source.draftAudio) throw missing();
       attachments.push({ key:source.id, name:source.name, kind:source.kind, jobId, assetId:source.assetId, draftAudio:source.draftAudio });
