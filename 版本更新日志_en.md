@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench io.rabiroute.manager.video 0.2.80 adds single-node execution and multi-selection grouping alongside the existing copy, clone, export and delete actions.
+
 - Workbench io.rabiroute.manager.video 0.2.79 runs a group or selection with dependency-driven parallel execution and existing inputs from outside the selection.
 
 - Workbench 0.2.78 groups node settings and send actions in one row, simplifies inspectors and makes the entire Upload materials menu item clickable.

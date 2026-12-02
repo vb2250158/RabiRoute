@@ -336,7 +336,8 @@ function openCanvasMenu(event: MouseEvent, groupId?: string) {
   const point = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
   const target = event.target as Element;
   const hit = target.closest<HTMLElement>("[data-canvas-node]")?.dataset.canvasNode;
-  const selection = event.type === "contextmenu" && selectedIds.value.length > 1 && (!hit || selectedIds.value.includes(hit));
+  if (hit && !groupId && !selectedIds.value.includes(hit)) selectedIds.value = [hit];
+  const selection = event.type === "contextmenu" && !groupId && selectedIds.value.length > 0;
   contextMenu.value = { groupId, selection, x: Math.max(8, Math.min(point.x, element.clientWidth - 210)), y: Math.max(8, Math.min(point.y, element.clientHeight - 450)), world: (event.target as HTMLElement).closest(".workspace-tools") ? undefined : canvas.world(point) };
 }
 function openCardMenu(event: MouseEvent, item: CanvasItem) {
@@ -344,41 +345,54 @@ function openCardMenu(event: MouseEvent, item: CanvasItem) {
   event.stopPropagation(); openCanvasMenu(event);
   if (contextMenu.value) contextMenu.value.itemId = item.id;
 }
-function duplicateCard(empty: boolean) {
-  if (busy.value || uploading.value) return;
-  const source = canvasItems.value.find(row => row.id === contextMenu.value?.itemId);
-  if (!source) return;
-  const item: CanvasItem = { ...source, id: browserUuid(), title: `${source.title} 副本`, ...(empty ? { text: "", asset: undefined, jobId: undefined, audioUrl: undefined, audioError: undefined, audioBusy: false } : {}) };
-  const draft = source.id === activeVideoId.value ? captureDraft() : drafts.get(source.id);
-  if (!empty && draft) drafts.set(item.id, JSON.parse(JSON.stringify(draft)));
-  canvasItems.value.push(item); canvas.add(item.id);
-  const origin = canvas.positions.value[source.id]!;
-  canvas.positions.value[item.id] = { ...origin, x: origin.x + 60, y: origin.y + 60 };
-  contextMenu.value = undefined; selectCard(item);
-}
-function deleteCard() {
-  if (busy.value || uploading.value) return;
-  const id = contextMenu.value?.itemId;
-  if (!id) return;
-  if (id === activeVideoId.value) {
-    let next = canvasItems.value.find(row => row.kind === "video" && row.id !== id);
-    if (!next) {
-      next = { id: browserUuid(), kind: "video", title: "视频 1", text: "" };
-      canvasItems.value.push(next); canvas.add(next.id);
+async function duplicateSelection(empty: boolean) {
+  const entries = selectionEntries();
+  contextMenu.value = undefined;
+  for (const entry of entries) {
+    if (!empty) continue;
+    if (entry.type === "media") {
+      Object.assign(entry.data, {text:"", asset:undefined, jobId:undefined, audioUrl:undefined, audioError:undefined, audioBusy:false});
+      delete entry.draft;
+    } else {
+      const config = entry.data.config as Record<string, unknown>;
+      for (const key of ["text","textPrompt","attachments","conversation","jobId","ref","assetId","noteSourceId"]) delete config[key];
+      if (config.textOutput) config.textPrompt = "";
     }
+  }
+  await insertEntries(entries, {offset:60});
+}
+async function deleteSelection() {
+  const ids = new Set(selectedIds.value);
+  contextMenu.value = undefined;
+  await commitWorkflow(current => {
+    const removed = new Set(current.graph.nodes.filter(node => ids.has(node.id) || ids.has(node.config.legacyCardId)).map(node => node.id));
+    const nodes = current.graph.nodes.filter(node => !removed.has(node.id)).map(node => ({
+      ...node, inputs:node.inputs?.filter(input => !removed.has(input.producerNodeId)),
+    }));
+    const edges = current.graph.edges.filter(edge => !removed.has(edge.from) && !removed.has(edge.to));
+    const groups = current.graph.groups.map(group => ({...group,nodeIds:group.nodeIds.filter(id => !removed.has(id))}));
+    return {...current, graph:{...current.graph,nodes,edges,groups}, mediaLinks:current.mediaLinks?.filter(link => !ids.has(link.from) && !ids.has(link.to))};
+  });
+  canvasItems.value = canvasItems.value.filter(item => !ids.has(item.id));
+  for (const id of ids) { drafts.delete(id); delete canvas.positions.value[id]; }
+  if (ids.has(activeVideoId.value)) {
+    let next = canvasItems.value.find(item => item.kind === "video");
+    if (!next) { next = {id:browserUuid(),kind:"video",title:"视频 1",text:""}; canvasItems.value.push(next); canvas.add(next.id); }
     selectCard(next);
   }
-  canvasItems.value = canvasItems.value.filter(row => row.id !== id);
-  delete canvas.positions.value[id]; drafts.delete(id);
-  selectedIds.value = selectedIds.value.filter(key => key !== id);
-  contextMenu.value = undefined;
   notice.value = "已移除画布节点，作品历史和素材文件保留。";
 }
 function exportCard() {
-  const item = canvasItems.value.find(row => row.id === contextMenu.value?.itemId);
-  if (!item) return;
-  const draft = item.id === activeVideoId.value ? captureDraft() : drafts.get(item.id);
-  const data = { format: "rabi-video-node", version: 1, title: item.title, kind: item.kind, text: item.text, parameters: draft ? { prompt: draft.prompt, model: draft.model, mode: draft.mode, width: draft.width, height: draft.height, frames: draft.frames, seed: draft.seed, quickGeneration: draft.quickGeneration, generateAudio: draft.generateAudio, referenceVideoSound: draft.referenceVideoSound } : undefined };
+  const entries = selectionEntries().map(entry => {
+    const draft = entry.type === "media" ? entry.draft : undefined;
+    const config = entry.data.config as FlowNode["config"] | undefined;
+    return {format:"rabi-video-node", version:1, title:entry.data.title, kind:entry.data.kind,
+      text:entry.data.text ?? config?.text,
+      parameters:draft ? {prompt:draft.prompt,model:draft.model,mode:draft.mode,width:draft.width,height:draft.height,frames:draft.frames,seed:draft.seed,quickGeneration:draft.quickGeneration,generateAudio:draft.generateAudio,referenceVideoSound:draft.referenceVideoSound}
+        : config ? {prompt:config.textPrompt,model:config.apiModelId,cli:config.cli,parameters:entry.data.parameters} : undefined};
+  });
+  if (!entries.length) return;
+  const data = entries.length === 1 ? entries[0] : {format:"rabi-video-nodes",version:1,nodes:entries};
   const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
   const anchor = document.createElement("a"); anchor.href = url; anchor.download = "rabi-video-node.json"; anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
@@ -1766,7 +1780,7 @@ function writeClipboardText(text: string) {
 async function readClipboardText() {
   try { return await navigator.clipboard?.readText(); } catch { return undefined; }
 }
-function copySelectedNodes() {
+function selectionEntries() {
   const entries: CanvasClipboardEntry[] = [];
   for (const id of selectedIds.value) {
     const item = canvasItems.value.find(row => row.id === id);
@@ -1785,6 +1799,10 @@ function copySelectedNodes() {
     const layout = canvas.positions.value[id] ?? node.layout;
     entries.push({ type: "workflow", data: cloneJson(data) as unknown as Record<string, unknown>, ...(layout ? { layout: { ...layout } } : {}) });
   }
+  return entries;
+}
+function copySelectedNodes() {
+  const entries = selectionEntries();
   if (!entries.length) { notice.value = "先在画布上选中节点，再按 Ctrl+C 复制。"; return; }
   canvasClipboard = createCanvasClipboard(entries);
   canvasPasteRound = 0;
@@ -1794,9 +1812,12 @@ function copySelectedNodes() {
 async function pasteNodes() {
   const clipboard = canvasClipboard ?? parseCanvasClipboard(await readClipboardText());
   if (!clipboard?.entries.length) { notice.value = "剪贴板里没有画布节点，先选中节点按 Ctrl+C 复制。"; return; }
-  const layouts = pasteLayouts(clipboard.entries, pointerWorldPoint ? { anchor: pointerWorldPoint } : { offset: 40 + canvasPasteRound * 40 });
+  await insertEntries(clipboard.entries, pointerWorldPoint ? {anchor:pointerWorldPoint} : {offset:40 + canvasPasteRound * 40});
   canvasPasteRound += 1;
-  const nodes = clipboard.entries.flatMap((entry, index) => entry.type !== "workflow" ? [] : [{
+}
+async function insertEntries(entries: CanvasClipboardEntry[], placement: Parameters<typeof pasteLayouts>[1]) {
+  const layouts = pasteLayouts(entries, placement);
+  const nodes = entries.flatMap((entry, index) => entry.type !== "workflow" ? [] : [{
     ...cloneJson(entry.data), id: browserUuid(),
     title: copiedNodeTitle(String(entry.data.title ?? ""), workspaceDefinition.value?.capabilities[String(entry.data.kind)]?.label || "节点"),
     enabled: entry.data.enabled !== false, layout: layouts[index]!
@@ -1804,7 +1825,7 @@ async function pasteNodes() {
   // 先保存流程节点再放媒体卡片，保存失败时画布不会只贴一半。
   if (nodes.length) await saveWorkflowNodes(current => [...current, ...nodes]);
   const media: CanvasItem[] = [];
-  for (const [index, entry] of clipboard.entries.entries()) {
+  for (const [index, entry] of entries.entries()) {
     if (entry.type !== "media") continue;
     const item = { ...cloneJson(entry.data), id: browserUuid(), title: copiedNodeTitle(String(entry.data.title ?? ""), "节点") } as unknown as CanvasItem;
     canvasItems.value.push(item); canvas.add(item.id);
@@ -1860,7 +1881,7 @@ function canvasKeyDown(event: KeyboardEvent) {
     canvas.spacePan.value = true;
   } else if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "g") {
     event.preventDefault();
-    createGroup();
+    void action(createGroup);
   } else if ((event.ctrlKey || event.metaKey) && !event.altKey && ["z", "y"].includes(event.key.toLowerCase())) {
     event.preventDefault();
     restoreCanvasLayout(event.key.toLowerCase() === "z" && !event.shiftKey);
@@ -1934,16 +1955,21 @@ function groupStyle(group: any) {
 async function saveGroups(edit: (groups: any[]) => any[]) {
   return commitWorkflow(current => ({ ...current, graph: { ...current.graph, groups: edit(current.graph.groups as any[]) } }));
 }
-function createGroup() {
+async function createGroup() {
+  contextMenu.value = undefined;
   const ids = [...selectedIds.value].filter(id => !!canvas.positions.value[id]);
   if (!ids.length) { notice.value = "先选中要成组的节点。"; return; }
   const rect = selectionBounds(ids);
   if (!rect) return;
   const name = `分组${(workspaceGraph.value?.graph.groups.length ?? 0) + 1}`;
-  const byDisplay = new Map(workspaceGraph.value?.graph.nodes.map(node => [node.config.legacyCardId || node.id, node.id]));
-  void saveGroups(groups => [...groups, { id: browserUuid(), name, nodeIds: ids.map(id => byDisplay.get(id) ?? id), layout: rect }])
-    .then(() => { notice.value = `已成组：${name}（${ids.length} 个节点）`; })
-    .catch(failure => { notice.value = failure instanceof Error ? failure.message : "成组失败。"; });
+  await commitWorkflow(current => {
+    const membership = current.graph.nodes.filter(node => ids.includes(node.config.legacyCardId || node.id)).map(node => node.id);
+    if (membership.length !== ids.length) throw new Error("部分节点尚未保存，请稍后重试。");
+    const group = {id:browserUuid(), name, nodeIds:membership, layout:rect};
+    return {...current, graph:{...current.graph,groups:[...current.graph.groups,group]}};
+  });
+  notice.value = `已成组：${name}（${ids.length} 个节点）`;
+
 }
 const selectedGroupId = ref<string>();
 function removeGroup(group: { id: string }) {
@@ -2360,7 +2386,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <span class="canvas-status">{{ statusError || (snapshot ? (snapshot.computeError ? '服务暂不可用' : snapshot.online ? '服务已就绪' : '按需启动') : '正在连接') }}</span>
         <v-btn v-if="statusError" variant="text" size="small" @click="refresh()">重试连接</v-btn>
         <v-btn variant="text" size="small" @click="action(() => openWorkflowPanel('settings'))">画布设置</v-btn>
-        <v-btn v-if="selectedIds.length > 1" variant="tonal" size="small" :disabled="busy" @click="action(() => runCanvasSelection())">运行所选节点</v-btn>
+        <v-btn v-if="selectedIds.length" variant="tonal" size="small" :disabled="busy" @click="action(() => runCanvasSelection())">{{ selectedIds.length === 1 ? '运行此节点' : '运行所选节点' }}</v-btn>
         <v-btn v-if="flowNodes.length || workspaceGraph?.graph.nodes.some(node => node.kind === 'generate')" variant="text" size="small" @click="action(() => openWorkflowPanel('run'))">运行</v-btn>
         <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
       </div>
@@ -2662,14 +2688,15 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <div class="video-library"><button v-for="job in filteredJobs" :key="job.id" class="work-card" :class="{selected: selected?.id===job.id}" :aria-pressed="selected?.id===job.id" @click="addJobToCanvas(job)"><div class="work-thumbnail"><img v-if="job.imageUrl" :src="managerResourceUrl(job.imageUrl)" alt="生成图片" /><video v-else-if="job.videoUrl" :src="managerResourceUrl(job.videoUrl)" muted preload="metadata" tabindex="-1" /><v-icon v-else icon="mdi-movie-open-outline" size="30" /><span class="work-status">{{ snapshot?.states[job.status]?.label || job.status }}</span></div><p>{{ job.prompt }}</p><time>{{ new Date(job.createdAt).toLocaleString() }}</time></button></div>
       </aside>
       <div v-if="contextMenu" class="canvas-menu" role="menu" aria-label="画布右键菜单" :style="{left:contextMenu.x+'px',top:contextMenu.y+'px'}" @pointerdown.stop>
-        <button v-if="contextMenu.groupId || contextMenu.selection" role="menuitem" :disabled="busy" @click="action(() => runCanvasSelection(contextMenu?.groupId))"><v-icon icon="mdi-play" size="17" />{{ contextMenu.groupId ? '运行此组' : '运行所选节点' }}</button>
-        <template v-if="contextMenu.itemId && !contextMenu.selection">
-          <button role="menuitem" :disabled="busy || uploading" @click="duplicateCard(false)"><v-icon icon="mdi-content-copy" size="17" />复制节点</button>
-          <button role="menuitem" :disabled="busy || uploading" @click="duplicateCard(true)"><v-icon icon="mdi-content-duplicate" size="17" />克隆空节点</button>
+        <button v-if="contextMenu.groupId || contextMenu.selection" role="menuitem" :disabled="busy" @click="action(() => runCanvasSelection(contextMenu?.groupId))"><v-icon icon="mdi-play" size="17" />{{ contextMenu.groupId ? '运行此组' : selectedIds.length === 1 ? '运行此节点' : '运行所选节点' }}</button>
+        <template v-if="contextMenu.selection">
+          <button v-if="selectedIds.length > 1" role="menuitem" :disabled="busy" @click="action(createGroup)"><v-icon icon="mdi-group" size="17" />打组</button>
+          <button role="menuitem" :disabled="busy || uploading" @click="action(() => duplicateSelection(false))"><v-icon icon="mdi-content-copy" size="17" />复制节点</button>
+          <button role="menuitem" :disabled="busy || uploading" @click="action(() => duplicateSelection(true))"><v-icon icon="mdi-content-duplicate" size="17" />克隆空节点</button>
           <button role="menuitem" @click="exportCard"><v-icon icon="mdi-export-variant" size="17" />导出节点参数</button>
-          <hr /><button role="menuitem" class="delete-node" :disabled="busy || uploading" @click="deleteCard"><v-icon icon="mdi-trash-can-outline" size="17" />删除节点</button>
+          <hr /><button role="menuitem" class="delete-node" :disabled="busy || uploading" @click="action(deleteSelection)"><v-icon icon="mdi-trash-can-outline" size="17" />删除节点</button>
         </template>
-        <template v-else-if="!contextMenu.groupId && !contextMenu.selection">
+        <template v-if="!contextMenu.itemId">
         <button role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('text'))"><v-icon icon="mdi-format-text" size="17" />文本</button>
         <button v-for="entry in mediaCanvasKinds" :key="entry.kind" role="menuitem" :disabled="busy || uploading" @click="addCanvasItem(entry.kind)"><v-icon :icon="entry.icon" size="17" />{{ entry.label }}</button>
         <button role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('agent'))"><v-icon icon="mdi-robot-outline" size="17" />Agent</button>

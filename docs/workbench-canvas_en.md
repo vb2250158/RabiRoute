@@ -2,7 +2,7 @@ English | [简体中文](workbench-canvas.md)
 
 # Workbench canvases
 
-Run a group from its context menu, or select multiple nodes and run the selection. Independent workflow nodes start together. Each dependent node starts when its own inputs are ready. Sources outside the selection supply existing results. Missing required inputs block the affected branch while independent branches continue.
+Right-click a node to run it. With multiple nodes selected, use the context menu to run, group, copy, clone empty nodes, export parameters or delete the selection. Right-click a group to run it. Independent workflow nodes start together. Each dependent node starts when its own inputs are ready. Sources outside the selection supply existing results. Missing required inputs block the affected branch while independent branches continue.
 
 Text, image, video and audio nodes can hold existing content or generate a result. Double-click text to edit it directly. Select a node to see its floating composer. Open an attachment tile to preview it or use its corner × to remove it. On images and videos, Add to workflow saves the current generation settings on the media node. Update workflow settings captures subsequent edits; execution uses the media job receipt.
 
