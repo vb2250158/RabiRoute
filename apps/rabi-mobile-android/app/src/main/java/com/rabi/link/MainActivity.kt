@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.graphics.Bitmap
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.InsetDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -811,13 +812,20 @@ class MainActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundColor(RabiMobileUi.surface)
             }
+            // Center a 43dp surface in a 48dp tap target, including on fractional densities.
+            val tapHeight = dp(48)
+            val inset = tapHeight - dp(43)
+            val insetTop = inset / 2
+            val insetBottom = inset - insetTop
             val bottom = row().apply {
-                setPadding(dp(12), dp(8), dp(12), 0)
+                setPadding(dp(12), dp(2), dp(12), 0)
                 gravity = Gravity.BOTTOM; isBaselineAligned = false
             }
             val send = primary("发送") { sendComposer() }.apply {
                 contentDescription = "发送消息"
                 minWidth = dp(64)
+                background = InsetDrawable(background, 0, insetTop, 0, insetBottom)
+                setPadding(dp(12), 0, dp(12), 0)
             }
             fun updateSend(value: CharSequence?) {
                 send.isEnabled = !value.isNullOrBlank()
@@ -825,8 +833,10 @@ class MainActivity : Activity() {
             }
             composer = input("消息").apply {
                 setSingleLine(false); minLines = 1; maxLines = 5
-                gravity = Gravity.TOP or Gravity.START
-                setPadding(dp(14), dp(12), dp(14), dp(12))
+                minimumHeight = tapHeight
+                gravity = Gravity.CENTER_VERTICAL or Gravity.START
+                background = InsetDrawable(background, 0, insetTop, 0, insetBottom)
+                setPadding(dp(14), dp(10), dp(14), dp(10))
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 imeOptions = EditorInfo.IME_ACTION_SEND
                 setText(RabiChatStore(this@MainActivity).draft(routeId))
@@ -847,7 +857,7 @@ class MainActivity : Activity() {
                 }
             }
             bottom.addView(composer, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
-            bottom.addView(send, LinearLayout.LayoutParams(-2, dp(48)))
+            bottom.addView(send, LinearLayout.LayoutParams(-2, tapHeight))
             composePanel.addView(bottom)
             composePanel.addView(row().apply {
                 setPadding(dp(4), 0, dp(4), dp(2))

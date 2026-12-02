@@ -149,7 +149,7 @@ Text sent to a persona shows Sending, Received by host, and Delivered. The host 
 - Draft and read position are scoped per conversation. Opening one persona never clears another; legacy messages without a Route migrate to one deterministic conversation.
 - Normal chat no longer contains a persona dropdown or Configuration Assistant mode. Known fields are edited where they belong in Settings/remote WebGUI; unknown fields use a separate assistant launched from Settings.
 - The all-day owner maintains one persistent status notification opening the recording entry. Replies use independent dismissible message notifications deep-linking to `routeProfileId`, without overwriting capture status.
-- Attachment, composer, and Send controls use one 52dp action height. Text and media report queued, sending, handed to Rabi PC, or a concrete failure instead of treating queue insertion as delivery.
+- At the default font size the single-line composer and Send button are both visually 43dp tall. The composer and Send button retain touch targets at least 48dp tall, and longer drafts expand up to five lines. Text and media report queued, sending, handed to Rabi PC, or a concrete failure instead of treating queue insertion as delivery.
 
 An embedded glasses-side test APK, `com.rabi.link.glass`, is bundled for CXR CustomApp experiments. It is a test payload installed by the phone-side workflow, not a second phone application for users.
 

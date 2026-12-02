@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- RabiLink Android 0.3.87-dev (version code 90) and 0.3.8 (version code 11) align the single-line composer with Send, retain touch targets at least 48dp high, and expand longer drafts to five lines.
+
 - Message Connectors io.rabiroute.manager.message-adapter-control 0.1.28 guides Home Assistant verification when adding or enabling Xiaomi Home and resumes activation after the connection is ready. Xiaomi Home io.rabiroute.manager.xiaomi-home 0.1.16 reuses the verified local address for the same managed VM and links to Xiaomi recording authorization from Events and Recordings.
 
 - Message Connectors io.rabiroute.manager.message-adapter-control 0.1.27 keeps the enable switch for detected Codex installations and explains delivery limits in connection details when direct access is unavailable.

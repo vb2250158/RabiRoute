@@ -23,19 +23,15 @@ public class LocalMediaReceiverStartupTest {
     private static Process child(String... args) throws Exception {
         String[] command = new String[5 + args.length];
         command[0] = new File(System.getProperty("java.home"), "bin/java").getAbsolutePath();
-        command[1] = "-cp"; command[2] = System.getProperty("java.class.path");
-        command[3] = LocalMediaReceiverStartupTest.class.getName(); command[4] = "fixture";
+        command[1] = "-cp";
+        command[2] = new File(ReceiverProcessFixture.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getPath();
+        command[3] = ReceiverProcessFixture.class.getName(); command[4] = "fixture";
         System.arraycopy(args, 0, command, 5, args.length);
         return new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start();
     }
     private static void stopped(Process child) throws Exception {
         child.getOutputStream().close();
         if (!child.waitFor(3, TimeUnit.SECONDS)) { child.destroyForcibly(); assertTrue(child.waitFor(3, TimeUnit.SECONDS)); }
-    }
-    private static ServerSocket listener(int port) throws Exception {
-        ServerSocket server = new ServerSocket();
-        try { server.bind(new InetSocketAddress("127.0.0.1", port)); return server; }
-        catch (Exception error) { server.close(); throw error; }
     }
 
     @Test public void zeroPreferencesStayAutomaticAndExplicitPreferencesStayStrict() {
@@ -51,8 +47,8 @@ public class LocalMediaReceiverStartupTest {
     @Test(timeout=10000) public void occupiedLegacyPortsDoNotBlockActualDynamicListeners() throws Exception {
         ServerSocket legacyRtmp = null, legacyPreview = null;
         try {
-            try { legacyRtmp = listener(1936); } catch (BindException alreadyOccupied) { }
-            try { legacyPreview = listener(8554); } catch (BindException alreadyOccupied) { }
+            try { legacyRtmp = ReceiverProcessFixture.listener(1936); } catch (BindException alreadyOccupied) { }
+            try { legacyPreview = ReceiverProcessFixture.listener(8554); } catch (BindException alreadyOccupied) { }
             LocalMediaReceiverStartup.Attempt attempt = new LocalMediaReceiverStartup(0, 0).first();
             assertNotEquals(1936, attempt.rtmpPort); assertNotEquals(8554, attempt.previewPort);
             assertNotEquals(attempt.rtmpPort, attempt.previewPort);
@@ -71,7 +67,7 @@ public class LocalMediaReceiverStartupTest {
     }
 
     @Test(timeout=10000) public void onlyTheSameExitedChildMayAdvanceAClassifiedAutomaticConflict() throws Exception {
-        try (ServerSocket foreign = listener(0)) {
+        try (ServerSocket foreign = ReceiverProcessFixture.listener(0)) {
             final int busy = foreign.getLocalPort();
             LocalMediaReceiverStartup startup = new LocalMediaReceiverStartup(0, 8554, () -> busy);
             LocalMediaReceiverStartup.Attempt attempt = startup.first();
@@ -125,7 +121,7 @@ public class LocalMediaReceiverStartupTest {
     }
 
     @Test(timeout=10000) public void actualBindFailureIsNotReadinessAndPreservesTheForeignListener() throws Exception {
-        try (ServerSocket foreign = listener(0)) {
+        try (ServerSocket foreign = ReceiverProcessFixture.listener(0)) {
             final int[] port = { foreign.getLocalPort(), 57000 };
             final int[] index = { 0 };
             LocalMediaReceiverStartup startup = new LocalMediaReceiverStartup(0, 0, () -> port[index[0]++]);
@@ -138,6 +134,15 @@ public class LocalMediaReceiverStartupTest {
                 assertFalse(attempt.ready()); assertFalse(foreign.isClosed());
             } finally { stopped(child); }
         }
+    }
+}
+
+// The child only needs this JDK-only fixture, even when Gradle loads the full Android SDK.
+final class ReceiverProcessFixture {
+    static ServerSocket listener(int port) throws Exception {
+        ServerSocket server = new ServerSocket();
+        try { server.bind(new InetSocketAddress("127.0.0.1", port)); return server; }
+        catch (Exception error) { server.close(); throw error; }
     }
 
     /** Real child bind/wait fixture, not an Android or MediaMTX execution claim. */
