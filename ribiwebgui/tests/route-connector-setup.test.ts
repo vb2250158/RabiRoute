@@ -126,3 +126,13 @@ test("a configured Agent with a missing plugin stops initializing when the catal
   assert.equal(model.localAgentTileStatus("codex", true), "offline");
   assert.equal(model.localAgentTileStatus("codex", false), "switch");
 });
+
+test("the Codex connection label identifies a direct connection failure", t => {
+  const { model } = fixture(t);
+  model.agentScan.value.agents.codex = { installed: true, hostReady: false };
+  model.agentScan.value.agents.dsh = { installed: true, hostReady: false };
+  assert.equal(model.agentConnectionLabel("codex"), "桌面直连不可用");
+  assert.equal(model.agentConnectionLabel("dsh"), "未连接");
+  model.agentScan.value.agents.codex.hostReady = true;
+  assert.equal(model.agentConnectionLabel("codex"), "已连接");
+});

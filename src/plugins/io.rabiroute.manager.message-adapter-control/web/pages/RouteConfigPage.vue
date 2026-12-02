@@ -1102,6 +1102,7 @@ function agentConnectionLabel(type: AgentAdapterType): string {
   if (!scan) return "未扫描";
   if (type === "grokBot" && scan.auth?.loggedIn === undefined) return "尚未扫描";
   if (scan.auth?.required && scan.auth.loggedIn === false) return "未登录";
+  if (scan.hostReady === false && type === "codex") return "桌面直连不可用";
   if (scan.hostReady !== undefined) return scan.hostReady ? "已连接" : "未连接";
   if (scan.plugins?.some(plugin => !plugin.installed)) return "插件缺失";
   if (scan.endpoints?.length && !scan.endpoints.some(endpoint => endpoint.healthy)) return "未连接";
@@ -1677,7 +1678,7 @@ watch(() => gateway.value?.id, () => {
                 @click="openAgentSettings(agent.type)" />
               <div class="connector-tile-controls">
               <ConnectorTileStatusControl :status="localAgentTileStatus(agent.type, agent.enabled)" :name="agent.title"
-                :offline-label="agentScanFor(agent.type)?.hostReady === false && !agentScanErrors[agent.type] ? '未连接' : undefined"
+                :offline-label="agentScanFor(agent.type)?.hostReady === false && !agentScanErrors[agent.type] ? agentConnectionLabel(agent.type) : undefined"
                 :disabled="store.saving" @reconnect="reconnectLocalAgent(agent.type)">
                 <v-switch :model-value="agent.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
                   :aria-label="translateText('启用此 Agent') + ' · ' + agent.title" @update:model-value="setAgentEnabled(agent.id, $event)" />
@@ -1697,7 +1698,7 @@ watch(() => gateway.value?.id, () => {
                   <b>{{ translateText(agentConnectionLabel(agent.type)) }}</b>
                 </div>
                 <p v-if="connectionsOnly && agent.type === 'codex' && agentScanFor(agent.type)?.hostReady === false && !agentScanErrors[agent.type]"
-                  class="section-note mb-3">{{ translateText('Rabi 尚未连到 Codex Desktop。请确认桌面端可接收本机连接，然后刷新连接状态。') }}</p>
+                  class="section-note mb-3">{{ translateText('此状态表示 Rabi 无法直连 Codex Desktop。排队投递以原会话回执为准，事件 Hook 独立运行。') }}</p>
                 <template v-if="!primaryOnly">
                 <v-btn v-if="agentScanFor(agent.type)?.auth?.loginUrl && agentScanFor(agent.type)?.auth?.loggedIn !== true"
                   size="small" variant="tonal" class="mb-3" @click="openExternalUrl(agentScanFor(agent.type)?.auth?.loginUrl)">打开登录</v-btn>
