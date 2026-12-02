@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import fs from 'node:fs';
 import { createAgentSessionClient, remoteAgentProviders, SESSION_PAGE_SIZE, PROBE_TIMEOUT_MS } from '../../src/plugins/io.rabiroute.manager.persona/web/persona/agentSessionClient';
+import { createHistoryDeviceRows, type HistoryConversationItem } from '../src/historyConversationPresentation';
 
 /** A fetch double that records every URL and body the session client issues. */
 function recorder(handler: (url: string, body: any) => { ok?: boolean; payload: unknown }) {
@@ -117,11 +118,45 @@ test('a session without a title never breaks search or selection', () => {
   assert.match(sessions, /\(item\.title \|\| ''\)\.toLowerCase\(\)/);
 });
 
-test('running sessions show motion instead of a timestamp, and lists sort newest first', () => {
+test('running sessions show motion instead of a timestamp', () => {
   const layout = fs.readFileSync(new URL('../../src/plugins/io.rabiroute.manager.persona/web/components/HistoryConversationLayout.vue', import.meta.url), 'utf8');
   assert.match(layout, /v-if="row\.conversation\.running"/);
   assert.match(layout, /v-else :datetime="row\.conversation\.time"/);
-  const presentation = fs.readFileSync(new URL('../src/historyConversationPresentation.ts', import.meta.url), 'utf8');
-  assert.match(presentation, /historyTimeValue\(right\.time\) - historyTimeValue\(left\.time\)/);
-  assert.match(presentation, /sort\(\(left, right\) => historyTimeValue\(right\.latestInProject\)/);
+});
+
+test('activity promotes running projects and sessions while preserving recency and preview limits', () => {
+  let running = true;
+  let timeReads = 0, activityReads = 0;
+  const device = { key:'local', title:'Local' };
+  function item(key:string, project:string, time:string, isRunning = () => false):HistoryConversationItem {
+    return { key, title:key, preview:'', device, group:{ key:project, title:project, path:project },
+      get time() { timeReads++; return time; },
+      get running() { activityReads++; return isRunning(); }
+    };
+  }
+  const rows = createHistoryDeviceRows([
+    item('older-active', 'older', '2026-12-01T09:00:00Z', () => running),
+    item('unknown', 'older', 'invalid'),
+    item('older-newest', 'older', '2026-12-01T11:00:00Z'),
+    item('active-newest', 'older', '2026-12-01T10:00:00Z', () => running),
+    item('newer-idle', 'newer', '2026-12-01T12:00:00Z')
+  ], [device]);
+  const options = { limit:2, expanded:new Set<string>() };
+  const projectKey = 'project:local:older';
+  const visible = (result:ReturnType<typeof rows>) => result.filter(row => row.kind === 'conversation').map(row => row.key);
+  assert.deepEqual(visible(rows(undefined, options)), ['newer-idle', 'older-newest', 'active-newest']);
+  assert.equal(activityReads, 0);
+
+  const activity = { ...options, order:'activity' as const };
+  const active = rows(undefined, activity);
+  assert.deepEqual(visible(active), ['active-newest', 'older-active', 'newer-idle']);
+  assert.equal(active.find(row => row.kind === 'group')?.latest, '2026-12-01T11:00:00Z');
+  const folded = rows(new Set([projectKey]), activity);
+  assert.equal(folded.find(row => row.kind === 'group')?.key, projectKey);
+  assert.deepEqual(visible(folded), ['newer-idle']);
+  assert.deepEqual(visible(rows(undefined, { ...activity, expanded:new Set([projectKey]) })),
+    ['active-newest', 'older-active', 'older-newest', 'unknown', 'newer-idle']);
+  running = false;
+  assert.deepEqual(visible(rows(undefined, activity)), ['newer-idle', 'older-newest', 'active-newest']);
+  assert.equal(timeReads, 5, 'switches, activity updates and fold changes reuse one timestamp read per session');
 });

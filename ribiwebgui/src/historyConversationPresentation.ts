@@ -19,13 +19,23 @@ export function historyTimeValue(value:string|undefined):number {
   const time = value ? Date.parse(value) : Number.NaN;
   return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
 }
-function newestFirst<T extends { time:string }>(rows:readonly T[]):T[] {
-  return [...rows].sort((left, right) => historyTimeValue(right.time) - historyTimeValue(left.time));
+export type HistorySessionOrder = 'activity' | 'time';
+type HistoryDeviceRowOptions = { limit:number; expanded:ReadonlySet<string>; order?:HistorySessionOrder };
+
+function runningFirst<T>(items:readonly T[], running:(item:T)=>boolean):T[] {
+  const active:T[] = [], idle:T[] = [];
+  for (const item of items) (running(item) ? active : idle).push(item);
+  return active.concat(idle);
 }
 
 /** Two collapse levels: a device hides its projects, and a project hides its sessions. */
 export function historyDeviceRows(items:readonly HistoryConversationItem[], devices:readonly HistoryConversationDevice[], collapsed?:ReadonlySet<string>,
-  options?:{limit:number;expanded:ReadonlySet<string>}):HistoryDeviceRow[] {
+  options?:HistoryDeviceRowOptions):HistoryDeviceRow[] {
+  return createHistoryDeviceRows(items, devices)(collapsed, options);
+}
+
+/** Cache the time index across activity updates, sorting switches and collapse changes. */
+export function createHistoryDeviceRows(items:readonly HistoryConversationItem[], devices:readonly HistoryConversationDevice[]) {
   const byDevice = new Map<string,HistoryConversationItem[]>();
   for (const item of items) {
     const key = item.device?.key || '';
@@ -35,35 +45,64 @@ export function historyDeviceRows(items:readonly HistoryConversationItem[], devi
   // Declared devices keep their order; a device only present in loaded rows follows them.
   const declared = new Set(devices.map(device => device.key));
   const ordered = [...devices, ...[...byDevice].filter(([key]) => !declared.has(key)).map(([key, group]) => group[0]!.device ?? { key, title:key })];
-  const rows: HistoryDeviceRow[] = [];
-  for (const device of ordered) {
+  const indexed = ordered.map(device => {
     const sessions = byDevice.get(device.key) ?? [];
-    const deviceKey = `device:${device.key}`;
-    const latest = sessions.reduce((newest,item) => historyTimeValue(item.time) > historyTimeValue(newest) ? item.time : newest, '');
-    rows.push({ kind:'device', key:deviceKey, device, count:sessions.length, latest, loaded: sessions.length > 0 || device.online === false });
-    if (collapsed?.has(deviceKey) || !sessions.length) continue;
-    const projects = new Map<string,HistoryConversationItem[]>();
+    const projects = new Map<string, {
+      heading:HistoryConversationItem['group'];
+      sessions:{ item:HistoryConversationItem; timestamp:number }[];
+      latest:string;
+      timestamp:number;
+      sorted?:HistoryConversationItem[];
+    }>();
+    let latest = '', latestTimestamp = Number.NEGATIVE_INFINITY;
     for (const item of sessions) {
       const key = item.group?.key || '';
-      if (!projects.has(key)) projects.set(key, []);
-      projects.get(key)!.push(item);
+      let project = projects.get(key);
+      if (!project) {
+        project = { heading:item.group, sessions:[], latest:'', timestamp:Number.NEGATIVE_INFINITY };
+        projects.set(key, project);
+      }
+      const time = item.time;
+      const timestamp = historyTimeValue(time);
+      project.sessions.push({ item, timestamp });
+      if (timestamp > project.timestamp) {
+        project.latest = time;
+        project.timestamp = timestamp;
+      }
+      if (timestamp > latestTimestamp) {
+        latest = time;
+        latestTimestamp = timestamp;
+      }
     }
-    // Projects and their sessions are both newest-first, independent of arrival order.
-    const projectRows = [...projects].map(([projectKey, group]) => {
-      const sorted = newestFirst(group);
-      const latestInProject = sorted[0]?.time ?? '';
-      return { projectKey, group: sorted, heading: group[0]!.group, latestInProject };
-    }).sort((left, right) => historyTimeValue(right.latestInProject) - historyTimeValue(left.latestInProject));
-    for (const { projectKey, group, heading, latestInProject } of projectRows) {
-      const rowKey = `project:${device.key}:${projectKey}`;
-      rows.push({ kind:'group', key:rowKey, deviceKey, title:heading?.title ?? '', path:heading?.path ?? '', count:group.length, latest:latestInProject });
-      if (collapsed?.has(rowKey)) continue;
-      const limit = options && !options.expanded.has(rowKey) ? options.limit : group.length;
-      for (const item of group.slice(0,limit)) rows.push({ kind:'conversation', key:item.key, conversation:item });
-      if (limit < group.length) rows.push({ kind:'more', key:`more:${rowKey}`, groupKey:rowKey, title:heading?.title ?? '', remaining:group.length - limit });
+    return {
+      header: { kind:'device', key:`device:${device.key}`, device, count:sessions.length, latest, loaded:sessions.length > 0 || device.online === false } as const,
+      projects: [...projects].sort(([, left], [, right]) => right.timestamp - left.timestamp)
+    };
+  });
+  return (collapsed?:ReadonlySet<string>, options?:HistoryDeviceRowOptions):HistoryDeviceRow[] => {
+    const rows: HistoryDeviceRow[] = [];
+    const byActivity = options?.order === 'activity';
+    for (const { header, projects } of indexed) {
+      rows.push(header);
+      if (collapsed?.has(header.key)) continue;
+      const { device } = header;
+      const orderedProjects = byActivity
+        ? runningFirst(projects, ([, project]) => project.sessions.some(({ item }) => item.running))
+        : projects;
+      for (const [projectKey, project] of orderedProjects) {
+        const { heading, latest, sessions } = project;
+        const rowKey = `project:${device.key}:${projectKey}`;
+        rows.push({ kind:'group', key:rowKey, deviceKey:header.key, title:heading?.title ?? '', path:heading?.path ?? '', count:sessions.length, latest });
+        if (collapsed?.has(rowKey)) continue;
+        project.sorted ??= sessions.slice().sort((left, right) => right.timestamp - left.timestamp).map(({ item }) => item);
+        const group = byActivity ? runningFirst(project.sorted, item => Boolean(item.running)) : project.sorted;
+        const limit = options && !options.expanded.has(rowKey) ? options.limit : group.length;
+        for (const item of group.slice(0, limit)) rows.push({ kind:'conversation', key:item.key, conversation:item });
+        if (limit < group.length) rows.push({ kind:'more', key:`more:${rowKey}`, groupKey:rowKey, title:heading?.title ?? '', remaining:group.length - limit });
+      }
     }
-  }
-  return rows;
+    return rows;
+  };
 }
 
 /** Loaded projects of one device, used when a caller renders its own device header. */

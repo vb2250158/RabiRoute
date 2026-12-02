@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch, type VNodeRef } from 'vue';
-import { historyConversationRows, historyDeviceRows, type HistoryConversationDevice, type HistoryConversationItem, type HistoryDeviceRow } from '../../../../../ribiwebgui/src/historyConversationPresentation';
+import { createHistoryDeviceRows, historyConversationRows, type HistoryConversationDevice, type HistoryConversationItem, type HistoryDeviceRow, type HistorySessionOrder } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { useHistoryConversationLayout } from '../../../../../ribiwebgui/src/historyConversationLayout';
 import { bindChatHistoryScroll } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
 import { qqConversationTime } from '../../../../../ribiwebgui/src/qqChatLayout';
@@ -10,7 +10,7 @@ const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;comp
   /** Count for a caller that renders its own list through the list slot. */
   conversationCount?:number;
   /** Two-level device tree; omitted keeps the original single-group list. */
-  devices?:HistoryConversationDevice[];deviceLoading?:ReadonlySet<string>;deviceError?:ReadonlyMap<string,string>}>();
+  devices?:HistoryConversationDevice[];deviceLoading?:ReadonlySet<string>;deviceError?:ReadonlyMap<string,string>;sessionOrder?:HistorySessionOrder}>();
 const emit = defineEmits<{select:[string];search:[];'update:search':[string];'update:detailOpen':[boolean];'update:infoOpen':[boolean];back:[];expandDevice:[string]}>();
 const {t,locale} = useI18n();
 const collapsedGroups = ref(new Set<string>()), expandedGroups = ref(new Set<string>()), collapsedDevices = ref(new Set<string>());
@@ -32,8 +32,9 @@ const previewLimit = computed(() => props.projectPreviewLimit ?? 5);
 const items = computed(() => props.items);
 /** Device and project collapse share one key set so the tree filters both levels. */
 const collapsedKeys = computed(() => new Set([...collapsedDevices.value, ...collapsedGroups.value]));
-const rows = computed(():HistoryDeviceRow[] => props.devices
-  ? historyDeviceRows(items.value, props.devices, collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value })
+const deviceRows = computed(() => props.devices && createHistoryDeviceRows(items.value, props.devices));
+const rows = computed(():HistoryDeviceRow[] => deviceRows.value
+  ? deviceRows.value(collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value, order: props.sessionOrder })
   : (historyConversationRows(items.value, Boolean(props.grouped), collapsedGroups.value,
       props.projectPreviewLimit ? { limit: props.projectPreviewLimit, expanded: expandedGroups.value } : undefined) as HistoryDeviceRow[]));
 const rowHeight = computed(() => props.compact ? 30 : 40);
@@ -90,6 +91,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
   <div ref="root" class="history-conversations" :class="{'history-project-view':grouped,'history-compact':compact,'history-tree':Boolean(devices),'history-with-details':hasDetails,'history-detail-open':detailOpen,'history-dragging':dragging||details.dragging.value}" :style="style">
     <aside class="history-list" :aria-label="t('会话列表')">
       <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter.prevent="emit('search')" :placeholder="t('搜索会话或任务')" :aria-label="t('搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
+      <slot name="list-sort" />
       <div class="history-list-meta">
         <span class="history-list-count">{{ conversationCount ?? items.length }} {{ t('个会话') }}</span>
         <span v-if="loading" class="history-list-state">{{ t('正在加载') }}</span>
@@ -104,7 +106,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
           <div v-for="index in 6" :key="'history-skeleton:'+index" class="history-skeleton"><v-skeleton-loader type="list-item-one-line" /></div>
         </template>
         <template v-else>
-        <v-virtual-scroll :items="rows" :item-height="rowHeight" :renderless="true"><template #default="{item:row,itemRef}:{item:HistoryDeviceRow;itemRef?:VNodeRef}">
+        <v-virtual-scroll :items="rows" item-key="key" :item-height="rowHeight" :renderless="true"><template #default="{item:row,itemRef}:{item:HistoryDeviceRow;itemRef?:VNodeRef}">
         <!-- 设备层：这一台电脑 / 实例，折叠后只剩一行 -->
         <v-list-item v-if="row.kind==='device'" :ref="itemRef" :key="row.key" class="history-device-row" :class="{'is-collapsed':!deviceExpanded(row.key),'is-offline':row.device.status==='offline','is-unknown':row.device.status==='unknown'}"
           :aria-expanded="deviceExpanded(row.key)" @click="toggleDevice(row)">
