@@ -105,10 +105,14 @@ export async function closeConfirmedWindowsCodexDesktop(target: WindowsCodexDesk
   if (stdout.trim() !== "exited") throw new Error("Windows did not confirm the original Codex Desktop exited.");
 }
 
-export function openWindowsCodexDesktop(target: WindowsCodexDesktopTarget, launcher?: string): Promise<number> {
+export function openWindowsCodexDesktop(target: WindowsCodexDesktopTarget, repair?: { launcher: string; launchId: string }): Promise<number> {
   const env = { ...process.env };
-  if (launcher) env.CODEX_CLI_PATH = launcher;
-  else delete env.CODEX_CLI_PATH;
+  delete env.CODEX_CLI_PATH;
+  delete env.RABI_CODEX_REPAIR_LAUNCH_ID;
+  if (repair) {
+    env.CODEX_CLI_PATH = repair.launcher;
+    env.RABI_CODEX_REPAIR_LAUNCH_ID = repair.launchId;
+  }
   // The launch override belongs only to this process tree. The official app
   // and VS Code can still start independently through their normal shortcuts.
   const child = spawn(target.desktop, [], { env, cwd: path.dirname(target.desktop), detached: true, stdio: "ignore" });

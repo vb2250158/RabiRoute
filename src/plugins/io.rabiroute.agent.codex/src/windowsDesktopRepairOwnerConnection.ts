@@ -8,6 +8,7 @@ import { WebSocket } from "ws";
 type RepairedDesktopOwner = {
   schemaVersion: 1;
   desktop: { pid: number; started: string; package: string };
+  launchId?: string;
   launcherPid: number;
   relayPid: number;
   port: number;
@@ -57,7 +58,7 @@ async function readRegularFile(file: string): Promise<string> {
 }
 
 /** Connect only to a single live owner of this confirmed launcher directory. */
-export async function connectRepairedCodexOwner(launchDirectory: string): Promise<{ owner: RepairedDesktopOwner; socket: WebSocket } | undefined> {
+export async function connectRepairedCodexOwner(launchDirectory: string, launchId?: string): Promise<{ owner: RepairedDesktopOwner; socket: WebSocket } | undefined> {
   if (process.platform !== "win32" || !path.isAbsolute(launchDirectory)) return undefined;
   const owners = path.join(launchDirectory, "owners");
   const folders = await readdir(owners, { withFileTypes: true }).catch(() => []);
@@ -72,6 +73,7 @@ export async function connectRepairedCodexOwner(launchDirectory: string): Promis
     const directory = path.join(owners, entry.name);
     try {
       const owner = parseOwner(await readRegularFile(path.join(directory, "owner.json")));
+      if (launchId !== undefined && owner.launchId !== launchId) continue;
       const token = await readRegularFile(path.join(directory, "token"));
       if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) continue;
       const verify = async () => {

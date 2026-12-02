@@ -1,4 +1,4 @@
-import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
 import { createDesktopRepairApproval } from "../windowsDesktopRepairApproval.js";
@@ -56,15 +56,16 @@ export function createCodexDesktopRepairOperations(options: {
     async activate({ original, installation }) {
       options.signal.throwIfAborted();
       if (options.readOnly()) throw new Error("This RabiRoute installation is read-only.");
+      const launchId = randomUUID();
       await closeConfirmedWindowsCodexDesktop(original);
-      try { await openWindowsCodexDesktop(original, installation.launcher); }
+      try { await openWindowsCodexDesktop(original, { launcher: installation.launcher, launchId }); }
       catch (error) {
         await openWindowsCodexDesktop(original).catch(() => {});
         throw error;
       }
       const deadline = Date.now() + 40_000;
       do {
-        const connection = await connectRepairedCodexOwner(installation.directory).catch(() => undefined);
+        const connection = await connectRepairedCodexOwner(installation.directory, launchId).catch(() => undefined);
         if (connection) {
           connection.socket.close();
           if (connection.owner.desktop.package !== original.packageId) break;

@@ -45,6 +45,8 @@ async function runOriginal(executable: string, args: string[]): Promise<number> 
 
 async function runDesktopRepair(executable: string, args: string[]): Promise<number> {
   if (!path.isAbsolute(executable)) throw new Error("The original Codex executable path is missing.");
+  const launchId = process.env.RABI_CODEX_REPAIR_LAUNCH_ID;
+  delete process.env.RABI_CODEX_REPAIR_LAUNCH_ID;
   if (!isDesktopAppServerCommand(args)) return runOriginal(executable, args);
 
   let backend: Awaited<ReturnType<typeof startSharedDesktopAppServer>> | undefined;
@@ -91,7 +93,7 @@ async function runDesktopRepair(executable: string, args: string[]): Promise<num
           trace("App Server rejected Desktop initialization.");
           return;
         }
-        const descriptor = { schemaVersion: 1, desktop, launcherPid: process.ppid, relayPid: process.pid, port: backend.port, backendPid: backend.pid };
+        const descriptor = { schemaVersion: 1, desktop, launchId, launcherPid: process.ppid, relayPid: process.pid, port: backend.port, backendPid: backend.pid };
         await writeFile(nextOwner, JSON.stringify(descriptor), { flag: "wx", mode: 0o600 });
         await rename(nextOwner, owner);
         published = true;
