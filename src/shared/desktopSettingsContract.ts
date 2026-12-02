@@ -93,7 +93,7 @@ export type DesktopPetBinding = {
   bubbleStyle: DesktopPetBubbleStyle;
   fpsCap: 6 | 12 | 15 | 24;
   randomIdleEnabled: boolean;
-  randomIdleIntervals: Record<string, { min: number; max: number }>;
+  randomIdleIntervals: Record<string, { unit?: "seconds" | "loops"; min: number; max: number }>;
   idleRotationEnabled: boolean;
   idleAnimations: string[];
   clickAnimations: string[];
@@ -247,9 +247,14 @@ export function normalizeDesktopPetBinding(value: unknown): DesktopPetBinding {
     for (const [scene, interval] of Object.entries(row.randomIdleIntervals)) {
       if (Object.keys(randomIdleIntervals).length >= 128) break;
       if (!/^(daily|mode:[a-z][a-z0-9_-]{0,79})$/i.test(scene) || !interval || typeof interval !== "object") continue;
-      const min = boundedNumber(interval.min, NaN, 5, 3600);
+      const unit = interval.unit;
+      if (unit !== undefined && unit !== "loops" && unit !== "seconds") continue;
+      const min = boundedNumber(interval.min, NaN, unit === "loops" ? 1 : 5, 3600);
       const max = boundedNumber(interval.max, NaN, min, 3600);
-      if (Number.isFinite(min) && Number.isFinite(max)) randomIdleIntervals[scene] = { min, max };
+      if (!Number.isFinite(min) || !Number.isFinite(max)) continue;
+      randomIdleIntervals[scene] = unit === "loops"
+        ? { unit, min: Math.round(min), max: Math.round(max) }
+        : { ...(unit ? { unit } : {}), min, max };
     }
   }
   return {

@@ -187,11 +187,11 @@ test("pet random waiting ranges survive storage by scene and accept a reset", ()
     store.write({ pets: { sample: { randomIdleIntervals: {
       daily: { min: 0, max: 36 }, "mode:work": { min: 40, max: 30 },
       "mode:custom-focus": { min: 15, max: 3601 }, "mode:broken": { min: "5", max: 50 },
-      constructor: { min: 5, max: 10 }
+      "mode:watch": { unit: "loops", min: 0, max: 3.2 }, constructor: { min: 5, max: 10 }
     } }, other: {} } });
     const restored = new DesktopSettingsStore(file).read().pets;
     assert.deepEqual(restored.sample!.randomIdleIntervals, {
-      daily: { min: 5, max: 36 }, "mode:work": { min: 40, max: 40 }, "mode:custom-focus": { min: 15, max: 3600 }
+      "mode:watch": { unit: "loops", min: 1, max: 3 }, daily: { min: 5, max: 36 }, "mode:work": { min: 40, max: 40 }, "mode:custom-focus": { min: 15, max: 3600 }
     });
     assert.deepEqual(restored.other!.randomIdleIntervals, {});
     store.write({ pets: { sample: { randomIdleIntervals: {} } } });

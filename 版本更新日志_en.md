@@ -19,6 +19,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.137 - 2026-12-02
+
+- The persona plugin io.rabiroute.manager.persona 0.1.94 supports random actions after a range of seconds or completed idle loops. Set the trigger and its range on one row per mode.
+
 ## 0.15.136 - 2026-12-02
 
 - io.rabiroute.manager.persona 0.1.93 shows shortcut steps as they run and lets users reopen the original receipt and see who started it.

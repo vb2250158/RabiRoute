@@ -17,6 +17,8 @@ _T = TypeVar("_T")
 class _RandomSource(Protocol):
     def uniform(self, start: float, end: float) -> float: ...
 
+    def randint(self, start: int, end: int) -> int: ...
+
     def choice(self, values: list[_T]) -> _T: ...
 
 
@@ -38,6 +40,7 @@ class DesktopPetIdleScheduler(QObject):
         self._clock = clock
         self._behavior = DesktopPetIdleBehavior()
         self._active = False
+        self._loops_remaining = 0
         self._current_state = ""
         self._last_random_state = ""
         self._recent_random_states: deque[str] = deque(maxlen=2)
@@ -128,14 +131,25 @@ class DesktopPetIdleScheduler(QObject):
 
     def _arm_random_timer(self) -> None:
         behavior = self._behavior
-        if behavior.rotate_each_loop or not behavior.random_states or behavior.random_max_seconds <= 0:
+        if not behavior.random_states:
+            return
+        if behavior.loop_range:
+            self._loops_remaining = self._random.randint(*behavior.loop_range)
+            return
+        if behavior.rotate_each_loop or behavior.random_max_seconds <= 0:
             return
         seconds = self._random.uniform(behavior.random_min_seconds, behavior.random_max_seconds)
         self._random_timer.start(max(1, round(seconds * 1000)))
 
     def animation_looped(self, state_name: str) -> None:
-        if (self._active and self._behavior.rotate_each_loop and not self._sleep_due
-                and self._behavior.random_states and state_name == self._behavior.idle_state):
+        if (not self._active or self._sleep_due or not self._behavior.random_states
+                or state_name != self._behavior.idle_state or state_name != self._current_state):
+            return
+        if self._behavior.loop_range:
+            self._loops_remaining -= 1
+            if self._loops_remaining <= 0:
+                self._request_random_animation()
+        elif self._behavior.rotate_each_loop:
             roll = self._random.uniform(0, 1)
             if roll < 0.80:
                 self._request_random_animation()

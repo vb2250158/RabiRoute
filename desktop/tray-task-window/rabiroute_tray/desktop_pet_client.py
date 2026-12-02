@@ -36,6 +36,7 @@ class DesktopPetIdleBehavior:
     sleep_state: str = ""
     idle_state: str = "idle"
     rotate_each_loop: bool = False
+    loop_range: tuple[int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -46,9 +47,11 @@ class DesktopPetModeAnimationSet:
     random_states: tuple[str, ...] = ()
     click_states: tuple[str, ...] = ()
 
+    loop_range: tuple[int, int] | None = None
+
     def idle_behavior(self) -> DesktopPetIdleBehavior:
         return DesktopPetIdleBehavior(self.random_min_seconds, self.random_max_seconds,
-                                      self.random_states, idle_state=self.idle_state)
+                                      self.random_states, idle_state=self.idle_state, loop_range=self.loop_range)
 
 
 @dataclass(frozen=True)
@@ -101,6 +104,7 @@ class DesktopPetBinding:
     random_idle_intervals: dict[str, tuple[float, float]] = field(default_factory=dict)
     auto_sleep_enabled: bool = True
     idle_rotation_enabled: bool = True
+    random_idle_loops: dict[str, tuple[int, int]] = field(default_factory=dict)
     idle_animations: tuple[str, ...] = ()
     click_animations: tuple[str, ...] = ()
     work_animations_enabled: bool = True
@@ -170,10 +174,18 @@ def parse_desktop_pet_binding(value: object) -> DesktopPetBinding:
             scene: (interval["min"], interval["max"])
             for scene, interval in raw_intervals.items()
             if isinstance(interval, dict) and all(type(interval.get(bound)) in (int, float) for bound in ("min", "max"))
-            and 5 <= interval["min"] <= interval["max"] <= 3600
+            and interval.get("unit") != "loops" and 5 <= interval["min"] <= interval["max"] <= 3600
         } if isinstance(raw_intervals, dict) else {},
         auto_sleep_enabled=row.get("autoSleepEnabled") is not False,
-        idle_rotation_enabled=row.get("idleRotationEnabled") is not False,
+        idle_rotation_enabled=row.get("idleRotationEnabled") is not False and not (
+            isinstance(raw_intervals, dict) and isinstance(raw_intervals.get("daily"), dict)
+            and raw_intervals["daily"].get("unit") in ("loops", "seconds")),
+        random_idle_loops={
+            scene: (interval["min"], interval["max"]) for scene, interval in raw_intervals.items()
+            if isinstance(interval, dict) and interval.get("unit") == "loops"
+            and all(type(interval.get(bound)) is int for bound in ("min", "max"))
+            and 1 <= interval["min"] <= interval["max"] <= 3600
+        } if isinstance(raw_intervals, dict) else {},
         idle_animations=animation_ids(row.get("idleAnimations")),
         click_animations=animation_ids(row.get("clickAnimations")),
         work_animations_enabled=row.get("workAnimationsEnabled") is not False,

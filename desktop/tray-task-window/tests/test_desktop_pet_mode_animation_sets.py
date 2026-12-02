@@ -125,6 +125,21 @@ class DesktopPetModeAnimationSetsTest(unittest.TestCase):
         self.assertLessEqual(timer.interval(), 20000)
         self.assertEqual(self.controller._idle_scheduler._behavior.random_states, self.group.random_states)
 
+    def test_random_action_after_configured_number_of_idle_loops(self) -> None:
+        self.enter()
+        self.controller._apply_binding(parse_desktop_pet_binding({
+            "enabled": True, "packId": self.pack.pack_id,
+            "randomIdleIntervals": {"mode:work": {"unit": "loops", "min": 2, "max": 2}},
+        }))
+        scheduler = self.controller._idle_scheduler
+        self.assertFalse(scheduler._random_timer.isActive())
+        for _ in range(2):
+            self.controller._animation_looped("work-idle")
+            self.assertEqual(self.controller.window.active_state, "work-idle")
+            self.controller._animation_looped("work-idle")
+            self.assertIn(self.controller.window.active_state, self.group.random_states)
+            self.controller._animation_finished("idle")
+
     def test_bound_agent_work_reports_progress_and_completion_during_work_companionship(self) -> None:
         self.enter()
         for phase, state, text in (

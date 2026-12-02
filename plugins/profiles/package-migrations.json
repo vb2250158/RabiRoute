@@ -656,9 +656,11 @@
         "0.1.87",
         "0.1.89",
         "0.1.90",
-        "0.1.92"
+        "0.1.92",
+        "0.1.93",
+        "0.1.94-random-loops.1"
       ],
-      "toVersion": "0.1.93"
+      "toVersion": "0.1.94"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

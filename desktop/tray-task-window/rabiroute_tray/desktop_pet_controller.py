@@ -491,6 +491,8 @@ class DesktopPetController(QObject):
             if group is not None:
                 binding = self._binding_snapshot
                 interval = binding.random_idle_intervals.get(f"mode:{key}") if binding else None
+                if binding and (loops := binding.random_idle_loops.get(f"mode:{key}")):
+                    return replace(group, loop_range=loops)
                 if interval:
                     return replace(group, random_min_seconds=interval[0], random_max_seconds=interval[1])
                 return group
@@ -543,6 +545,7 @@ class DesktopPetController(QObject):
                 random_min_seconds=(behavior.random_min_seconds or 75) if custom_idle else behavior.random_min_seconds,
                 random_max_seconds=(behavior.random_max_seconds or 180) if custom_idle else behavior.random_max_seconds,
                 sleep_after_seconds=behavior.sleep_after_seconds if binding.auto_sleep_enabled else 0,
+                loop_range=behavior.loop_range if group else binding.random_idle_loops.get("daily"),
                 rotate_each_loop=bool(group is None and binding.idle_rotation_enabled and idle
                                       and idle.loop and (idle.kind != "png-sequence" or len(idle.asset_urls) > 1)),
             )
@@ -930,6 +933,7 @@ class DesktopPetController(QObject):
             self._load_catalog()
         elif previous is not None:
             if (previous.random_idle_enabled != binding.random_idle_enabled
+                    or previous.random_idle_loops != binding.random_idle_loops
                     or previous.random_idle_intervals != binding.random_idle_intervals
                     or previous.idle_rotation_enabled != binding.idle_rotation_enabled
                     or previous.idle_animations != binding.idle_animations

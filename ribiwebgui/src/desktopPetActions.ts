@@ -88,9 +88,9 @@ export function desktopPetDailyPlayback(pack: DesktopPetPackSummary, binding?: D
     idleState: base ? "idle" : "",
     randomStates: customIdle.length ? customIdle : behavior?.randomStates ?? [],
     clickStates: click.length ? click : pack.states.attention ? ["attention"] : [],
-    rotate: binding?.idleRotationEnabled !== false && Boolean(base?.loop && (base.type !== "png-sequence" || base.assets.length > 1)),
-    randomMinSeconds: interval?.min ?? (behavior?.randomMinSeconds || (customIdle.length ? 75 : undefined)),
-    randomMaxSeconds: interval?.max ?? (behavior?.randomMaxSeconds || (customIdle.length ? 180 : undefined))
+    rotate: !interval?.unit && binding?.idleRotationEnabled !== false && Boolean(base?.loop && (base.type !== "png-sequence" || base.assets.length > 1)),
+    randomMinSeconds: (interval?.unit === "loops" ? undefined : interval?.min) ?? (behavior?.randomMinSeconds || (customIdle.length ? 75 : undefined)),
+    randomMaxSeconds: (interval?.unit === "loops" ? undefined : interval?.max) ?? (behavior?.randomMaxSeconds || (customIdle.length ? 180 : undefined))
   };
 }
 
@@ -108,7 +108,7 @@ export function desktopPetCompanionPlayback(pack: DesktopPetPackSummary, binding
   for (const [id, group] of Object.entries(pack.modeAnimationSets ?? {})) {
     const interval = binding?.randomIdleIntervals?.[`mode:${id}`];
     modes.set(id, { ...group, source: "manifest",
-      randomMinSeconds: interval?.min ?? group.randomMinSeconds, randomMaxSeconds: interval?.max ?? group.randomMaxSeconds });
+      randomMinSeconds: (interval?.unit === "loops" ? undefined : interval?.min) ?? group.randomMinSeconds, randomMaxSeconds: (interval?.unit === "loops" ? undefined : interval?.max) ?? group.randomMaxSeconds });
   }
   const daily = desktopPetDailyPlayback(pack, binding);
   for (const [id, state] of Object.entries(pack.companionStates ?? {})) {
