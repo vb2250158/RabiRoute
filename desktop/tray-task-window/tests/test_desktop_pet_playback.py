@@ -1,5 +1,6 @@
 import io
 import os
+import threading
 import time
 import unittest
 from dataclasses import replace
@@ -60,6 +61,49 @@ class PetPlaybackTest(unittest.TestCase):
     def finish_reaction(self):
         for _ in range(4):
             self.window._advance_png_frame()
+
+    def test_startup_png_playback_buffers_and_resumes_without_replaying_the_prefix(self):
+        action = self.animations["attention"]
+        assets = action.assets * 3
+        state = replace(action.state, asset_urls=tuple(f"/frame/{i}" for i in range(len(assets))))
+        self.pack.states[state.name] = state
+        self.controller._animation_cache.clear()
+        self.window.clear_prepared_animations()
+        self.window.show_placeholder("Loading")
+        release_tail = threading.Event()
+        finished = QSignalSpy(self.window.animation_finished)
+
+        def get_frame(url):
+            index = int(url.rsplit("/", 1)[1])
+            if index >= 6 and not release_tail.wait(8):
+                raise TimeoutError("The test did not release the remaining frames.")
+            return assets[index]
+
+        def wait_until(predicate):
+            deadline = time.monotonic() + 4
+            while not predicate() and time.monotonic() < deadline:
+                QTest.qWait(10)
+            self.assertTrue(predicate())
+
+        with patch.object(self.controller._client, "_get", side_effect=get_frame):
+            try:
+                self.controller.set_state(state.name)
+                wait_until(lambda: self.window._png_index >= 1)
+                self.assertEqual(self.window.active_state, state.name)
+                self.assertIsNotNone(self.controller._animation_task)
+                self.assertEqual(len(self.window._png_frames), 6)
+                for _ in range(6):
+                    self.window._advance_png_frame()
+                self.assertEqual(self.window._png_index, 5)
+                self.assertFalse(self.window.animation_running)
+                self.assertEqual(finished.count(), 0)
+            finally:
+                release_tail.set()
+            wait_until(lambda: self.controller._animation_task is None)
+            self.assertEqual(len(self.window._png_frames), len(assets))
+            self.assertGreaterEqual(self.window._png_index, 5)
+            self.assertTrue(self.window.animation_running)
+            self.assertEqual(finished.count(), 0)
 
     def test_playing_alias_uses_inflight_preload_with_its_own_playback_rules(self):
         attention = self.animations["attention"]

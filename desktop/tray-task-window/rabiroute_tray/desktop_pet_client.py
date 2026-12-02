@@ -98,6 +98,7 @@ class DesktopPetBinding:
     wander_wait_min_seconds: float = 45.0
     wander_wait_max_seconds: float = 90.0
     random_idle_enabled: bool = True
+    random_idle_intervals: dict[str, tuple[float, float]] = field(default_factory=dict)
     auto_sleep_enabled: bool = True
     idle_rotation_enabled: bool = True
     idle_animations: tuple[str, ...] = ()
@@ -130,6 +131,7 @@ def parse_desktop_pet_binding(value: object) -> DesktopPetBinding:
     row = value if isinstance(value, dict) else {}
     pack_id = str(row.get("packId") or "").strip()
     raw_work_animations = row.get("workAnimations")
+    raw_intervals = row.get("randomIdleIntervals")
     raw_height_px = row.get("displayHeightPx")
     def animation_ids(value: object, limit: int = 128) -> tuple[str, ...]:
         return tuple(state for state in value[:limit] if isinstance(state, str)) if isinstance(value, list) else ()
@@ -164,6 +166,12 @@ def parse_desktop_pet_binding(value: object) -> DesktopPetBinding:
         wander_wait_max_seconds=_bounded_number(row.get("wanderWaitMaxSeconds"), 90,
                                                _bounded_number(row.get("wanderWaitMinSeconds"), 45, 5, 3600), 3600),
         random_idle_enabled=row.get("randomIdleEnabled") is not False,
+        random_idle_intervals={
+            scene: (interval["min"], interval["max"])
+            for scene, interval in raw_intervals.items()
+            if isinstance(interval, dict) and all(type(interval.get(bound)) in (int, float) for bound in ("min", "max"))
+            and 5 <= interval["min"] <= interval["max"] <= 3600
+        } if isinstance(raw_intervals, dict) else {},
         auto_sleep_enabled=row.get("autoSleepEnabled") is not False,
         idle_rotation_enabled=row.get("idleRotationEnabled") is not False,
         idle_animations=animation_ids(row.get("idleAnimations")),
@@ -435,7 +443,7 @@ class DesktopPetClient:
         state_name: str,
         *,
         max_concurrency: int = 1,
-        first_asset_ready: Callable[[bytes], None] | None = None,
+        asset_ready: Callable[[bytes], None] | None = None,
     ) -> LoadedDesktopPetAnimation:
         if pack.persona_id != self.persona_id:
             raise ValueError("Desktop pet pack belongs to a different persona.")
@@ -443,19 +451,18 @@ class DesktopPetClient:
         if state is None:
             raise ValueError("Desktop pet pack has no idle state.")
         workers = max(1, min(4, int(max_concurrency), len(state.asset_urls)))
+        def report(payload: bytes) -> bytes:
+            if asset_ready:
+                asset_ready(payload)
+            return payload
+
         if workers > 1:
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="desktop-pet-assets") as executor:
-                ordered = executor.map(self._get, state.asset_urls)
-                first = next(ordered)
-                if first_asset_ready:
-                    first_asset_ready(first)
-                assets = (first, *ordered)
+                assets = tuple(report(payload) for payload in executor.map(self._get, state.asset_urls))
         else:
             loaded_assets: list[bytes] = []
             for index, url in enumerate(state.asset_urls):
-                loaded_assets.append(self._get(url))
-                if index == 0 and first_asset_ready:
-                    first_asset_ready(loaded_assets[0])
+                loaded_assets.append(report(self._get(url)))
                 if index + 1 < len(state.asset_urls) and self.asset_interval_seconds:
                     time.sleep(self.asset_interval_seconds)
             assets = tuple(loaded_assets)

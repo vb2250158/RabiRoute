@@ -8,12 +8,14 @@ from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 
-from PySide6.QtCore import QObject, QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QSlider, QVBoxLayout, QWidget, QWidgetAction
 
 from .desktop_pet_client import DESKTOP_PET_BASE_HEIGHT_PX, DesktopPetBinding, DesktopPetClient, DesktopPetIdleBehavior, DesktopPetModeAnimationSet, DesktopPetPack, LoadedDesktopPetAnimation
-from .desktop_pet_frames import DesktopPetFrames, FrameSource, frame_source, prepare_desktop_pet_frames
+from .desktop_pet_frames import (
+    MOTION_FRAME_STATES, DesktopPetFrames, FrameSource, decode_desktop_pet_frames,
+    frame_source, prepare_desktop_pet_frames,
+)
 from .desktop_pet_events import DesktopPetEventStream
 from .desktop_pet_companion import DesktopPetCompanion
 from .desktop_pet_companion_notice import CompanionFailureNotice
@@ -30,6 +32,7 @@ from .desktop_pet_agent_motion import DesktopPetAgentMotion
 from .qt_async import QtAsyncTask, start_qt_task
 
 _LOGGER = logging.getLogger(__name__)
+_STARTUP_FRAME_BATCH_SIZE = 6
 _DEFAULT_CLICK_ANIMATIONS = ("attention", "idle-wave", "idle-pout", "idle-cover-mouth")
 
 
@@ -294,13 +297,17 @@ class DesktopPetController(QObject):
         first_frame = not self.window.active_state
         if self.window.play(pack, animation) is False:
             return False
+        if first_frame:
+            self._restore_animation_placement()
+        return True
+
+    def _restore_animation_placement(self) -> None:
         binding = self._binding_snapshot
-        if (first_frame and binding and binding.placement and not self.window.pointer_engaged and not self.window.travelling
+        if (binding and binding.placement and not self.window.pointer_engaged and not self.window.travelling
                 and time.monotonic() >= self._manual_pause_until):
             # The placeholder has a different canvas; its saved-position calculation
             # must be repeated once the first real frame has established the size.
             self.window.restore_placement(binding.placement)
-        return True
 
     def set_state(self, state_name: str, *, restart: bool = False) -> None:
         if self._closed:
@@ -348,39 +355,58 @@ class DesktopPetController(QObject):
                 self._finish_animation_load(requested_pack, requested, result)
             self._start_next_animation_preload()
 
-        preview = not self.window.active_state and requested_pack.states[requested].kind == "png-sequence"
-        self._animation_task = start_qt_task(
-            lambda: self._load_frames(requested_pack, requested, target, preview=preview),
+        state = requested_pack.states[requested]
+        stream = (not self.window.active_state and state.kind == "png-sequence"
+                  and requested not in MOTION_FRAME_STATES and len(state.asset_urls) > _STARTUP_FRAME_BATCH_SIZE)
+
+        def append_frames(offset: int, frames: DesktopPetFrames) -> None:
+            def deliver() -> None:
+                if self._animation_task is not task or self._closed or not self.visible or self._pack is not requested_pack:
+                    return
+                pending = self._requested_state if self._requested_state in requested_pack.states else "idle"
+                if pending != requested or frames.target != self.window._target_size(requested_pack):
+                    return
+                if offset == 0 and not self.window.active_state:
+                    self.window.start_buffered_animation(requested_pack, state, frames)
+                    self._restore_animation_placement()
+                else:
+                    self.window.append_buffered_frames(requested_pack, state, offset, frames)
+
+            QTimer.singleShot(0, self, deliver)
+
+        task = start_qt_task(
+            lambda: self._load_frames(requested_pack, requested, target,
+                                      append_frames=append_frames if stream else None),
             completed,
             on_error=lambda error: error,
         )
-
-    def _show_startup_frame(self, pack: DesktopPetPack, requested: str, target: QSize, image: QImage) -> None:
-        if self._closed or not self.visible or self._pack is not pack or self.window.active_state:
-            return
-        pending = self._requested_state if self._requested_state in pack.states else "idle"
-        if pending == requested and self._animation_task is not None and target == self.window._target_size(pack):
-            self.window.show_startup_frame(target, image)
+        self._animation_task = task
 
     def _finish_animation_load(self, pack: DesktopPetPack, requested: str, result: object) -> None:
         pending = self._requested_state if self._requested_state in pack.states else "idle"
         if pending != requested:
+            self.window.cancel_buffered_animation()
             if isinstance(result, tuple) and frame_source(pack.states[pending]) == frame_source(pack.states[requested]):
                 self._cache_animation(*result)
             self.set_state(pending)
             return
         if not isinstance(result, tuple):
+            self.window.cancel_buffered_animation()
             self._animation_unavailable()
             return
         animation, frames = result
         if frames.target != self.window._target_size(pack):
+            self.window.cancel_buffered_animation()
             self.set_state(pending)
             return
-        if self._cache_animation(animation, frames) and self._play_animation(pack, animation):
+        if self._cache_animation(animation, frames) and (
+            self.window.finish_buffered_animation(pack, animation) or self._play_animation(pack, animation)
+        ):
             self._animation_retry_delay = 1500
             self._idle_scheduler.state_started(animation.state.name)
             self._enqueue_animation_preloads()
         else:
+            self.window.cancel_buffered_animation()
             self._animation_unavailable()
 
     def _load_catalog(self) -> None:
@@ -447,6 +473,10 @@ class DesktopPetController(QObject):
         for key in (self._companion_session.get("presetId"), kind):
             group = self._pack.mode_animation_sets.get(key)
             if group is not None:
+                binding = self._binding_snapshot
+                interval = binding.random_idle_intervals.get(f"mode:{key}") if binding else None
+                if interval:
+                    return replace(group, random_min_seconds=interval[0], random_max_seconds=interval[1])
                 return group
         return None
 
@@ -500,6 +530,8 @@ class DesktopPetController(QObject):
                 rotate_each_loop=bool(group is None and binding.idle_rotation_enabled and idle
                                       and idle.loop and (idle.kind != "png-sequence" or len(idle.asset_urls) > 1)),
             )
+            if group is None and (interval := binding.random_idle_intervals.get("daily")):
+                behavior = replace(behavior, random_min_seconds=interval[0], random_max_seconds=interval[1])
         if self._idle_behavior_snapshot != behavior:
             self._idle_scheduler.set_active(False)
             self._idle_scheduler.configure(behavior)
@@ -878,6 +910,7 @@ class DesktopPetController(QObject):
             self._load_catalog()
         elif previous is not None:
             if (previous.random_idle_enabled != binding.random_idle_enabled
+                    or previous.random_idle_intervals != binding.random_idle_intervals
                     or previous.idle_rotation_enabled != binding.idle_rotation_enabled
                     or previous.idle_animations != binding.idle_animations
                     or previous.auto_sleep_enabled != binding.auto_sleep_enabled):
@@ -1388,16 +1421,33 @@ class DesktopPetController(QObject):
         return animation is not None and self.window.is_animation_prepared(self._pack, animation)
 
     def _load_frames(self, pack: DesktopPetPack, state_name: str, target: QSize,
-                     cached: LoadedDesktopPetAnimation | None = None, *, preview: bool = False) -> tuple[LoadedDesktopPetAnimation, DesktopPetFrames]:
-        def show_first(payload: bytes) -> None:
-            image = QImage.fromData(payload, "PNG")
-            if not image.isNull():
-                image = image.scaled(target, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-                QTimer.singleShot(0, self, lambda: self._show_startup_frame(pack, state_name, target, image))
+                     cached: LoadedDesktopPetAnimation | None = None, *,
+                     append_frames: Callable[[int, DesktopPetFrames], None] | None = None
+                     ) -> tuple[LoadedDesktopPetAnimation, DesktopPetFrames]:
+        if append_frames is None:
+            animation = cached or self._client.load_animation(pack, state_name, max_concurrency=4)
+            return animation, prepare_desktop_pet_frames(pack, animation, target)
 
-        animation = cached or self._client.load_animation(
-            pack, state_name, max_concurrency=4, first_asset_ready=show_first if preview else None)
-        return animation, prepare_desktop_pet_frames(pack, animation, target)
+        state = pack.states[state_name]
+        batch: list[bytes] = []
+        images = []
+        bounds = QRect()
+
+        def receive_frame(payload: bytes) -> None:
+            nonlocal bounds
+            batch.append(payload)
+            if len(batch) < _STARTUP_FRAME_BATCH_SIZE and len(images) + len(batch) < len(state.asset_urls):
+                return
+            decoded = decode_desktop_pet_frames(LoadedDesktopPetAnimation(state, tuple(batch)), target)
+            if not decoded.images:
+                raise ValueError(f"Could not decode desktop pet action {state.name}.")
+            append_frames(len(images), decoded)
+            images.extend(decoded.images)
+            bounds = bounds.united(decoded.bounds)
+            batch.clear()
+
+        animation = self._client.load_animation(pack, state_name, max_concurrency=4, asset_ready=receive_frame)
+        return animation, DesktopPetFrames(target, tuple(images), (), bounds)
 
     def _cache_animation(self, animation: LoadedDesktopPetAnimation, frames: DesktopPetFrames | None = None) -> bool:
         if self._pack is None or animation.state.name not in self._pack.states:

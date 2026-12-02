@@ -5,10 +5,10 @@ from collections import OrderedDict
 import time
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, QVariantAnimation, Signal, qInfo
-from PySide6.QtGui import QColor, QCursor, QImage, QMouseEvent, QPainter, QPen, QPixmap, QTransform
+from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QWidget
 
-from .desktop_pet_client import DesktopPetPack, LoadedDesktopPetAnimation
+from .desktop_pet_client import DesktopPetPack, DesktopPetState, LoadedDesktopPetAnimation
 from .desktop_pet_frames import DesktopPetFrames, FrameSource, decode_desktop_pet_frames, frame_source, measure_sprite_soles
 from .desktop_pet_gait import SoleFrame, WalkingGait, running_gait, walking_gait
 from .desktop_pet_drag import DragFollow, NativeDrag, preserve_dpi_size
@@ -169,6 +169,7 @@ class DesktopPetWindow(QWidget):
         self._drag_timer.timeout.connect(self._advance_drag)
         self._double_click_release = False
         self._png_frames: tuple[QPixmap, ...] = ()
+        self._buffer_target: QSize | None = None
         self._prepared_png_frames: OrderedDict[PreparedFrameKey, tuple[QPixmap, ...]] = OrderedDict()
         self._prepared_bounds: dict[PreparedFrameKey, QRect] = {}
         self._png_index = 0
@@ -389,14 +390,44 @@ class DesktopPetWindow(QWidget):
             "font-size: 15px; padding: 12px; }"
         )
 
-    def show_startup_frame(self, target: QSize, image: QImage) -> None:
-        self._resize_pet(target)
-        self._keep_visible()
-        self._label.setGeometry(self.rect())
-        self._label.setStyleSheet("background: transparent;")
-        frame = QPixmap.fromImage(image)
-        frame.setDevicePixelRatio(self.devicePixelRatioF())
-        self._label.set_frame(frame, mirrored=False)
+    def start_buffered_animation(self, pack: DesktopPetPack, state: DesktopPetState, frames: DesktopPetFrames) -> None:
+        self._set_animation(pack, LoadedDesktopPetAnimation(state, ()), frames.target)
+        self._buffer_target = frames.target
+        self._png_index = 0
+        self._png_loop = state.loop
+        self._png_next_state = state.next_state
+        self.append_buffered_frames(pack, state, 0, frames)
+        self._display_png_frame()
+
+    def append_buffered_frames(self, pack: DesktopPetPack, state: DesktopPetState, offset: int,
+                               frames: DesktopPetFrames) -> None:
+        if not self._is_buffering(pack, state, frames.target) or offset != len(self._png_frames):
+            return
+        self._png_frames += tuple(QPixmap.fromImage(image) for image in frames.images)
+        self._sprite_bounds = self._sprite_bounds.united(frames.bounds)
+        self._sprite_canvas = self._png_frames[0].size()
+        if not self._png_timer.isActive():
+            self._png_timer.start(self._frame_interval(state.fps))
+
+    def finish_buffered_animation(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation) -> bool:
+        target = self._target_size(pack)
+        if not self._is_buffering(pack, animation.state, target):
+            return False
+        key = self._prepared_key(pack, animation, target)
+        self._active_animation = animation
+        self._png_frames = self._prepared_png_frames[key]
+        self._sprite_bounds = self._prepared_bounds[key]
+        self._buffer_target = None
+        if not self._png_timer.isActive():
+            self._png_timer.start(self._frame_interval(animation.state.fps))
+        return True
+
+    def cancel_buffered_animation(self) -> None:
+        if self._buffer_target is not None:
+            self.show_placeholder(f"{self._persona_name}\n素材准备中")
+
+    def _is_buffering(self, pack: DesktopPetPack, state: DesktopPetState, target: QSize) -> bool:
+        return self._buffer_target == target and self._active_pack is pack and self._active_animation.state is state
 
     def play(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation) -> bool:
         # Decode the complete incoming action before touching the current playback.
@@ -410,19 +441,8 @@ class DesktopPetWindow(QWidget):
                  and previous_state != animation.state.name
                  and previous_state not in _DIRECT_MOTION_STATES
                  and animation.state.name not in _DIRECT_MOTION_STATES)
-        self.stop_animation()
-        self._sprite_bounds = QRect()
-        if self._active_pack is None or self._active_pack.pack_id != pack.pack_id:
-            self._cancel_turn()
-            self._facing_left = pack.source_facing == "left"
-        self._active_pack = pack
-        self._active_animation = animation
         target = self._target_size(pack)
-        self._resize_pet(self._preview_size() or target)
-        self._keep_visible()
-        self._label.setGeometry(self.rect())
-        self._label.setText("")
-        self._label.setStyleSheet("background: transparent;")
+        self._set_animation(pack, animation, target)
         self._play_png_sequence(animation, target, start_clock=not blend)
         if blend:
             self._previous_frame.setGeometry(self.rect())
@@ -435,6 +455,20 @@ class DesktopPetWindow(QWidget):
             self._transition.setEndValue(1.0)
             self._transition.start()
         return True
+
+    def _set_animation(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation, target: QSize) -> None:
+        self.stop_animation()
+        self._sprite_bounds = QRect()
+        if self._active_pack is None or self._active_pack.pack_id != pack.pack_id:
+            self._cancel_turn()
+            self._facing_left = pack.source_facing == "left"
+        self._active_pack = pack
+        self._active_animation = animation
+        self._resize_pet(self._preview_size() or target)
+        self._keep_visible()
+        self._label.setGeometry(self.rect())
+        self._label.setText("")
+        self._label.setStyleSheet("background: transparent;")
 
     def _blend_frames(self, value: object) -> None:
         progress = float(value)
@@ -526,6 +560,10 @@ class DesktopPetWindow(QWidget):
     def stop_animation(self) -> None:
         self._finish_transition(resume_playback=False)
         self._png_timer.stop()
+        if self._buffer_target is not None:
+            self._buffer_target = None
+            self._active_pack = None
+            self._active_animation = None
         self._png_frames = ()
         self._gait = None
         self._png_frame_delays = ()
@@ -825,7 +863,10 @@ class DesktopPetWindow(QWidget):
             self.cancel_travel()
             if size_changed:
                 self.clear_prepared_animations()
-            self.play(self._active_pack, self._active_animation)
+            if self._buffer_target is None:
+                self.play(self._active_pack, self._active_animation)
+            elif self._png_timer.isActive():
+                self._png_timer.start(self._frame_interval(self._active_animation.state.fps))
         self._place_bubble()
 
     def restore_placement(self, placement: object) -> None:
@@ -947,7 +988,11 @@ class DesktopPetWindow(QWidget):
             return ()
         self._prepared_gif_delays[cache_key] = decoded.delays
         self._prepared_bounds[cache_key] = decoded.bounds
-        return tuple(QPixmap.fromImage(image) for image in decoded.images)
+        prefix = self._png_frames if (
+            self._buffer_target == decoded.target and self._active_pack.pack_id == cache_key[0]
+            and frame_source(self._active_animation.state) == cache_key[1]
+        ) else ()
+        return prefix + tuple(QPixmap.fromImage(image) for image in decoded.images[len(prefix):])
 
     def _advance_png_frame(self) -> None:
         if not self._png_frames:
@@ -955,6 +1000,9 @@ class DesktopPetWindow(QWidget):
         next_index = self._png_index + 1
         looped = next_index >= len(self._png_frames)
         if looped:
+            if self._buffer_target is not None:
+                self._png_timer.stop()
+                return
             if not self._png_loop and self._travel_kind not in {"move", "run"}:
                 self._png_timer.stop()
                 self.animation_finished.emit(self._png_next_state)
