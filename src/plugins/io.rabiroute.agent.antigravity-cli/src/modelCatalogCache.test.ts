@@ -23,8 +23,9 @@ test("persists successful discovery, reuses the file across restarts, and coales
   assert.equal(firstScan.mock.callCount(), 1);
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")).models, initial);
 
-  const refresh = Promise.withResolvers<ReturnType<typeof healthy>>();
-  const secondScan = t.mock.fn(() => refresh.promise);
+  let finishRefresh!: (value: ReturnType<typeof healthy>) => void;
+  const refresh = new Promise<ReturnType<typeof healthy>>(resolve => { finishRefresh = resolve; });
+  const secondScan = t.mock.fn(() => refresh);
   const restarted = createModelCatalogCache({ file, signal, readOnly: () => false, inspect: secondScan, clock });
   assert.deepEqual((await restarted.read()).models, initial);
   assert.equal(secondScan.mock.callCount(), 0);
@@ -34,7 +35,7 @@ test("persists successful discovery, reuses the file across restarts, and coales
   assert.equal(stale.catalogState, "refreshing");
   const joined = restarted.read("wait");
   assert.equal(secondScan.mock.callCount(), 1);
-  refresh.resolve(healthy(updated));
+  finishRefresh(healthy(updated));
   assert.deepEqual((await joined).models, updated);
   assert.deepEqual((await restarted.read("wait")).models, updated);
   assert.equal(secondScan.mock.callCount(), 1);
@@ -48,7 +49,7 @@ test("retains a usable snapshot on temporary failure and rebuilds invalid or exp
   const now = Date.now();
   const models = [{ id: "model-a", label: "Model A" }];
   const snapshot = { schemaVersion: 1, checkedAt: now, models };
-  const unavailable = { ...antigravityCatalogInfo, installed: true, ready: false, models: [] };
+  const unavailable = { ...antigravityCatalogInfo, installed: true, ready: false, models: [] as typeof models };
   const inspect = t.mock.fn(async () => unavailable);
   const signal = new AbortController().signal;
   const cache = () => createModelCatalogCache({ file, signal, readOnly: () => false, inspect, clock: () => now });

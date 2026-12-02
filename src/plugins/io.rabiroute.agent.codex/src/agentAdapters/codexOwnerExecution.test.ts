@@ -47,7 +47,7 @@ test("Windows Desktop queue runs only when the original request selected queue",
     selectTransport: (value: string) => { selected.push(value); }
   };
   const queue = {
-    platform: "win32",
+    platform: "win32" as const,
     prepare: async () => {
       queueAttempts++;
       return async (authorize: () => void | Promise<void>) => {
