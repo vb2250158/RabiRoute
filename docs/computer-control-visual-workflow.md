@@ -8,6 +8,10 @@
 
 Host 0.15.0 与 Core 0.1.8 配套提供注册图像响应。Agent SDK／CLI 0.4.4 与 MCP 0.2.4 提供对应的媒体投影及原生批次协议。实际采用版本从运行中的插件、客户端和桌面执行器读取。
 
+## 按控件读 Windows 窗口
+
+从 `windows.list` 取得目标的 `windowId` 和 `pid`，在支持 `windowInspection` 的节点调用 `windows.inspect`。可用 `name` 按名称片段过滤，`role` 按 UI Automation 角色过滤，例如 `ComboBox`。结果包含控件支持的模式，按控件类型提供 `value`、`text`、`selectedName`、`selected` 或 `toggleState`。只读查询沿用观察开关。返回 `truncated: true` 表示结果不完整。游戏等自绘窗口缺少目标控件时，使用窗口截图。
+
 ## 观察目标
 
 1. 从当前接口目录找到电脑操作，查询已接入电脑并选择目标实例。

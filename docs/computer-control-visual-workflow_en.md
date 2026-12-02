@@ -8,6 +8,10 @@ Use one computer-operation contract for observation, targeting, batch input and 
 
 Host 0.15.0 and Core 0.1.8 jointly provide registered image responses. Agent SDK／CLI 0.4.4 and MCP 0.2.4 provide the corresponding media projection and native batch protocol. Read actual adopted versions from the running plugin, client and desktop executor.
 
+## Read Windows controls
+
+Use the `windowId` and `pid` from `windows.list` to call `windows.inspect` on nodes advertising `windowInspection`. Filter by an accessible name substring with `name` or a UI Automation control type such as `ComboBox` with `role`. Results list supported patterns and, when available, `value`, `text`, `selectedName`, `selected` or `toggleState`. The observation setting controls this read-only query. Check `truncated` before treating a missing row as absent. Use window capture for custom-drawn controls that expose no accessible content.
+
 ## Observe the target
 
 1. Find computer operations in the current catalog, list connected computers and select the target instance.

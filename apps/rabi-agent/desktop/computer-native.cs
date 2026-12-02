@@ -15,6 +15,7 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using Uia=System.Windows.Automation;
 using DesktopScreen=System.Windows.Forms.Screen;
 
 public static class RabiComputer {
@@ -916,6 +917,64 @@ public static class RabiComputer {
             }finally{FinishDetachedActivity(request,finished);}
         }
     }
+    static object InspectWindow(Dictionary<string,object> request){
+        var handle=WindowTarget(request);
+        string name=Str(request,"name"), role=Str(request,"role");
+        int limit=Convert.ToInt32(Get(request,"limit",30));
+        if(limit<1||limit>100||name.Length>256||role.Length>64)throw new ArgumentException("Invalid window inspection filter or limit.");
+        var root=Uia.AutomationElement.FromHandle(handle);
+        var walker=Uia.TreeWalker.ControlViewWalker;
+        var controls=new List<object>();
+        var visited=0;
+        var incomplete=false;
+        var clock=Stopwatch.StartNew();
+        // The stack holds only one pending sibling per ancestor. Large trees never materialize in memory.
+        var pending=new Stack<Uia.AutomationElement>();
+        var first=walker.GetFirstChild(root);
+        if(first!=null)pending.Push(first);
+        while(pending.Count>0){
+            if(visited>=512||clock.ElapsedMilliseconds>=2500){incomplete=true;break;}
+            var element=pending.Pop();
+            visited++;
+            try{
+                var sibling=walker.GetNextSibling(element);
+                if(sibling!=null)pending.Push(sibling);
+                var info=element.Current;
+                if(info.IsPassword)continue;
+                var child=walker.GetFirstChild(element);
+                if(child!=null)pending.Push(child);
+                var type=info.ControlType.ProgrammaticName.Substring("ControlType.".Length);
+                var label=info.Name??"";
+                if(label.IndexOf(name,StringComparison.OrdinalIgnoreCase)<0 ||
+                   (role.Length>0&&!String.Equals(role,type,StringComparison.OrdinalIgnoreCase)))continue;
+                if(controls.Count==limit){incomplete=true;break;}
+                var row=new Dictionary<string,object>{{"role",type},{"name",ShortControlText(label)},{"enabled",info.IsEnabled}};
+                var patterns=element.GetSupportedPatterns();
+                row["patterns"]=patterns.Select(pattern=>Uia.Automation.PatternName(pattern)).ToArray();
+                object patternValue;
+                if(element.TryGetCurrentPattern(Uia.ValuePattern.Pattern,out patternValue)){
+                    row["value"]=ShortControlText(((Uia.ValuePattern)patternValue).Current.Value);
+                }else if(element.TryGetCurrentPattern(Uia.TextPattern.Pattern,out patternValue)){
+                    row["text"]=((Uia.TextPattern)patternValue).DocumentRange.GetText(512);
+                }
+                if(type=="ComboBox"&&element.TryGetCurrentPattern(Uia.SelectionPattern.Pattern,out patternValue)){
+                    var selected=((Uia.SelectionPattern)patternValue).Current.GetSelection();
+                    if(selected.Length==1&&!selected[0].Current.IsPassword)
+                        row["selectedName"]=ShortControlText(selected[0].Current.Name);
+                }
+                if(element.TryGetCurrentPattern(Uia.SelectionItemPattern.Pattern,out patternValue))
+                    row["selected"]=((Uia.SelectionItemPattern)patternValue).Current.IsSelected;
+                if(element.TryGetCurrentPattern(Uia.TogglePattern.Pattern,out patternValue))
+                    row["toggleState"]=((Uia.TogglePattern)patternValue).Current.ToggleState.ToString();
+                controls.Add(row);
+            }catch(Uia.ElementNotAvailableException){incomplete=true;}
+        }
+        WindowTarget(request);
+        return new{controls,truncated=incomplete,visited};
+    }
+    static string ShortControlText(string value){
+        return value!=null&&value.Length>512?value.Substring(0,512):value;
+    }
     static object Windows(Dictionary<string,object> request){
         var windows=new List<object>();int limit=(int)Num(request,"limit",100);if(limit<1||limit>200)throw new ArgumentException("Window limit must be 1..200.");string query=Str(request,"query");if(query.Length>256)throw new ArgumentException("Window query is too long.");bool truncated=false;
         var parentSpec=Obj(Get(request,"parent"));
@@ -1424,6 +1483,7 @@ public static class RabiComputer {
         string action=Str(request,"action");if(Str(request,"renderer")=="qt")externalQt=true;
 
         if(action=="displays.list")return Displays();
+        if(action=="windows.inspect")return InspectWindow(request);
         if(action=="windows.list")return Windows(request);
         if(action=="recording.presentation"){
             recordingBar.UpdateState(Str(request,"recordingId"),Str(request,"sourceLabel"),Str(request,"state"));
@@ -1461,7 +1521,7 @@ public static class RabiComputer {
         if(action=="annotation.track.stop"){Tracking item;lock(tracking)tracking.TryGetValue(Str(request,"trackingId"),out item);return item==null?(object)new{state="absent"}:StopTracking(item,Bool(request,"clear"),"requested");}
         if(action.StartsWith("annotation.")){object result=null;UI(()=>result=Annotation(request));return result;}
         if(Str(request,"renderer")=="qt")externalQt=true;
-        if(action=="capabilities"){bool inJob;IsProcessInJob(GetCurrentProcess(),IntPtr.Zero,out inJob);return new{protocolVersion=2,settingsPatchVersion=1,captureSpecVersion=1,inputBatchVersion=2,imageViewVersion=1,captureSourceReferenceVersion=1,screenWaitVersion=1,windowInputVersion=1,windowClientPreviewVersion=1,inheritedJob=inJob,features=new[]{"input","annotation","tracking","backgroundInput","backgroundCapture","windowActivation","gamepad","windowClientPreview"},trackingAvailable=File.Exists(Path.Combine(NativeDirectory,"RabiAgent.Computer.Tracking.dll"))};}
+        if(action=="capabilities"){bool inJob;IsProcessInJob(GetCurrentProcess(),IntPtr.Zero,out inJob);return new{protocolVersion=2,settingsPatchVersion=1,captureSpecVersion=1,inputBatchVersion=2,imageViewVersion=1,captureSourceReferenceVersion=1,screenWaitVersion=1,windowInspectionVersion=1,windowInputVersion=1,windowClientPreviewVersion=1,inheritedJob=inJob,features=new[]{"input","annotation","tracking","backgroundInput","backgroundCapture","windowActivation","gamepad","windowClientPreview"},trackingAvailable=File.Exists(Path.Combine(NativeDirectory,"RabiAgent.Computer.Tracking.dll"))};}
         throw new ArgumentException("Unsupported desktop operation.");
     }
     static void Handle(Dictionary<string,object> request){try{Emit(new{id=Get(request,"id"),result=Dispatch(request)});}catch(Exception error){var cause=error.GetBaseException();bool uncertain=false;lock(stateLock)uncertain=Str(request,"action")=="input.execute"&&(ownedKeys.Count>0||ownedButtons.Count>0||ownedUnicode.Count>0);Emit(new{id=Get(request,"id"),error=new{code="COMPUTER_NATIVE_FAILED",message=cause.Message,uncertain=uncertain}});}finally{if(Str(request,"action")=="input.execute")lock(stateLock){string id=Str(request,"requestId");int count;if(pendingInputCounts.TryGetValue(id,out count)){if(count<=1){pendingInputCounts.Remove(id);pendingInputSessions.Remove(id);cancelledRequests.Remove(id);}else pendingInputCounts[id]=count-1;}}if(Str(request,"action")=="control.begin")lock(stateLock){string id=Str(request,"controlSessionId");int count;if(pendingControlBegins.TryGetValue(id,out count)){if(count<=1){pendingControlBegins.Remove(id);endingControlSessions.Remove(id);}else pendingControlBegins[id]=count-1;}}}}

@@ -28,7 +28,7 @@ foreach ($required in @($icon,$compiler)) { if (-not (Test-Path -LiteralPath $re
 $iconHash = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes($icon))).Replace('-', '').ToLowerInvariant()
 $modules = @(
     @{ id='terminal'; name='Terminal'; type='RabiTerminalHost'; source='terminal/host.ps1'; references=@('System.Web.Extensions') },
-    @{ id='computer'; name='Computer'; type='RabiComputer'; source='desktop/computer-native.cs'; rawSource=$true; references=@('System.Web.Extensions','System.Drawing','System.Windows.Forms') },
+    @{ id='computer'; name='Computer'; type='RabiComputer'; source='desktop/computer-native.cs'; rawSource=$true; references=@('System.Web.Extensions','System.Drawing','System.Windows.Forms','UIAutomationClient','UIAutomationTypes','WindowsBase') },
     @{ id='tray'; name='Tray'; type='RabiAgentPresentation'; source='desktop/tray.ps1'; references=@('System.Web.Extensions','System.Drawing','System.Windows.Forms') }
 )
 try {
@@ -99,6 +99,7 @@ internal static class RabiAgentNativeMain {
             [IO.File]::WriteAllText($entryFile,$entry,[Text.UTF8Encoding]::new($false))
             $compiledExe = Join-Path $stage $nativeName
             $arguments = @('/nologo','/target:winexe','/optimize+','/platform:anycpu','/codepage:65001',('/out:'+$compiledExe),('/win32icon:'+$icon))
+            if ($module.id -eq 'computer') { $arguments += '/lib:' + (Join-Path (Split-Path -Parent $compiler) 'WPF') }
             foreach ($reference in $module.references) { $arguments += '/reference:' + $reference + '.dll' }
             & $compiler @arguments $sourceFile $entryFile
             if ($LASTEXITCODE -ne 0) { throw "Native $($module.id) executable compilation failed." }

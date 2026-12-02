@@ -262,6 +262,18 @@ test("Windows helper addresses an owned minimized child without leasing desktop 
     $form.Location = New-Object System.Drawing.Point(30000,30000)
     $form.BackColor = [System.Drawing.Color]::CornflowerBlue
     $box = New-Object System.Windows.Forms.TextBox
+    $combo = New-Object System.Windows.Forms.ComboBox
+    $combo.AccessibleName = 'Country'
+    $combo.DropDownStyle = 'DropDownList'
+    $null = $combo.Items.AddRange(@('Canada','Norway'))
+    $combo.SelectedIndex = 1
+    $form.Controls.Add($combo)
+    $secret = New-Object System.Windows.Forms.TextBox
+    $secret.AccessibleName = 'Password'
+    $secret.UseSystemPasswordChar = $true
+    $secret.Text = 'private-fixture'
+    $form.Controls.Add($secret)
+    $box.AccessibleName = 'Delivery note'
     $form.Controls.Add($box)
     $box.Add_TextChanged({ if ($box.Text -eq 'Rabi') { [Console]::WriteLine('TEXT:Rabi'); [Console]::Out.Flush() } })
     $form.Add_Shown({
@@ -298,6 +310,20 @@ test("Windows helper addresses an owned minimized child without leasing desktop 
   assert.equal(receipt.minimized, true);
   assert.equal(receipt.postedMessages, 4);
   await waitFor(/TEXT:Rabi/);
+  const inspection = { action: "windows.inspect", ...parent, name: "delivery", role: "Edit" };
+  const limited = await service.execute({ action: "windows.inspect", ...parent, limit: 1 });
+  assert.equal(limited.controls.length, 1);
+  assert.equal(limited.truncated, true);
+  const all = await service.execute({ action: "windows.inspect", ...parent });
+  assert.ok(!JSON.stringify(all.controls).includes("private-fixture"));
+  const combo = await service.execute({ action: "windows.inspect", ...parent, name: "Country", role: "ComboBox" });
+  assert.equal(combo.controls[0]?.selectedName, "Norway");
+  const observed = await service.execute(inspection);
+  assert.equal(observed.truncated, false);
+  assert.equal(observed.controls.length, 1);
+  assert.equal(observed.controls[0].value, "Rabi");
+  assert.equal(observed.controls[0].name, "Delivery note");
+  await assert.rejects(service.execute({ ...inspection, pid: pid + 1 }), /identity changed/);
   const original = await service.execute({ action: "input.status", requestId: input.requestId });
   assert.equal(original.state, "posted");
   assert.equal((await service.execute({ action: "control.status" })).state, "absent");

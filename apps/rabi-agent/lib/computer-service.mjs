@@ -72,6 +72,7 @@ export class ComputerService {
   }
   get capabilities() {
     return ["files", ...(process.platform === "win32" ? ["windows", "screenshots", "input", "annotation",
+      ...((this.native.capabilities ? this.native.capabilities.windowInspectionVersion === 1 : this.native.status().release?.version === "builtin") ? ["windowInspection"] : []),
       "backgroundInput", "backgroundCapture", "windowClientPreview", "windowActivation", "gamepad", "screenRecording", COMPUTER_IMAGE_VIEW_CAPABILITY, COMPUTER_CAPTURE_AFTER_WAIT_CAPABILITY,
       ...((this.native.capabilities ? this.native.capabilities.trackingAvailable : this.native.status().release?.version === "builtin" && fs.existsSync(new URL("../dist/native/RabiAgent.Computer.Tracking.dll", import.meta.url))) ? ["tracking"] : [])] : [])];
   }
@@ -102,7 +103,7 @@ export class ComputerService {
       }
       if (input.action === "file.stat" || input.action === "file.read") return await this.readFile(input);
       if (String(input.action).startsWith("upload.")) return await this.upload(input);
-      if (["windows.list", "displays.list", "screen.capture", "screen.capture.background", "screen.wait"].includes(input.action)) return await this.desktop(input, context);
+      if (["windows.list", "windows.inspect", "displays.list", "screen.capture", "screen.capture.background", "screen.wait"].includes(input.action)) return await this.desktop(input, context);
       throw new Error("Unsupported computer operation.");
     } finally { this.pending--; this.onChange(); }
   }

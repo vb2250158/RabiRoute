@@ -108,6 +108,11 @@ export class NativeComputerClient extends EventEmitter {
     const scopedCapture = action === "screen.capture" && (body.captureSpec || [body, body.source].some(value => value?.scope !== undefined || value?.displayId !== undefined || value?.region !== undefined));
     const batch = action === "input.execute" && Array.isArray(body.actions);
     const sharedControl = action === "control.begin" && body.inputMode === "shared";
+    if (action === "windows.inspect" && (await this.readNativeCapabilities()).windowInspectionVersion !== 1) {
+      throw Object.assign(new Error("The selected desktop worker does not support UI Automation queries."), {
+        code: "COMPUTER_NATIVE_FEATURE_UNSUPPORTED", field: "windowInspectionVersion"
+      });
+    }
     if (usesWindowInput && (await this.readNativeCapabilities()).windowInputVersion !== 1) {
       throw Object.assign(new Error("Select an updated Windows desktop resource for this action."), {
         code: "COMPUTER_NATIVE_FEATURE_UNSUPPORTED", field: "windowInputVersion"

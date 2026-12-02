@@ -462,6 +462,7 @@
       "capability": "windows",
       "readOnly": true
     },
+    "windows.inspect": {"feature":"observation","capability":"windowInspection","readOnly":true},
     "windows.activate": {"feature":"windowActivation","capability":"windowActivation","receipt":true},
     "input.background": {"feature":"backgroundInput","capability":"backgroundInput","receipt":true,"settingsPaths":["input.maxActions"]},
     "screen.capture.background": {

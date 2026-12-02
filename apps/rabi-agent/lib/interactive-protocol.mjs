@@ -177,6 +177,7 @@ export const computerRequestSchema = { description: [
   'Use input.perform for short input. Put actions already determined from the current, readable state in one ordered batch. If a value or target needed for a decision is unclear, capture that area again before acting on it. Use task-specific rules or local computation when available. Set captureAfter: true for immediate readback, or captureAfter: {waitMs} to release input and wait for the observed area to change in the same request. Use captureAfter.source to watch a separate previously captured region. Check capture.state when no fresh image is returned. For a drag, batch press, move, optional wait and release.',
   'Computer control requires an Agent adapter type and session ID. Supply x-rabiroute-agent-type and x-rabiroute-session-id, or send agentType and id together in the JSON body. Unresolved identities can operate and are displayed as Unknown Agent. Observation and cleanup can use the original access rules.',
   'input.perform owns control from acquisition through cleanup. It defaults to shared input. Use exclusive mode when taking turns on the same desktop. Keep observation read-only when no input is needed. Use explicit control.begin, input.execute and control.end for work that must retain control across requests.',
+  'Use windows.inspect with a windowId and pid from windows.list to read accessible controls. Filter by name or role. Read value, text, selected or toggleState to confirm a result. For custom-drawn content without accessible controls, observe the window with screen.capture.',
   'Choose input.perform for foreground desktop keys and pointer, input.background for messages addressed to one Windows window or descendant, or input.gamepad for a separate Xbox-compatible controller. Background messages do not move the global pointer or change focus. Posted messages do not confirm application behavior. The controller uses its own player device, returns to neutral between batches, and can be closed with input.gamepad.close. Ask the game to assign the controller to its second player.',
   'Read completedActions, controlCleanup and returnState to verify input and cleanup. Confirm the intended UI change separately, using the returned or a fresh capture. On physical takeover, pause and observe again before resuming. When the outcome is uncertain, query input.status with the original requestId before deciding whether another input is needed.',
   'For Windows replay, use input.status with the original requestId to read operationData and recording. Use recording.status on the same device with recording.recordingId, then read the saved MP4 with the existing file transfer. operationStartedAt and operationEndedAt are Unix milliseconds. Recording startup failure never rejects the input; coverage can report startup-pending or unavailable.',
@@ -191,6 +192,11 @@ export const computerRequestSchema = { description: [
   branch("displays.list", []),
   branch("windows.list", [], { limit: { description: "The native Windows helper applies Convert.ToInt32 and its 1..200 bound." }, query: { description: "The native Windows helper applies its UTF-16 length bound." },
     parent: exact(windowTarget) }),
+  branch("windows.inspect", ["windowId", "pid"], { ...windowTarget,
+    name: { type: "string", maxLength: 256, description: "Case-insensitive substring of the accessible name." },
+    role: { type: "string", maxLength: 64, description: "UI Automation role, e.g. ComboBox, Text or Edit." },
+    limit: { type: "integer", minimum: 1, maximum: 100, description: "Maximum matching controls. Default 30. Check truncated before treating a missing control as absent." }
+  }),
   branch("windows.activate", ["requestId","windowId","pid"], { requestId, recordingGroupId, ...windowTarget }),
   branch("screen.capture.background", ["windowId","pid"], { ...windowTarget, maxWidth: { type: "integer", minimum: 1, maximum: 3840 },
     receiverWindowId: { ...text, description: "Optional child receiver whose client coordinates to map to the unchanged full-window preview. A confirmed mapping is returned in source.previewClient." }
@@ -228,6 +234,10 @@ export const computerResponseSchema = { anyOf: [
   exact({ path: text, version: text, offset: integer, nextOffset: integer, size: integer, eof: bool, data: text, sha256: hash }),
   exact({ uploadId, path: text, size: integer, sha256: hash, offset: integer, state: { enum: ["uploading", "committed", "aborted"] } }),
   exact({ uploadId, state: { const: "absent" } }),
+  exact({ controls: { type: "array", items: { type: "object", required: ["role", "name", "enabled", "patterns"], additionalProperties: false,
+    properties: { role: text, name: { type: "string" }, enabled: bool, patterns: { type: "array", items: text },
+      value: { type: "string" }, text: { type: "string" }, selected: bool, selectedName: { type: "string" }, toggleState: text }
+  } }, truncated: bool, visited: integer }),
   exact({ windows: { type: "array", items: { ...windowSummary,
     properties: { ...windowSummary.properties, clientWidth: clientExtent, clientHeight: clientExtent } } }, truncated: bool }),
   { type: "object", required: ["mimeType", "width", "height", "bounds", "capturedAt", "data"], additionalProperties: true, properties: { frameId: text, source: computerSourceSchema, desktopVideoAnswer: exact({ sdp: text }), mimeType: { const: "image/png" }, width: { ...integer, minimum: 1 }, height: { ...integer, minimum: 1 }, bounds, capturedAt: text, data: text } },

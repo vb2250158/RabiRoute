@@ -700,7 +700,7 @@ export class LanAgentRegistry {
     if (operation === "computer") {
       const action = String(body.action);
       const capability = action === "windows.list" && body.parent !== undefined ? "backgroundInput" : computerActionDefinition(action)?.capability;
-      if (capability && ["backgroundInput","backgroundCapture","windowActivation","gamepad","screenRecording"].includes(capability)
+      if (capability && ["windowInspection","backgroundInput","backgroundCapture","windowActivation","gamepad","screenRecording"].includes(capability)
         && !this.nodes.get(instanceId)?.computerCapabilities?.includes(capability)) {
         throw Object.assign(new Error("Update the selected computer's Agent to use " + action + "."), {
           code: "COMPUTER_NATIVE_FEATURE_UNSUPPORTED", deliveryFrameSent: false, mutationOutcome: "not_started"

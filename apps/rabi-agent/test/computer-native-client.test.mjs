@@ -316,6 +316,8 @@ test("legacy background capture works and rejects an explicit child preview it c
     assert.equal((await native.request("screen.capture.background", target)).frameId, "legacy-window");
     await assert.rejects(native.request("screen.capture.background", { ...target, receiverWindowId: "c1" }),
       error => error.code === "COMPUTER_NATIVE_FEATURE_UNSUPPORTED" && error.field === "windowClientPreviewVersion");
+    await assert.rejects(native.request("windows.inspect", target),
+      error => error.code === "COMPUTER_NATIVE_FEATURE_UNSUPPORTED" && error.field === "windowInspectionVersion");
     assert.deepEqual(sent.map(request => request.action), ["capabilities", "screen.capture.background"]);
   } finally {
     await native.close();

@@ -54,7 +54,7 @@ const groups: Record<string, string> = {
 const names: Record<string, string> = {
   'screen.capture': '截取画面', 'screen.capture.background': '后台截图', 'screen.wait': '等待画面', 'screen.status': '查询画面共享',
   'screen.ocr': '识别屏幕文字', 'screen.match-template': '匹配画面模板',
-  'windows.list': '列出窗口', 'windows.activate': '切换前台窗口', 'displays.list': '列出显示器',
+  'windows.list': '列出窗口', 'windows.inspect': '查询窗口控件', 'windows.activate': '切换前台窗口', 'displays.list': '列出显示器',
   'control.begin': '开始控制', 'control.end': '结束控制', 'control.status': '查询控制状态',
   'input.perform': '执行键鼠或触屏', 'input.execute': '执行会话输入', 'input.background': '执行后台输入',
   'input.status': '查询输入结果', 'input.cancel': '取消输入', 'input.gamepad': '执行手柄输入',

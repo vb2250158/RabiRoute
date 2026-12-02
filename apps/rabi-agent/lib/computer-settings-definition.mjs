@@ -247,6 +247,11 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
       "feature": "windowActivation",
       "receipt": true
     },
+    "windows.inspect": {
+      "capability": "windowInspection",
+      "feature": "observation",
+      "readOnly": true
+    },
     "windows.list": {
       "capability": "windows",
       "feature": "observation",
@@ -736,4 +741,4 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
   },
   "schemaVersion": 1
 });
-export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "42a777adcc527796aeba887cb31a7e809868c1997dae96ea0046619c93912c89";
+export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "653da61afb1d5542ba52ea59d9bb5730878cb1d0e24a7bbb371235cbec861d70";

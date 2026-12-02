@@ -4,6 +4,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { WebSocket } from "ws";
@@ -117,6 +119,27 @@ test("authenticated HTTP/WS terminal lifecycle streams a real Windows shell and 
   const downloaded = await computer({action:"file.read",path:target,version:metadata.version,offset:0});
   assert.deepEqual(Buffer.from(downloaded.data,"base64"),bytes);
   const windows = await computer({action:"windows.list",query:"RabiFixtureNoSuchWindow"});assert.deepEqual(windows.windows,[]);
+  const fixtureTitle = "RabiInspection-" + randomUUID();
+  const script = `
+    Add-Type -AssemblyName System.Windows.Forms
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = '${fixtureTitle}'
+    $form.ShowInTaskbar = $false
+    $form.WindowState = 'Minimized'
+    $box = New-Object System.Windows.Forms.TextBox
+    $box.AccessibleName = 'Status'
+    $box.Text = 'Submitted 1'
+    $form.Controls.Add($box)
+    $form.Add_Shown({ [Console]::WriteLine('ready'); [Console]::Out.Flush() })
+    [System.Windows.Forms.Application]::Run($form)`;
+  const form = spawn("powershell.exe", ["-NoProfile", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
+  const closed = once(form, "close");
+  t.after(async () => { form.kill(); await closed; });
+  await once(form.stdout, "data", { signal: AbortSignal.timeout(15000) });
+  const window = (await computer({ action: "windows.list", query: fixtureTitle })).windows[0];
+  assert.equal(window?.pid, form.pid);
+  const inspection = await computer({ action: "windows.inspect", windowId: window.windowId, pid: window.pid, name: "Status", role: "Edit" });
+  assert.equal(inspection.controls[0]?.value, "Submitted 1");
   const capture = await computer({action:"screen.capture",maxWidth:320});assert.equal(capture.mimeType,"image/png");
   await post({ action: "close", terminalId }); await reading;
   assert.match(transcript, /"type":"exit"/);
