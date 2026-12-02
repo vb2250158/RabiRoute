@@ -19,6 +19,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.136 - 2026-12-02
 
+- io.rabiroute.manager.core 0.1.63 keeps the control history filter on one line so the history Details button stays in place when focus changes.
 - io.rabiroute.manager.core 0.1.61 adds the Control action list. Persona 0.1.90 saves, runs, and stops groups that combine foreground and background input, OCR, template matching, and scripts. Diagnostics 0.1.16 queries control history by group and action type. Windows executor 0.4.24 adds group replay and records input timestamps.
 
 ## 0.15.135 - 2026-12-02

@@ -303,6 +303,8 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
 </template>
 
 <style scoped>
+:deep(.device-history-filter .v-field__input) { flex-wrap: nowrap; }
+:deep(.device-history-filter .v-autocomplete__selection) { min-width: 0; }
 .rabilink-page { min-width: 0; }
 .rabilink-tab-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .rabilink-tabs { flex: 1; min-width: 0; }
