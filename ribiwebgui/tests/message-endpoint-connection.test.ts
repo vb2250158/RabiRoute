@@ -44,13 +44,13 @@ test("bot connection requires the platform's own status, with expired authorizat
 test("message connector cards wait for health and current-account login before showing a switch", () => {
   const qqbot = (status: string, accountId = "bot") => runtime({ messageAdapters: { qqbot: { status, accountId, connected: status === "ready" } } });
   const input = { route, type: "qqbot" as const, scanComplete: true, scanError: "" };
-  assert.equal(messageEndpointTileStatus({ ...input, runtime: qqbot("ready"), scanComplete: false }), "initializing");
-  assert.equal(messageEndpointTileStatus({ ...input, runtime: qqbot("connecting") }), "initializing");
+  assert.equal(messageEndpointTileStatus({ ...input, runtime: qqbot("ready"), scanComplete: false }), "loading");
+  assert.equal(messageEndpointTileStatus({ ...input, runtime: qqbot("connecting") }), "connecting");
   assert.equal(messageEndpointTileStatus({ ...input, runtime: qqbot("authorization_required") }), "login");
   assert.equal(messageEndpointTileStatus({ ...input, runtime: qqbot("connecting", "other") }), "offline");
   assert.equal(messageEndpointTileStatus({ ...input, route: { ...route, qqbotAccountId: undefined }, runtime: qqbot("disconnected") }), "setup");
   assert.equal(messageEndpointTileStatus({ ...input, runtime: qqbot("ready") }), "switch");
-  assert.equal(messageEndpointTileStatus({ ...input, type: "weixin", runtime: runtime({ messageAdapters: { weixin: { sessionPhase: "restoring" } } }) }), "initializing");
+  assert.equal(messageEndpointTileStatus({ ...input, type: "weixin", runtime: runtime({ messageAdapters: { weixin: { sessionPhase: "restoring" } } }) }), "recovering");
   assert.equal(messageEndpointTileStatus({ ...input, type: "weixin", runtime: runtime({ messageAdapters: { weixin: { sessionPhase: "invalid", loggedIn: false } } }) }), "login");
   assert.equal(messageEndpointTileStatus({ ...input, type: "speech", runtime: runtime({}), scanError: "health check failed" }), "offline");
   assert.equal(messageEndpointTileStatus({ ...input, type: "speech", runtime: runtime({}), scan: {
@@ -63,7 +63,7 @@ test("message connector cards wait for health and current-account login before s
 
 test("Agent health checks surface login and transport failures and recover independently", () => {
   const scan = { type: "dsh" as const, label: "DSH", maturity: "experimental" as const, installed: true };
-  assert.equal(agentTileStatus({ error: "" }), "initializing");
+  assert.equal(agentTileStatus({ error: "" }), "loading");
   assert.equal(agentTileStatus({ error: "", scan: { ...scan, auth: { required: true, loggedIn: false } } }), "login");
   assert.equal(agentTileStatus({ error: "", scan: { ...scan, endpoints: [{ label: "Host", url: "http://localhost", healthy: false }] } }), "offline");
   assert.equal(agentTileStatus({ error: "health check failed", scan }), "offline");

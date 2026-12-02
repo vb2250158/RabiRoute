@@ -6,7 +6,10 @@ defineProps<{ status: ConnectorTileStatus; name: string; disabled?: boolean; off
 defineEmits<{ reconnect: [] }>();
 
 const statusLabel = {
-  initializing: "初始化中",
+  loading: "正在读取状态",
+  connecting: "正在连接",
+  starting: "正在启动",
+  stopping: "正在停止",
   recovering: "正在恢复连接",
   waiting: "等待服务连接",
   setup: "待配置",
@@ -17,7 +20,7 @@ const statusLabel = {
 </script>
 
 <template>
-  <span v-if="status === 'initializing' || status === 'recovering'" class="d-inline-flex align-center ga-2 text-medium-emphasis text-caption" role="status">
+  <span v-if="status === 'loading' || status === 'starting' || status === 'stopping' || status === 'connecting' || status === 'recovering'" class="d-inline-flex align-center ga-2 text-medium-emphasis text-caption" role="status">
     <v-progress-circular size="14" width="2" color="secondary" indeterminate aria-hidden="true" />
     {{ translateText(statusLabel[status]) }}
   </span>

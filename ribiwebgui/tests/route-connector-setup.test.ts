@@ -121,7 +121,7 @@ test("a configured Agent with a missing plugin stops initializing when the catal
   const { model, catalog } = fixture(t);
   catalog.agentAdapters.value = catalog.agentAdapters.value.filter(agent => agent.type !== "codex");
   catalog.status.value = "loading";
-  assert.equal(model.localAgentTileStatus("codex", true), "initializing");
+  assert.equal(model.localAgentTileStatus("codex", true), "loading");
   catalog.status.value = "ready";
   assert.equal(model.localAgentTileStatus("codex", true), "offline");
   assert.equal(model.localAgentTileStatus("codex", false), "switch");

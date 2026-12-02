@@ -1,3 +1,22 @@
+<script lang="ts">
+import { createAgentObservationCache } from "../../../../../ribiwebgui/src/agentAdapters/routeAgentScanController";
+const recentAgentObservations = createAgentObservationCache();
+const emptyMessageScan = () => ({
+  adapters: {} as Partial<Record<MessageAdapterType, MessageAdapterScanResult>>,
+  napcatHealth: {} as Record<string, { instances: Record<string, NapcatHealth> }>,
+  diagnosticsState: "" as string,
+  loading: false,
+  error: "",
+  errorRetryable: false,
+  overall: null as null | { state: "healthy" | "degraded" | "unknown"; message: string },
+  partial: false,
+  durationMs: 0,
+  checkedAt: ""
+});
+// Only the most recently visited connector page retains its message snapshot.
+let recentMessages: { key: string; checkedAt: number; snapshot: ReturnType<typeof emptyMessageScan> } | undefined;
+</script>
+
 <script setup lang="ts">
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
 import { agentDirectoryDiagnosticsForTarget, agentDirectoryFailure, readAgentInstanceDirectory, unassignedAgentDirectoryDiagnostics, type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
@@ -94,22 +113,11 @@ const configNameError = ref("");
 
 const codexPlanAssistants = ref({ count: 1, loading: false, message: "", error: "" });
 
-const agentScanner = createRouteAgentScanController({ route: () => gateway.value, catalog: () => agentDefs.value });
+const agentScanner = createRouteAgentScanController({ route: () => gateway.value, catalog: () => agentDefs.value,
+  cache: recentAgentObservations, runtimeIdentity: () => String(runtime.value.startedAt ?? "") });
 
 const agentScan = agentScanner.state;
 
-const emptyMessageScan = () => ({
-  adapters: {} as Partial<Record<MessageAdapterType, MessageAdapterScanResult>>,
-  napcatHealth: {} as Record<string, { instances: Record<string, NapcatHealth> }>,
-  diagnosticsState: "" as string,
-  loading: false,
-  error: "",
-  errorRetryable: false,
-  overall: null as null | { state: "healthy" | "degraded" | "unknown"; message: string },
-  partial: false,
-  durationMs: 0,
-  checkedAt: ""
-});
 const messageAdapterScan = ref(emptyMessageScan());
 let messageScanRequest: AbortController | undefined;
 let pendingMessageScan: Promise<void> | undefined;
@@ -120,7 +128,13 @@ function runMessageAdapterScan(): Promise<void> {
   return pendingMessageScan;
 }
 
+function messageCacheKey(): string {
+  return JSON.stringify([gateway.value, runtime.value.startedAt]);
+}
+
 async function readMessageAdapterScan(): Promise<void> {
+  const key = messageCacheKey();
+  if (recentMessages?.key === key) recentMessages = undefined;
   const id = gateway.value?.id;
   const request = new AbortController();
   messageScanRequest = request;
@@ -144,6 +158,9 @@ async function readMessageAdapterScan(): Promise<void> {
     scan.partial = data.scan?.partial === true;
     scan.durationMs = Number(data.scan?.durationMs || 0);
     scan.checkedAt = new Date().toISOString();
+    if (!data.repair?.changed && !scan.partial && key === messageCacheKey()) {
+      recentMessages = { key, checkedAt: Date.now(), snapshot: { ...scan, loading: false } };
+    }
     if (data.repair?.changed) {
       await store.load();
     }
@@ -232,7 +249,13 @@ function flushConnectionRefresh(): void {
 
 function requestConnectionRefresh(): void {
   if (!connectionViewVisible()) return;
-  if (!messageAdapterScan.value.checkedAt && !messageAdapterScan.value.error) void runMessageAdapterScan();
+  if (!messageAdapterScan.value.checkedAt && !messageAdapterScan.value.error) {
+    if (recentMessages && recentMessages.key === messageCacheKey() && Date.now() - recentMessages.checkedAt < 30_000) {
+      messageAdapterScan.value = { ...recentMessages.snapshot };
+    } else {
+      void runMessageAdapterScan();
+    }
+  }
   connectionRefreshPending = true;
   flushConnectionRefresh();
 }
@@ -241,6 +264,7 @@ function syncConnectionView(): void {
   const previous = connectionViewActive.value;
   connectionViewActive.value = connectionViewVisible();
   if (!connectionViewActive.value) return;
+  if (gateway.value?.remoteAgentTargets?.length && !agentDirectoryChecked.value) void refreshLanAgentNodes();
   scanAgentsOnEntry();
   requestConnectionRefresh();
   if (!previous) connectorRecovery.wake();
@@ -280,7 +304,6 @@ onMounted(() => {
     return;
   }
   window.addEventListener(pageRefreshEvent, runAgentScan);
-  void refreshLanAgentNodes();
   connectionEvents = managerEventSource("/api/events");
   connectionEvents.addEventListener("ready", refreshAfterConnectionSignal);
   connectionEvents.addEventListener("gateway_connection_changed", onGatewayConnectionChanged);
@@ -402,17 +425,18 @@ watch([() => runtime.value.running, () => runtime.value.startedAt], ([running, s
 
 function gatewayTileStatus(needsRuntime: boolean): ConnectorTileStatus {
   if (store.managerError) return "waiting";
-  if (!store.diagnosticsLoaded && !runtime.value.gatewayStatus) return "initializing";
   if (!needsRuntime || gateway.value?.enabled === false) return "switch";
+  if (!store.diagnosticsLoaded && !runtime.value.gatewayStatus) return "loading";
   if (startingGateway.value || runtime.value.recoveryPending) return "recovering";
-  if (runtime.value.lifecycleState === "starting" || runtime.value.lifecycleState === "stopping") return "initializing";
+  if (runtime.value.lifecycleState === "starting") return "starting";
+  if (runtime.value.lifecycleState === "stopping") return "stopping";
   if (runtime.value.running) return "switch";
   return runtime.value.lifecycleState === "blocked" || runtime.value.lifecycleState === "failed" ? "failed" : "offline";
 }
 
 function unavailablePluginTileStatus(): ConnectorTileStatus {
   const status = pluginCatalogStore.status.value;
-  return status === "idle" || status === "loading" ? "initializing" : "offline";
+  return status === "idle" || status === "loading" ? "loading" : "offline";
 }
 
 function messageObservation(target: GatewayDefinition, type: MessageAdapterType): MessageEndpointObservation {
@@ -433,7 +457,7 @@ function messageTileStatus(type: MessageAdapterType): ConnectorTileStatus {
   if (endpointCards.value.some(card => card.type === type && !card.available)) return unavailablePluginTileStatus();
   const scan = messageAdapterScan.value;
   if (needsRuntime && !runtime.value.gatewayStatus && !scan.error) {
-    return scan.diagnosticsState === "stale" ? "failed" : "initializing";
+    return scan.diagnosticsState === "stale" ? "failed" : "loading";
   }
   const observation = messageObservation(target, type);
   if (automaticRecovery.value.has("messages") && canRefreshMessageConnection(observation)) return "recovering";
@@ -453,7 +477,7 @@ function remoteAgentTileStatus(target: ReturnType<typeof remoteAgentRow>): Conne
   if (!target.enabled || gateway.value?.enabled === false) return "switch";
   const lifecycle = gatewayTileStatus(false);
   if (lifecycle !== "switch") return lifecycle;
-  if (!agentDirectoryChecked.value) return "initializing";
+  if (!agentDirectoryChecked.value) return "loading";
   if (target.instance?.connected && target.agent) return "switch";
   if (!target.agent && target.instance?.connected && !target.diagnostics.length) return "setup";
   return automaticRecovery.value.has("remoteAgents") ? "recovering" : "offline";
@@ -768,7 +792,7 @@ function channelCheckOverallLabel(): string {
     const remote = remoteAgentItems.value.filter(agent => agent.enabled);
     if (!scans.length && !local.length && !remote.length) return "没有启用的通道";
     const statuses = [...local.map(agent => localAgentTileStatus(agent.type, true)), ...remote.map(remoteAgentTileStatus)];
-    if (scans.some(scan => !scan) || statuses.some(status => status === "initializing")) return "检查完成，状态待确认";
+    if (scans.some(scan => !scan) || statuses.some(status => status === "loading")) return "检查完成，状态待确认";
     const connected = statuses.every(status => status === "switch") && scans.every(scan => ["可用", "已发现"].includes(scanConnectionLabel(scan)));
     return connected ? "连接状态正常" : "发现需要处理的通道";
   }
@@ -875,6 +899,7 @@ function renameCurrentConfig(value: unknown): void {
 const agentDefs = computed(() => pluginCatalogStore.agentAdapters.value);
 
 const addAgentMenu = ref(false);
+watch(addAgentMenu, open => { if (open) void refreshLanAgentNodes(); });
 
 const agentTypes = computed(() => gateway.value?.agentAdapters ?? []);
 const enabledLocalAgentTypes = computed(() => {

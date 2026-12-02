@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createRouteAgentScanController } from "../src/agentAdapters/routeAgentScanController";
+import { createAgentObservationCache, createRouteAgentScanController } from "../src/agentAdapters/routeAgentScanController";
 import type { AgentAdapterCatalogEntry } from "../src/agentAdapters/agentAdapterCatalog";
 import type { AgentAdapterType, GatewayDefinition } from "../src/types";
 
@@ -154,4 +154,31 @@ test("page disposal aborts only its outstanding read requests and never accepts 
   assert.equal(model.state.value.loading, false);
   await model.scanAll();
   assert.deepEqual(model.state.value.agents, {});
+});
+
+test("returning to connectors reuses a recent observation, refresh and runtime changes fetch again", async () => {
+  const cache = createAgentObservationCache();
+  let runtime = "first", calls = 0;
+  const mount = () => createRouteAgentScanController({
+    route: () => ({ id: "same" } as GatewayDefinition), catalog: () => [entry("codex")],
+    runtimeIdentity: () => runtime, cache, fetcher: async () => result("codex", [String(++calls)])
+  });
+  const first = mount();
+  first.enter(); await settle(); first.dispose();
+  const second = mount();
+  second.enter();
+  assert.equal(second.state.value.agents.codex?.sessions?.[0]?.id, "1");
+  assert.equal(calls, 1);
+  await second.scan("codex");
+  assert.equal(calls, 2);
+  second.dispose();
+  for (const cached of cache.values()) cached.checkedAt -= 31_000;
+  const stale = mount();
+  stale.enter();
+  assert.equal(stale.state.value.agents.codex?.sessions?.[0]?.id, "2");
+  await settle(); stale.dispose();
+  runtime = "restarted";
+  const restarted = mount();
+  restarted.enter(); await settle();
+  assert.equal(restarted.state.value.agents.codex?.sessions?.[0]?.id, "4");
 });

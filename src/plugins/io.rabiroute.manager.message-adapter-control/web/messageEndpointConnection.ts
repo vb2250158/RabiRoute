@@ -3,7 +3,7 @@ import { isAdapterDisabled } from "../../../../ribiwebgui/src/utils/gatewayHelpe
 import { NapcatState } from "@shared/napcatStateContract";
 
 export type EndpointConnection = "setup" | "disconnected" | "connected" | "issue";
-export type ConnectorTileStatus = "initializing" | "recovering" | "waiting" | "setup" | "login" | "offline" | "failed" | "switch";
+export type ConnectorTileStatus = "loading" | "starting" | "stopping" | "connecting" | "recovering" | "waiting" | "setup" | "login" | "offline" | "failed" | "switch";
 type NapcatRuntimeInstance = { routeId?: string; id: string; botUserId?: string; connected?: boolean; online?: boolean };
 export type NapcatHealth = { enabled: boolean; ok: boolean; state?: NapcatState; scanState?: string };
 
@@ -58,8 +58,9 @@ export function messageEndpointTileStatus(input: MessageEndpointObservation): Co
   const status = runtime.gatewayStatus;
   const adapter = status?.messageAdapters?.[type] ?? status?.[type];
   const applicable = type !== "qqbot" || Boolean(route.qqbotAccountId && adapter?.accountId === route.qqbotAccountId);
-  if (applicable && (adapter?.status === "connecting" || adapter?.sessionPhase === "restoring")) return "initializing";
-  if (!input.scanComplete && !input.scanError) return "initializing";
+  if (applicable && adapter?.sessionPhase === "restoring") return "recovering";
+  if (applicable && adapter?.status === "connecting") return "connecting";
+  if (!input.scanComplete && !input.scanError) return "loading";
 
   const connection = messageEndpointConnection(route, runtime, type);
   const accounts = Object.values(input.napcatHealth ?? {}).filter(item => item.enabled);
@@ -110,7 +111,7 @@ export function canRefreshMessageConnection(input: MessageEndpointObservation): 
 
 export function agentTileStatus(input: { scan?: AgentScanResult; error: string }): ConnectorTileStatus {
   const { scan } = input;
-  if (!scan && !input.error) return "initializing";
+  if (!scan && !input.error) return "loading";
   if (input.error) return "offline";
   if (scan?.auth?.required && scan.auth.loggedIn === false) return "login";
   if (scan?.hostReady === false) return "offline";

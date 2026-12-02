@@ -1,5 +1,9 @@
 export const pluginTranslations = {
   "en": {
+    "正在读取状态": "Loading status",
+    "正在连接": "Connecting",
+    "正在启动": "Starting",
+    "正在停止": "Stopping",
     "连接配置": "Connection settings",
     "管理此角色的消息端和 Agent 连接。": "Manage this role's message endpoints and Agent connections.",
     "实例在线": "Instance online",
@@ -136,6 +140,10 @@ export const pluginTranslations = {
     "已授权，正在订阅状态变化事件。": "Authorized; subscribing to state-change events."
   },
   "ja": {
+    "正在读取状态": "状態を読み込み中",
+    "正在连接": "接続中",
+    "正在启动": "起動中",
+    "正在停止": "停止中",
     "连接配置": "接続設定",
     "管理此角色的消息端和 Agent 连接。": "このロールのメッセージ入力と Agent の接続を管理します。",
     "实例在线": "インスタンスはオンライン",

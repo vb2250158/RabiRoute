@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Message Connectors 0.1.26 reuses scan results for 30 seconds on return visits and distinguishes loading status from connecting, restoring, starting and stopping.
+
 - Message Connectors io.rabiroute.manager.message-adapter-control 0.1.25 shows Codex Desktop direct connection status and explains how queued delivery and event hooks are tracked.
 
 - Antigravity CLI io.rabiroute.agent.antigravity-cli 0.1.6 saves the last successful model catalog to a local file so it can be reused across restarts, with background and manual refresh.

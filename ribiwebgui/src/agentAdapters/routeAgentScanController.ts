@@ -9,6 +9,10 @@ type Observation = {
   threadNames: string[]; copilotSessions: Array<{ name: string; cwd?: string; userNamed?: boolean }>;
   copilotBins: string[]; marvisAppIds: string[];
 };
+export function createAgentObservationCache() {
+  return new Map<string, { observation: Observation; checkedAt: number }>();
+}
+
 type ScanRequest = {
   route: GatewayDefinition; provider: AgentAdapterCatalogEntry; options: AgentCardScanOptions;
   controller: AbortController; done: Promise<void>; finish: () => void;
@@ -22,6 +26,8 @@ export function createRouteAgentScanController(input: Readonly<{
   route(): GatewayDefinition | undefined;
   catalog(): readonly AgentAdapterCatalogEntry[];
   fetcher?: typeof fetch;
+  cache?: ReturnType<typeof createAgentObservationCache>;
+  runtimeIdentity?(): string | undefined;
 }>) {
   const state = ref(emptyState());
   const loading = ref<Record<string, boolean>>({});
@@ -33,6 +39,10 @@ export function createRouteAgentScanController(input: Readonly<{
   let routeId: string | undefined;
   let disposed = false;
   let active: ScanRequest | undefined;
+
+  function cacheKey(route: GatewayDefinition, provider: AgentAdapterCatalogEntry, query: string): string {
+    return JSON.stringify([route.id, input.runtimeIdentity?.(), provider.type, provider.renderer.key, query]);
+  }
 
   function rebuild(): void {
     const all = [...observations.values()];
@@ -111,6 +121,9 @@ export function createRouteAgentScanController(input: Readonly<{
     try {
       if (!isCurrent(type, request)) return;
       const params = provider.renderer.agentScanQuery?.(route, options) ?? new URLSearchParams();
+      const key = input.cache && !options.append && !options.offset && options.limit === undefined
+        ? cacheKey(route, provider, params.toString()) : undefined;
+      if (key) input.cache?.delete(key);
       const response = await (input.fetcher ?? fetch)(`/api/agent-adapters/scan/${encodeURIComponent(type)}${params.size ? `?${params}` : ""}`, { signal: request.controller.signal })
         .catch(error => { temporaryFailure = true; throw error; });
       temporaryFailure = response.status === 408 || response.status === 429 || response.status >= 500;
@@ -123,12 +136,17 @@ export function createRouteAgentScanController(input: Readonly<{
       retryable.value[type] = false;
       const previous = observations.get(type)?.result;
       const sessions = options.append ? [...(previous?.sessions ?? []), ...(result.sessions ?? [])] : result.sessions;
-      observations.set(type, {
+      const observation: Observation = {
         owner: provider.renderer.key,
         result: { ...result, ...(sessions ? { sessions: [...new Map(sessions.map(session => [session.id || `${session.name}:${session.projectPath || ""}:${session.updatedAt || ""}`, session])).values()] } : {}) },
         cwdOptions: data.cwdOptions ?? [], threadNames: data.threadNames ?? [], copilotSessions: data.copilotSessions ?? [],
         copilotBins: data.copilotBins ?? [], marvisAppIds: data.marvisAppIds ?? []
-      });
+      };
+      observations.set(type, observation);
+      if (input.cache && key) {
+        input.cache.set(key, { observation, checkedAt: Date.now() });
+        if (input.cache.size > 64) input.cache.delete(input.cache.keys().next().value!);
+      }
     } catch (error) {
       if (isCurrent(type, request)) {
         errors.value[type] = userFacingError(error);
@@ -151,13 +169,25 @@ export function createRouteAgentScanController(input: Readonly<{
   function enter(types?: readonly AgentAdapterType[]): void {
     if (disposed) return;
     synchronize();
-    if (!input.route()) return;
+    const route = input.route();
+    if (!route) return;
     const providers = new Map(input.catalog().map(provider => [provider.type, provider]));
     for (const type of types ?? providers.keys()) {
       const provider = providers.get(type);
       if (!provider) continue;
       if (enteredOwners.has(provider.renderer.key)) continue;
       enteredOwners.add(provider.renderer.key);
+      if (input.cache) {
+        try {
+          const query = provider.renderer.agentScanQuery?.(route, {})?.toString() ?? "";
+          const cached = input.cache.get(cacheKey(route, provider, query));
+          if (cached && Date.now() - cached.checkedAt < 300_000) {
+            observations.set(type, cached.observation);
+            rebuild();
+            if (Date.now() - cached.checkedAt < 30_000) continue;
+          }
+        } catch { /* The scan reports a provider query error on its own card. */ }
+      }
       void scan(provider.type);
     }
   }
