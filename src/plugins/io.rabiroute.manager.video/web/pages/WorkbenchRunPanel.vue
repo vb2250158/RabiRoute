@@ -201,7 +201,7 @@ onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controll
     <span v-if="run" role="status">{{runStateLabel}}</span>
     <button v-if="run && !terminal.has(run.state)" type="button" class="node-run-check" :disabled="busy" @click="action(reconcile)">刷新状态</button>
     <button v-if="outputPending" type="button" class="node-run-check" :disabled="busy" @click="action(publishResult)">保存结果</button>
-    <v-btn v-if="request || !run || terminal.has(run.state)" icon="mdi-arrow-up" size="x-small" color="white" :aria-label="request ? '恢复原请求' : (runLabel || '生成文本')" :title="request ? '恢复原请求' : (runLabel || '生成文本')" :loading="busy" :disabled="busy || (!request && !canRun)" @click="action(()=>start())"/>
+    <v-btn v-if="request || !run || terminal.has(run.state)" class="panel-send" icon="mdi-send-variant-outline" size="small" variant="flat" :aria-label="request ? '恢复原请求' : (runLabel || '生成文本')" :title="request ? '恢复原请求' : (runLabel || '生成文本')" :loading="busy" :disabled="busy || (!request && !canRun)" @click="action(()=>start())"/>
     <p v-if="error || nodeAttempt?.reason" class="node-run-message" role="status">{{error || nodeAttempt?.reason}}</p>
   </section>
   <section v-else class="run-panel">

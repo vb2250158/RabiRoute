@@ -1,0 +1,89 @@
+/* Shared by media composers and workflow inspectors inside the canvas. */
+.video-workspace .composer.media-floating-panel,
+.video-workspace .composer.workflow-node-parameters {
+  container-type: inline-size;
+  border: 1px solid var(--rr-border);
+  border-radius: 16px;
+  background: var(--rr-surface);
+  box-shadow: var(--rr-shadow-menu);
+}
+.video-workspace .composer.node-editor { padding: 12px; }
+.video-workspace .workflow-parameters-scroll { padding: 0; }
+.video-workspace .workbench.workbench-inline { background: transparent; border: 0; border-radius: 0; }
+.video-workspace .workbench-inline .editor-layout { padding: 0; gap: 0; }
+.video-workspace .workbench-inline .editor-layout .node-panel { padding: 12px; background: transparent; }
+.video-workspace .node-panel .node-panel-main { padding: 0; gap: 8px; min-width: 0; }
+.video-workspace .workbench-inline .node-panel-row { min-width: 0; color: var(--rr-muted); }
+.video-workspace .node-editor textarea,
+.video-workspace .workbench-inline .node-panel textarea.creative-prompt {
+  padding: 6px 4px;
+  line-height: 1.55;
+  min-height: 52px;
+}
+.video-workspace :is(.composer .panel-toolbar, .node-panel .node-parameter-toolbar) {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding: 9px 1px 1px;
+  margin: 6px 0 0;
+  border-top: 1px solid var(--rr-border-soft);
+}
+.video-workspace .composer .composer-toolbar.panel-toolbar { margin-inline: 12px; padding-bottom: 10px; }
+.video-workspace .panel-toolbar > *,
+.video-workspace .node-parameter-toolbar > * { flex-shrink: 0; }
+.video-workspace .panel-toolbar .computer-model-field.compact,
+.video-workspace .node-parameter-toolbar > :is(.v-autocomplete, .agent-picker) {
+  flex: 1 1 120px;
+  min-width: 72px;
+  max-width: 100%;
+}
+.video-workspace .panel-toolbar .computer-model-field.compact { justify-content: flex-start; }
+.video-workspace .panel-toolbar .computer-model-field.compact > .v-icon:last-child { margin-left: auto; }
+.video-workspace .panel-toolbar .computer-model-field.compact,
+.video-workspace .panel-toolbar .media-picker,
+.video-workspace :is(.workflow-action, .settings-trigger) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 8px;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--rr-text);
+  background: var(--rr-subtle);
+}
+.video-workspace .workflow-action,
+.video-workspace .settings-trigger { color: var(--rr-muted); cursor: pointer; }
+.video-workspace :is(.workflow-action, .settings-trigger, .computer-model-field.compact, .media-picker):is(:hover, :focus-visible),
+.video-workspace .settings-trigger[aria-expanded="true"] { color: var(--rr-accent-text); background: var(--rr-accent-surface); }
+.video-workspace .node-parameter-toolbar > .node-run-controls { margin: 0 0 0 auto; }
+.video-workspace .node-parameter-toolbar > .v-autocomplete .v-field { padding-inline: 6px; }
+.video-workspace .workbench-inline .node-settings { margin: 8px 0 0; padding: 0; }
+.video-workspace .composer .v-btn.panel-send {
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--rr-accent-strong);
+  color: var(--rr-on-accent-strong);
+  box-shadow: none;
+}
+.video-workspace .composer .v-btn.panel-send .v-icon { font-size: 19px; transform: rotate(-28deg); }
+.video-workspace .composer .v-btn.panel-send.v-btn--disabled { background: var(--rr-subtle); color: var(--rr-muted); opacity: .65; }
+.video-workspace .canvas-menu .v-icon:first-child { color: var(--rr-muted); }
+.video-workspace .canvas-menu button:is(:hover, :focus-visible) .v-icon:first-child { color: var(--rr-accent-text); }
+@container (max-width: 380px) {
+  .video-workspace .panel-toolbar .workflow-action span { display: none; }
+  .video-workspace .panel-toolbar .workflow-action { justify-content: center; min-width: 32px; }
+}
+.video-workspace .node-parameter-toolbar .agent-trigger { min-width: 0; flex: 1; }
+.video-workspace .agent-trigger span { overflow: hidden; text-overflow: ellipsis; }
+.video-workspace .agent-trigger > .v-icon:last-child { margin-left: auto; }
+.video-workspace .agent-parameters { margin-top: 10px; }
+.video-workspace .panel-toolbar .panel-send { position: sticky; right: 0; z-index: 1; }

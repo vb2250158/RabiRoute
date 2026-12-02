@@ -73,6 +73,8 @@ const positions = ref<Record<string, Point>>({});
 const base=computed(()=>`/api/video/v2/projects/${encodeURIComponent(props.projectId)}`);
 const nodeIndex=computed(()=>new Map(value.value?.graph.nodes.map(node=>[node.id,node])||[]));
 const activeNode=computed(()=>nodeIndex.value.get(selected.value));
+const settingsExpanded = ref(false);
+const agentExpanded = ref(false);
 const nodeSettingsName = computed(() => ({command:"执行设置",canvas:"调用设置",human:"检查设置",generate:"输出设置",agent:"任务设置",asset:"材料信息"})[activeNode.value?.kind as "command"|"canvas"|"human"|"generate"|"agent"|"asset"] ?? "节点设置");
 const creativeNode=computed(()=>activeNode.value?.kind==="agent" && typeof activeNode.value.config.textPrompt==="string");
 const activeEdge=computed(()=>value.value?.graph.edges.find(edge=>edge.id===selectedEdge.value));
@@ -155,6 +157,13 @@ const argvText = computed(() => {
   return Array.isArray(argv) ? argv.join("\n") : "";
 });
 const parsedNode=computed(()=>{try{const parsed=JSON.parse(editor.value);return parsed&&parsed.config&&typeof parsed.config==="object"&&!Array.isArray(parsed.config)?parsed:undefined;}catch{return undefined;}});
+const agentButtonLabel = computed(() => {
+  const selection = agentSelectionFromConfig(parsedNode.value?.config);
+  if (selection?.kind === "cli") return selection.model || selection.provider;
+  if (selection?.kind === "session") return selection.agentName || selection.provider;
+  return selection?.kind === "model-service" ? selection.id : "选择 Agent";
+});
+
 watch([() => props.materialInputs, () => !!parsedNode.value && (parsedNode.value.inputs === undefined || Array.isArray(parsedNode.value.inputs))], () => {
   const node = activeNode.value, parsed = parsedNode.value;
   if (props.mode !== "node" || !node || !parsed || parsed.inputs !== undefined && !Array.isArray(parsed.inputs)) return;
@@ -448,15 +457,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
               <small v-if="typeof parsedNode.config.textPrompt !== 'string' && parsedNode.config.briefRef?.path">已有任务书：{{ parsedNode.config.briefRef.path }}</small>
               <textarea class="creative-prompt" :value="parsedNode.config.textPrompt" aria-label="任务要求" maxlength="10000" rows="2"
                 :placeholder="parsedNode.config.textOutput ? '描述要生成的文本…' : '写下交给 Agent 的任务…'" @input="updateConfig({...parsedNode.config,textPrompt:($event.target as HTMLTextAreaElement).value})"/>
-              <div class="creative-footer">
-                <v-autocomplete v-if="parsedNode.config.textOutput === true" :model-value="parsedNode.config.apiModelId" :items="languageServices"
-                  item-title="label" item-value="provider" aria-label="语言模型服务" placeholder="选择模型服务" density="compact" variant="plain" hide-details @update:model-value="chooseLanguageService"/>
-                <WorkbenchAgentPicker v-else :config="parsedNode.config" :model-value="agentSelectionFromConfig(parsedNode.config)"
-                  @update:model-value="selection=>updateConfig(applyAgentSelection(parsedNode!.config,selection))" @settings="emit('cliSettings')"/>
-                <WorkbenchRunPanel :run-label="parsedNode.config.textOutput ? '生成文本' : '运行 Agent'" :key="projectId+':'+value.id+':'+activeNode.id" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id"
-                  :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false"
-                  :save-before-run="saveBeforeRun" :save-result="storeResult" :states="definition?.nodeStates" :run-states="definition?.runStates"/>
-              </div>
+
               <p v-if="serviceError && parsedNode.config.textOutput" role="status">{{serviceError}}</p>
             </template>
             <template v-else-if="activeNode.kind==='command'">
@@ -468,9 +469,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
 
             <template v-else-if="activeNode.kind==='human'">
               <label class="node-panel-row">检查内容<textarea :value="activeNode.config.instructions ?? ''" rows="3" @input="updateConfig({...activeNode.config,instructions:($event.target as HTMLTextAreaElement).value})"/></label>
-              <div class="node-panel-actions"><WorkbenchRunPanel run-label="开始检查" :key="projectId+':'+value.id+':'+activeNode.id" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id"
-                :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false" :save-before-run="saveBeforeRun" :save-result="storeResult"
-                :states="definition?.nodeStates" :run-states="definition?.runStates"/></div>
+
             </template>
 
             <template v-else-if="activeNode.kind==='asset'">
@@ -489,12 +488,32 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
                 :generation-models="generationModels" @update:model-value="updateConfig"/>
             </template>
             <WorkbenchMediaBindings v-if="parsedNode" :node="{...activeNode,config:parsedNode.config}" :nodes="value.graph.nodes" :links="value.mediaLinks ?? []" @config="updateConfig" @links="links=>{if(value){value.mediaLinks=links;dirty=true}}"/>
-            <WorkbenchRunPanel v-if="parsedNode && ['command','canvas','generate'].includes(activeNode.kind)" :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id" :revision="value.revision" :dirty="dirty||busy" :can-run="activeNode.enabled!==false" :save-before-run="saveBeforeRun" run-label="运行节点"/>
+
             <p v-if="!parsedNode" class="muted">高级 JSON 无效，修正后可使用表单。</p>
           </section>
 
+          <div class="node-parameter-toolbar">
+            <template v-if="parsedNode && activeNode.kind === 'agent'">
+                <v-autocomplete v-if="parsedNode.config.textOutput === true" :model-value="parsedNode.config.apiModelId" :items="languageServices"
+                  item-title="label" item-value="provider" aria-label="语言模型服务" placeholder="选择模型服务" density="compact" variant="plain" hide-details @update:model-value="chooseLanguageService"/>
+                <button v-else type="button" class="settings-trigger agent-trigger" :aria-expanded="agentExpanded" :aria-controls="`agent-${activeNode.id}`" @click="agentExpanded = !agentExpanded">
+                  <v-icon icon="mdi-robot-outline" size="16" /><span>{{ agentButtonLabel }}</span><v-icon icon="mdi-chevron-down" size="14" />
+                </button>
+            </template>
+            <button type="button" class="settings-trigger" :aria-expanded="settingsExpanded" :aria-controls="`settings-${activeNode.id}`" @click="settingsExpanded = !settingsExpanded">
+              <v-icon icon="mdi-tune-variant" size="16" />{{ nodeSettingsName }}
+            </button>
+            <WorkbenchRunPanel v-if="parsedNode && ['agent','command','canvas','generate','human'].includes(activeNode.kind)"
+              :key="activeNode.id" :run-label="activeNode.kind === 'agent' ? (parsedNode.config.textOutput ? '生成文本' : '运行 Agent') : activeNode.kind === 'human' ? '开始检查' : '运行节点'"
+              :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id" :revision="value.revision" :dirty="dirty||busy"
+              :can-run="activeNode.enabled!==false" :save-before-run="saveBeforeRun" :save-result="storeResult" :states="definition?.nodeStates" :run-states="definition?.runStates"/>
+          </div>
+          <div v-if="activeNode.kind === 'agent' && parsedNode && !parsedNode.config.textOutput && agentExpanded" :id="`agent-${activeNode.id}`" class="agent-parameters">
+                <WorkbenchAgentPicker :config="parsedNode.config" :model-value="agentSelectionFromConfig(parsedNode.config)"
+                  @update:model-value="selection=>updateConfig(applyAgentSelection(parsedNode!.config,selection))" @settings="emit('cliSettings')"/>
+          </div>
           <slot name="artifacts"/>
-          <details class="node-settings"><summary>{{nodeSettingsName}}</summary>
+          <section v-show="settingsExpanded" :id="`settings-${activeNode.id}`" class="node-settings">
           <!-- 三个折叠项：参数、输入材料与产物、高级。默认全部收起。 -->
           <details class="node-panel-fold">
             <summary>参数<span class="node-panel-count">{{ parameterCount }}</span></summary>
@@ -542,7 +561,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
             <button type="button" class="node-panel-remove" :disabled="busy" @click="action(async()=>{remove(); await save();})">移除节点</button>
 
           </footer>
-          </details>
+          </section>
           <button v-if="dirty" type="button" class="save-changes" :disabled="busy" @click="action(save)">保存修改</button>
         </aside>
       </div><div v-if="mode === 'settings' && activeEdge" class="edge-inspector"><strong>{{nodeIndex.get(activeEdge.from)?.title}} → {{nodeIndex.get(activeEdge.to)?.title}}</strong><label>触发条件<select v-model="activeEdge.condition" @change="if(activeEdge.condition!=='completed')delete activeEdge.allowSkip;dirty=true"><option value="success">前置成功后</option><option value="completed">前置结束后</option></select></label><label v-if="activeEdge.condition==='completed'&&nodeIndex.get(activeEdge.from)?.optional"><input v-model="activeEdge.allowSkip" type="checkbox" @change="dirty=true"/>允许前置跳过</label><button class="text-danger" @click="removeEdge(activeEdge.id)">移除连接</button></div>
@@ -561,9 +580,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
   --wb-input: var(--rr-surface);
   color: var(--rr-text);
 }
-.creative-footer :deep(.v-autocomplete .v-field),
-.creative-footer :deep(.v-autocomplete input) { color:var(--rr-text); }
-.creative-footer :deep(.v-autocomplete input::placeholder) { opacity:1; color:var(--rr-muted); }
+
 </style>
 
 <style scoped>
@@ -588,9 +605,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
   --wb-input: var(--rr-surface);
   color: var(--rr-text);
 }
-.creative-footer :deep(.v-autocomplete .v-field),
-.creative-footer :deep(.v-autocomplete input) { color:var(--rr-text); }
-.creative-footer :deep(.v-autocomplete input::placeholder) { opacity:1; color:var(--rr-muted); }
+
 </style>
 
 <style scoped>
@@ -648,7 +663,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
 .node-panel .node-fields input, .node-panel .node-fields textarea, .node-panel .node-fields select { padding:7px 9px; font-size:12.5px; }
 
 .workbench .node-panel textarea.creative-prompt,.workbench .node-panel textarea.node-panel-argv {width:100%;background:transparent;border:0;border-radius:0;padding:6px 0;resize:none;field-sizing:content;min-height:50px;max-height:28vh;color:var(--rr-text)}
-.node-settings{font-size:12px;color:var(--rr-muted);padding:0 12px}.workbench .editor-layout .node-settings{margin:4px 0}.creative-footer{display:flex;align-items:center;gap:8px}.creative-footer .v-autocomplete{min-width:0;flex:1}.save-changes{align-self:flex-end;margin:4px 12px;color:var(--rr-accent)}
+.node-settings{font-size:12px;color:var(--rr-muted);padding:0 12px}.workbench .editor-layout .node-settings{margin:4px 0}.save-changes{align-self:flex-end;margin:4px 12px;color:var(--rr-accent)}
 .workbench-inline {
   --wb-text: var(--rr-text);
   --wb-muted: var(--rr-muted);
@@ -656,7 +671,5 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
   --wb-input: var(--rr-surface);
   color: var(--rr-text);
 }
-.creative-footer :deep(.v-autocomplete .v-field),
-.creative-footer :deep(.v-autocomplete input) { color:var(--rr-text); }
-.creative-footer :deep(.v-autocomplete input::placeholder) { opacity:1; color:var(--rr-muted); }
+
 </style>

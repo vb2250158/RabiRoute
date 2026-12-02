@@ -1427,7 +1427,7 @@ function cancelPort() {
 }
 /** The parameter panel is its own canvas layer, so selecting a card never changes its size. */
 const parameterNodeId = computed(() => selectedWorkflowNode.value?.id ?? "");
-const PANEL_WIDTH = 330;
+const PANEL_WIDTH = 420;
 const PANEL_MARGIN = 12;
 const PANEL_MIN_HEIGHT = 180;
 /**
@@ -1688,29 +1688,36 @@ function backgroundPointerDown(event: PointerEvent) {
   contextMenu.value = undefined;
 }
 /** The menu's 上传 entry routes each file to the media card kind its extension implies. */
+const menuFileInput = ref<HTMLInputElement>();
 async function uploadFromMenu(event: Event) {
   const input = event.target as HTMLInputElement;
   const files = [...(input.files ?? [])];
   input.value = "";
   if (!files.length) return;
-  for (const file of files) {
-    const kind = /\.(png|jpe?g|webp|gif)$/i.test(file.name) ? "image"
-      : /\.(mp4|mov|webm)$/i.test(file.name) ? "video"
-      : /\.(wav|mp3|m4a|flac|ogg)$/i.test(file.name) ? "audio" : undefined;
-    if (!kind && (/\.(txt|md|srt|vtt)$/i.test(file.name) || file.type.startsWith("text/"))) {
-      const canvasId=mediaCanvasId.value, project=projectId.value;
-      if (file.size>96000) throw new Error("文本文件超过节点容量。");
-      const text=await file.text();
-      if (text.length>24000) throw new Error("文本文件超过 24,000 字符。");
-      if (canvasId!==mediaCanvasId.value || project!==projectId.value) throw new Error("画布已切换。");
-      const id=browserUuid(),layout=contextMenu.value?.world ?? {x:0,y:0};
-      await saveWorkflowNodes(nodes=>[...nodes,{id,kind:"agent",title:file.name,config:{textOutput:true,textPrompt:"",text},layout}]);
-      selectedIds.value=[id];continue;
+  try {
+    for (const file of files) {
+      const kind = /\.(png|jpe?g|webp|gif)$/i.test(file.name) ? "image"
+        : /\.(mp4|mov|webm)$/i.test(file.name) ? "video"
+        : /\.(wav|mp3|m4a|flac|ogg)$/i.test(file.name) ? "audio" : undefined;
+      if (!kind && (/\.(txt|md|srt|vtt)$/i.test(file.name) || file.type.startsWith("text/"))) {
+        const canvasId=mediaCanvasId.value, project=projectId.value;
+        if (file.size>96000) throw new Error("文本文件超过节点容量。");
+        const text=await file.text();
+        if (text.length>24000) throw new Error("文本文件超过 24,000 字符。");
+        if (canvasId!==mediaCanvasId.value || project!==projectId.value) throw new Error("画布已切换。");
+        const id=browserUuid(),layout=contextMenu.value?.world ?? {x:0,y:0};
+        await saveWorkflowNodes(nodes=>[...nodes,{id,kind:"agent",title:file.name,config:{textOutput:true,textPrompt:"",text},layout}]);
+        selectedIds.value=[id];continue;
+      }
+      if (!kind) { notice.value = `无法判断 ${file.name} 的类型，支持文本、图片、视频和音频。`; continue; }
+      addCanvasItem(kind as CanvasKind);
+      const created = canvasItems.value[canvasItems.value.length - 1];
+      if (created) await uploadCanvasAsset({ target: { files: [file], value: "" } } as unknown as Event, created);
     }
-    if (!kind) { notice.value = `无法判断 ${file.name} 的类型，支持文本、图片、视频和音频。`; continue; }
-    addCanvasItem(kind as CanvasKind);
-    const created = canvasItems.value[canvasItems.value.length - 1];
-    if (created) await uploadCanvasAsset({ target: { files: [file], value: "" } } as unknown as Event, created);
+  } catch (failure) {
+    error.value = failure instanceof Error ? failure.message : "上传失败。";
+  } finally {
+    contextMenu.value = undefined;
   }
 }
 /** §6.1: double-clicking empty canvas opens the add-node menu at the pointer. */
@@ -2390,7 +2397,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </div>
         <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         <Teleport v-if="viewport" :to="viewport">
-        <section v-if="openPanelId===item.id" class="composer node-editor media-floating-panel" :style="floatingPanelStyle(item.id, 390)" @wheel.stop :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
+        <section v-if="openPanelId===item.id" class="composer node-editor media-floating-panel" :style="floatingPanelStyle(item.id, item.kind === 'audio' ? 520 : 460)" @wheel.stop :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
           <CanvasAttachments :items="linkedTextTiles(item.id)" @remove="source => action(() => removeContentLink(source, item.id))"/>
           <template v-if="item.kind==='text'">
             <textarea v-model="item.text" :readonly="editingMediaTextId!==item.id" @dblclick="editMediaText(item)" @keydown.enter="editingMediaTextId!==item.id && ($event.preventDefault(), editMediaText(item))" :aria-label="`${item.title}内容`" placeholder="写下镜头、台词或创作笔记…" />
@@ -2400,7 +2407,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             <template v-if="item.kind==='image'">
               <button v-if="imageSource(item)" class="canvas-card-action" @click="action(()=>useGeneratedImage(item))">用作视频参考</button>
               <textarea v-model="item.text" :aria-label="`${item.title}生成提示词`" placeholder="描述你想生成的画面…" />
-              <div class="image-generation-controls">
+              <div class="image-generation-controls panel-toolbar">
 
                 <ComputerModelPicker compact label="选择图片模型" :open="openPopover===`image-model-${item.id}`"
                   @update:open="updatePopover(`image-model-${item.id}`,$event)" :device-id="serviceDeviceId" :computers="computers"
@@ -2414,9 +2421,9 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
                   <div class="image-format-menu"><div class="format-label">比例</div><div class="image-ratio-segments"><button v-for="ratio in imageRatios" :key="ratio.label" :class="{active:imageRatio(item).label===ratio.label}" :aria-label="`图片比例 ${ratio.label}`" :aria-pressed="imageRatio(item).label===ratio.label" @click="setImageFormat(item,ratio)"><span :style="{width:(ratio.w>=ratio.h ? 17 : 17*ratio.w/ratio.h)+'px',height:(ratio.h>=ratio.w ? 17 : 17*ratio.h/ratio.w)+'px'}" />{{ ratio.label }}</button></div><template v-if="!hasCliImageModel(item)"><div class="format-label">清晰度 <small>{{ (item.imageSize || '1024x1024').replace('x',' × ') }}</small></div><div class="image-quality-segments"><button v-for="quality in ['480P','720P','1K','2K']" :key="quality" :class="{active:imageQuality(item)===quality}" :aria-pressed="imageQuality(item)===quality" @click="setImageFormat(item,imageRatio(item),quality)">{{ quality }}</button></div></template></div>
                 </v-menu>
 
-                <v-btn class="image-generate-arrow" icon="mdi-arrow-up" size="x-small" color="white" aria-label="生成图片" :disabled="busy || uploading || (!!snapshot?.computeError && !hasCliImageModel(item)) || !mediaPrompt(item.id, item.text).trim() || !imageModels.some(row => row.id === (item.imageModel || defaultImageModel)) || (imageJob(item) && !snapshot?.states[imageJob(item)!.status]?.terminal)" @click="action(()=>generateImage(item))" />
+                <button type="button" class="workflow-action" :aria-label="mediaStep(item) ? '更新流程参数' : '加入工作流'" :title="mediaStep(item) ? '更新流程参数' : '加入工作流'" @click="action(()=>configureMediaStep(item))"><v-icon icon="mdi-source-branch" size="16" /><span>{{mediaStep(item) ? "更新流程参数" : "加入工作流"}}</span></button>
+                <v-btn class="panel-send" icon="mdi-send-variant-outline" size="small" variant="flat" aria-label="生成图片" :disabled="busy || uploading || (!!snapshot?.computeError && !hasCliImageModel(item)) || !mediaPrompt(item.id, item.text).trim() || !imageModels.some(row => row.id === (item.imageModel || defaultImageModel)) || (imageJob(item) && !snapshot?.states[imageJob(item)!.status]?.terminal)" @click="action(()=>generateImage(item))" />
               </div>
-              <button class="text-action" @click="action(()=>configureMediaStep(item))">{{mediaStep(item) ? "更新流程参数" : "加入工作流"}}</button>
               <p v-if="imageJob(item)" role="status">{{ snapshot?.states[imageJob(item)!.status]?.label }} {{ imageJob(item)?.error }}</p>
             </template>
             <template v-if="item.kind==='audio'">
@@ -2424,7 +2431,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
               <div v-if="item.audioMode!=='reference'" class="audio-text-tools"><v-menu v-for="group in audioInsertGroups" :key="group.id" :model-value="openPopover===`audio-${group.id}-${item.id}`" @update:model-value="updatePopover(`audio-${group.id}-${item.id}`,$event)" location="bottom start" offset="6"><template #activator="{props}"><button v-bind="props" class="media-picker audio-text-picker" :aria-label="group.label" :disabled="item.audioBusy">{{ group.label }}<v-icon icon="mdi-chevron-down" size="14" /></button></template><div class="media-model-menu audio-insert-menu" role="menu" :aria-label="`${group.label}选项`"><button v-for="option in group.items" :key="option.label" role="menuitem" @click="insertAudioText(item,option.text)"><span><strong>{{ option.label }}</strong><small>{{ option.detail }}</small></span></button></div></v-menu></div>
               <AudioPromptEditor v-if="item.audioMode!=='reference'" :ref="el=>{if(el)audioEditors.set(item.id,el as InstanceType<typeof AudioPromptEditor>);else audioEditors.delete(item.id);}" v-model="item.text" :label="`${item.title}合成文字`" :disabled="item.audioBusy" />
 
-              <div class="image-generation-controls audio-toolbar"><v-menu :model-value="openPopover===`audio-mode-${item.id}`" @update:model-value="updatePopover(`audio-mode-${item.id}`,$event)" location="top start" offset="8"><template #activator="{props}"><button v-bind="props" class="media-picker" aria-label="音频功能" :disabled="item.audioBusy"><v-icon icon="mdi-music-note-outline" size="15" />{{ item.audioMode==='reference' ? '音频参考' : '音频生成' }}<v-icon icon="mdi-chevron-down" size="16" /></button></template><div class="media-model-menu" role="menu" aria-label="音频功能选项"><button role="menuitemradio" :aria-checked="item.audioMode!=='reference'" @click="item.audioMode='generate'"><span><strong>音频生成</strong><small>将文字合成为语音</small></span></button><button role="menuitemradio" :aria-checked="item.audioMode==='reference'" @click="item.audioMode='reference'"><span><strong>音频参考</strong><small>上传、试听并用于视频生成</small></span></button></div></v-menu>
+              <div class="image-generation-controls audio-toolbar panel-toolbar"><v-menu :model-value="openPopover===`audio-mode-${item.id}`" @update:model-value="updatePopover(`audio-mode-${item.id}`,$event)" location="top start" offset="8"><template #activator="{props}"><button v-bind="props" class="media-picker" aria-label="音频功能" :disabled="item.audioBusy"><v-icon icon="mdi-music-note-outline" size="15" />{{ item.audioMode==='reference' ? '音频参考' : '音频生成' }}<v-icon icon="mdi-chevron-down" size="16" /></button></template><div class="media-model-menu" role="menu" aria-label="音频功能选项"><button role="menuitemradio" :aria-checked="item.audioMode!=='reference'" @click="item.audioMode='generate'"><span><strong>音频生成</strong><small>将文字合成为语音</small></span></button><button role="menuitemradio" :aria-checked="item.audioMode==='reference'" @click="item.audioMode='reference'"><span><strong>音频参考</strong><small>上传、试听并用于视频生成</small></span></button></div></v-menu>
                 <ComputerModelPicker v-if="item.audioMode !== 'reference'" compact label="选择音频模型"
                   :open="openPopover===`audio-model-${item.id}`" @update:open="updatePopover(`audio-model-${item.id}`,$event)"
                   :device-id="serviceDeviceId" :computers="computers" :model-id="selectedAudioModel(item)?.id"
@@ -2433,7 +2440,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
                   :choose="(device, id) => chooseMediaModel(item, device, id)" />
                 <button v-if="item.audioMode!=='reference' && !selectedAudioModel(item)?.apiServiceId" class="media-picker" :class="{active:item.audioSettingsOpen}" aria-label="音频参数设置" :aria-expanded="!!item.audioSettingsOpen" :aria-controls="`audio-settings-${item.id}`" @click="item.audioSettingsOpen=!item.audioSettingsOpen;openPopover='';if(item.audioSettingsOpen)loadAudioModels()">参数设置<v-icon :icon="item.audioSettingsOpen ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="16" /></button>
                 <a v-if="audioSource(item)" class="media-picker" :href="audioSource(item)" :download="`${item.title}.wav`" aria-label="下载音频"><v-icon icon="mdi-download" size="16" /></a>
-                <v-btn v-if="item.audioMode!=='reference'" class="generate-button" color="white" size="x-small" icon="mdi-arrow-up" aria-label="生成音频" :loading="item.audioBusy" :disabled="item.audioBusy || !mediaPrompt(item.id, item.text).trim() || !audioModels.some(row=>row.available && row.id===(item.audioModel || audioModels.find(row=>row.available)?.id))" @click="generateAudioCard(item)" />
+                <v-btn v-if="item.audioMode!=='reference'" class="generate-button panel-send" variant="flat" size="small" icon="mdi-send-variant-outline" aria-label="生成音频" :loading="item.audioBusy" :disabled="item.audioBusy || !mediaPrompt(item.id, item.text).trim() || !audioModels.some(row=>row.available && row.id===(item.audioModel || audioModels.find(row=>row.available)?.id))" @click="generateAudioCard(item)" />
               </div>
               <TtsModelParameters v-if="item.audioSettingsOpen && item.audioMode!=='reference' && !selectedAudioModel(item)?.apiServiceId" :id="`audio-settings-${item.id}`" class="audio-settings-panel" :model="selectedAudioModel(item)" :model-value="audioParameterValues(item)" @update:model-value="item.audioParameters=$event" :disabled="item.audioBusy" />
               <p v-if="selectedAudioModel(item) && !selectedAudioModel(item)?.available" class="audio-catalog-message">所选模型尚未就绪，可先配置参数。</p>
@@ -2505,7 +2512,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         <div v-if="item.id===activeVideoId && selected" class="result-details"><div class="result-actions"><v-chip size="small" variant="tonal">{{ snapshot?.states[selected.status]?.label || selected.status }}</v-chip><span class="video-hint">{{ selected.width }} × {{ selected.height }} · {{ ((selected.frames || 0)/24).toFixed(2) }} 秒</span><v-spacer /><v-btn v-if="selected.videoUrl" :href="managerResourceUrl(selected.videoUrl)" :download="`${selected.id}.mp4`" variant="outlined" size="small" prepend-icon="mdi-download">下载</v-btn><v-btn variant="text" size="small" @click="copyPrompt(selected)">复制提示词</v-btn><v-btn variant="tonal" size="small" @click="reuse(selected)">复用参数</v-btn><v-btn v-if="selected.status==='queued'" variant="text" size="small" :disabled="busy" @click="cancelSelected">取消排队</v-btn></div><details class="result-prompt"><summary>生成提示词</summary><p class="video-prompt">{{ selected.prompt }}</p></details></div>
       <Teleport v-if="viewport" :to="viewport">
-      <section v-if="item.id===activeVideoId && activeVideo" v-show="openPanelId===item.id" class="composer media-floating-panel" :style="floatingPanelStyle(item.id, 430)" @pointerdown.stop @wheel.stop @contextmenu.stop aria-label="视频创作">
+      <section v-if="item.id===activeVideoId && activeVideo" v-show="openPanelId===item.id" class="composer media-floating-panel" :style="floatingPanelStyle(item.id, 630)" @pointerdown.stop @wheel.stop @contextmenu.stop aria-label="视频创作">
 
         <div class="mode-tabs" role="group" aria-label="生成模式">
           <button v-for="tab in [{id:'text',label:'文生视频'},{id:'image',label:'首尾帧'},{id:'reference',label:'多模态参考'}]" :key="tab.id" :class="{active:mode===tab.id}" :aria-pressed="mode===tab.id" @click="setMode(tab.id)">{{ tab.label }}</button>
@@ -2538,16 +2545,14 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <v-textarea v-if="!cloudVideo" v-model="prompt" label="描述你想生成的画面" :placeholder="mode==='text' ? '主体、动作、场景与镜头运动…' : '描述素材如何参与生成，以及想要的动作和镜头…'" rows="3" max-rows="5" auto-grow variant="plain" :maxlength="12000" hide-details />
 
         </div>
-        <button class="text-action" @click="action(()=>configureMediaStep(item))">{{mediaStep(item) ? "更新流程参数" : "加入工作流"}}</button>
-        <div class="composer-toolbar">
-          <span class="image-mode-label"><v-icon icon="mdi-video-outline" size="15" />视频生成</span>
+        <AutoDlFields v-if="cloudOption" v-model="cloudValues" :rules="cloudOption.workflow.input_rules" />
+        <div class="composer-toolbar panel-toolbar">
           <ComputerModelPicker compact label="选择视频模型" :open="openPopover==='video-model'"
             @update:open="updatePopover('video-model',$event)" :device-id="serviceDeviceId" :computers="computers"
             :model-id="model" :model-label="cloudModels.find(row => !serviceDeviceId && row.id === model)?.label || availableModels.find(row => row.id === model)?.label" :disabled="serviceBusy"
             :load-models="(device, signal) => loadModelOptions('video', device, signal)"
             :choose="(device, id) => chooseMediaModel(undefined, device, id)" />
-          <AutoDlFields v-if="cloudOption" v-model="cloudValues" :rules="cloudOption.workflow.input_rules" />
-          <v-menu v-else :model-value="openPopover==='video-format'" @update:model-value="updatePopover('video-format',$event)" :close-on-content-click="false" location="top" offset="8" max-width="400">
+          <v-menu v-if="!cloudOption" :model-value="openPopover==='video-format'" @update:model-value="updatePopover('video-format',$event)" :close-on-content-click="false" location="top" offset="8" max-width="400">
             <template #activator="{ props }"><button v-bind="props" class="media-picker" aria-label="视频参数"><v-icon icon="mdi-rectangle-outline" size="16" />{{ selectedRatio?.label || `${width}×${height}` }} / {{ duration }}s / {{ selectedResolution?.label || '自定义' }}<v-icon icon="mdi-chevron-down" size="16" /></button></template>
             <v-card class="parameter-popover"><v-card-text>
           <div class="duration-control">
@@ -2566,7 +2571,8 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           </v-menu>
           <v-btn v-if="!cloudVideo" size="small" variant="text" :prepend-icon="generateAudio ? 'mdi-volume-high' : 'mdi-volume-off'" :aria-pressed="generateAudio" @click="generateAudio=!generateAudio">{{ generateAudio ? '生成声音' : '无声' }}</v-btn>
           <v-btn v-if="!cloudVideo" size="small" variant="text" :aria-pressed="quickGeneration" :disabled="!selectedWorkflow" prepend-icon="mdi-lightning-bolt" @click="quickGeneration=!quickGeneration">{{ quickGeneration ? '快速' : '标准' }}</v-btn>
-          <v-btn class="generate-button" size="small" color="white" icon="mdi-arrow-up" aria-label="生成视频" :disabled="busy || uploading || !videoInputPrompt.trim() || !!inputProblem" :loading="busy" @click="action(submit)" />
+          <button type="button" class="workflow-action" :aria-label="mediaStep(item) ? '更新流程参数' : '加入工作流'" :title="mediaStep(item) ? '更新流程参数' : '加入工作流'" @click="action(()=>configureMediaStep(item))"><v-icon icon="mdi-source-branch" size="16" /><span>{{mediaStep(item) ? "更新流程参数" : "加入工作流"}}</span></button>
+          <v-btn class="generate-button panel-send" size="small" variant="flat" icon="mdi-send-variant-outline" aria-label="生成视频" :disabled="busy || uploading || !videoInputPrompt.trim() || !!inputProblem" :loading="busy" @click="action(submit)" />
         </div>
         <div class="generate-feedback" role="status"><p v-if="inputProblem" class="input-warning">{{ inputProblem }}</p><p v-else-if="!videoInputPrompt.trim()" class="video-hint">写下提示词，开始创作。</p><p v-else-if="!cloudVideo && snapshot && !snapshot.online" class="video-hint">提交时会启动所选电脑的生成服务。</p><p v-else-if="mode === 'image'" class="video-hint">自动适配至 {{ width }}×{{ height }} · 等比缩放，必要时补黑边，保留完整画面。</p></div>
       </section>
@@ -2647,14 +2653,15 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <v-icon icon="mdi-tune-variant" size="17" />自动化节点<v-icon :icon="showPipelineNodes ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="15" class="menu-caret" />
         </button>
         <template v-if="showPipelineNodes">
-          <button v-for="entry in pipelineNodeKinds" :key="entry.kind" role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard(entry.kind))">添加{{ entry.label }}节点</button>
+          <button v-for="entry in pipelineNodeKinds" :key="entry.kind" role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard(entry.kind))"><v-icon :icon="entry.icon" size="16" />{{ entry.label }}</button>
         </template>
         <hr />
         <button role="menuitem" @click="canvas.fit(); contextMenu=undefined"><v-icon icon="mdi-fit-to-screen-outline" size="17" />适应屏幕</button>
         <button role="menuitem" :disabled="busy || uploading" @click="action(pasteNodes)"><v-icon icon="mdi-content-paste" size="17" />粘贴</button>
-        <button role="menuitem" @click="contextMenu=undefined"><label class="menu-upload">上传<input type="file" multiple aria-label="上传材料" @click.stop @change="uploadFromMenu($event)" /></label></button>
+        <button role="menuitem" :disabled="busy || uploading" @click="menuFileInput?.click()"><v-icon icon="mdi-tray-arrow-up" size="17" />上传材料</button>
         </template>
       </div>
+      <input ref="menuFileInput" hidden type="file" multiple aria-label="上传材料" @cancel="contextMenu=undefined" @change="uploadFromMenu($event)" />
       <aside class="canvas-minimap" aria-label="画布小地图" @pointerdown.stop @contextmenu.stop @wheel.stop>
         <button class="minimap-toggle" :aria-expanded="minimapOpen" aria-controls="canvas-minimap-map" @click="minimapOpen=!minimapOpen"><span>小地图</span><span>{{ minimapOpen ? '−' : '+' }}</span></button>
         <svg v-if="minimapOpen" id="canvas-minimap-map" viewBox="0 0 180 110" role="img" aria-label="点击或拖动小地图移动视野" @pointerdown="beginMinimap" @pointermove="moveMinimap" @pointerup="endMinimap" @pointercancel="endMinimap" @lostpointercapture="endMinimap">
@@ -2942,9 +2949,9 @@ summary { cursor:pointer; }
 .canvas-card-action { display:block; width:100%; padding:12px; font-size:12px; border-top:1px solid var(--rr-border-soft); background:var(--rr-subtle); }
 .canvas-text-card textarea { width:100%; height:200px; resize:vertical; padding:16px; outline:none; color:var(--rr-text); font-size:14px; background:transparent; }
 .canvas-upload-video { position:relative; display:inline-block; padding:7px 14px; border-radius:20px; background:var(--rr-text); color:var(--rr-canvas); font-size:12px; margin-bottom:10px; }
-.canvas-menu { position:absolute; z-index:10; width:200px; padding:8px; border:1px solid var(--rr-border); border-radius:16px; background:var(--rr-surface); box-shadow:var(--rr-shadow-menu); }
-.canvas-menu button { display:flex; gap:10px; align-items:center; width:100%; min-height:40px; padding:8px 10px; text-align:left; font-size:13px; border-radius:8px; }
-.canvas-menu button:hover { background:var(--rr-accent-surface); }
+.canvas-menu { overflow-y:auto; max-height:calc(100% - 16px); position:absolute; z-index:10; width:200px; padding:8px; border:1px solid var(--rr-border); border-radius:16px; background:var(--rr-surface); box-shadow:var(--rr-shadow-menu); }
+.canvas-menu button { display:flex; gap:10px; align-items:center; width:100%; min-height:34px; padding:6px 10px; text-align:left; font-size:13px; border-radius:8px; }
+.canvas-menu button:is(:hover,:focus-visible) { background:var(--rr-accent-surface); }
 .canvas-menu hr { border:0; border-top:1px solid var(--rr-border-soft); margin:5px; }
 .canvas-menu .menu-group-toggle { color:var(--rr-muted); font-size:12px; }
 .canvas-menu .menu-group-toggle .menu-caret { margin-left:auto; }
@@ -3027,7 +3034,6 @@ summary { cursor:pointer; }
 .media-picker {display:inline-flex;align-items:center;gap:7px;padding:7px 9px;border-radius:8px;color:var(--rr-text);font-size:12px;cursor:pointer;white-space:nowrap;}
 .media-picker:hover,.media-picker[aria-expanded="true"] {background:var(--rr-accent-surface);}
 .image-single-count {margin-left:auto;color:var(--rr-muted);font-size:12px;padding:0 8px;}
-.image-generate-arrow {margin-left:4px;}
 .media-model-menu,.image-format-menu {background:var(--rr-surface);color:var(--rr-text);border:1px solid var(--rr-border);border-radius:24px;box-shadow:var(--rr-shadow-menu);padding:9px;width:360px;max-width:calc(100vw - 24px);}
 .media-model-menu>button {display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;padding:12px 10px;border-radius:9px;text-align:left;cursor:pointer;}
 .media-model-menu>button:hover {background:var(--rr-subtle);}
@@ -3102,3 +3108,5 @@ summary { cursor:pointer; }
 .video-workspace .composer.media-floating-panel textarea{background:transparent;border:0;resize:none;field-sizing:content}
 
 </style>
+
+<style src="./canvas-parameter-panels.css"></style>
