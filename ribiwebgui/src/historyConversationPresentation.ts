@@ -19,8 +19,7 @@ export function historyTimeValue(value:string|undefined):number {
   const time = value ? Date.parse(value) : Number.NaN;
   return Number.isFinite(time) ? time : Number.NEGATIVE_INFINITY;
 }
-export type HistorySessionOrder = 'activity' | 'time';
-type HistoryDeviceRowOptions = { limit:number; expanded:ReadonlySet<string>; order?:HistorySessionOrder };
+type HistoryDeviceRowOptions = { limit:number; expanded:ReadonlySet<string> };
 
 function runningFirst<T>(items:readonly T[], running:(item:T)=>boolean):T[] {
   const active:T[] = [], idle:T[] = [];
@@ -34,7 +33,7 @@ export function historyDeviceRows(items:readonly HistoryConversationItem[], devi
   return createHistoryDeviceRows(items, devices)(collapsed, options);
 }
 
-/** Cache the time index across activity updates, sorting switches and collapse changes. */
+/** Cache the time index across activity updates and collapse changes. */
 export function createHistoryDeviceRows(items:readonly HistoryConversationItem[], devices:readonly HistoryConversationDevice[]) {
   const byDevice = new Map<string,HistoryConversationItem[]>();
   for (const item of items) {
@@ -81,21 +80,18 @@ export function createHistoryDeviceRows(items:readonly HistoryConversationItem[]
   });
   return (collapsed?:ReadonlySet<string>, options?:HistoryDeviceRowOptions):HistoryDeviceRow[] => {
     const rows: HistoryDeviceRow[] = [];
-    const byActivity = options?.order === 'activity';
     for (const { header, projects } of indexed) {
       rows.push(header);
       if (collapsed?.has(header.key)) continue;
       const { device } = header;
-      const orderedProjects = byActivity
-        ? runningFirst(projects, ([, project]) => project.sessions.some(({ item }) => item.running))
-        : projects;
+      const orderedProjects = runningFirst(projects, ([, project]) => project.sessions.some(({ item }) => item.running));
       for (const [projectKey, project] of orderedProjects) {
         const { heading, latest, sessions } = project;
         const rowKey = `project:${device.key}:${projectKey}`;
         rows.push({ kind:'group', key:rowKey, deviceKey:header.key, title:heading?.title ?? '', path:heading?.path ?? '', count:sessions.length, latest });
         if (collapsed?.has(rowKey)) continue;
         project.sorted ??= sessions.slice().sort((left, right) => right.timestamp - left.timestamp).map(({ item }) => item);
-        const group = byActivity ? runningFirst(project.sorted, item => Boolean(item.running)) : project.sorted;
+        const group = runningFirst(project.sorted, item => Boolean(item.running));
         const limit = options && !options.expanded.has(rowKey) ? options.limit : group.length;
         for (const item of group.slice(0, limit)) rows.push({ kind:'conversation', key:item.key, conversation:item });
         if (limit < group.length) rows.push({ kind:'more', key:`more:${rowKey}`, groupKey:rowKey, title:heading?.title ?? '', remaining:group.length - limit });

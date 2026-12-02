@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type VNodeRef } from 'vue';
 import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
 import { cachedSessionPage, forgetSessionPages, rememberSessionPage } from '../persona/agentSessionCache';
-import type { HistoryConversationDevice, HistoryConversationItem, HistorySessionOrder } from '../../../../../ribiwebgui/src/historyConversationPresentation';
+import type { HistoryConversationDevice, HistoryConversationItem } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { agentHistoryMessages, latestAgentConversationPage, type AgentHistoryEvent, type AgentSessionMessage, type LoadOlderAgentHistory } from '../../../../../ribiwebgui/src/agentSessionHistory';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { pluginCatalogStore } from '../../../../../ribiwebgui/src/pluginCatalogStore';
@@ -120,7 +120,6 @@ const devices = computed<HistoryConversationDevice[]>(() => nodes.value.map(node
 })));
 
 const query = ref('');
-const sessionOrder = ref<HistorySessionOrder>('time');
 /** Project identity is cached per working directory; the same cwd repeats across sessions. */
 const projectCache = new Map<string, ReturnType<typeof agentSessionProject>>();
 function projectFor(cwd: string) {
@@ -428,18 +427,11 @@ onBeforeUnmount(() => {
 <template>
   <section class="agent-session-history">
     <HistoryConversationLayout :items="visibleItems" :devices="devices" :device-loading="deviceLoading" :device-error="deviceErrors"
-      :compact="true" :project-preview-limit="5" :session-order="sessionOrder" :selected="selection ? selection.entry + '\u0000' + selection.taskId : ''"
+      :compact="true" :project-preview-limit="5" :selected="selection ? selection.entry + '\u0000' + selection.taskId : ''"
       v-model:search="query" :loading="loadingTasks" :detail-open="Boolean(selected)" :has-details="membersAvailable&&Boolean(selected)"
       details-title="子 Agent" v-model:info-open="membersOpen" @select="chooseRoot" @back="back" @expand-device="expandDevice">
       <template #list-actions>
         <v-btn icon="mdi-refresh" variant="text" size="small" :loading="nodeLoading" :aria-label="t('刷新节点')" :title="t('刷新节点')" @click="nodeLoading || (loadNodes(), refreshAll())" />
-      </template>
-      <template #list-sort>
-        <v-btn-toggle v-model="sessionOrder" mandatory divided variant="outlined" density="compact" color="secondary"
-          class="align-self-start mx-2 mb-1" :aria-label="t('会话排序')" role="group">
-          <v-btn size="small" value="activity" :aria-pressed="sessionOrder === 'activity'">{{ t('活跃') }}</v-btn>
-          <v-btn size="small" value="time" :aria-pressed="sessionOrder === 'time'">{{ t('时间') }}</v-btn>
-        </v-btn-toggle>
       </template>
       <template #list-notice>
         <v-alert v-if="nodeError" type="warning" variant="tonal" density="compact" class="mx-2 mb-1">{{ nodeError }}</v-alert>

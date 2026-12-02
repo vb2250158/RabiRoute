@@ -22,6 +22,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona plugin io.rabiroute.manager.persona 0.1.84 prioritizes running Agent sessions and their projects, with newest activity first within each priority. The sorting controls were removed.
 - RabiRoute development now defaults to adopting features, fixes, and UI changes in the local installation. Choose the adoption path up front and verify the active version and changed behavior before closing the task.
 
 - Persona 0.1.83 and Message Adapter Control 0.1.21 move the Primary Agent selector to Role settings → Profile. The profile shows the session and model, opens the settings dialog, and can open a bound Codex or DSH session directly.

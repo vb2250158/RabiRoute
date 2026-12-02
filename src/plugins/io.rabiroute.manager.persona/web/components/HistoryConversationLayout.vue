@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch, type VNodeRef } from 'vue';
-import { createHistoryDeviceRows, historyConversationRows, type HistoryConversationDevice, type HistoryConversationItem, type HistoryDeviceRow, type HistorySessionOrder } from '../../../../../ribiwebgui/src/historyConversationPresentation';
+import { createHistoryDeviceRows, historyConversationRows, type HistoryConversationDevice, type HistoryConversationItem, type HistoryDeviceRow } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { useHistoryConversationLayout } from '../../../../../ribiwebgui/src/historyConversationLayout';
 import { bindChatHistoryScroll } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
 import { qqConversationTime } from '../../../../../ribiwebgui/src/qqChatLayout';
@@ -10,7 +10,7 @@ const props = defineProps<{items:HistoryConversationItem[];grouped?:boolean;comp
   /** Count for a caller that renders its own list through the list slot. */
   conversationCount?:number;
   /** Two-level device tree; omitted keeps the original single-group list. */
-  devices?:HistoryConversationDevice[];deviceLoading?:ReadonlySet<string>;deviceError?:ReadonlyMap<string,string>;sessionOrder?:HistorySessionOrder}>();
+  devices?:HistoryConversationDevice[];deviceLoading?:ReadonlySet<string>;deviceError?:ReadonlyMap<string,string>}>();
 const emit = defineEmits<{select:[string];search:[];'update:search':[string];'update:detailOpen':[boolean];'update:infoOpen':[boolean];back:[];expandDevice:[string]}>();
 const {t,locale} = useI18n();
 const collapsedGroups = ref(new Set<string>()), expandedGroups = ref(new Set<string>()), collapsedDevices = ref(new Set<string>());
@@ -34,7 +34,7 @@ const items = computed(() => props.items);
 const collapsedKeys = computed(() => new Set([...collapsedDevices.value, ...collapsedGroups.value]));
 const deviceRows = computed(() => props.devices && createHistoryDeviceRows(items.value, props.devices));
 const rows = computed(():HistoryDeviceRow[] => deviceRows.value
-  ? deviceRows.value(collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value, order: props.sessionOrder })
+  ? deviceRows.value(collapsedKeys.value, { limit: previewLimit.value, expanded: expandedGroups.value })
   : (historyConversationRows(items.value, Boolean(props.grouped), collapsedGroups.value,
       props.projectPreviewLimit ? { limit: props.projectPreviewLimit, expanded: expandedGroups.value } : undefined) as HistoryDeviceRow[]));
 const rowHeight = computed(() => props.compact ? 30 : 40);
@@ -91,7 +91,6 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
   <div ref="root" class="history-conversations" :class="{'history-project-view':grouped,'history-compact':compact,'history-tree':Boolean(devices),'history-with-details':hasDetails,'history-detail-open':detailOpen,'history-dragging':dragging||details.dragging.value}" :style="style">
     <aside class="history-list" :aria-label="t('会话列表')">
       <div class="history-search"><v-text-field :model-value="search" @update:model-value="emit('update:search',$event||'')" @keydown.enter.prevent="emit('search')" :placeholder="t('搜索会话或任务')" :aria-label="t('搜索会话或任务')" prepend-inner-icon="mdi-magnify" density="compact" variant="solo-filled" flat clearable hide-details /><slot name="list-actions" /></div>
-      <slot name="list-sort" />
       <div class="history-list-meta">
         <span class="history-list-count">{{ conversationCount ?? items.length }} {{ t('个会话') }}</span>
         <span v-if="loading" class="history-list-state">{{ t('正在加载') }}</span>

@@ -144,19 +144,16 @@ test('activity promotes running projects and sessions while preserving recency a
   const options = { limit:2, expanded:new Set<string>() };
   const projectKey = 'project:local:older';
   const visible = (result:ReturnType<typeof rows>) => result.filter(row => row.kind === 'conversation').map(row => row.key);
-  assert.deepEqual(visible(rows(undefined, options)), ['newer-idle', 'older-newest', 'active-newest']);
-  assert.equal(activityReads, 0);
-
-  const activity = { ...options, order:'activity' as const };
-  const active = rows(undefined, activity);
+  const active = rows(undefined, options);
   assert.deepEqual(visible(active), ['active-newest', 'older-active', 'newer-idle']);
+  assert.ok(activityReads > 0);
   assert.equal(active.find(row => row.kind === 'group')?.latest, '2026-12-01T11:00:00Z');
-  const folded = rows(new Set([projectKey]), activity);
+  const folded = rows(new Set([projectKey]), options);
   assert.equal(folded.find(row => row.kind === 'group')?.key, projectKey);
   assert.deepEqual(visible(folded), ['newer-idle']);
-  assert.deepEqual(visible(rows(undefined, { ...activity, expanded:new Set([projectKey]) })),
+  assert.deepEqual(visible(rows(undefined, { ...options, expanded:new Set([projectKey]) })),
     ['active-newest', 'older-active', 'older-newest', 'unknown', 'newer-idle']);
   running = false;
-  assert.deepEqual(visible(rows(undefined, activity)), ['newer-idle', 'older-newest', 'active-newest']);
-  assert.equal(timeReads, 5, 'switches, activity updates and fold changes reuse one timestamp read per session');
+  assert.deepEqual(visible(rows(undefined, options)), ['newer-idle', 'older-newest', 'active-newest']);
+  assert.equal(timeReads, 5, 'activity updates and fold changes reuse one timestamp read per session');
 });
