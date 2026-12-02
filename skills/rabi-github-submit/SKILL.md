@@ -9,7 +9,7 @@ description: Prepares, reviews, commits, and publishes RabiRoute changes with a 
 
 Use this skill with `github-submit-workflow` and `ai-code-security-review`. Read both before changing submission state.
 
-For RabiRoute implementation tasks, passing tests starts delivery. Complete [local adoption and verification](../rabiroute-build/SKILL.md#交付与实装) for runtime changes, or sync and verify the installed copies of changed skills. Then commit only the task diff, push to the configured upstream, and verify the remote commit. Documentation with no installed copy goes straight to submission checks. Follow any limit or hold the user specifies. Standalone prepare-only or commit-only requests end at the requested step.
+For RabiRoute implementation tasks, passing tests starts delivery. Complete [deployment and verification for the agreed targets](../rabiroute-build/SKILL.md#交付与实装) for runtime changes, or sync and verify the installed copies of changed skills. Then commit only the task diff, push to the configured upstream, and verify the remote commit. Documentation with no installed copy goes straight to submission checks. Follow any limit or hold the user specifies. Standalone prepare-only or commit-only requests end at the requested step.
 
 ## Scope boundary: submission checks are not API permissions
 
@@ -102,7 +102,7 @@ Do not claim final runtime acceptance from a NAS development process.
 
 ### 7. Commit, publish, and verify
 
-- Commit the reviewed task diff after applicable validation and local adoption pass.
+- Commit the reviewed task diff after applicable validation passes and the deployment targets have been verified.
 - Run the staged preflight immediately before each `git commit`. A failed version gate is a hard stop; do not bypass it with `--no-verify`, a manual commit, or a second tool.
 - Push when the project default or the user request includes upstream delivery and the branch, remote, and upstream are unambiguous.
 - After commit, capture the exact commit hash and inspect `git show --stat --oneline HEAD`.
@@ -111,4 +111,4 @@ Do not claim final runtime acceptance from a NAS development process.
 
 ## Handoff
 
-Report: requested scope, branch/remote, exact commit if created, staged/pushed state, version, changelog decision, local Rabi decision and API result, public example decision, security findings, validation commands/results, remaining uncertainty, and the next external action.
+Report: requested scope, deployment evidence by target, branch/remote, exact commit if created, staged/pushed state, version, changelog decision, local Rabi decision and API result, public example decision, security findings, validation commands/results, remaining uncertainty, and the next external action.

@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## Unreleased
+
+- RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
+
 ## 0.15.135 - 2026-12-02
 
 - Agent deliveries use a common message header and fill the local sender session title, ID and workspace from the existing connection.
