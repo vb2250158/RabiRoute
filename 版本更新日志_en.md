@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## Unreleased
+
+- io.rabiroute.manager.message-adapter-control 0.1.18 shows “Initializing” on message and Agent connector cards during startup and health checks. Login, connection, and health-check failures can be retried from the affected card.
+- io.rabiroute.endpoint.qqbot 0.1.9 reports initial WebSocket setup, established connections, authorization problems, and disconnections separately.
+
 ## 0.15.128 - 2026-12-01
 
 - Markdown image and diagram rendering now discovers the page on the browser's own local port and waits for readiness within the configured browser timeout.

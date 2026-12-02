@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.message-adapter-control
 
+In Role configuration under Message connectors, cards show “Initializing” while the host starts and health checks run. If login or a connection check fails, select “Reconnect” on the affected card to rerun the check or open the appropriate sign-in flow. The enable switch returns after recovery.
+
 This built-in Manager plugin uses the original scan service and message-adapter probes through `host.manager.message-adapter-control@1`, and provides `manager.message-adapter-control@1`. Page and navigation entries remain plugin contributions.
 
 `createMessageAdapterControlOperations` installs `GET /api/scan/message-adapters` from the same executable contract, with operation ID `manager.message-adapters.scan`. Results include adapters, independent health, scan diagnostics, NapCat instance observations and the original gateway summary. Optional `gatewayId` is returned as request metadata and does not filter probes. The first repeated value wins; an empty value means absent. Unknown query fields and request bodies remain ignored.

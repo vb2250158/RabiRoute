@@ -96,6 +96,7 @@ test("QQ Bot local callback verifies challenges and event signatures, deduplicat
   const readConnection = () => JSON.parse(fs.readFileSync(path.join(root, "gateway-status.json"), "utf8")).messageAdapters.qqbot;
   assert.equal(readConnection().accountId, account.id);
   assert.equal(readConnection().connected, true);
+  assert.equal(readConnection().status, "ready");
   const url = `http://127.0.0.1:${address.port}/qqbot`;
   const key = botSigningKey(credentials.appSecret);
   const timestamp = String(Math.floor(Date.now() / 1000));

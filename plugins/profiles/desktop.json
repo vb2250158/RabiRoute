@@ -146,7 +146,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.17",
+      "version": "0.1.18",
       "enabled": true,
       "config": {},
       "grants": []
@@ -281,7 +281,7 @@
     {
       "id": "endpoint:qqbot",
       "package": "io.rabiroute.endpoint.qqbot",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "enabled": true,
       "config": {},
       "grants": []

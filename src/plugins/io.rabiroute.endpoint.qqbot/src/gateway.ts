@@ -20,11 +20,11 @@ type GatewayDependencies = {
   gatewayId: () => string;
 };
 
-function publishQqBotConnection(dataDir: string, accountId: string, connected: boolean): void {
+function publishQqBotConnection(dataDir: string, accountId: string, status: string): void {
   const file = path.join(dataDir, "gateway-status.json");
   try {
     const snapshot = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
-    snapshot.messageAdapters = { ...snapshot.messageAdapters, qqbot: { type: "qqbot", accountId, connected, updatedAt: new Date().toISOString() } };
+    snapshot.messageAdapters = { ...snapshot.messageAdapters, qqbot: { type: "qqbot", accountId, status, connected: status === "ready", updatedAt: new Date().toISOString() } };
     atomicWriteFileSync(file, JSON.stringify(snapshot));
   } catch (error) {
     console.error("Failed to publish QQ bot connection", error);
@@ -46,18 +46,18 @@ export function createQqBotEndpoint(dependencies: GatewayDependencies = {
       const accounts = dependencies.accounts();
       const listeners = dependencies.listeners();
       const gatewayId = dependencies.gatewayId();
-      let currentConnection: boolean | undefined;
-      const publishConnection = (connected: boolean) => {
-        if (currentConnection === connected) return;
-        currentConnection = connected;
-        publishQqBotConnection(dataDir, qqbotAccountId, connected);
+      let currentConnection: string | undefined;
+      const publishConnection = (status: string) => {
+        if (currentConnection === status) return;
+        currentConnection = status;
+        publishQqBotConnection(dataDir, qqbotAccountId, status);
       };
       const accept = (record: QqBotMessageRecord) => {
         if (appendQqBotMessageToDir(record, dataDir)) dependencies.deliver(qqbotRouteKind(record), record);
       };
       if (qqbotTransport === "websocket") {
         const socketScope = new AbortController();
-        publishConnection(false);
+        publishConnection("connecting");
         let previousStatus = "";
         const done = runBotSocket({ account: () => accounts.credentials(qqbotAccountId), watchAccount: accounts.observe,
           api: createBotApi(), gatewayId, intents: qqbotIntents ?? 33554432, signal: socketScope.signal, accept,
@@ -65,17 +65,17 @@ export function createQqBotEndpoint(dependencies: GatewayDependencies = {
             const status = state + (code ? " " + code : "");
             if (status === previousStatus) return;
             previousStatus = status;
-            if (!socketScope.signal.aborted) publishConnection(state === "ready");
+            if (!socketScope.signal.aborted && (state !== "connecting" || currentConnection === "connecting")) publishConnection(state);
             appendAdapterLogToDir("qqbot", { event: "websocket_" + state, message: status }, dataDir);
           }
         }).catch(() => {
           if (socketScope.signal.aborted) return;
-          publishConnection(false);
+          publishConnection("disconnected");
           appendAdapterLogToDir("qqbot", { level: "error", event: "websocket_failed", message: "QQ 机器人 WebSocket 已退出。" }, dataDir);
         });
         return async () => { socketScope.abort(); await done; };
       }
-      publishConnection(false);
+      publishConnection("disconnected");
       let active = true;
       let key: ReturnType<typeof botSigningKey> | undefined;
       let revision: string | undefined;
@@ -118,11 +118,11 @@ export function createQqBotEndpoint(dependencies: GatewayDependencies = {
         catch { console.error(message); }
       };
       const onError = () => {
-        publishConnection(false);
+        publishConnection("disconnected");
         logFailure("listener_failed", "QQ 机器人回调端口不可用。");
       };
       const publishCallbackAuthorization = () => {
-        if (active && server.listening) publishConnection(accounts.list().some(account => account.id === qqbotAccountId && account.state === "connected"));
+        if (active && server.listening) publishConnection(accounts.list().some(account => account.id === qqbotAccountId && account.state === "connected") ? "ready" : "disconnected");
       };
       const stopWatching = accounts.observe(publishCallbackAuthorization);
       try {

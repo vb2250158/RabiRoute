@@ -21,7 +21,8 @@ function fixture(t: test.TestContext) {
   const saves: GatewayDefinition[] = [];
   let saveError = "";
   const store = vue.reactive({
-    selectedGateway: route, selectedRuntime: {}, saving: false, dirty: false, error: "",
+    selectedGateway: route, selectedRuntime: {}, saving: false, dirty: false, error: "", diagnosticsLoaded: true,
+    runtimeFor() { return store.selectedRuntime; },
     touch() { store.dirty = true; },
     async save(id: string) {
       assert.equal(id, route.id);
@@ -31,6 +32,7 @@ function fixture(t: test.TestContext) {
     }
   });
   const catalog = {
+    status: vue.ref("ready"),
     settingsRenderers: vue.ref(["weixin", "webhook"].map(endpointType => ({
       endpointType, catalog: { title: endpointType, order: 1, group: { id: "chat", title: "Chat", order: 1 } }
     }))),
@@ -55,7 +57,7 @@ function fixture(t: test.TestContext) {
   const scope = vue.effectScope();
   t.after(() => scope.stop());
   const model = scope.run(() => module.exports.default.setup({ embedded: true }, { expose() {} }));
-  return { model, route, saves, failSave(message: string) { saveError = message; } };
+  return { model, route, saves, catalog, failSave(message: string) { saveError = message; } };
 }
 
 test("message endpoint setup stages membership, and a switch preserves configuration", async t => {
@@ -113,4 +115,14 @@ test("Agent setup previews the candidate and only adds it on confirmation", asyn
   assert.equal(route.agentAdapters?.includes("dsh"), true);
   assert.equal(route.disabledAgentTargets?.includes("local:dsh"), true);
   assert.equal(route.primaryAgentTarget, "local:codex");
+});
+
+test("a configured Agent with a missing plugin stops initializing when the catalog settles", t => {
+  const { model, catalog } = fixture(t);
+  catalog.agentAdapters.value = catalog.agentAdapters.value.filter(agent => agent.type !== "codex");
+  catalog.status.value = "loading";
+  assert.equal(model.localAgentTileStatus("codex", true), "initializing");
+  catalog.status.value = "ready";
+  assert.equal(model.localAgentTileStatus("codex", true), "failed");
+  assert.equal(model.localAgentTileStatus("codex", false), "switch");
 });

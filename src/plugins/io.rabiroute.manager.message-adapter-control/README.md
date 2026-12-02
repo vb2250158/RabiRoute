@@ -2,6 +2,8 @@
 
 # io.rabiroute.manager.message-adapter-control
 
+在角色配置的「消息连接器」中，卡片会在宿主启动和健康检查期间显示「初始化中」。登录或连接检查失败时，点卡片上的「重新连接」运行检查或打开对应的登录流程。检查通过后，卡片恢复启用开关。
+
 内置 Manager 插件，通过 `host.manager.message-adapter-control@1` 使用原扫描服务与消息端探针，提供 `manager.message-adapter-control@1`。页面和导航继续通过插件贡献注册。
 
 `createMessageAdapterControlOperations` 从同一可执行合同注册 `GET /api/scan/message-adapters`，操作 ID 为 `manager.message-adapters.scan`。结果包含适配器、独立健康状态、扫描诊断、NapCat 实例观察与原 Gateway 摘要。可选 `gatewayId` 只作为请求元数据返回，不筛选探针；重复参数取第一个，空值视为未指定。未知参数和请求 body 保留忽略语义。

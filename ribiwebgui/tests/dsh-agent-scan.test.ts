@@ -14,7 +14,8 @@ test("DSH refresh and pagination use the dedicated scan endpoint", () => {
   assert.match(scanSource, /fetch\)\(`\/api\/agent-adapters\/scan\/\$\{encodeURIComponent\(type\)\}/);
   assert.match(pageSource, /runAgentTypeScan\(type, \{ append: true, offset: page\.nextOffset, limit: page\.limit \}\)/);
   assert.match(bundleSource, /params\.set\("dshBaseUrl", route\.dshBaseUrl\.trim\(\)\)/);
-  assert.match(pageSource, /@click="refreshAgentScan\(agent\.type\)"/);
+  assert.match(pageSource, /@reconnect="reconnectLocalAgent\(agent\.type\)"/);
+  assert.match(pageSource, /function reconnectLocalAgent[\s\S]*await runAgentTypeScan\(type\)/);
   assert.match(cardSource, /title="按当前地址扫描" @click\.stop="runDshAgentScan"/);
   assert.equal(cardSource.match(/onMounted/g)?.length ?? 0, 0);
 });
