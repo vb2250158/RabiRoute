@@ -2,6 +2,13 @@ import { normalizeAgentInstanceBinding, type AgentInstanceBinding } from "./agen
 import { remoteAgentTargetKey } from "./routeAgentTargets.js";
 import { isAgentAdapterType, type AgentAdapterType } from "./agentAdapterCapabilities.js";
 
+export type AgentDeliveryMode = "steer" | "queue";
+export const DEFAULT_AGENT_DELIVERY_MODE: AgentDeliveryMode = "steer";
+
+export function isAgentDeliveryMode(value: unknown): value is AgentDeliveryMode {
+  return value === "steer" || value === "queue";
+}
+
 export type AgentDeliveryExecutor = "primary" | "plan_secretary" | "message_pool" | "memory_consolidation";
 export type AgentRecipientDefinition = { id: string; name: string; executor: AgentDeliveryExecutor };
 export type AgentSessionSendTiming = "direct" | "queue";

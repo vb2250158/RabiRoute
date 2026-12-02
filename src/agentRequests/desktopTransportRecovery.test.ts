@@ -348,6 +348,22 @@ test("Desktop queue pins the attempt before enqueue and waits for exact original
   const target = { kind: "local", managerInstanceId: "manager", agentId: "codex", provider: "codex", sessionId: threadId, authorizationIncarnation: "fixture-epoch" } as const;
   const delivery = { deliveryId, prompt, generation: "fixture-generation", target, executionOptions,
     promptHash: agentDeliveryPromptHash(prompt), executionOptionsHash: endpointExecutionOptionsHash(executionOptions) };
+  const strict = { ...delivery, executionOptions: { cwd: root, codexDeliveryMode: "steer" as const } };
+  await assert.rejects(codexOwner.executeEndpointOnOwner(strict, {}, () => {}, {
+    ipcReady: async () => false,
+    selectTransport: () => assert.fail("Strict steering must fail before selecting a transport"),
+    sendCodex: async () => assert.fail("Missing IPC must not receive a prompt")
+  }, { platform: "win32", wait: async () => {}, prepare: async () => assert.fail("Explicit steering must not enqueue") }), /直连不可用/);
+  const direct = await codexOwner.executeEndpointOnOwner(strict, {}, () => {}, {
+    ipcReady: async () => true,
+    selectTransport: transport => assert.equal(transport, "desktop-ipc"),
+    sendCodex: async input => {
+      assert.equal(input.threadId, threadId);
+      assert.equal(input.deliveryMode, undefined);
+      return { threadId, action: "steered", openedThread: false, transport: "desktop-ipc" };
+    }
+  });
+  assert.equal(direct.action, "steered");
   const directory = path.join(root, "transport");
   let ledger = new EndpointTransportReceipts(directory), enqueueCount = 0;
   const context = {

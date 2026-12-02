@@ -233,6 +233,7 @@ export type MetaPayload = {
   rabiGuid?: string;
   rabiName?: string;
   agentUploads?: { maxFileMiB: number };
+  agentDeliveryMode?: import("@shared/agentDeliveryTarget").AgentDeliveryMode;
   webguiLan?: {
     enabled?: boolean;
     tokenConfigured?: boolean;

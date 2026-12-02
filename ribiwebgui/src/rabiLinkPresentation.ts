@@ -1,4 +1,5 @@
 import type { MetaPayload } from "./types";
+import { DEFAULT_AGENT_DELIVERY_MODE, isAgentDeliveryMode } from "@shared/agentDeliveryTarget";
 import { rabiLinkModelScope, rabiLinkModelServices } from "@shared/rabiLinkModelServices";
 
 export type RabiLinkTab = "home" | "agents" | "computer" | "config";
@@ -23,6 +24,7 @@ export function rabiLinkDraftFromMeta(meta: MetaPayload) {
   return {
     rabiName: meta.rabiName || meta.computerName || "",
     maxFileMiB: meta.agentUploads?.maxFileMiB ?? 2048,
+    agentDeliveryMode: meta.agentDeliveryMode ?? DEFAULT_AGENT_DELIVERY_MODE,
     enabled: relay?.enabled === true,
     provideModelServices: relay?.provideModelServices !== false,
     modelScope: rabiLinkModelScope(relay?.modelScope),
@@ -39,13 +41,14 @@ export function rabiLinkDraftFromMeta(meta: MetaPayload) {
 }
 
 export function rabiLinkIdentityPatch(draft: RabiLinkDraft, baseline?: RabiLinkDraft) {
-  const { rabiName, maxFileMiB, token, ...relay } = draft;
+  const { rabiName, maxFileMiB, agentDeliveryMode, token, ...relay } = draft;
   const changedServices = rabiLinkModelServices.filter(id => relay.modelScope[id] !== baseline?.modelScope[id]);
   const changedModels = Object.entries(relay.modelOverrides).filter(([id, enabled]) => enabled !== baseline?.modelOverrides[id]);
   const changedCategories = Object.entries(relay.modelCategoryScope).filter(([id, enabled]) =>
     enabled !== baseline?.modelCategoryScope[id as keyof typeof relay.modelCategoryScope]);
   return {
     rabiName: baseline?.rabiName === rabiName ? undefined : rabiName,
+    agentDeliveryMode: baseline?.agentDeliveryMode === agentDeliveryMode ? undefined : agentDeliveryMode,
     agentUploads: baseline?.maxFileMiB === maxFileMiB ? undefined : { maxFileMiB: Number(maxFileMiB) },
     rabiLinkRelay: {
       enabled: baseline?.enabled === relay.enabled ? undefined : relay.enabled,
@@ -75,5 +78,6 @@ export async function saveRabiLinkIdentity(meta: MetaPayload, patch: object) {
   meta.rabiName = body.data.rabiName;
   meta.rabiGuid = body.data.rabiGuid;
   meta.agentUploads = body.data.agentUploads;
+  if (isAgentDeliveryMode(body.data.agentDeliveryMode)) meta.agentDeliveryMode = body.data.agentDeliveryMode;
   meta.rabiLinkRelay = relay;
 }

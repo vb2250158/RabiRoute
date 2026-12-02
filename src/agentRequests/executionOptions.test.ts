@@ -45,3 +45,21 @@ test("identity execution options reject missing sender and invalid delivery mode
     { deliveryType: "group", sendMode: "identity", senderAgentId: "" }
   ]) assert.throws(() => normalizeEndpointExecutionOptions({ grokBotDelivery }));
 });
+
+
+test("generic Agent delivery overrides the saved default and preserves provider overrides", () => {
+  const resolve = (agentAdapter: "codex" | "dsh" | "workbuddy", defaultMode: "steer" | "queue", deliveryMode?: "steer" | "queue") =>
+    resolveEndpointExecutionOptions({ agentAdapter, deliveryMode, cwd: "C:/plan" }, undefined, undefined, defaultMode);
+  assert.equal(resolve("codex", "steer").codexDeliveryMode, undefined);
+  assert.equal(resolve("codex", "queue").codexDeliveryMode, "queue");
+  assert.equal(resolve("codex", "queue", "steer").codexDeliveryMode, "steer");
+  assert.equal(resolve("codex", "steer", "queue").codexDeliveryMode, "queue");
+  assert.equal(resolve("dsh", "queue").dshDeliveryMode, "queue");
+  assert.equal(resolve("dsh", "queue", "steer").dshDeliveryMode, "steer");
+  assert.equal(resolve("workbuddy", "steer").workbuddyDeliveryMode, "direct");
+  assert.equal(resolve("workbuddy", "steer", "queue").workbuddyDeliveryMode, undefined);
+  assert.equal(resolve("workbuddy", "queue", "steer").workbuddyDeliveryMode, "steer");
+  assert.equal(resolveEndpointExecutionOptions({ agentAdapter: "dsh", dshDeliveryMode: "steer", cwd: "C:/plan" }, undefined, undefined, "queue").dshDeliveryMode, "steer");
+  assert.throws(() => resolveEndpointExecutionOptions({ agentAdapter: "dsh", deliveryMode: "queue", dshDeliveryMode: "steer" }, "C:/plan", undefined), /by itself/);
+  assert.throws(() => resolveEndpointExecutionOptions({ agentAdapter: "grokBot", deliveryMode: "queue" }, "C:/plan", undefined), /does not support/);
+});

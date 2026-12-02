@@ -143,3 +143,14 @@ test("device connections separates control and history from connection settings"
   const router = fs.readFileSync(new URL("../src/router.ts", import.meta.url), "utf8");
   assert.match(router, /to.path === "\/rabilink" && to.query.tab === "computer"/);
 });
+
+
+test("the Agent delivery setting defaults to steer and sends only the changed preference", () => {
+  const meta: MetaPayload = { version: "test", githubUrl: "", managerPort: 0 };
+  const baseline = rabiLinkDraftFromMeta(meta);
+  assert.equal(baseline.agentDeliveryMode, "steer");
+  assert.equal(rabiLinkIdentityPatch(baseline, baseline).agentDeliveryMode, undefined);
+  assert.equal(rabiLinkIdentityPatch({ ...baseline, agentDeliveryMode: "queue" }, baseline).agentDeliveryMode, "queue");
+  assert.equal(rabiLinkDraftFromMeta({ ...meta, agentDeliveryMode: "queue" }).agentDeliveryMode, "queue");
+  assert.match(source("components/RabiLinkSettings.vue"), /v-show="section === 'agent-delivery'"[\s\S]*<v-autocomplete[^>]*draft.agentDeliveryMode/);
+});

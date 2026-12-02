@@ -1,3 +1,4 @@
+import { DEFAULT_AGENT_DELIVERY_MODE, isAgentDeliveryMode, type AgentDeliveryMode } from "../shared/agentDeliveryTarget.js";
 import { configureTimeouts, validateTimeoutOverrides, type TimeoutOverrides } from "../shared/timeoutSettings.js";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
@@ -26,6 +27,7 @@ export type RabiGlobalConfig = {
   performance: PerformanceMonitoringConfig;
   agentUploads: { maxFileMiB: number };
   timeoutOverrides: TimeoutOverrides;
+  agentDeliveryMode: AgentDeliveryMode;
   createdAt: string;
   updatedAt: string;
 };
@@ -47,6 +49,7 @@ export class RabiGlobalConfigStore {
   private current: RabiGlobalConfig;
   private clientMetadataRevision = 0;
   getClientMetadataRevision(): number { return this.clientMetadataRevision; }
+  getAgentDeliveryMode(): AgentDeliveryMode { return this.current.agentDeliveryMode; }
   private deviceIdentityBinding: unknown;
   // Request-scoped fence: requests never survive a Manager process restart.
   private lanAgentAdmissionIncarnation = randomUUID();
@@ -165,6 +168,7 @@ export class RabiGlobalConfigStore {
       performance: defaultPerformanceMonitoringConfig(),
       agentUploads: { maxFileMiB: 2048 },
       timeoutOverrides: {},
+      agentDeliveryMode: DEFAULT_AGENT_DELIVERY_MODE,
       createdAt: now,
       updatedAt: now
     };
@@ -178,10 +182,12 @@ export class RabiGlobalConfigStore {
     performance?: Partial<PerformanceMonitoringConfig>;
     agentUploads?: { maxFileMiB: number };
     timeoutOverrides?: TimeoutOverrides;
+    agentDeliveryMode?: AgentDeliveryMode;
   }): RabiGlobalConfig {
     if (patch.agentUploads !== undefined && (!patch.agentUploads || !Number.isInteger(patch.agentUploads.maxFileMiB) || patch.agentUploads.maxFileMiB < 1 || patch.agentUploads.maxFileMiB > Math.floor(Number.MAX_SAFE_INTEGER / 1024 ** 2))) {
       throw new Error(`agentUploads.maxFileMiB must be an integer between 1 and ${Math.floor(Number.MAX_SAFE_INTEGER / 1024 ** 2)} (exact byte-count capacity).`);
     }
+    if (patch.agentDeliveryMode !== undefined && !isAgentDeliveryMode(patch.agentDeliveryMode)) throw new Error("Invalid agentDeliveryMode. Use steer or queue.");
     const timeoutOverrides = patch.timeoutOverrides === undefined ? this.current.timeoutOverrides : validateTimeoutOverrides(patch.timeoutOverrides);
     const current = this.lanAgentAdmissionAvailable ? this.current : this.readExisting();
     if (!current) throw new Error("The last saved global configuration cannot be confirmed. Repair or reload the original Config.json before changing this record.");
@@ -207,6 +213,7 @@ export class RabiGlobalConfigStore {
     const next: RabiGlobalConfig = {
       ...current,
       timeoutOverrides: effectiveTimeoutOverrides,
+      agentDeliveryMode: patch.agentDeliveryMode ?? current.agentDeliveryMode,
       rabiName: typeof patch.rabiName === "string" && patch.rabiName.trim()
         ? patch.rabiName.trim()
         : current.rabiName,
@@ -231,6 +238,7 @@ export class RabiGlobalConfigStore {
     };
     const changedFields = [
       JSON.stringify(current.timeoutOverrides) !== JSON.stringify(next.timeoutOverrides) ? "timeoutOverrides" : "",
+      current.agentDeliveryMode !== next.agentDeliveryMode ? "agentDeliveryMode" : "",
       current.rabiName !== next.rabiName ? "rabiName" : "",
       JSON.stringify(current.rabiLinkRelay) !== JSON.stringify(next.rabiLinkRelay) ? "rabiLinkRelay" : "",
       JSON.stringify(current.webguiLan) !== JSON.stringify(next.webguiLan) ? "webguiLan" : "",
@@ -260,6 +268,7 @@ export class RabiGlobalConfigStore {
         webguiLan: normalizeWebguiLanAccessConfig(parsed.webguiLan),
         performance: normalizePerformanceMonitoringConfig(parsed.performance),
         timeoutOverrides: readSavedTimeoutOverrides(parsed.timeoutOverrides),
+        agentDeliveryMode: isAgentDeliveryMode(parsed.agentDeliveryMode) ? parsed.agentDeliveryMode : DEFAULT_AGENT_DELIVERY_MODE,
         agentUploads: { maxFileMiB: Number.isInteger(parsed.agentUploads?.maxFileMiB) && parsed.agentUploads!.maxFileMiB >= 1 && parsed.agentUploads!.maxFileMiB <= Math.floor(Number.MAX_SAFE_INTEGER / 1024 ** 2) ? parsed.agentUploads!.maxFileMiB : 2048 },
         createdAt: typeof parsed.createdAt === "string" && parsed.createdAt.trim() ? parsed.createdAt.trim() : now,
         updatedAt: typeof parsed.updatedAt === "string" && parsed.updatedAt.trim() ? parsed.updatedAt.trim() : now

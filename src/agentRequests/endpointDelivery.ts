@@ -2,7 +2,7 @@ import type { NativeOwnerDeliveryEvidence } from "./nativeOwnerDelivery.js";
 import { createHash, randomUUID } from "node:crypto";
 import { endpointExecutionOptionsHash, normalizeEndpointExecutionOptions, type EndpointExecutionOptions } from "./executionOptions.js";
 import type { AgentThreadRequest, AgentThreadRequestResult } from "../agentThreads.js";
-import { renderRabiDelivery, normalizeRabiMessageSource } from "../shared/rabiMessage.js";
+import { renderRabiDelivery, normalizeRabiMessageSource, type RabiMessageSource } from "../shared/rabiMessage.js";
 import { renderAgentReplyParameters } from "./replyParameters.js";
 import { renderAgentResponseContent } from "./responseContent.js";
 import { agentDeliveryPromptHash, type AgentRequestStore, type AgentRequestParty, type AgentCommunicationPreparation } from "./store.js";
@@ -58,10 +58,10 @@ export type EndpointDeliveryOptions = {
   managerInstanceId: string;
   resolveSource: (request: AgentThreadRequest) => Promise<AgentRequestParty> | AgentRequestParty;
   resolveTarget: (request: AgentThreadRequest) => Promise<AgentRequestParty> | AgentRequestParty;
-  resolveExecutionOptions: (request: AgentThreadRequest, target: AgentRequestParty) => EndpointExecutionOptions;
+  resolveExecutionOptions: (request: AgentThreadRequest, target: AgentRequestParty, declaredSourceType?: RabiMessageSource["type"]) => EndpointExecutionOptions;
   storeWebChatAttachments?: (attachments: ReturnType<typeof decodeWebChatAttachments>) => Promise<string>;
   /** Captured from the original HTTP body before Manager defaults; never read as a body authority object. */
-  callerExecutionOptions?: Pick<AgentThreadRequest, "cwd" | "model" | "reasoningEffort" | "sandbox" | "dshDeliveryMode" | "codexDeliveryMode" | "workbuddyDeliveryMode">;
+  callerExecutionOptions?: Pick<AgentThreadRequest, "cwd" | "model" | "reasoningEffort" | "sandbox" | "deliveryMode" | "dshDeliveryMode" | "codexDeliveryMode" | "workbuddyDeliveryMode">;
   /** Original request-lifetime fence; background recovery has no HTTP request. */
   assertRequestCurrent?: () => void;
   authorize: (endpoint: AgentRequestEndpoint, role?: "source" | "target") => void;
@@ -162,7 +162,7 @@ function requestInputHash(request: AgentThreadRequest, source: AgentRequestParty
     messageProcessing: request.messageProcessing ? { requirementId: request.messageProcessing.requirementId, outcome: request.messageProcessing.outcome,
       targetAgentType: request.messageProcessing.targetAgentType, planId: request.messageProcessing.planId, planTitle: request.messageProcessing.planTitle } : undefined,
     // Unspecified defaults belong to the original frozen delivery, not the retry's current Route configuration.
-    execution: { cwd: explicit.cwd, model: explicit.model, reasoningEffort: explicit.reasoningEffort, sandbox: explicit.sandbox, dshDeliveryMode: explicit.dshDeliveryMode,
+    execution: { cwd: explicit.cwd, model: explicit.model, reasoningEffort: explicit.reasoningEffort, sandbox: explicit.sandbox, deliveryMode: explicit.deliveryMode, dshDeliveryMode: explicit.dshDeliveryMode,
       codexDeliveryMode: explicit.codexDeliveryMode, workbuddyDeliveryMode: explicit.workbuddyDeliveryMode,
       dshBaseUrl: request.dshBaseUrl?.trim().replace(/\/+$/, "") || undefined,
       ...(request.grokBotDelivery === undefined ? {} : { grokBotDelivery: request.grokBotDelivery }) }
@@ -247,6 +247,7 @@ function renderEndpointPrompt(request: AgentThreadRequest, source: AgentRequestP
 /** Old snapshots can prove the original payload without inventing a missing semantic input hash. */
 function matchesLegacyReply(request: AgentThreadRequest, delivery: PreparedEndpointDelivery, options: EndpointDeliveryOptions): boolean {
   const preparation = delivery.preparation;
+  if ((options.callerExecutionOptions ?? request).deliveryMode !== undefined) return false;
   if (request.responsePolicy !== preparation.responsePolicy || (request.responseInstruction?.trim() || undefined) !== preparation.responseInstruction
     || request.messageProcessing?.requirementId !== preparation.messageProcessingRequirementId || request.messageProcessing?.planId !== preparation.planId) return false;
   const explicit = options.callerExecutionOptions ?? request;
@@ -325,8 +326,10 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
     return result(current, current.state === "committed");
   }
   if (request.action !== "send") throw new Error("Endpoint delivery only supports send and reconcile_delivery.");
+  const declaredSourceType = request.messageSource?.type;
   const originalConnectionRequest = request.inReplyToRequestId ? options.store.get(request.inReplyToRequestId) : undefined;
   if (originalConnectionRequest?.source.connection) {
+    if (request.deliveryMode !== undefined) throw new AgentThreadContractError("只记录回复时没有投递会话。", "deliveryMode", "validation", "发送回复到已有 Agent 会话时才指定发送方式。");
     if (request.workbuddyDeliveryMode !== undefined) {
       throw new AgentThreadContractError("只记录回传结果时无法向 WorkBuddy 引导。", "workbuddyDeliveryMode", "validation",
         "向具体 WorkBuddy 会话发起一条新的引导投递。");
@@ -408,7 +411,10 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
       const reply = await resumeFormalReply(request, target, options);
       if (reply) return reply;
     }
-    const executionOptions = normalizeEndpointExecutionOptions(options.resolveExecutionOptions(request, target));
+    const executionOptions = normalizeEndpointExecutionOptions(options.resolveExecutionOptions(request, target, declaredSourceType));
+    if (executionOptions.workbuddyDeliveryMode === "steer" && !callerDeliveryId) {
+      throw new AgentThreadContractError("WorkBuddy 引导需要稳定的 deliveryId。", "deliveryId", "validation", "为本次投递提供唯一且稳定的 deliveryId。");
+    }
     if (webChatAttachments?.length && !webChatHostCanReadUploads(executionOptions.dshBaseUrl)) {
       throw new Error('附件仅支持当前 Manager 上的本机 Agent。');
     }

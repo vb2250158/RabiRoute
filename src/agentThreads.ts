@@ -110,7 +110,9 @@ export type AgentThreadRequest = {
   dshBaseUrl?: string;
   dshAgentPreset?: string;
   dshDeliveryMode?: "queue" | "steer";
-  codexDeliveryMode?: "queue";
+  /** Per-message override for a supported existing-session provider. */
+  deliveryMode?: import("./shared/agentDeliveryTarget.js").AgentDeliveryMode;
+  codexDeliveryMode?: "queue" | "steer";
   workbuddyDeliveryMode?: "steer" | "direct";
   messageSource?: RabiMessageSource;
   contextBlocks?: string[];
@@ -982,8 +984,11 @@ async function executeAgentThreadRequest(
   driver: AgentThreadDriver = defaultDriver
 ): Promise<AgentThreadRequestResult> {
   const action = request.action;
+  if (request.deliveryMode !== undefined && (action !== "send" || !options.endpointDelivery)) {
+    throw new AgentThreadContractError("发送方式只用于向已有 Agent 会话投递。", "deliveryMode", "validation", "使用 action=send 并指定已有会话。");
+  }
   if (request.codexDeliveryMode !== undefined && (action !== "send" || request.agentAdapter !== "codex" || !options.endpointDelivery)) {
-    throw new Error("Codex queued delivery requires the original desktop endpoint.");
+    throw new Error("Codex delivery mode requires the original desktop endpoint.");
   }
   if (request.workbuddyDeliveryMode !== undefined && (action !== "send" || !options.endpointDelivery)) {
     throw agentThreadUnsupported("action", "WorkBuddy 引导使用受跟踪的 Agent 会话发送入口。");

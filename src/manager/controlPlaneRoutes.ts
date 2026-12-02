@@ -7600,6 +7600,7 @@ function metaPayload(): Record<string, unknown> {
     rabiGuid: globalConfig.rabiGuid,
     rabiName: globalConfig.rabiName,
     agentUploads: globalConfig.agentUploads,
+    agentDeliveryMode: globalConfig.agentDeliveryMode,
     timeoutOverrides: globalConfig.timeoutOverrides,
     webguiLan: {
       enabled: globalConfig.webguiLan.enabled,

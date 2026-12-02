@@ -30,6 +30,7 @@ const sections = [
   { id: "instance", label: "本机实例", icon: "mdi-monitor" },
   { id: "connection", label: "服务器连接", icon: "mdi-lan-connect" },
   { id: "models", label: "模型服务", icon: "mdi-cube-outline" },
+  { id: "agent-delivery", label: "Agent 间投递", icon: "mdi-message-arrow-right-outline" },
   { id: "uploads", label: "远端智能体上传", icon: "mdi-upload-outline" }
 ];
 const section = ref("instance");
@@ -41,7 +42,7 @@ function hydrate() {
   draft.value = rabiLinkDraftFromMeta(store.meta);
   baseline.value = JSON.stringify(draft.value);
 }
-watch(() => [props.ready, store.meta.rabiName, store.meta.rabiGuid, store.meta.agentUploads, store.meta.rabiLinkRelay], () => {
+watch(() => [props.ready, store.meta.rabiName, store.meta.rabiGuid, store.meta.agentUploads, store.meta.agentDeliveryMode, store.meta.rabiLinkRelay], () => {
   if (props.ready && !dirty.value && !busy.value) hydrate();
 });
 watch(() => [props.ready, store.meta.rabiGuid], async () => {
@@ -161,6 +162,14 @@ onBeforeUnmount(() => { disposed = true; identityRequest?.abort(); reset.dispose
         <ModelServiceScope v-if="section === 'models' && active && ready" v-model="draft.modelOverrides"
           v-model:category-scope="draft.modelCategoryScope"
           :scope="draft.modelScope" :providing="draft.provideModelServices" />
+      </section>
+      <section v-show="section === 'agent-delivery'">
+        <h2 class="section-title mb-2">{{ translateText("Agent 间投递") }}</h2>
+        <v-autocomplete :model-value="draft.agentDeliveryMode"
+          :items="[{ title: translateText('插队引导'), value: 'steer' }, { title: translateText('排队发送'), value: 'queue' }]"
+          :label="translateText('默认发送方式')" density="compact"
+          :hint="translateText('引导会尝试插入当前轮。排队会等当前轮结束。发送方可为单条消息指定方式。')" persistent-hint
+          @update:model-value="value => { if (value === 'steer' || value === 'queue') draft.agentDeliveryMode = value }" />
       </section>
       <section v-show="section === 'uploads'">
         <h2 class="section-title mb-2">远端智能体上传</h2>

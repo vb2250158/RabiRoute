@@ -159,6 +159,10 @@ export const englishCatalog: Record<string, string> = {
 
   "管理员": "Admin",
 
+  "插队引导": "Steer current turn",
+  "排队发送": "Queue message",
+  "默认发送方式": "Default delivery mode",
+  "引导会尝试插入当前轮。排队会等当前轮结束。发送方可为单条消息指定方式。": "Steer attempts to join the current turn. Queue waits for that turn to end. A sender can override the mode for a message.",
   "Agent 间投递": "Agent-to-Agent",
   "任务回复": "Task replies",
   "眼镜 AIUI": "Glasses AIUI",

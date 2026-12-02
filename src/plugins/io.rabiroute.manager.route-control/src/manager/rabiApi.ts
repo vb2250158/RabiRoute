@@ -155,6 +155,7 @@ function identityPayload(ctx: RabiApiContext, request: http.IncomingMessage): { 
       managerHost: ctx.managerHost,
       rabiLinkRelay: publicRabiLinkRelayConfig(config.rabiLinkRelay),
       agentUploads: config.agentUploads,
+      agentDeliveryMode: config.agentDeliveryMode,
       configPath: ctx.globalConfig.configPath,
       canResetInstanceId: instanceIdentityResetAvailable(),
       self: true
@@ -1048,7 +1049,7 @@ export function createRabiApiOwner(ctx: RabiApiContext) {
         return { ...success({ code: 0, data: { overrides: saved.timeoutOverrides, catalog: currentTimeoutCatalog() } }), headers: { etag: timeoutSettingsEtag(saved.timeoutOverrides, ctx.applicationGenerationId, ctx.managerInstanceId), "cache-control": "no-store" } };
       } catch (error) { return failed(error, 400); }
     },
-    async updateIdentity(body: Partial<{ rabiName: string; rabiLinkRelay: unknown; agentUploads: { maxFileMiB: number } }>, assertCurrent: () => void): Promise<ApiOperationResult> {
+    async updateIdentity(body: Partial<{ rabiName: string; rabiLinkRelay: unknown; agentUploads: { maxFileMiB: number }; agentDeliveryMode: ReturnType<RabiGlobalConfigStore["getAgentDeliveryMode"]> }>, assertCurrent: () => void): Promise<ApiOperationResult> {
       try {
         assertCurrent();
         const current = ctx.globalConfig.read();
@@ -1058,10 +1059,12 @@ export function createRabiApiOwner(ctx: RabiApiContext) {
         const { provideModelServices: _nextOffering, modelScope: _nextScope, modelOverrides: _nextOverrides, modelCategoryScope: _nextCategories, ...nextConnection } = nextRelay;
         if (JSON.stringify(previousConnection) !== JSON.stringify(nextConnection)
           && nextRelay.enabled === true && (!String(nextRelay.url || "").trim() || !String(nextRelay.token || "").trim())) throw new Error("开启 RabiLink Relay 前，请先填写服务器地址和应用 token。");
-        const config = ctx.globalConfig.patch({ rabiName: body.rabiName, rabiLinkRelay: body.rabiLinkRelay as any, agentUploads: body.agentUploads });
+        const config = ctx.globalConfig.patch({ rabiName: body.rabiName, rabiLinkRelay: body.rabiLinkRelay as any, agentUploads: body.agentUploads, agentDeliveryMode: body.agentDeliveryMode });
         if (current.rabiLinkRelay.speechServiceMode !== config.rabiLinkRelay.speechServiceMode
           || current.rabiLinkRelay.speechServiceUrl !== config.rabiLinkRelay.speechServiceUrl) ctx.reconcileSpeechConfiguration?.();
-        await ctx.syncRabiLinkRelay();
+        if (body.agentDeliveryMode === undefined || body.rabiName !== undefined || body.agentUploads !== undefined || (relayPatch && Object.keys(relayPatch).length)) {
+          await ctx.syncRabiLinkRelay();
+        }
         const { provideModelServices: _savedOffering, modelScope: _savedScope, modelOverrides: _savedOverrides, modelCategoryScope: _savedCategories, ...savedConnection } = config.rabiLinkRelay;
         if (JSON.stringify(previousConnection) !== JSON.stringify(savedConnection)) {
           for (const runtime of ctx.runtimes()) {

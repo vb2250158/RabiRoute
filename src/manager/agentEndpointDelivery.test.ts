@@ -498,3 +498,39 @@ test("the local Codex owner reconciles using its original selected transport", a
   assert.equal((await store.readEndpointDelivery(delivery!.deliveryId))?.receipt?.transport, "desktop-queue");
   assert.equal(sends, 1);
 });
+
+
+test("ordinary Agent sends freeze the UI default and explicit overrides without changing isolated automation", async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "endpoint-delivery-mode-"));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  let defaultMode: "steer" | "queue" = "queue";
+  const store = new AgentRequestStore({ read: () => undefined, write: () => {} });
+  const targetId = "01a00000-1000-7000-8000-000000000001";
+  const context = { store, authority: {}, registry: { localInstanceId: "manager" },
+    config: { getAgentDeliveryMode: () => defaultMode }, receiptDirectory: directory,
+    readLocal: async (_provider: string, id: string) => ({ id, title: "Existing task", cwd: directory, updatedAt: "" }),
+    localOptions: () => ({ allowedWorkspaces: [directory] })
+  } as unknown as AgentEndpointDeliveryContext;
+  const factory = createAgentEndpointDelivery(context);
+  const request: AgentThreadRequest = { action: "send", agentAdapter: "codex", threadId: targetId, prompt: "fixture", deliveryId: "settings-fixture" };
+  const target = await factory.options().resolveTarget(request);
+  assert.equal(factory.options().resolveExecutionOptions(request, target).codexDeliveryMode, undefined);
+  assert.equal(factory.options(undefined, undefined, undefined, undefined, {}).resolveExecutionOptions({ ...request, messageSource: { type: "plan", planId: "fixture", planName: "Fixture" } }, target).codexDeliveryMode, undefined);
+  const dispatched: Array<PreparedEndpointDelivery["executionOptions"]> = [];
+  const send = (body: AgentThreadRequest) => executeEndpointAgentDelivery(body, {
+    ...factory.options(undefined, undefined, undefined, undefined, { deliveryMode: body.deliveryMode }),
+    dispatch: async original => {
+      dispatched.push(original.executionOptions);
+      return { deliveryId: original.deliveryId, generation: original.generation, endpoint: original.target,
+        promptHash: original.promptHash, executionOptionsHash: original.executionOptionsHash,
+        accepted: true, action: "started", transport: "desktop-ipc" };
+    }
+  });
+  assert.equal((await send(request)).statusCode, 200);
+  defaultMode = "steer";
+  assert.equal((await send(request)).statusCode, 200);
+  defaultMode = "queue";
+  assert.equal((await send({ ...request, deliveryId: "settings-override", deliveryMode: "steer" })).statusCode, 200);
+  assert.equal((await send({ ...request, deliveryId: "settings-plan", messageSource: { type: "plan", planId: "fixture", planName: "Fixture" } })).statusCode, 200);
+  assert.deepEqual(dispatched.map(item => item.codexDeliveryMode), ["queue", "steer", undefined]);
+});

@@ -248,14 +248,21 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
         await refreshEndpoints(identities, phase);
         assertRequest();
       },
-      resolveExecutionOptions: (request, target) => {
+      resolveExecutionOptions: (request, target, declaredSourceType) => {
         assertRequest();
         const exactRequest = { ...request, agentAdapter: target.agentAdapter, threadId: target.threadId };
-        if (target.endpoint && context.service?.owns(target.endpoint)) return context.service.resolveExecutionOptions(exactRequest, target);
+        if (target.endpoint && context.service?.owns(target.endpoint)) {
+          if (request.deliveryMode !== undefined) throw new Error("This Agent provider does not support selecting a delivery mode.");
+          return context.service.resolveExecutionOptions(exactRequest, target);
+        }
         const localOptions = target.endpoint?.kind === "local" ? context.localOptions(exactRequest) : undefined;
+        const sourceType = declaredSourceType ?? request.messageSource?.type;
+        const defaultMode = originalCallerExecutionOptions && !request.messageProcessing
+          && (sourceType === undefined || sourceType === "agent" || sourceType === "agent_hook" || sourceType === "system")
+          ? context.config.getAgentDeliveryMode?.() : undefined;
         return resolveEndpointExecutionOptions({ ...exactRequest,
           dshBaseUrl: target.agentAdapter === "dsh" ? localOptions?.dshBaseUrl : undefined
-        }, target.workspace, localOptions?.codexDefaults);
+        }, target.workspace, localOptions?.codexDefaults, defaultMode);
       },
       resolveSource: async request => {
         assertRequest();

@@ -344,3 +344,20 @@ test("a later unrelated patch preserves a disable that committed before publicat
  assert.equal(store.getLanAgentAdmissionPolicy().enabled,false);
  assert.notEqual(store.getLanAgentAdmissionPolicy().incarnation,admission.incarnation);
 });
+
+
+test("Agent delivery mode defaults to steering and persists only valid choices", t => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new RabiGlobalConfigStore(root);
+  assert.equal(store.getAgentDeliveryMode(), "steer");
+  const policy = store.getLanAgentDeliveryPolicy();
+  assert.equal(store.patch({ agentDeliveryMode: "queue" }).agentDeliveryMode, "queue");
+  assert.equal(new RabiGlobalConfigStore(root).getAgentDeliveryMode(), "queue");
+  assert.deepEqual(store.getLanAgentDeliveryPolicy(), policy);
+  assert.throws(() => store.patch({ agentDeliveryMode: "invalid" as "queue" }), /Use steer or queue/);
+  const legacy = JSON.parse(fs.readFileSync(store.configPath, "utf8"));
+  delete legacy.agentDeliveryMode;
+  fs.writeFileSync(store.configPath, JSON.stringify(legacy));
+  assert.equal(store.reload().agentDeliveryMode, "steer");
+});

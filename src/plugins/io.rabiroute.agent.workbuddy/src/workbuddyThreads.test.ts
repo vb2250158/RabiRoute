@@ -9,6 +9,7 @@ import { normalizeWorkbuddyWorkspace, workbuddyProjectId } from "./workbuddySess
 import { readWorkbuddyHistory, workbuddyRecordConfirmsDelivery } from "./workbuddyHistory.js";
 import { requestWorkbuddyDesktopCreation, serveWorkbuddyDesktopRelay } from "./workbuddyDesktopRelay.js";
 import { legacyWorkbuddyDesktopLayout, type WorkbuddyDesktopLayout } from "./workbuddyDesktopLayout.js";
+import { executeEndpointOnOwner } from "./agentAdapters/workbuddyOwnerExecution.js";
 import { createManager } from "./agentAdapters/workbuddyManagerProvider.js";
 import type { AgentManagerImplementationOptions } from "../../../manager/agentManagerHostPorts.js";
 import { handleAgentThreadRequest } from "../../../agentThreads.js";
@@ -685,5 +686,38 @@ test("the Manager continues an unloaded original chat through the typed desktop 
       assert.equal(submissions, 1);
       assert.ok(authority >= 3);
     } finally { await stop(); }
+  });
+});
+
+
+test("WorkBuddy preferred steering can use its native session when the Desktop relay did not send", async t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "workbuddy-delivery-mode-fixture-"));
+  const threadId = "owned-fixture";
+  const home = createHome([{ id: threadId, cwd }], [liveDescriptor(threadId, cwd)]);
+  const originalFetch = globalThis.fetch;
+  const originalPassword = process.env.RABI_WORKBUDDY_GATEWAY_PASSWORD;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+    if (originalPassword === undefined) delete process.env.RABI_WORKBUDDY_GATEWAY_PASSWORD;
+    else process.env.RABI_WORKBUDDY_GATEWAY_PASSWORD = originalPassword;
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(cwd, { recursive: true, force: true });
+  });
+  process.env.RABI_WORKBUDDY_GATEWAY_PASSWORD = PASSWORD;
+  const posts: string[] = [];
+  globalThis.fetch = async input => {
+    posts.push(String(input));
+    return Response.json({ data: { delivered: true } });
+  };
+  const delivery = {
+    target: { kind: "local", provider: "workbuddy", agentId: "local:workbuddy", sessionId: threadId, managerInstanceId: "fixture", authorizationIncarnation: "fixture" },
+    deliveryId: "fixture-mode-id", generation: "fixture", prompt: "fixture", promptHash: "", executionOptionsHash: "",
+    executionOptions: { cwd, workbuddyDeliveryMode: "direct" }
+  } as const;
+  await withHome(home, async () => {
+    const direct = await executeEndpointOnOwner(delivery, {}, () => {});
+    assert.equal(direct.transport, "http");
+    await assert.rejects(executeEndpointOnOwner({ ...delivery, executionOptions: { cwd, workbuddyDeliveryMode: "steer" } }, {}, () => {}), /桌面连接器尚未连接/);
+    assert.equal(posts.filter(url => url.endsWith(`/sessions/${threadId}/reply`)).length, 1);
   });
 });

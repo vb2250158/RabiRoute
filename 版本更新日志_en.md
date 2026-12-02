@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.131 - 2026-12-02
+
+- Set the Agent-to-Agent delivery default in RabiLink settings. The initial choice is steering. Agents can override it per message with `deliveryMode`. Explicit Codex steering reports a not-sent result if Desktop IPC is unavailable.
+- Updated plugins include `io.rabiroute.agent.codex` 0.1.27, `io.rabiroute.agent.workbuddy` 0.1.20, `io.rabiroute.manager.agent-thread-control` 0.1.14, `io.rabiroute.manager.route-control` 0.1.15, `io.rabiroute.manager.core` 0.1.52.
+
 ## 0.15.130 - 2026-12-02
 
 - The persona plugin io.rabiroute.manager.persona 0.1.81 lets users edit the shortest and longest random-playback waits per desktop pet mode or restore pack defaults. The tray uses the saved range for its next timer.

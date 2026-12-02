@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isAgentDeliveryMode, type AgentDeliveryMode } from "../shared/agentDeliveryTarget.js";
 import type { AgentThreadRequest, AgentThreadRequestOptions } from "../agentThreads.js";
 import type { CodexDesktopReasoningEffort } from "../agentAdapters/codexContracts.js";
 import type { CodexTurnSandbox } from "../agentAdapters/codexContracts.js";
@@ -13,7 +14,7 @@ export type EndpointExecutionOptions = {
   /** Compatibility input only: Desktop retains its own sandbox and approval policy. */
   sandbox?: CodexTurnSandbox;
   dshDeliveryMode?: "queue" | "steer";
-  codexDeliveryMode?: "queue";
+  codexDeliveryMode?: AgentDeliveryMode;
   workbuddyDeliveryMode?: "steer" | "direct";
   /** Local DSH owner address captured when the delivery is prepared. */
   dshBaseUrl?: string;
@@ -50,7 +51,7 @@ export function normalizeEndpointExecutionOptions(value: unknown): EndpointExecu
     result.dshDeliveryMode = input.dshDeliveryMode;
   }
   if (input.codexDeliveryMode !== undefined) {
-    if (input.codexDeliveryMode !== "queue") throw new Error("Invalid endpoint execution codexDeliveryMode.");
+    if (!isAgentDeliveryMode(input.codexDeliveryMode)) throw new Error("Invalid endpoint execution codexDeliveryMode.");
     result.codexDeliveryMode = input.codexDeliveryMode;
   }
   if (input.workbuddyDeliveryMode !== undefined) {
@@ -83,7 +84,21 @@ export function endpointExecutionOptionsHash(value: unknown): string {
 }
 
 export function resolveEndpointExecutionOptions(request: AgentThreadRequest, ownerWorkspace: string | undefined,
-  defaults: AgentThreadRequestOptions["codexDefaults"]): EndpointExecutionOptions {
+  defaults: AgentThreadRequestOptions["codexDefaults"], defaultDeliveryMode?: AgentDeliveryMode): EndpointExecutionOptions {
+  const explicit = request.deliveryMode;
+  if (explicit !== undefined && !isAgentDeliveryMode(explicit)) throw new Error("Invalid deliveryMode. Use steer or queue.");
+  if (explicit && (request.codexDeliveryMode || request.dshDeliveryMode || request.workbuddyDeliveryMode)) {
+    throw new Error("Use deliveryMode by itself or use the existing provider-specific mode.");
+  }
+  const provider = request.agentAdapter;
+  if (explicit && provider !== "codex" && provider !== "dsh" && provider !== "workbuddy") {
+    throw new Error("This Agent provider does not support selecting a delivery mode.");
+  }
+  const mode = explicit ?? defaultDeliveryMode;
+  const dshDeliveryMode = request.dshDeliveryMode ?? (provider === "dsh" ? mode : undefined);
+  // An implicit preference for steering retains Codex’s native queue fallback when IPC is unavailable.
+  const codexDeliveryMode = request.codexDeliveryMode ?? (provider === "codex" ? explicit ?? (mode === "queue" ? "queue" : undefined) : undefined);
+  const workbuddyDeliveryMode = request.workbuddyDeliveryMode ?? (provider === "workbuddy" && mode === "steer" ? (explicit ? "steer" : "direct") : undefined);
   if (request.agentAdapter === "deviceAgent") {
     if (request.cwd !== undefined || request.model !== undefined || request.reasoningEffort !== undefined || request.sandbox !== undefined || request.dshDeliveryMode !== undefined || request.codexDeliveryMode !== undefined || request.workbuddyDeliveryMode !== undefined) {
       throw new Error("Device endpoint uses its own runtime and cannot apply PC execution options.");
@@ -97,9 +112,9 @@ export function resolveEndpointExecutionOptions(request: AgentThreadRequest, own
     ...(request.imagePaths?.length ? { localImages: snapshotLocalDeliveryImages(request.imagePaths) } : {}),
     ...(model !== undefined ? { model } : {}), ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
     ...(request.sandbox !== undefined ? { sandbox: request.sandbox } : {}),
-    ...(request.dshDeliveryMode !== undefined ? { dshDeliveryMode: request.dshDeliveryMode } : {}),
-    ...(request.codexDeliveryMode !== undefined ? { codexDeliveryMode: request.codexDeliveryMode } : {}),
-    ...(request.workbuddyDeliveryMode !== undefined ? { workbuddyDeliveryMode: request.workbuddyDeliveryMode } : {}),
+    ...(dshDeliveryMode !== undefined ? { dshDeliveryMode } : {}),
+    ...(codexDeliveryMode !== undefined ? { codexDeliveryMode } : {}),
+    ...(workbuddyDeliveryMode !== undefined ? { workbuddyDeliveryMode } : {}),
     ...(request.agentAdapter === "dsh" && request.dshBaseUrl?.trim() ? { dshBaseUrl: request.dshBaseUrl } : {}) });
   if (!options.cwd) throw new Error("This PC endpoint requires its actual owner execution directory.");
   if (request.agentAdapter !== "codex" && (options.model !== undefined || options.reasoningEffort !== undefined || options.sandbox !== undefined)) {

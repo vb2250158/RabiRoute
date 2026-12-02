@@ -1,7 +1,7 @@
 import { sendWorkbuddyThreadMessage } from "../workbuddyThreads.js";
 import { readWorkbuddyTask } from "../workbuddySessionStore.js";
 import { prepareWorkbuddyReplyText } from "../workbuddySessionBridge.js";
-import { requestWorkbuddyDesktopMessage, WorkbuddyDesktopInactiveError, WorkbuddyDesktopMessageNotSentError } from "../workbuddyDesktopRelay.js";
+import { requestWorkbuddyDesktopMessage, WorkbuddyDesktopMessageNotSentError } from "../workbuddyDesktopRelay.js";
 import type { NativeOwnerDelivery, NativeOwnerDeliveryEvidence } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
 import type { EndpointDeliveryReceipt } from "@rabiroute/host-api/agentRequests/endpointDelivery";
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
@@ -27,7 +27,6 @@ export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, _opt
         deliveryId: delivery.deliveryId
       }, mode, assertAuthorized);
     } catch (error) {
-      if (error instanceof WorkbuddyDesktopInactiveError && workbuddyDeliveryMode === "direct") throw error;
       if (error instanceof WorkbuddyDesktopMessageNotSentError) throw new EndpointDeliveryNotSentError(error);
       throw error;
     }
@@ -41,8 +40,8 @@ export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, _opt
       await dispatchDesktop("steer");
       return { threadId: endpoint.sessionId, action: "steer_requested", transport: "workbuddy_desktop" };
     } catch (error) {
-      // The native owner reports inactive before calling sendPrompt, so the same request can start a turn.
-      if (!(workbuddyDeliveryMode === "direct" && error instanceof WorkbuddyDesktopInactiveError)) throw error;
+      // An unavailable relay or inactive turn cannot have written a prompt. Unknown outcomes stay on the original attempt.
+      if (!(workbuddyDeliveryMode === "direct" && error instanceof EndpointDeliveryNotSentError)) throw error;
     }
   }
   return sendWorkbuddyThreadMessage({ threadId: endpoint.sessionId, prompt: delivery.prompt, cwd, assertAuthorized, imagePaths,
