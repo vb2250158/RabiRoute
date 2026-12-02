@@ -19,7 +19,7 @@ import { useVideoCanvas, type NodeLayout } from "./useVideoCanvas";
 import CanvasAttachments, { type CanvasAttachment } from "./CanvasAttachments.vue";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
 import { loadWorkbenchAgentCatalog } from "./workbenchAgentCatalog";
-import { wirePath, connectGraph, linkedText, connectWorkflowInput, workflowArtifactKeys, workflowInputLinks, workflowRunArtifacts, initialFlowNodeConfig, resolveEdgeKind as resolveDropEdgeKind, type CanvasCover, type CanvasPreview, type Point, type FlowNode, type TextPreview, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunReceipt } from "./workbenchEditor";
+import { scopedRunNodeIds, wirePath, connectGraph, linkedText, connectWorkflowInput, workflowArtifactKeys, workflowInputLinks, workflowRunArtifacts, initialFlowNodeConfig, resolveEdgeKind as resolveDropEdgeKind, type CanvasCover, type CanvasPreview, type Point, type FlowNode, type TextPreview, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunReceipt } from "./workbenchEditor";
 import { cardBadges, mergedInputs, artifactKindGlyphs, artifactKind, type ArtifactKind, type MergedInput } from "./workbenchCardView";
 import { previewFor, previewText, primaryArtifact } from "./workbenchArtifactPreview";
 function artifactGlyph(kind: ArtifactKind) { return artifactKindGlyphs[kind]; }
@@ -254,7 +254,7 @@ function dismissCanvasPopovers(event: PointerEvent) {
   openPopover.value = "";
   contextMenu.value = undefined;
 }
-const contextMenu = ref<{ x: number; y: number; world?: { x: number; y: number }; itemId?: string }>();
+const contextMenu = ref<{ x: number; y: number; world?: { x: number; y: number }; itemId?: string; groupId?: string; selection?: boolean }>();
 const canvasKinds: { kind: CanvasKind; label: string; icon: string }[] = [
   { kind: "text", label: "文本", icon: "mdi-format-text" },
   { kind: "image", label: "图片", icon: "mdi-image-outline" },
@@ -326,7 +326,7 @@ function nodePointerDown(event: PointerEvent, id: string, select: () => void) {
 function cardPointerDown(event: PointerEvent, item: CanvasItem) {
   nodePointerDown(event, item.id, () => selectCard(item));
 }
-function openCanvasMenu(event: MouseEvent) {
+function openCanvasMenu(event: MouseEvent, groupId?: string) {
   if ((event.target as HTMLElement).closest("input,textarea,video,audio,.v-overlay")) return;
   event.preventDefault();
   openPopover.value = "";
@@ -334,7 +334,10 @@ function openCanvasMenu(event: MouseEvent) {
   if (!element) return;
   const bounds = element.getBoundingClientRect();
   const point = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
-  contextMenu.value = { x: Math.max(8, Math.min(point.x, element.clientWidth - 210)), y: Math.max(8, Math.min(point.y, element.clientHeight - 450)), world: (event.target as HTMLElement).closest(".workspace-tools") ? undefined : canvas.world(point) };
+  const target = event.target as Element;
+  const hit = target.closest<HTMLElement>("[data-canvas-node]")?.dataset.canvasNode;
+  const selection = event.type === "contextmenu" && selectedIds.value.length > 1 && (!hit || selectedIds.value.includes(hit));
+  contextMenu.value = { groupId, selection, x: Math.max(8, Math.min(point.x, element.clientWidth - 210)), y: Math.max(8, Math.min(point.y, element.clientHeight - 450)), world: (event.target as HTMLElement).closest(".workspace-tools") ? undefined : canvas.world(point) };
 }
 function openCardMenu(event: MouseEvent, item: CanvasItem) {
   if ((event.target as HTMLElement).closest("input,textarea,.composer")) return;
@@ -811,6 +814,7 @@ const workbenchProjectTitle = ref("");
 const projectHome = ref(!projectId.value);
 const mediaCanvasId = ref("");
 const canvasOpen = computed(() => !projectHome.value && !!mediaCanvasId.value);
+const initialRunNodeIds = ref<string[]>();
 const workflowPanel = ref<"settings" | "run">();
 const router = useRouter();
 let returningFromModelServices = false;
@@ -1225,6 +1229,7 @@ async function openProject(id: string, route?: CanvasRoute) {
   workspaceGraph.value = savedCanvas;
   mediaCanvasId.value = canvasId;
   focusedRunId.value = route?.runId || "";
+  initialRunNodeIds.value = undefined;
   canvasActivity.value = undefined;
   url.searchParams.set("project", id);
   for (const key of ["canvas", "view", "run", "node"]) url.searchParams.delete(key);
@@ -1587,9 +1592,10 @@ function selectWire(wire: { id: string; kind: PortKind; from: string; to: string
 }
 /** A log line belongs to a node: select it, center it, and keep the run panel reachable. */
 async function focusRunNode(nodeId: string) {
-  if (!nodeId || !flowNodesById.value.has(nodeId)) return;
-  selectedIds.value = [nodeId];
-  canvas.center(nodeId);
+  const displayId = displayIdByNode.value.get(nodeId);
+  if (!displayId) return;
+  selectedIds.value = [displayId];
+  canvas.center(displayId);
 }
 /** §2.2: preview the first verified artifact inside the card; text is fetched from the run endpoint. */
 const previewTexts = ref<Record<string, string>>({});
@@ -1900,7 +1906,9 @@ function groupRectOf(group: { layout?: GroupRect }): GroupRect | undefined {
  * box from the members' current positions instead: it survives node drags and
  * needs no back-fill on every imported canvas.
  */
+const displayIdByNode = computed(() => new Map(workspaceGraph.value?.graph.nodes.map(node => [node.id, String(node.config.legacyCardId || node.id)])));
 const layoutGroups = computed(() => (workspaceGraph.value?.graph.groups ?? [])
+  .map(group => ({ ...group, layout: group.layout, nodeIds: group.nodeIds.map(id => displayIdByNode.value.get(id) ?? id) }))
   .map(group => groupDraft.value?.id === group.id ? { ...group, layout: groupDraft.value.rect } : group)
   .flatMap(group => {
     const stored = groupRectOf(group as { layout?: GroupRect });
@@ -1932,7 +1940,8 @@ function createGroup() {
   const rect = selectionBounds(ids);
   if (!rect) return;
   const name = `分组${(workspaceGraph.value?.graph.groups.length ?? 0) + 1}`;
-  void saveGroups(groups => [...groups, { id: browserUuid(), name, nodeIds: ids, layout: rect }])
+  const byDisplay = new Map(workspaceGraph.value?.graph.nodes.map(node => [node.config.legacyCardId || node.id, node.id]));
+  void saveGroups(groups => [...groups, { id: browserUuid(), name, nodeIds: ids.map(id => byDisplay.get(id) ?? id), layout: rect }])
     .then(() => { notice.value = `已成组：${name}（${ids.length} 个节点）`; })
     .catch(failure => { notice.value = failure instanceof Error ? failure.message : "成组失败。"; });
 }
@@ -2033,7 +2042,20 @@ function openMediaCanvas(id: string, runId?: string) {
 function showProjectCanvases() {
   return openProject(projectId.value, {});
 }
+async function runCanvasSelection(groupId?: string) {
+  const group = groupId ? workspaceGraph.value?.graph.groups.find(row => row.id === groupId) : undefined;
+  const ids = [...(groupId ? group?.nodeIds ?? [] : selectedIds.value)];
+  contextMenu.value = undefined;
+  await prepareNodeRun();
+  const nodes = workspaceGraph.value!.graph.nodes;
+  const nodeIds = scopedRunNodeIds(nodes, ids);
+  if (!nodeIds.length) throw new Error("所选范围没有可运行节点。图片或视频生成卡可先加入工作流。");
+  initialRunNodeIds.value = nodeIds;
+  selectedEdgeId.value = "";
+  workflowPanel.value = "run";
+}
 async function openWorkflowPanel(mode: "settings" | "run", edgeId = "") {
+  initialRunNodeIds.value = undefined;
   await workflowLayoutFlight;
   await saveCanvasDraft();
   if (savingDraft || draftFailure.value) return;
@@ -2041,6 +2063,7 @@ async function openWorkflowPanel(mode: "settings" | "run", edgeId = "") {
   workflowPanel.value = mode;
 }
 function closeWorkflowPanel() {
+  initialRunNodeIds.value = undefined;
   workflowPanel.value = undefined;
   selectedEdgeId.value = "";
 }
@@ -2322,7 +2345,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
     </section>
     <v-dialog v-if="workflowPanel && mediaCanvasId && !projectHome" :model-value="true" persistent max-width="760" scrollable>
       <v-card><v-card-text class="workflow-dialog-content">
-        <WorkbenchPanel :key="workflowPanel + mediaCanvasId" :project-id="projectId" :canvas-id="mediaCanvasId" :mode="workflowPanel" :edge-id="selectedEdgeId" :commit="saveInspectorDraft" @back="closeWorkflowPanel" @media="(id,runId)=>action(()=>openMediaCanvas(id,runId))" @run-selected="focusedRunId = $event" @focus-node="focusRunNode"/>
+        <WorkbenchPanel :key="workflowPanel + mediaCanvasId" :project-id="projectId" :canvas-id="mediaCanvasId" :mode="workflowPanel" :initial-node-ids="initialRunNodeIds" :edge-id="selectedEdgeId" :commit="saveInspectorDraft" @back="closeWorkflowPanel" @media="(id,runId)=>action(()=>openMediaCanvas(id,runId))" @run-selected="focusedRunId = $event" @focus-node="focusRunNode"/>
       </v-card-text></v-card>
     </v-dialog>
     <PeerServerSelect :model-value="serviceDeviceId" v-slot="computers">
@@ -2337,7 +2360,8 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <span class="canvas-status">{{ statusError || (snapshot ? (snapshot.computeError ? '服务暂不可用' : snapshot.online ? '服务已就绪' : '按需启动') : '正在连接') }}</span>
         <v-btn v-if="statusError" variant="text" size="small" @click="refresh()">重试连接</v-btn>
         <v-btn variant="text" size="small" @click="action(() => openWorkflowPanel('settings'))">画布设置</v-btn>
-        <v-btn v-if="flowNodes.length" variant="text" size="small" @click="action(() => openWorkflowPanel('run'))">运行</v-btn>
+        <v-btn v-if="selectedIds.length > 1" variant="tonal" size="small" :disabled="busy" @click="action(() => runCanvasSelection())">运行所选节点</v-btn>
+        <v-btn v-if="flowNodes.length || workspaceGraph?.graph.nodes.some(node => node.kind === 'generate')" variant="text" size="small" @click="action(() => openWorkflowPanel('run'))">运行</v-btn>
         <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
       </div>
     </header>
@@ -2348,7 +2372,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
       <div v-if="marquee" class="canvas-selection-box" :style="{left:marquee.x+'px',top:marquee.y+'px',width:marquee.width+'px',height:marquee.height+'px'}" />
       <div class="canvas-world" :style="canvasTransform">
       <section v-for="group in layoutGroups" :key="group.id" class="canvas-group" :class="{ selected: selectedGroupId === group.id }" :style="groupStyle(group)"
-        @pointerdown.stop="beginGroupGesture($event, group, 'move')" @pointermove="moveGroupGesture"
+        @contextmenu.stop="openCanvasMenu($event, group.id)" @pointerdown.stop="beginGroupGesture($event, group, 'move')" @pointermove="moveGroupGesture"
         @pointerup="endGroupGesture" @pointercancel="endGroupGesture">
         <header class="canvas-group-head" :aria-pressed="selectedGroupId === group.id">
           <v-icon icon="mdi-group" size="14" />
@@ -2638,13 +2662,14 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <div class="video-library"><button v-for="job in filteredJobs" :key="job.id" class="work-card" :class="{selected: selected?.id===job.id}" :aria-pressed="selected?.id===job.id" @click="addJobToCanvas(job)"><div class="work-thumbnail"><img v-if="job.imageUrl" :src="managerResourceUrl(job.imageUrl)" alt="生成图片" /><video v-else-if="job.videoUrl" :src="managerResourceUrl(job.videoUrl)" muted preload="metadata" tabindex="-1" /><v-icon v-else icon="mdi-movie-open-outline" size="30" /><span class="work-status">{{ snapshot?.states[job.status]?.label || job.status }}</span></div><p>{{ job.prompt }}</p><time>{{ new Date(job.createdAt).toLocaleString() }}</time></button></div>
       </aside>
       <div v-if="contextMenu" class="canvas-menu" role="menu" aria-label="画布右键菜单" :style="{left:contextMenu.x+'px',top:contextMenu.y+'px'}" @pointerdown.stop>
-        <template v-if="contextMenu.itemId">
+        <button v-if="contextMenu.groupId || contextMenu.selection" role="menuitem" :disabled="busy" @click="action(() => runCanvasSelection(contextMenu?.groupId))"><v-icon icon="mdi-play" size="17" />{{ contextMenu.groupId ? '运行此组' : '运行所选节点' }}</button>
+        <template v-if="contextMenu.itemId && !contextMenu.selection">
           <button role="menuitem" :disabled="busy || uploading" @click="duplicateCard(false)"><v-icon icon="mdi-content-copy" size="17" />复制节点</button>
           <button role="menuitem" :disabled="busy || uploading" @click="duplicateCard(true)"><v-icon icon="mdi-content-duplicate" size="17" />克隆空节点</button>
           <button role="menuitem" @click="exportCard"><v-icon icon="mdi-export-variant" size="17" />导出节点参数</button>
           <hr /><button role="menuitem" class="delete-node" :disabled="busy || uploading" @click="deleteCard"><v-icon icon="mdi-trash-can-outline" size="17" />删除节点</button>
         </template>
-        <template v-else>
+        <template v-else-if="!contextMenu.groupId && !contextMenu.selection">
         <button role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('text'))"><v-icon icon="mdi-format-text" size="17" />文本</button>
         <button v-for="entry in mediaCanvasKinds" :key="entry.kind" role="menuitem" :disabled="busy || uploading" @click="addCanvasItem(entry.kind)"><v-icon :icon="entry.icon" size="17" />{{ entry.label }}</button>
         <button role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('agent'))"><v-icon icon="mdi-robot-outline" size="17" />Agent</button>

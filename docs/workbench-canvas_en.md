@@ -2,6 +2,8 @@ English | [简体中文](workbench-canvas.md)
 
 # Workbench canvases
 
+Run a group from its context menu, or select multiple nodes and run the selection. Independent workflow nodes start together. Each dependent node starts when its own inputs are ready. Sources outside the selection supply existing results. Missing required inputs block the affected branch while independent branches continue.
+
 Text, image, video and audio nodes can hold existing content or generate a result. Double-click text to edit it directly. Select a node to see its floating composer. Open an attachment tile to preview it or use its corner × to remove it. On images and videos, Add to workflow saves the current generation settings on the media node. Update workflow settings captures subsequent edits; execution uses the media job receipt.
 
 The bottom row of each generation panel holds its model, options and paper-plane send button. Images and videos can be added to the workflow from the same row. Open workflow node settings from the bottom row, or right-click the canvas and choose Upload materials to select multiple files.
@@ -52,7 +54,7 @@ Drag a card's bottom-right handle to resize its preview, or focus the handle and
 
 Flow Next defines execution order. Material ports connect declared outputs to downstream inputs. A node can accept multiple sources. Select it to see, locate, or remove its sources below the card. Nodes and incoming links reflect the live run state.
 
-Control edges use success or completed, with AND joins. Mandatory gate failures stop further dispatch; ordinary failures remain visible in the run result. Default concurrency is one. The unified API accepts explicit concurrency from 1 to 16 and serializes nodes with the same resourceKey.
+Control edges use success or completed, with AND joins. Mandatory gate failures stop further dispatch; ordinary failures remain visible in the run result. Ready nodes run concurrently. Nodes with the same resourceKey execute in sequence. Run requests accept a nonempty nodeIds array to specify the execution scope.
 
 Saving, exporting and selecting another node apply the current parameter draft. Invalid JSON displays an error and preserves the edits. Save the canvas before running it. Exports include current variables and node positions, and edits made during a save remain unsaved for the next save.
 

@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { validateHeaderValue } from "node:http";
 import { VideoProjects } from "./projects.mjs";
 import { WorkbenchRuns } from "./workbenchRuns.mjs";
+import { scopedDependencies } from "./workbenchScheduler.mjs";
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-run-"));t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -400,11 +401,61 @@ test("cancellation waits for real command exit and keeps the durable result",asy
   const stopped=await f.owner.cancel(run.id);await f.owner.flights.get(run.id);
   assert.equal(stopped.state,"cancelled");assert.equal((await f.owner.read(run.id)).state,"cancelled");
 });
-test("explicit concurrency overlaps independent branches while shared resource keys serialize",async t=>{
+test("independent branches overlap by default while shared resource keys serialize",async t=>{
   const f=await fixture(t);let active=0,maximum=0;const launch=f.owner.runtime.launchWorkbenchProcess;
   f.owner.runtime.launchWorkbenchProcess=(...args)=>{active++;maximum=Math.max(active,maximum);const process=launch(...args);process.settled.finally(()=>active--);return process;};
   const nodes=["a","b","c"].map(id=>({id,kind:"command",resourceKey:id==="c"?"other":"shared",config:{toolKey:"node",argv:["-e","setTimeout(()=>{},100)"]}}));
-  const result=await f.run(nodes,[],{concurrency:3});assert.equal(result.state,"succeeded");assert.equal(maximum,2);assert.ok(result.attempts.b.startedAt>=result.attempts.a.finishedAt);
+  const result=await f.run(nodes,[]);assert.equal(result.state,"succeeded");assert.equal(maximum,2);assert.ok(result.attempts.b.startedAt>=result.attempts.a.finishedAt);
+});
+test("media card aliases participate in dependency order and mixed-cycle validation within the selection", () => {
+  const snapshot = {graph:{nodes:[{id:"image-step",config:{legacyCardId:"image-card"}},{id:"text",config:{}}]},
+    mediaLinks:[{from:"image-card",to:"text"}]};
+  const incoming = new Map([["image-step",[]],["text",[]]]);
+  assert.deepEqual([...scopedDependencies(snapshot, ["text","image-step"], incoming).get("text")], ["image-step"]);
+  incoming.get("image-step").push({from:"text"});
+  assert.throws(() => scopedDependencies(snapshot, ["text","image-step"], incoming), {status:409});
+  assert.deepEqual([...scopedDependencies(snapshot, ["text"], incoming).get("text")], []);
+});
+test("a failed gate in a selection leaves an independent human branch available to finish", async t => {
+  const f = await fixture(t);
+  const nodes = [{id:"bad",kind:"command",gate:true,config:{toolKey:"node",argv:["-e","process.exit(1)"]}},
+    {id:"review",kind:"human",config:{}}, f.command("tail")];
+  const result = await f.run(nodes, [f.edge("review","tail")], {nodeIds:nodes.map(node=>node.id)});
+  assert.equal(result.state,"waiting_human");
+  await f.owner.completeHuman(result.id,{nodeId:"review",attemptId:result.attempts.review.id,identity:"test"});
+  await f.owner.flights.get(result.id);
+  const completed = await f.owner.read(result.id);
+  assert.equal(completed.attempts.tail.state,"succeeded");
+  assert.equal(completed.state,"failed");
+});
+test("a successor starts as soon as its own parent finishes, including after human confirmation", async t => {
+  const f = await fixture(t);
+  const releaseSlow = deferred(), startedSlow = deferred(), startedTail = deferred();
+  f.owner.runtime.launchWorkbenchProcess = ({argv}) => {
+    const slow = argv.includes("slow");
+    (slow ? startedSlow : startedTail).resolve();
+    return {id:randomUUID(), settled:(slow ? releaseSlow.promise : Promise.resolve()).then(() => ({exitCode:0,terminated:true})),
+      cancel:async () => { releaseSlow.resolve(); }};
+  };
+  const command = id => ({id, kind:"command", config:{toolKey:"node",argv:[id]}});
+  const run = await f.start([{id:"approval",kind:"human",config:{}}, command("tail"), command("slow")], [f.edge("approval","tail")]);
+  const flight = f.owner.flights.get(run.id);
+  const deadline = AbortSignal.timeout(5000);
+  const timedOut = new Promise((_,reject) => deadline.addEventListener("abort", () => reject(Error("successor waited for independent branch"))));
+  try {
+    await Promise.race([startedSlow.promise, timedOut]);
+    while ((await f.owner.read(run.id)).attempts.approval.state !== "waiting_human") {
+      deadline.throwIfAborted();
+      await new Promise(resolve=>setTimeout(resolve,5));
+    }
+    await f.owner.completeHuman(run.id,{nodeId:"approval",attemptId:run.attempts.approval.id,identity:"test"});
+    await Promise.race([startedTail.promise,timedOut]);
+    assert.equal((await f.owner.read(run.id)).attempts.slow.state,"running");
+  } finally {
+    releaseSlow.resolve();
+    await flight;
+  }
+  assert.equal((await f.owner.read(run.id)).state,"succeeded");
 });
 test("a new command template executes by changing definition data only",async t=>{
   const f=await fixture(t),command=f.command("templated");f.projects.definition=structuredClone(f.projects.definition);
@@ -1024,4 +1075,27 @@ test("model attachments preserve literal text and submit owned image bytes",asyn
     attachments:[{key:"t",kind:"text",name:"a.txt",text:"参考正文 ${literal}"},{key:"i",kind:"image",name:"i.png",assetId}]}}],[],{}, {assert(){},beforeMutation(){},modelServicesAllowed:true});
   assert.equal(result.state,"succeeded");assert.ok(calls[0].input.includes("参考正文 ${literal}"));
   assert.deepEqual(calls[0].parts,[{type:"image_url",image_url:{url:"data:image/png;base64,AQID"}}]);
+});
+
+test("explicit scope validates node IDs and leaves unrelated nodes outside the run", async t => {
+  const f = await fixture(t);
+  const nodes = ["a", "b", "outside"].map(id => f.command(id));
+  for (const nodeIds of [[], ["unknown"], "a"]) {
+    await assert.rejects(f.start(nodes, [], {nodeIds}), error => error.status === 400);
+  }
+  await assert.rejects(f.start(nodes, [], {nodeIds:["a"], nodeId:"a"}), error => error.status === 400);
+  const result = await f.run(nodes, [f.edge("a", "b")], {nodeIds:["b","a","b"]});
+  assert.equal(result.state, "succeeded");
+  assert.deepEqual(Object.keys(result.attempts).sort(), ["a","b"]);
+  await assert.rejects(fs.access(path.join(f.output, "outside.txt")), {code:"ENOENT"});
+});
+
+test("a new canvas can run self-contained selected nodes without a machine workspace", async t => {
+  const f = await fixture(t);
+  const nodes = [{id:"note",kind:"agent",config:{textOutput:true,textPrompt:"",text:"hello"}}, f.command("outside")];
+  const saved = await f.projects.saveCanvas(f.project.id,f.canvas.id,{...f.canvas,workspaceBindingKey:"",graph:{nodes,edges:[],groups:[]}});
+  const run = await f.owner.start(f.project.id,f.canvas.id,{id:randomUUID(),revision:saved.revision,nodeIds:["note"]});
+  await f.owner.flights.get(run.id);
+  assert.equal((await f.owner.read(run.id)).attempts.note.outputText, "hello");
+  await assert.rejects(f.owner.start(f.project.id,f.canvas.id,{id:randomUUID(),revision:saved.revision,nodeIds:["outside"]}), /绑定/);
 });

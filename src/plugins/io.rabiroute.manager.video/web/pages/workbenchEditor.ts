@@ -6,6 +6,12 @@ export { canvasGraphThumbnail, wirePath } from "../../workbenchThumbnail.mjs";
 export type Point = { x:number; y:number };
 export type TextPreview = { attemptId:string; text:string };
 export type FlowNode = { id:string; kind:string; title?:string; enabled?:boolean; gate?:boolean; optional?:boolean; config:Record<string,any>; textPreview?:TextPreview; layout?:NodeLayout; inputs?:any[]; requirements?:any[]; [key:string]:unknown };
+/** Canvas cards may keep a display ID distinct from the workflow node ID. */
+export function scopedRunNodeIds(nodes: readonly FlowNode[], ids: readonly string[]) {
+  const selected = new Set(ids);
+  return nodes.filter(node => (!node.config.legacyCardId || node.kind === "generate")
+    && (selected.has(node.id) || selected.has(node.config.legacyCardId))).map(node => node.id);
+}
 export type FlowEdge = { id:string; from:string; to:string; fromPort:string; toPort:string; condition:string; allowSkip?:boolean };
 export type FlowGroup = { id:string; name?:string; nodeIds:string[]; kind?:string; [key:string]:unknown };
 export type FlowGraph = { nodes:FlowNode[]; edges:FlowEdge[]; groups:FlowGroup[] };

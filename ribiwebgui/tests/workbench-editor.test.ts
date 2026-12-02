@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import {linkedText,changeConfig,configFields,connectGraph,stageLayout,groupBounds,mergePage,visibleList,type FlowGraph,type WorkbenchDefinition} from "../../src/plugins/io.rabiroute.manager.video/web/pages/workbenchEditor";
+import {scopedRunNodeIds,linkedText,changeConfig,configFields,connectGraph,stageLayout,groupBounds,mergePage,visibleList,type FlowGraph,type WorkbenchDefinition} from "../../src/plugins/io.rabiroute.manager.video/web/pages/workbenchEditor";
 const definition=JSON.parse(fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.video/workbench-definition.json",import.meta.url),"utf8")) as WorkbenchDefinition;
 const graph=():FlowGraph=>({nodes:["a","b","c"].map(id=>({id,kind:"command",config:{},layout:{x:0,y:0}})),edges:[{id:"ab",from:"a",to:"b",fromPort:"control",toPort:"control",condition:"success"}],groups:[{id:"prepare",name:"准备",nodeIds:["a","b"]},{id:"publish",name:"制作",nodeIds:["c"]}]});
+test("scoped run resolves group and selection IDs, including copied generation cards and static sources", () => {
+  const nodes = [...graph().nodes,
+    {id:"copy-image",kind:"generate",config:{legacyCardId:"image"}},
+    {id:"upload",kind:"asset",config:{legacyCardId:"photo"}}];
+  assert.deepEqual(scopedRunNodeIds(nodes,["image","copy-image","a","photo"]),["a","copy-image"]);
+  assert.deepEqual(scopedRunNodeIds(nodes,["photo"]),[]);
+});
 test("port connections use the same DAG contract including data dependencies and reject duplicate wires",()=>{
   const original=graph(),edge={id:"bc",from:"b",to:"c",fromPort:"control",toPort:"control",condition:"success"};
   assert.equal(connectGraph(original,definition,edge),edge);assert.equal(original.edges.length,1);

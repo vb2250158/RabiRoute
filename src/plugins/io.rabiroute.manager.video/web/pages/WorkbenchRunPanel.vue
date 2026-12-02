@@ -4,16 +4,16 @@ import {browserUuid} from "../../../../../ribiwebgui/src/browserUuid";
 import {managerEventSource} from "../../../../../ribiwebgui/src/managerApi";
 import {mergePage, type TextPreview} from "./workbenchEditor";
 import {graphDiff, runThreadBindings, verifyArtifactHashes} from "./workbenchRunRecord";
-const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;nodeId?:string;runLabel?:string;canRun?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview)=>Promise<void>;states?:Record<string,{label:string}>;runStates?:Record<string,{label:string}>}>();
+const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;initialNodeIds?:string[];nodeId?:string;runLabel?:string;canRun?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview)=>Promise<void>;states?:Record<string,{label:string}>;runStates?:Record<string,{label:string}>}>();
 const emit=defineEmits<{edition:[canvasId:string,runId:string];runSelected:[runId:string];focusNode:[nodeId:string]}>();
 type Attempt={id:string;nodeId:string;title?:string;state:string;reason?:string;outputText?:string;reusedFromAttemptId?:string;approval?:{required:boolean;requestedAt?:string};confirmation?:{mode?:string;identity:string;confirmedAt:string;basis?:unknown[]};artifacts?:{artifactId:string;key:string;bytes:number}[]};
-type Run={id:string;projectId:string;canvasId:string;state:string;reason?:string;attempts:Record<string,Attempt>;snapshot?:{graph:{nodes:{id:string;title?:string;config:{instructions?:string;target?:{agentAdapter?:string;threadId?:string;instanceBinding?:unknown}};enabled?:boolean;inputs?:unknown[];requirements?:unknown[];layout?:unknown;kind?:string;approval?:boolean}[];edges?:unknown[];groups?:unknown[]}};resumedFromRunId?:string};
-type Request={id:string;revision:number;concurrency?:number;resumeRunId?:string;nodeId?:string};
+type Run={id:string;projectId:string;canvasId:string;state:string;scoped?:boolean;selected?:string[];reason?:string;attempts:Record<string,Attempt>;snapshot?:{graph:{nodes:{id:string;title?:string;config:{instructions?:string;target?:{agentAdapter?:string;threadId?:string;instanceBinding?:unknown}};enabled?:boolean;inputs?:unknown[];requirements?:unknown[];layout?:unknown;kind?:string;approval?:boolean}[];edges?:unknown[];groups?:unknown[]}};resumedFromRunId?:string};
+type Request={id:string;revision:number;concurrency?:number;resumeRunId?:string;nodeIds?:string[];nodeId?:string};
 type EditionRequest={id:string;date:string;label?:string;concurrency?:number};
 type EditionResult={trigger:{id:string;projectId:string;templateId:string;canvasId:string;date:string;runId:string;phase:string};run:Run};
 const run=ref<Run>(),request=ref<Request>(),error=ref(""),busy=ref(false),identity=ref(""),evidence=ref("{}");
 watch(() => run.value?.id, id => { if (id && !props.nodeId) emit("runSelected", id); });
-const entries=ref<{sequence:number;stream:string;text:string;nodeId?:string;kind?:string}[]>([]),concurrency=ref(1);
+const entries=ref<{sequence:number;stream:string;text:string;nodeId?:string;kind?:string}[]>([]);
 /** §7.2: filter by status, jump to the node a line belongs to, and land on the first error. */
 const logFilter=ref<"all"|"failed"|"warn">("all");
 const logRows=computed(() => entries.value.filter(row => logFilter.value === "all"
@@ -77,7 +77,7 @@ function keepRequest(value:Request|undefined){request.value=value;try{if(value)s
 function keepEdition(value:EditionRequest|undefined){editionRequest.value=value;try{if(value)sessionStorage.setItem(editionKey,JSON.stringify(value));else sessionStorage.removeItem(editionKey);}catch{}}
 async function triggerEdition(){
   if(props.dirty)throw new Error("请先保存模板画布。");if(request.value)throw new Error("请先核对未决运行请求。");
-  if(!editionRequest.value){const date=editionDate.value;if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw new Error("请选择有效的期次日期。");keepEdition({id:browserUuid(),date,...(editionLabel.value.trim()?{label:editionLabel.value.trim()}:{}),concurrency:concurrency.value});}
+  if(!editionRequest.value){const date=editionDate.value;if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw new Error("请选择有效的期次日期。");keepEdition({id:browserUuid(),date,...(editionLabel.value.trim()?{label:editionLabel.value.trim()}:{})});}
   const original=editionRequest.value!,result=await api<EditionResult>(`/api/video/v2/projects/${props.projectId}/canvases/${props.canvasId}/trigger`,"POST",original);
   if(disposed)return;if(result.trigger.phase!=="accepted"||result.trigger.id!==original.id||result.trigger.date!==original.date||result.trigger.projectId!==props.projectId||result.trigger.templateId!==props.canvasId||result.trigger.canvasId!==result.run.canvasId||result.trigger.runId!==result.run.id||result.run.projectId!==props.projectId)throw new Error("期次回执与原请求不一致，请保留原请求继续核对。");
   acceptedEdition.value=result;keepEdition(undefined);emit("edition",result.trigger.canvasId,result.run.id);
@@ -129,7 +129,8 @@ async function start(resume=false){
   if(!request.value){
     const revision=props.saveBeforeRun ? await props.saveBeforeRun() : props.revision;
     if(disposed)return;
-    keepRequest({id:browserUuid(),revision,concurrency:concurrency.value,...(props.nodeId?{nodeId:props.nodeId}:{}),...(resume&&run.value?{resumeRunId:run.value.id}:{})});
+    const nodeIds = resume ? (run.value?.scoped ? run.value.selected : undefined) : props.initialNodeIds;
+    keepRequest({id:browserUuid(),revision,...(nodeIds ? {nodeIds} : {}),...(props.nodeId?{nodeId:props.nodeId}:{}),...(resume&&run.value?{resumeRunId:run.value.id}:{})});
   }
   const original=request.value!;
   invalidate();const token=epoch;run.value=undefined;clearLogs();outputPending.value=false;
@@ -139,7 +140,7 @@ async function start(resume=false){
     if(disposed||token!==epoch)return;
     belongs(result);run.value=result;locate(result.id);keepRequest(undefined);
   }catch(cause){
-    if(props.nodeId&&!disposed&&token===epoch&&cause instanceof ApiError&&[400,403,404,409,423].includes(cause.status))keepRequest(undefined);
+    if((props.nodeId||original.nodeIds)&&!disposed&&token===epoch&&cause instanceof ApiError&&[400,403,404,409,423].includes(cause.status))keepRequest(undefined);
     throw cause;
   }
   await refresh();
@@ -167,7 +168,7 @@ async function refreshPrevious(id:string){
   const token=epoch,result=await api<Run>(`/api/video/v2/runs/${id}`);
   if(disposed||token!==epoch)return;
   run.value=belongs(result);
-  if(props.nodeId&&request.value?.id===id){locate(id);keepRequest(undefined);}
+  if(request.value?.id===id){locate(id);keepRequest(undefined);}
   await refresh();
 }
 onMounted(()=>{
@@ -175,6 +176,7 @@ onMounted(()=>{
   if (!props.nodeId) void loadHistory().catch(cause => { if (!disposed) error.value = String(cause); });
   void action(async()=>{
     if(disposed)return;
+    if(props.initialNodeIds && !request.value && !editionRequest.value) { await start(); return; }
     const id=request.value?.id||(props.nodeId?sessionStorage.getItem(lastRunKey):new URL(location.href).searchParams.get('run'));
     if(!id)return;
     try{
@@ -205,10 +207,10 @@ onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controll
     <p v-if="error || nodeAttempt?.reason" class="node-run-message" role="status">{{error || nodeAttempt?.reason}}</p>
   </section>
   <section v-else class="run-panel">
-    <div class="edition-toolbar"><span>按期次运行</span><label>日期<input v-model="editionDate" aria-label="期次日期" type="date" :disabled="!!editionRequest||busy"/></label><input v-model="editionLabel" class="edition-label" aria-label="期次名称" placeholder="期次名称（可选）" :disabled="!!editionRequest||busy"/><v-btn :disabled="busy||dirty||!!request" size="small" variant="tonal" @click="action(triggerEdition)">{{editionRequest?'恢复原期次请求':'创建并运行期次'}}</v-btn><small v-if="editionRequest">原请求日期：{{editionRequest.date}}</small><v-btn v-if="acceptedEdition" size="small" variant="text" @click="emit('edition',acceptedEdition.trigger.canvasId,acceptedEdition.run.id)">打开本期画布</v-btn></div>
-    <div class="run-toolbar"><div class="run-heading"><small>执行</small><strong v-if="run" :class="run.state">{{runStateLabel}}</strong><strong v-else>准备运行</strong></div><v-btn :disabled="busy||dirty||!!editionRequest" color="primary" @click="action(()=>start())">{{request?'恢复原运行请求':'运行画布'}}</v-btn><label>并发<input v-model.number="concurrency" aria-label="运行并发数量" type="number" min="1" max="16"/></label><v-btn v-if="run" :disabled="busy||dirty||!!request" variant="tonal" @click="action(()=>start(true))">续跑</v-btn><v-btn v-if="run||request" :disabled="busy" variant="text" @click="action(refresh)">查询原运行</v-btn><v-btn v-if="run" :disabled="busy" variant="text" @click="action(reconcile)">核对原执行</v-btn><v-btn v-if="run&&!['succeeded','failed','cancelled','completed_with_errors'].includes(run.state)" :disabled="busy" color="error" variant="text" @click="action(cancel)">停止</v-btn></div>
+    <div v-if="!initialNodeIds" class="edition-toolbar"><span>按期次运行</span><label>日期<input v-model="editionDate" aria-label="期次日期" type="date" :disabled="!!editionRequest||busy"/></label><input v-model="editionLabel" class="edition-label" aria-label="期次名称" placeholder="期次名称（可选）" :disabled="!!editionRequest||busy"/><v-btn :disabled="busy||dirty||!!request" size="small" variant="tonal" @click="action(triggerEdition)">{{editionRequest?'恢复原期次请求':'创建并运行期次'}}</v-btn><small v-if="editionRequest">原请求日期：{{editionRequest.date}}</small><v-btn v-if="acceptedEdition" size="small" variant="text" @click="emit('edition',acceptedEdition.trigger.canvasId,acceptedEdition.run.id)">打开本期画布</v-btn></div>
+    <div class="run-toolbar"><div class="run-heading"><small>执行</small><strong v-if="run" :class="run.state">{{runStateLabel}}</strong><strong v-else>准备运行</strong></div><v-btn :disabled="busy||dirty||!!editionRequest" color="primary" @click="action(()=>start())">{{request?'恢复原运行请求':initialNodeIds?'再次运行所选节点':'运行画布'}}</v-btn><v-btn v-if="run" :disabled="busy||dirty||!!request" variant="tonal" @click="action(()=>start(true))">续跑</v-btn><v-btn v-if="run||request" :disabled="busy" variant="text" @click="action(refresh)">查询原运行</v-btn><v-btn v-if="run" :disabled="busy" variant="text" @click="action(reconcile)">核对原执行</v-btn><v-btn v-if="run&&!['succeeded','failed','cancelled','completed_with_errors'].includes(run.state)" :disabled="busy" color="error" variant="text" @click="action(cancel)">停止</v-btn></div>
     <v-alert v-if="error" type="error" variant="tonal">{{error}}</v-alert><p v-if="request" class="pending-request">原运行请求尚未确认。恢复时沿用同一请求，不创建第二次运行。</p><p v-if="run?.reason" class="run-reason">{{run.reason}}</p>
-    <div v-if="run" class="run-results"><article v-for="attempt in run.attempts" :key="attempt.id"><div class="attempt-main"><i class="status-dot" :class="attempt.state"/><span>{{attempt.title||attempt.nodeId}}</span><strong :class="attempt.state">{{attemptLabel(attempt)}}</strong><small v-if="attempt.reusedFromAttemptId">复用已核验产物</small><small v-if="confirmationNote(attempt)" class="attempt-confirmation">{{confirmationNote(attempt)}}</small><a v-for="artifact in attempt.artifacts" :key="artifact.artifactId" :href="'/api/video/v2/runs/'+run.id+'/artifacts?artifact='+artifact.artifactId" target="_blank" rel="noopener">{{artifact.key}} · {{artifact.bytes}} B ↗</a><v-btn v-if="waitingApproval(attempt)" :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">确认并继续</v-btn><template v-else-if="waitingHuman(attempt)"><v-btn :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">标记完成并继续</v-btn><v-btn :disabled="!identity.trim()||!evidenceReady||busy" size="small" variant="tonal" @click="action(()=>complete(attempt,true))">提交检查</v-btn></template></div><p v-if="instructions(attempt.nodeId)" class="run-reason">{{instructions(attempt.nodeId)}}</p><small v-if="attempt.reason" class="attempt-reason">{{attempt.approval?.required&&waitingStates.has(attempt.state)?'此节点需人工确认后才继续':attempt.reason}}</small></article></div>
+    <div v-if="run" class="run-results"><article v-for="attempt in run.attempts" :key="attempt.id"><div class="attempt-main"><i class="status-dot" :class="attempt.state"/><span>{{attempt.title||attempt.nodeId}}</span><strong :class="attempt.state">{{attemptLabel(attempt)}}</strong><small v-if="attempt.reusedFromAttemptId">复用已核验产物</small><small v-if="confirmationNote(attempt)" class="attempt-confirmation">{{confirmationNote(attempt)}}</small><a v-for="artifact in attempt.artifacts" :key="artifact.artifactId" :href="'/api/video/v2/runs/'+run.id+'/artifacts?artifact='+artifact.artifactId" target="_blank" rel="noopener">{{artifact.key}} · {{artifact.bytes}} B ↗</a><v-btn v-if="waitingApproval(attempt)" :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">确认并继续</v-btn><template v-else-if="waitingHuman(attempt)"><v-btn :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">标记完成并继续</v-btn><v-btn :disabled="!identity.trim()||!evidenceReady||busy" size="small" variant="tonal" @click="action(()=>complete(attempt,true))">提交检查</v-btn></template></div><details v-if="attempt.outputText"><summary>查看输出文本</summary><p class="run-reason">{{attempt.outputText}}</p></details><p v-if="instructions(attempt.nodeId)" class="run-reason">{{instructions(attempt.nodeId)}}</p><small v-if="attempt.reason" class="attempt-reason">{{attempt.approval?.required&&waitingStates.has(attempt.state)?'此节点需人工确认后才继续':attempt.reason}}</small></article></div>
     <div v-if="run&&pendingHumans.length" class="human-evidence"><v-text-field v-model="identity" label="确认人" hide-details/><v-textarea v-if="pendingHumans.some(attempt=>attempt.approval?.required!==true)" v-model="evidence" label="检查证据（JSON，选填）" rows="3" hide-details/></div>
     <div v-if="entries.length" class="log-filters" role="group" aria-label="日志筛选">
       <button v-for="option in [{id:'all',label:'全部'},{id:'failed',label:'失败'},{id:'warn',label:'警告'}]" :key="option.id"

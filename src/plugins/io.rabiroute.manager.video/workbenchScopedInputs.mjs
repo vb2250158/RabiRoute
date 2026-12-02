@@ -1,0 +1,146 @@
+// Persist only the references needed by this selection. Resolve selected producers
+// from their actual attempts when the dependent node becomes runnable.
+export async function prepareScopedInputs(owner, run, canvas, access) {
+  const selected = new Set(run.selected);
+  const nodes = new Map(canvas.graph.nodes.map(node => [node.id, node]));
+  const byCard = new Map(canvas.graph.nodes.map(node => [node.config.legacyCardId || node.id, node]));
+  const links = new Map();
+  for (const link of canvas.mediaLinks ?? []) {
+    if (link.parameter !== undefined) continue;
+    const sources = links.get(link.to) ?? [];
+    sources.push(link.from);
+    links.set(link.to, sources);
+  }
+  const scoped = Object.create(null);
+  const externalIds = new Set();
+  const targets = run.snapshot.graph.nodes.filter(node => selected.has(node.id));
+  const needsMedia = targets.some(node => links.has(node.config.legacyCardId || node.id) || node.config.legacyCardId);
+  const editor = needsMedia ? (await owner.projects.readMediaEditor(run.projectId, run.canvasId, access, canvas.revision)).value : undefined;
+  const cards = new Map(editor?.items?.map(item => [item.id, item]));
+  const drafts = new Map(editor?.drafts);
+  const audio = new Map(editor?.audio);
+  for (const target of targets) {
+    const id = target.config.legacyCardId || target.id;
+    const item = cards.get(id);
+    if (target.kind === 'generate' && item) {
+      run.outputBaselines ??= Object.create(null);
+      run.outputBaselines[target.id] = {assetId:item.asset?.id, jobId:item.jobId};
+    }
+    const sources = [];
+    const seen = new Set([id]);
+    function visit(cardId, frozen = false) {
+      if (seen.has(cardId)) return;
+      seen.add(cardId);
+      const node = byCard.get(cardId);
+      if (!node) return;
+      const item = cards.get(cardId);
+      const kind = node.config.mediaKind || 'text';
+      const source = { id:node.id, name:node.title || cardId, kind };
+      if (!frozen && selected.has(node.id) && !(node.config.legacyCardId && node.kind === 'asset')) {
+        source.current = true;
+      } else if (kind === 'text') {
+        if (item) for (const upstream of links.get(cardId) ?? []) visit(upstream, true);
+        source.text = item?.text ?? node.config.text ?? node.textPreview?.text;
+        if (node.kind === 'agent') externalIds.add(node.id);
+      } else {
+        source.assetId = item?.asset?.id;
+        source.jobId = item?.jobId;
+        if (node.kind === 'generate') externalIds.add(node.id);
+        const recording = audio.get(cardId)?.__rabiAudio;
+        if (kind === 'audio' && !source.assetId && typeof recording === 'string' && recording.length <= 24 * 1024 ** 2) {
+          const prefix = /^data:audio\/(?:x-)?wav(?:e)?;base64,/i.exec(recording);
+          if (prefix) source.draftAudio = recording.slice(prefix[0].length);
+        }
+      }
+      sources.push(source);
+    }
+    for (const cardId of links.get(id) ?? []) visit(cardId);
+    const externalArtifacts = (target.inputs || []).filter(input => input.producerNodeId && !selected.has(input.producerNodeId));
+    for (const input of externalArtifacts) externalIds.add(input.producerNodeId);
+    if (!sources.length && !externalArtifacts.length) continue;
+    scoped[target.id] = { sources, externalArtifacts };
+    if (target.kind === 'generate' && typeof target.config.command?.prompt === 'string') {
+      scoped[target.id].prompt = drafts.get(id)?.prompt ?? cards.get(id)?.text ?? target.config.command.prompt;
+    }
+  }
+  if (externalIds.size) {
+    const records = [];
+    let cursor;
+    do {
+      const page = await owner.list(run.projectId, run.canvasId, { limit:100, cursor });
+      records.push(...page.runs);
+      cursor = page.nextCursor;
+    } while (cursor);
+    const latest = new Map();
+    for (const record of records.sort((a,b) => b.createdAt.localeCompare(a.createdAt))) {
+      const prior = await owner.read(record.id);
+      if (prior.machineId !== run.machineId) continue;
+      for (const id of externalIds) {
+        const attempt = prior.attempts[id];
+        if (attempt?.state !== 'succeeded') continue;
+        const node = prior.snapshot.graph.nodes.find(candidate => candidate.id === id);
+        latest.set(id, {node, attempt, roots:prior.binding.roots, baseline:prior.outputBaselines?.[id]});
+        externalIds.delete(id);
+      }
+      if (!externalIds.size) break;
+    }
+    for (const entry of Object.values(scoped)) {
+      for (const source of entry.sources) {
+        if (source.current) continue;
+        const old = latest.get(source.id);
+        if (!old) continue;
+        // Manual edits after generation take precedence over execution history.
+        if (source.kind === 'text' && typeof old.attempt.outputText === 'string' &&
+            (source.text === undefined || source.text === old.node?.config.text)) source.text = old.attempt.outputText;
+        if (old.attempt.jobId && ((!source.assetId && !source.jobId) ||
+            (old.baseline && source.assetId === old.baseline.assetId && source.jobId === old.baseline.jobId))) {
+          delete source.assetId;
+          source.jobId = old.attempt.jobId;
+        }
+      }
+      entry.artifacts = Object.fromEntries(entry.externalArtifacts.map(input => {
+        const old = latest.get(input.producerNodeId);
+        const current = nodes.get(input.producerNodeId);
+        const artifacts = (old?.attempt.artifacts ?? []).filter(row => {
+          if (old.roots[row.root] !== run.binding.roots[row.root] || old.node?.kind !== current?.kind) return false;
+          if (current.kind === 'asset') return current.config.ref?.root === row.root && current.config.ref.path === row.path;
+          const declared = current.requirements?.find(requirement => requirement.key === row.key);
+          const original = old.node.requirements?.find(requirement => requirement.key === row.key);
+          return declared && original && declared.path === original.path && (declared.root || 'output') === (original.root || 'output');
+        });
+        return [input.producerNodeId, { state:'succeeded', artifacts }];
+      }));
+      delete entry.externalArtifacts;
+    }
+  }
+  return scoped;
+}
+
+export function resolveScopedContent(node, entry, attempts) {
+  if (!entry?.sources.length) return node;
+  const config = { ...node.config };
+  const text = [];
+  const attachments = [...(config.attachments ?? [])];
+  for (const source of entry.sources) {
+    const attempt = source.current ? attempts[source.id] : undefined;
+    const missing = () => new Error(`缺少来自 ${source.name} 的可用输入。`);
+    if (source.current && attempt?.state !== 'succeeded') throw missing();
+    if (source.kind === 'text') {
+      const value = source.current ? attempt.outputText : source.text;
+      if (typeof value !== 'string' || !value.trim()) throw missing();
+      text.push(value.trim());
+    } else {
+      if (!config.apiModelId) throw new Error('媒体附件需要选择支持该类型的语言模型服务。');
+      const jobId = source.current ? attempt.jobId : source.jobId;
+      if (!jobId && !source.assetId && !source.draftAudio) throw missing();
+      attachments.push({ key:source.id, name:source.name, kind:source.kind, jobId, assetId:source.assetId, draftAudio:source.draftAudio });
+    }
+  }
+  const context = text.join('\n\n');
+  if (context.length > 24000) throw new Error('连入的文本超过 24,000 字符，请缩短后运行。');
+  if (attachments.length) config.attachments = attachments;
+  if (node.kind === 'generate' && entry.prompt !== undefined) {
+    config.command = {...config.command, prompt:[context, entry.prompt].filter(Boolean).join('\n\n')};
+  } else if (context) config.linkedMediaContext = context;
+  return { ...node, config };
+}
