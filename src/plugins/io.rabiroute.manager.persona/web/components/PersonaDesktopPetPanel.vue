@@ -97,7 +97,7 @@ const waitMin = computed(() => byCount.value ? sceneInterval.value!.min : sceneP
 const waitMax = computed(() => byCount.value ? sceneInterval.value!.max : scenePlayback.value?.randomMaxSeconds ?? 180);
 const timingDisabled = computed(() => !binding.value?.enabled || !binding.value.randomIdleEnabled);
 
-function setRandomType(type: "seconds" | "loops" | "legacy"): void {
+function setRandomType(type: string): void {
   if (!binding.value || type === randomType.value) return;
   if (type === "legacy") {
     binding.value.idleRotationEnabled = true;
@@ -105,7 +105,7 @@ function setRandomType(type: "seconds" | "loops" | "legacy"): void {
   } else {
     binding.value.randomIdleIntervals[scene.value] = type === "loops"
       ? { unit: type, min: 1, max: 3 }
-      : { unit: type, min: scenePlayback.value?.randomMinSeconds || 75, max: scenePlayback.value?.randomMaxSeconds || 180 };
+      : { unit: "seconds", min: scenePlayback.value?.randomMinSeconds || 75, max: scenePlayback.value?.randomMaxSeconds || 180 };
   }
 }
 
