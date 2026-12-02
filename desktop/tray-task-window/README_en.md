@@ -54,6 +54,8 @@ Companion observation captures the visible foreground-window region in the backg
 
 Submitting approval feedback, or triggering a rule is an explicit user action. The panel never creates, edits, completes, archives, or deletes plan and memory files directly; Manager writes approval feedback to its audit record and the Agent decides whether to update the plan.
 
+Click a desktop pet to see it squash toward the bottom of its frame and spring back while its usual click animation plays.
+
 ## Pet wandering
 
 Actions that reference the same artwork share downloads and decoded frames. Each action keeps its own frame rate, looping, and next action. Qt mirrors ordinary left- and right-facing frames during painting.

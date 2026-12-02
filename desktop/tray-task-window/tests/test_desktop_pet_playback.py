@@ -303,6 +303,31 @@ class PetPlaybackTest(unittest.TestCase):
         self.finish_reaction()
         self.assertEqual(self.window.active_state, "idle")
 
+    def test_click_squashes_both_frames_of_the_reaction_crossfade(self):
+        origin = self.window.geometry()
+        QTest.mouseClick(self.window, Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
+        self.assertEqual(self.window.active_state, "attention")
+        self.assertFalse(self.window._previous_frame.isHidden())
+        animation = self.window._squash_animation
+        self.assertTrue(animation.state() == animation.State.Running)
+        animation.setCurrentTime(99)
+        self.assertAlmostEqual(self.window._label.squash_scale, .55)
+        self.assertAlmostEqual(self.window._previous_frame.squash_scale, .55)
+        self.assertEqual(self.window.geometry(), origin)
+        animation.setCurrentTime(170)
+        self.assertGreater(self.window._label.squash_scale, 1)
+        animation.setCurrentTime(animation.duration())
+        self.assertEqual(self.window._label.squash_scale, 1)
+
+        self.window._locked = True
+        QTest.mouseClick(self.window, Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
+        self.assertEqual(animation.state(), animation.State.Running)
+        animation.setCurrentTime(99)
+        self.window.hide()
+        self.assertEqual(animation.state(), animation.State.Stopped)
+        self.assertEqual(self.window._label.squash_scale, 1)
+        self.assertEqual(self.window._previous_frame.squash_scale, 1)
+
     def test_blocked_idle_request_rearms_after_menu_closes(self):
         scheduler = self.controller._idle_scheduler
         scheduler.configure(DesktopPetIdleBehavior(1, 1, ("attention",)))
@@ -344,7 +369,9 @@ class PetPlaybackTest(unittest.TestCase):
         QTest.mousePress(self.window, Qt.MouseButton.LeftButton, pos=QPoint(10, 10))
         QTest.mouseMove(self.window, QPoint(50, 50), delay=1)
         self.assertEqual(self.window.active_state, "drag")
-        QTest.mouseRelease(self.window, Qt.MouseButton.LeftButton, pos=QPoint(50, 50))
+        with patch.object(self.window, "_start_squash", wraps=self.window._start_squash) as squash:
+            QTest.mouseRelease(self.window, Qt.MouseButton.LeftButton, pos=QPoint(50, 50))
+            squash.assert_not_called()
         QTest.qWait(230)
         self.assertEqual(clicked.count(), 0)
         self.assertEqual(started.count(), 1)

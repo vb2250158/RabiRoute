@@ -24,6 +24,7 @@ PreparedFrameKey = tuple[str, FrameSource, int, int]
 
 class _SpriteLabel(QLabel):
     mirrored = False
+    squash_scale = 1.0
 
     def set_frame(self, frame: QPixmap, *, mirrored: bool) -> None:
         direction_changed = self.mirrored != mirrored
@@ -33,15 +34,20 @@ class _SpriteLabel(QLabel):
             self.update()
 
     def paintEvent(self, event) -> None:
-        frame = self.pixmap() if self.mirrored else None
-        if frame is None or frame.isNull():
+        frame = self.pixmap()
+        if frame is None or frame.isNull() or (not self.mirrored and self.squash_scale == 1.0):
             super().paintEvent(event)
             return
         size = frame.deviceIndependentSize().toSize()
         aligned = QStyle.alignedRect(self.layoutDirection(), self.alignment(), size, self.contentsRect())
         painter = QPainter(self)
-        painter.translate(aligned.left() + size.width(), aligned.top())
-        painter.scale(-1, 1)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.translate(aligned.left(), aligned.top() + size.height())
+        painter.scale(1, self.squash_scale)
+        painter.translate(0, -size.height())
+        if self.mirrored:
+            painter.translate(size.width(), 0)
+            painter.scale(-1, 1)
         painter.drawPixmap(0, 0, frame)
         painter.end()
 
@@ -149,7 +155,6 @@ class DesktopPetWindow(QWidget):
         self._airborne_started = 0.0
         self._airborne_angle = 0.0
         self._squash_depth = 1.0
-        self._squash_scale = 1.0
         self._squash_animation = QVariantAnimation(self)
         self._squash_animation.setDuration(220)
         self._squash_animation.setStartValue(0.0)
@@ -377,6 +382,7 @@ class DesktopPetWindow(QWidget):
             self._travel_timer.start(33)
 
     def show_placeholder(self, text: str) -> None:
+        self._reset_squash()
         self._cancel_turn()
         self.stop_animation()
         self._active_pack = None
@@ -1037,7 +1043,7 @@ class DesktopPetWindow(QWidget):
         horizontal_scale = self._facing_scale()
         ratio = max(.1, self.devicePixelRatioF())
         # Preserve Qt's pixmap alignment when the logical frame has a fractional edge.
-        mirrored = (horizontal_scale == -1.0 and not self._airborne_angle and self._squash_scale == 1.0
+        mirrored = (horizontal_scale == -1.0 and not self._airborne_angle
                     and frame.width() % ratio == 0 and frame.height() % ratio == 0)
         rendered = frame
         if horizontal_scale != 1.0 and not mirrored:
@@ -1052,16 +1058,6 @@ class DesktopPetWindow(QWidget):
             painter.drawPixmap(-rendered.width() // 2, -rendered.height() // 2, rendered)
             painter.end()
             rendered = tilted
-        if self._squash_scale != 1.0:
-            squashed = QPixmap(frame.size())
-            squashed.fill(Qt.GlobalColor.transparent)
-            painter = QPainter(squashed)
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.translate(0, squashed.height())
-            painter.scale(1, self._squash_scale)
-            painter.drawPixmap(0, -rendered.height(), rendered)
-            painter.end()
-            rendered = squashed
         rendered.setDevicePixelRatio(ratio)
         self._label.set_frame(rendered, mirrored=mirrored)
         floor_offset = self._gait.floor_offsets[self._png_index] if self._travel_kind in {"move", "run"} and self._gait else 0
@@ -1071,23 +1067,37 @@ class DesktopPetWindow(QWidget):
 
     def _display_squash(self, progress: float) -> None:
         if progress < .45:
-            self._squash_scale = 1 - (1 - self._squash_depth) * (progress / .45) ** 2
+            scale = 1 - (1 - self._squash_depth) * (progress / .45) ** 2
         else:
             p = (progress - .45) / .55
             easing = 1 + 2.70158 * (p - 1) ** 3 + 1.70158 * (p - 1) ** 2
-            self._squash_scale = min(1.12, self._squash_depth + (1 - self._squash_depth) * max(easing, 0))
-        self._display_png_frame()
+            scale = min(1.12, self._squash_depth + (1 - self._squash_depth) * max(easing, 0))
+        self._set_squash_scale(scale)
+
+    def _set_squash_scale(self, scale: float) -> None:
+        # Transform both layers so an action crossfade keeps a single silhouette.
+        for label in (self._label, self._previous_frame):
+            if label.squash_scale != scale:
+                label.squash_scale = scale
+                label.update()
 
     def _reset_squash(self) -> None:
         self._squash_animation.stop()
-        self._squash_scale = 1.0
-        self._display_png_frame()
+        self._set_squash_scale(1.0)
+
+    def _start_squash(self, depth: float) -> None:
+        self._reset_squash()
+        self._squash_depth = depth
+        self._squash_animation.start()
 
     def _start_landing_squash(self, speed: float) -> None:
         intensity = min(1.0, max(0.0, (speed - 300) / 1200))
-        self._squash_depth = min(.8, 1 - intensity * .45)
-        self._squash_animation.stop()
-        self._squash_animation.start()
+        self._start_squash(min(.8, 1 - intensity * .45))
+
+    def _activate_click(self) -> None:
+        self.clicked.emit()
+        if self.isVisible() and self._png_frames:
+            self._start_squash(.55)
 
     def resizeEvent(self, event) -> None:
         self._label.setGeometry(self.rect())
@@ -1153,7 +1163,7 @@ class DesktopPetWindow(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             if self._locked and not self.pointer_engaged and not self._double_click_release:
-                self.clicked.emit()
+                self._activate_click()
             self._finish_drag()
             self._double_click_release = False
             event.accept()
@@ -1188,6 +1198,7 @@ class DesktopPetWindow(QWidget):
     def hideEvent(self, event) -> None:
         self._pixel_size_timer.stop()
         self._finish_drag(cancelled=True)
+        self._reset_squash()
         self._double_click_release = False
         self._finish_transition()
         self._cancel_turn()
@@ -1323,7 +1334,7 @@ class DesktopPetWindow(QWidget):
                 self.placement_changed.emit(placement)
             self.drag_finished.emit()
         elif not self._double_click_release:
-            self.clicked.emit()
+            self._activate_click()
 
 
     def _advance_flight(self) -> None:

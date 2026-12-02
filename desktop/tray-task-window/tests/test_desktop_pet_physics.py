@@ -215,11 +215,11 @@ class ThrowWindowTest(unittest.TestCase):
     def test_landing_squash_compresses_recovers_and_is_cancelled_by_grab(self):
         self.window._start_landing_squash(1500)
         self.window._display_squash(.45)
-        self.assertAlmostEqual(self.window._squash_scale, .55)
+        self.assertAlmostEqual(self.window._label.squash_scale, .55)
         self.window._display_squash(.8)
-        self.assertGreater(self.window._squash_scale, 1)
+        self.assertGreater(self.window._label.squash_scale, 1)
         self.press()
-        self.assertEqual(self.window._squash_scale, 1)
+        self.assertEqual(self.window._label.squash_scale, 1)
 
     def test_hiding_cancels_without_saving_a_flight_position(self):
         placed = QSignalSpy(self.window.placement_changed)

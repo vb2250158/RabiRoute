@@ -34,6 +34,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Desktop pets squash toward the bottom of their frame and spring back on click while their usual click animation plays.
+
 - Persona plugin io.rabiroute.manager.persona 0.1.84 prioritizes running Agent sessions and their projects, with newest activity first within each priority. The sorting controls were removed.
 - RabiRoute development now defaults to adopting features, fixes, and UI changes in the local installation. Choose the adoption path up front and verify the active version and changed behavior before closing the task.
 
