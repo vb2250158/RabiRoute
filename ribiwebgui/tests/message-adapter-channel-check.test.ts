@@ -5,7 +5,7 @@ import test from "node:test";
 const pageSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.message-adapter-control/web/pages/RouteConfigPage.vue", import.meta.url), "utf8");
 const styleSource = fs.readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 
-test("message configuration exposes channel status and real Agent delivery tests", () => {
+test("channel checking shows connection status and limits real delivery tests to the standalone route", () => {
   const button = pageSource.indexOf('prepend-icon="mdi-connection"');
   const folderButton = pageSource.indexOf('prepend-icon="mdi-folder-open-outline"');
   assert.ok(button >= 0 && button < folderButton, "channel check belongs in the page header before file operations");
@@ -25,6 +25,7 @@ test("message configuration exposes channel status and real Agent delivery tests
   assert.match(pageSource, /store\.testAgentDelivery\(gateway\.value\.id, type, targetId\)/);
   assert.match(pageSource, /@click="runAgentDeliveryTest\(target\.provider, target\.id\)"/);
   assert.match(pageSource, /@click="runAgentDeliveryTest\(agent\.type\)"/);
+  assert.equal((pageSource.match(/<v-btn\s+v-if="!roleSection"[^>]*prepend-icon="mdi-send-check-outline"/g) ?? []).length, 2);
   assert.match(pageSource, /@click="openChannelCheckAgentDetails\(agent\.type\)"/);
   assert.match(pageSource, /目标 Agent 已收到测试消息/);
   assert.match(styleSource, /\.channel-topology \{[\s\S]*grid-template-columns: minmax\(240px, 1fr\) 56px minmax\(180px, \.7fr\) 56px minmax\(240px, 1fr\)/);

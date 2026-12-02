@@ -2,7 +2,7 @@
 
 # io.rabiroute.manager.message-adapter-control
 
-In Role configuration under Message connectors, cards show “Initializing” while the host starts and health checks run. Temporary failures are retried in the background, and the enable switch returns after recovery. Cards that need setup or sign-in offer the appropriate connection action. A shared service outage shows one recovery notice.
+Use Role configuration → Message connectors to add, enable, disable, and check message endpoints and Agent connections. Select a card's gear to open its connection settings. Set the primary Agent's session, working directory, model, and reasoning effort under Profile → Settings details. Configure message delivery rules under Automation. Cards show “Initializing” during startup and health checks, and the enable switch returns after the connection recovers.
 
 This built-in Manager plugin uses the original scan service and message-adapter probes through `host.manager.message-adapter-control@1`, and provides `manager.message-adapter-control@1`. Page and navigation entries remain plugin contributions.
 

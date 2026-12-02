@@ -56,9 +56,11 @@ function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey
 }
 
 const MessageProcessingBoard = defineAsyncComponent(() => import("../components/MessageProcessingBoard.vue"));
+const DshConnectionPanel = defineAsyncComponent(() => import("../../../io.rabiroute.agent.dsh/web/components/DshConnectionPanel.vue"));
 
 const props = defineProps<{ embedded?: boolean; connectionId?: string; roleSection?: "primary" | "messages" }>();
 const primaryOnly = computed(() => props.roleSection === "primary");
+const connectionsOnly = computed(() => props.roleSection === "messages");
 
 const messageEndpointSettingsRenderers = computed(() => webRenderersAt(
   pluginCatalogStore.settingsRenderers.value,
@@ -1458,6 +1460,7 @@ watch(() => gateway.value?.id, () => {
     error: ""
   };
 }, { immediate: true });
+
 </script>
 <template>
   <div v-if="primaryOnly && gateway" class="primary-agent-profile">
@@ -1491,7 +1494,7 @@ watch(() => gateway.value?.id, () => {
       <div class="route-config-heading">
         <h2 v-if="embedded" class="section-title">消息连接器</h2>
         <h1 v-else class="page-title">消息</h1>
-        <div class="page-subtitle">配置消息端和 Agent 端。</div>
+        <div class="page-subtitle">{{ translateText(connectionsOnly ? "管理此角色的消息端和 Agent 连接。" : "配置消息端和 Agent 端。") }}</div>
       </div>
       <div class="page-actions" v-if="gateway">
         <v-text-field v-if="!embedded"
@@ -1555,12 +1558,17 @@ watch(() => gateway.value?.id, () => {
           <div v-for="card in endpointCards.filter(item => item.type !== addingEndpoint)" :key="card.type" class="message-endpoint-tile">
             <MessageConnectorIcon :endpoint="card.type" :fallback="card.icon" />
             <strong class="message-endpoint-name">{{ card.title }}</strong>
+            <v-btn class="connector-settings-button" icon="mdi-cog-outline" variant="text" size="small"
+              :title="translateText('连接配置')" :aria-label="translateText('连接配置') + ' · ' + card.title"
+              @click="openChannelCheckDetails(card.type)" />
+            <div class="connector-tile-controls">
             <ConnectorTileStatusControl :status="messageTileStatus(card.type)" :name="card.title"
               :disabled="store.saving || endpointPreparing" @reconnect="reconnectMessageEndpoint(card.type)">
               <v-switch :model-value="!isAdapterDisabled(gateway, card.type)" :disabled="store.saving || changingEndpoint !== undefined"
                 :loading="changingEndpoint === card.type" color="primary" density="compact" hide-details
                 :aria-label="translateText('启用消息端') + ' · ' + card.title" @update:model-value="setAdapterEnabled(card.type, $event)" />
             </ConnectorTileStatusControl>
+            </div>
           </div>
         </div>
         <p v-if="!endpointCards.length" class="text-body-2 mb-0">尚未添加消息端</p>
@@ -1571,7 +1579,7 @@ watch(() => gateway.value?.id, () => {
           @update:model-value="value => { if (!value) closeEndpoint(); }">
           <v-card v-if="openEndpoint" :key="openEndpoint.type" rounded="xl">
             <v-card-title class="d-flex align-center justify-space-between">
-              <span>{{ openEndpoint.title }}</span>
+              <span>{{ openEndpoint.title }}<template v-if="!addingEndpoint"> · {{ translateText("连接配置") }}</template></span>
               <v-btn variant="text" density="comfortable" icon="mdi-close" aria-label="关闭" :disabled="endpointPreparing" @click="closeEndpoint" />
             </v-card-title>
             <v-card-text>
@@ -1588,7 +1596,7 @@ watch(() => gateway.value?.id, () => {
               />
             </v-card-text>
             <v-card-actions v-if="!endpointPreparing">
-              <v-btn v-if="!addingEndpoint && !endpointSettingsOpen" variant="text" @click="openEndpointSettings(openEndpoint.type)">设置</v-btn>
+              <v-btn v-if="!connectionsOnly && !addingEndpoint && !endpointSettingsOpen" variant="text" @click="openEndpointSettings(openEndpoint.type)">设置</v-btn>
               <v-btn v-if="!addingEndpoint && connectorNeedsAction(messageTileStatus(openEndpoint.type))" variant="text"
                 :disabled="store.saving || changingEndpoint !== undefined" @click="setAdapterEnabled(openEndpoint.type, false)">停用</v-btn>
               <v-btn v-if="!addingEndpoint && !endpointSettingsOpen && canConnectOpenEndpoint"
@@ -1665,20 +1673,26 @@ watch(() => gateway.value?.id, () => {
             <div v-if="agent.id !== addingAgent?.key" class="message-endpoint-tile">
               <AgentAvatar :provider="agent.type" :size="34" aria-hidden="true" />
               <strong class="message-endpoint-name">{{ agent.title }}</strong>
+              <v-btn class="connector-settings-button" icon="mdi-cog-outline" variant="text" size="small"
+                :title="translateText('连接配置')" :aria-label="translateText('连接配置') + ' · ' + agent.title"
+                @click="openAgentSettings(agent.type)" />
+              <div class="connector-tile-controls">
               <ConnectorTileStatusControl :status="localAgentTileStatus(agent.type, agent.enabled)" :name="agent.title"
                 :disabled="store.saving" @reconnect="reconnectLocalAgent(agent.type)">
                 <v-switch :model-value="agent.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
                   :aria-label="translateText('启用此 Agent') + ' · ' + agent.title" @update:model-value="setAgentEnabled(agent.id, $event)" />
               </ConnectorTileStatusControl>
+              </div>
             </div>
             <v-dialog v-if="agentCardOpened[agent.type]" eager scrollable max-width="760" :persistent="store.saving"
               :model-value="agentSettingsTarget === localAgentTargetKey(agent.type)" @update:model-value="open => { if (!open) closeLocalAgentSettings(agent.type); }">
               <v-card rounded="xl">
                 <v-card-title class="d-flex align-center justify-space-between">
-                  <span>{{ agent.title }}</span>
+                  <span>{{ agent.title }} · {{ translateText(connectionsOnly ? "连接配置" : "配置详情") }}</span>
                   <v-btn variant="text" density="comfortable" icon="mdi-close" aria-label="关闭" :disabled="store.saving" @click="closeLocalAgentSettings(agent.type)" />
                 </v-card-title>
                 <v-card-text>
+                <template v-if="!primaryOnly">
                 <v-btn v-if="agentScanFor(agent.type)?.auth?.loginUrl && agentScanFor(agent.type)?.auth?.loggedIn !== true"
                   size="small" variant="tonal" class="mb-3" @click="openExternalUrl(agentScanFor(agent.type)?.auth?.loginUrl)">打开登录</v-btn>
                 <details class="dependency-panel mb-3">
@@ -1769,6 +1783,17 @@ watch(() => gateway.value?.id, () => {
                     </v-btn>
                   </div>
                 </details>
+                </template>
+                <div v-if="connectionsOnly" class="status-row">
+                  <span>连接状态</span>
+                  <b>{{ translateText(agentConnectionLabel(agent.type)) }}</b>
+                </div>
+                <template v-if="connectionsOnly && agent.type === 'dsh'">
+                  <v-combobox v-model="gateway.dshBaseUrl" :items="agentScanFor('dsh')?.endpoints?.map(endpoint => endpoint.url) ?? []"
+                    label="DSH 地址" @update:model-value="touch" />
+                  <DshConnectionPanel :base-url="gateway.dshBaseUrl" @update:base-url="gateway.dshBaseUrl = $event; touch()" />
+                </template>
+                <template v-if="!connectionsOnly">
                 <v-alert
                   v-for="warning in agentWarnings(agent.type)"
                   :key="warning"
@@ -1943,11 +1968,14 @@ watch(() => gateway.value?.id, () => {
                     </v-alert>
                   </div>
 
+                </template>
                 </v-card-text>
                 <v-card-actions>
-                  <v-btn v-if="!addingAgent" variant="text" size="small" @click="removeAgent(agent.type)">移除此 Agent</v-btn>
-                  <v-btn v-if="!addingAgent && connectorNeedsAction(localAgentTileStatus(agent.type, agent.enabled))"
+                  <v-btn v-if="!primaryOnly && !addingAgent" variant="text" size="small" @click="removeAgent(agent.type)">移除此 Agent</v-btn>
+                  <v-btn v-if="!primaryOnly && !addingAgent && connectorNeedsAction(localAgentTileStatus(agent.type, agent.enabled))"
                     variant="text" size="small" @click="setAgentEnabled(agent.id, false); closeAgentSettings()">停用</v-btn>
+                  <v-btn v-if="connectionsOnly && !addingAgent" size="small" variant="text" prepend-icon="mdi-refresh"
+                    :loading="Boolean(agentScanLoading[agent.type])" @click="runAgentTypeScan(agent.type)">刷新连接状态</v-btn>
                   <span v-if="agentSetupError" role="alert" class="text-error text-body-2">{{ agentSetupError }}</span>
                   <v-spacer />
                   <v-btn v-if="addingAgent || store.dirty" size="small" variant="tonal" color="primary" :loading="store.saving" @click="saveAgentSettings">{{ addingAgent ? "添加" : "确定" }}</v-btn>
@@ -1960,29 +1988,38 @@ watch(() => gateway.value?.id, () => {
             <div v-if="target.id !== addingAgent?.key" class="message-endpoint-tile">
               <AgentAvatar :provider="target.provider" :size="34" aria-hidden="true" />
               <strong class="message-endpoint-name">{{ target.title }}</strong>
+              <v-btn class="connector-settings-button" icon="mdi-cog-outline" variant="text" size="small"
+                :title="translateText('连接配置')" :aria-label="translateText('连接配置') + ' · ' + target.title"
+                @click="openRemoteAgentSettings(target.id)" />
+              <div class="connector-tile-controls">
               <ConnectorTileStatusControl :status="remoteAgentTileStatus(target)" :name="target.title"
                 :disabled="store.saving || lanAgentLoading" @reconnect="reconnectRemoteAgent(target.id)">
                 <v-switch :model-value="target.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
                   :aria-label="translateText('启用此 Agent') + ' · ' + target.title" @update:model-value="setAgentEnabled(target.id, $event)" />
               </ConnectorTileStatusControl>
+              </div>
             </div>
             <v-dialog v-if="remoteAgentCardOpened[target.id]" eager scrollable max-width="760" :persistent="store.saving"
               :model-value="agentSettingsTarget === target.id" @update:model-value="open => { if (!open) closeAgentSettings(); }">
               <v-card rounded="xl">
                 <v-card-title class="d-flex align-center justify-space-between">
-                  <span>{{ target.title }}</span>
-                  <v-btn variant="text" density="comfortable" icon="mdi-close" aria-label="关闭" :disabled="store.saving" @click="closeAgentSettings" />
+                  <span>{{ target.title }} · {{ translateText(connectionsOnly ? "连接配置" : "配置详情") }}</span>
+                  <v-btn variant="text" density="comfortable" icon="mdi-close" aria-label="关闭" :disabled="store.saving" @click="closeAgentSettings()" />
                 </v-card-title>
                 <v-card-text>
                 <v-alert v-for="(diagnostic, index) in target.diagnostics" :key="`${diagnostic.source}:${index}`" type="warning" variant="tonal" density="compact" class="mb-2">
                   <strong>{{ directoryDiagnosticTitle(diagnostic) }}</strong>：{{ userFacingError({ message: diagnostic.message }) }}
                 </v-alert>
                 <AgentAdapterCardHost v-if="target.provider === 'deviceAgent'" :renderer="agentDefs.find(item => item.type === target.provider)?.renderer" :context="agentCardContext(target.provider, target.id)" />
+                <div v-else-if="connectionsOnly" class="status-row">
+                  <span>连接状态</span>
+                  <b>{{ translateText(target.instance?.connected && target.agent ? '已发现' : '暂不可用') }}</b>
+                </div>
                 <PeerRouteAgentSettings v-else-if="target.ownerDeviceId" :key="`${gateway.id}:${target.id}`" :target="target" :agent="target.agent" :connected="!!target.instance?.connected" @selected="session => updateRemoteSession(target.id, session)" />
                 <InstanceAgentSettings v-else-if="target.instance && target.agent" :key="target.id" :instance="target.instance" :agent="target.agent" @saved="refreshLanAgentNodes" />
                 <v-alert v-else type="warning" variant="tonal">此远端 Agent 暂不可用，配置仍然保留，不会改投本机。请刷新实例列表。</v-alert>
                 <v-btn class="mt-2" size="small" variant="text" prepend-icon="mdi-refresh" :loading="lanAgentLoading" @click="refreshLanAgentNodes">刷新实例列表</v-btn>
-                <PrimaryAgentAdvancedSettings v-if="gateway.primaryAgentTarget === target.id && target.provider !== 'deviceAgent'" :gateway="gateway" :provider="target.provider" :target-title="target.title" :capabilities="agentDefs.find(item => item.type === target.provider)?.manifest.capabilities || {}" :error="codexPlanAssistants.error" :notice="codexPlanAssistants.message" @change="touch">
+                <PrimaryAgentAdvancedSettings v-if="!connectionsOnly && gateway.primaryAgentTarget === target.id && target.provider !== 'deviceAgent'" :gateway="gateway" :provider="target.provider" :target-title="target.title" :capabilities="agentDefs.find(item => item.type === target.provider)?.manifest.capabilities || {}" :error="codexPlanAssistants.error" :notice="codexPlanAssistants.message" @change="touch">
                   <template #plan-actions>
                     <div v-if="gateway.codexPlanAssistantEnabled" class="catalog-param-grid">
                       <v-text-field v-model.number="codexPlanAssistants.count" type="number" :min="1" :max="8" label="协助会话数量" />
@@ -1993,8 +2030,8 @@ watch(() => gateway.value?.id, () => {
                 </PrimaryAgentAdvancedSettings>
                 </v-card-text>
                 <v-card-actions>
-                  <v-btn v-if="!addingAgent" variant="text" size="small" @click="removeRemoteAgent(target.id)">移除此 Agent</v-btn>
-                  <v-btn v-if="!addingAgent && connectorNeedsAction(remoteAgentTileStatus(target))"
+                  <v-btn v-if="!primaryOnly && !addingAgent" variant="text" size="small" @click="removeRemoteAgent(target.id)">移除此 Agent</v-btn>
+                  <v-btn v-if="!primaryOnly && !addingAgent && connectorNeedsAction(remoteAgentTileStatus(target))"
                     variant="text" size="small" @click="setAgentEnabled(target.id, false); closeAgentSettings()">停用</v-btn>
                   <span v-if="agentSetupError" role="alert" class="text-error text-body-2">{{ agentSetupError }}</span>
                   <v-spacer />
@@ -2023,7 +2060,7 @@ watch(() => gateway.value?.id, () => {
         </v-card-title>
         <v-divider />
         <v-card-text>
-          <v-alert type="info" variant="tonal" density="compact" class="mb-4">
+          <v-alert v-if="!roleSection" type="info" variant="tonal" density="compact" class="mb-4">
             状态检查不会修改配置或触发登录。点击 Agent 节点的“投递测试”会发送一条带测试编号的真实消息，用于确认对应 Agent 是否收到。
           </v-alert>
 
@@ -2119,6 +2156,7 @@ watch(() => gateway.value?.id, () => {
                 </span>
                 <span class="channel-topology-node-actions">
                   <v-btn
+                    v-if="!roleSection"
                     size="x-small"
                     color="secondary"
                     variant="tonal"
@@ -2136,13 +2174,13 @@ watch(() => gateway.value?.id, () => {
               </div>
               <div v-for="target in remoteAgentItems" :key="target.id" class="channel-topology-node channel-topology-agent-node" :data-tone="target.instance?.connected ? 'success' : 'warning'">
                 <v-icon class="channel-topology-node-icon">mdi-monitor-dashboard</v-icon>
-                <span class="channel-topology-node-main"><strong>{{ target.title }}</strong><small>{{ target.instance?.connected && target.agent ? '实例在线，投递状态需测试确认' : '远端 Agent 暂不可用，未切换到本机' }}</small></span>
+                <span class="channel-topology-node-main"><strong>{{ target.title }}</strong><small>{{ translateText(target.instance?.connected && target.agent ? '实例在线' : '暂不可用') }}</small></span>
                 <span class="channel-topology-node-status">
                   <v-chip v-if="!target.enabled" size="x-small" variant="tonal">已停用</v-chip>
                   <v-chip v-else size="x-small" :color="gateway?.primaryAgentTarget === target.id ? 'primary' : 'secondary'" variant="tonal">{{ gateway?.primaryAgentTarget === target.id ? '主控' : '备用' }}</v-chip>
                 </span>
                 <span class="channel-topology-node-actions">
-                  <v-btn size="x-small" color="secondary" variant="tonal" prepend-icon="mdi-send-check-outline" :loading="agentDeliveryTest.loading === target.id" :disabled="!target.enabled || Boolean(agentDeliveryTest.loading) || store.dirty || !target.instance?.connected || !target.agent" @click="runAgentDeliveryTest(target.provider, target.id)">投递测试</v-btn>
+                  <v-btn v-if="!roleSection" size="x-small" color="secondary" variant="tonal" prepend-icon="mdi-send-check-outline" :loading="agentDeliveryTest.loading === target.id" :disabled="!target.enabled || Boolean(agentDeliveryTest.loading) || store.dirty || !target.instance?.connected || !target.agent" @click="runAgentDeliveryTest(target.provider, target.id)">投递测试</v-btn>
                   <button type="button" class="channel-topology-config-action" @click="channelCheckDialogOpen = false; openRemoteAgentSettings(target.id)">查看配置</button>
                 </span>
               </div>
@@ -2246,8 +2284,14 @@ watch(() => gateway.value?.id, () => {
 
 .message-endpoint-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
+}
+
+@container connectors (max-width: 70rem) {
+  .message-endpoint-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 
 @container connectors (max-width: 54rem) {
@@ -2264,6 +2308,7 @@ watch(() => gateway.value?.id, () => {
 
 .message-endpoint-tile {
   display: grid;
+  grid-template-areas: "icon title title" "controls controls settings";
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 8px;
   align-items: center;
@@ -2274,7 +2319,21 @@ watch(() => gateway.value?.id, () => {
 }
 
 .message-endpoint-name {
+  grid-area: title;
   font-size: 0.875rem;
   overflow-wrap: anywhere;
+}
+
+.message-endpoint-tile > :first-child {
+  grid-area: icon;
+}
+
+.connector-tile-controls {
+  grid-area: controls;
+  justify-self: start;
+}
+
+.connector-settings-button {
+  grid-area: settings;
 }
 </style>

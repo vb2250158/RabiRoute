@@ -4,16 +4,28 @@ import test from "node:test";
 
 const source = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.message-adapter-control/web/pages/RouteConfigPage.vue", import.meta.url), "utf8");
 
-test("primary Agent selector belongs to the Agent section before the Agent list", () => {
+test("the role profile owns primary Agent details while the standalone route keeps its selector", () => {
+  const profile = source.slice(source.indexOf('<div v-if="primaryOnly && gateway"'), source.indexOf('<div v-show="!primaryOnly"'));
+  assert.match(profile, /label="主控 Agent"[\s\S]*@click="openPrimaryAgentSettings"/);
   const messageSectionIndex = source.indexOf('<div class="section-title">消息端</div>');
   const agentSectionIndex = source.indexOf('<div class="section-title">Agent 端</div>');
-  const primarySelectorIndex = source.indexOf('label="主控 Agent"');
+  const primarySelectorIndex = source.indexOf('label="主控 Agent"', agentSectionIndex);
   const agentListIndex = source.indexOf('<div class="message-endpoint-grid">', agentSectionIndex);
 
   assert.ok(messageSectionIndex >= 0);
   assert.ok(agentSectionIndex > messageSectionIndex);
   assert.ok(primarySelectorIndex > agentSectionIndex);
   assert.ok(agentListIndex > primarySelectorIndex);
+  assert.match(source.slice(agentSectionIndex, primarySelectorIndex), /v-if="!roleSection && primaryAgentItems\.length"/);
+});
+
+test("connection cards open connection settings separately from Agent session and model settings", () => {
+  assert.equal((source.match(/icon="mdi-cog-outline"/g) ?? []).length, 3);
+  assert.match(source, /grid-template-columns: repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.match(source, /grid-template-areas: "icon title title" "controls controls settings"/);
+  assert.match(source, /<template v-if="!connectionsOnly">\s*<v-alert\s+v-for="warning in agentWarnings\(agent\.type\)"[\s\S]*<AgentAdapterCardHost :renderer="agent\.renderer"/);
+  assert.match(source, /v-else-if="connectionsOnly"[\s\S]*v-else-if="target\.ownerDeviceId"/);
+  assert.equal((source.match(/>\s*配置详情\s*<\/v-btn>/g) ?? []).length, 1);
 });
 
 test("Codex managed-task controls are rendered through capability gates", () => {

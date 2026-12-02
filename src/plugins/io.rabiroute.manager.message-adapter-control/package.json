@@ -1,6 +1,6 @@
 {
   "name": "io.rabiroute.manager.message-adapter-control",
-  "version": "0.1.21",
+  "version": "0.1.23",
   "type": "module",
   "license": "MIT",
   "files": [
