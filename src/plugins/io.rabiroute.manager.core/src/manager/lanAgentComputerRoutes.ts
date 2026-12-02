@@ -27,7 +27,7 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
     if (webSessionToken !== undefined && !webGui) {
       return { status: 403, body: { code: -1, errorCode: "COMPUTER_WEB_SESSION_REQUIRED", message: "Open remote control from the authenticated WebGUI.", mutationOutcome: "not_started" } };
     }
-    const webGuiInput = webGui && (body.action === "control.begin" || body.action === "input.execute");
+    const webGuiInput = webGui && (body.action === "control.begin" || body.action === "input.execute" || body.action === "input.perform");
     if (computerControlRequiresAgent(body.action) && !webGuiInput) {
       const { agentType, taskId } = execution;
       if (!agentType || !taskId) return computerAgentIdentityRequired();

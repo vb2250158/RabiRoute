@@ -35,6 +35,8 @@ The computer needs foreground keyboard and mouse input and screen observation en
 
 Multiple Agents can submit shared foreground input through `input.perform` while the browser stays connected. The computer applies the keyboard and mouse batches in order. An Agent batch yields with a receipt if the browser user is holding a key or dragging. Exclusive input still requires a separate control session.
 
+On older executors the browser keeps the picture open and requests input only for each short batch. If the device is already processing another batch, the browser displays a brief notice and keeps updating the picture. After a brief connection loss, frame fetching resumes automatically. Submitted input keeps its original receipt.
+
 ## Input and observation
 
 | Target | Operation | API |

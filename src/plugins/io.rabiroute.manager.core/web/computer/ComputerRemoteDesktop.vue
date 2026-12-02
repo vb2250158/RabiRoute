@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { DEFAULT_COMPUTER_SETTINGS } from "@shared/agentInteractiveProtocol";
-import type { ComputerControlClient } from "./computerControlClient";
+import { ComputerControlRequestError, type ComputerControlClient } from "./computerControlClient";
 import type { ComputerTarget } from "./computerControlPresentation";
 
 const { t } = useI18n();
@@ -52,9 +52,11 @@ const call = (body: Command, signal?: AbortSignal, keepalive = false) =>
 let timer: ReturnType<typeof setTimeout> | undefined;
 let release: Promise<boolean> | undefined;
 let pendingBegin: Promise<Command> | undefined;
+let pendingSessionRelease: { id: string; result: Promise<boolean> } | undefined;
 let lastStatusAt = 0;
 let lastMoveAt = 0;
 let failedFrames = 0;
+let outageStartedAt: number | undefined;
 let sending = false;
 const inputs: { source?: Source; actions: Command[]; move?: boolean; cleanup?: boolean }[] = [];
 let gesture: { pointer: number; button: string; frame: Frame; start: Point; clientX: number; clientY: number } | undefined;
@@ -82,10 +84,20 @@ function resetFrameStats() {
   frameStats.value = undefined;
 }
 
+function errorCode(error: unknown) {
+  return error instanceof ComputerControlRequestError && (error.payload as { errorCode?: unknown } | null)?.errorCode;
+}
+
+function connectionInterrupted(error: unknown) {
+  const code = errorCode(error);
+  return code === "LAN_AGENT_MANAGEMENT_NOT_SENT" || code === "LAN_AGENT_MANAGEMENT_TIMEOUT"
+    || error instanceof Error && (error.name === "TimeoutError" || error.name === "TypeError");
+}
+
 async function refresh() {
   if (stop.signal.aborted) return;
   try {
-    if (Date.now() - lastStatusAt > 2500) {
+    if (session.value && Date.now() - lastStatusAt > 2500) {
       const state = await call({ action: "control.status", controlSessionId: session.value }, AbortSignal.any([stop.signal, AbortSignal.timeout(7500)]));
       lastStatusAt = Date.now();
       if (state.state !== "active") {
@@ -116,14 +128,20 @@ async function refresh() {
     const received = performance.now();
     updateFrameStats(captureStarted, received);
     failedFrames = 0;
+    outageStartedAt = undefined;
     issue.value = "";
     phase.value = "connected";
     timer = setTimeout(refresh, Math.max(document.hidden ? 1400 : 0, 1000 / quality.fps - (received - captureStarted)));
   } catch (error) {
     if (stop.signal.aborted) return;
     resetFrameStats();
-    issue.value = error instanceof Error && error.name === "TimeoutError" ? t("画面请求超时") : error instanceof Error ? error.message : String(error);
-    phase.value = ++failedFrames >= 4 ? "interrupted" : "reconnecting";
+    const interrupted = connectionInterrupted(error);
+    const now = performance.now();
+    outageStartedAt ??= now;
+    failedFrames++;
+    phase.value = (interrupted ? now - outageStartedAt >= 30_000 : failedFrames >= 4) ? "interrupted" : "reconnecting";
+    issue.value = interrupted ? t(phase.value === "interrupted" ? "设备暂不可用，请重新连接" : "设备连接暂不可用，正在恢复")
+      : error instanceof Error ? error.message : String(error);
     discardInput();
     if (phase.value === "interrupted") void endSession();
     else timer = setTimeout(refresh, Math.min(2000, 400 * failedFrames));
@@ -138,17 +156,27 @@ async function connect() {
     if (result.state !== "active" || typeof result.controlSessionId !== "string") {
       throw new Error(t("远端未进入控制状态"));
     }
-    session.value = result.controlSessionId;
-    liveInput.value = result.webLiveInput === true;
-    if (!stop.signal.aborted) {
-      void refresh();
-      void readDisplays();
+    if (result.webLiveInput === true) {
+      session.value = result.controlSessionId;
+      liveInput.value = true;
+    } else {
+      // An older executor has one foreground owner. Keep the picture open and take that owner only per batch.
+      if (!await releaseControl(result.controlSessionId)) throw new Error(t("远端退出状态待确认"));
+      pendingBegin = undefined;
     }
   } catch (error) {
     if (stop.signal.aborted) return;
-    issue.value = error instanceof Error ? error.message : String(error);
-    phase.value = "interrupted";
-    void endSession();
+    if (errorCode(error) === "COMPUTER_CONTROL_BUSY") pendingBegin = undefined;
+    else {
+      issue.value = connectionInterrupted(error) ? t("设备暂不可用，请重新连接") : error instanceof Error ? error.message : String(error);
+      phase.value = "interrupted";
+      void endSession();
+      return;
+    }
+  }
+  if (!stop.signal.aborted) {
+    void refresh();
+    void readDisplays();
   }
 }
 
@@ -187,6 +215,25 @@ function discardInput() {
   }
 }
 
+function releaseControl(id: string) {
+  if (pendingSessionRelease?.id === id) return pendingSessionRelease.result;
+  const result = (async () => {
+    const end = () => call({ action: "control.end", controlSessionId: id }, AbortSignal.timeout(7000), true).catch(() => undefined);
+    const status = () => call({ action: "control.status", controlSessionId: id }, AbortSignal.timeout(3500), true).catch(() => undefined);
+    const ended = (reply: Command | undefined) => reply?.state === "ended" || reply?.state === "absent";
+    if (ended(await end())) return true;
+    const previous = await status();
+    if (ended(previous)) return true;
+    if (previous?.state === "active" && ended(await end())) return true;
+    return ended(await status());
+  })();
+  pendingSessionRelease = { id, result };
+  void result.then(confirmed => {
+    if (!confirmed && pendingSessionRelease?.result === result) pendingSessionRelease = undefined;
+  });
+  return result;
+}
+
 function endSession() {
   if (release) return release;
   stop.abort();
@@ -207,15 +254,7 @@ function endSession() {
         if (status?.requestId === beginId) id = String(status.controlSessionId || "");
       }
     }
-    if (!id) return true;
-    const end = () => call({ action: "control.end", controlSessionId: id }, AbortSignal.timeout(7000), true).catch(() => undefined);
-    const status = () => call({ action: "control.status", controlSessionId: id }, AbortSignal.timeout(3500), true).catch(() => undefined);
-    const ended = (result: Command | undefined) => result?.state === "ended" || result?.state === "absent";
-    if (ended(await end())) return true;
-    const original = await status();
-    if (ended(original)) return true;
-    if (original?.state === "active" && ended(await end())) return true;
-    return ended(await status());
+    return id ? releaseControl(id) : true;
   })().then(confirmed => {
     if (!confirmed) release = undefined;
     return confirmed;
@@ -261,15 +300,18 @@ async function send() {
     while (!stop.signal.aborted && inputs.length && (interactive.value || inputs[0]?.cleanup)) {
       const { source, actions } = inputs.shift()!;
       const requestId = browserUuid();
-      const result = await call({ action: "input.execute", requestId, controlSessionId: session.value, source, actions,
-        ...(liveInput.value ? { inputMode: "shared", webLiveInput: true } : {}) },
+      const command = liveInput.value
+        ? { action: "input.execute", controlSessionId: session.value, webLiveInput: true }
+        : { action: "input.perform" };
+      const result = await call({ ...command, requestId, source, actions, inputMode: "shared" },
         AbortSignal.any([stop.signal, AbortSignal.timeout(8500)]));
       if (result.state !== "injected" && result.state !== "completed") throw new Error(String(result.reason || result.state));
       inputIssue.value = "";
     }
   } catch (error) {
     discardInput();
-    if (!stop.signal.aborted) inputIssue.value = error instanceof Error ? error.message : String(error);
+    if (!stop.signal.aborted) inputIssue.value = errorCode(error) === "COMPUTER_CONTROL_BUSY" ? t("设备正处理另一条键鼠操作，请稍后再试")
+      : connectionInterrupted(error) ? t("本次键鼠操作未确认") : error instanceof Error ? error.message : String(error);
   } finally {
     sending = false;
     updateHoldTimer();
@@ -293,7 +335,7 @@ function pointerDown(event: PointerEvent) {
 function updateHoldTimer() {
   clearTimeout(holdTimer);
   holdTimer = undefined;
-  if (sending || !interactive.value || (!gesture && !heldKeys.size)) return;
+  if (!liveInput.value || sending || !interactive.value || (!gesture && !heldKeys.size)) return;
   holdTimer = setTimeout(() => {
     holdTimer = undefined;
     queue([{ type: "wait", durationMs: 0 }], visibleFrame.value, true);

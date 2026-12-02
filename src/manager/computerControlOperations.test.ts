@@ -90,6 +90,14 @@ test("same-origin WebGUI opens, injects and ends its own desktop session without
   assert.equal((await post(end, secondTab)).response.status, 409);
   assert.equal((await post(end)).body.data.state, "ended");
   assert.equal(sent.filter(item => item.action === "input.execute").length, 1);
+
+  const batch = { action: "input.perform", requestId: "browser-shared-batch", inputMode: "shared", actions: [{ type: "wait", durationMs: 0 }] };
+  assert.equal((await post(batch, firstTab, "https://untrusted.invalid")).response.status, 400);
+  assert.equal((await post({ ...batch, intent: "Identity isolation" }, firstTab, f.base, agentHeaders)).response.status, 403);
+  const shared = await post(batch);
+  assert.equal(shared.response.status, 200, JSON.stringify(shared.body));
+  assert.equal(shared.body.data.state, "injected");
+  assert.equal(shared.body.data.controlCleanup.state, "ended");
 });
 
 test("settings HTTP shares original owner, strong ETag and healthy public discovery",async t=>{

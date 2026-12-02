@@ -6,7 +6,7 @@ import { createRequire } from "node:module";
 import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
 import { renderToString } from "@vue/server-renderer";
 import { transformSync } from "esbuild";
-import { ComputerControlClient } from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlClient";
+import { ComputerControlClient, ComputerControlRequestError } from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlClient";
 import { RemoteTerminalClient } from "../src/remoteTerminalClient";
 import * as i18n from "../src/i18n/index";
 import { englishCatalog } from "../src/i18n/catalog";
@@ -126,6 +126,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
      if (name === "vue") return { ...require(name), onMounted() {}, onBeforeUnmount() {} };
      if (name.endsWith("/i18n/index")) return i18n;
      if (name === "@shared/agentInteractiveProtocol") return { DEFAULT_COMPUTER_SETTINGS };
+     if (name === "./computerControlClient") return { ComputerControlRequestError };
      if (name.endsWith("/browserUuid")) return { browserUuid: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
      return require(name);
    }
@@ -168,6 +169,40 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  failEnd();
  assert.equal(await confirmation, true);
  assert.deepEqual(cleanup, [["control.end", "original-control"], ["control.status", "original-control"]]);
+
+ const legacyCalls: string[] = [];
+ let online = true;
+ const legacyClient = new ComputerControlClient(async (url, init) => {
+   const request = JSON.parse(String(init?.body));
+   legacyCalls.push(request.action);
+   if (request.action === "control.begin") return Response.json({ code: 0, data: { state: "active", controlSessionId: "legacy-probe" } });
+   if (request.action === "control.end") return Response.json({ code: 0, data: { state: "ended" } });
+   if (request.action === "displays.list") return Response.json({ code: 0, data: { displays: [] } });
+   if (request.action === "input.perform") {
+     assert.equal(url, "/api/lan-agent/instances/test-node/computer");
+     assert.equal(request.target, undefined);
+     return Response.json({ code: 0, data: { state: "injected" } });
+   }
+   assert.equal(request.action, "screen.capture");
+   if (!online) return Response.json({ code: -1, errorCode: "LAN_AGENT_MANAGEMENT_NOT_SENT" }, { status: 503 });
+   return Response.json({ code: 0, data: { mimeType: "image/png", data: "dGVzdA==", source: {}, width: 10, height: 10 } });
+ });
+ const legacy = module.exports.default.setup({ target, client: legacyClient }, { expose() {}, emit() {} });
+ await legacy.connect();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.deepEqual(legacyCalls.slice(0, 3), ["control.begin", "control.end", "screen.capture"]);
+ assert.equal(legacy.session.value, "");
+ legacy.visibleFrame.value = legacy.frame.value;
+ legacy.queue([{ type: "wait", durationMs: 0 }]);
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(legacyCalls.at(-1), "input.perform");
+ online = false;
+ for (let i = 0; i < 5; i++) { clock += 800; await legacy.refresh(); }
+ assert.equal(legacy.phase.value, "reconnecting");
+ online = true;
+ await legacy.refresh();
+ assert.equal(legacy.phase.value, "connected");
+ assert.equal(legacyCalls.filter(action => action === "control.end").length, 1);
 });
 
 test("the phone preview renders named live activity, uses the exact stop ID and hides a rotated pointer", async t => {
