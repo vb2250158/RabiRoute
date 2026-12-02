@@ -296,6 +296,7 @@ type DshSessionListItem = {
   updatedAt?: number;
   running?: boolean;
   blank?: boolean;
+  origin?: string;
   cwd?: string;
   agentPreset?: string;
   projections?: { values?: { title?: string; agentPreset?: string; modelSelection?: { next: DshModelSelection | null; lastUsed: DshModelSelection | null } } };
@@ -344,14 +345,13 @@ function sameDshWorkspace(left: string | undefined, right: string | undefined): 
   return Boolean(leftKey && rightKey && leftKey === rightKey);
 }
 
-function dshSessionSummary(item: DshSessionListItem, onWarning?: (warning: string) => void): DshSessionSummary | null {
+function dshSessionSummary(item: DshSessionListItem): DshSessionSummary | null {
   if (!item || typeof item !== "object") return null;
   const id = typeof item.sessionId === "string" ? item.sessionId.trim() : "";
   if (!isDshSessionId(id)) return null;
   const validTime = typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt) && item.updatedAt >= 0 && item.updatedAt <= 8.64e15;
   const updatedAt = validTime ? new Date(item.updatedAt!).toISOString() : undefined;
   const warnings = !validTime && item.updatedAt !== undefined ? ["DSH session timestamp is invalid; the original session is retained without a timestamp."] : [];
-  for (const warning of warnings) onWarning?.(warning);
   const title = typeof item.projections?.values?.title === "string" && item.projections.values.title.trim()
     ? item.projections.values.title.trim()
     : id;
@@ -385,19 +385,24 @@ async function readDshSessionRows(baseUrl: string, options: {
     throw new Error(`DSH session list failed: ${result.error.message || result.error.code || "unknown error"}`);
   }
   if (!Array.isArray(result.value?.items)) throw new Error("DSH session list returned an invalid catalog.");
-  return result.value.items.flatMap((item: unknown, index) => {
-    if (item && typeof item === "object" && !Array.isArray(item)
-      && typeof (item as DshSessionListItem).sessionId === "string" && isDshSessionId(String((item as DshSessionListItem).sessionId))) {
-      return [item as DshSessionListItem];
+  const rows: DshSessionListItem[] = [];
+  let skipped = 0;
+  for (const item of result.value.items) {
+    // DSH exposes subagents through their parent session's history.
+    if (options.sessionId === undefined && item?.origin === "subagent") continue;
+    if (typeof item?.sessionId === "string" && isDshSessionId(item.sessionId)) {
+      rows.push(item);
+    } else {
+      skipped++;
     }
-    options.onWarning?.(`DSH session list skipped an invalid item at index ${index}.`);
-    return [];
-  });
+  }
+  if (skipped) options.onWarning?.(`DSH 返回了 ${skipped} 条无法绑定的会话，请在 DSH 中查看这些会话。`);
+  return rows;
 }
 
 async function readDshSessionCatalog(baseUrl: string, assertAuthorized?: () => void | Promise<void>, signal?: AbortSignal, onWarning?: (warning: string) => void): Promise<DshSessionSummary[]> {
   return (await readDshSessionRows(baseUrl, { assertAuthorized, signal, onWarning }))
-    .map(item => dshSessionSummary(item, onWarning))
+    .map(item => dshSessionSummary(item))
     .filter((item): item is DshSessionSummary => item !== null);
 }
 
@@ -431,7 +436,7 @@ export function filterAndPageDshSessions(rows: readonly DshSessionSummary[], opt
     .slice(offset, offset + limit);
 }
 
-/** The owner's complete visible catalog. Callers that page or filter in memory read this once. */
+/** The complete catalog of DSH sessions that RabiRoute can bind. */
 export async function readAllDshSessions(options: {
   baseUrl?: string;
   assertAuthorized?: () => void | Promise<void>;

@@ -337,7 +337,9 @@ test("owner rejection and missing acceptance never claim delivery or try old RPC
 });
 
 test("DSH isolates invalid directory rows and optional timestamps without losing healthy exact IDs or paging", async () => {
-  const rows = [row(1), null, { ...row(2), updatedAt: 1e20 }, row(3)];
+  const subagent = { ...row(4), sessionId: id(4).slice("session-".length), origin: "subagent" };
+  const legacy = { ...row(5), sessionId: id(5).slice("session-".length) };
+  const rows = [row(1), subagent, null, { ...row(2), updatedAt: 1e20 }, legacy, row(3)];
   const original = JSON.stringify(rows);
   const stub = installDshRpcStub(rows as unknown as SessionRow[]);
   try {
@@ -345,8 +347,8 @@ test("DSH isolates invalid directory rows and optional timestamps without losing
     const pages = [];
     for (let offset = 0; offset < 4; offset++) pages.push(await listDshSessions({ baseUrl: fixtureBaseUrl, offset, limit: 1, onWarning: warning => warnings.push(warning) }));
     assert.deepEqual(pages.map(page => page.map(item => item.id)), [[id(3)], [id(1)], [id(2)], []]);
-    assert.ok(warnings.some(warning => /item/.test(warning)));
-    assert.ok(warnings.some(warning => /timestamp/.test(warning)));
+    assert.deepEqual(warnings, Array(4).fill("DSH 返回了 2 条无法绑定的会话，请在 DSH 中查看这些会话。"));
+    assert.ok(pages[2]?.[0]?.warnings?.length, "timestamp diagnostics stay on the affected session");
     assert.equal((await readDshSession(id(3), fixtureBaseUrl)).id, id(3));
     const invalidTime = await readDshSession(id(2), fixtureBaseUrl);
     assert.equal(invalidTime.id, id(2));
