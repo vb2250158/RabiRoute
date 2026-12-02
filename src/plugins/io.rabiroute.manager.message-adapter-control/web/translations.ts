@@ -1,5 +1,11 @@
 export const pluginTranslations = {
   "en": {
+    "正在恢复连接": "Restoring connection",
+    "等待服务连接": "Waiting for service",
+    "待配置": "Setup needed",
+    "需要登录": "Sign-in required",
+    "暂不可用": "Temporarily unavailable",
+    "服务连接失败": "Service connection failed",
     "取消连接": "Disconnect",
     "启用消息端": "Enable this message endpoint",
     "启用此 Agent": "Enable this Agent",
@@ -114,6 +120,12 @@ export const pluginTranslations = {
     "已授权，正在订阅状态变化事件。": "Authorized; subscribing to state-change events."
   },
   "ja": {
+    "正在恢复连接": "接続を復旧中",
+    "等待服务连接": "サービスの接続待ち",
+    "待配置": "設定が必要",
+    "需要登录": "ログインが必要",
+    "暂不可用": "一時的に利用できません",
+    "服务连接失败": "サービスに接続できません",
     "取消连接": "接続を解除",
     "启用消息端": "このメッセージ端を有効にする",
     "启用此 Agent": "この Agent を有効にする",

@@ -30,7 +30,29 @@ test("settings entry scans once, explicit refresh is per Agent and failed provid
   assert.deepEqual(model.state.value.agents.dsh, oldDsh);
   assert.equal(model.state.value.agents.codex?.installed, true);
   assert.match(model.errors.value.dsh, /owner offline/);
+  assert.equal(model.retryable.value.dsh, true);
   model.enter(); await settle(); assert.equal(calls.length, 3);
+});
+
+test("opening connectors probes configured Agents one at a time through the shared scan worker", async () => {
+  const calls: Array<{ url: string; reply(response: Response): void }> = [];
+  const model = createRouteAgentScanController({
+    route: () => ({ id: "active-route" } as GatewayDefinition),
+    catalog: () => [entry("codex"), entry("dsh"), entry("workbuddy")],
+    fetcher: input => new Promise(resolve => calls.push({ url: String(input), reply: resolve }))
+  });
+  model.enter(["dsh", "codex"]);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0].url, /\/dsh\?/);
+  calls[0].reply(Response.json({ message: "Agent scanner busy" }, { status: 503 }));
+  await settle();
+  assert.equal(calls.length, 2);
+  assert.match(calls[1].url, /\/codex\?/);
+  assert.equal(model.retryable.value.dsh, true);
+  calls[1].reply(result("codex", ["existing"]));
+  await settle();
+  assert.equal(model.state.value.agents.codex?.installed, true);
+  assert.equal(calls.length, 2);
 });
 
 test("late scan replies cannot write another Route or replaced owner, and unavailable providers cause no request", async () => {

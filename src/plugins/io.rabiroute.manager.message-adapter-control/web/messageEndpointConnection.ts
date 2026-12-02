@@ -1,10 +1,11 @@
 import type { AgentScanResult, GatewayDefinition, MessageAdapterScanResult, MessageAdapterType, RuntimeStatus } from "../../../../ribiwebgui/src/types";
 import { isAdapterDisabled } from "../../../../ribiwebgui/src/utils/gatewayHelpers";
+import { NapcatState } from "@shared/napcatStateContract";
 
 export type EndpointConnection = "setup" | "disconnected" | "connected" | "issue";
-export type ConnectorTileStatus = "initializing" | "failed" | "switch";
+export type ConnectorTileStatus = "initializing" | "recovering" | "waiting" | "setup" | "login" | "offline" | "failed" | "switch";
 type NapcatRuntimeInstance = { routeId?: string; id: string; botUserId?: string; connected?: boolean; online?: boolean };
-export type NapcatHealth = { enabled: boolean; ok: boolean };
+export type NapcatHealth = { enabled: boolean; ok: boolean; state?: NapcatState; scanState?: string };
 
 function liveConnection(connected: boolean | undefined, knownAccount: boolean): EndpointConnection {
   if (connected === true) return "connected";
@@ -41,42 +42,78 @@ export function messageEndpointConnection(route: GatewayDefinition | undefined, 
   return liveConnection(connected, authorized);
 }
 
-export function messageEndpointTileStatus(input: {
+export type MessageEndpointObservation = {
   route: GatewayDefinition;
   runtime: RuntimeStatus;
   type: MessageAdapterType;
   scan?: MessageAdapterScanResult;
   scanComplete: boolean;
   scanError: string;
+  scanErrorRetryable?: boolean;
   napcatHealth?: Record<string, NapcatHealth>;
-}): ConnectorTileStatus {
+};
+
+export function messageEndpointTileStatus(input: MessageEndpointObservation): ConnectorTileStatus {
   const { route, runtime, type, scan } = input;
   const status = runtime.gatewayStatus;
   const adapter = status?.messageAdapters?.[type] ?? status?.[type];
   const applicable = type !== "qqbot" || Boolean(route.qqbotAccountId && adapter?.accountId === route.qqbotAccountId);
   if (applicable && (adapter?.status === "connecting" || adapter?.sessionPhase === "restoring")) return "initializing";
-  if (applicable && adapter?.status === "error") return "failed";
   if (!input.scanComplete && !input.scanError) return "initializing";
-  if (input.scanError || scan?.scan?.state === "timeout" || scan?.scan?.state === "error") return "failed";
 
   const connection = messageEndpointConnection(route, runtime, type);
+  const accounts = Object.values(input.napcatHealth ?? {}).filter(item => item.enabled);
+  if (type === "qqbot") {
+    if (!route.qqbotAccountId) return "setup";
+    if (applicable && adapter?.status === "authorization_required") return "login";
+  }
+  if (type === "weixin" && (adapter?.loginRequired === true
+    || adapter?.sessionPhase === "invalid" || adapter?.sessionPhase === "never_logged_in")) return "login";
+  if ((type === "wecom" && !route.wecomBotId) || (type === "feishu" && !route.feishuAppId)) return "setup";
+  if (type === "napcat" && connection !== "connected" && accounts.length && accounts.every(account =>
+    account.state === NapcatState.LoginRequired || account.state === NapcatState.QuickLoginInvalid
+    || account.state === NapcatState.QrLoginRequired || account.state === NapcatState.ManualLogin)) return "login";
+  if (applicable && (adapter?.status === "error" || adapter?.status === "blocked")) return "failed";
+  if (input.scanError || scan?.scan?.state === "timeout" || scan?.scan?.state === "error") return "offline";
   if (connection === "connected") return "switch";
   if (type === "napcat") {
-    const accounts = Object.values(input.napcatHealth ?? {}).filter(item => item.enabled);
     if (accounts.some(item => item.ok)) return "switch";
-    if (accounts.length) return "failed";
+    if (accounts.length && accounts.every(item => item.state === NapcatState.Unbound)) return "setup";
+    if (accounts.length) return "offline";
   }
-  if (connection === "disconnected" || connection === "issue") return "failed";
-  if (scan?.requirements?.some(requirement => requirement.required && requirement.ok === false)) return "failed";
-  if (scan?.health && ["offline", "needs_login", "timeout", "error"].includes(scan.health.state)) return "failed";
+  if (connection === "disconnected" || connection === "issue") return "offline";
+  if (scan?.health?.state === "needs_login") return "login";
+  if (scan?.health && ["offline", "timeout", "error"].includes(scan.health.state)) return "offline";
+  if (scan?.requirements?.some(requirement => requirement.required && requirement.ok === false)) {
+    return scan.requirements.some(requirement => requirement.required && requirement.id === "runtime" && requirement.ok === false)
+      ? "offline" : "setup";
+  }
+  if (scan?.health?.state === "unconfigured") return "setup";
   return "switch";
 }
 
-export function agentTileStatus(input: { scan?: AgentScanResult; error: string; pending: boolean }): ConnectorTileStatus {
+export function canRefreshMessageConnection(input: MessageEndpointObservation): boolean {
+  if (messageEndpointTileStatus(input) !== "offline") return false;
+  if (input.scanError) return input.scanErrorRetryable === true;
+  const { type, route, runtime, scan } = input;
+  if (scan?.scan?.state === "timeout" || scan?.scan?.state === "error") return true;
+  const adapter = runtime.gatewayStatus?.messageAdapters?.[type] ?? runtime.gatewayStatus?.[type];
+  if (type === "weixin") return adapter?.sessionPhase === "temporarily_unreachable" && adapter?.credentialsRetained === true;
+  if (type === "qqbot") return route.qqbotTransport === "websocket" && adapter?.accountId === route.qqbotAccountId && adapter?.status === "disconnected";
+  if (type === "napcat") {
+    const accounts = Object.values(input.napcatHealth ?? {}).filter(item => item.enabled);
+    return accounts.some(item => item.scanState === "timeout" || item.scanState === "error" || item.state === NapcatState.Unreachable
+      || item.state === NapcatState.Offline || item.state === NapcatState.OnebotNotReady);
+  }
+  return true;
+}
+
+export function agentTileStatus(input: { scan?: AgentScanResult; error: string }): ConnectorTileStatus {
   const { scan } = input;
-  if (input.pending || (!scan && !input.error)) return "initializing";
-  if (input.error || !scan?.installed || (scan.auth?.required && scan.auth.loggedIn === false)
-    || scan.plugins?.some(plugin => !plugin.installed || plugin.healthy === false)
-    || (scan.endpoints?.length && scan.endpoints.every(endpoint => endpoint.healthy === false))) return "failed";
+  if (!scan && !input.error) return "initializing";
+  if (input.error) return "offline";
+  if (scan?.auth?.required && scan.auth.loggedIn === false) return "login";
+  if (!scan?.installed) return "setup";
+  if (scan.endpoints?.length && scan.endpoints.every(endpoint => endpoint.healthy === false)) return "offline";
   return "switch";
 }

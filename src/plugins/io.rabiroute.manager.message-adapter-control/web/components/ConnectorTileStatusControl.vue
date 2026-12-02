@@ -4,18 +4,29 @@ import type { ConnectorTileStatus } from "../messageEndpointConnection";
 
 defineProps<{ status: ConnectorTileStatus; name: string; disabled?: boolean }>();
 defineEmits<{ reconnect: [] }>();
+
+const statusLabel = {
+  initializing: "初始化中",
+  recovering: "正在恢复连接",
+  waiting: "等待服务连接",
+  setup: "待配置",
+  login: "需要登录",
+  offline: "暂不可用",
+  failed: "连接失败"
+};
 </script>
 
 <template>
-  <span v-if="status === 'initializing'" class="d-inline-flex align-center ga-2 text-medium-emphasis text-caption" role="status">
+  <span v-if="status === 'initializing' || status === 'recovering'" class="d-inline-flex align-center ga-2 text-medium-emphasis text-caption" role="status">
     <v-progress-circular size="14" width="2" color="secondary" indeterminate aria-hidden="true" />
-    {{ translateText("初始化中") }}
+    {{ translateText(statusLabel[status]) }}
   </span>
-  <div v-else-if="status === 'failed'" class="d-flex flex-column align-end">
-    <span class="text-error text-caption" role="status">{{ translateText("连接失败") }}</span>
+  <span v-else-if="status === 'waiting'" class="text-medium-emphasis text-caption" role="status">{{ translateText(statusLabel[status]) }}</span>
+  <div v-else-if="status !== 'switch'" class="d-flex flex-column align-end">
+    <span class="text-caption" :class="status === 'failed' ? 'text-error' : 'text-medium-emphasis'" role="status">{{ translateText(statusLabel[status]) }}</span>
     <v-btn size="x-small" variant="tonal" color="secondary" :disabled="disabled"
-      :aria-label="translateText('重新连接') + ' · ' + name" @click="$emit('reconnect')">
-      {{ translateText("重新连接") }}
+      :aria-label="translateText(status === 'setup' ? '连接' : '重新连接') + ' · ' + name" @click="$emit('reconnect')">
+      {{ translateText(status === "setup" ? "连接" : "重新连接") }}
     </v-btn>
   </div>
   <slot v-else />

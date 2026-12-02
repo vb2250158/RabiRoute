@@ -123,6 +123,6 @@ test("a configured Agent with a missing plugin stops initializing when the catal
   catalog.status.value = "loading";
   assert.equal(model.localAgentTileStatus("codex", true), "initializing");
   catalog.status.value = "ready";
-  assert.equal(model.localAgentTileStatus("codex", true), "failed");
+  assert.equal(model.localAgentTileStatus("codex", true), "offline");
   assert.equal(model.localAgentTileStatus("codex", false), "switch");
 });

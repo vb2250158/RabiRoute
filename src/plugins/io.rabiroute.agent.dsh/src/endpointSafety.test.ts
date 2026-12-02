@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { scanDshAgentAdapter } from "./agentAdapters/dshManagerApi.js";
 import { resolveDshBaseUrl, type DshLocalDiscovery } from "./dshDiscovery.js";
@@ -21,4 +24,65 @@ test("DSH preserves an explicit target even if another discovered owner is healt
     checkHttpEndpoint: async url => url !== explicit,
     listDshSessions: async query => { seen.push(query.baseUrl); return []; } });
   assert.deepEqual(seen, [explicit]);
+});
+
+test("DSH scan reports authorization from the selected owner's actual session read", async (t) => {
+  const parent = path.resolve(os.tmpdir());
+  const dir = await fs.mkdtemp(path.join(parent, "dsh-scan-auth-"));
+  const previousAuth = process.env.RABI_DSH_AUTH_FILE;
+  const previousState = process.env.RABIROUTE_STATE_ROOT;
+  const config = path.join(dir, "auth.json");
+  const log = path.join(dir, "launch.log");
+  process.env.RABI_DSH_AUTH_FILE = config;
+  process.env.RABIROUTE_STATE_ROOT = dir;
+  t.after(async () => {
+    if (previousAuth === undefined) delete process.env.RABI_DSH_AUTH_FILE;
+    else process.env.RABI_DSH_AUTH_FILE = previousAuth;
+    if (previousState === undefined) delete process.env.RABIROUTE_STATE_ROOT;
+    else process.env.RABIROUTE_STATE_ROOT = previousState;
+    assert.equal(path.dirname(dir), parent);
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  const selected = "http://127.0.0.1:49123";
+  const other = "http://127.0.0.1:49124";
+  await fs.writeFile(config, JSON.stringify({ endpoints: [{ baseUrl: selected, launchLogPath: log }] }));
+  await fs.writeFile(log, `dsh web: ${selected}/?token=fixture-token\n`);
+  const statuses: number[] = [];
+  let exchanges = 0;
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(String(input));
+    assert.equal(url.origin, selected);
+    if (url.pathname === "/") {
+      exchanges += 1;
+      return new Response(null, { status: 303, headers: {
+        location: "/", "set-cookie": `dsh-auth-fixture=session-${exchanges}; Path=/; HttpOnly`
+      } });
+    }
+    assert.equal(url.pathname, "/api/session/list");
+    assert.equal(new Headers(init?.headers).get("cookie"), `dsh-auth-fixture=session-${exchanges}`);
+    const request = JSON.parse(String(init?.body));
+    assert.equal(request.method, "session/list");
+    const status = statuses.shift();
+    assert.ok(status);
+    if (status !== 200) return new Response(null, { status });
+    return Response.json({ rpcId: request.rpcId, result: { ok: true, value: { items: [] } } });
+  });
+  const scan = async (...responses: number[]) => {
+    statuses.push(...responses);
+    const result = await scanDshAgentAdapter({
+      rootDir: dir,
+      discoverLocalDsh: () => ({ ...missing, discoveredBaseUrls: [other] }),
+      checkHttpEndpoint: async () => true,
+      listDshModels: async () => ({ models: [], warnings: [] }),
+      listDshAgentPresets: async () => []
+    }, { dshBaseUrl: selected });
+    assert.deepEqual(statuses, []);
+    assert.ok(result.agents.dsh.endpoints?.some(endpoint => endpoint.url === other && endpoint.healthy));
+    return result.agents.dsh;
+  };
+
+  assert.equal((await scan(401, 401)).auth?.loggedIn, false);
+  assert.equal((await scan(401, 200)).auth?.loggedIn, true);
+  assert.equal((await scan(503)).auth, undefined);
+  assert.equal(exchanges, 4);
 });

@@ -3,6 +3,7 @@ import type {AgentManagerApiContext,AgentScanOptions,AgentScanResult,AgentScanSe
 import {resolvePersistedProjectPath} from '@rabiroute/host-api/shared/projectPaths';
 import {agentScanManifestFields,getRuntimeList,projectOptionsFromPaths,normalizeComparablePath,checkHttpEndpoint,collectAgentCwdOptions} from '@rabiroute/host-api/agentAdapters/managerScanShared';
 import {listDshModels,listDshAgentPresets,listDshSessions,type DshModelCatalogEntry} from '../dshSessionBridge.js';import {discoverLocalDsh,type DshLocalDiscovery} from '../dshDiscovery.js';
+import { DshConnectionError } from "../dshConnectionStore.js";
 export async function scanDshAgentAdapter(
   ctx: AgentManagerApiContext,
   options: Pick<AgentScanOptions, "dshLimit" | "dshOffset" | "dshQuery" | "dshBaseUrl"> = {}
@@ -50,6 +51,7 @@ export async function scanDshAgentAdapter(
     : Promise.resolve({ presets: [], error: "" });
   const directoryWarnings: string[] = [];
   let dshSessionWarning = "";
+  let auth: AgentScanResult["auth"];
   let rawDshSessions: AgentScanSession[] = ctx.dshSessions ?? [];
   if (dshBaseUrl && !ctx.dshSessions && (ctx.listDshSessions || dshEndpointHealthy)) {
     try {
@@ -81,7 +83,11 @@ export async function scanDshAgentAdapter(
         await new Promise((resolve) => setTimeout(resolve, 150));
         rawDshSessions = await listSessions(query);
       }
+      auth = { required: true, loggedIn: true, message: "已读取当前 DSH 实例的会话目录。" };
     } catch (error) {
+      if (error instanceof DshConnectionError && error.status === 401) {
+        auth = { required: true, loggedIn: false, message: "请在连接设置中重新授权 DSH。" };
+      }
       dshSessionWarning = `读取 DSH 会话失败：${error instanceof Error ? error.message : String(error)}`;
     }
   }
@@ -108,6 +114,7 @@ export async function scanDshAgentAdapter(
     agents: { dsh: {
       ...agentScanManifestFields("dsh", ctx.manifest),
       installed: discovery.installed || dshAnyHealthy,
+      ...(auth ? { auth } : {}),
       ...(discovery.installCandidates.length ? { installCandidates: discovery.installCandidates } : {}),
       endpoints: dshEndpoints,
       projects: dshProjects,

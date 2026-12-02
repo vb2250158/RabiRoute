@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.132 - 2026-12-02
+
+- io.rabiroute.manager.message-adapter-control 0.1.20 checks enabled Agents in order, retries temporary connection checks, and shows separate states for setup, sign-in, and temporary outages.
+- io.rabiroute.agent.dsh 0.1.17 verifies sign-in against the selected DSH instance's session interface and uses the existing credential recovery flow.
+
 ## 0.15.131 - 2026-12-02
 
 - Set the Agent-to-Agent delivery default in RabiLink settings. The initial choice is steering. Agents can override it per message with `deliveryMode`. Explicit Codex steering reports a not-sent result if Desktop IPC is unavailable.

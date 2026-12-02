@@ -4,7 +4,7 @@ import { agentDirectoryDiagnosticsForTarget, agentDirectoryFailure, readAgentIns
 import RoleBindingEditor from "../components/RoleBindingEditor.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
@@ -37,7 +37,8 @@ import type { AgentAdapterCardContext } from "../../../../../ribiwebgui/src/agen
 import AutomationEndpointSettings from "../../../io.rabiroute.manager.persona/web/components/AutomationEndpointSettings.vue";
 import MessageEndpointCardHost from "../../../../../ribiwebgui/src/messageEndpoints/MessageEndpointCardHost.vue";
 import { messageEndpointCatalog, messageEndpointGroups } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
-import { agentTileStatus, messageEndpointConnection, messageEndpointTileStatus, type ConnectorTileStatus, type NapcatHealth } from "../messageEndpointConnection";
+import { agentTileStatus, canRefreshMessageConnection, messageEndpointConnection, messageEndpointTileStatus, type ConnectorTileStatus, type MessageEndpointObservation, type NapcatHealth } from "../messageEndpointConnection";
+import { createConnectorRecovery } from "../connectorRecovery";
 import ConnectorTileStatusControl from "../components/ConnectorTileStatusControl.vue";
 
 function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey(type)): AgentAdapterCardContext {
@@ -83,7 +84,7 @@ const agentDeliveryTest = ref<{ loading: string | null; result: AgentDeliveryTes
   error: ""
 });
 
-const runtime = computed<RuntimeStatus & { lifecycleState?: string }>(() => gateway.value ? store.runtimeFor(gateway.value.id) : store.selectedRuntime);
+const runtime = computed<RuntimeStatus & { lifecycleState?: string; recoveryPending?: boolean }>(() => gateway.value ? store.runtimeFor(gateway.value.id) : store.selectedRuntime);
 
 
 const configNameError = ref("");
@@ -100,6 +101,7 @@ const emptyMessageScan = () => ({
   diagnosticsState: "" as string,
   loading: false,
   error: "",
+  errorRetryable: false,
   overall: null as null | { state: "healthy" | "degraded" | "unknown"; message: string },
   partial: false,
   durationMs: 0,
@@ -121,15 +123,18 @@ async function readMessageAdapterScan(): Promise<void> {
   messageScanRequest = request;
   const scan = messageAdapterScan.value;
   scan.loading = true;
-  scan.error = "";
+  let retryableFailure = true;
   try {
     const params = new URLSearchParams();
     if (id) params.set("gatewayId", id);
     const res = await fetch(`/api/scan/message-adapters${params.toString() ? `?${params}` : ""}`, { signal: request.signal });
+    retryableFailure = res.status === 408 || res.status === 429 || res.status >= 500;
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || `消息端扫描失败（HTTP ${res.status}）`);
     if (request.signal.aborted || gateway.value?.id !== id) return;
     scan.adapters = data.adapters ?? {};
+    scan.error = "";
+    scan.errorRetryable = false;
     scan.napcatHealth = data.napcatHealth ?? {};
     scan.diagnosticsState = data.gatewayPayload?.data?.diagnosticsSnapshot?.state ?? "";
     scan.overall = data.health?.overall ?? null;
@@ -142,6 +147,7 @@ async function readMessageAdapterScan(): Promise<void> {
   } catch (error) {
     if (request.signal.aborted || gateway.value?.id !== id) return;
     scan.error = userFacingError(error);
+    scan.errorRetryable = retryableFailure;
   }
   finally {
     scan.loading = false;
@@ -159,7 +165,7 @@ const agentDirectoryChecked = ref(false);
 
 const runAgentTypeScan = agentScanner.scan;
 
-async function runAgentScan(): Promise<void> { await agentScanner.scanAll(); }
+async function runAgentScan(): Promise<void> { await agentScanner.scanAll(enabledLocalAgentTypes.value); }
 
 const agentInstances = ref<AgentInstance[]>([]);
 
@@ -202,10 +208,14 @@ async function refreshLanAgentNodes(): Promise<void> {
   }
 }
 
-function scanAgentsOnEntry(): void { agentScanner.enter(); }
+function scanAgentsOnEntry(): void {
+  if (connectionViewVisible()) agentScanner.enter(enabledLocalAgentTypes.value);
+}
 
 let connectionEvents: EventSource | undefined;
 let connectionRefreshPending = false;
+let remoteRefreshPending = false;
+const connectionViewActive = ref(false);
 
 function connectionViewVisible(): boolean {
   return Boolean(connectionEvents && gateway.value && !document.hidden && (!props.embedded || route.query.tab === "messages"));
@@ -224,35 +234,64 @@ function requestConnectionRefresh(): void {
   flushConnectionRefresh();
 }
 
+function syncConnectionView(): void {
+  const previous = connectionViewActive.value;
+  connectionViewActive.value = connectionViewVisible();
+  if (!connectionViewActive.value) return;
+  scanAgentsOnEntry();
+  requestConnectionRefresh();
+  if (!previous) connectorRecovery.wake();
+}
+
+function refreshAfterConnectionSignal(): void {
+  if (!connectionViewVisible()) return;
+  requestConnectionRefresh();
+  connectorRecovery.wake();
+}
+
+function refreshRemoteOnDeviceChange(): void {
+  if (!connectionViewVisible() || !remoteAgentItems.value.some(agent => agent.enabled)) return;
+  if (lanAgentLoading.value) {
+    remoteRefreshPending = true;
+    return;
+  }
+  remoteRefreshPending = false;
+  void refreshLanAgentNodes();
+}
+
 function onGatewayConnectionChanged(event: MessageEvent<string>): void {
   try {
     if (JSON.parse(event.data)?.gatewayId !== gateway.value?.id || !connectionViewVisible()) return;
     requestConnectionRefresh();
     const scan = messageAdapterScan.value;
-    if (scan.error || !runtime.value.gatewayStatus
-      || Object.values(scan.adapters).some(adapter => adapter?.scan?.state === "timeout" || adapter?.scan?.state === "error")) {
+    if (!runtime.value.gatewayStatus && !scan.error) {
       void runMessageAdapterScan();
     }
+    connectorRecovery.wake("messages");
   } catch { /* A malformed notification does not change the current Route state. */ }
 }
 
 onMounted(() => {
-  scanAgentsOnEntry();
   window.addEventListener(pageRefreshEvent, runAgentScan);
   void refreshLanAgentNodes();
   connectionEvents = managerEventSource("/api/events");
-  connectionEvents.addEventListener("ready", requestConnectionRefresh);
+  connectionEvents.addEventListener("ready", refreshAfterConnectionSignal);
   connectionEvents.addEventListener("gateway_connection_changed", onGatewayConnectionChanged);
-  document.addEventListener("visibilitychange", requestConnectionRefresh);
-  requestConnectionRefresh();
+  connectionEvents.addEventListener("rabilink_devices_changed", refreshRemoteOnDeviceChange);
+  window.addEventListener("online", refreshAfterConnectionSignal);
+  document.addEventListener("visibilitychange", syncConnectionView);
+  syncConnectionView();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener(pageRefreshEvent, runAgentScan);
-  document.removeEventListener("visibilitychange", requestConnectionRefresh);
+  document.removeEventListener("visibilitychange", syncConnectionView);
+  window.removeEventListener("online", refreshAfterConnectionSignal);
   connectionEvents?.close();
   connectionEvents = undefined;
   connectionRefreshPending = false;
+  connectionViewActive.value = false;
+  connectorRecovery.clear();
   connectionViewRevision += 1;
   messageScanRequest?.abort();
   agentScanner.dispose();
@@ -327,15 +366,24 @@ const startingGateway = ref(false);
 const gatewayConnectionError = ref("");
 let connectionViewRevision = 0;
 const reconnectingMessages = reactive(new Map<MessageAdapterType, number>());
+type RecoveryLane = "manager" | "messages" | "remoteAgents" | `agent:${AgentAdapterType}`;
+const automaticRecovery = shallowRef<ReadonlySet<RecoveryLane>>(new Set());
+const connectorRecovery = createConnectorRecovery<RecoveryLane>({
+  retry: retryConnectorObservation,
+  changed: pending => { automaticRecovery.value = pending; }
+});
 
-watch([() => gateway.value?.id, () => route.query.tab, () => store.loading], requestConnectionRefresh);
+watch([() => gateway.value?.id, () => route.query.tab, () => store.loading], syncConnectionView);
 watch(() => store.diagnosticsLoading, flushConnectionRefresh);
+watch(lanAgentLoading, busy => { if (!busy && remoteRefreshPending) refreshRemoteOnDeviceChange(); });
 watch(() => gateway.value?.id, () => {
   connectionViewRevision += 1;
   startingGateway.value = false;
   gatewayConnectionError.value = "";
   messageScanRequest?.abort();
   messageAdapterScan.value = emptyMessageScan();
+  connectorRecovery.clear();
+  remoteRefreshPending = false;
 }, { flush: "sync" });
 watch([() => runtime.value.running, () => runtime.value.startedAt], ([running, startedAt], [wasRunning, previousStart]) => {
   if (running !== true || !(wasRunning === false || (previousStart && startedAt !== previousStart)) || !connectionViewVisible()) return;
@@ -346,23 +394,32 @@ watch([() => runtime.value.running, () => runtime.value.startedAt], ([running, s
 });
 
 function gatewayTileStatus(needsRuntime: boolean): ConnectorTileStatus {
-  if (startingGateway.value) return "initializing";
-  if (store.managerError) return "failed";
-  if (runtime.value.lifecycleState === "starting" || runtime.value.lifecycleState === "stopping") return "initializing";
+  if (store.managerError) return "waiting";
   if (!store.diagnosticsLoaded && !runtime.value.gatewayStatus) return "initializing";
   if (!needsRuntime || gateway.value?.enabled === false) return "switch";
-  return runtime.value.running ? "switch" : "failed";
+  if (startingGateway.value || runtime.value.recoveryPending) return "recovering";
+  if (runtime.value.lifecycleState === "starting" || runtime.value.lifecycleState === "stopping") return "initializing";
+  if (runtime.value.running) return "switch";
+  return runtime.value.lifecycleState === "blocked" || runtime.value.lifecycleState === "failed" ? "failed" : "offline";
 }
 
 function unavailablePluginTileStatus(): ConnectorTileStatus {
   const status = pluginCatalogStore.status.value;
-  return status === "idle" || status === "loading" ? "initializing" : "failed";
+  return status === "idle" || status === "loading" ? "initializing" : "offline";
+}
+
+function messageObservation(target: GatewayDefinition, type: MessageAdapterType): MessageEndpointObservation {
+  const scan = messageAdapterScan.value;
+  return {
+    route: target, runtime: runtime.value, type, scan: scan.adapters[type], scanComplete: Boolean(scan.checkedAt),
+    scanError: scan.error, scanErrorRetryable: scan.errorRetryable, napcatHealth: scan.napcatHealth[target.id]?.instances
+  };
 }
 
 function messageTileStatus(type: MessageAdapterType): ConnectorTileStatus {
   const target = gateway.value;
   if (!target || target.enabled === false || isAdapterDisabled(target, type)) return "switch";
-  if (reconnectingMessages.get(type) === connectionViewRevision) return "initializing";
+  if (reconnectingMessages.get(type) === connectionViewRevision) return "recovering";
   const needsRuntime = adapterNeedsGatewayRuntime(type);
   const lifecycle = gatewayTileStatus(needsRuntime);
   if (lifecycle !== "switch") return lifecycle;
@@ -371,18 +428,18 @@ function messageTileStatus(type: MessageAdapterType): ConnectorTileStatus {
   if (needsRuntime && !runtime.value.gatewayStatus && !scan.error) {
     return scan.diagnosticsState === "stale" ? "failed" : "initializing";
   }
-  return messageEndpointTileStatus({
-    route: target, runtime: runtime.value, type, scan: scan.adapters[type],
-    scanComplete: Boolean(scan.checkedAt), scanError: scan.error, napcatHealth: scan.napcatHealth[target.id]?.instances
-  });
+  const observation = messageObservation(target, type);
+  if (automaticRecovery.value.has("messages") && canRefreshMessageConnection(observation)) return "recovering";
+  return messageEndpointTileStatus(observation);
 }
 
 function localAgentTileStatus(type: AgentAdapterType, enabled: boolean): ConnectorTileStatus {
   if (!enabled || gateway.value?.enabled === false) return "switch";
   const lifecycle = gatewayTileStatus(false);
   if (lifecycle !== "switch") return lifecycle;
+  if (automaticRecovery.value.has(`agent:${type}`)) return "recovering";
   if (!agentDefs.value.some(agent => agent.type === type)) return unavailablePluginTileStatus();
-  return agentTileStatus({ scan: agentScanFor(type), error: agentScanErrors.value[type] || "", pending: Boolean(agentScanLoading.value[type]) });
+  return agentTileStatus({ scan: agentScanFor(type), error: agentScanErrors.value[type] || "" });
 }
 
 function remoteAgentTileStatus(target: ReturnType<typeof remoteAgentRow>): ConnectorTileStatus {
@@ -390,7 +447,29 @@ function remoteAgentTileStatus(target: ReturnType<typeof remoteAgentRow>): Conne
   const lifecycle = gatewayTileStatus(false);
   if (lifecycle !== "switch") return lifecycle;
   if (!agentDirectoryChecked.value) return "initializing";
-  return target.instance?.connected && target.agent ? "switch" : "failed";
+  if (target.instance?.connected && target.agent) return "switch";
+  if (!target.agent && target.instance?.connected && !target.diagnostics.length) return "setup";
+  return automaticRecovery.value.has("remoteAgents") ? "recovering" : "offline";
+}
+
+function connectorNeedsAction(status: ConnectorTileStatus): boolean {
+  return status === "failed" || status === "login" || status === "setup" || status === "offline";
+}
+
+async function retryConnectorObservation(key: RecoveryLane): Promise<void> {
+  if (key === "manager") {
+    await store.ensureDiagnostics(true);
+    return;
+  }
+  if (key === "messages") {
+    await runMessageAdapterScan();
+    return;
+  }
+  if (key === "remoteAgents") {
+    await refreshLanAgentNodes();
+    return;
+  }
+  await runAgentTypeScan(key.slice("agent:".length) as AgentAdapterType);
 }
 
 async function recoverGatewayConnection(needsRuntime: boolean): Promise<boolean> {
@@ -432,8 +511,10 @@ async function reconnectMessageEndpoint(type: MessageAdapterType): Promise<void>
   } finally {
     if (reconnectingMessages.get(type) === revision) reconnectingMessages.delete(type);
   }
-  if (connectionViewRevision !== revision || messageTileStatus(type) !== "failed") return;
-  if (messageEndpointConnection(target, runtime.value, type) !== "setup" && !messageAdapterScan.value.error && settingsRenderersForMessageEndpoint(type).length) {
+  if (connectionViewRevision !== revision) return;
+  const status = messageTileStatus(type);
+  if (!connectorNeedsAction(status)) return;
+  if ((status === "login" || status === "setup") && messageEndpointConnection(target, runtime.value, type) !== "setup" && settingsRenderersForMessageEndpoint(type).length) {
     await connectEndpoint(type);
   } else {
     openChannelCheckDetails(type);
@@ -446,7 +527,7 @@ async function reconnectLocalAgent(type: AgentAdapterType): Promise<void> {
   if (!agentDefs.value.some(agent => agent.type === type)) await pluginCatalogStore.refresh();
   if (connectionViewRevision !== revision) return;
   await runAgentTypeScan(type);
-  if (connectionViewRevision === revision && localAgentTileStatus(type, true) === "failed") openAgentSettings(type);
+  if (connectionViewRevision === revision && connectorNeedsAction(localAgentTileStatus(type, true))) openAgentSettings(type);
 }
 
 async function reconnectRemoteAgent(targetId: string): Promise<void> {
@@ -454,7 +535,7 @@ async function reconnectRemoteAgent(targetId: string): Promise<void> {
   if (!await recoverGatewayConnection(false) || connectionViewRevision !== revision) return;
   await refreshLanAgentNodes();
   const target = remoteAgentItems.value.find(item => item.id === targetId);
-  if (connectionViewRevision === revision && target && remoteAgentTileStatus(target) === "failed") openRemoteAgentSettings(targetId);
+  if (connectionViewRevision === revision && target && connectorNeedsAction(remoteAgentTileStatus(target))) openRemoteAgentSettings(targetId);
 }
 
 function uniqueAdapters(types: MessageAdapterType[]): MessageAdapterType[] {
@@ -780,6 +861,11 @@ const agentDefs = computed(() => pluginCatalogStore.agentAdapters.value);
 const addAgentMenu = ref(false);
 
 const agentTypes = computed(() => gateway.value?.agentAdapters ?? []);
+const enabledLocalAgentTypes = computed(() => {
+  const enabled = agentTypes.value.filter(type => agentTargetEnabled(localAgentTargetKey(type)));
+  const primary = primaryLocalAgentType.value;
+  return primary && enabled.includes(primary) ? [primary, ...enabled.filter(type => type !== primary)] : enabled;
+});
 
 function agentTargetEnabled(targetId: string): boolean {
   return Boolean(gateway.value && isRouteAgentTargetEnabled(gateway.value, targetId));
@@ -1233,7 +1319,7 @@ function closeAgentSettings(): void {
 
 function closeLocalAgentSettings(type: AgentAdapterType): void {
   const refresh = agentSettingsTarget.value === localAgentTargetKey(type)
-    && !addingAgent.value && localAgentTileStatus(type, true) === "failed";
+    && !addingAgent.value && connectorNeedsAction(localAgentTileStatus(type, true));
   closeAgentSettings();
   if (refresh) void runAgentTypeScan(type);
 }
@@ -1246,7 +1332,30 @@ function setAgentEnabled(targetId: string, enabled: boolean | null): void {
   queueRouteChange(current.id);
 }
 
-watch(() => [gateway.value?.id, agentDefs.value.map(provider => provider.renderer.key).join("\n")], scanAgentsOnEntry);
+watch(() => [gateway.value?.id, enabledLocalAgentTypes.value.join("\n"), agentDefs.value.map(provider => provider.renderer.key).join("\n")], scanAgentsOnEntry);
+
+const automaticRecoveryLanes = computed(() => {
+  const lanes = new Set<RecoveryLane>();
+  const target = gateway.value;
+  if (!target || target.enabled === false || !connectionViewActive.value) return lanes;
+  if (store.managerError) {
+    lanes.add("manager");
+    return lanes;
+  }
+  if (endpointCards.value.some(card => card.available && !isAdapterDisabled(target, card.type)
+    && gatewayTileStatus(adapterNeedsGatewayRuntime(card.type)) === "switch"
+    && canRefreshMessageConnection(messageObservation(target, card.type)))) lanes.add("messages");
+  for (const type of enabledLocalAgentTypes.value) {
+    const scan = agentScanFor(type);
+    if (scan?.auth?.required && scan.auth.loggedIn === false) continue;
+    if (agentScanner.retryable.value[type] || (scan?.installed && scan.endpoints?.length
+      && scan.endpoints.every(endpoint => endpoint.healthy === false))) lanes.add(`agent:${type}`);
+  }
+  if (agentDirectoryChecked.value && remoteAgentItems.value.some(agent => agent.enabled
+    && (!agent.instance?.connected || (!agent.agent && agent.diagnostics.length > 0)))) lanes.add("remoteAgents");
+  return lanes;
+});
+watch([automaticRecoveryLanes, connectionViewActive], ([lanes, active]) => connectorRecovery.update(lanes, active));
 
 watch(() => gateway.value?.configName, (name, previousName) => {
   configNameError.value = "";
@@ -1309,6 +1418,14 @@ watch(() => gateway.value?.id, () => {
     <v-alert v-if="!gateway" type="info" variant="tonal">暂无路由配置，请先新增或完成快速配置。</v-alert>
 
     <template v-if="gateway">
+      <v-alert v-if="store.managerError" :type="automaticRecovery.has('manager') ? 'info' : 'warning'" variant="tonal" class="mb-4" role="status">
+        {{ translateText(automaticRecovery.has("manager") ? "正在恢复连接" : "服务连接失败") }}
+        <template v-if="!automaticRecovery.has('manager')" #append>
+          <v-btn size="small" variant="tonal" :loading="store.diagnosticsLoading" @click="retryConnectorObservation('manager')">
+            {{ translateText("重新连接") }}
+          </v-btn>
+        </template>
+      </v-alert>
       <RoleBindingEditor v-if="!embedded" />
 
       <v-card class="app-card glass-card section-card connector-section">
@@ -1368,7 +1485,7 @@ watch(() => gateway.value?.id, () => {
             </v-card-text>
             <v-card-actions v-if="!endpointPreparing">
               <v-btn v-if="!addingEndpoint && !endpointSettingsOpen" variant="text" @click="openEndpointSettings(openEndpoint.type)">设置</v-btn>
-              <v-btn v-if="!addingEndpoint && messageTileStatus(openEndpoint.type) === 'failed'" variant="text"
+              <v-btn v-if="!addingEndpoint && connectorNeedsAction(messageTileStatus(openEndpoint.type))" variant="text"
                 :disabled="store.saving || changingEndpoint !== undefined" @click="setAdapterEnabled(openEndpoint.type, false)">停用</v-btn>
               <v-btn v-if="!addingEndpoint && !endpointSettingsOpen && canConnectOpenEndpoint"
                 variant="tonal" :disabled="store.saving" @click="connectEndpoint(openEndpoint.type)">连接</v-btn>
@@ -1725,7 +1842,7 @@ watch(() => gateway.value?.id, () => {
                 </v-card-text>
                 <v-card-actions>
                   <v-btn v-if="!addingAgent" variant="text" size="small" @click="removeAgent(agent.type)">移除此 Agent</v-btn>
-                  <v-btn v-if="!addingAgent && localAgentTileStatus(agent.type, agent.enabled) === 'failed'"
+                  <v-btn v-if="!addingAgent && connectorNeedsAction(localAgentTileStatus(agent.type, agent.enabled))"
                     variant="text" size="small" @click="setAgentEnabled(agent.id, false); closeAgentSettings()">停用</v-btn>
                   <span v-if="agentSetupError" role="alert" class="text-error text-body-2">{{ agentSetupError }}</span>
                   <v-spacer />
@@ -1773,7 +1890,7 @@ watch(() => gateway.value?.id, () => {
                 </v-card-text>
                 <v-card-actions>
                   <v-btn v-if="!addingAgent" variant="text" size="small" @click="removeRemoteAgent(target.id)">移除此 Agent</v-btn>
-                  <v-btn v-if="!addingAgent && remoteAgentTileStatus(target) === 'failed'"
+                  <v-btn v-if="!addingAgent && connectorNeedsAction(remoteAgentTileStatus(target))"
                     variant="text" size="small" @click="setAgentEnabled(target.id, false); closeAgentSettings()">停用</v-btn>
                   <span v-if="agentSetupError" role="alert" class="text-error text-body-2">{{ agentSetupError }}</span>
                   <v-spacer />

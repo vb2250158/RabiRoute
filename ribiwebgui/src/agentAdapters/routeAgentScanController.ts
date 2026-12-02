@@ -9,7 +9,10 @@ type Observation = {
   threadNames: string[]; copilotSessions: Array<{ name: string; cwd?: string; userNamed?: boolean }>;
   copilotBins: string[]; marvisAppIds: string[];
 };
-type ScanRequest = { routeId: string; owner: string; controller: AbortController };
+type ScanRequest = {
+  route: GatewayDefinition; provider: AgentAdapterCatalogEntry; options: AgentCardScanOptions;
+  controller: AbortController; done: Promise<void>; finish: () => void;
+};
 function emptyState(): AgentCardScanState {
   return { threadNames: [], cwdOptions: [], copilotSessions: [], copilotBins: [], marvisAppIds: [], agents: {}, loading: false };
 }
@@ -23,11 +26,13 @@ export function createRouteAgentScanController(input: Readonly<{
   const state = ref(emptyState());
   const loading = ref<Record<string, boolean>>({});
   const errors = ref<Record<string, string>>({});
+  const retryable = ref<Record<string, boolean>>({});
   const enteredOwners = new Set<string>();
   const pending = new Map<AgentAdapterType, ScanRequest>();
   const observations = new Map<AgentAdapterType, Observation>();
   let routeId: string | undefined;
   let disposed = false;
+  let active: ScanRequest | undefined;
 
   function rebuild(): void {
     const all = [...observations.values()];
@@ -45,71 +50,112 @@ export function createRouteAgentScanController(input: Readonly<{
   function synchronize(): void {
     const nextRouteId = input.route()?.id;
     if (nextRouteId !== routeId) {
-      for (const request of pending.values()) request.controller.abort();
+      for (const request of pending.values()) cancel(request);
       pending.clear(); observations.clear(); enteredOwners.clear();
-      loading.value = {}; errors.value = {}; routeId = nextRouteId;
+      loading.value = {}; errors.value = {}; retryable.value = {}; routeId = nextRouteId;
     }
     const owners = new Map(input.catalog().map(provider => [provider.type, provider.renderer.key]));
     for (const [type, request] of pending) {
-      if (owners.get(type) === request.owner) continue;
-      request.controller.abort(); pending.delete(type); delete loading.value[type];
-      enteredOwners.delete(request.owner);
+      if (owners.get(type) === request.provider.renderer.key) continue;
+      cancel(request); pending.delete(type); delete loading.value[type]; delete errors.value[type]; delete retryable.value[type];
+      enteredOwners.delete(request.provider.renderer.key);
     }
     for (const [type, observation] of observations) {
       if (owners.get(type) === observation.owner) continue;
-      observations.delete(type); delete errors.value[type]; enteredOwners.delete(observation.owner);
+      observations.delete(type); delete errors.value[type]; delete retryable.value[type]; enteredOwners.delete(observation.owner);
     }
     rebuild();
   }
 
   function isCurrent(type: AgentAdapterType, request: ScanRequest): boolean {
     return !disposed && !request.controller.signal.aborted && pending.get(type) === request
-      && input.route()?.id === request.routeId
-      && input.catalog().find(provider => provider.type === type)?.renderer.key === request.owner;
+      && input.route()?.id === request.route.id
+      && input.catalog().find(provider => provider.type === type)?.renderer.key === request.provider.renderer.key;
+  }
+
+  function cancel(request: ScanRequest): void {
+    if (active === request) active = undefined;
+    request.controller.abort();
+    request.finish();
+  }
+
+  // All providers share one Manager scan worker. Queue this page's work locally
+  // so the first render cannot exhaust the Manager's admission queue.
+  function advance(): void {
+    if (active || disposed) return;
+    const request = pending.values().next().value;
+    if (!request) return;
+    active = request;
+    void read(request);
   }
 
   async function scan(type: AgentAdapterType, options: AgentCardScanOptions = {}): Promise<void> {
     if (disposed) return;
     synchronize();
     const route = input.route(), provider = input.catalog().find(item => item.type === type);
-    if (!route || pending.has(type)) return;
+    if (!route) return;
+    const existing = pending.get(type);
+    if (existing) { advance(); return existing.done; }
     if (!provider) { errors.value[type] = "对应 Agent 插件未启用、未安装或加载失败，原配置与主控选择已保留。"; return; }
-    const request: ScanRequest = { routeId: route.id, owner: provider.renderer.key, controller: new AbortController() };
-    pending.set(type, request); loading.value[type] = true; errors.value[type] = ""; rebuild();
+    let finish = () => {};
+    const done = new Promise<void>(resolve => { finish = resolve; });
+    const request: ScanRequest = { route, provider, options, controller: new AbortController(), done, finish };
+    pending.set(type, request); loading.value[type] = true; rebuild(); advance();
+    return request.done;
+  }
+
+  async function read(request: ScanRequest): Promise<void> {
+    const { route, provider, options } = request;
+    const type = provider.type;
+    let temporaryFailure = false;
     try {
+      if (!isCurrent(type, request)) return;
       const params = provider.renderer.agentScanQuery?.(route, options) ?? new URLSearchParams();
-      const response = await (input.fetcher ?? fetch)(`/api/agent-adapters/scan/${encodeURIComponent(type)}${params.size ? `?${params}` : ""}`, { signal: request.controller.signal });
+      const response = await (input.fetcher ?? fetch)(`/api/agent-adapters/scan/${encodeURIComponent(type)}${params.size ? `?${params}` : ""}`, { signal: request.controller.signal })
+        .catch(error => { temporaryFailure = true; throw error; });
+      temporaryFailure = response.status === 408 || response.status === 429 || response.status >= 500;
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || `Agent 扫描失败（HTTP ${response.status}）`);
       const result = data.agents?.[type] as AgentScanResult | undefined;
       if (!result || result.type !== type) throw new Error("未取得此 Agent 的扫描结果，请恢复对应插件后刷新。");
       if (!isCurrent(type, request)) return;
+      errors.value[type] = "";
+      retryable.value[type] = false;
       const previous = observations.get(type)?.result;
       const sessions = options.append ? [...(previous?.sessions ?? []), ...(result.sessions ?? [])] : result.sessions;
       observations.set(type, {
-        owner: request.owner,
+        owner: provider.renderer.key,
         result: { ...result, ...(sessions ? { sessions: [...new Map(sessions.map(session => [session.id || `${session.name}:${session.projectPath || ""}:${session.updatedAt || ""}`, session])).values()] } : {}) },
         cwdOptions: data.cwdOptions ?? [], threadNames: data.threadNames ?? [], copilotSessions: data.copilotSessions ?? [],
         copilotBins: data.copilotBins ?? [], marvisAppIds: data.marvisAppIds ?? []
       });
     } catch (error) {
-      if (isCurrent(type, request)) errors.value[type] = userFacingError(error);
+      if (isCurrent(type, request)) {
+        errors.value[type] = userFacingError(error);
+        retryable.value[type] = temporaryFailure;
+      }
     } finally {
       if (pending.get(type) === request) { pending.delete(type); loading.value[type] = false; rebuild(); }
+      request.finish();
+      if (active === request) { active = undefined; advance(); }
     }
   }
 
-  async function scanAll(): Promise<void> {
+  async function scanAll(types?: readonly AgentAdapterType[]): Promise<void> {
     if (disposed) return;
     synchronize();
-    await Promise.allSettled(input.catalog().map(provider => scan(provider.type)));
+    const available = input.catalog().map(provider => provider.type);
+    await Promise.allSettled((types ?? available).filter(type => available.includes(type)).map(type => scan(type)));
   }
 
-  function enter(): void {
+  function enter(types?: readonly AgentAdapterType[]): void {
     if (disposed) return;
     synchronize();
     if (!input.route()) return;
-    for (const provider of input.catalog()) {
+    const providers = new Map(input.catalog().map(provider => [provider.type, provider]));
+    for (const type of types ?? providers.keys()) {
+      const provider = providers.get(type);
+      if (!provider) continue;
       if (enteredOwners.has(provider.renderer.key)) continue;
       enteredOwners.add(provider.renderer.key);
       void scan(provider.type);
@@ -118,9 +164,9 @@ export function createRouteAgentScanController(input: Readonly<{
 
   function dispose(): void {
     disposed = true;
-    for (const request of pending.values()) request.controller.abort();
-    pending.clear(); observations.clear(); enteredOwners.clear(); loading.value = {}; errors.value = {}; state.value = emptyState();
+    for (const request of pending.values()) cancel(request);
+    pending.clear(); observations.clear(); enteredOwners.clear(); loading.value = {}; errors.value = {}; retryable.value = {}; state.value = emptyState();
   }
 
-  return { state, loading, errors, scan, scanAll, enter, dispose };
+  return { state, loading, errors, retryable, scan, scanAll, enter, dispose };
 }

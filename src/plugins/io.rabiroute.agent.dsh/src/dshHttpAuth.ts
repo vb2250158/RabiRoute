@@ -354,7 +354,7 @@ async function authenticatedFetch(baseUrl: string, method: string, body: string,
       await response.body?.cancel();
       return authenticatedFetch(baseUrl, method, body, assertAuthorized, signal, false);
     }
-    throw new Error('DSH authentication required or expired. Reconnect DSH in the local RabiRoute WebGUI; this RPC was not replayed.');
+    throw new DshConnectionError('DSH authentication required or expired. Reconnect DSH in the local RabiRoute WebGUI; this RPC was not replayed.', 401);
   }
   return response;
 }

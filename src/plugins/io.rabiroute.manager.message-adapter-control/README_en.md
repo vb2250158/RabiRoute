@@ -2,7 +2,7 @@
 
 # io.rabiroute.manager.message-adapter-control
 
-In Role configuration under Message connectors, cards show “Initializing” while the host starts and health checks run. If login or a connection check fails, select “Reconnect” on the affected card to rerun the check or open the appropriate sign-in flow. The enable switch returns after recovery.
+In Role configuration under Message connectors, cards show “Initializing” while the host starts and health checks run. Temporary failures are retried in the background, and the enable switch returns after recovery. Cards that need setup or sign-in offer the appropriate connection action. A shared service outage shows one recovery notice.
 
 This built-in Manager plugin uses the original scan service and message-adapter probes through `host.manager.message-adapter-control@1`, and provides `manager.message-adapter-control@1`. Page and navigation entries remain plugin contributions.
 

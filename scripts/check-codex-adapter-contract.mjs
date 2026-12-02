@@ -66,7 +66,9 @@ assert.ok(sessionInitialization.indexOf("await params.save()") < sessionInitiali
 assert.match(sessionInitialization, /角色文件/);
 assert.match(sessionInitialization, /记忆与计划/);
 assert.match(sessionInitialization, /Desktop owner/);
-assert.match(routeConfig, /onMounted\(\(\) => \{\s*scanAgentsOnEntry\(\);/);
+assert.match(routeConfig, /onMounted\(\(\) => \{[\s\S]*?syncConnectionView\(\);\s*\}\);/);
+assert.match(routeConfig, /function syncConnectionView\(\): void \{[\s\S]*?scanAgentsOnEntry\(\);/);
+assert.match(routeConfig, /if \(connectionViewVisible\(\)\) agentScanner\.enter\(enabledLocalAgentTypes\.value\);/);
 assert.equal((routeConfig.match(/scanAgentsOnEntry\(\)/g) ?? []).length, 2,
   "Route settings enter the same scan owner once; card mounting must not start another scan.");
 assert.equal((codexCard.match(/runAgentScan\(\)/g) ?? []).length, 1,
@@ -80,7 +82,8 @@ assert.equal(packageJson.scripts["codex:shared"], undefined);
 assert.match(adapterSkill, /冻结用户可观察合同/);
 assert.match(adapterSkill, /一个 adapter 只能有一条真实消息执行路径/);
 assert.match(adapterSkill, /完整任务 ID 是任务身份/);
-assert.match(adapterSkill, /项目和会话扫描只允许在进入设置界面时自动执行一次/);
+assert.match(adapterSkill, /首次进入可见设置界面时自动检查已启用的 Agent/);
+assert.match(adapterSkill, /同一临时故障允许有限次后台只读复查/);
 assert.match(adapterSkill, /自动初始化会话/);
 assert.match(ownerFirstGate, /同一 session ID ≠ 同一 live task owner/);
 assert.match(ownerFirstGate, /RabiRoute event -> adapter -> transport -> exact session\/task owner -> turn -> observable result/);
