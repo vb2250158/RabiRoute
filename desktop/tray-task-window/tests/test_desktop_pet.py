@@ -534,7 +534,7 @@ class DesktopPetWindowTest(unittest.TestCase):
                 controller._idle_scheduler.note_activity.assert_called_once()
                 controller._idle_scheduler.state_requested.assert_called_once_with("attention")
                 controller._idle_scheduler.state_started.assert_called_once_with("attention")
-                play.assert_called_once_with(pack, animation)
+                play.assert_called_once_with(pack, animation, click_feedback=True)
                 self.assertEqual(controller._requested_state, "attention")
                 self.assertIsNone(controller._animation_task)
             finally:

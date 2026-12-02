@@ -303,16 +303,20 @@ class PetPlaybackTest(unittest.TestCase):
         self.finish_reaction()
         self.assertEqual(self.window.active_state, "idle")
 
-    def test_click_squashes_both_frames_of_the_reaction_crossfade(self):
+    def test_click_squashes_the_incoming_action_while_both_layers_crossfade(self):
         origin = self.window.geometry()
         QTest.mouseClick(self.window, Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
         self.assertEqual(self.window.active_state, "attention")
         self.assertFalse(self.window._previous_frame.isHidden())
         animation = self.window._squash_animation
-        self.assertTrue(animation.state() == animation.State.Running)
+        self.assertEqual(animation.state(), animation.State.Running)
+        self.assertEqual(animation.duration(), 220)
+        self.assertEqual(self.window._transition.duration(), 180)
+        self.assertAlmostEqual(self.window._transition.easingCurve().valueForProgress(.5), .8024, places=3)
+        self.assertTrue(self.window._png_timer.isActive())
         animation.setCurrentTime(99)
         self.assertAlmostEqual(self.window._label.squash_scale, .55)
-        self.assertAlmostEqual(self.window._previous_frame.squash_scale, .55)
+        self.assertEqual(self.window._previous_frame.squash_scale, 1)
         self.assertEqual(self.window.geometry(), origin)
         animation.setCurrentTime(170)
         self.assertGreater(self.window._label.squash_scale, 1)
@@ -327,6 +331,27 @@ class PetPlaybackTest(unittest.TestCase):
         self.assertEqual(animation.state(), animation.State.Stopped)
         self.assertEqual(self.window._label.squash_scale, 1)
         self.assertEqual(self.window._previous_frame.squash_scale, 1)
+
+    def test_click_waits_for_uncached_reaction_before_starting_squash(self):
+        tasks = []
+
+        def submit(_operation, completed, **_):
+            task = object()
+            tasks.append((task, completed))
+            return task
+
+        animation = self.controller._animation_cache.pop("attention")
+        with patch("rabiroute_tray.desktop_pet_controller.start_qt_task", side_effect=submit):
+            QTest.mouseClick(self.window, Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
+        self.assertEqual(self.window.active_state, "idle")
+        motion = self.window._squash_animation
+        self.assertEqual(motion.state(), motion.State.Stopped)
+        task, completed = tasks[0]
+        completed(task, self.controller._load_frames(
+            self.pack, "attention", self.window._target_size(self.pack), cached=animation))
+        self.assertEqual(self.window.active_state, "attention")
+        self.assertEqual(motion.state(), motion.State.Running)
+        self.assertIsNone(self.controller._pending_click_animation)
 
     def test_blocked_idle_request_rearms_after_menu_closes(self):
         scheduler = self.controller._idle_scheduler

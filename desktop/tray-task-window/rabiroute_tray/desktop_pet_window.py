@@ -4,7 +4,7 @@ import math
 from collections import OrderedDict
 import time
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, QVariantAnimation, Signal, qInfo
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, QSize, Qt, QTimer, QVariantAnimation, Signal, qInfo
 from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QWidget
 
@@ -19,6 +19,9 @@ from .desktop_pet_bubble import (
 )
 
 _PREPARED_FRAME_BUDGET = 128 * 1024 * 1024
+_CLICK_SQUASH_DURATION_MS = 220
+_CLICK_SQUASH_DEPTH = .55
+_CLICK_CROSSFADE_DURATION_MS = 180
 PreparedFrameKey = tuple[str, FrameSource, int, int]
 
 
@@ -119,9 +122,10 @@ class DesktopPetWindow(QWidget):
         self._previous_frame.setGraphicsEffect(self._previous_opacity)
         self._previous_frame.hide()
         self._transition = QVariantAnimation(self)
-        self._transition.setDuration(120)
         self._transition.valueChanged.connect(self._blend_frames)
         self._transition.finished.connect(self._finish_transition)
+        self._click_crossfade_easing = QEasingCurve(QEasingCurve.Type.BezierSpline)
+        self._click_crossfade_easing.addCubicBezierSegment(QPointF(.25, .1), QPointF(.25, 1), QPointF(1, 1))
         self._travel_halo = _TravelHalo(self)
         self._travel_timer = QTimer(self)
         self._travel_timer.setSingleShot(True)
@@ -156,7 +160,7 @@ class DesktopPetWindow(QWidget):
         self._airborne_angle = 0.0
         self._squash_depth = 1.0
         self._squash_animation = QVariantAnimation(self)
-        self._squash_animation.setDuration(220)
+        self._squash_animation.setDuration(_CLICK_SQUASH_DURATION_MS)
         self._squash_animation.setStartValue(0.0)
         self._squash_animation.setEndValue(1.0)
         self._squash_animation.valueChanged.connect(self._display_squash)
@@ -435,7 +439,7 @@ class DesktopPetWindow(QWidget):
     def _is_buffering(self, pack: DesktopPetPack, state: DesktopPetState, target: QSize) -> bool:
         return self._buffer_target == target and self._active_pack is pack and self._active_animation.state is state
 
-    def play(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation) -> bool:
+    def play(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation, *, click_feedback: bool = False) -> bool:
         # Decode the complete incoming action before touching the current playback.
         if not self.prepare_animation(pack, animation):
             return False
@@ -449,7 +453,7 @@ class DesktopPetWindow(QWidget):
                  and animation.state.name not in _DIRECT_MOTION_STATES)
         target = self._target_size(pack)
         self._set_animation(pack, animation, target)
-        self._play_png_sequence(animation, target, start_clock=not blend)
+        self._play_png_sequence(animation, target, start_clock=not blend or click_feedback)
         if blend:
             self._previous_frame.setGeometry(self.rect())
             self._previous_frame.set_frame(previous, mirrored=previous_mirrored)
@@ -457,9 +461,13 @@ class DesktopPetWindow(QWidget):
             self._travel_opacity.setOpacity(0)
             self._previous_frame.show()
             self._previous_frame.raise_()
+            self._transition.setDuration(_CLICK_CROSSFADE_DURATION_MS if click_feedback else 120)
+            self._transition.setEasingCurve(self._click_crossfade_easing if click_feedback else QEasingCurve.Type.Linear)
             self._transition.setStartValue(0.0)
             self._transition.setEndValue(1.0)
             self._transition.start()
+        if click_feedback:
+            self.play_click_feedback()
         return True
 
     def _set_animation(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation, target: QSize) -> None:
@@ -487,7 +495,7 @@ class DesktopPetWindow(QWidget):
         self._previous_frame.hide()
         self._previous_frame.clear()
         self._travel_opacity.setOpacity(1)
-        if resume_playback and was_blending and self._active_animation:
+        if resume_playback and was_blending and self._active_animation and not self._png_timer.isActive():
             self._png_timer.start(self._frame_interval(self._active_animation.state.fps))
 
     def prepare_animation(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation,
@@ -1075,11 +1083,9 @@ class DesktopPetWindow(QWidget):
         self._set_squash_scale(scale)
 
     def _set_squash_scale(self, scale: float) -> None:
-        # Transform both layers so an action crossfade keeps a single silhouette.
-        for label in (self._label, self._previous_frame):
-            if label.squash_scale != scale:
-                label.squash_scale = scale
-                label.update()
+        if self._label.squash_scale != scale:
+            self._label.squash_scale = scale
+            self._label.update()
 
     def _reset_squash(self) -> None:
         self._squash_animation.stop()
@@ -1094,10 +1100,9 @@ class DesktopPetWindow(QWidget):
         intensity = min(1.0, max(0.0, (speed - 300) / 1200))
         self._start_squash(min(.8, 1 - intensity * .45))
 
-    def _activate_click(self) -> None:
-        self.clicked.emit()
+    def play_click_feedback(self) -> None:
         if self.isVisible() and self._png_frames:
-            self._start_squash(.55)
+            self._start_squash(_CLICK_SQUASH_DEPTH)
 
     def resizeEvent(self, event) -> None:
         self._label.setGeometry(self.rect())
@@ -1163,7 +1168,7 @@ class DesktopPetWindow(QWidget):
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             if self._locked and not self.pointer_engaged and not self._double_click_release:
-                self._activate_click()
+                self.clicked.emit()
             self._finish_drag()
             self._double_click_release = False
             event.accept()
@@ -1334,7 +1339,7 @@ class DesktopPetWindow(QWidget):
                 self.placement_changed.emit(placement)
             self.drag_finished.emit()
         elif not self._double_click_release:
-            self._activate_click()
+            self.clicked.emit()
 
 
     def _advance_flight(self) -> None:

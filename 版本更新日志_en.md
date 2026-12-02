@@ -39,7 +39,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The persona plugin io.rabiroute.manager.persona 0.1.86 renders Markdown headings, lists, and code when you expand Injected instructions under Message history → Agent sessions.
 
-- Desktop pets squash toward the bottom of their frame and spring back on click while their usual click animation plays.
+- Desktop pets squash toward the bottom of the frame and spring back from the first frame of the click action as it crossfades from idle.
 
 - Persona plugin io.rabiroute.manager.persona 0.1.84 prioritizes running Agent sessions and their projects, with newest activity first within each priority. The sorting controls were removed.
 - RabiRoute development now defaults to adopting features, fixes, and UI changes in the local installation. Choose the adoption path up front and verify the active version and changed behavior before closing the task.

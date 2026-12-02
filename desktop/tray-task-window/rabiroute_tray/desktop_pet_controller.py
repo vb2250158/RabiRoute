@@ -159,6 +159,7 @@ class DesktopPetController(QObject):
         self._preloading_state = ""
         self._preloading_source: tuple[DesktopPetPack, FrameSource] | None = None
         self._requested_state = "idle"
+        self._pending_click_animation: tuple[DesktopPetPack, str] | None = None
         self._auto_rest_active = False
         self._animation_retry_delay = 1500
         self._animation_retry_timer = QTimer(self)
@@ -238,6 +239,7 @@ class DesktopPetController(QObject):
     def hide(self) -> None:
         self._reaction_timer.stop()
         self._transient_state = ""
+        self._pending_click_animation = None
         self._companion.pause()
         self._hidden_for_fullscreen = False
         self._idle_scheduler.set_active(False)
@@ -293,9 +295,17 @@ class DesktopPetController(QObject):
         self.window.set_persona_name(self.persona_name)
         self._apply_binding(binding)
 
+    def _take_click_feedback(self, pack: DesktopPetPack, state: str) -> bool:
+        pending_click = self._pending_click_animation
+        if pending_click is None or pending_click[0] is not pack or pending_click[1] != state:
+            return False
+        self._pending_click_animation = None
+        return True
+
     def _play_animation(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation) -> bool:
         first_frame = not self.window.active_state
-        if self.window.play(pack, animation) is False:
+        click_feedback = self._take_click_feedback(pack, animation.state.name)
+        if self.window.play(pack, animation, click_feedback=click_feedback) is False:
             return False
         if first_frame:
             self._restore_animation_placement()
@@ -314,6 +324,9 @@ class DesktopPetController(QObject):
             return
         self._animation_retry_timer.stop()
         state_name = state_name or "idle"
+        pending_click = self._pending_click_animation
+        if pending_click is not None and (pending_click[0] is not self._pack or pending_click[1] != state_name):
+            self._pending_click_animation = None
         if self._auto_rest_active and state_name != self._sleep_state():
             self._auto_rest_active = False
         if (not restart and self.window.is_playing(self._pack, state_name)
@@ -368,6 +381,8 @@ class DesktopPetController(QObject):
                     return
                 if offset == 0 and not self.window.active_state:
                     self.window.start_buffered_animation(requested_pack, state, frames)
+                    if self._take_click_feedback(requested_pack, requested):
+                        self.window.play_click_feedback()
                     self._restore_animation_placement()
                 else:
                     self.window.append_buffered_frames(requested_pack, state, offset, frames)
@@ -440,6 +455,7 @@ class DesktopPetController(QObject):
     def _animation_unavailable(self) -> None:
         self._reaction_timer.stop()
         self._transient_state = ""
+        self._pending_click_animation = None
         scene = self._companion_state()
         if scene and self.visible:
             self._requested_state = scene
@@ -738,6 +754,7 @@ class DesktopPetController(QObject):
             self._manual_pause_until = time.monotonic() + 30
             self._idle_scheduler.note_activity()
             if self._sleeping():
+                self.window.play_click_feedback()
                 self._resume_context()
                 return
             group = self._companion_animation_set()
@@ -751,6 +768,8 @@ class DesktopPetController(QObject):
                 fresh = [state for state in choices if state != self._last_click_state]
                 state = self._random.choice(fresh or list(choices)) if self._last_click_state else choices[0]
                 self._last_click_state = state
+                if self._pack is not None and state in self._pack.states:
+                    self._pending_click_animation = (self._pack, state)
             else:
                 state = group.idle_state
             self._request_reaction(state, restart=True)
@@ -887,6 +906,7 @@ class DesktopPetController(QObject):
 
         if not binding.enabled or not binding.pack_id:
             self._hidden_for_fullscreen = False
+            self._pending_click_animation = None
             if self.visible:
                 self.window.cancel_travel()
                 self._idle_scheduler.set_active(False)
@@ -1116,6 +1136,7 @@ class DesktopPetController(QObject):
         fullscreen = self._hide_on_fullscreen and is_foreground_fullscreen(int(self.window.winId()))
         if fullscreen and self.visible:
             self._hidden_for_fullscreen = True
+            self._pending_click_animation = None
             self._idle_scheduler.set_active(False)
             self.window.cancel_travel()
             self.window.hide_bubble()
