@@ -20,6 +20,7 @@ import {
 import { createRabiLinkHomeLoader, type RabiLinkHomeState } from "../../../../../ribiwebgui/src/rabiLinkHomeState";
 import DeviceControlHistory from "../../../io.rabiroute.manager.persona/web/components/PersonaDeviceControlHistory.vue";
 import ComputerControlPage from "../computer/ComputerControlPage.vue";
+import DeviceInstructionCatalog from "../computer/DeviceInstructionCatalog.vue";
 import { phoneDeepLink } from "../computer/phoneDevice";
 import LanAgentsPage from "../../../../../ribiwebgui/src/pages/LanAgentsPage.vue";
 import RabiLinkSettings from "../components/RabiLinkSettings.vue";
@@ -30,7 +31,7 @@ const store = useGatewayStore();
 const { t } = useI18n();
 const deviceLink = computed(() => route.path === "/device-link");
 const tab = computed(() => deviceLink.value
-  ? (route.query.tab === "history" ? "history" : "computer")
+  ? (route.query.tab === "history" || route.query.tab === "instructions" ? route.query.tab : "computer")
   : rabiLinkTab(route.query.tab));
 const deviceDirectoryActive = computed(() => tab.value === "home" || tab.value === "computer");
 const ready = ref(false);
@@ -178,6 +179,7 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
         <template v-if="deviceLink">
           <v-tab value="computer">{{ t('设备列表') }}</v-tab>
           <v-tab value="history">{{ t('操控记录') }}</v-tab>
+          <v-tab value="instructions">{{ t('操控指令列表') }}</v-tab>
         </template>
         <template v-else>
           <v-tab value="home">主页</v-tab>
@@ -295,6 +297,7 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
       :hosts="hosts" :phones="phones" :phones-loading="home.phase === 'loading' || !ready"
       :phones-error="home.phase === 'error' ? home.error : ''" :phone-id="selectedPhoneId" @refresh="refreshHome" />
     <DeviceControlHistory v-if="tab === 'history'" :version="0" />
+    <DeviceInstructionCatalog v-if="tab === 'instructions'" />
     <RabiLinkSettings v-if="!deviceLink" v-show="tab === 'config'" :ready="ready" :active="tab === 'config'" @saving="onSaving" />
   </div>
 </template>

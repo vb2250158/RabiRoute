@@ -17,6 +17,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.136 - 2026-12-02
+
+- io.rabiroute.manager.core 0.1.61 adds the Control action list. Persona 0.1.90 saves, runs, and stops groups that combine foreground and background input, OCR, template matching, and scripts. Diagnostics 0.1.16 queries control history by group and action type. Windows executor 0.4.24 adds group replay and records input timestamps.
+
 ## 0.15.135 - 2026-12-02
 
 - Agent deliveries use a common message header and fill the local sender session title, ID and workspace from the existing connection.

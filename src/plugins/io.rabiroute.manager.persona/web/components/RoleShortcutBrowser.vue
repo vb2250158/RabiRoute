@@ -1,28 +1,52 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref } from "vue";
 import { usePersonaService } from "../persona/personaServiceClient";
+import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
+import ShortcutStepEditor from './ShortcutStepEditor.vue';
 
 const { fetch } = usePersonaService();
 
-type Labels = { game?: string; app?: string; devices?: string[]; tags?: string[] };
+type Labels = { game?: string; app?: string; devices?: string[]; tags?: string[]; folder?: string[] };
 type Shortcut = Labels & {
-  id: string; title: string; description?: string; steps: string[]; successCondition: string; revision: string;
+  id: string; title: string; description?: string; steps?: string[]; successCondition: string; revision: string;
+  executable?: { steps: { id: string; kind: string; action?: string; label?: string; when?: unknown }[]; completeWhen: unknown };
+  resources?: { name: string; digest: string; bytes: number }[];
 };
 type Catalog = { total: number; items: Shortcut[]; warnings: { id: string; code: string }[] };
+type Target = { key: string; name: string; online: boolean; target: Record<string, unknown> };
+type Run = { executionId: string; state: string; startedAt: number; completionConfirmed?: boolean; error?: string;
+  steps: { id: string; label?: string; action: string; state: string; startedAt: number; error?: string }[] };
 const props = defineProps<{ roleId: string; english: boolean }>();
 const message = (zh: string, en: string) => props.english ? en : zh;
 const query = ref(""), catalog = ref<Catalog>();
 const loading = ref(false), unavailable = ref(false), saveError = ref("");
-const editing = ref<Shortcut>(), saving = ref(false), draft = ref({ game: "", app: "", devices: [] as string[], tags: [] as string[] });
+const editing = ref<Shortcut>(), saving = ref(false), draft = ref({ id: "", title: "", description: "", successCondition: "", game: "", app: "",
+  devices: [] as string[], tags: [] as string[], folder: "", program: "" });
+const runItem = ref<Shortcut>(), targets = ref<Target[]>([]), selectedTarget = ref<string>(), running = ref(false), runError = ref("");
+const execution = ref<Run>(), attempt = ref<{ id: string; item: Shortcut }>();
+const recentRuns = ref<Run[]>([]);
+const runLifetime = new AbortController();
+const resourceFiles = ref<File[]>([]);
+const catalogue = ref<string>();
 let listRequest: AbortController | undefined, saveRequest: AbortController | undefined;
 const path = () => `/api/roles/${encodeURIComponent(props.roleId)}/shortcuts`;
 const filtered = computed(() => {
   const terms = (query.value ?? "").toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   return (catalog.value?.items ?? []).filter(item => {
-    const text = [item.title, item.description, item.game, item.app, ...item.devices ?? [], ...item.tags ?? []].join(" ").toLocaleLowerCase();
-    return terms.every(term => text.includes(term));
+    const text = [item.title, item.description, item.game, item.app, ...item.folder ?? [], ...item.devices ?? [], ...item.tags ?? []].join(" ").toLocaleLowerCase();
+    return (!catalogue.value || item.folder?.join(" / ") === catalogue.value) && terms.every(term => text.includes(term));
   });
 });
+const folders = computed(() => [...new Set(catalog.value?.items.flatMap(item => item.folder?.length ? [item.folder.join(" / ")] : []) ?? [])]);
+const runLabel = (state: string) => ({ running: message("执行中", "Running"), succeeded: message("成功", "Succeeded"), failed: message("失败", "Failed"),
+  cancelled: message("已取消", "Cancelled"), skipped: message("已跳过", "Skipped"), uncertain: message("结果待确认", "Result unconfirmed") })[state] ?? state;
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(url, init);
+  const body = await response.json();
+  if (!response.ok || body.code !== 0) throw Error([body.message, body.errorCode, body.repair].filter(Boolean).join(" · ") || `HTTP ${response.status}`);
+  return body.data;
+}
 
 async function refresh() {
   listRequest?.abort();
@@ -37,54 +61,138 @@ async function refresh() {
   } catch { if (!request.signal.aborted) unavailable.value = true; }
   finally { if (!request.signal.aborted) loading.value = false; }
 }
-function edit(item: Shortcut) {
+function edit(item: Shortcut = { id: "", revision: "new", title: "", successCondition: "" }) {
   editing.value = item;
-  draft.value = { game: item.game ?? "", app: item.app ?? "", devices: [...item.devices ?? []], tags: [...item.tags ?? []] };
+  resourceFiles.value = [];
+  draft.value = { id: item.id, title: item.title, description: item.description ?? "", successCondition: item.successCondition,
+    game: item.game ?? "", app: item.app ?? "", devices: [...item.devices ?? []], tags: [...item.tags ?? []], folder: item.folder?.join(" / ") ?? "",
+    program: item.executable ? JSON.stringify(item.executable, null, 2) : item.revision === "new" ? JSON.stringify({
+      steps: [{ id: "observe", kind: "device", action: "screen.capture", parameters: {} }],
+      completeWhen: { step: "observe", path: "/mimeType", equals: "image/png" }
+    }, null, 2) : "" };
   saveError.value = "";
 }
-async function saveLabels() {
+async function saveShortcut() {
   if (!editing.value || saving.value) return;
-  const { id, revision, title, description, steps, successCondition } = editing.value;
-  const game = draft.value.game.trim(), app = draft.value.app.trim();
+  const { revision, steps } = editing.value;
+  const id = draft.value.id.trim();
+  const { title, description, successCondition, game, app, folder, program } = draft.value;
   const normalize = (values: string[]) => [...new Set(values.map(value => value.trim()).filter(Boolean))];
   const request = saveRequest = new AbortController();
   saving.value = true;
   saveError.value = "";
   try {
+    const attachments = await Promise.all(resourceFiles.value.map(async file => {
+      if (file.size > 2 * 1024 ** 2) throw Error(message("附件超过 2 MiB。", "An attachment exceeds 2 MiB."));
+      if (!file.name.toLowerCase().endsWith(".png")) return { name: file.name, content: await file.text() };
+      const data = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      for (let offset = 0; offset < data.length; offset += 16_384) binary += String.fromCharCode(...data.subarray(offset, offset + 16_384));
+      return { name: file.name, content: btoa(binary) };
+    }));
     const response = await fetch(`${path()}/${encodeURIComponent(id)}`, {
       method: "PUT", headers: { "Content-Type": "application/json" }, signal: request.signal,
       body: JSON.stringify({ expectedRevision: revision, definition: {
-        title, description, game: game || undefined, app: app || undefined, devices: normalize(draft.value.devices),
-        tags: normalize(draft.value.tags), steps, successCondition
-      } })
+        title, description: description.trim() || undefined, game: game.trim() || undefined, app: app.trim() || undefined, devices: normalize(draft.value.devices),
+        folder: folder.split("/").map(value => value.trim()).filter(Boolean), tags: normalize(draft.value.tags), steps, successCondition,
+        executable: program.trim() ? JSON.parse(program) : undefined
+      }, attachments })
     });
     const result = await response.json();
     if (!response.ok || result.code !== 0) {
       saveError.value = response.status === 412
         ? message("动作已更新，请重新打开标签编辑。", "This shortcut changed. Reopen the label editor.")
-        : message("保存失败，请刷新后重试。", "Save failed. Refresh and try again.");
+        : result.message || result.repair || message("保存失败，请刷新后重试。", "Save failed. Refresh and try again.");
       if (response.status === 412) void refresh();
       return;
     }
-    if (catalog.value) catalog.value.items = catalog.value.items.map(item => item.id === id ? result.data : item);
     editing.value = undefined;
-  } catch { if (!request.signal.aborted) saveError.value = message("保存结果未知，请刷新列表确认。", "Save outcome unknown. Refresh to verify."); }
+    await refresh();
+  } catch (reason) {
+    if (!request.signal.aborted) saveError.value = reason instanceof SyntaxError ? message("步骤 JSON 格式有误。", "Step JSON is invalid.")
+      : message("保存结果未知，请刷新列表确认。", "Save outcome unknown. Refresh to verify.");
+  }
   finally { if (!request.signal.aborted) saving.value = false; }
 }
+
+const itemRuns = (item: Shortcut) => `${path()}/${encodeURIComponent(item.id)}/runs`;
+
+async function prepareRun(item: Shortcut) {
+  if (running.value) return;
+  runItem.value = item;
+  attempt.value = undefined;
+  execution.value = undefined;
+  selectedTarget.value = undefined;
+  runError.value = "";
+  recentRuns.value = [];
+  void request<{ items: Run[] }>(itemRuns(item), { signal: runLifetime.signal }).then(result => {
+    if (runItem.value?.id === item.id) recentRuns.value = result.items;
+  }).catch(() => {});
+  try {
+    const response = await request<{ targets: Omit<Target, "key">[] }>("/api/device-control/targets", { signal: runLifetime.signal });
+    if (runItem.value?.id !== item.id) return;
+    targets.value = response.targets.filter(target => target.online).map(target => ({ ...target, key: JSON.stringify(target.target) }));
+    const named = targets.value.filter(target => item.devices?.includes(target.name));
+    const available = named.length ? named : targets.value;
+    if (available.length === 1) { selectedTarget.value = available[0].key; await startRun(); }
+  } catch (reason) {
+    if (!runLifetime.signal.aborted) runError.value = reason instanceof Error ? reason.message : String(reason);
+  }
+}
+
+async function readRun(current = attempt.value) {
+  if (!current) return;
+  const result = await request<Run>(`${itemRuns(current.item)}/${current.id}`, { signal: runLifetime.signal });
+  if (attempt.value?.id === current.id) execution.value = result;
+}
+
+async function startRun() {
+  const item = runItem.value, target = targets.value.find(value => value.key === selectedTarget.value);
+  if (!item || !target || running.value || attempt.value) return;
+  const id = browserUuid();
+  attempt.value = { id, item };
+  running.value = true;
+  runError.value = "";
+  try {
+    execution.value = await request<Run>(itemRuns(item), { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target: target.target, executionId: id, revision: item.revision, webSessionToken: browserUuid() }), signal: runLifetime.signal });
+  } catch (reason) {
+    if (!runLifetime.signal.aborted) {
+      runError.value = reason instanceof Error ? reason.message : String(reason);
+      await readRun().catch(() => {});
+    }
+  } finally { running.value = false; }
+}
+
+async function stopRun() {
+  if (!attempt.value) return;
+  try {
+    await request(`${itemRuns(attempt.value.item)}/${attempt.value.id}/stop`, { method: "POST", signal: runLifetime.signal });
+    await readRun();
+  } catch (reason) { runError.value = reason instanceof Error ? reason.message : String(reason); }
+}
+
+async function refreshRun() {
+  try { await readRun(); runError.value = ""; }
+  catch (reason) { runError.value = reason instanceof Error ? reason.message : String(reason); }
+}
 onMounted(() => void refresh());
-onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); });
+onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.abort(); });
 </script>
 
 <template>
   <v-card>
-      <v-card-title>{{ message("快捷操作", "Shortcuts") }}<span v-if="catalog" class="ms-2">{{ catalog.total }}</span></v-card-title>
+      <v-card-title class="d-flex align-center ga-2">{{ message("快捷操作", "Shortcuts") }}<span v-if="catalog">{{ catalog.total }}</span>
+        <v-spacer /><v-btn color="primary" prepend-icon="mdi-plus" variant="tonal" @click="edit()">{{ message("新建快捷操作", "New shortcut") }}</v-btn>
+      </v-card-title>
       <v-progress-linear v-if="loading" indeterminate color="primary" />
       <v-card-text>
         <v-alert v-if="unavailable" type="warning" variant="tonal" class="mb-3">{{ message("快捷操作暂时无法读取。", "Shortcuts are temporarily unavailable.") }}</v-alert>
         <v-alert v-if="catalog?.warnings.length" type="warning" variant="tonal" class="mb-3">
           {{ message("部分动作无法读取", "Some shortcuts could not be read") }}（{{ catalog.warnings.length }}）
         </v-alert>
-        <v-text-field v-if="catalog?.total" v-model="query" :label="message('搜索游戏、应用、设备和标签', 'Search games, apps, devices and tags')"
+        <v-autocomplete v-if="folders.length" v-model="catalogue" :items="folders" clearable density="compact" variant="outlined" :label="message('分类文件夹', 'Folder')" />
+        <v-text-field v-if="catalog?.total" v-model="query" :label="message('搜索快捷操作', 'Search shortcuts')"
           prepend-inner-icon="mdi-magnify" density="compact" variant="outlined" hide-details clearable class="mb-4" />
         <p v-if="catalog && !catalog.total">{{ message("这个角色还没有保存快捷操作。", "This role has no saved shortcuts yet.") }}</p>
         <p v-else-if="catalog && !filtered.length">{{ message("没有匹配的快捷操作。", "No matching shortcuts.") }}</p>
@@ -99,9 +207,11 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); });
                 <v-chip v-for="device in item.devices" :key="device" size="small" prepend-icon="mdi-devices">{{ device }}</v-chip>
                 <v-chip v-for="tag in item.tags" :key="tag" size="small" prepend-icon="mdi-tag-outline">{{ tag }}</v-chip>
               </div>
-              <ol class="ps-5 mb-3"><li v-for="(step, index) in item.steps" :key="index">{{ step }}</li></ol>
+              <ol v-if="item.executable" class="ps-5 mb-3"><li v-for="step in item.executable.steps" :key="step.id">{{ step.label || step.action || step.kind }}</li></ol>
+              <ol v-else class="ps-5 mb-3"><li v-for="(step, index) in item.steps" :key="index">{{ step }}</li></ol>
               <p><strong>{{ message("完成条件", "Success condition") }}</strong> {{ item.successCondition }}</p>
-              <v-btn variant="text" size="small" prepend-icon="mdi-tag-edit-outline" @click="edit(item)">{{ message("编辑标签", "Edit labels") }}</v-btn>
+              <v-btn v-if="item.executable" color="primary" variant="tonal" prepend-icon="mdi-play" :disabled="running" @click="prepareRun(item)">{{ message("执行", "Run") }}</v-btn>
+              <v-btn variant="text" size="small" prepend-icon="mdi-pencil-outline" @click="edit(item)">{{ message("编辑", "Edit") }}</v-btn>
             </v-expansion-panel-text>
           </v-expansion-panel>
         </v-expansion-panels>
@@ -110,10 +220,20 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); });
         <v-btn :disabled="loading" @click="refresh">{{ message("刷新", "Refresh") }}</v-btn>
       </v-card-actions>
   </v-card>
-  <v-dialog :model-value="!!editing" :persistent="saving" max-width="520" @update:model-value="value => { if (!value) editing = undefined }">
+  <v-dialog :model-value="!!editing" :persistent="saving" max-width="760" scrollable @update:model-value="value => { if (!value) editing = undefined }">
     <v-card>
-      <v-card-title>{{ message("编辑标签", "Edit labels") }}</v-card-title>
+      <v-card-title>{{ message("编辑快捷操作", "Edit shortcut") }}</v-card-title>
       <v-card-text>
+        <v-text-field v-model="draft.id" :readonly="editing?.revision !== 'new'" :label="message('指令 ID', 'Shortcut ID')" maxlength="64" />
+        <v-text-field v-model="draft.title" :label="message('名称', 'Name')" maxlength="120" />
+        <v-text-field v-model="draft.description" :label="message('说明', 'Description')" maxlength="1000" />
+        <v-text-field v-model="draft.folder" :label="message('分类文件夹', 'Folder')" />
+        <ShortcutStepEditor v-model="draft.program" :english="english" :attachments="[...editing?.resources?.map(item => item.name) ?? [], ...resourceFiles.map(file => file.name)]" />
+        <ul v-if="editing?.resources?.length" class="ps-5 mb-3">
+          <li v-for="asset in editing.resources" :key="asset.name"><code>{{ asset.name }}</code> · {{ asset.digest.slice(0, 12) }}</li>
+        </ul>
+        <v-file-input v-model="resourceFiles" multiple accept=".js,.png" :label="message('脚本与模板图片', 'Scripts and template images')" />
+        <v-text-field v-model="draft.successCondition" :label="message('完成条件说明', 'Success condition description')" maxlength="600" />
         <v-text-field v-model="draft.game" :label="message('游戏', 'Game')" maxlength="100" />
         <v-text-field v-model="draft.app" :label="message('应用', 'App')" maxlength="100" />
         <v-combobox v-model="draft.devices" :label="message('设备', 'Devices')" multiple chips closable-chips />
@@ -122,7 +242,40 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); });
       </v-card-text>
       <v-card-actions>
         <v-spacer /><v-btn :disabled="saving" @click="editing = undefined">{{ message("取消", "Cancel") }}</v-btn>
-        <v-btn color="primary" :loading="saving" @click="saveLabels">{{ message("保存", "Save") }}</v-btn>
+        <v-btn color="primary" :loading="saving" @click="saveShortcut">{{ message("保存", "Save") }}</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+  <v-dialog :model-value="!!runItem" :persistent="running" max-width="680" scrollable @update:model-value="value => { if (!value) runItem = undefined }">
+    <v-card v-if="runItem">
+      <v-card-title>{{ runItem.title }}</v-card-title>
+      <v-card-text>
+        <v-autocomplete v-if="!attempt" v-model="selectedTarget" :items="targets" item-title="name" item-value="key" :label="message('选择设备', 'Choose device')" />
+        <v-progress-linear v-if="running" indeterminate />
+        <v-alert v-if="runError || execution?.error" type="warning" variant="tonal" class="my-3">{{ runError || execution?.error }}</v-alert>
+        <div v-if="execution" aria-live="polite">
+          <strong>{{ runLabel(execution.state) }}</strong>
+          <ol class="ps-5 mt-2">
+            <li v-for="step in execution.steps" :key="step.id">
+              {{ ((step.startedAt - execution.startedAt) / 1000).toFixed(3) }}s · {{ step.label || step.action }} · {{ runLabel(step.state) }}
+              <span v-if="step.error"> · {{ step.error }}</span>
+            </li>
+          </ol>
+        </div>
+        <p v-if="attempt" class="text-caption mt-3">{{ message('执行编号', 'Execution ID') }} {{ attempt.id }}</p>
+        <details v-if="recentRuns.length" class="mt-3">
+          <summary>{{ message('最近结果', 'Recent runs') }}</summary>
+          <ol class="ps-5"><li v-for="run in recentRuns" :key="run.executionId">
+            <v-btn variant="text" size="small" @click="execution = run">{{ new Date(run.startedAt).toLocaleString() }} · {{ runLabel(run.state) }}</v-btn>
+          </li></ol>
+        </details>
+      </v-card-text>
+      <v-card-actions>
+        <v-spacer />
+        <v-btn v-if="!attempt" color="primary" :disabled="!selectedTarget" @click="startRun">{{ message("执行", "Run") }}</v-btn>
+        <v-btn v-if="running" @click="stopRun">{{ message("停止", "Stop") }}</v-btn>
+        <v-btn v-else-if="attempt && runError" @click="refreshRun">{{ message("回查结果", "Check result") }}</v-btn>
+        <v-btn :disabled="running" @click="runItem = undefined">{{ message("关闭", "Close") }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

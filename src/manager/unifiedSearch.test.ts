@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { once } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { ManagerPluginRouteRegistry } from './managerPluginRouteRegistry.js';
 import { nativeHttpTestFetch } from './nativeHttpTestClient.js';
 import { createApiDiscoveryOperations } from '../plugins/io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryRoutes.js';
@@ -53,9 +54,9 @@ test('role shortcut writes, search tags and UI count share the original role fil
     assert.equal(item.id, 'next-round');
     assert.deepEqual((await (await put('new')).json()).data, item);
     assert.equal((await put('new', { ...definition, tags: ['并排玩'] })).status, 412);
-    const file = path.join(f.roleDirectory('first'), 'shortcuts', 'next-round.json');
+    const file = path.join(f.roleDirectory('first'), 'shortcuts', 'next-round', 'definition.json');
     assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).definition, definition);
-    fs.writeFileSync(path.join(path.dirname(file), 'corrupt.json'), '{');
+    fs.writeFileSync(path.join(path.dirname(path.dirname(file)), 'corrupt.json'), '{');
     const list = (await (await nativeHttpTestFetch(f.base + catalog)).json()).data;
     assert.equal(list.total, 1);
     assert.equal(list.warnings[0].id, 'corrupt');
@@ -66,6 +67,48 @@ test('role shortcut writes, search tags and UI count share the original role fil
     assert.equal((await f.read('scope=shortcuts&agent=second&q=' + encodeURIComponent('轮流玩'))).data.items.length, 0);
     assert.equal((await put(item.revision, { ...definition, tags: ['并排玩'] })).status, 200);
     assert.equal((await f.read('scope=shortcuts&agent=first&q=' + encodeURIComponent('并排玩'))).data.items.length, 1);
+});
+
+test('executable shortcuts persist step results, skip unmet conditions and reuse the original execution', async t => {
+    const f = await fixture(t, 0);
+    let inputs = 0;
+    const registration = f.registry.registerOperations('shortcut-engine', createPersonaShortcutOperations({
+        rolesRoot: () => path.dirname(f.roleDirectory('first')),
+        identity: () => ({ applicationGenerationId: 'fixture', managerInstanceId: 'fixture' }),
+        isReadOnly: () => false, changed: () => {},
+        async invokeDevice(_input, body) {
+            if (body.action === 'recording.start') return { status: 200, body: { code: 0, data: { state: 'recording', groupReplay: true } } };
+            if (body.action === 'recording.stop') return { status: 200, body: { code: 0, data: { state: 'completed' } } };
+            if (body.action === 'screen.capture') return { status: 200, body: { code: 0, data: { mimeType: 'image/png', source: { frameId: 'one' } } } };
+            inputs++;
+            assert.deepEqual(body.source, { frameId: 'one' });
+            assert.match(String(body.requestId), /^[a-f0-9-]{36}$/);
+            return { status: 200, body: { code: 0, data: { state: 'injected' } } };
+        }
+    }));
+    t.after(() => registration.dispose());
+    const base = f.base + '/api/roles/first/shortcuts/example';
+    const send = (url: string, method: string, body: unknown) => nativeHttpTestFetch(url, { method,
+        headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const saved = await send(base, 'PUT', { expectedRevision: 'new', definition: { title: 'Fixture', successCondition: 'Device confirms input', executable: {
+        completeWhen: { step: 'input', path: '/state', equals: 'injected' }, steps: [
+            { id: 'frame', kind: 'device', action: 'screen.capture' },
+            { id: 'delay', kind: 'wait', milliseconds: 10, when: { step: 'frame', path: '/mimeType', equals: 'wrong' } },
+            { id: 'input', kind: 'device', action: 'input.perform', parameters: { source: { $step: 'frame', path: '/source' } } }
+        ] } } });
+    assert.equal(saved.status, 200, await saved.clone().text());
+    const { revision } = (await saved.json()).data;
+    const executionId = randomUUID();
+    const command = { executionId, revision, target: { kind: 'computer', instanceId: 'test' } };
+    const started = await send(base + '/runs', 'POST', command);
+    assert.equal(started.status, 200, await started.clone().text());
+    const { data } = await started.json();
+    assert.equal(data.state, 'succeeded');
+    assert.equal(data.completionConfirmed, true);
+    assert.deepEqual(data.steps.map((step: { state: string }) => step.state), ['succeeded', 'skipped', 'succeeded']);
+    assert.deepEqual((await (await nativeHttpTestFetch(`${base}/runs/${executionId}`)).json()).data, data);
+    assert.deepEqual((await (await send(base + '/runs', 'POST', command)).json()).data, data);
+    assert.equal(inputs, 1);
 });
 test('role Skills share one native searchable source on every host and retain real detail handles', async t => {
     const f = await fixture(t, 1000);

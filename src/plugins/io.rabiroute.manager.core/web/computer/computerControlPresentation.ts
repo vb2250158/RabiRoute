@@ -1,3 +1,5 @@
+import { DEFAULT_COMPUTER_SETTINGS } from "@shared/agentInteractiveProtocol";
+
 export function cloneComputerValue<T>(value:T):T { return value === undefined ? value : JSON.parse(JSON.stringify(value)) as T; }
 /** View-only helpers: identities, settings, capabilities and work remain Manager-owned. */
 export type ComputerTarget = {
@@ -41,6 +43,15 @@ export function schemaDefault(schema: ComputerFieldSchema): unknown {
 }
 export function readField(value: Record<string, unknown>, path: readonly string[]): unknown {
   return path.reduce<unknown>((current, key) => current && typeof current === "object" ? (current as Record<string, unknown>)[key] : undefined, value);
+}
+export function computerRecordingQuality(value: unknown = DEFAULT_COMPUTER_SETTINGS.recording) {
+  const recording = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const defaults = DEFAULT_COMPUTER_SETTINGS.recording as { maxWidth: number; fps: number };
+  const { maxWidth, fps } = recording;
+  return {
+    maxWidth: typeof maxWidth === "number" && maxWidth >= 320 && maxWidth <= 3840 ? maxWidth : defaults.maxWidth,
+    fps: typeof fps === "number" && fps >= 1 && fps <= 60 ? fps : defaults.fps
+  };
 }
 export function writeField(value: Record<string, unknown>, path: readonly string[], next: unknown): Record<string, unknown> {
   const copy = cloneComputerValue(value); let cursor = copy;

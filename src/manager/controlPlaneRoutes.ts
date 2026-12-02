@@ -8043,6 +8043,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
   }, { applicationOwnerKey: managerApplicationRouteKey });
   const managerApplicationRoutes = managerPluginRoutes.createApplicationOwner(managerApplicationRouteKey, "host:manager-bootstrap");
   const agentCallHistory = new AgentCallHistory(rootDir);
+  managerPluginRoutes.setDeviceGroupObserver(event => agentCallHistory.record(event));
   managerRuntimeOwner.register("agent_call_history", () => agentCallHistory.close());
   const listenerPublicationHost = createGatewayListenerPublicationHost(managerPluginRoutes);
   gatewayListenerPublicationHost = listenerPublicationHost;

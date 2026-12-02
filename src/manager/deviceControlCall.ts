@@ -72,6 +72,14 @@ export function observedDeviceControlInput(request: IncomingMessage): DeviceCont
   return observed.get(request);
 }
 
+/** One explicit execution ID can span many device calls, within its original controller. */
+export function deviceExecutionKey(executionId: unknown, source: DeviceControlCall | undefined): string | undefined {
+  if (typeof executionId !== "string" || !validWebDesktopToken(executionId) || !source) return undefined;
+  const owner = source.webgui ? ["webgui"] : source.agentType && source.sessionId
+    ? [source.controllerDeviceId, source.agentType, source.sessionId] : undefined;
+  return owner && `execution:${createHash("sha256").update(JSON.stringify([...owner, executionId])).digest("hex")}`;
+}
+
 export function webGuiComputerSource(request: IncomingMessage, body: Record<string, unknown> | undefined, ownerId: string) {
   const session = body?.webSessionToken;
   if (!observed.get(request)?.webDesktop || !validWebDesktopToken(session)) return;

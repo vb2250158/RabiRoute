@@ -17,7 +17,8 @@ import { DEFAULT_PLUGIN_SYNCHRONOUS_TIMEOUT_MS, runPluginSynchronousWork } from 
 import { preparedApiJson } from "./apiPreparedJson.js";
 import { ManagerPluginRequestTracker } from "./managerPluginRequestTracker.js";
 import { validateLanAgentRequestBody } from "./lanAgentBodyAuthority.js";
-import { observeDeviceControlInput } from "./deviceControlCall.js";
+import { deviceExecutionKey, observeDeviceControlInput, observedDeviceControlInput } from "./deviceControlCall.js";
+import type { CallObservation } from "./agentCallHistory.js";
 import { businessConnectionRequestUrl, hasAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
 import { writeApiOperationStream } from "./apiOperationStream.js";
 import { cancelDefaultRequestBodyTimer } from "./agentUploadDeadline.js";
@@ -26,7 +27,7 @@ import { registerApiHttpProxies } from "./apiHttpProxyBinding.js";
 import { createExternalListenerHttpProxy, NATIVE_LISTENER_HTTP_PREFIX, type NativeHttpRequestFactory } from "./apiExternalListenerHttpProxy.js";
 import {
   ApiContractError, apiContractFailure, apiDigest, freezeApiData, apiPathParameters, compileApiOperation, prepareApiOperation, compileApiContract, compiledApiPathsEquivalent, compiledApiTailPathsOverlap, readApiOperationInput, readApiRequestEnvelope, validateApiOperationResult,
-  type ApiOperationDefinition, type ApiOperationResult, type ApiOperationRegistration, type ManagerApiOperationsService, type CompiledApiContract, type CompiledApiOperation, type ApiOperationStream,
+  type ApiOperationDefinition, type ApiOperationInput, type ApiOperationResult, type ApiOperationRegistration, type ManagerApiOperationsService, type CompiledApiContract, type CompiledApiOperation, type ApiOperationStream,
   type ApiUpgradeDefinition, type ApiUpgradeRegistration, type ApiUpgradeSession, type ApiHttpProxyDefinition
 } from "./apiOperationContract.js";
 import {
@@ -188,6 +189,54 @@ function rejectApiUpgrade(socket: Duplex, status: number, body: unknown, headers
 }
 
 export class ManagerPluginRouteRegistry {
+  #deviceCommandInvokers = new WeakMap<object, (input: ApiOperationInput, body: Record<string, unknown>) => Promise<ApiOperationResult>>();
+  #observeDeviceGroup?: (event: CallObservation) => void;
+
+  setDeviceGroupObserver(observer: (event: CallObservation) => void) { this.#observeDeviceGroup = observer; }
+
+  async invokeDeviceCommand(input: ApiOperationInput, body: Record<string, unknown>, group?: { executionId: string; intent: string; recordingId?: string }): Promise<ApiOperationResult> {
+    const operation = this.activeBatches().flatMap(batch => batch.routes).find(route => route.operation?.contract.operationId === "manager.device-control.execute")?.operation;
+    const invoke = operation && this.#deviceCommandInvokers.get(operation);
+    if (!invoke) throw new ApiContractError(503, "DEVICE_CONTROL_UNAVAILABLE", "operation", "manager.device-control.execute", false, "not_started");
+    const callId = randomUUID(), started = Date.now();
+    let result: ApiOperationResult | undefined;
+    try { return result = await invoke(input, body); }
+    finally {
+      if (group && this.#observeDeviceGroup) {
+        const source = observedDeviceControlInput(input.request), end = Date.now();
+        const payload = result?.body as { code?: number; data?: { state?: string }; uncertain?: boolean } | undefined;
+        const status = payload?.uncertain || result?.mutationOutcome === "unknown" || input.signal?.aborted ? "uncertain"
+          : !result || result.status >= 400 || payload?.code === -1 ? "failed" : payload?.data?.state === "cancelled" ? "cancelled" : "succeeded";
+        const recordedBody = group.recordingId && payload?.data && !Object.hasOwn(payload.data, "recording")
+          ? { ...payload, data: { ...payload.data, recording: { recordingId: group.recordingId, coverage: "recording", operationStartedAt: started, operationEndedAt: end } } }
+          : result?.body;
+        this.#observeDeviceGroup({ callId, spanId: callId, boundary: "server", source: source?.webgui ? "webgui" : "http",
+          operationId: operation!.contract.operationId, pathname: "/api/device-control/execute", method: "POST",
+          startedAt: new Date(started).toISOString(), endedAt: new Date(end).toISOString(), durationMs: end - started, status, statusCode: result?.status,
+          agentType: source?.agentType, sessionId: source?.sessionId, controllerDeviceId: source?.controllerDeviceId,
+          controlAction: typeof body.action === "string" ? body.action : undefined, intent: typeof body.intent === "string" ? body.intent : undefined,
+          targetKey: source?.targetKey, executionKey: deviceExecutionKey(group.executionId, source), executionIntent: group.intent,
+          requestId: typeof body.requestId === "string" ? body.requestId : undefined, request: { body }, response: { body: recordedBody } });
+      }
+    }
+  }
+
+  observeDeviceGroupStep(input: ApiOperationInput, group: { executionId: string; intent: string; target: Record<string, unknown>; recording?: { id: string; state: string } },
+    step: { action: string; label?: string; startedAt: number; endedAt?: number; state: string; detail?: unknown; error?: string }, webSessionToken?: string) {
+    if (!this.#observeDeviceGroup) return;
+    const operationId = "manager.device-control.execute", pathname = "/api/device-control/execute", callId = randomUUID();
+    const body = { action: step.action, target: group.target, intent: step.label ?? group.intent, ...(webSessionToken && { webSessionToken }) };
+    try { observeDeviceControlInput(operationId, input.request, pathname, body); } catch { return; }
+    const source = observedDeviceControlInput(input.request);
+    const endedAt = step.endedAt ?? step.startedAt;
+    this.#observeDeviceGroup({ callId, spanId: callId, boundary: "server", source: source?.webgui ? "webgui" : "http", operationId, pathname, method: "POST",
+      startedAt: new Date(step.startedAt).toISOString(), endedAt: new Date(endedAt).toISOString(), durationMs: endedAt - step.startedAt, status: step.state,
+      agentType: source?.agentType, sessionId: source?.sessionId, controllerDeviceId: source?.controllerDeviceId,
+      targetKey: source?.targetKey, executionKey: deviceExecutionKey(group.executionId, source), executionIntent: group.intent, controlAction: step.action,
+      intent: step.label, request: { body }, response: { body: { code: 0, data: { state: step.state, detail: step.detail, reason: step.error,
+        ...(group.recording && group.recording.state !== "unavailable" && { recording: { recordingId: group.recording.id, coverage: "recording",
+          operationStartedAt: step.startedAt, operationEndedAt: endedAt } }) } } } });
+  }
   // Existing registries can acquire new source readers after a code update.
   private nativeSearchReaders?: WeakMap<CompiledApiContract, NonNullable<ApiOperationDefinition['searchLanes']>>;
 
@@ -378,6 +427,34 @@ export class ManagerPluginRouteRegistry {
     const tracker = new ManagerPluginRequestTracker();
     const streams = new Map<AbortController, ServerResponse>();
     let closing = false;
+    for (const operation of compiled) if (operation.contract.operationId === "manager.device-control.execute") {
+      this.#deviceCommandInvokers.set(operation, (input, body) => tracker.trackOperation(Promise.resolve().then(async () => {
+        if (closing) throw new ApiContractError(503, "DEVICE_CONTROL_UNAVAILABLE", "operation", operation.contract.operationId, false, "not_started");
+        input.signal?.throwIfAborted();
+        hasAuthenticatedConnectionRequest(input.request);
+        const url = new URL("/api/device-control/execute", input.url);
+        if (operation.contract.request.body.kind !== "json" || !operation.bodyValidator?.(body) ||
+            Buffer.byteLength(JSON.stringify(body), "utf8") > operation.contract.request.body.maxBytes) {
+          throw new ApiContractError(400, "API_REQUEST_SCHEMA_MISMATCH", "body", operation.contract.operationId, false, "not_started");
+        }
+        validateLanAgentRequestBody(input.request, body);
+        if (!observeDeviceControlInput(operation.contract.operationId, input.request, url.pathname, body)) {
+          throw new ApiContractError(400, "COMPUTER_INTENT_REQUIRED", "body.intent", operation.contract.operationId, false, "not_started");
+        }
+        const release = this.admitOperation(instanceId, operation.contract.operationId);
+        if (!release) throw new ApiContractError(409, "API_OPERATION_CAPACITY_EXCEEDED", "operation", operation.contract.operationId, false, "not_started");
+        const envelope = { ...input, url, path: {}, query: {} };
+        try {
+          const handler = operation.prepare ? await operation.prepare(envelope) : operation.handler;
+          hasAuthenticatedConnectionRequest(input.request);
+          input.signal?.throwIfAborted();
+          const result = typeof handler === "function" ? await handler({ ...envelope, body }) : handler;
+          validateApiOperationResult(operation, result);
+          hasAuthenticatedConnectionRequest(input.request);
+          return result;
+        } finally { release(); }
+      })));
+    }
     for (const operation of compiled) if (operation.searchLanes) {
       (this.nativeSearchReaders ??= new WeakMap()).set(operation, input => operation.searchLanes!(input).map(lane => {
         if (lane.source !== operation.contract.searchable!.scope) throw new Error('Native search reader scope differs from its operation contract.');

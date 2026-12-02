@@ -283,4 +283,29 @@ test("records and replays input on an owned Windows test window", {
   assert.equal(automatic.files[0].mimeType, "video/mp4");
   const rendered = await exec("ffprobe.exe", ["-v", "error", "-show_streams", "-of", "json", automatic.files[0].path], { windowsHide: true });
   assert.equal(JSON.parse(rendered.stdout).streams[0].codec_name, "h264");
+
+  const groupId = randomUUID();
+  const group = await service.execute({ action: "recording.start", purpose: "operation-group", recordingId: groupId,
+    endAt: Date.now() + 8000, windows: [window] });
+  assert.equal(group.groupReplay, true);
+  const actions = [{ type: "text", text: "group fixture" }, { type: "move", x: 10, y: 10 }];
+  const performed = [];
+  for (let index = 0; index < 2; index++) {
+    const result = await service.execute({ ...input, requestId: randomUUID(), recordingGroupId: groupId, actions });
+    assert.equal(result.state, "posted", result.reason);
+    assert.equal(result.recording.recordingId, groupId);
+    assert.deepEqual(result.results.map(step => step.index), [0, 1]);
+    assert.ok(result.results[0].startedAt <= result.results[0].endedAt);
+    assert.ok(result.results[0].endedAt <= result.results[1].startedAt);
+    performed.push(result);
+    await new Promise(resolve => setTimeout(resolve, 220));
+  }
+  const grouped = await service.execute({ action: "recording.stop", recordingId: groupId });
+  assert.equal(grouped.state, "completed", grouped.error);
+  assert.equal(grouped.files.length, 1);
+  assert.equal(grouped.files[0].mimeType, "video/mp4");
+  for (const result of performed) {
+    assert.ok(grouped.files[0].startedAt <= result.results[0].startedAt);
+    assert.ok(grouped.files[0].endedAt >= result.results[1].endedAt);
+  }
 });

@@ -2,9 +2,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import { DEFAULT_COMPUTER_SETTINGS } from "@shared/agentInteractiveProtocol";
 import { ComputerControlRequestError, type ComputerControlClient } from "./computerControlClient";
-import type { ComputerTarget } from "./computerControlPresentation";
+import { computerRecordingQuality, type ComputerTarget } from "./computerControlPresentation";
 
 const { t } = useI18n();
 const props = defineProps<{ target: ComputerTarget; client: ComputerControlClient; quality?: { maxWidth: number; fps: number } }>();
@@ -107,7 +106,7 @@ async function refresh() {
       }
     }
     const display = displayId.value;
-    const quality = props.quality ?? DEFAULT_COMPUTER_SETTINGS.recording;
+    const quality = props.quality ?? computerRecordingQuality();
     const captureStarted = performance.now();
     const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
     const image = await call({ action: "screen.capture", ...capture, maxWidth: quality.maxWidth }, AbortSignal.any([stop.signal, AbortSignal.timeout(7500)]));

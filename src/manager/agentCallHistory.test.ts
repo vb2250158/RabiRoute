@@ -33,6 +33,30 @@ const observation = (id: string, extra: Partial<CallObservation> = {}): CallObse
   status: "succeeded", method: "GET", pathname: "/api/search", ...extra
 });
 
+test("grouped history filters by a member and preserves the full ordered mixed batch", async t => {
+  const { history } = await fixture(t);
+  const operationId = "manager.device-control.execute", executionKey = `execution:${"a".repeat(64)}`;
+  const common = { operationId, pathname: "/api/device-control/execute", method: "POST", targetKey: "computer:target" };
+  const append = (id: string, action: string, at: number, grouped = true) => history.record(observation(id, {
+    ...common, startedAt: `2026-11-16T00:00:0${at}.000Z`, controlAction: action,
+    ...(grouped && { executionKey, executionIntent: "Open inspector" }), request: { body: { action } }
+  }));
+  append("first", "screen.capture", 1);
+  append("second", "input.background", 2);
+  append("legacy", "input.background", 3, false);
+  append("third", "input.background", 4);
+  append("fourth", "input.perform", 5);
+  const filter = { deviceControl: "1", grouped: "1", action: "input.background", limit: 1 } as const;
+  const page = await history.list(filter);
+  const first = page.items[0];
+  assert.equal(first.callId, "first");
+  assert.equal(first.intent, "Open inspector");
+  assert.equal("stepCount" in first && first.stepCount, 4);
+  assert.deepEqual("actionTypes" in first && first.actionTypes, ["screen.capture", "input.background", "input.perform"]);
+  assert.equal((await history.list({ ...filter, cursor: page.nextCursor! })).items[0].callId, "legacy");
+  assert.equal((await history.list({ deviceControl: "1", groupKey: executionKey })).items.length, 4);
+});
+
 test("control history attaches the resolved session title to its original call after completion", async t => {
   const { history } = await fixture(t);
   const operation = "manager.lan-agent.computer.execute";

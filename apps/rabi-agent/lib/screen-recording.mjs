@@ -131,6 +131,10 @@ export class ScreenRecording {
   }
 
   async startForOperation(input, sourceLabel) {
+    const group = this.jobs.get(input.recordingGroupId);
+    if (group?.groupReplay && !isTerminal(group)) {
+      return { evidence: { recordingId: group.id, coverage: group.state === "recording" ? "recording" : "startup-pending" }, release() {} };
+    }
     const windows = input.action === "input.background" && input.windowId && input.pid
       ? [{ windowId: input.windowId, pid: input.pid }] : [];
     const target = JSON.stringify(windows);
@@ -179,7 +183,7 @@ export class ScreenRecording {
   view(job) {
     if (!job) return { state: "absent" };
     return { recordingId: job.id, state: job.state, startAt: job.startAt, endAt: job.endAt, fps: job.fps, maxWidth: job.maxWidth,
-      pauses: job.pauses, windows: job.windows, permanent: job.permanent === true,
+      pauses: job.pauses, windows: job.windows, permanent: job.permanent === true, ...(job.groupReplay && { groupReplay: true }),
       ...(job.finishedAt ? { finishedAt: job.finishedAt, expiresAt: this.storage.expiresAt(job) } : {}),
       ...(job.sourceRecordingId ? { sourceRecordingId: job.sourceRecordingId } : {}),
       files: job.files.slice(), ...(job.error ? { error: job.error } : {}) };
@@ -223,7 +227,7 @@ export class ScreenRecording {
         const directory = path.join(this.root, id);
         guard?.();
         await fs.mkdir(directory);
-        const next = { ...options, id, directory, automatic, permanent: input.permanent === true, state: "scheduled", sourceLabel: String(sourceLabel).slice(0, 120), files: [], tracks: [], segment: 0, manualPause: false };
+        const next = { ...options, id, directory, automatic, groupReplay: automatic && input.purpose === "operation-group", permanent: input.permanent === true, state: "scheduled", sourceLabel: String(sourceLabel).slice(0, 120), files: [], tracks: [], segment: 0, manualPause: false };
         await this.register(next, guard);
         await this.advance(next);
         return this.view(next);

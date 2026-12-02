@@ -4,9 +4,9 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import type { ComputerControlEvents } from "./computerControlEvents";
 import type { ComputerControlClient } from "./computerControlClient";
 import { createComputerControlState } from "./computerControlState";
-import { type ComputerTarget, type ComputerFieldSchema, writeField } from "./computerControlPresentation";
+import { type ComputerTarget, type ComputerFieldSchema, computerRecordingQuality, writeField } from "./computerControlPresentation";
 import { deviceSystemIcon, deviceSystemName } from "./deviceSystem";
-import { COMPUTER_ACTIONS, DEFAULT_COMPUTER_SETTINGS, computerActionDefinition, isComputerReadOnlyAction } from "@shared/agentInteractiveProtocol";
+import { COMPUTER_ACTIONS, computerActionDefinition, isComputerReadOnlyAction } from "@shared/agentInteractiveProtocol";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
@@ -100,16 +100,10 @@ function available(feature: string) { if(!located.value)return false;if(feature 
 
 const settingSchema = computed(() => draft.value?.saved.schema as ComputerFieldSchema | undefined);
 const recordingQualityFields = computed(() => settingSchema.value?.properties?.recording?.properties);
-const desktopQuality = computed(() => {
-  const raw = (draft.value?.saved.settings.recording ?? props.target.computerSettings?.recording) as Record<string, unknown> | undefined;
-  const { maxWidth, fps } = DEFAULT_COMPUTER_SETTINGS.recording;
-  return {
-    maxWidth: typeof raw?.maxWidth === "number" && raw.maxWidth >= 320 && raw.maxWidth <= 3840 ? raw.maxWidth : maxWidth,
-    fps: typeof raw?.fps === "number" && raw.fps >= 1 && raw.fps <= 60 ? raw.fps : fps
-  };
-});
-function qualityChoices(values: number[], active: unknown) {
-  return typeof active === "number" && !values.includes(active) ? [...values, active].sort((a, b) => a - b) : values;
+const desktopQuality = computed(() => computerRecordingQuality(draft.value?.saved.settings.recording ?? props.target.computerSettings?.recording));
+const draftQuality = computed(() => computerRecordingQuality(draft.value?.value.recording));
+function qualityChoices(values: number[], active: number) {
+  return values.includes(active) ? values : [...values, active].sort((a, b) => a - b);
 }
 function openRemoteDesktop() {
   if (remoteDesktopClosing.value) return;
@@ -397,10 +391,10 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       :quality="desktopQuality" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++">
       <template #quality>
         <template v-if="draft && recordingQualityFields?.maxWidth && recordingQualityFields?.fps">
-          <v-autocomplete :model-value="(draft.value.recording as Record<string, unknown>)?.maxWidth" :items="qualityChoices([640, 960, 1280, 1440, 1920, 2560, 3840], (draft.value.recording as Record<string, unknown>)?.maxWidth)"
+          <v-autocomplete :model-value="draftQuality.maxWidth" :items="qualityChoices([640, 960, 1280, 1440, 1920, 2560, 3840], draftQuality.maxWidth)"
             :label="t('画面最大宽度 (px)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
             @update:model-value="value => value != null && edit(['recording', 'maxWidth'], value)" />
-          <v-autocomplete :model-value="(draft.value.recording as Record<string, unknown>)?.fps" :items="qualityChoices([2, 4, 8, 10, 15, 24, 30, 60], (draft.value.recording as Record<string, unknown>)?.fps)"
+          <v-autocomplete :model-value="draftQuality.fps" :items="qualityChoices([2, 4, 8, 10, 15, 24, 30, 60], draftQuality.fps)"
             :label="t('目标帧率 (FPS)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
             @update:model-value="value => value != null && edit(['recording', 'fps'], value)" />
           <span class="computer-note" role="status">{{ saveStatus }}{{ draft.application?.state === 'unconfirmed' ? ` · ${t('设置已保存；执行应用或停止仍待确认。')}` : '' }}</span>

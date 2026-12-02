@@ -6,7 +6,9 @@ English | [简体中文](computer-control.md) | [日本語](computer-control_ja.
 
 Control history shows action types in the selected language. Controller shows the adapter icon followed by the session name. Hover over a truncated name to read it in full. Actions from the web interface show WebGUI. Agent device-control calls require both the Agent type and session ID, including recording status checks and file uploads. Missing identity returns HTTP 400 before execution.
 
-The **Details** column shows available screenshot and recording thumbnails. Select a thumbnail or **Read details** to open the same dialog. Media previews appear above the operation information and input batch. Play recordings in the dialog.
+Control history shows one row per execution group. The first line shows the intent. The second line shows one icon and short label for each action type present. Filtering for an action type returns the entire group whenever a step matches.
+
+The **Details** column shows available screenshot and recording thumbnails. The details dialog puts previews above the step timeline. Select a time covered by the recording to jump to that moment. The dialog also identifies unlinked or deleted recordings and steps outside the recorded footage.
 
 RabiLink Home displays authorized devices as cards, three per row on wide screens. Select a device card to open its settings in Device list.
 
@@ -16,6 +18,12 @@ The complete feature ships with 0.13.0 and updated Windows executors. Older node
 
 Devices are sorted by last activity, newest first. Devices without an activity timestamp appear at the end.
 This PC and its directly connected nodes can appear while the other computers are still loading.
+
+## Browse control actions and run shortcuts
+
+Open **Device control → Control action list** and select a device to see its supported actions and parameters. You can also try an individual action with actual parameters here. Both ordinary control and shortcuts can use OCR and template matching on screenshots.
+
+Save a group of actions under **Role settings → Shortcuts**. A group can contain foreground and background input, waits, screenshot recognition, and attached scripts. A result condition determines when the group has completed. Select a target and click **Run** once to execute the whole group. Agents use the same group with a single `manager.personas.shortcuts.run` call. To check progress, reuse the original execution ID.
 
 ## Choose features
 

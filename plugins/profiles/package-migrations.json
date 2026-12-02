@@ -431,9 +431,10 @@
         "0.1.56",
         "0.1.57",
         "0.1.58",
-        "0.1.59"
+        "0.1.59",
+        "0.1.60"
       ],
-      "toVersion": "0.1.60"
+      "toVersion": "0.1.61"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -473,9 +474,10 @@
         "0.1.11",
         "0.1.12",
         "0.1.13",
-        "0.1.14"
+        "0.1.14",
+        "0.1.15"
       ],
-      "toVersion": "0.1.15"
+      "toVersion": "0.1.16"
     },
     {
       "packageId": "io.rabiroute.manager.gateway-runtime",
@@ -646,9 +648,12 @@
         "0.1.82-session-sort.1",
         "0.1.84",
         "0.1.84-session-priority.1",
-        "0.1.85"
+        "0.1.85",
+        "0.1.86",
+        "0.1.87",
+        "0.1.89"
       ],
-      "toVersion": "0.1.86"
+      "toVersion": "0.1.90"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

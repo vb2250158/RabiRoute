@@ -7,6 +7,7 @@ import { deviceSystemIcon } from '../../../../../ribiwebgui/src/deviceSystem';
 import AgentAvatar from '../../../../../ribiwebgui/src/components/AgentAvatar.vue';
 import { ComputerControlFiles } from '../../../io.rabiroute.manager.core/web/computer/computerControlFiles';
 import { usePersonaService } from '../persona/personaServiceClient';
+import ControlTypeList from './ControlTypeList.vue';
 
 type Call = {
   callId: string;
@@ -23,6 +24,10 @@ type Call = {
   controllerDeviceId?: string;
   agentName?: string;
   sessionId?: string;
+  groupKey?: string;
+  stepCount?: number;
+  actionTypes?: string[];
+  targetKeys?: string[];
 };
 type Controller = { key: string; deviceId?: string; agentType?: string; agentName?: string; sessionId?: string; source: string };
 type CallPage = { items: Call[]; controllers?: Controller[]; actions?: string[]; nextCursor: string | null; recording: { enabled: boolean; lastError?: string } };
@@ -30,11 +35,12 @@ type ComputerTarget = { kind: 'computer'; instanceId: string; ownerDeviceId?: st
 type DeviceTarget = ComputerTarget | { kind: 'phone'; deviceId: string } | { kind: 'android-display'; bridgeId: string; ownerDeviceId?: string };
 type DirectoryEntry = { target: DeviceTarget; name: string; platform?: string };
 type RecordingLink = { recordingId?: string; coverage: string; operationStartedAt?: number; operationEndedAt?: number };
-type RecordingFile = { path: string; size: number; startedAt: number; mimeType: string };
+type RecordingFile = { path: string; size: number; startedAt: number; endedAt?: number; mimeType: string };
 type PreviewImage = { mimeType?: string; data?: string };
 type RecordingReceipt = { state: string; files?: RecordingFile[]; preview?: PreviewImage };
 type OperationData = { action?: string; actions?: Record<string, unknown>[]; frames?: Record<string, unknown>[]; requestId?: string; target?: DeviceTarget };
-type OperationReceipt = { recording?: RecordingLink; operationData?: OperationData };
+type OperationReceipt = { recording?: RecordingLink; operationData?: OperationData;
+  results?: { index: number; startedAt?: number; endedAt?: number; state?: string }[] };
 type ControlResult = OperationReceipt & PreviewImage & { state?: string; capture?: PreviewImage; preview?: PreviewImage; files?: RecordingFile[] };
 type RowPreview = { images: string[]; recording?: RecordingReceipt };
 type Stage = {
@@ -141,6 +147,13 @@ const actionPresentation: Partial<Record<string, { label: string; icon: string }
   'input.background': { label: '执行后台输入', icon: 'mdi-keyboard-variant' },
   'input.gamepad': { label: '发送手柄输入', icon: 'mdi-gamepad-variant-outline' },
   'input.status': { label: '查询输入结果', icon: 'mdi-clipboard-check-outline' },
+  'screen.ocr': { label: '识别屏幕文字', icon: 'mdi-text-recognition' },
+  'screen.match-template': { label: '匹配画面模板', icon: 'mdi-image-search-outline' },
+  ocr: { label: '识别屏幕文字', icon: 'mdi-text-recognition' },
+  template: { label: '匹配画面模板', icon: 'mdi-image-search-outline' },
+  script: { label: '运行脚本', icon: 'mdi-script-text-outline' },
+  wait: { label: '等待', icon: 'mdi-timer-outline' },
+  'shortcut.complete': { label: '完成判定', icon: 'mdi-flag-checkered' },
   'apps.list': { label: '列出应用', icon: 'mdi-apps' },
   'apps.open': { label: '打开应用', icon: 'mdi-application-outline' },
   'display.open': { label: '打开显示会话', icon: 'mdi-monitor-share' },
@@ -154,6 +167,25 @@ const formatAction = (action: string) => {
   return presentation ? t(presentation.label) : action;
 };
 const actionIcon = (action = '') => actionPresentation[action]?.icon ?? 'mdi-gesture-tap';
+const summaryTypes: Record<string, string> = {
+  'screen.capture': '截图', 'screen.capture.background': '后台截图', 'screen.wait': '等待画面', 'input.background': '后台输入',
+  'input.perform': '前台输入', 'input.execute': '前台输入', 'windows.activate': '切前台', 'input.gamepad': '手柄',
+  'screen.ocr': 'OCR', 'screen.match-template': '模板匹配', script: '脚本',
+};
+// Legacy and shortcut-specific command names share the same visible type.
+const summaryTypeAliases: Record<string, string> = { 'input.execute': 'input.perform', ocr: 'screen.ocr', template: 'screen.match-template' };
+function operationTypes(call: Call) {
+  const types = (call.actionTypes?.length ? call.actionTypes : [actionName(call)]).filter((action): action is string => Boolean(action) && action !== 'shortcut.complete');
+  const items = new Map<string, { label: string; title: string; icon: string; actions: Set<string> }>();
+  for (const action of types) {
+    const type = summaryTypeAliases[action] ?? action;
+    const existing = items.get(type);
+    if (existing) existing.actions.add(action);
+    else items.set(type, { label: summaryTypes[type] ? t(summaryTypes[type]) : formatAction(type),
+      title: formatAction(type), icon: actionIcon(type), actions: new Set([action]) });
+  }
+  return Array.from(items.values(), ({ label, title, icon, actions }) => ({ label, icon, title: `${title} (${Array.from(actions).join(', ')})` }));
+}
 const actionItems = computed(() => [
   { ...all(), icon: 'mdi-filter-variant' },
   ...actions.value.map(value => ({
@@ -167,7 +199,7 @@ const headers = computed(() => [
   { key: 'startedAt', title: t('时间'), width: '10.5rem' },
   { key: 'controller', title: t('控制方'), width: '17%' },
   { key: 'target', title: t('被控方'), width: '16%' },
-  { key: 'summary', title: t('操作说明') },
+  { key: 'summary', title: t('操控内容') },
   { key: 'status', title: t('状态'), width: '6rem' },
   { key: 'preview', title: t('详细信息'), width: '11rem' },
 ]);
@@ -175,6 +207,11 @@ const table = ref<{ scrollToIndex: (index: number) => void }>();
 const loading = ref(false);
 const error = ref('');
 const selected = ref<Call>();
+const selectedGroup = ref<Call>();
+const groupCalls = ref<Call[]>([]);
+const groupError = ref('');
+const playingAt = ref<number>();
+let groupRequest: AbortController | undefined;
 const stage = ref<Stage>();
 const detailLoading = ref(false);
 const detailError = ref('');
@@ -182,7 +219,8 @@ const replayError = ref('');
 const replayLoading = ref(false);
 const recording = ref<RecordingReceipt>();
 const operationReceipt = ref<OperationReceipt>();
-const video = ref<{ url: string; seek: number; autoplay: boolean }>();
+const video = ref<{ url: string; path: string; targetKey: string; seek: number; autoplay: boolean; startedAt: number }>();
+const videoPlayer = ref<HTMLVideoElement>();
 const previews = ref<Record<string, RowPreview | null>>({});
 const visibleCalls = new Map<string, Call>();
 const pendingPreviews = new Map<string, Call>();
@@ -212,7 +250,7 @@ async function load(cursor = '') {
     table.value?.scrollToIndex(0);
     clearPreviews();
   }
-  const params = new URLSearchParams({ deviceControl: '1', limit: '25' });
+  const params = new URLSearchParams({ deviceControl: '1', grouped: '1', limit: '25' });
   if (controllerFilter.value !== 'all') params.set('controller', controllerFilter.value);
   if (targetFilter.value !== 'all') params.set('targetKey', targetFilter.value);
   if (actionFilter.value !== 'all') params.set('action', actionFilter.value);
@@ -261,16 +299,29 @@ function refresh() {
   void loadDirectory();
 }
 
-function closeDetail() {
-  detailRequest?.abort();
-  replayRequest?.abort();
+function clearVideo() {
   if (video.value) URL.revokeObjectURL(video.value.url);
   video.value = undefined;
+  playingAt.value = undefined;
+}
+
+function clearSelectedCall(keepVideo = false) {
+  detailRequest?.abort();
+  replayRequest?.abort();
+  if (!keepVideo) clearVideo();
   recording.value = undefined;
   operationReceipt.value = undefined;
   replayError.value = '';
   replayLoading.value = false;
   selected.value = undefined;
+}
+
+function closeDetail() {
+  groupRequest?.abort();
+  selectedGroup.value = undefined;
+  groupCalls.value = [];
+  groupError.value = '';
+  clearSelectedCall();
 }
 
 async function readStage(call: Call, signal: AbortSignal) {
@@ -290,8 +341,32 @@ async function readStage(call: Call, signal: AbortSignal) {
   }
 }
 
-async function openDetail(call: Call) {
-  closeDetail();
+async function readGroup(call: Call) {
+  const controller = groupRequest = new AbortController();
+  try {
+    const items: Call[] = [];
+    let cursor: string | null = null;
+    do {
+      const params = new URLSearchParams({ deviceControl: '1', groupKey: call.groupKey!, limit: '100' });
+      if (cursor) params.set('cursor', cursor);
+      const page: CallPage = await read<CallPage>(`${callsPath}?${params}`, controller.signal);
+      items.push(...page.items);
+      cursor = page.nextCursor;
+    } while (cursor && !controller.signal.aborted);
+    if (!controller.signal.aborted) groupCalls.value = items.sort((left, right) => Date.parse(left.startedAt) - Date.parse(right.startedAt));
+  } catch (error) {
+    if (!controller.signal.aborted) groupError.value = userFacingError(error);
+  }
+}
+
+async function openDetail(call: Call, inGroup = false) {
+  if (inGroup) clearSelectedCall(true);
+  else {
+    closeDetail();
+    selectedGroup.value = call;
+    groupCalls.value = [call];
+    if (call.groupKey && (call.stepCount ?? 0) > 1) void readGroup(call);
+  }
   const controller = new AbortController();
   detailRequest = controller;
   selected.value = call;
@@ -304,8 +379,18 @@ async function openDetail(call: Call) {
     stage.value = detail;
     recording.value = stageRecording(detail);
     if (canReadRecording.value) await readRecording();
+    if (!controller.signal.aborted && inGroup) {
+      const file = videoAt(callMoment.value);
+      if (file && callMoment.value !== undefined) {
+        if (video.value?.path !== file.path || (computer.value && video.value?.targetKey !== deviceKey(computer.value))) clearVideo();
+        await replay((target, signal) => loadVideo(target, file, signal, callMoment.value));
+      } else clearVideo();
+    }
   } catch (failure) {
-    if (!controller.signal.aborted) detailError.value = userFacingError(failure);
+    if (!controller.signal.aborted) {
+      clearVideo();
+      detailError.value = userFacingError(failure);
+    }
   } finally {
     if (detailRequest === controller) detailLoading.value = false;
   }
@@ -343,15 +428,29 @@ const computer = computed(() => selected.value ? computerTarget(selected.value, 
 const deviceState = computed(() => stage.value?.response?.body?.data?.state);
 const detailImages = computed(() => stageImages(stage.value));
 const recordingLink = computed(() => operationReceipt.value?.recording ?? stage.value?.response?.body?.data?.recording);
-const playableFiles = computed(() => recording.value?.files?.filter(file => file.mimeType === 'video/mp4') ?? []);
-const operationVideo = computed(() => {
-  const start = recordingLink.value?.operationStartedAt ?? 0;
-  return playableFiles.value.filter(file => file.startedAt <= start).at(-1) ?? playableFiles.value[0];
-});
+const playableFiles = computed(() => recording.value?.files?.filter(file => file.mimeType === 'video/mp4').sort((left, right) => left.startedAt - right.startedAt) ?? []);
+const operationVideo = computed(() => videoAt(callMoment.value) ?? playableFiles.value[0]);
 const canReadRecording = computed(() => computer.value && (recordingLink.value?.recordingId || selected.value && replayActions.has(actionName(selected.value) || '') && stage.value?.request?.body?.requestId));
 const operationData = computed(() => operationReceipt.value?.operationData
   ?? stage.value?.response?.body?.data?.operationData ?? stage.value?.request?.body);
 const steps = computed(() => operationData.value?.actions ?? operationData.value?.frames ?? []);
+const stepReceipts = computed(() => operationReceipt.value?.results ?? stage.value?.response?.body?.data?.results ?? []);
+const callMoment = computed(() => recordingLink.value?.operationStartedAt ?? (selected.value ? Date.parse(selected.value.startedAt) : undefined));
+const relativeTime = (value: number | undefined) => {
+  if (value === undefined || !selectedGroup.value || !Number.isFinite(value)) return t('时间未记录');
+  const elapsed = Math.max(0, Math.round(value - Date.parse(selectedGroup.value.startedAt)));
+  const minutes = Math.floor(elapsed / 60000), seconds = Math.floor(elapsed / 1000) % 60;
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(elapsed % 1000).padStart(3, '0')}`;
+};
+function lastAt<T>(entries: T[], match: (entry: T) => boolean) {
+  for (let index = entries.length - 1; index >= 0; index--) if (match(entries[index])) return entries[index];
+}
+const activeSubstep = computed(() => playingAt.value === undefined ? undefined : lastAt(stepReceipts.value, step => step.startedAt !== undefined && step.startedAt <= playingAt.value!)?.index);
+const activeCall = computed(() => playingAt.value === undefined ? selected.value?.callId : lastAt(groupCalls.value, call =>
+  targetKey(call) === (selected.value ? targetKey(selected.value) : undefined) && Date.parse(call.startedAt) <= playingAt.value!)?.callId);
+const stepNames: Record<string, string> = { move: '移动鼠标', click: '点击', scroll: '滚动', drag: '拖动', press: '按下鼠标', release: '松开鼠标',
+  wait: '等待', text: '输入文字', key: '按键', keyDown: '按下按键', keyUp: '松开按键', longPress: '长按', swipe: '滑动', back: '返回' };
+const stepName = (step: Record<string, unknown>) => typeof step.type === 'string' ? t(stepNames[step.type] ?? step.type) : t('手柄帧');
 const recordedRequest = computed(() => operationData.value && !Object.hasOwn(operationData.value, 'captured') ? JSON.stringify(operationData.value, null, 2) : '');
 
 async function computerRead<T>(target: ComputerTarget, action: Record<string, unknown>, signal: AbortSignal): Promise<T> {
@@ -401,17 +500,34 @@ async function readRecording() {
   });
 }
 
-async function loadVideo(target: ComputerTarget, file: RecordingFile, signal: AbortSignal) {
+async function loadVideo(target: ComputerTarget, file: RecordingFile, signal: AbortSignal, at = recordingLink.value?.operationStartedAt ?? file.startedAt) {
+  const seek = Math.max(0, (at - file.startedAt) / 1000);
+  if (video.value?.path === file.path && video.value.targetKey === deviceKey(target)) {
+    video.value.seek = seek;
+    if (videoPlayer.value && seek < videoPlayer.value.duration) {
+      videoPlayer.value.currentTime = seek;
+      void videoPlayer.value.play().catch(() => {});
+    }
+    return;
+  }
   if (file.size > 128 * 1024 ** 2) throw new Error(t('此片段超过网页回放大小上限'));
   const files = new ComputerControlFiles(body => computerRead(target, body, signal));
   const blob = await files.download(file.path, signal, () => {});
   if (signal.aborted) return;
   if (video.value) URL.revokeObjectURL(video.value.url);
-  video.value = { url: URL.createObjectURL(new Blob([blob], { type: file.mimeType })), autoplay: true,
-    seek: Math.max(0, ((recordingLink.value?.operationStartedAt ?? file.startedAt) - file.startedAt) / 1000) };
+  video.value = { url: URL.createObjectURL(new Blob([blob], { type: file.mimeType })), path: file.path,
+    targetKey: deviceKey(target), autoplay: true, startedAt: file.startedAt, seek };
 }
 
-const play = (file: RecordingFile) => replay((target, signal) => loadVideo(target, file, signal));
+const play = (file: RecordingFile) => replay((target, signal) => loadVideo(target, file, signal,
+  videoAt(callMoment.value) === file ? callMoment.value : file.startedAt));
+function videoAt(at: number | undefined) {
+  return at === undefined ? undefined : playableFiles.value.find(file => file.startedAt <= at && (file.endedAt === undefined || at < file.endedAt));
+}
+function playStep(at: number | undefined) {
+  const file = videoAt(at);
+  if (file && at !== undefined) void replay((target, signal) => loadVideo(target, file, signal, at));
+}
 
 function clearPreviews() {
   previewRead?.controller.abort();
@@ -512,6 +628,10 @@ function seekOperation(event: Event) {
   if (video.value?.autoplay) void player.play().catch(() => {});
 }
 
+function updatePlayhead(event: Event) {
+  if (video.value) playingAt.value = video.value.startedAt + (event.currentTarget as HTMLVideoElement).currentTime * 1000;
+}
+
 watch([controllerFilter, targetFilter, actionFilter], () => {
   closeDetail();
   result.value = undefined;
@@ -576,16 +696,11 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
             </td>
             <td><span class="device-history-identity"><v-icon size="17" :icon="icon(targetDevice(call), targetKey(call))" />
               <span class="device-history-session" :title="targetLabel(call)">{{ targetLabel(call) }}</span>
+              <span v-if="(call.targetKeys?.length ?? 0) > 1" class="text-caption">+{{ call.targetKeys!.length - 1 }}</span>
             </span></td>
             <td class="device-history-summary">
-              <div class="device-history-action">
-                <v-icon size="18" :icon="actionIcon(actionName(call))" aria-hidden="true" />
-                <div>
-                  <div v-if="call.intent" class="device-history-intent" :title="call.intent">{{ call.intent }}</div>
-                  <div v-if="actionName(call)" :class="{ 'text-caption text-medium-emphasis': call.intent }">{{ actionLabel(call) }}</div>
-                  <span v-if="!call.intent && !actionName(call)">—</span>
-                </div>
-              </div>
+              <div class="device-history-intent" :title="call.intent || actionLabel(call)">{{ call.intent || actionLabel(call) || '—' }}</div>
+              <ControlTypeList :items="operationTypes(call)" />
             </td>
             <td class="text-no-wrap">{{ t(statusLabels[call.status] || call.status) }}</td>
             <td>
@@ -614,14 +729,15 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
         </template>
       </v-data-table-virtual>
     </v-card>
-    <v-dialog :model-value="Boolean(selected)" max-width="800" scrollable @update:model-value="value => { if (!value) closeDetail(); }">
+    <v-dialog :model-value="Boolean(selectedGroup)" max-width="920" scrollable @update:model-value="value => { if (!value) closeDetail(); }">
       <v-card v-if="selected">
         <v-card-title>{{ t('设备操控详情') }}</v-card-title>
         <v-card-text class="device-history-detail">
           <v-progress-linear v-if="detailLoading || replayLoading" indeterminate />
           <v-alert v-if="detailError || replayError" type="error" variant="tonal" density="compact">{{ detailError || replayError }}</v-alert>
           <section v-if="video || poster(recording) || playableFiles.length || detailImages.length" class="device-history-media">
-            <video v-if="video" :key="video.url" :src="video.url" controls playsinline preload="metadata" @loadedmetadata="seekOperation" />
+            <video v-if="video" ref="videoPlayer" :key="video.url" :src="video.url" controls playsinline preload="metadata" @loadedmetadata="seekOperation"
+              @timeupdate="updatePlayhead" @seeked="updatePlayhead" />
             <button v-else-if="poster(recording) && operationVideo"
               class="device-history-preview device-history-preview-large" type="button"
               :aria-label="t('播放录像')" :disabled="replayLoading" @click="play(operationVideo)">
@@ -642,30 +758,54 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
             <dt>{{ t('调用状态') }}</dt><dd>{{ t(statusLabels[selected.status] || selected.status) }}<template v-if="selected.statusCode"> · HTTP {{ selected.statusCode }}</template><template v-if="selected.businessCode && selected.businessCode !== '0'"> · {{ selected.businessCode }}</template></dd>
             <template v-if="operation || actionName(selected)"><dt>{{ t('操作') }}</dt><dd>{{ formatAction(operation || actionName(selected) || '') }}</dd></template>
             <template v-if="deviceState"><dt>{{ t('设备回执状态') }}</dt><dd>{{ deviceState }}</dd></template>
-            <template v-if="recording || recordingLink || canReadRecording">
+            <template v-if="!detailLoading">
             <dt>{{ t('录像') }}</dt><dd>
               <span v-if="recording">{{ t(({ completed: '录像已保存', expired: '视频已删除', failed: '录屏失败',
                 recording: '录屏中', cancelled: '录屏已取消', absent: '未找到录像' } as Record<string, string>)[recording.state] || recording.state) }}</span>
               <span v-else-if="recordingLink?.coverage === 'startup-pending'">{{ t('录像启动时尚未确认首帧') }}</span>
               <span v-else-if="recordingLink?.coverage === 'unavailable'">{{ t('录像启动未确认，操控可继续') }}</span>
               <span v-else-if="recordingLink?.recordingId && !recording">{{ t('已关联录像') }}</span>
-              <span v-else-if="!recordingLink?.recordingId">{{ t('此条记录没有关联录像') }}</span>
+              <span v-else>{{ t('此条记录没有关联录像') }}</span>
+              <span v-if="recording?.state === 'completed' && playableFiles.length && !videoAt(callMoment)"> · {{ t('此步骤不在录像范围内') }}</span>
               <v-btn v-if="canReadRecording && (!recording || recording.state === 'recording')" variant="text" size="small"
                 :loading="replayLoading" @click="readRecording()">{{ t('读取录像') }}</v-btn>
             </dd></template>
           </dl>
+          <section v-if="selectedGroup" class="device-history-steps" :aria-label="t('时间轴')">
+            <h3>{{ t('时间轴') }}</h3>
+            <v-alert v-if="groupError" type="warning" variant="tonal" density="compact">{{ groupError }}</v-alert>
+            <ol class="device-timeline">
+              <li v-for="event in groupCalls" :key="event.callId" class="device-timeline-event" :class="{ 'on-playhead': activeCall === event.callId }">
+                <button class="device-timeline-control" type="button" :aria-current="activeCall === event.callId ? 'true' : undefined"
+                  @click="selected.callId === event.callId ? playStep(callMoment) : openDetail(event, true)">
+                  <time :title="time(event.startedAt)">{{ relativeTime(selected.callId === event.callId ? callMoment : Date.parse(event.startedAt)) }}</time>
+                  <v-icon :icon="actionIcon(actionName(event))" size="17" />
+                  <span class="device-timeline-label">
+                    <strong>{{ event.intent || actionLabel(event) }}</strong>
+                    <span v-if="event.intent" class="text-medium-emphasis">{{ actionLabel(event) }}</span>
+                  </span>
+                  <span v-if="(selectedGroup.targetKeys?.length ?? 0) > 1" class="text-medium-emphasis">{{ targetLabel(event) }}</span>
+                  <span>{{ t(statusLabels[event.status] || event.status) }}</span>
+                </button>
+                <ol v-if="selected.callId === event.callId && steps.length" class="device-timeline-actions">
+                  <li v-for="(step, index) in steps" :key="index" :class="{ 'on-playhead': activeSubstep === index }">
+                    <div class="device-timeline-substep">
+                      <button v-if="videoAt(stepReceipts.find(result => result.index === index)?.startedAt)" type="button"
+                        class="device-timeline-seek" @click="playStep(stepReceipts.find(result => result.index === index)?.startedAt)">
+                        {{ relativeTime(stepReceipts.find(result => result.index === index)?.startedAt) }}
+                      </button>
+                      <time v-else>{{ relativeTime(stepReceipts.find(result => result.index === index)?.startedAt) }}</time>
+                      <details class="device-history-payload">
+                        <summary>{{ index + 1 }}. {{ stepName(step) }}<template v-if="step.type === 'wait' && typeof step.durationMs === 'number'"> · {{ step.durationMs }} ms</template></summary>
+                        <pre>{{ JSON.stringify(step, null, 2) }}</pre>
+                      </details>
+                    </div>
+                  </li>
+                </ol>
+              </li>
+            </ol>
+          </section>
           <template v-if="!detailLoading && !detailError">
-            <section v-if="steps.length" class="device-history-steps">
-              <h3>{{ t('操控批次队列') }}</h3>
-              <ol>
-                <li v-for="(step, index) in steps" :key="index">
-                  <details class="device-history-payload">
-                    <summary>{{ step.type || t('手柄帧') }}</summary>
-                    <pre>{{ JSON.stringify(step, null, 2) }}</pre>
-                  </details>
-                </li>
-              </ol>
-            </section>
             <details v-if="recordedRequest" class="device-history-payload">
               <summary>{{ t('已记录的操作数据') }}</summary>
               <pre>{{ recordedRequest }}</pre>
@@ -699,7 +839,16 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
 .device-history-segments { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
 .device-history-steps { margin-bottom: 12px; }
 .device-history-steps h3 { font-size: 1rem; margin-bottom: 4px; }
-.device-history-steps ol { padding-inline-start: 24px; }
+.device-timeline, .device-timeline-actions { list-style: none; padding: 0; }
+.device-timeline-event { border-inline-start: 2px solid var(--rr-divider); margin-inline-start: 6px; padding-inline-start: 10px; }
+.device-timeline-control { display: flex; gap: 10px; align-items: center; text-align: start; width: 100%; padding: 8px; border-radius: 5px; }
+.device-timeline-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.device-timeline-label strong, .device-timeline-label span { display: block; }
+.device-timeline time, .device-timeline-seek { font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 6rem; }
+.device-timeline-actions { padding-inline-start: 8px; }
+.device-timeline-substep { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 10px; padding: 4px 8px; border-radius: 5px; }
+.device-timeline-seek { text-align: start; text-decoration: underline; }
+.device-timeline-event.on-playhead > .device-timeline-control, .device-timeline-actions .on-playhead .device-timeline-substep { background: rgba(var(--v-theme-primary), .14); }
 .device-history-table :deep(.v-table__wrapper) { overflow-x: auto; overscroll-behavior-inline: contain; }
 .device-history-table :deep(table) { width: 100%; min-width: 52rem; table-layout: fixed; }
 .device-history-table :deep(thead th) { white-space: nowrap; background: rgb(var(--v-theme-surface)); }
@@ -710,7 +859,6 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
 .device-history-payload pre { margin-top: 8px; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .device-history-detail video { display: block; width: 100%; max-height: min(360px, 45vh); margin-block: 12px; background: var(--rr-canvas); }
 .device-history-summary { min-width: 158px; overflow-wrap: anywhere; white-space: pre-wrap; }
-.device-history-action, .device-history-action-selection { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.device-history-action > div { min-width: 0; }
+.device-history-action-selection { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .device-history-intent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>

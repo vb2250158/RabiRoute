@@ -98,7 +98,7 @@ export class ComputerService {
     try {
       if (String(input.action).startsWith("recording.")) {
         if (process.platform !== "win32") throw new Error("Screen recording requires Windows on the selected device.");
-        return await this.recording.execute(input, context.guard, context.sourceLabel);
+        return await this.recording.execute(input, context.guard, context.sourceLabel, input.purpose === "operation-group");
       }
       if (input.action === "file.stat" || input.action === "file.read") return await this.readFile(input);
       if (String(input.action).startsWith("upload.")) return await this.upload(input);

@@ -167,7 +167,9 @@ export function createOwnedRuntime(ports) {
             rolesRoot: () => ports.rolesRoot,
             identity: () => ({ applicationGenerationId: ports.managerHostIdentity?.applicationGenerationId ?? ports.managerInstanceId, managerInstanceId: ports.managerInstanceId }),
             isReadOnly: () => ports.managerReadOnly,
-            changed: roleId => ports.publishManagerEvent("role_catalog_changed", { roleId })
+            changed: roleId => ports.publishManagerEvent("role_catalog_changed", { roleId }),
+            invokeDevice: (input, body, group) => ports.managerPluginRoutes.invokeDeviceCommand(input, body, group),
+            observeStep: (input, execution, step, webSessionToken) => ports.managerPluginRoutes.observeDeviceGroupStep(input, execution, step, webSessionToken)
         }),
         personaAutomationTemplateOperations: createAutomationTemplateOperations({ readAutomationTemplates }),
         personaMessagingOperations: createPersonaMessagingOperations(() => {

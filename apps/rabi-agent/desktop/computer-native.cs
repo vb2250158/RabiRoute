@@ -772,7 +772,10 @@ public static class RabiComputer {
                     CheckInput(id,requestId);
                     var next=Obj(actions[index]);
                     if(shared)SelectSharedInputChannels(Str(next,"type"),id,requestId);
-                    var item=ExecuteInputAction(next,source,id,requestId,segment);item["index"]=index;results.Add(item);total+=Convert.ToUInt32(Get(item,"injectedEvents",0));
+                    long startedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    var item=ExecuteInputAction(next,source,id,requestId,segment);
+                    item["index"]=index;item["startedAt"]=startedAt;item["endedAt"]=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    results.Add(item);total+=Convert.ToUInt32(Get(item,"injectedEvents",0));
                     if(Str(item,"state")!="injected"){result["state"]=Get(item,"state");result["reason"]=Get(item,"reason");break;}
                     completed++;lastActivity.Restart();
                     if(shared)SelectSharedInputChannels("",id,requestId);
@@ -888,6 +891,7 @@ public static class RabiComputer {
                 if(messages.Count>4096)throw new ArgumentException("Background batch exceeds 4096 window messages.");
             }
             int posted=0, completed=0;
+            var results=new List<object>();long actionStartedAt=0;
             bool finished=false;
             Rectangle frame;
             var clientMap=TryWindowCaptureBounds(parent,IsIconic(parent),out frame)?ReadWindowClientMap(parent,receiver,frame):null;
@@ -896,18 +900,19 @@ public static class RabiComputer {
                 for(int i=0;i<messages.Count;i++){
                     var m=messages[i];
                     // Do not split one mouse or key pair because cancellation arrived after its down message.
-                    if(i==0||messages[i-1].Item1!=m.Item1)cancellation.ThrowIfCancellationRequested();
+                    if(i==0||messages[i-1].Item1!=m.Item1){cancellation.ThrowIfCancellationRequested();actionStartedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();}
                     if(WindowTarget(request)!=parent||BackgroundReceiver(parent,request)!=receiver)throw new InvalidOperationException("The receiver changed during input.");
                     PostWindowInput(receiver,m.Item2,m.Item3,m.Item4);posted++;
                     if(i+1==messages.Count||messages[i+1].Item1!=m.Item1){
                         completed++;
+                        results.Add(new{index=m.Item1,startedAt=actionStartedAt,endedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),state="posted"});
                         if(m.Item2>=0x200&&m.Item2<=0x208)SetDetachedPointer(request,m.Item4);
                     }
                 }
                 finished=true;
-                return new{state="posted",completedActions=completed,postedMessages=posted,minimized=IsIconic(parent)};
+                return new{state="posted",completedActions=completed,postedMessages=posted,minimized=IsIconic(parent),results};
             }catch(Exception error){
-                return new{state=error is OperationCanceledException?"cancelled":posted>0?"partial":"failed",completedActions=completed,postedMessages=posted,reason=error.Message};
+                return new{state=error is OperationCanceledException?"cancelled":posted>0?"partial":"failed",completedActions=completed,postedMessages=posted,reason=error.Message,results};
             }finally{FinishDetachedActivity(request,finished);}
         }
     }
@@ -1599,18 +1604,21 @@ public static class RabiComputer {
                 activeRequest=Str(request,"requestId");
                 activeIdentity=identity;
                 int completed=0;
+                var results=new List<object>();
                 try{
                     if(pad==IntPtr.Zero)Open(identity);
                     StartDetachedActivity(request,"gamepad",IntPtr.Zero,IntPtr.Zero);
                     foreach(var frame in frames){
                         cancellation.ThrowIfCancellationRequested();
+                        long startedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                         Checked(send(client,pad,frame.report),"Update virtual controller");
                         if(cancellation.WaitHandle.WaitOne(frame.ms))throw new OperationCanceledException();
+                        results.Add(new{index=completed,startedAt,endedAt=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),state="sent"});
                         completed++;
                     }
-                    return new{state="sent",connected=true,userIndex=Slot(),completedActions=completed};
-                }catch(OperationCanceledException){return new{state="cancelled",connected=pad!=IntPtr.Zero,completedActions=completed};}
-                catch(Exception error){return new{state=pad==IntPtr.Zero?"unavailable":"partial",connected=pad!=IntPtr.Zero,completedActions=completed,reason=error.Message};}
+                    return new{state="sent",connected=true,userIndex=Slot(),completedActions=completed,results};
+                }catch(OperationCanceledException){return new{state="cancelled",connected=pad!=IntPtr.Zero,completedActions=completed,results};}
+                catch(Exception error){return new{state=pad==IntPtr.Zero?"unavailable":"partial",connected=pad!=IntPtr.Zero,completedActions=completed,reason=error.Message,results};}
                 finally{
                     activeIdentity=null;
                     activeRequest=null;

@@ -152,14 +152,15 @@ const gamepadFrame = {
     leftX: gamepadAxis, leftY: gamepadAxis, rightX: gamepadAxis, rightY: gamepadAxis, leftTrigger: gamepadTrigger, rightTrigger: gamepadTrigger }
 };
 const inputMode = { enum: ['shared', 'exclusive'], description: 'Shared input allows disjoint physical and Agent input. Physical input takes over when it conflicts with the Agent batch.' };
+const recordingGroupId = terminalIdSchema;
 export const computerControlRequestBranches = [
   branch('control.begin',['requestId'],{requestId,...observation}), branch('control.status',[],{controlSessionId}), branch('control.end',['controlSessionId'],{controlSessionId,requestId}),
-  branch('input.execute',['requestId','controlSessionId','actions'],{requestId,controlSessionId,actions,inputMode,...observation}),
-  { ...branch('input.perform',['requestId','actions'],{requestId,actions,inputMode,...observation,source:computerInputSourceSchema,
+  branch('input.execute',['requestId','controlSessionId','actions'],{requestId,controlSessionId,actions,inputMode,recordingGroupId,...observation}),
+  { ...branch('input.perform',['requestId','actions'],{requestId,actions,inputMode,recordingGroupId,...observation,source:computerInputSourceSchema,
     captureAfter:{ anyOf: [bool, captureOnChange] } }), ...performObservation },
-  branch("input.background", ["requestId","windowId","pid","actions"], { requestId, ...windowTarget,
+  branch("input.background", ["requestId","windowId","pid","actions"], { requestId, recordingGroupId, ...windowTarget,
     receiverWindowId: { ...windowTarget.windowId, description: "Optional descendant HWND returned by windows.list with parent." }, actions: backgroundActions }),
-  branch("input.gamepad", ["requestId","frames"], { requestId, frames: { type: "array", minItems: 1, maxItems: 32, items: gamepadFrame,
+  branch("input.gamepad", ["requestId","frames"], { requestId, recordingGroupId, frames: { type: "array", minItems: 1, maxItems: 32, items: gamepadFrame,
     description: "Ordered controller states with at most 8000 ms of total hold time. Positive X is right and positive Y is up. Controls return to neutral at batch end." } }),
   branch("input.gamepad.status", []),
   branch("input.gamepad.close", []),
@@ -190,12 +191,12 @@ export const computerRequestSchema = { description: [
   branch("displays.list", []),
   branch("windows.list", [], { limit: { description: "The native Windows helper applies Convert.ToInt32 and its 1..200 bound." }, query: { description: "The native Windows helper applies its UTF-16 length bound." },
     parent: exact(windowTarget) }),
-  branch("windows.activate", ["requestId","windowId","pid"], { requestId, ...windowTarget }),
+  branch("windows.activate", ["requestId","windowId","pid"], { requestId, recordingGroupId, ...windowTarget }),
   branch("screen.capture.background", ["windowId","pid"], { ...windowTarget, maxWidth: { type: "integer", minimum: 1, maximum: 3840 },
     receiverWindowId: { ...text, description: "Optional child receiver whose client coordinates to map to the unchanged full-window preview. A confirmed mapping is returned in source.previewClient." }
   }),
   branch("recording.start", ["recordingId", "endAt"], {
-    recordingId: uploadId, startAt: integer, endAt: integer, permanent: bool,
+    recordingId: uploadId, startAt: integer, endAt: integer, permanent: bool, purpose: { const: "operation-group" },
     fps: { type: "integer", minimum: 1, maximum: 60 },
     windows: { type: "array", maxItems: 8, items: exact(windowTarget) },
     pauses: { type: "array", maxItems: 32, items: exact({ startAt: integer, endAt: integer }) }
