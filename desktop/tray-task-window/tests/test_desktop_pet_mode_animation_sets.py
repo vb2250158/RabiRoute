@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from rabiroute_tray.desktop_pet_client import (
     DesktopPetBinding, DesktopPetIdleBehavior, DesktopPetModeAnimationSet, DesktopPetPack,
-    DesktopPetState, LoadedDesktopPetAnimation, parse_desktop_pet_catalog,
+    DesktopPetState, LoadedDesktopPetAnimation, parse_desktop_pet_binding, parse_desktop_pet_catalog,
 )
 from rabiroute_tray.desktop_pet_controller import DesktopPetController
 from rabiroute_tray.desktop_pet_events import DesktopPetEventStream
@@ -111,6 +111,19 @@ class DesktopPetModeAnimationSetsTest(unittest.TestCase):
             self.enter(version=4, revision=3)
         self.assertEqual(configure.call_count, 0)
         self.assertLess(scheduler._random_timer.remainingTime(), before)
+
+    def test_binding_changes_active_random_timer_and_reset_restores_pack_defaults(self) -> None:
+        self.enter()
+        binding = {"enabled": True, "packId": self.pack.pack_id, "idleRotationEnabled": False}
+        self.controller._apply_binding(parse_desktop_pet_binding({**binding, "randomIdleIntervals": {
+            "mode:work": {"min": 5, "max": 5}, "daily": {"min": 35, "max": 35},
+        }}))
+        timer = self.controller._idle_scheduler._random_timer
+        self.assertEqual(timer.interval(), 5000)
+        self.controller._apply_binding(parse_desktop_pet_binding(binding))
+        self.assertGreaterEqual(timer.interval(), 10000)
+        self.assertLessEqual(timer.interval(), 20000)
+        self.assertEqual(self.controller._idle_scheduler._behavior.random_states, self.group.random_states)
 
     def test_bound_agent_work_reports_progress_and_completion_during_work_companionship(self) -> None:
         self.enter()

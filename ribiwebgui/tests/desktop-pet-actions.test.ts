@@ -53,6 +53,20 @@ test("mode gestures are described from the manifest pools and run has a motion u
   assert.equal(result.find(action => action.id === "run")?.ruleScene, "movement");
 });
 
+test("a timing override follows the exact mode while other modes keep pack timing", () => {
+  const pack = { id: "sample", name: "Sample", personaId: "sample", states: {},
+    modeAnimationSets: {
+      work: { idleState: "desk", randomMinSeconds: 45, randomMaxSeconds: 120, randomStates: ["nod"], clickStates: [] },
+      focus: { idleState: "desk", randomMinSeconds: 25, randomMaxSeconds: 35, randomStates: ["wave"], clickStates: [] }
+    } };
+  const modes = desktopPetCompanionPlayback(pack,
+    normalizeDesktopPetBinding({ randomIdleIntervals: { "mode:work": { min: 10, max: 30 } } }));
+  assert.equal(modes.get("work")?.randomMinSeconds, 10);
+  assert.equal(modes.get("work")?.randomMaxSeconds, 30);
+  assert.equal(modes.get("focus")?.randomMinSeconds, 25);
+  assert.deepEqual(modes.get("work")?.randomStates, ["nod"]);
+});
+
 test("the displayed triggers follow the current binding and leave unattached assets visible", () => {
   const loop: DesktopPetAnimation = { type: "png-sequence", assets: ["/1.png", "/2.png"], fps: 12, loop: true };
   const gesture = { ...loop, loop: false, next: "idle" };

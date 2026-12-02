@@ -90,6 +90,25 @@ const waitRange = computed(() => {
   return playback?.randomMinSeconds && playback.randomMaxSeconds
     ? `${playback.randomMinSeconds}～${playback.randomMaxSeconds} 秒` : "";
 });
+const usingIdleRotation = computed(() => Boolean(isDaily.value && daily.value?.rotate));
+const sceneInterval = computed(() => binding.value?.randomIdleIntervals?.[scene.value]);
+const waitMin = computed(() => scenePlayback.value?.randomMinSeconds ?? 75);
+const waitMax = computed(() => scenePlayback.value?.randomMaxSeconds ?? 180);
+const timingDisabled = computed(() => !binding.value?.enabled || !binding.value.randomIdleEnabled || usingIdleRotation.value);
+
+function updateWaitTime(bound: "min" | "max", seconds: number | null): void {
+  if (!binding.value?.randomIdleIntervals || seconds === null || !Number.isFinite(seconds)) return;
+  const current = { min: waitMin.value, max: waitMax.value };
+  if (current[bound] === seconds) return;
+  const value = Math.max(5, Math.min(3600, seconds));
+  binding.value.randomIdleIntervals[scene.value] = bound === "min"
+    ? { min: Math.min(value, current.max), max: current.max }
+    : { min: current.min, max: Math.max(value, current.min) };
+}
+
+function resetWaitTime(): void {
+  if (binding.value?.randomIdleIntervals) delete binding.value.randomIdleIntervals[scene.value];
+}
 const sceneSections = computed(() => {
   if (avatarTab.value === "assets") return [{ id: "library", actions: actions.value }];
   const playback = scenePlayback.value;
@@ -324,21 +343,35 @@ onBeforeUnmount(() => {
             <template v-else-if="rule.id === 'random'">
               <div class="pet-rule-heading">
                 <h4>随机播放</h4>
-                <v-switch v-model="binding.randomIdleEnabled" label="启用随机播放" color="secondary" density="compact"
+                <v-switch v-model="binding.randomIdleEnabled" label="启用随机播放（所有模式）" color="secondary" density="compact"
                   hide-details :disabled="!binding.enabled || (!rule.actions.length && !gestureActions.length && ![...modes.values()].some(item => item.randomStates.length))" />
               </div>
               <p v-if="rule.actions.length" class="pet-rule-timing">
                 <template v-if="!binding.randomIdleEnabled">已关闭。开启后，</template>
-                <template v-if="isDaily && daily?.rotate">待机每轮播完时</template>
+                <template v-if="usingIdleRotation">待机每轮播完时</template>
                 <template v-else-if="waitRange">待机 <strong>{{ waitRange }}</strong>后</template>
                 <template v-else>待机时</template>
                 ，从下方动作里随机选一个播放。
               </p>
               <p v-else class="section-note">{{ mode?.source === 'legacy' ? "这个动作包在此陪伴方式中只提供循环待机，不抽选随机动作。" : "这个场景没有随机动作。" }}</p>
-              <p v-if="mode && rule.actions.length" class="section-note">等待范围由当前动作包设定。随机开关同时影响日常和各陪伴模式。</p>
               <v-switch v-if="isDaily && canRotate && rule.actions.length" v-model="binding.idleRotationEnabled"
                 label="待机每轮播完时抽选" color="secondary" density="compact" hide-details
                 :disabled="!binding.enabled || !binding.randomIdleEnabled" />
+              <div v-if="rule.actions.length && binding.randomIdleIntervals" class="pet-random-wait">
+                <div class="pet-rule-heading">
+                  <span>当前模式的待机等待时间 · {{ sceneInterval ? "自定义" : "动作包默认" }}</span>
+                  <v-btn v-if="sceneInterval" variant="text" color="secondary" density="compact"
+                    @click="resetWaitTime">恢复动作包默认</v-btn>
+                </div>
+                <div class="pet-random-wait-inputs">
+                  <v-number-input :model-value="waitMin" @update:model-value="updateWaitTime('min', $event)"
+                    label="最短等待（秒）" :min="5" :max="waitMax" density="compact" hide-details :disabled="timingDisabled" />
+                  <v-number-input :model-value="waitMax" @update:model-value="updateWaitTime('max', $event)"
+                    label="最长等待（秒）" :min="waitMin" :max="3600" density="compact" hide-details :disabled="timingDisabled" />
+                </div>
+                <p v-if="usingIdleRotation" class="section-note">关闭「待机每轮播完时抽选」后，可按秒设置等待范围。</p>
+                <p v-else-if="!binding.randomIdleEnabled" class="section-note">开启随机播放后可调整。已保存的等待范围会继续使用。</p>
+              </div>
               <v-autocomplete v-if="isDaily && gestureActions.length" v-model="binding.idleAnimations"
                 label="选择随机动作" :items="gestureActions" item-title="name" item-value="id" multiple chips clearable
                 density="compact" variant="outlined" hide-details placeholder="使用动作包默认动作"
@@ -619,9 +652,12 @@ onBeforeUnmount(() => {
 .pet-playback-rule { border: 1px solid var(--rr-border-soft); border-radius: var(--rr-card-radius, 8px); padding: 12px; margin-top: 10px; }
 .pet-playback-rule h4 { color: var(--rr-heading); font-size: 14px; }
 .pet-rule-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; }
-.pet-rule-heading :deep(.v-switch) { flex: 0 0 auto; }
+.pet-rule-heading :deep(.v-switch) { flex: 0 1 auto; max-width: 100%; min-width: 0; }
+.pet-rule-heading :deep(.v-switch .v-label) { white-space: normal; overflow-wrap: anywhere; }
 .pet-rule-timing { margin: 0 0 3px; color: var(--rr-text); font-size: 14px; }
 .pet-rule-timing strong { color: var(--rr-heading); }
+.pet-random-wait { display: grid; gap: 8px; max-width: 540px; margin-block: 12px; }
+.pet-random-wait-inputs { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
 .pet-playback-rule :deep(.v-autocomplete) { margin-top: 7px; }
 .pet-work-phase { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); align-items: center; gap: 10px; }
 .pet-work-phase .section-note { overflow-wrap: anywhere; }

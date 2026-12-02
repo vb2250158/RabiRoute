@@ -44,6 +44,8 @@ Open the role menu in the top bar, choose Local PC or another computer, then sel
 
 The role configuration page opens directly with section tabs. The current-role, message-rule count, scheduled-task count, and role-directory overview cards have been removed. View role details under Profile and rules and scheduled tasks under Automation.
 
+In Profile, choose the Primary Agent and select Settings details to edit its session, model, and other settings. Select Open session to open a bound Codex or DSH session. Add, enable, or disable Agent handlers in Message Connectors.
+
 Open the role folder from Profile. Add and edit rules under Automation, where confirming saves them to the current role configuration. You can also disable or delete the role panel message rule. When the destination is a DS Bot, incoming messages are routed according to the rule's trigger conditions.
 
 ## Add message rules and scheduled tasks
@@ -140,7 +142,7 @@ Open **Virtual avatar**, select or import a GIF, PNG, or ZIP animation pack for 
 
 Animation assets live under the current role's `desktop-pet/packs/` directory and are retained after synchronization retirement. Size, position, opacity, always-on-top, click-through, locking, fullscreen hiding, result bubbles, and frame rate are display preferences for this PC. A size of 100% means a 512-pixel canvas height, with the width adjusted proportionally. Existing sizes display as percentages of the new reference.
 
-**Virtual avatar** groups the controls into **Animation settings**, **Bubble settings**, **Action assets**, **Display on this PC**, and **Shared activity**. Under **Animation settings**, set the frame rate and choose ordinary mode or a companion mode to see its playback rules. Each rule puts its controls next to its animations. The random playback switch applies across modes. Companion-mode delays come from the action pack. Ordinary mode also lets you choose random and click actions, change idle rotation, and control automatic rest.
+**Virtual avatar** groups the controls into **Animation settings**, **Bubble settings**, **Action assets**, **Display on this PC**, and **Shared activity**. Under **Animation settings**, set the frame rate and choose ordinary mode or a companion mode to see its playback rules. Each rule puts its controls next to its animations. The random playback switch applies across modes. Choose a mode to edit its minimum and maximum wait or restore the action pack defaults. In ordinary mode, turn off choosing an action after every idle loop to use the timed range. Ordinary mode also lets you choose random and click actions and control automatic rest.
 
 **Movement and teleporting** shows the wandering switch, wait range, and movement actions. Wandering pauses during companionship.
 

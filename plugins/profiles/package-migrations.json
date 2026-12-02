@@ -609,9 +609,14 @@
         "0.1.74",
         "0.1.75",
         "0.1.76",
-        "0.1.77"
+        "0.1.77",
+        "0.1.79",
+        "0.1.79-random-wait.1",
+        "0.1.80",
+        "0.1.81-random-wait.1",
+        "0.1.81-random-wait.2"
       ],
-      "toVersion": "0.1.79"
+      "toVersion": "0.1.81"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

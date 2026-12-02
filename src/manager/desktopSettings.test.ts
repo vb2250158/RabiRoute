@@ -179,6 +179,26 @@ test("desktop settings disable legacy pet bindings that have no runnable pack", 
   assert.equal(settings.pets.YeYu?.packId, "");
 });
 
+test("pet random waiting ranges survive storage by scene and accept a reset", () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-pet-random-wait-"));
+  try {
+    const file = path.join(root, "settings.json");
+    const store = new DesktopSettingsStore(file);
+    store.write({ pets: { sample: { randomIdleIntervals: {
+      daily: { min: 0, max: 36 }, "mode:work": { min: 40, max: 30 },
+      "mode:custom-focus": { min: 15, max: 3601 }, "mode:broken": { min: "5", max: 50 },
+      constructor: { min: 5, max: 10 }
+    } }, other: {} } });
+    const restored = new DesktopSettingsStore(file).read().pets;
+    assert.deepEqual(restored.sample!.randomIdleIntervals, {
+      daily: { min: 5, max: 36 }, "mode:work": { min: 40, max: 40 }, "mode:custom-focus": { min: 15, max: 3600 }
+    });
+    assert.deepEqual(restored.other!.randomIdleIntervals, {});
+    store.write({ pets: { sample: { randomIdleIntervals: {} } } });
+    assert.deepEqual(new DesktopSettingsStore(file).read().pets.sample!.randomIdleIntervals, {});
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("pet wandering settings survive storage, bound waiting and preserve explicit empty corners", () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-pet-wander-"));
   try {

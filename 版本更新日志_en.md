@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.130 - 2026-12-02
+
+- The persona plugin io.rabiroute.manager.persona 0.1.81 lets users edit the shortest and longest random-playback waits per desktop pet mode or restore pack defaults. The tray uses the saved range for its next timer.
+
 ## Unreleased
 
 - Core plugin io.rabiroute.manager.core 0.1.51 shows matching operation icons in the device control history filter and details column. Persona plugin io.rabiroute.manager.persona 0.1.79 versions the component source.

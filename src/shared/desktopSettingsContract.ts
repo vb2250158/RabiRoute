@@ -93,6 +93,7 @@ export type DesktopPetBinding = {
   bubbleStyle: DesktopPetBubbleStyle;
   fpsCap: 6 | 12 | 15 | 24;
   randomIdleEnabled: boolean;
+  randomIdleIntervals: Record<string, { min: number; max: number }>;
   idleRotationEnabled: boolean;
   idleAnimations: string[];
   clickAnimations: string[];
@@ -165,6 +166,7 @@ export const DEFAULT_DESKTOP_PET_BINDING: DesktopPetBinding = {
   bubbleStyle: { ...DEFAULT_DESKTOP_PET_BUBBLE_STYLE },
   fpsCap: 15,
   randomIdleEnabled: true,
+  randomIdleIntervals: {},
   idleRotationEnabled: true,
   idleAnimations: [],
   clickAnimations: [],
@@ -240,6 +242,16 @@ export function normalizeDesktopPetBinding(value: unknown): DesktopPetBinding {
     const states = desktopPetAnimationIds(rawWork[id], 32);
     if (states.length) workAnimations[id] = states;
   }
+  const randomIdleIntervals: DesktopPetBinding["randomIdleIntervals"] = {};
+  if (row.randomIdleIntervals && typeof row.randomIdleIntervals === "object" && !Array.isArray(row.randomIdleIntervals)) {
+    for (const [scene, interval] of Object.entries(row.randomIdleIntervals)) {
+      if (Object.keys(randomIdleIntervals).length >= 128) break;
+      if (!/^(daily|mode:[a-z][a-z0-9_-]{0,79})$/i.test(scene) || !interval || typeof interval !== "object") continue;
+      const min = boundedNumber(interval.min, NaN, 5, 3600);
+      const max = boundedNumber(interval.max, NaN, min, 3600);
+      if (Number.isFinite(min) && Number.isFinite(max)) randomIdleIntervals[scene] = { min, max };
+    }
+  }
   return {
     enabled: row.enabled === true && Boolean(packId),
     packId,
@@ -260,6 +272,7 @@ export function normalizeDesktopPetBinding(value: unknown): DesktopPetBinding {
     bubbleStyle: normalizeDesktopPetBubbleStyle(row.bubbleStyle),
     fpsCap: fps,
     randomIdleEnabled: row.randomIdleEnabled !== false,
+    randomIdleIntervals,
     idleRotationEnabled: row.idleRotationEnabled !== false,
     idleAnimations: desktopPetAnimationIds(row.idleAnimations, 128),
     clickAnimations: desktopPetAnimationIds(row.clickAnimations, 128),
