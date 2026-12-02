@@ -22,8 +22,8 @@ export class ComputerControlClient {
     if (!response.ok || (body.code !== undefined && body.code !== 0)) throw new ComputerControlRequestError(computerErrorMessage(body, response.status), response.status, body);
     return { response, body };
   }
-  async list(signal: AbortSignal): Promise<ComputerDirectorySnapshot> {
-    const { body } = await this.json("/api/computers", { signal });
+  async list(signal: AbortSignal, scope: "all" | "local" = "all"): Promise<ComputerDirectorySnapshot> {
+    const { body } = await this.json(scope === "local" ? "/api/computers?scope=local" : "/api/computers", { signal });
     const directory = body.data as ComputerDirectorySnapshot;
     return { ...directory, computers:directory.computers.map(row=>({...row,name:row.name || (row as unknown as {hostname?:string}).hostname || (row.kind === "host" ? "未命名主机" : "未命名电脑")})) };
   }

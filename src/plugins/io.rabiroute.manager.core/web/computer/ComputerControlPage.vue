@@ -96,7 +96,10 @@ async function openLinkedPhone() {
 }
 async function refresh() {
   emit("refresh");
-  await Promise.all([controller.refresh(signal => client.list(signal)), refreshDisplays()]);
+  await Promise.all([
+    controller.refresh(signal => client.list(signal), signal => client.list(signal, "local")),
+    refreshDisplays()
+  ]);
   openLinkedComputer();
 }
 watch([() => props.active, () => route.query], openLinkedComputer);

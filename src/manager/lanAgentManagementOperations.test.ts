@@ -20,6 +20,26 @@ import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js
 import { registerLanAgentBodyGuard } from "./lanAgentBodyAuthority.js";
 import { LanAgentReleaseStore } from "./lanAgentReleaseStore.js";
 
+test("the local computer directory returns without querying peer Managers", { timeout: 10000 }, async t => {
+  let peerReads = 0;
+  const f = await fixture(t, async () => {
+    peerReads++;
+    return { computers: [{ id: "remote-host", instanceId: "remote-instance", kind: "host" }], sourceErrors: [] };
+  });
+  const read = async (query: string) => {
+    const response = await fetch(f.base + "/api/computers" + query, { headers: { authorization: "Bearer fixture-link" } });
+    assert.equal(response.status, 200);
+    return (await response.json()).data.computers as Array<{ id: string; instanceId: string }>;
+  };
+  const local = await read("?scope=local");
+  assert.ok(local.some(item => item.instanceId === "historical-node"));
+  assert.ok(local.some(item => item.instanceId === f.nodes.localInstanceId));
+  assert.equal(peerReads, 0);
+  const all = await read("");
+  assert.equal(peerReads, 1);
+  assert.deepEqual(all.map(item => item.id), [...local.map(item => item.id), "remote-host"]);
+});
+
 test("existing targeted update selects one signed release with CAS and leaves other nodes on the common release", { timeout: 15000 }, async t => {
   const f = await fixture(t);
   const commonRoot = path.join(f.root, "common-agent"), candidate = path.join(f.root, "candidate-agent");
@@ -70,7 +90,7 @@ test("existing targeted update selects one signed release with CAS and leaves ot
   assert.deepEqual(releases.publication(f.caller.nodeId), original);
 });
 
-async function fixture(t: import("node:test").TestContext) {
+async function fixture(t: import("node:test").TestContext, listPeerComputers?: NonNullable<ConstructorParameters<typeof LanAgentRegistry>[0]["listPeerComputers"]>) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "management-operations-"));
   t.after(async () => { assert.equal(path.dirname(path.resolve(root)), path.resolve(os.tmpdir())); await fs.rm(root, { recursive: true, force: true }); });
   const authority = new LanAgentAuthority({ statePath: path.join(root, "authority.json") });
@@ -80,7 +100,7 @@ async function fixture(t: import("node:test").TestContext) {
   await fs.writeFile(path.join(root, "nodes.json"), JSON.stringify({ schemaVersion: 2,
     nodes: [{ nodeId: "historical-node", connected: false, historicalExtension: "retained" }],
     tasks: [{ taskId: "historical-task", nodeId: "historical-node", status: "completed", createdAt: "2020-01-01T00:00:00.000Z", updatedAt: "2020-01-01T00:00:00.000Z" }] }));
-  const nodes: LanAgentRegistry = new LanAgentRegistry({ statePath: path.join(root, "nodes.json"), authenticateNode: token => authority.authenticate(token), nodeEnabled:id=>authority.isNodeEnabled(id), computerSettings:id=>id===nodes.localInstanceId?{settings:normalizeComputerSettings(),revision:'"fixture"'}:authority.getComputerSettings(id),patchComputerSettings:(id,patch,revision)=>authority.patchComputerSettings(id,patch,revision) });
+  const nodes: LanAgentRegistry = new LanAgentRegistry({ statePath: path.join(root, "nodes.json"), listPeerComputers, authenticateNode: token => authority.authenticate(token), nodeEnabled:id=>authority.isNodeEnabled(id), computerSettings:id=>id===nodes.localInstanceId?{settings:normalizeComputerSettings(),revision:'"fixture"'}:authority.getComputerSettings(id),patchComputerSettings:(id,patch,revision)=>authority.patchComputerSettings(id,patch,revision) });
   const agentRoot = path.join(root, "release"); await fs.mkdir(agentRoot);
   await fs.writeFile(path.join(agentRoot, "package.json"), JSON.stringify({ version: "fixture-release" }));
   await fs.writeFile(path.join(agentRoot, "rabi-agent.mjs"), "export const fixture = true;\n");

@@ -88,7 +88,10 @@ export function lanAgentManagementContract(route: ManagementRoute): ApiOperation
   const names = [...route.pathTemplate.matchAll(/:([A-Za-z][A-Za-z0-9_]*)/g)].map(match => match[1]!);
   return { operationId: `manager.lan-agent.${route.key}`, contractVersion: "1.0.0", method: route.method, pathTemplate: route.pathTemplate,
     description: "Use the existing node enrollment, instance management, signed update or explicit-session task owner.", exposure: "public", transport: "http",
-    request: { path: object(Object.fromEntries(names.map(name => [name, text]))), query: { type: "object", additionalProperties: true },
+    request: { path: object(Object.fromEntries(names.map(name => [name, text]))),
+      query: route.key === "computers.list" ? object({ scope: { type: "string", enum: ["all", "local"],
+        description: "local includes this Manager's computer and directly registered nodes without waiting for other Managers." } }, [], true)
+        : { type: "object", additionalProperties: true },
       headers: { type: "object", additionalProperties: true }, body: route.method === "GET" ? { kind: "none" }
         : route.key === "enrollments.create" ? { kind: "binary", optional: true, mediaType: "application/octet-stream", allowAnyContentType: true,
           maxBytes: Number.MAX_SAFE_INTEGER, rules: ["Body is ignored and drained without parsing; ticket issuance does not consume caller body fields."] }

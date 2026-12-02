@@ -161,7 +161,8 @@ async function run(context: LanAgentRoutesContext, route: ManagementRoute | Comp
         guard(); return output(200, { code: 0, instances, credentialDiagnostics: context.authority?.getSnapshot().diagnostics ?? [] });
       }
       case "computers.list": {
-        const data = await context.registry.listComputers(); guard(); return output(200, {code:0,data});
+        const data = await context.registry.listComputers(input.query.scope === "local" ? "local" : "all");
+        guard(); return output(200, {code:0,data});
       }
       case "computer-settings.read":
       case "computer-settings.reset":

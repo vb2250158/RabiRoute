@@ -32,6 +32,48 @@ test("refresh failure retains previous information and expanded rows",async()=>{
  const editor=createComputerControlState();await editor.refresh(async()=>[row("a")]); editor.state.expanded.add("a");
  await editor.refresh(async()=>{throw new Error("source failed");});assert.equal(editor.state.rows[0]?.status,"unknown");assert.equal(editor.state.expanded.has("a"),true);assert.equal(editor.state.error,"source failed");
 });
+test("first refresh shows local computers while the full directory is still pending", async () => {
+ const editor = createComputerControlState();
+ const full = deferred<ComputerTarget[]>();
+ const local = deferred<ComputerTarget[]>();
+ const loading = editor.refresh(() => full.promise, () => local.promise);
+ local.resolve([row("local")]);
+ await local.promise;
+ assert.equal(editor.state.loading, true);
+ assert.deepEqual(editor.state.rows.map(item => item.id), ["local"]);
+ editor.state.expanded.add("local");
+ full.resolve([row("local"), row("remote")]);
+ await loading;
+ assert.equal(editor.state.expanded.has("local"), true);
+ assert.deepEqual(editor.state.rows.map(item => item.id), ["local", "remote"]);
+ assert.equal(editor.state.loading, false);
+});
+test("late local previews cannot replace a completed directory or a newer refresh", async () => {
+ const editor = createComputerControlState();
+ const local = deferred<ComputerTarget[]>();
+ await editor.refresh(async () => [], () => local.promise);
+ local.resolve([row("late")]);
+ await local.promise;
+ assert.deepEqual(editor.state.rows, []);
+ const old = deferred<ComputerTarget[]>();
+ const oldLocal = deferred<ComputerTarget[]>();
+ const first = editor.refresh(() => old.promise, () => oldLocal.promise);
+ await editor.refresh(async () => [row("fresh")]);
+ oldLocal.resolve([row("obsolete")]);
+ old.resolve([row("obsolete")]);
+ await first;
+ assert.deepEqual(editor.state.rows.map(item => item.id), ["fresh"]);
+});
+test("a failed remote read retains freshly confirmed local rows", async () => {
+ const editor = createComputerControlState();
+ const full = deferred<ComputerTarget[]>();
+ const loading = editor.refresh(() => full.promise, async () => [row("local")]);
+ await Promise.resolve();
+ full.reject(new Error("directory unavailable"));
+ await loading;
+ assert.equal(editor.state.rows[0]?.status, "online");
+ assert.equal(editor.state.error, "directory unavailable");
+});
 test("settings readback retains dirty fields, CAS conflict retains draft and confirmed revision",async()=>{
  const editor=createComputerControlState();editor.acceptSettings("a",snapshot(true));const draft=editor.state.drafts.get("a")!;draft.value.enabled=false;draft.changes.set("enabled",false);draft.revision++;
  editor.acceptSettings("a",snapshot(true,"v2"));assert.equal(draft.value.enabled,false);

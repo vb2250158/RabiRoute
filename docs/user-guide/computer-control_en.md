@@ -15,6 +15,7 @@ Open **Connected services → Device control → Device list**. The local PC, co
 The complete feature ships with 0.13.0 and updated Windows executors. Older nodes retain their declared capabilities; being online does not prove an update. Use actual capabilities, rather than names, IP addresses or an empty terminal-session list.
 
 Devices are sorted by last activity, newest first. Devices without an activity timestamp appear at the end.
+This PC and its directly connected nodes can appear while the other computers are still loading.
 
 ## Choose features
 

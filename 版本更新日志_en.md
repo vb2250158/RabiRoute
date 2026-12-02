@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.134 - 2026-12-02
+
+- Device Control shows the local PC and directly connected nodes first, then merges other computers into the list. Core 0.1.55 preserves descending activity order and keeps visible rows while refreshing.
+
 ## 0.15.133 - 2026-12-02
 
 - Device lists sort by last activity. Core 0.1.54 and Route Control 0.1.16 provide device activity timestamps.

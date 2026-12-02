@@ -626,10 +626,11 @@ export class LanAgentRegistry {
     catch { return { ...result, execution: "unconfirmed" }; }
   }
 
-  async listComputers(): Promise<{ computers: Record<string, unknown>[]; sourceErrors: Array<{ ownerDeviceId: string; message: string }> }> {
+  async listComputers(scope: "all" | "local" = "all"): Promise<{ computers: Record<string, unknown>[]; sourceErrors: Array<{ ownerDeviceId: string; message: string }> }> {
     const sourceErrors: Array<{ ownerDeviceId: string; message: string }> = [];
     const local = this.listInstances().map(instance => ({ ...instance, id: instance.local ? instance.instanceId : `${this.localInstanceId}/${instance.instanceId}`,
       kind: instance.local ? "host" : "node", status: instance.connected ? "online" : "offline", capabilities: instance.computerCapabilities ?? [] }));
+    if (scope === "local") return { computers: local, sourceErrors };
     let peers: Awaited<ReturnType<NonNullable<typeof this.options.listPeerComputers>>> = { computers: [], sourceErrors: [] };
     try { peers = await this.options.listPeerComputers?.() ?? peers; }
     catch { sourceErrors.push({ ownerDeviceId: "peers", message: "Peer computer directory is unavailable; local computers remain readable." }); }
