@@ -2,12 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import { DEFAULT_COMPUTER_SETTINGS } from "@shared/agentInteractiveProtocol";
 import type { ComputerControlClient } from "./computerControlClient";
 import type { ComputerTarget } from "./computerControlPresentation";
 
 const { t } = useI18n();
-const props = defineProps<{ target: ComputerTarget; client: ComputerControlClient }>();
-const emit = defineEmits<{ close: []; reconnect: [] }>();
+const props = defineProps<{ target: ComputerTarget; client: ComputerControlClient; quality?: { maxWidth: number; fps: number } }>();
+const emit = defineEmits<{ close: [completion: Promise<boolean>]; reconnect: [] }>();
 const target = { ...props.target };
 const webSessionId = browserUuid();
 const beginId = browserUuid();
@@ -15,13 +16,14 @@ const stop = new AbortController();
 const viewport = ref<HTMLElement>();
 const desktop = ref<HTMLImageElement>();
 const panel = ref<HTMLElement>();
-const phase = ref<"connecting" | "connected" | "reconnecting" | "ended">("connecting");
+const phase = ref<"connecting" | "connected" | "reconnecting" | "ended" | "interrupted">("connecting");
 const issue = ref("");
 const inputIssue = ref("");
 const paused = ref(false);
 const focused = ref(false);
 const pasteOpen = ref(false);
 const pasteText = ref("");
+const qualityOpen = ref(false);
 const closing = ref(false);
 const session = ref("");
 const liveInput = ref(false);
@@ -33,18 +35,22 @@ type Point = { x: number; y: number };
 type Command = Record<string, unknown>;
 const frame = shallowRef<Frame>();
 const visibleFrame = shallowRef<Frame>();
+const frameStats = ref<{ fps?: number; latencyMs: number }>();
+const frameTimes: { at: number; latencyMs: number }[] = [];
+let lastStatsAt = 0;
 const interactive = computed(() => phase.value === "connected" && !paused.value && !closing.value && !!visibleFrame.value);
 const statusLabel = computed(() => t({
   connecting: "正在连接远程桌面",
   connected: "已连接",
   reconnecting: "画面连接中断，正在恢复",
-  ended: "远程控制已结束"
+  ended: "远程控制已结束",
+  interrupted: "远程连接中断"
 }[phase.value]));
 const call = (body: Command, signal?: AbortSignal, keepalive = false) =>
   props.client.remoteDesktop(target, webSessionId, body, signal, keepalive);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
-let release: Promise<void> | undefined;
+let release: Promise<boolean> | undefined;
 let pendingBegin: Promise<Command> | undefined;
 let lastStatusAt = 0;
 let lastMoveAt = 0;
@@ -57,6 +63,23 @@ const heldKeys = new Map<string, string>();
 
 function markVisible() {
   if (desktop.value?.getAttribute("src") === frame.value?.url) visibleFrame.value = frame.value;
+}
+
+function updateFrameStats(started: number, received: number) {
+  while (frameTimes.length > 1 && received - frameTimes[0]!.at > 2500) frameTimes.shift();
+  frameTimes.push({ at: received, latencyMs: received - started });
+  if (frameStats.value && received - lastStatsAt < 750) return;
+  const span = received - frameTimes[0]!.at;
+  frameStats.value = {
+    ...(span > 0 ? { fps: 1000 * (frameTimes.length - 1) / span } : {}),
+    latencyMs: Math.round(frameTimes.reduce((sum, value) => sum + value.latencyMs, 0) / frameTimes.length)
+  };
+  lastStatsAt = received;
+}
+
+function resetFrameStats() {
+  frameTimes.length = 0;
+  frameStats.value = undefined;
 }
 
 async function refresh() {
@@ -72,8 +95,10 @@ async function refresh() {
       }
     }
     const display = displayId.value;
+    const quality = props.quality ?? DEFAULT_COMPUTER_SETTINGS.recording;
+    const captureStarted = performance.now();
     const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
-    const image = await call({ action: "screen.capture", ...capture, maxWidth: 1440 }, AbortSignal.any([stop.signal, AbortSignal.timeout(7500)]));
+    const image = await call({ action: "screen.capture", ...capture, maxWidth: quality.maxWidth }, AbortSignal.any([stop.signal, AbortSignal.timeout(7500)]));
     if (stop.signal.aborted) return;
     if (display !== displayId.value) {
       timer = setTimeout(refresh, 0);
@@ -88,16 +113,19 @@ async function refresh() {
     // An unchanged image does not emit another load event, but still has a fresh native source.
     if (visibleFrame.value?.url === nextFrame.url) visibleFrame.value = nextFrame;
     frame.value = nextFrame;
+    const received = performance.now();
+    updateFrameStats(captureStarted, received);
     failedFrames = 0;
     issue.value = "";
     phase.value = "connected";
-    timer = setTimeout(refresh, document.hidden ? 1400 : 240);
+    timer = setTimeout(refresh, Math.max(document.hidden ? 1400 : 0, 1000 / quality.fps - (received - captureStarted)));
   } catch (error) {
     if (stop.signal.aborted) return;
-    issue.value = error instanceof Error ? error.message : String(error);
-    phase.value = ++failedFrames >= 4 ? "ended" : "reconnecting";
+    resetFrameStats();
+    issue.value = error instanceof Error && error.name === "TimeoutError" ? t("画面请求超时") : error instanceof Error ? error.message : String(error);
+    phase.value = ++failedFrames >= 4 ? "interrupted" : "reconnecting";
     discardInput();
-    if (phase.value === "ended") void endSession();
+    if (phase.value === "interrupted") void endSession();
     else timer = setTimeout(refresh, Math.min(2000, 400 * failedFrames));
   }
 }
@@ -119,7 +147,7 @@ async function connect() {
   } catch (error) {
     if (stop.signal.aborted) return;
     issue.value = error instanceof Error ? error.message : String(error);
-    phase.value = "ended";
+    phase.value = "interrupted";
     void endSession();
   }
 }
@@ -136,6 +164,7 @@ async function readDisplays() {
 function selectDisplay(value: string) {
   if (!value || value === displayId.value) return;
   discardInput();
+  resetFrameStats();
   visibleFrame.value = undefined;
   frame.value = undefined;
   displayId.value = value;
@@ -163,6 +192,10 @@ function endSession() {
   stop.abort();
   clearTimeout(timer);
   discardInput();
+  resetFrameStats();
+  pasteOpen.value = false;
+  qualityOpen.value = false;
+  pasteText.value = "";
   release = (async () => {
     let id = session.value;
     if (!id && pendingBegin) {
@@ -170,32 +203,38 @@ function endSession() {
       catch {
         // A lost begin response may still have opened the original intent.
         const status = await call({ action: "control.status" }, AbortSignal.timeout(3500), true).catch(() => undefined);
+        if (!status) return false;
         if (status?.requestId === beginId) id = String(status.controlSessionId || "");
       }
     }
-    if (!id) return;
-    const result = await call({ action: "control.end", controlSessionId: id }, AbortSignal.timeout(7000), true);
-    if (result.state !== "ended" && result.state !== "absent") throw new Error(t("远端退出状态待确认"));
-  })().catch(error => {
-    issue.value = error instanceof Error ? error.message : String(error);
-    phase.value = "ended";
-    closing.value = false;
-    release = undefined;
-    throw error;
+    if (!id) return true;
+    const end = () => call({ action: "control.end", controlSessionId: id }, AbortSignal.timeout(7000), true).catch(() => undefined);
+    const status = () => call({ action: "control.status", controlSessionId: id }, AbortSignal.timeout(3500), true).catch(() => undefined);
+    const ended = (result: Command | undefined) => result?.state === "ended" || result?.state === "absent";
+    if (ended(await end())) return true;
+    const original = await status();
+    if (ended(original)) return true;
+    if (original?.state === "active" && ended(await end())) return true;
+    return ended(await status());
+  })().then(confirmed => {
+    if (!confirmed) release = undefined;
+    return confirmed;
   });
-  // The caller can await the same attempt. Unload and visibility cleanup have no UI callback.
-  void release.catch(() => undefined);
   return release;
 }
 
 async function close(reconnect = false) {
+  if (closing.value) return;
   closing.value = true;
-  try {
-    await endSession();
-    if (reconnect) emit("reconnect");
-    else emit("close");
-  } catch {
-    // Leave the original session ID available for another explicit exit attempt.
+  const completion = endSession();
+  if (!reconnect) {
+    emit("close", completion);
+    return;
+  }
+  if (await completion) emit("reconnect");
+  else {
+    issue.value = t("远端退出状态待确认");
+    closing.value = false;
   }
 }
 
@@ -418,6 +457,9 @@ onBeforeUnmount(() => {
         <div class="remote-desktop-title">
           <v-icon icon="mdi-monitor" />
           <div><strong>{{ target.name }}</strong><div role="status">{{ statusLabel }}</div></div>
+          <span v-if="frameStats && phase === 'connected'" class="remote-desktop-stats">
+            {{ t('取帧延迟') }} {{ frameStats.latencyMs }} ms · {{ t('当前帧率') }} {{ frameStats.fps?.toFixed(1) ?? '—' }} FPS
+          </span>
         </div>
         <div class="remote-desktop-tools">
           <v-autocomplete v-if="displays.length > 1" class="remote-desktop-displays" :items="displays"
@@ -436,11 +478,13 @@ onBeforeUnmount(() => {
             </v-list>
           </v-menu>
           <v-btn size="small" variant="text" @click="fullScreen">{{ t('切换全屏') }}</v-btn>
-          <v-btn v-if="phase === 'ended'" size="small" color="primary" variant="tonal" :disabled="closing" @click="close(true)">{{ t('重新连接') }}</v-btn>
+          <v-btn v-if="$slots.quality" size="small" variant="text" :aria-expanded="qualityOpen" @click="qualityOpen = !qualityOpen">{{ t('画质设置') }}</v-btn>
+          <v-btn v-if="phase === 'ended' || phase === 'interrupted'" size="small" color="primary" variant="tonal" :loading="closing" @click="close(true)">{{ t('重新连接') }}</v-btn>
           <v-btn size="small" color="error" variant="tonal" :loading="closing" @click="close()">{{ t('断开连接') }}</v-btn>
         </div>
       </header>
-      <v-alert v-if="issue || inputIssue" density="compact" type="warning" variant="tonal">{{ issue || inputIssue }}</v-alert>
+      <v-alert v-if="issue || inputIssue" class="remote-desktop-alert" density="compact" type="warning" variant="tonal">{{ issue || inputIssue }}</v-alert>
+      <div v-if="qualityOpen" class="remote-desktop-quality"><slot name="quality" /></div>
       <div v-if="pasteOpen" class="remote-desktop-paste">
         <v-textarea v-model="pasteText" :label="t('发往远端窗口的文字')" rows="2" maxlength="2048" autofocus hide-details />
         <v-btn :disabled="!pasteText || !interactive" @click="paste">{{ t('发送') }}</v-btn>
@@ -469,8 +513,14 @@ onBeforeUnmount(() => {
 .remote-desktop-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 10px 16px; }
 .remote-desktop-title, .remote-desktop-tools, .remote-desktop-paste { display: flex; align-items: center; gap: 10px; }
 .remote-desktop-tools { flex-wrap: wrap; }
+.remote-desktop-alert, .remote-desktop-quality { flex: 0 0 auto; margin: 0 16px 8px; }
+.remote-desktop-alert { max-block-size: 22vh; overflow: auto; overflow-wrap: anywhere; }
+.remote-desktop-quality { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.remote-desktop-quality :deep(.v-input) { flex: 0 1 180px; min-inline-size: 125px; }
 .remote-desktop-displays { min-width: 140px; }
-.remote-desktop-title [role="status"], .remote-desktop-footer { font-size: .82rem; color: var(--rr-muted); }
+.remote-desktop-title [role="status"], .remote-desktop-footer, .remote-desktop-stats { font-size: .82rem; color: var(--rr-muted); }
+.remote-desktop-title { flex-wrap: wrap; min-inline-size: 0; }
+.remote-desktop-stats { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .remote-desktop-stage { display: grid; place-items: center; flex: 1; min-height: 0; overflow: hidden; background: rgb(var(--v-theme-background)); }
 .remote-desktop-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; user-select: none; touch-action: none; cursor: default; }
 .remote-desktop-image:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }

@@ -43,6 +43,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.59 fixes remote desktop disconnection and shows frame rate and capture latency in the toolbar. Rabi Agent 0.4.23 applies the shared device picture width and target frame rate to new recordings.
+
 - Codex Agent io.rabiroute.agent.codex 0.1.28 discovers the bundled CLI and reports Desktop IPC readiness separately. Hook updates reuse an existing source checkout, and packaged Hook updates use a stable marketplace directory across releases.
 - Message Connectors io.rabiroute.manager.message-adapter-control 0.1.24 distinguishes Codex CLI installation from Desktop connectivity. Channel checks reflect the latest connection scan, and Hook feedback stays with the Agent that received it.
 

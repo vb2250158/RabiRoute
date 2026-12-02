@@ -698,11 +698,25 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
             "title": "录屏缓存上限 (GiB，0 为不限量)",
             "type": "integer"
           },
+          "fps": {
+            "default": 10,
+            "maximum": 60,
+            "minimum": 1,
+            "title": "目标帧率 (FPS)",
+            "type": "integer"
+          },
           "maxDurationMinutes": {
             "default": 60,
             "maximum": 1440,
             "minimum": 1,
             "title": "单次录屏最长分钟数",
+            "type": "integer"
+          },
+          "maxWidth": {
+            "default": 1440,
+            "maximum": 3840,
+            "minimum": 320,
+            "title": "画面最大宽度 (px)",
             "type": "integer"
           },
           "retentionDays": {
@@ -713,7 +727,7 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
             "type": "integer"
           }
         },
-        "title": "录屏缓存",
+        "title": "画质与录屏",
         "type": "object"
       }
     },
@@ -722,4 +736,4 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
   },
   "schemaVersion": 1
 });
-export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "f8711d3df610d3bc71fcc1e8842faf288291e1ae5b30ed2fbb9b11e82ca5d648";
+export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "42a777adcc527796aeba887cb31a7e809868c1997dae96ea0046619c93912c89";

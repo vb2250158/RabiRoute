@@ -6,7 +6,7 @@ import type { ComputerControlClient } from "./computerControlClient";
 import { createComputerControlState } from "./computerControlState";
 import { type ComputerTarget, type ComputerFieldSchema, writeField } from "./computerControlPresentation";
 import { deviceSystemIcon, deviceSystemName } from "./deviceSystem";
-import { COMPUTER_ACTIONS, computerActionDefinition, isComputerReadOnlyAction } from "@shared/agentInteractiveProtocol";
+import { COMPUTER_ACTIONS, DEFAULT_COMPUTER_SETTINGS, computerActionDefinition, isComputerReadOnlyAction } from "@shared/agentInteractiveProtocol";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
@@ -24,6 +24,8 @@ const props = defineProps<{ target: ComputerTarget; expanded: boolean; active: b
 const emit = defineEmits<{ toggle: [] }>();
 const remoteDesktopOpen = ref(false);
 const remoteDesktopRevision = ref(0);
+const remoteDesktopClosing = ref(false);
+const remoteDesktopIssue = ref("");
 watch(() => props.active, active => { if (!active) remoteDesktopOpen.value = false; });
 const editor = createComputerControlState(reactive);
 const draft = computed(() => editor.state.drafts.get(props.target.id));
@@ -97,6 +99,32 @@ const workResult = computed(() => ({injected:"输入已注入；应用效果尚�
 function available(feature: string) { if(!located.value)return false;if(feature === "terminal")return props.target.terminalShells?.length !== 0; if(!props.target.capabilities)return ["files","observation"].includes(feature);return Object.values(COMPUTER_ACTIONS).some(definition=>definition.feature === feature && props.target.capabilities!.includes(definition.capability)); }
 
 const settingSchema = computed(() => draft.value?.saved.schema as ComputerFieldSchema | undefined);
+const recordingQualityFields = computed(() => settingSchema.value?.properties?.recording?.properties);
+const desktopQuality = computed(() => {
+  const raw = (draft.value?.saved.settings.recording ?? props.target.computerSettings?.recording) as Record<string, unknown> | undefined;
+  const { maxWidth, fps } = DEFAULT_COMPUTER_SETTINGS.recording;
+  return {
+    maxWidth: typeof raw?.maxWidth === "number" && raw.maxWidth >= 320 && raw.maxWidth <= 3840 ? raw.maxWidth : maxWidth,
+    fps: typeof raw?.fps === "number" && raw.fps >= 1 && raw.fps <= 60 ? raw.fps : fps
+  };
+});
+function qualityChoices(values: number[], active: unknown) {
+  return typeof active === "number" && !values.includes(active) ? [...values, active].sort((a, b) => a - b) : values;
+}
+function openRemoteDesktop() {
+  if (remoteDesktopClosing.value) return;
+  remoteDesktopIssue.value = "";
+  remoteDesktopOpen.value = true;
+  if (!draft.value && !loading.value) void loadSettings();
+}
+function closeRemoteDesktop(completion: Promise<boolean>) {
+  remoteDesktopOpen.value = false;
+  remoteDesktopClosing.value = true;
+  void completion.then(confirmed => {
+    remoteDesktopClosing.value = false;
+    if (!confirmed) remoteDesktopIssue.value = t("远端退出状态待确认");
+  });
+}
 const groups = [
   { title: "桌面", features: [
     { id:"observation", title:"窗口、截图与录屏", icon:"mdi-monitor-screenshot" },
@@ -254,7 +282,8 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       </div>
       <span v-if="hasControlSession" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ controlSummary }}</span>
       <span v-if="trackingRows.length" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ trackingSummary }}</span>
-      <v-btn v-if="!expanded && target.status === 'online' && located && available('input') && available('observation')" size="small" variant="tonal" :disabled="!enabled || features.input === false || features.observation === false" @click.stop="remoteDesktopOpen = true">{{ t('远程控制') }}</v-btn>
+      <v-btn v-if="!expanded && target.status === 'online' && located && available('input') && available('observation')" size="small" variant="tonal" :loading="remoteDesktopClosing" :disabled="!enabled || features.input === false || features.observation === false" @click.stop="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
+      <span v-if="remoteDesktopIssue" class="computer-note" role="status">{{ remoteDesktopIssue }}</span>
     </header>
     <div v-show="expanded" class="computer-details">
       <p v-if="!located" class="computer-note">{{ t('尚未取得此主机的执行实例。刷新连接目录后可读取设置；此条目没有猜测的执行目标。') }}</p>
@@ -286,7 +315,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
           <p v-if="workReadAt" class="computer-note">{{ t('最近状态读取：') }} {{ new Date(workReadAt).toLocaleTimeString() }}</p>
         </div>
         <div class="work-buttons">
-          <v-btn :disabled="!connected || !enabled || features.input === false || features.observation === false || !available('input') || !available('observation')" variant="tonal" @click="remoteDesktopOpen = true">{{ t('远程控制') }}</v-btn>
+          <v-btn :disabled="!connected || !enabled || features.input === false || features.observation === false || !available('input') || !available('observation')" :loading="remoteDesktopClosing" variant="tonal" @click="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
           <v-btn v-if="hasControlSession" color="warning" variant="tonal" :loading="busy === 'control.end'" @click="endControl">{{ t('退出控制') }}</v-btn>
           <v-btn v-if="hasTrackingWork" variant="tonal" :disabled="!connected" :loading="busy === 'annotation.track.stop'" @click="stopTracking">{{ t('停止跟踪') }}</v-btn>
           <v-btn variant="text" :disabled="!connected" @click="refreshWork">{{ t('刷新工作状态') }}</v-btn>
@@ -365,7 +394,21 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       <details v-if="receipt || lastRequest || control || knownLayers.length" class="computer-diagnostics"><summary>{{ t('操作结果与详情') }}</summary><pre>{{ JSON.stringify({request:lastRequest,result:receipt,control,layers:knownLayers,tracking:knownTracking,application:draft?.application},null,2) }}</pre></details>
     </div>
     <ComputerRemoteDesktop v-if="remoteDesktopOpen && active" :key="remoteDesktopRevision" :target="target" :client="client"
-      @close="remoteDesktopOpen = false" @reconnect="remoteDesktopRevision++" />
+      :quality="desktopQuality" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++">
+      <template #quality>
+        <template v-if="draft && recordingQualityFields?.maxWidth && recordingQualityFields?.fps">
+          <v-autocomplete :model-value="(draft.value.recording as Record<string, unknown>)?.maxWidth" :items="qualityChoices([640, 960, 1280, 1440, 1920, 2560, 3840], (draft.value.recording as Record<string, unknown>)?.maxWidth)"
+            :label="t('画面最大宽度 (px)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
+            @update:model-value="value => value != null && edit(['recording', 'maxWidth'], value)" />
+          <v-autocomplete :model-value="(draft.value.recording as Record<string, unknown>)?.fps" :items="qualityChoices([2, 4, 8, 10, 15, 24, 30, 60], (draft.value.recording as Record<string, unknown>)?.fps)"
+            :label="t('目标帧率 (FPS)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
+            @update:model-value="value => value != null && edit(['recording', 'fps'], value)" />
+          <span class="computer-note" role="status">{{ saveStatus }}{{ draft.application?.state === 'unconfirmed' ? ` · ${t('设置已保存；执行应用或停止仍待确认。')}` : '' }}</span>
+        </template>
+        <v-btn v-else variant="text" size="small" :loading="loading" @click="loadSettings">{{ t('读取画质设置') }}</v-btn>
+        <span v-if="settingsError" class="computer-note" role="status">{{ settingsError }}</span>
+      </template>
+    </ComputerRemoteDesktop>
     <RemoteTerminalDialog v-if="terminal" :instance-id="target.instanceId" :owner-device-id="target.ownerDeviceId" :name="target.name" :token="managerAccessToken()" @close="terminal=false" />
   </article>
 </template>

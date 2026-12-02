@@ -27,7 +27,9 @@ Settings save to the target's existing configuration owner. The UI distinguishes
 
 Select **Remote control** next to an online computer. The view refreshes automatically and fits the window. Click the desktop to focus its keyboard and mouse. Select **Pause input** to keep watching while using your own computer.
 
-Use **Send shortcut** for keys the browser may intercept, or **Type text** for pasted or composed text. Select **Disconnect** when finished. A dropped connection pauses input. Use **Reconnect** once the session ends.
+Open **Picture quality** in the remote desktop toolbar to set the computer’s maximum image width and target frame rate. The browser and new recordings on computers with an updated executor use the same settings. The toolbar shows the actual received frame rate and frame latency. The browser fetches individual frames, so actual frame rate depends on the computer and network. The executor encodes recordings on the target. An explicit Agent `fps` applies to that recording.
+
+Use **Send shortcut** for keys the browser may intercept, or **Type text** for pasted or composed text. **Disconnect** returns to the device list immediately and verifies the original session in the background. If the connection drops, input pauses. Use **Reconnect** once the original session has ended.
 
 The computer needs foreground keyboard and mouse input and screen observation enabled. Updated Windows executors send drag movements as they happen. Older ones execute the completed gesture when you release the button.
 

@@ -427,9 +427,11 @@
         "0.1.53-history-media.1",
         "0.1.54",
         "0.1.55",
-        "0.1.56"
+        "0.1.56",
+        "0.1.57",
+        "0.1.58"
       ],
-      "toVersion": "0.1.57"
+      "toVersion": "0.1.59"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",

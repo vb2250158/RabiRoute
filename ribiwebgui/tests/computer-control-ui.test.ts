@@ -112,34 +112,62 @@ test("device rows share a newest-first order and keep ties and missing dates sta
  assert.equal(rows[0]?.id, "display");
 });
 
-test("remote desktop requests a supported capture scope before display discovery and after display selection", async () => {
+test("remote desktop uses saved quality and closes immediately while confirming the original session", async () => {
  const file = new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerRemoteDesktop.vue", import.meta.url);
  const require = createRequire(file);
  const script = compileScript(parse(fs.readFileSync(file, "utf8")).descriptor, { id: "remote-desktop" });
  const module = { exports: {} as any };
+ const waits: number[] = [];
+ let clock = 300;
  vm.runInNewContext(transformSync(script.content, { loader: "ts", format: "cjs" }).code, {
-   module, exports: module.exports, AbortController, AbortSignal, Date, document: { hidden: false },
-   setTimeout: () => 1, clearTimeout: () => {},
+   module, exports: module.exports, AbortController, AbortSignal, Date, performance: { now: () => clock }, document: { hidden: false },
+   setTimeout: (_fn: () => void, wait: number) => waits.push(wait), clearTimeout: () => {},
    require(name: string) {
      if (name === "vue") return { ...require(name), onMounted() {}, onBeforeUnmount() {} };
      if (name.endsWith("/i18n/index")) return i18n;
+     if (name === "@shared/agentInteractiveProtocol") return { DEFAULT_COMPUTER_SETTINGS };
      if (name.endsWith("/browserUuid")) return { browserUuid: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
      return require(name);
    }
  });
  const captures: unknown[] = [];
+ const cleanup: Array<[string, string]> = [];
+ let endReported = false;
+ let failEnd!: () => void;
  const client = new ComputerControlClient(async (_url, init) => {
    const request = JSON.parse(String(init?.body));
-   if (request.action === "control.status") return Response.json({ code: 0, data: { state: "active" } });
-   captures.push([request.scope, request.displayId]);
+   if (request.action === "control.end") {
+     cleanup.push([request.action, request.controlSessionId]);
+     return new Promise((_resolve, reject) => { failEnd = () => { endReported = true; reject(new DOMException("signal timed out", "TimeoutError")); }; });
+   }
+   if (request.action === "control.status") {
+     if (endReported) cleanup.push([request.action, request.controlSessionId]);
+     return Response.json({ code: 0, data: { state: endReported ? "ended" : "active" } });
+   }
+   captures.push([request.scope, request.displayId, request.maxWidth]);
+   clock += 40;
    return Response.json({ code: 0, data: { mimeType: "image/png", data: "dGVzdA==", source: {}, width: 10, height: 10 } });
  });
  const target = { id: "test-node", instanceId: "test-node", kind: "node", local: false, status: "online" };
- const remote = module.exports.default.setup({ target, client }, { expose() {} });
+ let confirmation: Promise<boolean> | undefined;
+ const remote = module.exports.default.setup({ target, client, quality: { maxWidth: 960, fps: 4 } }, {
+   expose() {}, emit(event: string, completion: Promise<boolean>) { if (event === "close") confirmation = completion; }
+ });
  await remote.refresh();
  remote.selectDisplay("second-display");
  await remote.refresh();
- assert.deepEqual(captures, [["virtual", undefined], ["display", "second-display"]]);
+ assert.deepEqual(captures, [["virtual", undefined, 960], ["display", "second-display", 960]]);
+ assert.deepEqual(waits, [210, 210]);
+ assert.equal(remote.frameStats.value.latencyMs, 40);
+ remote.updateFrameStats(1340, 1380);
+ assert.equal(remote.frameStats.value.fps, 1);
+ remote.session.value = "original-control";
+ await remote.close();
+ assert.ok(confirmation);
+ assert.deepEqual(cleanup, [["control.end", "original-control"]]);
+ failEnd();
+ assert.equal(await confirmation, true);
+ assert.deepEqual(cleanup, [["control.end", "original-control"], ["control.status", "original-control"]]);
 });
 
 test("the phone preview renders named live activity, uses the exact stop ID and hides a rotated pointer", async t => {

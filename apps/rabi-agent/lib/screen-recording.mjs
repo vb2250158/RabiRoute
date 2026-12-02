@@ -24,13 +24,15 @@ function defaultRecorderExecutable() {
   return "ffmpeg.exe";
 }
 
-function capture(executable, target, file, fps, durationSeconds, captureWindow, byteLimit, automatic) {
+function capture(executable, target, file, fps, durationSeconds, captureWindow, byteLimit, automatic, maxWidth) {
   const input = target
     ? ["-f", "image2pipe", "-vcodec", "png", "-framerate", String(fps),
       ...(automatic ? ["-probesize", "32", "-analyzeduration", "0", "-fpsprobesize", "0"] : []), "-i", "pipe:0"]
     : ["-f", "gdigrab", "-draw_mouse", automatic ? "1" : "0", "-framerate", String(fps), "-i", "desktop"];
+  const widthLimit = maxWidth ?? DEFAULT_COMPUTER_SETTINGS.recording.maxWidth;
+  const scale = `scale=w='min(iw,${automatic ? widthLimit - widthLimit % 2 : widthLimit})':h=${automatic ? -2 : -1}`;
   const encoding = automatic ? ["-an", "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "23",
-    "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", "-movflags", "+faststart"] : lossless;
+    "-vf", `${scale},pad=ceil(iw/2)*2:ceil(ih/2)*2`, "-pix_fmt", "yuv420p", "-movflags", "+faststart"] : ["-vf", scale, ...lossless];
   const child = spawn(executable, ["-hide_banner", "-loglevel", "error", "-progress", "pipe:1", "-stats_period", "0.1", "-n", ...input,
     "-t", String(durationSeconds), "-fs", String(byteLimit), ...encoding, file],
   { windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
@@ -87,10 +89,11 @@ function capture(executable, target, file, fps, durationSeconds, captureWindow, 
   } };
 }
 
-function recordingOptions(input, now) {
+function recordingOptions(input, now, policy) {
   const startAt = input.startAt ?? now;
   const endAt = input.endAt;
-  const fps = input.fps ?? 15;
+  const fps = input.fps ?? policy.fps ?? DEFAULT_COMPUTER_SETTINGS.recording.fps;
+  const maxWidth = policy.maxWidth ?? DEFAULT_COMPUTER_SETTINGS.recording.maxWidth;
   const pauses = (input.pauses ?? []).map(({ startAt, endAt }) => ({ startAt, endAt })).sort((a, b) => a.startAt - b.startAt);
   if (!Number.isSafeInteger(startAt) || startAt < 0 ||
       !Number.isSafeInteger(endAt) || endAt <= Math.max(startAt, now)) throw new Error("A future endAt after startAt is required (Unix milliseconds).");
@@ -102,7 +105,7 @@ function recordingOptions(input, now) {
   const windows = (input.windows ?? []).map(({ windowId, pid }) => ({ windowId: String(windowId).toLowerCase(), pid }));
   if (windows.length > 8 || windows.some(window => !/^[a-f0-9]{1,16}$/.test(window.windowId) || !Number.isSafeInteger(window.pid) || window.pid < 1) ||
       new Set(windows.map(window => window.windowId)).size !== windows.length) throw new Error("Use distinct windowId and pid pairs from windows.list.");
-  return { startAt, endAt, fps, pauses, windows };
+  return { startAt, endAt, fps, maxWidth, pauses, windows };
 }
 
 /** Owns schedules and native encoders on the selected Windows device. */
@@ -140,7 +143,7 @@ export class ScreenRecording {
       const endAt = this.now() + this.storage.policy().maxDurationMinutes * 60_000;
       const candidate = { recordingId, endAt, target, users: 0 };
       this.automatic = automatic = candidate;
-      const settings = { action: "recording.start", recordingId, endAt, fps: 10, windows };
+      const settings = { action: "recording.start", recordingId, endAt, windows };
       candidate.ready = this.execute(settings, undefined, sourceLabel, true).then(async result => {
         const job = this.jobs.get(recordingId);
         if (result.state !== "recording" || !job?.tracks.length) return false;
@@ -175,7 +178,7 @@ export class ScreenRecording {
 
   view(job) {
     if (!job) return { state: "absent" };
-    return { recordingId: job.id, state: job.state, startAt: job.startAt, endAt: job.endAt, fps: job.fps,
+    return { recordingId: job.id, state: job.state, startAt: job.startAt, endAt: job.endAt, fps: job.fps, maxWidth: job.maxWidth,
       pauses: job.pauses, windows: job.windows, permanent: job.permanent === true,
       ...(job.finishedAt ? { finishedAt: job.finishedAt, expiresAt: this.storage.expiresAt(job) } : {}),
       ...(job.sourceRecordingId ? { sourceRecordingId: job.sourceRecordingId } : {}),
@@ -210,8 +213,10 @@ export class ScreenRecording {
         if (saved) return saved;
         if (!this.root) throw new Error("Recording storage is unavailable on this device.");
         if ([...this.jobs.values()].some(existing => !isTerminal(existing))) throw new Error("This device already has an active or scheduled recording.");
-        const options = recordingOptions(input, this.now());
-        if (options.endAt - Math.max(this.now(), options.startAt) > this.storage.policy().maxDurationMinutes * 60_000) {
+        const policy = this.storage.policy();
+        const now = this.now();
+        const options = recordingOptions(input, now, policy);
+        if (options.endAt - Math.max(now, options.startAt) > policy.maxDurationMinutes * 60_000) {
           throw new Error("The requested recording exceeds the device maximum duration.");
         }
         await fs.mkdir(this.root, { recursive: true });
@@ -310,7 +315,7 @@ export class ScreenRecording {
     const directory = path.join(this.root, id);
     guard?.();
     await fs.mkdir(directory);
-    const job = { id, directory, sourceRecordingId: source.recordingId, startAt, endAt, fps: source.fps, pauses: [], windows: source.windows,
+    const job = { id, directory, sourceRecordingId: source.recordingId, startAt, endAt, fps: source.fps, maxWidth: source.maxWidth, pauses: [], windows: source.windows,
       permanent: input.permanent === true, state: "clipping", abort: new AbortController(), files: [], tracks: [] };
     await this.register(job, guard);
     job.work = this.runClip(job, source, ranges);
@@ -413,7 +418,7 @@ export class ScreenRecording {
             const file = path.join(job.directory, "segment-" + job.segment + "-track-" + (index + 1) + (job.automatic ? ".mp4" : ".mkv"));
             const startedAt = this.now();
             const track = { path: file, window, startedAt, deadline,
-              capture: this.openCapture(this.executable, window, file, job.fps, (deadline - startedAt) / 1000 + 2, this.captureWindow, byteLimit, job.automatic) };
+              capture: this.openCapture(this.executable, window, file, job.fps, (deadline - startedAt) / 1000 + 2, this.captureWindow, byteLimit, job.automatic, job.maxWidth) };
             job.tracks.push(track);
             void track.capture.done.then(result => this.serialize(async () => {
               if (!job.tracks.includes(track)) return;

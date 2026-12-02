@@ -171,8 +171,11 @@ test("a burst of operations shares a ready MP4 recording and publishes the origi
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-control-replay-"));
   let starts = 0;
   const recorder = new ScreenRecording({ root, authorize() {},
-    openCapture: (_exe, _window, file, _fps, _duration, _capture, _bytes, automatic) => {
+    policy: () => ({ cacheMaxGiB: 10, retentionDays: 0, maxDurationMinutes: 60, fps: 8, maxWidth: 960 }),
+    openCapture: (_exe, _window, file, fps, _duration, _capture, _bytes, automatic, maxWidth) => {
       assert.equal(automatic, true);
+      assert.equal(fps, 8);
+      assert.equal(maxWidth, 960);
       starts++;
       let finish;
       const done = new Promise(resolve => { finish = resolve; });
@@ -195,6 +198,8 @@ test("a burst of operations shares a ready MP4 recording and publishes the origi
   const replay = await waitFor(() => recorder.execute({ action: "recording.status", recordingId: first.evidence.recordingId }),
     receipt => receipt.state === "completed");
   assert.equal(replay.files[0].mimeType, "video/mp4");
+  assert.equal(replay.fps, 8);
+  assert.equal(replay.maxWidth, 960);
 });
 
 test("recording failure preserves the input result and operation data across restart", async t => {
