@@ -93,50 +93,69 @@ const targetItems = computed(() => [all(), ...Array.from(devices.value, ([value,
 const statusLabels: Record<string, string> = {
   running: '进行中', succeeded: '成功', accepted: '已受理', failed: '失败', cancelled: '已取消', uncertain: '结果待确认',
 };
-const actionLabels: Record<string, string> = {
-  'control.begin': '开始控制',
-  'control.end': '结束控制',
-  'control.status': '查询控制状态',
-  'file.list': '列出文件',
-  'upload.begin': '开始上传',
-  'upload.write': '上传文件分块',
-  'upload.commit': '完成上传',
-  'upload.status': '查询上传进度',
-  'upload.abort': '取消上传',
-  'input.gamepad.status': '查询手柄状态',
-  'input.gamepad.close': '关闭手柄',
-  'input.cancel': '取消输入',
-  'annotation.show': '显示标注',
-  'annotation.update': '更新标注',
-  'annotation.status': '查询标注状态',
-  'annotation.clear': '清除标注',
-  'annotation.track.start': '开始跟踪标注',
-  'annotation.track.status': '查询标注跟踪状态',
-  'annotation.track.stop': '停止跟踪标注',
-  'displays.list': '列出显示器',
-  'recording.clip': '截取录像片段',
-  'recording.pause': '暂停录屏',
-  'recording.resume': '继续录屏',
-  'recording.save': '保存录像',
-  'screen.status': '查询屏幕状态',
-  'apps.list': '列出应用',
-  'apps.open': '打开应用',
-  'display.open': '打开显示会话',
-  'location.read': '读取设备位置',
-  'location.settings.read': '查看定位设置',
-  'location.settings.update': '更新定位设置',
-  'display.close': '关闭显示会话',
-  'file.stat': '查看文件信息', 'file.read': '读取文件', 'recording.status': '查询录像状态',
-  'recording.cache.status': '查询录像缓存', 'recording.start': '开始录屏', 'recording.stop': '结束录屏',
-  'screen.capture': '截取画面', 'screen.capture.background': '后台截图', 'screen.wait': '等待画面变化',
-  'windows.list': '查看窗口列表', 'windows.activate': '切换窗口',
-  'input.perform': '执行键鼠输入', 'input.execute': '执行键鼠输入', 'input.background': '执行后台输入',
-  'input.gamepad': '发送手柄输入', 'input.status': '查询输入结果',
+const actionPresentation: Partial<Record<string, { label: string; icon: string }>> = {
+  'control.begin': { label: '开始控制', icon: 'mdi-monitor-share' },
+  'control.end': { label: '结束控制', icon: 'mdi-monitor-off' },
+  'control.status': { label: '查询控制状态', icon: 'mdi-monitor-eye' },
+  'file.list': { label: '列出文件', icon: 'mdi-folder-outline' },
+  'file.stat': { label: '查看文件信息', icon: 'mdi-file-document-outline' },
+  'file.read': { label: '读取文件', icon: 'mdi-file-eye-outline' },
+  'upload.begin': { label: '开始上传', icon: 'mdi-upload' },
+  'upload.write': { label: '上传文件分块', icon: 'mdi-file-upload-outline' },
+  'upload.commit': { label: '完成上传', icon: 'mdi-file-check-outline' },
+  'upload.status': { label: '查询上传进度', icon: 'mdi-progress-upload' },
+  'upload.abort': { label: '取消上传', icon: 'mdi-cancel' },
+  'input.gamepad.status': { label: '查询手柄状态', icon: 'mdi-gamepad-variant-outline' },
+  'input.gamepad.close': { label: '关闭手柄', icon: 'mdi-power' },
+  'input.cancel': { label: '取消输入', icon: 'mdi-cancel' },
+  'annotation.show': { label: '显示标注', icon: 'mdi-draw' },
+  'annotation.update': { label: '更新标注', icon: 'mdi-pencil-outline' },
+  'annotation.status': { label: '查询标注状态', icon: 'mdi-comment-eye-outline' },
+  'annotation.clear': { label: '清除标注', icon: 'mdi-eraser' },
+  'annotation.track.start': { label: '开始跟踪标注', icon: 'mdi-crosshairs-gps' },
+  'annotation.track.status': { label: '查询标注跟踪状态', icon: 'mdi-crosshairs' },
+  'annotation.track.stop': { label: '停止跟踪标注', icon: 'mdi-crosshairs-off' },
+  'displays.list': { label: '列出显示器', icon: 'mdi-monitor-multiple' },
+  'recording.clip': { label: '截取录像片段', icon: 'mdi-content-cut' },
+  'recording.pause': { label: '暂停录屏', icon: 'mdi-pause-circle-outline' },
+  'recording.resume': { label: '继续录屏', icon: 'mdi-play-circle-outline' },
+  'recording.save': { label: '保存录像', icon: 'mdi-content-save-outline' },
+  'recording.status': { label: '查询录像状态', icon: 'mdi-video-outline' },
+  'recording.cache.status': { label: '查询录像缓存', icon: 'mdi-database-outline' },
+  'recording.start': { label: '开始录屏', icon: 'mdi-record-circle-outline' },
+  'recording.stop': { label: '结束录屏', icon: 'mdi-stop-circle-outline' },
+  'screen.capture': { label: '截取画面', icon: 'mdi-camera-outline' },
+  'screen.capture.background': { label: '后台截图', icon: 'mdi-camera-lock-outline' },
+  'screen.wait': { label: '等待画面变化', icon: 'mdi-timer-sand' },
+  'screen.status': { label: '查询屏幕状态', icon: 'mdi-monitor-eye' },
+  'windows.list': { label: '查看窗口列表', icon: 'mdi-dock-window' },
+  'windows.activate': { label: '切换窗口', icon: 'mdi-swap-horizontal' },
+  'input.perform': { label: '执行键鼠输入', icon: 'mdi-keyboard-outline' },
+  'input.execute': { label: '执行键鼠输入', icon: 'mdi-keyboard-outline' },
+  'input.background': { label: '执行后台输入', icon: 'mdi-keyboard-variant' },
+  'input.gamepad': { label: '发送手柄输入', icon: 'mdi-gamepad-variant-outline' },
+  'input.status': { label: '查询输入结果', icon: 'mdi-clipboard-check-outline' },
+  'apps.list': { label: '列出应用', icon: 'mdi-apps' },
+  'apps.open': { label: '打开应用', icon: 'mdi-application-outline' },
+  'display.open': { label: '打开显示会话', icon: 'mdi-monitor-share' },
+  'display.close': { label: '关闭显示会话', icon: 'mdi-monitor-off' },
+  'location.read': { label: '读取设备位置', icon: 'mdi-map-marker-outline' },
+  'location.settings.read': { label: '查看定位设置', icon: 'mdi-map-marker-check-outline' },
+  'location.settings.update': { label: '更新定位设置', icon: 'mdi-map-marker-plus-outline' },
 };
-const formatAction = (action: string) => actionLabels[action] ? t(actionLabels[action]) : action;
-const actionItems = computed(() => [all(), ...actions.value.map(value => ({
-  title: actionLabels[value] ? `${formatAction(value)} (${value})` : value, value,
-}))]);
+const formatAction = (action: string) => {
+  const presentation = actionPresentation[action];
+  return presentation ? t(presentation.label) : action;
+};
+const actionIcon = (action = '') => actionPresentation[action]?.icon ?? 'mdi-gesture-tap';
+const actionItems = computed(() => [
+  { ...all(), icon: 'mdi-filter-variant' },
+  ...actions.value.map(value => ({
+    title: actionPresentation[value] ? `${formatAction(value)} (${value})` : value,
+    value,
+    icon: actionIcon(value),
+  })),
+]);
 const result = ref<CallPage>();
 const headers = computed(() => [
   { key: 'startedAt', title: t('时间'), width: '10.5rem' },
@@ -482,7 +501,21 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
       <v-autocomplete v-model="targetFilter" :items="targetItems" :label="t('被控方')"
         variant="outlined" density="compact" hide-details class="device-history-filter" />
       <v-autocomplete v-model="actionFilter" :items="actionItems" :label="t('操作类型')"
-        variant="outlined" density="compact" hide-details class="device-history-filter" />
+        variant="outlined" density="compact" hide-details class="device-history-filter">
+        <template #item="{ item, props: optionProps }">
+          <v-list-item v-bind="optionProps">
+            <template #prepend>
+              <v-icon size="18" :icon="item.raw.icon" aria-hidden="true" />
+            </template>
+          </v-list-item>
+        </template>
+        <template #selection="{ item }">
+          <span class="device-history-action-selection">
+            <v-icon size="18" :icon="item.raw.icon" aria-hidden="true" />
+            <span class="text-truncate">{{ item.title }}</span>
+          </span>
+        </template>
+      </v-autocomplete>
     </div>
     <v-alert v-if="error || result?.recording.lastError" type="error" variant="tonal">{{ error || result?.recording.lastError }}</v-alert>
     <v-alert v-if="result?.recording.enabled === false" type="info" variant="tonal">{{ t('调用记录已关闭') }}</v-alert>
@@ -504,9 +537,14 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
             </td>
             <td><span class="device-history-identity"><v-icon size="17" :icon="icon(targetDevice(call), targetKey(call))" />{{ targetLabel(call) }}</span></td>
             <td class="device-history-summary">
-              <div v-if="call.intent">{{ call.intent }}</div>
-              <div v-if="actionName(call)" :class="{ 'text-caption text-medium-emphasis': call.intent }">{{ actionLabel(call) }}</div>
-              <span v-if="!call.intent && !actionName(call)">—</span>
+              <div class="device-history-action">
+                <v-icon size="18" :icon="actionIcon(actionName(call))" aria-hidden="true" />
+                <div>
+                  <div v-if="call.intent">{{ call.intent }}</div>
+                  <div v-if="actionName(call)" :class="{ 'text-caption text-medium-emphasis': call.intent }">{{ actionLabel(call) }}</div>
+                  <span v-if="!call.intent && !actionName(call)">—</span>
+                </div>
+              </div>
             </td>
             <td class="text-no-wrap">{{ t(statusLabels[call.status] || call.status) }}</td>
             <td>
@@ -614,4 +652,5 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
 .device-history-payload pre { margin-top: 8px; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .device-history-detail video { display: block; width: 100%; max-height: min(360px, 45vh); margin-block: 12px; background: var(--rr-canvas); }
 .device-history-summary { min-width: 158px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.device-history-action, .device-history-action-selection { display: flex; align-items: center; gap: 8px; min-width: 0; }
 </style>

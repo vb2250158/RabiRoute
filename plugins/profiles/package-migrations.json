@@ -412,9 +412,10 @@
         "0.1.46-agent-control.2.cli-cache.1",
         "0.1.46-device-control.1",
         "0.1.46",
-        "0.1.47"
+        "0.1.47",
+        "0.1.50"
       ],
-      "toVersion": "0.1.50"
+      "toVersion": "0.1.51"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -607,9 +608,10 @@
         "0.1.73",
         "0.1.74",
         "0.1.75",
-        "0.1.76"
+        "0.1.76",
+        "0.1.77"
       ],
-      "toVersion": "0.1.77"
+      "toVersion": "0.1.79"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
