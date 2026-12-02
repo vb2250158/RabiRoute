@@ -5,11 +5,13 @@ export type CodexRolloutActivityOptions = {
   chunkBytes?: number;
   maxRecordBytes?: number;
   threadId?: string;
+  includeTurnId?: boolean;
 };
 
 export type CodexRolloutActivity = {
   state: "active" | "inactive" | "unknown";
   observedAtMs: number;
+  turnId?: string;
 };
 
 type RolloutActivityCacheEntry = {
@@ -28,6 +30,11 @@ const cache = new Map<string, RolloutActivityCacheEntry>();
 const scans = new Map<string, Promise<CodexRolloutActivity>>();
 
 const UNKNOWN_ACTIVITY: CodexRolloutActivity = { state: "unknown", observedAtMs: 0 };
+
+function observedTurn(state: "active" | "inactive", observedAtMs: number, turnId: string,
+  options: CodexRolloutActivityOptions): CodexRolloutActivity {
+  return { state, observedAtMs, ...(options.includeTurnId ? { turnId } : {}) };
+}
 
 function sameFileStat(left: fs.Stats, right: fs.Stats): boolean {
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size
@@ -132,10 +139,10 @@ async function scanForwardRollout(
     if (!record) continue;
     if (record.kind === "turn") {
       latestTurnId = record.turnId;
-      activity = { state: "active", observedAtMs: record.observedAtMs || fallbackObservedAtMs };
+      activity = observedTurn("active", record.observedAtMs || fallbackObservedAtMs, record.turnId, options);
     } else if (!latestTurnId || record.turnId === latestTurnId) {
       latestTurnId = record.turnId;
-      activity = { state: "inactive", observedAtMs: record.observedAtMs || fallbackObservedAtMs };
+      activity = observedTurn("inactive", record.observedAtMs || fallbackObservedAtMs, record.turnId, options);
     }
   }
   return activity;
@@ -175,8 +182,8 @@ async function scanRolloutBackwards(
       }
       const terminalObservedAtMs = terminals.get(record.turnId);
       return terminalObservedAtMs != null
-        ? { state: "inactive", observedAtMs: terminalObservedAtMs }
-        : { state: "active", observedAtMs: record.observedAtMs || fallbackObservedAtMs };
+        ? observedTurn("inactive", terminalObservedAtMs, record.turnId, options)
+        : observedTurn("active", record.observedAtMs || fallbackObservedAtMs, record.turnId, options);
     };
 
     while (end > 0) {
@@ -257,7 +264,7 @@ export async function readCodexRolloutActivity(
   const { physicalPath: resolved, stat, fallback } = physical;
   if (!stat.isFile()) return UNKNOWN_ACTIVITY;
   const forwardScan = fallback || resolved.endsWith(".zst");
-  const cacheKey = `${filePath}\0${resolved}\0${fallback ? "fallback" : "recorded"}\0${options.threadId ?? ""}`;
+  const cacheKey = `${filePath}\0${resolved}\0${fallback ? "fallback" : "recorded"}\0${options.threadId ?? ""}\0${options.includeTurnId === true}`;
   const cached = cache.get(cacheKey);
   if (cached
     && cached.dev === stat.dev

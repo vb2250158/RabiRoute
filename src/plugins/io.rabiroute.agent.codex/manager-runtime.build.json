@@ -21,6 +21,10 @@
       "source": "src/plugins/io.rabiroute.agent.codex/src/agentAdapters/codexManagerApi.ts",
       "target": "workers/scan.mjs",
       "mode": "host-factory"
+    },
+    {
+      "source": "src/plugins/io.rabiroute.agent.codex/src/windowsDesktopRepairRunner.ts",
+      "target": "workers/windows-desktop-repair.mjs"
     }
   ],
   "packageId": "io.rabiroute.agent.codex"

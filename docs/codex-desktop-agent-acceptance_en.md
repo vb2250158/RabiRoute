@@ -31,7 +31,7 @@ Forbidden behavior:
 
 - Writing `CODEX_APP_SERVER_WS_URL` at process, user, or machine scope.
 - Pointing Desktop at a RabiRoute Manager, gateway, tray process, or proxy port.
-- Closing, restarting, or taking ownership of Desktop to make delivery work.
+- Allowing a delivery request to close, restart, or take ownership of Desktop.
 - Starting a RabiRoute listener on port 4510 or treating the port as an installer prerequisite.
 - Starting a second execution Runtime when the Desktop owner is temporarily unavailable.
 
@@ -40,6 +40,12 @@ Required cold-start checks:
 - Desktop starts normally while RabiRoute is stopped.
 - RabiRoute Manager starts normally while Desktop is stopped and clearly reports that Desktop delivery is unavailable.
 - Either application can exit without hanging or killing the other.
+
+### Windows direct connection repair
+
+When the running Windows Store edition of Codex Desktop lacks a direct connection, the role's Message Connectors page can offer Repair Codex Desktop connection. The user confirms installation and restart. Restarting interrupts active turns. RabiRoute checks the Windows user, Store package, and start time of the original process before requesting its exit and reopening Desktop.
+
+The repair preserves the Store package. The override applies to this Desktop process tree. Desktop's existing stdio client and RabiRoute's authenticated local connection share the App Server launched by Desktop. Steering checks the original conversation and active turn. A new turn can use an explicit model and reasoning effort. Queue mode continues to follow the delivery setting.
 
 ## Correct path
 

@@ -60,6 +60,7 @@ import { messageEndpointCatalog, messageEndpointGroups } from "../../../../../ri
 import { agentTileStatus, canRefreshMessageConnection, messageEndpointConnection, messageEndpointTileStatus, type ConnectorTileStatus, type MessageEndpointObservation, type NapcatHealth } from "../messageEndpointConnection";
 import { createConnectorRecovery } from "../connectorRecovery";
 import ConnectorTileStatusControl from "../components/ConnectorTileStatusControl.vue";
+import CodexDesktopRepairGuide from "../components/CodexDesktopRepairGuide.vue";
 
 function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey(type)): AgentAdapterCardContext {
   const routeId = gateway.value!.id;
@@ -1738,6 +1739,9 @@ watch(() => gateway.value?.id, () => {
                 <v-switch :model-value="agent.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
                   :aria-label="translateText('启用此 Agent') + ' · ' + agent.title" @update:model-value="setAgentEnabled(agent.id, $event)" />
               </ConnectorTileStatusControl>
+              <CodexDesktopRepairGuide v-if="connectionsOnly && agent.type === 'codex'"
+                :eligible="agent.enabled && agentScanFor('codex')?.hostReady === false && !!agentScanFor('codex')?.installed && !agentScanErrors.codex && !agentScanLoading.codex"
+                @repaired="runAgentTypeScan('codex')" />
               </div>
             </div>
             <v-dialog v-if="agentCardOpened[agent.type]" eager scrollable max-width="760" :persistent="store.saving"

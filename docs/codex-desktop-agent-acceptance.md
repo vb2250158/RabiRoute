@@ -31,11 +31,17 @@
 
 - 写入进程、用户或机器级 `CODEX_APP_SERVER_WS_URL`。
 - 把 Desktop 固定指向 RabiRoute Manager、Gateway、托盘或其他代理端口。
-- 为了投递而关闭、重启或接管 Codex/ChatGPT Desktop。
+- 由投递请求自行关闭、重启或接管 Codex/ChatGPT Desktop。
 - 在 4510 上启动 RabiRoute listener，或把 4510 当作安装包健康检查前提。
 - Desktop owner 暂时不可用时静默启动第二个 Runtime 继续执行。
 
 必须验证两个独立冷启动：RabiRoute 未运行时 Desktop 仍可启动；Desktop 未运行时 RabiRoute Manager 仍可启动，并明确显示 Desktop 未就绪。任何一方退出都不能拖死另一方。
+
+### Windows 直连补丁
+
+已运行的 Windows Store Codex Desktop 缺少直连时，角色的消息连接器可以显示「修复 Codex Desktop 直连」。只有用户确认安装和重启后才应用补丁。重启会中断正在运行的轮次。RabiRoute 按 Windows 用户、安装包和启动时间核对原进程，等待退出后再启动桌面端。
+
+补丁保留 Store 安装包。启动参数只作用于这次 Desktop 进程树。桌面原有的 stdio 和 RabiRoute 的本机鉴权连接共用由 Desktop 启动的 App Server。插入请求核对原会话和原轮次。新轮次可以接收显式模型和推理强度。排队仍按原发送设置执行。
 
 ## 正确链路
 

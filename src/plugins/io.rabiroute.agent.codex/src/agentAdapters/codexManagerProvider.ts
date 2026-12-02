@@ -9,6 +9,8 @@ import { readCodexDesktopThread, readCodexDesktopThreadsByIds, codexDesktopDeepL
 import { readCodexTurnImages } from '../manager/completionImages.js';
 import { recoverAgentResponseDeliveryFromRollout } from './codexReceiptRecovery.js';
 import { updateHooks } from './codexHookInstallation.js';
+import path from 'node:path';
+import { createCodexDesktopRepairOperations } from './codexDesktopRepairOperations.js';
 import type { AgentRequestStore } from '@rabiroute/host-api/agentRequests/store';
 import { commonManagerOperations, nativeOperations, createAgentScanOperations, type AgentOwnedManager } from '@rabiroute/host-api/agentAdapters/managerNativeOperations';
 import type { AgentManagerImplementationOptions } from '@rabiroute/host-api/manager/agentManagerHostPorts';
@@ -49,7 +51,9 @@ export function createManager(options: AgentManagerImplementationOptions, descri
       "endpoint.execute": (_payload, invocation) => {
         const args = invocation?.nativeArgs as Parameters<typeof endpointOwner.executeEndpointOnOwner> | undefined;
         if (!args) throw new Error("Original native endpoint arguments are required.");
-        return endpointOwner.executeEndpointOnOwner(args[0], args[1], args[2], { ipcReady: runtime.isCodexDesktopReady, ...args[3], sendCodex: args[3]?.sendCodex ?? runtime.sendCodexThreadMessage });
+        return endpointOwner.executeEndpointOnOwner(args[0], args[1], args[2], {
+          ipcReady: threadId => runtime.isCodexDesktopReady(threadId, args[0].executionOptions.codexDeliveryMode !== "queue"),
+          ...args[3], sendCodex: args[3]?.sendCodex ?? runtime.sendCodexThreadMessage });
       },
       "endpoint.recover": (_payload, invocation) => {
         const args = invocation?.nativeArgs as Parameters<typeof endpointOwner.recoverEndpointOwnerReceipt> | undefined;
@@ -78,7 +82,9 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     },
     apiOperations: invoke => [...createAgentScanOperations(descriptor.type, {
       codexLimit: 200, codexOffset: 0, codexQuery: null, codexCatalogTimeoutMs: null
-    }, invoke), ...createCodexNativeOperations({ readActivity: runtime.readCodexSessionActivity }), createCodexDesktopActivityOperation(runtime.readActiveCodexDesktopSessions)],
+    }, invoke), ...createCodexNativeOperations({ readActivity: runtime.readCodexSessionActivity }), createCodexDesktopActivityOperation(runtime.readActiveCodexDesktopSessions),
+    ...createCodexDesktopRepairOperations({ pluginDirectory: path.dirname(path.dirname(options.scannerEntry)),
+      originalReady: () => runtime.isCodexDesktopReady(undefined, false), readOnly: () => options.host.readOnly(), signal })],
     start() {
       unsubscribe ??= subscribeCodexDesktopDelivery(event => {
         options.host.publishManagerEvent('agent.delivery-receipt', { ...event, provider: 'codex' });

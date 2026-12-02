@@ -8,6 +8,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Codex Agent io.rabiroute.agent.codex 0.1.31 adds an open-source Windows Codex Desktop connection repair. The verified original Desktop backend receives repaired connections. Installation and restart require user confirmation.
+- Message Connectors io.rabiroute.manager.message-adapter-control 0.1.29 offers the repair guide when Windows Codex Desktop is running without a direct connection.
+
 - Add a stable, one-line install and update entry for new agent sessions, covering channel selection and verification of the running installation.
 
 - RabiLink Android 0.3.87-dev (version code 90) and 0.3.8 (version code 11) align the single-line composer with Send, retain touch targets at least 48dp high, and expand longer drafts to five lines.
