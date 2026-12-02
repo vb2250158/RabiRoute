@@ -468,9 +468,12 @@ function localAgentTileStatus(type: AgentAdapterType, enabled: boolean): Connect
   if (!enabled || gateway.value?.enabled === false) return "switch";
   const lifecycle = gatewayTileStatus(false);
   if (lifecycle !== "switch") return lifecycle;
-  if (automaticRecovery.value.has(`agent:${type}`)) return "recovering";
   if (!agentDefs.value.some(agent => agent.type === type)) return unavailablePluginTileStatus();
-  return agentTileStatus({ scan: agentScanFor(type), error: agentScanErrors.value[type] || "" });
+  const scan = agentScanFor(type);
+  const error = agentScanErrors.value[type] || "";
+  if (connectionsOnly.value && type === "codex" && scan?.installed && scan.hostReady === false && !error) return "switch";
+  if (automaticRecovery.value.has(`agent:${type}`)) return "recovering";
+  return agentTileStatus({ scan, error });
 }
 
 function remoteAgentTileStatus(target: ReturnType<typeof remoteAgentRow>): ConnectorTileStatus {
@@ -1723,7 +1726,7 @@ watch(() => gateway.value?.id, () => {
                   <b>{{ translateText(agentConnectionLabel(agent.type)) }}</b>
                 </div>
                 <p v-if="connectionsOnly && agent.type === 'codex' && agentScanFor(agent.type)?.hostReady === false && !agentScanErrors[agent.type]"
-                  class="section-note mb-3">{{ translateText('此状态表示 Rabi 无法直连 Codex Desktop。排队投递以原会话回执为准，事件 Hook 独立运行。') }}</p>
+                  class="section-note mb-3">{{ translateText('当前无法向运行中的 Codex 会话插入消息。选择「排队」时，符合条件的原会话仍可接收文本。事件 Hook 独立运行。') }}</p>
                 <template v-if="!primaryOnly">
                 <v-btn v-if="agentScanFor(agent.type)?.auth?.loginUrl && agentScanFor(agent.type)?.auth?.loggedIn !== true"
                   size="small" variant="tonal" class="mb-3" @click="openExternalUrl(agentScanFor(agent.type)?.auth?.loginUrl)">打开登录</v-btn>

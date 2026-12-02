@@ -14,7 +14,7 @@ const script = transformSync(compileScript(descriptor, { id: "route-connector-se
   loader: "ts", format: "cjs", target: "es2022"
 }).code;
 
-function fixture(t: test.TestContext) {
+function fixture(t: test.TestContext, roleSection?: "messages") {
   const route = vue.reactive<GatewayDefinition>({
     id: "fixture", configName: "fixture", messageAdapters: [], agentAdapters: ["codex"], primaryAgentTarget: "local:codex"
   } as GatewayDefinition);
@@ -56,7 +56,7 @@ function fixture(t: test.TestContext) {
   });
   const scope = vue.effectScope();
   t.after(() => scope.stop());
-  const model = scope.run(() => module.exports.default.setup({ embedded: true }, { expose() {} }));
+  const model = scope.run(() => module.exports.default.setup({ embedded: true, roleSection }, { expose() {} }));
   return { model, route, saves, catalog, failSave(message: string) { saveError = message; } };
 }
 
@@ -127,12 +127,16 @@ test("a configured Agent with a missing plugin stops initializing when the catal
   assert.equal(model.localAgentTileStatus("codex", false), "switch");
 });
 
-test("the Codex connection label identifies a direct connection failure", t => {
-  const { model } = fixture(t);
+test("the role keeps the Codex switch when direct connection is unavailable", t => {
+  const { model } = fixture(t, "messages");
   model.agentScan.value.agents.codex = { installed: true, hostReady: false };
   model.agentScan.value.agents.dsh = { installed: true, hostReady: false };
+  assert.equal(model.localAgentTileStatus("codex", true), "switch");
+  assert.equal(model.localAgentTileStatus("dsh", true), "offline");
   assert.equal(model.agentConnectionLabel("codex"), "桌面直连不可用");
   assert.equal(model.agentConnectionLabel("dsh"), "未连接");
+  model.agentScan.value.agents.codex.installed = false;
+  assert.equal(model.localAgentTileStatus("codex", true), "offline");
   model.agentScan.value.agents.codex.hostReady = true;
   assert.equal(model.agentConnectionLabel("codex"), "已连接");
 });
