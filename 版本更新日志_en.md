@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Clarify target selection, installer waits, peer connectivity checks and timing for updates to existing installations.
+
 - Codex Agent io.rabiroute.agent.codex 0.1.32 verifies the restarted Codex Desktop against the approved launch before reporting a successful repair.
 
 - Codex Agent io.rabiroute.agent.codex 0.1.31 adds an open-source Windows Codex Desktop connection repair. The verified original Desktop backend receives repaired connections. Installation and restart require user confirmation.
