@@ -447,7 +447,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="remote-desktop-stage">
         <img v-if="frame" ref="desktop" :src="frame.url" :width="frame.width" :height="frame.height"
-          :alt="t('远端桌面')" class="remote-desktop-image" :class="{ 'remote-desktop-interactive': interactive }"
+          :alt="t('远端桌面')" class="remote-desktop-image"
           tabindex="0" draggable="false" @load="markVisible" @focus="focused = true"
           @blur="focused = false; discardInput()" @contextmenu.prevent @keydown="keyDown" @keyup="keyUp"
           @pointerdown="pointerDown" @pointermove="pointerMove" @pointerup="pointerUp"
@@ -472,8 +472,7 @@ onBeforeUnmount(() => {
 .remote-desktop-displays { min-width: 140px; }
 .remote-desktop-title [role="status"], .remote-desktop-footer { font-size: .82rem; color: var(--rr-muted); }
 .remote-desktop-stage { display: grid; place-items: center; flex: 1; min-height: 0; overflow: hidden; background: rgb(var(--v-theme-background)); }
-.remote-desktop-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; user-select: none; touch-action: none; }
-.remote-desktop-interactive { cursor: crosshair; }
+.remote-desktop-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; user-select: none; touch-action: none; cursor: default; }
 .remote-desktop-image:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 .remote-desktop-message { display: flex; align-items: center; gap: 14px; padding: 16px; }
 .remote-desktop-paste { padding: 10px 16px; }
