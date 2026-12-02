@@ -1573,6 +1573,7 @@ onBeforeUnmount(() => {
             <v-alert v-if="avatarError" class="mt-3" type="error" variant="tonal" density="compact">{{ avatarError }}</v-alert>
             <div class="status-row mt-3"><span>角色目录</span><b data-no-i18n>{{ roleDirLabel }}</b></div>
             <div class="status-row"><span>角色路径</span><b data-no-i18n>{{ selectedRole?.rolePath || runtime.roleInfo?.selectedRolePath || "-" }}</b></div>
+            <PersonaMessages v-if="activePersonaPageTab === 'profile'" primary-only />
           </template>
           <v-alert v-else class="mt-3" type="info" variant="tonal">
             这条路由不会注入角色、计划或记忆；RabiRoute 只把消息来源、原文和回复 API 包装后投递给 Agent。

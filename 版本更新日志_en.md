@@ -22,6 +22,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona 0.1.83 and Message Adapter Control 0.1.21 move the Primary Agent selector to Role settings → Profile. The profile shows the session and model, opens the settings dialog, and can open a bound Codex or DSH session directly.
+
 - Persona plugin io.rabiroute.manager.persona 0.1.82 adds Active and Time ordering to Message history → Agent sessions. Time remains the default. Active prioritizes running sessions and their projects. Switching preserves the current search and open session.
 - Core plugin io.rabiroute.manager.core 0.1.51 shows matching operation icons in the device control history filter and details column. Persona plugin io.rabiroute.manager.persona 0.1.79 versions the component source.
 - io.rabiroute.manager.persona 0.1.77 makes Agent sessions the first tab and the default view in Message history.

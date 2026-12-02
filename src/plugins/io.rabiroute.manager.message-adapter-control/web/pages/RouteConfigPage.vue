@@ -13,7 +13,7 @@ import InstanceAgentSettings from "../../../../../ribiwebgui/src/components/Inst
 import MessageConnectorIcon from "../components/MessageConnectorIcon.vue";
 import PeerRouteAgentSettings from "../components/PeerRouteAgentSettings.vue";
 import PrimaryAgentAdvancedSettings from "../components/PrimaryAgentAdvancedSettings.vue";
-import { isRouteAgentTargetEnabled, localAgentTargetKey, remoteAgentTargetKey, resolvePrimaryAgentTarget, setRouteAgentTargetEnabled } from "@shared/routeAgentTargets";
+import { configuredRouteAgentTarget, isRouteAgentTargetEnabled, localAgentTargetKey, remoteAgentTargetKey, resolvePrimaryAgentTarget, setRouteAgentTargetEnabled } from "@shared/routeAgentTargets";
 import { addRouteAgent, applyRouteAgentDraft, removeRouteAgent, selectRouteAgent, selectPeerRouteSession } from "../../../../../ribiwebgui/src/routeAgentTargetEditor";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 import { routeAgentOperationGuard } from "../../../../../ribiwebgui/src/routeAgentOperationGuard";
@@ -57,7 +57,8 @@ function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey
 
 const MessageProcessingBoard = defineAsyncComponent(() => import("../components/MessageProcessingBoard.vue"));
 
-const props = defineProps<{ embedded?: boolean; connectionId?: string }>();
+const props = defineProps<{ embedded?: boolean; connectionId?: string; roleSection?: "primary" | "messages" }>();
+const primaryOnly = computed(() => props.roleSection === "primary");
 
 const messageEndpointSettingsRenderers = computed(() => webRenderersAt(
   pluginCatalogStore.settingsRenderers.value,
@@ -272,6 +273,10 @@ function onGatewayConnectionChanged(event: MessageEvent<string>): void {
 }
 
 onMounted(() => {
+  if (primaryOnly.value) {
+    if (gateway.value?.remoteAgentTargets?.length) void refreshLanAgentNodes();
+    return;
+  }
   window.addEventListener(pageRefreshEvent, runAgentScan);
   void refreshLanAgentNodes();
   connectionEvents = managerEventSource("/api/events");
@@ -933,6 +938,79 @@ const primaryAgentItems = computed(() => [...visibleAgentItems.value, ...remoteA
   props: { disabled: !agent.enabled }
 })));
 
+const configuredPrimary = computed(() => {
+  const current = gateway.value;
+  return current?.primaryAgentTarget ? configuredRouteAgentTarget(current, current.primaryAgentTarget) : primaryAgent.value;
+});
+
+const primarySession = computed(() => {
+  const target = configuredPrimary.value;
+  const current = gateway.value;
+  if (!target || !current) return undefined;
+  const remote = target.binding ? remoteAgentItems.value.find(item => item.id === target.id)?.agent : undefined;
+  if (target.binding) {
+    const session = target.binding.ownerDeviceId ? target : remote;
+    return {
+      sessionId: session?.sessionId,
+      name: target.binding.ownerDeviceId ? target.sessionName : remote?.name,
+      workspace: session?.workspace,
+      model: remote?.sessionId === session?.sessionId ? remote?.model : undefined,
+      dshBaseUrl: undefined
+    };
+  }
+  const session = agentDefs.value.find(agent => agent.type === target.provider)?.renderer.agentRoute?.session?.(current);
+  if (!session) return undefined;
+  let model: string | undefined;
+  if (target.provider === "codex") model = current.agentModel || translateText("沿用会话模型");
+  if (target.provider === "dsh") model = current.dshModel
+    ? [current.dshModelProvider, current.dshModel].filter(Boolean).join("/")
+    : translateText("沿用会话模型");
+  return { sessionId: session.sessionId, name: session.sessionName, workspace: session.workspace, model, dshBaseUrl: session.dshBaseUrl };
+});
+
+const canOpenPrimarySession = computed(() => {
+  const provider = configuredPrimary.value?.provider;
+  return (provider === "codex" || provider === "dsh") && Boolean(primarySession.value?.sessionId && primarySession.value.workspace);
+});
+const primarySessionOpening = ref(false);
+const primarySessionFeedback = ref<{ message: string; error: boolean }>();
+
+watch([() => configuredPrimary.value?.id, () => primarySession.value?.sessionId], () => {
+  primarySessionFeedback.value = undefined;
+});
+
+function openPrimaryAgentSettings(): void {
+  const target = configuredPrimary.value;
+  if (!target) return;
+  if (target.binding) openRemoteAgentSettings(target.id);
+  else {
+    openAgentSettings(target.provider);
+    if (!agentScanFor(target.provider)) void runAgentTypeScan(target.provider);
+  }
+}
+
+async function openPrimarySession(): Promise<void> {
+  const routeId = gateway.value?.id;
+  const target = configuredPrimary.value;
+  const session = primarySession.value;
+  if (!target || !session || !canOpenPrimarySession.value || primarySessionOpening.value) return;
+  primarySessionOpening.value = true;
+  primarySessionFeedback.value = undefined;
+  const isCurrent = () => gateway.value?.id === routeId && configuredPrimary.value?.id === target.id
+    && primarySession.value?.sessionId === session.sessionId;
+  try {
+    await postAgentThreadAction({
+      action: "open", threadId: session.sessionId, cwd: session.workspace,
+      ...(session.dshBaseUrl ? { dshBaseUrl: session.dshBaseUrl } : {})
+    }, target);
+    if (isCurrent()) primarySessionFeedback.value = { message: translateText("已打开会话"), error: false };
+  } catch (cause) {
+    if (isCurrent()) primarySessionFeedback.value = { message: userFacingError(cause), error: true };
+  } finally {
+    primarySessionOpening.value = false;
+  }
+}
+
 const channelCheckAgentItems = computed(() => visibleAgentItems.value.map(agent => ({
   ...agent,
   primary: primaryLocalAgentType.value === agent.type
@@ -1382,7 +1460,33 @@ watch(() => gateway.value?.id, () => {
 }, { immediate: true });
 </script>
 <template>
-  <div class="page-shell">
+  <div v-if="primaryOnly && gateway" class="primary-agent-profile">
+    <div v-if="primaryAgentItems.length" class="primary-agent-controls">
+      <v-autocomplete
+        class="primary-agent-select"
+        :model-value="gateway.primaryAgentTarget || null"
+        :items="primaryAgentItems"
+        label="主控 Agent"
+        density="compact"
+        variant="outlined"
+        hide-details
+        @update:model-value="selectPrimaryAgent"
+      />
+      <v-btn v-if="configuredPrimary" size="small" variant="tonal" color="secondary" prepend-icon="mdi-tune-variant" @click="openPrimaryAgentSettings">
+        配置详情
+      </v-btn>
+      <v-btn v-if="canOpenPrimarySession" size="small" variant="tonal" color="secondary" prepend-icon="mdi-open-in-new" :loading="primarySessionOpening" @click="openPrimarySession">
+        打开会话
+      </v-btn>
+    </div>
+    <v-btn v-else size="small" variant="tonal" :to="{ query: { ...route.query, tab: 'messages' } }">前往消息连接器添加 Agent</v-btn>
+    <div v-if="primarySession?.name || primarySession?.model" class="primary-agent-summary text-caption">
+      <span v-if="primarySession.name">{{ translateText("会话名称") }} <strong data-no-i18n>{{ primarySession.name }}</strong></span>
+      <span v-if="primarySession.model">{{ translateText("模型") }} <strong data-no-i18n>{{ primarySession.model }}</strong></span>
+    </div>
+    <p v-if="primarySessionFeedback" class="text-caption mt-2 mb-0" :class="{ 'text-error': primarySessionFeedback.error }" role="status">{{ primarySessionFeedback.message }}</p>
+  </div>
+  <div v-show="!primaryOnly" class="page-shell">
     <div class="page-header route-config-header">
       <div class="route-config-heading">
         <h2 v-if="embedded" class="section-title">消息连接器</h2>
@@ -1428,7 +1532,7 @@ watch(() => gateway.value?.id, () => {
       </v-alert>
       <RoleBindingEditor v-if="!embedded" />
 
-      <v-card class="app-card glass-card section-card connector-section">
+      <v-card v-if="!primaryOnly" class="app-card glass-card section-card connector-section">
         <div class="section-title-row">
           <div>
             <div class="section-title">消息端</div>
@@ -1541,7 +1645,7 @@ watch(() => gateway.value?.id, () => {
           </v-menu>
         </div>
 
-        <div v-if="primaryAgentItems.length" class="catalog-param-grid mb-4">
+        <div v-if="!roleSection && primaryAgentItems.length" class="catalog-param-grid mb-4">
           <v-autocomplete
             class="full-span"
             :model-value="gateway.primaryAgentTarget || null"
@@ -2097,6 +2201,29 @@ watch(() => gateway.value?.id, () => {
 </template>
 
 <style scoped>
+.primary-agent-profile {
+  padding-block-start: 16px;
+  border-block-start: 1px solid var(--rr-border);
+}
+
+.primary-agent-controls, .primary-agent-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.primary-agent-select {
+  flex: 1 1 15rem;
+  min-width: 0;
+}
+
+.primary-agent-summary {
+  margin-block-start: 8px;
+  color: var(--rr-muted);
+  overflow-wrap: anywhere;
+}
+
 .route-config-header {
   align-items: flex-end;
 }
