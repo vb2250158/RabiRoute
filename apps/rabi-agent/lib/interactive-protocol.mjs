@@ -213,7 +213,8 @@ export const computerRequestSchema = { description: [
     waitMs: { ...screenWaitMs, description: "Wait up to this many milliseconds in the same capture scope. Default 2500. Unchanged, not-matched and cancelled results omit the image." },
     condition: screenWaitCondition
   }),
-  branch("screen.capture", [], { ...computerCaptureFields, source: computerSourceSchema,
+  branch("screen.capture", [], { ...computerCaptureFields, source: computerSourceSchema, controlSessionId,
+    desktopVideoOffer: exact({ sdp: { type: "string", maxLength: 60000 }, fps: { type: "integer", minimum: 1, maximum: 60 } }),
     captureSpec: { type: "object", properties: computerCaptureFields, additionalProperties: false },
     maxWidth: { type: "integer", minimum: 1, maximum: 3840, description: "An output width cap that only downsizes the capture. Omit it to preserve native pixels for any scope. Select a smaller width when the PNG or pixel budget is exceeded." } })
 ] };
@@ -229,7 +230,7 @@ export const computerResponseSchema = { anyOf: [
   exact({ uploadId, state: { const: "absent" } }),
   exact({ windows: { type: "array", items: { ...windowSummary,
     properties: { ...windowSummary.properties, clientWidth: clientExtent, clientHeight: clientExtent } } }, truncated: bool }),
-  { type: "object", required: ["mimeType", "width", "height", "bounds", "capturedAt", "data"], additionalProperties: true, properties: { frameId: text, source: computerSourceSchema, mimeType: { const: "image/png" }, width: { ...integer, minimum: 1 }, height: { ...integer, minimum: 1 }, bounds, capturedAt: text, data: text } },
+  { type: "object", required: ["mimeType", "width", "height", "bounds", "capturedAt", "data"], additionalProperties: true, properties: { frameId: text, source: computerSourceSchema, desktopVideoAnswer: exact({ sdp: text }), mimeType: { const: "image/png" }, width: { ...integer, minimum: 1 }, height: { ...integer, minimum: 1 }, bounds, capturedAt: text, data: text } },
   exact({layers:{type:"array",items:{type:"object",required:["layerId","state"],properties:{layerId,state:text,version:integer},additionalProperties:true}}}),
   { type: "object", required: ["state"], properties: { status: text, state: text, requestId, controlSessionId, layerId, trackingId }, additionalProperties: true }
 ] };

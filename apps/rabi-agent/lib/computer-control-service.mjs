@@ -1,6 +1,7 @@
 import { computerCaptureFields, normalizeComputerCaptureSpec } from "./interactive-protocol.mjs";
 import { isComputerSourceReference } from "./computer-image-view.mjs";
 import {BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION as bootstrapDefinition} from "./computer-control-contract.mjs";
+import { startDesktopVideo, validDesktopOffer } from "./desktop-video.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -20,8 +21,8 @@ const recordedActions = new Set([...detachedActions, "input.perform", "input.exe
 
 /** Authoritative ephemeral input/layer ownership; the Manager supplies trusted settings and source. */
 export class ComputerControlService {
-  constructor({ native, onChange = () => {}, receiptRoot, instanceId, startRecording, now = () => performance.now() } = {}) {
-    Object.assign(this, { native, onChange, receiptRoot, instanceId, startRecording, now });
+  constructor({ native, onChange = () => {}, receiptRoot, instanceId, startRecording, startVideo = startDesktopVideo, now = () => performance.now() } = {}) {
+    Object.assign(this, { native, onChange, receiptRoot, instanceId, startRecording, startVideo, now });
     this.session = null; this.endedSessions = new Map(); this.receipts = new Map(); this.layers = new Map(); this.trackers = new Map();
     this.activeLayers = new Map(); this.activeTrackers = new Map(); this.notified = new WeakMap();
     this.inputQueue = Promise.resolve(); this.inflight = new Map(); this.agentPresentations = new Map(); this.stopped = false;
@@ -56,12 +57,14 @@ export class ComputerControlService {
       this.notifyLayer(layer);
     });
     native.on?.("retired", () => {
+      this.closeDesktopVideo();
       this.agentPresentations.clear();
       this.activity = undefined; this.notifyItem(this, [null]);
       for (const layer of [...this.activeLayers.values()]) { clearTimeout(layer.timer); layer.state = "cleared"; delete layer.objects; this.notifyLayer(layer); }
       for (const item of [...this.activeTrackers.values()]) { item.state = "stopped"; item.stopped = true; this.notifyTracker(item); }
     });
     native.on?.("closed", () => {
+      this.closeDesktopVideo();
       if (this.activity) { this.activity = { ...this.activity, phase: "failed", returnState: undefined, observerLabel: undefined, activities: undefined, windowPointers: undefined }; this.notifyItem(this, [this.activity]); }
       if (this.session?.state === "active") { this.session.state = "uncertain"; this.session.reason = "native-helper-closed"; }
       for (const requestId of this.inflight.keys()) { const item = this.receipts.get(requestId); if (item && ["running", "submitted"].includes(item.state)) { item.state = "uncertain"; item.uncertain = true; void this.save(item).catch(() => {}); this.notifyItem(item, [item.state, Boolean(item.cancelled)]); } }
@@ -249,6 +252,7 @@ export class ComputerControlService {
   }
   nativeEnded(event) {
     if (this.session?.controlSessionId !== event.controlSessionId || this.session.state === "ended") return;
+    this.closeDesktopVideo();
     clearTimeout(this.session.browserLease);
     this.session.state = "ended"; this.session.reason = event.reason ?? "user-exit";
     this.cancelControlInputs(event.controlSessionId);
@@ -266,6 +270,7 @@ export class ComputerControlService {
     if (!item || item.controlSessionId !== id) return this.controlStatus(id);
     if (item.state === "ended" && (!this.native.child || this.native.stopping)) { this.session = null; return this.controlStatus(id); }
     this.cancelControlInputs(id);
+    this.closeDesktopVideo();
     item.state = "ending"; this.notifyControl();
     const result = await this.native.request("control.end", { controlSessionId: id, reason });
     this.nativeEnded({ controlSessionId: id, reason });
@@ -379,8 +384,9 @@ export class ComputerControlService {
     this.check(action, context);
     const normalized = normalizeComputerCaptureSpec(input);
     const captureSpec = input.captureSpec !== undefined || hasCaptureSelector(input) || normalized.layoutRevision !== undefined ? normalized : undefined;
+    const { desktopVideoOffer, ...captureInput } = input;
     const result = await this.native.request(action, {
-      ...input, captureSpec, maxWidth: input.maxWidth, action: undefined,
+      ...captureInput, captureSpec, maxWidth: input.maxWidth, action: undefined,
       instanceId: this.target(context), settings: this.settings(context, action),
       observerLabel: this.source(context).label, observerOwner: this.gamepadOwner(context), inlineObservation: context.operationInput?.action === "input.perform"
     });
@@ -388,7 +394,48 @@ export class ComputerControlService {
     if (action === "screen.capture" && input.controlSessionId && input.background !== true && this.session?.controlSessionId === input.controlSessionId && this.session.source.id === this.source(context).id) {
       this.touch(this.session); await this.native.request("control.activity", { controlSessionId: input.controlSessionId });
     }
+    if (action === "screen.capture" && this.session?.state === "active" && this.session.source.id === this.source(context).id
+      && context.sourceId?.startsWith("webgui:") && this.session.webLiveInput && (this.desktopVideo || desktopVideoOffer)) {
+      const owner = this.ownedSession(this.session.controlSessionId, context);
+      const { width, height, source, rawBounds } = result;
+      const key = JSON.stringify([normalized.scope, normalized.displayId, source?.layoutRevision, rawBounds, width, height]);
+      if (this.desktopVideo && (input.controlSessionId !== owner.controlSessionId || this.desktopVideo.key !== key || desktopVideoOffer)) this.closeDesktopVideo();
+      if (desktopVideoOffer && input.controlSessionId === owner.controlSessionId && validDesktopOffer(desktopVideoOffer)
+        && source?.kind === "desktop" && rawBounds && ["virtual", "display"].includes(normalized.scope)) {
+        const abort = new AbortController();
+        this.desktopVideo = { key, abort };
+        this.renewDesktopVideo();
+        try {
+          const displays = await this.native.request("displays.list", {});
+          if (displays.layoutRevision !== source.layoutRevision) throw new Error("Desktop layout changed.");
+          const single = displays.displays?.length === 1 && displays.displays[0].nativeBounds;
+          const singleDisplay = !!single && ["x", "y", "width", "height"].every(field => single[field] === rawBounds[field]);
+          const answer = await this.startVideo(desktopVideoOffer, { bounds: rawBounds, width, height, singleDisplay }, abort.signal);
+          this.check(action, context);
+          this.ownedSession(owner.controlSessionId, context);
+          abort.signal.throwIfAborted();
+          result.desktopVideoAnswer = answer;
+        } catch {
+          if (this.desktopVideo?.abort === abort) this.closeDesktopVideo();
+          this.check(action, context);
+        }
+      }
+      this.renewDesktopVideo();
+    }
     return result;
+  }
+  renewDesktopVideo() {
+    const video = this.desktopVideo;
+    if (!video) return;
+    clearTimeout(video.timer);
+    video.timer = setTimeout(() => this.closeDesktopVideo(), 8000);
+    video.timer.unref();
+  }
+  closeDesktopVideo() {
+    if (!this.desktopVideo) return;
+    clearTimeout(this.desktopVideo.timer);
+    this.desktopVideo.abort.abort();
+    this.desktopVideo = undefined;
   }
   async waitForScreen(input, context) {
     this.check("screen.wait", context);
@@ -630,6 +677,10 @@ export class ComputerControlService {
       try { return definition.projectFeaturePolicy(raw, feature); }
       catch (error) { failures.push(error); return undefined; }
     };
+    if (this.desktopVideo) {
+      const observation = readPolicy("observation");
+      if (!observation?.enabled || !observation.allowed) this.closeDesktopVideo();
+    }
     const input = readPolicy("input");
     const annotation = readPolicy("annotation");
     if (input && (!input.enabled || !input.allowed)) {

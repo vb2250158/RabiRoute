@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { DesktopVideoReceiver } from "./desktopVideoReceiver";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { ComputerControlRequestError, type ComputerControlClient } from "./computerControlClient";
@@ -14,6 +15,14 @@ const beginId = browserUuid();
 const stop = new AbortController();
 const viewport = ref<HTMLElement>();
 const desktop = ref<HTMLImageElement>();
+const video = ref<HTMLVideoElement>();
+const videoBox = ref<{ width: string; height: string }>();
+const videoPlaying = ref(false);
+const videoFps = ref<number>();
+let receiver: DesktopVideoReceiver | undefined;
+let retryVideoAt = 0;
+let answerAt = 0;
+let videoLayout: unknown;
 const panel = ref<HTMLElement>();
 const phase = ref<"connecting" | "connected" | "reconnecting" | "ended" | "interrupted">("connecting");
 const issue = ref("");
@@ -83,6 +92,40 @@ function resetFrameStats() {
   frameStats.value = undefined;
 }
 
+function closeVideo(retryDelay = 0) {
+  receiver?.close();
+  receiver = undefined;
+  videoPlaying.value = false;
+  videoFps.value = undefined;
+  videoLayout = undefined;
+  retryVideoAt = performance.now() + retryDelay;
+}
+
+watch(() => [displayId.value, props.quality?.fps, props.quality?.maxWidth], () => closeVideo(), { flush: "sync" });
+watch(desktop, (image, _previous, cleanup) => {
+  if (!image) return;
+  const observer = new ResizeObserver(([entry]) => {
+    videoBox.value = { width: entry.contentRect.width + "px", height: entry.contentRect.height + "px" };
+  });
+  observer.observe(image);
+  cleanup(() => observer.disconnect());
+});
+
+function tryVideo() {
+  const player = video.value;
+  if (receiver || !session.value || !frame.value || document.hidden || performance.now() < retryVideoAt ||
+    !player?.requestVideoFrameCallback || typeof RTCPeerConnection === "undefined") return;
+  try {
+    const candidate = new DesktopVideoReceiver(player, fps => {
+      if (candidate !== receiver) return;
+      videoPlaying.value = true;
+      videoFps.value = fps;
+    }, () => { if (candidate === receiver) closeVideo(15_000); });
+    receiver = candidate;
+    return candidate;
+  } catch { closeVideo(60_000); }
+}
+
 function errorCode(error: unknown) {
   return error instanceof ComputerControlRequestError && (error.payload as { errorCode?: unknown } | null)?.errorCode;
 }
@@ -107,9 +150,21 @@ async function refresh() {
     }
     const display = displayId.value;
     const quality = props.quality ?? computerRecordingQuality();
+    if (receiver && answerAt && performance.now() - (receiver.lastFrameAt || answerAt) > 6500) closeVideo(15_000);
+    const candidate = tryVideo();
+    let offer: string | undefined;
+    if (candidate) {
+      try { offer = await candidate.offer(); }
+      catch { if (candidate === receiver) closeVideo(60_000); }
+    }
+    if (stop.signal.aborted) return;
+    const negotiating = !!offer && candidate === receiver;
     const captureStarted = performance.now();
     const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
-    const image = await call({ action: "screen.capture", ...capture, maxWidth: quality.maxWidth }, AbortSignal.any([stop.signal, AbortSignal.timeout(7500)]));
+    const image = await call({ action: "screen.capture", ...capture, maxWidth: quality.maxWidth,
+      ...(receiver ? { controlSessionId: session.value } : {}),
+      ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: quality.fps } } : {}) },
+      AbortSignal.any([stop.signal, AbortSignal.timeout(negotiating ? 15000 : 7500)]));
     if (stop.signal.aborted) return;
     if (display !== displayId.value) {
       timer = setTimeout(refresh, 0);
@@ -121,6 +176,19 @@ async function refresh() {
       throw new Error(t("未收到远端画面"));
     }
     const nextFrame = { url: `data:image/png;base64,${image.data}`, source: image.source as Source, width, height };
+    if (negotiating && candidate && candidate === receiver) {
+      try {
+        videoLayout = nextFrame.source.layoutRevision;
+        answerAt = performance.now();
+        await candidate.answer(image.desktopVideoAnswer);
+      } catch { if (candidate === receiver) closeVideo(60_000); }
+      if (stop.signal.aborted) return;
+      if (display !== displayId.value) { timer = setTimeout(refresh, 0); return; }
+    } else if (receiver && (videoLayout !== nextFrame.source.layoutRevision ||
+      nextFrame.width !== frame.value?.width || nextFrame.height !== frame.value?.height)) {
+      discardInput();
+      closeVideo();
+    }
     // An unchanged image does not emit another load event, but still has a fresh native source.
     if (visibleFrame.value?.url === nextFrame.url) visibleFrame.value = nextFrame;
     frame.value = nextFrame;
@@ -130,9 +198,11 @@ async function refresh() {
     outageStartedAt = undefined;
     issue.value = "";
     phase.value = "connected";
-    timer = setTimeout(refresh, Math.max(document.hidden ? 1400 : 0, 1000 / quality.fps - (received - captureStarted)));
+    const interval = videoPlaying.value ? 800 : 1000 / quality.fps;
+    timer = setTimeout(refresh, Math.max(document.hidden ? 1400 : 0, interval - (received - captureStarted)));
   } catch (error) {
     if (stop.signal.aborted) return;
+    if (receiver) closeVideo(15_000);
     resetFrameStats();
     const interrupted = connectionInterrupted(error);
     const now = performance.now();
@@ -236,6 +306,7 @@ function releaseControl(id: string) {
 function endSession() {
   if (release) return release;
   stop.abort();
+  closeVideo();
   clearTimeout(timer);
   discardInput();
   resetFrameStats();
@@ -475,7 +546,7 @@ function pageHide() {
   void endSession();
 }
 function visibilityChanged() {
-  if (document.hidden) discardInput();
+  if (document.hidden) { discardInput(); closeVideo(); }
 }
 onMounted(() => {
   window.addEventListener("pagehide", pageHide);
@@ -499,7 +570,9 @@ onBeforeUnmount(() => {
           <v-icon icon="mdi-monitor" />
           <div><strong>{{ target.name }}</strong><div role="status">{{ statusLabel }}</div></div>
           <span v-if="frameStats && phase === 'connected'" class="remote-desktop-stats">
-            {{ t('取帧延迟') }} {{ frameStats.latencyMs }} ms · {{ t('当前帧率') }} {{ frameStats.fps?.toFixed(1) ?? '—' }} FPS
+            <template v-if="videoPlaying">WebRTC · H.264 · </template>
+            <template v-if="!videoPlaying">{{ t('取帧延迟') }} {{ frameStats.latencyMs }} ms · </template>
+            {{ t('当前帧率') }} {{ (videoPlaying ? videoFps : frameStats.fps)?.toFixed(1) ?? '—' }} FPS
           </span>
         </div>
         <div class="remote-desktop-tools">
@@ -531,6 +604,8 @@ onBeforeUnmount(() => {
         <v-btn :disabled="!pasteText || !interactive" @click="paste">{{ t('发送') }}</v-btn>
       </div>
       <div class="remote-desktop-stage">
+        <video ref="video" autoplay muted playsinline aria-hidden="true" class="remote-desktop-video"
+          :style="videoBox" :class="{ 'remote-desktop-video-live': videoPlaying }" />
         <img v-if="frame" ref="desktop" :src="frame.url" :width="frame.width" :height="frame.height"
           :alt="t('远端桌面')" class="remote-desktop-image"
           tabindex="0" draggable="false" @load="markVisible" @focus="focused = true"
@@ -562,7 +637,10 @@ onBeforeUnmount(() => {
 .remote-desktop-title [role="status"], .remote-desktop-footer, .remote-desktop-stats { font-size: .82rem; color: var(--rr-muted); }
 .remote-desktop-title { flex-wrap: wrap; min-inline-size: 0; }
 .remote-desktop-stats { white-space: nowrap; font-variant-numeric: tabular-nums; }
-.remote-desktop-stage { display: grid; place-items: center; flex: 1; min-height: 0; overflow: hidden; background: rgb(var(--v-theme-background)); }
+.remote-desktop-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; flex: 1; min-height: 0; overflow: hidden; background: rgb(var(--v-theme-background)); }
+.remote-desktop-stage > * { grid-area: 1 / 1; }
+.remote-desktop-video { opacity: 0; pointer-events: none; object-fit: fill; max-width: 100%; max-height: 100%; z-index: 1; }
+.remote-desktop-video-live { opacity: 1; }
 .remote-desktop-image { display: block; width: auto; height: auto; max-width: 100%; max-height: 100%; user-select: none; touch-action: none; cursor: default; }
 .remote-desktop-image:focus-visible { outline: 2px solid rgb(var(--v-theme-primary)); outline-offset: -2px; }
 .remote-desktop-message { display: flex; align-items: center; gap: 14px; padding: 16px; }

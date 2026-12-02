@@ -119,14 +119,28 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const module = { exports: {} as any };
  const waits: number[] = [];
  let clock = 300;
+ let videoClosed = 0;
+ class VideoFixture {
+   lastFrameAt = 0;
+   constructor(_player: unknown, private presented: (fps: number) => void) {}
+   offer() { return Promise.resolve("fixture-offer"); }
+   async answer(answer: {sdp: string}) {
+     assert.equal(answer.sdp, "fixture-answer");
+     this.lastFrameAt = clock;
+     this.presented(58);
+   }
+   close() { videoClosed++; }
+ }
  vm.runInNewContext(transformSync(script.content, { loader: "ts", format: "cjs" }).code, {
    module, exports: module.exports, AbortController, AbortSignal, Date, performance: { now: () => clock }, document: { hidden: false },
-   setTimeout: (_fn: () => void, wait: number) => waits.push(wait), clearTimeout: () => {},
+   RTCPeerConnection: class {}, setTimeout: (_fn: () => void, wait: number) => waits.push(wait), clearTimeout: () => {},
    require(name: string) {
      if (name === "vue") return { ...require(name), onMounted() {}, onBeforeUnmount() {} };
      if (name.endsWith("/i18n/index")) return i18n;
      if (name === "@shared/agentInteractiveProtocol") return { DEFAULT_COMPUTER_SETTINGS };
      if (name === "./computerControlClient") return { ComputerControlRequestError };
+     if (name === "./desktopVideoReceiver") return { DesktopVideoReceiver: VideoFixture };
+     if (name === "./computerControlPresentation") return presentation;
      if (name.endsWith("/browserUuid")) return { browserUuid: () => "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa" };
      return require(name);
    }
@@ -203,6 +217,32 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await legacy.refresh();
  assert.equal(legacy.phase.value, "connected");
  assert.equal(legacyCalls.filter(action => action === "control.end").length, 1);
+ const mediaRequests: Record<string, unknown>[] = [];
+ let layoutRevision = "first";
+ const streamClient = new ComputerControlClient(async (_url, init) => {
+   const body = JSON.parse(String(init?.body));
+   if (body.action === "control.status") return Response.json({code:0,data:{state:"active"}});
+   mediaRequests.push(body);
+   return Response.json({code:0,data:{mimeType:"image/png",width:640,height:360,source:{layoutRevision},data:"dGVzdA==",
+     ...(body.desktopVideoOffer ? {desktopVideoAnswer:{sdp:"fixture-answer"}} : {})}});
+ });
+ const stream = module.exports.default.setup({target, client:streamClient, quality:{maxWidth:640,fps:60}}, {expose(){}, emit(){}});
+ stream.session.value = "active-control";
+ stream.video.value = {requestVideoFrameCallback(){}};
+ await stream.refresh();
+ assert.equal(mediaRequests[0]?.desktopVideoOffer, undefined);
+ await stream.refresh();
+ assert.deepEqual(mediaRequests[1]?.desktopVideoOffer, {sdp:"fixture-offer",fps:60});
+ assert.equal(mediaRequests[1]?.controlSessionId, "active-control");
+ assert.equal(stream.videoPlaying.value, true);
+ assert.equal(stream.videoFps.value, 58);
+ await stream.refresh();
+ assert.equal(mediaRequests[2]?.desktopVideoOffer, undefined);
+ assert.equal(mediaRequests[2]?.controlSessionId, "active-control");
+ layoutRevision = "changed";
+ await stream.refresh();
+ assert.equal(videoClosed, 1);
+ assert.equal(stream.videoPlaying.value, false);
 });
 
 test("the phone preview renders named live activity, uses the exact stop ID and hides a rotated pointer", async t => {

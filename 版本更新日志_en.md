@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager io.rabiroute.manager.core 0.1.64 and Windows Rabi Agent 0.4.25 add direct H.264 video to the browser remote desktop, show the presented frame rate, and resume screenshots if video stops.
+
 - Message Connectors 0.1.26 reuses scan results for 30 seconds on return visits and distinguishes loading status from connecting, restoring, starting and stopping.
 
 - Message Connectors io.rabiroute.manager.message-adapter-control 0.1.25 shows Codex Desktop direct connection status and explains how queued delivery and event hooks are tracked.

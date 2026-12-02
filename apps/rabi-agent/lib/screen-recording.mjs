@@ -15,7 +15,7 @@ const actions = new Set(["recording.start", "recording.status", "recording.pause
   "recording.save", "recording.clip", "recording.cache.status"]);
 const lossless = ["-an", "-c:v", "ffv1", "-level", "3", "-pix_fmt", "bgr0"];
 
-function defaultRecorderExecutable() {
+export function defaultRecorderExecutable() {
   if (process.env.RABI_AGENT_FFMPEG) return process.env.RABI_AGENT_FFMPEG;
   if (process.platform === "win32" && process.env.LOCALAPPDATA) {
     const winget = path.join(process.env.LOCALAPPDATA, "Microsoft", "WinGet", "Links", "ffmpeg.exe");

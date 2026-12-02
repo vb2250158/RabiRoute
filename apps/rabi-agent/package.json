@@ -1,6 +1,6 @@
 {
   "name": "rabi-agent",
-  "version": "0.4.24",
+  "version": "0.4.25",
   "private": true,
   "rabiAgentOwnerProtocol": 2,
   "type": "module",
@@ -15,6 +15,7 @@
     "bonjour-service": "1.4.4",
     "dotenv": "^16.4.7",
     "koffi": "3.3.7",
+    "werift": "0.24.4",
     "ws": "^8.18.0"
   },
   "optionalDependencies": {

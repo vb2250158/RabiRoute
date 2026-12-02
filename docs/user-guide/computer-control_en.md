@@ -37,6 +37,8 @@ Select **Remote control** next to an online computer. The view refreshes automat
 
 Open **Picture quality** in the remote desktop toolbar to set the computer’s maximum image width and target frame rate. The browser and new recordings on computers with an updated executor use the same settings. The toolbar shows the actual received frame rate and frame latency. The browser fetches individual frames, so actual frame rate depends on the computer and network. The executor encodes recordings on the target. An explicit Agent `fps` applies to that recording.
 
+On an updated Windows node, the browser displays a screenshot first, then tries to connect directly over WebRTC for H.264 video. When the toolbar shows WebRTC · H.264, FPS measures frames presented by the browser. Select 60 FPS in Picture quality to request it. Actual frame rate depends on capture, encoding, the network and the browser. Screenshots resume automatically if video is unavailable or interrupted.
+
 Use **Send shortcut** for keys the browser may intercept, or **Type text** for pasted or composed text. **Disconnect** returns to the device list immediately and verifies the original session in the background. If the connection drops, input pauses. Use **Reconnect** once the original session has ended.
 
 The computer needs foreground keyboard and mouse input and screen observation enabled. Updated Windows executors send drag movements as they happen. Older ones execute the completed gesture when you release the button.
