@@ -73,7 +73,9 @@ export async function executeEndpointOnOwner(delivery: NativeOwnerDelivery, _opt
   }
   if (endpoint.kind !== "local" && !sameCodexWorkspace(thread.cwd, cwd)) throw agentWorkspaceMismatch(endpoint);
   if (queue.platform === "win32" && transport.selectTransport && transport.ipcReady && !await transport.ipcReady(thread.id)) {
-    if (codexDeliveryMode === "steer") throw new EndpointDeliveryNotSentError(new Error("Codex Desktop 直连不可用，无法插队引导。请确认当前桌面版本提供原会话直连，或为本条消息选择排队发送。"));
+    if (codexDeliveryMode !== "queue") {
+      throw new EndpointDeliveryNotSentError("Codex Desktop 直连不可用，无法插队引导。");
+    }
     let enqueue: Awaited<ReturnType<typeof prepareCodexDesktopQueue>>;
     try {
       if (model !== undefined || reasoningEffort !== undefined || sandbox !== undefined || delivery.executionOptions.localImages?.length) {

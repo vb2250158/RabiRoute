@@ -313,7 +313,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.28",
+      "version": "0.1.30",
       "enabled": true,
       "config": {},
       "grants": []
