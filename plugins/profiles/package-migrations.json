@@ -633,9 +633,10 @@
         "0.1.83",
         "0.1.82-session-sort.1",
         "0.1.84",
-        "0.1.84-session-priority.1"
+        "0.1.84-session-priority.1",
+        "0.1.85"
       ],
-      "toVersion": "0.1.85"
+      "toVersion": "0.1.86"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

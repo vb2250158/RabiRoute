@@ -23,6 +23,14 @@ const props = defineProps<{ roleId: string; active: boolean }>();
 const rawFetch: typeof fetch = (input, init) => fetch(input as RequestInfo, init);
 const { t, locale } = useI18n();
 
+function renderInstructionMarkdown(text: string): string {
+  // Separate the envelope from the Markdown so the opening tag cannot consume the first heading.
+  const source = text
+    .replace(/^(# AGENTS\.md instructions for [^\r\n]+\r?\n\s*<INSTRUCTIONS>)(?=\r?\n)/, '$1\n')
+    .replace(/\r?\n(?=<\/INSTRUCTIONS>(?:\s*<environment_context>|\s*$))/, '\n\n');
+  return renderMarkdownPreview(source);
+}
+
 /** One loaded Agent endpoint: its page of sessions and continuation offset. */
 type SessionEntry = { key: string; node: AgentNode; agent: PersonaSessionAgent; tasks: PersonaAgentTask[]; nextOffset: number | null; loading: boolean; error: string };
 const SEPARATOR = '\u0000';
@@ -460,7 +468,7 @@ onBeforeUnmount(() => {
                 <v-icon :icon="expanded.has(message.id) ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="14" />
                 <span>{{ t('已注入的指令') }} · {{ message.instructionHeading }}</span>
               </button>
-              <pre v-if="expanded.has(message.id)" data-no-i18n>{{ message.text }}</pre>
+              <div v-if="expanded.has(message.id)" class="session-instruction-body markdown-preview" data-no-i18n v-html="renderInstructionMarkdown(message.text)" />
             </div>
             <article v-else class="session-message" :class="{ 'session-user': message.role === 'user' }" :data-message-role="message.role" :data-entry-id="message.id">
               <AgentAvatar :provider="agent?.provider" :kind="message.role === 'user' ? 'user' : 'agent'" />
@@ -532,6 +540,6 @@ onBeforeUnmount(() => {
 .session-instruction-toggle{display:flex;align-items:center;gap:4px;max-width:100%;min-height:32px;padding:0 8px;color:rgba(var(--v-theme-on-surface),.64);font-size:12px;border-radius:5px;}
 .session-instruction-toggle:hover,.session-instruction-toggle:focus-visible{background:rgba(var(--v-theme-on-surface),.08);}
 .session-instruction-toggle>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.session-instruction pre{width:100%;margin:0;padding:12px 16px;background:rgba(var(--v-theme-on-surface),.045);border-radius:8px;font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;}
+.session-instruction-body{width:100%;min-width:0;padding:12px 16px;background:rgba(var(--v-theme-on-surface),.045);border-radius:8px;font-size:14px;line-height:1.75;overflow-wrap:anywhere;overflow-x:auto;}
 @media(max-width:760px){.session-messages{padding:0 4px;}.session-message-content{max-width:calc(100% - 52px);}.session-sender{flex-wrap:wrap;gap:4px 10px;}}
 </style>
