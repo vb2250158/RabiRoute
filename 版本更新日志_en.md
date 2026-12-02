@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Document Windows release responsibilities and acceptance criteria for clean installation, upgrades with existing settings, and recovery after failure.
+
 - Core Manager io.rabiroute.manager.core 0.1.66 updates Windows enrollment instructions to use the workspace the node creates in the user cache.
 
 - Windows Rabi Agent 0.4.26 creates a workspace in the current user’s local RabiRoute cache for each node. Enrollment needs no workspace settings. A removed project directory no longer prevents the node from starting.

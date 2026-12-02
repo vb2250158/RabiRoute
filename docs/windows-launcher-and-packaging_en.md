@@ -69,6 +69,18 @@ Manifest mode rejects duplicates, path escapes, private data/environment paths, 
 
 ## Installation, upgrades, and recovery
 
+### Release and acceptance criteria for installation and updates
+
+“Update to latest” means the latest published version for this computer's selected channel and platform. Check the installed version, channel and target before updating. Use the published installer or component for routine installs and updates. When a specifically requested version exists only in source, report the gap and have the release owner prepare the missing artifact.
+
+The release owner builds the installer and its required components from fixed source, dependencies and tooling in the release environment. Qualify the same candidate against the scenarios below before marking it available. Record the version, artifact digest, starting state, elapsed time, manual steps and outcome. Compiling source, editing lockfiles and adjusting build safeguards belong in the release environment. A user installation that requires these steps fails acceptance.
+
+| Scenario | Passing result |
+| --- | --- |
+| Clean Windows install | Install from the actual distribution entry on a clean supported system. Start the Host and open its WebGUI through the normal user entry. The installer handles runtime prerequisites without a preinstalled development toolchain. |
+| Upgrade an existing installation | Start with a supported older version and representative existing configuration. Upgrade through the supported entry and verify the running version, device identity and retained settings. Recheck previously working features affected by the update, using the features enabled on that installation. Record pre-existing offline or degraded states. |
+| Interrupted or failed installation | On the first failure, surface the failed stage, sanitized underlying error, log location and recovery action. Verify the previous version still works after a pre-switch failure. Restore and verify it if startup fails after switching. Check the original transaction before retrying and report the actual state if recovery fails. |
+
 Packaging rebuilds only `version-payload`, `distribution` and this version's installer artifacts, rather than clearing all of `OutputRoot`. Existing artifacts are copied to `build-backups/<random ID>` and verified file by file with SHA-256. Newly built Desktop/Host runtimes and unrelated sibling files remain intact, so runtimes may occupy separate child directories inside `OutputRoot`. Overlap with payload/distribution, escaped paths and reparse points in the backup fail before deletion. See `scripts/release-output-lifecycle.test.mjs` for the regression fixture.
 
 A portable ZIP and `SHA256SUMS.txt` are also published. The ZIP uses the `RabiRouteHost.exe + current.json + versions/<releaseId>` layout and must be extracted only into a new empty directory; use Setup for every existing installation. Setup embeds that exact ZIP, stages it on the installation volume, verifies every manifest hash and size plus private-path, reparse-point, and Host self-test gates, then issues a generation-fenced quit. Only a valid candidate can atomically replace `current.json` and the bootstrap; failure restores the previous pointer and bootstrap. Exactly identified retired lifecycle entries move into installer-owned, non-executable quarantine names ending in `.retired`; rollback or power-loss recovery restores them in place, while foreign and similarly suffixed files never move. `data/`, `logs/`, and foreign files are neither overwritten nor removed by uninstall. Windows packages are currently unsigned, so verify the checksum before accepting a SmartScreen unknown-publisher warning.
