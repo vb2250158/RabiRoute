@@ -8,7 +8,7 @@ RabiRoute 把 Agent 接到用户已有的一切：聊天消息、桌面操作、
 
 ## 插件开发与发布
 
-- [安装更新](docs/windows-launcher-and-packaging.md#安装包发布与使用端验收)。
+- 用户要求安装或更新 Rabi 时，按[安装更新规范](INSTALL.md)执行。
 
 - 改功能、修 Bug、调界面默认实装并验收本机在用版本、RabiLink 中转服务器和远端节点。远端完整主机仅按用户明确要求实装。开工按[实装流程](skills/rabiroute-build/SKILL.md#交付与实装)核对活动组件和采用路径。用户限定范围或暂停时按其指示执行。
 - 写插件、适配器、插件页面或平台能力前读[现有扩展点](skills/source-hot-patch-development/SKILL.md#先定扩展点)。平台实现放 `src/plugins/`，复用安装版公开合同，指出具体缺口。

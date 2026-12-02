@@ -27,6 +27,8 @@ You're on your laptop, picking up yesterday's failed build. The discussion is in
 
 ## Get started
 
+On the target computer, ask your agent to check the remote repository’s [install and update guide](INSTALL_en.md) and update Rabi. The guide covers both first installation and upgrades.
+
 Try one Windows PC and an existing Codex Desktop task. You can verify delivery before connecting a chat account.
 
 1. Follow the [installation guide](docs/getting-started_en.md) to install the Windows main application. Launch RabiRoute from Start and open the WebGUI from the system tray. The same guide covers running the current source.

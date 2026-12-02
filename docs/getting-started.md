@@ -6,6 +6,8 @@
 
 # 快速开始
 
+让 Agent 处理时，只需说「看看远端仓库的安装更新规范，更新一下 Rabi。」见[安装更新规范](../INSTALL.md)。
+
 ## Windows 安装包
 
 1. [Windows 安装包](https://vb2250158.github.io/RabiRoute/#windows-download) — 点击下载并运行安装向导。若打开 GitHub 发布页，在 **Assets** 选择 `RabiRoute-<版本号>-windows-x64-setup.exe`。

@@ -6,6 +6,8 @@
 
 # はじめに
 
+Agent に依頼する場合は、このコンピューターでリモートリポジトリの[インストール・更新手順（英語）](../INSTALL_en.md)を確認して Rabi を更新するよう伝えてください。
+
 ## Windows にインストールする
 
 1. [Windows インストーラー](https://vb2250158.github.io/RabiRoute/#windows-download) — セットアップをダウンロードして実行します。GitHub のリリースページが開いた場合は、**Assets** の `RabiRoute-<バージョン>-windows-x64-setup.exe` を選びます。

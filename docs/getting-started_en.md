@@ -6,6 +6,8 @@ English | <a href="./getting-started.md">简体中文</a> | <a href="./getting-s
 
 # Getting Started
 
+For an agent-assisted installation or update, ask it to follow the remote repository’s [install and update guide](../INSTALL_en.md) on this computer.
+
 ## Install on Windows
 
 1. [Windows installer](https://vb2250158.github.io/RabiRoute/#windows-download) — Download and run Setup. If the link opens the GitHub release, choose `RabiRoute-<version>-windows-x64-setup.exe` under **Assets**.

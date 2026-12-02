@@ -27,6 +27,8 @@
 
 ## 开始使用
 
+在目标电脑的新会话里说「看看远端仓库的安装更新规范，更新一下 Rabi。」Agent 按[安装更新规范](INSTALL.md)识别新装或升级并验证结果。
+
 先用一台 Windows 电脑和一个已有的 Codex Desktop 任务，验证第一条消息能送达。这个例子无需登录聊天平台。
 
 1. 按[安装指南](docs/getting-started.md)下载 Windows 主程序安装包。从开始菜单启动 RabiRoute，在托盘菜单打开 WebGUI。使用当前仓库源码时，按同一指南的源码启动步骤操作。
