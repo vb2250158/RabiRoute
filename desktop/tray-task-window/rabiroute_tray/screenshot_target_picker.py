@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from os.path import normcase, normpath
 from pathlib import Path
+from time import monotonic
 
 from PySide6.QtCore import QEvent, QPoint, QSignalBlocker, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QIcon, QPainter, QPalette, QPixmap
@@ -13,6 +15,7 @@ from .qt_async import start_qt_task
 from .system_selection import SelectionDeliveryTarget
 
 NEW_SESSION = "__new_session__"
+THREAD_PAGE_TTL = 15
 
 
 class ScreenshotTargetPicker(QLineEdit):
@@ -34,11 +37,12 @@ class ScreenshotTargetPicker(QLineEdit):
         self.selection: dict[str, str] | None = None
         self._label = ""
         self._provider = ""
-        self._project = ""
-        self._creating = False
+        self._recent_projects: dict[str, list[str]] = {}
         self._projects: dict[str, list[str]] = {}
-        self._projects_loading = False
-        self._projects_failed = False
+        self._projects_loading: set[str] = set()
+        self._projects_failed: set[str] = set()
+        self._thread_pages: dict[str, tuple[float, dict]] = {}
+        self._threads_loading: set[tuple[str, str, int]] = set()
         self._request = None
         self._next_offset = None
         self._timer = QTimer(self, singleShot=True, interval=180)
@@ -220,7 +224,6 @@ class ScreenshotTargetPicker(QLineEdit):
         self._chosen_icon.setVisible(False)
         self.setPlaceholderText("搜索角色、对话名称或工作目录…")
         self._provider = (self.selection or {}).get("provider", "")
-        self._project = ""
         self._position_panel()
         self._panel.show()
         self._panel.raise_()
@@ -230,7 +233,7 @@ class ScreenshotTargetPicker(QLineEdit):
     def dismiss(self):
         self._timer.stop()
         self._request = None
-        self._creating = False
+        self._projects_view.hide()
         if self._panel.isVisible():
             self._panel.hide()
         QApplication.instance().removeEventFilter(self)
@@ -248,8 +251,6 @@ class ScreenshotTargetPicker(QLineEdit):
         channel_width = min(self.width(), max(230, self.width() * 2 // 5))
         self._channels.setFixedWidth(channel_width - 2)
         width = self.width() if self._provider else channel_width
-        if self._project or self._projects_loading or self._projects_failed:
-            width = self.width() if self._provider else channel_width
         self._panel.setGeometry(top.x(), y, width, height)
         self._size_columns(channel_width)
 
@@ -364,7 +365,6 @@ class ScreenshotTargetPicker(QLineEdit):
         provider = provider if isinstance(provider, str) else ""
         if provider != self._provider:
             self._provider = provider
-            self._project = ""
             self._update_threads()
 
     def _choose_channel(self, item):
@@ -403,7 +403,8 @@ class ScreenshotTargetPicker(QLineEdit):
     def _add_item(self, view, text, value=None, icon=None):
         item = QListWidgetItem(text)
         item.setData(self._DATA, value)
-        item.setToolTip(text)
+        if value is not None:
+            item.setToolTip(text)
         item.setSizeHint(QSize(0, 29))
         if icon is not None:
             item.setIcon(icon)
@@ -426,6 +427,7 @@ class ScreenshotTargetPicker(QLineEdit):
     def _update_threads(self):
         self._request = None
         self._timer.stop()
+        self._next_offset = None
         self._threads.clear()
         self._projects_view.clear()
         self._projects_view.setVisible(False)
@@ -434,93 +436,134 @@ class ScreenshotTargetPicker(QLineEdit):
             self._position_panel()
         if not self._provider:
             return
-        self._add_item(self._threads, "＋ 新建会话", NEW_SESSION)
-        self._add_item(self._threads, "正在读取对话…")
-        self._timer.start()
+        query = self.text().strip()
+        cached = self._thread_pages.get(self._provider) if not query else None
+        if cached and monotonic() - cached[0] < THREAD_PAGE_TTL:
+            self._render_threads(self._provider, query, 0, cached[1])
+        else:
+            self._add_item(self._threads, "＋ 新建会话", NEW_SESSION)
+            self._add_item(self._threads, "正在读取对话…")
+            if query:
+                self._timer.start()
+            else:
+                self._load_threads()
 
     def _load_threads(self, offset=0):
         if not self._manager or not self._provider:
             return
         provider, query = self._provider, self.text().strip() if self._panel.isVisible() else ""
         offset = offset or 0
-        request = self._request = object()
+        request = (provider, query, offset)
+        if request == self._request:
+            return
+        self._request = request
         if offset and self._threads.count():
             self._threads.takeItem(self._threads.count() - 1)
             self._add_item(self._threads, "正在读取更多对话…")
+        if request in self._threads_loading:
+            return
+        self._threads_loading.add(request)
 
         def loaded(_task, result):
-            if request is not self._request:
+            self._threads_loading.remove(request)
+            if request != self._request:
                 return
-            if offset and self._threads.count():
-                self._threads.takeItem(self._threads.count() - 1)
-            else:
-                self._threads.clear()
-                self._add_item(self._threads, "＋ 新建会话", NEW_SESSION)
-            if isinstance(result, Exception) or result.get("code") == -1:
-                self._add_item(self._threads, "读取对话失败，点击重试", "more" if offset else "retry")
-                return
-            for thread in result.get("threads", []):
-                if not isinstance(thread, dict) or thread.get("archived") or not thread.get("id"):
-                    continue
-                label = thread.get("title") or thread["id"]
-                if thread.get("cwd"):
-                    label = f"{label} · {thread['cwd']}"
-                self._add_item(self._threads, label, thread)
-                if (self.selection or {}).get("provider") == provider and self.selection.get("threadId") == thread["id"]:
-                    self._set_thread(provider, thread)
-            self._next_offset = result.get("nextOffset")
-            if self._next_offset is not None:
-                self._add_item(self._threads, "加载更多", "more")
-            elif self._threads.count() <= 1:
-                self._add_item(self._threads, "没有匹配的对话" if query else "暂无对话")
+            self._request = None
+            if not offset and not query and isinstance(result, dict) and result.get("code") == 0:
+                self._thread_pages[provider] = (monotonic(), result)
+            self._render_threads(provider, query, offset, result)
 
         start_qt_task(lambda: self._manager.screenshot_threads(provider, query, offset), loaded)
+
+    def _render_threads(self, provider, query, offset, result):
+        if offset and self._threads.count():
+            self._threads.takeItem(self._threads.count() - 1)
+        else:
+            self._threads.clear()
+            self._add_item(self._threads, "＋ 新建会话", NEW_SESSION)
+        if not isinstance(result, dict) or result.get("code") == -1:
+            self._add_item(self._threads, "读取对话失败，点击重试", "more" if offset else "retry")
+            return
+        recent_projects = []
+        for thread in result.get("threads") or []:
+            if not isinstance(thread, dict) or thread.get("archived") or not thread.get("id"):
+                continue
+            label = thread.get("title") or thread["id"]
+            cwd = thread.get("cwd")
+            if isinstance(cwd, str) and cwd:
+                label = f"{label} · {cwd}"
+                if Path(cwd).is_absolute():
+                    recent_projects.append(cwd)
+            self._add_item(self._threads, label, thread)
+            if (self.selection or {}).get("provider") == provider and self.selection.get("threadId") == thread["id"]:
+                self._set_thread(provider, thread)
+        self._next_offset = result.get("nextOffset")
+        if self._next_offset is not None:
+            self._add_item(self._threads, "加载更多", "more")
+        elif self._threads.count() <= 1:
+            self._add_item(self._threads, "没有匹配的对话" if query else "暂无对话")
+
+        if not query and not offset:
+            self._recent_projects[provider] = recent_projects
+            if self._projects_view.isVisible():
+                self._render_projects()
 
     def _open_projects(self):
         """The third stage appears beside the task list once 新建会话 is chosen."""
         if not self._provider:
             return
-        self._project = ""
-        self._projects_view.clear()
         self._projects_view.setVisible(True)
-        self._add_item(self._projects_view, "正在读取项目…")
-        self._size_columns(min(self.width(), max(230, self.width() * 2 // 5)))
         self._load_projects()
 
     def _load_projects(self, force: bool = False):
         if not self._manager or not self._provider:
             return
         provider = self._provider
-        cached = self._projects.get(provider)
-        if cached and not force:
-            self._render_projects(cached)
+        if provider in self._projects_loading or (provider in self._projects and not force):
+            self._render_projects()
             return
-        if self._projects_loading:
-            return
-        self._projects_loading = True
+        self._projects_loading.add(provider)
+        self._projects_failed.discard(provider)
+        self._render_projects()
 
         def loaded(_task, result):
-            self._projects_loading = False
-            if provider != self._provider:
-                return
+            self._projects_loading.remove(provider)
             if isinstance(result, Exception):
-                self._projects_failed = True
-                self._projects_view.clear()
-                self._add_item(self._projects_view, "读取项目失败，点击重试", "retry")
-                return
-            self._projects_failed = False
-            self._projects[provider] = result
-            self._render_projects(result)
+                self._projects_failed.add(provider)
+            else:
+                self._projects[provider] = result
+            if provider == self._provider and self._projects_view.isVisible():
+                self._render_projects()
 
         start_qt_task(lambda: self._manager.screenshot_projects(provider), loaded)
 
-    def _render_projects(self, projects: list[str]):
+    def _render_projects(self):
+        provider = self._provider
+        current = self._projects_view.currentItem()
+        selected = current.data(self._DATA) if current else None
+        scroll = self._projects_view.verticalScrollBar()
+        position = scroll.value()
         self._projects_view.clear()
-        for project in projects:
+        projects = {}
+        for project in (*self._recent_projects.get(provider, []), *self._projects.get(provider, [])):
+            key = normcase(normpath(project))
+            if key.startswith("\\\\?\\unc\\"):
+                key = "\\\\" + key[8:]
+            elif key.startswith("\\\\?\\"):
+                key = key[4:]
+            projects.setdefault(key, project)
+        for project in projects.values():
             label = f"{Path(project).name or project} · {project}"
             item = self._add_item(self._projects_view, label, project)
             item.setToolTip(project)
-        if not projects:
+            if project == selected:
+                self._projects_view.setCurrentItem(item)
+        if provider in self._projects_loading:
+            self._add_item(self._projects_view, "正在读取项目…")
+        elif provider in self._projects_failed:
+            self._add_item(self._projects_view, "读取项目失败，点击重试", "retry")
+        elif not projects:
             self._add_item(self._projects_view, "该 Agent 端没有可用的项目目录")
+        scroll.setValue(position)
         if self._panel.isVisible():
             self._position_panel()

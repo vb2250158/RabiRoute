@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The Windows screenshot picker shows working directories from the selected Agent’s recent conversations first, then fills in its project list in the background. Conversations load in pages, and the picker remains available for searching or switching Agents.
+
 - Unified search can look up the current Rabi foreground control session by computer. Device history exposes recorded caller, agent and task identity.
 
 - Workbench io.rabiroute.manager.video 0.2.84 combines the video node's prompt guidance into one sentence in the input area.

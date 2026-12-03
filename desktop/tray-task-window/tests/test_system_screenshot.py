@@ -1573,6 +1573,51 @@ class SystemScreenshotTest(unittest.TestCase):
             self.assertTrue(composer.windowIcon().availableSizes())
             composer.close()
 
+    def test_project_picker_shows_recent_directories_and_loads_each_agent_independently(self) -> None:
+        composer = ScreenshotComposer(Path("capture.png"), [])
+        self.addCleanup(composer.close)
+        picker = composer._target
+        picker._manager = object()
+        picker.load_agents([{"provider": "codex", "label": "Codex"},
+                            {"provider": "workbuddy", "label": "WorkBuddy"}], None)
+        pending = []
+
+        def schedule(operation, callback):
+            pending.append(callback)
+
+        def values():
+            view = picker._projects_view
+            return [view.item(row).data(picker._DATA) for row in range(view.count())]
+
+        with patch("rabiroute_tray.screenshot_target_picker.start_qt_task", side_effect=schedule):
+            composer.show()
+            picker._open_panel()
+            picker._channels.setCurrentRow(0)
+            picker._open_projects()
+            self.assertEqual(values(), [None])
+            codex_threads, codex_projects = pending
+            recent = str(Path.cwd() / "recent")
+            codex_threads(None, {"code": 0, "threads": [{"id": "codex-chat", "cwd": recent}], "nextOffset": 30})
+            self.assertEqual(values(), [recent, None])
+
+            picker._channels.setCurrentRow(1)
+            picker._open_projects()
+            workbuddy_threads, workbuddy_projects = pending[2:]
+            extra = str(Path.cwd() / "extra")
+            codex_projects(None, [recent, extra])
+            self.assertEqual(values(), [None])
+            workbuddy_projects(None, OSError("unavailable"))
+            self.assertEqual(values(), ["retry"])
+            workbuddy_threads(None, {"code": 0, "threads": []})
+
+            picker._channels.setCurrentRow(0)
+            picker._open_projects()
+            self.assertEqual(values(), [recent, extra])
+            self.assertEqual(picker._next_offset, 30)
+            self.assertEqual(len(pending), 4)
+            picker._choose_project(picker._projects_view.item(0))
+            self.assertEqual(picker.selection, {"kind": "new", "provider": "codex", "cwd": recent})
+
     def test_new_session_delivery_creates_the_session_in_the_chosen_project(self) -> None:
         notifications: list[tuple[str, str, bool]] = []
 

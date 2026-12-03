@@ -323,13 +323,12 @@ class ManagerClient:
 
     def screenshot_threads(self, provider: str, query: str = "", offset: int = 0) -> dict[str, Any]:
         return self._post_json("/api/agent/threads", {"action": "list", "agentAdapter": provider,
-            "agentTargetId": f"local:{provider}", "query": query, "offset": offset, "limit": 100},
+            "agentTargetId": f"local:{provider}", "query": query, "offset": offset, "limit": 30},
             timeout_seconds=get_timeout_seconds("desktop.manager.operation", 120), headers=self._generation_headers())
 
     def screenshot_projects(self, provider: str) -> list[str]:
         """Projects an Agent end can start a new session in, read from its own scan metadata."""
-        # DSH has a single-end scan; every other end keeps its own project list from the shared scan.
-        path = "/api/scan/agents/dsh" if provider == "dsh" else "/api/scan/agents"
+        path = f"/api/agent-adapters/scan/{quote(provider, safe='')}"
         payload = self._get_json(path, timeout_seconds=get_timeout_seconds("desktop.manager.operation", 120))
         agent = (payload.get("agents") or {}).get(provider) or {}
         projects = [str(row.get("path") or "").strip() for row in agent.get("projects") or [] if isinstance(row, dict)]
