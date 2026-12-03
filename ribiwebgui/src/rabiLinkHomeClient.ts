@@ -115,7 +115,7 @@ export type PhoneControlAction = { action: "screen.status" | "screen.capture" | 
 
 export type AndroidDisplayTarget = { kind: "android-display"; bridgeId: string; surfaceId?: string; ownerDeviceId?: string };
 type DeviceScreenTarget = { kind: "phone"; deviceId: string; guid: string } | AndroidDisplayTarget;
-export type AndroidDisplayDirectoryEntry = { target: AndroidDisplayTarget; name: string; online: boolean; capabilities: string[] };
+export type AndroidDisplayDirectoryEntry = { target: AndroidDisplayTarget; name: string; online: boolean; capabilities: string[]; phoneDeviceId?: string };
 
 export async function readAndroidDisplayDirectory(signal: AbortSignal, accessToken?: string): Promise<AndroidDisplayDirectoryEntry[]> {
   const response = await fetch("/api/device-control/targets?kind=android-display", {

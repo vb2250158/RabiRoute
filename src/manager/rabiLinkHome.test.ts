@@ -73,7 +73,8 @@ test("a peer ADB upload retains its original offset, package and receipt across 
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, "data"));
   fs.writeFileSync(path.join(root, "data", "android-adb-bridges.json"), JSON.stringify([
-    { id: "test-adb", name: "Android test", serial: "test-serial", adb: process.execPath, aapt: process.execPath, ...physical }
+    { id: "test-adb", name: "Android test", serial: "test-serial", adb: process.execPath, aapt: process.execPath,
+      phoneDeviceId: "registered-test-phone", ...physical }
   ]));
   const operation = createLanAgentComputerOperations({ registry: {} as LanAgentRegistry, isManagementRequestAuthorized: () => false })[0]!;
   const original: DeviceComputerPort = { operation, list: async () => ({ computers: [], sourceErrors: [] }),
@@ -82,6 +83,8 @@ test("a peer ADB upload retains its original offset, package and receipt across 
   t.after(owner.stop);
   const upstream = await server(t, (_request, response) => send(response, { code: 0, peers: [] }));
   const targetHost = await manager(t, () => config(upstream), undefined, root, owner.port);
+  const owned = await fetch(targetHost + "/api/device-control/targets?kind=android-display&location=local");
+  assert.equal((await owned.json()).data.targets[0].phoneDeviceId, "registered-test-phone");
   const remote = createAndroidDisplayRouting({
     list: async () => ({ targets: [], sourceErrors: [] }),
     execute: async () => { throw new Error("ADB must execute on its bridge owner."); }

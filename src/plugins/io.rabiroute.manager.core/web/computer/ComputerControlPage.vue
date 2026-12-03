@@ -12,7 +12,7 @@ import ComputerControlRow from "./ComputerControlRow.vue";
 import RabiPhoneControlRow from "./RabiPhoneControlRow.vue";
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
 import { readAndroidDisplayDirectory, type AndroidDisplayDirectoryEntry, type RabiLinkHomeDevice } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
-import type { PhoneDevice } from "./phoneDevice";
+import { groupPhoneAdbBridges, type PhoneDevice } from "./phoneDevice";
 const { t } = useI18n();
 const props = defineProps<{ active?: boolean; hosts?: RabiLinkHomeDevice[]; phones?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string }>();
 const emit = defineEmits<{ refresh: [] }>();
@@ -28,15 +28,18 @@ const rows = computed(() => filterComputers(state.rows, query.value, "all", stat
 const showComputers = computed(() => kind.value !== "phone");
 const showPhones = computed(() => kind.value !== "computer");
 const visibleIds = computed(() => new Set(showComputers.value ? rows.value.map(row => row.id) : []));
+const adbGroups = computed(() => groupPhoneAdbBridges(props.phones ?? [], androidDisplays.value));
 const phones = computed(() => (props.phones ?? []).filter(phone => {
   if (!showPhones.value) return false;
-  if (status.value !== "all" && status.value !== (phone.online ? "online" : "offline")) return false;
+  const bridges = adbGroups.value.byPhone.get(phone.id) ?? [];
+  const online = phone.online || bridges.some(bridge => bridge.online);
+  if (status.value !== "all" && status.value !== (online ? "online" : "offline")) return false;
   const text = query.value.trim().toLocaleLowerCase();
   if (!text) return true;
   const system = deviceSystemName({ deviceKind: "phone", platform: phone.platform, deviceModel: phone.deviceModel, name: phone.displayName, id: phone.id });
-  return [phone.displayName, phone.id, phone.guid, system].some(value => value?.toLocaleLowerCase().includes(text));
+  return [phone.displayName, phone.id, phone.guid, system, ...bridges.map(bridge => bridge.name)].some(value => value?.toLocaleLowerCase().includes(text));
 }));
-const visibleDisplays = computed(() => androidDisplays.value.filter(entry => showPhones.value &&
+const visibleDisplays = computed(() => adbGroups.value.standalone.filter(entry => showPhones.value &&
   (status.value === "all" || status.value === (entry.online ? "online" : "offline")) &&
   entry.name.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())));
 const deviceRows = computed(() => {
@@ -55,7 +58,7 @@ const deviceRows = computed(() => {
     }))
   ]);
 });
-const totalDevices = computed(() => state.rows.length + (props.phones ?? []).length + androidDisplays.value.length);
+const totalDevices = computed(() => state.rows.length + (props.phones ?? []).length + adbGroups.value.standalone.length);
 const filteredCount = computed(() => visibleIds.value.size + phones.value.length + visibleDisplays.value.length);
 const filtering = computed(() => !!query.value.trim() || kind.value !== "all" || status.value !== "all");
 const kindItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('电脑'), value: 'computer' }, { title: t('手机'), value: 'phone' }]);
@@ -134,7 +137,9 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
     <template v-for="row in deviceRows" :key="row.key">
       <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :client="client" :events="events"
         :expanded="state.expanded.has(row.target.id)" :active="props.active !== false && visibleIds.has(row.target.id)" @toggle="toggle(row.target.id)" />
-      <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :expanded="expandedPhones.has(row.phone.id)" @toggle="togglePhone(row.phone.id)" />
+      <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :expanded="expandedPhones.has(row.phone.id)"
+        :adb-bridges="adbGroups.byPhone.get(row.phone.id)" @refresh-adb="refreshDisplays"
+        @toggle="togglePhone(row.phone.id)" />
       <AndroidDisplayRow v-else :entry="row.entry" :active="props.active !== false" @refresh="refreshDisplays" />
     </template>
   </section>

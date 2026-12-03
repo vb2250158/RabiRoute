@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { AndroidAdbControl } from "./androidAdbControl.js";
 import type { DeviceComputerPort } from "./deviceControlOperations.js";
 
-type BridgeConfig = { id: string; name: string; serial: string; adb: string; aapt?: string };
+type BridgeConfig = { id: string; name: string; serial: string; adb: string; aapt?: string; phoneDeviceId?: string };
 const kind = "android-display";
 const configPath = "data/android-adb-bridges.json";
 
@@ -13,7 +13,8 @@ function bridgeConfig(value: unknown): value is BridgeConfig {
   return typeof row.id === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(row.id) &&
     typeof row.name === "string" && Boolean(row.name.trim()) && row.name.length <= 160 &&
     typeof row.serial === "string" && /^[A-Za-z0-9._:\[\]-]{1,128}$/.test(row.serial) &&
-    typeof row.adb === "string" && isAbsolute(row.adb) && (row.aapt === undefined || (typeof row.aapt === "string" && isAbsolute(row.aapt)));
+    typeof row.adb === "string" && isAbsolute(row.adb) && (row.aapt === undefined || (typeof row.aapt === "string" && isAbsolute(row.aapt))) &&
+    (row.phoneDeviceId === undefined || (typeof row.phoneDeviceId === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/.test(row.phoneDeviceId)));
 }
 
 /** Adds ADB operations at the bridge owner and uses the existing Android peer routing for other owners. */
@@ -21,7 +22,7 @@ export function withAndroidAdbBridges(computer: DeviceComputerPort | undefined, 
   const original = computer?.androidDisplays;
   const retirement = new AbortController();
   const lifetime = lifecycle ? AbortSignal.any([lifecycle, retirement.signal]) : retirement.signal;
-  const bridges = new Map<string, { name: string; controller: AndroidAdbControl }>();
+  const bridges = new Map<string, { name: string; controller: AndroidAdbControl; phoneDeviceId?: string }>();
   let invalid = false;
   try {
     const rows: unknown = JSON.parse(readFileSync(join(root, configPath), "utf8").replace(/^\uFEFF/, ""));
@@ -33,7 +34,7 @@ export function withAndroidAdbBridges(computer: DeviceComputerPort | undefined, 
         continue;
       }
       serials.add(row.serial);
-      bridges.set(row.id, { name: row.name, controller: new AndroidAdbControl(row, lifetime) });
+      bridges.set(row.id, { name: row.name, controller: new AndroidAdbControl(row, lifetime), phoneDeviceId: row.phoneDeviceId });
     }
   } catch (error) {
     invalid = (error as NodeJS.ErrnoException).code !== "ENOENT";
@@ -45,8 +46,9 @@ export function withAndroidAdbBridges(computer: DeviceComputerPort | undefined, 
       async list(signal, ownedOnly) {
         const [existing, local] = await Promise.all([
           original?.list(signal, ownedOnly) ?? { targets: [], sourceErrors: [] },
-          Promise.all([...bridges].map(async ([bridgeId, { controller, name }]) => ({
-            name, online: await controller.online(signal), capabilities: [...controller.capabilities], target: { kind, bridgeId }
+          Promise.all([...bridges].map(async ([bridgeId, { controller, name, phoneDeviceId }]) => ({
+            name, online: await controller.online(signal), capabilities: [...controller.capabilities], target: { kind, bridgeId },
+            ...(phoneDeviceId ? { phoneDeviceId } : {})
           })))
         ]);
         for (const row of local) {

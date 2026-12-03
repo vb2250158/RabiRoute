@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
-import { requestPhoneFileOperation } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
+import { requestPhoneFileOperation, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
+import AndroidDisplayRow from "./AndroidDisplayRow.vue";
 import RabiPhoneFilesDialog from "../components/RabiPhoneFilesDialog.vue";
 import RabiPhoneLocationControl from "./RabiPhoneLocationControl.vue";
 import RabiPhoneScreenControl from "./RabiPhoneScreenControl.vue";
 import { deviceSystemIcon, deviceSystemName } from "./deviceSystem";
 import type { PhoneDevice } from "./phoneDevice";
 
-const props = defineProps<{ phone: PhoneDevice; expanded: boolean }>();
-const emit = defineEmits<{ toggle: [] }>();
+const props = defineProps<{ phone: PhoneDevice; expanded: boolean; adbBridges?: AndroidDisplayDirectoryEntry[] }>();
+const emit = defineEmits<{ toggle: []; refreshAdb: [] }>();
 const { t } = useI18n();
 const status = ref<{ enabled: boolean; permissionGranted: boolean }>();
 const busy = ref(false);
@@ -72,6 +73,9 @@ watch(() => {
       <div class="phone-tags">
         <v-chip size="x-small" variant="outlined">{{ t('手机') }}</v-chip>
         <v-chip size="x-small" :color="phone.online ? 'success' : 'default'" :variant="phone.online ? 'flat' : 'tonal'">{{ t(phone.online ? '在线' : '离线') }}</v-chip>
+        <v-chip v-if="adbBridges?.length" size="x-small" :color="adbBridges.some(bridge => bridge.online) ? 'success' : 'default'" variant="tonal">
+          ADB · {{ t(adbBridges.some(bridge => bridge.online) ? '在线' : '离线') }}
+        </v-chip>
       </div>
       <v-btn v-if="expanded && phone.online && supportsFiles()" size="small" variant="text" prepend-icon="mdi-refresh"
         :loading="busy" @click="updateStatus()">{{ t('刷新状态') }}</v-btn>
@@ -107,6 +111,10 @@ watch(() => {
       <RabiPhoneScreenControl v-if="expanded && phone.online && phone.capabilities.includes('phone-screen-v1')"
         :key="`screen:${phone.id}:${phone.guid}`" :phone="phone" />
     </div>
+    <div v-if="adbBridges?.length" v-show="expanded" class="phone-adb">
+      <AndroidDisplayRow v-for="entry in adbBridges" :key="JSON.stringify([entry.target.ownerDeviceId, entry.target.bridgeId])"
+        :entry="entry" :active="expanded" @refresh="emit('refreshAdb')" />
+    </div>
     <RabiPhoneFilesDialog v-if="showFiles" :device="phone" :title="phone.displayName" @close="showFiles = false" />
   </article>
 </template>
@@ -121,6 +129,7 @@ watch(() => {
 .phone-system { color: var(--rr-muted); }
 .phone-tags { display: flex; gap: 8px; flex-wrap: wrap; }
 .phone-details { padding: 4px 12px 24px 32px; min-width: 0; display: grid; gap: 14px; }
+.phone-adb { padding-inline: 16px 0; min-width: 0; }
 .phone-note { color: var(--rr-muted); font-size: .85rem; margin: 4px 0; line-height: 1.6; }
 .phone-card { border: 1px solid var(--rr-border-soft); border-radius: 12px; background: var(--rr-surface); padding: 12px 16px; display: grid; gap: 8px; }
 .phone-card-head { display: flex; align-items: center; gap: 8px; }

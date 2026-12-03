@@ -109,6 +109,7 @@ const directoryResponse = {
       targets: { type: "array", items: {
         type: "object", required: ["name", "online", "capabilities", "target"], properties: {
           name: { type: "string" }, platform: { type: "string" }, online: { type: "boolean" }, capabilities: { type: "array", items: { type: "string" } },
+          phoneDeviceId: identity,
           target: { anyOf: [computerTarget, phoneTarget, displayTarget(false), displayTarget(true)] }
         }
       } },
