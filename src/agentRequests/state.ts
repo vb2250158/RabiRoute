@@ -356,15 +356,22 @@ export class AgentRequestState {
 
   private persist(): void {
     if (this.deliveryEvidenceUnavailableReason) throw new Error(this.deliveryEvidenceUnavailableReason);
-    // Serialization is a read of the draft, not a new write access to every record.
-    const requests = Map.prototype.entries.call(this.requests) as MapIterator<[string, AgentRequestRecord]>;
-    const deliveries = Map.prototype.entries.call(this.deliveries) as MapIterator<[string, PreparedEndpointDelivery]>;
-    this.persistence.write({
-      version: AGENT_REQUEST_SCHEMA_VERSION,
-      requests: Object.fromEntries([...requests, ...this.quarantinedRequests].sort(([left], [right]) => left.localeCompare(right))) as Record<string, AgentRequestRecord>,
-      deliveries: Object.fromEntries([...deliveries, ...this.quarantinedDeliveries]) as Record<string, PreparedEndpointDelivery>,
-      ...(this.unavailableDeliveryIds.size ? { unavailableDeliveryIds: [...this.unavailableDeliveryIds].sort() } : {})
-    } satisfies AgentRequestStoreFile);
+    const unavailableDeliveryIds = [...this.unavailableDeliveryIds].sort();
+    const incremental = this.persistence.writeChanges && this.requests instanceof AgentRequestDraftMap && this.deliveries instanceof AgentRequestDraftMap
+      && this.persistence.writeChanges({
+        requests: [...this.requests.changedEntries()], deliveries: [...this.deliveries.changedEntries()], unavailableDeliveryIds
+      });
+    if (!incremental) {
+      // Serialization is a read of the draft, not a new write access to every record.
+      const requests = Map.prototype.entries.call(this.requests) as MapIterator<[string, AgentRequestRecord]>;
+      const deliveries = Map.prototype.entries.call(this.deliveries) as MapIterator<[string, PreparedEndpointDelivery]>;
+      this.persistence.write({
+        version: AGENT_REQUEST_SCHEMA_VERSION,
+        requests: Object.fromEntries([...requests, ...this.quarantinedRequests].sort(([left], [right]) => left.localeCompare(right))) as Record<string, AgentRequestRecord>,
+        deliveries: Object.fromEntries([...deliveries, ...this.quarantinedDeliveries]) as Record<string, PreparedEndpointDelivery>,
+        ...(unavailableDeliveryIds.length ? { unavailableDeliveryIds } : {})
+      } satisfies AgentRequestStoreFile);
+    }
     if (!this.deliveryNotificationQueued && this.deliveryListeners.size) {
       this.deliveryNotificationQueued = true;
       queueMicrotask(() => {
@@ -1055,13 +1062,19 @@ class AgentRequestDraftMap<T extends object> extends Map<string, T> {
   override *entries(): MapIterator<[string, T]> { for (const key of super.keys()) yield [key, this.get(key)!]; }
   override [Symbol.iterator](): MapIterator<[string, T]> { return this.entries(); }
   committed(): Map<string, T> { return new Map(Map.prototype.entries.call(this) as MapIterator<[string, T]>); }
-  changes(): { values: T[]; removed: string[] } {
-    const values: T[] = [], removed: string[] = [];
+  *changedEntries(): Generator<[string, T | undefined]> {
     for (const key of this.touched) {
       const before = this.previous.get(key), after = super.get(key);
-      if (after === undefined) { if (before !== undefined) removed.push(key); continue; }
+      if (after === undefined) { if (before !== undefined) yield [key, undefined]; continue; }
       if (!before || Reflect.ownKeys(before).length !== Reflect.ownKeys(after).length
-        || Reflect.ownKeys(after).some(field => Reflect.get(before, field) !== Reflect.get(after, field))) values.push(after);
+        || Reflect.ownKeys(after).some(field => Reflect.get(before, field) !== Reflect.get(after, field))) yield [key, after];
+    }
+  }
+  changes(): { values: T[]; removed: string[] } {
+    const values: T[] = [], removed: string[] = [];
+    for (const [key, value] of this.changedEntries()) {
+      if (value === undefined) removed.push(key);
+      else values.push(value);
     }
     return { values, removed };
   }

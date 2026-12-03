@@ -398,6 +398,8 @@ Desktop 任务审批与 `src/outbox.ts` 的 Action Gate 是两道不同边界：
 
 Agent 任务间的回复责任由 `src/agentRequests/` 单独保存到 `data/.runtime/agent-requests.json`。`/api/agent/threads` 只在 Desktop owner 接受投递后把请求改为等待回复；回复必须带原 `requestId`、结果和下一步。Codex `Stop` 只记录目标轮次已经结束并安排五分钟后的提醒，不阻止最终回答；`PreToolUse` 在 Route 开启强制开关时拒绝绕过 Rabi 的持久任务投递工具。消息处理转交收到正式回复后，原发布任务重新进入 `processing`，继续决定外发、审批或下一次转交。
 
+大账本可由在用版本的 `dist/agentRequests/storageMaintenance.js request-migration <账本绝对路径>` 请求迁移。当前 Worker 在下一次写入前持有原锁，导入 SQLite、保留原 JSON 备份，再原子发布版本 2 指针。之后每次投递只事务提交变更记录，原投递编号和回执继续可查。迁移完成后清除 `.migrate-sqlite` 请求文件。要恢复 JSON，先停止 Worker，再用同一工具的 `restore` 导出最新账本，包括迁移后的写入，然后启动旧版。数据库和原备份保留在原账本目录。
+
 请求记录的主进程入口是 `src/agentRequests/store.ts`，已提交读模型与完整投递正文、大列表的异步读取分开。`state.ts` 保留业务状态规则，`persistenceWorker.ts` 在单一持久化进程中执行完整 JSON 的原子提交，`persistenceTransport.ts` 提供有界分帧与确认。内部记录变更必须等待 durable 提交后才发布缓存、事件和成功结果；进程失联后保留不确定围栏，不自动重放。初始化或坏记录只影响依赖接口，退出必须确认该拥有者实际关闭。该进程不拥有 Agent 执行权，原任务、投递身份和旧版 JSON 读取合同保持不变。
 
 计划关联只来自 `/api/agent/threads` 的结构化 `messageProcessing.planId`，不从标题或文本猜测。`roleKnowledge.updatePlan()` 成功写入后发布进程内更新事件；Manager 对已关联来源比较计划快照，并为状态、当前步骤、下一步、等待事项和步骤进度变化生成通知需求。看板通过 Manager SSE 事件读取同一状态，不轮询聊天日志或计划目录，也不建立第二个统计真源。

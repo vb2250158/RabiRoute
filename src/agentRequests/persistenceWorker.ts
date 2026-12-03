@@ -1,6 +1,6 @@
 import { getTimeoutMs } from "../shared/timeoutSettings.js";
 import { AgentRequestState } from "./state.js";
-import { JsonFileAgentRequestPersistence } from "./persistence.js";
+import { createWorkerAgentRequestPersistence } from "./sqlitePersistence.js";
 import { AgentRequestPersistenceTransport } from "./persistenceTransport.js";
 import { installDataMutationAuditSink, runWithOperationContext, type OperationContext, type RecordedDataMutationAudit } from "../observability/dataMutationAudit.js";
 import { acquireFileLockSync } from "../shared/filePersistence.js";
@@ -13,6 +13,7 @@ const port = {
   close() { if (process.connected) process.disconnect(); }
 };
 let state: AgentRequestState;
+const persistence = createWorkerAgentRequestPersistence(process.argv[2]);
 let revision = 0;
 let clock = Date.now();
 let stopping = false;
@@ -37,6 +38,7 @@ async function command(id: string, value: unknown) {
   if (request.method === "close") {
     stopping = true;
     stopAudit();
+    persistence.close();
     releaseOwner();
     await wire.send(id, { ok: true, revision });
     wire.stop(new Error("Agent request persistence owner closed."));
@@ -55,6 +57,7 @@ async function command(id: string, value: unknown) {
       return;
     }
     if (!methods.has(request.method)) throw new Error("Unknown Agent request persistence command.");
+    persistence.adoptRequestedMigration();
     const execute = () => state.transaction(() => {
       if (request.method === "reconcileOpenParties") {
         const resolutions = new Map(request.args[0] as Array<[string, { source: unknown; target: unknown }]>);
@@ -76,10 +79,11 @@ async function command(id: string, value: unknown) {
 
 try {
   releaseOwner = acquireFileLockSync(`${process.argv[2]}.owner.lock`, { timeoutMs: getTimeoutMs("storage.deliveryOwnerLock", 1000), staleMs: 1000 });
-  state = new AgentRequestState(new JsonFileAgentRequestPersistence(process.argv[2]), () => new Date(clock));
+  state = new AgentRequestState(persistence, () => new Date(clock));
   await wire.send("ready", { revision, model: state.readModel() });
 } catch (error) {
   await wire.send("ready", { error: failure(error) });
+  persistence.close();
   releaseOwner();
   wire.stop(new Error("Agent request persistence initialization failed."));
   port.close();

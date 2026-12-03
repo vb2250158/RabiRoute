@@ -139,6 +139,50 @@ test("file owner loads asynchronously, commits before success and remains old-re
   assert.deepEqual(JSON.parse(JSON.stringify(restarted.get(prepared.requestId!))), JSON.parse(JSON.stringify(store.get(prepared.requestId!))));
 });
 
+test("the active file owner migrates under its lock and rollback exports writes made after migration", { timeout: 15_000 }, async t => {
+  const f = await fixture(t), store = f.store();
+  const { changeAgentRequestStorage } = await import("./sqlitePersistence.js");
+  const first = await store.prepare(preparation());
+  await store.commit(first);
+  const legacy = await fs.readFile(f.statePath);
+  const marker = `${f.statePath}.migrate-sqlite`;
+  await fs.writeFile(marker, "migrate\n", { flag: "wx" });
+  await store.cancel(first.requestId!, "Saved after migration.");
+  const pointer = JSON.parse(await fs.readFile(f.statePath, "utf8"));
+  assert.equal(pointer.storage, "sqlite");
+  assert.deepEqual(await fs.readFile(`${f.statePath}.${pointer.id}.legacy`), legacy);
+  const second = await store.prepare(preparation());
+  assert.deepEqual(JSON.parse(await fs.readFile(f.statePath, "utf8")), pointer);
+  await fs.unlink(marker);
+  await store.close();
+  const restarted = f.store();
+  await restarted.ready();
+  assert.equal(restarted.get(first.requestId!)?.status, "cancelled");
+  assert.equal(restarted.get(second.requestId!)?.status, "pending_delivery");
+  await restarted.close();
+  assert.equal(changeAgentRequestStorage(f.statePath, "restore").changed, true);
+  const restored = JSON.parse(await fs.readFile(f.statePath, "utf8"));
+  assert.equal(restored.version, 1);
+  assert.equal(restored.requests[first.requestId!].cancelReason, "Saved after migration.");
+  assert.equal(restored.requests[second.requestId!].status, "pending_delivery");
+  assert.equal(changeAgentRequestStorage(f.statePath, "restore").changed, false);
+});
+
+test("a missing migrated database fails closed instead of treating previous intents as new", { timeout: 15_000 }, async t => {
+  const f = await fixture(t), store = f.store();
+  const { changeAgentRequestStorage } = await import("./sqlitePersistence.js");
+  const request = await store.prepare(preparation());
+  await store.close();
+  assert.equal(changeAgentRequestStorage(f.statePath, "migrate").changed, true);
+  const guard = JSON.parse(await fs.readFile(f.statePath, "utf8"));
+  await fs.rename(`${f.statePath}.${guard.id}.sqlite`, `${f.statePath}.${guard.id}.sqlite.fixture-backup`);
+  const restarted = f.store();
+  await assert.rejects(restarted.ready(), AgentRequestStoreUnavailableError);
+  await assert.rejects(restarted.prepare(preparation()), AgentRequestStoreUnavailableError);
+  const legacy = JSON.parse(await fs.readFile(`${f.statePath}.${guard.id}.legacy`, "utf8"));
+  assert.equal(legacy.requests[request.requestId!].status, "pending_delivery");
+});
+
 test("pending durable commit publishes no tentative cancellation fields, events or success", { timeout: 15_000 }, async t => {
   const f = await fixture(t), store = f.store(undefined, { workerURL: await controlledWorker(f.root) });
   t.after(() => store.close());

@@ -6,7 +6,15 @@ import { projectDirectoryLayout } from "../shared/projectDirectoryLayout.js";
 export interface AgentRequestPersistence {
   read(): unknown;
   write(state: unknown): void;
+  writeChanges?(changes: AgentRequestPersistenceChanges): boolean;
+  close?(): void;
 }
+
+export type AgentRequestPersistenceChanges = {
+  requests: Array<[id: string, value: unknown]>;
+  deliveries: Array<[id: string, value: unknown]>;
+  unavailableDeliveryIds: string[];
+};
 
 export class JsonFileAgentRequestPersistence implements AgentRequestPersistence {
   constructor(readonly statePath: string) {}
