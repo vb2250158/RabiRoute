@@ -118,9 +118,9 @@ class PlanFeedbackSubmitResult:
     uncertain: bool = False
 
 
-def screenshot_session_title() -> str:
+def screenshot_session_title(delivery_id: str) -> str:
     """A new screenshot session is named after the moment it was started, in local time."""
-    return f"截图投递 {datetime.now().strftime('%Y-%m-%d %H:%M')}"
+    return f"截图投递 {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} · {delivery_id[:8]}"
 
 
 class ManagerClient:
@@ -341,21 +341,33 @@ class ManagerClient:
         """Create a session in the chosen project with the draft as its first turn."""
         try:
             payload = self._post_json("/api/agent/threads", {"action": "create", "agentAdapter": target["provider"],
-                "agentTargetId": f"local:{target['provider']}", "title": target.get("title") or screenshot_session_title(),
+                "agentTargetId": f"local:{target['provider']}", "title": target.get("title") or screenshot_session_title(delivery_id),
                 "cwd": target["cwd"], "prompt": text or "请查看附上的截图。", "imagePaths": list(image_paths),
                 "deliveryId": delivery_id, "createIfMissing": False},
                 timeout_seconds=get_timeout_seconds("desktop.manager.operation", 120), headers=self._generation_headers())
+            thread = payload.get("thread") or {}
+            initial_status = thread.get("initialTurnStatus") or payload.get("initialTurnStatus")
             accepted = payload.get("code") == 0 and not payload.get("error")
-            return RolePanelSendResult(ok=accepted and payload.get("initialTurnStatus") != "failed",
-                message=str(payload.get("message") or payload.get("initialTurnError") or payload.get("status") or "新建会话未确认"),
-                uncertain=payload.get("uncertain") is True or accepted and payload.get("initialTurnStatus") == "failed")
+            # Codex nests the first-turn receipt inside the thread. WorkBuddy's
+            # created state itself confirms that the first message was accepted.
+            if accepted and (initial_status == "started" or
+                             target["provider"] == "workbuddy" and payload.get("state") == "created"):
+                return RolePanelSendResult(ok=True)
+            message = thread.get("initialTurnError") or payload.get("initialTurnError") or payload.get("message")
+            thread_id = thread.get("id")
+            if thread_id:
+                message = f"会话 {thread_id} 已创建，首条消息未确认。{message or ''}"
+            return RolePanelSendResult(ok=False, message=str(message or payload.get("status") or "新建会话未确认"),
+                uncertain=payload.get("uncertain") is True or bool(thread_id) or payload.get("state") == "pending")
         except HTTPError as error:
             try:
                 failure = json.loads(error.read().decode("utf-8"))
             except (OSError, ValueError):
                 failure = {}
-            return RolePanelSendResult(ok=False, message=str(failure.get("message") or error),
-                uncertain=error.code >= 500 or failure.get("uncertain") is True)
+            reservation = failure.get("reservation") or {}
+            detail = reservation.get("error") or failure.get("message") or error
+            return RolePanelSendResult(ok=False, message=str(detail),
+                uncertain=error.code >= 500 or failure.get("uncertain") is True or bool(reservation.get("threadId")))
         except (OSError, URLError, TimeoutError, ValueError) as error:
             return RolePanelSendResult(ok=False, message=f"新建会话结果待核对（{delivery_id}）：{error}", uncertain=True)
 

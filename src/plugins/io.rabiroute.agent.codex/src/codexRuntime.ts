@@ -11,6 +11,7 @@ import { appendAdapterLog } from "@rabiroute/host-api/history";
 import { CodexAppServerClient } from "./codexAppServerClient.js";
 import {
   CodexDesktopBridge,
+  CodexDesktopPromptNotSentError,
   agentDeliveryMarkerForTest,
   listCodexDesktopActivityCandidates,
   listCodexDesktopThreads,
@@ -36,7 +37,7 @@ import {
 import { rabiRoutePackageVersion } from "@rabiroute/host-api/packageInfo";
 import type { CodexMonitorThread, CodexIdleNotificationResult, CodexTurnSandbox, CodexNotificationTurnOptions, CodexThreadSummary, CodexThreadRuntimeStatus, CodexThreadCreateParams, CodexThreadCreateResult, CodexModelCatalogEntry } from "@rabiroute/host-api/agentAdapters/codexContracts";
 import type { CodexDesktopBridgeOptions } from "./codexDesktopBridge.js";
-import { repairedCodexDesktopReady, tryDeliverThroughCodexDesktopRepair } from "./windowsDesktopRepairedDelivery.js";
+import { repairedCodexDesktopReady, tryCreateThroughCodexDesktopRepair, tryDeliverThroughCodexDesktopRepair } from "./windowsDesktopRepairedDelivery.js";
 export type { CodexMonitorThread, CodexIdleNotificationResult, CodexTurnSandbox, CodexNotificationTurnOptions, CodexThreadSummary, CodexThreadRuntimeStatus, CodexThreadCreateParams, CodexThreadCreateResult, CodexModelCatalogEntry } from "@rabiroute/host-api/agentAdapters/codexContracts";
 
 type CodexState = {
@@ -637,6 +638,14 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
       ...params,
       title: normalizeCodexThreadTitle(params.title)
     };
+    if (normalizedParams.prompt.trim() && !await desktopBridge.isReady()) {
+      if (!options.createDesktopBridge && process.platform === "win32") {
+        const initialDelivery = ensureCodexDesktopDeliveryMarkerForTest(normalizedParams.prompt);
+        const created = await tryCreateThroughCodexDesktopRepair({ ...normalizedParams, prompt: initialDelivery.prompt });
+        if (created) return created;
+      }
+      throw new CodexDesktopPromptNotSentError("Codex Desktop 直连未就绪，未创建会话。请检查 Codex 连接器。");
+    }
     const bootstrap = await bootstrapEmptyDesktopThread(normalizedParams);
     const created: CodexThreadCreateResult = {
       id: bootstrap.threadId,

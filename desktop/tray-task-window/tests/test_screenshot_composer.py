@@ -433,6 +433,27 @@ class ScreenshotManagerClientTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     c.screenshot_asr_model()
 
+    def test_new_codex_session_reports_the_first_turn_receipt_not_just_session_creation(self):
+        c = self.client()
+        target = {"provider": "codex", "cwd": "C:/work", "title": "Screenshot"}
+        failure = {
+            "code": 0, "resolution": "created",
+            "thread": {"id": "exact-thread", "initialTurnStatus": "failed", "initialTurnError": "Desktop IPC unavailable"},
+        }
+        with patch.object(c, "_post_json", return_value=failure):
+            result = c.create_screenshot_session(target, "说明", (), "original-delivery")
+            self.assertFalse(result.ok)
+            self.assertTrue(result.uncertain)
+            self.assertIn("Desktop IPC unavailable", result.message)
+            self.assertIn("exact-thread", result.message)
+        failure["thread"] = {"id": "exact-thread", "initialTurnStatus": "started"}
+        with patch.object(c, "_post_json", return_value=failure):
+            self.assertTrue(c.create_screenshot_session(target, "说明", (), "original-delivery").ok)
+        failure["thread"] = {"id": "exact-thread"}
+        failure["resolution"] = "found"
+        with patch.object(c, "_post_json", return_value=failure):
+            self.assertFalse(c.create_screenshot_session(target, "说明", (), "original-delivery").ok)
+
     def test_screenshot_is_addressed_to_exact_provider_and_thread_with_original_receipt_id(self):
         c = self.client()
         with patch.object(c, "_post_json", return_value={"code": 0, "ok": True, "status": "delivered"}) as post:

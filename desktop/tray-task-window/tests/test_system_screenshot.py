@@ -1729,6 +1729,33 @@ class SystemScreenshotTest(unittest.TestCase):
             draft._close.click()
             self.assertFalse(draft.isVisible())
 
+    def test_slow_delivery_releases_the_window_without_discarding_a_failed_draft(self) -> None:
+        notifications = []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = root / "capture.png"
+            image.write_bytes(b"png")
+            targets = [SelectionDeliveryTarget("role-a", "角色 A")]
+            controller = SystemScreenshotController(None, root, lambda: targets, lambda *args: notifications.append(args))
+            controller._open_composer(image)
+            composer = controller._composer
+            composer._text.setPlainText("保留草稿")
+            pending = object()
+            with patch("rabiroute_tray.system_screenshot.start_qt_task", return_value=pending) as start:
+                controller._send_screenshot("role-a", "保留草稿")
+                completion = start.call_args.args[1]
+                deadline = time.monotonic() + 0.5
+                while composer.isVisible() and time.monotonic() < deadline:
+                    QTest.qWait(5)
+                self.assertFalse(composer.isVisible())
+                self.assertFalse(notifications[-1][2])
+                completion(pending, RolePanelSendResult(ok=False, message="fixture unavailable"))
+            self.assertTrue(composer.isVisible())
+            self.assertEqual(composer._text.toPlainText(), "保留草稿")
+            self.assertEqual(composer.image_paths, (image,))
+            self.assertIn("fixture unavailable", composer._error.text())
+            composer.close()
+
     def test_new_session_delivery_creates_the_session_in_the_chosen_project(self) -> None:
         notifications: list[tuple[str, str, bool]] = []
 

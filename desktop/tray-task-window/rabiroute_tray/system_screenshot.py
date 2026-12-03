@@ -3186,6 +3186,8 @@ class SystemScreenshotController(QObject):
                 if result.uncertain and frozen_selection["kind"] in ("agent", "new"):
                     self._composer.set_error(f"投递结果待核对：{result.message}（{delivery_id}）")
                     self._composer.set_delivery_uncertain(reconcile)
+                if not self._composer.isVisible():
+                    self._show_composer(self._composer)
 
         def reconcile() -> None:
             if self._send_task is not None:
@@ -3206,6 +3208,14 @@ class SystemScreenshotController(QObject):
                 return self._manager.send_screenshot_to_thread(frozen_selection, agent_text, image_paths, delivery_id)
             return self._manager.send_role_panel_message(gateway_id, text, attachments)
 
-        self._send_task = start_qt_task(send, completed,
+        send_task = start_qt_task(send, completed,
             on_error=lambda error: RolePanelSendResult(ok=False, message=str(error),
                 uncertain=frozen_selection["kind"] in ("agent", "new")))
+        self._send_task = send_task
+
+        def continue_in_background() -> None:
+            if self._send_task is send_task and self._composer is composer and composer.isVisible():
+                composer.hide()
+                self._notify("系统截图", "正在后台投递，完成后会通知。", False)
+
+        QTimer.singleShot(350, composer, continue_in_background)

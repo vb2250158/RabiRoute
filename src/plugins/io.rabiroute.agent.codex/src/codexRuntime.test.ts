@@ -56,6 +56,23 @@ test("every Desktop delivery has one stable UUID receipt marker", () => {
   assert.throws(() => ensureCodexDesktopDeliveryMarkerForTest(existing.prompt, requestedId), /conflicts/);
 });
 
+test("new tasks with an initial message fail before creating metadata when Desktop is unavailable", async t => {
+  let checked = 0;
+  const unavailable = createCodexRuntime({ createDesktopBridge: () => ({
+    close() {},
+    async isReady() { checked++; return false; },
+    async deliver() { assert.fail("An unavailable owner must not receive a prompt."); },
+    threadActiveSince() { return null; }
+  }) });
+  t.after(() => unavailable.disposeCodexAdapterTransport());
+  await assert.rejects(unavailable.createCodexThread({
+    title: "Screenshot fixture", prompt: "hello", cwd: path.join(os.tmpdir(), "rabiroute-missing-test-directory"),
+    developerInstructions: "", sandbox: "read-only",
+    onCreationStage: () => assert.fail("Task creation must not start before Desktop is ready.")
+  }), /Desktop 直连未就绪/);
+  assert.equal(checked, 1);
+});
+
 test("Codex model catalog keeps visible models and reasoning metadata", () => {
   assert.deepEqual(normalizeCodexModelListForTest({
     data: [

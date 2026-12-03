@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { WebSocket } from "ws";
-import type { CodexDesktopDelivery, CodexDesktopReasoningEffort, CodexTurnSandbox } from "@rabiroute/host-api/agentAdapters/codexContracts";
+import type { CodexDesktopDelivery, CodexDesktopReasoningEffort, CodexThreadCreateParams,
+  CodexThreadCreateResult, CodexTurnSandbox } from "@rabiroute/host-api/agentAdapters/codexContracts";
 import { CodexDesktopPromptNotSentError, openCodexDesktopThread } from "./codexDesktopBridge.js";
 import { connectRepairedCodexOwner } from "./windowsDesktopRepairOwnerConnection.js";
 import { activeDesktopRepairDirectory } from "./windowsDesktopRepairState.js";
@@ -115,7 +116,7 @@ export async function deliverOnRepairedAppServer(rpc: Rpc, params: RepairedDeliv
   }
 }
 
-export async function tryDeliverThroughCodexDesktopRepair(params: RepairedDelivery): Promise<CodexDesktopDelivery | undefined> {
+async function withRepairedAppServer<T>(operation: (rpc: Rpc) => Promise<T>): Promise<T | undefined> {
   const connection = await connectActiveRepair();
   if (!connection) return undefined;
   const { socket } = connection;
@@ -126,6 +127,47 @@ export async function tryDeliverThroughCodexDesktopRepair(params: RepairedDelive
       await rpc("initialize", { clientInfo: { name: "rabiroute_desktop_repair", title: "RabiRoute", version: "1.0.0" } });
       socket.send(JSON.stringify({ method: "initialized" }));
     } catch (error) { throw new CodexDesktopPromptNotSentError(error); }
-    return await deliverOnRepairedAppServer(rpc, params);
+    return await operation(rpc);
   } finally { socket.close(); }
+}
+
+export function tryDeliverThroughCodexDesktopRepair(params: RepairedDelivery): Promise<CodexDesktopDelivery | undefined> {
+  return withRepairedAppServer(rpc => deliverOnRepairedAppServer(rpc, params));
+}
+
+export async function createOnRepairedAppServer(rpc: Rpc, params: CodexThreadCreateParams): Promise<CodexThreadCreateResult> {
+  const result = await rpc("thread/start", {
+    cwd: params.cwd,
+    sandbox: params.sandbox,
+    ephemeral: false,
+    serviceName: "rabiroute-desktop",
+    developerInstructions: params.developerInstructions
+  }) as { thread?: { id?: string } } | undefined;
+  const threadId = result?.thread?.id;
+  if (!threadId) throw new Error("Codex Desktop did not return a new task ID.");
+  params.onCreationStage?.("thread_created", threadId);
+  params.onCreationStage?.("naming", threadId);
+  await rpc("thread/name/set", { threadId, name: params.title });
+  const created: CodexThreadCreateResult = {
+    id: threadId,
+    title: params.title,
+    cwd: params.cwd,
+    updatedAt: new Date().toISOString(),
+    source: "Codex Desktop",
+    initialTurnStatus: "not-requested"
+  };
+  if (!params.prompt.trim()) return created;
+  params.onCreationStage?.("initial_turn", threadId);
+  try {
+    await deliverOnRepairedAppServer(rpc, { ...params, threadId });
+    created.initialTurnStatus = "started";
+  } catch (error) {
+    created.initialTurnStatus = "failed";
+    created.initialTurnError = error instanceof Error ? error.message : String(error);
+  }
+  return created;
+}
+
+export function tryCreateThroughCodexDesktopRepair(params: CodexThreadCreateParams): Promise<CodexThreadCreateResult | undefined> {
+  return withRepairedAppServer(rpc => createOnRepairedAppServer(rpc, params));
 }
