@@ -164,7 +164,8 @@ export async function createOnRepairedAppServer(rpc: Rpc, params: CodexThreadCre
 
 export function createRepairedCodexDesktop({
   readDirectory = () => process.platform === "win32" ? activeDesktopRepairDirectory() : Promise.resolve(undefined),
-  connect = connectRepairedCodexOwner
+  connect = connectRepairedCodexOwner,
+  onSlowOperation = (_timing: { operation: string; elapsedMs: number; phases: Record<string, number> }) => {}
 } = {}) {
   type LiveConnection = NonNullable<Awaited<ReturnType<typeof connect>>> & { directory: string; rpc: Rpc; activeTurns: Map<string, string> };
   let live: LiveConnection | undefined;
@@ -211,15 +212,33 @@ export function createRepairedCodexDesktop({
     return result?.directory === directory ? result : undefined;
   }
 
+  async function run<T>(operation: string, execute: (rpc: Rpc, turns: Map<string, string>) => Promise<T>): Promise<T | undefined> {
+    const started = performance.now();
+    const connection = await getLive();
+    if (!connection) return undefined;
+    const phases = { connection: Math.round(performance.now() - started) } as Record<string, number>;
+    const timedRpc: Rpc = async (method, params) => {
+      const rpcStarted = performance.now();
+      try { return await connection.rpc(method, params); }
+      finally { phases[method] = (phases[method] ?? 0) + Math.round(performance.now() - rpcStarted); }
+    };
+    try { return await execute(timedRpc, connection.activeTurns); }
+    finally {
+      const elapsedMs = Math.round(performance.now() - started);
+      if (elapsedMs >= 250) {
+        try { onSlowOperation({ operation, elapsedMs, phases }); }
+        catch { /* Diagnostics do not change native delivery outcomes. */ }
+      }
+    }
+  }
+
   return {
     async ready() { return Boolean(await getLive().catch(() => undefined)); },
-    async deliver(params: RepairedDelivery) {
-      const connection = await getLive();
-      return connection ? deliverOnRepairedAppServer(connection.rpc, params, undefined, connection.activeTurns) : undefined;
+    deliver(params: RepairedDelivery) {
+      return run("deliver", (rpc, turns) => deliverOnRepairedAppServer(rpc, params, undefined, turns));
     },
-    async create(params: CodexThreadCreateParams) {
-      const connection = await getLive();
-      return connection ? createOnRepairedAppServer(connection.rpc, params, connection.activeTurns) : undefined;
+    create(params: CodexThreadCreateParams) {
+      return run("create", (rpc, turns) => createOnRepairedAppServer(rpc, params, turns));
     },
     dispose() {
       disposed = true;

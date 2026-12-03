@@ -119,7 +119,14 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
 
   const bridgeOptions = { ...options.desktopBridgeOptions, onDeliveryEvent: logCodexDesktopDeliveryEvent };
   const desktopBridge = options.createDesktopBridge?.(bridgeOptions) ?? new CodexDesktopBridge(bridgeOptions);
-  const repairedDesktop = createRepairedCodexDesktop();
+  const repairedDesktop = createRepairedCodexDesktop({
+    onSlowOperation: timing => appendAdapterLog("codex", {
+      event: "desktop_repair_operation_timing",
+      level: "info",
+      message: `Codex Desktop ${timing.operation} took ${timing.elapsedMs} ms.`,
+      data: timing
+    })
+  });
 
   function primeCodexDesktopRepair(): void {
     if (!options.createDesktopBridge) void repairedDesktop.ready();
@@ -473,7 +480,8 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     const repaired = !options.createDesktopBridge && process.platform === "win32" && params.deliveryMode !== "queue"
       && !await desktopBridge.isReady() ? await repairedDesktop.deliver({ ...input, rolloutPath: params.thread.rolloutPath }) : undefined;
     const delivery = repaired ?? await desktopBridge.deliver(input);
-    if (preserveEmptyTaskTitle) {
+    // Steering an accepted first turn does not introduce a first message or a new title.
+    if (preserveEmptyTaskTitle && repaired?.action !== "steered") {
       try {
         await waitForDesktopFirstMessage(params.thread.id);
         await setCodexTaskName(params.thread.id, params.thread.title, params.cwd);

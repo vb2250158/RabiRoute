@@ -20,11 +20,15 @@ const shell = path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "Wi
 const verifyOwner = String.raw`
 $ErrorActionPreference = 'Stop'
 $expected = $env:RABI_CODEX_OWNER | ConvertFrom-Json
-function ProcessRow($idValue) { Get-CimInstance Win32_Process -Filter ('ProcessId=' + [uint32]$idValue) }
-$desktop = ProcessRow $expected.desktop.pid
-$launcher = ProcessRow $expected.launcherPid
-$relay = ProcessRow $expected.relayPid
-$backend = ProcessRow $expected.backendPid
+$filter = @($expected.desktop.pid, $expected.launcherPid, $expected.relayPid, $expected.backendPid) |
+  ForEach-Object { 'ProcessId=' + [uint32]$_ }
+$rows = @{}
+Get-CimInstance Win32_Process -Filter ($filter -join ' OR ') |
+  ForEach-Object { $rows[[uint32]$_.ProcessId] = $_ }
+$desktop = $rows[[uint32]$expected.desktop.pid]
+$launcher = $rows[[uint32]$expected.launcherPid]
+$relay = $rows[[uint32]$expected.relayPid]
+$backend = $rows[[uint32]$expected.backendPid]
 $session = [Diagnostics.Process]::GetCurrentProcess().SessionId
 $package = Get-AppxPackage -Name OpenAI.Codex | Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and $_.SignatureKind -eq 'Store' -and $_.PackageFullName -eq $expected.desktop.package } | Select-Object -First 1
 if (!$desktop -or !$launcher -or !$relay -or !$backend -or !$package -or $session -eq 0) { throw 'The recorded Codex Desktop owner no longer exists.' }
@@ -36,7 +40,12 @@ if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $sid) { throw 'The Codex Desktop
 if ($launcher.ExecutablePath -ne $env:RABI_CODEX_LAUNCHER -or $launcher.ParentProcessId -ne $desktop.ProcessId -or $launcher.CreationDate -lt $desktop.CreationDate -or $launcher.SessionId -ne $session) { throw 'The verified repair launcher changed.' }
 if ($relay.ExecutablePath -ne $env:RABI_CODEX_RELAY_RUNTIME -or $relay.ParentProcessId -ne $launcher.ProcessId -or $relay.CreationDate -lt $launcher.CreationDate -or $relay.SessionId -ne $session) { throw 'The verified Desktop relay changed.' }
 if ($backend.ExecutablePath -ne $env:RABI_CODEX_BACKEND -or $backend.ParentProcessId -ne $relay.ProcessId -or $backend.CreationDate -lt $relay.CreationDate -or $backend.SessionId -ne $session) { throw 'The Desktop App Server process changed.' }
-$ports = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $expected.port -State Listen | Select-Object -ExpandProperty OwningProcess -Unique)
+$netstat = Join-Path $env:SystemRoot 'System32\netstat.exe'
+$listener = '^\s*TCP\s+127\.0\.0\.1:' + [uint16]$expected.port + '\s+0\.0\.0\.0:0\s+LISTENING\s+(\d+)\s*$'
+$ports = @(& $netstat -ano -p TCP | ForEach-Object { if ($_ -match $listener) { [uint32]$Matches[1] } } | Select-Object -Unique)
+if ($LASTEXITCODE -ne 0 -or $ports.Count -eq 0) {
+  $ports = @(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort $expected.port -State Listen | Select-Object -ExpandProperty OwningProcess -Unique)
+}
 if ($ports.Count -ne 1 -or $ports[0] -ne $backend.ProcessId) { throw 'The loopback listener does not belong to the Desktop App Server.' }
 [Console]::Write('verified')
 `;
