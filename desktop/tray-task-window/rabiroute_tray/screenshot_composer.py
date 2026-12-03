@@ -2,8 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QImageReader, QPixmap, QTextCursor
+from PySide6.QtCore import QRect, QRectF, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import (
+    QCursor, QDesktopServices, QGuiApplication, QImageReader, QPainter, QPainterPath,
+    QPalette, QPen, QPixmap, QTextCursor,
+)
 from PySide6.QtWidgets import (
     QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
     QScrollArea, QStyle, QToolButton, QVBoxLayout, QWidget,
@@ -15,10 +18,46 @@ from .system_selection import SelectionDeliveryTarget
 from .screenshot_target_picker import ScreenshotTargetPicker
 from .screenshot_voice import ScreenshotVoiceInput
 
+_PREVIEW_SIZE = 92
+_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+
 
 def default_project_root() -> Path:
     """The checkout root that owns `assets/`, used when no project root was passed in."""
     return Path(__file__).resolve().parents[3]
+
+
+class SendButton(QToolButton):
+    def paintEvent(self, event) -> None:
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            palette = self.palette()
+            group = QPalette.ColorGroup.Active
+            if self.isEnabled():
+                background = palette.color(group, QPalette.ColorRole.Highlight)
+                foreground = palette.color(group, QPalette.ColorRole.HighlightedText)
+            else:
+                background = palette.color(group, QPalette.ColorRole.AlternateBase)
+                foreground = palette.color(group, QPalette.ColorRole.Mid)
+            painter.setBrush(background)
+            painter.setPen(Qt.PenStyle.NoPen)
+            bounds = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            painter.drawRoundedRect(bounds, 12, 12)
+            if self.isEnabled() and (self.underMouse() or self.hasFocus() or self.isDown()):
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(foreground, 2 if self.isDown() else 1,
+                                    Qt.PenStyle.DashLine if self.hasFocus() else Qt.PenStyle.SolidLine))
+                painter.drawRoundedRect(bounds.adjusted(2, 2, -2, -2), 10, 10)
+            painter.translate(self.width() / 2, self.height() / 2)
+            painter.setPen(QPen(foreground, 2, Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            arrow = QPainterPath()
+            arrow.moveTo(-6, -1)
+            arrow.lineTo(0, -7)
+            arrow.lineTo(6, -1)
+            arrow.moveTo(0, -7)
+            arrow.lineTo(0, 7)
+            painter.drawPath(arrow)
 
 
 class ScreenshotComposer(QDialog):
@@ -28,13 +67,16 @@ class ScreenshotComposer(QDialog):
     def __init__(self, image_path: Path, targets: list[SelectionDeliveryTarget], parent: QWidget | None = None,
                  *, manager: ManagerClient | None = None, app_icon=None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("发送截图")
+        self.setWindowTitle("投递至 Agent")
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint, True)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAcceptDrops(True)
         self.setModal(False)
         icon = app_icon if app_icon is not None else project_app_icon(default_project_root())
         if icon is not None and not icon.isNull():
             self.setWindowIcon(icon)
-        self._attachments: dict[Path, QWidget] = {}
+        self._attachments: dict[Path, tuple[QWidget, str]] = {}
         self._manager = manager
         self._closed = False
         self._sending = False
@@ -47,7 +89,9 @@ class ScreenshotComposer(QDialog):
         self._voice = ScreenshotVoiceInput(manager, self) if manager else None
         surface = QFrame(self, objectName="screenshotInput")
         surface.setStyleSheet("""
-            QFrame#screenshotInput { background: palette(base); border-radius: 14px; }
+            QFrame#screenshotInput { background: palette(base); border-radius: 16px; }
+            QFrame#screenshotInput[dropActive="true"] { border: 1px solid palette(highlight); }
+            QLabel#composerTitle { color: palette(text); font-size: 15px; font-weight: 600; }
             QPlainTextEdit, QScrollArea, QWidget#screenshotAttachments, QWidget#screenshotAttachmentViewport {
                 background: transparent; border: none;
             }
@@ -62,26 +106,20 @@ class ScreenshotComposer(QDialog):
                 background: palette(highlight); color: palette(highlighted-text);
             }
             QToolButton#composerAction:disabled { color: palette(mid); }
-            QToolButton#sendScreenshot {
-                background: palette(highlight); color: palette(highlighted-text);
-                border: 1px solid transparent; border-radius: 16px; font-size: 19px;
-            }
-            QToolButton#sendScreenshot:hover, QToolButton#sendScreenshot:focus {
-                border-color: palette(text);
-            }
-            QToolButton#sendScreenshot:disabled {
-                background: palette(alternate-base); color: palette(mid);
-            }
         """)
+        self._surface = surface
+        surface.setProperty("dropActive", False)
         input_layout = QVBoxLayout(surface)
-        input_layout.setContentsMargins(12, 12, 12, 10)
-        input_layout.setSpacing(6)
+        input_layout.setContentsMargins(16, 12, 16, 12)
+        input_layout.setSpacing(8)
+        title = QLabel(self.windowTitle(), objectName="composerTitle")
+        input_layout.addWidget(title)
         self._attachment_strip = QScrollArea()
         self._attachment_strip.viewport().setObjectName("screenshotAttachmentViewport")
         self._attachment_strip.setAccessibleName("截图附件")
         self._attachment_strip.setWidgetResizable(True)
         self._attachment_strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._attachment_strip.setFixedHeight(108)
+        self._attachment_strip.setFixedHeight(_PREVIEW_SIZE + 10)
         attachment_row = QWidget(objectName="screenshotAttachments")
         self._attachment_layout = QHBoxLayout(attachment_row)
         self._attachment_layout.setContentsMargins(0, 0, 0, 0)
@@ -95,6 +133,8 @@ class ScreenshotComposer(QDialog):
         self._target.setMaximumWidth(276)
         self._target.setMinimumHeight(30)
         self._text = QPlainTextEdit()
+        self._text.setAcceptDrops(False)
+        self._text.viewport().setAcceptDrops(False)
         self._text.setAccessibleName("消息")
         self._text.setPlaceholderText("输入消息…")
         self._text.setMinimumHeight(64)
@@ -112,8 +152,9 @@ class ScreenshotComposer(QDialog):
         self._speech_settings.setEnabled(manager is not None)
         self._cancel = QToolButton(text="取消", objectName="composerAction")
         self._cancel.clicked.connect(self.reject)
-        self._send_button = QToolButton(text="↑", objectName="sendScreenshot")
-        self._send_button.setFixedSize(32, 32)
+        self._send_button = SendButton()
+        self._send_button.setFixedSize(36, 36)
+        self._send_button.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self._send_button.setAccessibleName("发送")
         self._send_button.setToolTip("发送")
         self._send_button.clicked.connect(self._send)
@@ -132,14 +173,18 @@ class ScreenshotComposer(QDialog):
         self._error.hide()
         self._reconcile = QPushButton("核对原投递")
         self._reconcile.hide()
-        layout = QVBoxLayout(self)
-        layout.addWidget(surface, 1)
-        layout.addWidget(self._voice_status)
+        input_layout.insertWidget(input_layout.count() - 1, self._voice_status)
+        input_layout.insertWidget(input_layout.count() - 1, self._error)
+        input_layout.insertWidget(input_layout.count() - 1, self._reconcile, 0, Qt.AlignmentFlag.AlignLeft)
         self._voice_status.hide()
         self._voice_status.setWordWrap(True)
-        layout.addWidget(self._error)
-        layout.addWidget(self._reconcile)
-        self.resize(680, 280)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(surface, 1)
+        self.resize(664, 246)
+        screen = QGuiApplication.screenAt(QCursor.pos()) or self.screen()
+        if screen:
+            self.move(screen.availableGeometry().center() - self.rect().center())
         self.append_attachment(image_path)
         self._text.setFocus()
         self._text.textChanged.connect(self._update_send_button)
@@ -156,49 +201,123 @@ class ScreenshotComposer(QDialog):
 
     @property
     def image_paths(self) -> tuple[Path, ...]:
-        return tuple(self._attachments)
+        return tuple(path for path, kind in self.attachments if kind == "image")
+
+    @property
+    def attachments(self) -> tuple[tuple[Path, str], ...]:
+        return tuple((path, kind) for path, (_, kind) in self._attachments.items())
 
     @property
     def can_add_attachment(self) -> bool:
         return not (self._closed or self._sending or self._delivery_uncertain)
 
-    def append_attachment(self, path: Path) -> None:
+    def append_attachment(self, path: Path, *, screenshot: bool = True) -> None:
         if not self.can_add_attachment or path in self._attachments:
             return
+        reader = QImageReader(str(path))
+        is_image = screenshot or (path.suffix.lower() in _IMAGE_EXTENSIONS and reader.canRead())
+        kind = "image" if is_image else "file"
         tile = QWidget()
-        tile.setFixedSize(92, 92)
+        tile.setFixedSize(_PREVIEW_SIZE, _PREVIEW_SIZE)
         grid = QGridLayout(tile)
         grid.setContentsMargins(0, 0, 0, 0)
-        preview = QLabel("截图")
+        preview = QLabel()
         preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        preview.setAccessibleName("截图附件")
+        preview.setAccessibleName(path.name)
+        preview.setToolTip(path.name)
         preview.setStyleSheet("background: palette(alternate-base); border-radius: 8px;")
-        reader = QImageReader(str(path))
-        reader.setScaledSize(reader.size().scaled(QSize(92, 92), Qt.AspectRatioMode.KeepAspectRatio))
-        image = reader.read()
-        if not image.isNull():
-            preview.setPixmap(QPixmap.fromImage(image))
+        if is_image:
+            size = reader.size()
+            side = min(size.width(), size.height())
+            if side > 0:
+                reader.setClipRect(QRect((size.width() - side) // 2, (size.height() - side) // 2, side, side))
+                reader.setScaledSize(QSize(_PREVIEW_SIZE, _PREVIEW_SIZE))
+                image = reader.read()
+                if not image.isNull():
+                    pixmap = QPixmap(_PREVIEW_SIZE, _PREVIEW_SIZE)
+                    pixmap.fill(Qt.GlobalColor.transparent)
+                    with QPainter(pixmap) as painter:
+                        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                        rounded = QPainterPath()
+                        rounded.addRoundedRect(QRectF(pixmap.rect()), 8, 8)
+                        painter.setClipPath(rounded)
+                        painter.drawImage(pixmap.rect(), image)
+                    preview.setPixmap(pixmap)
+        else:
+            file_layout = QVBoxLayout(preview)
+            file_layout.setContentsMargins(6, 14, 6, 6)
+            file_icon = QLabel()
+            file_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            file_icon.setPixmap(self.style().standardIcon(QStyle.StandardPixmap.SP_FileIcon).pixmap(24, 24))
+            name = QLabel()
+            name.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            name.setTextFormat(Qt.TextFormat.PlainText)
+            name.setText(name.fontMetrics().elidedText(path.name, Qt.TextElideMode.ElideMiddle, _PREVIEW_SIZE - 12))
+            file_layout.addWidget(file_icon)
+            file_layout.addWidget(name)
         remove = QToolButton()
         remove.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
         remove.setFixedSize(24, 24)
-        remove.setAccessibleName("移除截图")
-        remove.setToolTip("移除截图")
+        remove.setAccessibleName(f"移除 {path.name}")
+        remove.setToolTip("移除附件")
         remove.clicked.connect(lambda: self._remove_attachment(path))
         grid.addWidget(preview, 0, 0)
         grid.addWidget(remove, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
-        self._attachments[path] = tile
+        self._attachments[path] = (tile, kind)
         self._attachment_layout.insertWidget(self._attachment_layout.count() - 1, tile)
         self._attachment_strip.show()
         self._attachment_strip.ensureWidgetVisible(tile, 0, 0)
         self._update_send_button()
 
     def _remove_attachment(self, path: Path) -> None:
-        tile = self._attachments.pop(path)
+        tile, _ = self._attachments.pop(path)
         self._attachment_layout.removeWidget(tile)
         tile.hide()
         tile.deleteLater()
         self._attachment_strip.setVisible(bool(self._attachments))
         self._update_send_button()
+
+    def _set_drop_indicator(self, active: bool) -> None:
+        self._surface.setProperty("dropActive", active)
+        self._surface.style().unpolish(self._surface)
+        self._surface.style().polish(self._surface)
+        self._surface.update()
+
+    def dragEnterEvent(self, event) -> None:
+        if (self.can_add_attachment and event.possibleActions() & Qt.DropAction.CopyAction
+                and any(url.isLocalFile() for url in event.mimeData().urls())):
+            self._set_drop_indicator(True)
+            event.setDropAction(Qt.DropAction.CopyAction)
+            event.accept()
+
+    def dragLeaveEvent(self, event) -> None:
+        self._set_drop_indicator(False)
+        super().dragLeaveEvent(event)
+
+    def dropEvent(self, event) -> None:
+        self._set_drop_indicator(False)
+        if not self.can_add_attachment or not event.possibleActions() & Qt.DropAction.CopyAction:
+            return
+        unavailable = []
+        for url in event.mimeData().urls():
+            if not url.isLocalFile():
+                continue
+            path = Path(url.toLocalFile())
+            if path.is_file():
+                self.append_attachment(path, screenshot=False)
+            else:
+                unavailable.append(path.name)
+        if unavailable:
+            self.set_error(f"无法添加这些文件：{', '.join(unavailable)}")
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+
+    def mousePressEvent(self, event) -> None:
+        window = self.windowHandle()
+        if event.button() == Qt.MouseButton.LeftButton and window and window.startSystemMove():
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
     def _update_send_button(self) -> None:
         self._send_button.setEnabled(

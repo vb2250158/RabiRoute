@@ -3133,13 +3133,13 @@ class SystemScreenshotController(QObject):
         if composer is None or self._send_task is not None:
             return
         attachments = []
-        for image_path in composer.image_paths:
+        for path, kind in composer.attachments:
             try:
-                size = image_path.stat().st_size
+                size = path.stat().st_size
             except OSError:
-                composer.set_error("截图文件已不可用，请移除该附件或重新截图。")
+                composer.set_error(f"附件「{path.name}」已不可用，请移除后重新添加。")
                 return
-            attachments.append({"kind": "image", "name": image_path.name, "path": str(image_path), "size": size})
+            attachments.append({"kind": kind, "name": path.name, "path": str(path), "size": size})
         selection = composer.delivery_selection
         if selection is None:
             composer.set_error("请选择投递目标。")
@@ -3147,7 +3147,14 @@ class SystemScreenshotController(QObject):
         frozen_selection = dict(selection)
         delivery_id = str(uuid.uuid4())
         composer.set_sending(True)
-        image_paths = tuple(attachment["path"] for attachment in attachments)
+        image_paths = tuple(attachment["path"] for attachment in attachments if attachment["kind"] == "image")
+        file_paths = [attachment["path"] for attachment in attachments if attachment["kind"] == "file"]
+        agent_text = text
+        if file_paths and frozen_selection["kind"] in ("agent", "new"):
+            # The local thread API has native images. Other files use the same local
+            # path reference convention as file attachments in the desktop adapters.
+            file_references = "\n".join(f"- {path}" for path in file_paths)
+            agent_text = "\n\n".join(part for part in (text, f"本地附件（请按需读取）：\n{file_references}") if part)
 
         def completed(task: QtAsyncTask, result: object) -> None:
             if self._send_task is task:
@@ -3187,9 +3194,9 @@ class SystemScreenshotController(QObject):
 
         def send() -> RolePanelSendResult:
             if frozen_selection["kind"] == "new":
-                return self._manager.create_screenshot_session(frozen_selection, text, image_paths, delivery_id)
+                return self._manager.create_screenshot_session(frozen_selection, agent_text, image_paths, delivery_id)
             if frozen_selection["kind"] == "agent":
-                return self._manager.send_screenshot_to_thread(frozen_selection, text, image_paths, delivery_id)
+                return self._manager.send_screenshot_to_thread(frozen_selection, agent_text, image_paths, delivery_id)
             return self._manager.send_role_panel_message(gateway_id, text, attachments)
 
         self._send_task = start_qt_task(send, completed,

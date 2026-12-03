@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The Windows Send to Agent composer is frameless, previews images as square thumbnails, and accepts local files by drag and drop.
+
 - Workbench io.rabiroute.manager.video 0.2.86 simplifies media guidance and progress, moves image and audio reference actions into the toolbar, and consolidates repeated asset fields and parameter notes.
 
 - Windows screenshot delivery uses a single composer. Attach multiple captures as removable thumbnails, and choose the recipient, dictate, cancel, or send from the bottom row.

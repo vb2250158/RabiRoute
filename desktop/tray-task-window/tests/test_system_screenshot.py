@@ -13,8 +13,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 TRAY_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, TRAY_ROOT)
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QSize, Qt, Signal  # noqa: E402
-from PySide6.QtGui import QColor, QEnterEvent, QImage, QKeyEvent, QMouseEvent  # noqa: E402
+from PySide6.QtCore import QEvent, QMimeData, QObject, QPoint, QPointF, QRect, QSize, Qt, QUrl, Signal  # noqa: E402
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QEnterEvent, QImage, QKeyEvent, QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QPushButton  # noqa: E402
 
@@ -1671,6 +1671,40 @@ class SystemScreenshotTest(unittest.TestCase):
             draft._remove_attachment(first)
             self.assertEqual(len(draft.image_paths), 1)
 
+    def test_frameless_composer_accepts_a_file_drop_without_inserting_its_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image_path = root / "wide.png"
+            wide = QImage(240, 120, QImage.Format.Format_RGB32)
+            wide.fill(QColor("steelblue"))
+            self.assertTrue(wide.save(str(image_path)))
+            document = root / "notes.txt"
+            document.write_text("a file attachment", encoding="utf-8")
+            draft = ScreenshotComposer(image_path, [SelectionDeliveryTarget("role-a", "角色 A")])
+            self.addCleanup(draft.close)
+            draft.show()
+            self.assertEqual(draft.windowTitle(), "投递至 Agent")
+            self.assertTrue(draft.windowFlags() & Qt.WindowType.FramelessWindowHint)
+            preview = draft._attachments[image_path][0].layout().itemAt(0).widget().pixmap()
+            self.assertEqual(preview.width(), preview.height())
+            draft._text.setPlainText("保持原消息")
+            data = QMimeData()
+            data.setUrls([QUrl.fromLocalFile(str(document)), QUrl.fromLocalFile(str(root))])
+            options = Qt.DropAction.CopyAction | Qt.DropAction.MoveAction
+            point = draft._text.geometry().center()
+            enter = QDragEnterEvent(point, options, data, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier)
+            QApplication.sendEvent(draft, enter)
+            self.assertTrue(enter.isAccepted())
+            drop = QDropEvent(QPointF(point), options, data, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier)
+            QApplication.sendEvent(draft, drop)
+            self.assertEqual(drop.dropAction(), Qt.DropAction.CopyAction)
+            self.assertEqual(draft.attachments, ((image_path, "image"), (document, "file")))
+            self.assertEqual(draft._text.toPlainText(), "保持原消息")
+            self.assertTrue(document.is_file())
+            self.assertTrue(draft._error.isVisible())
+            draft._cancel.click()
+            self.assertFalse(draft.isVisible())
+
     def test_new_session_delivery_creates_the_session_in_the_chosen_project(self) -> None:
         notifications: list[tuple[str, str, bool]] = []
 
@@ -1694,8 +1728,10 @@ class SystemScreenshotTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             image = Path(directory) / "capture.png"
             extra = Path(directory) / "extra.png"
+            document = Path(directory) / "notes.txt"
             for path in (image, extra):
                 path.write_bytes(b"png")
+            document.write_text("test", encoding="utf-8")
             manager = Manager()
             controller = SystemScreenshotController(
                 manager,  # type: ignore[arg-type]
@@ -1706,6 +1742,7 @@ class SystemScreenshotTest(unittest.TestCase):
             composer = ScreenshotComposer(image, [SelectionDeliveryTarget("route-a", "角色 A")], manager=manager)  # type: ignore[arg-type]
             controller._composer = composer
             composer.append_attachment(extra)
+            composer.append_attachment(document, screenshot=False)
             composer._target.selection = {"kind": "new", "provider": "codex", "cwd": "C:/project/two"}
             controller._send_screenshot("agent:codex:", "看图")
             deadline = time.monotonic() + 3
@@ -1714,7 +1751,8 @@ class SystemScreenshotTest(unittest.TestCase):
                 time.sleep(0.01)
             QApplication.processEvents()
             self.assertEqual(manager.created, [{"target": {"kind": "new", "provider": "codex", "cwd": "C:/project/two"},
-                                                "text": "看图", "images": (str(image), str(extra))}])
+                                                "text": f"看图\n\n本地附件（请按需读取）：\n- {document}",
+                                                "images": (str(image), str(extra))}])
             self.assertEqual(manager.sent, [])
             self.assertEqual(notifications, [("系统截图", "已新建会话并投递至 codex · C:/project/two。", False)])
 
