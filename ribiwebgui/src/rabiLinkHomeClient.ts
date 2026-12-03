@@ -109,7 +109,10 @@ export function requestPhoneLocationOperation(device: Pick<RabiLinkHomeDevice, "
 
 export type PhoneControlAction = { action: "screen.status" | "screen.capture" | "apps.list" }
   | { action: "screen.wait"; source: Record<string, unknown>; waitMs?: number }
-  | { action: "input.perform"; requestId: string; source: Record<string, unknown>; captureAfter?: boolean | { waitMs: number }; actions: Array<{ type: "click"; x: number; y: number } | { type: "back" }> }
+  | { action: "input.perform"; requestId: string; source: Record<string, unknown>; captureAfter?: boolean | { waitMs: number };
+      actions: Array<{ type: "click"; x: number; y: number } | { type: "back" }
+        | { type: "longPress"; x: number; y: number; durationMs: number }
+        | { type: "swipe"; x: number; y: number; endX: number; endY: number; durationMs: number }> }
   | { action: "apps.open"; requestId: string; appId: string; source?: Record<string, unknown>; captureAfter?: boolean | { waitMs: number } }
   | { action: "input.status" | "input.cancel"; requestId: string };
 

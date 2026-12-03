@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager io.rabiroute.manager.core 0.1.78 adds a remote-control entry for online phones. The window captures the first frame after consent and supports taps, swipes, and long presses in the preview.
+
 - Route Control io.rabiroute.manager.route-control 0.1.23 supports the linked phone's market name as its default device name. A user-defined alias takes precedence.
 
 - Route Control io.rabiroute.manager.route-control 0.1.22 and Core Manager io.rabiroute.manager.core 0.1.75 show linked RabiLink and ADB connections as one phone, with ADB debugging in the phone details.

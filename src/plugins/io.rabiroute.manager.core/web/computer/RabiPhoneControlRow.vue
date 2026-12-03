@@ -5,17 +5,21 @@ import { requestPhoneFileOperation, type AndroidDisplayDirectoryEntry } from "..
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
 import RabiPhoneFilesDialog from "../components/RabiPhoneFilesDialog.vue";
 import RabiPhoneLocationControl from "./RabiPhoneLocationControl.vue";
+import RabiPhoneRemoteControl from "./RabiPhoneRemoteControl.vue";
 import RabiPhoneScreenControl from "./RabiPhoneScreenControl.vue";
 import { deviceSystemIcon, deviceSystemName } from "./deviceSystem";
 import type { PhoneDevice } from "./phoneDevice";
 
-const props = defineProps<{ phone: PhoneDevice; expanded: boolean; adbBridges?: AndroidDisplayDirectoryEntry[] }>();
+const props = defineProps<{ phone: PhoneDevice; expanded: boolean; active: boolean; adbBridges?: AndroidDisplayDirectoryEntry[] }>();
 const emit = defineEmits<{ toggle: []; refreshAdb: [] }>();
 const { t } = useI18n();
 const status = ref<{ enabled: boolean; permissionGranted: boolean }>();
 const busy = ref(false);
 const error = ref(false);
 const showFiles = ref(false);
+const showRemoteControl = ref(false);
+const supportsScreen = computed(() => props.phone.capabilities.includes("phone-screen-v1"));
+watch([() => props.active, () => props.phone.id, () => props.phone.guid], () => { showRemoteControl.value = false; });
 const systemHint = computed(() => ({
   deviceKind: "phone", platform: props.phone.platform, deviceModel: props.phone.deviceModel,
   name: props.phone.displayName, id: props.phone.id
@@ -23,14 +27,14 @@ const systemHint = computed(() => ({
 const systemIcon = computed(() => deviceSystemIcon(systemHint.value));
 const systemLabel = computed(() => deviceSystemName(systemHint.value) || t("系统未提供"));
 const supportsFiles = () => props.phone.capabilities.includes("phone-file-control-v1");
-let active: AbortController | undefined;
-onBeforeUnmount(() => active?.abort());
+let fileStatusRequest: AbortController | undefined;
+onBeforeUnmount(() => fileStatusRequest?.abort());
 
 async function updateStatus(enabled?: boolean) {
   if (!props.expanded || !props.phone.online || !supportsFiles()) return;
-  active?.abort();
+  fileStatusRequest?.abort();
   const controller = new AbortController();
-  active = controller;
+  fileStatusRequest = controller;
   busy.value = true;
   error.value = false;
   try {
@@ -45,7 +49,7 @@ async function updateStatus(enabled?: boolean) {
       status.value = undefined;
     }
   } finally {
-    if (active === controller) busy.value = false;
+    if (fileStatusRequest === controller) busy.value = false;
   }
 }
 
@@ -53,7 +57,7 @@ watch(() => {
   const phone = props.phone;
   return props.expanded && phone ? JSON.stringify([phone.id, phone.guid, phone.online, supportsFiles()]) : "";
 }, () => {
-  active?.abort();
+  fileStatusRequest?.abort();
   status.value = undefined;
   busy.value = false;
   error.value = false;
@@ -77,6 +81,8 @@ watch(() => {
           ADB · {{ t(adbBridges.some(bridge => bridge.online) ? '在线' : '离线') }}
         </v-chip>
       </div>
+      <v-btn v-if="phone.online && supportsScreen" size="small" variant="tonal"
+        @click="showRemoteControl = true">{{ t('远程控制') }}</v-btn>
       <v-btn v-if="expanded && phone.online && supportsFiles()" size="small" variant="text" prepend-icon="mdi-refresh"
         :loading="busy" @click="updateStatus()">{{ t('刷新状态') }}</v-btn>
     </header>
@@ -108,7 +114,7 @@ watch(() => {
       </section>
       <RabiPhoneLocationControl v-if="expanded && phone.online && phone.capabilities.includes('phone-location-v1')"
         :key="`${phone.id}:${phone.guid}`" :phone="phone" />
-      <RabiPhoneScreenControl v-if="expanded && phone.online && phone.capabilities.includes('phone-screen-v1')"
+      <RabiPhoneScreenControl v-if="expanded && !showRemoteControl && phone.online && supportsScreen"
         :key="`screen:${phone.id}:${phone.guid}`" :phone="phone" />
     </div>
     <div v-if="adbBridges?.length" v-show="expanded" class="phone-adb">
@@ -116,6 +122,7 @@ watch(() => {
         :entry="entry" :active="expanded" @refresh="emit('refreshAdb')" />
     </div>
     <RabiPhoneFilesDialog v-if="showFiles" :device="phone" :title="phone.displayName" @close="showFiles = false" />
+    <RabiPhoneRemoteControl v-if="showRemoteControl && props.active" :phone="phone" @close="showRemoteControl = false" />
   </article>
 </template>
 

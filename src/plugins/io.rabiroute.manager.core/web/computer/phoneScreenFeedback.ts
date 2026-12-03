@@ -36,3 +36,27 @@ export function readPhoneScreenFeedback(result: Record<string, unknown>): PhoneS
 export function phonePreviewPointer(feedback: PhoneScreenFeedback | undefined, source: Record<string, unknown> | undefined) {
   return feedback && feedback.layoutRevision === source?.layoutRevision ? feedback.pointer : undefined;
 }
+
+type Point = { x: number; y: number };
+type FrameSize = { width: number; height: number };
+type PreviewBounds = { left: number; top: number; width: number; height: number };
+
+export function phonePreviewPoint(point: Point, bounds: PreviewBounds, frame: FrameSize): Point | undefined {
+  if (![bounds.width, bounds.height, frame.width, frame.height].every(value => Number.isFinite(value) && value > 0)) return undefined;
+  return {
+    x: Math.min(frame.width - 1, Math.max(0, (point.x - bounds.left) * frame.width / bounds.width)),
+    y: Math.min(frame.height - 1, Math.max(0, (point.y - bounds.top) * frame.height / bounds.height))
+  };
+}
+
+export function phoneRemoteGesture(start: Point, end: Point, bounds: PreviewBounds, frame: FrameSize, elapsed: number) {
+  const from = phonePreviewPoint(start, bounds, frame);
+  const to = phonePreviewPoint(end, bounds, frame);
+  if (!from || !to) return undefined;
+  const durationMs = Math.min(1200, Math.max(100, Math.round(elapsed)));
+  if (Math.hypot(end.x - start.x, end.y - start.y) >= 12) {
+    return { type: "swipe" as const, ...from, endX: to.x, endY: to.y, durationMs };
+  }
+  if (durationMs >= 500) return { type: "longPress" as const, ...from, durationMs };
+  return { type: "click" as const, ...from };
+}

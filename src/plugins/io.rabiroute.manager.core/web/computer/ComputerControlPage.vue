@@ -139,7 +139,7 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
         :expanded="state.expanded.has(row.target.id)" :active="props.active !== false && visibleIds.has(row.target.id)" @toggle="toggle(row.target.id)" />
       <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :expanded="expandedPhones.has(row.phone.id)"
         :adb-bridges="adbGroups.byPhone.get(row.phone.id)" @refresh-adb="refreshDisplays"
-        @toggle="togglePhone(row.phone.id)" />
+        :active="props.active !== false" @toggle="togglePhone(row.phone.id)" />
       <AndroidDisplayRow v-else :entry="row.entry" :active="props.active !== false" @refresh="refreshDisplays" />
     </template>
   </section>

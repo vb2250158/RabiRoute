@@ -5,9 +5,9 @@ import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
 import { requestPhoneScreenOperation, requestDeviceScreenOperation, type AndroidDisplayTarget, type PhoneControlAction } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import type { PhoneDevice } from "./phoneDevice";
-import { phonePreviewPointer, phoneRecord as record, readPhoneScreenFeedback, type PhoneScreenFeedback } from "./phoneScreenFeedback";
+import { phonePreviewPoint, phonePreviewPointer, phoneRecord as record, phoneRemoteGesture, readPhoneScreenFeedback, type PhoneScreenFeedback } from "./phoneScreenFeedback";
 
-const props = defineProps<{ phone?: PhoneDevice; display?: AndroidDisplayTarget }>();
+const props = defineProps<{ phone?: PhoneDevice; display?: AndroidDisplayTarget; remote?: boolean }>();
 const { t } = useI18n();
 const state = ref<"sharing" | "consent-required" | "closed">();
 const image = ref<string>();
@@ -37,6 +37,8 @@ let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let markerTimer: ReturnType<typeof setTimeout> | undefined;
 let supportsFeedback = false;
 let disposed = false;
+let initialCapture = false;
+let gesture: { pointerId: number; x: number; y: number; at: number; source: Record<string, unknown> } | undefined;
 
 function request(input: PhoneControlAction, signal: AbortSignal) {
   const token = managerAccessToken();
@@ -71,6 +73,7 @@ onBeforeUnmount(() => {
 });
 
 function clearFrame() {
+  gesture = undefined;
   image.value = undefined;
   source.value = undefined;
   tapping.value = false;
@@ -98,6 +101,7 @@ async function refreshStatus(manual = false) {
     if (result.state !== "sharing" && result.state !== "consent-required") throw new Error("PHONE_SCREEN_INVALID_RESPONSE");
     if (source.value === originalFrame && state.value === originalState) {
       state.value = result.state;
+      if (result.state === "consent-required") initialCapture = false;
       if (result.state !== "sharing" || (typeof result.layoutRevision === "string" &&
           originalFrame && originalFrame.layoutRevision !== result.layoutRevision)) clearFrame();
     }
@@ -123,9 +127,14 @@ async function refreshStatus(manual = false) {
   } finally {
     if (probe === controller) {
       probe = undefined;
-      if (!disposed && !document.hidden && supportsFeedback) statusTimer = setTimeout(() => void refreshStatus(),
-        !failed && (source.value || feedback.value?.operation) ? 300 : 1000);
+      if (!disposed && !document.hidden && (supportsFeedback || props.remote)) {
+        statusTimer = setTimeout(() => void refreshStatus(), !failed && (source.value || feedback.value?.operation) ? 300 : 1000);
+      }
     }
+  }
+  if (props.remote && !failed && !disposed && !controller.signal.aborted && state.value === "sharing" && !initialCapture && !source.value && !busy.value) {
+    initialCapture = true;
+    void run("screen.capture");
   }
 }
 
@@ -258,13 +267,31 @@ async function performAction(intent: Omit<TouchRequest, "requestId"> | Omit<Laun
 }
 
 function tapPreview(event: MouseEvent) {
-  if (!tapping.value || !source.value || event.detail < 1) return;
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-  const width = Number(source.value.width), height = Number(source.value.height);
-  if (rect.width <= 0 || rect.height <= 0 || width <= 0 || height <= 0) return;
-  const x = Math.min(width - 1, Math.max(0, (event.clientX - rect.left) * width / rect.width));
-  const y = Math.min(height - 1, Math.max(0, (event.clientY - rect.top) * height / rect.height));
-  void performTouch({ type: "click", x, y });
+  if (props.remote || !tapping.value || !source.value || event.detail < 1) return;
+  const position = phonePreviewPoint({ x: event.clientX, y: event.clientY },
+    (event.currentTarget as HTMLElement).getBoundingClientRect(), { width: Number(source.value.width), height: Number(source.value.height) });
+  if (position) void performTouch({ type: "click", ...position });
+}
+
+function startGesture(event: PointerEvent) {
+  if (!props.remote || !tapping.value || !source.value || busy.value || inputUnconfirmed.value || !event.isPrimary || event.button !== 0) return;
+  gesture = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, at: event.timeStamp, source: source.value };
+  (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+}
+
+function cancelGesture(event: PointerEvent) {
+  if (gesture?.pointerId === event.pointerId) gesture = undefined;
+}
+
+function finishGesture(event: PointerEvent) {
+  const start = gesture;
+  if (start?.pointerId !== event.pointerId) return;
+  gesture = undefined;
+  if (!tapping.value || start.source !== source.value) return;
+  const step = phoneRemoteGesture(start, { x: event.clientX, y: event.clientY },
+    (event.currentTarget as HTMLElement).getBoundingClientRect(), { width: Number(start.source.width), height: Number(start.source.height) },
+    event.timeStamp - start.at);
+  if (step) void performTouch(step);
 }
 
 async function readInput(action: "input.status" | "input.cancel", requestId = originalInput.value) {
@@ -288,13 +315,15 @@ async function readInput(action: "input.status" | "input.cancel", requestId = or
 </script>
 
 <template>
-  <section class="phone-screen">
+  <section class="phone-screen" :class="{ 'phone-screen--remote': remote }">
     <div class="phone-screen-actions">
-      <strong>{{ t(display ? 'Android 独立屏' : '手机屏幕共享') }}</strong>
+      <strong v-if="!remote">{{ t(display ? 'Android 独立屏' : '手机屏幕共享') }}</strong>
       <v-btn size="small" variant="text" @click="refreshStatus(true)">{{ t('刷新状态') }}</v-btn>
       <v-btn size="small" variant="tonal" :disabled="busy || state !== 'sharing'" @click="run('screen.capture')">{{ t(display ? '截取独立屏画面' : '截取手机画面') }}</v-btn>
       <v-btn v-if="source" size="small" variant="text" :disabled="busy" @click="run('screen.wait')">{{ t('等待画面变化') }}</v-btn>
-      <v-btn v-if="canTouch && source" size="small" variant="text" :disabled="busy || inputUnconfirmed" :aria-pressed="tapping" @click="tapping = !tapping">{{ t(tapping ? '退出预览点按' : '在预览上点按') }}</v-btn>
+      <v-btn v-if="canTouch && source" size="small" variant="text" :disabled="busy || inputUnconfirmed" :aria-pressed="tapping" @click="tapping = !tapping">
+        {{ t(remote ? (tapping ? '暂停触控' : '启用触控') : (tapping ? '退出预览点按' : '在预览上点按')) }}
+      </v-btn>
       <v-btn v-if="!display && canTouch && source" size="small" variant="text" :disabled="busy || inputUnconfirmed" @click="performTouch({ type: 'back' })">{{ t('返回') }}</v-btn>
       <v-btn v-if="inputRunning" size="small" variant="tonal" @click="readInput('input.cancel')">{{ t('停止本次操作') }}</v-btn>
       <v-btn v-if="inputUnconfirmed" size="small" variant="text" @click="readInput('input.status')">{{ t('查询原批次') }}</v-btn>
@@ -313,12 +342,14 @@ async function readInput(action: "input.status" | "input.cancel", requestId = or
         :label="t('选择手机应用')" density="compact" hide-details :disabled="busy" />
       <v-btn v-if="apps.length" size="small" variant="tonal" :disabled="busy || inputUnconfirmed || !selectedApp" @click="openSelectedApp">{{ t('打开应用') }}</v-btn>
     </div>
+    <v-progress-linear v-if="remote && !image && (state === undefined && !message || busy)" indeterminate />
     <p v-if="message" role="status">{{ t(message) }}</p>
     <p v-else-if="state === 'consent-required'" role="status">{{ t('请在手机 RabiLink 设置中开启「共享手机屏幕」。') }}</p>
     <p v-else-if="state === 'closed'" role="status">{{ t('独立屏已关闭。') }}</p>
     <p v-else-if="state === 'sharing' && !display" role="status">{{ t('手机已开启屏幕共享。') }}</p>
     <div v-if="image" class="phone-preview">
-      <img :src="image" :alt="t(display ? '独立屏截图' : '手机截图')" :class="{ tapping }" draggable="false" @click="tapPreview" />
+      <img :src="image" :alt="t(display ? '独立屏截图' : '手机截图')" :class="{ tapping }" draggable="false"
+        @click="tapPreview" @pointerdown="startGesture" @pointerup="finishGesture" @pointercancel="cancelGesture" @lostpointercapture="cancelGesture" />
       <div v-if="pointer" class="phone-preview-feedback" aria-hidden="true">
         <svg v-if="pointer.kind === 'swipe'" viewBox="0 0 100 100" preserveAspectRatio="none">
           <line :x1="pointer.startX * 100" :y1="pointer.startY * 100" :x2="pointer.x * 100" :y2="pointer.y * 100" vector-effect="non-scaling-stroke" />
@@ -341,6 +372,9 @@ async function readInput(action: "input.status" | "input.cancel", requestId = or
 .phone-preview { position: relative; width: fit-content; max-width: 100%; }
 .phone-screen img { display: block; max-width: 100%; max-height: 480px; width: auto; height: auto; border-radius: 8px; }
 .phone-screen img.tapping { cursor: crosshair; }
+.phone-screen--remote .phone-preview { justify-self: center; }
+.phone-screen--remote img { max-height: min(65vh, 720px); }
+.phone-screen--remote img.tapping { touch-action: none; }
 .phone-preview-feedback, .phone-preview-feedback svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .phone-preview-feedback line { stroke: #37dfc5; stroke-width: 3px; stroke-linecap: round; }
 .phone-touch-point { position: absolute; width: 14px; height: 14px; transform: translate(-50%, -50%);
