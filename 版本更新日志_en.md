@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Unified search can look up the current Rabi foreground control session by computer. Device history exposes recorded caller, agent and task identity.
+
 - Workbench io.rabiroute.manager.video 0.2.84 combines the video node's prompt guidance into one sentence in the input area.
 
 - Core Manager io.rabiroute.manager.core 0.1.71 shows the actual pixel dimensions of the current desktop video or screenshot in the toolbar.

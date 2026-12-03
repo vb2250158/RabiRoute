@@ -95,3 +95,5 @@ node apps/rabi-agent/rabi-cli.mjs describe manager.lan-agent.computer.execute --
 [统一接口](../unified-agent-api.md) · [实现设计](../computer-control-design.md)
 
 动态标注的默认内存预算为 512 MiB，覆盖 KCF 组件加载后的正常运行开销；预算统计整个标注执行进程。已保存的自定义预算保持原值，动态跟踪仍默认关闭。
+
+用统一搜索查当前远控操作者：`GET /api/search?scope=remote-control&q=<电脑名称或实例ID>`。读取每项的 `handle.controlState`、来源和任务 ID。离线或无法读取时显示未知。要查历史操作，使用 `scope=device-control&q=<实例ID>&sort=recent`，按动作、时间与回执核对。活动控制会话只覆盖 Rabi 前台控制。

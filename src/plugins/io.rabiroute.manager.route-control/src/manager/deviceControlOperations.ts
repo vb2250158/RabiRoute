@@ -1,3 +1,4 @@
+import { remoteControlSearch, remoteControlSource } from "./remoteControlSearch.js";
 import { hasAuthenticatedConnectionRequest } from "@rabiroute/host-api/manager/connectionRequestAccess";
 import type { ApiOperationDefinition, ApiOperationInput, ApiOperationResult, ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { createRabiApiOwner } from "./rabiApi.js";
@@ -167,7 +168,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
   const selected = "/api/device-control/targets";
   return [{
     contract: {
-      operationId: targetDirectoryId, contractVersion: "1.0.0", exposure: "public", transport: "http",
+      searchable: remoteControlSource, operationId: targetDirectoryId, contractVersion: "1.0.0", exposure: "public", transport: "http",
       method: "GET", pathTemplate: selected, description: "List control targets from the existing computer and RabiLink phone owners.",
       request: { path: empty, query: { type: "object", additionalProperties: false,
         properties: { kind: { enum: ["android-display"] }, location: { enum: ["local"] } } }, headers: { type: "object" }, body: { kind: "none" } },
@@ -176,6 +177,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
       recovery: { strategy: "repeatable-read", description: "Refresh the directory when a target changes or a source becomes unavailable." },
       validators: []
     },
+    searchLanes: ({ request }) => [remoteControlSearch(computer, request)],
     discovery: { title: "列出设备控制目标", summary: "返回本机电脑、远端电脑、手机和 Android 独立屏的原始 target 及能力。远端目标保留 ownerDeviceId，供统一设备控制直接使用。",
       category, keywords: ["设备控制", "控制设备", "手机控制", "远端节点", "device control"], relatedOperations: [executeId] },
     async handler(input) {

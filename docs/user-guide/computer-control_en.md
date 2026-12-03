@@ -95,3 +95,5 @@ Control, input and annotation actions share `POST /api/lan-agent/instances/:inst
 [Unified interfaces](../unified-agent-api_en.md) · [Implementation design](../computer-control-design_en.md)
 
 Dynamic annotation has a default memory budget of 512 MiB to cover normal operation after loading KCF; the budget covers the whole annotation executor process. Saved custom budgets retain their values, and dynamic tracking remains off by default.
+
+Search for the current remote controller with `GET /api/search?scope=remote-control&q=<computer name or instance ID>`. Each result carries the foreground Rabi control state, source and task ID when available. Offline or unreadable targets have unknown status. Search history with `scope=device-control&q=<instance ID>&sort=recent` to inspect recorded actions, times and receipts.

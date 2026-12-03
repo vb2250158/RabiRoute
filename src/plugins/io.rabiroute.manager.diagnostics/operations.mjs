@@ -65,7 +65,7 @@ function createCallHistoryRoutes(owner) {
     key: "device-control-calls", source: searchable.scope, agent: null,
     async read({ query, signal }) {
       if (query.agent) return { items: [], version: "host-log", complete: true };
-      const aliases = /^(设备操控|电脑操控|设备控制|电脑控制|device-control)$/iu;
+      const aliases = /^(设备操控|电脑操控|设备控制|电脑控制|操作记录|远程操作记录|操作历史|device-control)$/iu;
       const terms = query.q.split(/[\s,，、]+/u).filter(term => term && !aliases.test(term));
       const toIso = value => value === undefined ? undefined : new Date(value * 1000).toISOString();
       const page = await owner.list({ deviceControl: "1", limit: 200, query: terms.join(" "),
@@ -75,10 +75,10 @@ function createCallHistoryRoutes(owner) {
         const detailUrl = "/api/diagnostics/calls/" + encodeURIComponent(call.callId);
         const label = "设备操控";
         return { source: searchable.scope, kind: "device_control", agent: null, label,
-          excerpt: [call.intent, call.summary, call.status].filter(Boolean).join(" · "),
+          excerpt: [call.agentName || call.agentType || call.source, call.intent, call.summary, call.status].filter(Boolean).join(" · "),
           origin: { recordId: call.callId }, detailUrl,
-          handle: { detailUrl, operationId: "manager.calls.read", relatedOperations: ["manager.device-control.execute"] },
-          searchText: [label, "电脑操控 设备控制 电脑控制 device-control", call.operationId, call.pathname, call.toolName, call.intent, call.targetKey, call.summary, call.callId, call.requestId, call.status].filter(Boolean).join(" "),
+          handle: { detailUrl, targetKey: call.targetKey, agentType: call.agentType, sessionId: call.sessionId, agentName: call.agentName, callerSource: call.source, controllerDeviceId: call.controllerDeviceId, operationId: "manager.calls.read", relatedOperations: ["manager.device-control.execute"] },
+          searchText: [label, "电脑操控 设备控制 电脑控制 远程操作记录 操作历史 device-control", call.operationId, call.pathname, call.toolName, call.intent, call.targetKey, call.summary, call.callId, call.requestId, call.status].filter(Boolean).join(" "),
           evidence: { observedAt: call.startedAt, state: "confirmed", evidenceRefs: [detailUrl] } };
       });
       const complete = !page.nextCursor && !page.recording.lastError && !page.recording.dropped && page.recording.enabled;
