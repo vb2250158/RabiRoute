@@ -42,12 +42,15 @@ import com.rabiroute.sdk.RabiInstance
 import com.rabiroute.sdk.RabiRouteInfo
 import com.rabiroute.sdk.RabiRouteSdk
 import com.rabi.link.modules.conversation.RabiPhoneAudioCapture
+import org.json.JSONObject
 
 /** Phone companion: glasses backend and Relay transport, not a duplicate Rabi PC configuration UI. */
 class MainActivity : Activity() {
     private val requestPhoneMedia = 9032
     private val requestNotifications = 9033
     private val requestAccountAvatar = 9034
+    private val requestPersonaAvatar = 9035
+    private val requestPersonaSettings = 9036
     private val managerTransport = lazy { com.rabi.link.transport.RabiManagerHttpTransport(applicationContext) }
     private val sdk by lazy { RabiRouteSdk(managerTransport = managerTransport.value) }
     private val discoverySdk = RabiRouteSdk(timeoutMs = 160, discoveryTimeout = { key, fallback -> com.rabi.link.transport.ScopedManagerTimeouts.active(this).get(key,fallback) })
@@ -136,7 +139,10 @@ class MainActivity : Activity() {
     private val outgoingAvatars = mutableListOf<ImageView>()
     private val incomingAvatars = mutableListOf<ImageView>()
     private var chatHeaderAvatar: ImageView? = null
-    private var personaSettings: RabiPersonaSettingsDialog? = null
+    private var personaOpening = false
+    private var personaHome: RabiPersonaHomeDialog? = null
+    private var personaHomeRoute: RabiRouteInfo? = null
+    private var personaHomeConnection: RabiLinkRelayConfig? = null
     private var chatHeaderName: TextView? = null
     private var chatHeaderStatus: TextView? = null
     private var accountProfile: MobileAccountSnapshot? = null
@@ -1563,7 +1569,7 @@ class MainActivity : Activity() {
         RabiConversationRules.personaDisplayName(route.personaDisplayName, route.agentRoleId, route.name, route.configName, route.id)
 
     private fun openPersonaSettings(routeId: String) {
-        if (personaSettings != null) return
+        if (personaHome != null) return
         val route = availableRoutes.firstOrNull { it.id == routeId }
         val relay = RabiLinkRelaySettings.load(this)
         val roleId = route?.agentRoleId?.trim().orEmpty()
@@ -1572,14 +1578,134 @@ class MainActivity : Activity() {
             toast(if (!routesLoaded && relay.configured) "角色正在加载，请稍后再试。" else "此会话没有可打开的角色配置。")
             return
         }
-        val client = RabiPersonaSettingsClient(roleId, relay, managerTransport.value) {
-            val workers = sdk.getMobileState(relay.baseUrl, relay.token).workers
-            workers.singleOrNull { it.id == workerId || it.guid == workerId }
-                ?: error("角色所在的电脑不在当前账号的设备列表中。")
+        val current = route ?: return
+        val home = RabiPersonaHomeDialog(this, routeTitle(routeId),
+            RabiConversationRules.personaComputerName(current).ifBlank { "角色所在电脑" },
+            open = { page -> openPersonaPage(current, relay, workerId, page) },
+            pickAvatar = { pickPersonaAvatar() },
+            dismissed = { personaHome = null; personaHomeRoute = null; personaHomeConnection = null })
+        personaHome = home
+        personaHomeRoute = current
+        personaHomeConnection = relay
+        bindPersonaAvatar(current, home.portrait, null, register = false)
+        home.show()
+        refreshHomePrimaryAgent(current, relay, workerId)
+    }
+
+    private fun openPersonaPage(route: RabiRouteInfo, relay: RabiLinkRelayConfig, workerId: String, page: RabiPersonaPage) {
+        if (personaOpening) return
+        val home = personaHome ?: return
+        if (RabiLinkRelaySettings.load(this) != relay) {
+            home.showStatus("当前连接已切换，请重新打开角色配置。", isError = true)
+            return
         }
-        personaSettings = RabiPersonaSettingsDialog(this, routeTitle(routeId),
-            chatHeaderAvatar?.drawable, client) { personaSettings = null }
-        personaSettings?.show()
+        val base = RabiPersonaWebTarget.relayOrigin(relay.baseUrl)
+        if (base == null) {
+            toast("请在设置中使用 HTTPS 的 RabiLink 服务器地址。")
+            return
+        }
+        home.showStatus("")
+        val accountId = RabiLinkRelaySettings.accountId(this)
+        val cachedAccount = accountProfile?.profile?.takeIf { it.id == accountId && accountProfileConnection == relay }
+        personaOpening = true
+        runAsync({
+            val computer = resolvePersonaComputer(relay, workerId)
+            val account = cachedAccount ?: sdk.getMobileAccount(relay.baseUrl, relay.token)
+            check(account.username.isNotBlank() && (accountId.isBlank() || account.id == accountId)) { "请重新登录当前 RabiLink 账号。" }
+            RabiPersonaWebTarget(base, account.username, computer.id.ifBlank { computer.guid }, route.agentRoleId.trim(), page)
+        }, { target ->
+            if (!isDestroyed && !isFinishing && personaHome === home && activeRouteId == route.id &&
+                RabiLinkRelaySettings.load(this) == relay) {
+                RabiPersonaWebActivity.open(this, target, requestPersonaSettings)
+            }
+        }, complete = { personaOpening = false }, error = {
+            if (!isDestroyed && personaHome === home) home.showStatus("暂时无法打开配置，请检查角色所在电脑。", isError = true)
+        })
+    }
+
+    private fun refreshHomePrimaryAgent(route: RabiRouteInfo, relay: RabiLinkRelayConfig, workerId: String) {
+        val home = personaHome ?: return
+        runAsync({
+            val computer = resolvePersonaComputer(relay, workerId)
+            val role = android.net.Uri.encode(route.agentRoleId.trim())
+            val response = managerTransport.value.request(relay.baseUrl, relay.token, computer, "GET",
+                "/api/roles/$role/configuration", mapOf("accept" to "application/json"), ByteArray(0))
+            val data = checkPersonaReply(response)
+            check(data.getString("roleId") == route.agentRoleId.trim())
+            val routes = data.getJSONArray("routes")
+            val wireId = route.rawJson.optString("wireRouteId").ifBlank { route.id }
+            val linked = (0 until routes.length()).mapNotNull { routes.optJSONObject(it) }
+            val primary = linked.firstOrNull { it.optString("id") == wireId } ?: linked.singleOrNull()
+            primary?.optJSONObject("primaryAgent")?.optString("label").orEmpty()
+        }, { label ->
+            if (!isDestroyed && personaHome === home) home.showPrimaryAgent(label)
+        }, error = { /* The shortcut still opens the role settings if its summary cannot load. */ })
+    }
+
+    private fun pickPersonaAvatar() {
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/png", "image/jpeg", "image/webp", "image/gif"))
+            }, requestPersonaAvatar)
+        } catch (_: android.content.ActivityNotFoundException) {
+            personaHome?.showStatus("找不到系统图片选择器。", isError = true)
+        }
+    }
+
+    private fun savePersonaAvatar(uri: android.net.Uri) {
+        val home = personaHome ?: return
+        val route = personaHomeRoute ?: return
+        val relay = personaHomeConnection ?: return
+        if (RabiLinkRelaySettings.load(this) != relay) {
+            home.showStatus("当前连接已切换，请重新打开角色配置。", isError = true)
+            return
+        }
+        val roleId = route.agentRoleId.trim()
+        val workerId = personaSourceWorkerId(route)
+        home.setAvatarBusy(true)
+        home.showStatus("")
+        runAsync({
+            val (contentType, bytes) = RabiPersonaAvatarUpload.read(applicationContext, uri)
+            val computer = resolvePersonaComputer(relay, workerId)
+            check(RabiLinkRelaySettings.load(this) == relay) { "当前连接已切换，请重新打开角色配置。" }
+            val path = "/api/roles/${android.net.Uri.encode(roleId)}/avatar"
+            val result = try {
+                checkPersonaReply(managerTransport.value.request(relay.baseUrl, relay.token, computer, "PUT", path,
+                    mapOf("content-type" to contentType, "accept" to "application/json"), bytes))
+            } catch (error: RabiPersonaAvatarUpload.Rejected) {
+                throw error
+            } catch (_: Exception) {
+                val saved = runCatching { readPersonaAvatar(relay, workerId, roleId, "") }.getOrNull()
+                check(saved?.contentEquals(bytes) == true) { "头像保存结果待确认，请稍后重新打开角色配置查看。" }
+                null
+            }
+            result?.optString("avatarUrl")?.let { android.net.Uri.parse(it).getQueryParameter("v") }
+                ?: RabiPersonaAvatarUpload.version(bytes)
+        }, { version ->
+            if (!isDestroyed && RabiLinkRelaySettings.load(this) == relay) {
+                getSharedPreferences("rabi_persona_avatars", MODE_PRIVATE).edit()
+                    .putString("version:$roleId", version).putBoolean("configured:$roleId", true).apply()
+                refreshPersonaAvatar(roleId)
+                if (personaHome === home) {
+                    bindPersonaAvatar(route, home.portrait, null, register = false)
+                    home.showStatus("头像已更新。")
+                }
+            }
+        }, complete = { if (personaHome === home) home.setAvatarBusy(false) }, error = {
+            if (!isDestroyed && personaHome === home) home.showStatus(it.message ?: "暂时无法更换头像。", isError = true)
+        })
+    }
+
+    private fun checkPersonaReply(response: com.rabiroute.sdk.RabiLinkManagerHttpResponse): JSONObject {
+        val body = runCatching { JSONObject(response.body.toString(Charsets.UTF_8)) }.getOrNull()
+        if (body?.optBoolean("uncertain") == true || response.statusCode >= 500) error("角色电脑尚未确认操作。")
+        if (response.statusCode !in 200..299 || body?.optInt("code", -1) != 0) {
+            throw RabiPersonaAvatarUpload.Rejected(body?.optString("message").orEmpty()
+                .ifBlank { "角色电脑返回 HTTP ${response.statusCode}。" })
+        }
+        return body.getJSONObject("data")
     }
 
     private fun personaSourceWorkerId(route: RabiRouteInfo): String =
@@ -1591,14 +1717,17 @@ class MainActivity : Activity() {
         getSharedPreferences("rabi_persona_avatars", MODE_PRIVATE).getString("version:${route.agentRoleId}", "").orEmpty()
             .ifBlank { route.avatarVersion }
 
-    private fun readPersonaAvatar(relay: RabiLinkRelayConfig, workerId: String, role: String, version: String): ByteArray {
-        val worker = synchronized(avatarDirectoryLock) {
+    private fun resolvePersonaComputer(relay: RabiLinkRelayConfig, workerId: String): RabiLinkPc =
+        synchronized(avatarDirectoryLock) {
             val now = android.os.SystemClock.elapsedRealtime()
             val current = avatarDirectory?.takeIf { it.relay == relay && now - it.loadedAt < 30_000L }
                 ?: AvatarDirectory(relay, now, sdk.getMobileState(relay.baseUrl, relay.token).workers).also { avatarDirectory = it }
-            current.workers.firstOrNull { it.id == workerId || it.guid == workerId }
-                ?: error("Avatar PC is not in the authenticated connection directory")
+            current.workers.singleOrNull { it.id == workerId || it.guid == workerId }
+                ?: error("找不到角色所在的电脑，请检查该电脑的 RabiLink 连接。")
         }
+
+    private fun readPersonaAvatar(relay: RabiLinkRelayConfig, workerId: String, role: String, version: String): ByteArray {
+        val worker = resolvePersonaComputer(relay, workerId)
         val path = "/api/roles/${android.net.Uri.encode(role)}/avatar?v=${android.net.Uri.encode(version)}"
         val reply = managerTransport.value.request(relay.baseUrl, relay.token, worker, "GET", path,
             mapOf("accept" to "image/*"), ByteArray(0))
@@ -2134,6 +2263,18 @@ class MainActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == requestPersonaAvatar) {
+            if (resultCode == RESULT_OK) data?.data?.let(::savePersonaAvatar)
+            return
+        }
+        if (requestCode == requestPersonaSettings) {
+            val route = personaHomeRoute ?: return
+            val relay = personaHomeConnection ?: return
+            if (RabiLinkRelaySettings.load(this) != relay) return
+            personaHome?.let { bindPersonaAvatar(route, it.portrait, null, register = false) }
+            refreshHomePrimaryAgent(route, relay, personaSourceWorkerId(route))
+            return
+        }
         if (requestCode == requestAccountAvatar) {
             val editor = accountProfileEditor ?: return
             val uri = data?.data
@@ -2423,7 +2564,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int) = RabiMobileUi.dp(this, value)
     override fun onDestroy() {
         accountProfileEditor?.dismiss()
-        personaSettings?.dismiss()
+        personaHome?.dismiss()
         pcHistory?.close()
         if(managerTransport.isInitialized()) managerTransport.value.close()
         super.onDestroy()

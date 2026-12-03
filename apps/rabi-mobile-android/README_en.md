@@ -12,7 +12,7 @@ This directory is the RabiLink phone companion and bundled glasses frontend proj
 
 ## Persona settings in chat
 
-Tap the avatar or name at the top of a persona chat to open **Persona settings**. Enter one wake word per line under **Voice wake-up**, or edit `persona.md` under **Persona document**. Changes are saved to the PC that owns the persona.
+Tap the avatar or name at the top of a persona chat to open **Persona settings**. The home page shows the persona and its PC, with shortcuts to change the avatar or open the primary Agent settings. Open a section to manage the profile, message connectors, expression and voice, virtual appearance, skills, shortcuts, or automation. If prompted, sign in with the RabiLink management account for that persona. Back returns from a section to settings, then to the original chat.
 
 ## File operations
 
