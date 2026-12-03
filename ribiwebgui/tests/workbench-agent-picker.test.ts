@@ -100,8 +100,8 @@ test("a saved target missing from the catalogue stays visible instead of silentl
   const saved = { kind: "session" as const, provider: "dsh", threadId: "gone", agentName: "旧会话", instanceBinding: { instanceId: "old-pc", agentId: "dsh-9" } };
   const f = fixture(t, { modelValue: saved });
   assert.equal(f.model.missingSelection.value, true);
+  assert.equal(f.model.missingLabel.value, "旧会话 · gone");
   const content = f.descriptor.template!.content;
-  assert.match(content, /modelValue\?\.agentName \|\| modelValue\?\.provider/);
   assert.match(content, /（未在目录中）/);
 });
 

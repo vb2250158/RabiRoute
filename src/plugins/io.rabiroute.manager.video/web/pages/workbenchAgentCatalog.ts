@@ -6,7 +6,7 @@ import { isAgentThreadCapableAdapter } from "@shared/agentAdapterCapabilities";
 import { agentInstanceDisplayName, normalizeAgentInstanceBinding, type AgentInstance, type AgentInstanceBinding } from "@shared/agentInstance";
 import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor } from "../../../../../ribiwebgui/src/agentSessionHistory";
 import { readAgentInstanceDirectory, type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
-import { readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 
 const detectionError = "暂时无法检测本机 Agent。";
@@ -53,7 +53,8 @@ export const workbenchCliProviders = ref<LocalCliProvider[]>([]);
 export const workbenchAgentCatalog = ref<WorkbenchAgentCatalog>({ entries: [], diagnostics: [], error: "" });
 export const workbenchAgentLoading = ref(false);
 let workbenchAgentPending: Promise<void> | undefined;
-let catalogLoaded = false;
+const catalogFreshMs = 30_000;
+let catalogReadAt: number | undefined;
 
 function cliEntry(provider: LocalCliProvider): WorkbenchAgentEntry {
   const unavailable = !provider.installed ? "（未安装）" : !provider.ready ? "（需检查）" : "";
@@ -119,21 +120,47 @@ export function workbenchAgentGroups(entries: readonly WorkbenchAgentEntry[]): {
 /** One read per source; a CLI failure never removes the connected sessions of another computer. */
 export async function loadWorkbenchAgentCatalog(refresh = false, readLatest = false): Promise<void> {
   if (workbenchAgentPending) return workbenchAgentPending;
-  if (catalogLoaded && !refresh && !readLatest) return;
+  if (!refresh && !readLatest && catalogReadAt !== undefined && Date.now() - catalogReadAt < catalogFreshMs) return;
   workbenchAgentLoading.value = true;
+  let directoryEntries = workbenchAgentCatalog.value.entries.filter(entry => entry.kind === "session");
+  const receivedEntries = new Map<string, WorkbenchAgentEntry>();
+  const publish = () => {
+    workbenchAgentCatalog.value = {
+      ...workbenchAgentCatalog.value,
+      entries: [...workbenchCliProviders.value.map(cliEntry), ...directoryEntries],
+    };
+  };
+  const cachedCli = catalogReadAt === undefined && cachedLocalCliProviders();
+  if (cachedCli) {
+    workbenchCliProviders.value = cachedCli;
+    publish();
+  }
   workbenchAgentPending = (async () => {
     const [cli, directory] = await Promise.allSettled([
-      readLocalCliProviders(refresh, readLatest),
-      readAccessDirectory(),
+      readLocalCliProviders(refresh, readLatest).then(providers => {
+        workbenchCliProviders.value = providers;
+        publish();
+      }),
+      readAccessDirectory(instances => {
+        const entries = agentEntriesFromInstances(instances);
+        if (!entries.length) return;
+        for (const entry of entries) receivedEntries.set(entry.key, entry);
+        directoryEntries = [...receivedEntries.values()];
+        publish();
+      }).then(result => {
+        directoryEntries = agentEntriesFromInstances(result.instances);
+        publish();
+        return result;
+      }),
     ]);
-    const providers = cli.status === "fulfilled" ? cli.value : [];
-    const instances = directory.status === "fulfilled" ? directory.value.instances : [];
+    if (cli.status === "rejected") workbenchCliProviders.value = [];
+    if (directory.status === "rejected") directoryEntries = [];
     const diagnostics = directory.status === "fulfilled" ? directory.value.diagnostics : [];
-    const entries = [...providers.map(cliEntry), ...agentEntriesFromInstances(instances)];
-    const error = [cli.status === "rejected" ? detectionError : "", directory.status === "rejected" ? directoryError : ""].filter(Boolean).join(" ");
-    workbenchCliProviders.value = providers;
-    workbenchAgentCatalog.value = { entries, diagnostics, error };
-    catalogLoaded = cli.status === "fulfilled" || directory.status === "fulfilled";
+    const directoryUnavailable = directory.status === "rejected" || diagnostics.some(item => item.source === "local-instances" || item.source.startsWith("peer-"));
+    const error = [cli.status === "rejected" ? detectionError : "", directoryUnavailable ? directoryError : ""].filter(Boolean).join(" ");
+    publish();
+    workbenchAgentCatalog.value = { ...workbenchAgentCatalog.value, diagnostics, error };
+    catalogReadAt = Date.now();
   })().finally(() => {
     workbenchAgentPending = undefined;
     workbenchAgentLoading.value = false;
@@ -142,12 +169,13 @@ export async function loadWorkbenchAgentCatalog(refresh = false, readLatest = fa
 }
 
 /** Connected hosts publish their sessions behind the same WebGUI access token the rest of the catalogue uses. */
-async function readAccessDirectory() {
-  const access = await fetch("/api/webgui-access", { cache: "no-store" });
+async function readAccessDirectory(onInstances: (instances: AgentInstance[]) => void) {
+  const signal = AbortSignal.timeout(10_000);
+  const access = await fetch("/api/webgui-access", { cache: "no-store", signal });
   const body = await access.json();
   if (!access.ok) throw new Error(body?.message || directoryError);
   const headers: Record<string, string> = typeof body?.data?.token === "string" ? { "x-rabiroute-webgui-token": body.data.token } : {};
-  return readAgentInstanceDirectory(fetch, headers);
+  return readAgentInstanceDirectory(fetch, headers, signal, onInstances);
 }
 
 export function workbenchAgentEntry(entries: readonly WorkbenchAgentEntry[], key: string): WorkbenchAgentEntry | undefined {
@@ -156,7 +184,7 @@ export function workbenchAgentEntry(entries: readonly WorkbenchAgentEntry[], key
 
 type ChatService = { id: string; kind: string; provider: string; model: string; name: string; configured?: boolean };
 export async function readWorkbenchChatModels(signal: AbortSignal): Promise<WorkbenchAgentEntry[]> {
-  const response = await fetch("/api/model-services/api-models", { signal });
+  const response = await fetch("/api/model-services/api-models", { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
   const body = await response.json();
   if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) throw Error("无法读取已登记的 API 模型。");
   return (body.data.services as ChatService[])

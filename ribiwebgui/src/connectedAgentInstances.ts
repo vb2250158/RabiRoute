@@ -11,6 +11,7 @@ export type AgentDirectoryDiagnostic = Readonly<{
 }>;
 export type AgentInstanceDirectory = Readonly<{ instances: AgentInstance[]; diagnostics: AgentDirectoryDiagnostic[] }>;
 type DirectoryTarget = Readonly<{ provider: string; ownerDeviceId?: string }>;
+type InstanceBatch = (instances: AgentInstance[]) => void;
 
 export function agentDirectoryFailure(source: AgentDirectoryDiagnostic["source"], error: unknown, ownerDeviceId?: string): AgentDirectoryDiagnostic {
   return { source, ...(ownerDeviceId ? { ownerDeviceId } : {}), message: error instanceof Error ? error.message : String(error) };
@@ -41,7 +42,7 @@ function directoryReader(request: typeof fetch, headers: Record<string, string>,
 }
 
 /** A failed PC remains local to that catalog; other connected hosts stay selectable. */
-export async function readConnectedAgentInstances(request: typeof fetch, headers: Record<string, string>, signal?: AbortSignal): Promise<AgentInstanceDirectory> {
+export async function readConnectedAgentInstances(request: typeof fetch, headers: Record<string, string>, signal?: AbortSignal, onInstances?: InstanceBatch): Promise<AgentInstanceDirectory> {
   const read = directoryReader(request, headers, signal);
   const directory = await Promise.allSettled([read("/meta"), read("/api/rabilink/peer/list")]);
   const diagnostics: AgentDirectoryDiagnostic[] = directory.flatMap(result => result.status === "rejected" ? [agentDirectoryFailure("peer-directory", result.reason)] : []);
@@ -58,31 +59,37 @@ export async function readConnectedAgentInstances(request: typeof fetch, headers
     ];
     if (instances.status !== "fulfilled") return { instances: [], diagnostics };
     const manifests: AgentAdapterManifest[] = adapters.status === "fulfilled" ? adapters.value.data?.adapters || [] : [];
-    return { instances: ((instances.value.instances || []) as AgentInstance[]).filter(instance => instance.local).map(instance => {
+    const rows = ((instances.value.instances || []) as AgentInstance[]).filter(instance => instance.local).map(instance => {
       const aliases = manifests.filter(adapter => adapter.capabilities.managedTasks?.agentThreads && adapter.type !== "deviceAgent"
         && !instance.agents.some(agent => (agent.provider === "codex-desktop" ? "codex" : agent.provider) === adapter.type))
         .map(adapter => ({ agentId: `local:${adapter.type}`, name: adapter.label, provider: adapter.type, enabled: true }));
       return { ...instance, agents: [...instance.agents, ...aliases], local: false, ownerDeviceId: peer.id, name: peer.name || instance.name || peer.id };
-    }), diagnostics };
+    });
+    onInstances?.(rows);
+    return { instances: rows, diagnostics };
   }));
   return { instances: results.flatMap(result => result.status === "fulfilled" ? result.value.instances : []),
     diagnostics: [...diagnostics, ...results.flatMap((result, index) => result.status === "fulfilled" ? result.value.diagnostics : [agentDirectoryFailure("peer-instances", result.reason, targets[index].id)])] };
 }
 
 /** Read-only discovery preserves each successful source when another source fails. */
-export async function readAgentInstanceDirectory(request: typeof fetch, headers: Record<string, string>, signal?: AbortSignal): Promise<AgentInstanceDirectory> {
+export async function readAgentInstanceDirectory(request: typeof fetch, headers: Record<string, string>, signal?: AbortSignal, onInstances?: InstanceBatch): Promise<AgentInstanceDirectory> {
   const read = directoryReader(request, headers, signal);
+  const publish = (instances: AgentInstance[]) => {
+    onInstances?.(instances);
+    return instances;
+  };
   const results = await Promise.allSettled([
     read("/api/lan-agent/instances").then(body => {
       if (body.code !== 0) throw new Error(body.message || "读取电脑 Agent 实例失败");
-      return (body.instances || []) as AgentInstance[];
+      return publish((body.instances || []) as AgentInstance[]);
     }),
     read("/api/device-agents").then(body => {
       if (body.code !== 0) throw new Error(body.message || "设备 Agent 未配置：请在设备设置中绑定角色和所属电脑后刷新。");
       const instance = deviceAgentInstanceFromCatalog(body.data);
-      return instance ? [instance] : [];
+      return publish(instance ? [instance] : []);
     }),
-    readConnectedAgentInstances(request, headers, signal)
+    readConnectedAgentInstances(request, headers, signal, onInstances)
   ]);
   const [local, device, peers] = results;
   return {

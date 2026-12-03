@@ -88,32 +88,43 @@ const activeEdge=computed(()=>value.value?.graph.edges.find(edge=>edge.id===sele
 const BINDING_FIELD = /^(agentBindingKey|target\.|source\.|independentFromNodeId|briefRef\.)/;
 const selectableCapabilities = computed(() => Object.fromEntries(Object.entries(definition.value?.capabilities ?? {}).filter(([kind]) => kind !== "asset" && kind !== "generate")));
 type TextModelOption = { key: string; label: string; selection: WorkbenchAgentSelection };
-const languageServices = ref<TextModelOption[]>([]);
-const serviceError = ref("");
+const apiLanguageServices = ref<TextModelOption[]>([]);
+const cliLanguageServices = ref<TextModelOption[]>([]);
+const languageServices = computed(() => [...apiLanguageServices.value, ...cliLanguageServices.value]);
+const apiServiceError = ref("");
+const cliServiceError = ref("");
+const serviceError = computed(() => [apiServiceError.value, cliServiceError.value].filter(Boolean).join(" "));
 const selectedTextModel = computed(() => {
   const config = activeNode.value?.config;
   if (config?.cli) return `cli:${config.cli.provider}:${config.cli.model ?? ""}`;
   return config?.apiModelId ? `api:${config.apiModelId}` : undefined;
 });
-watch(() => activeNode.value?.config.textOutput === true, async (enabled, _, cleanup) => {
+watch(() => activeNode.value?.config.textOutput === true, (enabled, _, cleanup) => {
   if (!enabled) return;
   const controller = new AbortController();
   cleanup(() => controller.abort());
-  const [api, cli] = await Promise.allSettled([readWorkbenchChatModels(controller.signal), readLocalCliProviders()]);
-  if (controller.signal.aborted) return;
-  const options: TextModelOption[] = [];
-  if (api.status === "fulfilled") for (const row of api.value) {
-    options.push({key: `api:${row.provider}`, label: `API · ${row.label}`, selection: {kind: "model-service", id: row.provider}});
-  }
-  if (cli.status === "fulfilled") for (const provider of cli.value) {
-    if (!provider.ready || !["codex", "workbuddy"].includes(provider.id)) continue;
-    for (const model of [{id: "", label: "默认模型"}, ...provider.models]) {
-      options.push({key: `cli:${provider.id}:${model.id}`, label: `${provider.label} · ${model.label}`,
-        selection: {kind: "cli", provider: provider.id, ...(model.id ? {model: model.id} : {})}});
-    }
-  }
-  languageServices.value = options;
-  serviceError.value = [api.status === "rejected" && "无法读取 API 模型。", cli.status === "rejected" && "无法读取本机 CLI。"].filter(Boolean).join(" ");
+  void readWorkbenchChatModels(controller.signal).then(rows => {
+    if (controller.signal.aborted) return;
+    apiLanguageServices.value = rows.map(row => ({key: `api:${row.provider}`, label: `API · ${row.label}`, selection: {kind: "model-service", id: row.provider}}));
+    apiServiceError.value = "";
+  }, () => {
+    if (controller.signal.aborted) return;
+    apiLanguageServices.value = [];
+    apiServiceError.value = "无法读取 API 模型。";
+  });
+  void readLocalCliProviders().then(providers => {
+    if (controller.signal.aborted) return;
+    cliLanguageServices.value = providers.filter(provider => provider.ready && ["codex", "workbuddy"].includes(provider.id))
+      .flatMap(provider => [{id: "", label: "默认模型"}, ...provider.models].map(model => ({
+        key: `cli:${provider.id}:${model.id}`, label: `${provider.label} · ${model.label}`,
+        selection: {kind: "cli", provider: provider.id, ...(model.id ? {model: model.id} : {})},
+      })));
+    cliServiceError.value = "";
+  }, () => {
+    if (controller.signal.aborted) return;
+    cliLanguageServices.value = [];
+    cliServiceError.value = "无法读取本机 CLI。";
+  });
 }, { immediate: true });
 function chooseLanguageService(key: string) {
   const selection = languageServices.value.find(row => row.key === key)?.selection;

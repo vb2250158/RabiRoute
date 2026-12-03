@@ -107,7 +107,7 @@ function chooseSession(id: string) {
 <template>
   <div class="agent-picker">
     <label>{{ allowChatModels ? '模型或 Agent' : 'Agent' }}
-      <select :value="entryKey" :disabled="workbenchAgentLoading" @change="chooseEntry(($event.target as HTMLSelectElement).value)">
+      <select :value="entryKey" :disabled="workbenchAgentLoading && !entries.some(entry => !entry.disabled)" @change="chooseEntry(($event.target as HTMLSelectElement).value)">
         <option value="">{{ bound ? '沿用已绑定会话' : allowChatModels ? '选择模型或 Agent' : '选择 Agent' }}</option>
         <optgroup v-for="group in groups" :key="group.group" :label="group.label">
           <option v-for="entry in group.entries" :key="entry.key" :value="entry.key" :disabled="entry.disabled">
@@ -130,10 +130,12 @@ function chooseSession(id: string) {
         <option v-for="row in sessions" :key="row.id" :value="row.id">{{ row.name }}<template v-if="row.workspace"> · {{ row.workspace }}</template></option>
       </select>
     </label>
+    <p v-if="workbenchAgentLoading" class="hint" role="status">正在读取 Agent 选项…</p>
     <p v-if="sessionsError" class="hint error">{{ sessionsError }}</p>
     <p v-else-if="allowChatModels && chatModelError" class="hint error">{{ chatModelError }}</p>
     <p v-else-if="workbenchAgentCatalog.error" class="hint">{{ workbenchAgentCatalog.error }}</p>
     <p v-else-if="selected?.kind === 'session' && boundSession" class="hint ok">{{ boundSession.deviceName || '本机' }} · {{ selected.label }} · 已绑定会话</p>
+    <button v-if="!workbenchAgentLoading && workbenchAgentCatalog.error" class="manage" type="button" @click="loadWorkbenchAgentCatalog(false, true)">重试读取 Agent</button>
     <button v-if="!workbenchAgentLoading && (allowChatModels || !groups.length || selected?.disabled)" class="manage" type="button" @click="emit('settings')">打开模型服务</button>
   </div>
 </template>

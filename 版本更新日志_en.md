@@ -16,6 +16,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Workbench io.rabiroute.manager.video 0.2.84 combines the video node's prompt guidance into one sentence in the input area.
 
+- Workbench io.rabiroute.manager.video 0.2.85 starts loading Agent options when the canvas opens. Local CLIs, connected Agents, remote computers, and text models become usable as their results arrive.
+
 - Core Manager io.rabiroute.manager.core 0.1.71 shows the actual pixel dimensions of the current desktop video or screenshot in the toolbar.
 
 - Core Manager io.rabiroute.manager.core 0.1.70 sends short browser clicks as complete actions and preserves queued clicks in order. Dragging and holding still send distinct press, move and release events.

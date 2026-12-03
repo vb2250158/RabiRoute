@@ -1249,6 +1249,7 @@ async function openProject(id: string, route?: CanvasRoute) {
   cancelPort();
   pendingInput.value = undefined;
   workspaceGraph.value = savedCanvas;
+  if (savedCanvas?.graph.nodes.some(node => node.kind === "agent")) void loadWorkbenchAgentCatalog();
   mediaCanvasId.value = canvasId;
   focusedRunId.value = route?.runId || "";
   initialRunNodeIds.value = undefined;

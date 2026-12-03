@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   agentEntriesFromInstances, agentSelectionFromConfig, applyAgentSelection, loadWorkbenchAgentCatalog, readWorkbenchChatModels, selectedEntryKey,
-  workbenchAgentCatalog, workbenchAgentGroups, type WorkbenchAgentEntry,
+  workbenchAgentCatalog, workbenchAgentGroups, workbenchAgentLoading, type WorkbenchAgentEntry,
 } from "./workbenchAgentCatalog";
 import type { AgentInstance } from "@shared/agentInstance";
 
@@ -119,6 +119,45 @@ test("a CLI row declares its own install and readiness while the catalogue keeps
   assert.ok(requests.some(url => url.startsWith("/api/webgui-access")));
   assert.ok(requests.some(url => url.startsWith("/api/lan-agent/instances")));
   assert.deepEqual(workbenchAgentGroups(catalog.entries).map(group => group.group), ["cli", "local", "remote"]);
+});
+
+test("local and fast peer targets appear while slow peer and CLI reads are pending", async t => {
+  const cli = Promise.withResolvers<Response>();
+  const slowPeer = Promise.withResolvers<Response>();
+  const requests: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    requests.push(url);
+    if (url.startsWith("/api/video/v2/cli")) return cli.promise;
+    if (url === "/api/webgui-access") return Response.json({ data: {} });
+    if (url === "/api/lan-agent/instances") return Response.json({ code: 0, instances: [localInstance] });
+    if (url === "/meta" || url === "/api/device-agents") return Response.json({ code: 0 });
+    if (url === "/api/rabilink/peer/list") return Response.json({ peers: ["slow", "fast"].map(id => ({ id, online: true, deviceKind: "pc" })) });
+    if (url.endsWith("/api/agent-adapters/catalog")) return Response.json({ data: { adapters: [] } });
+    if (url.includes("/http/slow/")) return slowPeer.promise;
+    if (url.includes("/http/fast/")) return Response.json({ instances: [localInstance] });
+    throw Error(`unexpected request ${url}`);
+  });
+  const refresh = loadWorkbenchAgentCatalog(true);
+  const reopen = loadWorkbenchAgentCatalog();
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(workbenchAgentLoading.value, true);
+    assert.deepEqual(workbenchAgentCatalog.value.entries.filter(entry => entry.kind === "session").map(entry => entry.key), [
+      "session:local:instance-local:codex:work", "session:fast:instance-local:codex:work",
+    ]);
+    cli.resolve(Response.json({ providers: [{ id: "codex", label: "Codex CLI", installed: true, ready: true, models: [] }] }));
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(workbenchAgentLoading.value, true);
+    assert.equal(workbenchAgentCatalog.value.entries[0].key, "cli:codex");
+  } finally {
+    cli.resolve(Response.json({ providers: [] }));
+    slowPeer.resolve(Response.json({ message: "offline" }, { status: 502 }));
+    await Promise.all([refresh, reopen]);
+  }
+  assert.equal(workbenchAgentLoading.value, false);
+  assert.equal(requests.filter(url => url.startsWith("/api/video/v2/cli")).length, 1);
+  assert.equal(workbenchAgentCatalog.value.diagnostics.find(row => row.ownerDeviceId === "slow")?.source, "peer-instances");
+  assert.ok(workbenchAgentCatalog.value.entries.some(entry => entry.binding?.ownerDeviceId === "fast"));
 });
 
 test("a saved node maps back to its catalogue row and keeps an unknown target visible", () => {
