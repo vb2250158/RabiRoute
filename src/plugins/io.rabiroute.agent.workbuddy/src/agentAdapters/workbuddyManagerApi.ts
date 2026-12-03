@@ -14,8 +14,6 @@ import { workbuddyCredentialStatus, discoverWorkbuddyOwners } from "../workbuddy
 import {
   listWorkbuddySessionDescriptors,
   listWorkbuddyTasks,
-  listWorkbuddyWorkspaces,
-  normalizeWorkbuddyWorkspace,
   readWorkbuddyTaskRows,
   workbuddyProjectId,
   workbuddySessionsDir
@@ -44,7 +42,8 @@ export async function scanWorkbuddyAgentAdapter(
   const databasePath = ctx.workbuddyDatabasePath;
 
   let descriptors: ReturnType<typeof listWorkbuddySessionDescriptors> = [];
-  let rows: ReturnType<typeof readWorkbuddyTaskRows> = [];
+  let rows: ReturnType<typeof readWorkbuddyTaskRows> | undefined;
+  let tasks: ReturnType<typeof listWorkbuddyTasks> | undefined;
   const warnings: string[] = [];
   try {
     descriptors = await discoverWorkbuddyOwners(listWorkbuddySessionDescriptors({ sessionsDir }));
@@ -53,16 +52,16 @@ export async function scanWorkbuddyAgentAdapter(
   }
   try {
     rows = readWorkbuddyTaskRows(databasePath);
+    tasks = listWorkbuddyTasks({ databasePath, descriptors, includeArchived: false, query, workspace, limit: limit + 1, offset });
   } catch (error) {
     warnings.push(`读取 WorkBuddy 任务库失败：${error instanceof Error ? error.message : String(error)}`);
   }
-  if (rows.length === 0) {
+  if (tasks && rows?.length === 0 && !query && !workspace && !offset) {
     warnings.push("未发现 WorkBuddy 任务；请确认 WorkBuddy 桌面已启动并至少有过一次对话。");
   }
 
-  const tasks = listWorkbuddyTasks({ databasePath, descriptors, includeArchived: false, query, workspace, limit: limit + 1, offset });
-  const hasMore = tasks.length > limit;
-  const page = tasks.slice(0, limit);
+  const hasMore = (tasks?.length ?? 0) > limit;
+  const page = tasks?.slice(0, limit) ?? [];
   const sessions: AgentScanSession[] = page.map(task => ({
     id: task.id,
     name: task.name,
@@ -105,14 +104,14 @@ export async function scanWorkbuddyAgentAdapter(
     );
   }
   const deliverableCount = descriptors.filter(descriptor => descriptor.deliverable).length;
-  if (deliverableCount === 0 && rows.length > 0) {
+  if (deliverableCount === 0 && rows?.length) {
     warnings.push("当前没有可投递的 WorkBuddy 会话进程；请在 WorkBuddy 中打开目标任务后再投递。");
   }
   warnings.push(
     "WorkBuddy 通过原任务 owner 执行投递，可按完整任务 ID 直接调用。Windows 自动探测依赖系统允许读取该 owner 的进程信息；能力仍为实验性。"
   );
 
-  const workspaces = listWorkbuddyWorkspaces(databasePath);
+  const workspaces = [...new Set((rows ?? []).filter(row => !row.deletedAt && row.cwd).map(row => row.cwd))];
   const projects: AgentScanProject[] = workspaces.map(cwd => ({
     label: workbuddyProjectId(cwd) || cwd,
     path: cwd,
@@ -127,7 +126,7 @@ export async function scanWorkbuddyAgentAdapter(
         maturity: manifest.maturity,
         transport: { ...manifest.transport },
         ...(manifest.host ? { host: { ...manifest.host } } : {}),
-        installed: rows.length > 0 || descriptors.length > 0,
+        installed: Boolean(rows?.length) || descriptors.length > 0,
         auth: {
           required: true,
           // Only ever claim "configured" — never imply a live login check that

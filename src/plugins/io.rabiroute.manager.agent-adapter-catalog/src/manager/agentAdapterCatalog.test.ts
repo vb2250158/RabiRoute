@@ -10,6 +10,35 @@ import {
   AgentAdapterCatalogService
 } from "./agentAdapterCatalog.js";
 
+test("aggregate scan fits a single-slot pool and continues after a provider fails", async () => {
+  let active = false;
+  const called: string[] = [];
+  const providers = ["dsh", "astrbot", "workbuddy"].map(type => ({
+    type,
+    manifest: { type },
+    async invoke() {
+      assert.equal(active, false, "aggregate scans must not compete for their own worker slot");
+      active = true;
+      called.push(type);
+      try {
+        await new Promise<void>(resolve => setImmediate(resolve));
+        if (type === "astrbot") throw new Error("fixture owner failed");
+        return { agents: { [type]: { type, installed: true } }, cwdOptions: [] };
+      } finally {
+        active = false;
+      }
+    }
+  })) as unknown as ReturnType<NonNullable<AgentAdapterCatalogServiceOptions["getProviders"]>>;
+  const service = new AgentAdapterCatalogService({ rootDir: ".", getRuntimes: () => [], getProviders: () => providers });
+  const result = await service.scanAll();
+  assert.deepEqual(called, ["dsh", "astrbot", "workbuddy"]);
+  assert.deepEqual(result.agents, {
+    dsh: { type: "dsh", installed: true },
+    astrbot: { type: "astrbot", installed: false, warnings: ["fixture owner failed"] },
+    workbuddy: { type: "workbuddy", installed: true }
+  });
+});
+
 test("catalog stop cancels and joins only the queries it started, retaining shared provider availability", async () => {
   let entered!: () => void;
   const started = new Promise<void>(resolve => { entered = resolve; });

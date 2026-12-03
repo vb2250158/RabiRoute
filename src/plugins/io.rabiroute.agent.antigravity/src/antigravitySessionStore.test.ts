@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { DatabaseSync } from "node:sqlite";
+import { scanAntigravityAgentAdapter } from "./agentAdapters/antigravityManagerApi.js";
 import {
   antigravitySummariesDatabasePath,
   listAntigravitySessions,
@@ -68,6 +69,18 @@ test("the index path follows the per-user data directory", () => {
     antigravitySummariesDatabasePath({ ANTIGRAVITY_DATA_HOME: "D:\\agy" }),
     path.join("D:\\agy", "conversation_summaries.db")
   );
+});
+
+test("Antigravity filters without matches do not report an empty account", t => {
+  const { root, databasePath } = makeDatabase([
+    { conversation_id: "conv-a", title: "An existing task", last_user_input_step_index: 2 }
+  ]);
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const context = { antigravityDatabasePath: databasePath, antigravityHostRunning: () => true, antigravityCliPath: "agy" };
+  const { agents: { antigravity } } = scanAntigravityAgentAdapter(context, { antigravityQuery: "no match" });
+  assert.equal(scanAntigravityAgentAdapter(context).agents.antigravity.sessions?.length, 1);
+  assert.deepEqual(antigravity.sessions, []);
+  assert.ok(antigravity.warnings?.every(warning => !warning.includes("未发现 Antigravity 会话")));
 });
 
 test("conversations are read with their title, workspace and recency", () => {

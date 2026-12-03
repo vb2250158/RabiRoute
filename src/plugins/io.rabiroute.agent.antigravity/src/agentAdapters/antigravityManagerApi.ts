@@ -97,7 +97,7 @@ export function scanAntigravityAgentAdapter(
     );
   }
 
-  if (indexReadable && total === 0) {
+  if (indexReadable && total === 0 && !query && !workspace) {
     warnings.push("未发现 Antigravity 会话；请确认 Antigravity 桌面已启动并至少有过一次对话。");
   }
   if (!hostRunning) {

@@ -174,6 +174,9 @@ export async function scanAstrbotViaDashboardApi(baseUrl: string, _username: str
       }
     }
   }
+  if (!sessions.length && !warnings.length) {
+    warnings.push("AstrBot WebChat 会话目录为空；可以在 AstrBot ChatUI 创建对话后重新扫描。");
+  }
   return { authVerified: true, projects, sessions, source: "api", warnings,
     authMessage: `已通过 Dashboard API 读取 ${projects.length} 个项目、${sessions.length} 个会话。` };
 }
@@ -236,7 +239,8 @@ return {agents:{astrbot:{
       sessions: astrbotSessionScan.sessions,
       warnings: [
         ...(astrbotSessionScan.warnings ?? []),
-        ...(astrbotSessionScan.sessions.length === 0 ? ["未读取到 AstrBot WebChat 会话；可以在 AstrBot ChatUI 创建对话后重新扫描。"] : []),
+        ...(unambiguous && astrbotEndpoints.every(endpoint => !endpoint.healthy)
+          ? [`AstrBot Dashboard 未响应：${selectedBinding.url}。请确认服务地址后重新扫描。`] : []),
         "尚未自动执行真实消息注入烟测；同会话连续两次发送需用户确认后再测。",
       ]
     }},cwdOptions:[]};

@@ -61,6 +61,16 @@ function contextFor(fixture: Fixture): AgentManagerApiContext {
   };
 }
 
+test("WorkBuddy reports a broken task database without presenting it as an empty directory", async t => {
+  const fixture = createFixture({ tasks: [] });
+  t.after(() => fs.rmSync(fixture.rootDir, { recursive: true, force: true }));
+  fs.writeFileSync(fixture.databasePath, "invalid SQLite data");
+  const { agents: { workbuddy } } = await scanWorkbuddyAgentAdapter(contextFor(fixture));
+  assert.deepEqual(workbuddy.sessions, []);
+  assert.ok(workbuddy.warnings?.some(warning => warning.includes("读取 WorkBuddy 任务库失败")));
+  assert.ok(workbuddy.warnings?.every(warning => !warning.includes("未发现 WorkBuddy 任务")));
+});
+
 test("WorkBuddy scan lists desktop tasks with names, workspaces and live endpoints", async () => {
   const fixture = createFixture({
     tasks: [

@@ -154,7 +154,7 @@
     {
       "id": "manager:agent-adapter-catalog",
       "package": "io.rabiroute.manager.agent-adapter-catalog",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "enabled": true,
       "config": {},
       "grants": []
@@ -337,7 +337,7 @@
     {
       "id": "agent:astrbot",
       "package": "io.rabiroute.agent.astrbot",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "enabled": true,
       "config": {},
       "grants": []
@@ -353,7 +353,7 @@
     {
       "id": "agent:workbuddy",
       "package": "io.rabiroute.agent.workbuddy",
-      "version": "0.1.20",
+      "version": "0.1.21",
       "enabled": true,
       "config": {},
       "grants": []
@@ -361,7 +361,7 @@
     {
       "id": "agent:antigravity",
       "package": "io.rabiroute.agent.antigravity",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "enabled": true,
       "config": {},
       "grants": []

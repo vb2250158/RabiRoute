@@ -110,8 +110,24 @@ export class AgentAdapterCatalogService {
 
   scanAll(options: AgentScanOptions = {}, signal?: AbortSignal): Promise<Record<string, unknown>> {
     this.assertAccepting();
-    return this.track(this.runControlled(controller => scanAgentAdapters({ rootDir:this.rootDir,
-      runtimes:this.runtimeSnapshots(),providers:this.getProviders(),scanSignal:controller.signal },options),signal).then(result=>this.consumePerformanceOperations(result)));
+    return this.track(this.runControlled(controller => {
+      // Providers share the host scan pool. Submit one at a time so an aggregate
+      // request cannot exhaust the pool's admission queue with its own work.
+      let previous: Promise<unknown> = Promise.resolve();
+      const providers = this.getProviders().map((provider): AgentManagerProvider => ({
+        ...provider,
+        invoke<T>(operation: string, payload: unknown, invocation?: Parameters<AgentManagerProvider["invoke"]>[2]): Promise<T> {
+          const scan = previous.then(() => {
+            controller.signal.throwIfAborted();
+            return provider.invoke<T>(operation, payload, invocation);
+          });
+          previous = scan.catch(() => undefined);
+          return scan;
+        }
+      }));
+      return scanAgentAdapters({ rootDir: this.rootDir, runtimes: this.runtimeSnapshots(), providers,
+        scanSignal: controller.signal }, options);
+    }, signal).then(result => this.consumePerformanceOperations(result)));
   }
 
   scanDsh(options: AgentScanOptions = {}, signal?: AbortSignal): Promise<Record<string, unknown>> { return this.scanOne("dsh",options,signal); }

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+ Agent catalog io.rabiroute.manager.agent-adapter-catalog 0.1.7 submits full scans one adapter at a time to avoid misreporting running Agents as uninstalled. AstrBot io.rabiroute.agent.astrbot 0.1.9 suggests creating a session after confirming an empty WebChat catalog. WorkBuddy io.rabiroute.agent.workbuddy 0.1.21 reports task database read failures. Antigravity io.rabiroute.agent.antigravity 0.1.10 preserves connection status when a keyword or workspace filter has no matches.
+
 - Codex plugin io.rabiroute.agent.codex 0.1.33 fixes a permission error when confirming a Desktop connection repair through the computer's own LAN address.
 
 - DSH plugin io.rabiroute.agent.dsh 0.1.20 rechecks the discovered local service once after a failed probe and reports the address that failed to respond. It suggests creating a session only after reading an empty catalog.

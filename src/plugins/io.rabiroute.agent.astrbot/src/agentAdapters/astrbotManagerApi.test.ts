@@ -1,6 +1,31 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { scanAstrbotViaDashboardApi } from "./astrbotManagerApi.js";
+import { scanAstrbotAgentAdapter, scanAstrbotViaDashboardApi } from "./astrbotManagerApi.js";
+
+test("AstrBot does not suggest creating sessions when the selected dashboard is offline", async t => {
+  t.mock.method(globalThis, "fetch", async () => { throw new Error("Offline scan must not attempt login"); });
+  const { agents: { astrbot } } = await scanAstrbotAgentAdapter({
+    rootDir: process.cwd(),
+    runtimes: [{ definition: { astrbotUrl: "http://fixture.invalid", astrbotPassword: "fixture" } }],
+    checkHttpEndpoint: async () => false
+  });
+  assert.deepEqual(astrbot.sessions, []);
+  assert.ok(astrbot.warnings?.every(warning => !warning.includes("创建对话")));
+  assert.equal(astrbot.auth?.loggedIn, false);
+});
+
+test("AstrBot only suggests creating a conversation after reading an empty directory", async t => {
+  let sessionsStatus = 200;
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request) =>
+    String(input).includes("/api/chat/sessions") && sessionsStatus === 404 ? new Response(null, { status: 404 })
+      : Response.json({ status: "ok", data: [] }));
+  const scan = () => scanAstrbotViaDashboardApi("http://fixture.invalid", "user", "fixture-token");
+  assert.ok((await scan()).warnings?.some(warning => warning.includes("会话目录为空")));
+  sessionsStatus = 404;
+  const unavailable = await scan();
+  assert.ok(unavailable.warnings?.some(warning => warning.includes("sessions API is unavailable")));
+  assert.ok(unavailable.warnings?.every(warning => !warning.includes("会话目录为空")));
+});
 
 test("AstrBot isolates malformed project and session rows while retaining native IDs and project relations", async t => {
   const projects = [{ project_id: "pa", title: "Workspace A" }, null, { project_id: "pb", title: "Workspace B" }, { project_id: "private-bad", title: { secret: "must-not-echo" } }];
