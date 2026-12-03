@@ -131,6 +131,7 @@ type ActionBranch = { required: string[]; properties: Record<string, ApiSchema>;
 export type DeviceComputerPort = Readonly<{
   operation: ApiOperationDefinition;
   list(): Promise<{ computers: Record<string, unknown>[]; sourceErrors: readonly unknown[] }>;
+  phoneModel?(deviceId: string): string | undefined;
   invoke(input: ApiOperationInput, target: ComputerTarget): Promise<ApiOperationResult>;
   observationLabel?(request: ApiOperationInput["request"]): Promise<string | undefined>;
   androidDisplays?: {

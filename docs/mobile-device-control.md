@@ -216,7 +216,7 @@ Android 15 起，系统确认手柄绑定到某块独立屏后，设备目录才
 
 在设备控制的手机列表找到 ADB 桥接设备，打开「ADB 调试」。选择 APK 可以安装或更新应用，成功后会核对手机上的版本。已安装应用可以搜索、启动和读取 Logcat，包括运行中的应用进程及匹配包名的近期 Java 崩溃。ADB 指令由已连接手机的主机执行，网页可从同一授权连接远程使用。
 
-在桥接主机的运行数据目录创建 `data/android-adb-bridges.json`。JSON 数组中每项填写唯一 `id`、显示 `name`、已授权设备的 ADB `serial` 及 `adb` 可执行文件绝对路径。填写 Android SDK Build Tools 的 `aapt` 绝对路径后可安装单个 APK。手机也使用 RabiLink 时，可填写设备目录里该手机的 `phoneDeviceId`，把 ADB 调试入口放在同一台手机的详情中。采用新的配置时重新加载路由配置插件。
+在桥接主机的运行数据目录创建 `data/android-adb-bridges.json`。JSON 数组中每项填写唯一 `id`、显示 `name`、已授权设备的 ADB `serial` 及 `adb` 可执行文件绝对路径。填写 Android SDK Build Tools 的 `aapt` 绝对路径后可安装单个 APK。手机也使用 RabiLink 时，可填写设备目录里该手机的 `phoneDeviceId`，把 ADB 调试入口放在同一台手机的详情中。可将手机系统提供的商品型号写入 `phoneModel`，作为已绑定手机的默认名称。用户设置的别名优先显示。采用新的配置时重新加载路由配置插件。
 
 Agent 从设备目录保留原 `target`，调用 `adb.install.begin`、`adb.install.chunk` 和 `adb.install.commit`。桥接端的单包上限为 512 MiB。通过 `adb.status` 读取分片大小，默认每片最多 128 KiB 原始字节。通过 Relay API 发起时，在请求的 JSON 正文中提交 Base64 分片。用同一个 `requestId` 查询 `adb.install.status` 后继续上传或读取安装结果。上传未提交时可以调用 `adb.install.cancel`。安装回执保留 30 分钟。
 

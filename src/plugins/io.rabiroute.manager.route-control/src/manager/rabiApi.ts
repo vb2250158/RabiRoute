@@ -944,7 +944,7 @@ async function localMessageProcessingCleanup(
 }
 
 /** Owns native Rabi discovery and Route mutations; routing and JSON decoding belong to the registry. */
-export function createRabiApiOwner(ctx: RabiApiContext) {
+export function createRabiApiOwner(ctx: RabiApiContext, phoneModel?: (deviceId: string) => string | undefined) {
   const deviceLabels = new RabiLinkDeviceLabels(path.join(ctx.rootDir || ctx.globalConfig.rootDir || ".", "data", "rabilink-device-labels"));
   const homeConfig = () => {
     const config = ctx.globalConfig.read();
@@ -962,7 +962,11 @@ export function createRabiApiOwner(ctx: RabiApiContext) {
     const relayUrl = relay.url.trim().replace(/\/+$/, "");
     const legacyScope = apiDigest([relayUrl, ["legacy", relay.token]]).slice("sha256:".length);
     const scope = applicationId ? apiDigest([relayUrl, ["app", applicationId]]).slice("sha256:".length) : legacyScope;
-    return { devices, checkedAt, scope, legacyScope };
+    const namedDevices = devices.map(device => {
+      const model = device.deviceKind === "phone" ? phoneModel?.(device.id) : undefined;
+      return model ? { ...device, registeredName: device.name, name: model, deviceModel: model } : device;
+    });
+    return { devices: namedDevices, checkedAt, scope, legacyScope };
   };
   const homeDevices = async (signal?: AbortSignal, optional = false) => {
     const { scope, legacyScope, devices, checkedAt } = await homeDirectory(signal, optional);

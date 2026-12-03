@@ -74,15 +74,24 @@ test("a peer ADB upload retains its original offset, package and receipt across 
   fs.mkdirSync(path.join(root, "data"));
   fs.writeFileSync(path.join(root, "data", "android-adb-bridges.json"), JSON.stringify([
     { id: "test-adb", name: "Android test", serial: "test-serial", adb: process.execPath, aapt: process.execPath,
-      phoneDeviceId: "registered-test-phone", ...physical }
+      phoneDeviceId: "registered-test-phone", phoneModel: "Test Phone Pro", ...physical }
   ]));
   const operation = createLanAgentComputerOperations({ registry: {} as LanAgentRegistry, isManagementRequestAuthorized: () => false })[0]!;
   const original: DeviceComputerPort = { operation, list: async () => ({ computers: [], sourceErrors: [] }),
     invoke: async () => { throw new Error("ADB must not dispatch to a computer."); } };
   const owner = withAndroidAdbBridges(original, root, new AbortController().signal);
   t.after(owner.stop);
-  const upstream = await server(t, (_request, response) => send(response, { code: 0, peers: [] }));
+  const upstream = await server(t, (_request, response) => send(response, { code: 0, ok: true, peers: [
+    { id: "registered-test-phone", deviceKind: "phone", guid: "", name: "DEVICE-CODE", online: true, capabilities: [] }
+  ] }));
   const targetHost = await manager(t, () => config(upstream), undefined, root, owner.port);
+  const home = await fetch(targetHost + "/api/rabi/link-home");
+  assert.equal(home.status, 200, await home.clone().text());
+  const [phone] = (await home.json()).data.devices;
+  assert.equal(phone.id, "registered-test-phone");
+  assert.equal(phone.name, "Test Phone Pro");
+  assert.equal(phone.deviceModel, "Test Phone Pro");
+  assert.equal(phone.registeredName, "DEVICE-CODE");
   const owned = await fetch(targetHost + "/api/device-control/targets?kind=android-display&location=local");
   assert.equal((await owned.json()).data.targets[0].phoneDeviceId, "registered-test-phone");
   const remote = createAndroidDisplayRouting({

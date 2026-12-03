@@ -77,6 +77,7 @@ const deviceSchema = {
   type: "object", required: ["id", "guid", "name", "deviceKind", "online", "capabilities", "rabiPcVersion", "isLocal"], additionalProperties: false,
   properties: { id: { type: "string" }, guid: { type: "string" }, name: { type: "string" }, deviceKind: { type: "string" },
     online: { type: "boolean" }, lastSeenAt: { type: "string" }, capabilities: { type: "array", items: { type: "string" } }, rabiPcVersion: { type: ["string", "null"] }, isLocal: { type: "boolean" },
+    deviceModel: { type: "string", maxLength: 160 }, registeredName: { type: "string", maxLength: 256 },
     labelRevision: { type: "string" }, labels: { type: "object", required: ["alias", "tags"], additionalProperties: false, properties: deviceLabelsSchema } }
 };
 const homeEnvelope = (data: ApiSchema): ApiSchema => ({
@@ -88,7 +89,7 @@ type Invoke = (input: ApiOperationInput, mutation: RouteMutationContract | undef
 /** Single executable declaration source; native owner methods never decode or dispatch HTTP. */
 export function createRabiControlOperations(context: RabiApiContext, managerConfig?: ManagerConfigurationContext,
   deviceComputer?: DeviceComputerPort): readonly ApiOperationDefinition[] {
-  const owner = createRabiApiOwner(context);
+  const owner = createRabiApiOwner(context, deviceComputer?.phoneModel);
   const define = (name: string, method: "GET" | "POST" | "PATCH", pathTemplate: string, path: ApiSchema, body: ApiOperationDefinition["contract"]["request"]["body"], invoke: Invoke,
     options: { mutation?: boolean; effects?: string; recovery?: string; response?: ApiSchema; query?: ApiSchema; preflight?: (input: Omit<ApiOperationInput, "body">) => ApiOperationResult | undefined; lifecycle?: boolean } = {}): ApiOperationDefinition => {
     const operationId = "manager.route-control." + name;
