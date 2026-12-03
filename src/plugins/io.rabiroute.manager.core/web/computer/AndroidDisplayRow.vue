@@ -4,17 +4,25 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
 import { requestDeviceScreenOperation, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
+import AndroidAdbPanel from "./AndroidAdbPanel.vue";
 import RabiPhoneScreenControl from "./RabiPhoneScreenControl.vue";
 
 const props = defineProps<{ entry: AndroidDisplayDirectoryEntry; active?: boolean }>();
 const emit = defineEmits<{ refresh: [] }>();
 const { t } = useI18n();
 const expanded = ref(false);
+const adbExpanded = ref(false);
+const adbMounted = ref(false);
 const busy = ref(false);
 const message = ref("");
 let requestController: AbortController | undefined;
 let openId: string | undefined;
 onBeforeUnmount(() => requestController?.abort());
+
+function toggleAdb() {
+  adbMounted.value = true;
+  adbExpanded.value = !adbExpanded.value;
+}
 
 async function action() {
   if (busy.value || !props.entry.online) return;
@@ -45,18 +53,21 @@ async function action() {
     <div class="display-header">
       <v-icon icon="mdi-android" size="18" />
       <strong>{{ entry.name }}</strong>
-      <v-chip size="x-small" variant="outlined">{{ t('Android 独立屏') }}</v-chip>
+      <v-chip v-if="entry.target.surfaceId || entry.capabilities.includes('display.open')" size="x-small" variant="outlined">{{ t('Android 独立屏') }}</v-chip>
       <v-chip size="x-small" :color="entry.online ? 'success' : 'default'" :variant="entry.online ? 'flat' : 'tonal'">{{ t(entry.online ? '在线' : '离线') }}</v-chip>
       <div class="display-actions">
         <v-btn v-if="entry.target.surfaceId" size="small" variant="text" :aria-expanded="expanded" @click="expanded = !expanded">
           {{ t(expanded ? '收起' : '展开') }}
         </v-btn>
-        <v-btn size="small" variant="tonal" :loading="busy" :disabled="!entry.online" @click="action">
+        <v-btn v-if="entry.capabilities.includes('adb.status')" size="small" variant="tonal" prepend-icon="mdi-android-debug-bridge"
+          :aria-expanded="adbExpanded" @click="toggleAdb">{{ t('ADB 调试') }}</v-btn>
+        <v-btn v-if="entry.target.surfaceId || entry.capabilities.includes('display.open')" size="small" variant="tonal" :loading="busy" :disabled="!entry.online" @click="action">
           {{ t(entry.target.surfaceId ? '关闭独立屏' : '开启独立屏') }}
         </v-btn>
       </div>
     </div>
     <p v-if="message" role="status" class="display-message">{{ t(message) }}</p>
+    <AndroidAdbPanel v-if="adbMounted && entry.capabilities.includes('adb.status')" v-show="active !== false && adbExpanded" :entry="entry" />
     <RabiPhoneScreenControl v-if="active !== false && expanded && entry.target.surfaceId && entry.online" :display="entry.target" />
   </article>
 </template>

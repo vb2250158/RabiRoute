@@ -4,7 +4,7 @@ export const activate = definePlugin({
     async activate(context) {
         const shared = context.services.require("host.manager.route-control@2");
         await shared.prepareModules(hostModules);
-        const runtime = createImplementation(shared).createOwnedRuntime(shared);
+        const runtime = createImplementation(shared).createOwnedRuntime(shared, context.lifecycle.signal);
         context.services.provide("manager.route-control@1", Object.freeze({ instanceId: context.identity.instanceId }));
         for (const contribution of [
             {
@@ -68,6 +68,9 @@ export const activate = definePlugin({
             }
         ])
             context.contributions.register(contribution);
-        context.effects.add(async () => { const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.createRabiControlOperations(), context.lifecycle.signal); return () => registration.dispose(); }, "activate Manager Route control operations");
+        context.effects.add(async () => {
+            const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.createRabiControlOperations(), context.lifecycle.signal);
+            return async () => { registration.dispose(); await runtime.stopAndroidAdb(); };
+        }, "activate Manager Route control operations");
     }
 }).activate;

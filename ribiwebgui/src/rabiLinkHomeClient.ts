@@ -115,7 +115,7 @@ export type PhoneControlAction = { action: "screen.status" | "screen.capture" | 
 
 export type AndroidDisplayTarget = { kind: "android-display"; bridgeId: string; surfaceId?: string; ownerDeviceId?: string };
 type DeviceScreenTarget = { kind: "phone"; deviceId: string; guid: string } | AndroidDisplayTarget;
-export type AndroidDisplayDirectoryEntry = { target: AndroidDisplayTarget; name: string; online: boolean };
+export type AndroidDisplayDirectoryEntry = { target: AndroidDisplayTarget; name: string; online: boolean; capabilities: string[] };
 
 export async function readAndroidDisplayDirectory(signal: AbortSignal, accessToken?: string): Promise<AndroidDisplayDirectoryEntry[]> {
   const response = await fetch("/api/device-control/targets?kind=android-display", {
@@ -127,7 +127,7 @@ export async function readAndroidDisplayDirectory(signal: AbortSignal, accessTok
     entry?.target?.kind === "android-display" && typeof entry.target.bridgeId === "string" &&
     (entry.target.surfaceId === undefined || typeof entry.target.surfaceId === "string") &&
     (entry.target.ownerDeviceId === undefined || typeof entry.target.ownerDeviceId === "string") &&
-    typeof entry.name === "string" && typeof entry.online === "boolean") : [];
+    typeof entry.name === "string" && typeof entry.online === "boolean" && Array.isArray(entry.capabilities)) : [];
 }
 
 export function requestPhoneScreenOperation(device: Pick<RabiLinkHomeDevice, "id" | "guid">, input: PhoneControlAction,
@@ -135,8 +135,15 @@ export function requestPhoneScreenOperation(device: Pick<RabiLinkHomeDevice, "id
   return requestDeviceScreenOperation({ kind: "phone", deviceId: device.id, guid: device.guid }, input, signal, accessToken);
 }
 
+export type AndroidAdbAction = { action: "adb.status" | "adb.apps.list" }
+  | { action: "adb.apps.open"; requestId: string; packageId: string }
+  | { action: "adb.logs.read"; packageId: string }
+  | { action: "adb.install.begin"; requestId: string; fileName: string; size: number }
+  | { action: "adb.install.chunk"; requestId: string; offset: number; data: string }
+  | { action: "adb.install.commit" | "adb.install.status" | "adb.install.cancel"; requestId: string };
+
 export async function requestDeviceScreenOperation(target: DeviceScreenTarget,
-  input: PhoneControlAction | { action: "display.open"; requestId: string } | { action: "display.close" },
+  input: PhoneControlAction | AndroidAdbAction | { action: "display.open"; requestId: string } | { action: "display.close" },
   signal: AbortSignal, accessToken?: string) {
   const response = await fetch("/api/device-control/execute", {
     method: "POST", signal, headers: { "content-type": "application/json", ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) },

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Route Control io.rabiroute.manager.route-control 0.1.19 and Core Manager io.rabiroute.manager.core 0.1.73 add remote ADB debugging to Device Control. Upload and install APKs, verify the installed version, launch apps, and read per-app logs.
+
 - Codex plugin io.rabiroute.agent.codex 0.1.40 batches Windows process identity checks and verifies the Desktop listener faster on a cold connection.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.39 skips task-title restoration when attaching a screenshot to an active turn and records timings for slow Desktop calls.
@@ -178,6 +180,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - The persona plugin io.rabiroute.manager.persona 0.1.81 lets users edit the shortest and longest random-playback waits per desktop pet mode or restore pack defaults. The tray uses the saved range for its next timer.
 
 ## Unreleased
+
+- Route Control io.rabiroute.manager.route-control 0.1.19 and Core Manager io.rabiroute.manager.core 0.1.73 add remote ADB debugging to Device Control. Upload and install APKs, verify the installed version, launch apps, and read per-app logs.
 
 - Core 0.1.59 fixes remote desktop disconnection and shows frame rate and capture latency in the toolbar. Rabi Agent 0.4.23 applies the shared device picture width and target frame rate to new recordings.
 
@@ -1131,6 +1135,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Route Control io.rabiroute.manager.route-control 0.1.19 and Core Manager io.rabiroute.manager.core 0.1.73 add remote ADB debugging to Device Control. Upload and install APKs, verify the installed version, launch apps, and read per-app logs.
+
 ## 0.15.98 - 2026-11-26
 
 - Publish the unified device control and remote Agent session updates with Core 0.1.33, Persona 0.1.54, SDK 0.4.13 and the Android slim app 0.3.75-dev (78).
@@ -1724,6 +1730,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 
 ## Unreleased
+
+- Route Control io.rabiroute.manager.route-control 0.1.19 and Core Manager io.rabiroute.manager.core 0.1.73 add remote ADB debugging to Device Control. Upload and install APKs, verify the installed version, launch apps, and read per-app logs.
 
 ## 0.15.98 - 2026-11-26
 

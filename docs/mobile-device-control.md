@@ -212,6 +212,14 @@ Android 15 起，系统确认手柄绑定到某块独立屏后，设备目录才
 
 同一授权连接上的其他 Rabi 主机也能选择远端桥接设备。设备行显示桥接主机名，接口返回的 `target` 包含 `ownerDeviceId`。保留它，截图、输入和关闭会回到连接手机的主机。输入状态仍使用原 `requestId` 查询。
 
+### ADB 应用安装与调试
+
+在设备控制的手机列表找到 ADB 桥接设备，打开「ADB 调试」。选择 APK 可以安装或更新应用，成功后会核对手机上的版本。已安装应用可以搜索、启动和读取 Logcat，包括运行中的应用进程及匹配包名的近期 Java 崩溃。ADB 指令由已连接手机的主机执行，网页可从同一授权连接远程使用。
+
+在桥接主机的运行数据目录创建 `data/android-adb-bridges.json`。JSON 数组中每项填写唯一 `id`、显示 `name`、已授权设备的 ADB `serial` 及 `adb` 可执行文件绝对路径。填写 Android SDK Build Tools 的 `aapt` 绝对路径后可安装单个 APK。采用新的配置时重新加载路由配置插件。
+
+Agent 从设备目录保留原 `target`，调用 `adb.install.begin`、`adb.install.chunk` 和 `adb.install.commit`。单包上限 512 MiB，分片使用 Base64，原始字节最多 192 KiB。用同一个 `requestId` 查询 `adb.install.status` 后继续上传或读取安装结果。上传未提交时可以调用 `adb.install.cancel`。安装回执保留 30 分钟。
+
 手机的屏幕、定位和文件通道分别注册。客户端在事件订阅中使用 `phoneChannels=declared`。Relay 确认会话有效后，用响应头 `x-rabilink-phone-channels: declared` 确认支持声明模式，并公布相应能力。只支持看屏幕和定位的设备可以只声明这两项。已有 Android 客户端继续使用原文件会话合同。
 
 iPhone 的屏幕查看计划用用户在手机上启动的 ReplayKit 广播。控制由兼容 Mac 使用 Apple 的 iPhone 镜像。屏幕客户端、Mac 桥接及其真机验收仍待完成。 [ReplayKit 广播](https://developer.apple.com/documentation/replaykit/rpbroadcastsamplehandler) · [iPhone 镜像](https://support.apple.com/en-us/120421)

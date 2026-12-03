@@ -16,13 +16,15 @@ import { readRabiLinkHome, RabiLinkHomeError } from "./rabiLinkHome.js";
 import type { RabiLinkRelayGlobalConfig } from "./globalConfig.js";
 import { createUnifiedSearchOperation } from "./unifiedSearchOperations.js";
 import { createApiDiscoveryOperations } from "../plugins/io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryRoutes.js";
+import { withAndroidAdbBridges } from "../plugins/io.rabiroute.manager.route-control/src/manager/androidAdbBridges.js";
+import { createAndroidDisplayRouting } from "./androidDisplayRouting.js";
 
 
 test("route-control installs link home from the same executable operation definitions", () => {
   const plugin = fs.readFileSync(new URL("../plugins/io.rabiroute.manager.route-control/manager.mjs", import.meta.url), "utf8");
   assert.match(plugin, /host\.manager\.route-control@2/);
   assert.match(plugin, /await shared\.prepareModules\(hostModules\)/);
-  assert.match(plugin, /createImplementation\(shared\)\.createOwnedRuntime\(shared\)/);
+  assert.match(plugin, /createImplementation\(shared\)\.createOwnedRuntime\(shared, context\.lifecycle\.signal\)/);
   assert.match(plugin, /await runtime\.managerPluginRoutes\.registerOperationsAsync\(context\.identity\.instanceId, runtime\.createRabiControlOperations\(\), context\.lifecycle\.signal\)/);
   const owned = fs.readFileSync(new URL("../plugins/io.rabiroute.manager.route-control/hostRuntime.mjs", import.meta.url), "utf8");
   assert.match(owned, /createRabiControlOperations:\s*\(\) => createRabiControlOperations\(/);
@@ -63,6 +65,90 @@ async function manager(t: TestContext, read: () => RabiLinkRelayGlobalConfig, re
     if (!registry.handle(request, new URL(request.url || "/", "http://localhost"), response)) { response.statusCode = 404; response.end(); }
   });
 }
+
+test("a peer ADB upload retains its original offset, package and receipt across HTTP requests", async t => {
+  const physical = process.env.RABI_TEST_ADB_BRIDGE ? JSON.parse(process.env.RABI_TEST_ADB_BRIDGE) : undefined;
+  const apk = physical ? fs.readFileSync(process.env.RABI_TEST_ADB_APK!) : Buffer.from("apk fixture");
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-adb-test-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, "data"));
+  fs.writeFileSync(path.join(root, "data", "android-adb-bridges.json"), JSON.stringify([
+    { id: "test-adb", name: "Android test", serial: "test-serial", adb: process.execPath, aapt: process.execPath, ...physical }
+  ]));
+  const operation = createLanAgentComputerOperations({ registry: {} as LanAgentRegistry, isManagementRequestAuthorized: () => false })[0]!;
+  const original: DeviceComputerPort = { operation, list: async () => ({ computers: [], sourceErrors: [] }),
+    invoke: async () => { throw new Error("ADB must not dispatch to a computer."); } };
+  const owner = withAndroidAdbBridges(original, root, new AbortController().signal);
+  t.after(owner.stop);
+  const upstream = await server(t, (_request, response) => send(response, { code: 0, peers: [] }));
+  const targetHost = await manager(t, () => config(upstream), undefined, root, owner.port);
+  const remote = createAndroidDisplayRouting({
+    list: async () => ({ targets: [], sourceErrors: [] }),
+    execute: async () => { throw new Error("ADB must execute on its bridge owner."); }
+  }, {
+    localDeviceId: () => "requester", peers: async () => [{ deviceId: "bridge-host", name: "Bridge host", online: true }],
+    async request(deviceId, method, routePath, data, signal) {
+      assert.equal(deviceId, "bridge-host");
+      const response = await fetch(targetHost + routePath, { method, signal, headers: { origin: targetHost,
+        "content-type": "application/json" }, ...(data ? { body: JSON.stringify(data) } : {}) });
+      return { status: response.status, body: await response.json() };
+    }
+  });
+  const requester = await manager(t, () => config(upstream), undefined, undefined, { ...original, androidDisplays: remote });
+  const directory = await fetch(requester + "/api/device-control/targets?kind=android-display");
+  const [row] = (await directory.json()).data.targets;
+  assert.equal(row.online, Boolean(physical));
+  assert.equal(row.target.ownerDeviceId, "bridge-host");
+  assert.ok(row.capabilities.includes("adb.install.commit"));
+  const post = async (payload: object, status = 200) => {
+    const response = await fetch(requester + "/api/device-control/execute", { method: "POST",
+      headers: { origin: requester, "content-type": "application/json" },
+      body: JSON.stringify({ target: row.target, ...payload }) });
+    const reply = await response.json();
+    assert.equal(response.status, status, JSON.stringify(reply));
+    return reply.data;
+  };
+  await post({ action: "adb.logs.read", packageId: "com.example; touch bad" }, 400);
+  const originalId = { requestId: "original-apk" };
+  const begin = { ...originalId, action: "adb.install.begin", fileName: "test.apk", size: apk.length };
+  assert.equal((await post(begin)).state, "uploading");
+  const limit = 192 * 1024;
+  const chunk = { ...originalId, action: "adb.install.chunk", offset: 0, data: apk.subarray(0, limit).toString("base64") };
+  const initial = await post(chunk);
+  assert.equal(initial.received, Math.min(limit, apk.length));
+  assert.deepEqual(await post(chunk), initial);
+  assert.equal((await post({ ...originalId, action: "adb.install.status" })).received, initial.received);
+  await post({ ...chunk, data: Buffer.from("different bytes").toString("base64") }, 409);
+  if (!physical) {
+    const cancelled = await post({ ...originalId, action: "adb.install.cancel" });
+    assert.equal(cancelled.state, "cancelled");
+    assert.deepEqual(await post(begin), cancelled);
+    return;
+  }
+  for (let offset = limit; offset < apk.length; offset += limit) {
+    const end = Math.min(offset + limit, apk.length);
+    assert.equal((await post({ ...chunk, offset, data: apk.subarray(offset, end).toString("base64") })).received, end);
+  }
+  const commit = { ...originalId, action: "adb.install.commit" };
+  assert.equal((await post(commit)).state, "installing");
+  let result = await post(commit);
+  for (let count = 0; result.state === "installing" && count < 300; count++) {
+    await new Promise(resolve => setTimeout(resolve, 600));
+    result = await post({ ...originalId, action: "adb.install.status" });
+  }
+  assert.equal(result.state, "installed", JSON.stringify(result));
+  assert.deepEqual(await post(commit), result);
+  const current = (await post({ action: "adb.apps.list" })).apps.find((app: { packageId: string }) => app.packageId === result.app.packageId);
+  assert.equal(current.versionCode, result.app.versionCode);
+  const launch = { requestId: "original-open", action: "adb.apps.open", packageId: current.packageId };
+  const opened = await post(launch);
+  assert.equal(opened.state, "opened", JSON.stringify(opened));
+  assert.deepEqual(await post(launch), opened);
+  const logs = await post({ action: "adb.logs.read", packageId: current.packageId });
+  assert.equal(logs.state, "ready");
+  assert.ok(logs.logs.some((row: { text: string }) => row.text.length > 0));
+  t.diagnostic(`Installed ${current.packageId} version ${result.app.versionName} (${current.versionCode}); launch and package-filtered logs passed.`);
+});
 
 test("link home uses only saved app header and returns a positive allowlist", async t => {
   let calls = 0;

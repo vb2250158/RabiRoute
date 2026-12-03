@@ -1,8 +1,11 @@
 // Plugin-owned feature construction. Shared state enters through host ports.
 import { createRabiControlOperations } from "./src/manager/rabiApiOperations.js";
-export function createOwnedRuntime(ports) {
+import { withAndroidAdbBridges } from "./src/manager/androidAdbBridges.js";
+export function createOwnedRuntime(ports, signal) {
+    const androidAdb = withAndroidAdbBridges(ports.createDeviceComputerPort?.(), ports.rootDir, signal);
     return Object.freeze({
         managerPluginRoutes: ports.managerPluginRoutes,
+        stopAndroidAdb: androidAdb.stop,
         createRabiControlOperations: () => createRabiControlOperations({
             rootDir: ports.rootDir,
             get routeRoot() { return ports.routeRoot; }, get managerPort() { return ports.managerPort; }, get managerHost() { return ports.managerHost; },
@@ -33,6 +36,6 @@ export function createOwnedRuntime(ports) {
             readManagerConfig: ports.readManagerConfig,
             writeManagerConfig: ports.writeManagerConfig,
             ensureDataDirs: ports.ensureDataDirs
-        }, ports.createDeviceComputerPort?.()),
+        }, androidAdb.port),
     });
 }

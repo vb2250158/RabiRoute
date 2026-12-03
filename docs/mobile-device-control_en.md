@@ -212,6 +212,14 @@ Set `RABI_ANDROID_DISPLAY_BRIDGES` on the bridge host to a JSON array with `id`,
 
 Other Rabi hosts on the same authorized connection can select a remote bridge. The device row shows the bridge host name, and the `target` contains its `ownerDeviceId`. Keep that target intact so capture, input, and closure reach the host connected to the phone. Use the original `requestId` to look up an input receipt.
 
+### ADB app installation and debugging
+
+In Device Control, find the ADB bridge in the phone list and open **ADB debugging**. Choose an APK to install or update the app. The bridge verifies the installed version on the phone. Search installed apps, launch one, or read Logcat from its running processes and recent Java crashes that match its package. The host connected to the phone runs ADB commands. The web interface can reach it over the same authorized connection.
+
+Create `data/android-adb-bridges.json` in the bridge host's runtime state directory. Each object in the JSON array needs a unique `id`, a display `name`, the authorized ADB device `serial`, and an absolute path to the `adb` executable. Supply an absolute path to Android SDK Build Tools `aapt` to enable single-APK installation. Reload the Route Control plugin to adopt the configuration.
+
+Agents retain the original `target` from the directory and call `adb.install.begin`, `adb.install.chunk`, and `adb.install.commit`. The maximum APK size is 512 MiB. Send chunks as Base64 with up to 192 KiB of raw bytes per chunk. Query `adb.install.status` with the original `requestId` to resume an upload or read the result. Call `adb.install.cancel` before submitting the APK for installation. Results are kept for 30 minutes.
+
 Phones register screen, location, and file channels independently. A client requests `phoneChannels=declared` on its event subscription. The Relay confirms support with the `x-rabilink-phone-channels: declared` response header and advertises the capabilities for the authenticated session. A phone can declare just viewing and location. Existing Android clients keep their original file session contract.
 
 iPhone viewing is planned through a user-initiated ReplayKit broadcast on the phone. Control uses Apple's iPhone Mirroring on a compatible Mac. The screen client, Mac bridge, and related device tests are pending. [ReplayKit broadcasting](https://developer.apple.com/documentation/replaykit/rpbroadcastsamplehandler) · [iPhone Mirroring](https://support.apple.com/en-us/120421)

@@ -64,7 +64,27 @@ const phoneScreenBranches: (Readonly<Record<string, unknown>> & { properties: Re
     properties: { ...phoneAppProperties, captureAfter: phoneChangeWait } }
 ];
 const empty = { type: "object", additionalProperties: false };
+const adbPackage = { type: "string", maxLength: 255, pattern: "^[A-Za-z][A-Za-z0-9_]*(?:\\.[A-Za-z][A-Za-z0-9_]*)+$" };
+const adbSize = { type: "integer", minimum: 1, maximum: 512 * 1024 * 1024 };
+const adbActions = {
+  "adb.status": { mode: "read", fields: {} },
+  "adb.apps.list": { mode: "read", fields: {} },
+  "adb.apps.open": { mode: "write", fields: { requestId: phoneRequestId, packageId: adbPackage } },
+  "adb.logs.read": { mode: "read", fields: { packageId: adbPackage } },
+  "adb.install.begin": { mode: "write", fields: { requestId: phoneRequestId, size: adbSize,
+    fileName: { type: "string", maxLength: 255, pattern: "\\.[aA][pP][kK]$" } } },
+  "adb.install.chunk": { mode: "write", fields: { requestId: phoneRequestId, offset: { ...adbSize, minimum: 0 },
+    data: { type: "string", minLength: 4, maxLength: 262144 } } },
+  "adb.install.commit": { mode: "write", fields: { requestId: phoneRequestId } },
+  "adb.install.status": { mode: "read", fields: { requestId: phoneRequestId } },
+  "adb.install.cancel": { mode: "write", fields: { requestId: phoneRequestId } }
+} as const;
+const adbBranches: ApiSchema[] = Object.entries(adbActions).map(([action, { fields }]) => ({
+  type: "object", additionalProperties: false, required: ["target", "action", ...Object.keys(fields)],
+  properties: { target: displayTarget(false), action: { const: action }, ...fields, agentType: identity, id: identity }
+}));
 const androidDisplayBranches: ApiSchema[] = [
+  ...adbBranches,
   { type: "object", additionalProperties: false, required: ["target", "action", "requestId"],
     properties: { target: displayTarget(false), action: { const: "display.open" }, requestId: phoneRequestId } },
   { type: "object", additionalProperties: false, required: ["target", "action"],
@@ -163,8 +183,10 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
         } }
     } }
   } };
+  const adbResult = { type: "object", required: ["operation", "state"],
+    properties: { operation: { const: "adb" }, state: { type: "string" } } };
   const result = { ...desktopResult, properties: { ...desktopResult.properties,
-    data: { anyOf: [desktopResult.properties.data!, locationSettingsResult, screenStatusResult] } } };
+    data: { anyOf: [desktopResult.properties.data!, locationSettingsResult, screenStatusResult, adbResult] } } };
   const selected = "/api/device-control/targets";
   return [{
     contract: {
@@ -227,11 +249,12 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
       effects: { ...desktop.effects, request: { bodyPath: ["action"], modes: {
         ...desktop.effects.request?.modes, "screen.status": "read", "apps.list": "read", "apps.open": "write",
         "location.read": "read", "location.settings.read": "read", "location.settings.update": "write",
-        ...(computer.androidDisplays ? { "display.open": "write", "display.close": "write" } : {})
+        ...(computer.androidDisplays ? { "display.open": "write", "display.close": "write",
+          ...Object.fromEntries(Object.entries(adbActions).map(([name, value]) => [name, value.mode])) } : {})
       } } },
     },
-    discovery: { title: "设备控制", summary: "从设备目录选择 target 后用同一入口查看屏幕、执行输入、打开应用或读取手机定位。screen.wait 与 input.perform 的 captureAfter 可传 condition=matches-reference，只有 matched 表示画面命中已捕获的预期状态。Android 独立屏通过 display.open 返回原目标，用该目标操作并以 display.close 关闭。目标公布 input.gamepad 时可传同一手柄帧合同。保留 appId 和原 requestId，可用 input.status 查询触屏、启动或独立屏手柄回执。",
-      category, keywords: ["设备控制", "操作设备", "手机控制", "电脑控制", "触屏", "点按", "滑动", "应用目录", "打开手机应用", "跨机", "手柄", "虚拟屏", "gamepad", "phone location", "device control"],
+    discovery: { title: "设备控制", summary: "从设备目录选择 target 后用同一入口查看屏幕、执行输入、打开应用或读取手机定位。screen.wait 与 input.perform 的 captureAfter 可传 condition=matches-reference，只有 matched 表示画面命中已捕获的预期状态。Android 独立屏通过 display.open 返回原目标，用该目标操作并以 display.close 关闭。目标公布 input.gamepad 时可传同一手柄帧合同。保留 appId 和原 requestId，可用 input.status 查询触屏、启动或独立屏手柄回执。已启用 ADB 调试的 Android 桥接目标可查询应用、启动应用、读应用日志，并按原 requestId 上传、安装 APK 和查回执。",
+      category, keywords: ["设备控制", "操作设备", "手机控制", "电脑控制", "触屏", "点按", "滑动", "应用目录", "打开手机应用", "跨机", "手柄", "虚拟屏", "gamepad", "phone location", "device control", "ADB", "APK", "安装应用", "调试日志"],
       inputSources: [{ field: "body.target", operationId: targetDirectoryId, resultPath: "/data/targets", valuePath: "/target" }],
       relatedOperations: [targetDirectoryId, desktop.operationId, phoneLocation.contract.operationId] },
     async handler(input) {
