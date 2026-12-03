@@ -90,8 +90,16 @@ let failedFrames = 0;
 let outageStartedAt: number | undefined;
 let sending = false;
 const inputs: { source?: Source; actions: Command[]; move?: boolean; cleanup?: boolean }[] = [];
-let gesture: { pointer: number; button: string; frame: Frame; start: Point; clientX: number; clientY: number } | undefined;
+let gesture: { pointer: number; button: string; frame: Frame; start: Point; clientX: number; clientY: number; press?: Command; lastPoint: Point } | undefined;
 let holdTimer: ReturnType<typeof setTimeout> | undefined;
+let pressTimer: ReturnType<typeof setTimeout> | undefined;
+let hoverTimer: ReturnType<typeof setTimeout> | undefined;
+let hover: { position: Point; frame: Frame } | undefined;
+function cancelHover() {
+  clearTimeout(hoverTimer);
+  hoverTimer = undefined;
+  hover = undefined;
+}
 const heldKeys = new Map<string, string>();
 
 function markVisible() {
@@ -295,7 +303,10 @@ function selectDisplay(value: string) {
 }
 
 function discardInput() {
-  const button = gesture?.button;
+  cancelHover();
+  const button = pressTimer === undefined ? gesture?.button : undefined;
+  clearTimeout(pressTimer);
+  pressTimer = undefined;
   gesture = undefined;
   clearTimeout(holdTimer);
   holdTimer = undefined;
@@ -384,10 +395,18 @@ function point(event: Pick<MouseEvent, "clientX" | "clientY">, current: Frame): 
 
 function queue(actions: Command[], current = visibleFrame.value, move = false) {
   if (!interactive.value || !current) return;
+  flushPress();
   const next = { actions, source: current.source, move };
   if (move && inputs.at(-1)?.move) inputs[inputs.length - 1] = next;
-  else if (inputs.length < 12) inputs.push(next);
+  else inputs.push(next);
   void send();
+}
+
+function flushPress() {
+  if (pressTimer === undefined) return;
+  clearTimeout(pressTimer);
+  pressTimer = undefined;
+  if (gesture?.press) queue([gesture.press], gesture.frame);
 }
 
 async function send() {
@@ -396,6 +415,16 @@ async function send() {
   try {
     while (!stop.signal.aborted && inputs.length && (interactive.value || inputs[0]?.cleanup)) {
       const { source, actions } = inputs.shift()!;
+      // Consecutive clicks on the same captured frame can share one native batch.
+      // Never cross a key, drag, cleanup, or a change of coordinate source.
+      const inputSettings = props.target.computerSettings?.input as { maxActions?: number } | undefined;
+      const limit = Math.min(12, inputSettings?.maxActions ?? 1);
+      if (liveInput.value && actions.length === 1 && actions[0]?.type === "click") {
+        while (actions.length + 2 <= limit && inputs[0]?.source === source && inputs[0]?.actions[0]?.type === "click") {
+          // Let Windows deliver the previous button-up before starting another click.
+          actions.push({ type: "wait", durationMs: 16 }, ...inputs.shift()!.actions);
+        }
+      }
       const requestId = browserUuid();
       const command = liveInput.value
         ? { action: "input.execute", controlSessionId: session.value, webLiveInput: true }
@@ -419,12 +448,19 @@ async function send() {
 function pointerDown(event: PointerEvent) {
   const mouseButton = ["left", "middle", "right"][event.button];
   if (!interactive.value || !visibleFrame.value || gesture || !mouseButton) return;
+  cancelHover();
   event.preventDefault();
   desktop.value?.focus({ preventScroll: true });
   desktop.value?.setPointerCapture(event.pointerId);
-  gesture = { pointer: event.pointerId, button: mouseButton, frame: visibleFrame.value, start: point(event, visibleFrame.value), clientX: event.clientX, clientY: event.clientY };
+  const start = point(event, visibleFrame.value);
+  gesture = { pointer: event.pointerId, button: mouseButton, frame: visibleFrame.value, start, lastPoint: start, clientX: event.clientX, clientY: event.clientY };
   if (liveInput.value) {
-    queue([{ type: "press", ...gesture.start, button: mouseButton }]);
+    // A press carries its own position and supersedes an unsent hover.
+    if (inputs.at(-1)?.actions[0]?.type === "move" && inputs.at(-1)?.move) inputs.pop();
+    gesture.press = { type: "press", ...start, button: mouseButton };
+    // A short click uses the same atomic click command as an Agent. Movement, a
+    // keyboard event or a sustained hold sends the down edge immediately.
+    pressTimer = setTimeout(flushPress, 85);
     updateHoldTimer();
   }
 }
@@ -435,13 +471,14 @@ function updateHoldTimer() {
   if (!liveInput.value || sending || !interactive.value || (!gesture && !heldKeys.size)) return;
   holdTimer = setTimeout(() => {
     holdTimer = undefined;
-    queue([{ type: "wait", durationMs: 0 }], visibleFrame.value, true);
+    // Real input already renews the hold. A keepalive must never replace a queued move.
+    if (!sending && !inputs.length) queue([{ type: "wait", durationMs: 0 }]);
   }, 600);
 }
 
 function cursorUpdateDue() {
   const now = performance.now();
-  if (now - lastMoveAt < 65) return false;
+  if (now - lastMoveAt < 16) return false;
   lastMoveAt = now;
   return true;
 }
@@ -455,13 +492,23 @@ function movePointer(clientX: number, clientY: number, force = false) {
   }
   gesture.clientX = clientX;
   gesture.clientY = clientY;
-  if (force || cursorUpdateDue()) queue([{ type: "move", ...point({ clientX, clientY }, current) }], current, true);
+  const end = point({ clientX, clientY }, current);
+  if (end.x === gesture.lastPoint.x && end.y === gesture.lastPoint.y) return;
+  if (force || cursorUpdateDue()) {
+    queue([{ type: "move", ...end }], current, true);
+    gesture.lastPoint = end;
+  }
 }
 
 function pointerMove(event: PointerEvent) {
   if (gesture?.pointer === event.pointerId) movePointer(event.clientX, event.clientY);
-  else if (!gesture && liveInput.value && focused.value && visibleFrame.value && cursorUpdateDue()) {
-    queue([{ type: "move", ...point(event, visibleFrame.value) }], visibleFrame.value, true);
+  else if (!gesture && liveInput.value && interactive.value && focused.value && visibleFrame.value) {
+    hover = { position: point(event, visibleFrame.value), frame: visibleFrame.value };
+    if (hoverTimer === undefined) hoverTimer = setTimeout(() => {
+      const pending = hover;
+      cancelHover();
+      if (pending) queue([{ type: "move", ...pending.position }], pending.frame, true);
+    }, 16);
   }
 }
 
@@ -469,11 +516,29 @@ function pointerUp(event: PointerEvent) {
   const previous = gesture, current = visibleFrame.value;
   if (!previous || previous.pointer !== event.pointerId) return;
   if (liveInput.value) {
+    if (pressTimer !== undefined && current && current.source.layoutRevision === previous.frame.source.layoutRevision) {
+      const end = point(event, current);
+      if (end.x === previous.start.x && end.y === previous.start.y) {
+        clearTimeout(pressTimer);
+        pressTimer = undefined;
+        gesture = undefined;
+        updateHoldTimer();
+        queue([{ type: "click", ...end, button: previous.button }], current);
+        return;
+      }
+    }
     movePointer(event.clientX, event.clientY, true);
     if (gesture) {
+      flushPress();
       gesture = undefined;
       updateHoldTimer();
-      inputs.push({ actions: [{ type: "release", button: previous.button }], cleanup: true });
+      const tail = inputs.at(-1);
+      if (previous.press && tail?.actions[0] === previous.press) {
+        // Both edges are still local. The native click applies them in order in one request.
+        tail.actions = [{ ...previous.press, type: "click" }];
+      } else {
+        inputs.push({ actions: [{ type: "release", button: previous.button }], cleanup: true });
+      }
       void send();
     }
     return;
@@ -543,6 +608,7 @@ function keyUp(event: KeyboardEvent) {
   heldKeys.delete(event.code);
   updateHoldTimer();
   if (!Array.from(heldKeys.values()).includes(name)) {
+    flushPress();
     inputs.push({ actions: [{ type: "keyUp", keys: [name] }], cleanup: true });
     void send();
   }

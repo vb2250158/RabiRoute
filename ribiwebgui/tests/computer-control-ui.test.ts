@@ -118,6 +118,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const script = compileScript(parse(fs.readFileSync(file, "utf8")).descriptor, { id: "remote-desktop" });
  const module = { exports: {} as any };
  const waits: number[] = [];
+ const holdCallbacks: Array<() => void> = [];
  let clock = 300;
  let videoClosed = 0;
  class VideoFixture {
@@ -134,7 +135,8 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  }
  vm.runInNewContext(transformSync(script.content, { loader: "ts", format: "cjs" }).code, {
    module, exports: module.exports, AbortController, AbortSignal, Date, performance: { now: () => clock }, document: { hidden: false },
-   RTCPeerConnection: class {}, setTimeout: (_fn: () => void, wait: number) => waits.push(wait), clearTimeout: () => {},
+   RTCPeerConnection: class {}, ResizeObserver: class { observe() {} disconnect() {} },
+   setTimeout: (fn: () => void, wait: number) => { if (wait === 600) holdCallbacks.push(fn); return waits.push(wait); }, clearTimeout: () => {},
    require(name: string) {
      if (name === "vue") return { ...require(name), onMounted() {}, onBeforeUnmount() {} };
      if (name.endsWith("/i18n/index")) return i18n;
@@ -224,6 +226,63 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(legacy.phase.value, "connected");
  assert.equal(legacy.captureTransportLabel.value, "未知");
  assert.equal(legacyCalls.filter(action => action === "control.end").length, 1);
+
+ // Hold the first receipt while the user finishes a burst of short clicks.
+ const delivered: {type: string; x?: number; y?: number}[][] = [];
+ let acknowledge!: () => void;
+ const pointerClient = { async remoteDesktop(_target: unknown, _token: string, command: any) {
+   delivered.push(command.actions);
+   if (delivered.length === 1) await new Promise<void>(resolve => { acknowledge = resolve; });
+   return {state: "injected"};
+ } };
+ const pointer = module.exports.default.setup({target: {...target, computerSettings: { input: { maxActions: 4 } }}, client: pointerClient}, {expose() {}, emit() {}});
+ pointer.phase.value = "connected";
+ pointer.liveInput.value = true;
+ pointer.session.value = "pointer-session";
+ pointer.visibleFrame.value = {source: {layoutRevision: "one"}, width: 100, height: 100, url: ""};
+ pointer.desktop.value = {focus() {}, setPointerCapture() {}, getBoundingClientRect: () => ({left:0,top:0,width:100,height:100})};
+ const event = (x: number) => ({pointerId: 1, button: 0, clientX: x, clientY: 15, preventDefault() {}});
+ for (let x = 0; x < 42; x++) {
+   pointer.pointerDown(event(x));
+   pointer.pointerUp(event(x));
+ }
+ acknowledge();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.deepEqual(delivered.flat().filter(a => a.type !== "wait").map(a => [a.type,a.x]), Array.from({length:42}, (_,x) => ["click",x]));
+ assert.ok(delivered.every(batch => batch.length <= 4));
+ pointer.pointerDown(event(12));
+ pointer.pointerMove(event(20));
+ pointer.pointerUp(event(20));
+ await new Promise(resolve => setImmediate(resolve));
+ assert.deepEqual(delivered.flat().slice(-3).map(a => a.type), ["press","move","release"]);
+ pointer.pointerDown(event(5));
+ pointer.discardInput();
+ pointer.pointerUp(event(5));
+ assert.equal(delivered.flat().filter(a => a.type !== "wait").length, 45);
+
+ // A hold heartbeat may fire while a drag move awaits its receipt and the final
+ // position is queued. Releasing at that same position must deliver it first.
+ let resumeMove!: () => void;
+ const originalRemote = pointerClient.remoteDesktop;
+ pointerClient.remoteDesktop = async (...args) => {
+   if (args[2].actions[0].type === "move" && !resumeMove) {
+     await new Promise<void>(resolve => { resumeMove = resolve; });
+   }
+   return originalRemote(...args);
+ };
+ pointer.pointerDown(event(3));
+ pointer.flushPress();
+ await new Promise(resolve => setImmediate(resolve));
+ const heartbeat = holdCallbacks.at(-1)!;
+ clock += 20;
+ pointer.pointerMove(event(6));
+ clock += 20;
+ pointer.pointerMove(event(9));
+ heartbeat();
+ pointer.pointerUp(event(9));
+ resumeMove();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.deepEqual(delivered.flat().slice(-3).map(a => [a.type,a.x]), [["move",6],["move",9],["release",undefined]]);
 
  const mediaRequests: Record<string, unknown>[] = [];
  let layoutRevision = "first";

@@ -442,9 +442,10 @@
         "0.1.65",
         "0.1.66",
         "0.1.67",
-        "0.1.68"
+        "0.1.68",
+        "0.1.69"
       ],
-      "toVersion": "0.1.69"
+      "toVersion": "0.1.70"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
