@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Rabi Agent 0.4.31 refreshes coordinates without encoding or transferring extra screenshots during live browser desktop video. Video stays available through brief control request delays and stops when the session ends.
+
 - Core Manager io.rabiroute.manager.core 0.1.79 and Codex adapter io.rabiroute.agent.codex 0.1.41 show the signed-in account's remaining percentage and next reset for each window under Codex CLI Details → Quota. The model library keeps file sizes for local models.
 
 - Model capability tags use up to three lines. Open the ellipsis to see all tags for a row.

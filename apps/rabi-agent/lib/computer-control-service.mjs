@@ -14,6 +14,9 @@ const fault = (code, reason, extra = {}) => Object.assign(new Error(reason), { c
 const clone = value => structuredClone(value);
 const hasCaptureSelector = input => [input, input.source, input.captureSpec].some(value =>
   value?.scope !== undefined || value?.displayId !== undefined || value?.region !== undefined);
+const desktopVideoGeometry = (spec, capture) => JSON.stringify([
+  spec.scope, spec.displayId, capture.source?.layoutRevision, capture.rawBounds, capture.width, capture.height
+]);
 const recovery = action => /\.(?:status|end|cancel|clear|stop|close)$/.test(action);
 const batchInputMode = input => input.inputMode ?? (input.action === "input.perform" ? "shared" : undefined);
 const detachedActions = new Set(["input.background", "input.gamepad", "windows.activate"]);
@@ -384,13 +387,29 @@ export class ComputerControlService {
     this.check(action, context);
     const normalized = normalizeComputerCaptureSpec(input);
     const captureSpec = input.captureSpec !== undefined || hasCaptureSelector(input) || normalized.layoutRevision !== undefined ? normalized : undefined;
-    const { desktopVideoOffer, ...captureInput } = input;
-    const result = await this.native.request(action, {
-      ...captureInput, captureSpec, maxWidth: input.maxWidth, action: undefined,
+    const { desktopVideoOffer, desktopVideoMetadata, ...captureInput } = input;
+    const video = this.desktopVideo;
+    const ownsVideo = () => action === "screen.capture" && this.session?.state === "active"
+      && this.session.controlSessionId === input.controlSessionId && this.session.source.id === this.source(context).id
+      && context.sourceId?.startsWith("webgui:") && this.session.webLiveInput;
+    const metadataOnly = desktopVideoMetadata === true && !desktopVideoOffer && video?.ready && ownsVideo();
+    if (metadataOnly) {
+      this.ownedSession(input.controlSessionId, context);
+      this.renewDesktopVideo();
+    }
+    const readCapture = (omitImage = false) => this.native.request(action, {
+      ...captureInput, captureSpec, maxWidth: input.maxWidth, action: undefined, desktopVideoMetadataOnly: omitImage,
       instanceId: this.target(context), settings: this.settings(context, action),
       observerLabel: this.source(context).label, observerOwner: this.gamepadOwner(context), inlineObservation: context.operationInput?.action === "input.perform"
     });
+    let result = await readCapture(Boolean(metadataOnly));
     context.guard?.();
+    if (metadataOnly && result.data === "" && (this.desktopVideo !== video || !ownsVideo()
+      || video.key !== desktopVideoGeometry(normalized, result))) {
+      if (this.desktopVideo === video) this.closeDesktopVideo();
+      result = await readCapture();
+      context.guard?.();
+    }
     if (action === "screen.capture" && input.controlSessionId && input.background !== true && this.session?.controlSessionId === input.controlSessionId && this.session.source.id === this.source(context).id) {
       this.touch(this.session); await this.native.request("control.activity", { controlSessionId: input.controlSessionId });
     }
@@ -398,7 +417,7 @@ export class ComputerControlService {
       && context.sourceId?.startsWith("webgui:") && this.session.webLiveInput && (this.desktopVideo || desktopVideoOffer)) {
       const owner = this.ownedSession(this.session.controlSessionId, context);
       const { width, height, source, rawBounds } = result;
-      const key = JSON.stringify([normalized.scope, normalized.displayId, source?.layoutRevision, rawBounds, width, height]);
+      const key = desktopVideoGeometry(normalized, result);
       if (this.desktopVideo && (input.controlSessionId !== owner.controlSessionId || this.desktopVideo.key !== key || desktopVideoOffer)) this.closeDesktopVideo();
       if (desktopVideoOffer && input.controlSessionId === owner.controlSessionId && validDesktopOffer(desktopVideoOffer)
         && source?.kind === "desktop" && rawBounds && ["virtual", "display"].includes(normalized.scope)) {
@@ -414,13 +433,18 @@ export class ComputerControlService {
           this.check(action, context);
           this.ownedSession(owner.controlSessionId, context);
           abort.signal.throwIfAborted();
+          this.desktopVideo.ready = true;
           result.desktopVideoAnswer = answer;
+          result.desktopVideoMetadataSupported = true;
         } catch {
           if (this.desktopVideo?.abort === abort) this.closeDesktopVideo();
           this.check(action, context);
         }
       }
-      this.renewDesktopVideo();
+      if (!metadataOnly || this.desktopVideo !== video) this.renewDesktopVideo();
+      if (desktopVideoMetadata === true && !desktopVideoOffer && this.desktopVideo && !this.desktopVideo.abort.signal.aborted) {
+        return { ...result, data: "", desktopVideoMetadata: true };
+      }
     }
     return result;
   }
@@ -428,7 +452,9 @@ export class ComputerControlService {
     const video = this.desktopVideo;
     if (!video) return;
     clearTimeout(video.timer);
-    video.timer = setTimeout(() => this.closeDesktopVideo(), 8000);
+    // The media and control paths are independent. A slow coordinate poll must
+    // not tear down working video while the original control session is active.
+    video.timer = setTimeout(() => this.closeDesktopVideo(), 25000);
     video.timer.unref();
   }
   closeDesktopVideo() {

@@ -1224,7 +1224,7 @@ public static class RabiComputer {
     static object Screen(Dictionary<string,object> request){
         ApplyObservationRequestSettings(request);
         ShowObservation("capturing",request,Obj(Get(request,"captureSpec")));
-        try{var frame=Capture(request);var result=EncodeFrame(frame,request);ShowObservation("prepared",request,frame.source);return result;}
+        try{var frame=Capture(request);var result=EncodeFrame(frame,request,Bool(request,"desktopVideoMetadataOnly",false));ShowObservation("prepared",request,frame.source);return result;}
         catch{ShowObservation("failed",request,null);throw;}
     }
     static bool PixelsChanged(byte[] before, byte[] after){
@@ -1305,20 +1305,22 @@ public static class RabiComputer {
             else Emit(new{id=Get(request,"id"),error=new{code="COMPUTER_NATIVE_FAILED",message=failure.Message,uncertain=false}});
         });
     }
-    static object EncodeFrame(Frame frame,Dictionary<string,object> request){
+    static object EncodeFrame(Frame frame,Dictionary<string,object> request,bool metadataOnly=false){
         bool cached=false;
         try{
             int maximum=(int)Num(request,"maxWidth",frame.bitmap.Width);if(maximum<1||maximum>3840&&request.ContainsKey("maxWidth"))throw new ArgumentException("maxWidth must be 1..3840.");
             int width=Math.Min(maximum,frame.bitmap.Width),height=Math.Max(1,(int)((long)frame.bitmap.Height*width/frame.bitmap.Width));
-            using(var scaled=width==frame.bitmap.Width?null:new Bitmap(frame.bitmap,new Size(width,height)))using(var bytes=new MemoryStream()){
+            string data="";
+            if(!metadataOnly)using(var scaled=width==frame.bitmap.Width?null:new Bitmap(frame.bitmap,new Size(width,height)))using(var bytes=new MemoryStream()){
                 (scaled??frame.bitmap).Save(bytes,ImageFormat.Png);if(bytes.Length>8388608)throw new InvalidOperationException("Screenshot PNG exceeds 8 MiB; select maxWidth or a smaller display region.");
-                var source=new Dictionary<string,object>(frame.source);source["width"]=width;source["height"]=height;
-                string imageItemId=Guid.NewGuid().ToString();source["imageItemId"]=imageItemId;source["coordinateVariant"]="image";frame.imageItems[imageItemId]=new Size(width,height);
-                lock(frameLock){frames.Add(frame.id,frame);frameOrder.Add(frame.id);EvictFrames(RequestSettings(request));cached=frames.ContainsKey(frame.id);}
-                if(!cached)throw new InvalidOperationException("Raw frame exceeds the configured frame cache budget; select a smaller region or increase the saved cache budget.");
-                return new{mimeType="image/png",width=width,height=height,bounds=Bounds(frame.bounds),rawBounds=Bounds(frame.bounds),layoutRevision=Get(source,"layoutRevision"),capturedAt=frame.created.ToString("o"),frameId=frame.id,imageItemId=imageItemId,source=source,
-                    transform=new{viewport=new{x=0,y=0,width=frame.bitmap.Width,height=frame.bitmap.Height},scaleX=(double)width/frame.bitmap.Width,scaleY=(double)height/frame.bitmap.Height},data=Convert.ToBase64String(bytes.ToArray())};
+                data=Convert.ToBase64String(bytes.ToArray());
             }
+            var source=new Dictionary<string,object>(frame.source);source["width"]=width;source["height"]=height;
+            string imageItemId=Guid.NewGuid().ToString();source["imageItemId"]=imageItemId;source["coordinateVariant"]="image";frame.imageItems[imageItemId]=new Size(width,height);
+            lock(frameLock){frames.Add(frame.id,frame);frameOrder.Add(frame.id);EvictFrames(RequestSettings(request));cached=frames.ContainsKey(frame.id);}
+            if(!cached)throw new InvalidOperationException("Raw frame exceeds the configured frame cache budget; select a smaller region or increase the saved cache budget.");
+            return new{mimeType="image/png",width=width,height=height,bounds=Bounds(frame.bounds),rawBounds=Bounds(frame.bounds),layoutRevision=Get(source,"layoutRevision"),capturedAt=frame.created.ToString("o"),frameId=frame.id,imageItemId=imageItemId,source=source,
+                transform=new{viewport=new{x=0,y=0,width=frame.bitmap.Width,height=frame.bitmap.Height},scaleX=(double)width/frame.bitmap.Width,scaleY=(double)height/frame.bitmap.Height},data=data};
         }finally{if(!cached)frame.Dispose();}
     }
     static void EvictFrames(Dictionary<string,object> snapshot=null){var config=Obj(Get(Obj(Get(snapshot??settings,"annotation")),"tracking"));int count=(int)Num(config,"frameCacheFrames",6);double bytes=Num(config,"frameCacheBytes",134217728),age=Num(config,"frameCacheAgeMs",30000);long total=0;foreach(var item in frames.Values)total+=(long)item.bitmap.Width*item.bitmap.Height*4;while(frameOrder.Count>0){var frame=frames[frameOrder[0]];if(frameOrder.Count<=count&&total<=bytes&&(DateTime.UtcNow-frame.created).TotalMilliseconds<=age)break;total-=(long)frame.bitmap.Width*frame.bitmap.Height*4;frames.Remove(frame.id);frameOrder.RemoveAt(0);frame.Dispose();}}

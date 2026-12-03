@@ -78,9 +78,16 @@ test("a blocked encoder burst cannot accumulate stale delta pictures ahead of a 
   pacer.close();
 });
 test("video is scoped to the live web owner and retired on layout change, end and observation disable", async () => {
-  let layout = "a", attempts = 0, last;
-  const native = { request: async action => action === "displays.list" ? { layoutRevision: layout, displays: [{ nativeBounds: bounds }] }
-    : { width: 1280, height: 720, rawBounds: bounds, source: { kind: "desktop", layoutRevision: layout } } };
+  let layout = "a", attempts = 0, last, frameId = 0;
+  const png = "x".repeat(1_000_000);
+  const captured = [];
+  const native = { request: async (action, payload) => {
+    if (action === "displays.list") return { layoutRevision: layout, displays: [{ nativeBounds: bounds }] };
+    if (action !== "screen.capture") return {};
+    captured.push(payload.desktopVideoMetadataOnly);
+    return { width: 1280, height: 720, rawBounds: bounds, data: payload.desktopVideoMetadataOnly ? "" : png,
+      source: { kind: "desktop", layoutRevision: layout, frameId: String(++frameId) } };
+  } };
   const control = new ComputerControlService({ native, startVideo: async (_, geo, signal) => {
     attempts++; last = signal; assert.equal(geo.singleDisplay, true); return { sdp: "answer" };
   } });
@@ -89,15 +96,30 @@ test("video is scoped to the live web owner and retired on layout change, end an
   const input = { action: "screen.capture", controlSessionId: "one", desktopVideoOffer: offer };
   assert.equal((await control.capture(input, other)).desktopVideoAnswer, undefined);
   assert.equal(attempts, 0);
-  assert.equal((await control.capture(input, owner)).desktopVideoAnswer.sdp, "answer");
+  const negotiated = await control.capture(input, owner);
+  assert.equal(negotiated.desktopVideoAnswer.sdp, "answer");
+  assert.equal(negotiated.desktopVideoMetadataSupported, true);
+  assert.equal(negotiated.data, png);
   assert.equal(last.aborted, false);
-  await control.capture({ action: "screen.capture", controlSessionId: "one" }, owner);
+  const poll = { action: "screen.capture", controlSessionId: "one", desktopVideoMetadata: true };
+  assert.equal((await control.capture(poll, other)).data, png);
+  assert.equal((await control.capture({ action: "screen.capture", controlSessionId: "one" }, owner)).data, png);
+  assert.deepEqual(captured.slice(-2), [false, false]);
+  const metadata = await control.capture(poll, owner);
+  assert.equal(captured.at(-1), true);
+  assert.equal(metadata.desktopVideoMetadata, true);
+  assert.equal(metadata.data, "");
+  assert.notEqual(metadata.source.frameId, negotiated.source.frameId);
+  assert.ok(JSON.stringify(metadata).length < 1024);
   assert.equal(last.aborted, false);
   await control.capture({ action: "screen.capture" }, owner);
   assert.equal(last.aborted, true);
   await control.capture(input, owner);
   layout = "b";
-  await control.capture({ action: "screen.capture", controlSessionId: "one" }, owner);
+  const changed = await control.capture(poll, owner);
+  assert.deepEqual(captured.slice(-2), [true, false]);
+  assert.equal(changed.desktopVideoMetadata, undefined);
+  assert.equal(changed.data, png);
   assert.equal(last.aborted, true);
   await control.capture(input, owner);
   await control.reconcile({ settings: { features: { observation: false } } });

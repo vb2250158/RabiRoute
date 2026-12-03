@@ -148,7 +148,10 @@ export function validDesktopOffer(offer) {
 export async function startDesktopVideo(offer, geometry, signal, onMediaStats) {
   const { MediaStreamTrack, RTCPeerConnection, useH264 } = await import("werift");
   signal.throwIfAborted();
-  const peer = new RTCPeerConnection({ iceServers: [], codecs: { video: [useH264()] } });
+  const peer = new RTCPeerConnection({
+    iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+    codecs: { video: [useH264()] },
+  });
   const track = new MediaStreamTrack({ kind: "video" });
   const socket = createSocket("udp4");
   let closed = false, child, watchdog, mediaIdle, lastPacketAt, pacer;
