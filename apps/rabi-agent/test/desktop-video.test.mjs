@@ -18,6 +18,8 @@ test("multi-display capture encodes exactly the selected source rectangle", () =
     assert.ok(args.includes("gdigrab"));
   }
   assert.ok(commands.at(-1).includes("libx264"));
+  const nvenc = commands.find(args => args.includes("h264_nvenc") && args.includes("-fps_mode"));
+  assert.equal(nvenc[nvenc.indexOf("-forced-idr") + 1], "1");
   const mf = commands.find(args => args.includes("h264_mf"));
   assert.ok(mf, "Windows system encoder is tried before software encoding");
   assert.equal(mf[mf.indexOf("-hw_encoding") + 1], "1");
@@ -25,8 +27,12 @@ test("multi-display capture encodes exactly the selected source rectangle", () =
   assert.equal(mf[mf.indexOf("-bf") + 1], "0");
   const single = desktopEncoderCommands({bounds, width:1920,height:1080,fps:60,singleDisplay:true,port:30000});
   assert.ok(single[0].includes("h264_nvenc"));
+  assert.ok(!single[0].includes("-vf"), "native GPU surfaces never cross into the duplicate-frame filter");
   assert.ok(single[1].includes("h264_mf") && single[1].some(arg=>arg.startsWith("hwdownload,format=bgra,")));
   assert.ok(single[1].some(arg=>arg.startsWith("ddagrab=")));
+  assert.ok(single[1].some(arg=>arg.includes("mpdecimate=hi=0:lo=0:frac=0:max=29")));
+  assert.equal(single[1][single[1].indexOf("-fps_mode") + 1], "passthrough");
+  assert.ok(!single[2].includes("-fps_mode"), "fall back to the original encoder on unsupported FFmpeg builds");
 });
 function pacerFixture() {
   let tick = 0, timer;
@@ -105,6 +111,14 @@ test("video is scoped to the live web owner and retired on layout change, end an
   assert.equal((await control.capture(poll, other)).data, png);
   assert.equal((await control.capture({ action: "screen.capture", controlSessionId: "one" }, owner)).data, png);
   assert.deepEqual(captured.slice(-2), [false, false]);
+  assert.match(negotiated.desktopFrameHash, /^[0-9a-f]{64}$/);
+  const conditional = { action: "screen.capture", controlSessionId: "one", desktopPreviousFrameHash: negotiated.desktopFrameHash };
+  const unchanged = await control.capture(conditional, owner);
+  assert.equal(unchanged.desktopFrameUnchanged, true);
+  assert.equal(unchanged.data, "");
+  assert.notEqual(unchanged.source.frameId, negotiated.source.frameId);
+  assert.equal((await control.capture(conditional, other)).data, png);
+  assert.equal((await control.capture({ ...conditional, desktopPreviousFrameHash: "1".repeat(64) }, owner)).data, png);
   const metadata = await control.capture(poll, owner);
   assert.equal(captured.at(-1), true);
   assert.equal(metadata.desktopVideoMetadata, true);

@@ -387,7 +387,7 @@ export class ComputerControlService {
     this.check(action, context);
     const normalized = normalizeComputerCaptureSpec(input);
     const captureSpec = input.captureSpec !== undefined || hasCaptureSelector(input) || normalized.layoutRevision !== undefined ? normalized : undefined;
-    const { desktopVideoOffer, desktopVideoMetadata, ...captureInput } = input;
+    const { desktopVideoOffer, desktopVideoMetadata, desktopPreviousFrameHash, ...captureInput } = input;
     const video = this.desktopVideo;
     const ownsVideo = () => action === "screen.capture" && this.session?.state === "active"
       && this.session.controlSessionId === input.controlSessionId && this.session.source.id === this.source(context).id
@@ -445,6 +445,15 @@ export class ComputerControlService {
       if (desktopVideoMetadata === true && !desktopVideoOffer && this.desktopVideo && !this.desktopVideo.abort.signal.aborted) {
         return { ...result, data: "", desktopVideoMetadata: true };
       }
+    }
+    if (action === "screen.capture" && context.sourceId?.startsWith("webgui:") && this.session?.state === "active"
+      && this.session.source.id === this.source(context).id && this.session.webLiveInput
+      && ["virtual", "display"].includes(normalized.scope) && typeof result.data === "string" && result.data) {
+      const desktopFrameHash = createHash("sha256").update(result.data).digest("hex");
+      if (desktopFrameHash === desktopPreviousFrameHash) {
+        return { ...result, desktopFrameHash, desktopFrameUnchanged: true, data: "" };
+      }
+      return { ...result, desktopFrameHash };
     }
     return result;
   }

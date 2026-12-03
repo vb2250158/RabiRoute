@@ -119,7 +119,14 @@ export function desktopEncoderCommands({ bounds, width, height, fps, singleDispl
   const input = ["-f", "gdigrab", "-draw_mouse", "1", "-framerate", String(fps), "-offset_x", String(bounds.x),
     "-offset_y", String(bounds.y), "-video_size", bounds.width + "x" + bounds.height, "-i", "desktop"];
   const decoder = ["-f", "lavfi", "-i", "ddagrab=output_idx=0:framerate=" + fps + ":output_fmt=bgra"];
-  const scale = "scale=" + outWidth + ":" + outHeight + ":flags=fast_bilinear,format=nv12";
+  const scale = "scale=" + outWidth + ":" + outHeight + ":flags=fast_bilinear";
+  // Keep roughly two frames per second on an unchanged desktop. A changed
+  // frame goes through immediately and the scheduled IDR still runs each second.
+  const maxDrops = Math.floor(fps / 2) - 1;
+  // mpdecimate skips blocks near the edge of each plane. Pad before comparing
+  // so small changes at the outer edges also refresh the picture.
+  const decimate = ",format=yuv420p,pad=iw+32:ih+16:16:0,mpdecimate=hi=0:lo=0:frac=0:max=" + maxDrops
+    + ",crop=" + outWidth + ":" + outHeight + ":16:0";
   const candidates = [];
   const codecs = [["h264_nvenc", "-preset", "p1", "-tune", "ull"], ["h264_qsv", "-async_depth", "1"],
     ["h264_amf", "-usage", "ultralowlatency"], ["h264_mf", "-hw_encoding", "1", "-scenario", "display_remoting", "-rate_control", "cbr"], ["libx264", "-preset", "ultrafast", "-tune", "zerolatency"]];
@@ -128,12 +135,19 @@ export function desktopEncoderCommands({ bounds, width, height, fps, singleDispl
     ...codecs.map(codecArgs => ({ dxgi: false, codecArgs }))];
   for (const { dxgi, codecArgs: [codec, ...options] } of attempts) {
     const gpuSurface = dxgi && codec === "h264_nvenc" && bounds.width === outWidth && bounds.height === outHeight;
-    const filter = gpuSurface ? [] : ["-vf", (dxgi ? "hwdownload,format=bgra," : "") + scale];
-    candidates.push(["-nostdin", "-hide_banner", "-loglevel", "error", ...(dxgi ? decoder : input),
-      ...filter, "-an", "-c:v", codec, ...options, "-profile:v", codec === "h264_mf" ? "66" : "baseline", "-bf", "0", "-g", String(Math.max(1, Math.round(fps / 2))),
-      ...(codec === "libx264" ? ["-x264-params", "slice-max-size=1050:repeat-headers=1"] : []),
-      "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", Math.max(64, Math.ceil(kbps / 8)) + "k", "-flush_packets", "1", "-f", "rtp",
-      "-rtpflags", "skip_rtcp", "-payload_type", "96", "rtp://127.0.0.1:" + port + "?pkt_size=1150"]);
+    const filters = gpuSurface ? [] : ["-vf", (dxgi ? "hwdownload,format=bgra," : "") + scale];
+    const modes = !gpuSurface && maxDrops > 0 ? [true, false] : [false];
+    for (const adaptive of modes) {
+      const filter = gpuSurface ? [] : [filters[0], filters[1] + (adaptive ? decimate : "") + ",format=nv12"];
+      const forceIdr = codec === "h264_qsv" ? ["-forced_idr", "1"] : codec === "h264_nvenc" ? ["-forced-idr", "1"] : [];
+      candidates.push(["-nostdin", "-hide_banner", "-loglevel", "error", ...(dxgi ? decoder : input),
+        ...filter, "-an", "-c:v", codec, ...options, "-profile:v", codec === "h264_mf" ? "66" : "baseline", "-bf", "0",
+        "-g", String(adaptive ? fps : Math.max(1, Math.round(fps / 2))),
+        ...(adaptive ? [...forceIdr, "-fps_mode", "passthrough", "-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+1))"] : []),
+        ...(codec === "libx264" ? ["-x264-params", "slice-max-size=1050:repeat-headers=1"] : []),
+        "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", Math.max(64, Math.ceil(kbps / 8)) + "k", "-flush_packets", "1", "-f", "rtp",
+        "-rtpflags", "skip_rtcp", "-payload_type", "96", "rtp://127.0.0.1:" + port + "?pkt_size=1150"]);
+    }
   }
   return candidates;
 }
@@ -204,7 +218,7 @@ export async function startDesktopVideo(offer, geometry, signal, onMediaStats) {
     pacer = desktopRtpPacer({ kbps: desktopBitrate(geometry.width, geometry.height, offer.fps),
       send: packet => sender.sendRtp(packet), fail: close });
     // werift retransmits NACKs from its packet history. On PLI restore decoder
-    // state at the next scheduled IDR (at most half a second at normal rates).
+    // state at the next scheduled IDR, also during sparse desktop updates.
     sender.onPictureLossIndication.subscribe(() => pacer.requestKeyframe());
     peer.connectionStateChange.subscribe(state => {
       if (state === "connected" && !child && !closed) { clearTimeout(watchdog); encode(); }
