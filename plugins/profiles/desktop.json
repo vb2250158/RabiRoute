@@ -146,7 +146,7 @@
     {
       "id": "manager:message-adapter-control",
       "package": "io.rabiroute.manager.message-adapter-control",
-      "version": "0.1.29",
+      "version": "0.1.30",
       "enabled": true,
       "config": {},
       "grants": []
@@ -345,7 +345,7 @@
     {
       "id": "agent:dsh",
       "package": "io.rabiroute.agent.dsh",
-      "version": "0.1.18",
+      "version": "0.1.19",
       "enabled": true,
       "config": {},
       "grants": []

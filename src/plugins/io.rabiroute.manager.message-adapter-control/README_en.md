@@ -2,7 +2,7 @@
 
 # io.rabiroute.manager.message-adapter-control
 
-Use Role configuration → Message connectors to add, enable, disable, and check message endpoints and Agent connections. Select a card's gear to open its connection settings. Set the primary Agent's session, working directory, model, and reasoning effort under Profile → Settings details. Configure message delivery rules under Automation. Cards show “Initializing” during startup and health checks, and the enable switch returns after the connection recovers.
+Use Role configuration → Message connectors to add, enable, disable, and check message endpoints and Agent connections. Select a card's gear to open its connection settings. Set the primary Agent's session, working directory, model, and reasoning effort under Profile → Primary Agent settings. Configure message delivery rules under Automation. Cards show “Initializing” during startup and health checks, and the enable switch returns after the connection recovers.
 
 This built-in Manager plugin uses the original scan service and message-adapter probes through `host.manager.message-adapter-control@1`, and provides `manager.message-adapter-control@1`. Page and navigation entries remain plugin contributions.
 

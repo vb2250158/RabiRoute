@@ -18,6 +18,7 @@ let recentMessages: { key: string; checkedAt: number; snapshot: ReturnType<typeo
 </script>
 
 <script setup lang="ts">
+import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.vue";
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
 import { agentDirectoryDiagnosticsForTarget, agentDirectoryFailure, readAgentInstanceDirectory, unassignedAgentDirectoryDiagnostics, type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
 import RoleBindingEditor from "../components/RoleBindingEditor.vue";
@@ -1531,7 +1532,7 @@ watch(() => gateway.value?.id, () => {
         @update:model-value="selectPrimaryAgent"
       />
       <v-btn v-if="configuredPrimary" size="small" variant="tonal" color="secondary" prepend-icon="mdi-tune-variant" @click="openPrimaryAgentSettings">
-        配置详情
+        主控 Agent 配置
       </v-btn>
       <v-btn v-if="canOpenPrimarySession" size="small" variant="tonal" color="secondary" prepend-icon="mdi-open-in-new" :loading="primarySessionOpening" @click="openPrimarySession">
         打开会话
@@ -1748,7 +1749,10 @@ watch(() => gateway.value?.id, () => {
               :model-value="agentSettingsTarget === localAgentTargetKey(agent.type)" @update:model-value="open => { if (!open) closeLocalAgentSettings(agent.type); }">
               <v-card rounded="xl">
                 <v-card-title class="d-flex align-center justify-space-between">
-                  <span>{{ agent.title }} · {{ translateText(connectionsOnly ? "连接配置" : "配置详情") }}</span>
+                  <div class="text-wrap">
+                    <div>{{ translateText(primaryOnly ? "主控 Agent 配置" : connectionsOnly ? "连接配置" : "配置详情") }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ agent.title }}</div>
+                  </div>
                   <v-btn variant="text" density="comfortable" icon="mdi-close" aria-label="关闭" :disabled="store.saving" @click="closeLocalAgentSettings(agent.type)" />
                 </v-card-title>
                 <v-card-text>
@@ -1854,47 +1858,47 @@ watch(() => gateway.value?.id, () => {
                 >
                   {{ warning }}
                 </v-alert>
+                <AgentAdapterCardHost :renderer="agent.renderer" :context="agentCardContext(agent.type)" />
                 <div v-if="supportsManagedTaskFeature(agent.type, 'messageProcessingAgent') && primaryLocalAgentType === agent.type" class="dependency-panel mb-3">
                   <div class="section-title-row compact-row">
-                    <div>
-                      <div class="section-title small-title">消息处理 Agent 模式</div>
-                      <div class="section-note">消息默认投给主控会话。角色自动化可以指定同一 Agent 端的消息处理任务。</div>
+                    <div class="section-title small-title d-flex align-center ga-1">
+                      消息处理 Agent
+                      <SettingsHelp text="消息默认发给主控会话。角色自动化选择「消息处理 Agent」时，使用这里的参数。" />
                     </div>
                   </div>
-                  <v-alert type="info" variant="tonal" density="compact" class="mt-2 mb-0">
-                    自动化选择“消息处理 Agent”后，使用这里配置的消息池。选择其他目标的规则不受影响。
-                  </v-alert>
                   <div class="catalog-param-grid mt-2">
                     <v-text-field
                       :model-value="messageProcessingAgentPolicy(agent.type).model"
                       label="消息处理模型"
-                      hint="默认使用 GPT-5.6 Luna；只影响消息处理 Agent 的新轮次。"
-                      persistent-hint
+                      hide-details
                       data-no-i18n
                       @update:model-value="value => setMessageProcessingAgentPolicy(agent.type, { model: String(value || DEFAULT_MESSAGE_PROCESSING_AGENT_MODEL) })"
-                    />
-                    <v-select
+                    >
+                      <template #append-inner><SettingsHelp text="默认使用 GPT-5.6 Luna。应用于消息处理 Agent 的新轮次。" /></template>
+                    </v-text-field>
+                    <v-autocomplete
                       :model-value="messageProcessingAgentPolicy(agent.type).reasoningEffort"
                       :items="['low', 'medium', 'high', 'xhigh', 'max']"
                       label="推理强度"
-                      hint="默认 medium；同一消息组的后续补充沿用已开始的轮次。"
-                      persistent-hint
+                      hide-details
                       data-no-i18n
                       @update:model-value="value => setMessageProcessingAgentPolicy(agent.type, { reasoningEffort: value })"
-                    />
+                    >
+                      <template #append-inner><SettingsHelp text="默认 medium。同一消息组的后续补充沿用已开始的轮次。" /></template>
+                    </v-autocomplete>
                     <v-text-field
                       :model-value="messageProcessingAgentPolicy(agent.type).maxAgents"
                       type="number"
                       min="1"
                       :max="MAX_MESSAGE_PROCESSING_AGENTS"
                       label="消息处理 Agent 上限"
-                      hint="Agent 列表统一按消息引用、消息组、会话、说话人和最近使用时间加权排序；上限保留排序后的前 N 个。设置为 1 时，所有新消息和未完成后续都集中到“协助处理消息1”。"
-                      persistent-hint
+                      hide-details
                       @update:model-value="value => setMessageProcessingAgentPolicy(agent.type, { maxAgents: value === '' || value == null ? undefined : Number(value) })"
-                    />
+                    >
+                      <template #append-inner><SettingsHelp text="按消息关联和最近使用时间排序，保留前 N 个 Agent。设为 1 时，新消息和未完成的补充集中到「协助处理消息1」。" /></template>
+                    </v-text-field>
                   </div>
                   <v-btn
-
                     class="mt-3"
                     variant="tonal"
                     prepend-icon="mdi-view-dashboard-outline"
@@ -1918,33 +1922,35 @@ watch(() => gateway.value?.id, () => {
                     </v-card>
                   </v-dialog>
                 </div>
-                <!-- Codex -->
-                <AgentAdapterCardHost :renderer="agent.renderer" :context="agentCardContext(agent.type)" />
                   <div v-if="primaryLocalAgentType === agent.type && supportsManagedTaskFeature(agent.type, 'memoryConsolidationAgent')" class="dependency-panel mt-3">
                     <div class="section-title-row compact-row">
                       <div>
-                        <div class="section-title small-title">独立记忆整理 Agent</div>
-                        <div class="section-note">这里配置记忆整理 Agent 的模型；消息去向在角色自动化中选择。</div>
+                        <div class="section-title small-title d-flex align-center ga-1">
+                          独立记忆整理 Agent
+                          <SettingsHelp text="角色自动化选择「记忆整理 Agent」时，创建或复用整理会话。" />
+                        </div>
                       </div>
 
                     </div>
-                    <v-alert type="info" variant="tonal" density="compact" class="mt-2 mb-2">自动化选择“记忆整理 Agent”后，创建或复用已配置的整理会话。投递失败会保留具体错误。</v-alert>
                     <div class="catalog-param-grid mt-2">
                       <v-text-field
                         v-if="agent.type === 'codex'"
                         :model-value="gateway.codexMemoryConsolidationAgentModel || DEFAULT_CODEX_MEMORY_CONSOLIDATION_AGENT_MODEL"
                         label="记忆整理模型"
-                        hint="默认使用 GPT-5.6 Terra；只影响独立记忆整理 Agent 的新轮次。"
-                        persistent-hint
+                        hide-details
                         @update:model-value="value => { if (gateway) { gateway.codexMemoryConsolidationAgentModel = String(value || DEFAULT_CODEX_MEMORY_CONSOLIDATION_AGENT_MODEL); touch(); } }"
-                      />
+                      >
+                        <template #append-inner><SettingsHelp text="默认使用 GPT-5.6 Terra。应用于记忆整理 Agent 的新轮次。" /></template>
+                      </v-text-field>
                     </div>
                   </div>
                   <div v-if="primaryLocalAgentType === agent.type && supportsManagedTaskFeature(agent.type, 'planAssistantSessions')" class="dependency-panel mt-3">
                     <div class="section-title-row compact-row">
                       <div>
-                        <div class="section-title small-title">计划协助会话</div>
-                        <div class="section-note">持久秘书任务负责计划推进和结果汇总；全部秘书统一使用 Manager 配置的模型，并且不会随临时子 Agent 结束而失去 owner。</div>
+                        <div class="section-title small-title d-flex align-center ga-1">
+                          计划协助会话
+                          <SettingsHelp text="协助会话用于推进计划和汇总结果。关闭后暂停投递，重新开启可复用已有会话。" />
+                        </div>
                       </div>
                       <v-switch
                         color="primary"
@@ -1963,18 +1969,16 @@ watch(() => gateway.value?.id, () => {
                         实验能力：代码和契约测试已覆盖精确 ID、命名与复用；仍需在真实 {{ managedAgentLabel(agent.type) }} 中确认多会话可见、同 ID 续投和工具 owner。
                       </template>
                     </v-alert>
-                    <v-alert v-else type="info" variant="tonal" density="compact" class="mt-2 mb-0">
-                      关闭后不再把计划交给秘书处理；已经绑定的秘书任务会保留，重新开启后继续复用。
-                    </v-alert>
                     <div v-if="gateway.codexPlanAssistantEnabled" class="catalog-param-grid mt-2">
                       <v-text-field
                         v-if="agent.type === 'codex'"
                         :model-value="gateway.codexPlanAssistantModel || DEFAULT_CODEX_PLAN_ASSISTANT_MODEL"
                         label="计划秘书模型"
-                        hint="Manager 统一应用到当前 Route 的全部计划秘书；默认使用 GPT-5.6 Terra。"
-                        persistent-hint
+                        hide-details
                         @update:model-value="value => { if (gateway) { gateway.codexPlanAssistantModel = String(value || DEFAULT_CODEX_PLAN_ASSISTANT_MODEL); touch(); } }"
-                      />
+                      >
+                        <template #append-inner><SettingsHelp text="应用于当前路由的所有计划秘书。默认使用 GPT-5.6 Terra。" /></template>
+                      </v-text-field>
                       <v-text-field
                         v-model.number="codexPlanAssistants.count"
                         type="number"
@@ -1982,9 +1986,10 @@ watch(() => gateway.value?.id, () => {
                         :max="8"
                         :step="1"
                         label="协助会话数量"
-                        hint="1 个时命名为“主会话名 协助处理计划”；多个时依次命名为“…计划1、…计划2”"
-                        persistent-hint
-                      />
+                        hide-details
+                      >
+                        <template #append-inner><SettingsHelp text="单个会话以「协助处理计划」结尾，多个会话会依次编号。" /></template>
+                      </v-text-field>
                       <div class="d-flex align-center ga-2 flex-wrap">
                         <v-btn
                           color="secondary"
@@ -2053,7 +2058,10 @@ watch(() => gateway.value?.id, () => {
               :model-value="agentSettingsTarget === target.id" @update:model-value="open => { if (!open) closeAgentSettings(); }">
               <v-card rounded="xl">
                 <v-card-title class="d-flex align-center justify-space-between">
-                  <span>{{ target.title }} · {{ translateText(connectionsOnly ? "连接配置" : "配置详情") }}</span>
+                  <div class="text-wrap">
+                    <div>{{ translateText(primaryOnly ? "主控 Agent 配置" : connectionsOnly ? "连接配置" : "配置详情") }}</div>
+                    <div class="text-caption text-medium-emphasis">{{ target.title }}</div>
+                  </div>
                   <v-btn variant="text" density="comfortable" icon="mdi-close" aria-label="关闭" :disabled="store.saving" @click="closeAgentSettings()" />
                 </v-card-title>
                 <v-card-text>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.vue";
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { createDshConnectionClient, dshConnectionLabel, isLocalDshSetupPage, type DshConnection } from "../../../../../ribiwebgui/src/dshConnectionClient";
 const props = defineProps<{ baseUrl?: string }>();
@@ -68,24 +69,26 @@ onMounted(refresh);
 
 <template>
   <v-card variant="outlined" class="mb-3" aria-label="DSH 连接">
-    <v-card-title>连接 DSH</v-card-title>
+    <v-card-title class="d-flex flex-wrap align-center ga-2">
+      <span>连接 DSH</span>
+      <SettingsHelp text="授权立即加密保存到运行 RabiRoute 的电脑，重启后可沿用。授权过期、地址变更或 DSH 撤销认证后需重新连接。" />
+      <v-chip size="small">{{ dshConnectionLabel(connection?.baseUrl === baseUrl ? connection?.state : undefined) }}</v-chip>
+    </v-card-title>
     <v-card-text>
-      <v-chip size="small" class="mb-2">{{ dshConnectionLabel(connection?.baseUrl === baseUrl ? connection?.state : undefined) }}</v-chip>
-      <p class="mb-3">授权仅加密保存在运行 RabiRoute 的这台电脑上。正常重启可沿用；过期、地址改变或 DSH 撤销认证后需重新连接。保存授权不表示当前在线。授权立即保存，不随路线表单的取消而撤销。</p>
       <v-alert v-if="localSetup" type="warning" variant="tonal" class="mb-3">连接将允许 RabiRoute 访问此 DSH 的完整 Web 会话功能，包括读取会话和提交任务，并非仅发送消息。只连接你信任的本机 DSH。</v-alert>
       <v-alert v-if="!localSetup" type="info" variant="tonal" class="mb-3">
-        请到运行 RabiRoute 的电脑上打开本机控制台完成授权。远端页面中的本机地址不代表你正在使用的电脑；连接其他电脑请使用远端 Agent 接入。
+        请在运行 RabiRoute 的电脑上打开本机控制台，完成 DSH 授权。
       </v-alert>
-      <v-select v-if="endpoints.length" :model-value="baseUrl" :items="endpoints" item-title="baseUrl" item-value="baseUrl" label="已保存的 DSH 地址" :disabled="busy" @update:model-value="selectOrigin" />
+      <v-autocomplete v-if="endpoints.length" hide-details class="mb-3" :model-value="baseUrl" :items="endpoints" item-title="baseUrl" item-value="baseUrl" label="已保存的 DSH 地址" :disabled="busy" @update:model-value="selectOrigin" />
       <template v-if="localSetup">
-        <p class="mb-2">已登录 DSH 时直接连接，无需粘贴密钥或登录链接。优先复用已保存的授权，也支持当前浏览器在同一 hostname 下的 DSH 登录状态。</p>
         <template v-if="showLoginLink">
           <p class="mb-2">没有有效登录时，粘贴 DSH 提供的当前登录链接。链接包含访问凭据，请勿分享；提交后此输入会清空。</p>
           <v-text-field v-model="launchUrl" type="password" label="DSH 登录链接" autocomplete="off" :spellcheck="false" :disabled="busy" @keydown.enter.prevent="(launchUrl.trim() || baseUrl) && connect()" />
         </template>
+        <SettingsHelp text="优先复用已保存的授权，也支持当前浏览器在同一主机名下的 DSH 登录状态。" />
         <v-btn color="primary" prepend-icon="mdi-connection" :disabled="busy || !(baseUrl || (showLoginLink && launchUrl.trim()))" :loading="busy" @click="connect()">连接 DSH</v-btn>
         <v-btn variant="text" :disabled="busy" @click="showLoginLink = !showLoginLink; launchUrl = ''">{{ showLoginLink ? '收起登录链接' : '使用登录链接连接' }}</v-btn>
-        <p v-if="!baseUrl" class="mt-2">请先在下方填写 DSH 地址，或使用登录链接连接。</p>
+        <p v-if="!baseUrl" class="mt-2">填写 DSH 地址，或使用登录链接连接。</p>
       </template>
       <v-btn variant="text" prepend-icon="mdi-refresh" :disabled="busy" @click="refresh">刷新连接状态</v-btn>
       <p v-if="connection?.expiresAt && connection.baseUrl === baseUrl" class="mt-2">授权有效期至 {{ new Date(connection.expiresAt).toLocaleString() }}。过期后请重新连接。</p>

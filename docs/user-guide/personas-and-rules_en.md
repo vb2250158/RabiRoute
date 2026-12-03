@@ -44,7 +44,7 @@ Open the role menu in the top bar, choose Local PC or another computer, then sel
 
 The role configuration page opens directly with section tabs. The current-role, message-rule count, scheduled-task count, and role-directory overview cards have been removed. View role details under Profile and rules and scheduled tasks under Automation.
 
-In Profile, choose the Primary Agent and select Settings details to edit its session, model, and other settings. Select Open session to open a bound Codex or DSH session. Add, enable, or disable Agent handlers in Message Connectors.
+In Profile, choose the Primary Agent and select Primary Agent settings to edit its session, model, and other settings. Select Open session to open a bound Codex or DSH session. Add, enable, or disable Agent handlers in Message Connectors.
 
 In Profile, choose the Primary Agent and select Settings details to edit its session, model, and other settings. Select Open session to open a bound Codex or DSH session. Add, enable, or disable Agent handlers in Message Connectors.
 

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- io.rabiroute.manager.message-adapter-control 0.1.30 and io.rabiroute.agent.dsh 0.1.19 use the Primary Agent settings title and show connection and session settings first. Hover over or focus a question mark for parameter help.
+
 - Windows Send to Agent keeps the send arrow in the lower right and shows the Ctrl+Enter shortcut on hover.
 
 - Windows Send to Agent shows hover feedback for closing and removing attachments. It scrolls to the latest attachment, returns focus to the message field after a capture, and shows when delivery is in progress.

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, ref } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
@@ -193,144 +194,141 @@ async function postAgentThreadAction(payload: Record<string, unknown>, target?: 
 }
 </script>
 <template>
-  <div v-if="gateway">
-<v-alert type="info" variant="tonal" density="compact" class="mb-2">
-                    RabiRoute 通过 DSH apiproxy 发现、创建、重命名、绑定和续投会话。实际消息由同一个 DSH session owner 执行；失败时不会改投 Codex。
-                  </v-alert><DshConnectionPanel :base-url="gateway.dshBaseUrl" @update:base-url="gateway.dshBaseUrl = $event; touch()" /><div class="catalog-param-grid">
-                    <v-combobox
-                      v-model="gateway.dshAgentPreset"
-                      :items="agentScanFor('dsh')?.agentPresets?.filter(preset => !preset.broken).map(preset => ({ title: preset.name || preset.id, value: preset.id })) ?? []"
-                      item-title="title"
-                      item-value="value"
-                      :return-object="false"
-                      label="会话模式"
-                      hint="保存时同步到 DSH。已有对话的会话不能切换模式，请选择新会话；留空沿用当前模式。"
-                      persistent-hint
-                      clearable
-                      @update:model-value="touch"
-                    />
-                    <v-combobox
-                      v-model="gateway.dshBaseUrl"
-                      :items="agentScanFor('dsh')?.endpoints?.map(endpoint => endpoint.url) ?? []"
-                      label="DSH 地址"
-                      hint="留空时按本机 DSH 启动日志自动发现；写死的默认端口不是安装状态。修改地址后请重新验证连接，再扫描会话。"
-                      persistent-hint
-                      data-no-i18n
-                      @update:model-value="touch"
-                    >
-                      <template #append-inner>
-                        <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
-                        <v-icon v-else icon="mdi-refresh" size="18" class="scan-btn" title="按当前地址扫描" @click.stop="runDshAgentScan" />
-                      </template>
-                    </v-combobox>
-                    <v-combobox
-                      :model-value="configuredDshModelValue"
-                      :items="dshModelItems"
-                      item-title="title"
-                      item-value="value"
-                      :return-object="false"
-                      label="主角色模型"
-                      placeholder="provider/model"
-                      hint="DSH 可用时读取模型目录；读取失败时可手动输入 provider/model。配置会在主角色下一次投递前应用到绑定会话。"
-                      persistent-hint
-                      clearable
-                      data-no-i18n
-                      @update:model-value="selectDshModel"
-                    >
-                      <template #item="{ props, item }">
-                        <v-list-item v-bind="props" :subtitle="item.raw.subtitle" />
-                      </template>
-                      <template #append-inner>
-                        <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
-                        <v-icon v-else icon="mdi-refresh" size="18" class="scan-btn" title="重新读取模型" @click.stop="runDshAgentScan" />
-                      </template>
-                    </v-combobox>
-                    <v-combobox
-                      v-model="gateway.dshReasoningEffort"
-                      :items="dshReasoningEffortItems"
-                      label="主角色推理强度"
-                      hint="优先显示所选 DSH 模型支持的值；目录不可用时可以手动输入。留空则沿用模型或 DSH 当前默认值。"
-                      persistent-hint
-                      clearable
-                      data-no-i18n
-                      @update:model-value="touch"
-                    />
-                    <v-combobox
-                      v-model="gateway.dshCwd"
-                      :items="agentProjectItems('dsh')"
-                      label="工作目录"
-                      placeholder="C:/Path/To/Project"
-                      hint="用于同名会话消歧和新建；选择已有会话时自动采用会话目录"
-                      persistent-hint
-                      @update:model-value="touch"
-                    >
-                      <template #append-inner>
-                        <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
-                        <v-icon v-else-if="agentProjectItems('dsh').length === 0" icon="mdi-magnify" size="18" class="scan-btn" title="扫描" @click.stop="runDshAgentScan" />
-                      </template>
-                    </v-combobox>
-                    <v-combobox
-                      :model-value="gateway.dshSessionId || gateway.dshSessionName"
-                      :items="dshSessionItems()"
-                      item-title="title"
-                      item-value="value"
-                      :return-object="false"
-                      label="DSH 会话"
-                      placeholder="选择已有会话，或输入新会话名"
-                      hint="选择后保存完整 ID、名称和工作目录；输入新名称会清空旧 ID，保存时查找或只创建一次"
-                      persistent-hint
-                      @update:model-value="selectDshSession"
-                    >
-                      <template #item="{ props, item }">
-                        <v-list-item v-bind="props" :subtitle="item.raw.subtitle" />
-                      </template>
-                      <template #append-inner>
-                        <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
-                        <v-icon v-else-if="dshSessionItems().length === 0" icon="mdi-magnify" size="18" class="scan-btn" title="扫描" @click.stop="runDshAgentScan" />
-                      </template>
-                    </v-combobox>
-
-                  </div><div class="d-flex align-center ga-2 flex-wrap mt-2">
-                    <v-btn
-                      v-if="hasManagedAgentSessionBinding('dsh')"
-                      color="primary"
-                      variant="tonal"
-                      prepend-icon="mdi-crosshairs-gps"
-                      :loading="managedAgentSessionAction.loading"
-                      :disabled="managedAgentSessionAction.loading"
-                      @click="openManagedAgentSession('dsh')"
-                    >
-                      定位会话
-                    </v-btn>
-                    <v-btn
-                      v-else
-                      color="primary"
-                      variant="tonal"
-                      prepend-icon="mdi-account-sync-outline"
-                      :loading="managedAgentSessionAction.loading"
-                      :disabled="managedAgentSessionAction.loading"
-                      @click="initializeManagedAgentSession('dsh')"
-                    >
-                      自动初始化会话
-                    </v-btn>
-                    <span class="section-note">已有完整 ID 和工作目录时可定位原 DSH 会话；未绑定时可初始化会话。</span>
-                  </div><v-alert v-if="managedAgentSessionAction.error" type="error" variant="tonal" density="compact" class="mt-2 mb-1">
-                    {{ managedAgentSessionAction.error }}
-                  </v-alert><v-alert v-else-if="managedAgentSessionAction.message" type="success" variant="tonal" density="compact" class="mt-2 mb-1">
-                    {{ managedAgentSessionAction.message }}
-                  </v-alert><div class="mt-2">
-                    <div class="status-row">
-                      <span>会话发现</span>
-                      <b :class="dshSessionItems().length ? 'text-success' : 'text-warning'">{{ dshSessionItems().length ? `可选 ${dshSessionItems().length} 个` : '未读取到会话' }}</b>
-                    </div>
-                    <div class="status-row">
-                      <span>项目发现</span>
-                      <b :class="agentProjectItems('dsh').length ? 'text-success' : 'text-warning'">{{ agentProjectItems('dsh').length ? `可选 ${agentProjectItems('dsh').length} 个` : '未读取到项目目录' }}</b>
-                    </div>
-                    <div class="status-row">
-                      <span>投递协议</span>
-                      <b>session.prompt · mode=queue</b>
-                    </div>
-                  </div>
+  <div v-if="gateway" class="mb-4">
+    <div class="mb-3">
+      <v-combobox
+        v-model="gateway.dshBaseUrl"
+        :items="agentScanFor('dsh')?.endpoints?.map(endpoint => endpoint.url) ?? []"
+        label="DSH 地址"
+        hide-details
+        data-no-i18n
+        @update:model-value="touch"
+      >
+        <template #append-inner>
+          <SettingsHelp text="留空时从本机 DSH 启动日志自动发现。修改后请重新验证连接，再扫描会话。" />
+          <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
+          <v-icon v-else icon="mdi-refresh" size="18" class="scan-btn" title="按当前地址扫描" @click.stop="runDshAgentScan" />
+        </template>
+      </v-combobox>
+    </div>
+    <DshConnectionPanel :base-url="gateway.dshBaseUrl" @update:base-url="gateway.dshBaseUrl = $event; touch()" />
+    <section>
+      <h3 class="text-subtitle-2 d-flex align-center ga-1 mb-2">
+        主控会话
+        <SettingsHelp text="消息由绑定的 DSH 会话处理。选择已有会话，或填写工作目录和名称，在保存时创建会话。" />
+      </h3>
+      <div class="catalog-param-grid">
+        <v-combobox
+          v-model="gateway.dshCwd"
+          :items="agentProjectItems('dsh')"
+          label="工作目录"
+          hide-details
+          placeholder="C:/Path/To/Project"
+          @update:model-value="touch"
+        >
+          <template #append-inner>
+            <SettingsHelp text="用于区分同名会话和创建新会话。选择已有会话时自动填写对应目录。" />
+            <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
+            <v-icon v-else-if="agentProjectItems('dsh').length === 0" icon="mdi-magnify" size="18" class="scan-btn" title="扫描" @click.stop="runDshAgentScan" />
+          </template>
+        </v-combobox>
+        <v-combobox
+          :model-value="gateway.dshSessionId || gateway.dshSessionName"
+          :items="dshSessionItems()"
+          item-title="title"
+          item-value="value"
+          :return-object="false"
+          label="DSH 会话"
+          hide-details
+          placeholder="选择已有会话，或输入新会话名"
+          @update:model-value="selectDshSession"
+        >
+          <template #item="{ props, item }">
+            <v-list-item v-bind="props" :subtitle="item.raw.subtitle" />
+          </template>
+          <template #append-inner>
+            <SettingsHelp text="选择已有会话会保存完整 ID、名称和工作目录。输入新名称后，保存时查找或创建会话。" />
+            <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
+            <v-icon v-else-if="dshSessionItems().length === 0" icon="mdi-magnify" size="18" class="scan-btn" title="扫描" @click.stop="runDshAgentScan" />
+          </template>
+        </v-combobox>
+        <v-combobox
+          :model-value="configuredDshModelValue"
+          :items="dshModelItems"
+          item-title="title"
+          item-value="value"
+          :return-object="false"
+          label="主控模型"
+          hide-details
+          placeholder="provider/model"
+          clearable
+          data-no-i18n
+          @update:model-value="selectDshModel"
+        >
+          <template #item="{ props, item }">
+            <v-list-item v-bind="props" :subtitle="item.raw.subtitle" />
+          </template>
+          <template #append-inner>
+            <SettingsHelp text="从 DSH 读取模型，也可手动填写 provider/model。下次投递前应用到绑定会话。" />
+            <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
+            <v-icon v-else icon="mdi-refresh" size="18" class="scan-btn" title="重新读取模型" @click.stop="runDshAgentScan" />
+          </template>
+        </v-combobox>
+        <v-combobox
+          v-model="gateway.dshReasoningEffort"
+          :items="dshReasoningEffortItems"
+          label="主控推理强度"
+          hide-details
+          clearable
+          data-no-i18n
+          @update:model-value="touch"
+        >
+          <template #append-inner><SettingsHelp text="可选值取决于模型，也可手动填写。留空沿用模型或 DSH 默认值。" /></template>
+        </v-combobox>
+        <v-combobox
+          v-model="gateway.dshAgentPreset"
+          :items="agentScanFor('dsh')?.agentPresets?.filter(preset => !preset.broken).map(preset => ({ title: preset.name || preset.id, value: preset.id })) ?? []"
+          item-title="title"
+          item-value="value"
+          :return-object="false"
+          label="会话模式"
+          hide-details
+          clearable
+          @update:model-value="touch"
+        >
+          <template #append-inner><SettingsHelp text="留空沿用当前模式。已有对话的会话需要新建会话才能切换模式。" /></template>
+        </v-combobox>
+      </div>
+      <div class="d-flex align-center ga-2 flex-wrap mt-3">
+        <v-btn
+          v-if="hasManagedAgentSessionBinding('dsh')"
+          color="primary"
+          variant="tonal"
+          prepend-icon="mdi-crosshairs-gps"
+          :loading="managedAgentSessionAction.loading"
+          :disabled="managedAgentSessionAction.loading"
+          @click="openManagedAgentSession('dsh')"
+        >
+          定位会话
+        </v-btn>
+        <v-btn
+          v-else
+          color="primary"
+          variant="tonal"
+          prepend-icon="mdi-account-sync-outline"
+          :loading="managedAgentSessionAction.loading"
+          :disabled="managedAgentSessionAction.loading"
+          @click="initializeManagedAgentSession('dsh')"
+        >
+          自动初始化会话
+        </v-btn>
+      </div>
+      <v-alert v-if="managedAgentSessionAction.error" type="error" variant="tonal" density="compact" class="mt-2">
+        {{ managedAgentSessionAction.error }}
+      </v-alert>
+      <v-alert v-else-if="managedAgentSessionAction.message" type="success" variant="tonal" density="compact" class="mt-2">
+        {{ managedAgentSessionAction.message }}
+      </v-alert>
+    </section>
   </div>
 </template>
