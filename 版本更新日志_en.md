@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+ Message connectors io.rabiroute.manager.message-adapter-control 0.1.31 and DSH io.rabiroute.agent.dsh 0.1.21 place the DSH address and authorization under Message connectors. Primary Agent settings use the existing connection and retain the workspace, session, and model controls.
+
 - Codex plugin io.rabiroute.agent.codex 0.1.35 checks Desktop connectivity before creating a session with an initial message, and can create and deliver through the repaired Desktop connection. Screenshot delivery checks the first-message receipt, continues slow requests in the background, and restores the draft on failure.
 
  Agent catalog io.rabiroute.manager.agent-adapter-catalog 0.1.7 submits full scans one adapter at a time to avoid misreporting running Agents as uninstalled. AstrBot io.rabiroute.agent.astrbot 0.1.9 suggests creating a session after confirming an empty WebChat catalog. WorkBuddy io.rabiroute.agent.workbuddy 0.1.21 reports task database read failures. Antigravity io.rabiroute.agent.antigravity 0.1.10 preserves connection status when a keyword or workspace filter has no matches.

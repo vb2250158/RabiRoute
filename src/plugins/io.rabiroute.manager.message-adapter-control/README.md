@@ -4,6 +4,10 @@
 
 「角色配置 → 消息连接器」用于添加、启停和检查消息端及 Agent 连接。点击卡片齿轮可查看连接配置。主控 Agent 的会话、工作目录、模型和推理强度在「基础资料 → 主控 Agent 配置」中配置，消息投递规则在「自动化」中配置。卡片会在宿主启动和健康检查期间显示「初始化中」，连接恢复后显示启用开关。
 
+在「消息连接器」打开 DSH 卡片的齿轮，即可管理服务地址和授权。主控 Agent 配置使用这条连接读取会话和模型。
+
+Agent 插件可通过 `route.adapters.agent-connection-settings` 提供连接控件。消息连接器按 Agent 类型和发布实例匹配控件。
+
 内置 Manager 插件，通过 `host.manager.message-adapter-control@1` 使用原扫描服务与消息端探针，提供 `manager.message-adapter-control@1`。页面和导航继续通过插件贡献注册。
 
 `createMessageAdapterControlOperations` 从同一可执行合同注册 `GET /api/scan/message-adapters`，操作 ID 为 `manager.message-adapters.scan`。结果包含适配器、独立健康状态、扫描诊断、NapCat 实例观察与原 Gateway 摘要。可选 `gatewayId` 只作为请求元数据返回，不筛选探针；重复参数取第一个，空值视为未指定。未知参数和请求 body 保留忽略语义。

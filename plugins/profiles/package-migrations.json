@@ -116,9 +116,10 @@
         "0.1.16",
         "0.1.17",
         "0.1.18",
-        "0.1.19"
+        "0.1.19",
+        "0.1.20"
       ],
-      "toVersion": "0.1.20"
+      "toVersion": "0.1.21"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -556,9 +557,10 @@
         "0.1.26",
         "0.1.27",
         "0.1.28",
-        "0.1.29"
+        "0.1.29",
+        "0.1.30"
       ],
-      "toVersion": "0.1.30"
+      "toVersion": "0.1.31"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",

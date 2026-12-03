@@ -1,9 +1,15 @@
 <script setup lang="ts">
 import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.vue";
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import type { AgentAdapterCardContext } from "../../../../../ribiwebgui/src/agentAdapters/agentAdapterCardContext";
 import { createDshConnectionClient, dshConnectionLabel, isLocalDshSetupPage, type DshConnection } from "../../../../../ribiwebgui/src/dshConnectionClient";
-const props = defineProps<{ baseUrl?: string }>();
-const emit = defineEmits<{ "update:baseUrl": [value: string] }>();
+import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
+
+const props = defineProps<{ context: AgentAdapterCardContext }>();
+const store = useGatewayStore();
+const gateway = computed(() => store.selectedGateway?.id === props.context.routeId ? store.selectedGateway : undefined);
+const baseUrl = computed(() => gateway.value?.dshBaseUrl);
+const discoveredAddresses = computed(() => props.context.scanState.agents.dsh?.endpoints?.map(endpoint => endpoint.url) ?? []);
 const client = createDshConnectionClient();
 const localSetup = isLocalDshSetupPage(window.location);
 const launchUrl = ref("");
@@ -16,20 +22,26 @@ const notice = ref("");
 const confirmDisconnect = ref("");
 let alive = true;
 onBeforeUnmount(() => { alive = false; launchUrl.value = ""; });
+function updateBaseUrl(value: string | null) {
+  if (!gateway.value) return;
+  gateway.value.dshBaseUrl = value ?? "";
+  props.context.touch();
+}
 async function refresh() {
   if (busy.value) return;
   busy.value = true;
   error.value = "";
   try {
+    const address = baseUrl.value;
     const rows = await client.list();
-    const status = props.baseUrl ? await client.status(props.baseUrl) : undefined;
-    if (alive) { endpoints.value = rows; connection.value = status; }
+    const status = address ? await client.status(address) : undefined;
+    if (alive && gateway.value) { endpoints.value = rows; connection.value = status; }
   } catch (cause) { if (alive) error.value = cause instanceof Error ? cause.message : "无法读取连接状态，请稍后刷新。"; }
   finally { if (alive) busy.value = false; }
 }
 function selectOrigin(value: string | null) {
   if (!value || busy.value) return;
-  emit("update:baseUrl", value);
+  updateBaseUrl(value);
   connection.value = endpoints.value.find(row => row.baseUrl === value);
   notice.value = "已选择地址。请点击刷新连接状态，或使用页面原有的扫描按钮获取会话。";
 }
@@ -38,11 +50,11 @@ async function connect() {
   busy.value = true; error.value = ""; notice.value = "";
   try {
     const result = await client.connect(showLoginLink.value && launchUrl.value.trim()
-      ? { launchUrl: launchUrl.value.trim() } : { baseUrl: props.baseUrl });
-    if (!alive) return;
+      ? { launchUrl: launchUrl.value.trim() } : { baseUrl: baseUrl.value });
+    if (!alive || !gateway.value) return;
     connection.value = result;
     endpoints.value = [...endpoints.value.filter(row => row.baseUrl !== result.baseUrl), result];
-    emit("update:baseUrl", result.baseUrl);
+    updateBaseUrl(result.baseUrl);
     showLoginLink.value = false;
     notice.value = result.state === "connected"
       ? "连接验证通过，授权已保存。请点击页面原有的扫描按钮获取会话；已有会话绑定未更改。"
@@ -52,12 +64,12 @@ async function connect() {
 }
 async function disconnect() {
   const target = confirmDisconnect.value;
-  if (busy.value || !localSetup || !target || target !== props.baseUrl) { confirmDisconnect.value = ""; return; }
+  if (busy.value || !localSetup || !target || target !== baseUrl.value) { confirmDisconnect.value = ""; return; }
   busy.value = true; error.value = ""; notice.value = "";
   try {
     await client.disconnect(target);
     if (!alive) return;
-    if (props.baseUrl === target) connection.value = { baseUrl: target, state: "disconnected" };
+    if (baseUrl.value === target) connection.value = { baseUrl: target, state: "disconnected" };
     endpoints.value = endpoints.value.filter(row => row.baseUrl !== target);
     notice.value = "已移除 RabiRoute 保存的授权。DSH 会话和现有会话绑定未删除。";
     confirmDisconnect.value = "";
@@ -68,6 +80,14 @@ onMounted(refresh);
 </script>
 
 <template>
+  <v-combobox v-if="gateway" :model-value="baseUrl" :items="discoveredAddresses"
+    label="DSH 地址" hide-details data-no-i18n class="mb-3" :disabled="busy" @update:model-value="updateBaseUrl">
+    <template #append-inner>
+      <SettingsHelp text="留空时从本机 DSH 启动日志自动发现。修改后请重新验证连接，再扫描会话。" />
+      <v-progress-circular v-if="context.scanState.loading" size="16" width="2" indeterminate />
+      <v-btn v-else icon="mdi-refresh" size="x-small" variant="text" aria-label="按当前地址扫描" @click.stop="context.refreshScan()" />
+    </template>
+  </v-combobox>
   <v-card variant="outlined" class="mb-3" aria-label="DSH 连接">
     <v-card-title class="d-flex flex-wrap align-center ga-2">
       <span>连接 DSH</span>

@@ -29,6 +29,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useSpeechStore } from "../../../../../ribiwebgui/src/stores/speechStore";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
+import PrimaryAgentSelect from "../components/PrimaryAgentSelect.vue";
 import InstanceAgentSettings from "../../../../../ribiwebgui/src/components/InstanceAgentSettings.vue";
 import MessageConnectorIcon from "../components/MessageConnectorIcon.vue";
 import PeerRouteAgentSettings from "../components/PeerRouteAgentSettings.vue";
@@ -43,7 +44,7 @@ import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgu
 import { pageRefreshEvent } from "../../../../../ribiwebgui/src/pageRefreshEvent";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { xiaomiHomeAuthClient } from "../../../../../ribiwebgui/src/xiaomiHomeAuthClient";
-import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
+import { webRenderersAt, type WebRendererContribution } from "../../../../../ribiwebgui/src/pluginRenderers";
 import type { MessageAdapterType, MessageEndpointType, AgentAdapterType, AgentDeliveryTestResult, AgentScanResult, GatewayDefinition, MessageAdapterScanResult, RuntimeStatus } from "../../../../../ribiwebgui/src/types";
 import { isNonMessageEndpoint, adapterLabel, adapterNeedsGatewayRuntime, applyAdapterDefaults, isAdapterDisabled, setGatewayAdapters, toggleAdapterDisabled } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { DEFAULT_CODEX_MEMORY_CONSOLIDATION_AGENT_MODEL } from "@shared/codexMemoryConsolidationAgent";
@@ -78,7 +79,6 @@ function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey
 }
 
 const MessageProcessingBoard = defineAsyncComponent(() => import("../components/MessageProcessingBoard.vue"));
-const DshConnectionPanel = defineAsyncComponent(() => import("../../../io.rabiroute.agent.dsh/web/components/DshConnectionPanel.vue"));
 
 const props = defineProps<{ embedded?: boolean; connectionId?: string; roleSection?: "primary" | "messages" }>();
 const primaryOnly = computed(() => props.roleSection === "primary");
@@ -91,6 +91,16 @@ const messageEndpointSettingsRenderers = computed(() => webRenderersAt(
 
 function settingsRenderersForMessageEndpoint(type: MessageAdapterType) {
   return messageEndpointSettingsRenderers.value.filter(renderer => renderer.slot === type && renderer.endpointType === type);
+}
+
+const agentConnectionRenderers = computed(() => webRenderersAt(
+  pluginCatalogStore.settingsRenderers.value,
+  "route.adapters.agent-connection-settings"
+));
+
+function settingsRenderersForAgentConnection(type: AgentAdapterType, owner?: WebRendererContribution) {
+  return agentConnectionRenderers.value.filter(renderer => owner && renderer.slot === type
+    && renderer.pluginId === owner.pluginId && renderer.instanceId === owner.instanceId);
 }
 
 const store = useGatewayStore();
@@ -1002,6 +1012,7 @@ const remoteAgentCardOpened = ref<Record<string, boolean>>({});
 const primaryAgentItems = computed(() => [...visibleAgentItems.value, ...remoteAgentItems.value].map(agent => ({
   title: agent.title,
   value: agent.id,
+  provider: "provider" in agent ? agent.provider : agent.type,
   props: { disabled: !agent.enabled }
 })));
 
@@ -1521,14 +1532,11 @@ watch(() => gateway.value?.id, () => {
 <template>
   <div v-if="primaryOnly && gateway" class="primary-agent-profile">
     <div v-if="primaryAgentItems.length" class="primary-agent-controls">
-      <v-autocomplete
+      <PrimaryAgentSelect
         class="primary-agent-select"
         :model-value="gateway.primaryAgentTarget || null"
         :items="primaryAgentItems"
-        label="主控 Agent"
-        density="compact"
         variant="outlined"
-        hide-details
         @update:model-value="selectPrimaryAgent"
       />
       <v-btn v-if="configuredPrimary" size="small" variant="tonal" color="secondary" prepend-icon="mdi-tune-variant" @click="openPrimaryAgentSettings">
@@ -1711,16 +1719,11 @@ watch(() => gateway.value?.id, () => {
         </div>
 
         <div v-if="!roleSection && primaryAgentItems.length" class="catalog-param-grid mb-4">
-          <v-autocomplete
+          <PrimaryAgentSelect
             class="full-span"
             :model-value="gateway.primaryAgentTarget || null"
             :items="primaryAgentItems"
-            item-title="title"
-            item-value="value"
-            label="主控 Agent"
             placeholder="请选择负责接收消息的 Agent"
-            density="compact"
-            hide-details
             @update:model-value="selectPrimaryAgent"
           />
         </div>
@@ -1842,10 +1845,9 @@ watch(() => gateway.value?.id, () => {
                   </div>
                 </details>
                 </template>
-                <template v-if="connectionsOnly && agent.type === 'dsh'">
-                  <v-combobox v-model="gateway.dshBaseUrl" :items="agentScanFor('dsh')?.endpoints?.map(endpoint => endpoint.url) ?? []"
-                    label="DSH 地址" @update:model-value="touch" />
-                  <DshConnectionPanel :base-url="gateway.dshBaseUrl" @update:base-url="gateway.dshBaseUrl = $event; touch()" />
+                <template v-if="!primaryOnly && agentSettingsTarget === localAgentTargetKey(agent.type)">
+                  <component v-for="renderer in settingsRenderersForAgentConnection(agent.type, agent.renderer)"
+                    :is="renderer.component" :key="renderer.key" :context="agentCardContext(agent.type)" />
                 </template>
                 <template v-if="!connectionsOnly">
                 <v-alert

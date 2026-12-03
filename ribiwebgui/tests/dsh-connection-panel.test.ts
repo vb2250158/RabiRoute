@@ -53,7 +53,21 @@ test("panel clears secrets, loads once, has no timers and never changes session 
   assert.match(component, /finally \{ launchUrl.value = ""/);
   assert.doesNotMatch(component, /localStorage|sessionStorage|console\.|setInterval|setTimeout|sessionId|session\/prompt/);
   assert.match(component, /不会删除 DSH 会话/);
-  const page = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.agent.dsh/web/agentAdapters/DshAgentCard.vue", import.meta.url), "utf8");
-  assert.match(page, /<DshConnectionPanel/);
-  assert.doesNotMatch(page, /DSH 扫描会读取 <code>RabiRoute Agent/);
+});
+
+test("the connector owns DSH address and authorization while the primary card owns the session", () => {
+  const route = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.message-adapter-control/web/pages/RouteConfigPage.vue", import.meta.url), "utf8");
+  const card = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.agent.dsh/web/agentAdapters/DshAgentCard.vue", import.meta.url), "utf8");
+  const connection = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.agent.dsh/web/components/DshConnectionPanel.vue", import.meta.url), "utf8");
+  const dshWeb = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.agent.dsh/web/entry.ts", import.meta.url), "utf8");
+  const dshManager = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.agent.dsh/manager.mjs", import.meta.url), "utf8");
+  assert.match(route, /<template v-if="!primaryOnly && agentSettingsTarget === localAgentTargetKey\(agent\.type\)">\s*<component v-for="renderer in settingsRenderersForAgentConnection/);
+  assert.match(route, /renderer\.pluginId === owner\.pluginId && renderer\.instanceId === owner\.instanceId/);
+  assert.doesNotMatch(route, /io\.rabiroute\.agent\.dsh|DshConnectionPanel|label="DSH 地址"/);
+  assert.match(dshWeb, /rendererId: "agent\.dsh\.connection\.v1"[\s\S]*placementId: "route\.adapters\.agent-connection-settings"[\s\S]*import\("\.\/components\/DshConnectionPanel\.vue"\)/);
+  assert.match(dshManager, /register\(\{ kind: "message-endpoint-settings", id: "agent\.dsh\.connection\.v1"/);
+  assert.match(connection, /gateway\.value\.dshBaseUrl = value \?\? "";\s*props\.context\.touch\(\)/);
+  assert.doesNotMatch(card, /DshConnectionPanel|v-model="gateway\.dshBaseUrl"|DSH 扫描会读取 <code>RabiRoute Agent/);
+  assert.match(card, /label="DSH 会话"/);
+  assert.match(card, /label="主控模型"/);
 });

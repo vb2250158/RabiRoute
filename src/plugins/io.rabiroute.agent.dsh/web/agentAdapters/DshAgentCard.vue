@@ -3,7 +3,6 @@ import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, ref } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
-import DshConnectionPanel from "../components/DshConnectionPanel.vue";
 import { resolvePrimaryAgentTarget } from "@shared/routeAgentTargets";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
@@ -195,23 +194,6 @@ async function postAgentThreadAction(payload: Record<string, unknown>, target?: 
 </script>
 <template>
   <div v-if="gateway" class="mb-4">
-    <div class="mb-3">
-      <v-combobox
-        v-model="gateway.dshBaseUrl"
-        :items="agentScanFor('dsh')?.endpoints?.map(endpoint => endpoint.url) ?? []"
-        label="DSH 地址"
-        hide-details
-        data-no-i18n
-        @update:model-value="touch"
-      >
-        <template #append-inner>
-          <SettingsHelp text="留空时从本机 DSH 启动日志自动发现。修改后请重新验证连接，再扫描会话。" />
-          <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
-          <v-icon v-else icon="mdi-refresh" size="18" class="scan-btn" title="按当前地址扫描" @click.stop="runDshAgentScan" />
-        </template>
-      </v-combobox>
-    </div>
-    <DshConnectionPanel :base-url="gateway.dshBaseUrl" @update:base-url="gateway.dshBaseUrl = $event; touch()" />
     <section>
       <h3 class="text-subtitle-2 d-flex align-center ga-1 mb-2">
         主控会话

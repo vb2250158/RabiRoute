@@ -13,6 +13,19 @@ export function activate(api: AgentWebModuleApi & WebTranslationModuleApi): () =
       return params;
     }, { session: route => ({ sessionId: String(route.dshSessionId || "").trim(), sessionName: String(route.dshSessionName || "").trim(), workspace: String(route.dshCwd || "").trim(), dshBaseUrl: String(route.dshBaseUrl || "").trim() || undefined }) }, new URL("./assets/dsh.png", import.meta.url).href
   ));
+  for (const instanceId of api.instanceIds) {
+    disposers.push(api.forInstance(instanceId).registerSettingsRenderer({
+      rendererId: "agent.dsh.connection.v1",
+      placementId: "route.adapters.agent-connection-settings",
+      allowedSlots: ["dsh"],
+      contributionKind: "message-endpoint-settings",
+      contributionSurface: "route.adapters",
+      schemaId: "agent.dsh.route.v1",
+      readCommandId: "agent.dsh.route.read",
+      writeCommandId: "agent.dsh.route.write",
+      loader: () => import("./components/DshConnectionPanel.vue")
+    }));
+  }
   disposers.unshift(disposeTranslations);
   return () => { for (const dispose of disposers.reverse()) dispose(); };
 }

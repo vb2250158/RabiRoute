@@ -4,6 +4,7 @@ import test from "node:test";
 
 const pageSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.message-adapter-control/web/pages/RouteConfigPage.vue", import.meta.url), "utf8");
 const cardSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.agent.dsh/web/agentAdapters/DshAgentCard.vue", import.meta.url), "utf8");
+const connectionSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.agent.dsh/web/components/DshConnectionPanel.vue", import.meta.url), "utf8");
 const scanSource = fs.readFileSync(new URL("../src/agentAdapters/routeAgentScanController.ts", import.meta.url), "utf8");
 const bundleSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.agent.dsh/web/entry.ts", import.meta.url), "utf8");
 const workerPoolSource = fs.readFileSync(new URL("../../src/manager/agentAdapterCatalogWorkerPool.ts", import.meta.url), "utf8");
@@ -16,7 +17,8 @@ test("DSH refresh and pagination use the dedicated scan endpoint", () => {
   assert.match(bundleSource, /params\.set\("dshBaseUrl", route\.dshBaseUrl\.trim\(\)\)/);
   assert.match(pageSource, /@reconnect="reconnectLocalAgent\(agent\.type\)"/);
   assert.match(pageSource, /function reconnectLocalAgent[\s\S]*await runAgentTypeScan\(type\)/);
-  assert.match(cardSource, /title="按当前地址扫描" @click\.stop="runDshAgentScan"/);
+  assert.match(connectionSource, /aria-label="按当前地址扫描" @click\.stop="context\.refreshScan\(\)"/);
+  assert.match(cardSource, /title="重新读取模型" @click\.stop="runDshAgentScan"/);
   assert.equal(cardSource.match(/onMounted/g)?.length ?? 0, 0);
 });
 

@@ -58,6 +58,15 @@ export const activate = definePlugin({
     "hasThread": true
   }
 } });
+    context.contributions.register({ kind: "message-endpoint-settings", id: "agent.dsh.connection.v1", value: {
+      surface: "route.adapters",
+      hosts: ["web"],
+      slot: "dsh",
+      rendererId: "agent.dsh.connection.v1",
+      schemaId: "agent.dsh.route.v1",
+      readCommandId: "agent.dsh.route.read",
+      writeCommandId: "agent.dsh.route.write"
+    } });
     context.effects.add(async () => {
       const definitions = (owned.apiOperations?.(provider.invoke.bind(provider)) ?? []).map(definition => ({
         ...definition,
