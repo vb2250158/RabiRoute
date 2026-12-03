@@ -6,6 +6,8 @@ English | <a href="./README.md">简体中文</a>
 
 # RabiRoute Desktop
 
+Screenshots appear as thumbnails in the message composer. Use the picker at the lower left to choose the recipient. Click the adjacent plus button or use the screenshot shortcut again, select a region, and press Enter to attach it to the current draft. Press Esc to return to the draft, or use a thumbnail’s close button to remove it. Voice input, Cancel, and Send share the bottom row.
+
 When sending a screenshot, select a role or a local Agent that supports images, then its conversation. A role target shows the persona name and avatar, without the Route name and without a generic folder icon; when the avatar is unreadable the first character of the name stands in. Search and pagination are available. The last target is saved; an unavailable target requires a new selection. The Agent task list starts with “New session”; choosing it reveals that Agent’s projects beside the list, and picking one creates the session in that project with the screenshot as its first message. The window carries the RabiRoute brand icon. Codex and DSH receive native images. WorkBuddy uses official local attachment references for the same task’s Read tool. Images are not transferred to another computer. An uncertain delivery offers “Check original delivery” without automatically resending; a new session has no ID yet, so it only reports that the original delivery needs checking.
 
 The project column shows working directories from the selected Agent’s recent conversations first, then adds the rest of that Agent’s projects. You can select a directory as soon as it appears.

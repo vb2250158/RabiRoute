@@ -14,7 +14,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QBuffer, QObject, Qt, Signal
 from PySide6.QtGui import QCursor, QInputMethodEvent, QPixmap
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialogButtonBox
+from PySide6.QtWidgets import QApplication
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -291,11 +291,14 @@ class ScreenshotComposerTest(unittest.TestCase):
         QTest.mouseMove(picker._channels.viewport(), picker._channels.visualItemRect(picker._channels.item(2)).center())
         self.wait_for(lambda: picker._threads.count() == 3)
         self.click_item(picker._threads, 0)
-        self.wait_for(lambda: picker._projects_view.count() == 2)
+        def project_row():
+            return next((row for row in range(picker._projects_view.count())
+                         if picker._projects_view.item(row).data(picker._DATA) == "C:/codex/two"), None)
+
+        self.wait_for(lambda: project_row() is not None)
         self.assertTrue(picker._projects_view.isVisible())
-        self.assertEqual(picker._projects_view.item(0).text(), "one · C:/codex/one")
         self.assertIsNone(c.delivery_selection)
-        self.click_item(picker._projects_view, 1)
+        self.click_item(picker._projects_view, project_row())
         self.assertFalse(picker._panel.isVisible())
         self.assertEqual(c.delivery_selection, {"kind": "new", "provider": "codex", "cwd": "C:/codex/two"})
         self.assertEqual(picker.text(), "Codex · 新建会话 · two")
@@ -314,7 +317,8 @@ class ScreenshotComposerTest(unittest.TestCase):
         c._reconcile.click()
         self.assertEqual(emitted, [])
         self.assertEqual(reconciled, [True])
-        self.assertFalse(c._buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled())
+        self.assertFalse(c._send_button.isEnabled())
+        self.assertFalse(c._capture.isEnabled())
 
     def test_microphone_worker_transcribes_one_segment_and_releases_the_device_on_stop(self):
         class Stream:
@@ -375,17 +379,19 @@ class ScreenshotManagerClientTest(unittest.TestCase):
     def test_screenshot_is_addressed_to_exact_provider_and_thread_with_original_receipt_id(self):
         c = self.client()
         with patch.object(c, "_post_json", return_value={"code": 0, "ok": True, "status": "delivered"}) as post:
-            result = c.send_screenshot_to_thread({"provider": "workbuddy", "threadId": "full-id", "cwd": "C:/work"}, "说明", "C:/capture.png", "delivery-original")
+            images = ("C:/capture.png", "C:/second.png")
+            result = c.send_screenshot_to_thread({"provider": "workbuddy", "threadId": "full-id", "cwd": "C:/work"},
+                                                "说明", images, "delivery-original")
             self.assertTrue(result.ok)
             body = post.call_args.args[1]
             self.assertEqual((body["agentTargetId"], body["threadId"], body["imagePaths"], body["deliveryId"]),
-                             ("local:workbuddy", "full-id", ["C:/capture.png"], "delivery-original"))
+                             ("local:workbuddy", "full-id", list(images), "delivery-original"))
             self.assertFalse(body["createIfMissing"])
         with patch.object(c, "_post_json", side_effect=TimeoutError("lost response")):
-            self.assertTrue(c.send_screenshot_to_thread({"provider": "codex", "threadId": "id"}, "", "image", "original").uncertain)
+            self.assertTrue(c.send_screenshot_to_thread({"provider": "codex", "threadId": "id"}, "", images, "original").uncertain)
         rejection = HTTPError("http://localhost", 400, "uncertain owner acknowledgement", {}, io.BytesIO(b'{"uncertain":true,"message":"original receipt pending"}'))
         with patch.object(c, "_post_json", side_effect=rejection):
-            self.assertTrue(c.send_screenshot_to_thread({"provider": "dsh", "threadId": "id"}, "", "image", "original").uncertain)
+            self.assertTrue(c.send_screenshot_to_thread({"provider": "dsh", "threadId": "id"}, "", images, "original").uncertain)
 
 
 if __name__ == "__main__":

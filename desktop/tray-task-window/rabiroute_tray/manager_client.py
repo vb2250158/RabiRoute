@@ -337,12 +337,12 @@ class ManagerClient:
             return list(dict.fromkeys(projects))
         return [str(path).strip() for path in payload.get("cwdOptions") or [] if str(path).strip()]
 
-    def create_screenshot_session(self, target: dict[str, str], text: str, image_path: str, delivery_id: str) -> RolePanelSendResult:
-        """Create a new session in the chosen project, then deliver the screenshot as its first turn."""
+    def create_screenshot_session(self, target: dict[str, str], text: str, image_paths: tuple[str, ...], delivery_id: str) -> RolePanelSendResult:
+        """Create a session in the chosen project with the draft as its first turn."""
         try:
             payload = self._post_json("/api/agent/threads", {"action": "create", "agentAdapter": target["provider"],
                 "agentTargetId": f"local:{target['provider']}", "title": target.get("title") or screenshot_session_title(),
-                "cwd": target["cwd"], "prompt": text or "请查看这张截图。", "imagePaths": [image_path],
+                "cwd": target["cwd"], "prompt": text or "请查看附上的截图。", "imagePaths": list(image_paths),
                 "deliveryId": delivery_id, "createIfMissing": False},
                 timeout_seconds=get_timeout_seconds("desktop.manager.operation", 120), headers=self._generation_headers())
             accepted = payload.get("code") == 0 and not payload.get("error")
@@ -359,11 +359,11 @@ class ManagerClient:
         except (OSError, URLError, TimeoutError, ValueError) as error:
             return RolePanelSendResult(ok=False, message=f"新建会话结果待核对（{delivery_id}）：{error}", uncertain=True)
 
-    def send_screenshot_to_thread(self, target: dict[str, str], text: str, image_path: str, delivery_id: str) -> RolePanelSendResult:
+    def send_screenshot_to_thread(self, target: dict[str, str], text: str, image_paths: tuple[str, ...], delivery_id: str) -> RolePanelSendResult:
         try:
             payload = self._post_json("/api/agent/threads", {"action": "send", "agentAdapter": target["provider"],
                 "agentTargetId": f"local:{target['provider']}", "threadId": target["threadId"], "cwd": target.get("cwd", ""),
-                "prompt": text or "请查看这张截图。", "imagePaths": [image_path], "deliveryId": delivery_id, "createIfMissing": False},
+                "prompt": text or "请查看附上的截图。", "imagePaths": list(image_paths), "deliveryId": delivery_id, "createIfMissing": False},
                 timeout_seconds=get_timeout_seconds("desktop.manager.operation", 120), headers=self._generation_headers())
             return RolePanelSendResult(ok=payload.get("code") == 0 and payload.get("ok") is True,
                 message=str(payload.get("message") or payload.get("status") or "请核对原投递回执后再发送"),

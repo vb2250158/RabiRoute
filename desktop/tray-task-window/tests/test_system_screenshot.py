@@ -1618,6 +1618,59 @@ class SystemScreenshotTest(unittest.TestCase):
             picker._choose_project(picker._projects_view.item(0))
             self.assertEqual(picker.selection, {"kind": "new", "provider": "codex", "cwd": recent})
 
+    def test_append_capture_preserves_draft_on_cancel_and_adds_the_next_selection(self) -> None:
+        desktop = QImage(200, 160, QImage.Format.Format_RGB32)
+        desktop.fill(QColor("steelblue"))
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("rabiroute_tray.system_screenshot.capture_desktop_image", return_value=desktop),
+            patch("rabiroute_tray.system_screenshot.windows_virtual_screen_origin", return_value=QPoint()),
+            patch("rabiroute_tray.system_screenshot.screenshot_window_candidates", return_value=()),
+        ):
+            root = Path(directory)
+            first = root / "first.png"
+            self.assertTrue(desktop.save(str(first)))
+            manager = type("Manager", (), {
+                "screenshot_preferences": lambda self: {},
+                "screenshot_agents": lambda self: [],
+            })()
+            targets = [SelectionDeliveryTarget("role-a", "角色 A")]
+            controller = SystemScreenshotController(manager, root, lambda: targets, lambda *_: None)
+            controller._settings = ScreenshotSettings(enabled=True, auto_copy=False)
+            controller._open_composer(first)
+            draft = controller._composer
+            self.addCleanup(draft.close)
+            draft._target._set_role(targets[0])
+            draft._text.setPlainText("保留这段文字")
+
+            draft._capture.click()
+            self.assertFalse(draft.isVisible())
+            QTest.keyClick(controller._capture_overlay, Qt.Key.Key_Escape)
+            for _ in range(100):
+                if draft.isVisible():
+                    break
+                QTest.qWait(10)
+            self.assertTrue(draft.isVisible())
+            self.assertEqual(draft.image_paths, (first,))
+
+            draft._capture.click()
+            overlay = controller._capture_overlay
+            overlay._set_selection(overlay.rect())
+            QTest.keyClick(overlay, Qt.Key.Key_Return)
+            for _ in range(100):
+                if draft.isVisible():
+                    break
+                QTest.qWait(10)
+            self.assertIs(controller._composer, draft)
+            self.assertTrue(draft.isVisible())
+            self.assertEqual(draft._text.toPlainText(), "保留这段文字")
+            self.assertEqual(draft.delivery_selection, {"kind": "role", "gatewayId": "role-a"})
+            self.assertEqual(len(draft.image_paths), 2)
+            self.assertEqual(draft.image_paths[0], first)
+            self.assertEqual(QImage(str(draft.image_paths[1])).size(), desktop.size())
+            draft._remove_attachment(first)
+            self.assertEqual(len(draft.image_paths), 1)
+
     def test_new_session_delivery_creates_the_session_in_the_chosen_project(self) -> None:
         notifications: list[tuple[str, str, bool]] = []
 
@@ -1626,8 +1679,8 @@ class SystemScreenshotTest(unittest.TestCase):
                 self.created: list[dict[str, object]] = []
                 self.sent: list[object] = []
 
-            def create_screenshot_session(self, target, text, image_path, delivery_id):
-                self.created.append({"target": dict(target), "text": text, "image": image_path})
+            def create_screenshot_session(self, target, text, image_paths, delivery_id):
+                self.created.append({"target": dict(target), "text": text, "images": image_paths})
                 return RolePanelSendResult(ok=True)
 
             def send_screenshot_to_thread(self, target, text, image_path, delivery_id):
@@ -1640,7 +1693,9 @@ class SystemScreenshotTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             image = Path(directory) / "capture.png"
-            image.write_bytes(b"png")
+            extra = Path(directory) / "extra.png"
+            for path in (image, extra):
+                path.write_bytes(b"png")
             manager = Manager()
             controller = SystemScreenshotController(
                 manager,  # type: ignore[arg-type]
@@ -1650,6 +1705,7 @@ class SystemScreenshotTest(unittest.TestCase):
             )
             composer = ScreenshotComposer(image, [SelectionDeliveryTarget("route-a", "角色 A")], manager=manager)  # type: ignore[arg-type]
             controller._composer = composer
+            composer.append_attachment(extra)
             composer._target.selection = {"kind": "new", "provider": "codex", "cwd": "C:/project/two"}
             controller._send_screenshot("agent:codex:", "看图")
             deadline = time.monotonic() + 3
@@ -1658,7 +1714,7 @@ class SystemScreenshotTest(unittest.TestCase):
                 time.sleep(0.01)
             QApplication.processEvents()
             self.assertEqual(manager.created, [{"target": {"kind": "new", "provider": "codex", "cwd": "C:/project/two"},
-                                                "text": "看图", "image": str(image)}])
+                                                "text": "看图", "images": (str(image), str(extra))}])
             self.assertEqual(manager.sent, [])
             self.assertEqual(notifications, [("系统截图", "已新建会话并投递至 codex · C:/project/two。", False)])
 

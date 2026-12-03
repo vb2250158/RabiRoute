@@ -953,12 +953,14 @@ class ScreenshotCaptureOverlay(QWidget):
         auto_copy_on_confirm: bool = True,
         capture_layout: ScreenCaptureLayout | None = None,
         pin_shortcut: str = DEFAULT_CLIPBOARD_PIN_SHORTCUT,
+        append_to_draft: bool = False,
     ) -> None:
         super().__init__()
         self._history = history
         self._region_store = region_store
         self._transient_paths = set(transient_paths)
         self._auto_copy_on_confirm = auto_copy_on_confirm
+        self._append_to_draft = append_to_draft
         self._capture_layout = capture_layout
         self._pin_shortcut = pin_shortcut or DEFAULT_CLIPBOARD_PIN_SHORTCUT
         self._image = QImage()
@@ -1085,8 +1087,9 @@ class ScreenshotCaptureOverlay(QWidget):
             button.setText("")
             button.setFixedSize(34, 34)
             button.setIconSize(QSize(20, 20))
-            button.setToolTip(_TOOLBAR_LABELS[key])
-            button.setAccessibleName(_TOOLBAR_LABELS[key])
+            label = "添加到消息 (Enter)" if key == "send" and self._append_to_draft else _TOOLBAR_LABELS[key]
+            button.setToolTip(label)
+            button.setAccessibleName(label)
             button.setIcon(_toolbar_icon(_TOOLBAR_ICON_KINDS[key], colors["text"]))
             layout.addWidget(button)
         self._text_properties_bar.setStyleSheet(
@@ -2534,9 +2537,10 @@ class ScreenshotCaptureOverlay(QWidget):
             self._set_selection(self.rect())
             self._complete_selection()
             return
-        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) or (
-            event.key() == Qt.Key.Key_C and event.modifiers() & Qt.KeyboardModifier.ControlModifier
-        ):
+        if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._run_selection_action("send" if self._append_to_draft else "copy")
+            return
+        if event.key() == Qt.Key.Key_C and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self._copy()
             return
         if event.key() == Qt.Key.Key_F2:
@@ -2924,6 +2928,11 @@ class SystemScreenshotController(QObject):
     def _capture_requested(self) -> None:
         if not self._settings.enabled or self._capture_overlay is not None:
             return
+        draft = self._composer
+        if draft is not None:
+            if not draft.can_add_attachment:
+                return
+            draft.hide()
         # Freeze pixels before constructing widgets or waiting for the shared
         # worker pool. Encoding and window discovery can finish afterwards.
         try:
@@ -2931,6 +2940,8 @@ class SystemScreenshotController(QObject):
             if image.isNull():
                 raise RuntimeError("截图像素不可用。")
         except Exception as error:
+            if draft is not None:
+                self._show_composer(draft)
             self._notify("系统截图", f"截图失败：{error}", True)
             return
         overlay = ScreenshotCaptureOverlay(
@@ -2938,6 +2949,7 @@ class SystemScreenshotController(QObject):
             region_store=self._region_store,
             auto_copy_on_confirm=self._settings.auto_copy,
             pin_shortcut=self._settings.clipboard_shortcut,
+            append_to_draft=draft is not None,
         )
         self._capture_overlay = overlay
         overlay.copy_requested.connect(self._copy_capture_image)
@@ -3027,6 +3039,8 @@ class SystemScreenshotController(QObject):
     def _clear_capture_overlay(self, overlay: ScreenshotCaptureOverlay) -> None:
         if self._capture_overlay is overlay:
             self._capture_overlay = None
+            if self._composer is not None and not self._composer.isVisible():
+                self._show_composer(self._composer)
 
     @Slot(QImage)
     def _copy_capture_image(self, image: QImage) -> None:
@@ -3089,14 +3103,22 @@ class SystemScreenshotController(QObject):
         self._open_composer(image_path)
 
     def _open_composer(self, image_path: Path) -> None:
-        if self._send_task is not None or self._composer is not None:
+        if self._send_task is not None:
+            return
+        if self._composer is not None:
+            self._composer.append_attachment(image_path)
             return
         targets = self._delivery_targets_provider()
         composer = ScreenshotComposer(image_path, targets, manager=self._manager,
                                       app_icon=project_app_icon(self._project_root))
         self._composer = composer
+        composer.capture_requested.connect(self.request_capture)
         composer.send_requested.connect(self._send_screenshot)
         composer.finished.connect(lambda _result: self._clear_composer(composer))
+        self._show_composer(composer)
+
+    @staticmethod
+    def _show_composer(composer: ScreenshotComposer) -> None:
         composer.show()
         composer.raise_()
         composer.activateWindow()
@@ -3110,11 +3132,14 @@ class SystemScreenshotController(QObject):
         composer = self._composer
         if composer is None or self._send_task is not None:
             return
-        try:
-            size = composer.image_path.stat().st_size
-        except OSError:
-            composer.set_error("截图文件已不可用，请重新截图。")
-            return
+        attachments = []
+        for image_path in composer.image_paths:
+            try:
+                size = image_path.stat().st_size
+            except OSError:
+                composer.set_error("截图文件已不可用，请移除该附件或重新截图。")
+                return
+            attachments.append({"kind": "image", "name": image_path.name, "path": str(image_path), "size": size})
         selection = composer.delivery_selection
         if selection is None:
             composer.set_error("请选择投递目标。")
@@ -3122,12 +3147,7 @@ class SystemScreenshotController(QObject):
         frozen_selection = dict(selection)
         delivery_id = str(uuid.uuid4())
         composer.set_sending(True)
-        attachment = {
-            "kind": "image",
-            "name": composer.image_path.name,
-            "path": str(composer.image_path),
-            "size": size,
-        }
+        image_paths = tuple(attachment["path"] for attachment in attachments)
 
         def completed(task: QtAsyncTask, result: object) -> None:
             if self._send_task is task:
@@ -3167,10 +3187,10 @@ class SystemScreenshotController(QObject):
 
         def send() -> RolePanelSendResult:
             if frozen_selection["kind"] == "new":
-                return self._manager.create_screenshot_session(frozen_selection, text, str(composer.image_path), delivery_id)
+                return self._manager.create_screenshot_session(frozen_selection, text, image_paths, delivery_id)
             if frozen_selection["kind"] == "agent":
-                return self._manager.send_screenshot_to_thread(frozen_selection, text, str(composer.image_path), delivery_id)
-            return self._manager.send_role_panel_message(gateway_id, text, [attachment])
+                return self._manager.send_screenshot_to_thread(frozen_selection, text, image_paths, delivery_id)
+            return self._manager.send_role_panel_message(gateway_id, text, attachments)
 
         self._send_task = start_qt_task(send, completed,
             on_error=lambda error: RolePanelSendResult(ok=False, message=str(error),

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Windows screenshot delivery uses a single composer. Attach multiple captures as removable thumbnails, and choose the recipient, dictate, cancel, or send from the bottom row.
+
 - The Windows screenshot picker shows working directories from the selected Agent’s recent conversations first, then fills in its project list in the background. Conversations load in pages, and the picker remains available for searching or switching Agents.
 
 - Unified search can look up the current Rabi foreground control session by computer. Device history exposes recorded caller, agent and task identity.

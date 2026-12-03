@@ -26,6 +26,7 @@ class ScreenshotTargetPicker(QLineEdit):
 
     def __init__(self, dialog: QDialog, targets: list[SelectionDeliveryTarget], manager: ManagerClient | None):
         super().__init__(dialog)
+        self._dialog = dialog
         self.setAccessibleName("投递至")
         self._manager = manager
         self._roles = targets
@@ -241,16 +242,17 @@ class ScreenshotTargetPicker(QLineEdit):
         self._show_selection()
 
     def _position_panel(self):
-        dialog = self.parentWidget()
+        dialog = self._dialog
         top = self.mapTo(dialog, QPoint(0, 0))
         below = dialog.height() - top.y() - self.height() - 8
         above = top.y() - 8
         open_below = below >= 180 or below >= above
         height = min(255, below if open_below else above)
         y = top.y() + self.height() if open_below else top.y() - height
-        channel_width = min(self.width(), max(230, self.width() * 2 // 5))
+        available_width = dialog.width() - top.x() - 12
+        channel_width = min(230, max(self.width(), available_width * 2 // 5))
         self._channels.setFixedWidth(channel_width - 2)
-        width = self.width() if self._provider else channel_width
+        width = available_width if self._provider else channel_width
         self._panel.setGeometry(top.x(), y, width, height)
         self._size_columns(channel_width)
 
@@ -276,7 +278,7 @@ class ScreenshotTargetPicker(QLineEdit):
 
     def eventFilter(self, watched, event):
         event_type = event.type()
-        if event_type == QEvent.Type.WindowDeactivate and watched is self.parentWidget():
+        if event_type == QEvent.Type.WindowDeactivate and watched is self._dialog:
             self.dismiss()
         if event_type == QEvent.Type.MouseButtonPress:
             if watched is self and event.button() == Qt.MouseButton.LeftButton:
