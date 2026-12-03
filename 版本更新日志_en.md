@@ -12,6 +12,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Windows Send to Agent shows hover feedback for closing and removing attachments. It scrolls to the latest attachment, returns focus to the message field after a capture, and shows when delivery is in progress.
 
+- Android 0.3.88-dev (91) opens persona settings from the avatar or name in the chat header. Edit wake words and the persona document on the phone and save them to the PC that owns the persona.
+
 - Press Ctrl+Enter after selecting a Windows screenshot region to open Send to Agent. Press Enter to append another capture to an open draft. Ctrl+Enter sends from the message field, and the top-right × closes the window.
 
 - The Windows screenshot picker shows conversation and project names, with full working directories on hover. Open the project column to filter by name or path.

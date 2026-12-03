@@ -136,6 +136,7 @@ class MainActivity : Activity() {
     private val outgoingAvatars = mutableListOf<ImageView>()
     private val incomingAvatars = mutableListOf<ImageView>()
     private var chatHeaderAvatar: ImageView? = null
+    private var personaSettings: RabiPersonaSettingsDialog? = null
     private var chatHeaderName: TextView? = null
     private var chatHeaderStatus: TextView? = null
     private var accountProfile: MobileAccountSnapshot? = null
@@ -784,7 +785,8 @@ class MainActivity : Activity() {
         conversationListHost = null; conversationListScroll = null
         val route = availableRoutes.firstOrNull { it.id == routeId }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(RabiMobileUi.background) }
-        val header = appBar(routeTitle(routeId), routeStatus(route), "返回", avatarRoute = route) { showConversationList() } as LinearLayout
+        val header = appBar(routeTitle(routeId), routeStatus(route), "返回", avatarRoute = route,
+            openPersona = { openPersonaSettings(routeId) }) { showConversationList() } as LinearLayout
         header.addView(RabiMobileUi.iconAction(this, R.drawable.ic_ui_phone, "语音通话") { beginCall(routeId) }, LinearLayout.LayoutParams(dp(48), dp(48)))
         root.addView(header)
         root.addView(RabiMobileUi.insetDivider(this, 0), LinearLayout.LayoutParams(-1, 1))
@@ -1003,31 +1005,53 @@ class MainActivity : Activity() {
         else if(state == "error") panel.addView(secondary("重新连接通话") { beginCall(activeRouteId) })
     }
 
-    private fun appBar(title: String, subtitle: String, leading: String? = null, trailing: String? = null, avatarRoute: RabiRouteInfo? = null, action: () -> Unit): View =
+    private fun appBar(title: String, subtitle: String, leading: String? = null, trailing: String? = null,
+        avatarRoute: RabiRouteInfo? = null, openPersona: (() -> Unit)? = null, action: () -> Unit): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), dp(8), dp(12), dp(8)); setBackgroundColor(RabiMobileUi.surface)
             if (leading != null) addView(RabiMobileUi.iconAction(this@MainActivity, R.drawable.ic_ui_back, leading, action = action), LinearLayout.LayoutParams(dp(48), dp(48)))
-            if (screen == Screen.CHAT) {
-                val avatar = RabiConversationListUi(this@MainActivity).avatar(title, 36)
-                chatHeaderAvatar = avatar
-                if (avatarRoute != null) bindPersonaAvatar(avatarRoute, avatar, null)
-                addView(avatar, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) })
-            }
             addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                addView(TextView(this@MainActivity).apply {
-                    text = title; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(RabiMobileUi.text)
-                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-                    if (screen == Screen.CHAT) chatHeaderName = this
-                })
-                if (subtitle.isNotBlank()) addView(TextView(this@MainActivity).apply {
-                    text = subtitle; textSize = 12f; maxLines = 1
-                    ellipsize = if (screen == Screen.CHAT) android.text.TextUtils.TruncateAt.MIDDLE
-                        else android.text.TextUtils.TruncateAt.END
-                    setTextColor(RabiMobileUi.muted)
-                    if (screen == Screen.CHAT) chatHeaderStatus = this
-                })
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                if (openPersona != null) {
+                    val avatar = RabiConversationListUi(this@MainActivity).avatar(title, 36)
+                    chatHeaderAvatar = avatar
+                    if (avatarRoute != null) bindPersonaAvatar(avatarRoute, avatar, null)
+                    addView(avatar, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(10) })
+                }
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(TextView(this@MainActivity).apply {
+                        text = title; textSize = 18f; typeface = Typeface.DEFAULT_BOLD; setTextColor(RabiMobileUi.text)
+                        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                        if (openPersona != null) chatHeaderName = this
+                    })
+                    if (subtitle.isNotBlank()) addView(TextView(this@MainActivity).apply {
+                        text = subtitle; textSize = 12f; maxLines = 1
+                        ellipsize = if (openPersona != null) android.text.TextUtils.TruncateAt.MIDDLE
+                            else android.text.TextUtils.TruncateAt.END
+                        setTextColor(RabiMobileUi.muted)
+                        if (openPersona != null) chatHeaderStatus = this
+                    })
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                if (openPersona != null) {
+                    addView(RabiMobileUi.icon(this@MainActivity, R.drawable.ic_ui_chevron, RabiMobileUi.muted),
+                        LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginStart = dp(4) })
+                    minimumHeight = dp(48)
+                    foreground = android.graphics.drawable.RippleDrawable(
+                        android.content.res.ColorStateList.valueOf(RabiMobileUi.accentBorder), null,
+                        android.graphics.drawable.ColorDrawable(android.graphics.Color.WHITE))
+                    androidx.core.view.ViewCompat.setAccessibilityDelegate(this, object : androidx.core.view.AccessibilityDelegateCompat() {
+                        override fun onInitializeAccessibilityNodeInfo(host: View, info: androidx.core.view.accessibility.AccessibilityNodeInfoCompat) {
+                            super.onInitializeAccessibilityNodeInfo(host, info)
+                            info.className = Button::class.java.name
+                            info.addAction(androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat(
+                                android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK, "打开角色配置"))
+                        }
+                    })
+                    setOnClickListener { openPersona() }
+                }
             }, LinearLayout.LayoutParams(0, -2, 1f))
             if (trailing != null) addView(RabiMobileUi.compactAction(this@MainActivity, trailing, action), LinearLayout.LayoutParams(-2, dp(48)))
         }
@@ -1538,6 +1562,31 @@ class MainActivity : Activity() {
     private fun personaTitle(route: RabiRouteInfo): String =
         RabiConversationRules.personaDisplayName(route.personaDisplayName, route.agentRoleId, route.name, route.configName, route.id)
 
+    private fun openPersonaSettings(routeId: String) {
+        if (personaSettings != null) return
+        val route = availableRoutes.firstOrNull { it.id == routeId }
+        val relay = RabiLinkRelaySettings.load(this)
+        val roleId = route?.agentRoleId?.trim().orEmpty()
+        val workerId = route?.let(::personaSourceWorkerId).orEmpty()
+        if (!relay.configured || roleId.isBlank() || workerId.isBlank()) {
+            toast(if (!routesLoaded && relay.configured) "角色正在加载，请稍后再试。" else "此会话没有可打开的角色配置。")
+            return
+        }
+        val client = RabiPersonaSettingsClient(roleId, relay, managerTransport.value) {
+            val workers = sdk.getMobileState(relay.baseUrl, relay.token).workers
+            workers.singleOrNull { it.id == workerId || it.guid == workerId }
+                ?: error("角色所在的电脑不在当前账号的设备列表中。")
+        }
+        personaSettings = RabiPersonaSettingsDialog(this, routeTitle(routeId),
+            chatHeaderAvatar?.drawable, client) { personaSettings = null }
+        personaSettings?.show()
+    }
+
+    private fun personaSourceWorkerId(route: RabiRouteInfo): String =
+        route.rawJson.optString("personaSourceWorkerId").trim().ifBlank {
+            route.rawJson.optString("ownerWorkerId").trim()
+        }
+
     private fun personaAvatarVersion(route: RabiRouteInfo): String =
         getSharedPreferences("rabi_persona_avatars", MODE_PRIVATE).getString("version:${route.agentRoleId}", "").orEmpty()
             .ifBlank { route.avatarVersion }
@@ -1568,9 +1617,8 @@ class MainActivity : Activity() {
         }
         val version = personaAvatarVersion(route)
         val relay = RabiLinkRelaySettings.load(this)
-        val workerId = route.rawJson.optString("personaSourceWorkerId").ifBlank {
-            route.rawJson.optString("ownerWorkerId")
-        }.ifBlank { com.rabi.link.recording.TargetWorkerIdentity.load(this, relay.baseUrl, relay.token) }
+        val workerId = personaSourceWorkerId(route)
+            .ifBlank { com.rabi.link.recording.TargetWorkerIdentity.load(this, relay.baseUrl, relay.token) }
         if (!configured || role.isBlank() || version.isBlank() || !relay.configured || workerId.isBlank()) {
             image.tag = "unavailable\u0000$role\u0000$version"
             image.setImageResource(R.drawable.ic_persona_avatar_placeholder)
@@ -1623,7 +1671,7 @@ class MainActivity : Activity() {
         if (!connection.configured) return
         val client = AiuiGlassesClient(this, connection)
         val routeIds = availableRoutes.groupBy {
-            it.rawJson.optString("personaSourceWorkerId").ifBlank { it.rawJson.optString("ownerWorkerId") } to it.agentRoleId
+            personaSourceWorkerId(it) to it.agentRoleId
         }.mapNotNull { (source, routes) -> routes.singleOrNull()?.let { source to it.id } }.toMap()
         runAsync({ client.use { it.history(routeIds) } }, { messages ->
             val current = RabiLinkRelaySettings.load(this)
@@ -2375,6 +2423,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int) = RabiMobileUi.dp(this, value)
     override fun onDestroy() {
         accountProfileEditor?.dismiss()
+        personaSettings?.dismiss()
         pcHistory?.close()
         if(managerTransport.isInitialized()) managerTransport.value.close()
         super.onDestroy()

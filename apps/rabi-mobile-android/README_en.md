@@ -10,6 +10,10 @@ English | <a href="./README.md">简体中文</a>
 
 This directory is the RabiLink phone companion and bundled glasses frontend project. Keep the stable path `apps/rabi-mobile-android/`; look here for APKs, the Gradle project, and mobile recording/voice-capture sources.
 
+## Persona settings in chat
+
+Tap the avatar or name at the top of a persona chat to open **Persona settings**. Enter one wake word per line under **Voice wake-up**, or edit `persona.md` under **Persona document**. Changes are saved to the PC that owns the persona.
+
 ## File operations
 
 The phone appears under **RabiLink → Connected devices**. Use the edit button to set its alias or select its name to open **Device control** with this phone's row expanded. File operations are enabled by default, with a switch on the web control page and in the Android app. For first use, grant Android's all-files access from **Settings → File operations** on the phone. This gives direct access to existing files in primary shared storage. See the [phone file API](../../docs/rabilink-relay-server_en.md#phone-file-operations) for transfer details.
