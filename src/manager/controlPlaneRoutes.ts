@@ -11,7 +11,7 @@ import { resolvePluginPackageRoots } from "../shared/pluginPackageRoots.js";
 import { WebSocketServer } from "ws";
 import { TunnelRtc } from "../peerTunnel/rtc.js";
 import { websocketChannel, connectWebsocket } from "../peerTunnel/channel.js";
-import { COMPUTER_WEBGUI_HEADER, COMPUTER_PEER_INTENT_HEADER, COMPUTER_PEER_SOURCE_HEADER, PEER_TRANSPORT_PRIORITY } from "../shared/peerTunnelContract.js";
+import { COMPUTER_CAPTURE_TRANSPORT_HEADER, COMPUTER_WEBGUI_HEADER, COMPUTER_PEER_INTENT_HEADER, COMPUTER_PEER_SOURCE_HEADER, PEER_TRANSPORT_PRIORITY, type TunnelTransport } from "../shared/peerTunnelContract.js";
 import { markForwardedWebGui, observedDeviceControlInput, recordTrustedPeerComputerIntent, webGuiComputerSource } from "./deviceControlCall.js";
 import { joinChildProcess } from "../runtime/joinedChildProcess.js";
 import { MessageEndpointManagers } from "../plugin-runtime-host/messageEndpointManagers.js";
@@ -2730,7 +2730,7 @@ async function requestPeerManagerResult(targetDeviceId: string, method: string, 
   }));
 }
 async function withPeerManagerResponse<T>(targetDeviceId: string, method: string, pathname: string, body: unknown,
-  readResponse: (response: Response) => Promise<T>, signal?: AbortSignal, targetHeaders?: Record<string, string>): Promise<T> {
+  readResponse: (response: Response, transport?: TunnelTransport) => Promise<T>, signal?: AbortSignal, targetHeaders?: Record<string, string>): Promise<T> {
   const original = rabiLinkRelayConfigForMeta(), scope = rabiLinkConnectionScope(original);
   const peer = activePeerTunnel, ownerInstanceId = rabiGlobalConfig.read().rabiGuid;
   if (!scope) throw Object.assign(new Error("DEVICE_AGENT_CONNECTION_CHANGED"), { statusCode: 401 });
@@ -2744,16 +2744,16 @@ async function withPeerManagerResponse<T>(targetDeviceId: string, method: string
   assertCurrent();
   signal?.throwIfAborted();
   const deadline = AbortSignal.timeout(getTimeoutMs("backend.manager.controlPlaneRoutes.requestDeviceAgentPeerApi.AbortSignal.timeout.request", 30_000));
-  const response = targetDeviceId === original.deviceId
-    ? await rabiLinkRequestLocal(pathname, method, body, targetHeaders)
-    : peer ? await peer.fetch(targetDeviceId, "manager", pathname, {
+  const result = targetDeviceId === original.deviceId
+    ? { response: await rabiLinkRequestLocal(pathname, method, body, targetHeaders) }
+    : peer ? await peer.fetchWithTransport(targetDeviceId, "manager", pathname, {
         method, signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
         headers: { ...targetHeaders, ...(body === undefined ? {} : { "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
       }) : undefined;
   assertCurrent();
-  if (!response) throw Object.assign(new Error("DEVICE_AGENT_PEER_UNAVAILABLE"), { statusCode: 503 });
-  const value = await readResponse(response);
+  if (!result) throw Object.assign(new Error("DEVICE_AGENT_PEER_UNAVAILABLE"), { statusCode: 503 });
+  const value = await readResponse(result.response, "transport" in result ? result.transport : undefined);
   signal?.throwIfAborted();
   assertCurrent();
   return value;
@@ -2816,7 +2816,15 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
         }
         return withPeerManagerResponse(target.ownerDeviceId, "POST", pathname,
           source ? { ...body, agentType: source.agentType, id: source.taskId } : body,
-          async response => ({ status: response.status, body: await response.json(), headers: { "cache-control": "no-store" } }), input.signal, targetHeaders);
+          async (response, transport) => {
+            const headers: Record<string, string> = { "cache-control": "no-store" };
+            if (response.ok && action === "screen.capture" && transport) {
+              const downstream = response.headers.get(COMPUTER_CAPTURE_TRANSPORT_HEADER);
+              headers[COMPUTER_CAPTURE_TRANSPORT_HEADER] = downstream === "agent-websocket" || downstream === "lan" && transport !== "lan"
+                ? `${transport}, ${downstream}` : transport;
+            }
+            return { status: response.status, body: await response.json(), headers };
+          }, input.signal, targetHeaders);
       }
       if (!routes.catalogSnapshot().operations.some(item => item.contract.operationId === operation.contract.operationId)) {
         return { status: 503, body: { code: -1, errorCode: "DEVICE_COMPUTER_OWNER_UNAVAILABLE", message: "The original computer API is unavailable." } };

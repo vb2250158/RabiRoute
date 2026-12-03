@@ -134,6 +134,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.149 - 2026-12-04
+
+- Core Manager 0.1.86 shows the actual transport, route, frame rate, bitrate, round-trip time, frame processing time, packet loss, and resolution. Screenshot fallback reports the confirmed capture route.
+- Frame rate uses presented frames and updates each second during an idle desktop. Unchanged screenshots reuse image data while the original capture service continues to update geometry.
+
 ## 0.15.148 - 2026-12-04
 
 - Host connections try the local network and then WebRTC P2P before starting relay. A LAN address discovered during relay setup is checked before the connection is released to callers.

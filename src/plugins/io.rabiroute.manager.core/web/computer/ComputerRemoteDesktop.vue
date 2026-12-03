@@ -19,9 +19,9 @@ const desktop = ref<HTMLImageElement>();
 const video = ref<HTMLVideoElement>();
 const videoBox = ref<{ width: string; height: string }>();
 const videoPlaying = ref(false);
-const videoFps = ref<number>();
 const videoResolution = ref("");
 const videoLink = shallowRef<DesktopVideoLink>({ route: "未知" });
+let videoLinkTimer: ReturnType<typeof setTimeout> | undefined;
 let linkSample = 0;
 const streamRates = [5, 10, 15, 24, 30, 60];
 const streamKey = "rabi.remoteDesktop.streamFps." + JSON.stringify([target.ownerDeviceId || "", target.instanceId]);
@@ -37,14 +37,21 @@ function setStreamFps(value: number) {
   closeVideo();
 }
 async function updateVideoLink(candidate: DesktopVideoReceiver) {
+  clearTimeout(videoLinkTimer);
   const sample = ++linkSample;
   const link = await candidate.readLink(target.address);
-  if (candidate === receiver && sample === linkSample) videoLink.value = link;
+  if (candidate !== receiver || sample !== linkSample) return;
+  videoLink.value = link;
+  videoLinkTimer = setTimeout(() => { void updateVideoLink(candidate); }, 1000);
 }
 let receiver: DesktopVideoReceiver | undefined;
 let retryVideoAt = 0;
+let videoRetryDelay = 750;
 let answerAt = 0;
 let videoLayout: unknown;
+let videoMetadataSupported = false;
+let videoMetadataDisabled = false;
+let conditionalCaptureDisabled = false;
 const panel = ref<HTMLElement>();
 const phase = ref<"connecting" | "connected" | "reconnecting" | "ended" | "interrupted">("connecting");
 const issue = ref("");
@@ -60,7 +67,7 @@ const liveInput = ref(false);
 const displays = ref<{ title: string; value: string }[]>([]);
 const displayId = ref("");
 type Source = Record<string, unknown>;
-type Frame = { url: string; source: Source; width: number; height: number };
+type Frame = { url: string; source: Source; width: number; height: number; metadataOnly?: boolean; hash?: string };
 type Point = { x: number; y: number };
 type Command = Record<string, unknown>;
 const frame = shallowRef<Frame>();
@@ -70,12 +77,21 @@ const resolution = computed(() => {
   const image = visibleFrame.value;
   return image ? image.width + " × " + image.height : "—";
 });
-const frameStats = ref<{ fps?: number; latencyMs: number }>();
+const frameStats = ref<{ fps?: number; latencyMs: number; bitrateKbps?: number }>();
 const captureTransport = shallowRef<string[]>([]);
 const captureTransportLabel = computed(() => captureTransport.value.map(label => t(label)).join(" + ") || t("未知"));
-const frameTimes: { at: number; latencyMs: number }[] = [];
+const frameTimes: { at: number; latencyMs: number; bytes: number }[] = [];
+const bitrate = computed(() => {
+  const kbps = videoPlaying.value ? videoLink.value.bitrateKbps : frameStats.value?.bitrateKbps;
+  if (kbps === undefined) return "—";
+  return kbps >= 1000 ? (kbps / 1000).toFixed(2) + " Mbps" : kbps.toFixed(1) + " Kbps";
+});
+const targetFps = computed(() => videoPlaying.value ? streamFps.value : (props.quality ?? computerRecordingQuality()).fps);
+const actualFps = computed(() => videoPlaying.value ? videoLink.value.presentedFps : frameStats.value?.fps);
+const frameTime = computed(() => videoLink.value.processingMs ?? videoLink.value.decodeMs);
 let lastStatsAt = 0;
-const interactive = computed(() => phase.value === "connected" && !paused.value && !closing.value && !!visibleFrame.value);
+const interactive = computed(() => phase.value === "connected" && !paused.value && !closing.value
+  && !!visibleFrame.value && (!visibleFrame.value.metadataOnly || videoPlaying.value));
 const statusLabel = computed(() => t({
   connecting: "正在连接远程桌面",
   connected: "已连接",
@@ -91,6 +107,7 @@ let release: Promise<boolean> | undefined;
 let pendingBegin: Promise<Command> | undefined;
 let pendingSessionRelease: { id: string; result: Promise<boolean> } | undefined;
 let lastStatusAt = 0;
+let checkingStatus = false;
 let lastMoveAt = 0;
 let failedFrames = 0;
 let outageStartedAt: number | undefined;
@@ -112,13 +129,16 @@ function markVisible() {
   if (desktop.value?.getAttribute("src") === frame.value?.url) visibleFrame.value = frame.value;
 }
 
-function updateFrameStats(started: number, received: number) {
+function updateFrameStats(started: number, received: number, bytes: number) {
+  if (received - (frameTimes.at(-1)?.at ?? received) > 2500) frameTimes.length = 0;
   while (frameTimes.length > 1 && received - frameTimes[0]!.at > 2500) frameTimes.shift();
-  frameTimes.push({ at: received, latencyMs: received - started });
+  frameTimes.push({ at: received, latencyMs: received - started, bytes });
   if (frameStats.value && received - lastStatsAt < 750) return;
   const span = received - frameTimes[0]!.at;
+  const window = frameTimes.slice(1);
   frameStats.value = {
-    ...(span > 0 ? { fps: 1000 * (frameTimes.length - 1) / span } : {}),
+    ...(span > 0 ? { fps: 1000 * window.filter(value => value.bytes > 0).length / span,
+      bitrateKbps: window.reduce((sum, value) => sum + value.bytes * 8, 0) / span } : {}),
     latencyMs: Math.round(frameTimes.reduce((sum, value) => sum + value.latencyMs, 0) / frameTimes.length)
   };
   lastStatsAt = received;
@@ -131,14 +151,22 @@ function resetFrameStats() {
 }
 
 function closeVideo(retryDelay = 0) {
+  clearTimeout(videoLinkTimer);
   receiver?.close();
   receiver = undefined;
+  answerAt = 0;
   videoPlaying.value = false;
-  videoFps.value = undefined;
   videoResolution.value = "";
   videoLink.value = { route: "未知" };
   videoLayout = undefined;
+  videoMetadataSupported = false;
   retryVideoAt = performance.now() + retryDelay;
+  if (visibleFrame.value?.metadataOnly) discardInput();
+}
+
+function retryVideo() {
+  closeVideo(videoRetryDelay);
+  videoRetryDelay = Math.min(12_000, videoRetryDelay * 2);
 }
 
 watch([displayId, () => props.quality?.maxWidth], () => closeVideo(), { flush: "sync" });
@@ -156,13 +184,14 @@ function tryVideo() {
   if (receiver || !session.value || !frame.value || document.hidden || performance.now() < retryVideoAt ||
     !player?.requestVideoFrameCallback || typeof RTCPeerConnection === "undefined") return;
   try {
-    const candidate = new DesktopVideoReceiver(player, fps => {
+    const candidate = new DesktopVideoReceiver(player, size => {
       if (candidate !== receiver) return;
+      const firstFrame = !videoPlaying.value;
+      videoRetryDelay = 750;
       videoPlaying.value = true;
-      videoFps.value = fps;
-      videoResolution.value = player.videoWidth && player.videoHeight ? player.videoWidth + " × " + player.videoHeight : "";
-      void updateVideoLink(candidate);
-    }, () => { if (candidate === receiver) closeVideo(15_000); }, streamFps.value);
+      videoResolution.value = size;
+      if (firstFrame) void updateVideoLink(candidate);
+    }, () => { if (candidate === receiver) retryVideo(); }, streamFps.value);
     receiver = candidate;
     return candidate;
   } catch { closeVideo(60_000); }
@@ -178,34 +207,47 @@ function connectionInterrupted(error: unknown) {
     || error instanceof Error && (error.name === "TimeoutError" || error.name === "TypeError");
 }
 
+async function refreshControlStatus() {
+  const id = session.value;
+  if (!id || checkingStatus || Date.now() - lastStatusAt <= 2500) return;
+  checkingStatus = true;
+  lastStatusAt = Date.now();
+  try {
+    const state = await call({ action: "control.status", controlSessionId: id }, AbortSignal.any([stop.signal, AbortSignal.timeout(7500)]));
+    if (!stop.signal.aborted && session.value === id && state.state !== "active") {
+      phase.value = "ended";
+      void endSession();
+    }
+  } catch { /* A status timeout does not invalidate a live video connection. */ }
+  finally { checkingStatus = false; }
+}
+
 async function refresh() {
   if (stop.signal.aborted) return;
+  let metadataReceiver: DesktopVideoReceiver | undefined;
+  let previousHash: string | undefined;
+  void refreshControlStatus();
   try {
-    if (session.value && Date.now() - lastStatusAt > 2500) {
-      const state = await call({ action: "control.status", controlSessionId: session.value }, AbortSignal.any([stop.signal, AbortSignal.timeout(7500)]));
-      lastStatusAt = Date.now();
-      if (state.state !== "active") {
-        phase.value = "ended";
-        void endSession();
-        return;
-      }
-    }
     const display = displayId.value;
     const quality = props.quality ?? computerRecordingQuality();
-    if (receiver && answerAt && performance.now() - (receiver.lastFrameAt || answerAt) > 6500) closeVideo(15_000);
+    if (receiver && answerAt && performance.now() - (receiver.lastFrameAt || answerAt) > 6500) retryVideo();
     const candidate = tryVideo();
     let offer: string | undefined;
     if (candidate) {
       try { offer = await candidate.offer(); }
-      catch { if (candidate === receiver) closeVideo(60_000); }
+      catch { if (candidate === receiver) retryVideo(); }
     }
     if (stop.signal.aborted) return;
     const negotiating = !!offer && candidate === receiver;
+    if (!negotiating && videoMetadataSupported && !videoMetadataDisabled) metadataReceiver = receiver;
     const captureStarted = performance.now();
     const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
+    if (!metadataReceiver && !negotiating && !conditionalCaptureDisabled) previousHash = frame.value?.hash;
     const { image, transportLabels } = await props.client.remoteDesktopFrame(target, webSessionId, { ...capture, maxWidth: quality.maxWidth,
       ...(receiver ? { controlSessionId: session.value } : {}),
-      ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: streamFps.value } } : {}) },
+      ...(previousHash ? { desktopPreviousFrameHash: previousHash } : {}),
+      ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: streamFps.value } } : {}),
+      ...(metadataReceiver ? { desktopVideoMetadata: true } : {}) },
       AbortSignal.any([stop.signal, AbortSignal.timeout(negotiating ? 15000 : 7500)]));
     const received = performance.now();
     if (stop.signal.aborted) return;
@@ -218,13 +260,28 @@ async function refresh() {
       || typeof image.source !== "object" || width < 1 || height < 1 || !Number.isFinite(width + height)) {
       throw new Error(t("未收到远端画面"));
     }
-    const nextFrame = { url: `data:image/png;base64,${image.data}`, source: image.source as Source, width, height };
+    const metadata = image.desktopVideoMetadata === true;
+    const previousFrame = frame.value;
+    if (metadata && (!metadataReceiver || metadataReceiver !== receiver || !previousFrame)) {
+      timer = setTimeout(refresh, 0);
+      return;
+    }
+    const hash = typeof image.desktopFrameHash === "string" && /^[0-9a-f]{64}$/.test(image.desktopFrameHash) ? image.desktopFrameHash : undefined;
+    const unchanged = image.desktopFrameUnchanged === true;
+    if (unchanged && (!hash || hash !== previousHash || hash !== previousFrame?.hash
+      || width !== previousFrame.width || height !== previousFrame.height)) {
+      throw new Error(t("未收到远端画面"));
+    }
+    if (!metadata && !unchanged && !image.data) throw new Error(t("未收到远端画面"));
+    const nextFrame = { url: (metadata || unchanged) && previousFrame ? previousFrame.url : `data:image/png;base64,${image.data}`,
+      source: image.source as Source, width, height, metadataOnly: metadata, hash };
     if (negotiating && candidate && candidate === receiver) {
       try {
         videoLayout = nextFrame.source.layoutRevision;
+        videoMetadataSupported = image.desktopVideoMetadataSupported === true;
         answerAt = performance.now();
         await candidate.answer(image.desktopVideoAnswer);
-      } catch { if (candidate === receiver) closeVideo(60_000); }
+      } catch { if (candidate === receiver) retryVideo(); }
       if (stop.signal.aborted) return;
       if (display !== displayId.value) { timer = setTimeout(refresh, 0); return; }
     } else if (receiver && (videoLayout !== nextFrame.source.layoutRevision ||
@@ -236,16 +293,26 @@ async function refresh() {
     if (visibleFrame.value?.url === nextFrame.url) visibleFrame.value = nextFrame;
     frame.value = nextFrame;
     captureTransport.value = transportLabels;
-    updateFrameStats(captureStarted, received);
+    if (!metadata) updateFrameStats(captureStarted, received, image.data.length);
     failedFrames = 0;
     outageStartedAt = undefined;
     issue.value = "";
     phase.value = "connected";
-    const interval = videoPlaying.value ? 800 : 1000 / quality.fps;
+    const interval = metadataReceiver || videoPlaying.value ? 800 : 1000 / quality.fps;
     timer = setTimeout(refresh, Math.max(document.hidden ? 1400 : 0, interval - (received - captureStarted)));
   } catch (error) {
     if (stop.signal.aborted) return;
-    if (receiver) closeVideo(15_000);
+    if (previousHash && error instanceof ComputerControlRequestError && error.status === 400) {
+      conditionalCaptureDisabled = true;
+      timer = setTimeout(refresh, 0);
+      return;
+    }
+    if (metadataReceiver) {
+      if (error instanceof ComputerControlRequestError && error.status === 400) videoMetadataDisabled = true;
+      timer = setTimeout(refresh, videoMetadataDisabled ? 0 : 400);
+      return;
+    }
+    if (receiver) retryVideo();
     resetFrameStats();
     const interrupted = connectionInterrupted(error);
     const now = performance.now();
@@ -262,7 +329,9 @@ async function refresh() {
 
 async function connect() {
   // Keep the original begin alive so leaving while connecting can close the returned session.
-  pendingBegin = call({ action: "control.begin", requestId: beginId, captureAfter: false }, AbortSignal.timeout(18000));
+  // A cold peer can use the Manager's full 30-second request budget to select its route.
+  const beginTimeout = target.ownerDeviceId ? 32_000 : 18_000;
+  pendingBegin = call({ action: "control.begin", requestId: beginId, captureAfter: false }, AbortSignal.timeout(beginTimeout));
   try {
     const result = await pendingBegin;
     if (result.state !== "active" || typeof result.controlSessionId !== "string") {
@@ -670,16 +739,6 @@ onBeforeUnmount(() => {
         <div class="remote-desktop-title">
           <v-icon icon="mdi-monitor" />
           <div><strong>{{ target.name }}</strong><div role="status">{{ statusLabel }}</div></div>
-          <span v-if="frameStats && phase === 'connected'" class="remote-desktop-stats">
-            <span>{{ t('连接方式') }} {{ videoPlaying ? t(videoLink.route) : captureTransportLabel }}</span> ·
-            <template v-if="videoPlaying">
-              WebRTC · H.264 · {{ t('往返时延') }} {{ videoLink.rttMs ?? '—' }} ms
-            </template>
-            <template v-else>PNG · {{ t('截图请求耗时') }} {{ frameStats.latencyMs }} ms</template>
-            · {{ t('分辨率') }} {{ resolution }}
-            · {{ t('实际帧率') }} {{ (videoPlaying ? videoFps : frameStats.fps)?.toFixed(1) ?? '—' }} FPS
-            · {{ t('目标帧率') }} {{ videoPlaying ? streamFps : (quality ?? computerRecordingQuality()).fps }} FPS
-          </span>
         </div>
         <div class="remote-desktop-tools">
           <v-autocomplete v-if="displays.length > 1" class="remote-desktop-displays" :items="displays"
@@ -702,6 +761,26 @@ onBeforeUnmount(() => {
           <v-btn v-if="phase === 'ended' || phase === 'interrupted'" size="small" color="primary" variant="tonal" :loading="closing" @click="close(true)">{{ t('重新连接') }}</v-btn>
           <v-btn size="small" color="error" variant="tonal" :loading="closing" @click="close()">{{ t('断开连接') }}</v-btn>
         </div>
+        <dl v-if="phase === 'connected'" class="remote-desktop-stats">
+          <div class="remote-desktop-connection" :title="t('连接方式')">
+            <dt class="remote-desktop-stat-label">{{ t('连接方式') }}</dt>
+            <dd v-if="videoPlaying"><template v-if="videoLink.protocol">{{ videoLink.protocol }} · </template>{{ t(videoLink.route) }} <span class="remote-desktop-stat-detail">H.264</span></dd>
+            <dd v-else>{{ captureTransportLabel }} · PNG</dd>
+          </div>
+          <div :title="t('实际帧率') + ' / ' + t('目标帧率')">
+            <dt class="remote-desktop-stat-label">{{ t('实际帧率') + ' / ' + t('目标帧率') }}</dt>
+            <dd>{{ actualFps?.toFixed(1) ?? '—' }} <span class="remote-desktop-stat-detail">/ {{ targetFps }}</span> FPS</dd>
+          </div>
+          <div :title="t('画面码率')"><dt class="remote-desktop-stat-label">{{ t('画面码率') }}</dt><dd>{{ bitrate }}</dd></div>
+          <div v-if="videoPlaying"><dt>{{ t('往返时延') }}</dt><dd>{{ videoLink.rttMs === undefined ? '—' : videoLink.rttMs + ' ms' }}</dd></div>
+          <div v-else><dt>{{ t('截图请求耗时') }}</dt><dd>{{ frameStats ? frameStats.latencyMs + ' ms' : '—' }}</dd></div>
+          <div v-if="videoPlaying" :title="videoLink.processingMs === undefined ? t('帧解码耗时') : t('从首个视频包到该帧解码完成')">
+            <dt>{{ t(videoLink.processingMs === undefined ? '帧解码耗时' : '帧处理') }}</dt>
+            <dd>{{ frameTime === undefined ? '—' : frameTime.toFixed(1) + ' ms' }}</dd>
+          </div>
+          <div v-if="videoPlaying"><dt>{{ t('丢包率') }}</dt><dd>{{ videoLink.lossPercent === undefined ? '—' : videoLink.lossPercent.toFixed(2) + '%' }}</dd></div>
+          <div :title="t('分辨率')"><dt class="remote-desktop-stat-label">{{ t('分辨率') }}</dt><dd>{{ resolution }}</dd></div>
+        </dl>
       </header>
       <v-alert v-if="issue || inputIssue" class="remote-desktop-alert" density="compact" type="warning" variant="tonal">{{ issue || inputIssue }}</v-alert>
       <div v-if="qualityOpen" class="remote-desktop-quality">
@@ -736,7 +815,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .remote-desktop { width: 100%; height: 100dvh; display: flex; flex-direction: column; background: var(--rr-surface); color: var(--rr-text); }
-.remote-desktop-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 10px 16px; }
+.remote-desktop-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; padding: 8px 16px; }
 .remote-desktop-title, .remote-desktop-tools, .remote-desktop-paste { display: flex; align-items: center; gap: 10px; }
 .remote-desktop-tools { flex-wrap: wrap; }
 .remote-desktop-alert, .remote-desktop-quality { flex: 0 0 auto; margin: 0 16px 8px; }
@@ -746,7 +825,12 @@ onBeforeUnmount(() => {
 .remote-desktop-displays { min-width: 140px; }
 .remote-desktop-title [role="status"], .remote-desktop-footer, .remote-desktop-stats { font-size: .82rem; color: var(--rr-muted); }
 .remote-desktop-title { flex-wrap: wrap; min-inline-size: 0; }
-.remote-desktop-stats { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.remote-desktop-stats { display: flex; flex: 0 0 100%; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; min-inline-size: 0; margin: 0; padding-block: 5px 0; border-block-start: 1px solid var(--rr-border); font-variant-numeric: tabular-nums; }
+.remote-desktop-stats > div { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.remote-desktop-stat-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+.remote-desktop-stats dd { margin: 0; color: var(--rr-text); }
+.remote-desktop-stat-detail { color: var(--rr-muted); margin-inline-start: 3px; font-weight: 400; }
+.remote-desktop-connection { font-weight: 600; }
 .remote-desktop-stage { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; flex: 1; min-height: 0; overflow: hidden; background: rgb(var(--v-theme-background)); }
 .remote-desktop-stage > * { grid-area: 1 / 1; }
 .remote-desktop-video { opacity: 0; pointer-events: none; object-fit: fill; max-width: 100%; max-height: 100%; z-index: 1; }

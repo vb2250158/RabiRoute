@@ -1,4 +1,6 @@
 export type TunnelTransport = "lan" | "p2p" | "relay";
+export type ComputerCaptureTransport = TunnelTransport | "local" | "agent-websocket";
+export const COMPUTER_CAPTURE_TRANSPORT_HEADER = "x-rabiroute-computer-capture-transport";
 export const COMPUTER_PEER_SOURCE_HEADER = "x-rabiroute-computer-peer-source";
 export const COMPUTER_WEBGUI_HEADER = "x-rabilink-computer-webgui";
 export const COMPUTER_PEER_INTENT_HEADER = "x-rabiroute-computer-peer-intent";

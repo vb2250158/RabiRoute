@@ -1,11 +1,11 @@
 import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
 import type { ComputerTarget } from "./computerControlPresentation";
 import type { ComputerDirectorySnapshot, ComputerSettingsSnapshot } from "./computerControlState";
-const COMPUTER_CAPTURE_TRANSPORT_HEADER = "x-rabiroute-computer-capture-transport";
+import { COMPUTER_CAPTURE_TRANSPORT_HEADER } from "@shared/peerTunnelContract";
 
 const computerCaptureTransportLabels = {
   local: "本机",
-  lan: "局域网直连",
+  lan: "私有网络直连",
   p2p: "P2P 直连",
   relay: "Relay 中转",
   "agent-websocket": "Agent WebSocket"

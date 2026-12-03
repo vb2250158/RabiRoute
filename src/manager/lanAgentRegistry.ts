@@ -3,7 +3,9 @@ import { computerAgentSession } from "./computerTaskLifecycle.js";
 import { COMPUTER_CAPTURE_AFTER_WAIT_CAPABILITY } from "../../apps/rabi-agent/lib/interactive-protocol.mjs";
 export { recoverDisabledAgentTask } from "./disabledAgentTaskRecovery.js";
 import { recoverDisabledAgentTask } from "./disabledAgentTaskRecovery.js";
-import { hostname } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
+import { BlockList, isIP } from "node:net";
+import type { ComputerCaptureTransport } from "../shared/peerTunnelContract.js";
 import { getTimeoutMs, registerTimeoutCatalog } from "../shared/timeoutSettings.js";
 import { atomicWriteFileSync } from "../shared/filePersistence.js";
 import fs from "node:fs";
@@ -108,6 +110,7 @@ function receiptForTask(task: LanAgentTask): LanAgentResultReceipt {
 type Connection = {
   connectionId: string;
   socket: WebSocket;
+  captureTransport: "lan" | "agent-websocket";
   nodeId?: string;
   authenticated: boolean;
   credential?: string;
@@ -137,6 +140,25 @@ function nowIso(): string {
 function normalizedRemoteAddress(value: string | undefined): string | undefined {
   const normalized = value?.trim().replace(/^::ffff:/, "");
   return normalized || undefined;
+}
+
+function nodeCaptureTransport(socket: http.IncomingMessage["socket"]): Connection["captureTransport"] {
+  const local = normalizedRemoteAddress(socket.localAddress)?.split("%")[0];
+  const remote = normalizedRemoteAddress(socket.remoteAddress)?.split("%")[0];
+  if (!local || !remote || local === remote) return "agent-websocket";
+  const version = isIP(remote);
+  if (!version || isIP(local) !== version) return "agent-websocket";
+  try {
+    const iface = Object.values(networkInterfaces()).flatMap(addresses => addresses ?? [])
+      .find(address => !address.internal && address.address.split("%")[0] === local && address.cidr);
+    if (!iface?.cidr) return "agent-websocket";
+    const [, prefix] = iface.cidr.split("/");
+    const family = version === 4 ? "ipv4" : "ipv6";
+    const subnet = new BlockList();
+    subnet.addSubnet(local, Number(prefix), family);
+    if (subnet.check(remote, family)) return "lan";
+  } catch { /* Network interface inspection is optional; preserve the admitted connection. */ }
+  return "agent-websocket";
 }
 
 function normalizeNodeId(value: unknown): string {
@@ -471,7 +493,7 @@ export class LanAgentRegistry {
           websocket.once("close", () => { this.protocolGuards?.delete(websocket); queueMicrotask(settled); });
           this.protocolGuards.set(websocket, input);
           input.accept({ closed: complete, close: async reason => { closeSocket(websocket, 1001, reason); await complete; } });
-          this.bindSocket(websocket, normalizedRemoteAddress(input.request.socket.remoteAddress), options.getToken);
+          this.bindSocket(websocket, input.request.socket, options.getToken);
           resolve();
         });
       } catch (error) { cleanup(); reject(error); }
@@ -669,7 +691,7 @@ export class LanAgentRegistry {
     return structuredClone(next);
   }
 
-  manageAgent(instanceId: string, operation: string, params: unknown, timeoutMs = getTimeoutMs("agent.remote.management", 15000), assertAuthorized?: () => void, execution?: Partial<ComputerExecutionContext>): Promise<unknown> {
+  manageAgent(instanceId: string, operation: string, params: unknown, timeoutMs = getTimeoutMs("agent.remote.management", 15000), assertAuthorized?: () => void, execution?: Partial<ComputerExecutionContext>, onCaptureTransport?: (transport: ComputerCaptureTransport) => void): Promise<unknown> {
     const body = params && typeof params === "object" ? params as Record<string, unknown> : {};
     if (operation === "computer" && !computerActionDefinition(String(body.action))?.receipt && !computerActionDefinition(String(body.action))?.recovery) assertComputerActionEnabled(this.getComputerSettingsRaw(instanceId), String(body.action), instanceId);
     if (operation === "terminal" && !terminalActionDefinition(String(body.action))?.recovery) this.assertComputerFeature(instanceId, "terminal");
@@ -679,6 +701,7 @@ export class LanAgentRegistry {
       catch (error) { return recoverDisabledAgentTask(taskDefinition, body, error, original => this.manageAgent(instanceId, operation, original, timeoutMs, assertAuthorized, execution)); }
     }
     if (instanceId === this.localInstanceId && this.localComputer && (operation === "terminal" || operation === "computer")) {
+      onCaptureTransport?.("local");
       return this.localComputer.execute(operation, params as Record<string, unknown>, assertAuthorized, execution);
     }
     let connection: Connection;
@@ -690,6 +713,7 @@ export class LanAgentRegistry {
       if (!recovery && this.options.nodeEnabled?.(instanceId) === false) throw new Error("Remote computer work is disabled. Change RabiLink → 电脑控制.");
       assertAuthorized?.();
       connection = this.requireConnection(instanceId);
+      onCaptureTransport?.(connection.captureTransport);
     }
     catch (cause) {
       throw Object.assign(new Error(cause instanceof Error ? cause.message : String(cause), { cause }), {
@@ -904,13 +928,14 @@ export class LanAgentRegistry {
     this.wss.close();
   }
 
-  private bindSocket(socket: WebSocket, remoteAddress: string | undefined, getToken: () => string): void {
+  private bindSocket(socket: WebSocket, transportSocket: http.IncomingMessage["socket"], getToken: () => string): void {
+    const remoteAddress = normalizedRemoteAddress(transportSocket.remoteAddress);
     let connection: Connection | undefined;
     const authenticationTimer = setTimeout(() => {
       if (!connection?.authenticated) closeSocket(socket, 1008, "Rabi Agent authentication timed out.");
     }, LAN_AGENT_WEBSOCKET_LIMITS.authenticationMs);
     authenticationTimer.unref?.();
-    connection = { connectionId:randomUUID(), socket, authenticated: false, authenticationTimer };
+    connection = { connectionId:randomUUID(), socket, captureTransport: nodeCaptureTransport(transportSocket), authenticated: false, authenticationTimer };
     socket.on("message", data => {
       const message = parseMessage(data);
       if (!message) {

@@ -1,6 +1,7 @@
-import { computerControlRequiresAgent, computerRequestSchemaForDefinition, BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION, type ComputerSettingsDefinition, type ComputerExecutionContext } from "@rabiroute/host-api/shared/agentInteractiveProtocol";
+import { computerControlRequiresAgent, computerRequestSchemaForDefinition, BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION, COMPUTER_LIMITS, type ComputerSettingsDefinition, type ComputerExecutionContext } from "@rabiroute/host-api/shared/agentInteractiveProtocol";
 import { assertTrustedLanAgentPrincipal } from "@rabiroute/host-api/manager/lanAgentRequestAccess";
 import type { ApiOperationDefinition, ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
+import { COMPUTER_CAPTURE_TRANSPORT_HEADER, type ComputerCaptureTransport } from "@rabiroute/host-api/shared/peerTunnelContract";
 import { LAN_AGENT_INTERACTIVE_ROUTES, interactiveOperation, type InteractiveContext } from "./lanAgentInteractiveContract.js";
 
 export function computerAgentIdentityRequired(): ApiOperationResult {
@@ -39,8 +40,12 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
       if (label) execution.sourceLabel = label;
     }
     let data: unknown;
+    let captureTransport: ComputerCaptureTransport | undefined;
+    const onCaptureTransport = command.action === "screen.capture"
+      ? (transport: ComputerCaptureTransport) => { captureTransport = transport; }
+      : undefined;
     try { data = await context.registry.manageAgent(instanceId, "computer",
-      webGui && command.action === "input.execute" && webLiveInput === true ? { ...command, webLiveInput: true } : command, 45000, guard, execution); }
+      webGui && command.action === "input.execute" && webLiveInput === true ? { ...command, webLiveInput: true } : command, 45000, guard, execution, onCaptureTransport); }
     catch (error) {
       // Old connectors use an exception for an ordinary missing-upload status read.
       if (body.action !== "upload.status" || !(error instanceof Error)
@@ -49,14 +54,23 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
     }
     guard();
     if (definition?.readOnly && !definition.recovery) computerDefinition.assertAction(context.registry.getComputerSettingsRaw(instanceId), String(body.action), instanceId);
-    return { status: 200, headers: { "cache-control": "no-store" }, body: { code: 0, data } };
+    return { status: 200, headers: { "cache-control": "no-store",
+      ...(captureTransport ? { [COMPUTER_CAPTURE_TRANSPORT_HEADER]: captureTransport } : {}) }, body: { code: 0, data } };
   });
     const definition=context.computerSettingsDefinition??context.registry.getComputerSettingsDefinition?.()??BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION;
     const contract=operation.contract;
     const successResponse=contract.responses["200"]!;
     if (contract.request.body.kind !== "json") throw new TypeError("Computer execution requires its existing JSON request contract.");
+    const schema = computerRequestSchemaForDefinition(definition);
+    // Core may be installed independently on a Host with the previous capture contract.
+    const capture = (schema.anyOf as { properties: { action: { const: string } } }[])
+      .find(branch => branch.properties.action.const === "screen.capture");
+    if (capture) Object.assign(capture.properties, {
+      desktopPreviousFrameHash: Reflect.get(capture.properties, "desktopPreviousFrameHash") ??
+        { type: "string", pattern: COMPUTER_LIMITS.hashPattern },
+    });
     return {...operation,contract:{...contract,
-      request:{...contract.request,body:{...contract.request.body,schema:computerRequestSchemaForDefinition(definition)}},
+      request:{...contract.request,body:{...contract.request.body,schema}},
       responses:{...contract.responses,"200":{...successResponse,schema:{
         ...(successResponse.schema as Record<string,unknown>),
         "x-rabiroute-media":[

@@ -1,20 +1,33 @@
 import { createDesktopPlayout } from "./desktopPlayout";
-import { selectedVideoLink, type DesktopVideoLink } from "./desktopVideoLink";
+import { receivedVideoSample, selectedVideoLink, type DesktopVideoLink } from "./desktopVideoLink";
 
-/** One receive-only LAN video track, owned by the remote desktop dialog. */
+/** One receive-only video track, owned by the remote desktop dialog. */
 export class DesktopVideoReceiver {
-  private readonly peer = new RTCPeerConnection({ iceServers: [] });
+  private readonly peer = new RTCPeerConnection({
+    iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+  });
   private callbackId?: number;
+  private disconnectWatch?: ReturnType<typeof setTimeout>;
   private playout?: ReturnType<typeof createDesktopPlayout>;
-  private playoutWatch?: ReturnType<typeof setInterval>;
+  private playoutWatch?: ReturnType<typeof setTimeout>;
   private closed = false;
-  private firstAt = 0;
-  private firstCount = 0;
+  private presentedFrames?: number;
+  private presentationSample?: { at: number; count: number };
+  private presentationWidth = 0;
+  private presentationHeight = 0;
+  private videoCounters?: ReturnType<typeof receivedVideoSample>["counters"];
   lastFrameAt = 0;
-  constructor(private readonly player: HTMLVideoElement, private readonly presented: (fps?: number) => void,
+  constructor(private readonly player: HTMLVideoElement, private readonly presented: (size: string) => void,
     private readonly failed: () => void, private readonly fps = 60) {
     this.peer.onconnectionstatechange = () => {
-      if (["failed", "disconnected", "closed"].includes(this.peer.connectionState)) this.failed();
+      clearTimeout(this.disconnectWatch);
+      const state = this.peer.connectionState;
+      if (state === "failed" || state === "closed") this.failed();
+      if (state === "disconnected") {
+        this.disconnectWatch = setTimeout(() => {
+          if (this.peer.connectionState === "disconnected") this.failed();
+        }, 1500);
+      }
     };
     this.peer.ontrack = ({ track }) => {
       if (this.closed) return;
@@ -28,21 +41,27 @@ export class DesktopVideoReceiver {
       if (this.fps === 60) this.playout = createDesktopPlayout(track, fallback);
       if (this.playout) {
         const started = performance.now();
-        this.playoutWatch = setInterval(() => {
-          if (performance.now() - (this.lastFrameAt || started) > 1500) fallback();
-        }, 400);
+        const watch = () => {
+          const remaining = 1500 - (performance.now() - (this.lastFrameAt || started));
+          if (remaining <= 0) fallback();
+          else this.playoutWatch = setTimeout(watch, remaining);
+        };
+        this.playoutWatch = setTimeout(watch, 1500);
         this.play(this.playout.track, fallback);
       } else this.play(track, this.failed);
     };
   }
   private releasePlayout() {
-    clearInterval(this.playoutWatch);
+    clearTimeout(this.playoutWatch);
     this.playout?.close();
     this.playout = undefined;
   }
   private play(track: MediaStreamTrack, failed: () => void) {
     if (this.callbackId !== undefined) this.player.cancelVideoFrameCallback(this.callbackId);
-    this.firstAt = this.firstCount = this.lastFrameAt = 0;
+    this.lastFrameAt = 0;
+    this.presentedFrames = undefined;
+    this.presentationSample = undefined;
+    this.presentationWidth = this.presentationHeight = 0;
     const stream = new MediaStream([track]);
     this.player.srcObject = stream;
     void this.player.play().catch(() => { if (!this.closed && this.player.srcObject === stream) failed(); });
@@ -51,17 +70,29 @@ export class DesktopVideoReceiver {
   private count = (now: number, frame: VideoFrameCallbackMetadata) => {
     if (this.closed) return;
     this.lastFrameAt = now;
-    if (!this.firstAt || now - this.firstAt >= 750) {
-      this.presented(this.firstAt ? (frame.presentedFrames - this.firstCount) * 1000 / (now - this.firstAt) : undefined);
-      this.firstAt = now;
-      this.firstCount = frame.presentedFrames;
+    this.presentedFrames = frame.presentedFrames;
+    const { videoWidth, videoHeight } = this.player;
+    if (videoWidth && videoHeight && (this.presentationWidth !== videoWidth || this.presentationHeight !== videoHeight)) {
+      this.presentationWidth = videoWidth;
+      this.presentationHeight = videoHeight;
+      this.presented(videoWidth + " × " + videoHeight);
     }
     if (!this.closed) this.callbackId = this.player.requestVideoFrameCallback(this.count);
   };
 
   async readLink(targetAddress?: string): Promise<DesktopVideoLink> {
-    try { return selectedVideoLink(await this.peer.getStats(), targetAddress); }
-    catch { return { route: "未知" }; }
+    const previous = this.presentationSample;
+    const count = this.presentedFrames, at = performance.now();
+    if (count !== undefined) this.presentationSample = { at, count };
+    const presentation = previous && count !== undefined && count >= previous.count && at > previous.at
+      ? { presentedFps: (count - previous.count) * 1000 / (at - previous.at) } : {};
+    try {
+      const report = await this.peer.getStats();
+      const { counters, metrics } = receivedVideoSample(report, this.videoCounters);
+      this.videoCounters = counters;
+      return { ...selectedVideoLink(report, targetAddress), ...metrics, ...presentation };
+    }
+    catch { return { route: "未知", ...presentation }; }
   }
 
   async offer() {
@@ -78,7 +109,7 @@ export class DesktopVideoReceiver {
           resolve();
         };
         const changed = () => { if (this.peer.iceGatheringState === "complete") finish(); };
-        const timer = setTimeout(finish, 1500);
+        const timer = setTimeout(finish, 3000);
         this.peer.addEventListener("icegatheringstatechange", changed);
       });
     }
@@ -94,6 +125,7 @@ export class DesktopVideoReceiver {
   close() {
     if (this.closed) return;
     this.closed = true;
+    clearTimeout(this.disconnectWatch);
     this.releasePlayout();
     this.peer.onconnectionstatechange = null;
     this.peer.ontrack = null;

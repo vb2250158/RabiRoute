@@ -21,6 +21,7 @@ import { createLanAgentManagementOperations, type LanAgentRoutesContext } from "
 import { createApiDiscoveryOperations } from "../plugins/io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryRoutes.js";
 import { createLanAgentComputerOperations } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.js";
 import { createUnifiedSearchOperation } from "./unifiedSearchOperations.js";
+import { COMPUTER_CAPTURE_TRANSPORT_HEADER } from "../shared/peerTunnelContract.js";
 
 
 const agentHeaders = { "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "fixture-agent" };
@@ -51,6 +52,8 @@ test("same-origin WebGUI opens, injects and ends its own desktop session without
         sent.push({ action, body });
         if (action === "control.begin") return { state: "active", webLiveInput: true };
         if (action === "input.execute") return { state: "injected", completedActions: 1 };
+        if (action === "screen.capture") return { mimeType: "image/png", width: 32, height: 32,
+          bounds: { x: 0, y: 0, width: 32, height: 32 }, capturedAt: "2026-01-01T00:00:00.000Z", data: "fixture-png" };
         return { state: "ended" };
       },
       async close() {}
@@ -73,12 +76,20 @@ test("same-origin WebGUI opens, injects and ends its own desktop session without
   assert.equal(agent.response.status, 403);
   assert.equal(sent.length, 0);
 
+  const captured = await post({ action: "screen.capture", scope: "virtual" });
+  assert.equal(captured.response.status, 200, JSON.stringify(captured.body));
+  assert.equal(captured.response.headers.get(COMPUTER_CAPTURE_TRANSPORT_HEADER), "local");
   const started = await post(begin);
   assert.equal(started.response.status, 200, JSON.stringify(started.body));
+  assert.equal(started.response.headers.get(COMPUTER_CAPTURE_TRANSPORT_HEADER), null);
   const { controlSessionId, source, webLiveInput } = started.body.data;
   assert.equal(source.label, "WebGUI");
   assert.equal(webLiveInput, true);
   assert.ok(!JSON.stringify(started.body).includes(firstTab));
+  const metadataWithoutVideo = await post({ action: "screen.capture", scope: "virtual", controlSessionId, desktopVideoMetadata: true });
+  assert.equal(metadataWithoutVideo.response.status, 200, JSON.stringify(metadataWithoutVideo.body));
+  assert.equal(metadataWithoutVideo.body.data.data, "fixture-png");
+  assert.equal(metadataWithoutVideo.body.data.desktopVideoMetadata, undefined);
   const input = { action: "input.execute", controlSessionId, requestId: "browser-input", inputMode: "shared",
     webLiveInput: true, actions: [{ type: "click", x: 2, y: 2 }] };
   assert.equal((await post({ ...input, requestId: "other-tab-input" }, secondTab)).response.status, 409);

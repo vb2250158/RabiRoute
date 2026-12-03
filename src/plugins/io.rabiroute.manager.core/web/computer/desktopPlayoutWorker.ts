@@ -21,8 +21,7 @@ self.onmessage = ({data}: MessageEvent<{input: ReadableStream<VideoFrame>; outpu
     // Advance past missed display slots without sending a burst of old pictures.
     next += Math.max(0, Math.floor((now - next) / interval)) * interval;
     while (queue.length && now - queue[0]!.at > maxAge) queue.shift()!.frame.close();
-    if (!queue.length) primed = false;
-    if (!primed && queue.length >= 3) primed = true;
+    if (!primed && queue.length && (queue.length >= 3 || now - queue[0]!.at >= interval * 2)) primed = true;
     if (primed && (writer.desiredSize ?? 0) > 0) {
       const { frame } = queue.shift()!;
       try {
@@ -30,6 +29,11 @@ self.onmessage = ({data}: MessageEvent<{input: ReadableStream<VideoFrame>; outpu
         void writer.write(output).catch(stop).finally(() => output.close());
       } catch { stop(); }
       finally { frame.close(); }
+    }
+    if (!queue.length) {
+      primed = false;
+      next = 0;
+      return;
     }
     next += interval;
     if (!stopped) timer = setTimeout(tick, Math.max(0, next - performance.now() - 0.5));
@@ -43,8 +47,7 @@ self.onmessage = ({data}: MessageEvent<{input: ReadableStream<VideoFrame>; outpu
         seen = frame.timestamp;
         queue.push({ frame, at: performance.now() });
         while (queue.length > 6) queue.shift()!.frame.close();
-        if (!next && queue.length >= 3) {
-          primed = true;
+        if (!next) {
           next = performance.now() + 1;
           timer = setTimeout(tick, 1);
         }
