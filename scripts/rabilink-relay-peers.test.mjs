@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -173,6 +173,49 @@ test("peer discovery and RPC stay isolated while retired synchronization is unav
     const accountDirectory = async query => (await (await fetch(`${baseUrl}/api/rabilink/peers${query}`, {
       headers: { "x-rabilink-token": accountToken }
     })).json()).peers;
+    const existingDevice = { deviceId: "old-cli-pc", deviceGuid: randomUUID() };
+    await register(tokenA, existingDevice.deviceId, existingDevice.deviceGuid, [], "pc");
+    const legacyPc = (await accountDirectory("")).find(peer => peer.guid === existingDevice.deviceGuid);
+    assert.match(legacyPc?.id, /^legacy-/);
+    const ticket = "rpt_" + randomBytes(32).toString("base64url");
+    const hash = value => createHash("sha256").update(value).digest("hex");
+    const issue = (token, legacyId) => fetch(`${baseUrl}/api/rabilink/host-account/legacy-pc-upgrade`, {
+      method: "POST", headers: { "content-type": "application/json", "x-rabilink-token": token },
+      body: JSON.stringify({ id: issueId, ticketHash: hash(ticket), legacyId })
+    });
+    const issueId = randomUUID();
+    assert.equal((await issue(tokenA, legacyPc.id)).status, 401);
+    const stranger = await fetch(`${baseUrl}/api/rabilink/host-account/register`, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "unrelated-fixture", password: randomBytes(24).toString("base64url"), deviceId: "unrelated-pc", deviceGuid: randomUUID(), deviceName: "Unrelated fixture" })
+    });
+    assert.equal(stranger.status, 200);
+    assert.equal((await issue((await stranger.json()).data.token, legacyPc.id)).status, 404);
+    assert.equal((await issue(accountToken, "legacy-unknown")).status, 404);
+    const issued = await issue(accountToken, legacyPc.id);
+    assert.equal(issued.status, 200);
+    assert.deepEqual((await issued.json()).data.existingDevice, existingDevice);
+    assert.equal((await issue(accountToken, legacyPc.id)).status, 200);
+    const redeem = deviceGuid => fetch(`${baseUrl}/api/rabilink/pc-pairings`, {
+      method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${ticket}` },
+      body: JSON.stringify({ ...existingDevice, deviceGuid, id: randomUUID(), deviceName: "Legacy fixture", proofHash: hash("proof"), credentialHash: hash("device") })
+    });
+    assert.equal((await redeem(randomUUID())).status, 403);
+    assert.equal((await redeem(existingDevice.deviceGuid)).status, 200);
+
+    const clientRoot = path.join(directory, "client");
+    for (const file of ["rabilink-pair-pc.mjs", "rabilink-pc-pairing.mjs", "lib/timeout-settings.mjs"]) {
+      const result = await fetch(`${baseUrl}/api/rabilink/pc-pairings/client/${file}`);
+      assert.equal(result.status, 200);
+      const bytes = Buffer.from(await result.arrayBuffer());
+      assert.equal(result.headers.get("x-rabilink-content-sha256"), hash(bytes));
+      const filename = path.join(clientRoot, file);
+      fs.mkdirSync(path.dirname(filename), { recursive: true });
+      fs.writeFileSync(filename, bytes);
+    }
+    const downloadedClient = spawnSync(process.execPath, [path.join(clientRoot, "rabilink-pair-pc.mjs"), "--help"], { encoding: "utf8" });
+    assert.equal(downloadedClient.status, 0, downloadedClient.stderr);
+    assert.equal((await fetch(baseUrl + '/api/rabilink/pc-pairings/client/lib/relay-timeouts.mjs')).status, 404);
     assert.equal((await accountDirectory("")).some(peer => peer.deviceKind === "phone"), false);
     const phone = (await accountDirectory("?includePortable=phone")).find(peer => peer.deviceKind === "phone");
     assert.equal(phone?.name, "Fixture phone");

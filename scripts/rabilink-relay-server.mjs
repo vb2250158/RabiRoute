@@ -2,7 +2,7 @@
 import { attachTunnelBroker } from "./lib/rabilink-tunnel-broker.mjs";
 import { createHtmlShareRelay } from "../src/plugins/io.rabiroute.manager.html-shares/relay/rabilink-html-shares.mjs";
 import { createPcPairingService, findPcCredential, assertPcPairingCsrf } from './rabilink-pc-pairing.mjs';
-import { pcPairingPanelHtml, pcPairingBrowserScript } from './rabilink-pc-pairing-ui.mjs';
+import { PC_PAIRING_CLIENT_FILES, pcPairingPanelHtml, pcPairingBrowserScript } from './rabilink-pc-pairing-ui.mjs';
 import { API_HEADERS, API_METHODS, apiRequestHeaderAllowed, apiRequestTimingPolicy, apiRequestDiagnosticPath, validateApiRequest } from '../packages/rabi-api-contract/request.mjs';
 import { createDeviceApiService } from './rabilink-device-api.mjs';
 import { accountHostTargets, createHostAccountService, isHostAccountScope } from './rabilink-host-accounts.mjs';
@@ -5797,7 +5797,7 @@ const server = http.createServer(async (req, res) => {
       const account = hostAccountService.profile(token, body?.nickname);
       return sendJson(res, 200, { code: 0, data: { account } }, { 'cache-control': 'no-store' });
     }
-    const hostAccountAction = req.method === 'POST' && url.pathname.match(/^\/api\/rabilink\/host-account\/(login|register|migrate|logout|recover|confirm)$/)?.[1];
+    const hostAccountAction = req.method === 'POST' && url.pathname.match(/^\/api\/rabilink\/host-account\/(login|register|migrate|logout|recover|confirm|legacy-pc-upgrade)$/)?.[1];
     if (hostAccountAction) {
       if (hostAccountAction !== 'logout') {
         const address = req.socket.remoteAddress || 'unknown', now = Date.now();
@@ -5813,6 +5813,17 @@ const server = http.createServer(async (req, res) => {
       }
       const body = await readBody(req, { maxBytes: 4096, label: 'Host account' });
       const token = String(req.headers['x-rabilink-token'] || '');
+      if (hostAccountAction === 'legacy-pc-upgrade') {
+        const store = readAppStore();
+        const source = findPcCredential(store, token);
+        if (!source || !isHostAccountScope(source.app)) return sendJson(res, 401, { code: 'HOST_ACCOUNT_AUTH_REQUIRED' });
+        const target = accountHostTargets(store, source.app, workerCanProcessMobileRequests).find(peer => peer.id === body?.legacyId && !isHostAccountScope(peer.app));
+        if (!target || !workerOnline(target.worker)) return sendJson(res, 404, { code: 'PAIRING_EXISTING_PC_NOT_FOUND' });
+        const data = pcPairingService.issue(source.app.ownerAccountId, target.app.id, {
+          id: body.id, ticketHash: body.ticketHash, existingDevice: { deviceId: target.worker.id, deviceGuid: target.worker.guid }
+        });
+        return sendJson(res, 200, { code: 0, data }, { 'cache-control': 'no-store' });
+      }
       if (hostAccountAction === 'logout') {
         const device = hostAccountService.revoke(token);
         relayEventHub.disconnect(device);
@@ -5829,12 +5840,9 @@ const server = http.createServer(async (req, res) => {
       }
       return sendJson(res, 200, { code: 0, data: credentials }, { 'cache-control': 'no-store' });
     }
-    const pairingClientFiles = {
-      '/api/rabilink/pc-pairings/client/rabilink-pair-pc.mjs': 'rabilink-pair-pc.mjs',
-      '/api/rabilink/pc-pairings/client/rabilink-pc-pairing.mjs': 'rabilink-pc-pairing.mjs'
-    };
-    const pairingClientFile = pairingClientFiles[url.pathname];
-    if (req.method === 'GET' && pairingClientFile) {
+    const pcPairingClientPath = '/api/rabilink/pc-pairings/client/';
+    const pairingClientFile = url.pathname.startsWith(pcPairingClientPath) && url.pathname.slice(pcPairingClientPath.length);
+    if (req.method === 'GET' && PC_PAIRING_CLIENT_FILES.includes(pairingClientFile)) {
       const source = fs.readFileSync(fileURLToPath(new URL(pairingClientFile, import.meta.url)));
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store',
         'x-content-type-options': 'nosniff', 'x-rabilink-content-sha256': createHash('sha256').update(source).digest('hex') });
