@@ -324,24 +324,30 @@ class SystemScreenshotTest(unittest.TestCase):
             QApplication.sendEvent(overlay, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier))
             self.assertEqual(len(copied), 1)
 
-    def test_f2_confirms_and_sends_the_selected_area(self) -> None:
+    def test_delivery_shortcuts_confirm_and_send_the_selected_area(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "screen.png"
             image = QImage(100, 60, QImage.Format.Format_ARGB32)
             image.fill(Qt.GlobalColor.blue)
             self.assertTrue(image.save(str(path), "PNG"))
-            overlay = ScreenshotCaptureOverlay(ScreenshotHistory((path,)), QRect(0, 0, 100, 60))
-            overlay._selection = QRect(10, 8, 30, 20)
-            copied: list[QImage] = []
-            sent: list[QImage] = []
-            overlay.copy_requested.connect(copied.append)
-            overlay.send_requested.connect(sent.append)
+            for key, modifiers in (
+                (Qt.Key.Key_F2, Qt.KeyboardModifier.NoModifier),
+                (Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier),
+                (Qt.Key.Key_Enter, Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.KeypadModifier),
+            ):
+                with self.subTest(key=key, modifiers=modifiers):
+                    overlay = ScreenshotCaptureOverlay(ScreenshotHistory((path,)), QRect(0, 0, 100, 60))
+                    overlay._selection = QRect(10, 8, 30, 20)
+                    copied: list[QImage] = []
+                    sent: list[QImage] = []
+                    overlay.copy_requested.connect(copied.append)
+                    overlay.send_requested.connect(sent.append)
 
-            QApplication.sendEvent(overlay, QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_F2, Qt.KeyboardModifier.NoModifier))
+                    QApplication.sendEvent(overlay, QKeyEvent(QEvent.Type.KeyPress, key, modifiers))
 
-            self.assertEqual(len(copied), 1)
-            self.assertEqual(len(sent), 1)
-            self.assertEqual(sent[0].size(), QSize(30, 20))
+                    self.assertEqual(len(copied), 1)
+                    self.assertEqual(len(sent), 1)
+                    self.assertEqual(sent[0].size(), QSize(30, 20))
 
     def test_selection_action_waits_for_the_capture_file_then_crops(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1720,7 +1726,7 @@ class SystemScreenshotTest(unittest.TestCase):
             self.assertEqual(draft._text.toPlainText(), "保持原消息")
             self.assertTrue(document.is_file())
             self.assertTrue(draft._error.isVisible())
-            draft._cancel.click()
+            draft._close.click()
             self.assertFalse(draft.isVisible())
 
     def test_new_session_delivery_creates_the_session_in_the_chosen_project(self) -> None:

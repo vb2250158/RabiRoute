@@ -4,8 +4,8 @@ from pathlib import Path
 from typing import Any
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (
-    QCursor, QDesktopServices, QGuiApplication, QImageReader, QPainter, QPainterPath,
-    QPalette, QPen, QPixmap, QTextCursor,
+    QCursor, QDesktopServices, QGuiApplication, QImageReader, QKeySequence, QPainter,
+    QPainterPath, QPixmap, QShortcut, QTextCursor,
 )
 from PySide6.QtWidgets import (
     QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
@@ -25,39 +25,6 @@ _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 def default_project_root() -> Path:
     """The checkout root that owns `assets/`, used when no project root was passed in."""
     return Path(__file__).resolve().parents[3]
-
-
-class SendButton(QToolButton):
-    def paintEvent(self, event) -> None:
-        with QPainter(self) as painter:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            palette = self.palette()
-            group = QPalette.ColorGroup.Active
-            if self.isEnabled():
-                background = palette.color(group, QPalette.ColorRole.Highlight)
-                foreground = palette.color(group, QPalette.ColorRole.HighlightedText)
-            else:
-                background = palette.color(group, QPalette.ColorRole.AlternateBase)
-                foreground = palette.color(group, QPalette.ColorRole.Mid)
-            painter.setBrush(background)
-            painter.setPen(Qt.PenStyle.NoPen)
-            bounds = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-            painter.drawRoundedRect(bounds, 12, 12)
-            if self.isEnabled() and (self.underMouse() or self.hasFocus() or self.isDown()):
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.setPen(QPen(foreground, 2 if self.isDown() else 1,
-                                    Qt.PenStyle.DashLine if self.hasFocus() else Qt.PenStyle.SolidLine))
-                painter.drawRoundedRect(bounds.adjusted(2, 2, -2, -2), 10, 10)
-            painter.translate(self.width() / 2, self.height() / 2)
-            painter.setPen(QPen(foreground, 2, Qt.PenStyle.SolidLine,
-                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
-            arrow = QPainterPath()
-            arrow.moveTo(-6, -1)
-            arrow.lineTo(0, -7)
-            arrow.lineTo(6, -1)
-            arrow.moveTo(0, -7)
-            arrow.lineTo(0, 7)
-            painter.drawPath(arrow)
 
 
 class ScreenshotComposer(QDialog):
@@ -106,6 +73,8 @@ class ScreenshotComposer(QDialog):
                 background: palette(highlight); color: palette(highlighted-text);
             }
             QToolButton#composerAction:disabled { color: palette(mid); }
+            QToolButton#composerAction[composerClose="true"] { font-size: 20px; padding: 0; }
+            QLabel#composerShortcut { color: palette(placeholder-text); }
         """)
         self._surface = surface
         surface.setProperty("dropActive", False)
@@ -113,7 +82,17 @@ class ScreenshotComposer(QDialog):
         input_layout.setContentsMargins(16, 12, 16, 12)
         input_layout.setSpacing(8)
         title = QLabel(self.windowTitle(), objectName="composerTitle")
-        input_layout.addWidget(title)
+        self._close = QToolButton(text="×", objectName="composerAction")
+        self._close.setProperty("composerClose", True)
+        self._close.setFixedSize(28, 28)
+        self._close.setAccessibleName("关闭")
+        self._close.setToolTip("关闭 (Esc)")
+        self._close.clicked.connect(self.reject)
+        header = QHBoxLayout()
+        header.addWidget(title)
+        header.addStretch()
+        header.addWidget(self._close)
+        input_layout.addLayout(header)
         self._attachment_strip = QScrollArea()
         self._attachment_strip.viewport().setObjectName("screenshotAttachmentViewport")
         self._attachment_strip.setAccessibleName("截图附件")
@@ -150,22 +129,21 @@ class ScreenshotComposer(QDialog):
         self._voice_status = QLabel()
         self._speech_settings = QToolButton(text="语音设置", objectName="composerAction")
         self._speech_settings.setEnabled(manager is not None)
-        self._cancel = QToolButton(text="取消", objectName="composerAction")
-        self._cancel.clicked.connect(self.reject)
-        self._send_button = SendButton()
-        self._send_button.setFixedSize(36, 36)
-        self._send_button.setAttribute(Qt.WidgetAttribute.WA_Hover)
-        self._send_button.setAccessibleName("发送")
-        self._send_button.setToolTip("发送")
-        self._send_button.clicked.connect(self._send)
+        send_shortcut = QShortcut(self._text)
+        send_shortcut.setKeys([QKeySequence("Ctrl+Return"), QKeySequence("Ctrl+Enter")])
+        send_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        send_shortcut.setAutoRepeat(False)
+        send_shortcut.activated.connect(self._send)
         tools = QHBoxLayout()
         tools.setSpacing(6)
         tools.addWidget(self._target, 2)
         tools.addWidget(self._capture)
         tools.addStretch(1)
-        for button in (self._voice_toggle, self._speech_settings, self._cancel, self._send_button):
+        for button in (self._voice_toggle, self._speech_settings):
             button.setMinimumHeight(30)
             tools.addWidget(button)
+        tools.addSpacing(8)
+        tools.addWidget(QLabel("Ctrl+Enter 发送", objectName="composerShortcut"))
         input_layout.addLayout(tools)
 
         self._error = QLabel()
@@ -187,7 +165,6 @@ class ScreenshotComposer(QDialog):
             self.move(screen.availableGeometry().center() - self.rect().center())
         self.append_attachment(image_path)
         self._text.setFocus()
-        self._text.textChanged.connect(self._update_send_button)
         self._target.selection_changed.connect(self._target_selected)
         self._voice_toggle.toggled.connect(self._toggle_voice)
         self._speech_settings.clicked.connect(self._open_speech_settings)
@@ -267,7 +244,6 @@ class ScreenshotComposer(QDialog):
         self._attachment_layout.insertWidget(self._attachment_layout.count() - 1, tile)
         self._attachment_strip.show()
         self._attachment_strip.ensureWidgetVisible(tile, 0, 0)
-        self._update_send_button()
 
     def _remove_attachment(self, path: Path) -> None:
         tile, _ = self._attachments.pop(path)
@@ -275,7 +251,6 @@ class ScreenshotComposer(QDialog):
         tile.hide()
         tile.deleteLater()
         self._attachment_strip.setVisible(bool(self._attachments))
-        self._update_send_button()
 
     def _set_drop_indicator(self, active: bool) -> None:
         self._surface.setProperty("dropActive", active)
@@ -319,11 +294,6 @@ class ScreenshotComposer(QDialog):
             return
         super().mousePressEvent(event)
 
-    def _update_send_button(self) -> None:
-        self._send_button.setEnabled(
-            self.can_add_attachment and bool(self._attachments or self._text.toPlainText().strip())
-        )
-
     def _set_voice_status(self, message: str) -> None:
         self._voice_status.setText(message)
         self._voice_status.setVisible(bool(message))
@@ -350,6 +320,7 @@ class ScreenshotComposer(QDialog):
         if not self._delivery_uncertain:
             self.set_error("")
         self._remember_target()
+        self._text.setFocus()
 
     def _remember_target(self, *_args) -> None:
         selection = self.delivery_selection
@@ -434,12 +405,11 @@ class ScreenshotComposer(QDialog):
 
     def set_sending(self, sending: bool) -> None:
         self._sending = sending
-        for widget in (self._target, self._text, self._cancel):
+        for widget in (self._target, self._text, self._close):
             widget.setEnabled(not sending)
         self._voice_toggle.setEnabled(not sending and self._manager is not None and self._preferences_loaded)
         self._capture.setEnabled(self.can_add_attachment)
         self._attachment_strip.setEnabled(self.can_add_attachment)
-        self._update_send_button()
         if sending and self._voice:
             self._voice_revision += 1
             self._voice.stop()
@@ -456,7 +426,10 @@ class ScreenshotComposer(QDialog):
         self._reconcile.clicked.connect(reconcile)
 
     def _send(self) -> None:
-        if not self._send_button.isEnabled():
+        if not self.can_add_attachment:
+            return
+        text = self._text.toPlainText().strip()
+        if not (self._attachments or text):
             return
         selection = self.delivery_selection
         if not selection:
@@ -468,7 +441,7 @@ class ScreenshotComposer(QDialog):
         self._remember_target()
         thread_id = selection.get("threadId", "")
         key = selection.get("gatewayId") or f"agent:{selection['provider']}:{thread_id}"
-        self.send_requested.emit(key, self._text.toPlainText().strip())
+        self.send_requested.emit(key, text)
 
     def _finish(self, _result) -> None:
         self._closed = True

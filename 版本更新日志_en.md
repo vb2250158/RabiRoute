@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Press Ctrl+Enter after selecting a Windows screenshot region to open Send to Agent. Press Enter to append another capture to an open draft. Ctrl+Enter sends from the message field, and the top-right × closes the window.
+
 - The Windows screenshot picker shows conversation and project names, with full working directories on hover. Open the project column to filter by name or path.
 
 - The Windows Send to Agent composer is frameless, previews images as square thumbnails, and accepts local files by drag and drop.

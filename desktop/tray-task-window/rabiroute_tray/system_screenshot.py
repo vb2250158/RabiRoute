@@ -1087,8 +1087,12 @@ class ScreenshotCaptureOverlay(QWidget):
             button.setText("")
             button.setFixedSize(34, 34)
             button.setIconSize(QSize(20, 20))
-            label = "添加到消息 (Enter)" if key == "send" and self._append_to_draft else _TOOLBAR_LABELS[key]
-            button.setToolTip(label)
+            label = _TOOLBAR_LABELS[key]
+            shortcut = ""
+            if key == "send":
+                label = "添加到消息" if self._append_to_draft else label
+                shortcut = " (Enter)" if self._append_to_draft else " (Ctrl+Enter)"
+            button.setToolTip(label + shortcut)
             button.setAccessibleName(label)
             button.setIcon(_toolbar_icon(_TOOLBAR_ICON_KINDS[key], colors["text"]))
             layout.addWidget(button)
@@ -2538,7 +2542,10 @@ class ScreenshotCaptureOverlay(QWidget):
             self._complete_selection()
             return
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self._run_selection_action("send" if self._append_to_draft else "copy")
+            if self._append_to_draft or event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                self._send()
+            else:
+                self._copy()
             return
         if event.key() == Qt.Key.Key_C and event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self._copy()

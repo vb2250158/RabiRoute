@@ -306,6 +306,22 @@ class ScreenshotComposerTest(unittest.TestCase):
         c._send()
         self.assertEqual(emitted, [("agent:codex:", "看图")])
 
+    def test_ctrl_enter_sends_while_plain_enter_inserts_a_newline(self):
+        c = self.open()
+        QTest.mouseClick(c._target, Qt.MouseButton.LeftButton)
+        self.click_item(c._target._channels, 0)
+        sent = []
+        c.send_requested.connect(lambda *message: sent.append(message))
+        self.assertTrue(c._text.hasFocus())
+        QTest.keyClicks(c._text, "first")
+        QTest.keyClick(c._text, Qt.Key.Key_Return)
+        QTest.keyClicks(c._text, "second")
+        self.assertEqual(sent, [])
+        self.assertEqual(c._text.toPlainText(), "first\nsecond")
+        QTest.keyClick(c._text, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(sent, [("role-route", "first\nsecond")])
+        self.assertEqual(c._text.toPlainText(), "first\nsecond")
+
     def test_uncertain_delivery_only_reconciles_original_intent(self):
         c = self.open()
         QTest.mouseClick(c._target, Qt.MouseButton.LeftButton)
@@ -317,7 +333,6 @@ class ScreenshotComposerTest(unittest.TestCase):
         c._reconcile.click()
         self.assertEqual(emitted, [])
         self.assertEqual(reconciled, [True])
-        self.assertFalse(c._send_button.isEnabled())
         self.assertFalse(c._capture.isEnabled())
 
     def test_microphone_worker_transcribes_one_segment_and_releases_the_device_on_stop(self):
