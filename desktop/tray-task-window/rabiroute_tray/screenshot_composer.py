@@ -5,7 +5,7 @@ from typing import Any
 from PySide6.QtCore import QRect, QRectF, QSize, Qt, QUrl, Signal
 from PySide6.QtGui import (
     QCursor, QDesktopServices, QGuiApplication, QImageReader, QKeySequence, QPainter,
-    QPainterPath, QPixmap, QShortcut, QTextCursor,
+    QPainterPath, QPalette, QPen, QPixmap, QShortcut, QTextCursor,
 )
 from PySide6.QtWidgets import (
     QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton,
@@ -25,6 +25,39 @@ _IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 def default_project_root() -> Path:
     """The checkout root that owns `assets/`, used when no project root was passed in."""
     return Path(__file__).resolve().parents[3]
+
+
+class SendButton(QToolButton):
+    def paintEvent(self, event) -> None:
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            palette = self.palette()
+            group = QPalette.ColorGroup.Active
+            if self.isEnabled():
+                background = palette.color(group, QPalette.ColorRole.Highlight)
+                foreground = palette.color(group, QPalette.ColorRole.HighlightedText)
+            else:
+                background = palette.color(group, QPalette.ColorRole.AlternateBase)
+                foreground = palette.color(group, QPalette.ColorRole.Mid)
+            painter.setBrush(background)
+            painter.setPen(Qt.PenStyle.NoPen)
+            bounds = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+            painter.drawRoundedRect(bounds, 12, 12)
+            if self.isEnabled() and (self.underMouse() or self.hasFocus() or self.isDown()):
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.setPen(QPen(foreground, 2 if self.isDown() else 1,
+                                    Qt.PenStyle.DashLine if self.hasFocus() else Qt.PenStyle.SolidLine))
+                painter.drawRoundedRect(bounds.adjusted(2, 2, -2, -2), 10, 10)
+            painter.translate(self.width() / 2, self.height() / 2)
+            painter.setPen(QPen(foreground, 2, Qt.PenStyle.SolidLine,
+                                Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            arrow = QPainterPath()
+            arrow.moveTo(-6, -1)
+            arrow.lineTo(0, -7)
+            arrow.lineTo(6, -1)
+            arrow.moveTo(0, -7)
+            arrow.lineTo(0, 7)
+            painter.drawPath(arrow)
 
 
 class ScreenshotComposer(QDialog):
@@ -88,7 +121,7 @@ class ScreenshotComposer(QDialog):
                 color: palette(mid); border-color: transparent;
             }
             QToolButton#composerAction[composerClose="true"] { font-size: 20px; padding: 0; }
-            QLabel#composerShortcut { color: palette(text); font-size: 12px; }
+            QLabel#composerSendStatus { color: palette(text); font-size: 12px; }
         """)
         self._surface = surface
         surface.setProperty("dropActive", False)
@@ -148,6 +181,13 @@ class ScreenshotComposer(QDialog):
         self._voice_status = QLabel()
         self._speech_settings = QToolButton(text="语音设置", objectName="composerAction")
         self._speech_settings.setEnabled(manager is not None)
+        self._send_button = SendButton()
+        self._send_button.setFixedSize(36, 36)
+        self._send_button.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self._send_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._send_button.setAccessibleName("发送")
+        self._send_button.setToolTip("发送（Ctrl+Enter）")
+        self._send_button.clicked.connect(self._send)
         send_shortcut = QShortcut(self._text)
         send_shortcut.setKeys([QKeySequence("Ctrl+Return"), QKeySequence("Ctrl+Enter")])
         send_shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
@@ -164,8 +204,10 @@ class ScreenshotComposer(QDialog):
         for button in (self._capture, self._voice_toggle, self._speech_settings):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
         tools.addSpacing(8)
-        self._send_hint = QLabel("Ctrl+Enter 发送", objectName="composerShortcut")
-        tools.addWidget(self._send_hint)
+        self._send_status = QLabel("正在投递…", objectName="composerSendStatus")
+        self._send_status.hide()
+        tools.addWidget(self._send_status)
+        tools.addWidget(self._send_button)
         input_layout.addLayout(tools)
 
         self._error = QLabel()
@@ -187,6 +229,7 @@ class ScreenshotComposer(QDialog):
             self.move(screen.availableGeometry().center() - self.rect().center())
         self.append_attachment(image_path)
         self._text.setFocus()
+        self._text.textChanged.connect(self._update_send_button)
         self._target.selection_changed.connect(self._target_selected)
         self._voice_toggle.toggled.connect(self._toggle_voice)
         self._speech_settings.clicked.connect(self._open_speech_settings)
@@ -266,6 +309,7 @@ class ScreenshotComposer(QDialog):
         self._reveal_attachment = True
         self._attachment_layout.insertWidget(self._attachment_layout.count() - 1, tile)
         self._attachment_strip.show()
+        self._update_send_button()
 
     def _show_latest_attachment(self, minimum: int, maximum: int) -> None:
         if self._reveal_attachment and maximum > minimum:
@@ -281,6 +325,12 @@ class ScreenshotComposer(QDialog):
         tile.hide()
         tile.deleteLater()
         self._attachment_strip.setVisible(bool(self._attachments))
+        self._update_send_button()
+
+    def _update_send_button(self) -> None:
+        self._send_button.setEnabled(
+            self.can_add_attachment and bool(self._attachments or self._text.toPlainText().strip())
+        )
 
     def _set_drop_indicator(self, active: bool) -> None:
         self._surface.setProperty("dropActive", active)
@@ -441,8 +491,8 @@ class ScreenshotComposer(QDialog):
         self._voice_toggle.setEnabled(not sending and self._manager is not None and self._preferences_loaded)
         self._capture.setEnabled(self.can_add_attachment)
         self._attachment_strip.setEnabled(self.can_add_attachment)
-        self._send_hint.setText("正在投递…" if sending else "Ctrl+Enter 发送")
-        self._send_hint.setVisible(not self._delivery_uncertain)
+        self._send_status.setVisible(sending)
+        self._update_send_button()
         if was_sending and not sending and self.isVisible() and not self._delivery_uncertain:
             self._text.setFocus()
         if sending and self._voice:

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Windows Send to Agent keeps the send arrow in the lower right and shows the Ctrl+Enter shortcut on hover.
+
 - Windows Send to Agent shows hover feedback for closing and removing attachments. It scrolls to the latest attachment, returns focus to the message field after a capture, and shows when delivery is in progress.
 
 - Press Ctrl+Enter after selecting a Windows screenshot region to open Send to Agent. Press Enter to append another capture to an open draft. Ctrl+Enter sends from the message field, and the top-right × closes the window.

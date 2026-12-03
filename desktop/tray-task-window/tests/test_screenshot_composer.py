@@ -335,12 +335,31 @@ class ScreenshotComposerTest(unittest.TestCase):
         c.show()
         self.assertIs(c.focusWidget(), c._text)
 
-    def test_send_hint_tracks_pending_delivery(self):
+    def test_send_button_shows_shortcut_on_hover_and_sends_the_draft(self):
         c = self.open()
+        QTest.mouseClick(c._target, Qt.MouseButton.LeftButton)
+        self.click_item(c._target._channels, 0)
+        c._remove_attachment(c.image_paths[0])
+        self.assertFalse(c._send_button.isEnabled())
+        c._text.setPlainText("在吗")
+        self.assertTrue(c._send_button.isEnabled())
+        self.assertEqual(c._send_button.toolTip(), "发送（Ctrl+Enter）")
+        self.assertEqual(c._send_button.cursor().shape(), Qt.CursorShape.PointingHandCursor)
+        emitted = []
+        c.send_requested.connect(lambda *args: emitted.append(args))
+        QTest.mouseClick(c._send_button, Qt.MouseButton.LeftButton)
+        self.assertEqual(emitted, [("role-route", "在吗")])
+
+    def test_send_button_tracks_pending_delivery(self):
+        c = self.open()
+        self.assertFalse(c._send_status.isVisible())
         c.set_sending(True)
-        self.assertEqual(c._send_hint.text(), "正在投递…")
+        self.assertTrue(c._send_status.isVisible())
+        self.assertEqual(c._send_status.text(), "正在投递…")
+        self.assertFalse(c._send_button.isEnabled())
         c.set_sending(False)
-        self.assertEqual(c._send_hint.text(), "Ctrl+Enter 发送")
+        self.assertFalse(c._send_status.isVisible())
+        self.assertTrue(c._send_button.isEnabled())
         self.assertTrue(c._text.hasFocus())
 
     def test_uncertain_delivery_only_reconciles_original_intent(self):
@@ -355,7 +374,8 @@ class ScreenshotComposerTest(unittest.TestCase):
         self.assertEqual(emitted, [])
         self.assertEqual(reconciled, [True])
         self.assertFalse(c._capture.isEnabled())
-        self.assertFalse(c._send_hint.isVisible())
+        self.assertFalse(c._send_status.isVisible())
+        self.assertFalse(c._send_button.isEnabled())
 
     def test_microphone_worker_transcribes_one_segment_and_releases_the_device_on_stop(self):
         class Stream:

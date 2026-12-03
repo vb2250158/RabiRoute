@@ -6,7 +6,7 @@ English | <a href="./README.md">简体中文</a>
 
 # RabiRoute Desktop
 
-Press Ctrl+Enter after selecting a region to open Send to Agent. With a draft open, select another region and press Enter to attach it. In the message field, Ctrl+Enter sends and Enter adds a new line.
+Press Ctrl+Enter after selecting a region to open Send to Agent. With a draft open, select another region and press Enter to attach it. Click the arrow at the lower right or press Ctrl+Enter in the message field to send. Press Enter in the message field to add a new line.
 
 Send to Agent opens a frameless composer. Square thumbnails preview screenshots, which are delivered at their original size. Drop local files into the window to attach them. Other files appear by name. Choose the recipient at the lower left. Click the adjacent plus button or use the screenshot shortcut again, select a region, and press Enter to attach it to the current draft. Use the close button on an attachment to remove it. Voice input is in the bottom row. Close the window with the top-right ×. For direct delivery to a local Agent, the session receives local paths for non-image files.
 
