@@ -66,6 +66,33 @@ test("the repaired Desktop starts the next turn in the original idle conversatio
   assert.equal(result.action, "started");
 });
 
+test("the accepted first turn can receive another attachment before its rollout is visible", async () => {
+  const activeTurns = new Map<string, string>();
+  let started = false;
+  const rpc = async (method: string, params: unknown) => {
+    if (method === "thread/start") return { thread: { id: input.threadId } };
+    if (method === "thread/name/set") return {};
+    if (method === "thread/loaded/list") return { data: [input.threadId] };
+    if (method === "thread/read") return { thread: { id: input.threadId, status: { type: started ? "active" : "idle" } } };
+    if (method === "turn/start") {
+      started = true;
+      return { turn: { id: "first-turn" } };
+    }
+    assert.equal(method, "turn/steer");
+    assert.equal((params as { expectedTurnId: string }).expectedTurnId, "first-turn");
+    return { turnId: "first-turn" };
+  };
+  const created = await createOnRepairedAppServer(rpc, {
+    title: "Screenshot", prompt: input.prompt, cwd: input.cwd, sandbox: input.sandbox, developerInstructions: ""
+  }, activeTurns);
+  assert.equal(created.initialTurnStatus, "started");
+  const result = await deliverOnRepairedAppServer(rpc, { ...input, imagePaths: ["C:/Fixture/next.png"] }, {
+    ...activeEvidence("first-turn"),
+    readActivity: async () => { throw new Error("The first turn has not been written to the rollout."); }
+  }, activeTurns);
+  assert.equal(result.action, "steered");
+});
+
 test("the repaired Desktop sends nothing when the conversation mismatches and never replays an uncertain write", async () => {
   const commands: string[] = [];
   await assert.rejects(deliverOnRepairedAppServer(async method => {

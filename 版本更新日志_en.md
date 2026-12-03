@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Codex plugin io.rabiroute.agent.codex 0.1.38 uses the confirmed first-turn ID to accept a follow-up screenshot before the conversation is written to disk.
+
 - Core Management io.rabiroute.manager.core 0.1.72 adds Call history to Model Services, showing recent speech and media API calls recorded by this host, with status and duration.
 
 - Message Adapter Discovery 0.1.32 shows brand icons in the primary Agent picker's selected value and options. Android 0.3.91-dev (94) also shows the current primary Agent's brand icon on the persona settings home.
