@@ -2600,7 +2600,9 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             <v-checkbox v-if="references.some(a=>a.kind==='video' && a.hasAudio)" :model-value="referenceVideoSound" label="使用参考视频的原声" hide-details density="compact" @update:model-value="setVideoSound" />
           </section>
           <CanvasAttachments :items="linkedTextTiles(activeVideo.id)" @remove="source => action(() => removeContentLink(source, activeVideoId))"/>
-          <v-textarea v-if="!cloudVideo" v-model="prompt" label="描述你想生成的画面" :placeholder="mode==='text' ? '主体、动作、场景与镜头运动…' : '描述素材如何参与生成，以及想要的动作和镜头…'" rows="3" max-rows="5" auto-grow variant="plain" :maxlength="12000" hide-details />
+          <v-textarea v-if="!cloudVideo" v-model="prompt"
+            :label="mode === 'text' ? '描述你想生成的画面，包括主体、动作、场景和镜头运动。' : '描述你想生成的画面，并说明如何使用素材。'"
+            rows="3" max-rows="5" auto-grow variant="plain" :maxlength="12000" hide-details />
 
         </div>
         <AutoDlFields v-if="cloudOption" v-model="cloudValues" :rules="cloudOption.workflow.input_rules" />
@@ -2632,7 +2634,13 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <button type="button" class="workflow-action" :aria-label="mediaStep(item) ? '更新流程参数' : '加入工作流'" :title="mediaStep(item) ? '更新流程参数' : '加入工作流'" @click="action(()=>configureMediaStep(item))"><v-icon icon="mdi-source-branch" size="16" /><span>{{mediaStep(item) ? "更新流程参数" : "加入工作流"}}</span></button>
           <v-btn class="generate-button panel-send" size="small" variant="flat" icon="mdi-send-variant-outline" aria-label="生成视频" :disabled="busy || uploading || !videoInputPrompt.trim() || !!inputProblem" :loading="busy" @click="action(submit)" />
         </div>
-        <div class="generate-feedback" role="status"><p v-if="inputProblem" class="input-warning">{{ inputProblem }}</p><p v-else-if="!videoInputPrompt.trim()" class="video-hint">写下提示词，开始创作。</p><p v-else-if="!cloudVideo && snapshot && !snapshot.online" class="video-hint">提交时会启动所选电脑的生成服务。</p><p v-else-if="mode === 'image'" class="video-hint">自动适配至 {{ width }}×{{ height }} · 等比缩放，必要时补黑边，保留完整画面。</p></div>
+        <div class="generate-feedback" role="status">
+          <p v-if="inputProblem" class="input-warning">{{ inputProblem }}</p>
+          <template v-else-if="videoInputPrompt.trim()">
+            <p v-if="!cloudVideo && snapshot && !snapshot.online" class="video-hint">提交时会启动所选电脑的生成服务。</p>
+            <p v-else-if="mode === 'image'" class="video-hint">自动适配至 {{ width }}×{{ height }} · 等比缩放，必要时补黑边，保留完整画面。</p>
+          </template>
+        </div>
       </section>
       </Teleport>
       </div>
