@@ -4,6 +4,7 @@ import { useI18n } from "../i18n/index";
 import { pageRefreshEvent } from "../pageRefreshEvent";
 import { cachedAntigravityCliProvider, readAntigravityCliProvider, testAntigravityCliModel } from "../antigravityCliModelService";
 import type { CliModelLibraryRow } from "./modelLibraryPresentation";
+import ModelQuota from "./ModelQuota.vue";
 
 const props = defineProps<{ search: string }>();
 defineSlots<{ default(props: { rows: CliModelLibraryRow[]; loading: boolean; details: (modelId?: string) => void }): unknown }>();
@@ -81,6 +82,7 @@ onBeforeUnmount(() => window.removeEventListener(pageRefreshEvent, refresh));
   <v-dialog v-model="open" :aria-label="provider?.label" max-width="600">
     <v-card v-if="provider" :title="provider.label" :subtitle="status">
       <v-card-text class="d-flex flex-column ga-3">
+        <ModelQuota v-if="open" />
         <v-autocomplete v-if="provider.models.length" v-model="modelId" :items="provider.models"
           item-title="label" item-value="id" :label="copy.models" :disabled="testing"
           @update:model-value="result = undefined" />

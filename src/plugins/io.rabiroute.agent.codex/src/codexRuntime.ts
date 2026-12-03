@@ -316,6 +316,22 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
   }
 
 
+  async function readCodexQuota(cwd: string, signal: AbortSignal): Promise<unknown> {
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("agent.codex.models", 8000))]);
+    deadline.throwIfAborted();
+    const client = createCodexMetadataClient(cwd);
+    const close = () => client.close();
+    deadline.addEventListener("abort", close, { once: true });
+    try {
+      const response = await client.request("account/rateLimits/read", undefined);
+      deadline.throwIfAborted();
+      return response;
+    } finally {
+      deadline.removeEventListener("abort", close);
+      close();
+    }
+  }
+
   function appServerThreadUpdatedAt(value: unknown, fallback: string): string {
     if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return fallback;
     const timestampMs = value < 1_000_000_000_000 ? value * 1000 : value;
@@ -970,7 +986,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     notificationQueue = result;
     return result;
   }
-  return Object.freeze({ resolvePrimaryCodexTurnOptions, disposeCodexAdapterTransport, codexThreadMatchesConfiguredTargetForTest, codexThreadDeliveryTargetIsStaleForTest, normalizeCodexModelListForTest, listCodexModels, mergeCodexDesktopThreadsWithMetadataForTest, buildCodexBootstrapEnv, ensureCodexDesktopDeliveryMarkerForTest, listCodexThreads, readCodexThread, readActiveCodexDesktopSessions, codexThreadRuntimeStatusFromSourcesForTest, codexThreadIsActiveFromSourcesForTest, renameCodexThread, createCodexThread, waitForCodexDesktopThreadForTest, sendCodexThreadMessage, isCodexMonitorThreadActive, notifyCodex, notifyCodexWhenIdle, isCodexDesktopReady, primeCodexDesktopRepair,
+  return Object.freeze({ resolvePrimaryCodexTurnOptions, disposeCodexAdapterTransport, codexThreadMatchesConfiguredTargetForTest, codexThreadDeliveryTargetIsStaleForTest, normalizeCodexModelListForTest, listCodexModels, readCodexQuota, mergeCodexDesktopThreadsWithMetadataForTest, buildCodexBootstrapEnv, ensureCodexDesktopDeliveryMarkerForTest, listCodexThreads, readCodexThread, readActiveCodexDesktopSessions, codexThreadRuntimeStatusFromSourcesForTest, codexThreadIsActiveFromSourcesForTest, renameCodexThread, createCodexThread, waitForCodexDesktopThreadForTest, sendCodexThreadMessage, isCodexMonitorThreadActive, notifyCodex, notifyCodexWhenIdle, isCodexDesktopReady, primeCodexDesktopRepair,
     readCodexSessionActivity,
     watchCodexProgress: (...args: Parameters<CodexDesktopBridge["watchProgress"]>) => desktopBridge.watchProgress?.(...args)
   });

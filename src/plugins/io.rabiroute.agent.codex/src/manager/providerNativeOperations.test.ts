@@ -8,12 +8,56 @@ import * as zlib from "node:zlib";
 import { DatabaseSync } from "node:sqlite";
 import { listCodexNativeSessionPage, listCodexDesktopThreads, readCodexDesktopThread } from "../codexDesktopBridge.js";
 import { CodexNativeHistoryReader, createCodexDesktopActivityOperation, createCodexNativeOperations } from "./providerNativeOperations.js";
+import { createCodexQuotaOperation, normalizeCodexQuota } from "./codexQuotaOperation.js";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
 import { nativeHttpTestFetch as request } from "../../../../manager/nativeHttpTestClient.js";
 
 const sessionId = "fixture-native-codex";
 const metadata = JSON.stringify({ type: "session_meta", payload: { id: sessionId } });
+test("Codex quota preserves each measured window and hides account metadata", () => {
+  const primary = { usedPercent: 24, windowDurationMins: 300, resetsAt: 1_800_000_000 };
+  const rateLimits = { limitId: "codex", primary, secondary: { usedPercent: 101, resetsAt: null }, credits: { balance: "123" } };
+  const expected = { id: "codex", name: null, windows: [
+    { remainingPercent: 76, durationMinutes: 300, resetsAt: "2027-01-15T08:00:00.000Z" },
+    { remainingPercent: 0, durationMinutes: null, resetsAt: null }
+  ] };
+  assert.deepEqual(normalizeCodexQuota({ rateLimits }).buckets, [expected]);
+  assert.deepEqual(normalizeCodexQuota({ rateLimits, rateLimitsByLimitId: {
+    codex: rateLimits, separate: { limitName: "Separate allowance", primary }, empty: { primary: { usedPercent: -1 } }
+  } }).buckets, [expected, { id: "separate", name: "Separate allowance", windows: [expected.windows[0]] }]);
+});
+
+test("Codex quota uses the registered protected HTTP operation and skips the owner on denial", async t => {
+  const registry = new ManagerPluginRouteRegistry();
+  let reads = 0;
+  const owner = new AbortController();
+  const quota = createCodexQuotaOperation(async () => {
+    reads++;
+    return { rateLimits: { primary: { usedPercent: 42, windowDurationMins: 10080, resetsAt: 1_800_000_000 } } };
+  }, owner.signal);
+  const registration = registry.registerOperations("fixture.codex", [quota]);
+  const server = http.createServer(async (req, res) => {
+    if (!await registry.handle(req, new URL(req.url!, "http://localhost"), res)) res.writeHead(404).end();
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    owner.abort();
+    server.closeAllConnections();
+    await registration.dispose();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const url = `http://127.0.0.1:${(server.address() as { port: number }).port}/api/agent/providers/codex/quota`;
+  const denied = await request(url, { headers: { "sec-fetch-site": "cross-site" } });
+  assert.equal(denied.status, 403);
+  assert.equal(reads, 0);
+  const response = await request(url);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.equal((await response.json()).data.buckets[0].windows[0].remainingPercent, 58);
+  assert.equal(reads, 1);
+});
+
 test("desktop activity distinguishes verified tasks, a verified empty list, and missing owner evidence", async () => {
   const input = { signal: new AbortController().signal } as Parameters<ReturnType<typeof createCodexDesktopActivityOperation>["handler"]>[0];
   for (const activeSessions of [[{ id: sessionId, title: "Original task" }], []]) {

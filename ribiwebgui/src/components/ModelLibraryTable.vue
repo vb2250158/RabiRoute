@@ -1,6 +1,7 @@
 <script setup lang="ts" generic="T extends ModelLibraryRow">
 import { computed, ref, shallowRef } from "vue";
 import ModelUsage from "./ModelUsage.vue";
+import ModelLibraryTags from "./ModelLibraryTags.vue";
 import { useI18n } from "../i18n/index";
 import type { ApiModelLibraryRow, CliModelLibraryRow, ModelLibraryRow, ModelLibraryCapability, ModelLibraryLabels } from "./modelLibraryPresentation";
 
@@ -75,19 +76,10 @@ function restoreFocus() {
             </div></td>
             <td>{{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}</td>
             <td>
-              <div class="model-table-abilities">
-                <v-chip v-for="ability in row.abilities" :key="ability.id" tag="button" type="button" size="small" variant="tonal"
-                  :prepend-icon="ability.icon" aria-haspopup="dialog" @click="showAbility(row, ability, $event)">
-                  {{ ability.label }}
-                </v-chip>
-                <template v-if="type === 'cli' && !row.modelId">
-                  <v-chip size="small" variant="tonal" prepend-icon="mdi-format-list-bulleted">{{ row.modelCount }}</v-chip>
-                  <v-chip v-for="model in row.models" :key="model.id" tag="button" type="button" size="small" variant="tonal"
-                    class="cli-model-name" :title="model.id" aria-haspopup="dialog" @click="emit('cliDetails', row.id, model.id)">
-                    {{ model.label }}
-                  </v-chip>
-                </template>
-              </div>
+              <ModelLibraryTags :name="row.name" :abilities="row.abilities"
+                :cli="type === 'cli' && !row.modelId ? { count: row.modelCount, models: row.models } : undefined"
+                @ability="(ability, event) => showAbility(row, ability, event)"
+                @cli-details="modelId => emit('cliDetails', row.id, modelId)" />
             </td>
             <td class="model-table-size">{{ row.size }}</td>
             <td><v-icon size="16" class="mr-1">{{ row.runtimeIcon }}</v-icon>{{ row.runtime }}</td>
@@ -146,10 +138,6 @@ function restoreFocus() {
 .model-name-button { justify-self: start; text-align: start; color: var(--rr-heading); font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
 .model-name-button:hover, .model-name-button:focus-visible { text-decoration: underline; }
 .model-table-name code { color: var(--rr-muted); font-size: 10px; overflow-wrap: anywhere; }
-.model-table-abilities { display: flex; flex-wrap: wrap; gap: 5px; }
-.model-table-abilities :deep(button:focus-visible) { outline: 2px solid var(--rr-accent); outline-offset: 1px; }
-.cli-model-name { max-width: 100%; height: auto; min-height: 24px; padding-block: 2px; }
-.cli-model-name :deep(.v-chip__content) { white-space: normal; overflow-wrap: anywhere; }
 .model-table-size { white-space: nowrap; }
 .model-table td:last-child, .model-table th:last-child { text-align: right; }
 .model-ability-detail { margin-top: 10px; overflow-wrap: anywhere; }

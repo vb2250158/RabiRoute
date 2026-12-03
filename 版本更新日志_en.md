@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager io.rabiroute.manager.core 0.1.79 and Codex adapter io.rabiroute.agent.codex 0.1.41 show the signed-in account's remaining percentage and next reset for each window under Codex CLI Details → Quota. The model library keeps file sizes for local models.
+
+- Model capability tags use up to three lines. Open the ellipsis to see all tags for a row.
+
 - Core Manager io.rabiroute.manager.core 0.1.78 adds a remote-control entry for online phones. The window captures the first frame after consent and supports taps, swipes, and long presses in the preview.
 
 - Route Control io.rabiroute.manager.route-control 0.1.23 supports the linked phone's market name as its default device name. A user-defined alias takes precedence.

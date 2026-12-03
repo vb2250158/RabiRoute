@@ -6,6 +6,7 @@ import { managerEventSource } from "../managerApi";
 import { pageRefreshEvent } from "../pageRefreshEvent";
 import type { CliModelLibraryRow, ModelLibraryCapability } from "./modelLibraryPresentation";
 import ModelUsage from "./ModelUsage.vue";
+import ModelQuota from "./ModelQuota.vue";
 
 const props = defineProps<{ focusOnOpen: boolean; search: string }>();
 defineSlots<{ default(props: { rows: CliModelLibraryRow[]; loading: boolean; details: (id: string, modelId?: string) => void }): unknown }>();
@@ -172,6 +173,7 @@ watch(() => props.focusOnOpen, async focused => {
     <v-card v-if="active" :title="active.label" :subtitle="cliStatus(active)">
       <v-card-text class="cli-details">
         <p v-if="active.ready">{{ copy.account }}</p>
+        <ModelQuota :key="active.id" :source="active.id === 'codex' ? 'codex' : undefined" />
         <v-autocomplete v-if="active.models.length" v-model="selectedModel" :items="active.models"
           item-title="label" item-value="id" :label="copy.models" />
         <ModelUsage v-if="selectedModel" kind="llm" :model-id="`cli:${active.id}:${selectedModel}`" />

@@ -1,4 +1,5 @@
 import { CodexNativeHistoryReader, createCodexDesktopActivityOperation, createCodexNativeOperations } from "../manager/providerNativeOperations.js";
+import { createCodexQuotaOperation } from "../manager/codexQuotaOperation.js";
 import { CodexRemoteTaskOwner } from "./codexRemoteTask.js";
 import type { CodexDesktopProgressMessage, CodexDesktopTurnOutcome } from "../codexDesktopProgress.js";
 import * as endpointOwner from "./codexOwnerExecution.js";
@@ -83,6 +84,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     apiOperations: invoke => [...createAgentScanOperations(descriptor.type, {
       codexLimit: 200, codexOffset: 0, codexQuery: null, codexCatalogTimeoutMs: null
     }, invoke), ...createCodexNativeOperations({ readActivity: runtime.readCodexSessionActivity }), createCodexDesktopActivityOperation(runtime.readActiveCodexDesktopSessions),
+    createCodexQuotaOperation(requestSignal => runtime.readCodexQuota(options.host.rootDir, requestSignal), signal),
     ...createCodexDesktopRepairOperations({ pluginDirectory: path.dirname(path.dirname(options.scannerEntry)),
       originalReady: () => runtime.isCodexDesktopReady(undefined, false), readOnly: () => options.host.readOnly(), signal })],
     start() {

@@ -9,6 +9,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../i18n/index";
 import { userFacingError } from "../userFacingError";
 import ModelUsage from "./ModelUsage.vue";
+import ModelQuota from "./ModelQuota.vue";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
 import type { ApiModelLibraryRow } from "./modelLibraryPresentation";
 
@@ -172,6 +173,7 @@ onBeforeUnmount(() => controller.abort());
       <v-card v-if="draft" :title="original?.name || (kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model'))">
         <form @submit.prevent="save">
           <v-card-text class="api-form">
+            <ModelQuota v-if="original?.id" :key="original.id" />
             <ModelUsage v-if="original?.id" :kind="original.kind" :model-id="original.id" />
             <p v-if="generic" class="api-note">{{ label('此类别的 API 需要支持相应协议的功能才能调用。', 'Calling this API requires a feature that supports its protocol.') }}</p>
             <v-text-field v-model="draft.name" required :label="label('服务名称', 'Service name')" maxlength="128" :disabled="saving" />
