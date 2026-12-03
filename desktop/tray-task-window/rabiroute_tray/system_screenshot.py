@@ -3181,11 +3181,13 @@ class SystemScreenshotController(QObject):
                 if self._composer is not None:
                     self._composer.accept()
             elif self._composer is not None:
-                self._composer.set_sending(False)
-                self._composer.set_error(f"投递失败：{result.message or '未知错误'}")
                 if result.uncertain and frozen_selection["kind"] in ("agent", "new"):
-                    self._composer.set_error(f"投递结果待核对：{result.message}（{delivery_id}）")
+                    message = result.message if result.queued else f"投递结果待核对：{result.message}"
+                    self._composer.set_error(f"{message}（{delivery_id}）")
                     self._composer.set_delivery_uncertain(reconcile)
+                else:
+                    self._composer.set_delivery_uncertain(None)
+                    self._composer.set_error(f"投递失败：{result.message or '未知错误'}")
                 if not self._composer.isVisible():
                     self._show_composer(self._composer)
 

@@ -57,6 +57,7 @@ class RolePanelSendResult:
     ok: bool
     message: str = ""
     uncertain: bool = False
+    queued: bool = False
 
 
 @dataclass(frozen=True)
@@ -385,13 +386,52 @@ class ManagerClient:
                 failure = json.loads(error.read().decode("utf-8"))
             except (OSError, ValueError):
                 failure = {}
-            return RolePanelSendResult(ok=False, message=str(failure.get("message") or error),
+            if error.code == 503:
+                original = self._read_screenshot_delivery(target, delivery_id)
+                if original is not None:
+                    return original
+            detail = failure.get("error")
+            reason = detail.get("message") if isinstance(detail, dict) else None
+            return RolePanelSendResult(ok=False, message=str(failure.get("message") or reason or error),
                 uncertain=error.code >= 500 or failure.get("uncertain") is True
                 or failure.get("status") in ("delivery_unconfirmed", "delivered_tracking_failed"))
         except (OSError, URLError, TimeoutError, ValueError) as error:
             return RolePanelSendResult(ok=False, message=f"投递结果待核对（{delivery_id}）：{error}", uncertain=True)
 
+    def _read_screenshot_delivery(self, target: dict[str, str], delivery_id: str) -> RolePanelSendResult | None:
+        try:
+            caller = self._get_json(f"/api/agent/deliveries/caller/{quote(delivery_id, safe='')}", timeout_seconds=2)
+            original_id = (caller.get("data") or {}).get("deliveryId")
+            if caller.get("code") != 0 or not isinstance(original_id, str) or not original_id:
+                return None
+            response = self._get_json(f"/api/agent/deliveries/{quote(original_id, safe='')}", timeout_seconds=2)
+        except (OSError, ValueError):
+            return None
+        record = response.get("data") or {}
+        recipient = record.get("target") or {}
+        if (response.get("code") != 0 or record.get("intentId") != delivery_id
+                or recipient.get("provider") != target["provider"] or recipient.get("sessionId") != target["threadId"]):
+            return None
+        state = record.get("state")
+        reason = record.get("reason")
+        if state == "received":
+            return RolePanelSendResult(ok=True)
+        if state in ("queued", "sending", "awaiting_confirmation"):
+            if state == "queued":
+                message = f"已排队。{reason}" if reason else "已排队，等待目标会话接收。"
+            else:
+                message = "后台正在投递，等待目标会话确认。"
+            return RolePanelSendResult(ok=False, message=message, uncertain=True, queued=True)
+        if state in ("cancelled", "failed"):
+            return RolePanelSendResult(ok=False, message=str(reason or "原投递已结束，目标会话未收到。"))
+        if state == "blocked":
+            return RolePanelSendResult(ok=False, message=str(reason or "原投递暂时无法继续。"), uncertain=True)
+        return None
+
     def reconcile_screenshot_delivery(self, target: dict[str, str], delivery_id: str) -> RolePanelSendResult:
+        original = self._read_screenshot_delivery(target, delivery_id)
+        if original is not None:
+            return original
         try:
             payload = self._post_json("/api/agent/threads", {"action": "reconcile_delivery", "agentAdapter": target["provider"],
                 "agentTargetId": f"local:{target['provider']}", "threadId": target["threadId"], "deliveryId": delivery_id},

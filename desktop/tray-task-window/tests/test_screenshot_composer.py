@@ -454,6 +454,30 @@ class ScreenshotManagerClientTest(unittest.TestCase):
         with patch.object(c, "_post_json", return_value=failure):
             self.assertFalse(c.create_screenshot_session(target, "说明", (), "original-delivery").ok)
 
+    def test_unavailable_send_reads_original_queue_and_check_reads_receipt_without_resending(self):
+        c = self.client()
+        target = {"provider": "codex", "threadId": "intended-thread"}
+        caller = {"code": 0, "data": {"deliveryId": "agent-original", "state": "prepared"}}
+        receipt = {
+            "code": 0, "data": {
+                "intentId": "original", "state": "queued", "reason": "Codex Desktop 直连不可用。",
+                "target": {"provider": "codex", "sessionId": "intended-thread"},
+            },
+        }
+        error = HTTPError("http://localhost", 503, "Service Unavailable", {}, io.BytesIO(b'{}'))
+        with patch.object(c, "_post_json", side_effect=error) as send, patch.object(c, "_get_json", side_effect=[caller, receipt]):
+            pending = c.send_screenshot_to_thread(target, "说明", (), "original")
+        self.assertTrue(pending.queued)
+        self.assertTrue(pending.uncertain)
+        self.assertIn("Codex Desktop 直连不可用", pending.message)
+        send.assert_called_once()
+
+        receipt["data"]["state"] = "received"
+        with patch.object(c, "_post_json") as send, patch.object(c, "_get_json", side_effect=[caller, receipt]):
+            confirmed = c.reconcile_screenshot_delivery(target, "original")
+        self.assertTrue(confirmed.ok)
+        send.assert_not_called()
+
     def test_screenshot_is_addressed_to_exact_provider_and_thread_with_original_receipt_id(self):
         c = self.client()
         with patch.object(c, "_post_json", return_value={"code": 0, "ok": True, "status": "delivered"}) as post:

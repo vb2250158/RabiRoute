@@ -105,19 +105,62 @@ export async function closeConfirmedWindowsCodexDesktop(target: WindowsCodexDesk
   if (stdout.trim() !== "exited") throw new Error("Windows did not confirm the original Codex Desktop exited.");
 }
 
-export function openWindowsCodexDesktop(target: WindowsCodexDesktopTarget, repair?: { launcher: string; launchId: string }): Promise<number> {
+const openThroughExplorer = String.raw`
+$ErrorActionPreference = 'Stop'
+$windows = (New-Object -ComObject Shell.Application).Windows()
+$desktopWindow = 0
+$desktop = $windows.FindWindowSW(0, 0, 8, [ref]$desktopWindow, 1)
+if (!$desktop -or !$desktopWindow) { throw 'The interactive Windows desktop shell is unavailable.' }
+Add-Type -Namespace Rabi -Name DesktopShell -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("user32.dll")]
+public static extern uint GetWindowThreadProcessId(System.IntPtr window, out uint processId);
+'@
+[uint32]$shellProcessId = 0
+[void][Rabi.DesktopShell]::GetWindowThreadProcessId([IntPtr]$desktopWindow, [ref]$shellProcessId)
+$shellProcess = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $shellProcessId)
+$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+if (!$shellProcess -or $session -eq 0 -or $shellProcess.SessionId -ne $session -or $shellProcess.ExecutablePath -ne (Join-Path $env:WINDIR 'explorer.exe')) {
+  throw 'The Windows desktop shell does not belong to this session.'
+}
+$owner = Invoke-CimMethod -InputObject $shellProcess -MethodName GetOwnerSid
+if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $sid) { throw 'The Windows desktop shell belongs to another user.' }
+$desktop.Document.Application.ShellExecute(
+  (Join-Path $PSHOME 'powershell.exe'),
+  ('-NoProfile -NonInteractive -EncodedCommand ' + $env:RABI_CODEX_SHELL_LAUNCH),
+  '', 'open', 0
+)
+[Console]::Write('dispatched')
+`;
+
+/** Start the repaired app from the user's own shell, so it keeps the process-only launcher settings. */
+export async function openCodexRepairThroughExplorer(desktop: string, repair: { launcher: string; launchId: string }): Promise<void> {
+  const payload = Buffer.from(JSON.stringify({ desktop, ...repair })).toString("base64");
+  const script = `
+$ErrorActionPreference = 'Stop'
+$launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}')) | ConvertFrom-Json
+$env:CODEX_CLI_PATH = $launch.launcher
+$env:RABI_CODEX_REPAIR_LAUNCH_ID = $launch.launchId
+$start = [Diagnostics.ProcessStartInfo]::new($launch.desktop)
+$start.WorkingDirectory = Split-Path -Parent $launch.desktop
+$start.UseShellExecute = $false
+[void][Diagnostics.Process]::Start($start)
+`;
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", openThroughExplorer], {
+    env: { ...process.env, RABI_CODEX_SHELL_LAUNCH: encoded }, timeout: 10_000, windowsHide: true
+  });
+  if (stdout.trim() !== "dispatched") throw new Error("The Windows desktop shell did not accept the launch.");
+}
+
+export async function openWindowsCodexDesktop(target: WindowsCodexDesktopTarget, repair?: { launcher: string; launchId: string }): Promise<void> {
+  if (repair) return openCodexRepairThroughExplorer(target.desktop, repair);
   const env = { ...process.env };
   delete env.CODEX_CLI_PATH;
   delete env.RABI_CODEX_REPAIR_LAUNCH_ID;
-  if (repair) {
-    env.CODEX_CLI_PATH = repair.launcher;
-    env.RABI_CODEX_REPAIR_LAUNCH_ID = repair.launchId;
-  }
-  // The launch override belongs only to this process tree. The official app
-  // and VS Code can still start independently through their normal shortcuts.
   const child = spawn(target.desktop, [], { env, cwd: path.dirname(target.desktop), detached: true, stdio: "ignore" });
   return new Promise((resolve, reject) => {
     child.once("error", reject);
-    child.once("spawn", () => { child.unref(); resolve(child.pid!); });
+    child.once("spawn", () => { child.unref(); resolve(); });
   });
 }

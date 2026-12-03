@@ -502,13 +502,14 @@ class ScreenshotComposer(QDialog):
                 self._set_voice_status("语音已暂停，重新开关可继续")
 
     def set_delivery_uncertain(self, reconcile) -> None:
-        self._delivery_uncertain = True
+        self._delivery_uncertain = reconcile is not None
         self.set_sending(False)
-        self._reconcile.show()
+        self._reconcile.setVisible(self._delivery_uncertain)
         if self._reconcile_callback is not None:
             self._reconcile.clicked.disconnect(self._reconcile_callback)
         self._reconcile_callback = reconcile
-        self._reconcile.clicked.connect(reconcile)
+        if reconcile is not None:
+            self._reconcile.clicked.connect(reconcile)
 
     def _send(self) -> None:
         if not self.can_add_attachment:
