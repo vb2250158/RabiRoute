@@ -1597,8 +1597,17 @@ class SystemScreenshotTest(unittest.TestCase):
             self.assertEqual(values(), [None])
             codex_threads, codex_projects = pending
             recent = str(Path.cwd() / "recent")
-            codex_threads(None, {"code": 0, "threads": [{"id": "codex-chat", "cwd": recent}], "nextOffset": 30})
+            codex_threads(None, {"code": 0, "threads": [
+                {"id": "codex-chat", "title": "Codex chat", "cwd": recent},
+            ], "nextOffset": 30})
             self.assertEqual(values(), [recent, None])
+            thread = picker._threads.item(1)
+            self.assertEqual(thread.text(), "Codex chat")
+            self.assertEqual(thread.data(Qt.ItemDataRole.AccessibleDescriptionRole), recent)
+            self.assertIn("recent", thread.toolTip())
+            project = picker._projects_view.item(0)
+            self.assertEqual(project.text(), "recent")
+            self.assertIn("recent", project.toolTip())
 
             picker._channels.setCurrentRow(1)
             picker._open_projects()
@@ -1615,7 +1624,16 @@ class SystemScreenshotTest(unittest.TestCase):
             self.assertEqual(values(), [recent, extra])
             self.assertEqual(picker._next_offset, 30)
             self.assertEqual(len(pending), 4)
-            picker._choose_project(picker._projects_view.item(0))
+            picker.setText("extra")
+            picker._search("extra")
+            self.assertTrue(picker._projects_view.isVisible())
+            self.assertEqual(values(), [extra])
+            picker.setText("")
+            picker._search("")
+            self.assertEqual(values(), [recent, extra])
+            picker._projects_view.setCurrentRow(0)
+            picker._projects_view.setFocus()
+            QTest.keyClick(picker._projects_view, Qt.Key.Key_Return)
             self.assertEqual(picker.selection, {"kind": "new", "provider": "codex", "cwd": recent})
 
     def test_append_capture_preserves_draft_on_cancel_and_adds_the_next_selection(self) -> None:

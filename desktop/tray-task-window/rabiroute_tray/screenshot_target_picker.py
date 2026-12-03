@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from html import escape
 from os.path import normcase, normpath
 from pathlib import Path
 from time import monotonic
@@ -16,6 +17,28 @@ from .system_selection import SelectionDeliveryTarget
 
 NEW_SESSION = "__new_session__"
 THREAD_PAGE_TTL = 15
+
+
+def _display_path(path: str) -> str:
+    # Keep Windows extended paths intact in the selected target.
+    if path[:8].lower() == "\\\\?\\unc\\":
+        return "\\\\" + path[8:]
+    return path.removeprefix("\\\\?\\")
+
+
+def _project_name(path: str) -> str:
+    path = _display_path(path)
+    return Path(path).name or path
+
+
+def _agent_name(label: str) -> str:
+    return label.split("（", 1)[0].split(" (", 1)[0].strip() or label
+
+
+def _target_tooltip(title: str, path: str) -> str:
+    # Allow long paths to wrap at directory boundaries in Qt's rich-text tooltip.
+    wrapped_path = escape(_display_path(path)).replace("\\", "\\&#8203;").replace("/", "/&#8203;")
+    return f"<b>{escape(title)}</b><br>{wrapped_path}" if path else f"<span>{escape(title)}</span>"
 
 
 class ScreenshotTargetPicker(QLineEdit):
@@ -191,20 +214,21 @@ class ScreenshotTargetPicker(QLineEdit):
     def _set_thread(self, provider, thread):
         self._selected_role = None
         self.selection = {"kind": "agent", "provider": provider, "threadId": thread["id"], "cwd": thread.get("cwd") or ""}
-        self._label = f"{self._agents[provider]} · {thread.get('title') or thread['id']}"
+        self._label = f"{_agent_name(self._agents[provider])} · {thread.get('title') or thread['id']}"
         self._show_selection()
 
     def _set_new_session(self, provider, project):
         """A new session is addressed by Agent end plus project; the ID only exists after creation."""
         self._selected_role = None
         self.selection = {"kind": "new", "provider": provider, "cwd": project}
-        self._label = f"{self._agents[provider]} · 新建会话 · {Path(project).name or project}"
+        self._label = f"{_agent_name(self._agents[provider])} · 新建会话 · {_project_name(project)}"
         self._show_selection()
 
     def _show_selection(self):
         if self._panel.isVisible():
             return
         self.setText(self._label)
+        self.setToolTip(_target_tooltip(self._label, (self.selection or {}).get("cwd", "")) if self._label else "")
         if self.selection:
             role = self._selected_role if self.selection.get("kind") == "role" else None
             self._chosen_icon.setIcon(self._role_icon(role) if role is not None
@@ -222,6 +246,7 @@ class ScreenshotTargetPicker(QLineEdit):
         if self._panel.isVisible():
             return
         self.clear()
+        self.setToolTip("")
         self._chosen_icon.setVisible(False)
         self.setPlaceholderText("搜索角色、对话名称或工作目录…")
         self._provider = (self.selection or {}).get("provider", "")
@@ -250,7 +275,7 @@ class ScreenshotTargetPicker(QLineEdit):
         height = min(255, below if open_below else above)
         y = top.y() + self.height() if open_below else top.y() - height
         available_width = dialog.width() - top.x() - 12
-        channel_width = min(230, max(self.width(), available_width * 2 // 5))
+        channel_width = min(available_width, max(144, min(190, available_width // 3)))
         self._channels.setFixedWidth(channel_width - 2)
         width = available_width if self._provider else channel_width
         self._panel.setGeometry(top.x(), y, width, height)
@@ -353,12 +378,13 @@ class ScreenshotTargetPicker(QLineEdit):
                 if term in role.label.casefold():
                     self._add_item(self._channels, role.label, role, self._role_icon(role))
             for provider, label in self._agents.items():
-                item = self._add_item(self._channels, f"{label}  ›", provider, self._icon(provider))
+                item = self._add_item(self._channels, f"{_agent_name(label)}  ›", provider, self._icon(provider),
+                                      tooltip=_target_tooltip(label, ""))
                 if provider == self._provider:
                     self._channels.setCurrentItem(item)
             if not self._channels.count():
                 self._add_item(self._channels, "暂无投递目标")
-        self._update_threads()
+        self._update_threads(keep_projects=self._projects_view.isVisible())
 
     def _preview_channel(self, item):
         if item is None:
@@ -402,11 +428,13 @@ class ScreenshotTargetPicker(QLineEdit):
         self.setFocus()
         self.selection_changed.emit()
 
-    def _add_item(self, view, text, value=None, icon=None):
+    def _add_item(self, view, text, value=None, icon=None, *, tooltip="", path=""):
         item = QListWidgetItem(text)
         item.setData(self._DATA, value)
         if value is not None:
-            item.setToolTip(text)
+            item.setToolTip(_target_tooltip(text, path) if path else tooltip or text)
+        if path:
+            item.setData(Qt.ItemDataRole.AccessibleDescriptionRole, _display_path(path))
         item.setSizeHint(QSize(0, 29))
         if icon is not None:
             item.setIcon(icon)
@@ -426,13 +454,16 @@ class ScreenshotTargetPicker(QLineEdit):
     def _project_visible(self) -> bool:
         return bool(self._projects_view.isVisible() and self._projects_view.count())
 
-    def _update_threads(self):
+    def _update_threads(self, *, keep_projects=False):
         self._request = None
         self._timer.stop()
         self._next_offset = None
         self._threads.clear()
-        self._projects_view.clear()
-        self._projects_view.setVisible(False)
+        if keep_projects:
+            self._render_projects()
+        else:
+            self._projects_view.clear()
+            self._projects_view.hide()
         self._threads.setVisible(bool(self._provider))
         if self._panel.isVisible():
             self._position_panel()
@@ -492,11 +523,10 @@ class ScreenshotTargetPicker(QLineEdit):
                 continue
             label = thread.get("title") or thread["id"]
             cwd = thread.get("cwd")
-            if isinstance(cwd, str) and cwd:
-                label = f"{label} · {cwd}"
-                if Path(cwd).is_absolute():
-                    recent_projects.append(cwd)
-            self._add_item(self._threads, label, thread)
+            cwd = cwd if isinstance(cwd, str) else ""
+            if cwd and Path(cwd).is_absolute():
+                recent_projects.append(cwd)
+            self._add_item(self._threads, label, thread, path=cwd)
             if (self.selection or {}).get("provider") == provider and self.selection.get("threadId") == thread["id"]:
                 self._set_thread(provider, thread)
         self._next_offset = result.get("nextOffset")
@@ -547,25 +577,22 @@ class ScreenshotTargetPicker(QLineEdit):
         position = scroll.value()
         self._projects_view.clear()
         projects = {}
+        query = self.text().strip().casefold()
         for project in (*self._recent_projects.get(provider, []), *self._projects.get(provider, [])):
-            key = normcase(normpath(project))
-            if key.startswith("\\\\?\\unc\\"):
-                key = "\\\\" + key[8:]
-            elif key.startswith("\\\\?\\"):
-                key = key[4:]
+            key = _display_path(normcase(normpath(project)))
             projects.setdefault(key, project)
         for project in projects.values():
-            label = f"{Path(project).name or project} · {project}"
-            item = self._add_item(self._projects_view, label, project)
-            item.setToolTip(project)
+            if query not in project.casefold() and query not in _display_path(project).casefold():
+                continue
+            item = self._add_item(self._projects_view, _project_name(project), project, path=project)
             if project == selected:
                 self._projects_view.setCurrentItem(item)
         if provider in self._projects_loading:
             self._add_item(self._projects_view, "正在读取项目…")
         elif provider in self._projects_failed:
             self._add_item(self._projects_view, "读取项目失败，点击重试", "retry")
-        elif not projects:
-            self._add_item(self._projects_view, "该 Agent 端没有可用的项目目录")
+        elif not self._projects_view.count():
+            self._add_item(self._projects_view, "没有匹配的项目" if query else "该 Agent 端没有可用的项目目录")
         scroll.setValue(position)
         if self._panel.isVisible():
             self._position_panel()
