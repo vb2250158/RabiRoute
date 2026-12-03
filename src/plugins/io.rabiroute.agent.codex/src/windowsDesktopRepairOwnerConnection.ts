@@ -57,24 +57,33 @@ async function readRegularFile(file: string): Promise<string> {
   return readFile(file, "utf8");
 }
 
+export type RepairedDesktopConnection = { owner: RepairedDesktopOwner; socket: WebSocket; isCurrent(): Promise<boolean> };
+
 /** Connect only to a single live owner of this confirmed launcher directory. */
-export async function connectRepairedCodexOwner(launchDirectory: string, launchId?: string): Promise<{ owner: RepairedDesktopOwner; socket: WebSocket } | undefined> {
+export async function connectRepairedCodexOwner(launchDirectory: string, launchId?: string): Promise<RepairedDesktopConnection | undefined> {
   if (process.platform !== "win32" || !path.isAbsolute(launchDirectory)) return undefined;
   const owners = path.join(launchDirectory, "owners");
-  const folders = await readdir(owners, { withFileTypes: true }).catch(() => []);
+  const readOwnerFolders = async () => (await readdir(owners, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && /^app-server-[a-zA-Z0-9]{6}$/.test(entry.name))
+    .map(entry => entry.name).sort();
+  const folders = await readOwnerFolders().catch(() => []);
   if (!folders.length) return undefined;
-  const config = JSON.parse(await readRegularFile(path.join(launchDirectory, "launcher.json"))) as { runtime?: string; original?: string };
+  const configFile = path.join(launchDirectory, "launcher.json");
+  const configBytes = await readRegularFile(configFile);
+  const config = JSON.parse(configBytes) as { runtime?: string; original?: string };
   if (!config.runtime || !config.original || !path.isAbsolute(config.runtime) || !path.isAbsolute(config.original)) {
     throw new Error("The confirmed Codex launcher configuration is invalid.");
   }
-  const live = new Array<{ owner: RepairedDesktopOwner; token: string; verify: () => Promise<void> }>();
+  const live = new Array<{ owner: RepairedDesktopOwner; token: string; verify: () => Promise<void>; isCurrent: () => Promise<boolean> }>();
   for (const entry of folders) {
-    if (!entry.isDirectory() || !/^app-server-[a-zA-Z0-9]{6}$/.test(entry.name)) continue;
-    const directory = path.join(owners, entry.name);
+    const directory = path.join(owners, entry);
     try {
-      const owner = parseOwner(await readRegularFile(path.join(directory, "owner.json")));
+      const ownerFile = path.join(directory, "owner.json");
+      const tokenFile = path.join(directory, "token");
+      const ownerBytes = await readRegularFile(ownerFile);
+      const owner = parseOwner(ownerBytes);
       if (launchId !== undefined && owner.launchId !== launchId) continue;
-      const token = await readRegularFile(path.join(directory, "token"));
+      const token = await readRegularFile(tokenFile);
       if (!/^[a-zA-Z0-9_-]{43}$/.test(token)) continue;
       const verify = async () => {
         const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", verifyOwner], {
@@ -84,18 +93,26 @@ export async function connectRepairedCodexOwner(launchDirectory: string, launchI
         if (stdout.trim() !== "verified") throw new Error("Cannot verify repaired Codex Desktop process ownership.");
       };
       await verify();
-      live.push({ owner, token, verify });
+      const isCurrent = async () => {
+        const [currentFolders, currentConfig, currentOwner, currentToken] = await Promise.all([
+          readOwnerFolders(), readRegularFile(configFile), readRegularFile(ownerFile), readRegularFile(tokenFile)
+        ]);
+        return currentFolders.join("\n") === folders.join("\n") && currentConfig === configBytes
+          && currentOwner === ownerBytes && currentToken === token;
+      };
+      live.push({ owner, token, verify, isCurrent });
     } catch { /* An old or incomplete process record is never an owner candidate. */ }
   }
   if (live.length !== 1) return undefined;
-  const { owner, token, verify } = live[0];
+  const { owner, token, verify, isCurrent } = live[0];
   const socket = new WebSocket(`ws://127.0.0.1:${owner.port}`, {
     headers: { Authorization: `Bearer ${token}` }, followRedirects: false, handshakeTimeout: 5_000
   });
   try {
     await once(socket, "open");
     await verify();
-    return { owner, socket };
+    if (!await isCurrent()) throw new Error("The verified Codex Desktop owner record changed during connection.");
+    return { owner, socket, isCurrent };
   } catch (error) {
     socket.terminate();
     throw error;

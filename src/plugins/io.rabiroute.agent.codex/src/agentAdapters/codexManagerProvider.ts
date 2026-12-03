@@ -86,6 +86,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     ...createCodexDesktopRepairOperations({ pluginDirectory: path.dirname(path.dirname(options.scannerEntry)),
       originalReady: () => runtime.isCodexDesktopReady(undefined, false), readOnly: () => options.host.readOnly(), signal })],
     start() {
+      if (!options.host.readOnly()) runtime.primeCodexDesktopRepair();
       unsubscribe ??= subscribeCodexDesktopDelivery(event => {
         options.host.publishManagerEvent('agent.delivery-receipt', { ...event, provider: 'codex' });
       });

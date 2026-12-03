@@ -13,6 +13,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.agent.dsh 0.1.22 simplifies primary session selection and inherits session model, reasoning, and mode settings by default. io.rabiroute.manager.persona 0.1.95 uses the configured connection for automation DSBot targets. io.rabiroute.manager.message-adapter-control 0.1.32 includes the searchable Primary Agent selector.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.36 launches the Desktop repair through the current Windows user's shell so the launch settings are preserved. The screenshot composer reads the original delivery receipt to show queue status and its reason.
+- Codex plugin io.rabiroute.agent.codex 0.1.37 prepares a verified Desktop connection on startup and reuses it for deliveries. A closed connection or a change in the owner record triggers a fresh verification.
 
  Message connectors io.rabiroute.manager.message-adapter-control 0.1.31 and DSH io.rabiroute.agent.dsh 0.1.21 place the DSH address and authorization under Message connectors. Primary Agent settings use the existing connection and retain the workspace, session, and model controls.
 

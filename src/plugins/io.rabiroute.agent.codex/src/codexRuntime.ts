@@ -37,7 +37,7 @@ import {
 import { rabiRoutePackageVersion } from "@rabiroute/host-api/packageInfo";
 import type { CodexMonitorThread, CodexIdleNotificationResult, CodexTurnSandbox, CodexNotificationTurnOptions, CodexThreadSummary, CodexThreadRuntimeStatus, CodexThreadCreateParams, CodexThreadCreateResult, CodexModelCatalogEntry } from "@rabiroute/host-api/agentAdapters/codexContracts";
 import type { CodexDesktopBridgeOptions } from "./codexDesktopBridge.js";
-import { repairedCodexDesktopReady, tryCreateThroughCodexDesktopRepair, tryDeliverThroughCodexDesktopRepair } from "./windowsDesktopRepairedDelivery.js";
+import { createRepairedCodexDesktop } from "./windowsDesktopRepairedDelivery.js";
 export type { CodexMonitorThread, CodexIdleNotificationResult, CodexTurnSandbox, CodexNotificationTurnOptions, CodexThreadSummary, CodexThreadRuntimeStatus, CodexThreadCreateParams, CodexThreadCreateResult, CodexModelCatalogEntry } from "@rabiroute/host-api/agentAdapters/codexContracts";
 
 type CodexState = {
@@ -119,9 +119,14 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
 
   const bridgeOptions = { ...options.desktopBridgeOptions, onDeliveryEvent: logCodexDesktopDeliveryEvent };
   const desktopBridge = options.createDesktopBridge?.(bridgeOptions) ?? new CodexDesktopBridge(bridgeOptions);
+  const repairedDesktop = createRepairedCodexDesktop();
+
+  function primeCodexDesktopRepair(): void {
+    if (!options.createDesktopBridge) void repairedDesktop.ready();
+  }
 
   async function isCodexDesktopReady(threadId?: string, includeRepair = true): Promise<boolean> {
-    return await desktopBridge.isReady(threadId) || (includeRepair && !options.createDesktopBridge && await repairedCodexDesktopReady());
+    return await desktopBridge.isReady(threadId) || (includeRepair && !options.createDesktopBridge && await repairedDesktop.ready());
   }
   const readActivityOwners = createCodexDesktopActivityOwner();
 
@@ -140,6 +145,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     return disposal ??= (async () => {
       await notificationQueue.catch(() => undefined);
       desktopBridge.close();
+      repairedDesktop.dispose();
     })();
   }
 
@@ -465,7 +471,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
       imagePaths: params.imagePaths
     };
     const repaired = !options.createDesktopBridge && process.platform === "win32" && params.deliveryMode !== "queue"
-      && !await desktopBridge.isReady() ? await tryDeliverThroughCodexDesktopRepair({ ...input, rolloutPath: params.thread.rolloutPath }) : undefined;
+      && !await desktopBridge.isReady() ? await repairedDesktop.deliver({ ...input, rolloutPath: params.thread.rolloutPath }) : undefined;
     const delivery = repaired ?? await desktopBridge.deliver(input);
     if (preserveEmptyTaskTitle) {
       try {
@@ -641,7 +647,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     if (normalizedParams.prompt.trim() && !await desktopBridge.isReady()) {
       if (!options.createDesktopBridge && process.platform === "win32") {
         const initialDelivery = ensureCodexDesktopDeliveryMarkerForTest(normalizedParams.prompt);
-        const created = await tryCreateThroughCodexDesktopRepair({ ...normalizedParams, prompt: initialDelivery.prompt });
+        const created = await repairedDesktop.create({ ...normalizedParams, prompt: initialDelivery.prompt });
         if (created) return created;
       }
       throw new CodexDesktopPromptNotSentError("Codex Desktop 直连未就绪，未创建会话。请检查 Codex 连接器。");
@@ -956,7 +962,7 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
     notificationQueue = result;
     return result;
   }
-  return Object.freeze({ resolvePrimaryCodexTurnOptions, disposeCodexAdapterTransport, codexThreadMatchesConfiguredTargetForTest, codexThreadDeliveryTargetIsStaleForTest, normalizeCodexModelListForTest, listCodexModels, mergeCodexDesktopThreadsWithMetadataForTest, buildCodexBootstrapEnv, ensureCodexDesktopDeliveryMarkerForTest, listCodexThreads, readCodexThread, readActiveCodexDesktopSessions, codexThreadRuntimeStatusFromSourcesForTest, codexThreadIsActiveFromSourcesForTest, renameCodexThread, createCodexThread, waitForCodexDesktopThreadForTest, sendCodexThreadMessage, isCodexMonitorThreadActive, notifyCodex, notifyCodexWhenIdle, isCodexDesktopReady,
+  return Object.freeze({ resolvePrimaryCodexTurnOptions, disposeCodexAdapterTransport, codexThreadMatchesConfiguredTargetForTest, codexThreadDeliveryTargetIsStaleForTest, normalizeCodexModelListForTest, listCodexModels, mergeCodexDesktopThreadsWithMetadataForTest, buildCodexBootstrapEnv, ensureCodexDesktopDeliveryMarkerForTest, listCodexThreads, readCodexThread, readActiveCodexDesktopSessions, codexThreadRuntimeStatusFromSourcesForTest, codexThreadIsActiveFromSourcesForTest, renameCodexThread, createCodexThread, waitForCodexDesktopThreadForTest, sendCodexThreadMessage, isCodexMonitorThreadActive, notifyCodex, notifyCodexWhenIdle, isCodexDesktopReady, primeCodexDesktopRepair,
     readCodexSessionActivity,
     watchCodexProgress: (...args: Parameters<CodexDesktopBridge["watchProgress"]>) => desktopBridge.watchProgress?.(...args)
   });

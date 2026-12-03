@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { once } from "node:events";
+import { WebSocket, WebSocketServer } from "ws";
 import { CodexDesktopPromptNotSentError } from "./codexDesktopBridge.js";
-import { createOnRepairedAppServer, deliverOnRepairedAppServer } from "./windowsDesktopRepairedDelivery.js";
+import { createOnRepairedAppServer, createRepairedCodexDesktop, deliverOnRepairedAppServer } from "./windowsDesktopRepairedDelivery.js";
 
 const input = { threadId: "original-task", prompt: "fixture", cwd: "C:/Fixture", sandbox: "workspace-write", model: "fixture-model", reasoningEffort: "high" } as const;
 const activeEvidence = (turnId: string) => ({
@@ -81,4 +83,52 @@ test("the repaired Desktop sends nothing when the conversation mismatches and ne
     throw uncertain;
   }, input, activeEvidence("current")), error => error === uncertain);
   assert.deepEqual(commands, ["thread/loaded/list", "thread/read", "turn/steer"]);
+});
+
+test("the verified socket survives readiness and delivery until the repair owner changes or is disposed", async t => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  t.after(() => {
+    for (const socket of server.clients) socket.terminate();
+    server.close();
+  });
+  await once(server, "listening");
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  let directory = "repair-1";
+  let generation = 0;
+  let connects = 0;
+  const methods: string[] = [];
+  server.on("connection", socket => socket.on("message", bytes => {
+    const { id, method } = JSON.parse(bytes.toString());
+    methods.push(method);
+    const result = method === "thread/loaded/list" ? { data: [input.threadId] }
+      : method === "thread/read" ? { thread: { id: input.threadId, status: { type: "idle" } } }
+      : method === "turn/start" ? { turn: { id: "verified-turn" } } : {};
+    if (typeof id === "number") socket.send(JSON.stringify({ id, result }));
+  }));
+  const desktop = createRepairedCodexDesktop({
+    readDirectory: async () => directory,
+    connect: async () => {
+      connects += 1;
+      const validatedGeneration = generation;
+      const socket = new WebSocket(`ws://127.0.0.1:${address.port}`);
+      await once(socket, "open");
+      return { socket, isCurrent: async () => generation === validatedGeneration,
+        owner: { schemaVersion: 1, desktop: { pid: 1, started: "", package: "" }, launcherPid: 2, relayPid: 3, backendPid: 4, port: address.port } };
+    }
+  });
+  t.after(() => desktop.dispose());
+  assert.deepEqual(await Promise.all([desktop.ready(), desktop.ready()]), [true, true]);
+  assert.equal((await desktop.deliver(input))?.action, "started");
+  assert.equal(connects, 1);
+  assert.deepEqual(methods, ["initialize", "initialized", "thread/loaded/list", "thread/read", "turn/start"]);
+  generation += 1;
+  assert.equal(await desktop.ready(), true);
+  assert.equal(connects, 2);
+  directory = "repair-2";
+  assert.equal(await desktop.ready(), true);
+  assert.equal(connects, 3);
+  desktop.dispose();
+  assert.equal(await desktop.deliver(input), undefined);
+  assert.equal(connects, 3);
 });

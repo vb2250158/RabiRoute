@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import type { WebSocket } from "ws";
+import { WebSocket } from "ws";
 import type { CodexDesktopDelivery, CodexDesktopReasoningEffort, CodexThreadCreateParams,
   CodexThreadCreateResult, CodexTurnSandbox } from "@rabiroute/host-api/agentAdapters/codexContracts";
 import { CodexDesktopPromptNotSentError, openCodexDesktopThread } from "./codexDesktopBridge.js";
@@ -19,45 +19,37 @@ const sandboxPolicy = { "read-only": "readOnly", "workspace-write": "workspaceWr
 
 function rpcForSocket(socket: WebSocket): Rpc {
   let nextId = 0;
+  const pending = new Map<number, (error?: Error, data?: unknown) => void>();
+  const fail = (error: Error) => {
+    for (const finish of pending.values()) finish(error);
+  };
+  socket.on("error", fail);
+  socket.once("close", () => fail(new Error("The verified Codex Desktop connection closed.")));
+  socket.on("message", (bytes: Buffer) => {
+    let reply: { id?: number; result?: unknown; error?: { code?: number } };
+    try { reply = JSON.parse(bytes.toString("utf8")); }
+    catch { socket.terminate(); return; }
+    if (typeof reply?.id !== "number") return;
+    const finish = pending.get(reply.id);
+    if (reply.error) finish?.(new Error(`Codex Desktop rejected the request (${reply.error.code ?? "unknown"}).`));
+    else finish?.(undefined, reply.result);
+  });
   return (method, params) => new Promise((resolve, reject) => {
     const id = ++nextId;
     const timer = setTimeout(() => finish(new Error(`Codex Desktop ${method} response timed out.`)), 15_000);
     function finish(error?: Error, data?: unknown) {
       clearTimeout(timer);
-      socket.off("message", receive);
-      socket.off("close", closed);
-      socket.off("error", finish);
+      pending.delete(id);
       if (error) reject(error);
       else resolve(data);
     }
-    function closed() { finish(new Error("The verified Codex Desktop connection closed.")); }
-    function receive(bytes: Buffer) {
-      let reply: { id?: number; result?: unknown; error?: { code?: number } };
-      try { reply = JSON.parse(bytes.toString("utf8")); }
-      catch { finish(new Error("The verified Codex Desktop response was malformed.")); return; }
-      if (reply.id !== id) return;
-      if (reply.error) finish(new Error(`Codex Desktop ${method} rejected the request (${reply.error.code ?? "unknown"}).`));
-      else finish(undefined, reply.result);
+    pending.set(id, finish);
+    try {
+      if (socket.readyState !== WebSocket.OPEN) throw new Error("The verified Codex Desktop connection is unavailable.");
+      socket.send(JSON.stringify({ id, method, params }), error => { if (error) finish(error); });
     }
-    socket.on("message", receive);
-    socket.once("close", closed);
-    socket.once("error", finish);
-    try { socket.send(JSON.stringify({ id, method, params })); }
     catch (error) { finish(error as Error); }
   });
-}
-
-async function connectActiveRepair() {
-  if (process.platform !== "win32") return undefined;
-  const directory = await activeDesktopRepairDirectory();
-  return directory ? connectRepairedCodexOwner(directory).catch(() => undefined) : undefined;
-}
-
-export async function repairedCodexDesktopReady(): Promise<boolean> {
-  const connection = await connectActiveRepair();
-  if (!connection) return false;
-  connection.socket.close();
-  return true;
 }
 
 export async function deliverOnRepairedAppServer(rpc: Rpc, params: RepairedDelivery,
@@ -116,25 +108,6 @@ export async function deliverOnRepairedAppServer(rpc: Rpc, params: RepairedDeliv
   }
 }
 
-async function withRepairedAppServer<T>(operation: (rpc: Rpc) => Promise<T>): Promise<T | undefined> {
-  const connection = await connectActiveRepair();
-  if (!connection) return undefined;
-  const { socket } = connection;
-  socket.on("error", () => {});
-  try {
-    const rpc = rpcForSocket(socket);
-    try {
-      await rpc("initialize", { clientInfo: { name: "rabiroute_desktop_repair", title: "RabiRoute", version: "1.0.0" } });
-      socket.send(JSON.stringify({ method: "initialized" }));
-    } catch (error) { throw new CodexDesktopPromptNotSentError(error); }
-    return await operation(rpc);
-  } finally { socket.close(); }
-}
-
-export function tryDeliverThroughCodexDesktopRepair(params: RepairedDelivery): Promise<CodexDesktopDelivery | undefined> {
-  return withRepairedAppServer(rpc => deliverOnRepairedAppServer(rpc, params));
-}
-
 export async function createOnRepairedAppServer(rpc: Rpc, params: CodexThreadCreateParams): Promise<CodexThreadCreateResult> {
   const result = await rpc("thread/start", {
     cwd: params.cwd,
@@ -168,6 +141,68 @@ export async function createOnRepairedAppServer(rpc: Rpc, params: CodexThreadCre
   return created;
 }
 
-export function tryCreateThroughCodexDesktopRepair(params: CodexThreadCreateParams): Promise<CodexThreadCreateResult | undefined> {
-  return withRepairedAppServer(rpc => createOnRepairedAppServer(rpc, params));
+export function createRepairedCodexDesktop({
+  readDirectory = () => process.platform === "win32" ? activeDesktopRepairDirectory() : Promise.resolve(undefined),
+  connect = connectRepairedCodexOwner
+} = {}) {
+  type LiveConnection = NonNullable<Awaited<ReturnType<typeof connect>>> & { directory: string; rpc: Rpc };
+  let live: LiveConnection | undefined;
+  let connecting: Promise<LiveConnection | undefined> | undefined;
+  let disposed = false;
+
+  async function getLive(): Promise<LiveConnection | undefined> {
+    const directory = await readDirectory();
+    if (disposed) return undefined;
+    const previous = live;
+    if (previous) {
+      const current = previous.directory === directory && previous.socket.readyState === WebSocket.OPEN
+        && await previous.isCurrent().catch(() => false);
+      if (disposed) return undefined;
+      if (current && live === previous && previous.socket.readyState === WebSocket.OPEN) return previous;
+      if (live === previous) {
+        live = undefined;
+        previous.socket.terminate();
+      }
+      if (live) return getLive();
+    }
+    if (!directory) return undefined;
+    connecting ??= (async () => {
+      const connection = await connect(directory).catch(() => undefined);
+      if (!connection) return undefined;
+      const { socket } = connection;
+      const rpc = rpcForSocket(socket);
+      let initialized = false;
+      try {
+        if (directory !== await readDirectory() || disposed) return undefined;
+        await rpc("initialize", { clientInfo: { name: "rabiroute_desktop_repair", title: "RabiRoute", version: "1.0.0" } });
+        if (disposed || socket.readyState !== WebSocket.OPEN) return undefined;
+        socket.send(JSON.stringify({ method: "initialized" }));
+        initialized = true;
+        return live = { ...connection, directory, rpc };
+      } catch (error) {
+        throw new CodexDesktopPromptNotSentError(error);
+      } finally {
+        if (!initialized) socket.terminate();
+      }
+    })().finally(() => { connecting = undefined; });
+    const result = await connecting;
+    return result?.directory === directory ? result : undefined;
+  }
+
+  return {
+    async ready() { return Boolean(await getLive().catch(() => undefined)); },
+    async deliver(params: RepairedDelivery) {
+      const connection = await getLive();
+      return connection ? deliverOnRepairedAppServer(connection.rpc, params) : undefined;
+    },
+    async create(params: CodexThreadCreateParams) {
+      const connection = await getLive();
+      return connection ? createOnRepairedAppServer(connection.rpc, params) : undefined;
+    },
+    dispose() {
+      disposed = true;
+      live?.socket.terminate();
+      live = undefined;
+    }
+  };
 }
