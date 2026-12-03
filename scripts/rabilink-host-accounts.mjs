@@ -238,12 +238,34 @@ export function accountHostTargets(store, sourceApp, isPc) {
   const apps = new Map(store.apps.filter(app => app.enabled !== false && app.ownerAccountId === sourceApp.ownerAccountId).map(app => [app.id, app]));
   const current = new Set(sourceApp.pcCredentials.filter(item => item.enabled !== false && item.appTokenHash === pairingHash(sourceApp.token)).map(item => `${item.deviceId}\0${item.deviceGuid}`));
   const accountGuids = new Set(store.workers.filter(worker => worker.appId === sourceApp.id && current.has(`${worker.id}\0${worker.guid}`)).map(worker => worker.guid));
+  const legacyId = (appId, deviceId, guid) => `legacy-${createHash('sha256').update(JSON.stringify([appId, deviceId, guid])).digest('hex').slice(0, 32)}`;
+  const aliases = new Map();
+  const addAlias = (appId, deviceId, guid) => {
+    const key = `${deviceId}\0${guid}`;
+    if (!current.has(key)) return;
+    let ids = aliases.get(key);
+    if (!ids) aliases.set(key, ids = new Set());
+    ids.add(legacyId(appId, deviceId, guid));
+  };
+  for (const app of apps.values()) {
+    if (isHostAccountScope(app)) continue;
+    const tokenHash = pairingHash(app.token);
+    for (const credential of app.pcCredentials || []) {
+      if (credential.enabled !== false && credential.appTokenHash === tokenHash) addAlias(app.id, credential.deviceId, credential.deviceGuid);
+    }
+  }
+  for (const worker of store.workers) {
+    const app = apps.get(worker.appId);
+    if (app && !isHostAccountScope(app) && isPc(worker)) addAlias(app.id, worker.id, worker.guid);
+  }
   return store.workers.flatMap(worker => {
     const app = apps.get(worker.appId);
     if (!app || !isPc(worker)) return [];
-    if (app.id === sourceApp.id) return current.has(`${worker.id}\0${worker.guid}`) ? [{ id: worker.id, app, worker }] : [];
+    if (app.id === sourceApp.id) {
+      const key = `${worker.id}\0${worker.guid}`;
+      return current.has(key) ? [{ id: worker.id, app, worker, legacyIds: [...(aliases.get(key) ?? [])] }] : [];
+    }
     if (isHostAccountScope(app) || (worker.guid && accountGuids.has(worker.guid))) return [];
-    const id = `legacy-${createHash('sha256').update(JSON.stringify([app.id, worker.id, worker.guid])).digest('hex').slice(0, 32)}`;
-    return [{ id, app, worker }];
+    return [{ id: legacyId(worker.appId, worker.id, worker.guid), app, worker }];
   });
 }

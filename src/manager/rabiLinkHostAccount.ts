@@ -35,7 +35,11 @@ function serverAddress(value: string) {
 export class RabiLinkHostAccount {
   private state: StoredState;
   private pending = false;
-  private migrationAttempted = "";
+  private migrationScope = "";
+  private migrationDenied = false;
+  private migrationAttempts = 0;
+  private migrationTimer?: ReturnType<typeof setTimeout>;
+  private stopped = false;
   private recoveryTimer?: ReturnType<typeof setTimeout>;
   private recoveryAttempts = 0;
 
@@ -201,7 +205,7 @@ export class RabiLinkHostAccount {
     this.save({ session });
     this.recoveryAttempts = 0;
     if (previous && previous.token !== session.token) await this.exchange(previous.server, "logout", {}, previous.token).catch(() => {});
-    await this.options.changed();
+    if (!this.stopped) await this.options.changed();
   }
 
   private async recoverRotation(): Promise<boolean> {
@@ -223,18 +227,19 @@ export class RabiLinkHostAccount {
   }
 
   private scheduleRecovery() {
-    if (this.recoveryTimer || !this.state.rotation || this.recoveryAttempts >= 7) return;
+    if (this.stopped || this.recoveryTimer || !this.state.rotation || this.recoveryAttempts >= 7) return;
     const delay = Math.min(30000, 1000 * 2 ** this.recoveryAttempts++);
     this.recoveryTimer = setTimeout(() => { this.recoveryTimer = undefined; void this.tryRecover(); }, delay);
     this.recoveryTimer.unref();
   }
 
   async tryRecover(): Promise<void> {
-    if (this.pending || !this.state.rotation) return;
+    if (this.stopped || this.pending || !this.state.rotation) return;
     this.pending = true;
     try { await this.recoverRotation(); }
     catch { this.scheduleRecovery(); }
     finally { this.pending = false; }
+    if (!this.state.rotation && !this.session()) await this.tryMigrate();
   }
 
   private async connect(action: "login" | "register" | "migrate", input: unknown) {
@@ -270,14 +275,35 @@ export class RabiLinkHostAccount {
 
   async tryMigrate(): Promise<void> {
     const { relay } = this.options.config();
-    if (this.pending || this.state.session || this.state.rotation || this.state.migrationDismissed || !relay.enabled || !relay.url || !relay.token.startsWith("rbw_")) return;
-    const key = `${relay.url}\n${relay.deviceId}\n${relay.token}`;
-    if (key === this.migrationAttempted) return;
-    this.migrationAttempted = key;
+    if (this.stopped || this.pending || this.session() || this.state.rotation || this.state.migrationDismissed
+      || !relay.enabled || !relay.url || !/^rbw_[A-Za-z0-9_-]{43}$/.test(relay.token)) return;
+    const key = fingerprint(JSON.stringify([relay.url, relay.deviceId, relay.token]));
+    if (key !== this.migrationScope) {
+      clearTimeout(this.migrationTimer);
+      this.migrationTimer = undefined;
+      this.migrationScope = key;
+      this.migrationDenied = false;
+      this.migrationAttempts = 0;
+    }
+    if (this.migrationDenied || this.migrationTimer) return;
     this.pending = true;
     try { await this.connect("migrate", {}); }
-    catch { /* Keep the existing connection and allow account login from the same page. */ }
+    catch (error) {
+      if (error instanceof HostAccountError && [400, 401, 403, 409].includes(error.statusCode)) this.migrationDenied = true;
+      else if (!this.stopped && !this.state.rotation && !this.session()) {
+        const delay = Math.min(60_000, 1000 * 2 ** this.migrationAttempts);
+        this.migrationAttempts = Math.min(this.migrationAttempts + 1, 6);
+        this.migrationTimer = setTimeout(() => { this.migrationTimer = undefined; void this.tryMigrate(); }, delay);
+        this.migrationTimer.unref();
+      }
+    }
     finally { this.pending = false; }
+  }
+
+  stop() {
+    this.stopped = true;
+    clearTimeout(this.recoveryTimer);
+    clearTimeout(this.migrationTimer);
   }
 
   async handle(request: IncomingMessage, url: URL, response: ServerResponse, readOnly: boolean, authorizeWebgui: () => boolean = () => false): Promise<boolean> {

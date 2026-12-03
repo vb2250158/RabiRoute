@@ -13,7 +13,8 @@ test("remote controller search reads the selected owner and distinguishes absenc
     instanceId: name, name, ownerDeviceId: "peer", status: name === "offline" ? "offline" : "online"
   }));
   const calls: string[] = [];
-  const port = {
+  const port: DeviceComputerPort = {
+    get operation(): never { throw new Error("Search uses list and invoke without registering a computer operation."); },
     list: async () => ({ computers: rows, sourceErrors: [] }),
     async invoke(input, target) {
       calls.push(target.instanceId);
@@ -22,7 +23,7 @@ test("remote controller search reads the selected owner and distinguishes absenc
       if (target.instanceId === "failed") throw new Error("disconnected");
       return { status: 200, body: { data: { state: target.instanceId, source: target.instanceId === "active" ? { label: "operator", taskId: "task" } : undefined } } };
     }
-  } as DeviceComputerPort;
+  };
   const read = (q: string, scopes = ["remote-control"]) => remoteControlSearch(port, request).read({
     query: { q, scopes } as SearchQuery, position: 0, deadlineAt: Date.now() + 5000, signal: new AbortController().signal
   });

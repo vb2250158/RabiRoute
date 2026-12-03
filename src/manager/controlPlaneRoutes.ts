@@ -7731,6 +7731,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
   const managerRuntimeOwner = new ManagerRuntimeOwner<ActiveStorageLifecycleGeneration>({
     fenceIngress(reason) {
       shuttingDown = true;
+      rabiLinkHostAccount.stop();
       // Cancel unpublished metadata before any admitted request owner joins its tail.
       // The catalog resource below still awaits the same memoized disposal.
       void stopPluginPackagePreparation?.().catch(() => {});

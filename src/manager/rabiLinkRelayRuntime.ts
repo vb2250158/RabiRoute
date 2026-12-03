@@ -3,7 +3,7 @@ import { COMPUTER_WEBGUI_HEADER } from "../shared/peerTunnelContract.js";
 import { apiRequestHeaderAllowed, apiRequestTimingPolicy } from '../../packages/rabi-api-contract/request.mjs';
 import { createHash } from 'node:crypto';
 import { issueInternalManagerHopHeaders } from '../shared/internalManagerHop.js';
-import { APPLICATION_ACCESS_CAPABILITY } from '../peerTunnel/runtime.js';
+import { APPLICATION_ACCESS_CAPABILITY, REVERSE_LAN_CAPABILITY } from '../peerTunnel/runtime.js';
 import { PERSONA_REFERENCE_CAPABILITY } from "../shared/personaPeerService.js";
 import { normalizeRabiPcVersion, rabiPcVersionAdvertisement } from "../shared/rabiPcVersionContract.js";
 import { allowsRabiLinkSpeechModelRequest, providesRabiLinkModel, rabiLinkModelScope, rabiLinkSpeechCatalogScope, type RabiLinkModelSettings } from "../shared/rabiLinkModelServices.js";
@@ -444,7 +444,7 @@ async function probeSpeechAdvertisement(config: RabiLinkRelayRuntimeConfig, sign
 function workerCapabilities(config: RabiLinkRelayRuntimeConfig): string {
   const speech = asrAdvertisements.get(config);
   const offersAsr = providesRabiLinkModel(config, "asr");
-  return ["wearable-observation-policy-v1", "webgui", "video-direct", "peer-rpc-v1", "peer-tunnel-v1", APPLICATION_ACCESS_CAPABILITY, PERSONA_REFERENCE_CAPABILITY, rabiPcVersionAdvertisement(config.rabiPcVersion), (speech?.speechAvailable || speech?.canStart) && (offersAsr || providesRabiLinkModel(config, "tts")) ? "speech" : "", speech?.available && offersAsr ? "asr" : "", config.accountTunnel ? "host-account-tunnel-v1" : ""]
+  return ["wearable-observation-policy-v1", "webgui", "video-direct", "peer-rpc-v1", "peer-tunnel-v1", APPLICATION_ACCESS_CAPABILITY, REVERSE_LAN_CAPABILITY, PERSONA_REFERENCE_CAPABILITY, rabiPcVersionAdvertisement(config.rabiPcVersion), (speech?.speechAvailable || speech?.canStart) && (offersAsr || providesRabiLinkModel(config, "tts")) ? "speech" : "", speech?.available && offersAsr ? "asr" : "", config.accountTunnel ? "host-account-tunnel-v1" : ""]
     .filter(Boolean)
     .join(",");
 }

@@ -70,8 +70,10 @@ export class TunnelRtc {
       if (signal.aborted) throw new Error("Tunnel attempt cancelled.");
       const channel = peer.createDataChannel(label, { ordered: true });
       const wrapped = rtcChannel(channel, close);
+      let startOpenDeadline!: () => void;
       const opened = this.track(new Promise<void>((resolve, reject) => {
         let settled = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         const finish = (error?: Error) => {
           if (settled) return;
           settled = true; clearTimeout(timer); subscription.unSubscribe();
@@ -79,7 +81,9 @@ export class TunnelRtc {
           if (error) reject(error); else resolve();
         };
         const cancelled = () => finish(new Error("Tunnel attempt cancelled."));
-        const timer = setTimeout(() => finish(new Error("Tunnel channel open timed out.")), getTimeoutMs("peer.rtcOpen", 10000));
+        startOpenDeadline = () => {
+          if (!settled) timer = setTimeout(() => finish(new Error("Tunnel channel open timed out.")), getTimeoutMs("peer.rtcOpen", 10000));
+        };
         const subscription = channel.stateChange.subscribe(state => {
           if (state === "open") finish();
           else if (state === "closed") finish(new Error("Tunnel channel closed."));
@@ -92,8 +96,11 @@ export class TunnelRtc {
         await peer.setLocalDescription(await peer.createOffer());
         signal.throwIfAborted();
         const answer = await signalOffer({ sdp: peer.localDescription!.sdp });
-        if (signal.aborted) throw new Error("Tunnel attempt cancelled.");
-        await peer.setRemoteDescription({ type: "answer", sdp: sdp(answer.sdp) }); await opened;
+        signal.throwIfAborted();
+        const remoteSdp = sdp(answer.sdp);
+        startOpenDeadline();
+        await peer.setRemoteDescription({ type: "answer", sdp: remoteSdp });
+        await opened;
         if (channel.readyState !== "open") throw new Error("Tunnel channel closed.");
       })());
       await Promise.race([producer, failure]);

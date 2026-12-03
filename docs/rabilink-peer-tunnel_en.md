@@ -16,13 +16,27 @@ Presence, connectivity and speech readiness are separate states. Disconnected ch
 
 Selecting B sends model, voice, TTS and manual ASR operations to B. Capture devices and the host FIFO remain on A. Remote synthesis always disables playback on B; completed PCM WAV enters A's existing queue. When a Manager address is configured, resident microphone transcription checks its selected server: remote selection uses Manager transcription; local selection preserves local inference. Remote failures never trigger local inference. Model management and runtime controls address B and use its manager service through the same application connection.
 
+## Share models with other computers
+
+On the serving computer, open **RabiLink → Configuration → Model services**. Authenticated computers can use models with remote inference support by default. Sharing can be turned off globally, by category, or per model. On another computer, use the computer picker in any Model Services category and refresh to see the serving computer's shared catalog.
+
+Model requests use the existing device connection. Workbench can use the selected computer for CLI image generation, AutoDL video generation, and API speech synthesis. Clients can discover `manager.model-services.shared.read` and the text generation, transcription, synthesis, and web search operations in the operation catalog. Standalone Codex and WorkBuddy CLI text generation uses `manager.video.workbench.cli-text`. Antigravity CLI shares its model catalog and uses its Agent entry for ACP sessions with tools. Generic HTTP connections need an inference protocol to run, and their details show whether they support remote inference.
+
 ## Automatic connection policy
 
-1. Authenticate parallel LAN candidates within a two-second total budget.
-2. Otherwise attempt WebRTC P2P within ten seconds, with STUN and no TURN.
-3. Otherwise establish a server-mediated tunnel within five seconds.
+1. Probe up to eight advertised LAN addresses in parallel. A peer that supports reverse connections can dial the requester within the same two-second budget. Both endpoints still authenticate the device during the tunnel handshake.
+2. Otherwise attempt WebRTC P2P within a default total budget of fifteen seconds. After a valid answer arrives, allow up to ten seconds to open the channel within the remaining budget. Uses STUN without TURN.
+3. If public P2P fails, use one two-second attempt for any LAN addresses or reverse-connect capability discovered during negotiation. If direct connections still fail, establish a server-mediated tunnel within five seconds. A new direct candidate discovered during relay setup gets a two-second check before the first request uses that tunnel.
 
 Healthy connections are reused. Trusted LAN peers are discovered through DNS-SD's rabitunnel service and authenticated in the encrypted handshake. Already discovered LAN peers remain usable without the server. New LAN announcements can upgrade connectivity: new requests use the better connection while existing streams drain on the old one.
+
+New requests, incoming traffic, and a retry deadline can trigger background direct connection attempts, at most once every 30 seconds per connection. Selected relay connections and those with open streams retry at the deadline even while traffic is quiet. Selecting an idle relayed peer schedules another attempt even if its previous deadline already passed. Once a LAN or WebRTC P2P path is verified, new requests use it while existing requests finish on their original connection. Cross-host desktop video uses STUN to gather public candidates and reports the browser's selected video path. Devices limited to the legacy account HTTP relay need a native connection on the same account to participate in direct host connections.
+
+Requests that acquired a relay connection just before promotion can open their streams and finish there. Revoking trust closes both the device's active connection and any draining connections immediately.
+
+Compatible remote desktop devices return only the frame metadata needed to map input while WebRTC video plays. The browser resumes PNG captures after a display switch, a layout change, or a video interruption. The video handshake advertises support, so older devices can continue returning full PNG images.
+
+The remote desktop window shows the selected path, frame resolution, and actual presentation rate. WebRTC latency is the video path’s round-trip time. PNG mode reports screenshot request time. LAN and VPN connections can both use private addresses. The UI labels a path as VPN when the browser identifies it as such.
 
 Connection budgets are separate from business deadlines. Accepted requests are not replayed automatically: interruption may leave an unknown result. Cancellation propagates to the target. Started audio is not restarted. Exactly-once writes require the endpoint's own idempotency contract.
 

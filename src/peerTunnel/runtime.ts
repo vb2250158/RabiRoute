@@ -16,22 +16,27 @@ import type { DiscoveredRabiPeer } from "../rabiPeerDiscovery.js";
 import type { PeerCall } from "../rabiPeerClient.js";
 import { PERSONA_PEER_SERVICE, PERSONA_REFERENCE_CAPABILITY, personaPeerRequestAllowed } from "../shared/personaPeerService.js";
 import { fetchAccountHost, proxyAccountHost, type AccountProxyRelay } from "../manager/rabiLinkHostAccountProxy.js";
-import type { PeerConnectionStatus } from "../shared/peerTunnelContract.js";
+import type { PeerConnectionStatus, TunnelTransport } from "../shared/peerTunnelContract.js";
 import { issueInternalManagerHopHeaders } from "../shared/internalManagerHop.js";
 import type { ApiUpgradeInput, ApiHttpProxyInput } from "../manager/apiOperationContract.js";
 import { openPeerEvents, PEER_EVENT_LIMITS } from "./events.js";
 
 type Config = { selectedDeviceId: string; accountSelections?: Record<string, string>; trustedDevices: TunnelGrant[]; services: Record<string, TunnelService> };
+// The Relay directory accepts up to eight advertised addresses per peer.
+const LAN_CANDIDATE_LIMIT = 8;
 export const APPLICATION_ACCESS_CAPABILITY = "rabilink-application-access-v1";
+export const REVERSE_LAN_CAPABILITY = "peer-reverse-lan-v1";
 export const APPLICATION_BOOTSTRAP_DOMAIN = "rabi-application-bootstrap-v1";
 export const DEVICE_DELEGATION_DOMAIN = "rabi-device-delegation-v1";
 export type DeviceConnectionAuthority = { sourceDeviceId: string; scope: string; issuedAt: number; assertCurrent(): void };
 type DeviceGrant = TunnelGrant & { kind: "device"; epoch: string; expiresAt: number; proofExpiresAt: number; nonce: string; timer: ReturnType<typeof setTimeout> };
+type ReverseLanInvitation = { source: string; accept(channel: TunnelChannel): void };
 export class PeerTunnelRuntime {
   private readonly file: string;
   private readonly rtc = new TunnelRtc();
   private readonly websocket = new WebSocketServer({ noServer: true, maxPayload: 40_000, perMessageDeflate: false });
   private readonly incoming = new Set<TunnelSession>();
+  private readonly reverseLanInvitations = new Map<string, ReverseLanInvitation>();
   private readonly controller = new AbortController();
   private accepting = 0;
   private bonjour?: Bonjour;
@@ -92,7 +97,9 @@ export class PeerTunnelRuntime {
     const config = this.config(), account = this.options.accountRelay?.();
     if (!account) return config.selectedDeviceId;
     const id = config.accountSelections?.[this.accountSelectionKey(account)];
-    return typeof id === "string" ? id : "";
+    if (typeof id !== "string") return "";
+    return this.directoryAccount?.token === account.token && this.directoryAccount?.url === account.url
+      ? this.findAccountPeer(id)?.id ?? id : id;
   }
   private controlAllowed(request: http.IncomingMessage, url: URL): boolean {
     return this.options.allowControl ? this.options.allowControl(request, url) : ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(request.socket.remoteAddress || "");
@@ -168,7 +175,14 @@ export class PeerTunnelRuntime {
     assertCurrent?.();
     if (this.options.readOnly) throw new TunnelDenied("manager_read_only");
     const account = this.options.accountRelay?.();
-    if (id) { await this.ensureApplicationConnection(id); assertCurrent?.(); const peer = await this.target(id); assertCurrent?.(); if (!peer.supported) throw new Error("peer_upgrade_required"); }
+    if (id) {
+      await this.ensureApplicationConnection(id);
+      assertCurrent?.();
+      const peer = await this.target(id);
+      assertCurrent?.();
+      if (!peer.supported) throw new Error("peer_upgrade_required");
+      id = peer.id;
+    }
     assertCurrent?.();
     if (account) this.assertAccountRelay(account);
     else if (this.options.accountRelay?.()) throw new TunnelDenied("peer_service_denied");
@@ -185,15 +199,19 @@ export class PeerTunnelRuntime {
     if (this.options.readOnly || this.bonjour || !Number.isInteger(port) || port < 1) return;
     this.bonjour = new Bonjour({}, () => { /* LAN discovery may be unavailable; other transports remain usable. */ });
     this.lanPublication = this.bonjour.publish({ name: "RabiTunnel-" + this.options.generation.slice(0, 12), type: "rabitunnel", protocol: "tcp", port,
-      txt: { protocol: "1", deviceId: this.identity.deviceId, generation: this.identity.generation, personaReference: "1", applicationAccess: "1" } });
+      txt: { protocol: "1", deviceId: this.identity.deviceId, generation: this.identity.generation, personaReference: "1", applicationAccess: "1", reverseLan: "1" } });
     this.lanBrowser = this.bonjour.find({ type: "rabitunnel", protocol: "tcp" });
     this.lanBrowser.on("up", service => {
       const id = String(service.txt?.deviceId || "");
       if (!id || id === this.identity.deviceId || String(service.txt?.protocol) !== "1" || this.lanPeers.size >= 32) return;
       try { this.grant(id); } catch { return; }
-      const addresses = (service.addresses || []).filter(value => /^\d+\.\d+\.\d+\.\d+$/.test(value)).slice(0, 4);
+      const addresses = (service.addresses || []).filter(value => /^\d+\.\d+\.\d+\.\d+$/.test(value)).slice(0, LAN_CANDIDATE_LIMIT);
       const known = this.peers.find(peer => peer.id === id);
-      const peer: DiscoveredRabiPeer = { id, name: known?.name || id, online: true, deviceKind: "pc", capabilities: ["peer-tunnel-v1", ...(String(service.txt?.personaReference) === "1" ? [PERSONA_REFERENCE_CAPABILITY] : []), ...(String(service.txt?.applicationAccess) === "1" ? [APPLICATION_ACCESS_CAPABILITY] : [])], peerUrls: addresses.map(address => "http://" + address + ":" + service.port) };
+      const capabilities = ["peer-tunnel-v1", ...(String(service.txt?.personaReference) === "1" ? [PERSONA_REFERENCE_CAPABILITY] : []),
+        ...(String(service.txt?.applicationAccess) === "1" ? [APPLICATION_ACCESS_CAPABILITY] : []),
+        ...(String(service.txt?.reverseLan) === "1" ? [REVERSE_LAN_CAPABILITY] : [])];
+      const peer: DiscoveredRabiPeer = { id, name: known?.name || id, online: true, deviceKind: "pc", capabilities,
+        peerUrls: addresses.map(address => "http://" + address + ":" + service.port) };
       this.lanPeers.set(id, peer);
       void this.connections.reconsider(this.candidate(peer));
       this.options.onStatus(this.connections.snapshot(this.candidate(peer)));
@@ -204,7 +222,7 @@ export class PeerTunnelRuntime {
     if (this.options.accountRelay?.()) return this.peers;
     const map = new Map(this.peers.map(peer => [peer.id, peer]));
     for (const [id, peer] of this.lanPeers) {
-      const old = map.get(id); map.set(id, { ...peer, name: old?.name || peer.name, capabilities: [...new Set([...peer.capabilities, ...(old?.capabilities || [])])], peerUrls: [...new Set([...peer.peerUrls, ...(old?.peerUrls || [])])].slice(0, 4) });
+      const old = map.get(id); map.set(id, { ...peer, name: old?.name || peer.name, capabilities: [...new Set([...peer.capabilities, ...(old?.capabilities || [])])], peerUrls: [...new Set([...peer.peerUrls, ...(old?.peerUrls || [])])].slice(0, LAN_CANDIDATE_LIMIT) });
     }
     return [...map.values()];
   }
@@ -234,7 +252,7 @@ export class PeerTunnelRuntime {
     const peers = this.mergedPeers().filter(peer => peer.id !== this.identity.deviceId && (!account || peer.capabilities.includes("host-account-http-v1"))).map(peer => {
       const native = account && peer.capabilities.includes("host-account-tunnel-v1") ? this.options.accountTunnel?.() : undefined;
       const status = native ? native.connections.snapshot(native.candidate(peer)) : this.connections.snapshot(this.candidate(peer));
-      const snapshot = account && peer.online ? this.accountProbes.get(peer.id) : undefined;
+      const snapshot = account && !native && peer.online ? this.accountProbes.get(peer.id) : undefined;
       // An account Relay forwards the same authenticated Manager HTTP paths, so every peer listed through it
       // stays readable; a real 404 still reports the upgrade.
       return { ...status, ...snapshot, personaSupported: Boolean(account)
@@ -245,18 +263,23 @@ export class PeerTunnelRuntime {
   private candidate(peer: DiscoveredRabiPeer): TunnelCandidate & DiscoveredRabiPeer {
     if (this.options.accountRelay?.() && peer.capabilities.includes("host-account-http-v1")) return { ...peer, supported: true, trusted: true };
     let trusted = false; try { this.grant(peer.id); trusted = true; } catch { /* A pin is not a current application connection. */ }
-    return { ...peer, supported: peer.capabilities.includes("peer-tunnel-v1") && peer.capabilities.includes(APPLICATION_ACCESS_CAPABILITY), trusted };
+    return { ...peer, supported: peer.capabilities.includes("peer-tunnel-v1") && peer.capabilities.includes(APPLICATION_ACCESS_CAPABILITY),
+      trusted, reverseLan: !peer.id.startsWith("glasses-") && peer.capabilities.includes(REVERSE_LAN_CAPABILITY) };
+  }
+  private findAccountPeer(id: string) {
+    return this.peers.find(peer => peer.id === id) ?? this.peers.find(peer => peer.legacyIds?.includes(id));
   }
   private async target(id: string) {
-    await this.directory(); const peer = this.mergedPeers().find(item => item.id === id);
+    await this.directory();
+    const peer = this.options.accountRelay?.() ? this.findAccountPeer(id) : this.mergedPeers().find(item => item.id === id);
     if (!peer) throw new Error("peer_not_discovered"); return this.candidate(peer);
   }
   async session(id: string, probe = false): Promise<TunnelSession> {
     const account = this.options.accountRelay?.();
     if (account) {
-      const owner = await this.nativeAccountTunnel(id, account);
-      if (!owner) throw new Error("peer_upgrade_required");
-      return owner.session(id, probe);
+      const { tunnel, deviceId } = await this.accountPeerRoute(id, account);
+      if (!tunnel) throw new Error("peer_upgrade_required");
+      return tunnel.session(deviceId, probe);
     }
     await this.ensureApplicationConnection(id);
     const grant = this.grant(id);
@@ -275,8 +298,8 @@ export class PeerTunnelRuntime {
         const peer = await this.target(id).catch(() => undefined);
         this.assertAccountRelay(account);
         if (!peer?.online) return;
-        const tunnel = await this.nativeAccountTunnel(id, account, peer);
-        if (tunnel) { await tunnel.probe([id], assertCurrent); return; }
+        const { tunnel, deviceId } = await this.accountPeerRoute(id, account, peer);
+        if (tunnel) { await tunnel.probe([deviceId], assertCurrent); return; }
         const start = performance.now();
         let connected = false;
         try {
@@ -288,7 +311,7 @@ export class PeerTunnelRuntime {
         this.assertAccountRelay(account);
         const snapshot = { state: connected ? "connected" : "failed", transport: connected ? "relay" : null,
           latencyMs: connected ? Math.round(performance.now() - start) : null, measuredAt: Date.now() } as const;
-        this.accountProbes.set(id, snapshot);
+        this.accountProbes.set(deviceId, snapshot);
         this.connections.emit("status", { ...this.connections.snapshot(peer), ...snapshot });
       }));
       return this.directory(true);
@@ -305,7 +328,8 @@ export class PeerTunnelRuntime {
       const peer = await this.target(id);
       this.assertAccountRelay(account);
       if (!peer.capabilities.includes("host-account-http-v1") || !peer.online) throw new TunnelDenied("peer_service_denied");
-      await (await this.nativeAccountTunnel(id, account, peer))?.ensureApplicationConnection(id);
+      const { tunnel, deviceId } = await this.accountPeerRoute(id, account, peer);
+      await tunnel?.ensureApplicationConnection(deviceId);
       return;
     }
     if (!this.applicationConnectionAllowed()) throw new TunnelDenied("peer_service_denied");
@@ -331,12 +355,13 @@ export class PeerTunnelRuntime {
   }
   async remoteGeneration(id: string): Promise<string> {
     const account = this.options.accountRelay?.();
-    const owner = account ? await this.nativeAccountTunnel(id, account) : this;
-    if (owner) return (await owner.session(id)).remote.generation;
+    if (!account) return (await this.session(id)).remote.generation;
+    const { tunnel, deviceId } = await this.accountPeerRoute(id, account);
+    if (tunnel) return (await tunnel.session(deviceId)).remote.generation;
     const response = await this.fetch(id, "manager", "/meta");
     if (!response.ok) { await response.body?.cancel(); throw new Error("Remote Manager identity is unavailable."); }
     const result = await response.json() as { applicationGenerationId?: string; managerInstanceId?: string };
-    this.assertAccountRelay(account!);
+    this.assertAccountRelay(account);
     const generation = result.applicationGenerationId || result.managerInstanceId;
     if (typeof generation !== "string" || !generation || generation.length > 128) throw new Error("Remote Manager identity is unavailable.");
     return generation;
@@ -375,28 +400,33 @@ export class PeerTunnelRuntime {
     await proxyTunnel(session, "manager", url.pathname + url.search, request, response, authorize);
     authorize?.();
   }
-  fetch(id: string, service: string, pathname: string, init: RequestInit = {}): Promise<Response> {
-    if (service === PERSONA_PEER_SERVICE && !personaPeerRequestAllowed({ method: init.method || "GET", path: pathname })) return Promise.reject(new TunnelDenied("peer_service_denied"));
+  async fetch(id: string, service: string, pathname: string, init: RequestInit = {}): Promise<Response> {
+    return (await this.fetchWithTransport(id, service, pathname, init)).response;
+  }
+
+  async fetchWithTransport(id: string, service: string, pathname: string, init: RequestInit = {}): Promise<{ response: Response; transport: TunnelTransport | undefined }> {
+    if (service === PERSONA_PEER_SERVICE && !personaPeerRequestAllowed({ method: init.method || "GET", path: pathname })) throw new TunnelDenied("peer_service_denied");
     const account = this.options.accountRelay?.();
     if (account) {
-      if (this.options.readOnly) return Promise.reject(new TunnelDenied("manager_read_only"));
-      return this.nativeAccountTunnel(id, account).then(tunnel => tunnel
-        ? tunnel.fetch(id, service, pathname, init)
-        : fetchAccountHost(account, id, service, pathname, init, () => this.assertAccountRelay(account)));
+      if (this.options.readOnly) throw new TunnelDenied("manager_read_only");
+      const { tunnel, deviceId } = await this.accountPeerRoute(id, account);
+      if (tunnel) return tunnel.fetchWithTransport(deviceId, service, pathname, init);
+      return { response: await fetchAccountHost(account, deviceId, service, pathname, init, () => this.assertAccountRelay(account)), transport: "relay" };
     }
-    return this.session(id).then(session => tunnelFetch(session, service, pathname, init));
+    const session = await this.session(id);
+    return { response: await tunnelFetch(session, service, pathname, init), transport: this.connections.transportOf(session) };
   }
   private assertAccountRelay(account: AccountProxyRelay) {
     const current = this.options.accountRelay?.();
     if (this.controller.signal.aborted || current?.token !== account.token || current?.url !== account.url) throw new TunnelDenied("peer_service_denied");
   }
-  private async nativeAccountTunnel(id: string, account: AccountProxyRelay, target?: DiscoveredRabiPeer) {
+  private async accountPeerRoute(id: string, account: AccountProxyRelay, target?: DiscoveredRabiPeer) {
     const peer = target ?? await this.target(id);
     this.assertAccountRelay(account);
-    if (!peer.capabilities.includes("host-account-tunnel-v1")) return;
+    if (!peer.capabilities.includes("host-account-tunnel-v1")) return { deviceId: peer.id, tunnel: undefined };
     const tunnel = this.options.accountTunnel?.();
     if (!tunnel) throw new TunnelDenied("peer_service_denied");
-    return tunnel;
+    return { deviceId: peer.id, tunnel };
   }
   private relayUrl(room: string) {
     const relay = this.options.relay(); const url = new URL(relay.url);
@@ -411,38 +441,41 @@ export class PeerTunnelRuntime {
     const sessionEpoch = grant.epoch;
     this.accepting++;
     void this.track(establishTunnel(channel, this.identity, grant, false, AbortSignal.any([this.controller.signal, AbortSignal.timeout(getTimeoutMs("peer.handshake", 5_000))]))
-      .then(async session => {
-        const assertSessionCurrent = () => {
-          const current = this.grant(source);
-          if (session.closed || current.publicKey !== session.remote.publicKey || current.bootstrapScope !== sessionScope || current.epoch !== sessionEpoch) throw new TunnelDenied("peer_service_denied");
-        };
-        try { assertSessionCurrent(); } catch (error) { await session.close(); throw error; }
-        this.incoming.add(session); session.once("close", () => { void this.track(session.close()).then(() => this.incoming.delete(session), () => undefined); });
-        serveTunnel(session, () => {
-          const builtIn = this.options.services();
-          const services = { ...builtIn, ...this.config().services };
-          const internalHeaders = (method: string, target: string) => issueInternalManagerHopHeaders({
-            kind: "peer", generation: this.options.generation, scope: sessionScope,
-            deviceId: session.remote.deviceId, method, target
-          }, assertSessionCurrent);
-          // Only the application may choose the Manager owner or attest a remote device.
-          // serveTunnel strips caller identity headers before adding these owned headers.
-          if (builtIn.manager) {
-            const headers = { ...builtIn.manager.headers, "x-rabilink-tunnel-device-id": session.remote.deviceId };
-            services.manager = { ...builtIn.manager, headers, internalHeaders };
-            services[PERSONA_PEER_SERVICE] = { baseUrl: builtIn.manager.baseUrl, headers, internalHeaders, requestAllowed: personaPeerRequestAllowed };
-          } else {
-            delete services.manager;
-            delete services[PERSONA_PEER_SERVICE];
-          }
-          if (builtIn.resources) services.resources = { ...builtIn.resources, internalHeaders,
-            headers: { ...builtIn.resources.headers, "x-rabilink-resource-owner": source } };
-          else delete services.resources;
-          return services;
-        }, service => {
-          assertSessionCurrent(); return true;
-        });
-      }).catch(() => channel.close()).finally(() => this.accepting--));
+      .then(session => this.serveIncoming(session, source, sessionScope, sessionEpoch))
+      .catch(() => channel.close()).finally(() => this.accepting--));
+  }
+  private async serveIncoming(session: TunnelSession, source: string, sessionScope: string, sessionEpoch?: string) {
+    const assertSessionCurrent = () => {
+      const current = this.grant(source);
+      if (session.closed || current.publicKey !== session.remote.publicKey || current.bootstrapScope !== sessionScope || current.epoch !== sessionEpoch) throw new TunnelDenied("peer_service_denied");
+    };
+    try { assertSessionCurrent(); } catch (error) { await session.close(); throw error; }
+    this.incoming.add(session);
+    session.once("close", () => { void this.track(session.close()).then(() => this.incoming.delete(session), () => undefined); });
+    serveTunnel(session, () => {
+      const builtIn = this.options.services();
+      const services = { ...builtIn, ...this.config().services };
+      const internalHeaders = (method: string, target: string) => issueInternalManagerHopHeaders({
+        kind: "peer", generation: this.options.generation, scope: sessionScope,
+        deviceId: session.remote.deviceId, method, target
+      }, assertSessionCurrent);
+      // Only the application may choose the Manager owner or attest a remote device.
+      // serveTunnel strips caller identity headers before adding these owned headers.
+      if (builtIn.manager) {
+        const headers = { ...builtIn.manager.headers, "x-rabilink-tunnel-device-id": session.remote.deviceId };
+        services.manager = { ...builtIn.manager, headers, internalHeaders };
+        services[PERSONA_PEER_SERVICE] = { baseUrl: builtIn.manager.baseUrl, headers, internalHeaders, requestAllowed: personaPeerRequestAllowed };
+      } else {
+        delete services.manager;
+        delete services[PERSONA_PEER_SERVICE];
+      }
+      if (builtIn.resources) services.resources = { ...builtIn.resources, internalHeaders,
+        headers: { ...builtIn.resources.headers, "x-rabilink-resource-owner": source } };
+      else delete services.resources;
+      return services;
+    }, () => {
+      assertSessionCurrent(); return true;
+    });
   }
   async offer(input: unknown): Promise<unknown> {
     if (this.options.readOnly) throw new TunnelDenied("manager_read_only");
@@ -471,10 +504,23 @@ export class PeerTunnelRuntime {
       return { deviceId: this.identity.deviceId, generation: this.identity.generation, publicKey: this.identity.publicKey };
     }
     if (typeof bootstrap?.kind === "string" && bootstrap.kind.startsWith("bootstrap-")) throw new TunnelDenied("peer_bootstrap_kind_denied");
-    const value = input as { source?: string; kind?: string; sdp?: string; room?: string };
+    const value = input as { source?: string; kind?: string; sdp?: string; room?: string; invitationId?: string };
     if (!value || typeof value.source !== "string") throw new TunnelDenied("peer_source_required");
-    this.grant(value.source);
+    const grant = this.grant(value.source);
     if (this.accepting + this.incoming.size >= 8) throw new Error("Tunnel connection limit reached.");
+    if (value.kind === "reverse-lan" && typeof value.invitationId === "string" && /^[a-f0-9-]{36}$/.test(value.invitationId)
+      && !value.source.startsWith("glasses-")) {
+      const scope = this.bootstrapScope();
+      const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(getTimeoutMs("peer.lanConnect", 2_000))]);
+      this.accepting++;
+      try {
+        const peer = await this.target(value.source);
+        const session = await this.raceLan(this.lanDials(peer, async (channel, attempt) =>
+          establishTunnel(channel, this.identity, grant, false, attempt), value.invitationId), signal);
+        await this.serveIncoming(session, value.source, scope, grant.epoch);
+        return { ready: true };
+      } finally { this.accepting--; }
+    }
     if (value.kind === "p2p") return this.rtc.offer(value.sdp, channel => this.accept(channel, value.source!));
     if (value.kind === "relay" && typeof value.room === "string" && /^[a-f0-9-]{36}$/.test(value.room)) {
       const endpoint = this.relayUrl(value.room);
@@ -497,13 +543,13 @@ export class PeerTunnelRuntime {
     authorize();
     if (path.service === PERSONA_PEER_SERVICE && !personaPeerRequestAllowed({ method: request.method || "GET", path: pathname })) throw new TunnelDenied("peer_service_denied");
     if (account) {
-      const tunnel = await this.nativeAccountTunnel(path.deviceId!, account);
+      const { tunnel, deviceId } = await this.accountPeerRoute(path.deviceId!, account);
       authorize();
       if (tunnel) {
-        const session = await tunnel.session(path.deviceId!);
+        const session = await tunnel.session(deviceId);
         authorize();
         await proxyTunnel(session, path.service!, pathname, request, response, authorize, { ...input, requestHeaders: peerProxyRequestHeaders(request.headers) });
-      } else await proxyAccountHost(input, account, authorize);
+      } else await proxyAccountHost({ ...input, path: { ...path, deviceId } }, account, authorize);
       return;
     }
     const requestHeaders = peerProxyRequestHeaders(request.headers);
@@ -523,9 +569,7 @@ export class PeerTunnelRuntime {
     };
     authorize();
     const requestHeaders = peerProxyRequestHeaders(request.headers);
-    const owner = account ? await this.nativeAccountTunnel(input.path.deviceId!, account) : this;
-    if (!owner) throw new Error("peer_upgrade_required");
-    const session = await owner.session(input.path.deviceId!);
+    const session = await this.session(input.path.deviceId!);
     authorize();
     await proxyTunnelUpgrade(session, input.path.service!, "/" + input.path.path + url.search, request, socket, Buffer.from(input.head), authorize, { ...input, requestHeaders });
   }
@@ -534,6 +578,16 @@ export class PeerTunnelRuntime {
     if (url.pathname !== "/api/rabilink/peer/tunnel/socket") return false;
     if ((url.searchParams.get("scope") || undefined) !== this.options.lanScope) return false;
     const source = url.searchParams.get("source") || "";
+    const invitationId = url.searchParams.get("reverse");
+    if (invitationId !== null) {
+      const invitation = this.reverseLanInvitations.get(invitationId);
+      if (!invitation || invitation.source !== source || this.controller.signal.aborted || this.accepting + this.incoming.size >= 8) {
+        socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+      } else {
+        this.websocket.handleUpgrade(request, socket, head, ws => invitation.accept(websocketChannel(ws)));
+      }
+      return true;
+    }
     void this.ensureApplicationConnection(source).then(() => {
       this.grant(source);
       if (this.accepting + this.incoming.size >= 8 || socket.destroyed) throw new Error("busy");
@@ -541,42 +595,74 @@ export class PeerTunnelRuntime {
     }).catch(() => socket.end("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n"));
     return true;
   }
+  private lanDials(peer: TunnelCandidate, establish: (channel: TunnelChannel, signal: AbortSignal) => Promise<TunnelSession>, invitationId?: string) {
+    return peer.peerUrls.slice(0, LAN_CANDIDATE_LIMIT).map(raw => async (attempt: AbortSignal) => {
+      const url = new URL(raw); const parts = url.hostname.split(".").map(Number); const [a,b] = parts;
+      if (url.protocol !== "http:" || url.username || url.password || parts.length !== 4 || !parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255)
+        || !(a === 10 || a === 127 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 169 && b === 254)) throw new Error("Invalid LAN candidate.");
+      url.protocol = "ws:"; url.pathname = "/api/rabilink/peer/tunnel/socket"; url.search = new URLSearchParams({ source: this.identity.deviceId }).toString();
+      if (this.options.lanScope) url.searchParams.set("scope", this.options.lanScope);
+      if (invitationId) url.searchParams.set("reverse", invitationId);
+      const session = await establish(await connectWebsocket(url.toString(), {}, attempt), attempt);
+      if (attempt.aborted) { await session.close(); throw new Error("Candidate cancelled."); }
+      return session;
+    });
+  }
+  private async raceLan(dials: Array<(attempt: AbortSignal) => Promise<TunnelSession>>, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const controllers = dials.map(() => new AbortController());
+    const attempts = dials.map(async (dial, index) => ({ index, session: await dial(AbortSignal.any([signal, controllers[index].signal])) }));
+    let winner: { index: number; session: TunnelSession } | undefined;
+    try { winner = await Promise.any(attempts); return winner.session; }
+    finally {
+      controllers.forEach((controller, index) => { if (winner?.index !== index) controller.abort(); });
+      const settled = await Promise.allSettled(attempts);
+      await Promise.allSettled(settled.flatMap((result, index) => result.status === "fulfilled" && winner?.index !== index ? [result.value.session.close()] : []));
+    }
+  }
+  private requestReverseLan(peer: TunnelCandidate, establish: (channel: TunnelChannel, signal: AbortSignal) => Promise<TunnelSession>, signal: AbortSignal) {
+    signal.throwIfAborted();
+    const invitationId = randomUUID();
+    return new Promise<TunnelSession>((resolve, reject) => {
+      const clean = () => {
+        this.reverseLanInvitations.delete(invitationId);
+        signal.removeEventListener("abort", abort);
+      };
+      const fail = (error: unknown) => { clean(); reject(error); };
+      const abort = () => fail(signal.reason);
+      this.reverseLanInvitations.set(invitationId, { source: peer.id, accept: channel => {
+        this.accepting++;
+        void this.track(establish(channel, signal).then(async session => {
+          if (signal.aborted || !this.reverseLanInvitations.has(invitationId)) { await session.close(); return; }
+          clean(); resolve(session);
+        }).catch(() => channel.close()).finally(() => this.accepting--));
+      } });
+      signal.addEventListener("abort", abort, { once: true });
+      void Promise.resolve().then(() => {
+        signal.throwIfAborted();
+        return this.options.signal({ targetDeviceId: peer.id, capability: "transport", operation: "tunnel", input: {
+          source: this.identity.deviceId, kind: "reverse-lan", invitationId
+        } }, signal);
+      }).catch(fail);
+    });
+  }
   private async connect(peer: TunnelCandidate, transport: "lan" | "p2p" | "relay", signal: AbortSignal): Promise<TunnelSession> {
     await this.ensureApplicationConnection(peer.id);
     const grant = this.grant(peer.id);
     const scope = this.bootstrapScope();
-    const establish = async (channel: TunnelChannel) => {
-      const session = await establishTunnel(channel, this.identity, grant, true, signal);
-      if (signal.aborted || !this.applicationConnectionAllowed() || scope !== this.bootstrapScope()) { await session.close(); throw new Error("Tunnel attempt cancelled."); }
+    const establish = async (channel: TunnelChannel, attempt = signal) => {
+      const session = await establishTunnel(channel, this.identity, grant, true, attempt);
+      try {
+        attempt.throwIfAborted();
+        const current = this.grant(peer.id);
+        if (current.publicKey !== grant.publicKey || current.epoch !== grant.epoch || scope !== this.bootstrapScope()) throw new TunnelDenied("peer_service_denied");
+      } catch (error) { await session.close(); throw error; }
       this.sessionScopes.set(session, scope); return session;
     };
     if (transport === "lan") {
-      const controllers = peer.peerUrls.slice(0, 4).map(() => new AbortController());
-      const attempts = peer.peerUrls.slice(0, 4).map(async (raw, index) => {
-          const url = new URL(raw); const parts = url.hostname.split(".").map(Number); const [a,b] = parts;
-          if (url.protocol !== "http:" || url.username || url.password || parts.length !== 4 || !parts.every(n => Number.isInteger(n) && n >= 0 && n <= 255)
-            || !(a === 10 || a === 127 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 169 && b === 254)) throw new Error("Invalid LAN candidate.");
-          url.protocol = "ws:"; url.pathname = "/api/rabilink/peer/tunnel/socket"; url.search = new URLSearchParams({ source: this.identity.deviceId }).toString();
-          if (this.options.lanScope) url.searchParams.set("scope", this.options.lanScope);
-          const attempt = AbortSignal.any([signal, controllers[index].signal]);
-          const channel = await connectWebsocket(url.toString(), {}, attempt);
-          const session = await establishTunnel(channel, this.identity, grant, true, attempt);
-          if (attempt.aborted || !this.applicationConnectionAllowed() || scope !== this.bootstrapScope()) { await session.close(); throw new Error("Candidate cancelled."); }
-          this.sessionScopes.set(session, scope);
-          return { session, index };
-        });
-      try {
-        const winner = await Promise.any(attempts);
-        controllers.forEach((controller, index) => { if (index !== winner.index) controller.abort(); });
-        const settled = await Promise.allSettled(attempts);
-        await Promise.all(settled.flatMap((result, index) => result.status === "fulfilled" && index !== winner.index ? [result.value.session.close()] : []));
-        return winner.session;
-      } catch (error) {
-        controllers.forEach(controller => controller.abort());
-        const settled = await Promise.allSettled(attempts);
-        await Promise.allSettled(settled.flatMap(result => result.status === "fulfilled" ? [result.value.session.close()] : []));
-        throw error;
-      }
+      const dials = this.lanDials(peer, establish);
+      if (peer.reverseLan) dials.push(attempt => this.requestReverseLan(peer, establish, attempt));
+      return this.raceLan(dials, signal);
     }
     const signalRemote = (input: unknown) => this.options.signal({ targetDeviceId: peer.id, capability: "transport", operation: "tunnel", input }, signal);
     if (transport === "p2p") {

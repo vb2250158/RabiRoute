@@ -14,7 +14,7 @@ import type { TunnelChannel } from "./channel.js";
 import { serveTunnel, serviceEndpoint, tunnelFetch } from "./http.js";
 import { PeerConnections, type TunnelCandidate } from "./connections.js";
 import { TunnelRtc } from "./rtc.js";
-import { APPLICATION_ACCESS_CAPABILITY, PeerTunnelRuntime } from "./runtime.js";
+import { APPLICATION_ACCESS_CAPABILITY, PeerTunnelRuntime, REVERSE_LAN_CAPABILITY } from "./runtime.js";
 import { createCorePublicOperations, type CorePublicOperationsContext } from "../manager/corePublicOperations.js";
 import { validateInternalManagerHop } from "../shared/internalManagerHop.js";
 import { createPeerProxyHttpOperations } from "./apiProxyHttpOperations.js";
@@ -196,13 +196,48 @@ test("runtime LAN discovery uses pinned identity and selection is persisted",{ti
   const options={generation:"generation",relay:()=>({url:"http://127.0.0.1",token:"test-token"}),allowApplicationConnection:()=>true,services:()=>({test:{baseUrl:upstream.url}}),onStatus:()=>{}};
   b=new PeerTunnelRuntime({...options,dataDir:path.join(dir,"b"),deviceId:"b",discover:async()=>[],signal:async()=>{throw new Error("unused");}});
   lan.server.on("upgrade",(req,socket,head)=>b.upgrade(req,socket,head));
-  const a=new PeerTunnelRuntime({...options,dataDir:path.join(dir,"a"),deviceId:"a",discover:async()=>[{id:"b",name:"B",deviceKind:"pc",online:true,capabilities:["peer-tunnel-v1",APPLICATION_ACCESS_CAPABILITY],peerUrls:[lan.url]}],signal:async call=>{assert.equal((call.input as {kind:string}).kind,"bootstrap-application");return b.offer(call.input);}});
+  const unavailable = Array.from({ length: 7 }, (_, index) => lan.url.replace("127.0.0.1", `127.0.0.${index + 2}`));
+  const a=new PeerTunnelRuntime({...options,dataDir:path.join(dir,"a"),deviceId:"a",discover:async()=>[{id:"b",name:"B",deviceKind:"pc",online:true,capabilities:["peer-tunnel-v1",APPLICATION_ACCESS_CAPABILITY],peerUrls:[...unavailable, lan.url]}],signal:async call=>{assert.equal((call.input as {kind:string}).kind,"bootstrap-application");return b.offer(call.input);}});
   t.after(()=>{a.stop();b.stop();});
   writeFileSync(path.join(dir,"a","tunnel.json"),JSON.stringify({selectedDeviceId:"",trustedDevices:[{deviceId:"b",publicKey:b.identity.publicKey,services:[]}]}));
   writeFileSync(path.join(dir,"b","tunnel.json"),JSON.stringify({selectedDeviceId:"",trustedDevices:[{deviceId:"a",publicKey:a.identity.publicKey,services:["test"]}]}));
   await a.select("b"); assert.equal(a.selected(),"b");
   assert.equal(await (await a.fetch("b","test","/fresh-api")).text(),"remote");
   const directory=await a.directory();assert.equal(directory.peers[0].transport,"lan");assert.ok(directory.peers[0].latencyMs!>=0);
+});
+
+test("a peer reachable only in the reverse direction serves the request over LAN", { timeout: 10_000 }, async t => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "rabi-reverse-lan-test-"));
+  const receiver = await fixtureServer(t, (_req, res) => res.end("reverse direct"));
+  const callerLan = await fixtureServer(t, (_req, res) => res.end());
+  const capabilities = ["peer-tunnel-v1", APPLICATION_ACCESS_CAPABILITY, REVERSE_LAN_CAPABILITY];
+  const advertised = (id: string, peerUrls: string[]) => ({ id, name: id, online: true, deviceKind: "pc", capabilities, peerUrls });
+  const signalKinds: string[] = [];
+  let usedInvitation = "";
+  const options = { generation: "generation", relay: () => ({ url: "http://127.0.0.1", token: "test-token" }),
+    allowApplicationConnection: () => true, services: () => ({ test: { baseUrl: receiver.url } }), onStatus: () => {} };
+  const remote = new PeerTunnelRuntime({ ...options, deviceId: "remote", dataDir: path.join(dir, "remote"),
+    discover: async () => [advertised("caller", [callerLan.url])], signal: async () => assert.fail("Reverse LAN uses the existing application grant") });
+  const caller = new PeerTunnelRuntime({ ...options, deviceId: "caller", dataDir: path.join(dir, "caller"),
+    discover: async () => [advertised("remote", [])], signal: async ({ input }) => {
+      const value = input as { kind: string; invitationId?: string };
+      signalKinds.push(value.kind);
+      if (value.invitationId) usedInvitation = value.invitationId;
+      return remote.offer(input);
+    } });
+  t.after(async () => {
+    await Promise.all([caller.stop(), remote.stop()]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  callerLan.server.on("upgrade", (req, socket, head) => caller.upgrade(req, socket, head));
+  const { response, transport } = await caller.fetchWithTransport("remote", "test", "/reverse");
+  assert.equal(await response.text(), "reverse direct");
+  assert.equal(transport, "lan");
+  assert.deepEqual(signalKinds, ["bootstrap-application", "reverse-lan"]);
+  assert.match(usedInvitation, /^[a-f0-9-]{36}$/);
+  const replay = callerLan.url.replace("http:", "ws:") + "/api/rabilink/peer/tunnel/socket?source=remote&reverse=" + usedInvitation;
+  const { connectWebsocket } = await import("./channel.js");
+  await assert.rejects(connectWebsocket(replay, {}, AbortSignal.timeout(1000)), /403/);
 });
 
 test("Relay broker carries encrypted generic requests without inspecting the application payload", {timeout:10_000},async t=>{
@@ -271,6 +306,253 @@ test("upgrade drains old streams and stop closes both generations", async t => {
   assert.equal(await manager.get(peer), fresh); assert.equal(old.closed, false);
   manager.stop(); assert.equal(old.closed, true); assert.equal(fresh.closed, true);
   stream.on("error", () => {});
+});
+test("relay promotion lets a request that just acquired the old session open and drain", async t => {
+  const [relay, remote] = await sessions(t), [direct] = await sessions(t);
+  let available = false, finishProbe!: (latency: number) => void;
+  let startedProbe!: () => void;
+  const probeStarted = new Promise<void>(resolve => { startedProbe = resolve; });
+  t.mock.method(direct, "ping", () => new Promise<number>(resolve => {
+    finishProbe = resolve;
+    startedProbe();
+  }));
+  const manager = new PeerConnections(async (_peer, transport) => {
+    if (transport === "relay") return relay;
+    if (available) return direct;
+    throw new Error("Direct path unavailable");
+  });
+  t.after(() => manager.stop());
+  const peer: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: [] };
+  assert.equal(await manager.get(peer), relay);
+  available = true;
+  const promotion = manager.reconsider(peer);
+  await probeStarted;
+  finishProbe(1);
+  const acquired = await manager.get(peer);
+  assert.equal(acquired, relay);
+  const request = once(remote, "request");
+  const stream = acquired.open({ service: "test", method: "POST", path: "/once", headers: {} });
+  stream.on("error", () => {});
+  const [incoming, input] = await request;
+  assert.equal(input.path, "/once");
+  await promotion;
+  assert.equal(await manager.get(peer), direct);
+  assert.equal(relay.closed, false);
+  const drained = once(relay, "close");
+  incoming.destroy();
+  await drained;
+});
+test("peer revocation also closes a relay session that is still draining after promotion", async t => {
+  const [relay] = await sessions(t), [direct] = await sessions(t);
+  let available = false;
+  const manager = new PeerConnections(async (_peer, transport) => {
+    if (transport === "relay") return relay;
+    if (available) return direct;
+    throw new Error("Direct path unavailable");
+  });
+  t.after(() => manager.stop());
+  const peer: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: [] };
+  await manager.get(peer);
+  relay.open({ service: "test", method: "GET", path: "/held", headers: {} }).on("error", () => {});
+  available = true;
+  await manager.reconsider(peer);
+  assert.equal(relay.closed, false);
+  assert.equal(await manager.get(peer), direct);
+  manager.revoke(peer.id);
+  assert.equal(direct.closed, true);
+  assert.equal(relay.closed, true);
+});
+test("traffic on an established relay rechecks P2P without replaying active streams", async t => {
+  const [relay] = await sessions(t), [direct] = await sessions(t);
+  const now = Date.now();
+  const clock = t.mock.method(Date, "now", () => now);
+  let available = false;
+  const attempts: string[] = [];
+  const manager = new PeerConnections(async (_peer, transport) => {
+    attempts.push(transport);
+    if (transport === "relay") return relay;
+    if (available) return direct;
+    throw new Error("P2P unavailable");
+  });
+  t.after(() => manager.stop());
+  const peer: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: [] };
+  assert.equal(await manager.get(peer), relay);
+  assert.equal(await manager.get(peer), relay);
+  assert.deepEqual(attempts, ["p2p", "relay"]);
+
+  const existing = relay.open({ service: "test", method: "GET", path: "/held", headers: {} });
+  existing.on("error", () => {});
+  available = true;
+  clock.mock.mockImplementation(() => now + 30_000);
+  const promoted = new Promise<void>(resolve => manager.on("status", status => {
+    if (status.transport === "p2p") resolve();
+  }));
+  await Promise.all([manager.get(peer), manager.get(peer), manager.get(peer)]);
+  await promoted;
+  assert.deepEqual(attempts, ["p2p", "relay", "p2p"]);
+  assert.equal(await manager.get(peer), direct);
+  assert.equal(relay.closed, false);
+  assert.equal(relay.streams.size, 1);
+  const drained = new Promise<void>(resolve => relay.once("close", resolve));
+  existing.destroy();
+  await drained;
+});
+test("a quiet relay stream rechecks direct connectivity at its retry deadline", async t => {
+  const [relay] = await sessions(t), [direct] = await sessions(t);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const attempts: string[] = [];
+  let restored = false;
+  const manager = new PeerConnections(async (_peer, transport) => {
+    attempts.push(transport);
+    if (transport === "relay") return relay;
+    if (restored) return direct;
+    throw new Error("Direct path unavailable");
+  });
+  t.after(() => manager.stop());
+  const peer: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: [] };
+  assert.equal(await manager.get(peer), relay);
+  const held = relay.open({ service: "test", method: "GET", path: "/quiet-stream", headers: {} });
+  held.on("error", () => {});
+  restored = true;
+  t.mock.timers.tick(29_999);
+  assert.deepEqual(attempts, ["p2p", "relay"]);
+
+  const promoted = new Promise<void>(resolve => manager.on("status", status => {
+    if (status.transport === "p2p") resolve();
+  }));
+  t.mock.timers.tick(1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(attempts, ["p2p", "relay", "p2p"]);
+  await promoted;
+  assert.equal(await manager.get(peer), direct);
+  assert.equal(relay.closed, false);
+  assert.equal(relay.streams.size, 1);
+});
+test("selecting an idle relayed peer resumes direct probing without a new request", async t => {
+  const [relay] = await sessions(t), [direct] = await sessions(t);
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const attempts: string[] = [];
+  let restored = false;
+  const manager = new PeerConnections(async (_peer, transport) => {
+    attempts.push(transport);
+    if (transport === "relay") return relay;
+    if (restored) return direct;
+    throw new Error("Direct path unavailable");
+  });
+  t.after(() => manager.stop());
+  const peer: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: [] };
+  assert.equal(await manager.get(peer), relay);
+  t.mock.timers.tick(30_000);
+  assert.deepEqual(attempts, ["p2p", "relay"]);
+  assert.equal(relay.streams.size, 0);
+
+  restored = true;
+  const promoted = new Promise<void>(resolve => manager.on("status", status => {
+    if (status.transport === "p2p") resolve();
+  }));
+  manager.select(peer.id);
+  t.mock.timers.tick(1000);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(attempts, ["p2p", "relay", "p2p"]);
+  await promoted;
+  assert.equal(await manager.get(peer), direct);
+});
+test("a LAN address announced during P2P setup is tried before starting relay", async t => {
+  const [direct] = await sessions(t), [relay] = await sessions(t);
+  let started!: () => void, failP2P!: () => void;
+  const p2pStarted = new Promise<void>(resolve => { started = resolve; });
+  const attempts: { transport: string; addresses: string[] }[] = [];
+  const manager = new PeerConnections(async (target, transport) => {
+    attempts.push({ transport, addresses: target.peerUrls });
+    if (transport === "p2p") {
+      await new Promise<void>(resolve => { failP2P = resolve; started(); });
+      throw new Error("Public P2P unavailable");
+    }
+    return transport === "lan" ? direct : relay;
+  });
+  t.after(() => manager.stop());
+  const peer: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: [] };
+  const pending = manager.get(peer);
+  await p2pStarted;
+  const address = "http://192.0.2.10:3801";
+  await manager.reconsider({ ...peer, peerUrls: [address] });
+  failP2P();
+  assert.equal(manager.transportOf(await pending), "lan");
+  assert.deepEqual(attempts, [
+    { transport: "p2p", addresses: [] },
+    { transport: "lan", addresses: [address] }
+  ]);
+});
+for (const reachable of [true, false]) test(`a LAN address announced during relay setup is checked when ${reachable ? "reachable" : "unreachable"}`, async t => {
+  const [direct] = await sessions(t), [relay] = await sessions(t);
+  let started!: () => void, finishRelay!: () => void;
+  const relayStarted = new Promise<void>(resolve => { started = resolve; });
+  const attempts: { transport: string; addresses: string[] }[] = [];
+  const published: (string | null)[] = [];
+  const manager = new PeerConnections(async (target, transport) => {
+    attempts.push({ transport, addresses: target.peerUrls });
+    if (transport === "p2p") throw new Error("Public P2P unavailable");
+    if (transport === "relay") {
+      await new Promise<void>(resolve => { finishRelay = resolve; started(); });
+      return relay;
+    }
+    if (reachable) return direct;
+    throw new Error("The new LAN address is unreachable");
+  });
+  t.after(() => manager.stop());
+  manager.on("status", status => { if (status.state === "connected") published.push(status.transport); });
+  const peer: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: [] };
+  const pending = manager.get(peer);
+  await relayStarted;
+  const address = "http://192.0.2.11:3801";
+  await manager.reconsider({ ...peer, peerUrls: [address] });
+  finishRelay();
+  const chosen = reachable ? "lan" : "relay";
+  assert.equal(manager.transportOf(await pending), chosen);
+  assert.deepEqual(attempts, [
+    { transport: "p2p", addresses: [] },
+    { transport: "relay", addresses: [] },
+    { transport: "lan", addresses: [address] }
+  ]);
+  assert.deepEqual(published, [chosen]);
+  assert.equal(relay.closed, reachable);
+});
+test("an active relay stream retries P2P even when a LAN probe returns after its deadline", { timeout: 12_000 }, async t => {
+  const [relay, remote] = await sessions(t);
+  const [lateLan] = await sessions(t), [direct] = await sessions(t);
+  const now = Date.now();
+  const clock = t.mock.method(Date, "now", () => now);
+  let linkRestored = false;
+  const attempts: string[] = [];
+  const manager = new PeerConnections(async (_peer, transport, signal) => {
+    attempts.push(transport);
+    if (transport === "relay") return relay;
+    if (!linkRestored) throw new Error("Direct path unavailable");
+    if (transport === "p2p") return direct;
+    await once(signal, "abort");
+    return lateLan;
+  });
+  t.after(() => manager.stop());
+  const peer: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: ["http://127.0.0.1"] };
+  assert.equal(await manager.get(peer), relay);
+
+  const request = once(remote, "request");
+  const active = relay.open({ service: "test", method: "GET", path: "/download", headers: {} });
+  active.on("error", () => {});
+  const [response] = await request;
+  linkRestored = true;
+  clock.mock.mockImplementation(() => now + 30_000);
+  const promoted = new Promise<void>(resolve => manager.on("status", status => {
+    if (status.transport === "p2p") resolve();
+  }));
+  await response.reply({ status: 200, headers: {} });
+  assert.equal((await active.response).status, 200);
+  await promoted;
+  assert.deepEqual(attempts, ["lan", "p2p", "relay", "lan", "p2p"]);
+  assert.equal(lateLan.closed, true);
+  assert.equal(await manager.get(peer), direct);
+  assert.equal(relay.closed, false);
+  assert.equal(relay.streams.size, 1);
 });
 test("read-only runtime rejects selection and proxy access", async t => {
   const { folder } = identities(t);

@@ -132,6 +132,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.148 - 2026-12-04
+
+- Host connections try the local network and then WebRTC P2P before starting relay. A LAN address discovered during relay setup is checked before the connection is released to callers.
+- Reselecting a relayed device can retry direct connectivity while in-flight requests finish. Account hosts can use a reverse LAN connection when they discover each other during the handshake.
+- Legacy connections migrate automatically to account devices. Old and new device IDs resolve through the same trusted record, and the original connection owner retries transient migration failures.
+
 ## 0.15.143 - 2026-12-03
 
 - Primary Agent settings support DSH sessions and local DSBots. Role-panel messages, voice transcripts, and automation addressed to the primary Agent follow the selected destination. DSH adapter 0.1.23 adds the picker, Persona Manager 0.1.97 supports search by Bot name or ID, and scheduling plugin 0.1.10 carries the original occurrence time.

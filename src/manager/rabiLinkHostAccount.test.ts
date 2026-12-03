@@ -20,6 +20,7 @@ import { validateInternalManagerHop } from "../shared/internalManagerHop.js";
 import { ACCOUNT_OFFER_PATH, RabiLinkAccountTunnel } from "./rabiLinkAccountTunnel.js";
 import { discoverRabiPeers } from "../rabiPeerDiscovery.js";
 import { proxyTunnelUpgrade } from "../peerTunnel/http.js";
+import { PeerTunnelRuntime } from "../peerTunnel/runtime.js";
 
 const pairingHash = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -59,6 +60,11 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
     let url = "";
     let loseResponse: "login" | "confirm" | undefined;
     let suspendRecovery = false;
+    let migrationTemporarilyUnavailable = false;
+    let migrationRequests = 0;
+    let rejectDirectOffers = false;
+    let rejectReverseOffers = false;
+    const peerOffers: string[] = [];
     const observedLogins: string[] = [];
     const config = () => ({ relay: legacy, deviceName: name, deviceGuid });
     const unusedHttp = { readJson: async () => { throw new Error("The restored fixture uses only the startup recovery entry."); }, json: () => {} };
@@ -66,6 +72,13 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
       request: async (input, init) => {
         const action = new URL(String(input)).pathname.split("/").at(-1);
         if (action === "recover" && suspendRecovery) throw new Error("Fixture connection is offline");
+        if (action === "migrate") {
+          migrationRequests++;
+          if (migrationTemporarilyUnavailable) {
+            migrationTemporarilyUnavailable = false;
+            return new Response(null, { status: 503 });
+          }
+        }
         if (action === "login") observedLogins.push(JSON.parse(String(init?.body)).requestId);
         const response = await fetch(input, init);
         if (loseResponse && action === loseResponse) {
@@ -102,7 +115,10 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
         try {
           const chunks: Buffer[] = [];
           for await (const chunk of request) chunks.push(chunk);
-          const result = await tunnel.receive(request, JSON.parse(Buffer.concat(chunks).toString()));
+          const offer = JSON.parse(Buffer.concat(chunks).toString());
+          peerOffers.push(offer.kind);
+          if ((rejectDirectOffers && offer.kind === "p2p") || (rejectReverseOffers && offer.kind === "reverse-lan")) { response.writeHead(503).end(); return; }
+          const result = await tunnel.receive(request, offer);
           response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(result));
         } catch { response.writeHead(403).end(); }
       } else if (request.url === "/fixture/live") {
@@ -145,9 +161,11 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
         accountTunnel: Boolean(account.relay()), peerUrls: account.relay() && advertiseLan ? [url] : [],
         rabiPcVersion: token ? "0.15.30" : "0.16.0" });
     }
-    stop.push(async () => { await tunnel.stop(); await runtime.stop(); sockets.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
+    stop.push(async () => { account.stop(); await tunnel.stop(); await runtime.stop(); sockets.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
     const sign = (action: string, credentials?: { username: string; password: string }) => send(url, "/api/rabilink/host-account", { action, ...credentials });
-    return { account, sign, url, file, start, calls: () => calls, legacy, tunnel, observedLogins,
+    return { account, sign, url, file, start, calls: () => calls, legacy, tunnel, observedLogins, deviceGuid,
+      rejectDirectOffers() { rejectDirectOffers = true; }, rejectReverseOffers() { rejectReverseOffers = true; }, peerOffers,
+      failNextMigration() { migrationTemporarilyUnavailable = true; }, migrationRequests: () => migrationRequests,
       dropNext(action: "login" | "confirm") { loseResponse = action; suspendRecovery = true; }, resume() { suspendRecovery = false; },
       restoredAccount: () => new RabiLinkHostAccount({ file, config, changed: async () => {}, ...unusedHttp }) };
   }
@@ -221,7 +239,8 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
   const created = await send(relay, "/manage/api/apps", { name: "Existing integration" }, { cookie });
   const { app } = await created.json();
   assert.ok(app.token);
-  const legacy = await host("pc-legacy", "pc-legacy", app.token, randomUUID(), true);
+  const legacyGuid = randomUUID();
+  const legacy = await host("pc-legacy", "pc-legacy", app.token, legacyGuid, true, false);
   await legacy.start();
   const firstRelay = first.account.relay()!;
   const waitForDirectory = async () => {
@@ -247,7 +266,22 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
   const currentMeta = await fetchAccountHost(firstRelay, "pc-b", "manager", "/meta", {}, () => {});
   assert.deepEqual(await currentMeta.json(), { name: "pc-b", source: "pc-a", calls: 1 });
   const native = first.tunnel.runtime()!;
-  const live = await native.fetch("pc-b", "manager", "/fixture/live");
+  const runtimeForAccount = (name: string, owner: Awaited<ReturnType<typeof host>>) => {
+    const account = owner.account.relay()!;
+    const runtime = new PeerTunnelRuntime({
+      deviceId: account.deviceId, generation: randomUUID(), dataDir: path.join(root, name),
+      relay: () => account, accountRelay: () => account, accountTunnel: () => owner.tunnel.runtime(),
+      discover: () => discoverRabiPeers({ ...account, deviceGuid: owner.deviceGuid }), signal: async () => { throw new Error("Use the account tunnel"); },
+      services: () => ({}), onStatus: () => {}, allowApplicationConnection: () => false
+    });
+    stop.push(() => runtime.stop());
+    return runtime;
+  };
+  const savedSelection = runtimeForAccount("saved-selection", first);
+  await savedSelection.select(legacyId);
+  assert.equal((await savedSelection.directory()).selectedDeviceId, legacyId);
+  const { response: live, transport: liveTransport } = await native.fetchWithTransport("pc-b", "manager", "/fixture/live");
+  assert.equal(liveTransport, "lan");
   assert.equal(live.status, 200);
   const reader = live.body!.getReader();
   const firstFrame = await reader.read();
@@ -258,15 +292,36 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
   assert.equal((await native.directory()).peers.find(peer => peer.deviceId === "pc-b")?.transport, "lan");
   const p2pOnly = await host("pc-without-lan", "pc-without-lan", "", randomUUID(), false, false);
   assert.equal((await p2pOnly.sign("login", alpha)).status, 200);
-  let p2pPeer;
-  for (let attempt = 0; attempt < 25 && !p2pPeer; attempt++) {
-    p2pPeer = (await native.directory(true)).peers.find(peer => peer.deviceId === "pc-without-lan" && peer.online);
-    if (!p2pPeer) await new Promise(resolve => setTimeout(resolve, 40));
-  }
-  assert.ok(p2pPeer);
-  const remoteP2P = await native.fetch("pc-without-lan", "manager", "/meta");
+  const waitForNativePeer = async (deviceId: string) => {
+    for (let attempt = 0; attempt < 25; attempt++) {
+      if ((await native.directory(true)).peers.some(peer => peer.deviceId === deviceId && peer.online)) return;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    assert.fail(`Peer ${deviceId} did not come online`);
+  };
+  const reverseOnly = await host("pc-reverse-lan", "pc-reverse-lan", "", randomUUID(), false, false);
+  assert.equal((await reverseOnly.sign("login", alpha)).status, 200);
+  await waitForNativePeer("pc-reverse-lan");
+  const { response: reversed, transport: reverseTransport } = await native.fetchWithTransport("pc-reverse-lan", "manager", "/meta");
+  assert.equal(reverseTransport, "lan");
+  assert.deepEqual(await reversed.json(), { name: "pc-reverse-lan", source: "pc-a", calls: 1 });
+  assert.deepEqual(reverseOnly.peerOffers, ["bootstrap-application", "reverse-lan"]);
+  p2pOnly.rejectReverseOffers();
+  await waitForNativePeer("pc-without-lan");
+  const { response: remoteP2P, transport: remoteTransport } = await native.fetchWithTransport("pc-without-lan", "manager", "/meta");
+  assert.equal(remoteTransport, "p2p");
   assert.equal((await remoteP2P.json()).name, "pc-without-lan");
   assert.equal((await native.directory()).peers.find(peer => peer.deviceId === "pc-without-lan")?.transport, "p2p");
+  assert.deepEqual(p2pOnly.peerOffers, ["bootstrap-application", "reverse-lan", "p2p"]);
+  const relayFallback = await host("pc-without-direct", "pc-without-direct", "", randomUUID(), false, false);
+  relayFallback.rejectDirectOffers();
+  relayFallback.rejectReverseOffers();
+  assert.equal((await relayFallback.sign("login", alpha)).status, 200);
+  await waitForNativePeer("pc-without-direct");
+  const { response: relayed, transport: fallbackTransport } = await native.fetchWithTransport("pc-without-direct", "manager", "/meta");
+  assert.equal(fallbackTransport, "relay");
+  assert.equal((await relayed.json()).name, "pc-without-direct");
+  assert.deepEqual(relayFallback.peerOffers, ["bootstrap-application", "reverse-lan", "p2p", "relay"]);
   const socket = new WebSocket(first.url.replace("http:", "ws:") + "/fixture/connect");
   await once(socket, "open");
   socket.send("live echo");
@@ -277,23 +332,50 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
   assert.equal(isolated.status, 404);
   const impersonatedSignal = await send(relay, "/api/rabilink/peer/account-signal", { targetDeviceId: "pc-a", offer: { kind: "relay", source: "pc-c", room: randomUUID() } }, { "x-rabilink-token": firstRelay.token });
   assert.equal(impersonatedSignal.status, 403);
+  const impersonatedReverse = await send(relay, "/api/rabilink/peer/account-signal", { targetDeviceId: "pc-b", offer: {
+    kind: "reverse-lan", source: "pc-c", invitationId: randomUUID()
+  } }, { "x-rabilink-token": firstRelay.token });
+  assert.equal(impersonatedReverse.status, 403);
   const consoleState = await send(relay, "/manage/api/state?integration=1", undefined, { cookie });
   assert.deepEqual((await consoleState.json()).apps.map((item: { id: string }) => item.id), [app.id]);
   await legacy.account.tryMigrate();
   assert.equal(legacy.account.status().account, null);
+  assert.equal(legacy.migrationRequests(), 0);
   assert.equal((await legacy.sign("login", beta)).status, 409);
 
   const pairingTicket = `rpt_${randomBytes(32).toString("base64url")}`;
-  const ticket = await send(relay, `/manage/api/apps/${app.id}/pc-pairing-tickets`, { id: randomUUID(), ticketHash: pairingHash(pairingTicket) }, { cookie, origin: relay, "x-rabilink-pairing-write": "1" });
+  const existingDevice = { deviceId: "pc-legacy", deviceGuid: legacyGuid };
+  const ticket = await send(relay, `/manage/api/apps/${app.id}/pc-pairing-tickets`, {
+    id: randomUUID(), ticketHash: pairingHash(pairingTicket), existingDevice
+  }, { cookie, origin: relay, "x-rabilink-pairing-write": "1" });
   assert.equal(ticket.status, 200);
-  const pairedGuid = randomUUID(), pairedToken = `rbw_${randomBytes(32).toString("base64url")}`;
-  const paired = await send(relay, "/api/rabilink/pc-pairings", { id: randomUUID(), deviceId: "pc-paired", deviceGuid: pairedGuid, deviceName: "Paired PC",
+  assert.deepEqual((await ticket.json()).data.existingDevice, existingDevice);
+  const pairedToken = `rbw_${randomBytes(32).toString("base64url")}`;
+  const paired = await send(relay, "/api/rabilink/pc-pairings", { id: randomUUID(), ...existingDevice, deviceName: "pc-legacy",
     proofHash: pairingHash(randomUUID()), credentialHash: pairingHash(pairedToken) }, { authorization: `Bearer ${pairingTicket}` });
   assert.equal(paired.status, 200);
-  const pairedHost = await host("pc-paired", "pc-paired", pairedToken, pairedGuid);
-  await pairedHost.account.tryMigrate();
-  assert.equal(pairedHost.account.status().account?.username, alpha.username);
-  const replay = await send(relay, "/api/rabilink/host-account/migrate", { deviceId: "pc-paired", deviceGuid: randomUUID(), deviceName: "Wrong identity" }, { "x-rabilink-token": pairedToken });
+  legacy.legacy.token = pairedToken;
+  legacy.failNextMigration();
+  await legacy.account.tryMigrate();
+  assert.equal(legacy.account.status().account, null);
+  assert.equal(legacy.migrationRequests(), 1);
+  for (let attempt = 0; attempt < 60; attempt++) {
+    if ((await native.directory(true)).peers.some(peer => peer.deviceId === "pc-legacy" && peer.online)) break;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(legacy.migrationRequests(), 2);
+  assert.equal(legacy.account.status().account?.username, alpha.username);
+  assert.equal(legacy.account.relay()?.deviceId, "pc-legacy");
+  const migrated = await native.fetchWithTransport("pc-legacy", "manager", "/meta");
+  assert.equal(migrated.transport, "lan");
+  assert.equal((await migrated.response.json()).name, "pc-legacy");
+  assert.equal((await savedSelection.directory(true)).selectedDeviceId, "pc-legacy");
+  const originalSelection = await savedSelection.fetchWithTransport(legacyId, "manager", "/meta");
+  assert.equal(originalSelection.transport, "lan");
+  assert.equal((await originalSelection.response.json()).name, "pc-legacy");
+  const differentAccount = runtimeForAccount("different-account", stranger);
+  await assert.rejects(differentAccount.fetch(legacyId, "manager", "/meta"), /peer_not_discovered/);
+  const replay = await send(relay, "/api/rabilink/host-account/migrate", { deviceId: "pc-legacy", deviceGuid: randomUUID(), deviceName: "Wrong identity" }, { "x-rabilink-token": pairedToken });
   assert.equal(replay.status, 403);
 
   const closed = once(socket, "close");

@@ -4,6 +4,7 @@ import { rabiPcVersionFromCapabilities } from "./shared/rabiPcVersionContract.js
 export type DiscoveredRabiPeer = {
   id: string; guid?: string; name: string; deviceKind: string; online: boolean; capabilities: string[]; peerUrls: string[];
   rabiPcVersion?: string | null;
+  legacyIds?: string[];
 };
 export function peerDeviceKind(value: unknown): string {
   const kind = typeof value === "string" ? value.trim().toLowerCase() : "";
@@ -35,6 +36,7 @@ export async function discoverRabiPeers(relay: { url: string; token: string; dev
   if (!response.ok || !Array.isArray(body.peers)) throw new Error("RabiLink device discovery failed.");
   return body.peers.map(peer => {
     const deviceKind = peerDeviceKind(peer.deviceKind);
-    return { ...peer, deviceKind, rabiPcVersion: deviceKind === "pc" ? rabiPcVersionFromCapabilities(peer.capabilities) : null };
+    const legacyIds = Array.isArray(peer.legacyIds) ? peer.legacyIds.filter(id => typeof id === "string" && /^legacy-[a-f0-9]{32}$/.test(id)) : undefined;
+    return { ...peer, legacyIds, deviceKind, rabiPcVersion: deviceKind === "pc" ? rabiPcVersionFromCapabilities(peer.capabilities) : null };
   });
 }

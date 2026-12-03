@@ -2,11 +2,13 @@
 
 English | [简体中文](rabilink-pc-pairing.md)
 
-Open RabiRoute for each PC and select **Sign in to your Rabi account** at the bottom of the left sidebar. If prompted, enter the same server address and select **Save and continue**. To create an account, choose **Register** from the sign-in dialog. Registration signs in the current host. Online hosts signed in to the same account appear under **My devices**. Older computers owned by the account remain reachable through the existing relay. A device-bound pairing credential can migrate automatically. Sign in once to confirm the account when the old setup uses a shared application token.
+Open RabiRoute for each PC and select **Sign in to your Rabi account** at the bottom of the left sidebar. If prompted, enter the same server address and select **Save and continue**. To create an account, choose **Register** from the sign-in dialog. Registration signs in the current host. Online hosts signed in to the same account appear under **My devices**. Older computers owned by the account remain reachable through the existing relay. A device-bound pairing credential can migrate automatically. For a PC using a shared application token, the account owner can confirm the device using the upgrade prompt below.
 
 The host saves its device credential so you stay signed in across page refreshes and restarts. When using an authorized LAN WebGUI, sign in from the current page to connect the host serving that page. Select your avatar at the bottom left and choose **Personal profile** to edit your display name and avatar. Your sign-in username is unique and appears as read-only text. Display names can be shared by multiple accounts. Leaving the display name blank shows the sign-in username in the sidebar. The Rabi server saves your display name and avatar so other computers signed in to the same account can load them. The profile indicates when a field requires a server or host update.
 
 During device credential rotation, the host first saves the operation ID and candidate credential locally. The server keeps the existing credential active until confirmation. The host can recover the same operation after a connection interruption or a lost response.
+
+For a PC that uses a shared application token, the account owner can select **复制升级提示词** (Copy upgrade prompt) next to that PC in the application's device list. The one-time code is bound to that specific PC. It retains its installation and identity, and Rabi automatically joins the account after saving the device credential. If a network or server error interrupts migration, the host keeps its existing connection and retries. Saved device addresses under the same account resolve to the same PC's new connection after the upgrade.
 
 The prompt below covers integrations and workflows that use application tokens.
 
@@ -34,10 +36,11 @@ Enrollment grants the existing application access contract: the computer can use
 
 The client requires Node.js 20+, an independent `rabiGuid`, and `data/Config.json` under the instance state root. If no instance exists, the Agent installs and initializes its platform Host first. It must not copy another computer's identity or start a second Manager directly. Linux installation and lifecycle are documented in [Linux Host](linux-host_en.md).
 
-The copied prompt supplies two fixed download URLs, their SHA-256 values, and exact byte sizes at issuance:
+The copied prompt supplies fixed download URLs, their SHA-256 values, and exact byte sizes at issuance:
 
 - `/api/rabilink/pc-pairings/client/rabilink-pair-pc.mjs`
 - `/api/rabilink/pc-pairings/client/rabilink-pc-pairing.mjs`
+- `/api/rabilink/pc-pairings/client/lib/timeout-settings.mjs`, saved in the `lib/` subdirectory
 
 Download only same-origin HTTPS files from that Relay, reject cross-origin redirects, and verify the prompt's pinned hashes and sizes before execution. These hashes come from the authenticated console and provide content verification, not an independent software signature. The command contains no credential:
 
@@ -72,6 +75,8 @@ Installation, redemption, configuration persistence, device presence, and real a
 ## Developer contract and compatibility
 
 Console issuance: `POST /manage/api/apps/:appId/pc-pairing-tickets`. The browser creates a random code and submits only a stable UUID and hash. Issuance requires authenticated account ownership, JSON, `x-rabilink-pairing-write: 1`, and same-origin checks. Reuse the UUID and hash to recover the original issuance.
+
+A signed-in Rabi PC can issue an upgrade for an online legacy PC in the same account directory using `POST /api/rabilink/host-account/legacy-pc-upgrade`. The target generates and keeps the code locally. The caller submits only the directory `legacyId`, stable request UUID `id`, and `ticketHash`. The relay resolves the original device ID and GUID and binds the code to that PC.
 
 PC redemption: `POST /api/rabilink/pc-pairings`. Send the code only through `Authorization: Bearer`; the body contains device identity and locally generated credential hashes. The grant is bound to the issuing account and application; only an exact original-request retry succeeds. Private proof reads `POST /api/rabilink/pc-pairings/:id/receipt`. Query parameters cannot supply enrollment authority. Revoke with `DELETE /manage/api/apps/:appId/pc-credentials/:id`.
 

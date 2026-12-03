@@ -53,12 +53,34 @@ test('failed persistence cannot consume a ticket or report a granted credential'
   assert.equal(f.readStore().pcPairingTickets[0].requestId, undefined);
   assert.equal(f.service.begin(f.request, f.ticket).state, 'approved');
 });
+test('only an owner-issued upgrade code can pair the same existing PC identity', () => {
+  const f = fixture();
+  const existingDevice = { deviceId: f.request.deviceId, deviceGuid: f.request.deviceGuid };
+  const store = f.readStore();
+  store.workers.push({ appId: 'app-a', deviceKind: 'pc', id: existingDevice.deviceId, guid: existingDevice.deviceGuid });
+  f.writeStore(store);
+  const ordinaryTicket = 'rpt_' + randomBytes(32).toString('base64url');
+  f.service.issue('owner-a', 'app-a', { id: randomUUID(), ticketHash: pairingHash(ordinaryTicket) });
+  assert.throws(() => f.service.begin(f.request, ordinaryTicket), /ALREADY_EXISTS/);
+  const issue = { ...f.issuance, existingDevice };
+  assert.throws(() => f.service.issue('owner-b', 'app-a', issue), /APPLICATION_NOT_FOUND/);
+  assert.deepEqual(f.service.issue('owner-a', 'app-a', issue).existingDevice, existingDevice);
+  assert.throws(() => f.service.issue('owner-a', 'app-a', f.issuance), /IDEMPOTENCY_CONFLICT/);
+  assert.throws(() => f.service.begin({ ...f.request, deviceGuid: randomUUID() }, f.ticket), /TICKET_DEVICE_MISMATCH/);
+  assert.equal(f.service.begin(f.request, f.ticket).state, 'approved');
+  assert.equal(f.readStore().workers[0].guid, existingDevice.deviceGuid);
+  assert.equal(findPcCredential(f.readStore(), f.token).pcCredential.deviceGuid, existingDevice.deviceGuid);
+});
 test('the copied prompt contains the complete fixed download contract and no manual approval step', () => {
   const input = { relayUrl: 'https://relay.example.com', appId: 'app-a', appName: 'My computers', ticket: 'rpt_' + randomBytes(32).toString('base64url'), expiresAt: Date.now() + 60_000,
-    files: ['rabilink-pair-pc.mjs', 'rabilink-pc-pairing.mjs'].map(name => ({ name, sha256: 'a'.repeat(64), size: 100 })) };
+    files: ['rabilink-pair-pc.mjs', 'rabilink-pc-pairing.mjs', 'lib/timeout-settings.mjs'].map(name => ({ name, sha256: 'a'.repeat(64), size: 100 })) };
   const prompt = buildPcOnboardingPrompt(input);
   assert.ok(prompt.includes('--ticket-stdin') && prompt.includes('目标应用 ID: app-a') && prompt.includes(input.ticket));
   assert.ok(prompt.includes('成功兑换后立即失效') && prompt.includes('无需用户手填应用 token 或再次批准'));
+  const existingDevice = { deviceId: 'legacy-fixture', deviceGuid: randomUUID() };
+  const upgrade = buildPcOnboardingPrompt({ ...input, existingDevice });
+  assert.ok(upgrade.includes(existingDevice.deviceGuid) && upgrade.includes('自动接入应用所属的 Rabi 账号'));
   assert.throws(() => buildPcOnboardingPrompt({ ...input, relayUrl: 'http://public.example.com' }), /HTTPS/);
   assert.throws(() => buildPcOnboardingPrompt({ ...input, files: [] }), /校验信息/);
+  assert.throws(() => buildPcOnboardingPrompt({ ...input, files: input.files.slice(0, 2) }), /校验信息/);
 });

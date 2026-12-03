@@ -5287,12 +5287,13 @@ function handlePeerDiscovery(req, url, res, body) {
   const peers = (isHostAccountScope(auth.app)
     ? accountHostTargets(store, auth.app, worker => workerCanProcessMobileRequests(worker) || (includePhones && isRegisteredPhone(worker)))
       .filter(target => !(deviceId && target.worker.id === deviceId) && !(deviceGuid && target.worker.guid === deviceGuid))
-      .map(({ id, worker, app }) => {
+      .map(({ id, worker, app, legacyIds }) => {
         const peer = publicWorker(worker);
         if (isRegisteredPhone(worker)) return { ...peer, id, peerUrls: [] };
         const native = app.id === auth.app.id && peer.capabilities.includes('host-account-tunnel-v1');
         const capabilities = native ? peer.capabilities : peer.capabilities.filter(value => !['peer-rpc-v1', 'peer-tunnel-v1', 'host-account-tunnel-v1'].includes(value));
-        return { ...peer, id, peerUrls: native ? peer.peerUrls : [], capabilities: [...capabilities, 'host-account-http-v1'], legacy: app.id !== auth.app.id };
+        return { ...peer, id, peerUrls: native ? peer.peerUrls : [], capabilities: [...capabilities, 'host-account-http-v1'], legacy: app.id !== auth.app.id,
+          ...(legacyIds?.length ? { legacyIds } : {}) };
       })
     : store.workers
     .filter(worker => worker.appId === auth.app.id)
@@ -5313,7 +5314,7 @@ async function handleAccountPeerSignal(req, url, res) {
   if (!auth.ok || !auth.pcCredential || !isHostAccountScope(auth.app)) return sendRabiLinkAuthError(res, auth);
   const body = await readBody(req, { maxBytes: 131072, label: 'Account peer offer' });
   const offer = body?.offer;
-  if (!offer || offer.source !== auth.pcCredential.deviceId || !['bootstrap-application', 'p2p', 'relay'].includes(offer.kind)) {
+  if (!offer || offer.source !== auth.pcCredential.deviceId || !['bootstrap-application', 'p2p', 'relay', 'reverse-lan'].includes(offer.kind)) {
     return sendJson(res, 403, { code: 'ACCOUNT_PEER_SOURCE_MISMATCH' });
   }
   const target = accountHostTargets(readAppStore(), auth.app, workerCanProcessMobileRequests).find(item => item.id === body.targetDeviceId && item.app.id === auth.app.id);

@@ -6,11 +6,13 @@ export const pairingFingerprint = request => pairingHash(JSON.stringify([request
 const uuidPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const hashPattern = /^[a-f0-9]{64}$/;
 const fail = (code, statusCode = 400) => { throw Object.assign(new Error(code), { code, statusCode }); };
+const deviceIdPattern = /^[\p{L}\p{N}_-]{1,128}$/u;
+const sameDevice = (left, right) => left?.deviceId === right?.deviceId && left?.deviceGuid === right?.deviceGuid;
 function requestIdentity(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) fail('PAIRING_INVALID_REQUEST');
   const { id, deviceId, deviceGuid, deviceName, proofHash, credentialHash } = input;
   if (!uuidPattern.test(id || '') || !uuidPattern.test(deviceGuid || '')
-      || typeof deviceId !== 'string' || !/^[\p{L}\p{N}_-]{1,128}$/u.test(deviceId)
+      || typeof deviceId !== 'string' || !deviceIdPattern.test(deviceId)
       || typeof deviceName !== 'string' || !deviceName.trim() || deviceName.length > 80 || /[\x00-\x1f\x7f]/.test(deviceName)
       || !hashPattern.test(proofHash || '') || !hashPattern.test(credentialHash || '')) fail('PAIRING_INVALID_REQUEST');
   return { id, deviceId, deviceGuid, deviceName: deviceName.trim(), proofHash, credentialHash };
@@ -18,6 +20,10 @@ function requestIdentity(input) {
 
 /** One atomic application-store commit consumes the one-time ticket and grants the PC credential. */
 export function createPcPairingService({ readStore, writeStore, now = Date.now, onEvent = () => {} }) {
+  function existingPc(store, app, target) {
+    if (!store.workers.some(worker => worker.appId === app.id && worker.deviceKind === 'pc'
+      && worker.id === target.deviceId && worker.guid === target.deviceGuid)) fail('PAIRING_EXISTING_PC_NOT_FOUND', 404);
+  }
   function view(store, request) {
     const app = store.apps.find(item => item.id === request.appId && item.enabled !== false);
     const credential = app?.pcCredentials?.find(item => item.id === request.credentialId && item.enabled !== false);
@@ -30,21 +36,31 @@ export function createPcPairingService({ readStore, writeStore, now = Date.now, 
       if (!uuidPattern.test(input?.id || '') || !hashPattern.test(input?.ticketHash || '')) fail('PAIRING_INVALID_REQUEST');
       const store = readStore(), app = store.apps.find(item => item.id === appId && item.ownerAccountId === accountId && item.enabled !== false);
       if (!app) fail('PAIRING_APPLICATION_NOT_FOUND', 404);
+      let existingDevice;
+      if (input.existingDevice !== undefined) {
+        if (app.kind === 'host-account-v1') fail('PAIRING_INVALID_REQUEST');
+        const target = input.existingDevice;
+        if (!target || typeof target.deviceId !== 'string' || !deviceIdPattern.test(target.deviceId)
+          || typeof target.deviceGuid !== 'string' || !uuidPattern.test(target.deviceGuid)) fail('PAIRING_INVALID_REQUEST');
+        existingDevice = { deviceId: target.deviceId, deviceGuid: target.deviceGuid };
+      }
       store.pcPairingTickets ||= [];
       const previous = store.pcPairingTickets.find(item => item.id === input.id);
       if (previous) {
-        if (previous.appId !== appId || previous.ownerAccountId !== accountId || previous.ticketHash !== input.ticketHash) fail('PAIRING_IDEMPOTENCY_CONFLICT', 409);
-        return { id: previous.id, appId, expiresAt: previous.expiresAt, consumed: Boolean(previous.requestId) };
+        if (previous.appId !== appId || previous.ownerAccountId !== accountId || previous.ticketHash !== input.ticketHash
+          || !sameDevice(previous.existingDevice, existingDevice)) fail('PAIRING_IDEMPOTENCY_CONFLICT', 409);
+        return { id: previous.id, appId, expiresAt: previous.expiresAt, consumed: Boolean(previous.requestId), existingDevice };
       }
+      if (existingDevice) existingPc(store, app, existingDevice);
       if (store.pcPairingTickets.some(item => item.ticketHash === input.ticketHash)) fail('PAIRING_IDEMPOTENCY_CONFLICT', 409);
       store.pcPairingTickets = store.pcPairingTickets.filter(item => item.expiresAt + 86_400_000 > now());
       if (store.pcPairingTickets.length >= PAIRING_LIMITS.requests
           || store.pcPairingTickets.filter(item => item.appId === appId && !item.requestId && item.expiresAt > now()).length >= 10) fail('PAIRING_CAPACITY', 429);
-      const ticket = { id: input.id, appId, ownerAccountId: accountId, ticketHash: input.ticketHash,
+      const ticket = { id: input.id, appId, ownerAccountId: accountId, ticketHash: input.ticketHash, existingDevice,
         appTokenHash: pairingHash(app.token), expiresAt: now() + PAIRING_LIMITS.lifetimeMs };
       store.pcPairingTickets.push(ticket); writeStore(store);
       onEvent('pc_pairing_ticket_issued', { ticketId: ticket.id, appId });
-      return { id: ticket.id, appId, expiresAt: ticket.expiresAt, consumed: false };
+      return { id: ticket.id, appId, expiresAt: ticket.expiresAt, consumed: false, existingDevice };
     },
     begin(input, ticketValue) {
       const identity = requestIdentity(input);
@@ -61,12 +77,18 @@ export function createPcPairingService({ readStore, writeStore, now = Date.now, 
       if (ticket.expiresAt <= now()) fail('PAIRING_TICKET_EXPIRED', 410);
       const app = store.apps.find(item => item.id === ticket.appId && item.ownerAccountId === ticket.ownerAccountId && item.enabled !== false);
       if (!app || ticket.appTokenHash !== pairingHash(app.token)) fail('PAIRING_TICKET_INVALID', 401);
+      if (ticket.existingDevice) {
+        if (!sameDevice(ticket.existingDevice, identity)) fail('PAIRING_TICKET_DEVICE_MISMATCH', 403);
+        existingPc(store, app, ticket.existingDevice);
+      }
       app.pcCredentials ||= [];
       if (app.pcCredentials.length >= PAIRING_LIMITS.credentialsPerApp) fail('PAIRING_CREDENTIAL_CAPACITY', 409);
       const identitiesMatch = item => item.deviceId === identity.deviceId || item.deviceGuid === identity.deviceGuid;
       const activeCredential = item => item.enabled !== false && item.appTokenHash === pairingHash(app.token);
       const previousRevoked = app.pcCredentials.some(item => identitiesMatch(item) && !activeCredential(item));
-      if ((!previousRevoked && store.workers.some(item => item.appId === app.id && (item.id === identity.deviceId || item.guid === identity.deviceGuid)))
+      const conflictingWorker = store.workers.some(item => item.appId === app.id && (item.id === identity.deviceId || item.guid === identity.deviceGuid)
+        && (!ticket.existingDevice || item.id !== identity.deviceId || item.guid !== identity.deviceGuid));
+      if ((!previousRevoked && conflictingWorker)
           || app.pcCredentials.some(item => identitiesMatch(item) && activeCredential(item))) fail('PAIRING_DEVICE_ALREADY_EXISTS', 409);
       const request = { ...identity, ticketHash, appId: app.id, ownerAccountId: ticket.ownerAccountId, credentialId: 'pc-' + identity.id };
       app.pcCredentials.push({ id: request.credentialId, deviceId: identity.deviceId, deviceGuid: identity.deviceGuid, deviceName: identity.deviceName,

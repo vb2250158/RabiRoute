@@ -9,7 +9,7 @@ import ts from "typescript";
 // @ts-expect-error No TypeScript declarations for the build tool.
 import { compileAutomaticCode } from "../../scripts/lib/automatic-code-compiler.mjs";
 
-test("instrumented RTC observes open timeout during slow signaling and joins producer", (t) => {
+test("instrumented RTC gives slow signaling a separate channel-open deadline", (t) => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rtc-automatic-regression-"));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
 
@@ -28,41 +28,59 @@ test("instrumented RTC observes open timeout during slow signaling and joins pro
   fs.writeFileSync(path.join(directory, "timeout.mjs"), "export const getTimeoutMs = () => 40;");
   fs.writeFileSync(path.join(directory, "channel-fake.mjs"), "export const rtcChannel = () => ({});");
   fs.writeFileSync(path.join(directory, "rtc-fake.mjs"), `
-    const event = () => ({ subscribe: () => ({ unSubscribe() {} }) });
+    const event = () => {
+      let subscriber;
+      return {
+        subscribe(callback) { subscriber = callback; return { unSubscribe() { subscriber = undefined; } }; },
+        emit(...args) { subscriber?.(...args); }
+      };
+    };
     export class RTCPeerConnection {
       connectionStateChange = event();
       localDescription = { sdp: "v=0\\r\\nm=application 1\\r\\n" };
       createDataChannel() {
-        return { label: "rabi.tunnel.v1", ordered: true, readyState: "connecting", stateChange: event() };
+        return this.channel = { label: "rabi.tunnel.v1", ordered: true, readyState: "connecting", stateChange: event() };
       }
       async createOffer() { return {}; }
       async setLocalDescription() {}
-      async setRemoteDescription() {}
+      async setRemoteDescription(answer) {
+        if (answer.sdp.includes("a=fixture-open")) {
+          this.channel.readyState = "open";
+          this.channel.stateChange.emit("open");
+        }
+      }
       async close() {}
     }
   `);
   fs.writeFileSync(path.join(directory, "run.mjs"), `
     import { TunnelRtc } from "./rtc.mjs";
     const rtc = new TunnelRtc([]);
-    const start = Date.now();
-    let producerFinished = false;
-    const slowOffer = () => new Promise(resolve => setTimeout(() => {
-      producerFinished = true;
-      resolve({ sdp: "v=0\\r\\nm=application 1\\r\\n" });
+    const assert = (await import("node:assert/strict")).default;
+    const answer = "v=0\\r\\nm=application 1\\r\\n";
+    const slowAnswer = () => new Promise(resolve => setTimeout(() => {
+      resolve({ sdp: answer + "a=fixture-open\\r\\n" });
     }, 250));
-    try {
-      await rtc.connect(slowOffer, new AbortController().signal);
-      throw new Error("unexpected success");
-    } catch (error) {
-      if (error.message !== "Tunnel channel open timed out.") throw error;
-    }
+    await rtc.connect(slowAnswer, AbortSignal.timeout(2000));
+    await assert.rejects(
+      rtc.connect(async () => ({ sdp: answer }), AbortSignal.timeout(2000)),
+      { message: "Tunnel channel open timed out." }
+    );
+    let producerFinished = false;
+    const controller = new AbortController();
+    const cancelled = rtc.connect(async () => {
+      controller.abort();
+      const result = await slowAnswer();
+      producerFinished = true;
+      return result;
+    }, controller.signal);
+    await assert.rejects(cancelled, { message: "Tunnel attempt cancelled." });
     await rtc.stop();
-    if (!producerFinished || Date.now() - start < 200) throw new Error("producer not joined");
-    console.log("timeout observed; producer joined");
+    assert.equal(producerFinished, true);
+    console.log("slow answer connected; unopened channel timed out");
   `);
   const child = spawnSync(process.execPath, [
     "--unhandled-rejections=strict", "--import", "tsx", path.join(directory, "run.mjs")
   ], { cwd: process.cwd(), encoding: "utf8", timeout: 20000 });
   assert.equal(child.status, 0, `${child.stdout}\n${child.stderr}`);
-  assert.match(child.stdout, /timeout observed; producer joined/);
+  assert.match(child.stdout, /slow answer connected; unopened channel timed out/);
 });
