@@ -435,47 +435,50 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
         </div>
       </div>
 
-      <div class="capability-filter" role="group" :aria-label="copy.modelLibrary">
-        <v-btn
-          v-for="item in capabilityItems"
-          :key="item.value"
-          :variant="!callsOpen && capability === item.value ? 'flat' : 'text'"
-          :color="!callsOpen && capability === item.value ? 'primary' : undefined"
-          :prepend-icon="item.icon"
-          :aria-pressed="!callsOpen && capability === item.value"
-          @click="selectCapability(item.value)"
-        >
-          {{ item.label }}
-        </v-btn>
-        <v-btn
-          :variant="callsOpen ? 'flat' : 'text'"
-          :color="callsOpen ? 'primary' : undefined"
-          :aria-pressed="callsOpen"
-          prepend-icon="mdi-history"
-          @click="selectCapability('calls')"
-        >
-          {{ t('调用记录') }}
-        </v-btn>
-        <v-text-field
-          v-if="!callsOpen"
-          v-model="search"
-          class="model-search"
-          density="compact"
-          variant="plain"
-          single-line
-          hide-details
-          clearable
-          prepend-inner-icon="mdi-magnify"
-          :placeholder="copy.search"
-          :aria-label="copy.search"
-        />
-        <v-btn v-if="!callsOpen" class="library-settings" icon="mdi-cog-outline" size="small" variant="text"
-          :title="settingsLabel" :aria-label="settingsLabel" @click="openSettings(true)" />
+      <div class="library-navigation" role="group" :aria-label="copy.modelLibrary">
+        <div class="capability-filter">
+          <v-btn
+            v-for="item in capabilityItems"
+            :key="item.value"
+            :variant="!callsOpen && capability === item.value ? 'flat' : 'text'"
+            :color="!callsOpen && capability === item.value ? 'primary' : undefined"
+            :prepend-icon="item.icon"
+            :aria-pressed="!callsOpen && capability === item.value"
+            @click="selectCapability(item.value)"
+          >
+            {{ item.label }}
+          </v-btn>
+        </div>
+        <div class="library-actions">
+          <v-btn
+            :variant="callsOpen ? 'flat' : 'text'"
+            :color="callsOpen ? 'primary' : undefined"
+            :aria-pressed="callsOpen"
+            prepend-icon="mdi-history"
+            @click="selectCapability('calls')"
+          >
+            {{ t('调用记录') }}
+          </v-btn>
+          <v-btn icon="mdi-cog-outline" size="small" variant="text"
+            :title="settingsLabel" :aria-label="settingsLabel" @click="openSettings(true)" />
+        </div>
       </div>
 
       <ModelCallHistory v-if="callsOpen" />
       <ApiModelServices v-else :kind="capability" :search="search ?? ''" :device-id="hasDeviceModels ? deviceId : ''">
         <template #toolbar>
+          <v-text-field
+            v-model="search"
+            class="model-search"
+            density="compact"
+            variant="outlined"
+            single-line
+            hide-details
+            clearable
+            prepend-inner-icon="mdi-magnify"
+            :placeholder="copy.search"
+            :aria-label="copy.search"
+          />
           <PeerServerSelect v-if="hasDeviceModels" class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
         </template>
         <template #default="{ apiRows, apiLoading, editApiModel }">
@@ -534,7 +537,7 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
   gap: 12px;
   color: var(--rr-text);
 }
-.library-device { flex: 1 1 15rem; max-width: 20rem; margin-inline-end: auto; }
+.library-device { flex: 1 1 15rem; max-width: 20rem; }
 
 .environment-bar, .job-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 12px; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); }
 .environment-bar > strong { color: var(--model-ink); }
@@ -554,16 +557,18 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
 .directory-form :deep(.v-input) { flex: 1 1 280px; min-width: 0; }
 .library-section { display: grid; min-width: 0; gap: 12px; }
 .settings-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
-.library-settings { flex: 0 0 auto; }
 .library-header h2 { margin: 0; color: var(--model-ink); font-size: 20px; }
-.model-search { flex: 1 1 200px; min-width: 120px; max-width: 390px; margin-inline-start: auto; padding-inline: 6px; }
-.model-search :deep(.v-field) { --v-field-padding-top: 0px; --v-field-padding-bottom: 0px; }
-.capability-filter { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 5px; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-input); }
+.model-search { flex: 1 1 200px; min-width: 120px; max-width: 390px; margin-inline-end: auto; }
+.library-navigation { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-input); }
+.capability-filter { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; overflow-x: auto; }
+.library-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-inline-start: auto; }
 @media (max-width: 900px) {
+  .library-navigation { flex-wrap: wrap; }
+  .library-navigation > .capability-filter { flex-basis: 100%; }
   .capability-filter { flex-wrap: wrap; }
-  .model-search { flex: 1 1 160px; margin-inline-start: 0; }
 }
 @media (max-width: 640px) {
+  .model-search { flex-basis: 100%; max-width: none; }
   .model-management-page { padding: 16px; }
   .environment-actions { margin-left: 0; }
 }

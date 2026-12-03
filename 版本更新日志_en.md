@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Management io.rabiroute.manager.core 0.1.74 places model search below the category tabs and Call history immediately to the left of Settings.
+
 - Route Control io.rabiroute.manager.route-control 0.1.19 and Core Manager io.rabiroute.manager.core 0.1.73 add remote ADB debugging to Device Control. Upload and install APKs, verify the installed version, launch apps, and read per-app logs.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.40 batches Windows process identity checks and verifies the Desktop listener faster on a cold connection.
