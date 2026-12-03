@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Message Adapter Discovery 0.1.32 shows brand icons in the primary Agent picker's selected value and options. Android 0.3.91-dev (94) also shows the current primary Agent's brand icon on the persona settings home.
+
 - io.rabiroute.agent.dsh 0.1.22 simplifies primary session selection and inherits session model, reasoning, and mode settings by default. io.rabiroute.manager.persona 0.1.95 uses the configured connection for automation DSBot targets. io.rabiroute.manager.message-adapter-control 0.1.32 includes the searchable Primary Agent selector.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.36 launches the Desktop repair through the current Windows user's shell so the launch settings are preserved. The screenshot composer reads the original delivery receipt to show queue status and its reason.

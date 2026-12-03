@@ -5,6 +5,7 @@ import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.RippleDrawable
 import android.text.TextUtils
 import android.view.Gravity
@@ -55,6 +56,10 @@ internal class RabiPersonaHomeDialog(
         setPadding(dp(10), 0, dp(10), 0)
         background = ripple(RabiMobileUi.panel(activity, RabiMobileUi.accentSurface, RabiMobileUi.accentBorder, 10))
     }
+    private val agentBrand = ImageView(activity).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
     private val feedback = text("", 12f, RabiMobileUi.muted).apply {
         visibility = View.GONE
         accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
@@ -87,7 +92,7 @@ internal class RabiPersonaHomeDialog(
         agentRow = clickableLine("主控 Agent") { open(RabiPersonaPage.PRIMARY_AGENT) }.apply {
             minimumHeight = dp(54)
             setPadding(dp(15), dp(7), dp(12), dp(7))
-            addView(RabiMobileUi.icon(activity, R.drawable.ic_ui_tools, RabiMobileUi.secondary),
+            addView(agentBrand,
                 LinearLayout.LayoutParams(dp(19), dp(19)).apply { marginEnd = dp(9) })
             addView(text("主控 Agent", 13f, RabiMobileUi.text, bold = true))
             addView(agent, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8) })
@@ -134,6 +139,7 @@ internal class RabiPersonaHomeDialog(
             }, LinearLayout.LayoutParams(-1, 0, 1f))
         })
         dialog.setOnDismissListener { dismissed() }
+        showPrimaryAgent("", "")
     }
 
     fun show() {
@@ -148,9 +154,22 @@ internal class RabiPersonaHomeDialog(
 
     fun dismiss() = dialog.dismiss()
 
-    fun showPrimaryAgent(value: String) {
+    fun showPrimaryAgent(value: String, provider: String) {
         agent.text = value.ifBlank { "选择 Agent" }
         agentRow.contentDescription = "主控 Agent，${agent.text}"
+        val brand = when (provider) {
+            "codex-desktop", "codexDesktop", "codexApp" -> "codex"
+            "grok-bot" -> "grokBot"
+            "antigravityCli" -> "antigravity"
+            else -> provider
+        }
+        val logo = if (brand.matches(Regex("[A-Za-z][A-Za-z0-9]*"))) runCatching {
+            activity.assets.open("agent-brands/$brand").use { Drawable.createFromStream(it, null) }
+        }.getOrNull() else null
+        agentBrand.setImageDrawable(logo ?: RabiMobileUi.icon(activity, R.drawable.ic_ui_tools, RabiMobileUi.secondary).drawable)
+        agentBrand.background = logo?.let { RabiMobileUi.panel(activity, Color.WHITE, Color.TRANSPARENT, 5) }
+        val padding = if (logo == null) 0 else dp(2)
+        agentBrand.setPadding(padding, padding, padding, padding)
     }
 
     fun setAvatarBusy(busy: Boolean) {

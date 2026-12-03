@@ -1636,9 +1636,10 @@ class MainActivity : Activity() {
             val wireId = route.rawJson.optString("wireRouteId").ifBlank { route.id }
             val linked = (0 until routes.length()).mapNotNull { routes.optJSONObject(it) }
             val primary = linked.firstOrNull { it.optString("id") == wireId } ?: linked.singleOrNull()
-            primary?.optJSONObject("primaryAgent")?.optString("label").orEmpty()
-        }, { label ->
-            if (!isDestroyed && personaHome === home) home.showPrimaryAgent(label)
+            val agent = primary?.optJSONObject("primaryAgent")
+            agent?.optString("label").orEmpty() to agent?.optString("type").orEmpty()
+        }, { (label, provider) ->
+            if (!isDestroyed && personaHome === home) home.showPrimaryAgent(label, provider)
         }, error = { /* The shortcut still opens the role settings if its summary cannot load. */ })
     }
 

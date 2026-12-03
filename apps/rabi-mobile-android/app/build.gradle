@@ -52,8 +52,8 @@ android {
         testInstrumentationRunner project.findProperty("mobileTestRunner") ?: "com.rabi.link.test.DirectVideoInstrumentation"
         // The thin-phone package must always be an installable upgrade over
         // the prior diagnostic build.  Keep the normal build metadata intact.
-        versionCode mobileSlim ? 93 : 14
-        versionName mobileSlim ? "0.3.90-dev" : "0.3.11"
+        versionCode mobileSlim ? 94 : 15
+        versionName mobileSlim ? "0.3.91-dev" : "0.3.12"
         buildConfigField "boolean", "MOBILE_SLIM", mobileSlim ? "true" : "false"
         buildConfigField "boolean", "ROKID_VIDEO", (!mobileSlim || rokidVideo) ? "true" : "false"
         buildConfigField "String", "BUILD_TIME", "\"${new Date().format("yyyy-MM-dd HH:mm:ss Z")}\""
@@ -91,6 +91,7 @@ android {
             jniLibs.srcDir("$rootDir/out/live-recorder/jniLibs")
             assets.srcDir("$rootDir/out/live-recorder/assets")
             assets.srcDir("$buildDir/generated/mobileAssistantSdk")
+            assets.srcDir("$buildDir/generated/mobileAgentBrands")
             java.srcDir("$rootDir/../../packages/android-sdk/rabiroute-sdk/src/main/java")
             java.srcDir("$rootDir/shared/src/main/java")
             if (!mobileSlim && rokidAiSdkAssetsDir.exists()) {
@@ -131,7 +132,23 @@ tasks.register("copyMobileAssistantSdk", Sync) {
     from(rootProject.file("../../packages/assistant-runtime/src")) { include("*.js") }
     into("$buildDir/generated/mobileAssistantSdk/mobile-assistant/sdk")
 }
-tasks.named("preBuild").configure { dependsOn("prepareLiveRecorderRuntime", "generateMobileTheme", "copyMobileAssistantSdk") }
+tasks.register("copyMobileAgentBrands", Sync) {
+    into("$buildDir/generated/mobileAgentBrands/agent-brands")
+    [
+        codex: "codex/web/assets/codex.png",
+        dsh: "dsh/web/assets/dsh.png",
+        grokBot: "grok-bot/web/assets/grok.jpg",
+        workbuddy: "workbuddy/web/assets/workbuddy.png",
+        antigravity: "antigravity/web/assets/antigravity.png",
+    ].each { provider, source ->
+        from(rootProject.file("../../src/plugins/io.rabiroute.agent.${source}")) {
+            rename { provider }
+        }
+    }
+}
+tasks.named("preBuild").configure {
+    dependsOn("prepareLiveRecorderRuntime", "generateMobileTheme", "copyMobileAssistantSdk", "copyMobileAgentBrands")
+}
 apply from: 'mobile-wake.gradle'
 
 tasks.withType(JavaCompile).configureEach {
