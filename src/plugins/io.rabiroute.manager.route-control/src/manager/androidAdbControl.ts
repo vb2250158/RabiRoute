@@ -8,7 +8,8 @@ import type { ApiOperationResult } from "@rabiroute/host-api/manager/apiOperatio
 const run = promisify(execFile);
 const headers = { "cache-control": "no-store" };
 const apkMaxBytes = 512 * 1024 * 1024;
-const chunkMaxBytes = 192 * 1024;
+// Relay also encodes the JSON body when it forwards the chunk to the PC worker.
+export const adbChunkMaxBytes = 128 * 1024;
 const receiptLifetime = 30 * 60_000;
 const packageName = /^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$/;
 const operation = "adb";
@@ -65,7 +66,7 @@ export class AndroidAdbControl {
     try {
       switch (action) {
         case "adb.status":
-          return ok({ state: await this.online(signal) ? "online" : "offline", maxApkBytes: apkMaxBytes, chunkBytes: chunkMaxBytes });
+          return ok({ state: await this.online(signal) ? "online" : "offline", maxApkBytes: apkMaxBytes, chunkBytes: adbChunkMaxBytes });
         case "adb.apps.list":
           return ok({ state: "ready", apps: await this.apps(["-3"], signal) });
         case "adb.apps.open":
@@ -185,7 +186,7 @@ export class AndroidAdbControl {
     const base64 = String(body.data);
     const data = Buffer.from(base64, "base64");
     const offset = Number(body.offset);
-    if (!data.length || data.length > chunkMaxBytes || data.toString("base64") !== base64 ||
+    if (!data.length || data.length > adbChunkMaxBytes || data.toString("base64") !== base64 ||
       offset > row.received || offset + data.length > row.size) return conflict();
     const file = await open(join(row.directory!, "install.apk"), row.received ? "r+" : "w+");
     try {

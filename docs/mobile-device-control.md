@@ -218,7 +218,7 @@ Android 15 起，系统确认手柄绑定到某块独立屏后，设备目录才
 
 在桥接主机的运行数据目录创建 `data/android-adb-bridges.json`。JSON 数组中每项填写唯一 `id`、显示 `name`、已授权设备的 ADB `serial` 及 `adb` 可执行文件绝对路径。填写 Android SDK Build Tools 的 `aapt` 绝对路径后可安装单个 APK。采用新的配置时重新加载路由配置插件。
 
-Agent 从设备目录保留原 `target`，调用 `adb.install.begin`、`adb.install.chunk` 和 `adb.install.commit`。单包上限 512 MiB，分片使用 Base64，原始字节最多 192 KiB。用同一个 `requestId` 查询 `adb.install.status` 后继续上传或读取安装结果。上传未提交时可以调用 `adb.install.cancel`。安装回执保留 30 分钟。
+Agent 从设备目录保留原 `target`，调用 `adb.install.begin`、`adb.install.chunk` 和 `adb.install.commit`。桥接端的单包上限为 512 MiB。通过 `adb.status` 读取分片大小，默认每片最多 128 KiB 原始字节。通过 Relay API 发起时，在请求的 JSON 正文中提交 Base64 分片。用同一个 `requestId` 查询 `adb.install.status` 后继续上传或读取安装结果。上传未提交时可以调用 `adb.install.cancel`。安装回执保留 30 分钟。
 
 手机的屏幕、定位和文件通道分别注册。客户端在事件订阅中使用 `phoneChannels=declared`。Relay 确认会话有效后，用响应头 `x-rabilink-phone-channels: declared` 确认支持声明模式，并公布相应能力。只支持看屏幕和定位的设备可以只声明这两项。已有 Android 客户端继续使用原文件会话合同。
 

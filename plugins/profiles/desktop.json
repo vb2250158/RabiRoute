@@ -62,7 +62,7 @@
     {
       "id": "manager:route-control",
       "package": "io.rabiroute.manager.route-control",
-      "version": "0.1.19",
+      "version": "0.1.21",
       "enabled": true,
       "config": {},
       "grants": []

@@ -3,6 +3,7 @@ import { hasAuthenticatedConnectionRequest } from "@rabiroute/host-api/manager/c
 import type { ApiOperationDefinition, ApiOperationInput, ApiOperationResult, ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { createRabiApiOwner } from "./rabiApi.js";
 import { screenWaitCondition } from "@rabiroute/host-api/shared/agentInteractiveProtocol";
+import { adbChunkMaxBytes } from "./androidAdbControl.js";
 
 const targetDirectoryId = "manager.device-control.targets.list";
 const executeId = "manager.device-control.execute";
@@ -74,7 +75,7 @@ const adbActions = {
   "adb.install.begin": { mode: "write", fields: { requestId: phoneRequestId, size: adbSize,
     fileName: { type: "string", maxLength: 255, pattern: "\\.[aA][pP][kK]$" } } },
   "adb.install.chunk": { mode: "write", fields: { requestId: phoneRequestId, offset: { ...adbSize, minimum: 0 },
-    data: { type: "string", minLength: 4, maxLength: 262144 } } },
+    data: { type: "string", minLength: 4, maxLength: Math.ceil(adbChunkMaxBytes / 3) * 4 } } },
   "adb.install.commit": { mode: "write", fields: { requestId: phoneRequestId } },
   "adb.install.status": { mode: "read", fields: { requestId: phoneRequestId } },
   "adb.install.cancel": { mode: "write", fields: { requestId: phoneRequestId } }

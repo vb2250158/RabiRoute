@@ -70,7 +70,7 @@ export const activate = definePlugin({
             context.contributions.register(contribution);
         context.effects.add(async () => {
             const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.createRabiControlOperations(), context.lifecycle.signal);
-            return async () => { registration.dispose(); await runtime.stopAndroidAdb(); };
+            return async () => { await Promise.all([registration.dispose(), runtime.stopAndroidAdb()]); };
         }, "activate Manager Route control operations");
     }
 }).activate;

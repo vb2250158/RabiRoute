@@ -112,7 +112,14 @@ test("a peer ADB upload retains its original offset, package and receipt across 
   const originalId = { requestId: "original-apk" };
   const begin = { ...originalId, action: "adb.install.begin", fileName: "test.apk", size: apk.length };
   assert.equal((await post(begin)).state, "uploading");
-  const limit = 192 * 1024;
+  const limit = (await post({ action: "adb.status" })).chunkBytes;
+  const fullChunk = Buffer.alloc(limit).toString("base64");
+  const relayEnvelope = { method: "POST", path: "/api/device-control/execute", operationId: "install-chunk",
+    body: { target: row.target, action: "adb.install.chunk", requestId: "original-apk", offset: 0, data: fullChunk,
+      agentType: "codex", id: "fixture-agent" } };
+  assert.ok(Buffer.byteLength(JSON.stringify(relayEnvelope)) <= 256 * 1024);
+  const { body, ...transport } = relayEnvelope;
+  assert.ok(Buffer.byteLength(JSON.stringify({ ...transport, bodyBase64: Buffer.from(JSON.stringify(body)).toString("base64") })) <= 256 * 1024);
   const chunk = { ...originalId, action: "adb.install.chunk", offset: 0, data: apk.subarray(0, limit).toString("base64") };
   const initial = await post(chunk);
   assert.equal(initial.received, Math.min(limit, apk.length));
