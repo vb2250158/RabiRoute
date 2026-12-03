@@ -1605,18 +1605,14 @@ class MainActivity : Activity() {
             return
         }
         home.showStatus("")
-        val accountId = RabiLinkRelaySettings.accountId(this)
-        val cachedAccount = accountProfile?.profile?.takeIf { it.id == accountId && accountProfileConnection == relay }
         personaOpening = true
         runAsync({
-            val computer = resolvePersonaComputer(relay, workerId)
-            val account = cachedAccount ?: sdk.getMobileAccount(relay.baseUrl, relay.token)
-            check(account.username.isNotBlank() && (accountId.isBlank() || account.id == accountId)) { "请重新登录当前 RabiLink 账号。" }
-            RabiPersonaWebTarget(base, account.username, computer.id.ifBlank { computer.guid }, route.agentRoleId.trim(), page)
-        }, { target ->
+            resolvePersonaComputer(relay, workerId)
+        }, { computer ->
             if (!isDestroyed && !isFinishing && personaHome === home && activeRouteId == route.id &&
                 RabiLinkRelaySettings.load(this) == relay) {
-                RabiPersonaWebActivity.open(this, target, requestPersonaSettings)
+                RabiPersonaWebActivity.open(this, base, relay, computer.id.ifBlank { computer.guid },
+                    route.agentRoleId.trim(), page, requestPersonaSettings)
             }
         }, complete = { personaOpening = false }, error = {
             if (!isDestroyed && personaHome === home) home.showStatus("暂时无法打开配置，请检查角色所在电脑。", isError = true)

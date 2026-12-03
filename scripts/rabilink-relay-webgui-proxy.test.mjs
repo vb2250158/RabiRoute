@@ -48,7 +48,7 @@ async function readUntil(reader, expected, timeoutMs = 2000) {
   assert.match(text, new RegExp(expected));
 }
 
-test("remote WebGUI proxies authenticated media ranges and isolated hot SSE channels", async () => {
+async function withProxyFixture(run) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rabilink-relay-webgui-proxy-"));
   const dataDirectory = path.join(directory, "data");
   const webguiDirectory = path.join(directory, "webgui");
@@ -90,14 +90,29 @@ test("remote WebGUI proxies authenticated media ranges and isolated hot SSE chan
     });
     assert.equal(appResponse.status, 200);
     const token = (await appResponse.json()).app.token;
-    const workerQuery = "deviceId=pc-proxy&deviceGuid=guid-proxy&deviceName=Proxy%20PC&waitMs=0&capabilities=webgui";
+    const workerQuery = "deviceId=pc-proxy&deviceGuid=guid-proxy&deviceName=Proxy%20PC&capabilities=webgui";
     const workerHeaders = { "x-rabilink-token": token };
-    assert.equal((await fetch(`${baseUrl}/worker/webgui-requests?${workerQuery}`, { headers: workerHeaders })).status, 200);
+    assert.equal((await fetch(`${baseUrl}/worker/webgui-requests?${workerQuery}&waitMs=0`, { headers: workerHeaders })).status, 200);
 
     const remotePrefix = `${baseUrl}/manage/proxy-test/guid-proxy`;
+    await run({ baseUrl, cookie, token, workerQuery, workerHeaders, dataDirectory, remotePrefix });
+  } finally {
+    child.kill();
+    await new Promise((resolve) => {
+      if (child.exitCode != null) return resolve();
+      child.once("exit", resolve);
+      setTimeout(resolve, 2000);
+    });
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+  assert.equal(stderr.includes("SyntaxError"), false, stderr);
+}
+
+test("remote WebGUI proxies authenticated media ranges and isolated hot SSE channels", () =>
+  withProxyFixture(async ({ baseUrl, cookie, workerQuery, workerHeaders, dataDirectory, remotePrefix }) => {
     const searchPath = '/api/roles/synthetic-role/message-endpoint-history?query=synthetic-secret-query&budgetMs=700';
     const searchPromise = fetch(remotePrefix + searchPath, { headers: { cookie } });
-    const searchClaim = (await (await fetch(`${baseUrl}/worker/webgui-requests?${workerQuery}&limit=1`, { headers: workerHeaders })).json()).requests[0];
+    const searchClaim = (await (await fetch(`${baseUrl}/worker/webgui-requests?${workerQuery}&limit=1&waitMs=500`, { headers: workerHeaders })).json()).requests[0];
     assert.equal(searchClaim.path, searchPath, 'wire parameters remain intact');
     assert.equal(searchClaim.singleAttempt, true);
     assert.ok(searchClaim.remainingBudgetMs > 0 && searchClaim.remainingBudgetMs <= 700);
@@ -113,7 +128,7 @@ test("remote WebGUI proxies authenticated media ranges and isolated hot SSE chan
     const expiredBody = await expired.json();
     assert.equal(expiredBody.errorCode, 'SEARCH_DEADLINE_EXCEEDED');
     assert.ok(performance.now() - expiredStart < 1500, 'Relay queue consumes the original short budget');
-    const noReplay = (await (await fetch(`${baseUrl}/worker/webgui-requests?${workerQuery}`, { headers: workerHeaders })).json()).requests;
+    const noReplay = (await (await fetch(`${baseUrl}/worker/webgui-requests?${workerQuery}&waitMs=0`, { headers: workerHeaders })).json()).requests;
     assert.equal(noReplay.some(request => request.id === expiredBody.requestId), false);
     const late = await fetch(`${baseUrl}/worker/webgui-requests/${encodeURIComponent(expiredBody.requestId)}/response`, {
       method: 'POST', headers: { ...workerHeaders, 'content-type': 'application/json' },
@@ -261,14 +276,72 @@ test("remote WebGUI proxies authenticated media ranges and isolated hot SSE chan
       request_id: failedClaim.id,
       message: "Rabi PC 本机 Manager/WebGUI 未能返回请求。请检查 PC 健康守护和 Manager 诊断后重试。"
     });
-  } finally {
-    child.kill();
-    await new Promise((resolve) => {
-      if (child.exitCode != null) return resolve();
-      child.once("exit", resolve);
-      setTimeout(resolve, 2000);
+  }));
+
+test("mobile settings reuse the app connection with a private session for one computer", () =>
+  withProxyFixture(async ({ baseUrl, cookie, token, workerQuery, workerHeaders, dataDirectory, remotePrefix }) => {
+    const issueUrl = `${baseUrl}/api/rabilink/mobile/web-session`;
+    const issue = (targetDeviceId, headers = workerHeaders, url = issueUrl) => fetch(url, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify({ targetDeviceId })
     });
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
-  assert.equal(stderr.includes("SyntaxError"), false, stderr);
-});
+    assert.equal((await issue('pc-proxy', {}, `${issueUrl}?token=${encodeURIComponent(token)}`)).status, 401);
+    assert.equal((await issue('pc-proxy', { cookie })).status, 401);
+    assert.equal((await issue('other-app-pc')).status, 404);
+    const open = await issue('pc-proxy');
+    assert.equal(open.status, 200);
+    assert.equal(open.headers.get('cache-control'), 'no-store');
+    const { data: session } = await open.json();
+    const scopedUrl = baseUrl + session.path;
+    const scopedHeaders = { cookie: `__Secure-rabilink_mobile_settings=${session.secret}` };
+    const otherSession = (await (await issue('pc-proxy')).json()).data;
+    assert.equal((await fetch(baseUrl + otherSession.path, { headers: scopedHeaders })).status, 401);
+    assert.equal((await fetch(scopedUrl)).status, 401);
+    assert.equal((await fetch(scopedUrl, { headers: { cookie } })).status, 401);
+    assert.equal((await fetch(remotePrefix + '/', { headers: scopedHeaders, redirect: 'manual' })).status, 302);
+    assert.equal((await fetch(scopedUrl + 'reports/snapshot.html', { headers: scopedHeaders })).status, 404);
+    const scopedShell = await fetch(scopedUrl, { headers: scopedHeaders });
+    assert.equal(scopedShell.status, 200);
+    assert.equal(scopedShell.headers.get('referrer-policy'), 'no-referrer');
+    const shellHtml = await scopedShell.text();
+    assert.ok(shellHtml.includes(`<base href="${session.path}">`));
+    assert.ok(!shellHtml.includes(session.secret) && !shellHtml.includes(token));
+
+    const roleApi = scopedUrl + 'api/roles/Synthetic/configuration';
+    const submitHeaders = { ...scopedHeaders, 'content-type': 'application/octet-stream', 'idempotency-key': 'profile-1' };
+    const body = Buffer.alloc(300 * 1024, 42);
+    assert.equal((await fetch(roleApi, { method: 'PATCH', headers: { ...submitHeaders, origin: 'https://other.invalid' }, body })).status, 403);
+    const save = () => fetch(roleApi, { method: 'PATCH', headers: { ...submitHeaders, origin: baseUrl }, body });
+    const savePromise = save();
+    const mobileClaim = (await (await fetch(
+      `${baseUrl}/worker/webgui-requests?${workerQuery}&limit=1&waitMs=1000`,
+      { headers: workerHeaders }
+    )).json()).requests[0];
+    assert.equal(mobileClaim.path, '/api/roles/Synthetic/configuration');
+    assert.equal(mobileClaim.publicApiTransport, true);
+    assert.equal(mobileClaim.targetDeviceId, 'pc-proxy');
+    assert.equal(mobileClaim.headers['idempotency-key'], 'profile-1');
+    assert.equal(mobileClaim.headers.cookie, undefined);
+    assert.deepEqual(Buffer.from(mobileClaim.bodyBase64, 'base64'), body);
+    const done = await fetch(`${baseUrl}/worker/webgui-requests/${encodeURIComponent(mobileClaim.id)}/response`, {
+      method: 'POST', headers: { ...workerHeaders, 'content-type': 'application/json' },
+      body: JSON.stringify({ ok: true, statusCode: 200,
+        headers: { 'content-type': 'application/json', 'set-cookie': 'private=123' },
+        bodyBase64: Buffer.from('{"saved":true}').toString('base64'), deviceId: 'pc-proxy', deviceGuid: 'guid-proxy' })
+    });
+    assert.equal(done.status, 200);
+    const saved = await savePromise;
+    assert.equal(saved.status, 200);
+    assert.equal(saved.headers.get('set-cookie'), null);
+    assert.deepEqual(await saved.json(), { saved: true });
+    const repeated = await save();
+    assert.equal(repeated.status, 503);
+    assert.equal((await repeated.json()).code, 'API_READBACK_REQUIRED');
+
+    const storeFile = path.join(dataDirectory, 'apps.json');
+    const store = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
+    store.apps.find(app => app.token === token).enabled = false;
+    fs.writeFileSync(storeFile, JSON.stringify(store));
+    assert.equal((await fetch(scopedUrl, { headers: scopedHeaders })).status, 401);
+    assert.equal((await issue('pc-proxy')).status, 401);
+  }));

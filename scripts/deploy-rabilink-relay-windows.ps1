@@ -202,6 +202,10 @@ http://:$PublicHttpPort {
         reverse_proxy __RABILINK_RELAY_UPSTREAM__
     }
 
+    handle /mobile-settings/* {
+        reverse_proxy __RABILINK_RELAY_UPSTREAM__
+    }
+
     handle /openapi* {
         reverse_proxy __RABILINK_RELAY_UPSTREAM__
     }
@@ -247,6 +251,10 @@ http://$Domain {
         reverse_proxy __RABILINK_RELAY_UPSTREAM__
     }
 
+    handle /mobile-settings/* {
+        reverse_proxy __RABILINK_RELAY_UPSTREAM__
+    }
+
     handle /openapi* {
         reverse_proxy __RABILINK_RELAY_UPSTREAM__
     }
@@ -284,6 +292,10 @@ http://:80 {
         reverse_proxy __RABILINK_RELAY_UPSTREAM__
     }
 
+    handle /mobile-settings/* {
+        reverse_proxy __RABILINK_RELAY_UPSTREAM__
+    }
+
     handle /openapi* {
         reverse_proxy __RABILINK_RELAY_UPSTREAM__
     }
@@ -318,6 +330,10 @@ https://$Domain {
     }
 
     handle /api/rabilink/* {
+        reverse_proxy __RABILINK_RELAY_UPSTREAM__
+    }
+
+    handle /mobile-settings/* {
         reverse_proxy __RABILINK_RELAY_UPSTREAM__
     }
 

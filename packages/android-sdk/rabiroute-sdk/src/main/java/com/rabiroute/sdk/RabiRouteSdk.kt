@@ -602,6 +602,12 @@ class RabiRouteSdk @JvmOverloads constructor(
         )
     }
 
+    /** Exchange the current Relay connection for a WebView session scoped to this computer. */
+    fun openMobileSettingsSession(relayBaseUrl: String, token: String, targetDeviceId: String): JSONObject =
+        requestJson("${relayBaseUrl.trimEnd('/')}/api/rabilink/mobile/web-session", "POST",
+            JSONObject().put("targetDeviceId", targetDeviceId).toString(), mapOf("X-RabiLink-Token" to token),
+            maxResponseBytes = 4096).getJSONObject("data")
+
     /** Authenticated connection roster only; profiles and personas are PC-owned. */
     fun getDeviceConnections(relayBaseUrl: String, token: String): JSONObject {
         val reply = requestJson("${relayBaseUrl.trimEnd('/')}/api/rabilink/devices/connections", "GET", null,

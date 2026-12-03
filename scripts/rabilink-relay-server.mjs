@@ -3,7 +3,7 @@ import { attachTunnelBroker } from "./lib/rabilink-tunnel-broker.mjs";
 import { createHtmlShareRelay } from "../src/plugins/io.rabiroute.manager.html-shares/relay/rabilink-html-shares.mjs";
 import { createPcPairingService, findPcCredential, assertPcPairingCsrf } from './rabilink-pc-pairing.mjs';
 import { pcPairingPanelHtml, pcPairingBrowserScript } from './rabilink-pc-pairing-ui.mjs';
-import { API_METHODS, apiRequestHeaderAllowed, apiRequestTimingPolicy, apiRequestDiagnosticPath, validateApiRequest } from '../packages/rabi-api-contract/request.mjs';
+import { API_HEADERS, API_METHODS, apiRequestHeaderAllowed, apiRequestTimingPolicy, apiRequestDiagnosticPath, validateApiRequest } from '../packages/rabi-api-contract/request.mjs';
 import { createDeviceApiService } from './rabilink-device-api.mjs';
 import { accountHostTargets, createHostAccountService, isHostAccountScope } from './rabilink-host-accounts.mjs';
 import { relayTimeout, clientTimeout } from "./lib/relay-timeouts.mjs";
@@ -127,6 +127,9 @@ const speechRequests = new RelayProxyRequestQueue({
 });
 /** @type {Map<string, ManageSession>} */
 const manageSessions = new Map();
+const mobileSettingsSessions = new Map();
+const mobileSettingsSessionMs = 30 * 60 * 1000;
+const mobileSettingsCookie = '__Secure-rabilink_mobile_settings';
 /** @type {Map<string, Set<http.ServerResponse>>} */
 const accountLogStreams = new Map();
 recoverInterruptedFileReplacement(runtimeStatePath);
@@ -820,6 +823,7 @@ const deviceApiService = createDeviceApiService({
     const app = target ? target.app : source;
     if (!app) throw new Error('API_CONNECTION_CHANGED');
     const worker = target ? target.worker : mobileWorkerTarget(app, new URL('http://request.invalid'), { targetDeviceId: identity.targetDeviceId });
+    if (identity.targetDeviceGuid && worker.guid !== identity.targetDeviceGuid) throw new Error('API_CONNECTION_CHANGED');
     const request = createMobileWebguiRequest(app, worker, packet.method, packet.path, packet.body ?? null, {}, identity.requestTimeoutMs);
     request.headers = { accept: 'application/json', ...packet.headers };
     if (packet.body !== undefined && !request.headers['content-type']) request.headers['content-type'] = 'application/json; charset=utf-8';
@@ -828,7 +832,7 @@ const deviceApiService = createDeviceApiService({
     request.publicApiTransport = true;
     if (target) request.accountForward = { sourceAppId: source.id, sourceCredentialId: identity.bindingId, sourceDeviceId: identity.sourceDeviceId,
       sourceCredentialHash: identity.credentialHash, targetRef: identity.targetDeviceId, targetGuid: target.worker.guid };
-    else request.deviceApi = { appId: identity.appId, bindingId: identity.bindingId, targetDeviceId: identity.targetDeviceId, authenticatedAt: identity.authenticatedAt };
+    else request.deviceApi = { appId: identity.appId, bindingId: identity.bindingId, targetDeviceId: identity.targetDeviceId, targetDeviceGuid: identity.targetDeviceGuid, authenticatedAt: identity.authenticatedAt };
     request.deviceApiCredentialHash = identity.credentialHash;
     const finished = await waitForWebguiRequest(request, Math.max(1,request.expiresAt - Date.now()));
     if (finished.status !== 'done' || !finished.response) return { structuredContent: { ok: false, uncertain: nonReplayable, code: finished.singleAttempt ? 'SEARCH_DEADLINE_EXCEEDED' : 'API_TRANSPORT_UNCONFIRMED', operationId: packet.operationId } };
@@ -837,7 +841,7 @@ const deviceApiService = createDeviceApiService({
     const raw = Buffer.from(response.bodyBase64 || '', 'base64');
     const binary = { bodyBase64: raw.toString('base64'), contentType: response.headers?.['content-type'] || '' };
     let data = binary;
-    if (!target) try { data = JSON.parse(raw.toString('utf8')); } catch { /* Keep the original response for non-JSON APIs. */ }
+    if (!target && !identity.rawResponse) try { data = JSON.parse(raw.toString('utf8')); } catch { /* Keep the original response for non-JSON APIs. */ }
     const statusCode = Number(response.statusCode);
     const outcome = statusCode >= 200 && statusCode < 300;
     return { structuredContent: { ok: outcome, uncertain: nonReplayable && statusCode >= 500, statusCode,
@@ -1982,7 +1986,8 @@ function claimWebguiRequests(limit, deviceId, appId = "", deviceGuid = "") {
       const app = readAppStore().apps.find(item => item.id === request.deviceApi.appId && item.enabled !== false);
       const member = app?.deviceBindings?.find(item => item.id === request.deviceApi.bindingId && item.enabled !== false);
       const currentCredential = request.deviceApi.bindingId === '$application' ? app && sha256(app.token) : member?.credentialHash;
-      if (!app || !mobileWorkersForApp(app).some(worker => worker.id === request.targetDeviceId) || currentCredential !== request.deviceApiCredentialHash) {
+      if (!app || !mobileWorkersForApp(app).some(worker => worker.id === request.targetDeviceId &&
+        (!request.deviceApi.targetDeviceGuid || worker.guid === request.deviceApi.targetDeviceGuid)) || currentCredential !== request.deviceApiCredentialHash) {
         request.status = 'failed'; request.error = 'API_CONNECTION_REVOKED'; finishWebguiWaiters(request); continue;
       }
     }
@@ -5093,9 +5098,8 @@ function remoteWebguiIndexHtml(externalPrefix) {
   return rewriteRemoteWebguiAssetUrls(text, externalPrefix);
 }
 
-function sendRemoteWebguiStatic(req, res, match, account) {
-  const externalPrefix = remoteWebguiPrefix(account, match.targetRef);
-  if (match.restPath === "/" || !path.extname(match.restPath)) {
+function sendRemoteWebguiStatic(req, res, restPath, externalPrefix) {
+  if (restPath === "/" || !path.extname(restPath)) {
     const index = remoteWebguiIndexHtml(externalPrefix);
     if (!index) return sendText(res, 503, "RabiRoute WebGUI build is missing on the RabiLink server.");
     res.writeHead(200, {
@@ -5106,8 +5110,8 @@ function sendRemoteWebguiStatic(req, res, match, account) {
     return true;
   }
 
-  if (match.restPath.startsWith("/reports/")) {
-    const reportRelativePath = match.restPath.slice("/reports/".length);
+  if (restPath.startsWith("/reports/")) {
+    const reportRelativePath = restPath.slice("/reports/".length);
     const filePath = safeChildPath(path.join(webguiDistPath, "reports"), reportRelativePath);
     if (!filePath || !fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
       return sendText(res, 404, "Remote WebGUI report was not found.");
@@ -5123,8 +5127,8 @@ function sendRemoteWebguiStatic(req, res, match, account) {
     return true;
   }
 
-  if (match.restPath.startsWith("/assets/")) {
-    const assetRelativePath = match.restPath.slice("/assets/".length);
+  if (restPath.startsWith("/assets/")) {
+    const assetRelativePath = restPath.slice("/assets/".length);
     const candidatePaths = [
       safeChildPath(path.join(webguiDistPath, "assets"), assetRelativePath),
       safeChildPath(webguiAssetPath, assetRelativePath)
@@ -5222,14 +5226,20 @@ function sendWebguiProxyResponse(res, request, externalPrefix) {
   res.end(body);
 }
 
-function sendRemoteWebguiEvents(req, res, target, streamPath) {
+function sendRemoteWebguiEvents(req, res, target, streamPath, stillAuthorized) {
   const subscription = webguiEventHub.subscribe(res, {
     appId: target.app.id,
     deviceId: target.worker.id,
     deviceGuid: target.worker.guid,
     channel: streamPath
   });
-  const close = () => subscription.close();
+  const timer = stillAuthorized && setInterval(() => {
+    if (!stillAuthorized()) close();
+  }, 5000);
+  const close = () => {
+    if (timer) clearInterval(timer);
+    subscription.close();
+  };
   req.once("close", close);
   res.once("close", close);
   return true;
@@ -5496,6 +5506,103 @@ async function handleMobileApi(req, url, res, body) {
   return sendJson(res, 410, { code: 'PUBLIC_MANAGER_API_REQUIRED' });
 }
 
+async function issueMobileSettingsSession(req, url, res) {
+  if (req.method !== 'POST') return sendJson(res, 405, { code: 'API_METHOD_INVALID' });
+  const auth = req.headers['x-rabilink-token'] && authorizeRabiLinkRequest(req, url, {});
+  if (!auth?.ok || !auth.app?.ownerAccountId || auth.deviceBinding || auth.pcCredential || isHostAccountScope(auth.app)) {
+    return sendJson(res, 401, { code: 'API_CONNECTION_REQUIRED' });
+  }
+  const rawBody = await readRawBody(req, { maxBytes: 4096, label: 'Mobile settings' });
+  let body;
+  try { body = JSON.parse(rawBody.toString('utf8')); } catch {
+    return sendJson(res, 400, { code: 'API_REQUEST_INVALID' });
+  }
+  if (typeof body?.targetDeviceId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.targetDeviceId)) {
+    return sendJson(res, 400, { code: 'API_TARGET_INVALID' });
+  }
+  const worker = mobileWorkerTarget(auth.app, new URL('http://request.invalid'), body);
+  if (!worker.guid) return sendJson(res, 409, { code: 'API_CONNECTION_TARGET_REQUIRED' });
+  const now = Date.now();
+  for (const [id, session] of mobileSettingsSessions) {
+    if (session.expiresAt <= now) mobileSettingsSessions.delete(id);
+  }
+  const existing = [...mobileSettingsSessions].filter(([, session]) => session.appId === auth.app.id);
+  if (existing.length >= 16) mobileSettingsSessions.delete(existing[0][0]);
+  if (mobileSettingsSessions.size >= 1024) return sendJson(res, 503, { code: 'MOBILE_SETTINGS_CAPACITY' });
+  const id = randomBytes(16).toString('base64url');
+  const secret = randomBytes(32).toString('base64url');
+  mobileSettingsSessions.set(id, {
+    appId: auth.app.id, accountId: auth.app.ownerAccountId, credentialHash: sha256(auth.app.token),
+    targetDeviceId: worker.id, targetDeviceGuid: worker.guid, secretHash: sha256(secret), expiresAt: now + mobileSettingsSessionMs
+  });
+  const sessionPath = `/mobile-settings/${id}/`;
+  return sendJson(res, 200, { code: 0, data: { path: sessionPath, secret } }, { 'cache-control': 'no-store' });
+}
+
+function currentMobileSettingsTarget(session) {
+  if (session.expiresAt <= Date.now()) return null;
+  const store = readAppStore();
+  const app = store.apps.find(item => item.id === session.appId && item.enabled !== false && item.ownerAccountId === session.accountId);
+  if (!app || sha256(app.token) !== session.credentialHash) return null;
+  const worker = store.workers.find(item => item.appId === app.id && item.id === session.targetDeviceId &&
+    item.guid === session.targetDeviceGuid && workerCanProcessMobileRequests(item));
+  return worker ? { app, worker } : null;
+}
+
+async function handleMobileSettings(req, url, res) {
+  res.setHeader('referrer-policy', 'no-referrer');
+  const match = url.pathname.match(/^\/mobile-settings\/([A-Za-z0-9_-]{22})(\/.*)$/);
+  const session = match && mobileSettingsSessions.get(match[1]);
+  const cookie = String(req.headers.cookie || '').split(';').map(part => part.trim())
+    .find(part => part.startsWith(mobileSettingsCookie + '='))?.slice(mobileSettingsCookie.length + 1);
+  const target = session && cookie && /^[A-Za-z0-9_-]{43}$/.test(cookie) &&
+    timingSafeEqual(Buffer.from(sha256(cookie), 'hex'), Buffer.from(session.secretHash, 'hex')) && currentMobileSettingsTarget(session);
+  if (!target) return sendJson(res, 401, { code: 'MOBILE_SETTINGS_SESSION_EXPIRED' },
+    { 'x-rabilink-mobile-session': 'expired', 'cache-control': 'no-store' });
+  if (req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) {
+    return sendJson(res, 403, { code: 'API_ORIGIN_INVALID' });
+  }
+  const method = req.method;
+  if (!API_METHODS.includes(method)) return sendJson(res, 405, { code: 'API_METHOD_INVALID' });
+  const mutation = !['GET', 'HEAD', 'OPTIONS'].includes(method);
+  const scheme = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) ? 'http' : 'https';
+  const origin = new URL(`${scheme}://${url.host}`).origin;
+  if (mutation && req.headers.origin !== origin) return sendJson(res, 403, { code: 'API_ORIGIN_INVALID' });
+  const [, id, restPath] = match;
+  const externalPrefix = `/mobile-settings/${id}`;
+  if (!remoteWebguiManagerPath(restPath)) {
+    if (restPath !== '/' && !restPath.startsWith('/assets/')) return sendText(res, 404, 'Not Found');
+    if (!['GET', 'HEAD'].includes(method)) return sendJson(res, 405, { code: 'API_METHOD_INVALID' });
+    return sendRemoteWebguiStatic(req, res, restPath, externalPrefix);
+  }
+  if (method === 'GET' && webguiEventStreamPaths.has(restPath)) {
+    return sendRemoteWebguiEvents(req, res, target, restPath, () => currentMobileSettingsTarget(session));
+  }
+  const headers = Object.fromEntries(API_HEADERS.filter(name => typeof req.headers[name] === 'string').map(name => [name, req.headers[name]]));
+  const rawBody = mutation ? await readRawBody(req) : Buffer.alloc(0);
+  const identity = { appId: session.appId, targetDeviceId: session.targetDeviceId, targetDeviceGuid: session.targetDeviceGuid,
+    credentialHash: session.credentialHash, bindingId: '$application', authenticatedAt: Date.now(), rawResponse: true,
+    requestTimeoutMs: clientTimeout(req, webguiRequestWaitMs) };
+  const packet = { method, path: restPath + url.search, headers };
+  if (mutation) packet.operationId = headers['idempotency-key'] || randomUUID();
+  if (rawBody.length) packet.bodyBase64 = rawBody.toString('base64');
+  let reply;
+  try {
+    ({ structuredContent: reply } = await deviceApiService.request(identity, packet, { maxSerializedLength: webguiWorkerResponseMaxBytes }));
+  } catch (error) {
+    const status = error.code === 'API_OPERATION_CONFLICT' ? 409 : error.code === 'API_LEDGER_FULL' ? 503 : error.statusCode || 400;
+    return sendJson(res, status, { code: error.code || 'API_REQUEST_FAILED' }, { 'cache-control': 'no-store' });
+  }
+  if (!reply.statusCode) return sendJson(res, 503, reply, { 'cache-control': 'no-store' });
+  if (!currentMobileSettingsTarget(session)) return sendJson(res, 401, { code: 'MOBILE_SETTINGS_SESSION_EXPIRED', operationId: reply.operationId },
+    { 'x-rabilink-mobile-session': 'expired', 'cache-control': 'no-store' });
+  const responseHeaders = { ...reply.headers };
+  delete responseHeaders.location;
+  sendWebguiProxyResponse(res, { status: 'done', response: { statusCode: reply.statusCode, headers: responseHeaders,
+    bodyBase64: reply.data.bodyBase64 } }, externalPrefix);
+  return true;
+}
+
 async function handleManageWebgui(req, url, res) {
   const match = manageWebguiMatch(url);
   if (!match) return false;
@@ -5517,7 +5624,7 @@ async function handleManageWebgui(req, url, res) {
   }
   if (!remoteWebguiManagerPath(match.restPath)) {
     if (req.method !== "GET" && req.method !== "HEAD") return sendText(res, 405, "Method Not Allowed");
-    return sendRemoteWebguiStatic(req, res, match, auth.account);
+    return sendRemoteWebguiStatic(req, res, match.restPath, externalPrefix);
   }
   if (req.method === "GET" && webguiEventStreamPaths.has(match.restPath)) {
     return sendRemoteWebguiEvents(req, res, target, match.restPath);
@@ -5661,6 +5768,8 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   try {
     if (await htmlShareRelay.handle(req, url, res)) return;
+    if (url.pathname === '/api/rabilink/mobile/web-session') return await issueMobileSettingsSession(req, url, res);
+    if (url.pathname.startsWith('/mobile-settings/')) return await handleMobileSettings(req, url, res);
     if (req.method === "OPTIONS") return sendJson(res, 204, {});
     if (req.method === 'POST' && url.pathname === '/api/rabilink/peer/account-signal') return await handleAccountPeerSignal(req, url, res);
     if (url.pathname.startsWith("/manage/") && manageWebguiMatch(url)) {

@@ -17,9 +17,9 @@ export function createDeviceApiService({ load, save, dispatch }) {
     if (!Array.isArray(rows) || rows.length > 2048) fail('API_LEDGER_INVALID');
     return rows;
   }
-  async function request(identity, input) {
+  async function request(identity, input, validationOptions) {
     identityCheck(identity);
-    const validated = validateApiRequest(input);
+    const validated = validateApiRequest(input, validationOptions);
     const { mutation, ...packet } = validated;
     if (!mutation) return dispatch(identity, packet, false);
     const fingerprint = digest([identity.targetDeviceId, packet]);

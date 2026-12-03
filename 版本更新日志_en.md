@@ -120,6 +120,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.142 - 2026-12-03
+
+- Android 0.3.92-dev (95) reuses the signed-in app connection for persona settings. Primary Agent, message connectors, and other persona settings open without a separate RabiLink web sign-in.
+
 ## 0.15.141 - 2026-12-03
 
 - Host 0.15.141 supports migrating large Agent delivery ledgers to SQLite so each delivery commits only the changed records. The original backup, delivery IDs, and receipts remain available, and rollback exports the latest ledger in JSON.
