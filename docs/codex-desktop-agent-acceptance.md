@@ -41,6 +41,8 @@
 
 已运行的 Windows Store Codex Desktop 缺少直连时，角色的消息连接器可以显示「修复 Codex Desktop 直连」。只有用户确认安装和重启后才应用补丁。重启会中断正在运行的轮次。RabiRoute 按 Windows 用户、安装包和启动时间核对原进程，等待退出后再启动桌面端。
 
+在运行 Codex Desktop 的电脑上，通过回环地址或该电脑自己的局域网 IP 打开 WebGUI，即可确认修复。补丁安装在当前 Windows 用户目录，使用当前用户权限。
+
 补丁保留 Store 安装包。启动参数只作用于这次 Desktop 进程树。桌面原有的 stdio 和 RabiRoute 的本机鉴权连接共用由 Desktop 启动的 App Server。插入请求核对原会话和原轮次。新轮次可以接收显式模型和推理强度。排队仍按原发送设置执行。
 
 ## 正确链路

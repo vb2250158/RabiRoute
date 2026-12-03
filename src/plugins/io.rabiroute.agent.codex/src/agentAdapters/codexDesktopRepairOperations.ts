@@ -12,15 +12,30 @@ const empty = { type: "object", additionalProperties: false } as const;
 const response = { mediaType: "application/json", schema: { type: "object", additionalProperties: true } } as const;
 const route = "/api/agent-adapters/codex-desktop-repair";
 
-function localBrowserRequest(input: ApiOperationInput, mutation: boolean): boolean {
-  const normalize = (address?: string) => address?.replace(/^::ffff:/i, "");
-  const remote = normalize(input.request.socket.remoteAddress);
-  const local = normalize(input.request.socket.localAddress);
-  if (!remote || (remote !== local && remote !== "127.0.0.1" && remote !== "::1")) return false;
+export function localDesktopRepairRequest(request: ApiOperationInput["request"], mutation: boolean): boolean {
+  const { headers, socket } = request;
+  const normalize = (address?: string) => address?.toLowerCase().replace(/^\[|\]$/g, "").replace(/^::ffff:/, "");
+  const loopback = (address?: string) => address === "127.0.0.1" || address === "::1";
+  const remote = normalize(socket.remoteAddress);
+  const local = normalize(socket.localAddress);
+  if (!remote || !local || typeof headers.host !== "string") return false;
+  if (["forwarded", "x-forwarded-for", "x-rabilink-internal-hop", "x-rabilink-tunnel-local", "x-rabiroute-relay-proxy", "x-rabiroute-peer-proxy"]
+    .some(header => headers[header] !== undefined)) return false;
+
+  let url: URL;
+  try { url = new URL(`http://${headers.host}`); } catch { return false; }
+  if (url.host !== (headers.host.toLowerCase().replace(/:80$/, "")) || Number(url.port || 80) !== socket.localPort) return false;
+
+  const host = normalize(url.hostname);
+  const directLoopback = loopback(remote) && loopback(local) && (host === "localhost" || loopback(host));
+  const directLocalIp = !loopback(remote) && remote === local && host === local;
+  if (!directLoopback && !directLocalIp) return false;
   if (!mutation) return true;
-  const origin = input.request.headers.origin;
-  if (typeof origin !== "string" || input.request.headers["sec-fetch-site"] !== "same-origin") return false;
-  try { return new URL(origin).host === input.request.headers.host; } catch { return false; }
+
+  // Browsers omit Fetch Metadata on plain HTTP LAN origins. Still require
+  // the exact same Origin and the bound local socket for the write.
+  const site = headers["sec-fetch-site"];
+  return headers.origin === url.origin && (site === "same-origin" || (directLocalIp && site === undefined));
 }
 
 export function createCodexDesktopRepairOperations(options: {
@@ -94,7 +109,7 @@ export function createCodexDesktopRepairOperations(options: {
       validators: []
     },
     async handler(input) {
-      if (!localBrowserRequest(input, method === "POST")) return { status: 403, body: { code: -1, message: "Open the local RabiRoute WebGUI to manage Codex Desktop repair." } };
+      if (!localDesktopRepairRequest(input.request, method === "POST")) return { status: 403, body: { code: -1, message: "Open the local RabiRoute WebGUI to manage Codex Desktop repair." } };
       try {
         input.signal?.throwIfAborted();
         if (method === "GET") {

@@ -45,6 +45,8 @@ Required cold-start checks:
 
 When the running Windows Store edition of Codex Desktop lacks a direct connection, the role's Message Connectors page can offer Repair Codex Desktop connection. The user confirms installation and restart. Restarting interrupts active turns. RabiRoute checks the Windows user, Store package, and start time of the original process before requesting its exit and reopening Desktop.
 
+On the computer running Codex Desktop, open the WebGUI through a loopback address or that computer's LAN IP to confirm the repair. The repair uses the current Windows user's permissions and installs into that user's directory.
+
 The repair preserves the Store package. The override applies to this Desktop process tree. Desktop's existing stdio client and RabiRoute's authenticated local connection share the App Server launched by Desktop. Steering checks the original conversation and active turn. A new turn can use an explicit model and reasoning effort. Queue mode continues to follow the delivery setting.
 
 ## Correct path

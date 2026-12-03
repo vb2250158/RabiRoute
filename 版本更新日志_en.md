@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Codex plugin io.rabiroute.agent.codex 0.1.33 fixes a permission error when confirming a Desktop connection repair through the computer's own LAN address.
+
 - DSH plugin io.rabiroute.agent.dsh 0.1.20 rechecks the discovered local service once after a failed probe and reports the address that failed to respond. It suggests creating a session only after reading an empty catalog.
 
 - io.rabiroute.manager.message-adapter-control 0.1.30 and io.rabiroute.agent.dsh 0.1.19 use the Primary Agent settings title and show connection and session settings first. Hover over or focus a question mark for parameter help.
