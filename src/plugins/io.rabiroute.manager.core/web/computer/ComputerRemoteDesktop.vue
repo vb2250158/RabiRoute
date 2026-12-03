@@ -181,7 +181,9 @@ watch(desktop, (image, _previous, cleanup) => {
 
 function tryVideo() {
   const player = video.value;
-  if (receiver || !session.value || !frame.value || document.hidden || performance.now() < retryVideoAt ||
+  // The first capture can return the WebRTC answer and the PNG preview together.
+  // Waiting for a PNG first could prevent any direct attempt on a slow relay.
+  if (receiver || !session.value || document.hidden || performance.now() < retryVideoAt ||
     !player?.requestVideoFrameCallback || typeof RTCPeerConnection === "undefined") return;
   try {
     const candidate = new DesktopVideoReceiver(player, size => {
@@ -224,6 +226,7 @@ async function refreshControlStatus() {
 
 async function refresh() {
   if (stop.signal.aborted) return;
+  let negotiatingReceiver: DesktopVideoReceiver | undefined;
   let metadataReceiver: DesktopVideoReceiver | undefined;
   let previousHash: string | undefined;
   void refreshControlStatus();
@@ -239,6 +242,7 @@ async function refresh() {
     }
     if (stop.signal.aborted) return;
     const negotiating = !!offer && candidate === receiver;
+    if (negotiating) negotiatingReceiver = candidate;
     if (!negotiating && videoMetadataSupported && !videoMetadataDisabled) metadataReceiver = receiver;
     const captureStarted = performance.now();
     const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
@@ -302,6 +306,11 @@ async function refresh() {
     timer = setTimeout(refresh, Math.max(document.hidden ? 1400 : 0, interval - (received - captureStarted)));
   } catch (error) {
     if (stop.signal.aborted) return;
+    if (negotiatingReceiver && negotiatingReceiver === receiver && error instanceof ComputerControlRequestError && error.status === 400) {
+      retryVideo();
+      timer = setTimeout(refresh, 0);
+      return;
+    }
     if (previousHash && error instanceof ComputerControlRequestError && error.status === 400) {
       conditionalCaptureDisabled = true;
       timer = setTimeout(refresh, 0);

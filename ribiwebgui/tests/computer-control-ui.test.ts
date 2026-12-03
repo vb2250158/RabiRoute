@@ -123,13 +123,13 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  let videoClosed = 0;
  class VideoFixture {
    lastFrameAt = 0;
-   constructor(_player: unknown, private presented: (fps: number) => void) {}
-   async readLink() { return {route:"P2P 直连",rttMs:0}; }
+   constructor(_player: unknown, private presented: (size: string) => void) {}
+   async readLink() { return {route:"P2P 直连",rttMs:0,presentedFps:58}; }
    offer() { return Promise.resolve("fixture-offer"); }
    async answer(answer: {sdp: string}) {
      assert.equal(answer.sdp, "fixture-answer");
      this.lastFrameAt = clock;
-     this.presented(58);
+     this.presented("1280 × 720");
    }
    close() { videoClosed++; }
  }
@@ -174,7 +174,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    expose() {}, emit(event: string, completion: Promise<boolean>) { if (event === "close") confirmation = completion; }
  });
  await remote.refresh();
- assert.equal(remote.captureTransportLabel.value, "局域网直连");
+ assert.equal(remote.captureTransportLabel.value, "私有网络直连");
  remote.selectDisplay("second-display");
  assert.equal(remote.captureTransportLabel.value, "未知");
  await remote.refresh();
@@ -182,7 +182,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.deepEqual(captures, [["virtual", undefined, 960], ["display", "second-display", 960]]);
  assert.deepEqual(waits, [210, 210]);
  assert.equal(remote.frameStats.value.latencyMs, 40);
- remote.updateFrameStats(1340, 1380);
+ remote.updateFrameStats(1340, 1380, 8);
  assert.equal(remote.frameStats.value.fps, 1);
  remote.session.value = "original-control";
  await remote.close();
@@ -286,10 +286,12 @@ test("remote desktop uses saved quality and closes immediately while confirming 
 
  const mediaRequests: Record<string, unknown>[] = [];
  let layoutRevision = "first";
+ let rejectsVideoOffer = false;
  const streamClient = new ComputerControlClient(async (_url, init) => {
    const body = JSON.parse(String(init?.body));
    if (body.action === "control.status") return Response.json({code:0,data:{state:"active"}});
    mediaRequests.push(body);
+   if (rejectsVideoOffer && body.desktopVideoOffer) return Response.json({code:-1}, {status:400});
    return Response.json({code:0,data:{mimeType:"image/png",width:640,height:360,source:{layoutRevision},data:"dGVzdA==",
      ...(body.desktopVideoOffer ? {desktopVideoAnswer:{sdp:"fixture-answer"}} : {})}});
  });
@@ -298,12 +300,10 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  stream.session.value = "active-control";
  stream.video.value = {videoWidth:1280,videoHeight:720,requestVideoFrameCallback(){}};
  await stream.refresh();
- assert.equal(mediaRequests[0]?.desktopVideoOffer, undefined);
- await stream.refresh();
- assert.deepEqual(mediaRequests[1]?.desktopVideoOffer, {sdp:"fixture-offer",fps:60});
- assert.equal(mediaRequests[1]?.controlSessionId, "active-control");
+ assert.deepEqual(mediaRequests[0]?.desktopVideoOffer, {sdp:"fixture-offer",fps:60});
+ assert.equal(mediaRequests[0]?.controlSessionId, "active-control");
  assert.equal(stream.videoPlaying.value, true);
- assert.equal(stream.videoFps.value, 58);
+ assert.equal(stream.actualFps.value, 58);
  assert.equal(stream.resolution.value, "1280 × 720");
  const originalPeer = stream.receiver;
  streamProps.quality = {...streamProps.quality};
@@ -322,8 +322,8 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(stream.videoLink.value.route, "服务器中转");
  const closedSample = stream.updateVideoLink(active);
  await stream.refresh();
- assert.equal(mediaRequests[2]?.desktopVideoOffer, undefined);
- assert.equal(mediaRequests[2]?.controlSessionId, "active-control");
+ assert.equal(mediaRequests[1]?.desktopVideoOffer, undefined);
+ assert.equal(mediaRequests[1]?.controlSessionId, "active-control");
  layoutRevision = "changed";
  await stream.refresh();
  assert.equal(videoClosed, 1);
@@ -335,6 +335,17 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  stream.setStreamFps(24);
  await stream.refresh();
  assert.deepEqual(mediaRequests.at(-1)?.desktopVideoOffer, {sdp:"fixture-offer",fps:24});
+
+ const legacyViewer = module.exports.default.setup(streamProps, {expose(){}, emit(){}});
+ legacyViewer.session.value = "older-control";
+ legacyViewer.video.value = stream.video.value;
+ rejectsVideoOffer = true;
+ await legacyViewer.refresh();
+ assert.ok(mediaRequests.at(-1)?.desktopVideoOffer);
+ assert.equal(legacyViewer.frame.value, undefined);
+ await legacyViewer.refresh();
+ assert.equal(mediaRequests.at(-1)?.desktopVideoOffer, undefined);
+ assert.equal(legacyViewer.frame.value.url, "data:image/png;base64,dGVzdA==");
 });
 
 test("the phone preview renders named live activity, uses the exact stop ID and hides a rotated pointer", async t => {

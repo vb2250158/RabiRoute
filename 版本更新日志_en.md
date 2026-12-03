@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager 0.1.87 starts negotiating a direct desktop video stream with the first capture request. The web client resumes screenshot mode if an older node rejects video negotiation.
+
 - Windows connector 0.4.33 reduces repeated encoding and transfer on still desktops. Supported encoders refresh an unchanged desktop about twice per second and resume immediately on change, with periodic keyframes available for recovery.
 
 - Rabi Agent 0.4.31 refreshes coordinates without encoding or transferring extra screenshots during live browser desktop video. Video stays available through brief control request delays and stops when the session ends.
