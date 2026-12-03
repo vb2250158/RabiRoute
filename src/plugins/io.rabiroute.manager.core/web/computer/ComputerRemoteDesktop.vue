@@ -20,6 +20,7 @@ const video = ref<HTMLVideoElement>();
 const videoBox = ref<{ width: string; height: string }>();
 const videoPlaying = ref(false);
 const videoFps = ref<number>();
+const videoResolution = ref("");
 const videoLink = shallowRef<DesktopVideoLink>({ route: "未知" });
 let linkSample = 0;
 const streamRates = [5, 10, 15, 24, 30, 60];
@@ -64,6 +65,11 @@ type Point = { x: number; y: number };
 type Command = Record<string, unknown>;
 const frame = shallowRef<Frame>();
 const visibleFrame = shallowRef<Frame>();
+const resolution = computed(() => {
+  if (videoPlaying.value) return videoResolution.value || "—";
+  const image = visibleFrame.value;
+  return image ? image.width + " × " + image.height : "—";
+});
 const frameStats = ref<{ fps?: number; latencyMs: number }>();
 const captureTransport = shallowRef<string[]>([]);
 const captureTransportLabel = computed(() => captureTransport.value.map(label => t(label)).join(" + ") || t("未知"));
@@ -129,6 +135,7 @@ function closeVideo(retryDelay = 0) {
   receiver = undefined;
   videoPlaying.value = false;
   videoFps.value = undefined;
+  videoResolution.value = "";
   videoLink.value = { route: "未知" };
   videoLayout = undefined;
   retryVideoAt = performance.now() + retryDelay;
@@ -153,6 +160,7 @@ function tryVideo() {
       if (candidate !== receiver) return;
       videoPlaying.value = true;
       videoFps.value = fps;
+      videoResolution.value = player.videoWidth && player.videoHeight ? player.videoWidth + " × " + player.videoHeight : "";
       void updateVideoLink(candidate);
     }, () => { if (candidate === receiver) closeVideo(15_000); }, streamFps.value);
     receiver = candidate;
@@ -668,6 +676,7 @@ onBeforeUnmount(() => {
               WebRTC · H.264 · {{ t('往返时延') }} {{ videoLink.rttMs ?? '—' }} ms
             </template>
             <template v-else>PNG · {{ t('截图请求耗时') }} {{ frameStats.latencyMs }} ms</template>
+            · {{ t('分辨率') }} {{ resolution }}
             · {{ t('实际帧率') }} {{ (videoPlaying ? videoFps : frameStats.fps)?.toFixed(1) ?? '—' }} FPS
             · {{ t('目标帧率') }} {{ videoPlaying ? streamFps : (quality ?? computerRecordingQuality()).fps }} FPS
           </span>

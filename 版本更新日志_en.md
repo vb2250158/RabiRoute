@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager io.rabiroute.manager.core 0.1.71 shows the actual pixel dimensions of the current desktop video or screenshot in the toolbar.
+
 - Core Manager io.rabiroute.manager.core 0.1.70 sends short browser clicks as complete actions and preserves queued clicks in order. Dragging and holding still send distinct press, move and release events.
 
 - Workbench io.rabiroute.manager.video 0.2.83 lets text nodes use Codex CLI or WorkBuddy CLI with node parameters, text and image attachments, and saves the final answer into the node. Static image uploads support standalone validation.

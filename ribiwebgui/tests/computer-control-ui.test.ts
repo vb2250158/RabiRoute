@@ -296,7 +296,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const streamProps = require("vue").shallowReactive({target, client:streamClient, quality:{maxWidth:640,fps:10}});
  const stream = module.exports.default.setup(streamProps, {expose(){}, emit(){}});
  stream.session.value = "active-control";
- stream.video.value = {requestVideoFrameCallback(){}};
+ stream.video.value = {videoWidth:1280,videoHeight:720,requestVideoFrameCallback(){}};
  await stream.refresh();
  assert.equal(mediaRequests[0]?.desktopVideoOffer, undefined);
  await stream.refresh();
@@ -304,6 +304,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(mediaRequests[1]?.controlSessionId, "active-control");
  assert.equal(stream.videoPlaying.value, true);
  assert.equal(stream.videoFps.value, 58);
+ assert.equal(stream.resolution.value, "1280 × 720");
  const originalPeer = stream.receiver;
  streamProps.quality = {...streamProps.quality};
  assert.equal(stream.receiver, originalPeer);
@@ -327,6 +328,8 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await stream.refresh();
  assert.equal(videoClosed, 1);
  assert.equal(stream.videoPlaying.value, false);
+ stream.visibleFrame.value = stream.frame.value;
+ assert.equal(stream.resolution.value, "640 × 360");
  replies[2]!({route:"P2P 直连",rttMs:500}); await closedSample;
  assert.equal(stream.videoLink.value.route, "未知");
  stream.setStreamFps(24);
