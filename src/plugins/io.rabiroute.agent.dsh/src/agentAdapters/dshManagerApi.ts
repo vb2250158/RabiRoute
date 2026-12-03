@@ -14,14 +14,16 @@ export async function scanDshAgentAdapter(
   const runtimes = getRuntimeList(ctx);
   const checkEndpoint = ctx.checkHttpEndpoint ?? checkHttpEndpoint;
   const discovery = ctx.discoverLocalDsh?.() ?? discoverLocalDsh();
-  const configuredDshUrls = [
-    options.dshBaseUrl?.trim().replace(/\/+$/, ""),
-    ...runtimes.map((runtime) => runtime.definition.dshBaseUrl?.trim().replace(/\/+$/, ""))
-  ].filter(Boolean) as string[];
+  const selectedBaseUrl = options.dshBaseUrl?.trim().replace(/\/+$/, "");
+  const configuredDshUrls = runtimes.flatMap((runtime) => {
+    const url = runtime.definition.dshBaseUrl?.trim().replace(/\/+$/, "");
+    return url ? [url] : [];
+  });
   const dshUrls = [...new Set([
-    ...configuredDshUrls,
-    ...discovery.discoveredBaseUrls
-  ])];
+    selectedBaseUrl,
+    ...discovery.discoveredBaseUrls,
+    ...configuredDshUrls
+  ].filter((url): url is string => Boolean(url)))];
   const dshEndpoints = await Promise.all(dshUrls.map(async (url) => ({
     label: url.includes("127.0.0.1") || url.includes("localhost") ? "本机 DSH apiproxy" : "DSH apiproxy",
     url,
@@ -29,12 +31,15 @@ export async function scanDshAgentAdapter(
     // prevent the authenticated session lookup from even attempting recovery.
     healthy: await checkEndpoint(url, getTimeoutMs("agent.dsh.probe", 10000))
   })));
-  const configuredBaseUrl = configuredDshUrls[0];
-  const healthyConfigured = dshEndpoints.find((endpoint) => endpoint.url === configuredBaseUrl && endpoint.healthy);
-  const firstHealthy = dshEndpoints.find((endpoint) => endpoint.healthy);
-  const dshBaseUrl = configuredBaseUrl || firstHealthy?.url || discovery.discoveredBaseUrls[0] || "";
-  const dshEndpointHealthy = dshEndpoints.some((endpoint) => endpoint.url === dshBaseUrl && endpoint.healthy);
-  const dshAnyHealthy = Boolean(firstHealthy);
+  const healthyLocal = dshEndpoints.find((endpoint) => endpoint.healthy && discovery.discoveredBaseUrls.includes(endpoint.url));
+  const dshBaseUrl = selectedBaseUrl || healthyLocal?.url || discovery.discoveredBaseUrls[0] || configuredDshUrls[0] || "";
+  const selectedEndpoint = dshEndpoints.find((endpoint) => endpoint.url === dshBaseUrl);
+  if (selectedEndpoint && !selectedEndpoint.healthy && discovery.discoveredBaseUrls.includes(dshBaseUrl)) {
+    // The owner's launch log can become visible before its HTTP listener is ready.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    selectedEndpoint.healthy = await checkEndpoint(dshBaseUrl, getTimeoutMs("agent.dsh.recoveryProbe", 2000));
+  }
+  const dshEndpointHealthy = selectedEndpoint?.healthy === true;
   const shouldReadDshModels = dshEndpointHealthy && (
     ctx.listDshModels != null
     || (ctx.dshSessions == null && ctx.listDshSessions == null)
@@ -51,6 +56,7 @@ export async function scanDshAgentAdapter(
     : Promise.resolve({ presets: [], error: "" });
   const directoryWarnings: string[] = [];
   let dshSessionWarning = "";
+  let sessionCatalogRead = ctx.dshSessions != null && dshEndpointHealthy;
   let auth: AgentScanResult["auth"];
   let rawDshSessions: AgentScanSession[] = ctx.dshSessions ?? [];
   if (dshBaseUrl && !ctx.dshSessions && (ctx.listDshSessions || dshEndpointHealthy)) {
@@ -83,6 +89,7 @@ export async function scanDshAgentAdapter(
         await new Promise((resolve) => setTimeout(resolve, 150));
         rawDshSessions = await listSessions(query);
       }
+      sessionCatalogRead = true;
       auth = { required: true, loggedIn: true, message: "已读取当前 DSH 实例的会话目录。" };
     } catch (error) {
       if (error instanceof DshConnectionError && error.status === 401) {
@@ -113,7 +120,7 @@ export async function scanDshAgentAdapter(
   return {
     agents: { dsh: {
       ...agentScanManifestFields("dsh", ctx.manifest),
-      installed: discovery.installed || dshAnyHealthy,
+      installed: discovery.installed || dshEndpoints.some((endpoint) => endpoint.healthy),
       ...(auth ? { auth } : {}),
       ...(discovery.installCandidates.length ? { installCandidates: discovery.installCandidates } : {}),
       endpoints: dshEndpoints,
@@ -137,12 +144,12 @@ export async function scanDshAgentAdapter(
         ...modelRead.catalog.warnings.map((warning) => `DSH 模型目录：${warning}`),
         ...(dshSessionWarning ? [dshSessionWarning] : []),
         ...discovery.warnings,
-        ...(configuredBaseUrl && !healthyConfigured && firstHealthy
-          ? [`已保存的 DSH 地址 ${configuredBaseUrl} 未响应；本机扫描到 ${firstHealthy.url}。`]
-          : []),
         ...(!dshBaseUrl ? ["未配置或发现 DSH owner 地址；请填写 dshBaseUrl，不猜测端口。"]
-          : dshAnyHealthy ? [] : ["DSH apiproxy 不可用；请启动 DSH 并确认服务地址。"]),
-        ...(dshSessions.length === 0 && !dshSessionWarning ? ["未发现 DSH 会话；保存配置时可按名称和工作目录创建。"] : [])
+          : dshEndpointHealthy || auth?.loggedIn ? []
+          : healthyLocal ? [`已保存的 DSH 地址 ${dshBaseUrl} 未响应；本机扫描到 ${healthyLocal.url}。请确认实例后选择地址并重新扫描。`]
+          : [`DSH apiproxy 不可用：${dshBaseUrl} 未响应。请确认 DSH 的运行地址后重新扫描。`]),
+        ...(sessionCatalogRead && dshOffset === 0 && !dshQuery && dshSessions.length === 0 && directoryWarnings.length === 0
+          ? ["当前 DSH 会话目录为空；可按名称和工作目录创建会话。"] : [])
       ]
     } },
     cwdOptions: dshProjects.map((project) => project.path)

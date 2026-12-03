@@ -22,8 +22,48 @@ test("DSH preserves an explicit target even if another discovered owner is healt
   await scanDshAgentAdapter({ rootDir: process.cwd(), runtimes: [{ definition: { dshBaseUrl: explicit } }],
     discoverLocalDsh: () => ({ ...missing, discoveredBaseUrls: ["http://127.0.0.1:49122"] }),
     checkHttpEndpoint: async url => url !== explicit,
-    listDshSessions: async query => { seen.push(query.baseUrl); return []; } });
+    listDshSessions: async query => { seen.push(query.baseUrl); return []; } }, { dshBaseUrl: explicit });
   assert.deepEqual(seen, [explicit]);
+});
+
+test("DSH distinguishes a stale address from a successfully read empty catalog", async () => {
+  const stale = "http://127.0.0.1:49121";
+  const local = "http://127.0.0.1:49122";
+  const context = {
+    rootDir: process.cwd(),
+    runtimes: [{ definition: { dshBaseUrl: stale } }],
+    discoverLocalDsh: () => ({ ...missing, discoveredBaseUrls: [local] }),
+    checkHttpEndpoint: async (url: string) => url === local
+  };
+
+  const offline = (await scanDshAgentAdapter(context, { dshBaseUrl: stale })).agents.dsh;
+  assert.deepEqual(offline.warnings, [`已保存的 DSH 地址 ${stale} 未响应；本机扫描到 ${local}。请确认实例后选择地址并重新扫描。`]);
+  assert.equal(offline.auth, undefined);
+
+  const scannedUrls: string[] = [];
+  const connected = (await scanDshAgentAdapter({
+    ...context,
+    listDshSessions: async ({ baseUrl }) => { scannedUrls.push(baseUrl); return []; }
+  })).agents.dsh;
+  assert.deepEqual(scannedUrls, [local]);
+  assert.equal(connected.auth?.loggedIn, true);
+  assert.deepEqual(connected.warnings, ["当前 DSH 会话目录为空；可按名称和工作目录创建会话。"]);
+});
+
+test("DSH rechecks its discovered listener once before reporting an outage", async () => {
+  const local = "http://127.0.0.1:49122";
+  let probes = 0;
+  const { agents: { dsh } } = await scanDshAgentAdapter({
+    rootDir: process.cwd(),
+    discoverLocalDsh: () => ({ ...missing, discoveredBaseUrls: [local] }),
+    checkHttpEndpoint: async () => ++probes === 2,
+    listDshSessions: async () => [{ id: "session-fixture", name: "Existing task" }]
+  });
+
+  assert.equal(probes, 2);
+  assert.equal(dsh.endpoints?.[0]?.healthy, true);
+  assert.equal(dsh.sessions?.length, 1);
+  assert.deepEqual(dsh.warnings, []);
 });
 
 test("DSH scan reports authorization from the selected owner's actual session read", async (t) => {
