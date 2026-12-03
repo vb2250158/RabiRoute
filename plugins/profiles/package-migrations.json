@@ -117,9 +117,10 @@
         "0.1.17",
         "0.1.18",
         "0.1.19",
-        "0.1.20"
+        "0.1.20",
+        "0.1.21"
       ],
-      "toVersion": "0.1.21"
+      "toVersion": "0.1.22"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -558,9 +559,10 @@
         "0.1.27",
         "0.1.28",
         "0.1.29",
-        "0.1.30"
+        "0.1.30",
+        "0.1.31"
       ],
-      "toVersion": "0.1.31"
+      "toVersion": "0.1.32"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -684,9 +686,10 @@
         "0.1.90",
         "0.1.92",
         "0.1.93",
-        "0.1.94-random-loops.1"
+        "0.1.94-random-loops.1",
+        "0.1.94"
       ],
-      "toVersion": "0.1.94"
+      "toVersion": "0.1.95"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

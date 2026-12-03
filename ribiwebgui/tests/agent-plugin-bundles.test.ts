@@ -34,7 +34,8 @@ test("all nine Agent Web entries register and retire only their own real lazy ca
     assert.ok(source.includes(`import("./agentAdapters/${card}AgentCard.vue")`));
     assert.equal(typeof registration.component, "object");
   }
-  assert.equal(registeredWebSettingsRenderers().length, 9);
+  assert.equal(registeredWebSettingsRenderers().filter(item => item.contributionKind === "agent-adapter-settings").length, 9);
+  assert.equal(registeredWebSettingsRenderers().filter(item => item.rendererId === "agent.dsh.connection.v1").length, 1);
   const route: GatewayDefinition = { id: "route", gatewayPort: 0, codexThreadId: "codex-id", codexThreadName: "Codex name", codexCwd: "D:/Codex",
     dshSessionId: "dsh-id", dshSessionName: "DSH name", dshCwd: "D:/DSH", dshBaseUrl: "http://localhost:3333",
     workbuddySessionId: "workbuddy-id", workbuddySessionName: "WorkBuddy name", workbuddyCwd: "D:/WorkBuddy",
@@ -51,7 +52,7 @@ test("all nine Agent Web entries register and retire only their own real lazy ca
   });
   assert.ok(warnings.some(warning => warning.includes("D:/Other")));
   disposers[0]();
-  assert.equal(registeredWebSettingsRenderers().length, 8);
+  assert.equal(registeredWebSettingsRenderers().filter(item => item.contributionKind === "agent-adapter-settings").length, 8);
   assert.equal(registeredWebSettingsRenderers().some(item => item.instanceId === "agent:dsh"), true);
 });
 

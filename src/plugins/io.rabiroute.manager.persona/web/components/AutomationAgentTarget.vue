@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import AutomationParameterHelp from "./AutomationParameterHelp.vue";
-import { createDshConnectionClient, type DshConnection } from "../../../../../ribiwebgui/src/dshConnectionClient";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { RouteLocationRaw } from "vue-router";
 import AutomationDeviceAgentPicker from "./AutomationDeviceAgentPicker.vue";
@@ -39,28 +38,26 @@ const choices = computed(() => [...recipients.value.map(item => {
   const reason = !primary ? t("未配置主角色 Agent")
     : feature && !agentAdapterSupportsManagedTaskFeature(primary.provider, feature) ? t("当前 Agent 不支持此接收者")
     : item.executor === "plan_secretary" && !props.gateway.codexPlanAssistantSessions?.length ? t("未配置计划秘书会话") : "";
-  return { title: t(item.name), value: item.id, description: reason || (item.executor === "primary" ? primaryDescription.value : ""), props: { disabled: Boolean(reason) } };
+  return { title: t(item.executor === "primary" && item.name === "主角色" ? "主控 Agent" : item.name), value: item.id, description: reason || (item.executor === "primary" ? primaryDescription.value : ""), props: { disabled: Boolean(reason) } };
 }), { title: t("自定义"), value: "$session", description: t("选择 Agent 和已有会话"), props: { disabled: !agents.value.length } }].filter(item => !item.props.disabled
   || item.value === (target.value.kind === "recipient" ? target.value.recipientId : "$session")));
 const agentName = (provider: string) => provider === "codex" ? "Codex" : provider === "dsh" ? "DSH" : provider === "grokBot" ? "Grok Bot" : provider;
 const directoryAgents = ref<AutomationDeviceAgent[]>([]);
-const connections = ref<DshConnection[]>([]);
-const selectedDshOrigin = ref("");
 const providerError = ref("");
 let disposed = false;
 const directoryAbort = new AbortController();
 async function loadProviders() {
   providerError.value = "";
-  const results = await Promise.allSettled([
-    agents.value.some(agent => agent.binding) ? automationAgentDirectory(personaService.fetch, directoryAbort.signal) : undefined,
-    agents.value.some(agent => agent.provider === "dsh" && !agent.binding) ? createDshConnectionClient(personaService.fetch).list() : []
-  ]);
-  if (disposed) return;
-  const [directory, saved] = results;
-  if (directory.status === "fulfilled") directoryAgents.value = automationDirectoryTargets(directory.value?.instances ?? []);
-  else providerError.value ||= String(directory.reason);
-  if (saved.status === "fulfilled") connections.value = saved.value;
-  else if (agents.value.some(agent => agent.provider === "dsh" && !agent.binding)) providerError.value ||= String(saved.reason);
+  if (!configuredAgents.value.some(agent => agent.binding)) {
+    directoryAgents.value = [];
+    return;
+  }
+  try {
+    const directory = await automationAgentDirectory(personaService.fetch, directoryAbort.signal);
+    if (!disposed) directoryAgents.value = automationDirectoryTargets(directory.instances);
+  } catch (cause) {
+    if (!disposed) providerError.value = String(cause);
+  }
 }
 const configuredAgents = computed(() => configuredAutomationAgents(props.routes));
 const agents = computed(() => configuredAgents.value.map(agent => ({
@@ -94,14 +91,6 @@ const botItems = computed(() => {
   if (saved?.botId && (!catalog || catalog.botScopeId !== saved.botScopeId || !catalog.bots.some(bot => bot.botId === saved.botId))) items.unshift({ title: `${saved.botName} · ${t("已保存的目标，待核对")}`, value: "$saved", botId: saved.botId, props: { disabled: true } });
   return items;
 });
-const localDshSelected = computed(() => isDsh.value && !selectedAgent.value?.binding);
-const connectionItems = computed(() => [...new Set([...connections.value.map(connection => connection.baseUrl), ...(selectedDshOrigin.value ? [selectedDshOrigin.value] : [])])]);
-function selectDshConnection(value: string) {
-  if (!localDshSelected.value || !connectionItems.value.includes(value)) return;
-  selectedDshOrigin.value = value; generation++; loading.value = false; searched.value = false; botCatalog.value = undefined; query.value = "";
-  emit("update:modelValue", { kind: "ds_bot", agentAdapter: "dsh", agentTargetId: "local:dsh", dshBaseUrl: value, botScopeId: "", botId: "", botName: "" });
-  void scan();
-}
 const botSelectionValue = computed(() => {
   const saved = selectedBot.value;
   if (!saved?.botId) return null;
@@ -132,7 +121,6 @@ watch(() => props.modelValue, value => {
       resetIdentities(); botCatalog.value = undefined;
     }
     destinationMode.value = value.kind;
-    if (value.kind === "ds_bot") selectedDshOrigin.value = value.dshBaseUrl ?? "";
     selectedAgentId.value = value.agentTargetId;
     if (value.kind === "session" && value.agentAdapter !== "grokBot" && value.sessionId && !sessions.value.some(item => item.id === value.sessionId)) sessions.value.unshift({ id: value.sessionId, name: value.sessionName, projectPath: value.workspace });
   }
@@ -151,7 +139,6 @@ function clearAgentSelection(value: string) {
 function selectAgent(value: string) {
   const agent = agents.value.find(item => item.id === value);
   if (!agent || selectedAgentId.value === value) return;
-  selectedDshOrigin.value = "";
   botCatalog.value = undefined;
   resetIdentities();
   clearTimeout(searchTimer); query.value = ""; searched.value = false;
@@ -240,10 +227,11 @@ async function scan(more = false) {
   loading.value = true; error.value = "";
   try {
     if (destinationMode.value === "ds_bot") {
-      const result = await postRouteAgentThreadAction({ action: "ds_bot_catalog", ...(!agent.binding && selectedDshOrigin.value ? { dshBaseUrl: selectedDshOrigin.value } : {}) }, agent, { fetch: personaService.fetch, accessToken: () => "" });
+      const dshBaseUrl = agent.binding ? undefined : selectedBot.value?.dshBaseUrl || props.gateway.dshBaseUrl?.trim();
+      const result = await postRouteAgentThreadAction({ action: "ds_bot_catalog", ...(dshBaseUrl ? { dshBaseUrl } : {}) },
+        agent, { fetch: personaService.fetch, accessToken: () => "" });
       if (generation !== requestGeneration) return;
       botCatalog.value = readDsBotCatalog(result.dsBot);
-      if (!agent.binding) selectedDshOrigin.value = botCatalog.value.dshBaseUrl ?? "";
       searched.value = true; offset.value = undefined;
       return;
     }
@@ -304,6 +292,9 @@ function searchSessions(value: string) {
 function openSessions(open: boolean) {
   if (open && !searched.value && !loading.value) void scan();
 }
+watch(() => selectedAgent.value?.id && selectedBot.value?.botId, botId => {
+  if (botId && !loading.value && !searched.value) void scan();
+}, { immediate: true });
 </script>
 
 <template>
@@ -340,14 +331,10 @@ function openSessions(open: boolean) {
           :label="t('接收对象')" density="compact" variant="outlined" hide-details @update:model-value="selectDestinationMode" >
           <template #append-inner><AutomationParameterHelp text="选择 DSH 会话或 DSBot，后续操作使用对应的原有入口。" /></template>
         </v-autocomplete>
-        <v-autocomplete v-if="destinationMode === 'ds_bot' && localDshSelected && connectionItems.length" :model-value="selectedDshOrigin" :items="connectionItems"
-          :label="t('DSH 连接')" density="compact" variant="outlined" hide-details @update:model-value="selectDshConnection" >
-          <template #append-inner><AutomationParameterHelp text="选择托管此 DSBot 的 DSH 连接。" /></template>
-        </v-autocomplete>
         <v-autocomplete v-if="destinationMode === 'ds_bot'" :disabled="!selectedAgentId" :model-value="botSelectionValue"
           :items="botItems" :label="t('指定 DSBot')" :loading="loading" :placeholder="t('输入名称或 ID 搜索')" density="compact" variant="outlined" hide-details no-filter
           @update:model-value="selectBot" @update:search="value => { query = value || ''; }" @update:menu="openSessions">
-          <template #append-inner><AutomationParameterHelp text="将命中的消息投给这个 DSBot。" /></template>
+          <template #append-inner><AutomationParameterHelp text="从消息连接器已配置的 DSH 中选择 DSBot。" /></template>
                     <template #item="{ props: itemProps, item }"><v-list-item v-bind="itemProps"><template #subtitle><span class="delivery-session-id">{{ item.raw.botId }}</span></template></v-list-item></template>
           <template #no-data><div class="delivery-empty" role="status">{{ t(loading ? '正在加载 DSBot…' : error ? 'DSBot 暂时无法加载，请重试。' : '未找到 DSBot，请在所选 DSH 中检查 DSBot 插件。') }}</div></template>
         </v-autocomplete>

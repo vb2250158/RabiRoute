@@ -6,7 +6,7 @@ import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewaySto
 import { resolvePrimaryAgentTarget } from "@shared/routeAgentTargets";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
-import type { AgentAdapterType, AgentScanResult, AgentScanSession } from "../../../../../ribiwebgui/src/types";
+import type { AgentAdapterType, AgentScanResult } from "../../../../../ribiwebgui/src/types";
 import { dshModelPickerItems, dshModelValue, parseDshModelValue, reasoningEffortPickerItems } from "../../../../../ribiwebgui/src/agentModelPicker";
 import { initializeAgentSessionForRoute } from "@shared/codexSessionInitialization";
 import type { AgentAdapterCardContext, AgentCardScanOptions } from '../../../../../ribiwebgui/src/agentAdapters/agentAdapterCardContext';
@@ -51,20 +51,10 @@ function selectDshModel(value: unknown): void {
     model.provider === parsed.provider && model.id === parsed.model
   ));
   const efforts = selected?.reasoningEfforts?.map(effort => effort.id) ?? [];
-  if (selected && (!gateway.value.dshReasoningEffort || !efforts.includes(gateway.value.dshReasoningEffort))) {
-    gateway.value.dshReasoningEffort = selected.defaultReasoningEffort || "";
+  if (!parsed.model || (selected && gateway.value.dshReasoningEffort && !efforts.includes(gateway.value.dshReasoningEffort))) {
+    gateway.value.dshReasoningEffort = "";
   }
   touch();
-}
-
-function normalizeClientPath(value?: string): string {
-  return (value || "").replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-}
-
-function samePath(left?: string, right?: string): boolean {
-  const a = normalizeClientPath(left);
-  const b = normalizeClientPath(right);
-  return Boolean(a && b && a === b);
 }
 
 function agentScanFor(type: AgentAdapterType): AgentScanResult | undefined { return agentScan.value.agents[type]; }
@@ -80,28 +70,24 @@ function agentProjectItems(type: AgentAdapterType): string[] {
   return agentScan.value.cwdOptions;
 }
 
-function agentSessions(_type: AgentAdapterType): AgentScanSession[] {
-  return agentScan.value.agents.dsh?.sessions ?? [];
-}
-
-function dshSessionItems(): Array<{ title: string; value: string; subtitle?: string }> {
-  return agentSessions("dsh")
-    .filter((session) => session.id)
-    .filter((session) => !gateway.value?.dshCwd || !session.projectPath || samePath(session.projectPath, gateway.value.dshCwd))
-    .map((session) => ({
-      title: session.name,
-      value: session.id!,
-      subtitle: [session.projectPath, session.updatedAt].filter(Boolean).join(" · ")
-    }));
-}
+const dshSessionItems = computed(() => {
+  const sessions = (agentScanFor("dsh")?.sessions ?? []).flatMap(session => session.id
+    ? [{ title: session.name || session.id, value: session.id, projectPath: session.projectPath }]
+    : []);
+  const current = gateway.value;
+  if (current?.dshSessionId && !sessions.some(session => session.value === current.dshSessionId)) {
+    sessions.unshift({ title: current.dshSessionName || current.dshSessionId, value: current.dshSessionId, projectPath: current.dshCwd });
+  }
+  return sessions;
+});
 
 function selectDshSession(value: unknown): void {
   if (!gateway.value) return;
   const raw = String(value || "").trim();
-  const selected = agentSessions("dsh").find((session) => session.id === raw);
-  if (selected?.id) {
-    gateway.value.dshSessionId = selected.id;
-    gateway.value.dshSessionName = selected.name;
+  const selected = dshSessionItems.value.find((session) => session.value === raw);
+  if (selected) {
+    gateway.value.dshSessionId = selected.value;
+    gateway.value.dshSessionName = selected.title;
     if (selected.projectPath) gateway.value.dshCwd = selected.projectPath;
   } else {
     gateway.value.dshSessionId = "";
@@ -197,15 +183,46 @@ async function postAgentThreadAction(payload: Record<string, unknown>, target?: 
     <section>
       <h3 class="text-subtitle-2 d-flex align-center ga-1 mb-2">
         主控会话
-        <SettingsHelp text="消息由绑定的 DSH 会话处理。选择已有会话，或填写工作目录和名称，在保存时创建会话。" />
+        <SettingsHelp text="选择已有会话后，消息投递至该会话，默认沿用它的模型。填写新会话名称和工作目录后可保存创建。" />
       </h3>
-      <div class="catalog-param-grid">
+      <div class="d-flex flex-column ga-2">
+        <v-combobox
+          :model-value="gateway.dshSessionId || gateway.dshSessionName"
+          :items="dshSessionItems"
+          item-title="title"
+          item-value="value"
+          :return-object="false"
+          :filter-keys="['title', 'value']"
+          label="指定会话"
+          density="compact"
+          variant="outlined"
+          hide-details
+          placeholder="搜索名称或 ID，或输入新会话名"
+          @update:model-value="selectDshSession"
+        >
+          <template #item="{ props, item }">
+            <v-list-item v-bind="props">
+              <template #subtitle>
+                <div class="text-truncate">{{ item.raw.value }}</div>
+                <div v-if="item.raw.projectPath" class="text-truncate">{{ item.raw.projectPath }}</div>
+              </template>
+            </v-list-item>
+          </template>
+          <template #append-inner>
+            <SettingsHelp text="选择已有会话会保存完整 ID、名称和工作目录。输入新名称后，保存时查找或创建会话。" />
+            <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
+            <v-icon v-else icon="mdi-refresh" size="18" class="scan-btn" title="刷新会话" @click.stop="runDshAgentScan" />
+          </template>
+        </v-combobox>
         <v-combobox
           v-model="gateway.dshCwd"
+          :readonly="Boolean(gateway.dshSessionId && gateway.dshCwd)"
           :items="agentProjectItems('dsh')"
           label="工作目录"
+          density="compact"
+          variant="outlined"
           hide-details
-          placeholder="C:/Path/To/Project"
+          placeholder="填写新会话的工作目录"
           @update:model-value="touch"
         >
           <template #append-inner>
@@ -214,73 +231,69 @@ async function postAgentThreadAction(payload: Record<string, unknown>, target?: 
             <v-icon v-else-if="agentProjectItems('dsh').length === 0" icon="mdi-magnify" size="18" class="scan-btn" title="扫描" @click.stop="runDshAgentScan" />
           </template>
         </v-combobox>
-        <v-combobox
-          :model-value="gateway.dshSessionId || gateway.dshSessionName"
-          :items="dshSessionItems()"
-          item-title="title"
-          item-value="value"
-          :return-object="false"
-          label="DSH 会话"
-          hide-details
-          placeholder="选择已有会话，或输入新会话名"
-          @update:model-value="selectDshSession"
-        >
-          <template #item="{ props, item }">
-            <v-list-item v-bind="props" :subtitle="item.raw.subtitle" />
-          </template>
-          <template #append-inner>
-            <SettingsHelp text="选择已有会话会保存完整 ID、名称和工作目录。输入新名称后，保存时查找或创建会话。" />
-            <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
-            <v-icon v-else-if="dshSessionItems().length === 0" icon="mdi-magnify" size="18" class="scan-btn" title="扫描" @click.stop="runDshAgentScan" />
-          </template>
-        </v-combobox>
-        <v-combobox
-          :model-value="configuredDshModelValue"
-          :items="dshModelItems"
-          item-title="title"
-          item-value="value"
-          :return-object="false"
-          label="主控模型"
-          hide-details
-          placeholder="provider/model"
-          clearable
-          data-no-i18n
-          @update:model-value="selectDshModel"
-        >
-          <template #item="{ props, item }">
-            <v-list-item v-bind="props" :subtitle="item.raw.subtitle" />
-          </template>
-          <template #append-inner>
-            <SettingsHelp text="从 DSH 读取模型，也可手动填写 provider/model。下次投递前应用到绑定会话。" />
-            <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
-            <v-icon v-else icon="mdi-refresh" size="18" class="scan-btn" title="重新读取模型" @click.stop="runDshAgentScan" />
-          </template>
-        </v-combobox>
-        <v-combobox
-          v-model="gateway.dshReasoningEffort"
-          :items="dshReasoningEffortItems"
-          label="主控推理强度"
-          hide-details
-          clearable
-          data-no-i18n
-          @update:model-value="touch"
-        >
-          <template #append-inner><SettingsHelp text="可选值取决于模型，也可手动填写。留空沿用模型或 DSH 默认值。" /></template>
-        </v-combobox>
-        <v-combobox
-          v-model="gateway.dshAgentPreset"
-          :items="agentScanFor('dsh')?.agentPresets?.filter(preset => !preset.broken).map(preset => ({ title: preset.name || preset.id, value: preset.id })) ?? []"
-          item-title="title"
-          item-value="value"
-          :return-object="false"
-          label="会话模式"
-          hide-details
-          clearable
-          @update:model-value="touch"
-        >
-          <template #append-inner><SettingsHelp text="留空沿用当前模式。已有对话的会话需要新建会话才能切换模式。" /></template>
-        </v-combobox>
       </div>
+      <details class="mt-3">
+        <summary class="text-caption">
+          {{ configuredDshModelValue || gateway.dshAgentPreset ? "高级设置 · 已覆盖会话设置" : "高级设置 · 沿用会话设置" }}
+        </summary>
+        <div class="catalog-param-grid mt-2">
+          <v-combobox
+            :model-value="configuredDshModelValue"
+            :items="dshModelItems"
+            item-title="title"
+            item-value="value"
+            :return-object="false"
+            label="模型"
+            density="compact"
+            variant="outlined"
+            hide-details
+            placeholder="沿用会话模型"
+            clearable
+            data-no-i18n
+            @update:model-value="selectDshModel"
+          >
+            <template #item="{ props, item }">
+              <v-list-item v-bind="props" :subtitle="item.raw.subtitle" />
+            </template>
+            <template #append-inner>
+              <SettingsHelp text="留空沿用会话模型。填写 provider/model 或选择模型后，下次投递会应用此设置。" />
+              <v-progress-circular v-if="dshScanLoading" size="16" width="2" indeterminate />
+              <v-icon v-else icon="mdi-refresh" size="18" class="scan-btn" title="重新读取模型" @click.stop="runDshAgentScan" />
+            </template>
+          </v-combobox>
+          <v-combobox
+            v-model="gateway.dshReasoningEffort"
+            :items="dshReasoningEffortItems"
+            label="推理强度"
+            :disabled="!configuredDshModelValue"
+            placeholder="沿用模型设置"
+            density="compact"
+            variant="outlined"
+            hide-details
+            clearable
+            data-no-i18n
+            @update:model-value="touch"
+          >
+            <template #append-inner><SettingsHelp text="选定覆盖模型后可单独设置推理强度。留空使用模型的默认设置。" /></template>
+          </v-combobox>
+          <v-combobox
+            v-model="gateway.dshAgentPreset"
+            :items="agentScanFor('dsh')?.agentPresets?.filter(preset => !preset.broken).map(preset => ({ title: preset.name || preset.id, value: preset.id })) ?? []"
+            item-title="title"
+            item-value="value"
+            :return-object="false"
+            label="会话模式"
+            placeholder="沿用会话模式"
+            density="compact"
+            variant="outlined"
+            hide-details
+            clearable
+            @update:model-value="touch"
+          >
+            <template #append-inner><SettingsHelp text="留空沿用当前模式。已有对话的会话需要新建会话才能切换模式。" /></template>
+          </v-combobox>
+        </div>
+      </details>
       <div class="d-flex align-center ga-2 flex-wrap mt-3">
         <v-btn
           v-if="hasManagedAgentSessionBinding('dsh')"

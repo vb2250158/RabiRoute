@@ -6,10 +6,10 @@ const source = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.m
 
 test("the role profile owns primary Agent details while the standalone route keeps its selector", () => {
   const profile = source.slice(source.indexOf('<div v-if="primaryOnly && gateway"'), source.indexOf('<div v-show="!primaryOnly"'));
-  assert.match(profile, /label="主控 Agent"[\s\S]*@click="openPrimaryAgentSettings"/);
+  assert.match(profile, /<PrimaryAgentSelect[\s\S]*@click="openPrimaryAgentSettings"/);
   const messageSectionIndex = source.indexOf('<div class="section-title">消息端</div>');
   const agentSectionIndex = source.indexOf('<div class="section-title">Agent 端</div>');
-  const primarySelectorIndex = source.indexOf('label="主控 Agent"', agentSectionIndex);
+  const primarySelectorIndex = source.indexOf('<PrimaryAgentSelect', agentSectionIndex);
   const agentListIndex = source.indexOf('<div class="message-endpoint-grid">', agentSectionIndex);
 
   assert.ok(messageSectionIndex >= 0);

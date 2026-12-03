@@ -133,6 +133,8 @@ test("delivery offers only enabled Agent targets configured on the role’s Rout
 test("DSBot component retains saved destinations and fences asynchronous host or mode changes", () => {
   const source = readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/AutomationAgentTarget.vue", import.meta.url), "utf8");
   assert.match(source, /action: "ds_bot_catalog"/);
+  assert.match(source, /agent\.binding \? undefined : selectedBot\.value\?\.dshBaseUrl \|\| props\.gateway\.dshBaseUrl/);
+  assert.doesNotMatch(source, /selectDshConnection|createDshConnectionClient/);
   assert.match(source, /destinationMode.value !== value.kind/);
   assert.match(source, /if \(generation !== requestGeneration\) return;\r?\n      botCatalog.value = readDsBotCatalog/);
   assert.match(source, /catalog.botScopeId !== saved.botScopeId/);

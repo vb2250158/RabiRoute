@@ -68,6 +68,7 @@ test("the connector owns DSH address and authorization while the primary card ow
   assert.match(dshManager, /register\(\{ kind: "message-endpoint-settings", id: "agent\.dsh\.connection\.v1"/);
   assert.match(connection, /gateway\.value\.dshBaseUrl = value \?\? "";\s*props\.context\.touch\(\)/);
   assert.doesNotMatch(card, /DshConnectionPanel|v-model="gateway\.dshBaseUrl"|DSH 扫描会读取 <code>RabiRoute Agent/);
-  assert.match(card, /label="DSH 会话"/);
-  assert.match(card, /label="主控模型"/);
+  assert.match(card, /label="指定会话"/);
+  assert.match(card, /<details[\s\S]*placeholder="沿用会话模型"/);
+  assert.doesNotMatch(card, /selected\.defaultReasoningEffort/);
 });
