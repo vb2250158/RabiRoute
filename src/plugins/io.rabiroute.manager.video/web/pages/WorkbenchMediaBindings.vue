@@ -17,10 +17,34 @@ const issues=computed(()=>p.links.flatMap(link=>{
 function bind(parameter:string,from:string){const to=id(p.node),next=p.links.filter(l=>l.to!==to || l.parameter!==parameter);if(from)next.push({from,to,parameter});emit('links',next);}
 </script>
 <template>
-<fieldset v-if="node.kind==='asset'"><legend>云端工作流素材</legend>
-<label>媒体类型<select :value="node.config.mediaKind || ''" @change="emit('config',{...node.config,mediaKind:($event.target as HTMLSelectElement).value})"><option value="">选择类型</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option></select></label>
-<label>服务商可访问的 HTTP(S) 地址<input type="url" placeholder="https://…" :value="node.config.providerUrl || ''" @input="emit('config',{...node.config,providerUrl:($event.target as HTMLInputElement).value})"></label><small>本地文件不会自动上传。</small></fieldset>
-<fieldset v-else-if="node.kind==='generate' && (fields.length || issues.length)"><legend>从素材节点填写参数</legend>
-<p v-for="issue in issues" :key="issue.key" role="alert">{{issue.key}}：{{issue.reason}}。<button type="button" @click="bind(issue.key,'')">解除连线</button></p>
-<label v-for="[key,rule] in fields" :key="key">{{key}}<select :disabled="hasDirect(key)" :value="links.find(l=>l.to===id(node) && l.parameter===key)?.from || ''" @change="bind(key,($event.target as HTMLSelectElement).value)"><option value="">不连接素材</option><option v-for="src in nodes.filter(n=>n.kind==='asset' && n.config.mediaKind===rule.type && n.config.providerUrl)" :key="id(src)" :value="id(src)">{{src.title || id(src)}}</option></select></label><small>已直接填写的字段需先清空，才能连接素材。</small></fieldset>
+  <label v-if="node.kind === 'asset'" class="media-field">
+    填写服务商可访问的媒体网址
+    <input type="url" placeholder="https://…" :value="node.config.providerUrl || ''"
+      @input="emit('config', { ...node.config, providerUrl: ($event.target as HTMLInputElement).value })">
+  </label>
+  <fieldset v-else-if="node.kind === 'generate' && (fields.length || issues.length)" class="media-bindings">
+    <legend>从素材节点填写参数</legend>
+    <p v-for="issue in issues" :key="issue.key" role="alert">
+      {{ issue.key }}：{{ issue.reason }}。
+      <button type="button" @click="bind(issue.key, '')">解除连线</button>
+    </p>
+    <label v-for="[key, rule] in fields" :key="key" class="media-field">
+      {{ key }}
+      <select :disabled="hasDirect(key)" :value="links.find(link => link.to === id(node) && link.parameter === key)?.from || ''"
+        @change="bind(key, ($event.target as HTMLSelectElement).value)">
+        <option value="">{{ hasDirect(key) ? '清空已填写的值后可连接素材' : '不连接素材' }}</option>
+        <option v-for="source in nodes.filter(candidate => candidate.kind === 'asset' && candidate.config.mediaKind === rule.type && candidate.config.providerUrl)"
+          :key="id(source)" :value="id(source)">{{ source.title || id(source) }}</option>
+      </select>
+    </label>
+  </fieldset>
 </template>
+
+<style scoped>
+.media-field { display:grid; gap:6px; min-width:0; color:var(--wb-muted); font-size:12px; }
+.media-field input,.media-field select { width:100%; min-width:0; padding:6px 9px; border:1px solid var(--wb-border); border-radius:6px; background:var(--wb-input); color:var(--wb-text); }
+.media-bindings { display:grid; gap:8px; min-width:0; border:0; padding:8px 0 0; }
+.media-bindings legend { color:var(--wb-muted); font-size:12px; }
+.media-bindings p { margin:0; font-size:12px; overflow-wrap:anywhere; }
+.media-bindings button { color:var(--wb-accent); }
+</style>

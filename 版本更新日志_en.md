@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench io.rabiroute.manager.video 0.2.86 simplifies media guidance and progress, moves image and audio reference actions into the toolbar, and consolidates repeated asset fields and parameter notes.
+
 - Windows screenshot delivery uses a single composer. Attach multiple captures as removable thumbnails, and choose the recipient, dictate, cancel, or send from the bottom row.
 
 - The Windows screenshot picker shows working directories from the selected Agent’s recent conversations first, then fills in its project list in the background. Conversations load in pages, and the picker remains available for searching or switching Agents.
