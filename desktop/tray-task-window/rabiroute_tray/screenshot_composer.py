@@ -62,19 +62,33 @@ class ScreenshotComposer(QDialog):
             QPlainTextEdit, QScrollArea, QWidget#screenshotAttachments, QWidget#screenshotAttachmentViewport {
                 background: transparent; border: none;
             }
-            QToolButton#composerAction {
+            QToolButton#composerAction, QToolButton#composerRemove {
                 background: transparent; color: palette(text);
                 border: 1px solid transparent; border-radius: 6px; padding: 0 5px;
             }
-            QToolButton#composerAction:hover, QToolButton#composerAction:focus {
-                background: palette(alternate-base); border-color: palette(mid);
+            QToolButton#composerAction:hover:enabled {
+                background: palette(alternate-base); border-color: palette(highlight);
             }
-            QToolButton#composerAction:checked {
+            QToolButton#composerAction:focus, QToolButton#composerRemove:focus {
+                border: 1px dashed palette(highlight);
+            }
+            QToolButton#composerRemove {
+                background: palette(base); border-color: palette(mid);
+                font-size: 16px; padding: 0;
+            }
+            QToolButton#composerAction:checked,
+            QToolButton#composerAction[composerClose="true"]:hover:enabled,
+            QToolButton#composerRemove:hover:enabled {
                 background: palette(highlight); color: palette(highlighted-text);
             }
-            QToolButton#composerAction:disabled { color: palette(mid); }
+            QToolButton#composerAction:pressed, QToolButton#composerRemove:pressed {
+                border: 2px solid palette(text);
+            }
+            QToolButton#composerAction:disabled, QToolButton#composerRemove:disabled {
+                color: palette(mid); border-color: transparent;
+            }
             QToolButton#composerAction[composerClose="true"] { font-size: 20px; padding: 0; }
-            QLabel#composerShortcut { color: palette(placeholder-text); }
+            QLabel#composerShortcut { color: palette(text); font-size: 12px; }
         """)
         self._surface = surface
         surface.setProperty("dropActive", False)
@@ -87,6 +101,7 @@ class ScreenshotComposer(QDialog):
         self._close.setFixedSize(28, 28)
         self._close.setAccessibleName("关闭")
         self._close.setToolTip("关闭 (Esc)")
+        self._close.setCursor(Qt.CursorShape.PointingHandCursor)
         self._close.clicked.connect(self.reject)
         header = QHBoxLayout()
         header.addWidget(title)
@@ -97,8 +112,12 @@ class ScreenshotComposer(QDialog):
         self._attachment_strip.viewport().setObjectName("screenshotAttachmentViewport")
         self._attachment_strip.setAccessibleName("截图附件")
         self._attachment_strip.setWidgetResizable(True)
+        self._attachment_strip.setFrameShape(QFrame.Shape.NoFrame)
         self._attachment_strip.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._attachment_strip.setFixedHeight(_PREVIEW_SIZE + 10)
+        scrollbar = self._attachment_strip.horizontalScrollBar()
+        self._attachment_strip.setFixedHeight(_PREVIEW_SIZE + scrollbar.sizeHint().height() + 2)
+        self._reveal_attachment = False
+        scrollbar.rangeChanged.connect(self._show_latest_attachment)
         attachment_row = QWidget(objectName="screenshotAttachments")
         self._attachment_layout = QHBoxLayout(attachment_row)
         self._attachment_layout.setContentsMargins(0, 0, 0, 0)
@@ -142,8 +161,11 @@ class ScreenshotComposer(QDialog):
         for button in (self._voice_toggle, self._speech_settings):
             button.setMinimumHeight(30)
             tools.addWidget(button)
+        for button in (self._capture, self._voice_toggle, self._speech_settings):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
         tools.addSpacing(8)
-        tools.addWidget(QLabel("Ctrl+Enter 发送", objectName="composerShortcut"))
+        self._send_hint = QLabel("Ctrl+Enter 发送", objectName="composerShortcut")
+        tools.addWidget(self._send_hint)
         input_layout.addLayout(tools)
 
         self._error = QLabel()
@@ -232,21 +254,29 @@ class ScreenshotComposer(QDialog):
             name.setText(name.fontMetrics().elidedText(path.name, Qt.TextElideMode.ElideMiddle, _PREVIEW_SIZE - 12))
             file_layout.addWidget(file_icon)
             file_layout.addWidget(name)
-        remove = QToolButton()
-        remove.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarCloseButton))
+        remove = QToolButton(text="×", objectName="composerRemove")
         remove.setFixedSize(24, 24)
+        remove.setCursor(Qt.CursorShape.PointingHandCursor)
         remove.setAccessibleName(f"移除 {path.name}")
         remove.setToolTip("移除附件")
         remove.clicked.connect(lambda: self._remove_attachment(path))
         grid.addWidget(preview, 0, 0)
         grid.addWidget(remove, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
         self._attachments[path] = (tile, kind)
+        self._reveal_attachment = True
         self._attachment_layout.insertWidget(self._attachment_layout.count() - 1, tile)
         self._attachment_strip.show()
-        self._attachment_strip.ensureWidgetVisible(tile, 0, 0)
+
+    def _show_latest_attachment(self, minimum: int, maximum: int) -> None:
+        if self._reveal_attachment and maximum > minimum:
+            self._reveal_attachment = False
+            self._attachment_strip.horizontalScrollBar().setValue(maximum)
 
     def _remove_attachment(self, path: Path) -> None:
         tile, _ = self._attachments.pop(path)
+        focus = self.focusWidget()
+        if focus and tile.isAncestorOf(focus):
+            self._text.setFocus()
         self._attachment_layout.removeWidget(tile)
         tile.hide()
         tile.deleteLater()
@@ -404,12 +434,17 @@ class ScreenshotComposer(QDialog):
         self._error.setVisible(bool(message))
 
     def set_sending(self, sending: bool) -> None:
+        was_sending = self._sending
         self._sending = sending
         for widget in (self._target, self._text, self._close):
             widget.setEnabled(not sending)
         self._voice_toggle.setEnabled(not sending and self._manager is not None and self._preferences_loaded)
         self._capture.setEnabled(self.can_add_attachment)
         self._attachment_strip.setEnabled(self.can_add_attachment)
+        self._send_hint.setText("正在投递…" if sending else "Ctrl+Enter 发送")
+        self._send_hint.setVisible(not self._delivery_uncertain)
+        if was_sending and not sending and self.isVisible() and not self._delivery_uncertain:
+            self._text.setFocus()
         if sending and self._voice:
             self._voice_revision += 1
             self._voice.stop()
@@ -453,6 +488,11 @@ class ScreenshotComposer(QDialog):
     def reject(self) -> None:
         if not self._sending:
             super().reject()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self.can_add_attachment:
+            self._text.setFocus()
 
     def closeEvent(self, event) -> None:
         if self._sending:

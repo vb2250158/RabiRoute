@@ -322,6 +322,27 @@ class ScreenshotComposerTest(unittest.TestCase):
         self.assertEqual(sent, [("role-route", "first\nsecond")])
         self.assertEqual(c._text.toPlainText(), "first\nsecond")
 
+    def test_new_attachments_are_brought_into_view_and_reopen_focuses_message(self):
+        c = self.open()
+        self.assertEqual(c._close.cursor().shape(), Qt.CursorShape.PointingHandCursor)
+        for index in range(9):
+            c.append_attachment(Path(f"capture-{index}.png"))
+        bar = c._attachment_strip.horizontalScrollBar()
+        self.wait_for(lambda: bar.maximum() > 0 and bar.value() == bar.maximum())
+
+        c._capture.setFocus()
+        c.hide()
+        c.show()
+        self.assertIs(c.focusWidget(), c._text)
+
+    def test_send_hint_tracks_pending_delivery(self):
+        c = self.open()
+        c.set_sending(True)
+        self.assertEqual(c._send_hint.text(), "正在投递…")
+        c.set_sending(False)
+        self.assertEqual(c._send_hint.text(), "Ctrl+Enter 发送")
+        self.assertTrue(c._text.hasFocus())
+
     def test_uncertain_delivery_only_reconciles_original_intent(self):
         c = self.open()
         QTest.mouseClick(c._target, Qt.MouseButton.LeftButton)
@@ -334,6 +355,7 @@ class ScreenshotComposerTest(unittest.TestCase):
         self.assertEqual(emitted, [])
         self.assertEqual(reconciled, [True])
         self.assertFalse(c._capture.isEnabled())
+        self.assertFalse(c._send_hint.isVisible())
 
     def test_microphone_worker_transcribes_one_segment_and_releases_the_device_on_stop(self):
         class Stream:
