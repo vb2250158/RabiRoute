@@ -24,11 +24,13 @@ import { speechModelManagementClient, SpeechModelManagementRequestError } from "
 
 const WorkbenchModels = defineAsyncComponent(() => import("../../../src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchModelService.vue"));
 const SpeechDiagnostics = defineAsyncComponent(() => import("../../../src/plugins/io.rabiroute.manager.speech/web/pages/SpeechServicePage.vue"));
+const ModelCallHistory = defineAsyncComponent(() => import("../../../src/plugins/io.rabiroute.manager.core/web/components/ModelCallHistory.vue"));
 
-const { isEnglish } = useI18n();
+const { isEnglish, t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const settings = computed(() => route.query.settings === "1");
+const callsOpen = computed(() => !settings.value && route.query.tab === "calls");
 const speechDiagnosticsOpen = computed(() => route.query.section === "speech-diagnostics");
 function setSpeechDiagnostics(open: boolean) {
   void router.replace({ query: { ...route.query, section: open ? "speech-diagnostics" : undefined } });
@@ -41,7 +43,7 @@ const capability = computed<CapabilityFilter>(() => {
 });
 const mediaKind = computed(() => capability.value === "image" || capability.value === "video" ? capability.value : undefined);
 const hasDeviceModels = computed(() => capability.value !== "llm" && capability.value !== "search");
-function selectCapability(tab: CapabilityFilter) {
+function selectCapability(tab: CapabilityFilter | "calls") {
   void router.replace({ query: { ...route.query, tab, section: undefined } });
 }
 function openSettings(open: boolean) {
@@ -152,13 +154,13 @@ const remoteSpeechLoading = ref(false);
 function selectModelDevice(value: string) {
   void router.replace({ query: { ...route.query, deviceId: value || undefined } });
 }
-watch(() => [deviceId.value, capability.value] as const, async ([device, kind], _previous, onCleanup) => {
+watch(() => [deviceId.value, capability.value, callsOpen.value] as const, async ([device, kind, calls], _previous, onCleanup) => {
   const controller = new AbortController();
   onCleanup(() => controller.abort());
   remoteSpeech.value = [];
   remoteSpeechError.value = "";
   remoteSpeechLoading.value = false;
-  if (!device || !["asr", "tts", "speaker"].includes(kind)) return;
+  if (calls || !device || !["asr", "tts", "speaker"].includes(kind)) return;
   remoteSpeechLoading.value = true;
   try {
     const response = await speechControlClient.models({ computeDeviceId: device, signal: controller.signal });
@@ -326,7 +328,7 @@ function connectEvents(): void {
 }
 
 watch(settings, enabled => { if (enabled) void loadDirectorySettings(); }, { immediate: true });
-watch(() => settings.value || ["tts", "asr", "speaker"].includes(capability.value), (needsSpeech, _previous, cleanup) => {
+watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].includes(capability.value)), (needsSpeech, _previous, cleanup) => {
   if (!needsSpeech) return;
   void loadSnapshot();
   connectEvents();
@@ -340,7 +342,7 @@ watch(() => settings.value || ["tts", "asr", "speaker"].includes(capability.valu
 
 <template>
   <div class="page-shell model-management-page">
-    <v-alert v-if="actionError" type="error" variant="tonal" closable @click:close="actionError = ''">
+    <v-alert v-if="actionError && !callsOpen" type="error" variant="tonal" closable @click:close="actionError = ''">
       {{ actionError }}
     </v-alert>
 
@@ -387,7 +389,7 @@ watch(() => settings.value || ["tts", "asr", "speaker"].includes(capability.valu
     </section>
 
     </template>
-    <section v-if="displayedJob && (settings || (!mediaKind && activeJob?.kind === 'model'))" class="job-row" role="status" aria-live="polite" aria-atomic="true">
+    <section v-if="displayedJob && (settings || (!callsOpen && !mediaKind && activeJob?.kind === 'model'))" class="job-row" role="status" aria-live="polite" aria-atomic="true">
       <span>{{ activeJob ? copy.currentTask : copy.lastTask }}</span>
       <v-chip size="small" :color="jobPresentation(displayedJob).color" variant="tonal" :prepend-icon="jobPresentation(displayedJob).icon">
         {{ jobPresentation(displayedJob).label }}
@@ -437,15 +439,25 @@ watch(() => settings.value || ["tts", "asr", "speaker"].includes(capability.valu
         <v-btn
           v-for="item in capabilityItems"
           :key="item.value"
-          :variant="capability === item.value ? 'flat' : 'text'"
-          :color="capability === item.value ? 'primary' : undefined"
+          :variant="!callsOpen && capability === item.value ? 'flat' : 'text'"
+          :color="!callsOpen && capability === item.value ? 'primary' : undefined"
           :prepend-icon="item.icon"
-          :aria-pressed="capability === item.value"
+          :aria-pressed="!callsOpen && capability === item.value"
           @click="selectCapability(item.value)"
         >
           {{ item.label }}
         </v-btn>
+        <v-btn
+          :variant="callsOpen ? 'flat' : 'text'"
+          :color="callsOpen ? 'primary' : undefined"
+          :aria-pressed="callsOpen"
+          prepend-icon="mdi-history"
+          @click="selectCapability('calls')"
+        >
+          {{ t('调用记录') }}
+        </v-btn>
         <v-text-field
+          v-if="!callsOpen"
           v-model="search"
           class="model-search"
           density="compact"
@@ -457,11 +469,12 @@ watch(() => settings.value || ["tts", "asr", "speaker"].includes(capability.valu
           :placeholder="copy.search"
           :aria-label="copy.search"
         />
-        <v-btn class="library-settings" icon="mdi-cog-outline" size="small" variant="text"
+        <v-btn v-if="!callsOpen" class="library-settings" icon="mdi-cog-outline" size="small" variant="text"
           :title="settingsLabel" :aria-label="settingsLabel" @click="openSettings(true)" />
       </div>
 
-      <ApiModelServices :kind="capability" :search="search ?? ''" :device-id="hasDeviceModels ? deviceId : ''">
+      <ModelCallHistory v-if="callsOpen" />
+      <ApiModelServices v-else :kind="capability" :search="search ?? ''" :device-id="hasDeviceModels ? deviceId : ''">
         <template #toolbar>
           <PeerServerSelect v-if="hasDeviceModels" class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
         </template>

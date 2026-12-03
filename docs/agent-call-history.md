@@ -4,6 +4,8 @@
 
 用户入口为日志诊断的“调用记录”标签卡，“运行日志”标签显示当前路由最近 30 行输出。操作步骤见 [运行、日志与排障](user-guide/operations-and-troubleshooting.md#查看-agent-调用记录)。
 
+在「模型服务 → 调用记录」选择调用类型，可查看当前主机最近最多 50 条已捕获的语音或媒体接口调用。列表显示接口、调用状态和耗时。工作台任务的「已受理」表示主机已接收请求，任务进度在工作台查看。
+
 ## 采集与关联
 
 Manager HTTP 入口在原请求读写链上记录阶段，复用请求 ID，按注册操作找到 operationId。Rabi CLI 与 MCP 使用共享客户端记录传输阶段和最终工具返回，发送 x-rabiroute-call-id、x-rabiroute-call-source、x-rabiroute-tool-name 关联头。Agent 类型和会话沿用已有元数据。来源字段为调用方报告的信息。

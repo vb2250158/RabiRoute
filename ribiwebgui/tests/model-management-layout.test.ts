@@ -69,11 +69,18 @@ test("compact controls retain accessible names, selection and theme tokens", () 
 
   assert.match(source, /:aria-label="copy\.search"/);
   assert.match(source, /:aria-label="copy\.refresh"/);
-  assert.match(source, /:aria-pressed="capability === item\.value"/);
+  assert.match(source, /:aria-pressed="!callsOpen && capability === item\.value"/);
   const table = fs.readFileSync(new URL("../src/components/ModelLibraryTable.vue", import.meta.url), "utf8");
   assert.match(table, /class="model-table-shell" tabindex="0" role="region"/);
   assert.match(source, /summary:focus-visible/);
   assert.match(source, /prefers-reduced-motion: reduce/);
   assert.match(source, /\.capability-filter \{ flex-wrap: wrap; \}/);
   assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b|color: white|linear-gradient/);
+});
+
+test("call history has a deep link and loads separately from the catalog", () => {
+  const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
+  assert.match(source, /route\.query\.tab === "calls"/);
+  assert.match(source, /:aria-pressed="callsOpen"\s+prepend-icon="mdi-history"\s+@click="selectCapability\('calls'\)"/);
+  assert.match(source, /<ModelCallHistory v-if="callsOpen" \/>\s*<ApiModelServices v-else/);
 });

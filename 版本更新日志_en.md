@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Management io.rabiroute.manager.core 0.1.72 adds Call history to Model Services, showing recent speech and media API calls recorded by this host, with status and duration.
+
 - Message Adapter Discovery 0.1.32 shows brand icons in the primary Agent picker's selected value and options. Android 0.3.91-dev (94) also shows the current primary Agent's brand icon on the persona settings home.
 
 - io.rabiroute.agent.dsh 0.1.22 simplifies primary session selection and inherits session model, reasoning, and mode settings by default. io.rabiroute.manager.persona 0.1.95 uses the configured connection for automation DSBot targets. io.rabiroute.manager.message-adapter-control 0.1.32 includes the searchable Primary Agent selector.

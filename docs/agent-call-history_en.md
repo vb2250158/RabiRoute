@@ -4,6 +4,8 @@ English | [简体中文](agent-call-history.md)
 
 Open the Call history tab in Logs & diagnostics. Runtime logs shows the current Route’s latest 30 output lines. See [operations and troubleshooting](user-guide/operations-and-troubleshooting_en.md#inspect-agent-call-history) for user steps.
 
+In Model Services → Call history, select a call type to see up to 50 recent speech or media API calls recorded by this host, with the endpoint, request status, and duration. For a Workbench run, Accepted means the host received the request. View run progress in Workbench.
+
 ## Capture and correlation
 
 Manager observes the original HTTP reader and writer, reuses request IDs and resolves operationId from the registered operation. Rabi CLI and MCP share client capture for transport observations and final tool results. They send x-rabiroute-call-id, x-rabiroute-call-source and x-rabiroute-tool-name correlation headers. Agent type and session use existing metadata. Source is caller-reported metadata.
