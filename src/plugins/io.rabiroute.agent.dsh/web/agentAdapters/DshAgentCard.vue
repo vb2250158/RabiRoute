@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import SettingsHelp from "../../../../../ribiwebgui/src/components/SettingsHelp.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { resolvePrimaryAgentTarget } from "@shared/routeAgentTargets";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
+import { chooseDsBot, readDsBotCatalog, type DsBotCatalog } from "../../../../../ribiwebgui/src/dsBotCatalog";
 import type { AgentAdapterType, AgentScanResult } from "../../../../../ribiwebgui/src/types";
 import { dshModelPickerItems, dshModelValue, parseDshModelValue, reasoningEffortPickerItems } from "../../../../../ribiwebgui/src/agentModelPicker";
 import { initializeAgentSessionForRoute } from "@shared/codexSessionInitialization";
@@ -28,6 +29,66 @@ async function runDshAgentScan(options: AgentCardScanOptions = {}): Promise<void
 const codexBinding = ref({ loading: false, error: "", pending: false });
 
 const managedAgentSessionAction = ref({ loading: false, message: "", error: "" });
+const botCatalog = ref<DsBotCatalog>();
+const botLoading = ref(false);
+const botError = ref("");
+const botRefresh = ref(0);
+const destinationMode = ref<"session" | "ds_bot">("session");
+const canSelectBot = computed(() => props.context.targetId === "local:dsh" && gateway.value?.primaryAgentTarget === "local:dsh");
+const selectedBot = computed(() => gateway.value?.dshPrimaryBot);
+const botOrigin = computed(() => selectedBot.value?.dshBaseUrl || gateway.value?.dshBaseUrl?.trim());
+const botItems = computed(() => {
+  const catalog = botCatalog.value;
+  const items = (catalog?.bots ?? []).map(bot => ({ title: bot.botName, value: bot.botId, props: { disabled: false } }));
+  const saved = selectedBot.value;
+  if (saved && (catalog?.botScopeId !== saved.botScopeId || !items.some(bot => bot.value === saved.botId))) {
+    items.unshift({ title: saved.botName, value: "$saved", props: { disabled: true } });
+  }
+  return items;
+});
+const botValue = computed(() => selectedBot.value && (botItems.value[0]?.value === "$saved" ? "$saved" : selectedBot.value.botId));
+
+watch(() => [gateway.value?.id, canSelectBot.value, selectedBot.value?.botId] as const, () => {
+  destinationMode.value = canSelectBot.value && selectedBot.value ? "ds_bot" : "session";
+}, { immediate: true });
+
+watch(() => [gateway.value?.id, canSelectBot.value, destinationMode.value, botOrigin.value, botRefresh.value] as const, async ([, eligible, mode, origin], _, onCleanup) => {
+  botCatalog.value = undefined;
+  botError.value = "";
+  botLoading.value = false;
+  if (!eligible || mode !== "ds_bot") return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  const { signal } = controller;
+  botLoading.value = true;
+  botError.value = "";
+  try {
+    const response = await postRouteAgentThreadAction({ action: "ds_bot_catalog", agentAdapter: "dsh", ...(origin ? { dshBaseUrl: origin } : {}) },
+      undefined, { accessToken: managerAccessToken, signal });
+    if (!signal.aborted) botCatalog.value = readDsBotCatalog(response.dsBot);
+  } catch (error) {
+    if (!signal.aborted) botError.value = userFacingError(error);
+  } finally {
+    if (!signal.aborted) botLoading.value = false;
+  }
+}, { immediate: true });
+
+function selectDestinationMode(mode: "session" | "ds_bot"): void {
+  if (!canSelectBot.value || !gateway.value) return;
+  destinationMode.value = mode;
+  if (mode === "session" && gateway.value.dshPrimaryBot) {
+    gateway.value.dshPrimaryBot = undefined;
+    touch();
+  }
+}
+
+function selectBot(botId: string): void {
+  if (!canSelectBot.value || !gateway.value || !botCatalog.value) return;
+  const bot = chooseDsBot({ id: "local:dsh", provider: "dsh" }, botCatalog.value, botId);
+  if (!bot) return;
+  gateway.value.dshPrimaryBot = bot;
+  touch();
+}
 
 const dshModelItems = computed(() => dshModelPickerItems(agentScan.value.agents.dsh?.models ?? []));
 
@@ -182,9 +243,43 @@ async function postAgentThreadAction(payload: Record<string, unknown>, target?: 
   <div v-if="gateway" class="mb-4">
     <section>
       <h3 class="text-subtitle-2 d-flex align-center ga-1 mb-2">
-        主控会话
-        <SettingsHelp text="选择已有会话后，消息投递至该会话，默认沿用它的模型。填写新会话名称和工作目录后可保存创建。" />
+        {{ canSelectBot ? "主控接收对象" : "主控会话" }}
+        <SettingsHelp text="发给主控 Agent 的消息使用这里选定的接收对象。" />
       </h3>
+      <v-autocomplete
+        v-if="canSelectBot"
+        :model-value="destinationMode"
+        :items="[{ title: 'DSH 会话', value: 'session' }, { title: 'DSBot', value: 'ds_bot' }]"
+        label="接收对象"
+        density="compact"
+        variant="outlined"
+        hide-details
+        class="mb-2"
+        @update:model-value="selectDestinationMode"
+      />
+      <template v-if="canSelectBot && destinationMode === 'ds_bot'">
+        <v-autocomplete
+          :model-value="botValue"
+          :items="botItems"
+          :filter-keys="['title', 'value']"
+          :loading="botLoading"
+          label="指定 DSBot"
+          density="compact"
+          variant="outlined"
+          hide-details
+          placeholder="搜索名称或 ID"
+          @update:model-value="selectBot"
+        >
+          <template #item="{ props, item }">
+            <v-list-item v-bind="props" :subtitle="item.raw.value === '$saved' ? '已保存的目标，待核对' : item.raw.value" />
+          </template>
+        </v-autocomplete>
+        <v-alert v-if="botError" type="error" variant="tonal" density="compact" class="mt-2">
+          {{ botError }}
+          <v-btn variant="text" size="small" @click="botRefresh++">重试</v-btn>
+        </v-alert>
+      </template>
+      <template v-else>
       <div class="d-flex flex-column ga-2">
         <v-combobox
           :model-value="gateway.dshSessionId || gateway.dshSessionName"
@@ -324,6 +419,7 @@ async function postAgentThreadAction(payload: Record<string, unknown>, target?: 
       <v-alert v-else-if="managedAgentSessionAction.message" type="success" variant="tonal" density="compact" class="mt-2">
         {{ managedAgentSessionAction.message }}
       </v-alert>
+      </template>
     </section>
   </div>
 </template>

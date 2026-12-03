@@ -348,7 +348,7 @@ function tickHeartbeat(task: RunningHeartbeatTask, scheduledAt: Date, lifecycle:
     automationTemplate: task.rule.action.template || "",
     scheduleId: schedule.id,
     scheduleName
-  }, { scheduledAutomation: { route: task.route, skipWhenAgentBusy: config.heartbeatSkipWhenAgentBusy } })
+  }, { scheduledAutomation: { route: task.route, skipWhenAgentBusy: config.heartbeatSkipWhenAgentBusy, scheduledAt: scheduledAt.toISOString() } })
     .then((result) => {
       finishAutomationRun(runId, result.status, {
         routeId,

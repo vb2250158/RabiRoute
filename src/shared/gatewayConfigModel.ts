@@ -1,7 +1,7 @@
 import { normalizeDailyScheduleTimes } from "./dailyScheduleTimes.js";
 export { normalizeDailyScheduleTimes } from "./dailyScheduleTimes.js";
 import { type AgentInstanceBinding } from "./agentInstance.js";
-import { normalizeAgentDeliveryTarget, normalizeAgentRecipients, type AgentDeliveryTarget, type AgentRecipientDefinition } from "./agentDeliveryTarget.js";
+import { normalizeAgentDeliveryTarget, normalizeAgentRecipients, type AgentDeliveryTarget, type AgentDsBotDestination, type AgentRecipientDefinition } from "./agentDeliveryTarget.js";
 import { normalizeRemotePersonaReference } from "./remotePersonaReference.js";
 import { configuredRouteAgentTarget, normalizeRouteAgentTargets, resolvePrimaryAgentTarget, type RemoteAgentTarget } from "./routeAgentTargets.js";
 import { normalizeAgentCompletionDeliveries, type AgentCompletionDeliveryRule } from "./agentHookAutomation.js";
@@ -418,6 +418,7 @@ export type GatewayDefinition = {
   codexThreadName?: string;
   codexCwd?: string;
   dshSessionId?: string;
+  dshPrimaryBot?: AgentDsBotDestination;
   dshSessionName?: string;
   dshCwd?: string;
   dshBaseUrl?: string;
@@ -535,6 +536,19 @@ const messagePayloadKindValues = new Set<MessagePayloadKind>(["text", "image", "
 const defaultSupportedOutputs: MessagePayloadKind[] = ["text", "image", "voice", "file"];
 const codexReasoningEffortValues = new Set<CodexReasoningEffort>(["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
 const dshSessionIdPattern = /^session-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function normalizeDshPrimaryBot(value: unknown): AgentDsBotDestination | undefined {
+  if (value === undefined || value === null) return undefined;
+  const target = normalizeAgentDeliveryTarget(value);
+  if (target.kind !== "ds_bot" || target.agentTargetId !== "local:dsh") {
+    throw new Error("请选择本机 DSH 上的 DSBot 作为主控接收对象。");
+  }
+  return target;
+}
+
+export function routePrimaryDsBot(route: Parameters<typeof resolvePrimaryAgentTarget>[0] & Pick<GatewayDefinition, "dshPrimaryBot">) {
+  return resolvePrimaryAgentTarget(route)?.id === "local:dsh" ? route.dshPrimaryBot : undefined;
+}
 
 function normalizeDshSessionId(value: unknown): string | undefined {
   const raw = String(value || "").trim();
@@ -1686,6 +1700,7 @@ export function normalizeGatewayDefinition(definition: GatewayDefinition, option
     agentRecipients: normalizeAgentRecipients(definition.agentRecipients),
     primaryAgentTarget: targets.primaryAgentTarget,
     dshSessionId: normalizeDshSessionId(definition.dshSessionId),
+    dshPrimaryBot: normalizeDshPrimaryBot(definition.dshPrimaryBot),
     dshSessionName: definition.dshSessionName?.trim() || undefined,
     dshCwd,
     dshBaseUrl: definition.dshBaseUrl?.trim() || undefined,

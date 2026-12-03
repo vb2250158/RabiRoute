@@ -130,6 +130,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.143 - 2026-12-03
+
+- Primary Agent settings support DSH sessions and local DSBots. Role-panel messages, voice transcripts, and automation addressed to the primary Agent follow the selected destination. DSH adapter 0.1.23 adds the picker, Persona Manager 0.1.97 supports search by Bot name or ID, and scheduling plugin 0.1.10 carries the original occurrence time.
+
 ## 0.15.142 - 2026-12-03
 
 - Android 0.3.92-dev (95) reuses the signed-in app connection for persona settings. Primary Agent, message connectors, and other persona settings open without a separate RabiLink web sign-in.

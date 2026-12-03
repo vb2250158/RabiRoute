@@ -124,9 +124,10 @@
         "0.1.18",
         "0.1.19",
         "0.1.20",
-        "0.1.21"
+        "0.1.21",
+        "0.1.22"
       ],
-      "toVersion": "0.1.22"
+      "toVersion": "0.1.23"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -208,9 +209,10 @@
         "0.1.4",
         "0.1.5",
         "0.1.6",
-        "0.1.7"
+        "0.1.7",
+        "0.1.9"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.10"
     },
     {
       "packageId": "io.rabiroute.endpoint.napcat",
@@ -701,9 +703,11 @@
         "0.1.92",
         "0.1.93",
         "0.1.94-random-loops.1",
-        "0.1.94"
+        "0.1.94",
+        "0.1.95",
+        "0.1.96"
       ],
-      "toVersion": "0.1.95"
+      "toVersion": "0.1.97"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

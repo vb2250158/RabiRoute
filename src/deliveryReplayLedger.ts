@@ -32,6 +32,8 @@ export type DeliveryReplayPacket = {
   recipients?: AgentRecipientDefinition[];
   ownerFingerprint?: string;
   delivery?: RabiDeliveryEnvelope;
+  usesPrimaryBot?: true;
+  scheduledAt?: string;
   model?: string;
   reasoningEffort?: CodexReasoningEffort;
 };

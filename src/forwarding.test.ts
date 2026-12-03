@@ -76,6 +76,7 @@ type ForwardingConfigPatch = Partial<Pick<typeof config,
   "agentAdapters"
   | "primaryAgentAdapter"
   | "primaryAgentTarget"
+  | "dshPrimaryBot"
   | "agentModel"
   | "remoteAgentTargets"
   | "disabledAgentTargets"
@@ -331,6 +332,7 @@ async function withForwardingConfig<T>(patch: ForwardingConfigPatch, run: () => 
     codexThreadName: config.codexThreadName,
     codexCwd: config.codexCwd,
     dshSessionId: config.dshSessionId,
+    dshPrimaryBot: config.dshPrimaryBot,
     dshSessionName: config.dshSessionName,
     dshCwd: config.dshCwd,
     codexMemoryConsolidationAgentModel: config.codexMemoryConsolidationAgentModel
@@ -418,6 +420,57 @@ test("two rules deliver to distinct sessions and replay keeps the original targe
     assert.deepEqual(automationMessages.map(item => [item.target, item.text]).sort(), [["One", "hello"], ["Two", "hello"]]);
     const endpointMessages = recentMessageContextItems([roleDirectory], { adapter: "napcat", limit: 10, includeArchives: true });
     assert.deepEqual(endpointMessages.map(item => item.text), ["hello", "unmatched"]);
+  });
+});
+
+test("the selected primary DSBot receives automation, role panel and voice messages", async t => {
+  const root = tempDir();
+  const bot = {
+    kind: "ds_bot" as const, agentAdapter: "dsh" as const, agentTargetId: "local:dsh",
+    dshBaseUrl: "http://127.0.0.1:1234", botScopeId: "scope", botId: "primary-bot", botName: "Primary Bot"
+  };
+  const calls: Array<{ action: string; dsBot?: { botId: string }; deliveryId: string; prompt: string }> = [];
+  const server = http.createServer(async (request, response) => {
+    if (request.url !== "/api/agent/threads") {
+      response.writeHead(404).end();
+      return;
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    calls.push(body);
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify({ dsBot: { schemaVersion: 1, botScopeId: bot.botScopeId, botId: bot.botId,
+      deliveryId: body.deliveryId, requestId: body.deliveryId, sessionId: "bot-chat", state: "accepted" } }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const previousUrl = process.env.GATEWAY_MANAGER_URL;
+  process.env.GATEWAY_MANAGER_URL = `http://127.0.0.1:${address.port}`;
+  t.after(async () => {
+    if (previousUrl === undefined) delete process.env.GATEWAY_MANAGER_URL;
+    else process.env.GATEWAY_MANAGER_URL = previousUrl;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  const primary = { kind: "recipient" as const, recipientId: "primary" };
+  const route = routeProfile(root, { notificationRules: [
+    { id: "private", name: "Private", enabled: true, routeKinds: ["private"], template: "{message}", agentTarget: primary },
+    { id: "role-panel-message", name: "Role panel", enabled: true, routeKinds: ["role_panel_message"], template: "{message}", agentTarget: primary },
+    { id: "voice", name: "Voice", enabled: true, routeKinds: ["voice_transcript"], template: "{message}", agentTarget: primary }
+  ] });
+  await withForwardingConfig({ agentAdapters: ["dsh"], dshPrimaryBot: bot, dataDir: path.join(root, "data"), routeProfiles: [route] }, async () => {
+    const time = 1710000000;
+    const privateResult = await forwardMessageAndWait("private", { time, rawMessage: "fixture private", userId: 42, messageId: "qq" });
+    const rolePanelResult = await forwardMessageAndWait("role_panel_message", { time, rawMessage: "fixture role panel", adapterType: "rolePanel", messageId: "panel" });
+    const voiceResult = await forwardMessageAndWait("voice_transcript", { time, rawMessage: "fixture voice transcript",
+      adapterType: "speech", source: "rabispeech", transport: "rabipc", messageId: "speech" });
+    assert.deepEqual([privateResult.status, rolePanelResult.status, voiceResult.status], ["delivered", "delivered", "delivered"]);
+    assert.deepEqual(calls.map(call => [call.action, call.dsBot?.botId]), Array(3).fill(["ds_bot_deliver", bot.botId]));
+    assert.match(calls[0].prompt, /fixture private/);
+    assert.match(calls[1].prompt, /fixture role panel/);
+    assert.match(calls[2].prompt, /fixture voice transcript/);
   });
 });
 

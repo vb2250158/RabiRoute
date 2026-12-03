@@ -100,6 +100,7 @@ import {
   DEFAULT_MESSAGE_PROCESSING_AGENT_MODEL,
   DEFAULT_MESSAGE_PROCESSING_AGENT_REASONING_EFFORT,
   primaryMessageProcessingAgentAdapter,
+  routePrimaryDsBot,
   normalizeMessageGroupingPolicy,
   type NormalizedMessageGroupingPolicy,
   type RecentMessageEndpoint
@@ -155,7 +156,7 @@ export type ForwardMessageOptions = {
   builtinRabiLinkChat?: boolean;
   onRabiLinkChatDelivered?: () => void;
   rabiLinkAnswerTarget?: AgentSessionDestination;
-  scheduledAutomation?: Readonly<{ route: RouteProfile; skipWhenAgentBusy: boolean }>;
+  scheduledAutomation?: Readonly<{ route: RouteProfile; skipWhenAgentBusy: boolean; scheduledAt?: string }>;
 };
 
 const builtinRabiLinkChatRule: NotificationRule = {
@@ -577,8 +578,10 @@ function configuredPrimaryAgentAdapter(): AgentAdapterType | undefined {
 }
 
 function deliveryOwnerFingerprint(): string {
+  const bot = routePrimaryDsBot(config);
   return createHash("sha256").update(JSON.stringify({ target: resolvePrimaryAgentTarget(config),
-    binding: primaryManagedAgentBinding(), secretary: config.codexPlanAssistantSessions })).digest("hex");
+    binding: primaryManagedAgentBinding(), secretary: config.codexPlanAssistantSessions,
+    ...(bot ? { bot } : {}) })).digest("hex");
 }
 
 export function shouldSkipHeartbeatDelivery(
@@ -704,6 +707,8 @@ export async function deliverPacketToPrimaryAgentAdapter(
   if (!target) return [];
   const adapter = target.provider;
   try {
+    const bot = routePrimaryDsBot(config);
+    if (bot) return await deliverPacketToPrimaryDsBot(bot, routeId, ruleId, envelope, imagePaths);
     await dispatch(adapter, envelope, imagePaths, target);
     return [{
       routeId,
@@ -722,9 +727,25 @@ export async function deliverPacketToPrimaryAgentAdapter(
   }
 }
 
+export function deliverPacketToPrimaryDsBot(
+  bot: AgentDsBotDestination, routeId: string, ruleId: string, envelope: RabiDeliveryEnvelope, imagePaths: string[] = []
+): Promise<ForwardAdapterOutcome[]> {
+  if (!envelope.deliveryId) throw new Error("主控 DSBot 投递需要原始消息 ID。");
+  return deliverPacketToSession(routeId, ruleId, bot, primaryDsBotEnvelope(envelope, imagePaths), envelope.deliveryId, []);
+}
+
+function primaryDsBotEnvelope(envelope: RabiDeliveryEnvelope, imagePaths: string[], text = renderRabiDelivery(envelope)): RabiDeliveryEnvelope {
+  const imageReferences = imagePaths.filter(file => !text.includes(file));
+  return {
+    messageSource: envelope.messageSource, sentAt: envelope.sentAt, deliveryId: envelope.deliveryId,
+    messageContent: imageReferences.length ? `${text}\n\n本机图片路径：\n${imageReferences.join("\n")}` : text
+  };
+}
+
 async function deliverPacketToSession(
   routeId: string, ruleId: string, target: AgentSessionDestination | AgentDsBotDestination,
-  envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false
+  envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false,
+  scheduledAt?: string
 ): Promise<ForwardAdapterOutcome[]> {
   if (target.kind === "session" && !isRouteAgentTargetEnabled(config, target.agentTargetId)) throw new Error("The selected Agent is disabled for this route.");
   const configuredRemote = config.remoteAgentTargets.find(item => item.id === target.agentTargetId);
@@ -748,7 +769,7 @@ async function deliverPacketToSession(
   await deliverSessionOnce(statePath, target, delivery, deliveryId,
     payload => remote && !originalBlock ? requestInstanceThread(remote, payload)
       : requestMessageAgentManager(managerBaseUrl(), instance ? { ...payload, instanceBinding: instance } : payload),
-    { remote: Boolean(remote), imagePaths, ...turnOptions });
+    { remote: Boolean(remote), imagePaths, scheduledAt, ...turnOptions });
   appendAdapterLogToDir("router", { event: "automation_agent_delivered", message: `Automation delivered to ${target.kind === "ds_bot" ? target.botId : target.sessionId}`,
     data: { routeId, ruleId, deliveryId, agentTargetId: target.agentTargetId, ...(target.kind === "ds_bot" ? { botScopeId: target.botScopeId, botId: target.botId } : { sessionId: target.sessionId }) } }, config.dataDir);
   return [{ routeId, ruleId, adapter: target.agentAdapter, status: "delivered" }];
@@ -1183,7 +1204,7 @@ async function forwardMessageToRouteInternal(
   });
   const scheduledBusyPolicy = scheduledAutomationBusyPolicy(route, extraValues.automationRuleId,
     options.scheduledAutomation?.skipWhenAgentBusy ?? config.heartbeatSkipWhenAgentBusy);
-  if (onlyPrimaryTargets && await heartbeatShouldSkipForBusyAgent(routeKind, scheduledBusyPolicy)) {
+  if (onlyPrimaryTargets && !routePrimaryDsBot(config) && await heartbeatShouldSkipForBusyAgent(routeKind, scheduledBusyPolicy)) {
     appendAdapterLogToDir("router", {
       event: "heartbeat_skipped_agent_busy",
       level: "info",
@@ -1298,10 +1319,14 @@ async function forwardMessageToRouteInternal(
       if (original?.delivery) packet.delivery = structuredClone(original.delivery);
       let selectedTarget = rule.agentTarget;
       const executor = selectedTarget && resolveAgentDeliveryExecutor(selectedTarget, original?.recipients ?? config.agentRecipients);
+      const primaryBot = !original && executor === "primary" ? routePrimaryDsBot(config) : undefined;
       const turnOptions: SessionDeliveryTurnOptions = original ? { model: original.model, reasoningEffort: original.reasoningEffort }
         : executor === "plan_secretary" ? { model: config.codexPlanAssistantModel }
           : executor === "primary" ? primaryAgentTurnOptions() : {};
-      if (!original && executor === "primary" && isPlanAssistantAgentType(configuredPrimaryAgentAdapter())) {
+      if (primaryBot) {
+        selectedTarget = primaryBot;
+        packet.delivery = primaryDsBotEnvelope(packet.delivery, imagePaths, packet.messageSource.type === "message_adapter" ? packet.message : undefined);
+      } else if (!original && executor === "primary" && isPlanAssistantAgentType(configuredPrimaryAgentAdapter())) {
         const { binding } = managedAgentExecution();
         if (binding) selectedTarget = { kind: "session", agentTargetId: config.primaryAgentTarget,
           agentAdapter: binding.agentAdapter, sessionId: binding.sessionId, sessionName: binding.sessionName, workspace: binding.workspace };
@@ -1319,6 +1344,8 @@ async function forwardMessageToRouteInternal(
       }
       replayPacket.rule = { ...rule, agentTarget: selectedTarget };
       replayPacket.delivery = structuredClone(packet.delivery);
+      if (original?.usesPrimaryBot || primaryBot) replayPacket.usesPrimaryBot = true;
+      replayPacket.scheduledAt = original ? original.scheduledAt : primaryBot ? options.scheduledAutomation?.scheduledAt : undefined;
       replayPacket.model = turnOptions.model;
       replayPacket.reasoningEffort = turnOptions.reasoningEffort;
       const outcomes = await executeAgentDelivery(selectedTarget, original?.recipients ?? config.agentRecipients, {
@@ -1327,7 +1354,8 @@ async function forwardMessageToRouteInternal(
         message_pool: () => deliverPacketToMessageAgent(route.id, rule.id, packet.content, packet.messageSource,
           String(packet.templateValues.replyContextJson || "{}"), roleContext.roleId,
           options.messageGroup ?? immediateMessageAgentGroup(routeKind, record, extraValues)),
-        ds_bot: target => deliverPacketToSession(route.id, rule.id, target, packet.delivery, recordId(record), imagePaths),
+        ds_bot: target => deliverPacketToSession(route.id, rule.id, target, packet.delivery, recordId(record),
+          replayPacket.usesPrimaryBot ? [] : imagePaths, undefined, undefined, Boolean(original), replayPacket.scheduledAt),
         session: target => deliverPacketToSession(route.id, rule.id, target, packet.delivery, recordId(record), imagePaths,
           turnOptions, !route.agentRoleDeviceId
             ? originalChatFromIngress({ ...JSON.parse(String(packet.templateValues.replyContextJson || "{}")), roleId: roleContext.roleId },

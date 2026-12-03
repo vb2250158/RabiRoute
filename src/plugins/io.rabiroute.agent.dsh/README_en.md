@@ -13,6 +13,8 @@ Gateways with scoped handover can adopt a message-processing session binding in 
 When `dshBaseUrl` is omitted, the existing local DSH discovery uses explicit `DSH_WEB_URL` and original startup-log addresses without a fixed-port fallback. Missing owner addresses are reported as unconfigured and RPC is rejected. Discovery does not start, restart or change DSH. Explicit URLs remain supported.
 ## Native DSH sessions and plugins
 
+Under Primary Agent settings, choose a DSH session or a local DSBot as the destination. Role panel messages, voice transcripts, and automation messages addressed to the primary Agent share this setting. DSBot uses its own model and conversation. Messages with images include the local file paths.
+
 Single-session reads and deliveries to a bound session request its native ID from DSH. The delivery validates the workspace and requires an acceptance result from DSH. If an older DSH owner returns the full catalog, RabiRoute matches the original session by its complete ID.
 
 The session list shows top-level sessions that can be bound independently. Subagent records are available through their parent session. Discovery reports unbindable top-level sessions in a single notice.

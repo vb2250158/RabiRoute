@@ -140,6 +140,8 @@ import { isDshSessionId } from "../shared/dshSessionIdentity.js";
 import { CompanionFrameDelivery } from "./companionFrameDelivery.js";
 import { readCompanionObservationPolicy } from "./companionObservationInterval.js";
 import { bindDshSessionForSave } from "../shared/codexSessionBinding.js";
+import { routePrimaryDsBot } from "../shared/gatewayConfigModel.js";
+import type { AgentDsBotDestination } from "../shared/agentDeliveryTarget.js";
 import { sameCodexWorkspace } from "../codexTaskIdentity.js";
 import { selectAgentThreadRouteId } from "./agentThreadRouteSelection.js";
 import type { MessageAdapterType } from "../adapters/messageAdapter.js";
@@ -714,6 +716,7 @@ type GatewayDefinition = {
   codexThreadName?: string;
   codexCwd?: string;
   dshSessionId?: string;
+  dshPrimaryBot?: AgentDsBotDestination;
   dshSessionName?: string;
   dshCwd?: string;
   dshBaseUrl?: string;
@@ -896,6 +899,8 @@ function describeRoutePrimaryAgent(definition: GatewayDefinition) {
   const target = resolvePrimaryAgentTarget(definition);
   if (!target) return undefined;
   const descriptor = currentAgentSessionDescriptors().get(target.provider);
+  const bot = routePrimaryDsBot(definition);
+  if (bot) return { type: target.provider, label: "DSBot", sessionName: bot.botName, hasSessionId: false };
   const fields = target.binding?.ownerDeviceId ? target : readAgentSessionBinding(descriptor, definition);
   const sessionName = fields.sessionName?.trim();
   return {
@@ -2443,7 +2448,7 @@ async function withRoleBindings<T>(definitions: readonly GatewayDefinition[], ac
 async function writeGatewayConfig(id: string, definition: GatewayDefinition, hash: string, operationId: string): Promise<void> {
   messageEndpointManagers.validateRoutes([...readConfig().gateways.filter(item => item.id !== definition.id), definition], readConfig().gateways);
   const normalized = normalizeDefinition(definition);
-  if (normalized.dshAgentPreset) {
+  if (normalized.dshAgentPreset && !routePrimaryDsBot(normalized)) {
     await bindDshSessionForSave(normalized, request => handleLocalAgentThreadRequest(request, agentThreadRequestOptions(request)));
   }
   // The worker merges only this Route with its authoritative catalog inside the CAS transaction.
@@ -2580,6 +2585,7 @@ export function adapterConfigItem(definition: GatewayDefinition): Record<string,
     primaryAgentTarget: definition.primaryAgentTarget,
     agentRecipients: definition.agentRecipients,
     dshSessionId: definition.dshSessionId,
+    dshPrimaryBot: definition.dshPrimaryBot,
     dshSessionName: definition.dshSessionName,
     dshCwd: configPathValue(definition.dshCwd),
     dshBaseUrl: definition.dshBaseUrl,
@@ -3411,6 +3417,7 @@ function envFor(
     PRIMARY_AGENT_TARGET: resolvePrimaryAgentTarget(definition)?.id ?? "",
     LAN_AGENT_ACCESS_TOKEN: resolvePrimaryAgentTarget(definition)?.binding ? globalConfig.webguiLan.accessToken : "",
     DSH_SESSION_ID: definition.dshSessionId?.trim() || "",
+    DSH_PRIMARY_BOT: definition.dshPrimaryBot ? JSON.stringify(definition.dshPrimaryBot) : "",
     DSH_SESSION_NAME: definition.dshSessionName?.trim() || "",
     DSH_BASE_URL: definition.dshBaseUrl?.trim() || "",
     DSH_CWD: normalizeCodexCwd(definition.dshCwd) || "",
@@ -7182,6 +7189,7 @@ function remoteAgentResultEnvelope(task: RemoteAgentTask, event: RemoteAgentTask
       actorId: task.deviceId,
       routeId: task.originGatewayId
     },
+    deliveryId: `remote-agent-result-${task.taskId}-${event.status ?? task.status}`,
     messageContent: lines.join("\n")
   };
 }

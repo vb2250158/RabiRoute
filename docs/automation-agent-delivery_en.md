@@ -26,7 +26,7 @@ Agent completion rules can send to WeChat, QQ Bot, WeCom, Feishu, NapCat, or spe
 
 Open **Persona → Automation**, edit a rule, and choose **Delivery target** under **Notify Agent**:
 
-- **Primary persona:** use the matching route's current primary binding. The list shows the Agent type and bound session task name for each applicable route.
+- **Primary Agent:** use the matching route's current primary destination. The list shows the session or DSBot name for each applicable route.
 - **Plan secretary:** use the secretary bound to the message's associated plan. Missing plans or bindings fail explicitly.
 - **Message processing Agent:** reuse the existing pool, tasks, and model settings.
 - **Memory consolidation Agent:** create or reuse the existing consolidation session.

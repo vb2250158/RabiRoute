@@ -87,7 +87,7 @@ const isDsh = computed(() => selectedAgent.value?.provider === "dsh");
 const botItems = computed(() => {
   const saved = selectedBot.value;
   const catalog = botCatalog.value;
-  const items = (catalog?.bots ?? []).filter(bot => !query.value || `${bot.botName} ${bot.botId}`.toLocaleLowerCase().includes(query.value.toLocaleLowerCase())).map(bot => ({ title: bot.botName, value: bot.botId, botId: bot.botId, props: { disabled: false } }));
+  const items = (catalog?.bots ?? []).map(bot => ({ title: bot.botName, value: bot.botId, botId: bot.botId, props: { disabled: false } }));
   if (saved?.botId && (!catalog || catalog.botScopeId !== saved.botScopeId || !catalog.bots.some(bot => bot.botId === saved.botId))) items.unshift({ title: `${saved.botName} · ${t("已保存的目标，待核对")}`, value: "$saved", botId: saved.botId, props: { disabled: true } });
   return items;
 });
@@ -332,8 +332,8 @@ watch(() => selectedAgent.value?.id && selectedBot.value?.botId, botId => {
           <template #append-inner><AutomationParameterHelp text="选择 DSH 会话或 DSBot，后续操作使用对应的原有入口。" /></template>
         </v-autocomplete>
         <v-autocomplete v-if="destinationMode === 'ds_bot'" :disabled="!selectedAgentId" :model-value="botSelectionValue"
-          :items="botItems" :label="t('指定 DSBot')" :loading="loading" :placeholder="t('输入名称或 ID 搜索')" density="compact" variant="outlined" hide-details no-filter
-          @update:model-value="selectBot" @update:search="value => { query = value || ''; }" @update:menu="openSessions">
+          :items="botItems" :filter-keys="['title', 'value']" :label="t('指定 DSBot')" :loading="loading" :placeholder="t('输入名称或 ID 搜索')" density="compact" variant="outlined" hide-details
+          @update:model-value="selectBot" @update:menu="openSessions">
           <template #append-inner><AutomationParameterHelp text="从消息连接器已配置的 DSH 中选择 DSBot。" /></template>
                     <template #item="{ props: itemProps, item }"><v-list-item v-bind="itemProps"><template #subtitle><span class="delivery-session-id">{{ item.raw.botId }}</span></template></v-list-item></template>
           <template #no-data><div class="delivery-empty" role="status">{{ t(loading ? '正在加载 DSBot…' : error ? 'DSBot 暂时无法加载，请重试。' : '未找到 DSBot，请在所选 DSH 中检查 DSBot 插件。') }}</div></template>

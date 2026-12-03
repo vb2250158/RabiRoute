@@ -9,7 +9,7 @@ import type { CodexReasoningEffort } from "../shared/gatewayConfigModel.js";
 const inFlight = new Map<string, { target: string; promise: Promise<void> }>();
 
 export type SessionDeliveryTurnOptions = { model?: string; reasoningEffort?: CodexReasoningEffort };
-type SessionDeliveryOptions = SessionDeliveryTurnOptions & { remote?: boolean; imagePaths?: string[] };
+type SessionDeliveryOptions = SessionDeliveryTurnOptions & { remote?: boolean; imagePaths?: string[]; scheduledAt?: string };
 
 export function deliverSessionOnce(
   statePath: string, target: AgentSessionDestination | AgentDsBotDestination, envelope: RabiDeliveryEnvelope, deliveryId: string,
@@ -17,7 +17,8 @@ export function deliverSessionOnce(
   options: SessionDeliveryOptions = {}
 ): Promise<void> {
   const running = inFlight.get(statePath);
-  const messageHash = target.kind === "ds_bot" ? createHash("sha256").update(envelope.messageContent).digest("hex") : undefined;
+  const messageHash = target.kind === "ds_bot" ? createHash("sha256")
+    .update(options.scheduledAt ? JSON.stringify([options.scheduledAt, envelope.messageContent]) : envelope.messageContent).digest("hex") : undefined;
   const targetKey = JSON.stringify([deliveryId, target, ...(messageHash ? [messageHash] : [])]);
   if (running) return running.target === targetKey ? running.promise : Promise.reject(new Error("Concurrent delivery target mismatch."));
   const run = async () => {
@@ -46,7 +47,7 @@ export function deliverSessionOnce(
     };
     if (existing?.status === "pending") {
       if (target.kind === "ds_bot") {
-        const readback = await request(dsBotRequest(target, envelope, deliveryId, "ds_bot_reconcile", options.remote));
+        const readback = await request(dsBotRequest(target, envelope, deliveryId, "ds_bot_reconcile", options));
         if (acceptedDsBot(readback, target, deliveryId)) { save("delivered"); return; }
         throw new Error("Original DSBot delivery remains unconfirmed; no duplicate message was sent.");
       }
@@ -101,11 +102,11 @@ export async function sendAutomationSession(
     validateAgentDeliveryTarget(target);
     if (options.imagePaths?.length || options.model) throw new Error("DSBot automation cannot apply ordinary Session attachment paths or model options.");
     try {
-      const result = await request(dsBotRequest(target, envelope, deliveryId, "ds_bot_deliver", options.remote));
+      const result = await request(dsBotRequest(target, envelope, deliveryId, "ds_bot_deliver", options));
       if (!acceptedDsBot(result, target, deliveryId)) throw new Error("DSBot delivery has no confirmed native admission receipt.");
     } catch (error) {
       try {
-        const readback = await request(dsBotRequest(target, envelope, deliveryId, "ds_bot_reconcile", options.remote));
+        const readback = await request(dsBotRequest(target, envelope, deliveryId, "ds_bot_reconcile", options));
         if (acceptedDsBot(readback, target, deliveryId)) return;
       } catch { /* Preserve the original unknown result; no send replay occurs. */ }
       throw error;
@@ -156,9 +157,10 @@ function acceptedSession(result: Record<string, any>, target: AgentSessionDestin
 }
 
 function dsBotRequest(target: AgentDsBotDestination, envelope: RabiDeliveryEnvelope, deliveryId: string,
-  action: "ds_bot_deliver" | "ds_bot_reconcile", remote = false): Record<string, unknown> {
+  action: "ds_bot_deliver" | "ds_bot_reconcile", { remote, scheduledAt }: SessionDeliveryOptions): Record<string, unknown> {
   return { action, agentAdapter: "dsh", ...(remote ? {} : { agentTargetId: target.agentTargetId }),
-    dsBot: { botScopeId: target.botScopeId, botId: target.botId }, ...(remote ? {} : { dshBaseUrl: target.dshBaseUrl }), deliveryId, prompt: envelope.messageContent };
+    dsBot: { botScopeId: target.botScopeId, botId: target.botId, ...(scheduledAt ? { scheduledAt } : {}) },
+    ...(remote ? {} : { dshBaseUrl: target.dshBaseUrl }), deliveryId, prompt: envelope.messageContent };
 }
 function acceptedDsBot(result: Record<string, any>, target: AgentDsBotDestination, deliveryId: string): boolean {
   const receipt = result.dsBot;

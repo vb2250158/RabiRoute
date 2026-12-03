@@ -30,7 +30,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.95",
+      "version": "0.1.97",
       "enabled": true,
       "config": {},
       "grants": []
@@ -249,7 +249,7 @@
     {
       "id": "endpoint:heartbeat",
       "package": "io.rabiroute.endpoint.heartbeat",
-      "version": "0.1.9",
+      "version": "0.1.10",
       "enabled": true,
       "config": {},
       "grants": []
@@ -345,7 +345,7 @@
     {
       "id": "agent:dsh",
       "package": "io.rabiroute.agent.dsh",
-      "version": "0.1.22",
+      "version": "0.1.23",
       "enabled": true,
       "config": {},
       "grants": []

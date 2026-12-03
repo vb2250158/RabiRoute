@@ -7,7 +7,8 @@ import { messageEndpointCommandEnabled } from "./plugin-runtime-host/messageEndp
 import { createAgentAdapter } from "./agentAdapters/agentAdapter.js";
 import { parseAgentAdapterType } from "./agentAdapters/types.js";
 import { triggerManualRule } from "./manualTrigger.js";
-import { forwardMessageAndWait, recordMessageContextOnly, type ForwardDeliveryResult, type ForwardRouteKind } from "./forwarding.js";
+import { deliverPacketToPrimaryDsBot, forwardMessageAndWait, recordMessageContextOnly, type ForwardDeliveryResult, type ForwardRouteKind } from "./forwarding.js";
+import { routePrimaryDsBot } from "./shared/gatewayConfigModel.js";
 import {
   appendVoiceTranscriptEventForAdapter,
   type PlanFeedbackMessageRecord,
@@ -423,7 +424,12 @@ async function executeGatewayCommand(argv: readonly string[]): Promise<void> {
       { process.exitCode = 1; return; }
     }
     try {
-      await (await createAgentAdapter(adapter, target?.binding ? { binding: target.binding } : "local")).deliver(envelope);
+      const bot = requestedTargetId === config.primaryAgentTarget ? routePrimaryDsBot(config) : undefined;
+      if (bot) {
+        await deliverPacketToPrimaryDsBot(bot, gatewayId, "direct", envelope);
+      } else {
+        await (await createAgentAdapter(adapter, target?.binding ? { binding: target.binding } : "local")).deliver(envelope);
+      }
       if (deliveryId) {
         console.log(serializeAgentDeliveryTestResult({
           deliveryId,
