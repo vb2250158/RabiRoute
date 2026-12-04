@@ -135,8 +135,13 @@ test('only authenticated console issuance can enroll a PC; replay and query-stri
   const repeated = await f.json(issueRoute, { method: 'POST', cookie: f.cookie, csrf: true, body: enrollment.issuance });
   assert.equal(repeated.data.data.consumed, true);
   assert.ok(!JSON.stringify(repeated.data).includes(enrollment.ticket));
+  assert.equal((await f.json('/manage/api/state')).response.status, 401);
   const html = await (await fetch(f.base + '/manage')).text();
   assert.ok(html.includes('复制接入提示词') && html.includes('const integrationMode = false'));
+  assert.match(html, /登录或注册/);
+  assert.match(html, /<button id="registerButton">注册账号<\/button>/);
+  assert.match(html, /id="countPill" class="pill hidden"/);
+  assert.doesNotMatch(html, /首次初始化|创建第一个账号/);
   assert.ok(!html.includes('pcPairingApprove') && !html.includes('pcPairingInspect') && !html.includes('pcPairingApp'));
   for (const script of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) new Script(script[1]);
   const integrationHtml = await (await fetch(f.base + '/manage?integration=1')).text();
