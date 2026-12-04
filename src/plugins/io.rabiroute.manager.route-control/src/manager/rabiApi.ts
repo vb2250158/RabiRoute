@@ -8,6 +8,7 @@ import { normalizeAgentInstanceBindings, type AgentInstanceBinding } from "@rabi
 import http from "node:http";
 import { readRabiLinkHome, RabiLinkHomeError } from "@rabiroute/host-api/manager/rabiLinkHome";
 import { RabiLinkDeviceLabels, type DeviceLabels } from "./rabiLinkDeviceLabels.js";
+import { createComputerPreviewCache } from "./rabiLinkComputerPreviewCache.js";
 import { instanceIdentityResetAvailable } from "@rabiroute/host-api/manager/identityResetRoutes";
 import fs from "node:fs";
 import os from "node:os";
@@ -40,7 +41,7 @@ export type RabiApiContext = {
   managerInstanceId: string;
   version: () => string;
   globalConfig: RabiGlobalConfigStore;
-  hostAccountRelay?(): ReturnType<RabiGlobalConfigStore["read"]>["rabiLinkRelay"] | undefined;
+  hostAccountRelay?(): (RabiLinkRelayGlobalConfig & { accountId?: string }) | undefined;
   runtimes: () => Iterable<GatewayRuntime>;
   runtimeStatus: (runtime: GatewayRuntime) => Record<string, unknown>;
   readRouteAgentActivity?: (definition: GatewayDefinition, signal?: AbortSignal) => Promise<RouteAgentActivity>;
@@ -946,9 +947,18 @@ async function localMessageProcessingCleanup(
 /** Owns native Rabi discovery and Route mutations; routing and JSON decoding belong to the registry. */
 export function createRabiApiOwner(ctx: RabiApiContext, phoneModel?: (deviceId: string) => string | undefined) {
   const deviceLabels = new RabiLinkDeviceLabels(path.join(ctx.rootDir || ctx.globalConfig.rootDir || ".", "data", "rabilink-device-labels"));
+  const previewCache = createComputerPreviewCache();
   const homeConfig = () => {
     const config = ctx.globalConfig.read();
     return { relay: { ...(ctx.hostAccountRelay?.() ?? config.rabiLinkRelay) }, deviceGuid: config.rabiGuid };
+  };
+  const previewIdentity = () => {
+    const { relay, deviceGuid } = homeConfig();
+    if (!relay.enabled || !relay.url || !relay.token || !deviceGuid) return undefined;
+    const account = "accountId" in relay && typeof relay.accountId === "string" && relay.accountId;
+    const scope = apiDigest([relay.url.replace(/\/+$/, ""), relay.deviceId,
+      account ? ["account", account] : ["legacy", relay.token]]);
+    return { owner: deviceGuid, scope };
   };
   const homeDirectory = async (signal?: AbortSignal, optional = false) => {
     const { relay, deviceGuid } = homeConfig();
@@ -1082,8 +1092,22 @@ export function createRabiApiOwner(ctx: RabiApiContext, phoneModel?: (deviceId: 
     homeDevices,
     home(signal?: AbortSignal): Promise<ApiOperationResult> {
       return homeResponse(async () => {
+        const identity = previewIdentity();
         const { devices, checkedAt } = await homeDevices(signal);
+        const current = previewIdentity();
+        if (identity && identity.owner === current?.owner && identity.scope === current.scope) {
+          void previewCache.save(identity.owner, identity.scope, checkedAt, devices);
+        }
         return { devices, checkedAt };
+      });
+    },
+    computerPreview(): Promise<ApiOperationResult> {
+      return homeResponse(async () => {
+        const identity = previewIdentity();
+        if (!identity) return { hosts: [] };
+        const hosts = await previewCache.read(identity.owner, identity.scope);
+        const current = previewIdentity();
+        return { hosts: current?.owner === identity.owner && current.scope === identity.scope ? hosts : [] };
       });
     },
     homeDevice(deviceId: string, signal?: AbortSignal): Promise<ApiOperationResult> {

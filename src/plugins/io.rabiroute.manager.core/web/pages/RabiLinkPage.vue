@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
+import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { rabiLinkManagementUrl, rabiLinkTab } from "../../../../../ribiwebgui/src/rabiLinkPresentation";
@@ -19,6 +19,8 @@ import {
 } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import { createRabiLinkHomeLoader, type RabiLinkHomeState } from "../../../../../ribiwebgui/src/rabiLinkHomeState";
 import ComputerControlPage from "../computer/ComputerControlPage.vue";
+import { ComputerControlClient } from "../computer/computerControlClient";
+import type { RegisteredComputerHost } from "../computer/computerControlPresentation";
 import DeviceInstructionCatalog from "../computer/DeviceInstructionCatalog.vue";
 import { phoneDeepLink } from "../computer/phoneDevice";
 import LanAgentsPage from "../../../../../ribiwebgui/src/pages/LanAgentsPage.vue";
@@ -60,7 +62,31 @@ const devices = computed(() => home.value.phase === "ready" ? home.value.data.de
 }) : []);
 const labelDevice = ref<RabiLinkHomeDevice>();
 const phones = computed(() => devices.value.filter(device => device.kind === "phone"));
-const hosts = computed(() => devices.value.filter(device => device.kind === "desktop"));
+const previewHosts = ref<RegisteredComputerHost[]>([]);
+let previewRead: AbortController | undefined;
+const hosts = computed(() => home.value.phase === "ready"
+  ? devices.value.filter(device => device.kind === "desktop") : previewHosts.value);
+function clearPreview() {
+  previewRead?.abort();
+  previewRead = undefined;
+  previewHosts.value = [];
+}
+async function refreshPreview() {
+  if (!computerActive.value) return;
+  previewRead?.abort();
+  const current = new AbortController();
+  previewRead = current;
+  try {
+    const client = new ComputerControlClient(undefined, managerAccessToken());
+    const hosts = await client.readRegisteredHostPreview(current.signal);
+    if (!current.signal.aborted) previewHosts.value = hosts;
+  } catch { /* Older Managers and cache failures leave the live directory available. */ }
+}
+watch([computerActive, () => store.meta.applicationGenerationId, () => store.meta.managerInstanceId,
+  () => store.meta.rabiLinkRelay?.url, () => store.meta.rabiLinkRelay?.deviceId], () => {
+  clearPreview();
+  void refreshPreview();
+}, { flush: "sync" });
 const selectedPhoneId = computed(() => phoneDeepLink(route.query));
 const alias = ref("");
 const tags = ref("");
@@ -144,6 +170,8 @@ async function refresh() {
 onMounted(() => {
   managerEvents = managerEventSource("/api/events");
   managerEvents.addEventListener("rabilink_account_changed", () => {
+    clearPreview();
+    void refreshPreview();
     homeLoader.invalidate();
     void refresh();
   });
@@ -166,9 +194,10 @@ onMounted(() => {
       if (refreshMeta) void refresh();
     } catch { /* An invalid event is not a new authoritative snapshot. */ }
   });
+  void refreshPreview();
   void refresh();
 });
-onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.close(); homeLoader.dispose(); });
+onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.close(); homeLoader.dispose(); clearPreview(); });
 </script>
 
 <template>

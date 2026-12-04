@@ -1,5 +1,5 @@
 import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
-import type { ComputerTarget } from "./computerControlPresentation";
+import type { ComputerTarget, RegisteredComputerHost } from "./computerControlPresentation";
 import type { ComputerDirectorySnapshot, ComputerSettingsSnapshot } from "./computerControlState";
 import { COMPUTER_CAPTURE_TRANSPORT_HEADER } from "@shared/peerTunnelContract";
 
@@ -38,7 +38,24 @@ export class ComputerControlClient {
     return { response, body };
   }
   async list(signal: AbortSignal, scope: "all" | "local" = "all"): Promise<ComputerDirectorySnapshot> {
-    const { body } = await this.json(scope === "local" ? "/api/computers?scope=local" : "/api/computers", { signal });
+    // Allow the direct connection attempts and the relay fallback to finish, but
+    // always let the page report an error if the directory never responds.
+    const deadline = AbortSignal.timeout(scope === "local" ? 5_000 : 35_000);
+    return this.readDirectory(scope === "local" ? "/api/computers?scope=local" : "/api/computers",
+      AbortSignal.any([signal, deadline]));
+  }
+  async readPeerHost(ownerDeviceId: string, signal: AbortSignal): Promise<ComputerTarget | undefined> {
+    const path = peerManagerPath(ownerDeviceId, "/api/computers?scope=local");
+    const { computers } = await this.readDirectory(path, AbortSignal.any([signal, AbortSignal.timeout(35_000)]));
+    const host = computers.find(row => row.kind === "host" && row.local && row.instanceId);
+    return host && { ...host, id: `peer:${ownerDeviceId}`, ownerDeviceId, local: false };
+  }
+  async readRegisteredHostPreview(signal: AbortSignal): Promise<RegisteredComputerHost[]> {
+    const { body } = await this.json("/api/rabi/link-home/computer-preview", { signal });
+    return Array.isArray(body.data?.hosts) ? body.data.hosts : [];
+  }
+  private async readDirectory(path: string, signal: AbortSignal): Promise<ComputerDirectorySnapshot> {
+    const { body } = await this.json(path, { signal });
     const directory = body.data as ComputerDirectorySnapshot;
     return { ...directory, computers:directory.computers.map(row=>({...row,name:row.name || (row as unknown as {hostname?:string}).hostname || (row.kind === "host" ? "未命名主机" : "未命名电脑")})) };
   }

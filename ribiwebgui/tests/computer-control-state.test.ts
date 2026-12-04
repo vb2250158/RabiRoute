@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createComputerControlState } from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlState";
-import { filterComputers, stableComputerRows, computerDeepLink, writeField, type ComputerTarget } from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlPresentation";
+import { filterComputers, stableComputerRows, computerDeepLink, withRegisteredComputerHosts, writeField, type ComputerTarget } from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlPresentation";
 const row = (id: string, status: ComputerTarget["status"] = "online"): ComputerTarget => ({id,instanceId:id,name:id,kind:"host",local:false,status});
 const snapshot = (enabled: boolean, etag = "v1") => ({settings:{enabled,features:{input:true}},etag,schema:{}});
 function deferred<T>() { let resolve!: (value:T)=>void; let reject!: (reason:unknown)=>void; const promise = new Promise<T>((yes,no)=>{resolve=yes;reject=no;}); return {promise,resolve,reject}; }
@@ -10,6 +10,32 @@ test("flat computer refresh preserves stable order and reliable identity",()=>{
  assert.equal(filterComputers([row("a"),row("b","unknown")],"", "all","unknown")[0]?.id,"b");
  assert.equal(computerDeepLink({instanceId:"a"},[row("a")]),"a");
  assert.equal(computerDeepLink({deviceId:"wrong",instanceId:"a"},[row("a")]),undefined);
+});
+test("registered hosts remain visible and acquire control only from their instance directory", () => {
+ const local = { ...row("local"), local: true };
+ const hosts = [
+  { id: "local", guid: "local", name: "Local", online: true, isLocal: true, capabilities: [] },
+  { id: "remote", guid: "registration", name: "Remote", online: true, capabilities: [], labels: { alias: "Desk", tags: [] } },
+  { id: "offline", guid: "other", name: "Offline", online: false, capabilities: [] }
+ ];
+ const preview = withRegisteredComputerHosts([local], hosts);
+ assert.deepEqual(preview.map(({ id, instanceId, status }) => [id, instanceId, status]), [
+  ["local", "local", "online"], ["peer:remote", "", "unknown"], ["peer:offline", "", "offline"]
+ ]);
+ const fromDisk = withRegisteredComputerHosts([local], [{ id: "cached", name: "Cached name" }]);
+ assert.equal(fromDisk[1]?.status, "unknown");
+ assert.equal(fromDisk[1]?.instanceId, "");
+ const remote = { ...row("peer:remote"), instanceId: "actual-instance", ownerDeviceId: "remote", capabilities: ["capture"] };
+ const firstAvailable = withRegisteredComputerHosts(preview, hosts, new Map([["remote", remote]]));
+ assert.equal(firstAvailable[1]?.instanceId, "actual-instance");
+ assert.equal(firstAvailable[1]?.status, "online");
+ assert.equal(firstAvailable[2]?.status, "offline");
+ const settled = withRegisteredComputerHosts([local, remote], hosts);
+ assert.equal(settled[1]?.instanceId, "actual-instance");
+ assert.equal(settled[1]?.name, "Desk");
+ assert.deepEqual(settled[1]?.capabilities, ["capture"]);
+ assert.equal(filterComputers(settled, "Remote", "all", "all").length, 1);
+ assert.equal(computerDeepLink({ deviceId: "remote" }, settled), "peer:remote");
 });
 test("device cards expand the exact local or remote host", () => {
  const rows: ComputerTarget[] = [

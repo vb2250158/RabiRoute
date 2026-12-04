@@ -142,6 +142,14 @@ export function createRabiControlOperations(context: RabiApiContext, managerConf
         keywords: ["Rabi CLI", "rabicli", "查电脑", "跨机", "远程电脑", "远端 CLI", "device alias", "device tags"],
         category: { id: "devices", title: "电脑与设备" },
         relatedOperations: [linkHomeDeviceId, "manager.lan-agent.computers.list", "manager.lan-agent.terminals.list", "manager.lan-agent.computer.execute"] } },
+    define("link-home.computer-preview.read", "GET", "/api/rabi/link-home/computer-preview", empty, { kind: "none" },
+      () => owner.computerPreview(), { query: empty, effects: "Read this connection's recent computer names and registration identifiers from the local cache.",
+        response: homeEnvelope({ type: "object", required: ["hosts"], additionalProperties: false, properties: {
+          hosts: { type: "array", items: { type: "object", required: ["id", "name"], properties: {
+            id: { type: "string" }, name: { type: "string" }, platform: { type: "string" }, lastSeenAt: { type: "string" },
+            labels: { type: "object", properties: { alias: { type: "string" } } }
+          } } }
+        } }) }),
     define("link-home.device.read", "GET", linkHomeDevicePath, deviceIdPath, { kind: "none" },
       input => owner.homeDevice(input.path.deviceId!, input.signal), { query: empty, response: homeEnvelope(deviceSchema) }),
     define("link-home.device.labels.update", "PATCH", linkHomeDevicePath + "/labels", deviceIdPath,

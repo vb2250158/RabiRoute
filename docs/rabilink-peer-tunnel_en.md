@@ -24,6 +24,8 @@ Model requests use the existing device connection. Workbench can use the selecte
 
 ## Automatic connection policy
 
+The Device Control page can show recently registered computers from a local file cache. On Windows, the cache is in `%LOCALAPPDATA%\RabiRoute\Cache` and the preview expires after 24 hours. The live directory confirms status and remote controls. Expanding a computer can check it independently.
+
 1. Probe up to eight advertised LAN addresses in parallel. A peer that supports reverse connections can dial the requester within the same two-second budget. Both endpoints still authenticate the device during the tunnel handshake.
 2. Otherwise attempt WebRTC P2P within a default total budget of fifteen seconds. After a valid answer arrives, allow up to ten seconds to open the channel within the remaining budget. Uses STUN without TURN.
 3. If public P2P fails, use one two-second attempt for any LAN addresses or reverse-connect capability discovered during negotiation. If direct connections still fail, establish a server-mediated tunnel within five seconds. A new direct candidate discovered during relay setup gets a two-second check before the first request uses that tunnel.

@@ -6,15 +6,15 @@ import { createComputerControlEvents } from "./computerControlEvents";
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { ComputerControlClient } from "./computerControlClient";
 import { createComputerControlState } from "./computerControlState";
-import { computerDeepLink, filterComputers, orderDevicesByLastSeen } from "./computerControlPresentation";
+import { computerDeepLink, filterComputers, orderDevicesByLastSeen, withRegisteredComputerHosts, type ComputerTarget, type RegisteredComputerHost } from "./computerControlPresentation";
 import { deviceSystemName } from "./deviceSystem";
 import ComputerControlRow from "./ComputerControlRow.vue";
 import RabiPhoneControlRow from "./RabiPhoneControlRow.vue";
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
-import { readAndroidDisplayDirectory, type AndroidDisplayDirectoryEntry, type RabiLinkHomeDevice } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
+import { readAndroidDisplayDirectory, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import { groupPhoneAdbBridges, type PhoneDevice } from "./phoneDevice";
 const { t } = useI18n();
-const props = defineProps<{ active?: boolean; hosts?: RabiLinkHomeDevice[]; phones?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string }>();
+const props = defineProps<{ active?: boolean; hosts?: RegisteredComputerHost[]; phones?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string }>();
 const emit = defineEmits<{ refresh: [] }>();
 const events = createComputerControlEvents(managerEventSource);
 const route = useRoute(); const client = new ComputerControlClient(undefined, managerAccessToken());
@@ -24,7 +24,10 @@ const section = ref<HTMLElement>();
 const expandedPhones = reactive(new Set<string>());
 const androidDisplays = ref<AndroidDisplayDirectoryEntry[]>([]);
 let displayRead: AbortController | undefined;
-const rows = computed(() => filterComputers(state.rows, query.value, "all", status.value));
+const queriedHosts = reactive(new Map<string, ComputerTarget>());
+const hostRequests = new Map<string, AbortController>();
+const directoryRows = computed(() => withRegisteredComputerHosts(state.rows, props.hosts ?? [], queriedHosts));
+const rows = computed(() => filterComputers(directoryRows.value, query.value, "all", status.value));
 const showComputers = computed(() => kind.value !== "phone");
 const showPhones = computed(() => kind.value !== "computer");
 const visibleIds = computed(() => new Set(showComputers.value ? rows.value.map(row => row.id) : []));
@@ -43,14 +46,10 @@ const visibleDisplays = computed(() => adbGroups.value.standalone.filter(entry =
   (status.value === "all" || status.value === (entry.online ? "online" : "offline")) &&
   entry.name.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())));
 const deviceRows = computed(() => {
-  const hosts = new Map((props.hosts ?? []).map(host => [host.id, host.lastSeenAt]));
   const localHost = props.hosts?.find(host => host.isLocal);
   return orderDevicesByLastSeen([
-    ...state.rows.map(target => {
-      const hostSeenAt = target.local ? localHost?.lastSeenAt : hosts.get(target.ownerDeviceId ?? "");
-      return { kind: "computer" as const, key: `computer:${target.id}`, target,
-        lastSeenAt: target.lastSeenAt ?? (target.kind === "host" ? hostSeenAt : undefined) };
-    }),
+    ...directoryRows.value.map(target => ({ kind: "computer" as const, key: `computer:${target.id}`, target,
+      lastSeenAt: target.lastSeenAt ?? (target.local ? localHost?.lastSeenAt : undefined) })),
     ...phones.value.map(phone => ({ kind: "phone" as const, key: `phone:${phone.id}`, phone, lastSeenAt: phone.lastSeenAt })),
     ...visibleDisplays.value.map(entry => ({
       kind: "display" as const, key: `display:${JSON.stringify([entry.target.ownerDeviceId, entry.target.bridgeId, entry.target.surfaceId])}`,
@@ -58,7 +57,7 @@ const deviceRows = computed(() => {
     }))
   ]);
 });
-const totalDevices = computed(() => state.rows.length + (props.phones ?? []).length + adbGroups.value.standalone.length);
+const totalDevices = computed(() => directoryRows.value.length + (props.phones ?? []).length + adbGroups.value.standalone.length);
 const filteredCount = computed(() => visibleIds.value.size + phones.value.length + visibleDisplays.value.length);
 const filtering = computed(() => !!query.value.trim() || kind.value !== "all" || status.value !== "all");
 const kindItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('电脑'), value: 'computer' }, { title: t('手机'), value: 'phone' }]);
@@ -75,7 +74,7 @@ async function refreshDisplays() {
 }
 function openLinkedComputer() {
   if (props.active === false) return;
-  const id = computerDeepLink(route.query, state.rows);
+  const id = computerDeepLink(route.query, directoryRows.value);
   if (!id) return;
   if (!visibleIds.value.has(id)) {
     query.value = "";
@@ -83,8 +82,10 @@ function openLinkedComputer() {
     status.value = "all";
   }
   state.expanded.add(id);
+  const target = directoryRows.value.find(row => row.id === id);
+  if (target) void readUnresolvedHost(target);
   void nextTick(() => {
-    if (props.active === false || computerDeepLink(route.query, state.rows) !== id) return;
+    if (props.active === false || computerDeepLink(route.query, directoryRows.value) !== id) return;
     section.value?.querySelector(`[data-computer-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
   });
 }
@@ -99,17 +100,37 @@ async function openLinkedPhone() {
 }
 async function refresh() {
   emit("refresh");
+  clearHostRequests();
   await Promise.all([
     controller.refresh(signal => client.list(signal), signal => client.list(signal, "local")),
     refreshDisplays()
   ]);
   openLinkedComputer();
 }
-watch([() => props.active, () => route.query], openLinkedComputer);
+watch([() => props.active, () => route.query, () => props.hosts], openLinkedComputer);
 watch([() => props.active, () => props.phoneId, () => props.phones], () => { void openLinkedPhone(); });
-function toggle(id: string) { if (state.expanded.has(id)) state.expanded.delete(id); else state.expanded.add(id); }
+function clearHostRequests() {
+  for (const request of hostRequests.values()) request.abort();
+  hostRequests.clear();
+  queriedHosts.clear();
+}
+async function readUnresolvedHost(target: ComputerTarget) {
+  const owner = target.ownerDeviceId;
+  if (!owner || target.instanceId || target.status === "offline" || hostRequests.has(owner)) return;
+  const request = new AbortController();
+  hostRequests.set(owner, request);
+  try {
+    const host = await client.readPeerHost(owner, request.signal);
+    if (host && !request.signal.aborted) queriedHosts.set(owner, host);
+  } catch { /* The aggregate read and the existing unresolved row remain available. */ }
+  finally { if (hostRequests.get(owner) === request) hostRequests.delete(owner); }
+}
+function toggle(target: ComputerTarget) {
+  if (state.expanded.has(target.id)) state.expanded.delete(target.id);
+  else { state.expanded.add(target.id); void readUnresolvedHost(target); }
+}
 function togglePhone(id: string) { if (expandedPhones.has(id)) expandedPhones.delete(id); else expandedPhones.add(id); }
-onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort();events.dispose();controller.dispose();});
+onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort();clearHostRequests();events.dispose();controller.dispose();});
 </script>
 <template>
   <section ref="section" class="computer-page" aria-labelledby="computer-title">
@@ -136,7 +157,7 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
     <p v-else-if="!state.loading && kind === 'phone' && !phones.length && !visibleDisplays.length" class="computer-empty">{{ t('暂无已连接的手机') }}</p>
     <template v-for="row in deviceRows" :key="row.key">
       <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :client="client" :events="events"
-        :expanded="state.expanded.has(row.target.id)" :active="props.active !== false && visibleIds.has(row.target.id)" @toggle="toggle(row.target.id)" />
+        :expanded="state.expanded.has(row.target.id)" :active="props.active !== false && visibleIds.has(row.target.id)" @toggle="toggle(row.target)" />
       <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :expanded="expandedPhones.has(row.phone.id)"
         :adb-bridges="adbGroups.byPhone.get(row.phone.id)" @refresh-adb="refreshDisplays"
         :active="props.active !== false" @toggle="togglePhone(row.phone.id)" />

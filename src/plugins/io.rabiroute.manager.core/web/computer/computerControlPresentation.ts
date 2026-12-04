@@ -8,6 +8,10 @@ export type ComputerTarget = {
   lastSeenAt?: string;
   enabled?:boolean; computerSettings?:Record<string,unknown>; platform?: string; ownerName?: string; capabilities?: string[]; terminalShells?: string[]; issue?: string;
 };
+export type RegisteredComputerHost = {
+  id: string; name: string; lastSeenAt?: string; labels?: { alias: string };
+  isLocal?: boolean; online?: boolean; platform?: string;
+};
 export function computerTargetKey(target: Pick<ComputerTarget, "ownerDeviceId" | "instanceId">): string {
   return JSON.stringify([target.ownerDeviceId || "", target.instanceId]);
 }
@@ -15,6 +19,27 @@ export function stableComputerRows(previous: readonly ComputerTarget[], next: re
   const fresh = new Map(next.map(target => [target.id, target]));
   const result = previous.flatMap(target => { const value = fresh.get(target.id); fresh.delete(target.id); return value ? [value] : []; });
   return [...result, ...fresh.values()];
+}
+export function withRegisteredComputerHosts(rows: readonly ComputerTarget[], hosts: readonly RegisteredComputerHost[],
+  queriedHosts?: ReadonlyMap<string, ComputerTarget>): ComputerTarget[] {
+  const registered = new Map(hosts.filter(host => !host.isLocal).map(host => [host.id, host]));
+  const merged = rows.map(row => {
+    if (row.kind !== "host" || !row.ownerDeviceId) return row;
+    const host = registered.get(row.ownerDeviceId);
+    if (!host) return row;
+    registered.delete(host.id);
+    const current = row.status === "unknown" && !row.instanceId ? queriedHosts?.get(host.id) ?? row : row;
+    return { ...current, name: host.labels?.alias || current.name, ownerName: host.name,
+      lastSeenAt: current.lastSeenAt ?? host.lastSeenAt };
+  });
+  for (const host of registered.values()) {
+    const current = queriedHosts?.get(host.id);
+    merged.push({ ...current, id: `peer:${host.id}`, ownerDeviceId: host.id, instanceId: current?.instanceId ?? "",
+      name: host.labels?.alias || current?.name || host.name, ownerName: host.name, kind: "host", local: false,
+      status: current?.status ?? (host.online === false ? "offline" : "unknown"), lastSeenAt: current?.lastSeenAt ?? host.lastSeenAt,
+      platform: current?.platform ?? host.platform });
+  }
+  return merged;
 }
 export function filterComputers(rows: readonly ComputerTarget[], query: string, kind: string, status: string): ComputerTarget[] {
   const text = query.trim().toLocaleLowerCase();

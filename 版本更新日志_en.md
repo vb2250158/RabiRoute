@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager (io.rabiroute.manager.core) 0.1.92 and Route Control (io.rabiroute.manager.route-control) 0.1.26 show registered hosts from a local file cache while their current status loads. Expanding a host resolves its controls independently, and a full directory timeout keeps the available rows visible.
+
 - Core Manager 0.1.87 starts negotiating a direct desktop video stream with the first capture request. The web client resumes screenshot mode if an older node rejects video negotiation.
 
 - Core Manager 0.1.86 shows the transport, actual and target frame rates, receive bitrate, round-trip time, frame processing time, packet loss, and resolution in the remote desktop toolbar. Frame rate updates every second, including while the image is still.

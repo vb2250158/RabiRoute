@@ -258,9 +258,15 @@ async function loadWork() {
    if(!disposed && revision === actionRevision && sequence === workSequence && !controller.signal.aborted){knownTracking.value=statuses.flatMap((value,index)=>value.status==="fulfilled"?[{trackingId:ids[index],...value.value}]:retained.filter(old=>old.trackingId===ids[index]));if(tracking.value?.trackingId){const current=knownTracking.value.find(value=>value.trackingId===tracking.value?.trackingId);if(current)tracking.value=current;}}
  }
 }
-watch([()=>props.expanded,()=>props.active,()=>props.target.id,()=>props.target.ownerDeviceId],([expanded,active])=>{
+watch([()=>props.expanded,()=>props.active,()=>props.target.id,()=>props.target.ownerDeviceId,()=>props.target.instanceId],([expanded,active])=>{
  workUnsubscribe?.();workUnsubscribe=undefined;workLoaded=false;++workSequence;workController?.abort();
- if(expanded && active){detailsVisited.value=true;if(!draft.value)void loadSettings();workUnsubscribe=props.events?.subscribe(props.target,invalidateWork);void loadWork();}
+ if(expanded && active){
+  detailsVisited.value=true;
+  if(!located.value)return;
+  if(!draft.value)void loadSettings();
+  workUnsubscribe=props.events?.subscribe(props.target,invalidateWork);
+  void loadWork();
+ }
  else invalidateObservation();
 },{immediate:true});
 watch(() => props.target.id, () => { ++actionRevision;++observationRevision;for(const [lane,version]of laneVersions)laneVersions.set(lane,version+1);pending.clear();busy.value="";image.value = undefined; control.value = undefined; receipt.value = undefined; readController?.abort(); });
