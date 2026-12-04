@@ -7,8 +7,6 @@ import { createOnRepairedAppServer, createRepairedCodexDesktop, deliverOnRepaire
 
 const input = { threadId: "original-task", prompt: "fixture", cwd: "C:/Fixture", sandbox: "workspace-write", model: "fixture-model", reasoningEffort: "high" } as const;
 const activeEvidence = (turnId: string) => ({
-  openExactThread: async () => { throw new Error("The original task is already loaded."); },
-  wait: async () => {},
   readActivity: async () => ({ state: "active" as const, observedAtMs: 1, turnId })
 });
 
@@ -22,7 +20,6 @@ test("the verified Desktop owner creates the task and sends the first screenshot
       assert.deepEqual(params, { threadId: "new-task", name: "Screenshot" });
       return {};
     }
-    if (method === "thread/loaded/list") return { data: ["new-task"] };
     if (method === "thread/read") return { thread: { id: "new-task", status: { type: "idle" } } };
     assert.equal(method, "turn/start");
     assert.deepEqual(params, { threadId: "new-task", input: [
@@ -35,7 +32,7 @@ test("the verified Desktop owner creates the task and sends the first screenshot
       assert.equal(id, "new-task");
       stages.push(stage);
     } });
-  assert.deepEqual(commands, ["thread/start", "thread/name/set", "thread/loaded/list", "thread/read", "turn/start"]);
+  assert.deepEqual(commands, ["thread/start", "thread/name/set", "thread/read", "turn/start"]);
   assert.deepEqual(stages, ["thread_created", "naming", "initial_turn"]);
   assert.equal(result.initialTurnStatus, "started");
 });
@@ -44,18 +41,16 @@ test("the repaired Desktop inserts only into the exact active turn without chang
   const commands: { method: string; params: unknown }[] = [];
   const result = await deliverOnRepairedAppServer(async (method, params) => {
     commands.push({ method, params });
-    if (method === "thread/loaded/list") return { data: [input.threadId] };
     if (method === "thread/read") return { thread: { id: input.threadId, status: { type: "active" }, turns: [{ id: "original-turn", status: "inProgress" }] } };
     return { turnId: "original-turn" };
   }, input, activeEvidence("original-turn"));
   assert.equal(result.action, "steered");
-  assert.deepEqual(commands.map(command => command.method), ["thread/loaded/list", "thread/read", "turn/steer"]);
-  assert.deepEqual(commands[2].params, { threadId: input.threadId, expectedTurnId: "original-turn", input: [{ type: "text", text: input.prompt, text_elements: [] }] });
+  assert.deepEqual(commands.map(command => command.method), ["thread/read", "turn/steer"]);
+  assert.deepEqual(commands[1].params, { threadId: input.threadId, expectedTurnId: "original-turn", input: [{ type: "text", text: input.prompt, text_elements: [] }] });
 });
 
 test("the repaired Desktop starts the next turn in the original idle conversation with the requested model", async () => {
   const result = await deliverOnRepairedAppServer(async (method, params) => {
-    if (method === "thread/loaded/list") return { data: [input.threadId] };
     if (method === "thread/read") return { thread: { id: input.threadId, status: { type: "idle" }, turns: [] } };
     assert.equal(method, "turn/start");
     assert.deepEqual(params, { threadId: input.threadId, input: [{ type: "text", text: input.prompt, text_elements: [] },
@@ -66,13 +61,53 @@ test("the repaired Desktop starts the next turn in the original idle conversatio
   assert.equal(result.action, "started");
 });
 
+test("the repaired owner resumes an unloaded conversation by ID without changing its settings", async () => {
+  const methods: string[] = [];
+  const result = await deliverOnRepairedAppServer(async (method, params) => {
+    methods.push(method);
+    if (method === "thread/loaded/list") throw new Error("Codex Desktop thread/loaded/list response timed out.");
+    if (method === "thread/read" && methods.length === 1) return { thread: { id: input.threadId, status: { type: "notLoaded" } } };
+    if (method === "thread/resume") {
+      assert.deepEqual(params, { threadId: input.threadId, excludeTurns: true });
+      return { thread: { id: input.threadId } };
+    }
+    if (method === "thread/read") return { thread: { id: input.threadId, status: { type: "idle" } } };
+    assert.equal(method, "turn/start");
+    assert.equal((params as { threadId: string }).threadId, input.threadId);
+    return { turn: { id: "verified-turn" } };
+  }, input);
+  assert.equal(result.action, "started");
+  assert.deepEqual(methods, ["thread/read", "thread/resume", "thread/read", "turn/start"]);
+});
+
+test("the repaired owner does not send when resume fails or returns a different conversation", async () => {
+  for (const rejectResume of [true, false]) {
+    const methods: string[] = [];
+    await assert.rejects(deliverOnRepairedAppServer(async method => {
+      methods.push(method);
+      if (method === "thread/read") return { thread: { id: input.threadId, status: { type: "notLoaded" } } };
+      if (rejectResume) throw new Error("resume rejected");
+      return { thread: { id: "wrong-task" } };
+    }, input), CodexDesktopPromptNotSentError);
+    assert.deepEqual(methods, ["thread/read", "thread/resume"]);
+  }
+});
+
+test("the repaired owner sends nothing when exact thread read times out", async () => {
+  const methods: string[] = [];
+  await assert.rejects(deliverOnRepairedAppServer(async method => {
+    methods.push(method);
+    throw new Error("Codex Desktop thread/read response timed out.");
+  }, input), CodexDesktopPromptNotSentError);
+  assert.deepEqual(methods, ["thread/read"]);
+});
+
 test("the accepted first turn can receive another attachment before its rollout is visible", async () => {
   const activeTurns = new Map<string, string>();
   let started = false;
   const rpc = async (method: string, params: unknown) => {
     if (method === "thread/start") return { thread: { id: input.threadId } };
     if (method === "thread/name/set") return {};
-    if (method === "thread/loaded/list") return { data: [input.threadId] };
     if (method === "thread/read") return { thread: { id: input.threadId, status: { type: started ? "active" : "idle" } } };
     if (method === "turn/start") {
       started = true;
@@ -97,19 +132,17 @@ test("the repaired Desktop sends nothing when the conversation mismatches and ne
   const commands: string[] = [];
   await assert.rejects(deliverOnRepairedAppServer(async method => {
     commands.push(method);
-    if (method === "thread/loaded/list") return { data: [input.threadId] };
     return { thread: { id: "wrong-object" } };
   }, input), CodexDesktopPromptNotSentError);
-  assert.deepEqual(commands, ["thread/loaded/list", "thread/read"]);
+  assert.deepEqual(commands, ["thread/read"]);
   commands.length = 0;
   const uncertain = new Error("receipt timeout");
   await assert.rejects(deliverOnRepairedAppServer(async method => {
     commands.push(method);
-    if (method === "thread/loaded/list") return { data: [input.threadId] };
     if (method === "thread/read") return { thread: { id: input.threadId, status: { type: "active" }, turns: [{ id: "current", status: "inProgress" }] } };
     throw uncertain;
   }, input, activeEvidence("current")), error => error === uncertain);
-  assert.deepEqual(commands, ["thread/loaded/list", "thread/read", "turn/steer"]);
+  assert.deepEqual(commands, ["thread/read", "turn/steer"]);
 });
 
 test("the verified socket survives readiness and delivery until the repair owner changes or is disposed", async t => {
@@ -128,8 +161,7 @@ test("the verified socket survives readiness and delivery until the repair owner
   server.on("connection", socket => socket.on("message", bytes => {
     const { id, method } = JSON.parse(bytes.toString());
     methods.push(method);
-    const result = method === "thread/loaded/list" ? { data: [input.threadId] }
-      : method === "thread/read" ? { thread: { id: input.threadId, status: { type: "idle" } } }
+    const result = method === "thread/read" ? { thread: { id: input.threadId, status: { type: "idle" } } }
       : method === "turn/start" ? { turn: { id: "verified-turn" } } : {};
     if (typeof id === "number") socket.send(JSON.stringify({ id, result }));
   }));
@@ -148,7 +180,7 @@ test("the verified socket survives readiness and delivery until the repair owner
   assert.deepEqual(await Promise.all([desktop.ready(), desktop.ready()]), [true, true]);
   assert.equal((await desktop.deliver(input))?.action, "started");
   assert.equal(connects, 1);
-  assert.deepEqual(methods, ["initialize", "initialized", "thread/loaded/list", "thread/read", "turn/start"]);
+  assert.deepEqual(methods, ["initialize", "initialized", "thread/read", "turn/start"]);
   generation += 1;
   assert.equal(await desktop.ready(), true);
   assert.equal(connects, 2);

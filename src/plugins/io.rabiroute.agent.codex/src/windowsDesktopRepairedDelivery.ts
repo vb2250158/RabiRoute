@@ -1,8 +1,7 @@
-import { setTimeout as delay } from "node:timers/promises";
 import { WebSocket } from "ws";
 import type { CodexDesktopDelivery, CodexDesktopReasoningEffort, CodexThreadCreateParams,
   CodexThreadCreateResult, CodexTurnSandbox } from "@rabiroute/host-api/agentAdapters/codexContracts";
-import { CodexDesktopPromptNotSentError, openCodexDesktopThread } from "./codexDesktopBridge.js";
+import { CodexDesktopPromptNotSentError } from "./codexDesktopBridge.js";
 import { connectRepairedCodexOwner } from "./windowsDesktopRepairOwnerConnection.js";
 import { activeDesktopRepairDirectory } from "./windowsDesktopRepairState.js";
 import { readCodexRolloutActivity } from "./codexRolloutActivity.js";
@@ -67,33 +66,31 @@ function rpcForSocket(socket: WebSocket, turns: Map<string, string>): Rpc {
 }
 
 export async function deliverOnRepairedAppServer(rpc: Rpc, params: RepairedDelivery,
-  dependencies = { openExactThread: openCodexDesktopThread, wait: () => delay(450), readActivity: readCodexRolloutActivity },
+  dependencies = { readActivity: readCodexRolloutActivity },
   activeTurns?: Map<string, string>): Promise<CodexDesktopDelivery> {
   let openedThread = false;
   let attempted = false;
   const { threadId } = params;
   try {
     await params.assertAuthorized?.();
-    const loaded = async () => {
-      const result = await rpc("thread/loaded/list", {}) as { data?: string[] } | undefined;
-      return Array.isArray(result?.data) && result.data.includes(threadId);
+    const readExactThread = async () => {
+      const result = await rpc("thread/read", { threadId, includeTurns: false }) as {
+        thread?: { id?: string; path?: string; status?: { type?: string } };
+      } | undefined;
+      if (result?.thread?.id !== threadId) throw new Error("Codex Desktop returned another conversation or no thread.");
+      return result.thread;
     };
-    let isLoaded = await loaded();
-    if (!isLoaded) {
+    let thread = await readExactThread();
+    if (thread.status?.type === "notLoaded") {
       await params.assertAuthorized?.();
-      await dependencies.openExactThread(threadId);
+      // Resume on the verified Desktop owner by ID only. Path, history and
+      // configuration overrides can change the thread selected or its settings.
+      const resumed = await rpc("thread/resume", { threadId, excludeTurns: true }) as { thread?: { id?: string } } | undefined;
+      if (resumed?.thread?.id !== threadId) throw new Error("Codex Desktop resumed another conversation or returned no thread.");
       openedThread = true;
-      for (let attempt = 0; attempt < 7; attempt++) {
-        await dependencies.wait();
-        isLoaded = await loaded();
-        if (isLoaded) break;
-      }
+      await params.assertAuthorized?.();
+      thread = await readExactThread();
     }
-    if (!isLoaded) throw new Error("Open the original Codex Desktop conversation before retrying direct delivery.");
-    const { thread } = await rpc("thread/read", { threadId, includeTurns: false }) as {
-      thread?: { id?: string; path?: string; status?: { type?: string } };
-    };
-    if (thread?.id !== threadId) throw new Error("Codex Desktop returned another conversation.");
     const status = thread.status?.type;
     const input = [{ type: "text", text: params.prompt, text_elements: [] },
       ...((params.imagePaths ?? []).map(path => ({ type: "localImage", path })))];
