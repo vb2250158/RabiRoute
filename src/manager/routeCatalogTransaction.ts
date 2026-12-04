@@ -5,7 +5,7 @@ import type { GatewayConfigFile, GatewayDefinition } from "../shared/gatewayConf
 import { readPersonaAvatar } from "../plugins/io.rabiroute.manager.persona/src/personaAvatar.js";
 import { ensurePersonaPlanWorkflow } from "../personaPlanWorkflow.js";
 import { routeRuntimeParts, sanitizeConfigName, sanitizeRoleId } from "../shared/routeIdentity.js";
-import { normalizePersonaFile, roleFilePath, roleFolderPath } from "../shared/routePaths.js";
+import { normalizePersonaFile, roleConnectionConfigPath, roleFilePath, roleFolderPath } from "../shared/routePaths.js";
 import { ManagerConfigRepository } from "./configRepository.js";
 import {
   executeDurableRouteCatalogMutation,
@@ -320,21 +320,24 @@ function capturePersonaPresentations(
   ));
 }
 
+function readRouteConfiguration(repository: ManagerConfigRepository, readOnly: boolean) {
+  const config = repository.readConfig({ createDirectories: !readOnly });
+  return {
+    routeRoot: repository.routeRoot,
+    rolesRoot: repository.rolesRoot,
+    gateways: Object.freeze(config.gateways.sort((left, right) =>
+      routeConfigName(left).localeCompare(routeConfigName(right)) || left.id.localeCompare(right.id)
+    ))
+  };
+}
+
 function capture(
   repository: ManagerConfigRepository,
   readOnly: boolean,
   identity: Pick<RouteCatalogTransactionInput, "requestId" | "attemptToken" | "rootDir">
 ): RouteCatalogSnapshot {
-  const config = repository.readConfig({ createDirectories: !readOnly });
-  const gateways = Object.freeze([...config.gateways].sort((left, right) =>
-    routeConfigName(left).localeCompare(routeConfigName(right)) || left.id.localeCompare(right.id)
-  ));
-  const personas = capturePersonaPresentations(identity.rootDir, repository, gateways);
-  const routeConfigContent = {
-    routeRoot: repository.routeRoot,
-    rolesRoot: repository.rolesRoot,
-    gateways
-  };
+  const routeConfigContent = readRouteConfiguration(repository, readOnly);
+  const personas = capturePersonaPresentations(identity.rootDir, repository, routeConfigContent.gateways);
   const { routeConfigHash, presentationHash, contentHash } = routeCatalogSnapshotIdentities({
     ...routeConfigContent,
     personas
@@ -358,7 +361,7 @@ function requireWritable(input: RouteCatalogTransactionInput): void {
 
 function assertExpectedContentHash(
   operation: Exclude<RouteCatalogTransactionOperation, Readonly<{ kind: "capture" }>>,
-  snapshot: RouteCatalogSnapshot
+  snapshot: Pick<RouteCatalogSnapshot, "routeConfigHash">
 ): void {
   const expected = "expectedContentHash" in operation
     ? String(operation.expectedContentHash || "").trim()
@@ -401,15 +404,32 @@ export function executeRouteCatalogTransaction(input: RouteCatalogTransactionInp
       });
     case "upsert": {
       requireWritable(input);
-      const targetName = routeConfigName(operation.definition);
+      const definition = operation.definition;
+      const targetName = routeConfigName(definition);
       if (!targetName) throw new Error("Route catalog upsert requires a valid config name.");
       return executeDurableRouteCatalogMutation(input, {
         capture: () => capture(repository, false, input),
+        readCurrent: () => {
+          const current = readRouteConfiguration(repository, false);
+          const { routeConfigHash } = routeCatalogSnapshotIdentities({ ...current, personas: [] });
+          return { gateways: current.gateways, routeConfigHash };
+        },
         prepare: current => {
           assertExpectedContentHash(operation, current);
           if (operation.previousId && current.gateways.some(definition =>
             routeConfigName(definition) === targetName && definition.id !== operation.previousId
           )) throw new Error("A different Route already uses this config name.");
+          const previous = current.gateways.find(route => route.id === operation.previousId);
+          if (previous && routeConfigName(previous) === targetName && previous.id === definition.id
+            && routeRuntimeParts(previous.id).configName === targetName
+            && Boolean(previous.roleConnection) === Boolean(definition.roleConnection)
+            && previous.agentRoleId === definition.agentRoleId && previous.agentRoleDeviceId === definition.agentRoleDeviceId) {
+            // The scoped writer can only replace the existing connection and remove its legacy counterpart.
+            const legacy = repository.adapterConfigPath(targetName);
+            return previous.roleConnection && previous.agentRoleId
+              ? [legacy, roleConnectionConfigPath(repository.rolesRoot, previous.agentRoleId)]
+              : [legacy];
+          }
         },
         mutate: currentSnapshot => {
           let replaced = false;

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- New deliveries from RabiLink, the role panel, QQ, other message adapters, and Bots show the session name and ID on one line. Duplicate sender and route names collapse into the same ID. Historical receipts retain their original format for reconciliation.
+
 - Route Control (io.rabiroute.manager.route-control) 0.1.29 lets DS Bot persona linking create a missing role route, enable DSH, and set the Bot as the primary Agent. The primary Agent can still be changed in role settings.
 
 - WebGUI shows route save progress, confirmations, and action failures in bottom-right toasts. The toolbar offers a reload action after a route conflict.
@@ -185,6 +187,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
+
+## 0.15.158 - 2026-12-04
+
+- Route saves read role profile and avatar metadata once when switching the primary Agent. In-place updates back up only the configuration files they can change.
 
 ## 0.15.157 - 2026-12-04
 

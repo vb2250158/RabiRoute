@@ -131,6 +131,59 @@ test("scoped upsert changes only one route file, supports rename, and exposes du
   } finally { fs.rmSync(rootDir, { recursive: true, force: true }); }
 });
 
+test("switching an existing primary Agent reads the role presentation only for the final snapshot", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-primary-switch-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const input = transaction(rootDir, "seed", "seed", { kind: "capture" });
+  const roleDir = path.join(input.rolesRoot, "Example");
+  const personaFile = path.join(roleDir, "persona.md");
+  fs.mkdirSync(roleDir, { recursive: true });
+  fs.writeFileSync(personaFile, "# Example");
+  const initial = executeRouteCatalogTransaction({ ...input, operation: { kind: "replace", config: { gateways: [
+    { id: "example", agentRoleId: "Example", gatewayPort: 23_001, agentAdapters: ["codex", "dsh"], primaryAgentTarget: "local:codex" }
+  ] } } });
+  const open = t.mock.method(fs, "openSync");
+  const saved = executeRouteCatalogTransaction(transaction(rootDir, "switch", "save", {
+    kind: "upsert", previousId: "example", expectedContentHash: initial.routeConfigHash,
+    definition: { ...initial.gateways[0]!, primaryAgentTarget: "local:dsh" }
+  }));
+  assert.equal(saved.gateways[0]?.primaryAgentTarget, "local:dsh");
+  assert.equal(saved.personas.find(item => item.roleId === "Example")?.displayName, "Example");
+  assert.equal(open.mock.calls.filter(call => call.arguments[0] === personaFile).length, 1);
+});
+
+test("a failed in-place Route save preserves a concurrent edit to unrelated role configuration", t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-scoped-rollback-"));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const input = transaction(rootDir, "seed", "seed", { kind: "capture" });
+  const otherRole = path.join(input.rolesRoot, "Other");
+  fs.mkdirSync(otherRole, { recursive: true });
+  const otherConfig = path.join(otherRole, "personaConfig.json");
+  fs.writeFileSync(otherConfig, "{}");
+  const initial = executeRouteCatalogTransaction({ ...input, operation: { kind: "replace", config: { gateways: [
+    { id: "example", configName: "example", gatewayPort: 23_001, agentAdapters: ["codex", "dsh"], primaryAgentTarget: "local:codex" }
+  ] } } });
+  const target = path.join(input.routeRoot, "example", "adapterConfig.json");
+  const previous = fs.readFileSync(target, "utf8");
+  const write = fs.writeFileSync;
+  const concurrent = '{"example":"edited concurrently"}';
+  let fail = true;
+  t.mock.method(fs, "writeFileSync", (...args: Parameters<typeof fs.writeFileSync>) => {
+    write(...args);
+    if (fail && args[0] === target) {
+      fail = false;
+      write(otherConfig, concurrent);
+      throw new Error("Simulated Route write failure");
+    }
+  });
+  assert.throws(() => executeRouteCatalogTransaction(transaction(rootDir, "switch", "save", {
+    kind: "upsert", previousId: "example", expectedContentHash: initial.routeConfigHash,
+    definition: { ...initial.gateways[0]!, primaryAgentTarget: "local:dsh" }
+  })), /Simulated Route write failure/);
+  assert.equal(fs.readFileSync(target, "utf8"), previous);
+  assert.equal(fs.readFileSync(otherConfig, "utf8"), concurrent);
+});
+
 test("saving a role connection moves its legacy settings and retains its runtime identity", t => {
   const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-role-connection-"));
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));

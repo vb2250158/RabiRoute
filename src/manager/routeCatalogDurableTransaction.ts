@@ -195,7 +195,7 @@ function operationSpecificDirectories(input: RouteCatalogTransactionInput): stri
 }
 
 function capturePendingJournal(input: RouteCatalogTransactionInput, operationDigest: string, preparedTargets?: readonly string[]): PendingJournal {
-  const fullConfigSet = ["replace", "upsert", "remove"].includes(input.operation.kind);
+  const fullConfigSet = !preparedTargets && ["replace", "upsert", "remove"].includes(input.operation.kind);
   const targets = new Set<string>((preparedTargets ?? operationSpecificTargets(input)).map(target => path.resolve(target)));
   if (fullConfigSet) {
     for (const target of existingRouteConfigFiles(input.routeRoot)) targets.add(path.resolve(target));
@@ -370,8 +370,9 @@ export function executeDurableRouteCatalogMutation(
   input: RouteCatalogTransactionInput,
   hooks: Readonly<{
     capture(): RouteCatalogSnapshot;
-    prepare(current: RouteCatalogSnapshot): readonly string[] | void;
-    mutate(current: RouteCatalogSnapshot): void;
+    readCurrent?(): Pick<RouteCatalogSnapshot, "gateways" | "routeConfigHash">;
+    prepare(current: Pick<RouteCatalogSnapshot, "gateways" | "routeConfigHash">): readonly string[] | void;
+    mutate(current: Pick<RouteCatalogSnapshot, "gateways" | "routeConfigHash">): void;
   }>
 ): RouteCatalogSnapshot {
   const operationDigest = routeCatalogOperationDigest(input);
@@ -380,7 +381,7 @@ export function executeDurableRouteCatalogMutation(
     if (receipt.operationDigest !== operationDigest) throw new RouteCatalogIdempotencyConflictError();
     return hooks.capture();
   }
-  const current = hooks.capture();
+  const current = hooks.readCurrent ? hooks.readCurrent() : hooks.capture();
   const preparedTargets = hooks.prepare(current);
   const pending = capturePendingJournal(input, operationDigest, preparedTargets ?? undefined);
   const pendingFile = pendingPath(input.routeRoot, input.operationId);
