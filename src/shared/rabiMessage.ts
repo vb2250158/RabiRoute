@@ -168,7 +168,9 @@ export function rabiMessageSourceLines(source: RabiMessageSource, sentAt?: strin
       "消息源类型：Grok Bot",
       `Bot：${source.botName}`,
       `Bot ID：${source.botId}`,
-      optionalLine("Bot 会话 ID", source.botSessionId)
+      source.botSessionId && systemSourcePresentation !== "legacy"
+        ? `会话：${source.botName === source.botSessionId ? RABI_MESSAGE_UNKNOWN : source.botName} | ${source.botSessionId}`
+        : optionalLine("Bot 会话 ID", source.botSessionId)
     );
   } else if (source.type === "plan") {
     lines.push(
@@ -182,13 +184,14 @@ export function rabiMessageSourceLines(source: RabiMessageSource, sentAt?: strin
       "消息源类型：消息端",
       `消息端：${source.messageAdapter === "grokBot" ? "GrokBot" : source.messageAdapter}`,
       optionalLine("会话类型", source.conversationType),
-      optionalLine("会话名称", source.conversationName),
-      optionalLine("会话 ID", source.conversationId),
-      optionalLine("发送者名称", source.senderName),
+      ...(systemSourcePresentation === "legacy"
+        ? [optionalLine("会话名称", source.conversationName), optionalLine("会话 ID", source.conversationId)]
+        : [`会话：${source.conversationName !== source.conversationId ? source.conversationName || RABI_MESSAGE_UNKNOWN : RABI_MESSAGE_UNKNOWN} | ${source.conversationId}`]),
+      optionalLine("发送者名称", systemSourcePresentation === "legacy" || source.senderName !== source.senderId ? source.senderName : undefined),
       optionalLine("发送者 ID", source.senderId),
       optionalLine("消息 ID", source.messageId),
       optionalLine("消息组 ID", source.messageGroupId),
-      optionalLine("消息路线", source.routeName),
+      optionalLine("消息路线", systemSourcePresentation === "legacy" || source.routeName !== source.routeId ? source.routeName : undefined),
       optionalLine("消息路线 ID", source.routeId)
     );
   } else {
@@ -229,7 +232,7 @@ function stripLeadingRabiEnvelope(value: string): string {
           while (contentIndex < lines.length && !lines[contentIndex].trim()) contentIndex += 1;
           break;
         }
-        if (/^(?:消息源类型|投递源类型|Agent 端|来源 Agent|来源会话|来源会话名称|来源会话 ID|来源工作目录|会话名称|会话 ID|工作目录|Bot|Bot ID|Bot 会话 ID|替哪个人格|人格 ID|授权方类型|授权方名称|授权方 ID|来源配置类型|来源配置名称|来源配置 ID|来源定时名称|来源定时 ID)：/.test(line)) {
+        if (/^(?:消息源类型|投递源类型|Agent 端|来源 Agent|来源会话|来源会话名称|来源会话 ID|来源工作目录|会话|会话名称|会话 ID|工作目录|Bot|Bot ID|Bot 会话 ID|替哪个人格|人格 ID|授权方类型|授权方名称|授权方 ID|来源配置类型|来源配置名称|来源配置 ID|来源定时名称|来源定时 ID)：/.test(line)) {
           contentIndex += 1;
           continue;
         }

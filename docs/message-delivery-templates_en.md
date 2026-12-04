@@ -21,7 +21,7 @@ DSBot receives the existing rendered card for chat messages, including the sourc
 
 ## Display order
 
-1. `[消息源]`: source type, actual adapter, Agent/event type, name, complete IDs, applicable workspace and delivery time. The Agent session appears on one line as `会话：session name | session ID`, with `未知` for an unavailable name.
+1. `[消息源]`: source type, actual adapter, Agent/event type, name, complete IDs, applicable workspace and delivery time. Agent, message-adapter, and Bot sessions display as `会话：session name | session ID` on one line. Missing names and names equal to the ID display as `未知`. For message-adapter senders and routes, an ID also serves as the display value when the name equals it.
 2. `[消息内容]`: the current request or result. Formal replies show result and next action once. Only exact duplicates are omitted; evidence is not summarized or truncated.
 3. `[相关上下文]`: included only when needed, with references, attachments, record times, relevant plans and read endpoints.
 4. `[回传参数]`: delivery identity, response policy and applicable complete API parameters. Scenario-specific writeback requirements may follow. Missing destinations are never inferred.

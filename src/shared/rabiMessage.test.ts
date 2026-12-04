@@ -37,8 +37,7 @@ test("message adapter source renders the endpoint, conversation, sender, and mes
     "消息源类型：消息端",
     "消息端：napcat",
     "会话类型：group",
-    "会话名称：项目群",
-    "会话 ID：group-100",
+    "会话：项目群 | group-100",
     "发送者名称：测试用户",
     "发送者 ID：user-200",
     "消息 ID：message-300",
@@ -50,6 +49,24 @@ test("message adapter source renders the endpoint, conversation, sender, and mes
     "## 消息内容",
     "请处理这条消息。"
   ].join("\n"));
+});
+
+test("message adapter sources keep one conversation line and suppress duplicate display names", () => {
+  for (const messageAdapter of ["rabilink", "rolePanel", "napcat"]) {
+    const source = {
+      type: "message_adapter" as const, messageAdapter, conversationType: "private",
+      conversationName: "conversation-1", conversationId: "conversation-1",
+      senderName: "sender-1", senderId: "sender-1", routeName: "route-1", routeId: "route-1",
+      messageId: "message-1"
+    };
+    const envelope = { messageSource: source, messageContent: "在吗？" };
+    const text = renderRabiDelivery(envelope);
+    assert.deepEqual(text.split("\n").filter(line => line.startsWith("- 会话：")), ["- 会话：未知 | conversation-1"]);
+    assert.doesNotMatch(text, /会话名称：|会话 ID：|发送者名称：|消息路线：/);
+    assert.match(text, /发送者 ID：sender-1/);
+    assert.match(text, /消息路线 ID：route-1/);
+    assert.match(renderRabiDelivery(envelope, "legacy"), /会话名称：conversation-1\n- 会话 ID：conversation-1\n- 发送者名称：sender-1/);
+  }
 });
 
 test("Agent source renders the actual Agent endpoint and complete session identity", () => {
@@ -113,7 +130,7 @@ test("GrokBot delivery headers preserve source identities and content", () => {
     const message = renderRabiDelivery({ messageSource: source, messageContent: "Keep grokBot in user content.", sentAt: "2026/9/7 12:34:56" });
     assert.match(message, /(?:处理端|消息端)：GrokBot\n/);
     assert.doesNotMatch(message, /(?:处理端|消息端)：grokBot/);
-    assert.match(message, source.type === "message_adapter" ? /会话 ID：grokBot:example-session/ : /会话：Example Bot \| grokBot:example-session/);
+    assert.match(message, source.type === "message_adapter" ? /会话：未知 \| grokBot:example-session/ : /会话：Example Bot \| grokBot:example-session/);
     assert.match(message, /## 消息内容\nKeep grokBot in user content\.$/);
     assert.deepEqual(normalizeRabiMessageSource(source), normalizeRabiMessageSource(before));
     assert.deepEqual(source, before);
@@ -310,9 +327,10 @@ test("bot source renders Grok Bot identity and its session", () => {
     "- 消息源类型：Grok Bot",
     "- Bot：Grok Bot",
     "- Bot ID：bot-900",
-    "- Bot 会话 ID：bot-session-901",
+    "- 会话：Grok Bot | bot-session-901",
     "- 消息包发送时间：2026/11/26 12:00:00"
   ]);
+  assert.match(renderRabiDelivery({ messageSource: source, messageContent: "测试" }, "legacy"), /Bot 会话 ID：bot-session-901/);
 });
 
 test("source context renders persona, authorizer and source config attribution", () => {
