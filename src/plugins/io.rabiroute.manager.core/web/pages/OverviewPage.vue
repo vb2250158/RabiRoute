@@ -5,7 +5,10 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { useRoleStore, type RoleSummary } from "../../../../../ribiwebgui/src/stores/roleStore";
 import PersonaAvatar from "../../../../../ribiwebgui/src/components/PersonaAvatar.vue";
+import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 import MessageConnectorIcon from "../../../io.rabiroute.manager.message-adapter-control/web/components/MessageConnectorIcon.vue";
+import { agentAvatarPresentation } from "../../../../../ribiwebgui/src/agentAdapters/agentAvatarPresentation";
+import { routeFlow, type RouteFlow } from "./routeFlow";
 import { messageEndpointCatalog } from "../../../../../ribiwebgui/src/messageEndpoints/messageEndpointCatalog";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
@@ -83,6 +86,34 @@ const fallbackIcons: Readonly<Record<string, string>> = {
   speech: "mdi-microphone-outline",
   wearable: "mdi-watch"
 };
+
+function endpointTitle(type: string): string {
+  return t(endpointCatalog.value.get(type)?.title || adapterLabel(type));
+}
+
+function endpointIcon(type: string): string {
+  return endpointCatalog.value.get(type)?.icon || fallbackIcons[type] || "mdi-connection";
+}
+
+function agentTitle(provider: string): string {
+  return agentAvatarPresentation(provider, pluginCatalogStore.agentAdapters.value).label || provider;
+}
+
+/** Each Route on a role card reads as one line: where messages come from → who handles them. */
+function flowsFor(card: RoleCard): RouteFlow[] {
+  return card.routes.map(routeFlow);
+}
+
+function agentTooltip(agent: NonNullable<RouteFlow["agent"]>): string {
+  return [agentTitle(agent.provider), agent.sessionName, agent.paused ? t("投递已暂停") : ""].filter(Boolean).join(" · ");
+}
+
+function flowLabel(flow: RouteFlow): string {
+  const from = flow.endpoints.map(item => endpointTitle(item.type)).join("、") || t("暂无消息入口");
+  const to = flow.agent ? agentTitle(flow.agent.provider) : t("未选择 Agent");
+  const paused = flow.inputsPaused ? t("入口已暂停") : flow.agent?.paused ? t("投递已暂停") : "";
+  return paused ? `${from} → ${to} · ${paused}` : `${from} → ${to}`;
+}
 
 function loadComputer(source: string, force: boolean, signal?: AbortSignal): Promise<void> {
   const remoteSignal = signal && AbortSignal.any([signal, AbortSignal.timeout(getTimeoutMs("webgui.persona.remote", 25000))]);
@@ -212,6 +243,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
             :key="card.key"
             class="app-card glass-card route-card"
           >
+            <div class="route-card-head">
             <component
               :is="card.role && !card.role.error && !group.unavailable ? 'RouterLink' : 'div'"
               :to="card.role && !card.role.error && !group.unavailable ? { path: roleConfigPath(card.role.roleId), query: group.source ? { source: group.source } : {} } : undefined"
@@ -224,20 +256,9 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                 <div v-else-if="card.role && card.role.title !== card.role.roleId" class="route-card-subtitle" data-no-i18n>{{ card.role.roleId }}</div>
                 <div v-else-if="!card.role && card.routes[0]?.agentRoleId" class="route-card-subtitle" data-no-i18n>{{ card.routes[0].agentRoleId }}</div>
               </div>
-              <v-icon v-if="!card.routes.length && card.role && !card.role.error && !group.unavailable" class="ms-auto" icon="mdi-chevron-right" size="20" aria-hidden="true" />
+              <v-icon v-if="card.role && !card.role.error && !group.unavailable" class="route-card-chevron ms-auto" icon="mdi-chevron-right" size="20" aria-hidden="true" />
             </component>
             <div v-if="card.routes.length" class="route-card-tools">
-              <div class="route-card-connector-summary">
-                <span
-                  v-for="type in new Set(card.routes.flatMap(gatewayAdapterTypes))"
-                  :key="type"
-                  :title="t(endpointCatalog.get(type)?.title || adapterLabel(type))"
-                  :aria-label="t(endpointCatalog.get(type)?.title || adapterLabel(type))"
-                  role="img"
-                >
-                  <MessageConnectorIcon :endpoint="type" :fallback="endpointCatalog.get(type)?.icon || fallbackIcons[type] || 'mdi-connection'" :size="20" />
-                </span>
-              </div>
               <v-menu location="bottom end" :close-on-content-click="false">
                 <template #activator="{ props }">
                   <v-btn
@@ -298,6 +319,39 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                 </v-card>
               </v-menu>
             </div>
+            </div>
+            <ul v-if="card.routes.length" class="route-flow-list" :aria-label="t('消息路线')">
+              <li
+                v-for="flow in flowsFor(card)"
+                :key="flow.routeId"
+                class="route-flow"
+                :class="{ 'route-flow--paused': flow.inputsPaused || flow.agent?.paused, 'route-flow--incomplete': !flow.agent || !flow.endpoints.length }"
+                :aria-label="flowLabel(flow)"
+              >
+                <span class="route-flow-sources">
+                  <span
+                    v-for="item in flow.endpoints"
+                    :key="item.type"
+                    class="route-flow-source"
+                    :class="{ 'route-flow-source--paused': item.paused }"
+                    :title="item.paused ? `${endpointTitle(item.type)} · ${t('已暂停接收')}` : endpointTitle(item.type)"
+                  >
+                    <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="22" />
+                  </span>
+                  <span v-if="!flow.endpoints.length" class="route-flow-empty">{{ t("暂无消息入口") }}</span>
+                </span>
+                <span class="route-flow-wire" aria-hidden="true"><i /></span>
+                <span v-if="flow.agent" class="route-flow-agent" :class="{ 'route-flow-agent--paused': flow.agent.paused }" :title="agentTooltip(flow.agent)">
+                  <AgentAvatar :provider="flow.agent.provider" :size="22" />
+                  <span class="route-flow-agent-copy">
+                    <span class="route-flow-agent-name" data-no-i18n>{{ agentTitle(flow.agent.provider) }}</span>
+                    <span v-if="flow.agent.sessionName || flow.agent.remote" class="route-flow-agent-session" data-no-i18n>{{ flow.agent.sessionName || t("远端 Agent") }}</span>
+                  </span>
+                </span>
+                <span v-else class="route-flow-empty route-flow-empty--agent">{{ t("未选择 Agent") }}</span>
+                <span v-if="flow.inputsPaused || flow.agent?.paused" class="route-flow-badge">{{ t(flow.inputsPaused ? "入口已暂停" : "投递已暂停") }}</span>
+              </li>
+            </ul>
           </v-card>
         </div>
     </section>
@@ -353,10 +407,9 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
   font-size: 13px;
 }
 
-.route-card,
+.route-card-head,
 .route-card-identity,
 .route-card-tools,
-.route-card-connector-summary,
 .route-card-connectors,
 .route-card-actions {
   display: flex;
@@ -365,9 +418,20 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 }
 
 .route-card {
-  gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   min-height: 76px;
   padding: 16px !important;
+  transition: border-color var(--rr-duration-base, .2s) ease, box-shadow var(--rr-duration-base, .2s) ease;
+}
+
+.route-card:hover {
+  border-color: var(--rr-accent-border) !important;
+}
+
+.route-card-head {
+  gap: 8px;
 }
 
 .route-card-identity {
@@ -375,6 +439,17 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
   gap: 12px;
   color: inherit;
   text-decoration: none;
+}
+
+.route-card-chevron {
+  color: var(--rr-muted-faint);
+  transition: transform var(--rr-duration-base, .2s) ease, color var(--rr-duration-base, .2s) ease;
+}
+
+a.route-card-identity:hover .route-card-chevron,
+a.route-card-identity:focus-visible .route-card-chevron {
+  color: var(--rr-accent-text);
+  transform: translateX(2px);
 }
 
 a.route-card-identity:hover .route-card-title,
@@ -409,19 +484,193 @@ a.route-card-identity:focus-visible .route-card-title {
 }
 
 .route-card-tools {
-  flex: 0 1 auto;
-  gap: 4px;
-}
-
-.route-card-connector-summary {
-  max-width: 68px;
-  gap: 4px;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.route-card-connector-summary > span {
   flex: 0 0 auto;
+  gap: 4px;
+}
+
+/* One line per Route: message sources → Agent. Mirrors how a message actually travels. */
+.route-flow-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.route-flow {
+  display: grid;
+  grid-template-columns: auto minmax(20px, 1fr) minmax(0, auto) auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid var(--rr-border-faint);
+  border-radius: 10px;
+  background: var(--rr-subtle);
+}
+
+.route-flow-sources {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 132px;
+  overflow: hidden;
+}
+
+.route-flow-source {
+  display: inline-flex;
+  flex: 0 0 auto;
+  border-radius: 7px;
+}
+
+.route-flow-source--paused {
+  opacity: .4;
+  filter: grayscale(1);
+}
+
+/* The wire is drawn, not an arrow glyph, so it stretches with the card. */
+.route-flow-wire {
+  position: relative;
+  height: 2px;
+  min-width: 20px;
+  border-radius: 2px;
+  background: var(--rr-accent-border);
+}
+
+.route-flow-wire::after {
+  content: "";
+  position: absolute;
+  right: -1px;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border-top: 2px solid var(--rr-accent-border);
+  border-right: 2px solid var(--rr-accent-border);
+  transform: translateY(-50%) rotate(45deg);
+}
+
+/* A single dot travels along a configured line; it is a decoration of the path, not live traffic. */
+.route-flow-wire i {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  margin-top: -3px;
+  border-radius: 50%;
+  background: var(--rr-accent);
+  box-shadow: 0 0 0 3px var(--rr-accent-surface);
+  opacity: 0;
+}
+
+.route-card:hover .route-flow-wire i {
+  animation: route-flow-travel 1.6s var(--rr-ease-out, ease-out) infinite;
+}
+
+@keyframes route-flow-travel {
+  0% { left: 0; opacity: 0; }
+  15% { opacity: 1; }
+  85% { opacity: 1; }
+  100% { left: calc(100% - 6px); opacity: 0; }
+}
+
+.route-flow-agent {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.route-flow-agent--paused {
+  opacity: .55;
+  filter: grayscale(1);
+}
+
+.route-flow-agent-copy {
+  display: grid;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.route-flow-agent-name,
+.route-flow-agent-session {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.route-flow-agent-name {
+  color: var(--rr-heading);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.route-flow-agent-session {
+  color: var(--rr-muted-soft);
+  font-size: 11.5px;
+}
+
+.route-flow-empty {
+  color: var(--rr-muted-faint);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.route-flow--incomplete .route-flow-wire,
+.route-flow--incomplete .route-flow-wire::after {
+  background: transparent;
+  border-color: var(--rr-border-strong);
+}
+
+.route-flow--incomplete .route-flow-wire {
+  height: 0;
+  border-top: 2px dashed var(--rr-border-strong);
+}
+
+.route-flow--incomplete .route-flow-empty--agent {
+  color: var(--rr-warning-text);
+  font-weight: 600;
+}
+
+.route-flow--paused {
+  background: transparent;
+  border-style: dashed;
+}
+
+.route-flow--paused .route-flow-wire,
+.route-flow--paused .route-flow-wire::after {
+  background: transparent;
+  border-color: var(--rr-border-strong);
+}
+
+.route-flow--paused .route-flow-wire {
+  height: 0;
+  border-top: 2px dashed var(--rr-border-strong);
+}
+
+.route-flow--paused .route-flow-sources,
+.route-flow--paused .route-flow-agent {
+  opacity: .55;
+}
+
+.route-flow-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--rr-warning-surface);
+  color: var(--rr-warning-text);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.route-flow:not(.route-flow--paused) .route-flow-badge {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-card:hover .route-flow-wire i { animation: none; }
+  .route-card-chevron { transition: none; }
 }
 
 .route-card-menu {

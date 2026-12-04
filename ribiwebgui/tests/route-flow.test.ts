@@ -1,0 +1,90 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+import type { GatewayDefinition } from "../src/types";
+import { remoteAgentTargetKey } from "../../src/shared/routeAgentTargets";
+import { routeFlow, routeFlowAgent } from "../../src/plugins/io.rabiroute.manager.core/web/pages/routeFlow";
+import { routeFlowTranslations } from "../../src/plugins/io.rabiroute.manager.core/web/routeFlowTranslations";
+
+const overviewSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/pages/OverviewPage.vue", import.meta.url), "utf8");
+
+function route(patch: Partial<GatewayDefinition> = {}): GatewayDefinition {
+  return {
+    id: "route", messageAdapters: ["napcat", "rolePanel"], agentAdapters: ["codex"], primaryAgentAdapter: "codex",
+    codexThreadName: "RabiRoute 仓库", ...patch
+  } as GatewayDefinition;
+}
+
+test("a Route reads as its external message endpoints leading to the primary Agent", () => {
+  const flow = routeFlow(route());
+  // The role panel is the role's own window, not a message source.
+  assert.deepEqual(flow.endpoints, [{ type: "napcat", paused: false }]);
+  assert.deepEqual(flow.agent, { provider: "codex", remote: false, sessionName: "RabiRoute 仓库", paused: false });
+  assert.equal(flow.inputsPaused, false);
+});
+
+test("a paused endpoint stays on the line, marked paused, instead of disappearing", () => {
+  const byList = routeFlow(route({ messageAdapters: ["napcat", "wecom"], messageAdaptersDisabled: ["wecom"] }));
+  assert.deepEqual(byList.endpoints, [{ type: "napcat", paused: false }, { type: "wecom", paused: true }]);
+  const byPolicy = routeFlow(route({ messageAdapters: ["napcat"], messageAdapterPolicies: { napcat: { inputEnabled: false } } } as Partial<GatewayDefinition>));
+  assert.equal(byPolicy.endpoints[0].paused, true);
+});
+
+test("switching off every input keeps the endpoints and marks the whole line paused", () => {
+  assert.equal(routeFlow(route({ messageInputsDisabled: true })).inputsPaused, true);
+  assert.equal(routeFlow(route({ messageAdapters: ["napcat", "disabled"] })).inputsPaused, true);
+  assert.deepEqual(routeFlow(route({ messageAdapters: ["napcat", "disabled"] })).endpoints, [{ type: "napcat", paused: false }]);
+});
+
+test("the Agent end follows the explicit primary target, local or on another computer", () => {
+  const local = routeFlowAgent(route({ agentAdapters: ["codex", "workbuddy"], primaryAgentTarget: "local:workbuddy", workbuddySessionName: "周报任务" }));
+  assert.deepEqual(local, { provider: "workbuddy", remote: false, sessionName: "周报任务", paused: false });
+
+  const binding = { instanceId: "home-nas", agentId: "dsh-main", ownerDeviceId: "pc-home" };
+  const remote = routeFlowAgent(route({
+    agentAdapters: [],
+    remoteAgentTargets: [{ ...binding, id: remoteAgentTargetKey(binding), provider: "dsh", sessionName: "家里电脑" }],
+    primaryAgentTarget: remoteAgentTargetKey(binding)
+  } as Partial<GatewayDefinition>));
+  assert.deepEqual(remote, { provider: "dsh", remote: true, sessionName: "家里电脑", paused: false });
+});
+
+test("a remote target never borrows the local session name of the same provider", () => {
+  const binding = { instanceId: "home-nas", agentId: "codex-two", ownerDeviceId: "pc-home" };
+  const remote = routeFlowAgent(route({
+    agentAdapters: ["codex"], codexThreadName: "本机任务",
+    remoteAgentTargets: [{ ...binding, id: remoteAgentTargetKey(binding), provider: "codex" }],
+    primaryAgentTarget: remoteAgentTargetKey(binding)
+  } as Partial<GatewayDefinition>));
+  assert.deepEqual(remote, { provider: "codex", remote: true, sessionName: "", paused: false });
+});
+
+test("a configured Agent with paused delivery stays wired, marked paused, instead of looking unselected", () => {
+  assert.deepEqual(routeFlowAgent(route({ disabledAgentTargets: ["local:codex"] })), {
+    provider: "codex", remote: false, sessionName: "RabiRoute 仓库", paused: true
+  });
+  assert.equal(routeFlow(route({ disabledAgentTargets: ["local:codex"] })).inputsPaused, false);
+});
+
+test("a Route without a usable Agent target shows an open end instead of throwing", () => {
+  assert.equal(routeFlowAgent(route({ agentAdapters: [], primaryAgentTarget: "" })), null);
+  // A malformed saved target is shown as missing; the Route page owns the repair.
+  const broken = route({ remoteAgentTargets: [{ id: "wrong", provider: "codex", instanceId: "a", agentId: "b" }] } as Partial<GatewayDefinition>);
+  assert.equal(routeFlowAgent(broken), null);
+});
+
+test("Route-flow wording ships in both translated locales", () => {
+  assert.deepEqual(Object.keys(routeFlowTranslations.en).sort(), Object.keys(routeFlowTranslations.ja).sort());
+  assert.equal(routeFlowTranslations.en["投递已暂停"], "Delivery paused");
+  assert.equal(routeFlowTranslations.ja["投递已暂停"], "配信を一時停止中");
+});
+
+test("the role list draws Route lines from configuration only", () => {
+  assert.match(overviewSource, /class="route-flow-list"/);
+  assert.match(overviewSource, /routeFlow\b/);
+  assert.match(overviewSource, /route-flow-agent--paused/);
+  // Configuration, not process liveness: the page still never reads runtime state.
+  assert.doesNotMatch(overviewSource, /runtimeFor|runtime\.running/);
+  // The wire animation is decorative and must honour reduced motion.
+  assert.match(overviewSource, /prefers-reduced-motion: reduce[\s\S]*route-flow-wire i \{ animation: none; \}/);
+});
