@@ -44,6 +44,8 @@ const phoneScreenBranches: (Readonly<Record<string, unknown>> & { properties: Re
   { type: "object", additionalProperties: false, required: ["target", "action"],
     properties: { target: phoneTarget, action: { const: "screen.status" } } },
   { type: "object", additionalProperties: false, required: ["target", "action"],
+    properties: { target: phoneTarget, action: { const: "screen.consent.request" } } },
+  { type: "object", additionalProperties: false, required: ["target", "action"],
     properties: { target: phoneTarget, action: { const: "screen.capture" }, maxWidth: { type: "integer", minimum: 16, maximum: 1920 } } },
   { type: "object", additionalProperties: false, required: ["target", "action", "source"], properties: {
     target: phoneTarget, action: { const: "screen.wait" }, waitMs: { type: "integer", minimum: 100, maximum: 5000 },
@@ -193,8 +195,11 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
   } };
   const adbResult = { type: "object", required: ["operation", "state"],
     properties: { operation: { const: "adb" }, state: { type: "string" } } };
+  const consentGuideResult = { type: "object", required: ["state"], properties: {
+    state: { enum: ["guide-opened", "notification-posted", "notifications-disabled", "guide-unconfirmed"] }
+  } };
   const result = { ...desktopResult, properties: { ...desktopResult.properties,
-    data: { anyOf: [desktopResult.properties.data!, locationSettingsResult, screenStatusResult, adbResult] } } };
+    data: { anyOf: [desktopResult.properties.data!, locationSettingsResult, screenStatusResult, consentGuideResult, adbResult] } } };
   const selected = "/api/device-control/targets";
   const video = computer.desktopVideo;
   const videoBody = video?.operation.contract.request.body;
@@ -257,7 +262,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
       request: { ...desktop.request, path: empty, body: { ...desktop.request.body as Extract<typeof desktop.request.body, { kind: "json" }>, schema: requests } },
       responses: { "200": { ...response, schema: result }, default: json },
       effects: { ...desktop.effects, request: { bodyPath: ["action"], modes: {
-        ...desktop.effects.request?.modes, "screen.status": "read", "apps.list": "read", "apps.open": "write",
+        ...desktop.effects.request?.modes, "screen.status": "read", "screen.consent.request": "write", "apps.list": "read", "apps.open": "write",
         "location.read": "read", "location.settings.read": "read", "location.settings.update": "write",
         ...(computer.androidDisplays ? { "display.open": "write", "display.close": "write",
           ...Object.fromEntries(Object.entries(adbActions).map(([name, value]) => [name, value.mode])) } : {})

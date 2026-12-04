@@ -1567,7 +1567,7 @@ public final class RabiGlassPcBackend {
                     String name = phone && !model.isEmpty() ? model : eventDeviceId;
                     URL url = new URL(eventBase + "/api/rabilink/events?deviceId=" + encode(eventDeviceId)
                             + "&deviceKind=" + encode(deviceKind) + "&deviceName=" + encode(name)
-                            + (phone ? "&capabilities=phone-file-control-v1,phone-location-v1,phone-screen-v1"
+                            + (phone ? "&capabilities=phone-file-control-v1,phone-location-v1,phone-screen-v1,phone-screen-consent-v1"
                                 + (com.rabi.link.phonecontrol.PhoneInputAccess.supported(context) ? ",phone-input-v1,phone-apps-v1" : "") : "")
                             + "&after=" + encode(cursor));
                     connection = (HttpURLConnection) url.openConnection();

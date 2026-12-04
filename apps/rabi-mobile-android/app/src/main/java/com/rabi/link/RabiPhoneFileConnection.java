@@ -118,6 +118,8 @@ public final class RabiPhoneFileConnection implements AutoCloseable {
                 if (action.startsWith("input.") || action.startsWith("apps.")) {
                     if (this.input == null) throw new RabiPhoneFiles.Failure(503, "PHONE_INPUT_UNAVAILABLE");
                     data = this.input.execute(action, input, guard, phoneId);
+                } else if ("screen.consent.request".equals(action)) {
+                    data = new JSONObject().put("state", com.rabi.link.phonecontrol.PhoneScreenConsentGuide.request(context, guard));
                 } else {
                     data = screen.execute(action, input, guard, phoneId);
                 }

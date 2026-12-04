@@ -43,6 +43,8 @@ object RabiMobileTheme {
 /** Theme every Activity before inflation, including platform dialogs and dropdowns. */
 class RabiMobileApplication : Application(), Application.ActivityLifecycleCallbacks {
     private val applied = WeakHashMap<Activity, Int>()
+    internal var resumedActivity: Activity? = null
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -57,6 +59,7 @@ class RabiMobileApplication : Application(), Application.ActivityLifecycleCallba
     }
 
     override fun onActivityResumed(activity: Activity) {
+        resumedActivity = activity
         if (applied[activity] != RabiMobileTheme.style() && !activity.isFinishing) activity.recreate()
         else if (!activity.isFinishing) {
             restoreSavedRecording(AllDayRecordingSettings.load(activity)) {
@@ -68,7 +71,9 @@ class RabiMobileApplication : Application(), Application.ActivityLifecycleCallba
     override fun onActivityDestroyed(activity: Activity) { applied.remove(activity) }
     override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
     override fun onActivityStarted(activity: Activity) = Unit
-    override fun onActivityPaused(activity: Activity) = Unit
+    override fun onActivityPaused(activity: Activity) {
+        if (resumedActivity === activity) resumedActivity = null
+    }
     override fun onActivityStopped(activity: Activity) = Unit
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
 }

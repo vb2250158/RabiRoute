@@ -410,6 +410,9 @@ test("unified device control keeps the selected owner, action, and receipt ident
       if (input.action === "screen.status") {
         assert.deepEqual(input, { targetId: phoneId, targetGuid: "", action: "screen.status" });
         send(response, { code: 0, data: status });
+      } else if (input.action === "screen.consent.request") {
+        assert.deepEqual(input, { targetId: phoneId, targetGuid: "", action: "screen.consent.request" });
+        send(response, { code: 0, data: { state: "notification-posted" } });
       } else if (input.action === "input.cancel") {
         assert.deepEqual(input, { targetId: phoneId, targetGuid: "", action: "input.cancel", requestId: "original-request" });
         send(response, { code: 0, data: { state: "cancel-requested", requestId: "original-request" } });
@@ -498,6 +501,9 @@ test("unified device control keeps the selected owner, action, and receipt ident
   const phoneStatus = await post({ target: data.targets[2].target, action: "screen.status" });
   assert.equal(phoneStatus.status, 200);
   assert.deepEqual((await phoneStatus.json()).data, status);
+  const consentGuide = await post({ target: data.targets[2].target, action: "screen.consent.request" });
+  assert.equal(consentGuide.status, 200);
+  assert.deepEqual((await consentGuide.json()).data, { state: "notification-posted" });
   const stop = await post({ target: data.targets[2].target, action: "input.cancel", requestId: status.activity.operation.requestId });
   assert.equal((await stop.json()).data.state, "cancel-requested");
   const setting = await post({ target: data.targets[2].target, action: "location.settings.read" });

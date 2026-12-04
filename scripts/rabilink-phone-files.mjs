@@ -6,6 +6,7 @@ export const phoneFilesPath = "/api/rabilink/mobile/files";
 export const phoneLocationCapability = "phone-location-v1";
 export const phoneLocationPath = "/api/rabilink/mobile/location";
 export const phoneScreenCapability = "phone-screen-v1";
+export const phoneScreenConsentCapability = "phone-screen-consent-v1";
 export const phoneInputCapability = "phone-input-v1";
 export const phoneAppsCapability = "phone-apps-v1";
 export const phoneScreenPath = "/api/rabilink/mobile/screen";
@@ -34,8 +35,9 @@ export function createPhoneScreenRelay({ events, sendJson, selectPhone, callerIs
   const read = new Set(["screen.status", "screen.capture", "screen.wait", "input.status", "apps.list"]);
   return createPhoneRelayChannel({ events, sendJson, selectPhone, callerIsCurrent },
     { path: phoneScreenPath, name: "Phone screen", idPrefix: "phone-screen", errorPrefix: "PHONE_SCREEN",
-      event: "phone_screen_available", actions: new Set([...read, "input.perform", "input.cancel", "apps.open"]), readActions: read,
+      event: "phone_screen_available", actions: new Set([...read, "screen.consent.request", "input.perform", "input.cancel", "apps.open"]), readActions: read,
       unsupported: (worker, action) => {
+        if (action === "screen.consent.request" && !worker.capabilities?.includes(phoneScreenConsentCapability)) return "PHONE_SCREEN_CONSENT_GUIDE_UNAVAILABLE";
         if (action.startsWith("input.") && !worker.capabilities?.includes(phoneInputCapability)) return "PHONE_INPUT_UNAVAILABLE";
         if (action.startsWith("apps.") && !worker.capabilities?.includes(phoneAppsCapability)) return "PHONE_APPS_UNAVAILABLE";
       } });

@@ -45,6 +45,7 @@ class PhoneScreenShareActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        PhoneScreenConsentGuide.dismiss(this)
         val sharing = PhoneScreenShareService.current() != null
         status.text = if (sharing) "已开启屏幕共享。你也可以从通知中停止。" else "允许已连接的 Rabi 会话请求截图。开启时需确认 Android 的屏幕共享提示。"
         action.text = if (sharing) "停止共享" else "开启共享"

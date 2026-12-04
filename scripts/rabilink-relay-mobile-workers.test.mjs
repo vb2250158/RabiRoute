@@ -85,7 +85,7 @@ test("phone screen and location connect independently of files and input", async
   const noSessionPhone = "rabi-phone-nosession";
   for (const [id, capabilities, session] of [
     [readPhone, "phone-location-v1,phone-screen-v1", secret],
-    [androidPhone, "phone-file-control-v1,phone-location-v1,phone-screen-v1,phone-input-v1,phone-apps-v1", "2".repeat(64)],
+    [androidPhone, "phone-file-control-v1,phone-location-v1,phone-screen-v1,phone-screen-consent-v1,phone-input-v1,phone-apps-v1", "2".repeat(64)],
     [legacyPhone, "", "3".repeat(64)],
     [noSessionPhone, "phone-location-v1,phone-screen-v1", ""]
   ]) {
@@ -101,6 +101,7 @@ test("phone screen and location connect independently of files and input", async
   assert.deepEqual([...caps(readPhone)].sort(), ["phone-location-v1", "phone-screen-v1"]);
   assert.ok(caps(androidPhone).includes("phone-files-v1"));
   assert.ok(caps(androidPhone).includes("phone-input-v1"));
+  assert.ok(caps(androidPhone).includes("phone-screen-consent-v1"));
   assert.deepEqual(caps(legacyPhone), ["phone-files-v1"]);
   assert.deepEqual(caps(noSessionPhone), []);
 
@@ -117,23 +118,28 @@ test("phone screen and location connect independently of files and input", async
   };
   await unsupported("files", { action: "file.list" }, "PHONE_FILES_NOT_CONNECTED");
   await unsupported("screen", { action: "input.perform" }, "PHONE_INPUT_UNAVAILABLE");
+  await unsupported("screen", { action: "screen.consent.request" }, "PHONE_SCREEN_CONSENT_GUIDE_UNAVAILABLE");
   assert.equal((await post("screen/claim", { phoneId: readPhone }, "2".repeat(64))).status, 403);
 
   const position = { state: "ok", precision: "approximate", latitude: 0, longitude: 0, coordinateSystem: "WGS84",
     observedAt: "2026-11-28T00:00:00Z", provider: "core-location", accuracyMeters: 1500 };
   const capture = { state: "captured", frameId: "fixture-frame", width: 1, height: 1, mimeType: "image/png",
     data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X438AAAAASUVORK5CYII=" };
-  for (const [channel, action, data] of [["location", "location.read", position], ["screen", "screen.capture", capture]]) {
-    const pending = post(channel, { action, targetId: readPhone, targetGuid: "" });
+  for (const [channel, action, data, phoneId, session] of [
+    ["location", "location.read", position, readPhone, secret],
+    ["screen", "screen.capture", capture, readPhone, secret],
+    ["screen", "screen.consent.request", { state: "notification-posted" }, androidPhone, "2".repeat(64)]
+  ]) {
+    const pending = post(channel, { action, targetId: phoneId, targetGuid: "" });
     let claim;
     for (let i = 0; i < 30 && !claim; i++) {
-      const response = await post(channel + "/claim", { phoneId: readPhone }, secret);
+      const response = await post(channel + "/claim", { phoneId }, session);
       assert.equal(response.status, 200);
       claim = (await response.json()).data;
       if (!claim) await new Promise(resolve => setTimeout(resolve, 30));
     }
     assert.equal(claim?.action, action);
-    const response = await post(channel + "/result", { phoneId: readPhone, requestId: claim.id, status: 200, result: { code: 0, data } }, secret);
+    const response = await post(channel + "/result", { phoneId, requestId: claim.id, status: 200, result: { code: 0, data } }, session);
     assert.equal(response.status, 200);
     const read = await pending;
     assert.equal(read.status, 200);

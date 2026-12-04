@@ -14,6 +14,15 @@ const image = ref<string>();
 const source = ref<Record<string, unknown>>();
 const busy = ref(false);
 const message = ref("");
+const canRequestGuide = computed(() => Boolean(props.remote && props.phone?.capabilities.includes("phone-screen-consent-v1")));
+const guideState = ref("");
+const guideMessages: Record<string, string> = {
+  requesting: "正在发送手机授权引导…",
+  "guide-opened": "请在手机上完成屏幕共享授权。",
+  "notification-posted": "请点开手机上的「远程控制请求」通知并完成授权。",
+  "notifications-disabled": "手机远程控制通知已关闭。请打开 RabiLink 后重试。",
+  "guide-unconfirmed": "请查看手机是否已弹出引导，或打开 RabiLink 后重试。",
+};
 const canTouch = computed(() => Boolean(props.display || props.phone?.capabilities.includes("phone-input-v1")));
 const canOpenApps = computed(() => Boolean(props.display || props.phone?.capabilities.includes("phone-apps-v1")));
 type AppEntry = { appId: string; name: string; packageName: string };
@@ -33,6 +42,8 @@ const stoppingRemote = ref<string>();
 let active: AbortController | undefined;
 let recovery: AbortController | undefined;
 let probe: AbortController | undefined;
+let guideRequest: AbortController | undefined;
+let observedInitialStatus = false;
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
 let markerTimer: ReturnType<typeof setTimeout> | undefined;
 let supportsFeedback = false;
@@ -70,6 +81,7 @@ onBeforeUnmount(() => {
   clearTimeout(statusTimer);
   clearFeedback();
   active?.abort(); recovery?.abort(); probe?.abort();
+  guideRequest?.abort();
 });
 
 function clearFrame() {
@@ -77,6 +89,24 @@ function clearFrame() {
   image.value = undefined;
   source.value = undefined;
   tapping.value = false;
+}
+
+async function requestGuide() {
+  if (!canRequestGuide.value || guideRequest || state.value !== "consent-required") return;
+  const controller = new AbortController();
+  guideRequest = controller;
+  guideState.value = "requesting";
+  try {
+    const result = await request({ action: "screen.consent.request" }, controller.signal);
+    if (!controller.signal.aborted) {
+      const next = String(result.state);
+      guideState.value = next === "sharing" ? "" : Object.hasOwn(guideMessages, next) ? next : "guide-unconfirmed";
+    }
+  } catch {
+    if (!controller.signal.aborted) guideState.value = "guide-unconfirmed";
+  } finally {
+    guideRequest = undefined;
+  }
 }
 
 async function refreshStatus(manual = false) {
@@ -102,8 +132,13 @@ async function refreshStatus(manual = false) {
     if (source.value === originalFrame && state.value === originalState) {
       state.value = result.state;
       if (result.state === "consent-required") initialCapture = false;
+      else guideState.value = "";
       if (result.state !== "sharing" || (typeof result.layoutRevision === "string" &&
           originalFrame && originalFrame.layoutRevision !== result.layoutRevision)) clearFrame();
+    }
+    if (!observedInitialStatus) {
+      observedInitialStatus = true;
+      if (result.state === "consent-required") void requestGuide();
     }
     const next = readPhoneScreenFeedback(result);
     // Older phones continue to respond to manual refresh without a monitoring loop.
@@ -344,7 +379,12 @@ async function readInput(action: "input.status" | "input.cancel", requestId = or
     </div>
     <v-progress-linear v-if="remote && !image && (state === undefined && !message || busy)" indeterminate />
     <p v-if="message" role="status">{{ t(message) }}</p>
-    <p v-else-if="state === 'consent-required'" role="status">{{ t('请在手机 RabiLink 设置中开启「共享手机屏幕」。') }}</p>
+    <div v-else-if="state === 'consent-required'">
+      <p role="status">{{ t(guideMessages[guideState] ?? '请在手机 RabiLink 设置中开启「共享手机屏幕」。') }}</p>
+      <v-btn v-if="canRequestGuide" size="small" variant="text" :loading="guideState === 'requesting'" @click="requestGuide">
+        {{ t('重新发送引导') }}
+      </v-btn>
+    </div>
     <p v-else-if="state === 'closed'" role="status">{{ t('独立屏已关闭。') }}</p>
     <p v-else-if="state === 'sharing' && !display" role="status">{{ t('手机已开启屏幕共享。') }}</p>
     <div v-if="image" class="phone-preview">

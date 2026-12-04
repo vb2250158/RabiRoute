@@ -165,6 +165,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.154 - 2026-12-04
+
+- Core Manager (io.rabiroute.manager.core) 0.1.94, Route Control (io.rabiroute.manager.route-control) 0.1.27, the Relay, and RabiLink Android 0.3.93-dev support requesting the screen sharing guide from the web. RabiLink opens the guide when visible and posts a tappable notification when in the background.
+
 ## 0.15.153 - 2026-12-04
 
 - Fix device control history and its controller and action filters after adding remote desktop video operations.
