@@ -135,10 +135,7 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
         <v-list-item v-else :ref="itemRef" :key="row.key" class="history-session-row" :active="row.conversation.key===selected" @click="choose(row.conversation.key)">
           <template #prepend><AgentAvatar v-if="row.conversation.agentProvider" :provider="row.conversation.agentProvider" :size="compact ? 16 : 20" /><span v-else class="history-avatar" aria-hidden="true">{{ row.conversation.title.slice(0,1) }}</span></template>
           <v-list-item-title class="history-row-title"><span class="history-row-name" data-no-i18n>{{row.conversation.title}}</span>
-            <span v-if="row.conversation.running" class="history-row-running">
-              <span class="history-row-running-dot" aria-hidden="true"></span>
-              {{ t('运行中') }}
-            </span>
+            <span v-if="row.conversation.running" class="history-row-running-dot" role="img" :aria-label="t('运行中')"></span>
             <time v-else :datetime="row.conversation.time" :title="fullDate(row.conversation.time)">{{date(row.conversation.time)}}</time>
           </v-list-item-title>
         </v-list-item>
@@ -222,23 +219,15 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 .history-row-title{display:flex;align-items:baseline;gap:6px;font-size:12.5px;line-height:18px;font-weight:400;}
 .history-row-name{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .history-row-title>time{flex:none;font-size:10px;opacity:.5;font-variant-numeric:tabular-nums;}
-.history-row-running{
-  display:inline-flex;
-  align-self:center;
-  align-items:center;
-  flex:none;
-  gap:5px;
-  color:var(--rr-success-text);
-  font-size:11px;
-  font-weight:500;
-  white-space:nowrap;
-}
 .history-row-running-dot{
   position:relative;
+  align-self:center;
   flex:none;
   width:6px;
   height:6px;
+  margin-inline-end:4px;
   border-radius:50%;
+  color:rgb(var(--v-theme-success));
   background:currentColor;
 }
 .history-row-running-dot::after{
@@ -246,15 +235,16 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
   position:absolute;
   inset:0;
   border-radius:inherit;
-  background:currentColor;
-  animation:history-running-pulse 2.4s ease-out infinite;
+  box-shadow:0 0 5px 2px currentColor;
+  opacity:.45;
+  animation:history-running-breathe 2.8s ease-in-out infinite alternate;
 }
-@keyframes history-running-pulse{
-  0%{transform:scale(1);opacity:.45;}
-  65%,100%{transform:scale(2.4);opacity:0;}
+@keyframes history-running-breathe{
+  from{transform:scale(.9);opacity:.35;}
+  to{transform:scale(1.15);opacity:.75;}
 }
 @media(prefers-reduced-motion:reduce){
-  .history-row-running-dot::after{animation:none;opacity:0;}
+  .history-row-running-dot::after{animation:none;}
 }
 .history-project-more-row{font-size:11px;}
 .history-project-more-row :deep(.v-list-item__content){margin-inline-start:26px;}
