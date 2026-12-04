@@ -83,10 +83,15 @@ export class DeliveryOwner {
   acknowledge(message, managerGuid) {
     const record = this.store.raw(message.eventId), identity = this.readIdentity();
     if (!record?.manager_guid || record.manager_guid !== identity.managerGuid || managerGuid !== undefined && record.manager_guid !== managerGuid) return false;
-    return this.store.acknowledgeEvent(message.eventId, message.taskId);
+    const acknowledged = this.store.acknowledgeEvent(message.eventId, message.taskId);
+    if (acknowledged && this.started) this.wake();
+    return acknowledged;
   }
   control(input) {
-    const promise = this.performControl(input).finally(() => this.controls.delete(promise));
+    const promise = this.performControl(input).finally(() => {
+      this.controls.delete(promise);
+      if (this.started) this.wake();
+    });
     this.controls.add(promise); return promise;
   }
   async performControl({ action, intentId } = {}) {
@@ -167,31 +172,65 @@ export class DeliveryOwner {
     const state = this.store.raw(intentId)?.state;
     return !this.stopped && state !== undefined && state !== "cancelled" && state !== "delivered";
   }
-  start() { this.timer ||= setInterval(() => this.wake(), this.policy.pollMs); this.timer.unref?.(); this.wake(); }
+  start() {
+    this.started = true;
+    this.wake();
+  }
+  clearWakeTimer() {
+    clearTimeout(this.timer);
+    this.timer = undefined;
+  }
+  armWake(delayMs) {
+    if (!this.started || this.stopped || this.paused || this.timer) return;
+    this.timer = setTimeout(() => this.wake(), Math.max(1, Math.min(delayMs, 2_147_483_647)));
+    this.timer.unref();
+  }
   wake() {
     if (this.stopped || this.paused) return;
+    this.clearWakeTimer();
     const cycle = this.tick().catch(() => {
       this.lastError = "DELIVERY_QUEUE_STORAGE_ERROR";
       process.stderr.write("Delivery queue storage failed; accepted records retained for recovery.\n");
+      this.armWake(this.policy.pollMs);
     }).finally(() => { if (this.flight === cycle) this.flight = null; });
     this.flight = cycle;
   }
   backoff(row) { return Math.min(this.policy.maxDelayMs, this.policy.baseDelayMs * 2 ** Math.min(row.attempts, 16)) + Math.floor(this.random() * this.policy.baseDelayMs); }
+  schedulingOptions() {
+    const counts = new Map();
+    for (const item of this.active.values()) counts.set(item.targetKey, (counts.get(item.targetKey) || 0) + 1);
+    return {
+      ordered: this.policy.ordering === "target",
+      perTarget: this.policy.maxPerTarget,
+      excludeIds: [...this.active.keys()],
+      activeTargets: [...counts].map(([targetKey, count]) => ({ targetKey, slots: this.policy.maxPerTarget - count })),
+    };
+  }
   async tick() {
+    if (this.stopped || this.paused) return;
     const launched = [];
     const available = this.policy.maxConcurrency - this.active.size;
     if (available <= 0) return;
-    const counts = new Map(); for (const item of this.active.values()) counts.set(item.targetKey, (counts.get(item.targetKey) || 0) + 1);
-    for (const row of this.store.due(available, { ordered: this.policy.ordering === "target", perTarget: this.policy.maxPerTarget,
-      excludeIds: [...this.active.keys()], activeTargets: [...counts].map(([targetKey, count]) => ({ targetKey, slots: this.policy.maxPerTarget - count })) })) {
+    const options = this.schedulingOptions();
+    for (const row of this.store.due(available, options)) {
       if (this.stopped || this.paused || this.active.size >= this.policy.maxConcurrency) break;
       if (this.active.has(row.id)) continue;
       const targetKey = row.target_key || row.id;
       if ([...this.active.values()].filter(item => item.targetKey === targetKey).length >= this.policy.maxPerTarget) continue;
-      const promise = Promise.resolve().then(() => this.process(row)).finally(() => this.active.delete(row.id));
+      const promise = Promise.resolve().then(() => this.process(row))
+        .finally(() => this.active.delete(row.id))
+        .then(() => { if (this.started) this.wake(); });
       this.active.set(row.id, { targetKey, promise }); launched.push(promise);
     }
-    await Promise.all(launched);
+    const completion = Promise.all(launched);
+    try {
+      if (this.started && this.active.size < this.policy.maxConcurrency) {
+        const nextDueAt = this.store.nextDueAt(launched.length ? this.schedulingOptions() : options);
+        if (nextDueAt !== undefined) this.armWake(nextDueAt - this.now());
+      }
+    } finally {
+      await completion;
+    }
   }
   async process(row) {
       try {
@@ -267,6 +306,7 @@ export class DeliveryOwner {
   }
   async pause({ deadline } = {}) {
     this.paused = true;
+    this.clearWakeTimer();
     const pending = Promise.allSettled([...this.active.values()].map(item => item.promise).concat([...this.controls]));
     // A lifecycle caller may bound its wait, while active operations retain
     // ownership until their own finally blocks finish. Ordinary pause/close
@@ -283,5 +323,5 @@ export class DeliveryOwner {
     } finally { clearTimeout(timer); }
   }
   resume() { this.paused = false; this.start(); }
-  async close() { this.stopped = true; clearInterval(this.timer); await Promise.allSettled([...this.active.values()].map(item => item.promise).concat([...this.controls])); this.store.close(); }
+  async close() { this.stopped = true; this.clearWakeTimer(); await Promise.allSettled([...this.active.values()].map(item => item.promise).concat([...this.controls])); this.store.close(); }
 }

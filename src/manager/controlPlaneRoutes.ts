@@ -117,9 +117,10 @@ import {
 } from "../agentDeliveryTest.js";
 import { normalizeAgentAdapters, parseAgentAdapterType, type AgentAdapterType } from "../agentAdapters/types.js";
 import { installAgentAdapterManifestReader, isAgentAdapterType, normalizePlanBindingAgentType, type AgentAdapterManifest } from "../shared/agentAdapterCapabilities.js";
-import { agentThreadRequestFailureData, handleAgentThreadRequest as handleLocalAgentThreadRequest, readAgentEndpointSummary, type AgentThreadRequest, type AgentThreadRemoteSource, type AgentThreadRequestOptions } from "../agentThreads.js";
+import { agentThreadRequestFailureData, handleAgentThreadRequest as handleLocalAgentThreadRequest, readAgentEndpointSummary, type AgentThreadRequest, type AgentThreadRemoteSource, type AgentThreadRequestOptions, type AgentThreadSummary } from "../agentThreads.js";
 import type { RouteAgentActivity } from "../plugins/io.rabiroute.manager.route-control/src/manager/rabiApi.js";
 import { createAgentEndpointDelivery, type AgentServiceSourcePrincipal } from "./agentEndpointDelivery.js";
+import { LocalAgentSessionTitles } from "./localAgentSessionTitles.js";
 import { createOwnedServiceAgentSender } from "./ownedServiceAgentSender.js";
 import { createVoiceAssistantHostAccess } from "./voiceAssistantHostAccess.js";
 import { createCorePublicOperations } from "./corePublicOperations.js";
@@ -1361,13 +1362,13 @@ const companionActivity = new CompanionActivity({
       appendLog(runtime, `companion Agent owner ready: ${review.id}`);
     }
     const current = companionActivity.snapshot(session.roleId).session;
-    if (!current || current.id !== session.id || current.revision !== review.revision || current.review?.id !== review.id || current.status !== "active") {
+    if (!current || current.id !== session.id || current.review?.id !== review.id || current.status !== "active") {
       throw new Error("陪伴场景已改变，已取消旧画面投递");
     }
     const imagePath = review.frame ? await companionFrameDelivery.stage(review.id, review.frame, review.expiresAt) : undefined;
     assertCurrent?.();
     const afterStage = companionActivity.snapshot(session.roleId).session;
-    if (afterStage?.review?.id !== review.id || afterStage.revision !== review.revision || afterStage.status !== "active") {
+    if (afterStage?.id !== session.id || afterStage.review?.id !== review.id || afterStage.status !== "active") {
       await companionFrameDelivery.retain(afterStage?.status === "active" ? afterStage.review?.id : undefined);
       assertCurrent?.();
       throw new Error("陪伴场景已改变，已取消旧画面投递");
@@ -4053,8 +4054,12 @@ function activeGatewayStatusSnapshotService(): GatewayStatusSnapshotService {
   return gatewayStatusSnapshotService;
 }
 
+function gatewayStatusPath(definition: GatewayDefinition): string {
+  return path.join(dataDirFor(definition), "gateway-status.json");
+}
+
 function readGatewayStatus(definition: GatewayDefinition): Record<string, unknown> {
-  const statusPath = path.join(dataDirFor(definition), "gateway-status.json");
+  const statusPath = gatewayStatusPath(definition);
   if (process.env.RABIROUTE_MANAGER_READ_PROCESS === "1") return readGatewayStatusInWorker(statusPath);
   return activeGatewayStatusSnapshotService().read(definition.id, statusPath);
 }
@@ -4082,7 +4087,7 @@ function napcatStatusRows(value: unknown): Array<Record<string, unknown>> {
   return [];
 }
 
-function collectStartedNapcatInstances(): Array<Record<string, unknown>> {
+function collectStartedNapcatInstances(readStatus = readGatewayStatus): Array<Record<string, unknown>> {
   const rows: Array<Record<string, unknown>> = [];
   const seen = new Set<string>();
 
@@ -4093,7 +4098,7 @@ function collectStartedNapcatInstances(): Array<Record<string, unknown>> {
 
     const configName = sanitizeConfigName(runtime.definition.configName) || routeRuntimeParts(runtime.definition.id).configName;
     const configuredInstances = runtime.definition.napcatInstances ?? sharedNormalizeNapCatInstances(runtime.definition);
-    const status = readGatewayStatus(runtime.definition);
+    const status = readStatus(runtime.definition);
     const statusInstances = napcatStatusRows(status.napcatInstances);
     const sourceRows = statusInstances.length > 0
       ? statusInstances
@@ -4138,16 +4143,6 @@ function collectStartedNapcatInstances(): Array<Record<string, unknown>> {
   }
 
   return rows;
-}
-
-function gatewayStatusForRuntime(runtime: GatewayRuntime, startedNapcatInstances = collectStartedNapcatInstances()): Record<string, unknown> {
-  const status = readGatewayStatus(runtime.definition);
-  return {
-    ...status,
-    napcatInstances: startedNapcatInstances,
-    napcatInstanceCount: startedNapcatInstances.length,
-    napcatStartedInstanceCount: startedNapcatInstances.length
-  };
 }
 
 function messageFileCandidateDirs(definition: GatewayDefinition): string[] {
@@ -4587,11 +4582,11 @@ function runtimeStatus(runtime: GatewayRuntime): Record<string, unknown> {
 
 function runtimeStatusWithRoleInfoCache(
   runtime: GatewayRuntime,
+  gatewayStatus: Record<string, unknown>,
   roleInfoCatalogCache?: Map<string, Array<Record<string, unknown>>>,
   tailCache?: JsonlTailCache
 ): Record<string, unknown> {
   const usesNapcat = sharedDefinitionUsesNapcat(runtime.definition);
-  const gatewayStatus = gatewayStatusForRuntime(runtime);
   const rabiLinkRelay = rabiLinkRelayConfigFor(runtime.definition);
   return {
     id: runtime.definition.id,
@@ -4757,6 +4752,16 @@ function runtimeSummaryStatusWithRoleInfoCache(
 export function buildGatewayDiagnosticsWorkerSnapshot(
   input: GatewayDiagnosticsWorkerInput
 ): GatewayDiagnosticsWorkerResult {
+  const statusByPath = new Map<string, Record<string, unknown>>();
+  let startedNapcatInstances: Array<Record<string, unknown>> | undefined;
+  const readStatus = (definition: GatewayDefinition): Record<string, unknown> => {
+    const statusPath = gatewayStatusPath(definition);
+    const cached = statusByPath.get(statusPath);
+    if (cached) return cached;
+    const status = readGatewayStatusInWorker(statusPath);
+    statusByPath.set(statusPath, status);
+    return status;
+  };
   return buildIsolatedGatewayDiagnosticsSnapshot(input, {
     reset: personaPresentations => {
       for (const id of runtimes.keys()) runtimes.delete(id);
@@ -4783,8 +4788,17 @@ export function buildGatewayDiagnosticsWorkerSnapshot(
       );
     },
     runtimes: () => runtimes.values(),
-    diagnostics: (runtime, roleInfoCatalogCache, tailCache) =>
-      runtimeStatusWithRoleInfoCache(runtime, roleInfoCatalogCache, tailCache),
+    diagnostics: (runtime, roleInfoCatalogCache, tailCache) => {
+      // All rows share the same status observations for this refresh only.
+      const napcatInstances = startedNapcatInstances ??= collectStartedNapcatInstances(readStatus);
+      const gatewayStatus = {
+        ...readStatus(runtime.definition),
+        napcatInstances,
+        napcatInstanceCount: napcatInstances.length,
+        napcatStartedInstanceCount: napcatInstances.length
+      };
+      return runtimeStatusWithRoleInfoCache(runtime, gatewayStatus, roleInfoCatalogCache, tailCache);
+    },
     summary: (runtime, roleInfoCatalogCache) =>
       runtimeSummaryStatusWithRoleInfoCache(runtime, roleInfoCatalogCache)
   });
@@ -8391,16 +8405,29 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
       changed: roleId => publishManagerEvent("persona_chat_history_changed", { roleId }),
     }),
     receiptDirectory: path.join(rootDir, "data", ".runtime", "endpoint-transport-receipts"),
-    readLocal: readAgentEndpointSummary, localOptions: request => agentThreadRequestOptions(request) });
-  const endpointRecovery = agentEndpointDelivery.recovery;
+    sessionTitles: new LocalAgentSessionTitles({
+      file: managerReadOnly ? undefined : path.join(rootDir, "data", ".runtime", "agent-session-titles.json"),
+      onChanged: ({ provider, sessionId }) => publishManagerEvent("agent_session_title_changed", { provider, sessionId }),
+    }),
+    readLocal: readAgentEndpointSummary,
+    readLocalSource: async (provider, sessionId, options) => {
+      if (provider !== "codex") return readAgentEndpointSummary(provider, sessionId, options);
+      const summary = await invokePublishedAgentOperation<AgentThreadSummary | null>(provider, "readCodexDesktopThread",
+        { sessionId }, { signal: options.requestSignal });
+      if (!summary) throw new Error("Exact Codex source metadata is unavailable.");
+      return summary;
+    },
+    localOptions: request => agentThreadRequestOptions(request) });
+  const { recovery: endpointRecovery, stopSessionTitles } = agentEndpointDelivery;
   // Preserve the original ledger; only explicit same-ID reconciliation initiates recovery.
   managerRuntimeOwner.register("lan_agent_registry", async () => {
     const recoveryStopped = endpointRecovery.stop();
+    const titlesStopped = stopSessionTitles();
     rabiLinkBusinessOwners = undefined;
     agentEndpointDelivery = undefined;
     instanceThreadTransport = undefined;
     lanAgentRegistry.close();
-    await recoveryStopped;
+    await Promise.all([recoveryStopped, titlesStopped]);
   });
   managerRuntimeOwner.register("local_computer", async () => {
     applyComputerPresentationTheme = async () => {};

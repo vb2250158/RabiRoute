@@ -19,8 +19,8 @@ export async function openDesktopVoiceServices({openDevice,createRecording,fallb
   const recording = () => currentRecording = createRecording ? createRecording() : device.createRecording()
   const desktop = (capture, transcribe) => createDesktopAsr({createRecording:capture,transcribe,
     settings:()=>({threshold:settings.silenceThreshold,silenceMs:settings.silenceDurationMs,
-      sampleMs:settings.sampleMs,maxDurationMs:settings.maxDurationMs}),
-    clock:{now:()=>performance.now(),setTimeout,clearTimeout,setInterval,clearInterval}})
+      maxDurationMs:settings.maxDurationMs}),
+    clock:{setTimeout,clearTimeout}})
   const primary=createAsr?createAsr({createRecording:recording}):desktop(recording,recognize)
   const recognizer=fallbackCapture?createAsrStartupFallback(primary,
     cursor=>desktop(()=>fallbackCapture.createRecording(cursor),fallbackCapture.recognize),

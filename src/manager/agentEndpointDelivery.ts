@@ -21,6 +21,7 @@ import { parseAgentAdapterType } from "../agentAdapters/types.js";
 import { agentWorkspaceMismatch, completeAgentSessionId, normalizeAgentThreadSourceType } from "../agentRequests/requestValidation.js";
 import { EndpointDeliveryNotSentError, validateEndpointDeliveryNoFrameProof } from "../agentRequests/deliveryFailure.js";
 import type { PeerAgentEndpointBridge } from "./peerAgentEndpointBridge.js";
+import { LocalAgentSessionTitles } from "./localAgentSessionTitles.js";
 
 export type AgentServiceSourcePrincipal = {
   provider: AgentAdapterType;
@@ -59,10 +60,12 @@ export type AgentEndpointDeliveryContext = {
   receiptDirectory: string;
   onCommitted?: EndpointDeliveryOptions["onCommitted"];
   readLocal: (provider: AgentAdapterType, sessionId: string, options: AgentThreadRequestOptions) => Promise<AgentThreadSummary>;
+  readLocalSource?: AgentEndpointDeliveryContext["readLocal"];
   localOptions: (request: AgentThreadRequest) => AgentThreadRequestOptions;
   device?: AgentDeviceEndpointBridge;
   service?: AgentServiceEndpointBridge;
   peer?: PeerAgentEndpointBridge;
+  sessionTitles?: LocalAgentSessionTitles;
 };
 const digest = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
@@ -70,6 +73,7 @@ const digest = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(
 export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContext) {
   const managerInstanceId = context.registry.localInstanceId;
   const receipts = new EndpointTransportReceipts(context.receiptDirectory);
+  const sessionTitles = context.sessionTitles ?? new LocalAgentSessionTitles();
   function remoteEndpoint(nodeId: string, agentId: string, sessionId: string, explicitProvider?: string, authorizationIncarnation?: string): AgentRequestEndpoint {
     return { kind: "instance", managerInstanceId, instanceId: nodeId, nodeId, agentId,
       provider: explicitProvider === "codex-desktop" ? "codex" : explicitProvider!, sessionId,
@@ -146,22 +150,17 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
         ...((request.instanceBinding?.ownerDeviceId || request.ledgerOwnerDeviceId) && context.peer ? { ownerDeviceId: context.peer.localDeviceId() } : {}),
         authorizationIncarnation: digest([managerInstanceId, agentId, provider, sessionId]) } };
   }
-  async function readLocalSourceDetails(provider: AgentAdapterType, sessionId: string) {
-    const timeout = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
+  async function readLocalSourceDetails(provider: AgentAdapterType, sessionId: string, requireLive = false) {
+    const lookup = { action: "read" as const, agentAdapter: provider, threadId: sessionId };
     try {
-      const lookup = { action: "read" as const, agentAdapter: provider, threadId: sessionId };
-      const summary = await Promise.race([
-        context.readLocal(provider, sessionId, { ...context.localOptions(lookup), requestSignal: timeout.signal }),
-        new Promise<undefined>(resolve => {
-          timer = setTimeout(() => { resolve(undefined); timeout.abort(); }, 1_000);
-        })
-      ]);
-      if (summary?.id === sessionId) return { threadName: summary.title, workspace: summary.cwd };
+      const options = provider === "dsh" ? context.localOptions(lookup) : undefined;
+      const ownerScope = options?.dshBaseUrl ? digest([options.dshBaseUrl]) : "";
+      const read = context.readLocalSource ?? context.readLocal;
+      return await sessionTitles.resolve(provider, sessionId, ownerScope,
+        requestSignal => read(provider, sessionId, { ...(options ?? context.localOptions(lookup)), requestSignal }),
+        requireLive);
     } catch {
-      // A missing title is display metadata and must not stop the send.
-    } finally {
-      clearTimeout(timer);
+      return undefined;
     }
   }
   function remoteTargetParty(nodeId: string, agentId: string, sessionId: string, type: string, provider?: string): AgentRequestParty {
@@ -313,11 +312,12 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
             || (provider && provider !== localProvider)) return party;
 
           // Keep the original connection address for receipts and formal replies.
-          const details = metadata?.sessionName ? { threadName: metadata.sessionName, workspace: metadata.workspace }
-            : await readLocalSourceDetails(localProvider, localSessionId);
+          const details = await readLocalSourceDetails(localProvider, localSessionId, localSourceSession?.lookupRequired);
           assertRequest();
-          if (!details && localSourceSession?.lookupRequired) return party;
-          return { ...party, agentAdapter: localProvider, threadId: localSessionId, ...details };
+          if (!details?.summary && localSourceSession?.lookupRequired) return party;
+          return { ...party, agentAdapter: localProvider, threadId: localSessionId,
+            threadName: details?.title || metadata?.sessionName,
+            workspace: metadata?.workspace ?? details?.summary?.cwd ?? details?.displayWorkspace };
         }
         const peerSource = await context.peer?.resolveSource(request, originalDeviceSource);
         assertRequest();
@@ -329,12 +329,12 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
         assertRequest();
         if (service) return service;
         if (!provider || !sessionId) return connection("local", managerInstanceId);
-        const details = !metadata?.sessionName && provider === localProvider && sessionId === localSessionId
+        const details = provider === localProvider && sessionId === localSessionId
           ? await readLocalSourceDetails(provider, sessionId) : undefined;
         assertRequest();
         const agentId = "local:" + provider;
         return { agentAdapter: provider, agentType: sourceAgentType, threadId: sessionId,
-          threadName: metadata?.sessionName || details?.threadName || sessionId, workspace: metadata?.workspace ?? details?.workspace,
+          threadName: details?.title || metadata?.sessionName || sessionId, workspace: metadata?.workspace ?? details?.summary?.cwd,
           endpoint: { kind: "local", managerInstanceId, agentId, provider, sessionId,
             ...((request.instanceBinding?.ownerDeviceId || request.ledgerOwnerDeviceId) && context.peer ? { ownerDeviceId: context.peer.localDeviceId() } : {}),
             authorizationIncarnation: digest([managerInstanceId, agentId, provider, sessionId]) } };
@@ -412,7 +412,7 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
     return deliveryOptions;
   }
   const recovery = new EndpointDeliveryRecovery(options());
-  return { options, authorize, refreshEndpoints, recovery, remoteEndpoint,
+  return { options, authorize, refreshEndpoints, recovery, remoteEndpoint, stopSessionTitles: () => sessionTitles.stop(),
     reconcileRecord: (deliveryId: string, assertCurrent: () => void) =>
       reconcileEndpointDelivery(deliveryId, options(undefined, assertCurrent), { receiptOnly: true }) };
 }

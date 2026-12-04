@@ -97,11 +97,13 @@ function optionalLine(label: string, value: unknown): string | undefined {
 }
 
 function agentSourceLines(source: Partial<RabiAgentMessageIdentity>, standalone?: "Agent" | "AgentHook"): Array<string | undefined> {
+  const sessionName = source.sessionName?.trim() || RABI_MESSAGE_UNKNOWN;
+  const sessionId = source.sessionId?.trim() || RABI_MESSAGE_UNKNOWN;
+  const displayName = sessionName === sessionId ? RABI_MESSAGE_UNKNOWN : sessionName;
   return [
     `${standalone ? `类型：${standalone}｜` : ""}处理端：${source.agentAdapter === "grokBot" ? "GrokBot" : source.agentAdapter ?? RABI_MESSAGE_UNKNOWN}`,
     source.agentType?.trim().toLowerCase() === "agent" ? undefined : optionalLine("角色", source.agentType),
-    optionalLine("会话", source.sessionName) ?? `会话：${RABI_MESSAGE_UNKNOWN}`,
-    optionalLine("会话 ID", source.sessionId) ?? `会话 ID：${RABI_MESSAGE_UNKNOWN}`,
+    `会话：${displayName} | ${sessionId}`,
     optionalLine("工作目录", source.workspace)
   ];
 }
@@ -269,8 +271,20 @@ export function renderPeerRouteSourceContext(sourceDeviceId: string): string {
 export function renderRabiDelivery(envelope: RabiDeliveryEnvelope, systemSourcePresentation?: SystemSourcePresentation): string {
   const messageSource = normalizeRabiMessageSource(envelope.messageSource);
   const sentAt = deliverySentAt(envelope.sentAt);
+  const sourceLines = rabiMessageSourceLines(messageSource, sentAt, systemSourcePresentation);
+  // Legacy replies without a semantic hash must reproduce their saved prompt exactly.
+  if (systemSourcePresentation === "legacy" && (messageSource.type === "agent" || messageSource.type === "agent_hook" || messageSource.type === "plan")) {
+    const agent = agentIdentityForMessageSource(messageSource);
+    if (agent) {
+      for (const [index, line] of sourceLines.entries()) {
+        if (!line.startsWith("- 会话：")) continue;
+        sourceLines.splice(index, 1, `- 会话：${agent.sessionName}`, `- 会话 ID：${agent.sessionId}`);
+        break;
+      }
+    }
+  }
   return [
-    ...rabiMessageSourceLines(messageSource, sentAt, systemSourcePresentation),
+    ...sourceLines,
     ...(envelope.deliveryId ? [`- 投递 ID：${envelope.deliveryId}`] : []),
     "", RABI_MESSAGE_CONTENT_HEADER,
     renderRabiDeliveryContent(envelope)

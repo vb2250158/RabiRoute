@@ -69,7 +69,7 @@ test("connection source survives real Device prepared HTTP, native claim and exa
             assert.equal(claimed.envelope.messageSource.type, "system"); assert.equal(claimed.envelope.messageSource.actorId, "real-node");
             assert.equal(claimed.envelope.messageSource.eventType, "agent_connection");
             assert.equal(claimed.envelope.messageSource.actorType, "lan-agent");
-            assert.match(claimed.prompt, /- 类型：Agent｜处理端：未知\n- 会话：未知\n- 会话 ID：未知\n/);
+            assert.match(claimed.prompt, /- 类型：Agent｜处理端：未知\n- 会话：未知 \| 未知\n/);
             const reconciled = await call("manager", "POST", "/prepared-deliveries/reconcile", { ledgerOwnerDeviceId: "pc-a", delivery: frozen });
             const nativeReceipt = reconciled.data.receipt as EndpointDeliveryReceipt;
             assert.equal(nativeReceipt.deliveryId, frozen.deliveryId); assert.deepEqual(nativeReceipt.endpoint, target);

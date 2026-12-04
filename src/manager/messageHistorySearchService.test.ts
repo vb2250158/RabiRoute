@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { queryMessageHistory, stopMessageHistorySearch } from "./messageHistorySearchService.js";
@@ -25,7 +26,8 @@ test("a timed-out background build resumes without another user query and stop c
   t.mock.timers.enable({ apis: ["setTimeout"] });
   let attempts = 0;
   t.mock.method(managerMessageSearchWorkerPool, "run", async () => { throw new Error("MESSAGE_HISTORY_INDEX_NOT_READY"); });
-  t.mock.method(managerMessageIndexWorkerPool, "run", async () => {
+  t.mock.method(managerMessageIndexWorkerPool, "run", async (_task: unknown, options: { onStarted?: (queueMs: number) => void }) => {
+    options?.onStarted?.(1000);
     attempts++;
     throw new ManagerReadWorkerError("synthetic indexing deadline", "timeout");
   });
@@ -140,6 +142,104 @@ test("periodic reconciliation wakes a known role even if no commit notification 
   assert.equal(builds, 0);
   t.mock.timers.tick(60_000); await setImmediate(); assert.equal(builds, 1);
   stopMessageHistorySearch(); t.mock.timers.tick(120_000); await setImmediate(); assert.equal(builds, 1);
+});
+
+function holdIndexTasks(t: test.TestContext) {
+  stopMessageHistorySearch();
+  const jobs: { directory: string; start(): void; finish(): void }[] = [];
+  t.mock.method(managerMessageIndexWorkerPool, "run", (
+    task: { roleDir: string }, options?: { onStarted?: (queueMs: number) => void }
+  ) => new Promise(resolve => jobs.push({ directory: task.roleDir,
+    start: () => options?.onStarted?.(1000), finish: () => resolve({}) })));
+  t.after(() => { stopMessageHistorySearch(); for (const job of jobs) job.finish(); });
+  return jobs;
+}
+
+const emptyProbe = { ready: true, result: { entries: [], coverage: { indexVersion: "index", sourceVersion: "source",
+  indexedAt: "now", sourceSnapshotIndexed: true }, metrics: { strategy: "ordered", candidates: 0, elapsedMs: 1 } } };
+
+function searchFixtureRole(directory: string) {
+  return queryMessageHistory(directory, { limit: 10 }, { signal: new AbortController().signal });
+}
+
+test("a queued index pass absorbs writes before it starts and repeats for writes after startup", async t => {
+  const jobs = holdIndexTasks(t);
+  const role = "synthetic-queued-index";
+  let ready = false;
+  t.mock.method(managerMessageSearchWorkerPool, "run", async () => ready ? emptyProbe
+    : { ready: false, reason: "MESSAGE_HISTORY_INDEX_LAGGING", target: { guards: { current: "target" } } });
+  const query = searchFixtureRole(role);
+  await setImmediate();
+  assert.equal(jobs.length, 1);
+  publishMessageHistoryChange(role);
+  jobs[0].start();
+  ready = true;
+  jobs[0].finish();
+  await query;
+  assert.equal(jobs.length, 1);
+
+  publishMessageHistoryChange(role);
+  jobs[1].start();
+  publishMessageHistoryChange(role);
+  jobs[1].finish();
+  await setImmediate();
+  assert.equal(jobs.length, 3);
+});
+
+test("periodic reconciliation admits one role at a time and lets source changes advance independently", async t => {
+  const jobs = holdIndexTasks(t);
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  t.mock.method(managerMessageSearchWorkerPool, "run", async () => emptyProbe);
+  const roles = ["first", "second", "third", "new"].map(role => path.resolve(`synthetic-reconcile-${role}`));
+  for (const role of roles.slice(0, 3)) await searchFixtureRole(role);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(jobs.map(job => job.directory), [roles[0]]);
+
+  await searchFixtureRole(roles[3]);
+  t.mock.timers.tick(60_000);
+  assert.equal(jobs.length, 1);
+  publishMessageHistoryChange(roles[1]);
+  assert.deepEqual(jobs.map(job => job.directory), roles.slice(0, 2));
+  jobs[1].finish();
+  await setImmediate();
+  jobs[0].finish();
+  await setImmediate();
+  assert.deepEqual(jobs.map(job => job.directory), roles.slice(0, 3));
+  jobs[2].finish();
+  await setImmediate();
+
+  const nextRoundStart = jobs.length;
+  t.mock.timers.tick(60_000);
+  assert.equal(jobs[nextRoundStart].directory, roles[0]);
+  for (let i = 0; i < roles.length; i++) {
+    const job = jobs[nextRoundStart + i];
+    assert.equal(job?.directory, roles[i]);
+    job.finish();
+    await setImmediate();
+  }
+});
+
+test("stopping reconciliation drops remaining roles and allows a restarted service to reconcile", async t => {
+  const jobs = holdIndexTasks(t);
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  t.mock.method(managerMessageSearchWorkerPool, "run", async () => emptyProbe);
+  const first = path.resolve("synthetic-reconcile-stop-first");
+  const next = path.resolve("synthetic-reconcile-stop-next");
+  await searchFixtureRole(first);
+  await searchFixtureRole(next);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(jobs.map(job => job.directory), [first]);
+  jobs[0].start();
+  publishMessageHistoryChange(first);
+  stopMessageHistorySearch();
+  await searchFixtureRole(next);
+  t.mock.timers.tick(60_000);
+  assert.equal(jobs.length, 1);
+  jobs[0].finish();
+  await setImmediate();
+  assert.equal(jobs.length, 1);
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(jobs.map(job => job.directory), [first, next]);
 });
 
 test("the visibility stage cannot reset the original request deadline", async t => {

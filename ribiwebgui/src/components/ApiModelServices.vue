@@ -2,6 +2,7 @@
 import { isApiModelProvider as isApiProvider, readApiModelCatalog, readSharedApiModels, requestApiModel as request, type ApiModelCatalog as Catalog, type ApiModelService as Service, type SharedApiModelService } from "./apiModelCatalog";
 let cachedCatalog: Catalog | undefined;
 let catalogRead: Promise<Catalog> | undefined;
+let subscriptionRead: Promise<Catalog> | undefined;
 </script>
 
 <script setup lang="ts">
@@ -21,6 +22,7 @@ defineSlots<{
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const catalog = ref<Catalog | undefined>(cachedCatalog);
+const subscriptionRows = ref<Service[]>([]);
 const shared = ref<SharedApiModelService[]>([]);
 const sharedDetail = ref<SharedApiModelService>();
 const catalogDetail = ref<ApiModelLibraryRow>();
@@ -29,15 +31,19 @@ const draft = ref<Service>();
 const original = ref<Service>();
 const key = ref("");
 const loading = ref(false);
+const subscriptionLoading = ref(false);
 const saving = ref(false);
 const error = ref("");
+const subscriptionError = ref("");
 const formError = ref("");
 const controller = new AbortController();
 const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => isApiProvider(item.id, item.credentialMode)));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
+const showSubscriptions = computed(() => !props.deviceId && props.kind === 'llm' && catalog.value?.view === 'configured');
+const localServices = computed(() => catalog.value?.services.concat(showSubscriptions.value ? subscriptionRows.value : []) ?? []);
 const rows = computed<ApiModelLibraryRow[]>(() => {
   const query = props.search.trim().toLocaleLowerCase();
-  const source = props.deviceId ? shared.value : (catalog.value?.services || []);
+  const source = props.deviceId ? shared.value : localServices.value;
   const entries = source.flatMap(row => {
     if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
     const provider = providerLabel(row.provider);
@@ -69,22 +75,44 @@ function serviceError(cause: unknown) {
 
 async function load(refresh = false) {
   if (loading.value) return;
-  if (!props.deviceId && !refresh && cachedCatalog) { catalog.value = cachedCatalog; return; }
+  if (!props.deviceId && !refresh && cachedCatalog) {
+    catalog.value = cachedCatalog;
+    void loadSubscriptions();
+    return;
+  }
   loading.value = true;
   error.value = "";
   try {
     if (props.deviceId) {
       shared.value = (await readSharedApiModels(props.deviceId, props.kind, controller.signal)).services;
     } else {
-      catalogRead ??= readApiModelCatalog().then(value => {
+      catalogRead ??= readApiModelCatalog('configured').then(value => {
         cachedCatalog = value;
         return value;
       }).finally(() => { catalogRead = undefined; });
-      catalog.value = await catalogRead;
+      const value = await catalogRead;
+      if (controller.signal.aborted) return;
+      catalog.value = value;
+      void loadSubscriptions();
     }
   }
   catch (cause) { if (!controller.signal.aborted) error.value = serviceError(cause); }
   finally { loading.value = false; }
+}
+
+async function loadSubscriptions() {
+  if (!showSubscriptions.value || subscriptionLoading.value || controller.signal.aborted) return;
+  subscriptionLoading.value = true;
+  subscriptionError.value = '';
+  try {
+    subscriptionRead ??= readApiModelCatalog('subscriptions').finally(() => { subscriptionRead = undefined; });
+    const value = await subscriptionRead;
+    if (!controller.signal.aborted && value.view === 'subscriptions') subscriptionRows.value = value.services;
+  } catch (cause) {
+    if (!controller.signal.aborted) subscriptionError.value = serviceError(cause);
+  } finally {
+    subscriptionLoading.value = false;
+  }
 }
 
 function chooseProvider(id: string) {
@@ -130,7 +158,7 @@ function editApiModel(id: string, modelId?: string) {
     sharedDetail.value = shared.value.find(row => row.id === id);
     return;
   }
-  const row = catalog.value?.services.find(row => row.kind === props.kind && row.id === id);
+  const row = localServices.value.find(row => row.kind === props.kind && row.id === id);
   if (row && !saving.value) edit(row);
 }
 
@@ -174,6 +202,7 @@ async function save() {
 watch(() => [props.kind, props.deviceId], () => {
   cancel();
   catalogDetail.value = undefined;
+  void loadSubscriptions();
 });
 onMounted(load);
 onBeforeUnmount(() => controller.abort());
@@ -187,11 +216,11 @@ onBeforeUnmount(() => controller.abort());
         {{ kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model') }}
       </v-btn>
     </div>
-    <v-progress-linear v-if="loading" indeterminate />
-    <v-alert v-if="error" type="error" variant="tonal" density="compact">
-      {{ error }} <v-btn variant="text" size="small" @click="load(true)">{{ label('重试', 'Retry') }}</v-btn>
+    <v-progress-linear v-if="loading || (showSubscriptions && subscriptionLoading)" indeterminate />
+    <v-alert v-if="error || (showSubscriptions && subscriptionError)" type="error" variant="tonal" density="compact">
+      {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
-    <slot :api-rows="rows" :api-loading="loading" :edit-api-model="editApiModel" />
+    <slot :api-rows="rows" :api-loading="loading || (showSubscriptions && subscriptionLoading && !rows.length)" :edit-api-model="editApiModel" />
     <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable
       :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) catalogDetail = undefined }">
       <v-card v-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">

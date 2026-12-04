@@ -21,10 +21,12 @@ DSBot receives the existing rendered card for chat messages, including the sourc
 
 ## Display order
 
-1. `[消息源]`: source type, actual adapter, Agent/event type, name, complete IDs, applicable workspace and delivery time.
+1. `[消息源]`: source type, actual adapter, Agent/event type, name, complete IDs, applicable workspace and delivery time. The Agent session appears on one line as `会话：session name | session ID`, with `未知` for an unavailable name.
 2. `[消息内容]`: the current request or result. Formal replies show result and next action once. Only exact duplicates are omitted; evidence is not summarized or truncated.
 3. `[相关上下文]`: included only when needed, with references, attachments, record times, relevant plans and read endpoints.
 4. `[回传参数]`: delivery identity, response policy and applicable complete API parameters. Scenario-specific writeback requirements may follow. Missing destinations are never inferred.
+
+Local Agent delivery uses the last verified cached title or the title supplied with the request. If neither is available, it delivers immediately with `未知`. Use triggers a background refresh, with one lookup per owner and session and at least five seconds between ordinary refreshes of cached entries. A source asserted only in the request body has a separate 50-millisecond identity verification budget. The Manager persists verified titles locally for use after restart. On discovery or rename, `/api/events` publishes `agent_session_title_changed` with `provider` and `sessionId`. New deliveries use the refreshed title, and previous deliveries and receipts keep their original snapshots. The session owner still verifies the execution directory and permissions.
 
 New deliveries do not generate `[协作要求]`, `[主动协作要求]` or `[本轮工作契约]`. Task-specific restrictions such as read-only work or no restart stay in the task body. Initialization duties and bound persona instructions remain at their existing entry points rather than being repeated per message.
 

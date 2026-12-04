@@ -9,7 +9,7 @@ export function createVolcanoAsr({ createRecording, settings, connection, recogn
   const stop = state => {
     if (!state) return Promise.resolve();
     if (state.disposal) return state.disposal;
-    state.closed = true; state.abort.abort(); clearInterval(state.monitor); clearTimeout(state.backlogTimer);
+    state.closed = true; state.abort.abort(); clearTimeout(state.silenceTimer); clearTimeout(state.backlogTimer);
     state.disposal = (async () => { await Promise.all([state.recording.dispose(), state.socket?.close()]); await state.chain; })();
     return state.disposal;
   };
@@ -63,7 +63,21 @@ export function createVolcanoAsr({ createRecording, settings, connection, recogn
         if (state.closed) { await state.socket.close(); return; }
         state.request=encodeVolcanoAsrRequest(config,config.asrUseContext===false?{}:{context:recognitionContext()});
         await state.socket.send(encodeAsr({ user: { uid: 'desktop-assistant' }, audio: { format: 'pcm', codec: 'raw', rate: 16000, bits: 16, channel: 1 },request:state.request }));
-        await state.recording.start(fail, { onPcm(bytes) {
+        let started = false, startupPeak = 0;
+        const observeLevel = level => {
+          if (state.closed || state.inputFinished) return;
+          if (!started) { startupPeak = Math.max(startupPeak, level); return; }
+          if (level >= config.silenceThreshold) {
+            clearTimeout(state.silenceTimer); state.silenceTimer = undefined;
+            if (!state.speaking) { state.speaking = true; state.handlers.onSpeechStart?.(); }
+          } else if (state.speaking && state.silenceTimer === undefined) {
+            state.silenceTimer = setTimeout(() => {
+              state.silenceTimer = undefined;
+              state.speaking = false; state.handlers.onSpeechEnd?.();
+            }, config.silenceDurationMs);
+          }
+        };
+        await state.recording.start(fail, { onLevel: observeLevel, onPcm(bytes) {
           if (state.closed || state.inputFinished) return;
           state.pcm = Buffer.concat([state.pcm, bytes]);
           // Two 64ms capture chunks form one 128ms protocol frame.
@@ -83,21 +97,12 @@ export function createVolcanoAsr({ createRecording, settings, connection, recogn
         } });
         if (state.closed) return;
         state.handlers.onStart?.();
-        state.monitor = setInterval(() => {
-          if (state.closed) return;
-          if (state.recording.amplitude() >= config.silenceThreshold) {
-            state.quietSince = undefined;
-            if (!state.speaking) { state.speaking = true; state.handlers.onSpeechStart?.(); }
-          } else if (state.speaking) {
-            state.quietSince ??= performance.now();
-            if (performance.now() - state.quietSince >= config.silenceDurationMs) { state.speaking = false; state.handlers.onSpeechEnd?.(); }
-          }
-        }, config.sampleMs);
+        started = true; observeLevel(startupPeak);
       } catch (error) { await stop(state); throw error; }
     },
     async finish(round) {
       const state=rounds.get(round);if(!state||state.closed||state.inputFinished)return;
-      state.inputFinished=true;clearInterval(state.monitor);await state.chain;
+      state.inputFinished=true;clearTimeout(state.silenceTimer);await state.chain;
       if(!state.closed){
         state.sentSamples += state.pcm.length / 2;
         await state.socket.send(encodeAsr(state.pcm,{audio:true,last:true}));

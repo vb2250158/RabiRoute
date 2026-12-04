@@ -83,6 +83,7 @@ _DIRECT_MOTION_STATES = frozenset({"move", "run", "lift", "drag", "throw", "airb
 
 class DesktopPetWindow(QWidget):
     work_session_requested = Signal(str)
+    work_settings_requested = Signal()
     clicked = Signal()
     double_clicked = Signal()
     animation_finished = Signal(str)
@@ -190,7 +191,7 @@ class DesktopPetWindow(QWidget):
         self._bubble_timer = QTimer(self)
         self._bubble_timer.setSingleShot(True)
         self._bubble_timer.timeout.connect(self._expire_bubbles)
-        self._bubble = DesktopPetBubble(self.windowFlags())
+        self._bubble = self._new_notice_bubble()
         self._work_bubble = DesktopPetWorkBubble(self.windowFlags())
         self._work_bubble.open_requested.connect(self.work_session_requested)
         self._transcript_bubble = DesktopPetTranscriptBubble(self.windowFlags())
@@ -608,13 +609,19 @@ class DesktopPetWindow(QWidget):
                 self._work_bubble.set_content(text)
         self._place_bubble()
 
-    def show_bubble(self, text: str, duration_ms: int | None = None) -> None:
+    def _new_notice_bubble(self) -> DesktopPetWorkBubble:
+        bubble = DesktopPetWorkBubble(self.windowFlags())
+        bubble.open_requested.connect(lambda _key: self.work_settings_requested.emit())
+        return bubble
+
+    def show_bubble(self, text: str, duration_ms: int | None = None, *, open_work_settings: bool = False) -> None:
         if not self._bubble_enabled or self._speech_active:
             return
         normalized = str(text or "").strip()[:4000]
         if not normalized:
             return
-        self._bubble.set_content(normalized)
+        self._bubble.set_open_key("work-settings" if open_work_settings else "", tooltip="打开角色的消息连接器")
+        self._bubble.set_content(normalized + "  ↗" if open_work_settings else normalized)
         self._bubble_displayed = True
         self._place_bubble()
         self._bubble.raise_()
@@ -625,9 +632,10 @@ class DesktopPetWindow(QWidget):
         self._speech_active = playing
         if not self._bubble_enabled or not self.isVisible() or not text:
             return
+        self._bubble.set_open_key("")
         if key is not None and key != self._bubble_key and self._bubble_displayed:
             self._previous_bubbles.append((self._bubble, self._bubble_deadline or time.monotonic() + self._bubble.display_ms / 1000))
-            self._bubble = DesktopPetBubble(self._bubble.windowFlags())
+            self._bubble = self._new_notice_bubble()
             self._bubble.apply_style(self._bubble_style)
             self._bubble_deadline = None
         self._bubble_key = key

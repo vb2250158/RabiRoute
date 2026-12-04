@@ -24,6 +24,8 @@ A callId correlates phases. The phase key contains callId, spanId and boundary, 
 
 List filters include source, status, sessionId, query, from and to. query matches operations, tools, paths and call IDs. limit defaults to 50 with a maximum of 200. Cursors bind filters and the first-page sequence watermark. Listing reads the index. Payloads load on demand.
 
+Device control history reads the latest page from the SQLite device-call index. Groups sort by the newest matching call within the first-page watermark, and expandable details show every step. Controller and action options update in the same transaction as each call. The first open of an older database rebuilds the derived indexes from existing summaries. Rebuild time varies with history size.
+
 Configuration contains enabled, captureBodies and maxBodyBytes. Defaults are true, true and 4194304. The size range is 1024 through 16777216 bytes. History is retained with no automatic archival or deletion in this version. Date-based gzip directories provide physical partitioning.
 
 ## Failures and completeness

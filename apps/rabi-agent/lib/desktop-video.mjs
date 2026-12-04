@@ -211,13 +211,14 @@ export async function startDesktopVideo(offer, geometry, signal, onMediaStats) {
   });
   const track = new MediaStreamTrack({ kind: "video" });
   const socket = createSocket("udp4");
-  let closed = false, child, watchdog, mediaIdle, lastPacketAt, pacer;
+  let closed = false, child, watchdog, mediaIdle, mediaStats, pacer;
   function close() {
     if (closed) return;
     closed = true;
     signal.removeEventListener("abort", close);
     clearTimeout(watchdog);
-    clearInterval(mediaIdle);
+    clearTimeout(mediaIdle);
+    clearTimeout(mediaStats);
     pacer?.close();
     child?.kill();
     track.stop();
@@ -245,17 +246,22 @@ export async function startDesktopVideo(offer, geometry, signal, onMediaStats) {
     }
     socket.on("message", bytes => {
       if (closed || bytes.length < 12 || bytes[0] >> 6 !== 2 || (bytes[1] & 127) !== 96) return;
-      lastPacketAt = performance.now();
       if (!delivered) {
         clearTimeout(watchdog);
         delivered = true;
-        mediaIdle = setInterval(() => {
-          onMediaStats?.({ ...pacer.stats });
-          if (performance.now() - lastPacketAt > 3500) close();
-        }, 1000);
+        mediaIdle = setTimeout(close, 3500);
         mediaIdle.unref();
+      } else {
+        mediaIdle.refresh();
       }
       pacer.push(bytes);
+      if (onMediaStats && !mediaStats && !closed) {
+        mediaStats = setTimeout(() => {
+          mediaStats = undefined;
+          onMediaStats({ ...pacer.stats });
+        }, 1000);
+        mediaStats.unref();
+      }
     });
     const { sender } = peer.addTransceiver(track, { direction: "sendonly" });
     pacer = desktopRtpPacer({ kbps: desktopBitrate(geometry.width, geometry.height, offer.fps),

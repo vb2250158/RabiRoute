@@ -16,6 +16,43 @@ const intent = (intentId = "fixture-intent") => ({ intentId, agentType: "codex",
   action: "send", deliveryId: intentId, sourceThreadId: "source-session", threadId: "target-session", agentAdapter: "codex", prompt: "Fixture transport message" } });
 const response = (statusCode, data) => ({ ok: statusCode >= 200 && statusCode < 300, statusCode, body: JSON.stringify(data) });
 
+test("idle delivery has no periodic reads and retries a recovered result on its durable deadline", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  const now = () => Date.now();
+  const { configPath, root, file } = fixture(t);
+  const store = new DeliveryStore(file, { now });
+  const config = { nodeId: "node", managerGuid: "fixture-guid", deliveryPolicy: { baseDelayMs: 100, pollMs: 5 } };
+  const due = t.mock.method(store, "due");
+  const sent = [];
+  const owner = new DeliveryOwner({ configPath, config, store, now, random: () => 0,
+    client: () => assert.fail("A result retry must use the original result channel"),
+    sendEvent: payload => { sent.push(payload.eventId); } });
+  t.after(async () => { await owner.close(); fs.rmSync(root, { recursive: true, force: true }); });
+
+  owner.start();
+  await owner.flight;
+  const idleReads = due.mock.callCount();
+  t.mock.timers.tick(50);
+  assert.equal(due.mock.callCount(), idleReads);
+
+  await owner.pause();
+  const eventId = owner.enqueueResult({ type: "taskResult", taskId: "recovered", status: "completed" });
+  store.update(eventId, "unknown", { delayMs: 100, attempt: true });
+  owner.resume();
+  await owner.flight;
+  t.mock.timers.tick(99);
+  assert.deepEqual(sent, []);
+  t.mock.timers.tick(1);
+  await owner.flight;
+  assert.deepEqual(sent, [eventId]);
+  assert.equal(owner.acknowledge({ eventId, taskId: "recovered" }, config.managerGuid), true);
+  await owner.flight;
+  const settledReads = due.mock.callCount();
+  t.mock.timers.tick(1000);
+  assert.deepEqual(sent, [eventId]);
+  assert.equal(due.mock.callCount(), settledReads);
+});
+
 test("bounded pause times out without releasing an unresolved original operation", async t => {
   let release, entered;
   const waiting = new Promise(resolve => { release = resolve; });

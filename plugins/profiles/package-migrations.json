@@ -483,9 +483,12 @@
         "0.1.89",
         "0.1.90",
         "0.1.91",
-        "0.1.92"
+        "0.1.92",
+        "0.1.93",
+        "0.1.94",
+        "0.1.95"
       ],
-      "toVersion": "0.1.93"
+      "toVersion": "0.1.96"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -722,9 +725,10 @@
         "0.1.97",
         "0.1.98",
         "0.1.99",
-        "0.1.100"
+        "0.1.100",
+        "0.1.101"
       ],
-      "toVersion": "0.1.101"
+      "toVersion": "0.1.102"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -791,9 +795,11 @@
         "0.1.22",
         "0.1.23",
         "0.1.24",
-        "0.1.25"
+        "0.1.25",
+        "0.1.26",
+        "0.1.27"
       ],
-      "toVersion": "0.1.26"
+      "toVersion": "0.1.28"
     },
     {
       "packageId": "io.rabiroute.manager.voice-assistant",
@@ -851,9 +857,11 @@
         "1.1.57",
         "1.1.58",
         "1.1.59",
-        "1.1.60"
+        "1.1.60",
+        "1.1.61",
+        "1.1.62"
       ],
-      "toVersion": "1.1.61"
+      "toVersion": "1.1.63"
     },
     {
       "packageId": "io.rabiroute.manager.speech",

@@ -86,7 +86,6 @@ test('a cold local fallback keeps the wake session busy until recognition finish
     sampleMs:10, silenceDurationMs:30};
   const entered = Promise.withResolvers(), result = Promise.withResolvers(), submitted = Promise.withResolvers();
   const activity = [];
-  let frames = 0;
   const host = createResidentHost({
     settings:()=>config, saveSettings:async()=>{}, credentials:{describe:async()=>({configured:true})},
     conversation:()=>({open:async()=>{},getSessionId:()=>null,close(){},
@@ -98,7 +97,7 @@ test('a cold local fallback keeps the wake session busy until recognition finish
   });
   try {
     await host.startWithRecording(()=>{throw Error('UNEXPECTED_PRIMARY_CAPTURE');}, {fallback:{
-      createRecording:()=>({start:async()=>{}, amplitude:()=>++frames<3?.5:0,
+      createRecording:()=>({start:async(_error,{onLevel})=>{onLevel(.5);setImmediate(()=>onLevel(0));},
         take:async()=>new Uint8Array(44), dispose:async()=>{}}),
       recognize:async()=>{entered.resolve();return result.promise;},
     }});

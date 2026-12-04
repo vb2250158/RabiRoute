@@ -87,21 +87,28 @@ export class DeliveryStore {
     const items = rows.slice(0, limit), counts = Object.fromEntries(this.db.prepare(`SELECT state,count(*) AS count FROM deliveries WHERE 1=1${filter} GROUP BY state`).all(...values).map(row => [row.state, row.count]));
     return { items: items.map(row => this.project(row)), nextCursor: rows.length > limit ? String(items.at(-1).seq) : null, counts };
   }
-  due(limit = 32, { ordered = false, activeTargets = [], excludeIds = [], perTarget = limit } = {}) {
+  due(limit = 32, options = {}) {
+    // Materialize payloads only after selecting the available slots.
+    return this.selectScheduled(limit, options, false).map(row => this.raw(row.id));
+  }
+  nextDueAt(options) {
+    return this.selectScheduled(1, options, true)[0]?.next_attempt;
+  }
+  selectScheduled(limit, { ordered = false, activeTargets = [], excludeIds = [], perTarget = limit }, findDeadline) {
     const earlier = ordered ? ` AND (d.manager_cancel_pending=1 OR NOT EXISTS(SELECT 1 FROM deliveries earlier WHERE coalesce(earlier.target_key,earlier.id)=coalesce(d.target_key,d.id) AND earlier.seq<d.seq AND earlier.state NOT IN ('delivered','cancelled') AND (earlier.kind<>'agent-delivery' OR earlier.state IN ('pending','sending'))))` : "";
     const excluded = excludeIds.length ? ` AND d.id NOT IN (${excludeIds.map(() => "?").join(",")})` : "";
     const slots = activeTargets.length ? `CASE target_key ${activeTargets.map(() => "WHEN ? THEN ?").join(" ")} ELSE ? END` : "?";
-    const ids = this.db.prepare(`WITH ranked AS (
+    const timeFilter = findDeadline ? "" : " AND d.next_attempt<=?";
+    const rankOrder = findDeadline ? "d.next_attempt,d.seq" : "d.manager_cancel_pending DESC,d.seq";
+    const resultOrder = findDeadline ? "next_attempt,seq" : "manager_cancel_pending DESC,next_attempt,seq";
+    return this.db.prepare(`WITH ranked AS (
       SELECT d.id,d.seq,d.next_attempt,d.manager_cancel_pending,coalesce(d.target_key,d.id) AS target_key,
-        row_number() OVER(PARTITION BY coalesce(d.target_key,d.id) ORDER BY d.manager_cancel_pending DESC,d.seq) AS target_rank
+        row_number() OVER(PARTITION BY coalesce(d.target_key,d.id) ORDER BY ${rankOrder}) AS target_rank
       FROM deliveries d WHERE (d.state NOT IN ('delivered','blocked','cancelled') OR (d.state='cancelled' AND d.manager_cancel_pending=1) OR (d.state='blocked' AND d.last_error IN ('DELIVERY_HTTP_401','DELIVERY_HTTP_403','DELIVERY_MANAGER_CHANGED','DELIVERY_MANAGER_IDENTITY_UNAVAILABLE')))
-        AND d.next_attempt<=?${earlier}${excluded}
+        ${timeFilter}${earlier}${excluded}
         AND (d.kind<>'agent-delivery' OR d.manager_cancel_pending=1 OR (d.attempts=0 AND (d.state='pending' OR (d.state='blocked' AND d.last_error IN ('DELIVERY_HTTP_401','DELIVERY_HTTP_403','DELIVERY_MANAGER_CHANGED','DELIVERY_MANAGER_IDENTITY_UNAVAILABLE'))))))
-      SELECT id FROM ranked WHERE target_rank<=${slots} ORDER BY manager_cancel_pending DESC,next_attempt,seq LIMIT ?`)
-      .all(this.now(), ...excludeIds, ...activeTargets.flatMap(item => [item.targetKey, item.slots]), perTarget, limit);
-    // Only scheduling identities enter the window; materialize immutable bodies
-    // after SQL has selected at most the available global execution slots.
-    return ids.map(row => this.raw(row.id));
+      SELECT id,next_attempt FROM ranked WHERE target_rank<=${slots} ORDER BY ${resultOrder} LIMIT ?`)
+      .all(...(findDeadline ? [] : [this.now()]), ...excludeIds, ...activeTargets.flatMap(item => [item.targetKey, item.slots]), perTarget, limit);
   }
   bindManagerGuid(id, guid) {
     if (typeof guid !== "string" || !guid.trim()) throw new Error("A verified Manager GUID is required before a transport attempt.");

@@ -173,11 +173,12 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     if(!row||!['compatible','workbuddy-cn'].includes(row.provider)||!modelServices.describe(id)?.configured)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     return {modelServices,row};
   }
-  async function listRegisteredModels(modelServices, kind) {
-    const saved = modelServices.list().filter(row => row.provider !== 'workbuddy-cli' && (!kind || row.kind === kind));
-    if (kind && kind !== 'llm') return saved;
+  function listConfiguredModels(modelServices, kind) {
+    return modelServices.list().filter(row => row.provider !== 'workbuddy-cli' && (!kind || row.kind === kind));
+  }
+  async function listSubscriptionModels() {
     const subscriptions = await Promise.allSettled(subscriptionServices.map(([,service]) => service.list()));
-    return [...saved, ...subscriptions.flatMap(result => result.status === 'fulfilled' ? result.value : [])];
+    return subscriptions.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   }
   async function savedService(id, kind, abort, authorize) {
     assertWritable();
@@ -766,17 +767,21 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         capabilities:{...state.capabilities,host:'rabi',tools:true,modelConfiguration:true,mobileIndependentVoice:true,
           mobileTextSubmit:true,mobileCustomTts:mobileCustomTtsReady(current.hostSources.ttsSource,{...state.settings,voiceEnabled:true},state.credentials?.tts)}};
     },
-    async modelServices(){
+    async modelServices(view){
       assertCurrent();
+      if (view === 'subscriptions') return {view,services:await listSubscriptionModels(),providers:{}};
       const {modelServices}=await connectionSettings();
       const providers=modelServices.definitions();
       providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');
-      return {services:await listRegisteredModels(modelServices),providers};
+      const services=listConfiguredModels(modelServices);
+      if (view === 'configured') return {view,services,providers};
+      return {services:[...services,...await listSubscriptionModels()],providers};
     },
     async sharedModelServices(kind, allowed) {
       assertCurrent();
       const {modelServices} = await connectionSettings();
-      const models = await listRegisteredModels(modelServices, kind);
+      const models = listConfiguredModels(modelServices, kind);
+      if (!kind || kind === 'llm') models.push(...await listSubscriptionModels());
       assertCurrent();
       return {services:sharedApiModelRows(models, kind, allowed)};
     },

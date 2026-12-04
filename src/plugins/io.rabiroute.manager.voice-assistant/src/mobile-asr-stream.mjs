@@ -8,7 +8,7 @@ const eventLimit = 64 * 1024;
 /** Adapts the existing provider PCM contract to one remote microphone round. */
 export function openMobileAsrStream({ request, createAsr, assertCurrent, signal, observationOf }) {
   const output = new PassThrough({ highWaterMark: eventLimit });
-  let asr, round, onPcm, stopping, closed = false, total = 0, forwardedSamples = 0, priorFinalSample = 0, remainder, amplitude = 0;
+  let asr, round, onPcm, onLevel, stopping, closed = false, total = 0, forwardedSamples = 0, priorFinalSample = 0, remainder, amplitude = 0;
 
   const detach = () => {
     request.off('data', receive);
@@ -56,6 +56,8 @@ export function openMobileAsrStream({ request, createAsr, assertCurrent, signal,
         count++;
       }
       amplitude = Math.sqrt(sum / count);
+      onLevel?.(amplitude);
+      if (closed) return;
       forwardedSamples += aligned / 2;
       onPcm(bytes.subarray(0, aligned));
     } catch { fail(); }
@@ -66,7 +68,7 @@ export function openMobileAsrStream({ request, createAsr, assertCurrent, signal,
     Promise.resolve().then(() => asr.finish(round)).catch(fail);
   }
   const recording = {
-    async start(_error, options) { onPcm = options.onPcm; },
+    async start(_error, options) { onPcm = options.onPcm; onLevel = options.onLevel; },
     amplitude: () => amplitude,
     async dispose() { detach(); },
   };

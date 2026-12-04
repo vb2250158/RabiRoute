@@ -19,6 +19,17 @@ async function fixture(overrides={}){
   let owner=await createVoiceAssistantOwner(args);
   return {requests,modelPrompts,modelRequests,args,get owner(){return owner},async restart(){await owner.dispose();owner=await createVoiceAssistantOwner(args)},async close(){await owner.dispose();await rm(stateRoot,{recursive:true,force:true})}};
 }
+test('the configured catalog exposes the saved model and provider definitions',async()=>{
+  const f=await fixture();
+  try {
+    const row=await f.owner.saveModelService({kind:'llm',provider:'compatible',name:'Fixture',model:'fixture-chat',endpoint:'https://fixture.test/chat/completions'},()=>{});
+    const catalog=await f.owner.modelServices('configured');
+    assert.equal(catalog.view,'configured');
+    assert.ok(catalog.services.some(item=>item.id===row.id));
+    assert.ok(catalog.providers.llm.some(provider=>provider.id==='compatible'));
+    assert.ok(catalog.services.every(item=>item.credentialMode!=='subscription'));
+  } finally { await f.close(); }
+});
 test('registered API text uses the saved model and its exact credential, independently of assistant selection',async()=>{
   const fixtureKey=randomUUID(),requests=[];
   const f=await fixture({createModel:options=>createChatModel({...options,fetcher:async(endpoint,init)=>{

@@ -109,6 +109,7 @@ const json = { mediaType: "application/json", schema: { type: "object" } };
 const directoryResponse = {
   type: "object", required: ["code", "data"], properties: { code: { const: 0 }, data: {
     type: "object", required: ["targets", "sourceErrors"], properties: {
+      localComputerId: { anyOf: [identity, { type: "null" }] },
       targets: { type: "array", items: {
         type: "object", required: ["name", "online", "capabilities", "target"], properties: {
           name: { type: "string" }, platform: { type: "string" }, online: { type: "boolean" }, capabilities: { type: "array", items: { type: "string" } },
@@ -234,10 +235,12 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
       hasAuthenticatedConnectionRequest(input.request);
       const targets: Record<string, unknown>[] = [];
       const sourceErrors: unknown[] = [];
+      let localComputerId: string | null = null;
       if (computers.status === "fulfilled") {
         sourceErrors.push(...computers.value.sourceErrors);
         for (const row of computers.value.computers) {
           if (typeof row.instanceId !== "string" || !row.instanceId) continue;
+          if (row.local === true) localComputerId ??= row.instanceId;
           targets.push({ name: row.name || row.hostname || row.instanceId, ...(typeof row.platform === "string" ? { platform: row.platform } : {}),
             online: row.status === "online", capabilities: row.capabilities ?? [],
             target: { kind: "computer", instanceId: row.instanceId, ...(row.ownerDeviceId ? { ownerDeviceId: row.ownerDeviceId } : {}) } });
@@ -253,7 +256,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
         targets.push(...displays.value.targets);
         sourceErrors.push(...displays.value.sourceErrors);
       } else if (displays.status === "rejected") sourceErrors.push({ source: "android-display", message: "Unable to read Android display bridges." });
-      return success({ targets, sourceErrors });
+      return success({ targets, sourceErrors, localComputerId });
     }
   }, {
     contract: {

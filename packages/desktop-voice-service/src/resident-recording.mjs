@@ -70,7 +70,7 @@ export function createResidentRecording(open, cursor, { onLevel = () => {} } = {
     return audio;
   };
   return {
-    async start(onError, { onPcm } = {}) {
+    async start(onError, { onPcm, onLevel: onCaptureLevel } = {}) {
       if (starting) throw Error('ASSISTANT_CAPTURE_ALREADY_STARTED');
       abort.signal.throwIfAborted();
       starting = openRecording(open, abort.signal, cursor);
@@ -105,12 +105,14 @@ export function createResidentRecording(open, cursor, { onLevel = () => {} } = {
           observedPeak = Math.max(observedPeak, lastLevel);
           onLevel(lastLevel);
           if (onPcm) {
+            onCaptureLevel?.(lastLevel);
             onPcm(bytes);
             continue;
           }
-          // The first replay may arrive faster than the VAD timer can mark it.
+          // Keep the first replay while the recording start acknowledgment is pending.
           chunks.push(bytes);
           buffered += bytes.length;
+          onCaptureLevel?.(lastLevel);
           if (speaking && buffered > maxBytes) throw Error('ASSISTANT_CAPTURE_AUDIO_LIMIT');
           const limit = first ? maxBytes : preRollBytes;
           if (!speaking && buffered > limit) {

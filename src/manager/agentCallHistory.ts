@@ -46,8 +46,70 @@ export type CallObservation = {
 
 export type CallHistoryQuery = { limit?: number; cursor?: string; source?: string; status?: string; sessionId?: string; query?: string; from?: string; to?: string; deviceControl?: "1"; grouped?: "1"; groupKey?: string; match?: "any" | "all"; controller?: string; targetKey?: string; action?: string };
 // Device-control summaries start with the recorded action, including in older databases.
-const actionColumn = "substr(summary, 1, instr(summary || ' · ', ' · ') - 1)";
-const controllerColumn = "COALESCE('device:' || controller_device_id || '/', '') || CASE WHEN NULLIF(session_id,'') IS NOT NULL AND NULLIF(agent_type,'') IS NOT NULL THEN 'session:' || agent_type || ':' || session_id WHEN NULLIF(agent_type,'') IS NOT NULL THEN 'agent:' || agent_type ELSE 'source:' || source END";
+const actionExpression = (summary: string) => `substr(${summary}, 1, instr(${summary} || ' · ', ' · ') - 1)`;
+const controllerExpression = (prefix = "") => {
+  const [device, session, agent, source] = ["controller_device_id", "session_id", "agent_type", "source"].map(column => prefix + column);
+  return `COALESCE('device:' || ${device} || '/', '') || CASE WHEN NULLIF(${session},'') IS NOT NULL AND NULLIF(${agent},'') IS NOT NULL
+    THEN 'session:' || ${agent} || ':' || ${session} WHEN NULLIF(${agent},'') IS NOT NULL THEN 'agent:' || ${agent} ELSE 'source:' || ${source} END`;
+};
+const actionColumn = actionExpression("summary");
+const controllerColumn = controllerExpression();
+// SQLite can use a partial index only when its predicate is known at query preparation.
+const deviceOperationList = deviceControlOperations.map(id => "'" + id.replaceAll("'", "''") + "'").join(", ");
+const deviceOperationFilter = `operation_id IN (${deviceOperationList})`;
+const deviceSequenceIndex = "calls_device_sequence";
+const createDeviceSequenceIndex = `CREATE INDEX ${deviceSequenceIndex} ON calls(sequence DESC) WHERE ${deviceOperationFilter}`;
+const facetTable = "device_call_facets";
+
+function deviceFacetEntries(prefix = "") {
+  return {
+    controller: `json_array(${controllerExpression(prefix)}, ${prefix}controller_device_id, ${prefix}agent_type, ${prefix}session_id, ${prefix}agent_name, ${prefix}source)`,
+    action: `CASE WHEN ${prefix}summary != '' THEN ${actionExpression(prefix + "summary")} END`,
+  };
+}
+
+function ensureDeviceHistoryIndex(db: DatabaseSync) {
+  const index = db.prepare("SELECT sql FROM sqlite_schema WHERE type = 'index' AND name = ?").get(deviceSequenceIndex);
+  if (index?.sql === createDeviceSequenceIndex) return;
+  const current = deviceFacetEntries();
+  const old = deviceFacetEntries("OLD."), next = deviceFacetEntries("NEW.");
+  const isDevice = (row: string) => `${row}.operation_id IN (${deviceOperationList})`;
+  const add = (kind: string, value: string) => `INSERT INTO ${facetTable}(kind, value, count)
+    SELECT '${kind}', ${value}, 1 WHERE ${isDevice("NEW")} AND (${value}) IS NOT NULL
+    ON CONFLICT(kind, value) DO UPDATE SET count = count + 1;`;
+  const remove = (kind: string, value: string) => `UPDATE ${facetTable} SET count = count - 1
+    WHERE kind = '${kind}' AND value = (${value}) AND ${isDevice("OLD")};
+    DELETE FROM ${facetTable} WHERE kind = '${kind}' AND value = (${value}) AND count = 0;`;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const kind of ["controller", "action"] as const) {
+      for (const event of ["insert", "update", "delete"]) db.exec(`DROP TRIGGER IF EXISTS calls_device_${kind}_${event}`);
+    }
+    db.exec(`DROP INDEX IF EXISTS ${deviceSequenceIndex};
+      DROP TABLE IF EXISTS ${facetTable};
+      CREATE TABLE ${facetTable} (kind TEXT NOT NULL, value TEXT NOT NULL, count INTEGER NOT NULL,
+        PRIMARY KEY(kind, value)) WITHOUT ROWID;`);
+    for (const kind of ["controller", "action"] as const) {
+      db.exec(`INSERT INTO ${facetTable}(kind, value, count)
+        SELECT '${kind}', ${current[kind]}, COUNT(*) FROM calls WHERE ${deviceOperationFilter}
+          AND (${current[kind]}) IS NOT NULL GROUP BY 2;
+        CREATE TRIGGER calls_device_${kind}_insert AFTER INSERT ON calls
+          WHEN ${isDevice("NEW")} BEGIN ${add(kind, next[kind])} END;
+        CREATE TRIGGER calls_device_${kind}_delete AFTER DELETE ON calls
+          WHEN ${isDevice("OLD")} BEGIN ${remove(kind, old[kind])} END;
+        CREATE TRIGGER calls_device_${kind}_update AFTER UPDATE ON calls
+          WHEN ((${isDevice("OLD")}) IS TRUE OR (${isDevice("NEW")}) IS TRUE)
+            AND (((${isDevice("OLD")}) IS TRUE) IS NOT ((${isDevice("NEW")}) IS TRUE)
+              OR (${old[kind]}) IS NOT (${next[kind]}))
+          BEGIN ${remove(kind, old[kind])} ${add(kind, next[kind])} END;`);
+    }
+    db.exec(createDeviceSequenceIndex);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+}
 
 function boundedText(value: unknown, limit = 500): string {
   return typeof value === "string" ? value.slice(0, limit) : "";
@@ -123,6 +185,8 @@ export class AgentCallHistory {
       if (!columns.some(column => column.name === "execution_key")) database.exec("ALTER TABLE calls ADD COLUMN execution_key TEXT");
       if (!columns.some(column => column.name === "execution_intent")) database.exec("ALTER TABLE calls ADD COLUMN execution_intent TEXT");
       database.exec("CREATE INDEX IF NOT EXISTS calls_execution ON calls(execution_key, sequence) WHERE execution_key IS NOT NULL");
+      try { ensureDeviceHistoryIndex(database); }
+      catch (error) { database.close(); throw error; }
       const spanColumns = database.prepare("PRAGMA table_info(spans)").all() as { pk: number }[];
       if (spanColumns.filter(column => column.pk > 0).length === 2) database.exec(`BEGIN IMMEDIATE;
         ALTER TABLE spans RENAME TO previous_spans;
@@ -295,7 +359,6 @@ export class AgentCallHistory {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw Object.assign(new Error("limit must be between 1 and 200."), { statusCode: 400 });
     const filters = { source: query.source || "", status: query.status || "", sessionId: query.sessionId || "", query: query.query || "", from: query.from || "", to: query.to || "" };
     const deviceControl = query.deviceControl === "1";
-    const deviceOperationFilter = `operation_id IN (${Array(deviceControlOperations.length).fill("?").join(", ")})`;
     const grouped = deviceControl && query.grouped === "1";
     const scope = createHash("sha256").update(JSON.stringify(deviceControl
       ? { ...filters, deviceControl, match: query.match, controller: query.controller, targetKey: query.targetKey, action: query.action, grouped: query.grouped, groupKey: query.groupKey } : filters)).digest("hex");
@@ -318,10 +381,9 @@ export class AgentCallHistory {
     const columns = "COALESCE(operation_id,'') || ' ' || COALESCE(pathname,'') || ' ' || COALESCE(tool_name,'') || ' ' || call_id";
     if (deviceControl) {
       where.push(deviceOperationFilter);
-      values.push(...deviceControlOperations);
       if (query.groupKey) {
-        where.push("COALESCE(execution_key, call_id) = ?");
-        values.push(query.groupKey);
+        where.push("(execution_key = ? OR (execution_key IS NULL AND call_id = ?))");
+        values.push(query.groupKey, query.groupKey);
       }
       if (query.action) {
         where.push(`${actionColumn} = ?`);
@@ -348,10 +410,21 @@ export class AgentCallHistory {
       values.push(filters.query);
     }
     const db = this.database!;
-    const rows = (grouped
-      ? db.prepare(`SELECT MAX(sequence) AS sequence, COALESCE(execution_key, call_id) AS group_key FROM calls
-          WHERE ${where.join(" AND ")} GROUP BY group_key HAVING MAX(sequence) < ? ORDER BY sequence DESC LIMIT ?`).all(...values, before, limit + 1)
-      : db.prepare(`SELECT * FROM calls WHERE ${where.join(" AND ")} ORDER BY sequence DESC LIMIT ?`).all(...values, limit + 1)) as any[];
+    const conditions = where.join(" AND ");
+    const actionExists = !deviceControl || !query.action || db.prepare(
+      `SELECT 1 FROM ${facetTable} WHERE kind = 'action' AND value = ?`
+    ).get(query.action);
+    // Compare against newer matching calls across the whole snapshot, including earlier pages.
+    const newerGroupMember = (identity: string) => `SELECT 1 FROM calls AS newer
+      WHERE ${identity} AND newer.sequence > calls.sequence AND ${conditions}`;
+    const groupKey = "COALESCE(calls.execution_key, calls.call_id)";
+    const rows = (!actionExists ? [] : grouped
+      ? db.prepare(`SELECT sequence, ${groupKey} AS group_key FROM calls INDEXED BY ${deviceSequenceIndex}
+          WHERE ${conditions} AND sequence < ?
+          AND NOT EXISTS (${newerGroupMember(`newer.execution_key = ${groupKey}`)})
+          AND NOT EXISTS (${newerGroupMember(`newer.call_id = ${groupKey} AND newer.execution_key IS NULL`)})
+          ORDER BY sequence DESC LIMIT ?`).all(...values, before, ...values, ...values, limit + 1)
+      : db.prepare(`SELECT * FROM calls WHERE ${conditions} ORDER BY sequence DESC LIMIT ?`).all(...values, limit + 1)) as any[];
     const more = rows.length > limit;
     const mapRow = (row: any) => ({ callId: row.call_id, startedAt: row.started_at, updatedAt: row.updated_at,
       source: row.source, agentType: row.agent_type, sessionId: row.session_id, toolName: row.tool_name, operationId: row.operation_id,
@@ -372,13 +445,17 @@ export class AgentCallHistory {
         actionTypes: [...new Set(members.map(member => (member.summary || "").split(" · ")[0]).filter(Boolean))],
         targetKeys: [...new Set(members.map(member => member.target_key).filter(Boolean))] };
     });
-    const controllers = deviceControl && !query.cursor ? (this.database!.prepare(
-      `SELECT ${controllerColumn} AS key, controller_device_id AS deviceId, agent_type AS agentType,
-        session_id AS sessionId, MIN(agent_name) AS agentName, MIN(source) AS source FROM calls WHERE ${deviceOperationFilter} AND sequence <= ? GROUP BY key ORDER BY key`
-    ).all(...deviceControlOperations, watermark) as { key: string; deviceId: string | null; agentType: string | null; sessionId: string | null; agentName: string | null; source: string }[]) : undefined;
-    const actions = deviceControl && !query.cursor ? (this.database!.prepare(
-      `SELECT DISTINCT ${actionColumn} AS action FROM calls WHERE ${deviceOperationFilter} AND sequence <= ? AND summary != '' ORDER BY action`
-    ).all(...deviceControlOperations, watermark) as { action: string }[]).map(row => row.action) : undefined;
+    const controllers = deviceControl && !query.cursor ? (db.prepare(
+      `WITH options AS (SELECT json_extract(value, '$[0]') AS key, json_extract(value, '$[1]') AS deviceId,
+        json_extract(value, '$[2]') AS agentType, json_extract(value, '$[3]') AS sessionId,
+        json_extract(value, '$[4]') AS agentName, json_extract(value, '$[5]') AS source
+        FROM ${facetTable} WHERE kind = 'controller')
+        SELECT key, deviceId, agentType, sessionId, MIN(agentName) AS agentName, MIN(source) AS source
+        FROM options GROUP BY key ORDER BY key`
+    ).all() as { key: string; deviceId: string | null; agentType: string | null; sessionId: string | null; agentName: string | null; source: string }[]) : undefined;
+    const actions = deviceControl && !query.cursor ? (db.prepare(
+      `SELECT value AS action FROM ${facetTable} WHERE kind = 'action' ORDER BY value`
+    ).all() as { action: string }[]).map(row => row.action) : undefined;
     return { items, nextCursor: more ? Buffer.from(JSON.stringify({ scope, watermark, before: rows[limit - 1].sequence })).toString("base64url") : null,
       controllers, actions, recording: { ...this.configuration(), pending: this.pending, dropped: this.droppedObservations, conflicts: this.observationConflicts, lastError: this.lastError ?? null }, revision: this.revision };
   }

@@ -134,10 +134,13 @@ test("cache expiry starts at completion and permanently saved or protected clips
     await fs.writeFile(path.join(folder, "unrelated.txt"), "keep");
     await storage.write({ recordingId, finishedAt, state: "completed", files: [], permanent: index === 1 });
   }
-  assert.equal((await storage.inventory([], true)).cacheBytes, 20);
+  const beforeDeadline = await storage.inventory([], true, 0, true);
+  assert.equal(beforeDeadline.cacheBytes, 20);
+  assert.equal(beforeDeadline.nextCleanupAt, finishedAt + 86_400_000);
   now++;
-  const result = await storage.inventory([ids[2]], true);
+  const result = await storage.inventory([ids[2]], true, 0, true);
   assert.equal(result.cacheBytes, 10);
+  assert.equal(result.nextCleanupAt, undefined);
   assert.equal(result.permanentBytes, 10);
   assert.equal((await storage.read(ids[0])).state, "expired");
   assert.equal(await fs.readFile(path.join(root, ids[0], "unrelated.txt"), "utf8"), "keep");

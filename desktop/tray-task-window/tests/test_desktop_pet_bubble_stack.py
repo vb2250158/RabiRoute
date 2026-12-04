@@ -4,7 +4,8 @@ import unittest
 import hashlib
 import io
 import json
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QAbstractAnimation, Qt
@@ -12,7 +13,8 @@ from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 from rabiroute_tray.desktop_pet_window import DesktopPetWindow
 from rabiroute_tray.desktop_pet_work import DesktopPetWork
-from rabiroute_tray.desktop_pet_client import DesktopPetClient
+from rabiroute_tray.desktop_pet_client import DesktopPetClient, DesktopPetWorkBindingMissing
+from rabiroute_tray.desktop_pet_controller import DesktopPetController
 from rabiroute_tray.desktop_pet_assistant import speech_bubble_segment, AssistantPresentation
 
 
@@ -108,6 +110,62 @@ class BubbleStackTest(unittest.TestCase):
             with self.assertRaises(LookupError):
                 client.open_work_session(key)
             send.assert_not_called()
+
+    def test_legacy_binding_uses_the_provider_in_the_work_key(self):
+        client = DesktopPetClient("http://localhost", "sample")
+        session = {"sessionId": "opaque-id", "roleId": "sample"}
+        for provider in ("dsh", "codex"):
+            with self.subTest(provider=provider):
+                key = hashlib.sha256(json.dumps([provider, "opaque-id"], separators=(",", ":")).encode()).hexdigest()
+                with patch.object(client, "_get", return_value=json.dumps({"data": {"sessions": [session]}}).encode()), patch(
+                        "rabiroute_tray.desktop_pet_client.urlopen", return_value=io.BytesIO(b'{"code":0}')) as send:
+                    client.open_work_session(key)
+                    request = json.loads(send.call_args.args[0].data)
+                    self.assertEqual((request["agentAdapter"], request["threadId"]), (provider, "opaque-id"))
+
+    def test_missing_binding_exposes_settings_but_open_failure_offers_retry(self):
+        window = Mock()
+        controller = SimpleNamespace(_closed=False, _opening_work_session=False, _click_through=False,
+                                     window=window, _client=Mock())
+        def run_task(work, finish):
+            try:
+                work()
+            except Exception as error:
+                finish(None, error)
+
+        with patch("rabiroute_tray.desktop_pet_controller.start_qt_task", side_effect=run_task):
+            controller._client.open_work_session.side_effect = DesktopPetWorkBindingMissing()
+            DesktopPetController._open_work_session(controller, "key")
+            self.assertTrue(window.show_bubble.call_args.kwargs["open_work_settings"])
+            self.assertFalse(controller._opening_work_session)
+
+            controller._client.open_work_session.side_effect = TimeoutError()
+            with self.assertLogs("rabiroute_tray.desktop_pet_controller", level="WARNING"):
+                DesktopPetController._open_work_session(controller, "key")
+            self.assertNotIn("open_work_settings", window.show_bubble.call_args.kwargs)
+
+    def test_notice_config_link_is_cleared_when_the_bubble_is_reused(self):
+        window = DesktopPetWindow()
+        opened = []
+        window.work_settings_requested.connect(lambda: opened.append(True))
+        window.show()
+        try:
+            window.show_bubble("打开消息连接器", open_work_settings=True)
+            QTest.mouseClick(window._bubble, Qt.MouseButton.LeftButton)
+            self.assertEqual(opened, [True])
+            window.show_speech_bubble("语音回复", playing=True, key="speech")
+            QTest.mouseClick(window._bubble, Qt.MouseButton.LeftButton)
+            self.assertEqual(opened, [True])
+        finally:
+            window.close()
+
+    def test_configuration_link_opens_the_current_personas_connectors(self):
+        controller = SimpleNamespace(_closed=False, _click_through=False, persona_id="sample role",
+                                     _client=SimpleNamespace(manager_url="http://localhost:3801"))
+        with patch("rabiroute_tray.desktop_pet_controller.QDesktopServices.openUrl", return_value=True) as open_url:
+            DesktopPetController._open_work_settings(controller)
+            self.assertEqual(open_url.call_args.args[0].toEncoded().data().decode(),
+                             "http://localhost:3801/#/roles/sample%20role/config?tab=messages")
 
     def test_task_result_temporarily_uses_the_only_slot_and_restores_dialogue(self):
         window = DesktopPetWindow()

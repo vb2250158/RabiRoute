@@ -113,17 +113,25 @@ export class ScreenRecording {
   constructor({ root, listWindows, captureWindow, authorize, present = async () => ({ visible: true }), changed = () => {}, policy = () => DEFAULT_COMPUTER_SETTINGS.recording, executable = defaultRecorderExecutable(), openCapture = capture, now = Date.now }) {
     Object.assign(this, { root, listWindows, captureWindow, authorize, present, changed, executable, openCapture, now });
     this.storage = new RecordingStorage(root, policy, now);
-    if (root && process.platform === "win32") {
-      this.cleanup = setInterval(() => {
-        void this.serialize(() => {
-          const active = [...this.jobs.values()].find(job => !isTerminal(job));
-          return this.storage.inventory([active?.id, active?.sourceRecordingId], true);
-        }).catch(() => {});
-      }, 300_000);
-      this.cleanup.unref();
-    }
     this.jobs = new Map();
     this.operations = Promise.resolve();
+    this.scheduleCleanup(300_000);
+  }
+
+  scheduleCleanup(delayMs = 0) {
+    if (this.closed || !this.root || process.platform !== "win32") return;
+    clearTimeout(this.cleanup);
+    const cleanup = this.cleanup = setTimeout(() => {
+      void this.serialize(async () => {
+        if (this.closed || this.cleanup !== cleanup) return;
+        const active = [...this.jobs.values()].find(job => !isTerminal(job));
+        const { nextCleanupAt, cleanupPending } = await this.storage.inventory([active?.id, active?.sourceRecordingId], true, 0, true);
+        const retryAt = cleanupPending ? this.now() + 300_000 : Infinity;
+        const deadline = Math.min(nextCleanupAt ?? Infinity, retryAt);
+        if (this.cleanup === cleanup && Number.isFinite(deadline)) this.scheduleCleanup(deadline - this.now());
+      }).catch(() => { if (this.cleanup === cleanup) this.scheduleCleanup(300_000); });
+    }, Math.max(1, Math.min(delayMs, 2_147_483_647)));
+    this.cleanup.unref();
   }
 
   get activeCount() {
@@ -208,6 +216,7 @@ export class ScreenRecording {
         const permanent = { ...saved, permanent: true, ...(saved.finishedAt ? { expiresAt: null } : {}) };
         await this.storage.write(permanent);
         if (job) job.permanent = true;
+        this.scheduleCleanup();
         return permanent;
       }
       if (input.action === "recording.clip") return this.clip(input, id, guard);
@@ -291,7 +300,10 @@ export class ScreenRecording {
     return { ...state, state: "failed", error: "The recording owner restarted before completion. The old schedule was not restarted." };
   }
 
-  save(job) { return this.storage.write(this.view(job)); }
+  async save(job) {
+    await this.storage.write(this.view(job));
+    if (isTerminal(job)) this.scheduleCleanup();
+  }
 
   async register(job, guard) {
     await this.save(job);
@@ -454,7 +466,7 @@ export class ScreenRecording {
 
   close() {
     this.closed = true;
-    clearInterval(this.cleanup);
+    clearTimeout(this.cleanup);
     clearTimeout(this.automatic?.stopTimer);
     this.automatic = undefined;
     return this.serialize(async () => {

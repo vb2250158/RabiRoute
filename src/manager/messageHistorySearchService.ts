@@ -17,22 +17,28 @@ type RoleIndex = { dirty: boolean; flight?: Promise<void>; error?: string; retry
 const roles = new Map<string, RoleIndex>();
 let unsubscribe: (() => void) | undefined;
 let reconciliation: NodeJS.Timeout | undefined;
+let reconciliationFlight: Promise<void> | undefined;
 const VISIBILITY_WINDOW_MS = 1_500;
 const QUERY_QUEUE_MS = 500;
 const SOURCE_CHANGE_RETRY_MS = 25;
 
 function refresh(directory: string, state: RoleIndex): void {
+  if (state.stopped) return;
   state.dirty = true;
   if (state.flight) return;
   clearTimeout(state.retry); state.retry = undefined;
   state.flight = (async () => {
     // Coalesce writes while a build is running. Each pass reuses unchanged files.
-    for (let attempt = 0; attempt < 8 && state.dirty; attempt++) {
+    for (let attempt = 0; attempt < 8 && state.dirty && !state.stopped; attempt++) {
       state.dirty = false;
       const began = performance.now();
       state.builds = (state.builds ?? 0) + 1;
       try {
-        const result = await managerMessageIndexWorkerPool.run<MessageHistoryIndexRefreshResult>({ type: "message_history_index", roleDir: directory, indexPath: state.indexPath });
+        const result = await managerMessageIndexWorkerPool.run<MessageHistoryIndexRefreshResult>(
+          { type: "message_history_index", roleDir: directory, indexPath: state.indexPath },
+          // The worker captures its source after admission, including writes made while queued.
+          { onStarted: () => { state.dirty = false; } }
+        );
         state.error = undefined;
         state.retryMs = undefined;
         state.records = result.records; state.filesRead = result.filesRead;
@@ -69,6 +75,21 @@ function refresh(directory: string, state: RoleIndex): void {
   });
 }
 
+function reconcileRoles(): void {
+  if (reconciliationFlight || !unsubscribe) return;
+  const subscription = unsubscribe;
+  const candidates = Array.from(roles, ([directory, state]) => ({ directory, state, progress: state.progress }));
+  reconciliationFlight = (async () => {
+    for (const { directory, state, progress } of candidates) {
+      if (unsubscribe !== subscription) return;
+      if (state.flight || state.retry || state.progress !== progress) continue;
+      // Leave queue space for real source changes and searches that need an index now.
+      refresh(directory, state);
+      await state.flight;
+    }
+  })().finally(() => { reconciliationFlight = undefined; });
+}
+
 /** Publication wakes waiting requests; a bounded fallback also observes external writers. */
 function waitForIndexProgress(state: RoleIndex, observed: number, deadlineAt: number, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
@@ -103,9 +124,7 @@ export async function queryMessageHistory(directory: string, query: RecentMessag
       if (state) refresh(key, state);
     });
     // event-driven-allow: bounded message-source integrity reconciliation
-    reconciliation = setInterval(() => {
-      for (const [directory, state] of roles) if (!state.flight && !state.retry) refresh(directory, state);
-    }, 60_000);
+    reconciliation = setInterval(reconcileRoles, 60_000);
     reconciliation.unref();
   }
   const key = path.resolve(directory);

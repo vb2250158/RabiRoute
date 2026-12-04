@@ -244,7 +244,10 @@ export class ComputerService {
     if (input.action === "screen.wait") return this.control.waitForScreen(input, context);
     return this.native.request(input.action, { ...input, action: undefined });
   }
-  reconcileSettings(context = {}) { return this.control.reconcile({ getDefinition:this.getDefinition, getSettings: this.getSettings, ...context }); }
+  reconcileSettings(context = {}) {
+    this.recording.scheduleCleanup();
+    return this.control.reconcile({ getDefinition:this.getDefinition, getSettings: this.getSettings, ...context });
+  }
   stop() {
     if (this.stopOwner) return this.stopOwner;
     this.stopped = true;

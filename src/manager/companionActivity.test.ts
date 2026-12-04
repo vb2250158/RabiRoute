@@ -140,21 +140,47 @@ test("opt-in summary survives restart without raw frame persistence", async t =>
   assert.equal((await fs.readFile(path.join(root, "companion", "sessions", `${last!.id}.json`), "utf8")).includes(jpeg), false);
 });
 
-test("each review loads fresh persona context and missing context never dispatches generic guidance", async t => {
+test("persona setup repeats until acknowledged, then the same mode sends only the current observation", async t => {
   let persona = "specific persona version one";
-  const f = fixture(t, { context: async () => persona });
+  let contextReads = 0;
+  const f = fixture(t, { presets: catalog, context: async () => { contextReads++; return persona; } });
   const session = (await f.service.start("one", start)).session!;
   f.observe();
   await f.service.review("one", session.id, session.revision, "");
   assert.match(f.delivered[0], /specific persona version one/);
+  assert.match(f.delivered[0], /memory\/recent/);
   persona = "specific persona version two";
-  await f.service.review("one", session.id, session.revision, "");
+  const retry = (await f.service.review("one", session.id, session.revision, "")).session!;
   assert.match(f.delivered[1], /specific persona version two/);
+  await f.service.reply("one", { sessionId: session.id, revision: retry.revision, reviewId: retry.review!.id, text: "" });
+
+  const next = (await f.service.review("one", session.id, session.revision, "")).session!;
+  assert.equal(contextReads, 2);
+  assert.doesNotMatch(f.delivered[2], /specific persona|memory\/recent|\[陪伴方式\]/);
+  assert.match(f.delivered[2], /Episode 1/);
+  assert.match(f.delivered[2], /POST \/api\/roles\/one\/companion\/reply/);
+  assert.ok(f.delivered[2].includes(next.review!.id));
+  assert.ok(f.delivered[2].length < f.delivered[1].length);
+
+  const changed = (await f.service.command("one", { sessionId: session.id, revision: session.revision, action: "set-mode", presetId: "work" })).session!;
+  f.observe();
   persona = "";
-  const failed = await f.service.review("one", session.id, session.revision, "");
+  const failed = await f.service.review("one", session.id, changed.revision, "");
   assert.equal(failed.session!.review!.status, "failed");
   assert.match(failed.session!.review!.error!, /角色上下文为空/);
-  assert.equal(f.delivered.length, 2);
+  assert.equal(f.delivered.length, 3);
+
+  persona = "work persona context";
+  await f.service.review("one", session.id, changed.revision, "");
+  assert.match(f.delivered[3], /work persona context/);
+  assert.match(f.delivered[3], /text 留空/);
+  assert.doesNotMatch(f.delivered[3], /memory\/recent/);
+
+  await f.command("stop");
+  const fresh = (await f.service.start("one", { ...start, requestId: "request-fresh" })).session!;
+  f.observe();
+  await f.service.review("one", fresh.id, fresh.revision, "");
+  assert.match(f.delivered[4], /memory\/recent/);
 });
 
 test("a mode switch or stop during persona loading cannot deliver the previous review", async t => {
@@ -289,23 +315,71 @@ test("explicit watch, play and work modes retain their configured scene when obs
   }
 });
 
-test("work mode observes at a lower rate and automatic replies stay silent while explicit help may speak", async t => {
+test("work mode keeps observations local and delivers explicit requests for help", async t => {
   const f = fixture(t, { presets: catalog }); const s = (await f.service.start("one", { ...start, presetId: "work", autoReview: true })).session!;
-  f.observe(); await new Promise(resolve => setImmediate(resolve));
-  const first = f.service.snapshot("one").session!.review!.id;
-  await f.service.reply("one", { sessionId: s.id, revision: s.revision, reviewId: first, text: "unsolicited comment", activityKind: "work" });
-  assert.deepEqual(f.spoken, []); assert.deepEqual(f.service.snapshot("one").session!.notes, []);
+  assert.equal(f.observe().session!.activityKind, "work");
   const changed = Buffer.from([0xff, 0xd8, 0x01, 0xff, 0xd9]).toString("base64");
-  f.advance(59_000); f.observe(2, changed); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.delivered.length, 1);
-  f.advance(1000); f.observe(3, changed); await new Promise(resolve => setImmediate(resolve));
-  assert.equal(f.delivered.length, 2);
-  const automatic = f.service.snapshot("one").session!.review!.id;
-  await f.service.reply("one", { sessionId: s.id, revision: s.revision, reviewId: automatic, text: "", activityKind: "work" });
+  f.advance(60_000); f.observe(2, changed); await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(f.delivered, []);
+  assert.equal(f.service.snapshot("one").session!.review, null);
   await f.service.review("one", s.id, s.revision, "请解释当前错误");
   const manual = f.service.snapshot("one").session!;
+  assert.equal(f.delivered.length, 1);
   await f.service.reply("one", { sessionId: s.id, revision: manual.revision, reviewId: manual.review!.id, text: "这里缺少一个参数。", activityKind: "work" });
   assert.deepEqual(f.spoken, ["这里缺少一个参数。"]);
+});
+
+test("adaptive mode skips routine work frames and backs off after consecutive quiet watch replies", async t => {
+  const f = fixture(t, { presets: catalog, sceneRules: readCompanionSceneRules({ rules: [{ kind: "work", processPattern: "editor" }] }) });
+  const s = (await f.service.start("one", { ...start, autoReview: true })).session!;
+  const observe = (sequence: number, title: string, processName: string, subtitle?: string) => {
+    const current = f.service.snapshot("one").session!;
+    return f.service.observe("one", s.id, current.revision, { sequence, capturedAt: 1_000_000 + elapsed,
+      source: "window", jpeg, subtitle, window: { id: processName, title, processName } });
+  };
+  let elapsed = 0;
+  const advance = (ms: number) => { elapsed += ms; f.advance(ms); };
+  observe(1, "Editor", "editor.exe");
+  advance(120_000); observe(2, "Editor", "editor.exe");
+  assert.deepEqual(f.delivered, []);
+  observe(3, "Episode 2", "player.exe"); await new Promise(resolve => setImmediate(resolve));
+  const quiet = async () => {
+    const current = f.service.snapshot("one").session!;
+    await f.service.reply("one", { sessionId: s.id, revision: current.revision, reviewId: current.review!.id, text: "", activityKind: "watch" });
+  };
+  await quiet();
+  advance(91_000); observe(1, "Episode 2", "player.exe"); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.delivered.length, 2);
+  await quiet();
+  advance(100_000); observe(2, "Episode 2", "player.exe"); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.delivered.length, 2);
+  observe(3, "Episode 2", "player.exe", "A new line of dialogue."); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.delivered.length, 3);
+});
+
+test("an accepted question survives a window switch and a reply after the original media lease", async t => {
+  const reactions: { revision: number; text: string }[] = [];
+  const f = fixture(t, { presets: catalog, reaction: event => reactions.push(event),
+    sceneRules: readCompanionSceneRules({ rules: [{ kind: "work", processPattern: "editor" }] }) });
+  const s = (await f.service.start("one", { ...start, autoReview: false, voice: false })).session!;
+  f.observe();
+  const asked = (await f.service.review("one", s.id, s.revision, "What did I just see?")).session!;
+  const reviewId = asked.review!.id;
+  const moved = f.service.observe("one", s.id, asked.revision, { sequence: 1, capturedAt: 1_000_000, source: "window",
+    jpeg, window: { id: "456:78", title: "Editor", processName: "editor.exe" } }).session!;
+  assert.ok(moved.revision > asked.revision);
+  assert.equal(moved.review?.id, reviewId);
+  assert.ok(f.service.frameFor("one", reviewId).length);
+
+  f.advance(181_000);
+  assert.throws(() => f.service.frameFor("one", reviewId), /expired/);
+  const response = { sessionId: s.id, revision: asked.revision, reviewId, text: "The video opened.", activityKind: "watch" as const };
+  const result = (await f.service.reply("one", response)).session!;
+  assert.equal(result.review!.outcome, "commented");
+  assert.equal(result.activityKind, "work");
+  assert.deepEqual(reactions.map(({ revision, text }) => ({ revision, text })), [{ revision: moved.revision, text: response.text }]);
+  await f.service.reply("one", response);
+  assert.equal(reactions.length, 1);
 });
 
 test("mode changes preserve a user pause and validate optional catalog policy fields", async t => {

@@ -45,30 +45,24 @@ class CompanionMenuTest(unittest.TestCase):
             controller._context_menu.close()
             controller.close()
 
-    def test_local_start_receipt_starts_companion_voice_once(self):
-        controller = DesktopPetController("http://127.0.0.1:1", "one", lambda _: None,
-            initial_binding=DesktopPetBinding(),
-            event_stream=DesktopPetEventStream("http://127.0.0.1:1"))
+    def test_pet_menu_starts_companion_without_starting_the_voice_assistant(self):
+        with patch.object(DesktopPetCompanion, "reconnect"):
+            controller = DesktopPetController("http://127.0.0.1:1", "one", lambda _: None,
+                initial_binding=DesktopPetBinding(),
+                event_stream=DesktopPetEventStream("http://127.0.0.1:1"))
         active = {"id": "activity", "revision": 1, "version": 1, "status": "active", "observationOwner": "desktop"}
         companion = controller._companion
         try:
             with patch("rabiroute_tray.desktop_pet_controller.start_qt_task") as start_voice, patch(
                 "rabiroute_tray.desktop_pet_companion.start_qt_task", side_effect=lambda work, done: done(None, work())
             ):
-                controller._companion_changed({"roleId": "one", "session": active})
-                with patch.object(companion, "_request", return_value={"session": active}):
-                    companion.reconnect()
-                    companion.select_mode("adaptive")
+                with patch.object(companion, "_request", side_effect=[{"session": None}, {"session": active}]) as api:
+                    companion.toggle()
+                self.assertEqual(api.call_args.args[0], "start")
+                self.assertEqual(controller._companion_session["id"], "activity")
+                self.assertTrue(companion._enabled())
+                self.assertTrue(companion._timer.isActive())
                 start_voice.assert_not_called()
-                with patch.object(companion, "_request", side_effect=[{"session": None}, {"session": active}]):
-                    companion.toggle()
-                companion.started_from_menu.emit(active)
-                self.assertEqual(start_voice.call_count, 1)
-                self.assertEqual(start_voice.call_args.args[0], controller._client.start_voice_assistant)
-                new_session = dict(active, id="next")
-                with patch.object(companion, "_request", side_effect=[{"session": None}, {"session": new_session}]):
-                    companion.toggle()
-                self.assertEqual(start_voice.call_count, 2)
         finally:
             controller.close()
 

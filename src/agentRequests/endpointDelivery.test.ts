@@ -1169,7 +1169,9 @@ test("legacy prepared replies can prove their frozen payload without a semantic 
   delete legacy.requestHash;
   const boundary = legacy.prompt.indexOf("\n\n## 消息内容\n");
   assert.ok(boundary >= 0);
-  const oldHeader = legacy.prompt.slice(0, boundary).split("\n").slice(1).map((line: string) => line.replace(/^- /, ""));
+  const oldHeader = legacy.prompt.slice(0, boundary)
+    .replace(/^- 会话：(.+) \| (.+)$/m, "- 会话：$1\n- 会话 ID：$2")
+    .split("\n").slice(1).map(line => line.replace(/^- /, ""));
   legacy.prompt = ["[消息源]", ...oldHeader].join("\n") + "\n\n[消息内容]\n" + legacy.prompt.slice(boundary + "\n\n## 消息内容\n".length);
   const footerAt = legacy.prompt.lastIndexOf("[回传参数]\n");
   const parameters = JSON.parse(legacy.prompt.slice(footerAt + "[回传参数]\n".length));

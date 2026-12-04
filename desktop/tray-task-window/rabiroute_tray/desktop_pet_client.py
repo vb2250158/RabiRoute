@@ -351,6 +351,10 @@ def parse_desktop_pet_catalog(payload: object, persona_id: str) -> tuple[Desktop
     return tuple(packs)
 
 
+class DesktopPetWorkBindingMissing(LookupError):
+    """The Manager has no current local binding matching the work bubble."""
+
+
 class DesktopPetClient:
     """Thin HTTP adapter. Manager remains the only owner of persona pack files."""
 
@@ -414,13 +418,17 @@ class DesktopPetClient:
     def open_work_session(self, open_key: str) -> None:
         payload = json.loads(self._get("/api/codex-hook/sessions").decode("utf-8"))
         for binding in payload["data"]["sessions"]:
-            provider = binding.get("agentType") or "codex"
             session_id = binding.get("sessionId")
             if (binding.get("roleId") != self.persona_id or binding.get("sourceInstance")
-                    or provider not in ("codex", "dsh") or not isinstance(session_id, str)):
+                    or not isinstance(session_id, str) or not session_id):
                 continue
-            identity = json.dumps([provider, session_id], ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-            if hashlib.sha256(identity).hexdigest() != open_key:
+            stored_provider = binding.get("agentType")
+            # Older local bindings omit the provider. The cue hashes the original provider and exact session ID.
+            providers = (stored_provider,) if stored_provider else ("codex", "dsh")
+            provider = next((kind for kind in providers if kind in ("codex", "dsh")
+                             and hashlib.sha256(json.dumps([kind, session_id], ensure_ascii=False,
+                                                           separators=(",", ":")).encode("utf-8")).hexdigest() == open_key), None)
+            if provider is None:
                 continue
             target = dict(action="open", agentAdapter=provider, agentTargetId=f"local:{provider}", threadId=session_id)
             if binding.get("cwd"):
@@ -431,23 +439,7 @@ class DesktopPetClient:
                 if json.load(response).get("code") != 0:
                     raise ValueError("Manager could not open the work session.")
             return
-        raise LookupError("The original work session is no longer bound to this persona.")
-
-    def start_voice_assistant(self) -> None:
-        body = json.dumps({"action": "start-for-persona", "personaId": self.persona_id}).encode("utf-8")
-        request = Request(f"{self.manager_url}/api/voice-assistant/command", method="POST", data=body,
-                          headers={"content-type": "application/json"})
-        try:
-            with urlopen(request, timeout=get_timeout_seconds("desktop.pet.companionVoiceStart", 30)) as response:
-                payload = json.loads(response.read().decode("utf-8"))
-        except HTTPError as error:
-            if error.code == 409:
-                rejection = json.loads(error.read(4096).decode("utf-8"))
-                raise RuntimeError(rejection.get("message")) from error
-            raise
-        voice = payload.get("data", {}).get("voice", {})
-        if payload.get("code") != 0 or voice.get("phase") != "running" or voice.get("capture") != "listening":
-            raise RuntimeError("Manager did not confirm that the voice assistant is listening.")
+        raise DesktopPetWorkBindingMissing("The original work session is no longer bound to this persona.")
 
     def load_animation(
         self,

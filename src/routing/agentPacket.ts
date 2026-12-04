@@ -1223,7 +1223,7 @@ function buildAgentMessage(
       ...memoryConsolidationResultMutationLines({ endpoint: `/api/roles/${roleId}/memory/consolidation-runs/${pending.run.id}/result`, runId: pending.run.id }),
       ...pending.memories.map(item => `- ${item.id}：${item.title}\n${item.content}`)
     ]));
-  } else if (roleId && roleDir && !remote) {
+  } else if (!companion && roleId && roleDir && !remote) {
     contexts.push(turnMemoryReview(roleId));
   }
   const sendRequest = values.sendRequestJson ? JSON.parse(String(values.sendRequestJson)) : null;

@@ -432,8 +432,7 @@ function standaloneWorkspacePolicyPrompt(
   if (!messageSource) return [
     RABI_MESSAGE_SOURCE_HEADER,
     `- 处理端：${RABI_MESSAGE_UNKNOWN}`,
-    `- 会话：${RABI_MESSAGE_UNKNOWN}`,
-    `- 会话 ID：${RABI_MESSAGE_UNKNOWN}`,
+    `- 会话：${RABI_MESSAGE_UNKNOWN} | ${RABI_MESSAGE_UNKNOWN}`,
     ...(deliveryId ? [`- 投递 ID：${deliveryId}`] : []),
     `- 投递时间：${new Date().toLocaleString("zh-CN", { hour12: false })}`,
     "", RABI_MESSAGE_CONTENT_HEADER,

@@ -1,5 +1,6 @@
 import { nativeHttpTestFetch } from "./nativeHttpTestClient.js";
 import assert from "node:assert/strict";
+import { EventEmitter, once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -17,9 +18,13 @@ import { LanAgentAuthority } from "./lanAgentAuthority.js";
 import { evaluateLanAgentRequest } from "./lanAgentRequestAccess.js";
 import { captureTrustedLanAgentSource, getTrustedLanAgentSource } from "./lanAgentBodyAuthority.js";
 import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
+import { LocalAgentSessionTitles, type AgentSessionTitleChange } from "./localAgentSessionTitles.js";
 
 /** The target is controlled; ingress, factory, control owner and durable ledger are real. */
-async function connectionFixture(t: test.TestContext) {
+async function connectionFixture(t: test.TestContext, titles?: {
+  read: AgentEndpointDeliveryContext["readLocal"];
+  onChanged: (change: AgentSessionTitleChange) => void;
+}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "connected-source-ledger-"));
   const statePath = path.join(directory, "requests.json");
   const authority = new LanAgentAuthority({ statePath: path.join(directory, "authority.json") });
@@ -31,9 +36,13 @@ async function connectionFixture(t: test.TestContext) {
   const target: AgentRequestEndpoint = { kind: "service", managerInstanceId: "manager", agentId: "target-owner",
     provider: "astrbot", sessionId: "target-task", authorizationIncarnation: "target-account" };
   const party = { endpoint: target, agentAdapter: "astrbot" as const, threadId: target.sessionId, agentType: "agent" };
+  let localTitles: LocalAgentSessionTitles | undefined;
   const factory = () => createAgentEndpointDelivery({
     store, registry: { localInstanceId: "manager" } as AgentEndpointDeliveryContext["registry"], authority,
     config: {} as AgentEndpointDeliveryContext["config"], receiptDirectory: path.join(directory, "receipts"),
+    sessionTitles: localTitles = titles && new LocalAgentSessionTitles({ file: path.join(directory, "titles.json"), foregroundMs: 30,
+      refreshIntervalMs: 0, onChanged: titles.onChanged }),
+    readLocalSource: titles?.read,
     readLocal: async (provider, id) => {
       assert.equal(provider, "codex");
       if (id !== "origin-task") throw new Error("No source task metadata");
@@ -55,6 +64,7 @@ async function connectionFixture(t: test.TestContext) {
     }
   } as AgentEndpointDeliveryContext);
   let currentFactory = factory();
+  await localTitles?.ready();
   const ctx: AgentThreadControlRoutesContext = {
     get agentRequests() { return store; }, getTrustedRemoteSource: getTrustedLanAgentSource,
     messageProcessingBoard: { submitOutcome: () => { throw new Error("No handoff"); }, recordHandoffReturned: () => { throw new Error("No handoff"); } },
@@ -79,7 +89,7 @@ async function connectionFixture(t: test.TestContext) {
   const base = "http://127.0.0.1:" + (server.address() as { port: number }).port;
   t.after(async () => {
     server.closeAllConnections(); await registration.dispose();
-    await new Promise<void>(resolve => server.close(() => resolve())); await store.close();
+    await new Promise<void>(resolve => server.close(() => resolve())); await currentFactory.stopSessionTitles(); await store.close();
     assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));
     fs.rmSync(directory, { recursive: true, force: true });
   });
@@ -91,7 +101,10 @@ async function connectionFixture(t: test.TestContext) {
     return { status: response.status, body: await response.json() as any };
   };
   return { a, b, call, get store() { return store; }, sends: () => sends,
-    restart: async () => { await store.close(); store = new AgentRequestStore(statePath); await store.ready(); currentFactory = factory(); } };
+    restart: async () => {
+      await currentFactory.stopSessionTitles(); await store.close(); store = new AgentRequestStore(statePath);
+      await store.ready(); currentFactory = factory(); await localTitles?.ready();
+    } };
 }
 
 for (const sourceMetadata of [false, true]) {
@@ -139,7 +152,7 @@ test("local source-free requests persist the actual Manager connection without a
   const id = result.body.delivery.deliveryId, row = (await f.store.readEndpointDelivery(id))!;
   assert.deepEqual(agentDeliverySourceForParty(row.preparation.source), { kind: "connection", managerInstanceId: "manager", transport: "local", id: "manager" });
   assert.equal(row.preparation.source.threadId, ""); assert.equal(row.preparation.source.agentAdapter, undefined);
-  assert.match(row.prompt, /- 类型：Agent｜处理端：未知\n- 会话：未知\n- 会话 ID：未知\n/);
+  assert.match(row.prompt, /- 类型：Agent｜处理端：未知\n- 会话：未知 \| 未知\n/);
   await f.restart(); assert.equal((await f.call(undefined, body)).body.delivery.deliveryId, id); assert.equal(f.sends(), 1);
 });
 
@@ -153,27 +166,28 @@ test("local callers get the ordinary Agent header from their connection's sessio
     assert.equal(response.status, 200, JSON.stringify(response.body));
     return (await f.store.readEndpointDelivery(response.body.delivery.deliveryId))!;
   };
+  const idOnly = await send({ ...body, deliveryId: "only-source-id", sourceAgentType: "agent" }, {});
   const automatic = await send(body);
   const explicit = await send({ ...body, deliveryId: "explicit-source", messageSource: {
     type: "agent", agentAdapter: "codex", sessionName: "Origin task title", sessionId: "origin-task", workspace: "C:/Origin"
   }});
   const header = (prompt: string) => prompt.split("\n- 投递时间：")[0];
   assert.equal(header(automatic.prompt), header(explicit.prompt));
-  assert.match(automatic.prompt, /- 类型：Agent｜处理端：codex\n- 会话：Origin task title\n- 会话 ID：origin-task\n- 工作目录：C:\/Origin\n/);
+  assert.match(automatic.prompt, /- 类型：Agent｜处理端：codex\n- 会话：Origin task title \| origin-task\n- 工作目录：C:\/Origin\n/);
   assert.equal(automatic.source.kind, "connection");
   assert.equal(automatic.preparation.source.endpoint, undefined);
-  const idOnly = await send({ ...body, deliveryId: "only-source-id", sourceAgentType: "agent" }, {});
   assert.equal(header(idOnly.prompt), header(explicit.prompt));
   const implicitTitle = await send({ ...body, deliveryId: "auto-title", messageSource: {
     type: "agent", agentAdapter: "codex", sessionName: "", sessionId: "origin-task"
   }});
-  assert.equal(header(implicitTitle.prompt), header(explicit.prompt));
+  assert.match(implicitTitle.prompt, /- 会话：Origin task title \| origin-task\n/);
+  assert.equal(implicitTitle.preparation.source.workspace, undefined);
 
   const unavailable = await send({ ...body, sourceThreadId: undefined, deliveryId: "missing-title" }, { ...headers, "x-rabiroute-session-id": "unavailable-task" });
-  assert.match(unavailable.prompt, /- 类型：Agent｜处理端：codex\n- 会话：未知\n- 会话 ID：unavailable-task\n/);
+  assert.match(unavailable.prompt, /- 类型：Agent｜处理端：codex\n- 会话：未知 \| unavailable-task\n/);
 
   const original = await send({ ...body, deliveryId: "original-connection" }, { "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "different-task" });
-  assert.match(original.prompt, /- 会话 ID：未知\n/);
+  assert.match(original.prompt, /- 会话：未知 \| 未知\n/);
   await f.restart();
   const retry = await send({ ...body, deliveryId: "original-connection" });
   assert.equal(retry.deliveryId, original.deliveryId);
@@ -181,6 +195,54 @@ test("local callers get the ordinary Agent header from their connection's sessio
   const lookup = await f.call(undefined, undefined, "/api/agent/deliveries/caller/auto-source", headers);
   assert.equal(lookup.body.data.deliveryId, automatic.deliveryId);
   assert.equal(f.sends(), 6);
+});
+
+test("local source title timeout uses the persisted title and a late rename affects only new deliveries", async t => {
+  const changes: AgentSessionTitleChange[] = [];
+  const titleEvents = new EventEmitter();
+  const reads: Array<{ signal?: AbortSignal; complete: (title: string) => void }> = [];
+  const f = await connectionFixture(t, {
+    read: async (_provider, id, options) => new Promise(resolve => reads.push({ signal: options.requestSignal,
+      complete: title => resolve({ id, title, cwd: "C:/Origin" }) })),
+    onChanged: change => { changes.push(change); titleEvents.emit("changed"); },
+  });
+  const headers = { "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "origin-task" };
+  const send = async (deliveryId: string, sourceHeaders: Record<string, string> = headers) => {
+    const response = await f.call(undefined, { action: "send", agentAdapter: "astrbot", threadId: "target-task",
+      sourceThreadId: "origin-task", prompt: "Agent coordination", deliveryId }, "", sourceHeaders);
+    assert.equal(response.status, 200, JSON.stringify(response.body));
+    return (await f.store.readEndpointDelivery(response.body.delivery.deliveryId))!;
+  };
+
+  const cold = await send("cold-title");
+  assert.match(cold.prompt, /- 会话：未知 \| origin-task\n/);
+  assert.equal(reads[0]?.signal?.aborted, false);
+  const discovered = once(titleEvents, "changed", { signal: AbortSignal.timeout(3_000) });
+  reads[0]!.complete("Original title");
+  await discovered;
+  await f.restart();
+  assert.deepEqual(changes, [{ provider: "codex", sessionId: "origin-task", title: "Original title" }]);
+
+  const warm = await send("warm-title");
+  assert.match(warm.prompt, /- 会话：Original title \| origin-task\n/);
+  assert.equal(reads[1]?.signal?.aborted, false);
+  const bodyOnly = await send("body-only-title", {});
+  assert.match(bodyOnly.prompt, /- 会话：未知 \| 未知\n/);
+  assert.equal(reads.length, 2);
+  const renamed = once(titleEvents, "changed", { signal: AbortSignal.timeout(3_000) });
+  reads[1]!.complete("Renamed title");
+  await renamed;
+  await f.restart();
+  assert.deepEqual(changes.map(change => change.title), ["Original title", "Renamed title"]);
+
+  const updated = await send("updated-title");
+  assert.match(updated.prompt, /- 会话：Renamed title \| origin-task\n/);
+  reads[2]!.complete("Renamed title");
+  const replay = await send("warm-title");
+  assert.equal(replay.promptHash, warm.promptHash);
+  assert.match(replay.prompt, /- 会话：Original title \| origin-task\n/);
+  for (const read of reads) read.complete("Renamed title");
+  assert.equal(changes.length, 2);
 });
 
 test("a sessionless required request records a delegate response in its original durable Manager record", async t => {

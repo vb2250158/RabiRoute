@@ -70,6 +70,8 @@ Configure the original client's deliveryPolicy:
 
 These control capacity, exponential backoff and queue scheduling. By default, up to four different targets progress concurrently, with acceptance order preserved within each target. A slow target does not occupy every target's slot. With ordering=none, maxPerTarget may allow concurrent work for one target; maxConcurrency is capped at 64. Capacity rejection precedes acceptance; accepted messages are not evicted, cancelled and delivered records do not consume pending capacity, and pending messages have no default expiry. Scheduling reads the queue, not host session scans or port scans. Explicit disablement, payload conflicts and identity changes retain visible reasons; re-pairing must not bypass them.
 
+The node checks for runnable records on startup, enqueue, completion and acknowledgment. Pending retries schedule one wakeup at the next eligible deadline. An idle queue does not query SQLite periodically. The existing `pollMs` setting controls the retry delay after a SQLite read failure.
+
 ## Same IDs and acceptance evidence
 
 The same intentId and content returns its original record; changed content or target conflicts. Manager derives a formal deliveryId from authenticated source identity and freezes content, target and execution options. Pre-send verification failures stay prepared; only explicit recovery continues the original ID and frozen snapshot.

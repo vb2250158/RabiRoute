@@ -67,6 +67,27 @@ async function manager(t: TestContext, read: () => RabiLinkRelayGlobalConfig, re
   });
 }
 
+test("the device directory identifies the local computer from its single computer read", async t => {
+  const operation = createLanAgentComputerOperations({ registry: {} as LanAgentRegistry, isManagementRequestAuthorized: () => false })[0]!;
+  let reads = 0;
+  const computer: DeviceComputerPort = {
+    operation,
+    async list() {
+      reads++;
+      return { computers: [{ instanceId: "remote", ownerDeviceId: "peer" }, { instanceId: "local-instance", local: true }], sourceErrors: [] };
+    },
+    async invoke() { throw new Error("The directory must remain read-only."); }
+  };
+  const relay = await server(t, (_request, response) => send(response, { code: 0, ok: true, peers: [] }));
+  const base = await manager(t, () => config(relay), undefined, undefined, computer);
+  const response = await fetch(base + "/api/device-control/targets");
+  assert.equal(response.status, 200);
+  const { data } = await response.json();
+  assert.equal(data.localComputerId, "local-instance");
+  assert.equal(data.targets.length, 2);
+  assert.equal(reads, 1);
+});
+
 test("a peer ADB upload retains its original offset, package and receipt across HTTP requests", async t => {
   const physical = process.env.RABI_TEST_ADB_BRIDGE ? JSON.parse(process.env.RABI_TEST_ADB_BRIDGE) : undefined;
   const apk = physical ? fs.readFileSync(process.env.RABI_TEST_ADB_APK!) : Buffer.from("apk fixture");

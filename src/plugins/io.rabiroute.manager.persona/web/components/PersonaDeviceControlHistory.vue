@@ -283,18 +283,26 @@ async function loadDirectory() {
   const controller = new AbortController();
   directoryRead = controller;
   try {
-    const data = await read<{ targets: DirectoryEntry[] }>('/api/device-control/targets', controller.signal);
-    if (!controller.signal.aborted) directory.value = data.targets;
+    const data = await read<{ targets: DirectoryEntry[]; localComputerId?: string | null }>('/api/device-control/targets', controller.signal);
+    if (controller.signal.aborted) return;
+    directory.value = data.targets;
+    if (data.localComputerId !== undefined) setLocalController(data.localComputerId ?? '');
+    else if (!localControllerId.value) await readLegacyLocalController(controller.signal);
   } catch {
     // Keep the last device names and keep history usable when the directory is unavailable.
+    if (!controller.signal.aborted && !localControllerId.value) await readLegacyLocalController(controller.signal);
   }
 }
 
-async function loadLocalController() {
+function setLocalController(id: string) {
+  localControllerId.value = id;
+  for (const call of result.value?.items ?? []) void loadSessionTitle(call);
+}
+
+async function readLegacyLocalController(signal: AbortSignal) {
   try {
-    const data = await read<{ computers: { local?: boolean; instanceId: string }[] }>('/api/computers', titleRequest.signal);
-    localControllerId.value = data.computers.find(item => item.local)?.instanceId || '';
-    for (const call of result.value?.items ?? []) void loadSessionTitle(call);
+    const data = await read<{ computers: { local?: boolean; instanceId: string }[] }>('/api/computers', signal);
+    if (!signal.aborted) setLocalController(data.computers.find(item => item.local)?.instanceId || '');
   } catch { /* Older hosts can still display recorded names. */ }
 }
 function refresh() {
@@ -667,7 +675,7 @@ watch([controllerFilter, targetFilter, actionFilter], () => {
   void load();
 }, { immediate: true });
 watch(() => props.version, refresh);
-onMounted(() => { void loadLocalController(); void loadDirectory(); window.addEventListener(pageRefreshEvent, refresh); });
+onMounted(() => { void loadDirectory(); window.addEventListener(pageRefreshEvent, refresh); });
 onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRefreshEvent, refresh); directoryRead?.abort(); listRequest?.abort(); clearPreviews(); previewObserver?.disconnect(); closeDetail(); });
 </script>
 

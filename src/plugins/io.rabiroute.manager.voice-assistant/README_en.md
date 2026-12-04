@@ -8,6 +8,8 @@ The unique Rabi PC plugin adds **语音助手** at `/voice-assistant`. It owns i
 
 Configure models under **Model services**. WorkBuddy CLI and Codex CLI each have one entry under **Language models**, with detection results and the models in their details. Voice Assistant and Workbench use that catalog and save their model choices independently. Multiple API connections can use the same endpoint with separate credentials, encrypted on the host. The WorkBuddy connection test reports an unavailable CLI component, a required sign-in, or a rejected chat authorization separately. For authorization problems, check the account in WorkBuddy on the computer running Model Services, then test the connection again.
 
+Local Model Services displays saved API models and configuration controls first. The Language models tab adds subscription models as discovery completes. Saved models remain available to browse and edit during discovery.
+
 Voice Assistant settings select saved services. For live recognition and playback, select a connected device and its model in the same searchable panel, or select an API service from the catalog. Background transcription continues to use a device model. Speaker recognition, image and video tabs can also save API connections for consumers that support the configured protocol.
 
 Connection settings, encrypted credentials and onboarding are shared between personas. Encrypted conversation history and model context are isolated by persona and survive refresh/restart. Switching back restores the original history. The selected public persona document is applied in full; native voice settings remain with their original speech owner. Automation and Hook configuration are not silently converted into system instructions.

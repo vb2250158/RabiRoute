@@ -46,7 +46,13 @@ export async function openDesktopDevice({ electronExecutable, runtimeEntry = def
   const receive = message => {
     if (message.event === 'ready') { clearTimeout(readiness); resolveReady(); return; }
     if (message.event === 'record.level') {
-      const record = records.get(message.id); if (record && Number.isFinite(message.value)) { record.level = Math.max(0,Math.min(1,message.value)); notify({event:'capture.level',level:record.level}); } return;
+      const record = records.get(message.id);
+      if (record && Number.isFinite(message.value)) {
+        record.level = Math.max(0, Math.min(1, message.value));
+        notify({ event: 'capture.level', level: record.level });
+        try { record.onLevel?.(record.level); } catch (error) { recordError(record, error); }
+      }
+      return;
     }
     if (message.event === 'record.error') { recordError(records.get(message.id), Error('DEVICE_CAPTURE_INTERRUPTED')); return; }
     if (message.event === 'record.pcm') {
@@ -91,7 +97,10 @@ export async function openDesktopDevice({ electronExecutable, runtimeEntry = def
           const message = JSON.parse(line);
           if (!authenticated) {
             if (socket || message.auth !== nonce) { connection.destroy(); return; }
-            authenticated = true; socket = connection; clearTimeout(authTimer); continue;
+            authenticated = true; socket = connection; clearTimeout(authTimer);
+            // The authenticated pipe reports all subsequent disconnects.
+            clearInterval(watcher);
+            continue;
           }
           if (!closed) receive(message);
         } catch { connection.destroy(); if (authenticated) fail(Error('DEVICE_PROTOCOL_INVALID')); return; }
@@ -126,6 +135,7 @@ export async function openDesktopDevice({ electronExecutable, runtimeEntry = def
       cwd: dirname(resolve(runtimeEntry)), env: deviceEnvironment() });
     signal?.addEventListener('abort', abort, { once: true });
     readiness = setTimeout(() => fail(Error('DEVICE_START_TIMEOUT')), startTimeoutMs);
+    // Before authentication there is no pipe disconnect to report a native launch failure.
     watcher = setInterval(() => { try { if (!closed && child.exitCode() !== undefined) fail(Error('DEVICE_PROCESS_EXITED')); } catch { fail(Error('DEVICE_PROCESS_STATUS_FAILED')); } }, 100);
     await ready;
     return {
@@ -137,9 +147,10 @@ export async function openDesktopDevice({ electronExecutable, runtimeEntry = def
         const id = randomUUID(), record = { level: 0, onError: null }; records.set(id, record);
         let disposed;
         return {
-          async start(onError, { onPcm } = {}) {
+          async start(onError, { onPcm, onLevel } = {}) {
             record.onError = onError;
             record.onPcm = onPcm;
+            record.onLevel = onLevel;
             await captureRelease;
             if (disposed) throw Error('DEVICE_CAPTURE_CANCELLED');
             await request('record.start', { id, inputDeviceId, maxDurationMs, streaming: typeof onPcm === 'function' });

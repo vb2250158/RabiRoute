@@ -13,8 +13,7 @@ function markdownSource(lines: string[]): string[] {
 
 test("incomplete agent display fields use unknown without weakening normalization", () => {
   const source = { type: "agent" as const, agentAdapter: "codex" as const, sessionName: "", sessionId: "" };
-  assert.ok(rabiMessageSourceLines(source).includes("- 会话：未知"));
-  assert.ok(rabiMessageSourceLines(source).includes("- 会话 ID：未知"));
+  assert.ok(rabiMessageSourceLines(source).includes("- 会话：未知 | 未知"));
   assert.throws(() => normalizeRabiMessageSource(source), /Missing messageSource/);
 });
 
@@ -65,8 +64,13 @@ test("Agent source renders the actual Agent endpoint and complete session identi
 
   assert.match(message, /^## 消息源\n- 类型：Agent｜处理端：dsh/);
   assert.match(message, /角色：计划秘书 Agent/);
-  assert.match(message, /会话：发布计划秘书\n- 会话 ID：session-00000000-0000-4000-8000-000000000001/);
+  assert.match(message, /会话：发布计划秘书 \| session-00000000-0000-4000-8000-000000000001\n/);
   assert.match(message, /工作目录：C:\/Data\/Project\n- 投递时间：2026\/9\/7 12:34:56\n\n## 消息内容\n同步计划结果$/);
+});
+
+test("an ID supplied as the session name is displayed only once", () => {
+  const source = { type: "agent_hook" as const, agentAdapter: "codex" as const, sessionName: "session-1", sessionId: "session-1" };
+  assert.ok(rabiMessageSourceLines(source).includes("- 会话：未知 | session-1"));
 });
 
 test("plan source renders plan identity and its originating Agent session", () => {
@@ -90,8 +94,7 @@ test("plan source renders plan identity and its originating Agent session", () =
     "计划 ID：plan-source-contract",
     "处理端：codex",
     "角色：计划执行 Agent",
-    "会话：消息源统一任务",
-    "会话 ID：019f0000-0000-7000-8000-000000000010",
+    "会话：消息源统一任务 | 019f0000-0000-7000-8000-000000000010",
     "工作目录：C:/Data/RabiRoute",
     "消息包发送时间：2026/9/7 12:34:56"
   ]));
@@ -110,7 +113,7 @@ test("GrokBot delivery headers preserve source identities and content", () => {
     const message = renderRabiDelivery({ messageSource: source, messageContent: "Keep grokBot in user content.", sentAt: "2026/9/7 12:34:56" });
     assert.match(message, /(?:处理端|消息端)：GrokBot\n/);
     assert.doesNotMatch(message, /(?:处理端|消息端)：grokBot/);
-    assert.match(message, /会话 ID：grokBot:example-session/);
+    assert.match(message, source.type === "message_adapter" ? /会话 ID：grokBot:example-session/ : /会话：Example Bot \| grokBot:example-session/);
     assert.match(message, /## 消息内容\nKeep grokBot in user content\.$/);
     assert.deepEqual(normalizeRabiMessageSource(source), normalizeRabiMessageSource(before));
     assert.deepEqual(source, before);
@@ -150,7 +153,7 @@ test("connection-only delivery uses the Agent header and preserves legacy render
 
   for (const locale of [undefined, "zh-CN", "en", "ja"] as const) {
     assert.equal(renderRabiDelivery(envelope, locale), [
-      "## 消息源", "- 类型：Agent｜处理端：未知", "- 会话：未知", "- 会话 ID：未知",
+      "## 消息源", "- 类型：Agent｜处理端：未知", "- 会话：未知 | 未知",
       "- 投递时间：2026/9/7 12:34:56", "", "## 消息内容", envelope.messageContent
     ].join("\n"));
   }

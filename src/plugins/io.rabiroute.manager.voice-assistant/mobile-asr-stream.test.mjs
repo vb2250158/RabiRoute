@@ -8,7 +8,7 @@ import { createVoiceAssistantOperations } from './src/operations.mjs';
 function fixture({ start, endSamples, speechActivity = false } = {}) {
   const request = new PassThrough();
   const signal = new AbortController();
-  const pcm = [];
+  const pcm = [], levels = [];
   let stopped = 0;
   const stream = openMobileAsrStream({ request, signal: signal.signal, assertCurrent() {},
     observationOf: value => ({ emotion: value.emotion }),
@@ -18,7 +18,7 @@ function fixture({ start, endSamples, speechActivity = false } = {}) {
         createRound: handlers => handlers,
         async start(round) {
           await start?.();
-          await recording.start(round.onError, { onPcm: bytes => {
+          await recording.start(round.onError, { onLevel: level => levels.push(level), onPcm: bytes => {
             pcm.push(bytes);
             if (speechActivity) round.onSpeechStart();
             round.onInterim({ text: '今天天气' });
@@ -36,7 +36,7 @@ function fixture({ start, endSamples, speechActivity = false } = {}) {
       };
     },
   });
-  return { request, stream, signal, pcm, stopped: () => stopped };
+  return { request, stream, signal, pcm, levels, stopped: () => stopped };
 }
 
 test('mobile PCM streams partial results before EOF and filters provider metadata', async () => {
@@ -49,6 +49,7 @@ test('mobile PCM streams partial results before EOF and filters provider metadat
   const tail = [];
   for await (const chunk of frames) tail.push(...chunk.toString().trim().split('\n').map(JSON.parse));
   assert.deepEqual(Buffer.concat(run.pcm), Buffer.from([0, 1, 2, 3]));
+  assert.deepEqual(run.levels, [256 / 32768, 770 / 32768]);
   assert.deepEqual(tail.at(-1), { type: 'final', text: '今天天气怎么样？', observation: { emotion: 'neutral' } });
   assert.equal(run.stopped(), 1);
 });

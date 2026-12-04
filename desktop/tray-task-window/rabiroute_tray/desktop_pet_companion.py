@@ -72,7 +72,6 @@ def foreground_observation(sequence: int) -> dict | None:
 
 class DesktopPetCompanion(QObject):
     changed = Signal(object)
-    started_from_menu = Signal(object)
     failed = Signal(str)
 
     def __init__(self, manager_url: str, persona_id: str, parent: QObject) -> None:
@@ -132,10 +131,9 @@ class DesktopPetCompanion(QObject):
             self._recorder.suppressed = playing
 
     def _start_from_menu(self, preset_id: str) -> dict:
-        result = self._request("start", {
+        return self._request("start", {
             "requestId": str(uuid.uuid4()), "presetId": preset_id, "title": "",
             "autoReview": True, "voice": True, "observationOwner": "desktop"})
-        return {**result, "_startedFromMenu": True}
 
     def toggle(self) -> None:
         if self.control_busy or self.closed:
@@ -257,8 +255,6 @@ class DesktopPetCompanion(QObject):
                 self._pause_pending = False
                 self.pause()
                 return
-            if result.get("_startedFromMenu") and session.get("status") == "active" and self._enabled():
-                self.started_from_menu.emit(session)
             if self._reconnect_requested and not self.control_busy:
                 self._reconnect_requested = False
                 self.reconnect()

@@ -2142,13 +2142,19 @@ type AsyncPlanFileCacheResult = {
   entry?: PlanFileCacheEntry;
   missing?: boolean;
   retry?: boolean;
+  hookText?: HookPlanFileText;
 };
 
-async function readChangedPlanFile(filePath: string, retryOnTransient = true): Promise<AsyncPlanFileCacheResult> {
+type HookPlanFileText = Pick<PlanFileCacheEntry, "size" | "mtimeMs" | "ctimeMs" | "ino"> & { text: string };
+type HookPlanFileRead = { previous?: HookPlanFileText };
+
+async function readChangedPlanFile(filePath: string, retryOnTransient = true, hookRead?: HookPlanFileRead): Promise<AsyncPlanFileCacheResult> {
   try {
     const stat = await fs.promises.stat(filePath);
-    const text = await fs.promises.readFile(filePath, "utf8");
-    const after = await fs.promises.stat(filePath);
+    const previous = hookRead?.previous;
+    const cached = previous && samePlanFileMetadata(previous, stat) ? previous : undefined;
+    const text = cached?.text ?? await fs.promises.readFile(filePath, "utf8");
+    const after = cached ? stat : await fs.promises.stat(filePath);
     if (stat.size !== after.size || stat.mtimeMs !== after.mtimeMs || stat.ctimeMs !== after.ctimeMs || stat.ino !== after.ino) {
       return { filePath, retry: true };
     }
@@ -2158,7 +2164,7 @@ async function readChangedPlanFile(filePath: string, retryOnTransient = true): P
     } catch {
       if (retryOnTransient) {
         await new Promise((resolve) => setTimeout(resolve, 25));
-        return readChangedPlanFile(filePath, false);
+        return readChangedPlanFile(filePath, false, hookRead);
       }
     }
     let diagnostic: PlanCatalogDiagnostic | undefined;
@@ -2173,16 +2179,18 @@ async function readChangedPlanFile(filePath: string, retryOnTransient = true): P
           ...(typeof raw.id === "string" ? { planId: raw.id } : {}), message: error instanceof Error ? error.message : String(error) };
       }
     }
+    const metadata = { size: after.size, mtimeMs: after.mtimeMs, ctimeMs: after.ctimeMs, ino: after.ino };
+    const plan = raw && !diagnostic ? normalizePlan(raw) : null;
+    const historyCommitted = raw?.historyCommitment !== undefined;
     return {
       filePath,
       entry: {
-        size: after.size,
-        mtimeMs: after.mtimeMs,
-        ctimeMs:after.ctimeMs, ino:after.ino,
-        plan: raw && !diagnostic ? normalizePlan(raw) : null,
-        historyCommitted: raw?.historyCommitment !== undefined,
+        ...metadata,
+        plan,
+        historyCommitted,
         ...(diagnostic ? { diagnostic } : {})
-      }
+      },
+      ...(hookRead && plan ? { hookText: cached ?? { ...metadata, text } } : {})
     };
   } catch (error) {
     const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
@@ -2229,9 +2237,9 @@ async function allPlanFilesAsync(roleDir: string, signal?: AbortSignal, buckets:
   return storageGroups.flat().sort((left, right) => left.localeCompare(right));
 }
 
-async function readPlanFileForCatalog(filePath: string): Promise<AsyncPlanFileCacheResult> {
+async function readPlanFileForCatalog(filePath: string, hookRead?: HookPlanFileRead): Promise<AsyncPlanFileCacheResult> {
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const result = await readChangedPlanFile(filePath);
+    const result = await readChangedPlanFile(filePath, true, hookRead);
     if (!result.retry) return result;
     await new Promise((resolve) => setTimeout(resolve, 10 * (attempt + 1)));
   }
@@ -4999,19 +5007,42 @@ function archiveRoleHookPlanCatalog(catalog: RoleHookPlanCatalog): RoleHookPlanC
   return { ...catalog, archiveDue: false, plans: catalog.plans.map(plan => byId.get(plan.id) ?? plan) };
 }
 
+const HOOK_PLAN_TEXT_CACHE_ROLE_LIMIT = 2;
+const HOOK_PLAN_TEXT_CACHE_ROLE_FILES = 4096;
+const HOOK_PLAN_TEXT_CACHE_ROLE_BYTES = 4 * 1024 * 1024;
+const hookPlanTextCache = new Map<string, ReadonlyMap<string, HookPlanFileText>>();
+
 async function readFreshHookPlans(roleDir: string): Promise<PlanItem[]> {
-  const files = await allPlanFilesAsync(roleDir, undefined, ["active"]);
+  const roleKey = planListCacheKey(roleDir);
+  const files = await allPlanFilesAsync(roleKey, undefined, ["active"]);
+  const previous = hookPlanTextCache.get(roleKey);
+  const next = new Map<string, HookPlanFileText>();
   const plans: Array<PlanItem | null> = new Array(files.length).fill(null);
+  let bytes = 0;
   let cursor = 0;
   await Promise.all(Array.from({ length: Math.min(4, files.length) }, async () => {
     while (cursor < files.length) {
       const index = cursor++;
-      const result = await readPlanFileForCatalog(files[index]);
+      const file = files[index];
+      const result = await readPlanFileForCatalog(file, { previous: previous?.get(file) });
       if (result.retry) throw new Error("PLAN_CATALOG_REFRESH_UNAVAILABLE");
       plans[index] = result.entry?.plan ?? null;
+      const text = result.hookText;
+      if (text && next.size < HOOK_PLAN_TEXT_CACHE_ROLE_FILES && bytes + text.size <= HOOK_PLAN_TEXT_CACHE_ROLE_BYTES) {
+        next.set(file, text);
+        bytes += text.size;
+      }
     }
   }));
-  return uniquePlans(plans.filter((plan): plan is PlanItem => plan !== null));
+  const catalog = uniquePlans(plans.filter((plan): plan is PlanItem => plan !== null));
+  // Remember only checked, valid text. Parsing and history checks still run for
+  // every reply, preserving legacy defaults and sidecar changes.
+  hookPlanTextCache.delete(roleKey);
+  if (next.size) hookPlanTextCache.set(roleKey, next);
+  if (hookPlanTextCache.size > HOOK_PLAN_TEXT_CACHE_ROLE_LIMIT) {
+    hookPlanTextCache.delete(hookPlanTextCache.keys().next().value!);
+  }
+  return catalog;
 }
 
 /** Memory-only recall projection. Undefined is an explicit cold state. */

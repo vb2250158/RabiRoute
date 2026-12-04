@@ -646,7 +646,7 @@ test("Agent thread create uses a configured workspace and fixed investigation in
     ].join("\n"),
     sandbox: "danger-full-access"
   });
-  assert.match(String(createCall.prompt), /^## 消息源\n- 类型：Agent｜处理端：codex\n- 会话：提交的旧名称\n- 会话 ID：019f0000-0000-7000-8000-000000000001/);
+  assert.match(String(createCall.prompt), /^## 消息源\n- 类型：Agent｜处理端：codex\n- 会话：提交的旧名称 \| 019f0000-0000-7000-8000-000000000001\n/);
   assert.match(String(createCall.prompt), /## 消息内容\n只读调查功能入口。/);
 });
 
@@ -1114,8 +1114,7 @@ test("Agent-to-Agent send shows declared source metadata without owner reads", a
   assert.equal(sent.sandbox, "workspace-write");
   assert.match(sent.prompt, /^## 消息源/);
   assert.match(sent.prompt, /处理端：codex/);
-  assert.match(sent.prompt, /会话：星海建造师 策划 程序 协助处理计划4/);
-  assert.match(sent.prompt, /会话 ID：019f0000-0000-7000-8000-000000000003/);
+  assert.match(sent.prompt, /会话：星海建造师 策划 程序 协助处理计划4 \| 019f0000-0000-7000-8000-000000000003\n/);
   assert.match(sent.prompt, /角色：计划秘书 Agent/);
   assert.doesNotMatch(sent.prompt, /工作目录：/);
   assert.match(sent.prompt, /\[回传参数\]/);

@@ -88,6 +88,7 @@ data/.runtime/performance/performance-YYYY-MM-DD-HH.jsonl
 | --- | --- | --- |
 | `/gateways` 或 `/api/gateways` 变慢 | `manager.gateways.build_*`、`manager.http.json_serialize`、接口累计字节 | 状态构建读取的诊断信息增多，或响应对象过大 |
 | 语音记录、冲突检查偶发排队 | `manager.read_worker.queue_wait.*`、`manager.read_worker.execute.*` | Worker 并发已满、单次目录扫描或解析耗时增长 |
+| 聊天记录搜索等待索引更新 | `manager.read_worker.queue_wait.message_history_index`、`manager.read_worker.execute.message_history_index`、`manager.message_search.total` | 每轮后台校准逐角色提交。真实写入和搜索请求可直接提交索引刷新，暂时失败沿用原重试 |
 | Agent 扫描很慢 | `manager.agent_scan.desktop_ready`、`manager.agent_scan.codex_catalog`、`manager.read_worker.*.agent_scan`、`/api/scan/agents` 响应字节 | Desktop 就绪检查或任务目录服务变慢；任务目录阶段最多等待 8 秒，超时后页面继续加载并显示可重试提示 |
 | 近期记忆读取很慢 | `manager.read_worker.*.role_memory_*` | 记忆目录较大；枚举、Markdown/JSON 解析和 `viewedAt` 写入都在 Worker 中执行 |
 | 消息看板响应过大 | `manager.message_board.summary`、`/api/message-processing/board` 响应字节 | 列表只返回界面所需摘要；完整证据按需求详情接口读取 |

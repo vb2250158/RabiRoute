@@ -7,11 +7,13 @@ import logging
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+from urllib.parse import quote
 
-from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QSlider, QVBoxLayout, QWidget, QWidgetAction
 
-from .desktop_pet_client import DESKTOP_PET_BASE_HEIGHT_PX, DesktopPetBinding, DesktopPetClient, DesktopPetIdleBehavior, DesktopPetModeAnimationSet, DesktopPetPack, LoadedDesktopPetAnimation
+from .desktop_pet_client import DESKTOP_PET_BASE_HEIGHT_PX, DesktopPetBinding, DesktopPetClient, DesktopPetIdleBehavior, DesktopPetModeAnimationSet, DesktopPetPack, DesktopPetWorkBindingMissing, LoadedDesktopPetAnimation
 from .desktop_pet_frames import (
     MOTION_FRAME_STATES, DesktopPetFrames, FrameSource, decode_desktop_pet_frames,
     frame_source, prepare_desktop_pet_frames,
@@ -88,6 +90,7 @@ class DesktopPetController(QObject):
         self.window = DesktopPetWindow(self.persona_name, default_slot)
         self.window.clicked.connect(self._clicked)
         self.window.work_session_requested.connect(self._open_work_session)
+        self.window.work_settings_requested.connect(self._open_work_settings)
         self.window.double_clicked.connect(self._double_clicked)
         self.window.animation_finished.connect(self._animation_finished)
         self.window.animation_looped.connect(self._animation_looped)
@@ -134,7 +137,6 @@ class DesktopPetController(QObject):
         self._companion_failure_notice = CompanionFailureNotice()
         self._companion = DesktopPetCompanion(manager_url, persona_id, self)
         self._companion.changed.connect(self._companion_changed)
-        self._companion.started_from_menu.connect(self._start_companion_voice)
         self._companion.failed.connect(lambda _message: self._show_companion_bubble(self._dialogue.line("fallbacks", "companionFailed")))
         self._events.companion_changed.connect(self._companion_changed)
         self._events.companion_reaction.connect(self._companion_reaction)
@@ -183,7 +185,6 @@ class DesktopPetController(QObject):
         self._binding_task: QtAsyncTask | None = None
         self._settings_task: QtAsyncTask | None = None
         self._pending_settings_patch: dict[str, object] = {}
-        self._companion_voice_session_id = None
         self._hide_on_fullscreen = True
         self._scale = 0.5
         self._display_height_px: float | None = None
@@ -666,10 +667,23 @@ class DesktopPetController(QObject):
 
         def finished(_task, result):
             self._opening_work_session = False
-            if isinstance(result, Exception) and not self._closed:
-                self.window.show_bubble("未能打开原会话，请检查会话是否仍已绑定。")
+            if self._closed:
+                return
+            if isinstance(result, DesktopPetWorkBindingMissing):
+                self.window.show_bubble("找不到原会话的角色绑定。打开消息连接器", open_work_settings=True)
+            elif isinstance(result, Exception):
+                _LOGGER.warning("Desktop pet could not open its work session", exc_info=result)
+                self.window.show_bubble("原会话暂时打不开，请稍后重试。")
 
         start_qt_task(lambda: self._client.open_work_session(key), finished)
+
+    def _open_work_settings(self) -> None:
+        if self._closed or self._click_through:
+            return
+        role_id = quote(self.persona_id, safe="")
+        url = f"{self._client.manager_url.rstrip('/')}/#/roles/{role_id}/config?tab=messages"
+        if not QDesktopServices.openUrl(QUrl(url)):
+            self.window.show_bubble("打开设置失败，请在 RabiRoute 的角色配置里选择「消息连接器」。")
 
     def _work_changed(self, payload: object) -> None:
         if isinstance(payload, dict) and payload.get("roleId") == self.persona_id:
@@ -1020,29 +1034,6 @@ class DesktopPetController(QObject):
         seconds = binding.work_bubble_result_seconds if binding else 10
         if summary and seconds and (not binding or binding.work_bubbles_enabled):
             self.window.show_bubble(summary, duration_ms=seconds * 1000)
-
-    def _start_companion_voice(self, session: dict) -> None:
-        session_id = session.get("id")
-        if (self._closed or not session_id or session_id == self._companion_voice_session_id
-                or self._companion_session.get("id") != session_id or self._companion_session.get("status") != "active"):
-            return
-        self._companion_voice_session_id = session_id
-
-        def completed(_task: QtAsyncTask, result: object) -> None:
-            if self._closed or self._companion_session.get("id") != session_id:
-                return
-            if not isinstance(result, Exception):
-                return
-            reason = {
-                "ASSISTANT_OTHER_PERSONA_ACTIVE": "另一位角色正在使用语音助手。",
-                "ASSISTANT_CONTEXT_BUSY": "语音助手正在处理上一轮对话。",
-                "ASSISTANT_VOICE_DISABLED": "请先在语音助手开启语音总开关。",
-                "HOST_ASR_CONFIGURATION_REQUIRED": "请先配置语音识别。",
-                "HOST_TTS_CONFIGURATION_REQUIRED": "请先配置语音播报。",
-            }.get(str(result), "未能确认实时语音已开启，请查看语音助手状态。")
-            self._show_companion_bubble(f"陪伴已开启。{reason}")
-
-        start_qt_task(self._client.start_voice_assistant, completed)
 
     def _companion_changed(self, payload: object) -> None:
         event = payload if isinstance(payload, dict) else {}

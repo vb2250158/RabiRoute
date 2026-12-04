@@ -6,6 +6,11 @@ const root = process.cwd();
 const runtimeRoots = [
   "src",
   "ribiwebgui/src",
+  "apps/rabi-agent/lib/delivery-owner.mjs",
+  "apps/rabi-agent/lib/desktop-video.mjs",
+  "apps/rabi-agent/lib/screen-recording.mjs",
+  "packages/desktop-voice-service/src/desktop-asr.mjs",
+  "packages/desktop-voice-service/src/volcano-asr.mjs",
   "apps/rabi-mobile-android/app/src/main",
   "apps/rabilink-aiui/pages",
   "apps/rabilink-aiui/utils",

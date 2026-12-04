@@ -340,14 +340,14 @@ class DesktopPetWorkBubble(DesktopPetBubble):
         self.open_key = ""
         self._pressed_key = ""
 
-    def set_open_key(self, key: str) -> None:
+    def set_open_key(self, key: str, *, tooltip: str = "点击打开原会话") -> None:
         if key == self.open_key:
             return
         self.open_key = key
         self._pressed_key = ""
         self._scroll.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, bool(key))
         self.setCursor(Qt.CursorShape.PointingHandCursor if key else Qt.CursorShape.ArrowCursor)
-        self.setToolTip("点击打开原会话" if key else "")
+        self.setToolTip(tooltip if key else "")
 
     def mousePressEvent(self, event) -> None:
         if self.open_key and event.button() == Qt.MouseButton.LeftButton:

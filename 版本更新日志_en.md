@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Desktop-pet work mode observes locally. Consecutive quiet replies slow video and game reviews, and questions keep their reply coordinates across window changes in the same activity.
+
+- After the first valid companion reply, later observations carry current content and reply coordinates. The memory reminder is sent once per activity, and a mode change brings its own guidance.
+
 - Windows desktop-pet bubbles fade in at the pet's current position and follow it immediately when it moves.
 
 - Core Manager (io.rabiroute.manager.core) 0.1.96 makes the model tags dialog interactive with mouse and keyboard. Tags open capability descriptions or select the corresponding API model details.
@@ -175,6 +179,15 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
+
+## 0.15.157 - 2026-12-04
+
+- Host  Improve Agent session title caching, session metadata and delivery receipts. Improve call history filters and indexing, message search, device connections, and desktop-pet companionship.
+- io.rabiroute.manager.persona 0.1.102  Update grouped device control history rendering.
+- io.rabiroute.manager.route-control 0.1.28  Update connection behavior for device control tasks.
+- io.rabiroute.manager.voice-assistant 1.1.63  Update streaming recognition, mobile transcription, and desktop recording.
+- Rabi Agent 0.4.35 / Android 0.3.94-dev (97)  Improve node delivery recovery, desktop video and screen recording, and the phone recording list.
+- Desktop pet and model services  Open the original session from legacy work bubbles and update companionship prompts, triggers, and model service options.
 
 ## 0.15.156 - 2026-12-04
 

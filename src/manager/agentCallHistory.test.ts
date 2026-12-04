@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
+import { DatabaseSync } from "node:sqlite";
 import { AgentCallHistory, type CallObservation } from "./agentCallHistory.js";
 import { ManagerPluginRouteRegistry, operationForObservedRequest } from "./managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
@@ -53,8 +54,43 @@ test("grouped history filters by a member and preserves the full ordered mixed b
   assert.equal(first.intent, "Open inspector");
   assert.equal("stepCount" in first && first.stepCount, 4);
   assert.deepEqual("actionTypes" in first && first.actionTypes, ["screen.capture", "input.background", "input.perform"]);
+  append("later", "input.background", 6);
   assert.equal((await history.list({ ...filter, cursor: page.nextCursor! })).items[0].callId, "legacy");
-  assert.equal((await history.list({ deviceControl: "1", groupKey: executionKey })).items.length, 4);
+  assert.equal((await history.list({ deviceControl: "1", groupKey: executionKey })).items.length, 5);
+});
+
+test("device filter options rebuild from legacy rows and track changes to their last occurrence", async t => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-call-history-migration-"));
+  let history = new AgentCallHistory(root);
+  t.after(async () => { await history.close(); await fs.rm(root, { recursive: true, force: true }); });
+  const filter = { deviceControl: "1", grouped: "1", limit: 1 } as const;
+  const device = { operationId: "manager.device-control.execute", agentType: "codex", sessionId: "qa" };
+  history.record(observation("first", { ...device, agentName: "Beta", controlAction: "screen.wait" }));
+  history.record(observation("second", { ...device, agentName: "Alpha", controlAction: "screen.wait" }));
+  const original = await history.list(filter);
+  assert.deepEqual(original.actions, ["screen.wait"]);
+  assert.equal(original.controllers?.[0]?.agentName, "Alpha");
+  await history.close();
+
+  // Reopen the original observations with the index and derived state absent.
+  const db = new DatabaseSync(path.join(history.directory, "calls.sqlite"));
+  const triggers = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'trigger' AND tbl_name = 'calls'").all();
+  for (const { name } of triggers) db.exec(`DROP TRIGGER "${name}"`);
+  db.exec("DROP TABLE device_call_facets; DROP INDEX calls_device_sequence;");
+  db.close();
+  history = new AgentCallHistory(root);
+  const restored = await history.list(filter);
+  assert.deepEqual(restored.items, original.items);
+  assert.deepEqual(restored.actions, original.actions);
+  assert.deepEqual(restored.controllers, original.controllers);
+  history.record(observation("second", { ...device, agentName: "Gamma", controlAction: "screen.capture" }));
+  const updated = await history.list(filter);
+  assert.deepEqual(updated.actions, ["screen.capture", "screen.wait"]);
+  assert.equal(updated.controllers?.[0]?.agentName, "Beta");
+  history.record(observation("first", { ...device, agentName: "Delta", controlAction: "screen.capture" }));
+  const finalPage = await history.list(filter);
+  assert.deepEqual(finalPage.actions, ["screen.capture"]);
+  assert.equal(finalPage.controllers?.[0]?.agentName, "Delta");
 });
 
 test("control history attaches the resolved session title to its original call after completion", async t => {

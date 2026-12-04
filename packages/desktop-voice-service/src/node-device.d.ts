@@ -4,7 +4,7 @@ export interface CaptionSettings {
   bounds?: { x: number; y: number; width: number; height: number } | null;
 }
 export interface DesktopRecording {
-  start(onError?: (error: Error) => unknown, options?: { onPcm?(pcm16le: Uint8Array): unknown }): Promise<void>;
+  start(onError?: (error: Error) => unknown, options?: { onPcm?(pcm16le: Uint8Array): unknown; onLevel?(level: number): void }): Promise<void>;
   amplitude(): number;
   markSpeech(): void;
   take(): Promise<Uint8Array>;

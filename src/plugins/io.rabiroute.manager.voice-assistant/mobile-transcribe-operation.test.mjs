@@ -61,6 +61,17 @@ const modelRequest={socket:{remoteAddress:'127.0.0.1'},headers:{host:'127.0.0.1:
 const modelOperations=(owner,sharing)=>Object.fromEntries(createVoiceAssistantOperations(owner, execute=>execute(), {},sharing)
   .map(operation=>[operation.contract.operationId,operation]));
 
+test('API model catalog callers can read configured and subscription rows independently',async()=>{
+  const views=[];
+  const operation=modelOperations({modelServices(view){views.push(view);return {services:[],providers:{}}}})['manager.model-services.api-models.read'];
+  for(const view of ['configured','subscriptions',undefined]) {
+    const result=await operation.handler({request:modelRequest,query:view?{view}:{}});
+    assert.equal(result.status,200);
+  }
+  assert.deepEqual(views,['configured','subscriptions',undefined]);
+  assert.deepEqual(operation.contract.request.query.properties.view.enum,['configured','subscriptions']);
+});
+
 test('shared API catalog reuses the model access key and exposes only public connection fields',async()=>{
   const models=[
     {id:'visible',kind:'llm',name:'Visible',provider:'compatible',model:'alpha',configured:true,endpoint:'https://internal.test',apiKey:'fixture'},

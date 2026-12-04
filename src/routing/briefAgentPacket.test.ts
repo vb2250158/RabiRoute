@@ -22,9 +22,12 @@ test("ordinary and companion delivery carry the current event once and query det
   const packet = buildAgentPacket(decision, rule, { roleId: "Example", roleDir: root, rolePath: path.join(root, "persona.md"), dataDir: root });
   assert.equal(packet.message.split("游戏在前台").length - 1, 1);
   assert.match(packet.message, /桌宠陪伴观察/);
+  assert.doesNotMatch(packet.message, /每轮结束前|\/memory\/recent/);
   assert.doesNotMatch(packet.message, /不得|禁止|情景记录|最近消息|记忆与计划|处理前上下文确认|\[日志\]|回传参数|用户模板补充/);
   assert.ok(packet.message.length < 650);
   assert.equal(packet.templateValues.recentMessageLimit, 0);
   if ("replyContext" in decision.record) decision.record.replyContext = {};
-  assert.match(buildAgentPacket(decision, rule, { roleId: "Example", roleDir: root, rolePath: "", dataDir: root }).message, /GET \/api\/agent\/help/);
+  const ordinary = buildAgentPacket(decision, rule, { roleId: "Example", roleDir: root, rolePath: "", dataDir: root });
+  assert.match(ordinary.message, /GET \/api\/agent\/help/);
+  assert.match(ordinary.message, /\/memory\/recent/);
 });

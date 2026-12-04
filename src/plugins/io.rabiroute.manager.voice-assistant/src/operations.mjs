@@ -68,7 +68,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       contract:{operationId:'manager.model-services.api-models.'+(write?'save':'read'),contractVersion:'1.0.0',method,
         pathTemplate:'/api/model-services/api-models',exposure:'public',transport:'http',
         description:'Manage named API connections and their write-only credentials on this Manager.',
-        request:{path:object,query:object,headers:object,body:write?{kind:'json',maxBytes:16384,schema:{type:'object',required:['kind','name','provider'],properties:{
+        request:{path:object,query:write?object:{...object,properties:{view:{enum:['configured','subscriptions']}}},headers:object,body:write?{kind:'json',maxBytes:16384,schema:{type:'object',required:['kind','name','provider'],properties:{
           id:{type:'string',maxLength:64},kind:{enum:['llm','asr','tts','search','speaker','image','video']},name:{type:'string',minLength:1,maxLength:128},provider:{type:'string',maxLength:40},
           endpoint:{type:'string',maxLength:2048},model:{type:'string',maxLength:256},resourceId:{type:'string',maxLength:256},voice:{type:'string',maxLength:256},recognitionMode:{type:'string',maxLength:30},apiKey:{type:'string',maxLength:8192,writeOnly:true}
         },additionalProperties:false}}:{kind:'none'}},
@@ -86,7 +86,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
         };
         try { return await run(async()=>{
           guard();
-          const data=write?await owner.saveModelService(input.body,guard):await owner.modelServices();
+          const data=write?await owner.saveModelService(input.body,guard):await owner.modelServices(input.query?.view);
           return {status:200,headers,body:{code:0,data}};
         }); }
         catch(error){

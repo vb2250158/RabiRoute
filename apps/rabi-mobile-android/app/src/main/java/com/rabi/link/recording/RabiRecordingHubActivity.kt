@@ -24,8 +24,17 @@ class RabiRecordingHubActivity : Activity() {
     private val main = Handler(Looper.getMainLooper())
     private var page = "records"
     private var active = false
-    private val statusTick = object : Runnable {
-        override fun run() { if(active) { refreshRuntime(); main.postDelayed(this,1000) } }
+    private var durationStartedAt = 0L
+    private val signalExpired = Runnable { refreshRuntime() }
+    private val durationTick = object : Runnable {
+        override fun run() {
+            if (!active || durationStartedAt == 0L) return
+            val label = recordingDuration ?: return
+            val elapsed = (System.currentTimeMillis() - durationStartedAt).coerceAtLeast(0L)
+            val seconds = elapsed / 1000
+            label.text = String.format(Locale.ROOT, "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+            main.postDelayed(this, 1000 - elapsed % 1000)
+        }
     }
     private lateinit var body: LinearLayout
     private var status: TextView? = null
@@ -62,13 +71,15 @@ class RabiRecordingHubActivity : Activity() {
     override fun onStart() {
         super.onStart()
         if (isFinishing || RabiLinkRelaySettings.requireSignIn(this)) return
-        active = true; main.postDelayed(statusTick,1000)
+        active = true
         ContextCompat.registerReceiver(this, receiver, IntentFilter("com.rabi.link.conversation.RUNTIME_UPDATED"), ContextCompat.RECEIVER_NOT_EXPORTED)
         if(page == "devices" || (page == "records" && reviewPanel == null)) render() else refreshRuntime()
     }
     override fun onStop() {
         if (active) unregisterReceiver(receiver)
-        active = false; main.removeCallbacks(statusTick)
+        active = false
+        main.removeCallbacks(signalExpired)
+        main.removeCallbacks(durationTick)
         live?.unlisten(videoChanged); live = null; reviewPanel?.close(); reviewPanel = null; super.onStop()
     }
     override fun onDestroy() { main.removeCallbacksAndMessages(null); super.onDestroy() }
@@ -280,19 +291,24 @@ class RabiRecordingHubActivity : Activity() {
             "location" -> data.getLong("locationLastReceivedAt",0)
             else -> data.getLong("captureLastReceivedAt",0)
         }
-        val receiving = when(value.mode) {
-            "video" -> RabiConversationService.currentVideo()?.receiving == true
-            "health", "location" -> lastReceived >= value.windowStartedAt && lastReceived > 0 && now-lastReceived < 300000
-            else -> lastReceived >= value.windowStartedAt && lastReceived > 0 && now-lastReceived < 5000
+        val freshnessMs = if (value.mode == "health" || value.mode == "location") 300_000L else 5_000L
+        val remainingFreshness = lastReceived + freshnessMs - now
+        val receiving = if (value.mode == "video") current?.receiving == true
+            else lastReceived >= value.windowStartedAt && lastReceived > 0 && remainingFreshness > 0
+        main.removeCallbacks(signalExpired)
+        if (receiving && value.mode != "video") {
+            main.postDelayed(signalExpired, remainingFreshness)
         }
         val actualStatus = data.getString("allDayStatus", "").orEmpty()
         val presentation = RecordingStatusPresentation.from(value.running,value.autoResume,receiving,actualStatus,RabiConversationService.recoveringRecording(),RabiConversationService.recordingSaveInProgress(),RabiConversationService.recordingSaveError())
         recordingTitle?.text = presentation.title
         recordingTitle?.setTextColor(if(presentation.recoverable) RabiMobileUi.warning else RabiMobileUi.secondary)
-        recordingDuration?.apply {
-            visibility = if(value.running && receiving && value.mode in listOf("audio","video") && value.windowStartedAt > 0) View.VISIBLE else View.GONE
-            val seconds = ((now-value.windowStartedAt)/1000).coerceAtLeast(0)
-            text = String.format(Locale.ROOT,"%02d:%02d:%02d",seconds/3600,seconds/60%60,seconds%60)
+        main.removeCallbacks(durationTick)
+        durationStartedAt = if (value.running && receiving && value.mode in listOf("audio", "video") && value.windowStartedAt > 0)
+            value.windowStartedAt else 0L
+        recordingDuration?.visibility = if (durationStartedAt > 0) View.VISIBLE else View.GONE
+        if (durationStartedAt > 0) {
+            durationTick.run()
         }
         val source = data.getString("actualAudioSource","").orEmpty().ifBlank { value.source }
         recordingSource?.text = when {

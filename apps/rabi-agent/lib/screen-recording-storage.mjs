@@ -46,9 +46,10 @@ export class RecordingStorage {
       ? receipt.finishedAt + policy.retentionDays * dayMs : null;
   }
 
-  async inventory(protectedIds, clean, reserveBytes = 0) {
+  async inventory(protectedIds, clean, reserveBytes = 0, includeDeadline = false) {
     const policy = this.policy();
     let cacheBytes = 0, permanentBytes = 0, cleanupPending = 0;
+    let nextCleanupAt;
     if (!this.root) return { cacheBytes, permanentBytes, ...policy };
     const directories = await fs.readdir(this.root, { withFileTypes: true }).catch(error => {
       if (error.code === "ENOENT") return [];
@@ -73,9 +74,10 @@ export class RecordingStorage {
       });
       const directory = path.join(this.root, dir.name);
       const expiry = receipt && this.expiresAt(receipt, policy);
-      const staleInterrupted = receipt && !recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.endAt)
-        && policy.retentionDays > 0 && this.now() >= receipt.endAt + Math.max(30_000, policy.retentionDays * dayMs);
-      const expired = receipt && (receipt.state === "expired" || expiry != null && this.now() >= expiry || staleInterrupted);
+      const interruptedExpiry = receipt && !recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.endAt)
+        && policy.retentionDays > 0 ? receipt.endAt + Math.max(30_000, policy.retentionDays * dayMs) : null;
+      const deadline = expiry ?? interruptedExpiry;
+      const expired = receipt && (receipt.state === "expired" || deadline != null && this.now() >= deadline);
       const files = [];
       let bytes = 0;
       for (const name of await fs.readdir(directory)) {
@@ -91,8 +93,12 @@ export class RecordingStorage {
       if (receipt?.permanent) { permanentBytes += bytes; continue; }
       cacheBytes += bytes;
       if (!clean || !receipt || protectedIds?.includes(dir.name)) continue;
-      if (expired) cacheBytes -= await expire(receipt, directory, files);
-      else if (bytes && recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.finishedAt)) {
+      if (expired) {
+        cacheBytes -= await expire(receipt, directory, files);
+        continue;
+      }
+      if (includeDeadline && deadline != null) nextCleanupAt = Math.min(nextCleanupAt ?? Infinity, deadline);
+      if (bytes && recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.finishedAt)) {
         evictable.push({ receipt, directory, files });
       }
     }
@@ -103,7 +109,7 @@ export class RecordingStorage {
         if (cacheBytes + reserveBytes <= policy.cacheMaxGiB * gib) break;
       }
     }
-    return { cacheBytes, permanentBytes, cleanupPending, ...policy };
+    return { cacheBytes, permanentBytes, cleanupPending, ...policy, ...(includeDeadline && { nextCleanupAt }) };
   }
 
   async availableBytes(view, tracks, clean = true) {
