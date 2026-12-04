@@ -99,8 +99,9 @@ onBeforeUnmount(() => {
       </template>
       <v-card :title="name" :subtitle="isEnglish ? 'Model tags' : '模型标签'">
         <v-card-text class="model-tags-dialog">
-          <v-chip v-for="tag in tags" :key="tag.key" size="small" variant="tonal" :prepend-icon="tag.icon"
-            :title="tag.modelId || tag.label">{{ tag.label }}</v-chip>
+          <v-chip v-for="tag in tags" :key="tag.key" tag="button" type="button" size="small" variant="tonal"
+            :prepend-icon="tag.icon" :title="tag.modelId || tag.label" aria-haspopup="dialog"
+            @click="selectTag(tag, $event)">{{ tag.label }}</v-chip>
         </v-card-text>
         <v-card-actions><v-spacer /><v-btn variant="text" @click="open = false">{{ isEnglish ? "Close" : "关闭" }}</v-btn></v-card-actions>
       </v-card>
@@ -131,7 +132,7 @@ onBeforeUnmount(() => {
   justify-content: center;
   font-weight: 700;
 }
-.model-tags :deep(button:focus-visible) { outline: 2px solid var(--rr-accent); outline-offset: -2px; }
+.model-tags :deep(button:focus-visible), .model-tags-dialog :deep(button:focus-visible) { outline: 2px solid var(--rr-accent); outline-offset: -2px; }
 .model-tags-dialog { display: flex; flex-wrap: wrap; align-content: start; gap: 6px; }
 .model-tags-dialog :deep(.v-chip) { max-width: 100%; height: auto; min-height: 24px; }
 .model-tags-dialog :deep(.v-chip__content) { white-space: normal; overflow-wrap: anywhere; }

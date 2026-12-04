@@ -20,7 +20,7 @@ const entries = computed<RowEntry[]>(() => [
   ...(props.cliRows ?? []).map(row => ({ type: "cli" as const, row })),
   ...(props.apiRows ?? []).map(row => ({ type: "api" as const, row }))
 ]);
-const emit = defineEmits<{ apiDetails: [id: string]; cliDetails: [id: string, modelId?: string] }>();
+const emit = defineEmits<{ apiDetails: [id: string, modelId?: string]; cliDetails: [id: string, modelId?: string] }>();
 defineSlots<{ action(props: { row: T }): unknown }>();
 
 const { isEnglish } = useI18n();
@@ -79,7 +79,7 @@ function restoreFocus() {
               <ModelLibraryTags :name="row.name" :abilities="row.abilities"
                 :cli="type === 'api' ? row.catalog : type === 'cli' && !row.modelId ? { count: row.modelCount, models: row.matchingModels } : undefined"
                 @ability="(ability, event) => showAbility(row, ability, event)"
-                @cli-details="modelId => type === 'api' ? emit('apiDetails', row.id) : emit('cliDetails', row.id, modelId)" />
+                @cli-details="modelId => type === 'api' ? emit('apiDetails', row.id, modelId) : emit('cliDetails', row.id, modelId)" />
             </td>
             <td class="model-table-size">{{ row.size }}</td>
             <td><v-icon size="16" class="mr-1">{{ row.runtimeIcon }}</v-icon>{{ row.runtime }}</td>

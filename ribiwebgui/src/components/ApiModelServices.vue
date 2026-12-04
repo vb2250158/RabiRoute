@@ -16,7 +16,7 @@ import { apiModelLibraryRows, type ApiModelLibraryRow } from "./modelLibraryPres
 const props = defineProps<{ kind: string; search: string; deviceId: string }>();
 defineSlots<{
   toolbar?(): unknown;
-  default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string) => void }): unknown;
+  default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string, modelId?: string) => void }): unknown;
 }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
@@ -119,10 +119,10 @@ function edit(row?: Service) {
   formError.value = "";
 }
 
-function editApiModel(id: string) {
+function editApiModel(id: string, modelId?: string) {
   const group = rows.value.find(row => row.id === id && row.catalog);
   if (group) {
-    catalogModelId.value = "";
+    catalogModelId.value = group.catalog?.models.find(model => model.id === modelId)?.serviceId ?? "";
     catalogDetail.value = group;
     return;
   }

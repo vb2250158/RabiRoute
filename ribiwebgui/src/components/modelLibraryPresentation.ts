@@ -16,9 +16,10 @@ export type ModelLibraryRow = {
 };
 
 type CliModelMatches = readonly { id: string; label: string }[];
+type ApiCatalogModel = { id: string; label: string; serviceId: string };
 export type ApiModelLibraryRow = ModelLibraryRow & {
   modelId?: string;
-  catalog?: { count: string; models: CliModelMatches; allModels: readonly { id: string; label: string; serviceId: string }[] };
+  catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[] };
 };
 type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string };
 

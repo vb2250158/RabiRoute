@@ -41,23 +41,50 @@ export async function readSubscriptionCatalog(response) {
     return JSON.parse(source);
 }
 
+function messageText(item) {
+  if (item?.type !== 'message' || !Array.isArray(item.content)) return undefined;
+  const parts = item.content.filter(part => part?.type === 'output_text' && typeof part.text === 'string');
+  return parts.length ? parts.map(part => part.text).join('') : undefined;
+}
+
 export async function readSubscriptionText(response) {
-    const lines = createInterface({ input: response, crlfDelay: Infinity });
-    let output = '';
-    try {
-      for await (const line of lines) {
-        const data = line.startsWith('data:') ? line.slice(5).trimStart() : '';
-        if (!data || data === '[DONE]') continue;
-        const event = JSON.parse(data);
-        if (event.type === 'response.output_text.delta') output += event.delta;
-        if (output.length > 24_000) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
-        if (event.type === 'response.completed' && output.trim()) return output;
-        if (['response.failed', 'response.incomplete', 'error'].includes(event.type)) break;
+  const lines = createInterface({ input: response, crlfDelay: Infinity });
+  const messages = new Map();
+  let length = 0;
+  function setMessage(index, text) {
+    length += text.length - (messages.get(index)?.length ?? 0);
+    if (length > 24_000) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
+    messages.set(index, text);
+  }
+  try {
+    for await (const line of lines) {
+      const data = line.startsWith('data:') ? line.slice(5).trimStart() : '';
+      if (!data || data === '[DONE]') continue;
+      const event = JSON.parse(data);
+      const index = event.output_index ?? 0;
+      if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
+        setMessage(index, (messages.get(index) ?? '') + event.delta);
       }
-    } finally {
-      lines.close();
+      if (event.type === 'response.output_item.done') {
+        const text = messageText(event.item);
+        if (text !== undefined) setMessage(index, text);
+      }
+      if (event.type === 'response.completed') {
+        if (Array.isArray(event.response?.output)) {
+          event.response.output.forEach((item, outputIndex) => {
+            const text = messageText(item);
+            if (text !== undefined) setMessage(outputIndex, text);
+          });
+        }
+        const output = [...messages.keys()].sort((a, b) => a - b).map(key => messages.get(key)).join('');
+        if (output.trim()) return output;
+      }
+      if (['response.failed', 'response.incomplete', 'error'].includes(event.type)) break;
     }
-    throw Error('MODEL_SERVICE_LLM_INCOMPLETE');
+  } finally {
+    lines.close();
+  }
+  throw Error('MODEL_SERVICE_LLM_INCOMPLETE');
 }
 
 export function subscriptionInput(prompt, parts) {
