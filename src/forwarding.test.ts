@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test, { after, before, describe, mock } from "node:test";
 import type { AgentAdapterType } from "./agentAdapters/types.js";
+import { prepareAgentSendRequest } from "./agentSend.js";
 import { config, rolePathsForRoute, type RouteProfile } from "./config.js";
 import { deliverPacketToPrimaryAgentAdapter, forwardMessage, forwardMessageAndWait, recordMessageContextOnly, resetMessageProcessingRuntime, routeKindUsesAutomaticMessageGrouping, scheduledAutomationBusyPolicy, shouldSkipHeartbeatDelivery } from "./forwarding.js";
 import { DesktopPetOwner } from "./plugins/io.rabiroute.manager.desktop-pet/src/manager/desktopPetRoutes.js";
@@ -479,7 +480,7 @@ test("DSBot gets the chat reply locator and replay keeps the saved text", async 
   });
 });
 
-test("the selected primary DSBot receives automation, role panel and voice messages", async t => {
+test("the selected primary DSBot receives automation, role panel, voice and mobile chat messages", async t => {
   const root = tempDir();
   const bot = {
     kind: "ds_bot" as const, agentAdapter: "dsh" as const, agentTargetId: "local:dsh",
@@ -495,9 +496,10 @@ test("the selected primary DSBot receives automation, role panel and voice messa
     for await (const chunk of request) chunks.push(Buffer.from(chunk));
     const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     calls.push(body);
+    const state = body.prompt.includes("fixture unconfirmed mobile") ? "not_found" : "accepted";
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify({ dsBot: { schemaVersion: 1, botScopeId: bot.botScopeId, botId: bot.botId,
-      deliveryId: body.deliveryId, requestId: body.deliveryId, sessionId: "bot-chat", state: "accepted" } }));
+      deliveryId: body.deliveryId, requestId: body.deliveryId, sessionId: "bot-chat", state } }));
   });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
@@ -527,6 +529,47 @@ test("the selected primary DSBot receives automation, role panel and voice messa
     assert.match(calls[0].prompt, /fixture private/);
     assert.match(calls[1].prompt, /fixture role panel/);
     assert.match(calls[2].prompt, /fixture voice transcript/);
+
+    config.routeProfiles[0].notificationRules = [];
+    let receipts = 0;
+    const options = { builtinRabiLinkChat: true, onRabiLinkChatDelivered: () => { receipts++; } };
+    const mobile = { time, rawMessage: "fixture mobile chat", adapterType: "rabilink" as const,
+      source: "rabilink-phone-chat", sourceDeviceId: "fixture-phone", sourceDeviceKind: "phone",
+      routeProfileId: route.id, messageId: "mobile" };
+    const accepted = await forwardMessageAndWait("rabilink", mobile, {}, options);
+    assert.equal(accepted.status, "delivered");
+    assert.deepEqual(accepted.matchedRuleIds, ["rabilink-mobile-chat"]);
+    assert.deepEqual(calls.slice(3).map(call => [call.action, call.dsBot?.botId]), [["ds_bot_deliver", bot.botId]]);
+    assert.match(calls[3].prompt, /fixture mobile chat/);
+    assert.doesNotMatch(calls[0].prompt, /\[手机聊天回传\]/);
+    assert.match(calls[3].prompt, /rabiroute_agent_send/);
+    const reply = calls[3].prompt.match(/手机回复请求：([^\n]+)/)?.[1];
+    assert.ok(reply);
+    const replyRequest = JSON.parse(reply);
+    assert.match(replyRequest.deliveryId, /^reply-automation-[a-f0-9]{64}$/);
+    assert.equal(replyRequest.routeId, route.id);
+    assert.equal(replyRequest.channel, "rabilink");
+    assert.deepEqual(replyRequest.params, {
+      proactive: false, sourceMessageId: "mobile", targetDeviceIds: ["fixture-phone"], presentation: ["text"]
+    });
+    const replySend = prepareAgentSendRequest({
+      ...replyRequest,
+      sender: { ...replyRequest.sender, sessionId: "bot-chat" },
+      payload: { ...replyRequest.payload, text: "fixture reply" }
+    });
+    assert.deepEqual(replySend.target, { proactive: false, sourceMessageId: "mobile", targetDeviceIds: ["fixture-phone"], targetDeviceKinds: [] });
+    assert.deepEqual(replySend.internal.presentation, ["text"]);
+    assert.equal(receipts, 1);
+
+    const unconfirmed = await forwardMessageAndWait("rabilink", {
+      ...mobile, messageId: "mobile-unconfirmed", rawMessage: "fixture unconfirmed mobile"
+    }, {}, options);
+    assert.equal(unconfirmed.status, "failed");
+    assert.deepEqual(calls.slice(4).map(call => [call.action, call.dsBot?.botId]), [
+      ["ds_bot_deliver", bot.botId], ["ds_bot_reconcile", bot.botId]
+    ]);
+    assert.equal(calls[4].deliveryId, calls[5].deliveryId);
+    assert.equal(receipts, 1);
   });
 });
 

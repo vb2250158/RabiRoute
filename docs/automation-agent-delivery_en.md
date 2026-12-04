@@ -8,6 +8,8 @@ Event rules save `sourceDevice: "local"` for this computer, or an object with `i
 
 Agent settings define recipients and execution parameters. Persona automation rules select the recipient for each message. Configuring a primary Agent, secretary, or message pool does not redirect other rules.
 
+RabiLink mobile persona chats go directly to the selected persona’s current primary Agent without a user-defined automation. The primary Agent can be a session or a DS Bot. The phone shows Delivered when the destination confirms acceptance. DS Bot receives a reply request that uses the original message ID and source device to send a text answer back to the phone.
+
 ## Delivery modes and preview
 
 The rule editor lists configured connectors and Agents. Scheduled tasks and generic webhooks are available by default. Open Message connectors from the editor to add a connection. For custom delivery, use one searchable menu to select a device and one of its Agents. Existing rules retain their trigger sources and destinations, with a notice in the editor when the corresponding configuration is missing.

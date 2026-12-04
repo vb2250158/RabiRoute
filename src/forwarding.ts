@@ -742,6 +742,29 @@ function primaryDsBotEnvelope(envelope: RabiDeliveryEnvelope, imagePaths: string
   };
 }
 
+function dsBotMobileChatReply(deliveryId: string | undefined, sendRequestJson: string): string {
+  if (!deliveryId || !sendRequestJson) return "";
+  const request = JSON.parse(sendRequestJson);
+  if (request.channel !== "rabilink") return "";
+  const { sourceMessageId, targetDeviceIds } = request.params ?? {};
+  if (!sourceMessageId || !Array.isArray(targetDeviceIds) || targetDeviceIds.length !== 1) return "";
+  const replyRequest = {
+    ...request,
+    deliveryId: `reply-${deliveryId}`,
+    sender: { agentType: "primary_persona", sessionId: "<当前 DSBot 会话 ID>" },
+    params: { proactive: false, sourceMessageId, targetDeviceIds, presentation: ["text"] },
+    payload: { type: "text", text: "<回复正文>" }
+  };
+  return [
+    "",
+    "",
+    "[手机聊天回传]",
+    "答复写好后调用 rabiroute_agent_send（POST /api/agent/send）发回这条手机消息。填写当前会话 ID 和回复正文，保留原路由、目标设备、来源消息、发送 ID 和文字呈现方式。",
+    `手机回复请求：${JSON.stringify(replyRequest)}`,
+    "读取发送回执后再结束本轮。发送结果待确认时按同一发送 ID 查回执。"
+  ].join("\n");
+}
+
 async function deliverPacketToSession(
   routeId: string, ruleId: string, target: AgentSessionDestination | AgentDsBotDestination,
   envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false,
@@ -1325,7 +1348,11 @@ async function forwardMessageToRouteInternal(
           : executor === "primary" ? primaryAgentTurnOptions() : {};
       if (primaryBot) {
         selectedTarget = primaryBot;
-        packet.delivery = primaryDsBotEnvelope(packet.delivery, imagePaths, packet.messageSource.type === "message_adapter" ? packet.message : undefined);
+        const mobileReply = builtinChat && options.onRabiLinkChatDelivered && "sourceDeviceKind" in record && record.sourceDeviceKind === "phone"
+          ? dsBotMobileChatReply(packet.delivery.deliveryId, String(packet.templateValues.sendRequestJson || ""))
+          : "";
+        const text = packet.messageSource.type === "message_adapter" ? packet.message + mobileReply : undefined;
+        packet.delivery = primaryDsBotEnvelope(packet.delivery, imagePaths, text);
       } else if (!original && executor === "primary" && isPlanAssistantAgentType(configuredPrimaryAgentAdapter())) {
         const { binding } = managedAgentExecution();
         if (binding) selectedTarget = { kind: "session", agentTargetId: config.primaryAgentTarget,
@@ -1373,7 +1400,8 @@ async function forwardMessageToRouteInternal(
         plan_secretary: async () => { throw new Error("The original secretary target was not resolved; replay cannot choose a different secretary."); }
       });
       adapterOutcomes.push(...outcomes);
-      if (builtinChat && rule.id === builtinRabiLinkChatRule.id && selectedTarget?.kind === "session" &&
+      if (builtinChat && rule.id === builtinRabiLinkChatRule.id &&
+          (selectedTarget?.kind === "session" || selectedTarget?.kind === "ds_bot") &&
           outcomes.some(outcome => outcome.status === "delivered")) {
         options.onRabiLinkChatDelivered?.();
       }
