@@ -149,16 +149,40 @@ function ensurePageDiagnostics(force = false): Promise<void> {
 
 const drawerPreferences = readDrawerPreferences();
 const drawer = ref(route.path === "/docs" ? drawerPreferences.docs : drawerPreferences.default);
-const snackbar = ref<{ message: string; icon: string }>();
+const toastStyles = {
+  success: { icon: "mdi-check-circle-outline", timeout: 2200 },
+  info: { icon: "mdi-information-outline", timeout: 2200 },
+  warning: { icon: "mdi-alert-outline", timeout: 6000 },
+  error: { icon: "mdi-alert-circle-outline", timeout: 6000 },
+  progress: { icon: "mdi-progress-clock", timeout: -1 }
+};
+type ToastKind = keyof typeof toastStyles;
+const snackbar = ref<{ message: string; kind: ToastKind }>();
 const snackbarKey = ref(0);
-function showToast(message: string, icon = "mdi-check-circle-outline"): void {
-  snackbar.value = { message, icon };
+function showToast(message: string, kind: ToastKind = "success"): void {
+  snackbar.value = { message, kind };
   snackbarKey.value++;
 }
-watch(() => store.saveState === "saved" ? store.saveMessage : "", message => {
-  if (message) showToast(message, "mdi-information-outline");
+const snackbarStyle = computed(() => toastStyles[snackbar.value?.kind ?? "info"]);
+const routeSaveInProgress = computed(() => store.saving && (store.saveState === "saving" || store.saveState === "confirming"));
+watch([() => store.saveState, () => store.saveMessage, routeSaveInProgress], ([state, message, inProgress], _, onCleanup) => {
+  if (inProgress && message) {
+    const timer = window.setTimeout(() => showToast(message, "progress"), 350);
+    onCleanup(() => window.clearTimeout(timer));
+    return;
+  }
+  if (snackbar.value?.kind === "progress") snackbar.value = undefined;
+  if (!message) return;
+  if (state === "saved") showToast(message, "info");
+  if (state === "confirming") showToast(message, "warning");
+  if (state === "conflict" || state === "error") showToast(message, "error");
 });
-const commandError = ref("");
+watch(() => pageSaveFailure.value?.failure.value, message => {
+  if (message && message !== store.error) showToast(message, "error");
+});
+watch(() => dataUpgradeView.open ? "" : dataUpgradeView.error, message => {
+  if (message) showToast(message, "warning");
+});
 const pageHeader = ref<HTMLElement | null>(null);
 const pageHeaderHeight = ref(88);
 const pageHeaderObserver = new ResizeObserver(entries => {
@@ -231,7 +255,7 @@ function commandContext(): WebCommandContext {
     openManagerConfig: () => store.openConfigFile("manager"),
     savePage: async () => { await activePageSaveAction.value?.save(); },
     pageSaveState: () => ({ enabled: false }),
-    notify: showToast
+    notify: message => showToast(message)
   };
 }
 
@@ -241,17 +265,28 @@ function commandState(command: WebCommandContribution): WebCommandState {
 
 async function executeCommand(command: WebCommandContribution): Promise<void> {
   if (commandState(command).enabled === false) return;
-  commandError.value = "";
   try {
     await command.execute(commandContext());
   } catch (error) {
-    commandError.value = userFacingError(error);
+    showToast(userFacingError(error), "error");
   }
 }
 
 const pageNeedsRouteConfig = computed(() => Boolean(routeScopedPageFromPath(route.path))
   || route.path === "/rabilink" || route.path === "/settings"
   || /^\/roles\/[^/]+\/config$/.test(route.path));
+
+watch(() => (pageNeedsRouteConfig.value || store.quickSetupDialogOpen) ? store.error : "", message => {
+  if (message && message !== store.saveMessage && store.saveState !== "confirming") showToast(message, "error");
+});
+
+async function reloadConflictingRoute(): Promise<void> {
+  try {
+    await store.reloadSelectedGateway();
+  } catch (error) {
+    showToast(userFacingError(error), "error");
+  }
+}
 
 async function loadGatewayEditorInBackground(force = false): Promise<void> {
   const path = route.path;
@@ -624,6 +659,9 @@ function selectGateway(id: string): void {
       <div class="page-bar-actions">
         <v-btn v-if="pageSaveFailure" variant="text" color="error" prepend-icon="mdi-alert-circle-outline"
           :title="pageSaveFailure.failure.value" @click="pageSaveFailure.flush()">{{ t('保存失败，重试') }}</v-btn>
+        <v-btn v-if="store.saveState === 'conflict' && pageNeedsRouteConfig" variant="text" color="error"
+          icon="mdi-file-refresh-outline" :aria-label="t('重新加载当前路线')" :title="t('重新加载当前路线')"
+          @click="reloadConflictingRoute" />
         <v-btn icon="mdi-refresh" variant="text" :loading="store.loading" aria-label="刷新状态" :title="t('刷新状态')" @click="refresh" />
         <template v-for="command in pageCommands" :key="command.key">
           <v-btn
@@ -658,9 +696,6 @@ function selectGateway(id: string): void {
           <div v-for="(label, index) in pluginCatalogDiagnosticLabels" :key="index" data-no-i18n>{{ label }}</div>
         </details>
       </v-alert>
-      <v-alert v-if="commandError || (store.error && (pageNeedsRouteConfig || store.quickSetupDialogOpen))" type="error" variant="tonal" class="ma-4">{{ commandError || store.error }}</v-alert>
-      <v-btn v-if="store.saveState === 'conflict'" class="ma-4" @click="store.reloadSelectedGateway().catch(error => { store.error = String(error); })">{{ t("重新加载当前路线") }}</v-btn>
-      <v-alert v-else-if="store.saveMessage && store.saveState !== 'saved'" type="info" variant="tonal" class="ma-4" role="status">{{ t(store.saveMessage) }}</v-alert>
       <v-alert v-if="store.routeSelectionMissing && !showRoleSwitcher" type="error" variant="tonal" class="ma-4">
         {{ t("未找到当前路由") }}：<span data-no-i18n>{{ store.requestedRouteKey }}</span>
       </v-alert>
@@ -678,11 +713,14 @@ function selectGateway(id: string): void {
     </v-main>
 
     <QuickSetupDialog v-model="store.quickSetupDialogOpen" />
-    <v-alert v-if="dataUpgradeView.error && !dataUpgradeView.open" type="warning" variant="tonal" class="ma-4" closable @click:close="dataUpgradeView.error = ''">{{ t(dataUpgradeView.error) }}</v-alert>
     <DataUpgradeDialog :view="dataUpgradeView" @close="dataUpgradeController.close" @confirm="dataUpgradeController.confirm" />
     <RoleManagementActions ref="roleCreation" create-only />
-    <v-snackbar :key="snackbarKey" class="app-toast" :model-value="!!snackbar" timeout="2200" location="bottom" @update:model-value="value => { if (!value) snackbar = undefined }">
-      <v-icon v-if="snackbar" :icon="snackbar.icon" size="18" />{{ t(snackbar?.message || "") }}
+    <v-snackbar :key="snackbarKey" class="app-toast" :model-value="!!snackbar" :timeout="snackbarStyle.timeout" location="bottom right" @update:model-value="value => { if (!value) snackbar = undefined }">
+      <v-icon :icon="snackbarStyle.icon" size="18" />
+      <span>{{ t(snackbar?.message || "") }}</span>
+      <template #actions>
+        <v-btn icon="mdi-close" size="small" variant="text" :aria-label="t('关闭')" @click="snackbar = undefined" />
+      </template>
     </v-snackbar>
   </v-app>
 </template>

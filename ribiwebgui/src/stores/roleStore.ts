@@ -90,7 +90,10 @@ export const useRoleStore = defineStore("roles", () => {
     catalogs.clear();
   }
   watch(() => routes.meta.managerInstanceId, (_current, previous) => {
-    if (previous) clearCatalogs();
+    if (!previous) return;
+    clearCatalogs();
+    // Restore the selected source's preview while the new Manager validates its catalog.
+    if (selectedRoleId.value) void ensureCatalog().catch(() => {});
   }, { flush: "sync" });
   onScopeDispose(clearCatalogs);
 

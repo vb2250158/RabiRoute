@@ -10,6 +10,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Route Control (io.rabiroute.manager.route-control) 0.1.29 lets DS Bot persona linking create a missing role route, enable DSH, and set the Bot as the primary Agent. The primary Agent can still be changed in role settings.
 
+- WebGUI shows route save progress, confirmations, and action failures in bottom-right toasts. The toolbar offers a reload action after a route conflict.
+
+- When saving a route detects a Manager change, WebGUI reloads the selected role's avatar and name while keeping the existing preview visible.
+
 - Desktop-pet work mode observes locally. Consecutive quiet replies slow video and game reviews, and questions keep their reply coordinates across window changes in the same activity.
 
 - After the first valid companion reply, later observations carry current content and reply coordinates. The memory reminder is sent once per activity, and a mode change brings its own guidance.

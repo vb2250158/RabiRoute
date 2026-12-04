@@ -2,6 +2,69 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createPinia, setActivePinia } from "pinia";
 
+test("a Manager change detected while saving a route refreshes the selected role avatar", async () => {
+  const preview = new Map<string, string>();
+  Object.defineProperty(globalThis, "window", {
+    value: Object.assign(new EventTarget(), {
+      location: { pathname: "/", hash: "" },
+      navigator: { language: "zh-CN" },
+      sessionStorage: {
+        getItem: (key: string) => preview.get(key) ?? null,
+        setItem: (key: string, value: string) => preview.set(key, value)
+      }
+    }),
+    configurable: true
+  });
+  const { useGatewayStore } = await import("../src/stores/gatewayStore");
+  const { useRoleStore } = await import("../src/stores/roleStore");
+  setActivePinia(createPinia());
+  const routes = useGatewayStore();
+  const roles = useRoleStore();
+  roles.selectedRoleId = "Example";
+  const originalFetch = globalThis.fetch;
+  let instance = "original";
+  let catalogReads = 0;
+  let gateway = { id: "example", configName: "example", enabled: true, agentRoleId: "Example" };
+  let releaseCatalog!: (response: Response) => void;
+  const nextCatalog = new Promise<Response>(resolve => { releaseCatalog = resolve; });
+  const example = (version: string) => Response.json({ code: 0, data: {
+    nextCursor: null,
+    roles: [{ roleId: "Example", title: "Example role", archivedAt: null, avatarConfigured: true, avatarUrl: `/api/roles/Example/avatar?v=${version}` }]
+  } });
+  globalThis.fetch = async (input, init) => {
+    const path = new URL(String(input), "http://fixture").pathname;
+    if (path === "/meta") return Response.json({ applicationGenerationId: instance, managerInstanceId: instance });
+    if (path === "/network-options") return Response.json({ code: 0, data: {} });
+    const config = () => ({ code: 0, data: { config: { gateways: [gateway] }, manager: [] },
+      routeCatalog: { routeConfigHash: "a".repeat(64) } });
+    if (path === "/gateways") return Response.json(config());
+    if (path === "/gateways/example/config" && init?.method === "PUT") {
+      gateway = JSON.parse(String(init.body));
+      return Response.json({ ...config(), receipt: {
+        operationId: new Headers(init.headers).get("idempotency-key"), state: "committed", routeConfigHash: "a".repeat(64)
+      } });
+    }
+    assert.equal(path, "/api/roles");
+    return ++catalogReads === 1 ? example("old") : nextCatalog;
+  };
+  try {
+    await routes.load();
+    await roles.loadCatalog();
+    instance = "current";
+    routes.gateways[0]!.primaryAgentAdapter = "codex";
+    await routes.save("example");
+    assert.equal(roles.catalog[0]?.avatarUrl, "/api/roles/Example/avatar?v=old");
+    assert.equal(catalogReads, 2);
+    releaseCatalog(example("current"));
+    await roles.ensureCatalog();
+    assert.equal(roles.catalog[0]?.avatarUrl, "/api/roles/Example/avatar?v=current");
+    assert.equal(roles.catalogFor().cached, false);
+  } finally {
+    releaseCatalog(example("current"));
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("the role catalog orders across pages by most recent saved activity", async () => {
   Object.defineProperty(globalThis, "window", { value: Object.assign(new EventTarget(), { location: { pathname: "/", hash: "" }, navigator: { language: "zh-CN" } }), configurable: true });
   const { useRoleStore } = await import("../src/stores/roleStore");

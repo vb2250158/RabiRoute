@@ -408,8 +408,9 @@
 
 .v-snackbar.app-toast .v-snackbar__wrapper {
   min-width: 0;
+  max-width: min(400px, calc(100vw - 32px));
   border: 1px solid var(--rr-border-soft);
-  border-radius: 999px;
+  border-radius: var(--rr-radius-l);
   background: var(--rr-heading);
   color: var(--rr-canvas);
   box-shadow: var(--rr-shadow-menu);
@@ -419,9 +420,13 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 18px;
+  padding: 8px 12px;
   font-size: var(--rr-text-sm);
   font-weight: var(--rr-weight-medium);
+}
+
+.v-snackbar.app-toast .v-snackbar__content > span {
+  overflow-wrap: anywhere;
 }
 
 /* Skeleton for lazily loaded pages. */
