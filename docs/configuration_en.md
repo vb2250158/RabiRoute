@@ -14,7 +14,7 @@ Read the configuration back after updating, and verify the route catalog and aff
 
 ## Timeout settings
 
-Open **Settings → Timeout settings** in the WebGUI, find an operation, enter integer milliseconds, and save. Leave a field empty to restore its original default. The page reads the saved result back; conflicting edits preserve the draft and request a reload.
+Open **Settings → Timeout settings** in the WebGUI and choose a module or search for a module or operation. Enter integer milliseconds and save. Leave a field empty to restore its original default. Draft edits persist across modules and pages, and saving applies all of them. The page reads the saved result back; conflicting edits preserve the draft and request a reload.
 
 Each entry states when it takes effect: a new request, the next connection, or the relevant service's next start. In-flight operations retain their admitted budget. Explicit per-operation deadlines, caller cancellation, and remaining upstream budgets still apply. Increasing a child timeout does not extend an operation already in progress. An uncertain write is reconciled through its original receipt, never automatically resent.
 

@@ -1,7 +1,24 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { loadTimeoutSettings, saveTimeoutSettings, type TimeoutSettings } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
+import { loadTimeoutSettings, saveTimeoutSettings, type TimeoutCatalogEntry, type TimeoutSettings } from "../../../../../ribiwebgui/src/timeoutSettingsClient";
 import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
+
+// Match the catalog's operation namespaces. The first matching module owns the display group.
+const modules: { label: string; key: RegExp }[] = [
+  { label: "Agent 与会话", key: /^(?:agent|legacyAgent|api\.agent\.(?:adapters|providers)|worker\.agentCatalog)\.|^(?:backend|deadline)\.(?:agentAdapters|agentRequests|antigravity|codexDesktopBridge|dshOwnerRecovery|messageAgentPool|workbuddySessionBridge|manager\.agent(?:Adapter|Provider))/i },
+  { label: "角色、计划与记忆", key: /^(?:persona|memory|api\.manager\.personas|backend\.plan-storage|webgui\.(?:persona|role|plan|knowledge)|desktop\.plan|startup\.(?:planStorage|storageBatch|storageItem)|worker\.(?:knowledgeIndex|knowledgePage|memoryCatalog))\.|^(?:backend|deadline)\.manager\.(?:plan|progressivePlan|remotePersona|storageStartup|controlPlaneRoutes\..*?(?:planFeedback|memoryConsolidation|roleKnowledge|planSecretary))/i },
+  { label: "消息、路由与投递", key: /^(?:delivery|history|webgui\.(?:route|gateway|delivery)|worker\.(?:messageIndex|messageSearch)|startup\.route\w+)\.|^(?:backend|deadline)\.(?:routing|outbox|feishu|weixinOpenClaw|messageProcessing|messageContextStore|messageHistoryIndexLifecycle|messageEndpoints\.(?!napcat)|manager\.(?:gateway|agentDelivery|agentCompletionDelivery|durableDelivery|messageAdapterControl))/i },
+  { label: "QQ 操作接口", key: /^api\.agent\.qq\./ },
+  { label: "QQ 机器人管理", key: /^(?:qq|napcat|api\.manager\.qqbot)\.|^(?:backend|deadline)\.(?:napcat|messageEndpoints\.napcat|manager\.(?:napcat|controlPlaneRoutes\.napcat))/i },
+  { label: "语音与模型", key: /^(?:speech|aiui|api\.manager\.(?:model-services|voice-assistant)|android\.voice|desktop\.voice)\.|^backend\.manager\.(?:speech|controlPlaneRoutes\.(?:speak|cancelSpeech))/i },
+  { label: "录像与视频", key: /^(?:video|api\.manager\.video|webgui\.(?:recording|video)|android\.(?:recording|preview)|desktop\.media)\.|^(?:backend|deadline)\.manager\.(?:allDayRecording|recordingArchive|videoRuntime)/i },
+  { label: "设备控制与智能家居", key: /^(?:home|xiaoai|api\.manager\.device-control|webgui\.(?:device|vacuum|companion)|(?:backend|deadline)\.integrations|desktop\.observation|android\.(?:device|glass|location))\.|^(?:backend|deadline)\.manager\.(?:wearable|companion|controlPlaneRoutes\.(?:xiaomiHome|requestDeviceAgentPeerApi))/i },
+  { label: "RabiLink 与网络", key: /^(?:relay|peer|http|backend\.(?:peerTunnel|rabiPeer\w+|rabilinkConversationLedger|adapters\.rabilinkRelayWorker)|android\.(?:relay|tunnel|discovery)|scripts\.relay)\.|^(?:backend|deadline)\.manager\.(?:rabiLink|managerLanDiscovery|controlPlaneRoutes\.rabiLink)/i },
+  { label: "桌面与手机", key: /^(?:desktop|android)\./ },
+  { label: "插件与接口目录", key: /^(?:plugin|mcp|patch|backend\.(?:plugin-kernel|plugin-runtime-host)|webgui\.(?:plugins|apiReference))\.|^(?:backend|deadline)\.manager\.managerPlugin|^api\.contractCompile$/i },
+  { label: "宿主与系统", key: /^/ },
+];
+
 const settings = ref<TimeoutSettings>({ overrides: {}, catalog: [] });
 const draft = ref<Record<string, number>>({});
 const busy = ref(false);
@@ -9,12 +26,27 @@ const ready = ref(false);
 const error = ref("");
 const notice = ref("");
 const search = ref("");
+const preferredModule = ref("");
 const page = ref(1);
-const pageSize = 40;
-const entries = computed(() => settings.value.catalog.filter(item => [item.label, item.key, item.scope].some(value => value.toLowerCase().includes(String(search.value || "").toLowerCase()))));
-const pageCount = computed(() => Math.max(1, Math.ceil(entries.value.length / pageSize)));
-const pageEntries = computed(() => entries.value.slice((page.value - 1) * pageSize, page.value * pageSize));
-watch(search, () => { page.value = 1; });
+const pageSize = 12;
+const query = computed(() => search.value?.trim().toLowerCase() ?? "");
+const groupedEntries = computed(() => {
+  const groups = modules.map(module => ({ ...module, entries: [] as TimeoutCatalogEntry[] }));
+  for (const item of settings.value.catalog) {
+    groups.find(group => group.key.test(item.key))?.entries.push(item);
+  }
+  return groups;
+});
+const visibleModules = computed(() => groupedEntries.value.map(group => ({
+  ...group,
+  entries: group.label.toLowerCase().includes(query.value) ? group.entries : group.entries.filter(item =>
+    [item.label, item.key, item.scope].some(value => value.toLowerCase().includes(query.value))),
+})).filter(group => group.entries.length > 0));
+const activeModule = computed(() => visibleModules.value.find(group => group.label === preferredModule.value) ?? visibleModules.value[0]);
+const activeModuleLabel = computed(() => activeModule.value?.label);
+const pageCount = computed(() => Math.max(1, Math.ceil((activeModule.value?.entries.length ?? 0) / pageSize)));
+const pageEntries = computed(() => activeModule.value?.entries.slice((page.value - 1) * pageSize, page.value * pageSize) ?? []);
+watch([query, activeModuleLabel], () => { page.value = 1; });
 watch(pageCount, count => { page.value = Math.min(page.value, count); });
 const dirty = computed(() => JSON.stringify(draft.value) !== JSON.stringify(settings.value.overrides));
 const valid = computed(() => Object.values(draft.value).every(value => Number.isSafeInteger(value) && value >= 1 && value <= 2147483647));
@@ -57,17 +89,31 @@ onMounted(load);
   <v-card class="app-card glass-card section-card">
     <div class="section-title">超时设置</div>
     <div class="section-note mb-4">按操作设置等待时间，单位为毫秒。留空恢复默认；已开始的操作继续使用开始时的设置。</div>
-    <v-text-field v-model="search" label="搜索操作或模块" density="compact" clearable @click:clear="search = ''" />
+    <v-text-field v-model="search" label="搜索操作或模块" density="compact" clearable hide-details class="mb-4" />
     <v-alert v-if="error" type="error" variant="tonal" class="mb-3">{{ error }}</v-alert>
     <v-alert v-if="notice" type="success" variant="tonal" class="mb-3">{{ notice }}</v-alert>
-    <div class="form-grid" style="max-height: 480px; overflow-y: auto">
-      <v-text-field v-for="item in pageEntries" :key="item.key" :model-value="draft[item.key] ?? ''"
-        :label="item.label" :placeholder="String(item.defaultMs)" :hint="'默认 ' + item.defaultMs + ' 毫秒 · ' + effectLabel(item.effect)" :title="item.scope + ' · ' + item.key"
-        type="number" min="1" max="2147483647" step="1" density="compact" persistent-hint :disabled="busy || !ready"
-        @update:model-value="change(item.key, $event)" />
-    </div>
-    <div class="section-note mt-3">共 {{ entries.length }} 项 · 每页 {{ pageSize }} 项 · 第 {{ page }} / {{ pageCount }} 页</div>
-    <v-pagination v-if="pageCount > 1" v-model="page" :length="pageCount" :total-visible="5" density="compact" />
+    <template v-if="activeModule">
+      <div class="timeout-module-list" role="group" aria-label="超时模块">
+        <v-btn v-for="group in visibleModules" :key="group.label"
+          :color="activeModule.label === group.label ? 'primary' : undefined"
+          :variant="activeModule.label === group.label ? 'tonal' : 'outlined'"
+          :aria-pressed="activeModule.label === group.label"
+          aria-controls="timeout-module-settings" @click="preferredModule = group.label">
+          {{ group.label }} <span class="timeout-module-count">{{ group.entries.length }} 项</span>
+        </v-btn>
+      </div>
+      <section id="timeout-module-settings" class="timeout-module-settings" aria-labelledby="timeout-module-heading">
+        <h3 id="timeout-module-heading" class="section-title mb-3">{{ activeModule.label }}</h3>
+        <div class="form-grid">
+          <v-text-field v-for="item in pageEntries" :key="item.key" :model-value="draft[item.key] ?? ''"
+            :label="item.label" :placeholder="String(item.defaultMs)" :hint="'默认 ' + item.defaultMs + ' 毫秒 · ' + effectLabel(item.effect)" :title="item.scope + ' · ' + item.key"
+            type="number" min="1" max="2147483647" step="1" density="compact" persistent-hint :disabled="busy || !ready"
+            @update:model-value="change(item.key, $event)" />
+        </div>
+        <v-pagination v-if="pageCount > 1" v-model="page" :length="pageCount" :total-visible="5" density="compact" class="mt-3" />
+      </section>
+    </template>
+    <div v-else-if="ready" class="section-note" role="status">{{ query ? "没有匹配的操作或模块。" : "暂无超时设置。" }}</div>
     <v-alert v-if="!valid" type="error" variant="tonal" class="mt-3">请输入 1 到 2147483647 之间的整数毫秒。</v-alert>
     <div class="hero-actions mt-4">
       <v-btn color="primary" :loading="busy" :disabled="!ready || busy || !dirty || !valid" @click="save">保存超时设置</v-btn>
@@ -81,3 +127,28 @@ onMounted(load);
     </details>
   </v-card>
 </template>
+
+<style scoped>
+.timeout-module-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.timeout-module-list :deep(.v-btn--variant-outlined) {
+  border-color: var(--rr-border-soft);
+}
+
+.timeout-module-count {
+  margin-inline-start: 8px;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+
+.timeout-module-settings {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rr-border-soft);
+}
+</style>

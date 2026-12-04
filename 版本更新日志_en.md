@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager (io.rabiroute.manager.core) 0.1.93 groups timeout settings by module, supports search across modules, and keeps draft edits when switching modules or pages.
+
 - WebGUI shows route save results in a toast that dismisses itself and leaves the role settings layout in place.
 
 - Core Manager (io.rabiroute.manager.core) 0.1.92 and Route Control (io.rabiroute.manager.route-control) 0.1.26 show registered hosts from a local file cache while their current status loads. Expanding a host resolves its controls independently, and a full directory timeout keeps the available rows visible.
