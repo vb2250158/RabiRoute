@@ -233,19 +233,23 @@ class DesktopPetBubble(QWidget):
             bounds = bounds.united(QRect(self._motion_target, self.size()))
         return bounds
 
-    def transition_to(self, position: QPoint) -> None:
+    def transition_to(self, position: QPoint, *, animate_reflow: bool) -> None:
         entering = not self.isVisible() or self._exiting
         if entering:
             self._exiting = False
             self._fade.stop()
-            if not self.isVisible():
-                self.move(position + QPoint(0, 10))
-                self.setWindowOpacity(0)
-                self.show()
-            self._fade.setStartValue(self.windowOpacity())
+            self.setWindowOpacity(0)
+        if entering or not animate_reflow:
+            self._motion.stop()
+            self._motion_target = QPoint(position)
+            if self.pos() != position:
+                self.move(position)
+        if entering:
+            self.show()
+            self._fade.setStartValue(0.0)
             self._fade.setEndValue(float(self._style["opacity"]))
             self._fade.start()
-        if position == self._motion_target and not entering:
+        if position == self._motion_target:
             return
         self._motion_target = QPoint(position)
         self._motion.stop()

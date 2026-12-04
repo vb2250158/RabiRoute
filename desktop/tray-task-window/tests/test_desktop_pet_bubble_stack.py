@@ -7,7 +7,7 @@ import json
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QAbstractAnimation, Qt
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
 from rabiroute_tray.desktop_pet_window import DesktopPetWindow
@@ -20,6 +20,42 @@ class BubbleStackTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_queued_work_bubble_opens_at_the_restored_pet_position(self):
+        window = DesktopPetWindow()
+        self.addCleanup(window.close)
+        window.set_work_bubble("Working")
+        self.assertFalse(window._work_bubble.isVisible())
+
+        window.restore_placement({"xRatio": 0.65, "yRatio": 0.75})
+        window.show_on_desktop()
+
+        bubble = window._work_bubble
+        self.assertTrue(bubble.isVisible())
+        self.assertEqual(bubble.geometry().bottom(), window.geometry().top() - 9)
+        self.assertEqual(bubble.x(), window.geometry().center().x() - bubble.width() // 2)
+        self.assertEqual(bubble._motion.state(), QAbstractAnimation.State.Stopped)
+
+    def test_dialogue_follows_pet_move_without_reflow_animation(self):
+        window = DesktopPetWindow()
+        self.addCleanup(window.close)
+        window.restore_placement({"xRatio": 0.55, "yRatio": 0.75})
+        window.show_on_desktop()
+        window.show_speech_bubble("First sentence", playing=True, key="first")
+        previous = window._bubble
+        self.assertEqual(previous.geometry().bottom(), window.geometry().top() - 9)
+        window.show_speech_bubble("Second sentence", playing=True, key="second")
+        current = window._bubble
+        self.assertEqual(previous._motion.state(), QAbstractAnimation.State.Running)
+
+        window.restore_placement({"xRatio": 0.7, "yRatio": 0.6})
+
+        self.assertEqual(current.geometry().bottom(), window.geometry().top() - 9)
+        self.assertEqual(current.x(), window.geometry().center().x() - current.width() // 2)
+        self.assertEqual(previous.geometry().bottom(), current.geometry().top() - 9)
+        self.assertEqual(previous.geometry().center().x(), current.geometry().center().x())
+        for bubble in (previous, current):
+            self.assertEqual(bubble._motion.state(), QAbstractAnimation.State.Stopped)
 
     def test_concurrent_steps_results_and_click_targets(self):
         work = DesktopPetWork()

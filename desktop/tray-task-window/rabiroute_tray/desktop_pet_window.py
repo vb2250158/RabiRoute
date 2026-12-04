@@ -194,6 +194,7 @@ class DesktopPetWindow(QWidget):
         self._work_bubble = DesktopPetWorkBubble(self.windowFlags())
         self._work_bubble.open_requested.connect(self.work_session_requested)
         self._transcript_bubble = DesktopPetTranscriptBubble(self.windowFlags())
+        self._bubble_layout_anchor = QRect()
         self._transcript_preview: tuple[str, bool] | None = None
         self._work_bubble_text = ""
         self._work_bubble_terminal = False
@@ -712,7 +713,14 @@ class DesktopPetWindow(QWidget):
             self._bubble_deadline = time.monotonic() + self._bubble.display_ms / 1000
         self._arm_bubble_expiry()
 
+    def _refresh_bubble_positions(self) -> None:
+        if (self._bubble_displayed or self._previous_bubbles or self._work_bubble.isVisible()
+                or self._transcript_preview is not None):
+            self._place_bubble()
+
     def _place_bubble(self) -> None:
+        if not self.isVisible():
+            return
         screen = QApplication.screenAt(self.frameGeometry().center()) or QApplication.primaryScreen()
         if screen is None:
             return
@@ -724,7 +732,7 @@ class DesktopPetWindow(QWidget):
             bubble.deleteLater()
             bubbles.pop(0)
         conversation_bubbles = bubbles.copy()
-        work_available = bool(self._work_bubble_text and self._bubble_enabled and self.isVisible()
+        work_available = bool(self._work_bubble_text and self._bubble_enabled
                               and not self.travelling and not self.pointer_engaged)
         if work_available and self._work_bubble_terminal:
             while bubbles and not self._can_place_work_bubble(bubbles, area):
@@ -732,13 +740,17 @@ class DesktopPetWindow(QWidget):
                 bubbles.pop(0)
         show_work = work_available and self._can_place_work_bubble(bubbles, area)
         for bubble in conversation_bubbles:
-            bubble.setVisible(bubble in bubbles)
-        self._work_bubble.setVisible(show_work)
+            if bubble not in bubbles:
+                bubble.hide()
         if show_work:
             bubbles.append(self._work_bubble)
+        else:
+            self._work_bubble.hide()
         if not bubbles and self._transcript_preview is None:
             return
         anchor = self._visible_sprite_rect()
+        animate_reflow = anchor == self._bubble_layout_anchor
+        self._bubble_layout_anchor = anchor
         if bubbles:
             size = QSize(max(b.width() for b in bubbles), sum(b.height() for b in bubbles) + 8 * (len(bubbles) - 1))
             position, _, upward = place_dialogue_bubble(anchor, size, area)
@@ -747,7 +759,7 @@ class DesktopPetWindow(QWidget):
                 x = max(area.left(), min(anchor.center().x() - bubble.width() // 2, area.right() - bubble.width() + 1))
                 bubble.set_tail_anchor(anchor.center().x() - x, upward)
                 bubble.set_tail_visible(bubble is (self._bubble if self._bubble in bubbles else self._work_bubble))
-                bubble.transition_to(QPoint(x, y))
+                bubble.transition_to(QPoint(x, y), animate_reflow=animate_reflow)
                 y += bubble.height() + 8
         if self._transcript_preview is not None:
             transcript = self._transcript_bubble
@@ -935,8 +947,7 @@ class DesktopPetWindow(QWidget):
 
     def recover_to_visible_screen(self) -> None:
         self._keep_visible()
-        if self._bubble.isVisible() or self._transcript_preview is not None:
-            self._place_bubble()
+        self._refresh_bubble_positions()
 
     def _play_png_sequence(self, animation: LoadedDesktopPetAnimation, target: QSize, *, start_clock: bool) -> None:
         cache_key = self._prepared_key(self._active_pack, animation, target)
@@ -1070,8 +1081,7 @@ class DesktopPetWindow(QWidget):
         self._label.set_frame(rendered, mirrored=mirrored)
         floor_offset = self._gait.floor_offsets[self._png_index] if self._travel_kind in {"move", "run"} and self._gait else 0
         self._label.move(0, round(floor_offset))
-        if self._bubble.isVisible() or self._transcript_preview is not None:
-            self._place_bubble()
+        self._refresh_bubble_positions()
 
     def _display_squash(self, progress: float) -> None:
         if progress < .45:
@@ -1109,13 +1119,11 @@ class DesktopPetWindow(QWidget):
         self._previous_frame.setGeometry(self.rect())
         self._travel_halo.setGeometry(self.rect())
         super().resizeEvent(event)
-        if self._transcript_preview is not None:
-            self._place_bubble()
+        self._refresh_bubble_positions()
 
     def moveEvent(self, event) -> None:
         super().moveEvent(event)
-        if self._transcript_preview is not None:
-            self._place_bubble()
+        self._refresh_bubble_positions()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() == Qt.MouseButton.LeftButton:

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Windows desktop-pet bubbles fade in at the pet's current position and follow it immediately when it moves.
+
 - Core Manager (io.rabiroute.manager.core) 0.1.96 makes the model tags dialog interactive with mouse and keyboard. Tags open capability descriptions or select the corresponding API model details.
 - Voice Assistant (io.rabiroute.manager.voice-assistant) 1.1.60 reads final message text from Grok and Codex subscription streams, including streams that also carry incremental text.
 
