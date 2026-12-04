@@ -91,6 +91,8 @@ export type BuildAgentPacketOptions = {
   roleKnowledge?: RoleKnowledgeSnapshot;
   /** Request-scoped remote owner snapshot; never interpreted as a local role directory. */
   remotePersona?: RemotePersonaSnapshot;
+  /** The accepted phone chat entry bound to a primary DS Bot's direct text reply. */
+  mobileChatDeliveryId?: string;
 };
 
 type MessageCodeRecord = {
@@ -111,6 +113,7 @@ type MessageCodeParseResult = {
 
 const MESSAGE_CODE_PREVIEW_LIMIT = 200;
 const MESSAGE_CODE_MAX_REPLY_DEPTH = 10;
+const FOCUSED_CONVERSATION_SECONDS = 5 * 60;
 
 function voiceprintIdsForRecord(record: RouteDecision["record"]): string[] {
   if (!isVoiceTranscriptRecord(record)) return [];
@@ -552,7 +555,8 @@ function messageCodeParseText(record: RouteDecision["record"], dataDir: string):
   return result.lines.join("\n");
 }
 
-function recentMessageContextForDecision(decision: RouteDecision, rule: NotificationRule, roleContext: AgentRoleContext): {
+function recentMessageContextForDecision(decision: RouteDecision, rule: NotificationRule, roleContext: AgentRoleContext,
+  compactMobileChat: boolean): {
   endpoint?: string;
   transport?: string;
   conversationKey?: string;
@@ -594,13 +598,18 @@ function recentMessageContextForDecision(decision: RouteDecision, rule: Notifica
     conversationKey: scope.record.conversationKey }).filter(item => currentIds.has(String(item.messageId ?? ""))) : [];
   const lastRead = [...displayed, ...current].sort((a, b) => (b.sequence ?? 0) - (a.sequence ?? 0))[0];
   const lastReadMessageIndex = lastRead ? conversationIndexForRecord(dataDir, lastRead) : undefined;
+  const lines = compactMobileChat
+    ? displayed.filter(item => item.direction !== "system" && item.text.trim() && item.time <= decision.record.time
+      && decision.record.time - item.time <= FOCUSED_CONVERSATION_SECONDS).slice(-3).map(item =>
+      `- ${new Date(item.time * 1000).toLocaleTimeString("zh-CN", { hour12: false })} ${item.direction === "outbound" ? "Agent" : "用户"}：${compactConversationText(item.text)}`)
+    : displayed.map(formatMessageContextItem);
   return {
     endpoint: scope.endpoint,
     transport: scope.record.transport,
     conversationKey: scope.record.conversationKey,
     limit,
     lastReadMessageIndex,
-    text: displayed.length ? displayed.map(formatMessageContextItem).join("\n") : "- 暂无"
+    text: lines.length ? lines.join("\n") : "- 暂无"
   };
 }
 
@@ -639,7 +648,7 @@ function focusedConversationContextLines(
     conversationKey: scope.record.conversationKey,
     excludedMessageIds
   }).filter((item) => !Number.isFinite(currentTime)
-    || (item.time <= currentTime && currentTime - item.time <= 5 * 60))
+    || (item.time <= currentTime && currentTime - item.time <= FOCUSED_CONVERSATION_SECONDS))
     .slice(-Math.min(6, boundedHistoryLimit));
   if (recent.length === 0) return [];
   return [
@@ -941,7 +950,8 @@ function outputPipelineForDecision(decision: RouteDecision): ResolvedPipeline {
   return pipeline;
 }
 
-function templateValuesForDecision(decision: RouteDecision, rule: NotificationRule, roleContext: AgentRoleContext): ForwardTemplateValues {
+function templateValuesForDecision(decision: RouteDecision, rule: NotificationRule, roleContext: AgentRoleContext,
+  compactMobileChat: boolean): ForwardTemplateValues {
   const record = decision.record;
   const route = decision.route;
   const isCaptureEvent = isCaptureEventRouteKind(decision.routeKind);
@@ -992,7 +1002,7 @@ function templateValuesForDecision(decision: RouteDecision, rule: NotificationRu
   const conversationCurrentPath = relativeWorkspacePath(messageContextCurrentPath(personaDataDir));
   const conversationArchiveDir = relativeWorkspacePath(messageContextArchiveDir(personaDataDir));
   const conversationArchiveIndexPath = relativeWorkspacePath(messageContextArchiveIndexPath(personaDataDir));
-  const recentContext = recentMessageContextForDecision(decision, rule, roleContext);
+  const recentContext = recentMessageContextForDecision(decision, rule, roleContext, compactMobileChat);
   const voiceprintIds = isVoiceTranscript ? voiceprintIdsForRecord(record) : [];
   const personaVoiceIdentities = isVoiceTranscript && roleContext.roleDir && record.sourceHostId && voiceprintIds.length > 0
     ? resolvePersonaVoiceIdentities(roleContext.roleDir, record.sourceHostId, voiceprintIds)
@@ -1160,6 +1170,31 @@ function templateValuesForDecision(decision: RouteDecision, rule: NotificationRu
   };
 }
 
+function mobileChatReplyControl(deliveryId: string, source: RabiMessageSource, request: {
+  routeId: string;
+  channel: string;
+  styleValidation: number;
+  conversationContext?: { lastReadMessageIndex: string };
+  params?: { sourceMessageId?: string; targetDeviceIds?: string[] };
+} | null): string {
+  if (source.type !== "message_adapter" || request?.channel !== "rabilink") return "";
+  const { sourceMessageId, targetDeviceIds } = request.params ?? {};
+  if (!sourceMessageId || !Array.isArray(targetDeviceIds) || targetDeviceIds.length !== 1) return "";
+  const [deviceId] = targetDeviceIds;
+  return [
+    "### 手机回传",
+    "用 `rabiroute_agent_send` 回复本条消息并读取回执。结果待确认时，按同一个 `deliveryId` 查询。",
+    `- \`deliveryId\`：\`reply-${deliveryId}\``,
+    `- \`routeId\`：${request.routeId === source.routeId ? "取消息路线 ID" : `\`${request.routeId}\``}。\`channel\`：${request.channel === source.messageAdapter ? "取消息端" : "`rabilink`"}。`,
+    `- \`params.sourceMessageId\`：${sourceMessageId === source.messageId ? "取消息 ID" : `\`${sourceMessageId}\``}。\`params.targetDeviceIds\`：只填${deviceId === source.senderId ? "发送者 ID" : ` \`${deviceId}\``}。`,
+    "- `sender.agentType` 填 `primary_persona`，`sender.sessionId` 填当前 DS Bot 会话 ID。",
+    '- `params.proactive` 填 `false`，`params.presentation` 填 `["text"]`。`payload.type` 填 `text`，`payload.text` 填回复正文。',
+    `- \`styleValidation\`：${request.styleValidation}。`,
+    request.conversationContext?.lastReadMessageIndex
+      ? `- \`conversationContext.lastReadMessageIndex\`：\`${request.conversationContext.lastReadMessageIndex}\`` : ""
+  ].filter(Boolean).join("\n");
+}
+
 function buildAgentMessage(
   decision: RouteDecision,
   values: ForwardTemplateValues,
@@ -1174,16 +1209,20 @@ function buildAgentMessage(
   const companion = isRolePanelRecord(record) && Boolean(record.replyContext?.companion);
   const raw = String(values.message || record.rawMessage || "");
   const messageSource = messageSourceForDecision(decision, values, roleDir);
+  const sendRequest = values.sendRequestJson ? JSON.parse(String(values.sendRequestJson)) : null;
+  const mobileReply = options.mobileChatDeliveryId ? mobileChatReplyControl(options.mobileChatDeliveryId, messageSource, sendRequest) : "";
   // Standard wrapper metadata is already in the envelope. Custom task text stays intact.
   const supplement = /^\s*\[RabiRoute 数据解构\]/.test(userTemplateText)
     ? "" : userTemplateText.replace(raw, "").trim();
   const contexts: string[] = [];
   contexts.push(section("当前情况", [
-    `事件：${companion ? "桌宠陪伴观察" : eventTitleForRoute(decision.routeKind, record)}`,
-    optionalLine("角色", roleId),
-    `路由类型：${decision.routeKind}`,
-    optionalLine("来源设备", values.voiceSourceDeviceId),
-    optionalLine("事件时间", values.time),
+    ...(mobileReply ? [] : [
+      `事件：${companion ? "桌宠陪伴观察" : eventTitleForRoute(decision.routeKind, record)}`,
+      optionalLine("角色", roleId),
+      `路由类型：${decision.routeKind}`,
+      optionalLine("来源设备", values.voiceSourceDeviceId),
+      optionalLine("事件时间", values.time)
+    ]),
     optionalLine("触发", values.triggerName || values.triggerId),
     optionalLine("处理主机", values.voiceSourceHostName || values.voiceSourceHostId),
     optionalLine("声纹", values.voiceprintIds || values.voiceprintId),
@@ -1201,7 +1240,7 @@ function buildAgentMessage(
     const recent = String(values.recentMessages || "").split(/(?=^- )/m)
       .filter(item => item.trim() && item.trim() !== "- 暂无" && !/messageId=companion-/.test(item)).slice(-3)
       .map(item => item.trim().slice(0, 300));
-    if (recent.length) contexts.push(section("近期情况", recent));
+    if (recent.length) contexts.push(mobileReply ? ["### 同会话前文", ...recent].join("\n") : section("近期情况", recent));
   }
   const attachments = attachmentLines(record);
   if (attachments.length) contexts.push(section("附件", attachments));
@@ -1226,14 +1265,14 @@ function buildAgentMessage(
   } else if (!companion && roleId && roleDir && !remote) {
     contexts.push(turnMemoryReview(roleId));
   }
-  const sendRequest = values.sendRequestJson ? JSON.parse(String(values.sendRequestJson)) : null;
-  const replyLocator = sendRequest ? JSON.stringify({ routeId: sendRequest.routeId, channel: sendRequest.channel, params: sendRequest.params }) : "";
+  const replyLocator = sendRequest && !mobileReply ? JSON.stringify({ routeId: sendRequest.routeId, channel: sendRequest.channel, params: sendRequest.params }) : "";
   const delivery: RabiDeliveryEnvelope = {
     messageSource,
     sentAt: new Date().toLocaleString("zh-CN", { hour12: false }),
     messageContent: [raw, !companion && supplement ? section("补充", [supplement]) : ""].filter(Boolean).join("\n\n"),
     contextBlocks: contexts.filter(Boolean),
-    controlBlocks: companion ? [] : [section("查询入口", ["GET /api/agent/help", optionalLine("回传定位", replyLocator)])],
+    controlBlocks: mobileReply ? [mobileReply] : companion ? [] : [section("查询入口", ["GET /api/agent/help", optionalLine("回传定位", replyLocator)])],
+    compactMessageSource: Boolean(mobileReply) || undefined,
     escapeMessageContentHeaders: false
   };
   const identity = roleDir && !remote && !companion ? identityContextsForForward(roleDir, decision.routeKind, record,
@@ -1566,7 +1605,7 @@ export function buildAgentPacket(
     roleContext = { roleId: remote.roleId, roleDir: "", rolePath: "", routeDataDir, personaDataDir: routeDataDir };
   }
   const templateValues = {
-    ...templateValuesForDecision(decision, rule, roleContext),
+    ...templateValuesForDecision(decision, rule, roleContext, Boolean(options.mobileChatDeliveryId)),
     ...decision.extraValues,
     agentRoleId: roleContext.roleId,
     routeKind: decision.routeKind

@@ -84,6 +84,7 @@ export type RabiDeliveryEnvelope = {
   messageContent: string;
   contextBlocks?: readonly string[];
   controlBlocks?: readonly string[];
+  compactMessageSource?: boolean;
   escapeMessageContentHeaders?: boolean;
   /** The time this envelope is rendered for delivery. Tests and replays may provide a stable value. */
   sentAt?: string;
@@ -155,7 +156,8 @@ function systemSourceDisplay(source: RabiSystemMessageSource, presentation?: Sys
   };
 }
 
-export function rabiMessageSourceLines(source: RabiMessageSource, sentAt?: string, systemSourcePresentation?: SystemSourcePresentation): string[] {
+export function rabiMessageSourceLines(source: RabiMessageSource, sentAt?: string, systemSourcePresentation?: SystemSourcePresentation,
+  compactMessageSource = false): string[] {
   const lines: Array<string | undefined> = [RABI_MESSAGE_SOURCE_HEADER];
   const connectionOnly = source.type === "system" && source.eventType === "agent_connection"
     && source.eventName === "Connected sender" && systemSourcePresentation !== "legacy";
@@ -180,14 +182,18 @@ export function rabiMessageSourceLines(source: RabiMessageSource, sentAt?: strin
       ...(source.sourceAgent ? agentSourceLines(source.sourceAgent) : [])
     );
   } else if (source.type === "message_adapter") {
+    const legacy = systemSourcePresentation === "legacy";
+    const compact = compactMessageSource && !legacy;
+    const conversationName = compact && source.messageAdapter === "rabilink" && source.senderName
+      && source.conversationName === `RabiLink ${source.senderName}` ? source.senderName : source.conversationName;
     lines.push(
-      "消息源类型：消息端",
+      compact ? undefined : "消息源类型：消息端",
       `消息端：${source.messageAdapter === "grokBot" ? "GrokBot" : source.messageAdapter}`,
-      optionalLine("会话类型", source.conversationType),
-      ...(systemSourcePresentation === "legacy"
+      optionalLine("会话类型", compact && source.conversationType === source.messageAdapter ? undefined : source.conversationType),
+      ...(legacy
         ? [optionalLine("会话名称", source.conversationName), optionalLine("会话 ID", source.conversationId)]
-        : [`会话：${source.conversationName !== source.conversationId ? source.conversationName || RABI_MESSAGE_UNKNOWN : RABI_MESSAGE_UNKNOWN} | ${source.conversationId}`]),
-      optionalLine("发送者名称", systemSourcePresentation === "legacy" || source.senderName !== source.senderId ? source.senderName : undefined),
+        : [`会话：${conversationName !== source.conversationId ? conversationName || RABI_MESSAGE_UNKNOWN : RABI_MESSAGE_UNKNOWN} | ${source.conversationId}`]),
+      optionalLine("发送者名称", legacy || (source.senderName !== source.senderId && (!compact || source.senderName !== conversationName)) ? source.senderName : undefined),
       optionalLine("发送者 ID", source.senderId),
       optionalLine("消息 ID", source.messageId),
       optionalLine("消息组 ID", source.messageGroupId),
@@ -274,7 +280,7 @@ export function renderPeerRouteSourceContext(sourceDeviceId: string): string {
 export function renderRabiDelivery(envelope: RabiDeliveryEnvelope, systemSourcePresentation?: SystemSourcePresentation): string {
   const messageSource = normalizeRabiMessageSource(envelope.messageSource);
   const sentAt = deliverySentAt(envelope.sentAt);
-  const sourceLines = rabiMessageSourceLines(messageSource, sentAt, systemSourcePresentation);
+  const sourceLines = rabiMessageSourceLines(messageSource, sentAt, systemSourcePresentation, envelope.compactMessageSource);
   // Legacy replies without a semantic hash must reproduce their saved prompt exactly.
   if (systemSourcePresentation === "legacy" && (messageSource.type === "agent" || messageSource.type === "agent_hook" || messageSource.type === "plan")) {
     const agent = agentIdentityForMessageSource(messageSource);

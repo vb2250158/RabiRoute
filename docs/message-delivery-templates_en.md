@@ -36,6 +36,7 @@ New deliveries do not generate `[协作要求]`, `[主动协作要求]` or `[本
 | --- | --- |
 | Agent creation, continuation and reply | Complete identities and reply parameters; no repeated result in the contract. |
 | Chat, references and attachments | Preserve author, time, message ID and evidence; retain existing same-ID complete-message deduplication. |
+| RabiLink phone chat delivered directly to the primary DS Bot | Include one source header and one Markdown reply section. The reply refers to route, source-message, and device IDs already shown. Include up to three prior messages from the same chat within five minutes. The chat history retains the original messages. |
 | Plan guidance and approval | Keep plan, step, approval and writeback data; read stable secretary duties from the owned skill. |
 | Heartbeat, manual events and consolidation | Preserve trigger and scope; no external notification without new information; record blockers and next action. |
 | Message Agents | Initialization owns duties; individual deliveries carry current ownership, handoff parameters and completion conditions. |

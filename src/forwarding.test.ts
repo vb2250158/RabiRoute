@@ -505,10 +505,14 @@ test("the selected primary DSBot receives automation, role panel, voice and mobi
   const address = server.address();
   assert.ok(address && typeof address === "object");
   const previousUrl = process.env.GATEWAY_MANAGER_URL;
+  const previousGatewayId = process.env.GATEWAY_ID;
   process.env.GATEWAY_MANAGER_URL = `http://127.0.0.1:${address.port}`;
+  process.env.GATEWAY_ID = "fixture-mobile-gateway";
   t.after(async () => {
     if (previousUrl === undefined) delete process.env.GATEWAY_MANAGER_URL;
     else process.env.GATEWAY_MANAGER_URL = previousUrl;
+    if (previousGatewayId === undefined) delete process.env.GATEWAY_ID;
+    else process.env.GATEWAY_ID = previousGatewayId;
     await new Promise<void>(resolve => server.close(() => resolve()));
     fs.rmSync(root, { recursive: true, force: true });
   });
@@ -533,29 +537,37 @@ test("the selected primary DSBot receives automation, role panel, voice and mobi
     config.routeProfiles[0].notificationRules = [];
     let receipts = 0;
     const options = { builtinRabiLinkChat: true, onRabiLinkChatDelivered: () => { receipts++; } };
-    const mobile = { time, rawMessage: "fixture mobile chat", adapterType: "rabilink" as const,
-      source: "rabilink-phone-chat", sourceDeviceId: "fixture-phone", sourceDeviceKind: "phone",
+    const mobile = { time: Math.floor(Date.now() / 1000), rawMessage: "fixture mobile chat", adapterType: "rabilink" as const,
+      source: "RabiLink Phone", sourceDeviceId: "fixture-phone", sourceDeviceName: "RabiLink Phone", sourceDeviceKind: "phone",
+      speakerId: "fixture-phone",
       routeProfileId: route.id, messageId: "mobile" };
+    await recordMessageContextOnly("rabilink", { ...mobile, time: mobile.time - 3600, messageId: "old-qa-1", rawMessage: "fixture old QA" });
+    await recordMessageContextOnly("rabilink", { ...mobile, time: mobile.time - 15, messageId: "prev-1", rawMessage: "fixture nearby chat" });
     const accepted = await forwardMessageAndWait("rabilink", mobile, {}, options);
     assert.equal(accepted.status, "delivered");
     assert.deepEqual(accepted.matchedRuleIds, ["rabilink-mobile-chat"]);
     assert.deepEqual(calls.slice(3).map(call => [call.action, call.dsBot?.botId]), [["ds_bot_deliver", bot.botId]]);
-    assert.match(calls[3].prompt, /fixture mobile chat/);
-    assert.doesNotMatch(calls[0].prompt, /\[手机聊天回传\]/);
-    assert.match(calls[3].prompt, /rabiroute_agent_send/);
-    const reply = calls[3].prompt.match(/手机回复请求：([^\n]+)/)?.[1];
-    assert.ok(reply);
-    const replyRequest = JSON.parse(reply);
-    assert.match(replyRequest.deliveryId, /^reply-automation-[a-f0-9]{64}$/);
-    assert.equal(replyRequest.routeId, route.id);
-    assert.equal(replyRequest.channel, "rabilink");
-    assert.deepEqual(replyRequest.params, {
-      proactive: false, sourceMessageId: "mobile", targetDeviceIds: ["fixture-phone"], presentation: ["text"]
-    });
+    const { prompt } = calls[3];
+    assert.equal(prompt.match(/fixture mobile chat/g)?.length, 1);
+    assert.match(prompt, /会话：RabiLink Phone \|/);
+    assert.match(prompt, /### 同会话前文\n- [^\n]+用户：fixture nearby chat/);
+    assert.doesNotMatch(prompt, /fixture old QA|old-qa-1|prev-1|消息源类型：|会话类型：|发送者名称：|\[当前情况\]|回传定位|手机回复请求|GET \/api\/agent\/help/);
+    assert.doesNotMatch(calls[0].prompt, /### 手机回传/);
+    assert.equal(prompt.match(/### 手机回传/g)?.length, 1);
+    assert.match(prompt, /rabiroute_agent_send/);
+    assert.match(prompt, /`routeId`：取消息路线 ID。`channel`：取消息端/);
+    assert.match(prompt, /`params.sourceMessageId`：取消息 ID。`params.targetDeviceIds`：只填发送者 ID/);
+    const replyId = prompt.match(/- `deliveryId`：`(reply-automation-[a-f0-9]{64})`/)?.[1];
+    const cursor = prompt.match(/- `conversationContext.lastReadMessageIndex`：`([^`]+)`/)?.[1];
+    assert.ok(replyId);
+    assert.ok(cursor);
     const replySend = prepareAgentSendRequest({
-      ...replyRequest,
-      sender: { ...replyRequest.sender, sessionId: "bot-chat" },
-      payload: { ...replyRequest.payload, text: "fixture reply" }
+      deliveryId: replyId, sender: { agentType: "primary_persona", sessionId: "bot-chat" },
+      routeId: prompt.match(/^- 消息路线 ID：(.+)$/m)?.[1], channel: prompt.match(/^- 消息端：(.+)$/m)?.[1],
+      styleValidation: 1, conversationContext: { lastReadMessageIndex: cursor },
+      params: { proactive: false, sourceMessageId: prompt.match(/^- 消息 ID：(.+)$/m)?.[1],
+        targetDeviceIds: [prompt.match(/^- 发送者 ID：(.+)$/m)?.[1]], presentation: ["text"] },
+      payload: { type: "text", text: "fixture reply" }
     });
     assert.deepEqual(replySend.target, { proactive: false, sourceMessageId: "mobile", targetDeviceIds: ["fixture-phone"], targetDeviceKinds: [] });
     assert.deepEqual(replySend.internal.presentation, ["text"]);

@@ -742,29 +742,6 @@ function primaryDsBotEnvelope(envelope: RabiDeliveryEnvelope, imagePaths: string
   };
 }
 
-function dsBotMobileChatReply(deliveryId: string | undefined, sendRequestJson: string): string {
-  if (!deliveryId || !sendRequestJson) return "";
-  const request = JSON.parse(sendRequestJson);
-  if (request.channel !== "rabilink") return "";
-  const { sourceMessageId, targetDeviceIds } = request.params ?? {};
-  if (!sourceMessageId || !Array.isArray(targetDeviceIds) || targetDeviceIds.length !== 1) return "";
-  const replyRequest = {
-    ...request,
-    deliveryId: `reply-${deliveryId}`,
-    sender: { agentType: "primary_persona", sessionId: "<当前 DSBot 会话 ID>" },
-    params: { proactive: false, sourceMessageId, targetDeviceIds, presentation: ["text"] },
-    payload: { type: "text", text: "<回复正文>" }
-  };
-  return [
-    "",
-    "",
-    "[手机聊天回传]",
-    "答复写好后调用 rabiroute_agent_send（POST /api/agent/send）发回这条手机消息。填写当前会话 ID 和回复正文，保留原路由、目标设备、来源消息、发送 ID 和文字呈现方式。",
-    `手机回复请求：${JSON.stringify(replyRequest)}`,
-    "读取发送回执后再结束本轮。发送结果待确认时按同一发送 ID 查回执。"
-  ].join("\n");
-}
-
 async function deliverPacketToSession(
   routeId: string, ruleId: string, target: AgentSessionDestination | AgentDsBotDestination,
   envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false,
@@ -1295,9 +1272,13 @@ async function forwardMessageToRouteInternal(
     if (messageRule && !builtinChat && !replayPackets && !options.scheduledAutomation) {
       recordMessageRuleTrigger(route, messageRule, routeKind, record);
     }
+    const deliveryId = `automation-${createHash("sha256").update(JSON.stringify([route.id, rule.id, routeKind, recordId(record)])).digest("hex")}`;
+    const mobilePrimaryBot = builtinChat && !replayPackets && rule.id === builtinRabiLinkChatRule.id && !options.rabiLinkAnswerTarget
+      && options.onRabiLinkChatDelivered && isVoiceTranscriptRecord(record) && record.sourceDeviceKind === "phone"
+      ? routePrimaryDsBot(config) : undefined;
     const packet = measureSyncPerformanceOperation(
       PERFORMANCE_OPERATIONS.gatewayPacketBuild,
-      () => buildAgentPacket(decision, rule, roleContext, { roleKnowledge, remotePersona })
+      () => buildAgentPacket(decision, rule, roleContext, { roleKnowledge, remotePersona, mobileChatDeliveryId: mobilePrimaryBot ? deliveryId : undefined })
     );
     if (packet.conversationSituation && !situationRecorded) {
       try {
@@ -1338,20 +1319,17 @@ async function forwardMessageToRouteInternal(
       if (original && rule.agentTarget?.kind !== "session" && original.ownerFingerprint !== deliveryOwnerFingerprint()) {
         throw new Error("The original Agent binding changed; replay cannot substitute the current recipient.");
       }
-      packet.delivery.deliveryId = `automation-${createHash("sha256").update(JSON.stringify([route.id, rule.id, routeKind, recordId(record)])).digest("hex")}`;
+      packet.delivery.deliveryId = deliveryId;
       if (original?.delivery) packet.delivery = structuredClone(original.delivery);
       let selectedTarget = rule.agentTarget;
       const executor = selectedTarget && resolveAgentDeliveryExecutor(selectedTarget, original?.recipients ?? config.agentRecipients);
-      const primaryBot = !original && executor === "primary" ? routePrimaryDsBot(config) : undefined;
+      const primaryBot = !original && executor === "primary" ? mobilePrimaryBot ?? routePrimaryDsBot(config) : undefined;
       const turnOptions: SessionDeliveryTurnOptions = original ? { model: original.model, reasoningEffort: original.reasoningEffort }
         : executor === "plan_secretary" ? { model: config.codexPlanAssistantModel }
           : executor === "primary" ? primaryAgentTurnOptions() : {};
       if (primaryBot) {
         selectedTarget = primaryBot;
-        const mobileReply = builtinChat && options.onRabiLinkChatDelivered && "sourceDeviceKind" in record && record.sourceDeviceKind === "phone"
-          ? dsBotMobileChatReply(packet.delivery.deliveryId, String(packet.templateValues.sendRequestJson || ""))
-          : "";
-        const text = packet.messageSource.type === "message_adapter" ? packet.message + mobileReply : undefined;
+        const text = packet.messageSource.type === "message_adapter" ? packet.message : undefined;
         packet.delivery = primaryDsBotEnvelope(packet.delivery, imagePaths, text);
       } else if (!original && executor === "primary" && isPlanAssistantAgentType(configuredPrimaryAgentAdapter())) {
         const { binding } = managedAgentExecution();
