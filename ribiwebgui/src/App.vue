@@ -149,7 +149,15 @@ function ensurePageDiagnostics(force = false): Promise<void> {
 
 const drawerPreferences = readDrawerPreferences();
 const drawer = ref(route.path === "/docs" ? drawerPreferences.docs : drawerPreferences.default);
-const snackbar = ref("");
+const snackbar = ref<{ message: string; icon: string }>();
+const snackbarKey = ref(0);
+function showToast(message: string, icon = "mdi-check-circle-outline"): void {
+  snackbar.value = { message, icon };
+  snackbarKey.value++;
+}
+watch(() => store.saveState === "saved" ? store.saveMessage : "", message => {
+  if (message) showToast(message, "mdi-information-outline");
+});
 const commandError = ref("");
 const pageHeader = ref<HTMLElement | null>(null);
 const pageHeaderHeight = ref(88);
@@ -223,7 +231,7 @@ function commandContext(): WebCommandContext {
     openManagerConfig: () => store.openConfigFile("manager"),
     savePage: async () => { await activePageSaveAction.value?.save(); },
     pageSaveState: () => ({ enabled: false }),
-    notify: message => { snackbar.value = message; }
+    notify: showToast
   };
 }
 
@@ -483,7 +491,7 @@ async function refresh(): Promise<void> {
     return;
   }
   await ensurePageDiagnostics(true);
-  snackbar.value = "状态已刷新";
+  showToast("状态已刷新");
 }
 
 function beforeUnload(event: BeforeUnloadEvent): void {
@@ -652,7 +660,7 @@ function selectGateway(id: string): void {
       </v-alert>
       <v-alert v-if="commandError || (store.error && (pageNeedsRouteConfig || store.quickSetupDialogOpen))" type="error" variant="tonal" class="ma-4">{{ commandError || store.error }}</v-alert>
       <v-btn v-if="store.saveState === 'conflict'" class="ma-4" @click="store.reloadSelectedGateway().catch(error => { store.error = String(error); })">{{ t("重新加载当前路线") }}</v-btn>
-      <v-alert v-else-if="store.saveMessage" :type="store.saveState === 'saved' ? 'success' : 'info'" variant="tonal" class="ma-4" role="status">{{ t(store.saveMessage) }}</v-alert>
+      <v-alert v-else-if="store.saveMessage && store.saveState !== 'saved'" type="info" variant="tonal" class="ma-4" role="status">{{ t(store.saveMessage) }}</v-alert>
       <v-alert v-if="store.routeSelectionMissing && !showRoleSwitcher" type="error" variant="tonal" class="ma-4">
         {{ t("未找到当前路由") }}：<span data-no-i18n>{{ store.requestedRouteKey }}</span>
       </v-alert>
@@ -673,8 +681,8 @@ function selectGateway(id: string): void {
     <v-alert v-if="dataUpgradeView.error && !dataUpgradeView.open" type="warning" variant="tonal" class="ma-4" closable @click:close="dataUpgradeView.error = ''">{{ t(dataUpgradeView.error) }}</v-alert>
     <DataUpgradeDialog :view="dataUpgradeView" @close="dataUpgradeController.close" @confirm="dataUpgradeController.confirm" />
     <RoleManagementActions ref="roleCreation" create-only />
-    <v-snackbar class="app-toast" :model-value="!!snackbar" timeout="2200" location="bottom" @update:model-value="value => { if (!value) snackbar = '' }">
-      <v-icon icon="mdi-check-circle-outline" size="18" />{{ t(snackbar) }}
+    <v-snackbar :key="snackbarKey" class="app-toast" :model-value="!!snackbar" timeout="2200" location="bottom" @update:model-value="value => { if (!value) snackbar = undefined }">
+      <v-icon v-if="snackbar" :icon="snackbar.icon" size="18" />{{ t(snackbar?.message || "") }}
     </v-snackbar>
   </v-app>
 </template>
