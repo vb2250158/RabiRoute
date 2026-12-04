@@ -34,13 +34,27 @@ import { listRoleSkills, getRoleSkill } from '../roleKnowledge.js';
 const observed = '2026-11-12T10:00:00.000Z', updated = '2026-11-13T10:00:00.000Z';
 test('role shortcut writes, search tags and UI count share the original role files', async t => {
     const f = await fixture(t, 0);
+    const readDiscovery = async (url: string) => {
+        const response = await nativeHttpTestFetch(f.base + url);
+        assert.equal(response.status, 200, await response.clone().text());
+        return (await response.json()).data;
+    };
+    const categories = '/api/agent/categories';
+    assert.doesNotMatch((await readDiscovery(categories)).usageHint, /scope=shortcuts/);
     const registration = f.registry.registerOperations('shortcut-owner', createPersonaShortcutOperations({
         rolesRoot: () => path.dirname(f.roleDirectory('first')),
         identity: () => ({ applicationGenerationId: 'fixture', managerInstanceId: 'fixture' }),
         isReadOnly: () => false,
-        changed: () => {}
+        changed: () => {},
+        invokeDevice: async () => { throw Error('This discovery and storage test must not dispatch device input.'); }
     }));
     t.after(() => registration.dispose());
+    assert.match((await readDiscovery(categories)).usageHint, /scope=shortcuts/);
+    assert.match((await readDiscovery('/api/agent/operations?query=macro')).usageHint, /manager\.personas\.shortcuts\.save/);
+    const run = await readDiscovery('/api/agent/operations/manager.personas.shortcuts.run?view=input');
+    assert.match(run.usageHint, /scope=shortcuts/);
+    assert.ok(run.operation.discovery.inputSources.some((source: { field: string; operationId: string }) =>
+        source.field === 'path.shortcutId' && source.operationId === 'manager.personas.shortcuts.list'));
     const catalog = '/api/roles/first/shortcuts';
     const url = f.base + catalog + '/next-round';
     const definition = { title: '开始下一轮', game: '桌面拼图', devices: ['客厅安卓'], tags: ['轮流玩'],

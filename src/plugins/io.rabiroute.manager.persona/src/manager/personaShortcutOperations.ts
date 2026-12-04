@@ -10,6 +10,10 @@ import { recognizeShortcutImage } from "./shortcutOcr.js";
 
 const operation = "manager.personas.shortcuts";
 const route = "/api/roles/:roleId/shortcuts";
+const roleSource = { field: "path.roleId", operationId: "manager.roles.list", resultPath: "/data/roles", valuePath: "/roleId" };
+const shortcutSource = { field: "path.shortcutId", operationId: `${operation}.list`, resultPath: "/data/items", valuePath: "/id" };
+const targetSource = { field: "body.target", operationId: "manager.device-control.targets.list", resultPath: "/data/targets", valuePath: "/target" };
+const shortcutKeywords = ["快捷操作", "可复用动作", "重复操作", "操作流程", "操控指令组", "设备控制", "shortcuts", "repeatable workflow", "macro"];
 const maxFileBytes = 32 * 1024;
 const resourceName = { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,69}\\.(?:[Jj][Ss]|[Pp][Nn][Gg])$" };
 const shortcutId = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -230,6 +234,11 @@ export function createPersonaShortcutOperations(context: Context): readonly ApiO
   const definitions = (["list", "detail", "save"] as const).map(kind => {
     const list = kind === "list", write = kind === "save", operationId = `${operation}.${kind}`;
     const title = { list: "查看角色快捷操作", detail: "读取角色快捷操作", save: "保存角色快捷操作" }[kind];
+    const summary = {
+      list: "操作游戏、应用或设备的重复流程前，先查当前角色已有的快捷操作；也可用 manager.search 的 scope=shortcuts 按用途查找。",
+      detail: "查看快捷操作的起始条件、可执行步骤、完成条件、附件与运行参数。核对适用目标后调用执行入口。",
+      save: "把已走通且可重复使用的流程保存到所属角色。首次保存用 expectedRevision=new，更新沿用原 ID 与最新 revision，保存后读取同一操作确认。"
+    }[kind];
     const operationDefinition: ApiOperationDefinition = {
       contract: {
         operationId, contractVersion: "1.0.0", method: write ? "PUT" : "GET", pathTemplate: list ? route : `${route}/:shortcutId`,
@@ -252,10 +261,11 @@ export function createPersonaShortcutOperations(context: Context): readonly ApiO
           ? "Use new for the first save or reuse the returned revision. Re-read the original id on a stale revision. An identical replay returns the current record."
           : "Read the same role and shortcut id." }, validators: []
       },
-      discovery: { title, summary: "按角色保存及查找可复用的游戏、应用或设备操作。运行时先选择并观察当前设备，按步骤使用设备控制接口，并确认成功条件。",
-        category: { id: "devices", title: "电脑与设备" }, keywords: ["快捷操作", "可复用动作", "游戏", "设备", "shortcuts"],
-        inputSources: [{ field: "path.roleId", operationId: "manager.roles.list", resultPath: "/data/roles", valuePath: "/roleId" }],
-        relatedOperations: ["manager.device-control.targets.list", "manager.device-control.execute"] },
+      discovery: { title, summary,
+        category: { id: "devices", title: "电脑与设备" }, keywords: shortcutKeywords,
+        inputSources: kind === "detail" ? [roleSource, shortcutSource] : [roleSource],
+        relatedOperations: list ? [`${operation}.detail`, `${operation}.save`, "manager.search"]
+          : write ? [`${operation}.detail`, `${operation}.run`] : [`${operation}.run`, `${operation}.save`, targetSource.operationId] },
       async handler(input: ApiOperationInput) {
         try {
           const assertCurrent = preparePersonaResourceAdmission(input.request, input.signal, context.identity);
@@ -439,9 +449,11 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
         effects: { mode: start || stop ? "device-control" : "read", description: title },
         recovery: { strategy: "original-execution-id", description: "Keep executionId and read the original run before retrying." }, validators: []
       },
-      discovery: { title, summary: start ? "读取快捷操作的参数定义，传入本次执行的参数值，再按组执行并记录回执。" : "读取或管理快捷操作的步骤及执行回执。",
-        category: { id: "devices", title: "电脑与设备" }, keywords: ["快捷操作", "操控指令组", "设备控制"],
-        relatedOperations: [`${operation}.detail`, `${operation}.status`, "manager.device-control.targets.list"] },
+      discovery: { title, summary: start ? "用符合当前目标与起始状态的快捷操作执行整组步骤。读取定义中的 revision 和参数，使用目标目录返回的 target。断线时按原 executionId 查结果。" : "读取或管理快捷操作的步骤及执行回执。",
+        category: { id: "devices", title: "电脑与设备" }, keywords: shortcutKeywords,
+        ...(start && { inputSources: [roleSource, shortcutSource, targetSource] }),
+        relatedOperations: start ? [`${operation}.detail`, `${operation}.status`, targetSource.operationId]
+          : [`${operation}.run`, `${operation}.runs`] },
       async handler(input: ApiOperationInput) {
         try {
           const check = preparePersonaResourceAdmission(input.request, input.signal, context.identity);

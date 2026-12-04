@@ -21,6 +21,8 @@ This PC and its directly connected nodes can appear while the other computers ar
 
 ## Browse control actions and run shortcuts
 
+The Rabi API catalog guides agents to shortcuts. Before repeating a workflow, search by task with `manager.search` and `scope=shortcuts`. Confirm the target and starting state before running a match. When no shortcut fits, agents can save the verified steps and success condition to the appropriate role, then read back the same shortcut ID.
+
 Open **Device control → Control action list** and select an action to see what it does, which parameters it accepts, and what it returns. The input reference marks types, required fields, and accepted values. Expand arrays to see their items. Select a device and open the call example to try the action and review its actual response. Both ordinary control and shortcuts can use OCR and template matching on screenshots.
 
 Save a group of actions under **Role settings → Shortcuts**. A group can contain foreground and background input, waits, screenshot recognition, and attached scripts. A result condition determines when the group has completed. Select a target and click **Run** once to execute the whole group. Agents use the same group with a single `manager.personas.shortcuts.run` call. The run dialog shows steps as they execute. After a disconnect or refresh, open **Run history** for the shortcut to find the original execution ID, launch source, and step results.

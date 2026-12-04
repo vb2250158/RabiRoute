@@ -19,6 +19,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona Manager (io.rabiroute.manager.persona) 0.1.100 accepts shortcut run parameters from the web dialog or Agent API. Device actions and scripts can use the values supplied for each run.
 
+- Agent Communication (io.rabiroute.manager.agent-communication) 0.1.14 and Persona Manager (io.rabiroute.manager.persona) 0.1.101 guide agents from the shared API catalog to find and reuse shortcuts, save verified workflows to the owning role, and read them back.
+
 - Core Manager (io.rabiroute.manager.core) 0.1.93 groups timeout settings by module, supports search across modules, and keeps draft edits when switching modules or pages.
 
 - WebGUI shows route save results in a toast that dismisses itself and leaves the role settings layout in place.

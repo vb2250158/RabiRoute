@@ -1,6 +1,6 @@
 ---
 name: rabi-knowledge-search
-description: Rabi 可用时任务检索先查询统一入口；发现、连接、查询或工具失败时记录一次并继续原任务。
+description: Rabi 可用时先查询统一入口。游戏、应用和设备的重复操作先查快捷操作；检索失败时记录一次并继续原任务。
 ---
 
 # Rabi 统一搜索
@@ -10,6 +10,8 @@ description: Rabi 可用时任务检索先查询统一入口；发现、连接�
 ## 统一搜索入口
 
 用户提到另一台电脑、机器昵称、跨机同步或远端操作时，先用当前 Rabi CLI 调用 `--operation manager.search --query '{"scope":"devices","q":"设备名称或标签"}'`。根据结果的 `handle.deviceId` 核对原电脑和执行实例，继续通过 Rabi 终端或电脑控制回读目标状态。目录未命中时查 `manager.route-control.link-home.read` 和 `manager.lan-agent.computers.list`，确认覆盖后再选择其他已配置入口。
+
+用 Rabi 重复操作游戏、应用或设备前，先以操作目的或应用名查询 `manager.search` 的 `scope=shortcuts`。已知当前角色时用 `agent` 限定角色。打开命中项的定义，匹配实际目标、起始状态和参数后，用 `manager.personas.shortcuts.run` 执行整组；结果未知时按原 `executionId` 回查。没有合适条目时，按本轮任务完成实际操作，收尾把已验证、值得复用的步骤和完成条件通过 `manager.personas.shortcuts.save` 保存到所属角色。已有条目沿用原 ID 和最新修订。保存后回读同一条定义。
 
 1. 开始任务检索或切换检索目标时，先提取对象和主题，Rabi 可用时通过当前已鉴权连接完成至少一次 `GET /api/search?q=<编码后的关键词>`。本地协作、已知文件、旧规范或示例、源码线索和未绑定角色的任务均按此执行。读取本技能和连接信息后发起搜索，用户无需点名 Rabi。
 2. 默认省略 `agent` 和来源筛选，搜索全部角色与活动来源。先读取返回内容和覆盖，再选择详情、修改关键词、限定类别、续页或本地文件搜索。同一目标已有本轮有效的 Rabi 搜索结果时复用，并核对其查询条件和覆盖。
