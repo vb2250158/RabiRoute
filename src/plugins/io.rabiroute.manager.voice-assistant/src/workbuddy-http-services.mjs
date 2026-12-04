@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
+import { resolveWorkBuddyDesktopEntry } from '../../../../packages/desktop-voice-service/src/workbuddy-desktop-launcher.mjs';
 
 const delayLimit = ms => AbortSignal.timeout(ms);
 const catalogSettleMs=2300;
@@ -19,6 +20,8 @@ export function workBuddyHttpServices({env=process.env,fetcher=fetch,lifecycleSi
     const desktopAuthorization=await resolveDesktopAuthorization?.();
     const desktopLauncher=desktopAuthorization?.desktopAuth ? await desktopAuthorization.resolveLauncher() : undefined;
     const accessToken=desktopLauncher ? await desktopAuthorization.desktopAuth(desktopLauncher) : undefined;
+    const entry=desktopLauncher?.prefix[0] ?? await resolveWorkBuddyDesktopEntry(env.ProgramFiles);
+    if(!entry)throw Error('MODEL_SERVICE_WORKBUDDY_UNAVAILABLE');
     signal.throwIfAborted();
     const cwd=await mkdtemp(path.join(tmpdir(),'rabi-workbuddy-api-'));
     const password=randomBytes(32).toString('hex');
@@ -28,7 +31,6 @@ export function workBuddyHttpServices({env=process.env,fetcher=fetch,lifecycleSi
     const childEnv=Object.fromEntries(Object.entries(env).filter(([key])=>allowedEnv.test(key)));
     Object.assign(childEnv,{CODEBUDDY_GATEWAY_PASSWORD:password,CODEBUDDY_FORCE_LITE_WB_BUNDLE:'1',CODEBUDDY_INTERNET_ENVIRONMENT:'internal'});
     if(accessToken)Object.assign(childEnv,{CODEBUDDY_AUTH_TOKEN:accessToken,CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS:'1'});
-    const entry=path.join(env.ProgramFiles,'WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy');
     const launcher=accessToken ? desktopLauncher : {executable:process.execPath,prefix:[entry]};
     const args=[...launcher.prefix,'--serve','--host','127.0.0.1','--port','0','--auth','password','--permission-mode','dontAsk','--tools','','--setting-sources','',
       '--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--settings','{"disableAllHooks":true,"enabledPlugins":{}}'];

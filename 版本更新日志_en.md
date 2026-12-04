@@ -172,6 +172,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.156 - 2026-12-04
+
+- Voice Assistant (io.rabiroute.manager.voice-assistant) 1.1.61 and Workbench (io.rabiroute.manager.video) 0.2.92 support the versioned WorkBuddy installation layout. API and CLI discovery follow the active version recorded by the installer after a desktop update.
+
 ## 0.15.155 - 2026-12-04
 
 - Mobile chats routed to a primary DS Bot show Delivered after the Bot accepts the message. Text replies return to the originating phone and reference the original message.

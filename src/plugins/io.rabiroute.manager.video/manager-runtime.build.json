@@ -5,7 +5,10 @@
       "name": "createOwnedRuntime"
     }
   ],
-  "workers": [{"source":"src/plugins/io.rabiroute.manager.video/src/autodlWorkflow.mjs","target":"src/autodlWorkflow.mjs"}],
+  "workers": [
+    {"source":"src/plugins/io.rabiroute.manager.video/src/autodlWorkflow.mjs","target":"src/autodlWorkflow.mjs"},
+    {"source":"src/plugins/io.rabiroute.manager.video/workbenchCli.mjs","target":"workbenchCli.mjs"}
+  ],
   "ownedPrefixes": [
     "src/plugins/io.rabiroute.manager.video/"
   ],

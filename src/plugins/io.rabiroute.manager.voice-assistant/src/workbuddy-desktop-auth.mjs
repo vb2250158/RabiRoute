@@ -1,6 +1,7 @@
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
+import { resolveWorkBuddyDesktopEntry } from '../../../../packages/desktop-voice-service/src/workbuddy-desktop-launcher.mjs';
 
 const domesticDomains = new Set([
   'copilot.tencent.com', 'codebuddy.cn', 'www.codebuddy.cn', 'workbuddy.cn', 'www.workbuddy.cn',
@@ -52,26 +53,22 @@ export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles
     const unavailable = async () => { throw Error('WORKBUDDY_CLI_AUTH_SOURCE_INVALID'); };
     return { resolveLauncher: unavailable, desktopAuth: unavailable, desktopCredential: unavailable };
   }
-  const entry = join(programFiles, 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy');
   const desktop = join(localAppData, 'CodeBuddyExtension', 'Data', 'Public', 'auth', 'workbuddy-desktop.info');
   const vault = join(dshHome, 'workbuddy-vault', 'cn');
 
   async function resolveLauncher() {
-    try {
-      if ((await lstat(entry)).isFile() && resolve(await realpath(entry)).toLowerCase() === resolve(entry).toLowerCase()) {
-        return { executable: process.execPath, prefix: [entry], bundled: true };
-      }
-    } catch { /* Give every unresolved bundled install the same safe diagnostic. */ }
+    const entry = await resolveWorkBuddyDesktopEntry(programFiles);
+    if (entry) return { executable: process.execPath, prefix: [entry], bundled: true };
     throw Error('WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID');
   }
 
   async function desktopCredential(command) {
+    const [entry] = (await resolveLauncher()).prefix;
     if (!command.bundled || command.executable !== process.execPath || command.prefix?.length !== 1 ||
       resolve(command.prefix[0]).toLowerCase() !== resolve(entry).toLowerCase()) {
       throw Error('WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID');
     }
     try {
-      await resolveLauncher();
       const current = await readAccountDocument(desktop);
       const uid = current?.account?.uid;
       if (typeof uid !== 'string' || !uid || !isDomestic(current.auth?.domain)) return;
@@ -93,9 +90,7 @@ export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles
         }
       }
       if (matches.length === 1) return matches[0];
-    } catch (error) {
-      if (error.message === 'WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID') throw error;
-    }
+    } catch { /* Native login remains available if the local account records are unreadable. */ }
   }
   return { resolveLauncher, desktopCredential, desktopAuth: async command=>(await desktopCredential(command))?.accessToken };
 }

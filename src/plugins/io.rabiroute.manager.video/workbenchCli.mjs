@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { resolveWorkBuddyDesktopEntry } from "../../../packages/desktop-voice-service/src/workbuddy-desktop-launcher.mjs";
 
 const probe = promisify(execFile);
 const modelId = /^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$/;
@@ -126,7 +127,7 @@ async function findWorkBuddyCli() {
   const windows = process.platform === "win32";
   const executable = await installedFile(executablePaths("codebuddy", windows));
   if (executable) return { executable, prefix: [] };
-  const launcher = await installedFile(workbuddyLauncherPaths());
+  const launcher = windows ? await resolveWorkBuddyDesktopEntry(process.env.ProgramFiles) : await installedFile(workbuddyLauncherPaths());
   return launcher ? { executable: process.execPath, prefix: [launcher], bundled: true } : windows ? npmWorkbuddy() : undefined;
 }
 
@@ -141,6 +142,7 @@ function watchCatalogFiles(changed) {
   const workbuddy = [...executablePaths("codebuddy", windows), ...launchers];
   const workbuddyNpm = workbuddyNpmRoot();
   const files = [codexModelsFile(), ...codexExecutablePaths(), ...workbuddy,
+    windows && process.env.ProgramFiles && path.join(process.env.ProgramFiles, "WorkBuddy", "activation.record"),
     ...launchers.flatMap(file => [path.dirname(file), path.dirname(path.dirname(file))]
       .map(root => path.join(root, "product.json"))),
     workbuddyNpm && path.join(workbuddyNpm, "package.json")];

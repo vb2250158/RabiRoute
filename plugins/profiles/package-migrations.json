@@ -847,9 +847,10 @@
         "1.1.56",
         "1.1.57",
         "1.1.58",
-        "1.1.59"
+        "1.1.59",
+        "1.1.60"
       ],
-      "toVersion": "1.1.60"
+      "toVersion": "1.1.61"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -950,9 +951,11 @@
         "0.2.86",
         "0.2.87",
         "0.2.88",
-        "0.2.89"
+        "0.2.89",
+        "0.2.90",
+        "0.2.91"
       ],
-      "toVersion": "0.2.90"
+      "toVersion": "0.2.92"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",
