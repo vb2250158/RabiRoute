@@ -13,7 +13,7 @@ import { instanceIdentityResetAvailable } from "@rabiroute/host-api/manager/iden
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gatewayAdapterTypes, hasBuiltinRabiLinkChat, type GatewayDefinition, type GatewayConfigFile } from "@rabiroute/host-api/shared/gatewayConfigModel";
+import { gatewayAdapterTypes, hasBuiltinRabiLinkChat, normalizeDshPrimaryBot, type GatewayDefinition, type GatewayConfigFile } from "@rabiroute/host-api/shared/gatewayConfigModel";
 import { isAgentAdapterType } from "@rabiroute/host-api/shared/agentAdapterCapabilities";
 import { sanitizeConfigName } from "@rabiroute/host-api/shared/routeIdentity";
 import { routeFolderPath } from "@rabiroute/host-api/shared/routePaths";
@@ -1152,6 +1152,39 @@ export function createRabiApiOwner(ctx: RabiApiContext, phoneModel?: (deviceId: 
     async agentBinding(request: http.IncomingMessage, url: URL, guid: string, routeId: string, body: AgentBindingPatch, mutation: RouteMutationContract, assertCurrent: () => void): Promise<ApiOperationResult> {
       if (!isSelfGuid(ctx, guid)) return remote(request, url, guid, routePath(guid, routeId, "agent-binding"), { method: "PATCH", headers: routeMutationProxyHeaders(mutation), body: JSON.stringify(body) }, assertCurrent);
       try { assertCurrent(); return success(await setLocalAgentBinding(ctx, routeId, body, mutation)); } catch (error) { return mutationFailed(error); }
+    },
+    async setPersonaPrimaryDsBot(roleId: string, body: { target: unknown }, mutation: RouteMutationContract, assertCurrent: () => void): Promise<ApiOperationResult> {
+      let target: ReturnType<typeof normalizeDshPrimaryBot>;
+      try { target = normalizeDshPrimaryBot(body.target); } catch (error) { return failed(error, 400); }
+      if (!target?.dshBaseUrl) return failed(new Error("A verified local DSBot destination is required."), 400);
+      const persona = ctx.routeCatalogPersonas().find(item => item.roleId === roleId && item.isPersona && !item.archivedAt && !item.lifecycleError);
+      if (!persona) return failed(new Error("This Rabi persona is unavailable."), 404);
+      const config = ctx.readConfig();
+      const matches = config.gateways.filter(route => route.agentRoleId === roleId && !route.agentRoleDeviceId);
+      if (matches.length > 1) return failed(new Error("This Rabi persona has multiple Routes. Select its primary Agent in Rabi."), 409);
+      let route = matches[0];
+      if (!route) {
+        const roleKey = sanitizeConfigName(roleId) || "role";
+        const occupied = new Set(config.gateways.map(item => (item.configName || item.id).toLowerCase()));
+        let id = roleKey;
+        for (let suffix = 1; occupied.has(id.toLowerCase()); suffix += 1) id = `role-${roleKey}-${suffix}`;
+        route = { id, configName: id, name: persona.displayName || roleId, agentRoleId: roleId, agentRoleFile: "persona.md",
+          roleConnection: true, enabled: true, gatewayPort: 0, messageAdapters: [], agentAdapters: [] };
+        config.gateways.push(route);
+      }
+      route.agentAdapters = [...new Set([...(route.agentAdapters ?? []), "dsh" as const])];
+      route.primaryAgentTarget = localAgentTargetKey("dsh");
+      route.primaryAgentAdapter = "dsh";
+      route.dshBaseUrl ||= target.dshBaseUrl;
+      route.dshPrimaryBot = target;
+      try {
+        assertCurrent();
+        await ctx.writeConfig(config, mutation.expectedContentHash, mutation.operationId);
+        ctx.syncRunningGateways();
+        const routeCatalog = ctx.routeCatalogVersion();
+        return success({ code: 0, data: { roleId, routeId: route.id },
+          receipt: { state: "committed", operationId: mutation.operationId, routeConfigHash: routeCatalog.routeConfigHash }, routeCatalog });
+      } catch (error) { return mutationFailed(error); }
     },
     async messageProcessing(request: http.IncomingMessage, url: URL, guid: string, routeId: string, body: { adapter?: string; maxAgents?: number } | undefined, mutation: RouteMutationContract | undefined, assertCurrent: () => void): Promise<ApiOperationResult> {
       if (!isSelfGuid(ctx, guid)) return remote(request, url, guid, routePath(guid, routeId, "message-processing"), { method: body === undefined ? "GET" : "PATCH", ...(body === undefined ? {} : { headers: routeMutationProxyHeaders(mutation!), body: JSON.stringify(body) }) }, assertCurrent);

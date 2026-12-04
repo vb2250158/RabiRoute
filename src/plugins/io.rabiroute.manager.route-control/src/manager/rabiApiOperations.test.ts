@@ -28,7 +28,8 @@ async function fixture(t: test.TestContext) {
     applicationGenerationId: "generation-control", managerInstanceId: "manager-control", version: () => "fixture", globalConfig,
     runtimes: () => [], runtimeStatus: () => ({}), readConfig: () => structuredClone(routeConfig),
     writeConfig: async (config, expected, operationId) => { assert.equal(expected, routeHash); assert.ok(operationId); routeConfig = structuredClone(config); return structuredClone(routeConfig); },
-    loadRuntimes: async () => {}, routeCatalogVersion: () => ({ contentHash: routeHash, routeConfigHash: routeHash, presentationHash: routeHash, revision: 0 }), routeCatalogPersonas: () => [],
+    loadRuntimes: async () => {}, routeCatalogVersion: () => ({ contentHash: routeHash, routeConfigHash: routeHash, presentationHash: routeHash, revision: 0 }),
+    routeCatalogPersonas: () => [{ roleId: "fixture", displayName: "Fixture", rolesRoot, isPersona: true, avatarConfigured: false, files: [], speech: { voiceReady: false } }],
     syncRunningGateways: () => {}, syncRabiLinkRelay: () => waitForSync(), scanAgentAdapters: async () => ({}), routeDataDir: () => path.join(root, "workers")
   };
   const definitions = createRabiControlOperations(context, {
@@ -65,10 +66,11 @@ async function fixture(t: test.TestContext) {
 
 test("control operations use one executable catalog and an enrolled empty node reads native identity/configuration", async t => {
   const f = await fixture(t);
-  assert.equal(f.definitions.length, 21);
+  assert.equal(new Set(f.definitions.map(value => value.contract.operationId)).size, f.definitions.length);
   assert.ok(f.definitions.every(value => value.contract.exposure === "public"));
   for (const [id, method, path] of [
     ["manager.route-control.link-home.device.read", "GET", "/api/rabi/link-home/devices/:deviceId"],
+    ["manager.route-control.persona.ds-bot-primary.set", "POST", "/api/rabi/roles/:roleId/ds-bot-primary"],
     ["manager.route-control.agent-activity.read", "GET", "/api/rabi/instances/:guid/routes/:routeId/agent-activity"],
     ["manager.route-control.link-home.device.labels.update", "PATCH", "/api/rabi/link-home/devices/:deviceId/labels"],
     ["manager.route-control.link-home.device.phone-files.execute", "POST", "/api/rabi/link-home/devices/:deviceId/files"],
@@ -96,6 +98,38 @@ test("control operations use one executable catalog and an enrolled empty node r
   const response = await f.request("/api/rabi/identity?ignored=yes"); assert.equal(response.status, 200);
   assert.equal((await response.json()).data.guid, f.globalConfig.read().rabiGuid);
   const configuration = await f.request("/manager-config"); assert.equal(configuration.status, 200); assert.equal((await configuration.json()).routeDir, "routes");
+});
+
+test("DSBot association creates one persona Route and preserves the options for switching primary Agents", async t => {
+  const f = await fixture(t);
+  const target = { kind: "ds_bot", agentAdapter: "dsh", agentTargetId: "local:dsh",
+    dshBaseUrl: "http://127.0.0.1:3180", botId: "bot", botScopeId: "scope", botName: "Fixture Bot" };
+  const bind = (roleId: string, operationId: string) => f.request(`/api/rabi/roles/${roleId}/ds-bot-primary`, "POST", { target },
+    { "content-type": "application/json", "if-match": f.routeHash, "idempotency-key": operationId });
+  assert.equal((await bind("missing", "absent")).status, 404);
+  const response = await bind("fixture", "create-persona-route");
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).receipt.state, "committed");
+  const config = f.context.readConfig();
+  const route = config.gateways.find(row => row.agentRoleId === "fixture")!;
+  assert.equal(route.roleConnection, true);
+  assert.deepEqual(route.messageAdapters, []);
+  assert.deepEqual(route.agentAdapters, ["dsh"]);
+  assert.equal(route.primaryAgentTarget, "local:dsh");
+  assert.deepEqual(route.dshPrimaryBot, target);
+  route.agentAdapters = ["codex", "dsh"];
+  route.primaryAgentTarget = "local:codex";
+  route.dshSessionName = "Original DSH session";
+  route.dshBaseUrl = "http://127.0.0.1:3181";
+  await f.context.writeConfig(config, f.routeHash, "manual-switch");
+  assert.equal((await bind("fixture", "set-primary-again")).status, 200);
+  const matches = f.context.readConfig().gateways.filter(row => row.agentRoleId === "fixture");
+  assert.equal(matches.length, 1);
+  assert.deepEqual(matches[0].agentAdapters, ["codex", "dsh"]);
+  assert.equal(matches[0].primaryAgentTarget, "local:dsh");
+  assert.equal(matches[0].dshSessionName, "Original DSH session");
+  assert.equal(matches[0].dshBaseUrl, "http://127.0.0.1:3181");
+  assert.deepEqual(matches[0].dshPrimaryBot, target);
 });
 
 test("one native owner observes Manager port allocation and host changes after operation registration", async t => {

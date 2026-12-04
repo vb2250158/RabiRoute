@@ -91,7 +91,7 @@ export function createRabiControlOperations(context: RabiApiContext, managerConf
   deviceComputer?: DeviceComputerPort): readonly ApiOperationDefinition[] {
   const owner = createRabiApiOwner(context, deviceComputer?.phoneModel);
   const define = (name: string, method: "GET" | "POST" | "PATCH", pathTemplate: string, path: ApiSchema, body: ApiOperationDefinition["contract"]["request"]["body"], invoke: Invoke,
-    options: { mutation?: boolean; effects?: string; recovery?: string; response?: ApiSchema; query?: ApiSchema; preflight?: (input: Omit<ApiOperationInput, "body">) => ApiOperationResult | undefined; lifecycle?: boolean } = {}): ApiOperationDefinition => {
+    options: { mutation?: boolean; receiptPath?: string; effects?: string; recovery?: string; response?: ApiSchema; query?: ApiSchema; preflight?: (input: Omit<ApiOperationInput, "body">) => ApiOperationResult | undefined; lifecycle?: boolean } = {}): ApiOperationDefinition => {
     const operationId = "manager.route-control." + name;
     const run = async (input: ApiOperationInput, mutation?: RouteMutationContract): Promise<ApiOperationResult> => {
       const assertCurrent = () => { input.signal?.throwIfAborted(); hasAuthenticatedConnectionRequest(input.request); };
@@ -105,7 +105,7 @@ export function createRabiControlOperations(context: RabiApiContext, managerConf
       responses: { "200": { mediaType: "application/json", schema: options.response ?? envelope }, default: { mediaType: "application/json", schema: pathTemplate.includes(":guid") ? proxiedJson : error } },
       effects: { mode: options.mutation ? "route-catalog-mutation" : method === "GET" ? "read" : "native-owner-action", description: options.effects ?? "Read the existing Manager and immutable Route catalog; no new Agent runtime, permission store or configuration copy." },
       recovery: { strategy: options.mutation ? "native-route-catalog-idempotency" : method === "GET" ? "repeatable-read" : "inspect-original-owner-no-blind-replay",
-        ...(options.mutation ? { idempotencyHeader: "Idempotency-Key", receiptPath: "/api/rabi/instances/:guid/routes" } : {}),
+        ...(options.mutation ? { idempotencyHeader: "Idempotency-Key", receiptPath: options.receiptPath ?? "/api/rabi/instances/:guid/routes" } : {}),
         description: options.recovery ?? (options.mutation ? "Preserve the original Idempotency-Key and strong If-Match catalog hash. Native writeConfig resolves committed replay and conflicts; inspect the original receipt/catalog before repeating uncertain work." : method === "GET" ? "Repeat the read against the freshly discovered Manager generation." : "No request-level idempotency exists. Read the original owner state before retrying an uncertain action.") },
       validators: [{ id: "native-rabi-owner", description: "Authenticated remote connections use the same public owner without additional feature grants. Existing generation pair, object identity, Route CAS, native coercion and selected-Manager DNS-SD verification remain authoritative; caller credentials are never copied into proxy headers." }]
     }, prepare(input) {
@@ -174,6 +174,11 @@ export function createRabiControlOperations(context: RabiApiContext, managerConf
         category: { id: "devices", title: "电脑与设备" }, relatedOperations: [linkHomeDeviceId] } },
     define("instances.list", "GET", "/api/rabi/instances", empty, ignoredBody, input => owner.instances(input.request, input.url), { query: instanceQuery }),
     define("routes.list", "GET", "/api/rabi/instances/:guid/routes", pathSchema(), ignoredBody, input => owner.routes(input.request, input.url, input.path.guid), { response: proxiedJson, query: routeQuery }),
+    define("persona.ds-bot-primary.set", "POST", "/api/rabi/roles/:roleId/ds-bot-primary",
+      { type: "object", required: ["roleId"], additionalProperties: false, properties: { roleId: { type: "string", minLength: 1, maxLength: 200 } } },
+      { kind: "json", maxBytes: 8192, schema: { type: "object", required: ["target"], additionalProperties: false, properties: { target: { type: "object" } } } },
+      (input, mutation, guard) => owner.setPersonaPrimaryDsBot(input.path.roleId, input.body as { target: unknown }, mutation!, guard),
+      { mutation: true, receiptPath: "/gateways/mutations/:operationId", effects: "Set an explicitly selected local DSBot as the Rabi persona's primary Agent. Create its local Route if absent; preserve existing connectors and other Agent options." }),
     define("agent-options.read", "GET", routeBase + "/agent-options", pathSchema(true), ignoredBody, input => owner.agentOptions(input.request, input.url, input.path.guid, input.path.routeId), { response: proxiedJson }),
     define("agent-activity.read", "GET", routeBase + "/agent-activity", pathSchema(true), ignoredBody, input => owner.agentActivity(input.request, input.url, input.path.guid, input.path.routeId, input.signal), {
       response: proxiedJson, effects: "Read activity or a specific failure state for the Route's bound Agent session without exposing its identity."
