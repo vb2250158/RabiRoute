@@ -1,10 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { mediaLibraryAbilities, mediaLibrarySource, speechLibraryAbilities } from "../src/components/modelLibraryPresentation";
+import { apiModelLibraryRows, mediaLibraryAbilities, mediaLibrarySource, speechLibraryAbilities } from "../src/components/modelLibraryPresentation";
 import { speechModelDetails } from "../src/components/speechModelLibraryDetails";
 import { apiModelLibraryCapabilities } from "../src/components/apiModelLibraryCapabilities";
 import type { SpeechManagedModel } from "../../src/shared/speechModelManagement";
+
+test("subscription API models stay grouped while search and details retain the exact models", () => {
+  const entries = [
+    { id: "wb-auto", provider: "workbuddy-http", modelId: "auto", name: "WorkBuddy · Auto" },
+    { id: "wb-flash", provider: "workbuddy-http", modelId: "deepseek-v4.1-flash", name: "WorkBuddy · DeepSeek-V4.1-Flash" },
+    { id: "codex-sol", provider: "codex-subscription", modelId: "gpt-6.2-sol", name: "Codex · GPT-6.2-Sol" },
+    { id: "grok-43", provider: "grok-subscription", modelId: "grok-4.3", name: "Grok · Grok 4.3" },
+    { id: "custom", provider: "compatible", modelId: "custom", name: "Custom model" }
+  ].map(row => ({ ...row, abilities: [], runtime: row.provider, runtimeIcon: "mdi-api", size: "—" }));
+
+  assert.deepEqual(apiModelLibraryRows(entries, "", true).map(row => row.name), ["WorkBuddy API", "Codex API", "Grok API", "Custom model"]);
+  const [workbuddy] = apiModelLibraryRows(entries, "deepseek", false);
+  assert.equal(apiModelLibraryRows(entries, "deepseek", false).length, 1);
+  assert.equal(workbuddy?.catalog?.count, "2 个模型");
+  assert.deepEqual(workbuddy?.catalog?.models.map(model => model.id), ["deepseek-v4.1-flash"]);
+  assert.deepEqual(workbuddy?.catalog?.allModels.map(model => model.serviceId), ["wb-auto", "wb-flash"]);
+  assert.equal(apiModelLibraryRows(entries, "codex api", true)[0]?.catalog?.models[0]?.id, "gpt-6.2-sol");
+});
 
 test("Volcengine TTS 2.0 exposes documented features and qualifies the selected voice", () => {
   const service = { kind: "tts", provider: "volcengine", model: "seed-tts-2.0",

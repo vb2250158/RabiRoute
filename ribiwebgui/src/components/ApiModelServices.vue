@@ -11,7 +11,7 @@ import { userFacingError } from "../userFacingError";
 import ModelUsage from "./ModelUsage.vue";
 import ModelQuota from "./ModelQuota.vue";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
-import type { ApiModelLibraryRow } from "./modelLibraryPresentation";
+import { apiModelLibraryRows, type ApiModelLibraryRow } from "./modelLibraryPresentation";
 
 const props = defineProps<{ kind: string; search: string; deviceId: string }>();
 defineSlots<{
@@ -23,6 +23,8 @@ const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const catalog = ref<Catalog | undefined>(cachedCatalog);
 const shared = ref<SharedApiModelService[]>([]);
 const sharedDetail = ref<SharedApiModelService>();
+const catalogDetail = ref<ApiModelLibraryRow>();
+const catalogModelId = ref("");
 const draft = ref<Service>();
 const original = ref<Service>();
 const key = ref("");
@@ -36,13 +38,13 @@ const provider = computed(() => providers.value.find(item => item.id === draft.v
 const rows = computed<ApiModelLibraryRow[]>(() => {
   const query = props.search.trim().toLocaleLowerCase();
   const source = props.deviceId ? shared.value : (catalog.value?.services || []);
-  return source.flatMap(row => {
+  const entries = source.flatMap(row => {
     if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
     const provider = providerLabel(row.provider);
-    if (![row.name, row.model, provider].some(value => value.toLocaleLowerCase().includes(query))) return [];
-    return [{ id: row.id, modelId: row.model, name: row.name, runtime: provider, runtimeIcon: "mdi-api", size: "—",
+    return [{ id: row.id, modelId: row.model, name: row.name, provider: row.provider, runtime: provider, runtimeIcon: "mdi-api", size: "—",
       ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "" }, isEnglish.value) }];
   });
+  return apiModelLibraryRows(entries, query, isEnglish.value);
 });
 const hasKey = computed(() => Boolean(original.value?.configured && original.value.provider === draft.value?.provider && original.value.endpoint === draft.value?.endpoint));
 const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
@@ -118,6 +120,12 @@ function edit(row?: Service) {
 }
 
 function editApiModel(id: string) {
+  const group = rows.value.find(row => row.id === id && row.catalog);
+  if (group) {
+    catalogModelId.value = "";
+    catalogDetail.value = group;
+    return;
+  }
   if (props.deviceId) {
     sharedDetail.value = shared.value.find(row => row.id === id);
     return;
@@ -163,7 +171,10 @@ async function save() {
   finally { saving.value = false; }
 }
 
-watch(() => [props.kind, props.deviceId], cancel);
+watch(() => [props.kind, props.deviceId], () => {
+  cancel();
+  catalogDetail.value = undefined;
+});
 onMounted(load);
 onBeforeUnmount(() => controller.abort());
 </script>
@@ -181,6 +192,22 @@ onBeforeUnmount(() => controller.abort());
       {{ error }} <v-btn variant="text" size="small" @click="load(true)">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
     <slot :api-rows="rows" :api-loading="loading" :edit-api-model="editApiModel" />
+    <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable
+      :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) catalogDetail = undefined }">
+      <v-card v-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">
+        <v-card-text>
+          <v-list density="compact">
+            <v-list-item v-for="model in catalogDetail.catalog.allModels" :key="model.serviceId" :title="model.label" :subtitle="model.id"
+              :active="catalogModelId === model.serviceId" @click="catalogModelId = model.serviceId" />
+          </v-list>
+          <template v-if="catalogModelId">
+            <ModelQuota :key="catalogModelId" />
+            <ModelUsage v-if="!deviceId" :key="'usage:' + catalogModelId" :kind="kind" :model-id="catalogModelId" />
+          </template>
+        </v-card-text>
+        <v-card-actions><v-spacer /><v-btn variant="text" @click="catalogDetail = undefined">{{ label('关闭', 'Close') }}</v-btn></v-card-actions>
+      </v-card>
+    </v-dialog>
     <v-dialog :model-value="Boolean(sharedDetail)" max-width="520" @update:model-value="open => { if (!open) sharedDetail = undefined }">
       <v-card v-if="sharedDetail" :title="sharedDetail.name" :subtitle="sharedDetail.model">
         <v-card-text>

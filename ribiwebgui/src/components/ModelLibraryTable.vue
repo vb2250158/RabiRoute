@@ -77,9 +77,9 @@ function restoreFocus() {
             <td>{{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}</td>
             <td>
               <ModelLibraryTags :name="row.name" :abilities="row.abilities"
-                :cli="type === 'cli' && !row.modelId ? { count: row.modelCount, models: row.matchingModels } : undefined"
+                :cli="type === 'api' ? row.catalog : type === 'cli' && !row.modelId ? { count: row.modelCount, models: row.matchingModels } : undefined"
                 @ability="(ability, event) => showAbility(row, ability, event)"
-                @cli-details="modelId => emit('cliDetails', row.id, modelId)" />
+                @cli-details="modelId => type === 'api' ? emit('apiDetails', row.id) : emit('cliDetails', row.id, modelId)" />
             </td>
             <td class="model-table-size">{{ row.size }}</td>
             <td><v-icon size="16" class="mr-1">{{ row.runtimeIcon }}</v-icon>{{ row.runtime }}</td>

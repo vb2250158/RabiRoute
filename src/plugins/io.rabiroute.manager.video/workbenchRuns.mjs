@@ -868,6 +868,8 @@ export class WorkbenchRuns {
       return { completed: true, provider: "model-service", modelServiceId: id, outputText };
     } catch (error) {
       if (error?.message === 'MODEL_SERVICE_WORKBUDDY_SIGNIN_REQUIRED') throw new Error('WorkBuddy 本机生成服务要求登录。请在 WorkBuddy 完成登录后重试。');
+      if (error?.message === 'MODEL_SERVICE_GROK_RATE_LIMITED') throw new Error('Grok 订阅接口已限流，请等额度恢复后重试。');
+      if (error?.message === 'MODEL_SERVICE_GROK_SIGNIN_REQUIRED') throw new Error('Grok 订阅授权已失效。请更新已接入的授权。');
       const code = /^(?:MODEL_SERVICE|ASSISTANT_MODEL)_[A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : "MODEL_SERVICE_LLM_REQUEST_FAILED";
       throw new Error(`模型请求失败（${code}）。`);
     } finally {

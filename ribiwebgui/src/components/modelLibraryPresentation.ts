@@ -15,8 +15,59 @@ export type ModelLibraryRow = {
   error?: string;
 };
 
-export type ApiModelLibraryRow = ModelLibraryRow & { modelId: string };
 type CliModelMatches = readonly { id: string; label: string }[];
+export type ApiModelLibraryRow = ModelLibraryRow & {
+  modelId?: string;
+  catalog?: { count: string; models: CliModelMatches; allModels: readonly { id: string; label: string; serviceId: string }[] };
+};
+type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string };
+
+export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean): ApiModelLibraryRow[] {
+  const matches = (value: string) => value.toLocaleLowerCase().includes(search);
+  const matchesEntry = (entry: ApiModelLibraryEntry) => [entry.name, entry.modelId, entry.runtime].some(matches);
+  const groups = new Map<string, ApiModelLibraryEntry[]>();
+  const rows: ApiModelLibraryRow[] = [];
+
+  for (const entry of entries) {
+    const family = entry.provider === "workbuddy-http" ? "WorkBuddy"
+      : ["chatgpt-plan", "codex-subscription"].includes(entry.provider) ? "Codex"
+      : entry.provider === "grok-subscription" ? "Grok" : undefined;
+    if (!family) {
+      if (matchesEntry(entry)) rows.push(entry);
+      continue;
+    }
+    const group = groups.get(family) ?? [];
+    group.push(entry);
+    groups.set(family, group);
+  }
+
+  const grouped: ApiModelLibraryRow[] = [];
+  for (const [family, group] of groups) {
+    const name = family + " API";
+    const matching = matches(name) ? group : group.filter(matchesEntry);
+    if (!matching.length) continue;
+    const modelLabels = (members: ApiModelLibraryEntry[]) => members.map(row => ({
+      id: row.modelId, label: row.name.replace(family + " · ", ""), serviceId: row.id
+    }));
+    const allModels = modelLabels(group);
+    const count = new Set(allModels.map(model => model.id)).size;
+    grouped.push({
+      id: "api-family:" + family.toLowerCase(),
+      name,
+      abilities: [...new Map(group.flatMap(row => row.abilities).map(ability => [ability.id, ability])).values()],
+      runtime: isEnglish ? "Catalog loaded" : "已读取模型",
+      runtimeIcon: "mdi-api",
+      size: "—",
+      catalog: {
+        count: isEnglish ? `${count} ${count === 1 ? "model" : "models"}` : `${count} 个模型`,
+        models: [...new Map(modelLabels(matching).map(model => [model.id, model])).values()],
+        allModels
+      }
+    });
+  }
+  return [...grouped, ...rows];
+}
+
 export type CliModelLibraryRow = ModelLibraryRow & { modelCount: string } & (
   { modelId?: undefined; matchingModels: CliModelMatches } |
   { modelId: string; matchingModels?: CliModelMatches }

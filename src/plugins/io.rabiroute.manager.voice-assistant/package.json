@@ -1,6 +1,6 @@
 {
   "name": "io.rabiroute.manager.voice-assistant",
-  "version": "1.1.54",
+  "version": "1.1.59",
   "type": "module",
   "license": "MIT",
   "files": [
@@ -33,6 +33,7 @@
     "react-dom": "19.2.0",
     "koffi": "3.1.1",
     "ws": "8.23.0",
-    "@rabilink/assistant-runtime": "file:../../../packages/assistant-runtime"
+    "@rabilink/assistant-runtime": "file:../../../packages/assistant-runtime",
+    "https-proxy-agent": "5.0.1"
   }
 }

@@ -90,6 +90,8 @@ projects/<projectId>/
 
 文本节点可选择本机 Codex CLI、WorkBuddy CLI 或已登记的 API 模型。CLI 根据提示词、节点参数、连接的文本及文本或图片附件生成正文，结果写回当前节点。音频和视频附件请选支持该输入的 API 模型。
 
+在「模型服务 → 大语言模型」中，WorkBuddy API、Codex API 和 Grok API 各显示一行，打开「详情」可查看该服务发现的模型。已登录的 WorkBuddy 桌面账号可自动接入。Codex 和 Grok 可从本机 DSH 订阅插件中已启用的账号导入授权，后续调用和续期由 Rabi 管理。回到工作台，在文本节点的模型选择器里选择具体模型。
+
 Agent 节点的「Agent」选择器按三类分组：本机 CLI、本机已接入 Agent、其他电脑。CLI 分组列出本机检测到的 Codex CLI / WorkBuddy CLI 及其可用模型；后两组来自已连接的实例目录，选中后绑定该 Agent 的精确会话（threadId 与 instanceBinding 一起写入节点 target），同一台电脑上的会话与经由 RabiLink 连接的其他电脑上的会话都可选。右上角的「Agent 设置」显示本机 CLI 检测结果，并在缺少 CLI 时提供官方安装入口。
 
 节点设置里的「多轮迭代」打开后，节点会把自身此前的对话（最多最近 20 条，按总长截断）并入下一轮任务书，让 CLI 这类一次性进程也能在同一节点逐步迭代。会话目标不使用这段本地记录：它的上下文由原会话自己拥有。

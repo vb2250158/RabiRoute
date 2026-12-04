@@ -50,7 +50,7 @@ function isDomestic(domain) {
 export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles }) {
   if (![dshHome, localAppData, programFiles].every(path => typeof path === 'string' && isAbsolute(path))) {
     const unavailable = async () => { throw Error('WORKBUDDY_CLI_AUTH_SOURCE_INVALID'); };
-    return { resolveLauncher: unavailable, desktopAuth: unavailable };
+    return { resolveLauncher: unavailable, desktopAuth: unavailable, desktopCredential: unavailable };
   }
   const entry = join(programFiles, 'WorkBuddy', 'resources', 'app.asar.unpacked', 'cli', 'bin', 'codebuddy');
   const desktop = join(localAppData, 'CodeBuddyExtension', 'Data', 'Public', 'auth', 'workbuddy-desktop.info');
@@ -65,7 +65,7 @@ export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles
     throw Error('WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID');
   }
 
-  async function desktopAuth(command) {
+  async function desktopCredential(command) {
     if (!command.bundled || command.executable !== process.execPath || command.prefix?.length !== 1 ||
       resolve(command.prefix[0]).toLowerCase() !== resolve(entry).toLowerCase()) {
       throw Error('WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID');
@@ -84,7 +84,12 @@ export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles
         const token = saved?.auth?.accessToken;
         if (saved?.account?.uid === uid && isDomestic(saved.auth?.domain) &&
           typeof token === 'string' && token.trim() && token.length <= 16384 && !/[\r\n\0]/.test(token)) {
-          matches.push(token.trim());
+          const data=saved.auth;
+          const normalizeTime=value=>Number.isFinite(value)&&value>0?(value<1e12?value*1000:value):0;
+          matches.push({id:uid,accessToken:token.trim(),expiresAt:normalizeTime(data.expiresAt),
+            updatedAt:normalizeTime(data.lastRefreshTime),refreshExpiresAt:normalizeTime(data.refreshExpiresAt),
+            ...(typeof saved.account.enterpriseId==='string'?{enterpriseId:saved.account.enterpriseId}:{}),
+            ...(typeof data.refreshToken==='string'&&data.refreshToken?{refreshToken:data.refreshToken}:{})});
         }
       }
       if (matches.length === 1) return matches[0];
@@ -92,5 +97,5 @@ export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles
       if (error.message === 'WORKBUDDY_CLI_AUTH_LAUNCHER_INVALID') throw error;
     }
   }
-  return { resolveLauncher, desktopAuth };
+  return { resolveLauncher, desktopCredential, desktopAuth: async command=>(await desktopCredential(command))?.accessToken };
 }

@@ -188,7 +188,7 @@ export async function readWorkbenchChatModels(signal: AbortSignal): Promise<Work
   const body = await response.json();
   if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) throw Error("无法读取已登记的 API 模型。");
   return (body.data.services as ChatService[])
-    .filter(row => row.kind === "llm" && row.configured && ["compatible", "workbuddy-cn", "chatgpt-plan", "codex-subscription", "workbuddy-http"].includes(row.provider))
+    .filter(row => row.kind === "llm" && row.configured && ["compatible", "workbuddy-cn", "chatgpt-plan", "codex-subscription", "workbuddy-http", "grok-subscription"].includes(row.provider))
     .map(row => ({ key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label: row.name, detail: row.model }));
 }
 

@@ -5,9 +5,11 @@ import { join } from 'node:path';
 import { CodexAppServerClient } from '../../remote-agent-rabiroute/codex-app-server-client.mjs';
 import { discoverLocalCli } from '../../io.rabiroute.manager.video/workbenchCli.mjs';
 
+import { discoverDshCodexModels, generateWithDshCodex } from './codex-dsh-http.mjs';
+
 // The installed app-server owns sign-in, refresh and the account's model catalog.
 // Each generation has a private stdio connection and an ephemeral thread.
-export function codexSubscriptionServices({ lifecycleSignal } = {}) {
+export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [] } = {}) {
   async function connected(operation, signal, onNotification, onExit) {
     const launcher = await discoverLocalCli('codex');
     if (!launcher) throw Error('MODEL_SERVICE_CODEX_NOT_INSTALLED');
@@ -36,10 +38,9 @@ export function codexSubscriptionServices({ lifecycleSignal } = {}) {
   }
   const idFor = (identity, model) => 'codex-sub-'+createHash('sha256').update(identity+'\0'+model).digest('hex').slice(0,40);
   let cached = [], expires = 0, pending;
-  async function list() {
-    if (expires > Date.now()) return cached;
-    if (pending) return pending;
-    pending = connected(async (client, _cwd, identity) => {
+  let importedByService = new Map();
+  function discover() {
+    return connected(async (client, _cwd, identity) => {
       const rows = [], seen = new Set();
       let cursor;
       do {
@@ -54,14 +55,53 @@ export function codexSubscriptionServices({ lifecycleSignal } = {}) {
         cursor = page.nextCursor;
       } while (cursor);
       return rows;
-    },deadline(15000)).then(rows => {cached=rows;expires=Date.now()+60000;return rows;})
-      .catch(() => {cached=[];expires=Date.now()+10000;return cached;}).finally(() => {pending=undefined;});
+    },deadline(15000));
+  }
+  async function discoverImported(account, index) {
+    const models = new Map(account.models.map(({id,name})=>[id,name]));
+    try {
+      // The DSH account snapshot can contain models from a newer catalog protocol.
+      for (const { id, name } of await discoverDshCodexModels(account, deadline(18000))) models.set(id,name);
+    } catch (error) {
+      if (error.message === 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED') throw error;
+      if (!models.size) throw error;
+    }
+    return [...models].map(([model,label]) => ({id:idFor(account.id,model),
+      name:'Codex · '+label+' · 订阅账号 '+(index+1), model, kind:'llm', provider:'codex-subscription',
+      configured:true, credentialMode:'subscription', endpoint:'codex://subscription-api'}));
+  }
+  async function refresh() {
+    const accounts = await importedAccounts().catch(() => []);
+    const results = await Promise.allSettled([discover(), ...accounts.map(discoverImported)]);
+    const byService = new Map(), rows = [];
+    for (const [index,result] of results.entries()) {
+      if (result.status !== 'fulfilled') continue;
+      for (const row of result.value) {
+        rows.push(row);
+        if (index > 0) byService.set(row.id, accounts[index-1].id);
+      }
+    }
+    importedByService = byService;
+    cached = rows;
+    expires = Date.now() + (rows.length ? 60000 : 10000);
+    return rows;
+  }
+  async function list() {
+    if (expires > Date.now()) return cached;
+    if (pending) return pending;
+    pending = refresh().finally(() => { pending = undefined; });
     return pending;
   }
   async function generate(id, prompt, parts, requestSignal) {
     const row = (await list()).find(item => item.id === id);
     if (!row) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     if (parts.some(part => part.type !== 'image_url')) throw Error('MODEL_SERVICE_ATTACHMENT_UNSUPPORTED');
+    const importedId = importedByService.get(id);
+    if (importedId) {
+      const account = (await importedAccounts()).find(entry=>entry.id===importedId);
+      if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
+      return generateWithDshCodex(account,row.model,prompt,parts,deadline(150000,requestSignal));
+    }
     const signal = deadline(150000,requestSignal);
     let threadId, lastText = '';
     const terminal = Promise.withResolvers();

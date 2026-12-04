@@ -1,6 +1,9 @@
 import {chatGPTPlanServices} from './chatgpt-plan-services.mjs';
 import {workBuddyHttpServices} from './workbuddy-http-services.mjs';
 import {codexSubscriptionServices} from './codex-subscription-services.mjs';
+import {createDshSubscriptionAccountSource} from './dsh-subscription-import.mjs';
+import {grokSubscriptionServices} from './grok-subscription-services.mjs';
+import {transformWindowsSecret} from '@rabilink/desktop-voice-service/windows-secrets';
 import {hostAsrDictionaryPolicy,hostAsrDictionaryPrompt,hostSpeechDefaultModel,hostSpeechExpressionPolicy,hostSpeechCommand,hostSpeechModelSummary} from './host-speech.mjs';
 import {mkdir,readFile,writeFile,rename,copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -16,6 +19,8 @@ import {createChatModel} from '../../../../packages/desktop-voice-service/src/ch
 import {createCodexCliModel} from './codex-cli-model.mjs';
 import {discoverLocalCli} from '../../io.rabiroute.manager.video/workbenchCli.mjs';
 import {createWorkBuddyDesktopAuthDiscovery} from './workbuddy-desktop-auth.mjs';
+import {createOwnedWorkBuddyAuthorization} from './workbuddy-owned-auth.mjs';
+import {homedir} from 'node:os';
 import {assistantServiceKinds,defaultModelServiceId,modelServiceIdField,serviceSettings} from '../../../../apps/desktop-assistant/src/model-services.mjs';
 import {createHostEndpointSession} from '../../../../apps/rabi-agent/lib/host-endpoint.mjs';
 import {createManagerClient} from '../../../../apps/rabi-agent/lib/manager-client.mjs';
@@ -137,9 +142,22 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     return (kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
   }
   const planServices=chatGPTPlanServices();
-  const workBuddyServices=workBuddyHttpServices({lifecycleSignal:signal});
-  const codexServices=codexSubscriptionServices({lifecycleSignal:signal});
-  const subscriptionServices=[['plan-',planServices],['wb-http-',workBuddyServices],['codex-sub-',codexServices]];
+  const workBuddyDesktop=await createWorkBuddyDesktopAuthDiscovery({dshHome:hostOptions.workbuddyDshHome||process.env.DSH_HOME?.trim()||join(homedir(),'.dsh')})();
+  const workBuddyAuthorization=workBuddyDesktop ? createOwnedWorkBuddyAuthorization({
+    source:async()=>workBuddyDesktop.desktopCredential(await workBuddyDesktop.resolveLauncher()),
+    resolveLauncher:workBuddyDesktop.resolveLauncher,
+    snapshotFile:process.arch==='x64'?join(connectionDirectory,'workbuddy-authorization.json'):undefined,
+    protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
+    assertWritable:()=>!readOnly()&&!signal?.aborted,
+  }):undefined;
+  const workBuddyServices=workBuddyHttpServices({lifecycleSignal:signal,resolveDesktopAuthorization:workBuddyAuthorization});
+  const importAccounts=provider=>createDshSubscriptionAccountSource({provider,dshHome:hostOptions.dshHome,
+    snapshotFile:process.platform==='win32' && process.arch==='x64' ? join(connectionDirectory,provider+'-dsh-authorization.json') : undefined,
+    protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
+    assertWritable:()=>!readOnly()&&!signal?.aborted});
+  const codexServices=codexSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('codex')});
+  const grokServices=grokSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('grok')});
+  const subscriptionServices=[['plan-',planServices],['wb-http-',workBuddyServices],['codex-sub-',codexServices],['grok-sub-',grokServices]];
   async function registeredChatModel(id) {
     assertWritable();
     const {modelServices}=await connectionSettings();

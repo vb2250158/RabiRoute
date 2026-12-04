@@ -46,6 +46,8 @@ Copying a canvas folder includes its definition and private materials. Copy/regi
 
 Text nodes can use local Codex CLI, WorkBuddy CLI, or a registered API model. CLI generation uses the prompt, node parameters, linked text, and text or image attachments. The answer becomes the current node’s text. For audio and video, choose an API model that supports that input.
 
+Under **Model services → Large language models**, WorkBuddy API, Codex API, and Grok API each have one row. Open **Details** to see the models discovered for that service. Rabi can connect to the signed-in WorkBuddy desktop account and import enabled Codex and Grok authorizations from the local DSH subscription plugin. Rabi manages subsequent calls and token refreshes. Select the specific model in the Workbench text node.
+
 Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing asset steps keep their file paths and output contracts. Existing generation steps retain their job records.
 
 ## Editing and execution

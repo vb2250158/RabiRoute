@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Voice Assistant (io.rabiroute.manager.voice-assistant) 1.1.59 connects to the signed-in WorkBuddy account and imports authorized Codex and Grok accounts from DSH. Workbench (io.rabiroute.manager.video) 0.2.90 can generate text with these services. Core Manager (io.rabiroute.manager.core) 0.1.95 groups each API service in one row and lists its discovered models in Details.
+
 - Persona Manager (io.rabiroute.manager.persona) 0.1.99 marks running Agent sessions with a small green dot and a gently pulsing glow.
 
 - Core Manager (io.rabiroute.manager.core) 0.1.93 groups timeout settings by module, supports search across modules, and keeps draft edits when switching modules or pages.

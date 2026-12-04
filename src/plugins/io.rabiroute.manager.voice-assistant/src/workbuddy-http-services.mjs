@@ -2,25 +2,37 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 
 const delayLimit = ms => AbortSignal.timeout(ms);
+const catalogSettleMs=2300;
+const maxCatalogRereads=5;
+const modelIds=session=>(session.models?.availableModels??[]).map(model=>model.modelId).sort();
 const modelId = name => 'wb-http-'+createHash('sha256').update(name).digest('hex').slice(0,40);
 
 /** Launch the vendor's authenticated loopback API. Only the official client handles the account login. */
-export function workBuddyHttpServices({env=process.env,fetcher=fetch,lifecycleSignal}={}) {
-  async function withSession(operation,signal=delayLimit(25000)) {
+export function workBuddyHttpServices({env=process.env,fetcher=fetch,lifecycleSignal,resolveDesktopAuthorization}={}) {
+  async function withSession(operation,signal=delayLimit(25000),requestedModel) {
     if(lifecycleSignal)signal=AbortSignal.any([signal,lifecycleSignal]);
     if(process.platform!=='win32'||!env.ProgramFiles)throw Error('MODEL_SERVICE_WORKBUDDY_UNAVAILABLE');
+    const desktopAuthorization=await resolveDesktopAuthorization?.();
+    const desktopLauncher=desktopAuthorization?.desktopAuth ? await desktopAuthorization.resolveLauncher() : undefined;
+    const accessToken=desktopLauncher ? await desktopAuthorization.desktopAuth(desktopLauncher) : undefined;
+    signal.throwIfAborted();
     const cwd=await mkdtemp(path.join(tmpdir(),'rabi-workbuddy-api-'));
     const password=randomBytes(32).toString('hex');
-    const childEnv=Object.fromEntries(Object.entries(env).filter(([key])=>
-      /^(APPDATA|LOCALAPPDATA|PROGRAMFILES(?:\(X86\))?|PROGRAMDATA|PATH|PATHEXT|SYSTEMROOT|WINDIR|SYSTEMDRIVE|TEMP|TMP|USERPROFILE|HOME|HOMEDRIVE|HOMEPATH|COMSPEC|HTTPS?_PROXY|NO_PROXY)$/i.test(key)));
+    const allowedEnv=accessToken
+      ? /^(APPDATA|COMSPEC|HOMEDRIVE|HOMEPATH|HOME|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|SYSTEMDRIVE|SYSTEMROOT|TEMP|TMP|USERDOMAIN|USERNAME|USERPROFILE|WINDIR)$/i
+      : /^(APPDATA|LOCALAPPDATA|PROGRAMFILES(?:\(X86\))?|PROGRAMDATA|PATH|PATHEXT|SYSTEMROOT|WINDIR|SYSTEMDRIVE|TEMP|TMP|USERPROFILE|HOME|HOMEDRIVE|HOMEPATH|COMSPEC|HTTPS?_PROXY|NO_PROXY)$/i;
+    const childEnv=Object.fromEntries(Object.entries(env).filter(([key])=>allowedEnv.test(key)));
     Object.assign(childEnv,{CODEBUDDY_GATEWAY_PASSWORD:password,CODEBUDDY_FORCE_LITE_WB_BUNDLE:'1',CODEBUDDY_INTERNET_ENVIRONMENT:'internal'});
+    if(accessToken)Object.assign(childEnv,{CODEBUDDY_AUTH_TOKEN:accessToken,CODEBUDDY_CODE_DISABLE_BACKGROUND_TASKS:'1'});
     const entry=path.join(env.ProgramFiles,'WorkBuddy/resources/app.asar.unpacked/cli/bin/codebuddy');
-    const args=[entry,'--serve','--host','127.0.0.1','--port','0','--auth','password','--permission-mode','dontAsk','--tools','','--setting-sources','',
+    const launcher=accessToken ? desktopLauncher : {executable:process.execPath,prefix:[entry]};
+    const args=[...launcher.prefix,'--serve','--host','127.0.0.1','--port','0','--auth','password','--permission-mode','dontAsk','--tools','','--setting-sources','',
       '--strict-mcp-config','--mcp-config','{"mcpServers":{}}','--settings','{"disableAllHooks":true,"enabledPlugins":{}}'];
-    const child=spawn(process.execPath,args,{cwd,env:childEnv,stdio:['pipe','pipe','pipe'],windowsHide:true});
+    const child=spawn(launcher.executable,args,{cwd,env:childEnv,stdio:['pipe','pipe','pipe'],windowsHide:true});
     const closed=new Promise(resolve=>child.once('close',resolve));
     const abort=()=>child.kill();
     signal.addEventListener('abort',abort,{once:true});
@@ -80,7 +92,18 @@ export function workBuddyHttpServices({env=process.env,fetcher=fetch,lifecycleSi
         throw Error('MODEL_SERVICE_WORKBUDDY_INCOMPLETE');
       }
       const capabilities=await rpc('initialize',{protocolVersion:1,clientCapabilities:{},clientInfo:{name:'RabiRoute',version:'1'}});
-      const session=await rpc('session/new',{cwd,mcpServers:[]});
+      const discover=()=>rpc('session/new',{cwd,mcpServers:[]});
+      let session=await discover();
+      if(accessToken){
+        const startup=JSON.stringify(modelIds(session));
+        for(let attempt=0;attempt<maxCatalogRereads;attempt++){
+          const ids=modelIds(session);
+          if(requestedModel ? ids.includes(requestedModel) : JSON.stringify(ids)!==startup)break;
+          await delay(catalogSettleMs,undefined,{signal});
+          session=await discover();
+        }
+      }
+      if(requestedModel && !modelIds(session).includes(requestedModel))throw Error('MODEL_SERVICE_WORKBUDDY_MODEL_UNAVAILABLE');
       return await operation({rpc,session,request,capabilities});
     }finally{
       child.kill();await closed;signal.removeEventListener('abort',abort);
@@ -123,7 +146,7 @@ export function workBuddyHttpServices({env=process.env,fetcher=fetch,lifecycleSi
       }
       if(result.stopReason!=='end_turn'||!text.trim())throw Error('MODEL_SERVICE_WORKBUDDY_INCOMPLETE');
       return text;
-    },AbortSignal.any([signal,delayLimit(120000)]));
+    },AbortSignal.any([signal,delayLimit(120000)]),row.model);
   }
   return {list,generate,withSession};
 }
