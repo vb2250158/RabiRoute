@@ -295,6 +295,7 @@ export class AgentCallHistory {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 200) throw Object.assign(new Error("limit must be between 1 and 200."), { statusCode: 400 });
     const filters = { source: query.source || "", status: query.status || "", sessionId: query.sessionId || "", query: query.query || "", from: query.from || "", to: query.to || "" };
     const deviceControl = query.deviceControl === "1";
+    const deviceOperationFilter = `operation_id IN (${Array(deviceControlOperations.length).fill("?").join(", ")})`;
     const grouped = deviceControl && query.grouped === "1";
     const scope = createHash("sha256").update(JSON.stringify(deviceControl
       ? { ...filters, deviceControl, match: query.match, controller: query.controller, targetKey: query.targetKey, action: query.action, grouped: query.grouped, groupKey: query.groupKey } : filters)).digest("hex");
@@ -316,7 +317,7 @@ export class AgentCallHistory {
     if (filters.to) { where.push("started_at <= ?"); values.push(filters.to); }
     const columns = "COALESCE(operation_id,'') || ' ' || COALESCE(pathname,'') || ' ' || COALESCE(tool_name,'') || ' ' || call_id";
     if (deviceControl) {
-      where.push("operation_id IN (?, ?)");
+      where.push(deviceOperationFilter);
       values.push(...deviceControlOperations);
       if (query.groupKey) {
         where.push("COALESCE(execution_key, call_id) = ?");
@@ -373,10 +374,10 @@ export class AgentCallHistory {
     });
     const controllers = deviceControl && !query.cursor ? (this.database!.prepare(
       `SELECT ${controllerColumn} AS key, controller_device_id AS deviceId, agent_type AS agentType,
-        session_id AS sessionId, MIN(agent_name) AS agentName, MIN(source) AS source FROM calls WHERE operation_id IN (?, ?) AND sequence <= ? GROUP BY key ORDER BY key`
+        session_id AS sessionId, MIN(agent_name) AS agentName, MIN(source) AS source FROM calls WHERE ${deviceOperationFilter} AND sequence <= ? GROUP BY key ORDER BY key`
     ).all(...deviceControlOperations, watermark) as { key: string; deviceId: string | null; agentType: string | null; sessionId: string | null; agentName: string | null; source: string }[]) : undefined;
     const actions = deviceControl && !query.cursor ? (this.database!.prepare(
-      `SELECT DISTINCT ${actionColumn} AS action FROM calls WHERE operation_id IN (?, ?) AND sequence <= ? AND summary != '' ORDER BY action`
+      `SELECT DISTINCT ${actionColumn} AS action FROM calls WHERE ${deviceOperationFilter} AND sequence <= ? AND summary != '' ORDER BY action`
     ).all(...deviceControlOperations, watermark) as { action: string }[]).map(row => row.action) : undefined;
     return { items, nextCursor: more ? Buffer.from(JSON.stringify({ scope, watermark, before: rows[limit - 1].sequence })).toString("base64url") : null,
       controllers, actions, recording: { ...this.configuration(), pending: this.pending, dropped: this.droppedObservations, conflicts: this.observationConflicts, lastError: this.lastError ?? null }, revision: this.revision };

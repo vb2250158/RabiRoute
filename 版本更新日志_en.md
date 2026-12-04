@@ -165,6 +165,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.153 - 2026-12-04
+
+- Fix device control history and its controller and action filters after adding remote desktop video operations.
+
 ## 0.15.152 - 2026-12-04
 
 - Integrate device controls and model services, the message timeline, workbench draft saves, model selection and the voice assistant. Core 0.1.89, Persona 0.1.98, Workbench 0.2.89, Route Control 0.1.25, Desktop 0.1.9, Antigravity CLI 0.1.7 and Voice Assistant 1.1.54 ship their matching pages and operations.
