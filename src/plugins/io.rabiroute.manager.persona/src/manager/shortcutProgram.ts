@@ -49,11 +49,16 @@ function matches(values: Map<string, unknown>, predicate: Predicate) {
   return shortcutValue(values.get(predicate.step), predicate.path) === predicate.equals;
 }
 
-function inputs(value: unknown, results: Map<string, unknown>): unknown {
-  if (Array.isArray(value)) return value.map(item => inputs(item, results));
+function inputs(value: unknown, parameter: (name: string) => unknown, results?: Map<string, unknown>): unknown {
+  if (Array.isArray(value)) return value.map(item => inputs(item, parameter, results));
   if (!value || typeof value !== "object") return value;
   const fields = value as Record<string, unknown>;
+  if (Object.hasOwn(fields, "$param")) {
+    if (typeof fields.$param !== "string" || Object.keys(fields).length !== 1) throw Error("Invalid shortcut parameter reference.");
+    return parameter(fields.$param);
+  }
   if (Object.hasOwn(fields, "$step")) {
+    if (!results) return;
     if (typeof fields.$step !== "string" || typeof fields.path !== "string" || fields.path && !fields.path.startsWith("/") || Object.keys(fields).length !== 2) {
       throw Error("Invalid step output reference.");
     }
@@ -61,7 +66,14 @@ function inputs(value: unknown, results: Map<string, unknown>): unknown {
     if (referenced === undefined) throw Error(`Missing step output ${fields.$step}${fields.path}.`);
     return referenced;
   }
-  return Object.fromEntries(Object.entries(fields).map(([key, child]) => [key, inputs(child, results)]));
+  return Object.fromEntries(Object.entries(fields).map(([key, child]) => [key, inputs(child, parameter, results)]));
+}
+
+export function validateShortcutParameterReferences(value: Record<string, unknown> | undefined, names: ReadonlySet<string>) {
+  if (value && Object.hasOwn(value, "$param")) throw Error("Reference shortcut parameters inside the step's parameter object.");
+  inputs(value, name => {
+    if (!names.has(name)) throw Error(`Unknown shortcut parameter ${name}.`);
+  });
 }
 
 const actionLeavesState = new Set(["failed", "denied", "not-matched", "unchanged", "target-changed", "unavailable", "partial", "busy", "absent", "consent-required", "yielded"]);
@@ -84,12 +96,14 @@ export const recordsVisualInput = /^(?:input\.(?:perform|execute|background|game
 
 export async function executeShortcutProgram(program: ShortcutProgram, execution: ShortcutExecution, context: {
   signal: AbortSignal;
+  parameters: ReadonlyMap<string, unknown>;
   invoke(body: Record<string, unknown>): Promise<unknown>;
   resource(name: string): Promise<Buffer>;
   checkpoint(): Promise<void>;
   observed?(step: ShortcutStepReceipt): void;
 }) {
   const values = new Map<string, unknown>();
+  const parameter = (name: string) => context.parameters.get(name);
   try {
     for (const step of program.steps) {
       context.signal.throwIfAborted();
@@ -122,7 +136,7 @@ export async function executeShortcutProgram(program: ShortcutProgram, execution
         } else if (step.kind === "script") {
           await context.checkpoint();
           let commandNumber = 0;
-          const value = await runShortcutScript((await context.resource(step.resource)).toString("utf8"), inputs(step.parameters ?? {}, values), {
+          const value = await runShortcutScript((await context.resource(step.resource)).toString("utf8"), inputs(step.parameters ?? {}, parameter, values), {
             signal: context.signal, initialImage: [...values.values()].at(-1), maxCommands: step.maxCommands ?? 32,
             async device(command) {
               dispatched = true;
@@ -139,7 +153,7 @@ export async function executeShortcutProgram(program: ShortcutProgram, execution
           if (state === "uncertain") { entry.state = "uncertain"; throw Error("The script is waiting for a device receipt."); }
           if (state !== "completed") throw Error(`Script ended with ${String(state)}.`);
         } else {
-          const options = inputs(step.parameters ?? {}, values) as Record<string, unknown>;
+          const options = inputs(step.parameters ?? {}, parameter, values) as Record<string, unknown>;
           const body = { ...options, action, intent: step.label ?? execution.intent, target: execution.target };
           if (execution.recording?.state === "recording" && recordsVisualInput.test(action)) Object.assign(body, { recordingGroupId: execution.recording.id });
           entry.requestId = actionRequestId(execution.executionId, step.id);

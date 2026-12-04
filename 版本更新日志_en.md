@@ -17,6 +17,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Persona Manager (io.rabiroute.manager.persona) 0.1.99 marks running Agent sessions with a small green dot and a gently pulsing glow.
 
+- Persona Manager (io.rabiroute.manager.persona) 0.1.100 accepts shortcut run parameters from the web dialog or Agent API. Device actions and scripts can use the values supplied for each run.
+
 - Core Manager (io.rabiroute.manager.core) 0.1.93 groups timeout settings by module, supports search across modules, and keeps draft edits when switching modules or pages.
 
 - WebGUI shows route save results in a toast that dismisses itself and leaves the role settings layout in place.

@@ -108,7 +108,62 @@ test('executable shortcuts persist step results, skip unmet conditions and reuse
     assert.deepEqual(data.steps.map((step: { state: string }) => step.state), ['succeeded', 'skipped', 'succeeded']);
     assert.deepEqual((await (await nativeHttpTestFetch(`${base}/runs/${executionId}`)).json()).data, data);
     assert.deepEqual((await (await send(base + '/runs', 'POST', command)).json()).data, data);
+    assert.deepEqual((await (await send(base + '/runs', 'POST', { ...command, parameters: {} })).json()).data, data);
     assert.equal(inputs, 1);
+});
+test('shortcut run parameters are validated before dispatch and keep their JSON values in device and script steps', async t => {
+    const f = await fixture(t, 0);
+    const calls: Record<string, unknown>[] = [];
+    const registration = f.registry.registerOperations('shortcut-parameters', createPersonaShortcutOperations({
+        rolesRoot: () => path.dirname(f.roleDirectory('first')),
+        identity: () => ({ applicationGenerationId: 'fixture', managerInstanceId: 'fixture' }),
+        isReadOnly: () => false, changed: () => {},
+        async invokeDevice(_input, body) {
+            calls.push(body);
+            return { status: 200, body: { code: 0, data: { state: 'done' } } };
+        }
+    }));
+    t.after(() => registration.dispose());
+    const url = f.base + '/api/roles/first/shortcuts/parameterized';
+    const send = (path: string, method: string, body: unknown) => nativeHttpTestFetch(url + path, {
+        method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const parameters = [{ name: 'text', type: 'string' }, { name: 'number', type: 'number', default: 0 },
+        { name: 'enabled', type: 'boolean', default: true }, { name: 'extra', type: 'json', default: null }];
+    const definition = { title: 'Parameters fixture', successCondition: 'Script completes', executable: { parameters,
+        completeWhen: { step: 'verify', path: '/state', equals: 'completed' }, steps: [
+            { id: 'apply', kind: 'device', action: 'screen.capture', parameters: { text: { $param: 'text' },
+                nested: [{ $param: 'number' }, { $param: 'enabled' }, { $param: 'extra' }] } },
+            { id: 'verify', kind: 'script', resource: 'verify.js', parameters: { text: { $param: 'text' }, outcome: { $step: 'apply', path: '/state' } } }
+        ] } };
+    const save = (program = definition.executable) => send('', 'PUT', { expectedRevision: 'new', definition: { ...definition, executable: program },
+        attachments: [{ name: 'verify.js', content: '({ args }) => { if (args.text !== "" || args.outcome !== "done") throw Error("Unexpected arguments"); return { done: true }; }' }] });
+    assert.equal((await save({ ...definition.executable, parameters: parameters.slice(1) })).status, 400);
+    assert.equal((await save({ ...definition.executable, parameters: [...parameters, parameters[0]] })).status, 400);
+    const saved = await save();
+    assert.equal(saved.status, 200, await saved.clone().text());
+    const { revision } = (await saved.json()).data;
+    const detail = await nativeHttpTestFetch(url);
+    assert.deepEqual((await detail.json()).data.executable.parameters, parameters);
+    const command = { executionId: randomUUID(), revision, target: { kind: 'phone', deviceId: 'fixture' } };
+    for (const values of [{}, { text: 0 }, { text: '', unexpected: true }]) {
+        const rejected = await send('/runs', 'POST', { ...command, parameters: values });
+        assert.equal(rejected.status, 400, await rejected.clone().text());
+        assert.equal((await rejected.json()).errorCode, 'SHORTCUT_PARAMETER_INVALID');
+    }
+    assert.equal(calls.length, 0);
+    assert.equal((await nativeHttpTestFetch(`${url}/runs/${command.executionId}`)).status, 404);
+    const values = { text: '', enabled: false, extra: { $param: 'literal data' } };
+    const started = await send('/runs', 'POST', { ...command, parameters: values });
+    assert.equal(started.status, 200, await started.clone().text());
+    const { data } = await started.json();
+    assert.equal(data.state, 'succeeded', JSON.stringify(data));
+    assert.equal(calls[0].text, '');
+    assert.deepEqual(calls[0].nested, [0, false, { $param: 'literal data' }]);
+    const replay = await send('/runs', 'POST', { ...command, parameters: { extra: values.extra, text: '', enabled: false } });
+    assert.deepEqual((await replay.json()).data, data);
+    assert.equal((await send('/runs', 'POST', { ...command, parameters: { ...values, enabled: true } })).status, 409);
+    assert.equal(calls.length, 1);
 });
 test('role Skills share one native searchable source on every host and retain real detail handles', async t => {
     const f = await fixture(t, 1000);

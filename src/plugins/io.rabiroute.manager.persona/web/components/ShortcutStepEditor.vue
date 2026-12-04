@@ -39,7 +39,7 @@ function add() {
   const ids = new Set(state.value.steps.map(step => step.id));
   while (ids.has(`step_${number}`)) number++;
   const id = `step_${number}`;
-  update({ steps: [...state.value.steps, { id, kind: 'device', action: 'screen.capture', parameters: {} }],
+  update({ ...state.value, steps: [...state.value.steps, { id, kind: 'device', action: 'screen.capture', parameters: {} }],
     completeWhen: state.value.completeWhen.step ? state.value.completeWhen : { step: id, path: '/mimeType', equals: 'image/png' } });
 }
 function remove(index: number) { update({ ...state.value, steps: state.value.steps.filter((_step, position) => position !== index) }); }
@@ -109,6 +109,8 @@ function patchCompletion(field: keyof Condition, value: string) {
     </div>
     <details>
       <summary>{{ message('查看或编辑 JSON', 'View or edit JSON') }}</summary>
+      <p class="text-caption mt-2">{{ message('在顶层添加 parameters 声明运行参数。步骤的参数值可用 {"$param":"name"} 引用。',
+        'Declare run parameters in the top-level parameters array. Reference them in step arguments with {"$param":"name"}.') }}</p>
       <v-textarea :model-value="modelValue" :label="message('可执行步骤 JSON', 'Executable steps JSON')" rows="8" spellcheck="false"
         @update:model-value="emit('update:modelValue', $event)" />
     </details>

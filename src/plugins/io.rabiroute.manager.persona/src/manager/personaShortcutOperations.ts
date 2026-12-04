@@ -4,7 +4,7 @@ import path from "node:path";
 import { assertRoleAcceptsWork, atomicRoleJson, checkedRoleDirectory, RoleLifecycleError, withRoleLock } from "@rabiroute/host-api/roleLifecycle";
 import { apiDigest, compilePluginDataSchema, type ApiOperationDefinition, type ApiOperationInput, type ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
 import { preparePersonaResourceAdmission, type PersonaResourceIdentity } from "./personaResourceAdmission.js";
-import { executeShortcutProgram, recordsVisualInput, type ShortcutExecution, type ShortcutStepReceipt, type ShortcutTarget } from "./shortcutProgram.js";
+import { executeShortcutProgram, recordsVisualInput, validateShortcutParameterReferences, type ShortcutExecution, type ShortcutStepReceipt, type ShortcutTarget } from "./shortcutProgram.js";
 import { matchShortcutTemplate, parseShortcutAttachment, readShortcutResource, writeShortcutResource, type ShortcutAttachment, type ShortcutResource } from "./shortcutResources.js";
 import { recognizeShortcutImage } from "./shortcutOcr.js";
 
@@ -19,6 +19,13 @@ const missing = (error: unknown) => (error as NodeJS.ErrnoException)?.code === "
 const text = (maxLength: number) => ({ type: "string", minLength: 1, maxLength, pattern: "\\S" });
 const labels = { type: "array", maxItems: 16, uniqueItems: true, items: text(100) };
 const variableName = { type: "string", pattern: "^[a-z][a-z0-9_]{0,47}$" };
+const maxParameters = 16;
+const parameterTypes = ["string", "number", "boolean", "json"] as const;
+const parameterDefinitions = { type: "array", maxItems: maxParameters, items: {
+  type: "object", additionalProperties: false, required: ["name", "type"], properties: {
+    name: variableName, type: { enum: parameterTypes }, label: text(120), default: {}
+  }
+} };
 const comparison = { type: "object", additionalProperties: false, required: ["step", "path", "equals"], properties: {
   step: variableName, path: { type: "string", maxLength: 320, pattern: "^(?:/[^/]+)*$" },
   equals: { anyOf: [{ type: "string" }, { type: "number" }, { type: "boolean" }, { type: "null" }] }
@@ -45,7 +52,7 @@ const executableStep = { anyOf: [
   } },
 ] };
 const executable = { type: "object", additionalProperties: false, required: ["steps", "completeWhen"], properties: {
-  steps: { type: "array", items: executableStep, minItems: 1, maxItems: 32 }, completeWhen: comparison
+  steps: { type: "array", items: executableStep, minItems: 1, maxItems: 32 }, completeWhen: comparison, parameters: parameterDefinitions
 } };
 const verifyExecutable = compilePluginDataSchema(executable);
 const properties = {
@@ -64,7 +71,8 @@ export type ShortcutStep = { id: string; label?: string; when?: Comparison } & (
   { kind: "template"; resource: string; image: string; threshold?: number } |
   { kind: "ocr"; image: string; text?: string; languages?: ("eng" | "chi_sim")[] }
 );
-export type ShortcutProgram = { steps: ShortcutStep[]; completeWhen: Comparison };
+type ShortcutParameter = { name: string; type: typeof parameterTypes[number]; label?: string; default?: unknown };
+export type ShortcutProgram = { steps: ShortcutStep[]; completeWhen: Comparison; parameters?: ShortcutParameter[] };
 
 type Definition = {
   title: string; description?: string; game?: string; app?: string; devices?: string[]; tags?: string[];
@@ -84,18 +92,51 @@ function fault(status: number, errorCode: string, message: string) {
   return Object.assign(new Error(message), { status, errorCode });
 }
 
+function matchesParameterType(parameter: ShortcutParameter, value: unknown) {
+  if (parameter.type === "json") return true;
+  if (parameter.type === "number") return typeof value === "number" && Number.isFinite(value);
+  return typeof value === parameter.type;
+}
+
 function readProgram(value: unknown): ShortcutProgram | undefined {
   if (value === undefined) return undefined;
   if (!verifyExecutable(value)) throw fault(400, "SHORTCUT_INVALID", "Invalid executable shortcut.");
   const program = value as ShortcutProgram;
+  const parameterNames = new Set<string>();
+  for (const parameter of program.parameters ?? []) {
+    if (parameterNames.has(parameter.name)) throw fault(400, "SHORTCUT_INVALID", `Duplicate shortcut parameter ${parameter.name}.`);
+    if (Object.hasOwn(parameter, "default") && !matchesParameterType(parameter, parameter.default)) {
+      throw fault(400, "SHORTCUT_INVALID", `Default for ${parameter.name} must be ${parameter.type}.`);
+    }
+    parameterNames.add(parameter.name);
+  }
   const prior = new Set<string>();
   for (const step of program.steps) {
     if (prior.has(step.id) || step.when && !prior.has(step.when.step)) throw fault(400, "SHORTCUT_INVALID", "Step IDs must be unique and conditions must refer to earlier steps.");
     if ((step.kind === "template" || step.kind === "ocr") && !prior.has(step.image)) throw fault(400, "SHORTCUT_INVALID", "Image recognition must refer to an earlier screenshot step.");
+    if (step.kind === "device" || step.kind === "script") {
+      try { validateShortcutParameterReferences(step.parameters, parameterNames); }
+      catch (error) { throw fault(400, "SHORTCUT_INVALID", `${step.id}: ${(error as Error).message}`); }
+    }
     prior.add(step.id);
   }
   if (!prior.has(program.completeWhen.step)) throw fault(400, "SHORTCUT_INVALID", "Completion must refer to a defined step.");
   return program;
+}
+
+function resolveRunParameters(program: ShortcutProgram, supplied: Record<string, unknown>) {
+  const definitions = new Map(program.parameters?.map(parameter => [parameter.name, parameter]));
+  for (const name of Object.keys(supplied)) {
+    if (!definitions.has(name)) throw fault(400, "SHORTCUT_PARAMETER_INVALID", `Unknown shortcut parameter ${name}.`);
+  }
+  const resolved = new Map<string, unknown>();
+  for (const [name, parameter] of definitions) {
+    const value = Object.hasOwn(supplied, name) ? supplied[name] : parameter.default;
+    if (value === undefined) throw fault(400, "SHORTCUT_PARAMETER_INVALID", `Missing shortcut parameter ${name}.`);
+    if (!matchesParameterType(parameter, value)) throw fault(400, "SHORTCUT_PARAMETER_INVALID", `Shortcut parameter ${name} must be ${parameter.type}.`);
+    resolved.set(name, value);
+  }
+  return resolved;
 }
 
 function readDefinition(value: unknown): Definition {
@@ -389,14 +430,16 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
             properties: { roleId: roleIdSchema, shortcutId: shortcutIdSchema, ...!collection && { executionId: executionKey } } },
           query: { type: "object", additionalProperties: false }, headers: { type: "object" },
           body: start ? { kind: "json", maxBytes: 8192, schema: { type: "object", additionalProperties: false, required: ["executionId", "target"], properties: {
-            executionId: executionKey, target: executionTarget, webSessionToken: executionKey, revision: { type: "string", pattern: "^sha256:[a-f0-9]{64}$" }
+            executionId: executionKey, target: executionTarget, webSessionToken: executionKey, revision: { type: "string", pattern: "^sha256:[a-f0-9]{64}$" },
+            parameters: { type: "object", maxProperties: maxParameters, propertyNames: variableName,
+              description: "Values for executable.parameters in the shortcut definition. Omit parameters with defaults." }
           } } } : { kind: "none" }
         },
         responses: Object.fromEntries([200, 202, 400, 403, 404, 409, 412, 500, 503].map(status => [String(status), response])),
         effects: { mode: start || stop ? "device-control" : "read", description: title },
         recovery: { strategy: "original-execution-id", description: "Keep executionId and read the original run before retrying." }, validators: []
       },
-      discovery: { title, summary: "按组顺序执行设备指令、等待和条件检查，保存各步骤的真实时间和回执。",
+      discovery: { title, summary: start ? "读取快捷操作的参数定义，传入本次执行的参数值，再按组执行并记录回执。" : "读取或管理快捷操作的步骤及执行回执。",
         category: { id: "devices", title: "电脑与设备" }, keywords: ["快捷操作", "操控指令组", "设备控制"],
         relatedOperations: [`${operation}.detail`, `${operation}.status`, "manager.device-control.targets.list"] },
       async handler(input: ApiOperationInput) {
@@ -406,7 +449,7 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
           if (!validId(shortcutId)) throw fault(400, "SHORTCUT_ID_INVALID", "Use a portable lowercase shortcut id.");
           const directory = await checkedRoleDirectory(context.rolesRoot(), roleId);
           const storage = await checkedStorage(directory);
-          const command = input.body as { executionId: string; target: ShortcutTarget; webSessionToken?: string; revision?: string } | undefined;
+          const command = input.body as { executionId: string; target: ShortcutTarget; webSessionToken?: string; revision?: string; parameters?: Record<string, unknown> } | undefined;
           const executionId = start ? command!.executionId : input.path.executionId;
           const group = path.join(storage, shortcutId);
           const groupStat = await fs.lstat(group).catch(error => { if (!missing(error)) throw error; });
@@ -448,7 +491,9 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
             return json(200, owningRun(record));
           }
           if (context.isReadOnly()) throw fault(403, "MANAGER_READ_ONLY", "This Manager is read-only.");
-          const fingerprint = apiDigest({ target: command!.target, revision: command!.revision });
+          const supplied = command!.parameters ?? {};
+          const fingerprint = apiDigest({ target: command!.target, revision: command!.revision,
+            ...(Object.keys(supplied).length > 0 && { parameters: supplied }) });
           const claim = await withRoleLock(directory, async () => {
             await assertRoleAcceptsWork(directory);
             const old = await readExecution(receipt);
@@ -461,6 +506,7 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
             if (!item) throw fault(404, "SHORTCUT_NOT_FOUND", "Shortcut was not found.");
             if (command!.revision && command!.revision !== item.revision) throw fault(412, "SHORTCUT_REVISION_CHANGED", "Shortcut changed. Reload its definition.");
             if (!item.executable) throw fault(409, "SHORTCUT_NOT_EXECUTABLE", "Save executable steps before running this shortcut.");
+            const parameters = resolveRunParameters(item.executable, supplied);
             await fs.mkdir(runDirectory, { recursive: true });
             if (!(await fs.lstat(runDirectory)).isDirectory()) throw fault(409, "SHORTCUT_STORAGE_INVALID", "Shortcut runs are not a regular directory.");
             const controller = new AbortController();
@@ -472,10 +518,10 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
               intent: item.title, initiatedBy, state: "running", startedAt: Date.now(), steps: [] };
             await atomicRoleJson(receipt, { fingerprint, execution }, check);
             active.set(key, controller);
-            return { controller, execution, program: item.executable, resources: item.resources ?? [] };
+            return { controller, execution, parameters, program: item.executable, resources: item.resources ?? [] };
           });
           if (claim.existing) return json(claim.existing.state === "running" ? 202 : 200, claim.existing);
-          const { controller, execution, program, resources } = claim;
+          const { controller, execution, parameters, program, resources } = claim;
           const sources = [controller.signal, AbortSignal.timeout(110_000)];
           if (input.signal) sources.push(input.signal);
           const signal = AbortSignal.any(sources);
@@ -504,7 +550,7 @@ function shortcutExecutionOperations(context: Context, roleIdSchema: object, sho
               }
             }
             const result = await executeShortcutProgram(program, execution, {
-              signal, checkpoint: changed,
+              signal, parameters, checkpoint: changed,
               observed: step => context.observeStep?.(input, execution, step, command!.webSessionToken),
               async resource(name) {
                 const resource = resources.find(item => item.name === name);

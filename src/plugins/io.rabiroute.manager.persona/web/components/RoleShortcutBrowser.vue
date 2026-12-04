@@ -7,9 +7,10 @@ import ShortcutStepEditor from './ShortcutStepEditor.vue';
 const { fetch } = usePersonaService();
 
 type Labels = { game?: string; app?: string; devices?: string[]; tags?: string[]; folder?: string[] };
+type Parameter = { name: string; type: "string" | "number" | "boolean" | "json"; label?: string; default?: unknown };
 type Shortcut = Labels & {
   id: string; title: string; description?: string; steps?: string[]; successCondition: string; revision: string;
-  executable?: { steps: { id: string; kind: string; action?: string; label?: string; when?: unknown }[]; completeWhen: unknown };
+  executable?: { steps: { id: string; kind: string; action?: string; label?: string; when?: unknown }[]; completeWhen: unknown; parameters?: Parameter[] };
   resources?: { name: string; digest: string; bytes: number }[];
 };
 type Catalog = { total: number; items: Shortcut[]; warnings: { id: string; code: string }[] };
@@ -24,6 +25,11 @@ const loading = ref(false), unavailable = ref(false), saveError = ref("");
 const editing = ref<Shortcut>(), saving = ref(false), draft = ref({ id: "", title: "", description: "", successCondition: "", game: "", app: "",
   devices: [] as string[], tags: [] as string[], folder: "", program: "" });
 const runItem = ref<Shortcut>(), targets = ref<Target[]>([]), selectedTarget = ref<string>(), submitting = ref(false), runError = ref("");
+const runParameters = computed(() => runItem.value?.executable?.parameters ?? []);
+const parameterValues = ref<Record<string, string | undefined>>({});
+const booleanChoices = computed(() => [
+  { title: message("是", "Yes"), value: "true" }, { title: message("否", "No"), value: "false" }
+]);
 const execution = ref<Run>(), attempt = ref<{ id: string; item: Shortcut }>();
 const historyOnly = ref(false), stopping = ref(false);
 const activeRun = computed(() => execution.value?.executionId === attempt.value?.id && execution.value
@@ -129,6 +135,8 @@ async function saveShortcut() {
 }
 
 const itemRuns = (item: Shortcut) => `${path()}/${encodeURIComponent(item.id)}/runs`;
+const parameterDefault = (parameter: Parameter) => !Object.hasOwn(parameter, "default") ? undefined
+  : parameter.type === "string" ? String(parameter.default) : JSON.stringify(parameter.default);
 
 async function openRunDialog(item: Shortcut, run: boolean) {
   if (activeRun.value) {
@@ -140,6 +148,7 @@ async function openRunDialog(item: Shortcut, run: boolean) {
   attempt.value = undefined;
   execution.value = undefined;
   selectedTarget.value = undefined;
+  parameterValues.value = Object.fromEntries(runParameters.value.map(parameter => [parameter.name, parameterDefault(parameter)]));
   runError.value = "";
   recentRuns.value = [];
   void request<{ items: Run[] }>(itemRuns(item), { signal: runLifetime.signal }).then(result => {
@@ -152,7 +161,10 @@ async function openRunDialog(item: Shortcut, run: boolean) {
     if (!run) return;
     const named = onlineTargets.value.filter(target => item.devices?.includes(target.name));
     const available = named.length ? named : onlineTargets.value;
-    if (available.length === 1) { selectedTarget.value = available[0].key; await startRun(); }
+    if (available.length === 1) {
+      selectedTarget.value = available[0].key;
+      if (!runParameters.value.length) await startRun();
+    }
   } catch (reason) {
     if (!runLifetime.signal.aborted) runError.value = reason instanceof Error ? reason.message : String(reason);
   }
@@ -191,13 +203,28 @@ function showRecent(run: Run) {
 async function startRun() {
   const item = runItem.value, target = onlineTargets.value.find(value => value.key === selectedTarget.value);
   if (!item || !target || activeRun.value || attempt.value) return;
+  const parameters: [string, unknown][] = [];
+  runError.value = "";
+  for (const parameter of runParameters.value) {
+    const input = Object.hasOwn(parameterValues.value, parameter.name) ? parameterValues.value[parameter.name] : undefined;
+    if (Object.hasOwn(parameter, "default") && input === parameterDefault(parameter)) continue;
+    try {
+      if (typeof input !== "string") throw Error();
+      const value = parameter.type === "string" ? input : JSON.parse(input);
+      if (parameter.type !== "json" && typeof value !== parameter.type || parameter.type === "number" && !Number.isFinite(value)) throw Error();
+      parameters.push([parameter.name, value]);
+    } catch {
+      runError.value = message(`请检查参数「${parameter.label ?? parameter.name}」的值。`, `Check the value for ${parameter.label ?? parameter.name}.`);
+      return;
+    }
+  }
   const id = browserUuid();
   attempt.value = { id, item };
   submitting.value = true;
-  runError.value = "";
   try {
     showRun(await request<Run>(itemRuns(item), { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target: target.target, executionId: id, revision: item.revision, webSessionToken: browserUuid() }), signal: runLifetime.signal }));
+      body: JSON.stringify({ target: target.target, executionId: id, revision: item.revision, webSessionToken: browserUuid(),
+        ...(parameters.length && { parameters: Object.fromEntries(parameters) }) }), signal: runLifetime.signal }));
   } catch (reason) {
     if (!runLifetime.signal.aborted) {
       runError.value = reason instanceof Error ? reason.message : String(reason);
@@ -296,6 +323,14 @@ onScopeDispose(() => { listRequest?.abort(); saveRequest?.abort(); runLifetime.a
       <v-card-title>{{ runItem.title }}</v-card-title>
       <v-card-text>
         <v-autocomplete v-if="!attempt && !historyOnly" v-model="selectedTarget" :items="onlineTargets" item-title="name" item-value="key" :label="message('选择设备', 'Choose device')" />
+        <template v-if="!attempt && !historyOnly">
+          <template v-for="parameter in runParameters" :key="parameter.name">
+            <v-autocomplete v-if="parameter.type === 'boolean'" v-model="parameterValues[parameter.name]" :items="booleanChoices" :label="parameter.label || parameter.name" />
+            <v-textarea v-else-if="parameter.type === 'json'" v-model="parameterValues[parameter.name]" :label="parameter.label || parameter.name" rows="2" spellcheck="false" />
+            <v-text-field v-else v-model="parameterValues[parameter.name]" :label="parameter.label || parameter.name"
+              :type="parameter.type === 'number' ? 'number' : 'text'" :step="parameter.type === 'number' ? 'any' : undefined" />
+          </template>
+        </template>
         <v-progress-linear v-if="activeRun" indeterminate />
         <v-alert v-if="runError || execution?.error" type="warning" variant="tonal" class="my-3">{{ runError || execution?.error }}</v-alert>
         <div v-if="execution" aria-live="polite">

@@ -25,6 +25,10 @@ Open **Device control → Control action list** and select an action to see what
 
 Save a group of actions under **Role settings → Shortcuts**. A group can contain foreground and background input, waits, screenshot recognition, and attached scripts. A result condition determines when the group has completed. Select a target and click **Run** once to execute the whole group. Agents use the same group with a single `manager.personas.shortcuts.run` call. The run dialog shows steps as they execute. After a disconnect or refresh, open **Run history** for the shortcut to find the original execution ID, launch source, and step results.
 
+Open **View or edit JSON** and add `"parameters": [{"name":"text","type":"string","label":"Text to enter"}]` at the top level of the executable definition. Inside a device or script step's arguments, use `{"$param":"text"}` as the value, for example `"text": {"$param":"text"}`. Supported types are `string`, `number`, `boolean`, and `json`. Set `default` to supply a default value. Each parameter without a default is required.
+
+Click **Run**, enter the values, and confirm. Agents read `executable.parameters` from the shortcut details and include `"parameters": {"text":"Example"}` in the run request. Keep the original execution ID and parameter values when checking or retrying a run.
+
 ## Choose features
 
 Each computer has a master switch and separate switches for the desktop, individual window actions, and the player controller. Terminal commands, files, and Agent tasks have their own settings. Missing settings default to enabled. Status and cleanup remain available for previously accepted work. Update the executor on an older node to use capabilities it does not yet advertise.
