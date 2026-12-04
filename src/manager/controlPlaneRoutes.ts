@@ -1,5 +1,5 @@
 import { createManagerTransportIdentity } from "./managerTransportIdentity.js";
-import { assertComputerFeaturePolicyEnabled } from "../shared/agentInteractiveProtocol.js";
+import { assertComputerFeaturePolicyEnabled, COMPUTER_LIMITS } from "../shared/agentInteractiveProtocol.js";
 import {computerControlRequiresAgent, createComputerSettingsDefinition, type ComputerSettingsDefinition} from "../../apps/rabi-agent/lib/computer-control-contract.mjs";
 import type { ComputerPresentationTheme } from "../../apps/rabi-agent/lib/computer-service.mjs";
 import { resolveAgentAdapterProviders } from "../runtime/agentAdapterProviders.js";
@@ -27,7 +27,7 @@ import { pluginProfilePackageResolution } from "./pluginProfilePackageResolution
 import { preparedApiJson } from "./apiPreparedJson.js";
 import { AgentRequestRouteReconciliation } from "./agentRequestRouteReconciliation.js";
 import { parseAgentChatHistoryQuery, projectAgentChatHistory } from "../shared/agentChatHistory.js";
-import type { ApiOperationDefinition } from "./apiOperationContract.js";
+import type { ApiOperationDefinition, ApiOperationInput, ApiOperationResult } from "./apiOperationContract.js";
 import { ResourceCache, type ResourceCacheOptions } from "./resourceCache.js";
 import { createProtectedResourceObjects } from "./protectedResourceObjects.js";
 import { createAsyncLocalSecretProtector } from "../shared/localSecretProtection.js";
@@ -477,6 +477,7 @@ import { createLanAgentManagementOperations, type LanAgentRoutesContext } from "
 import { createLanAgentConnectionOperation } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentConnectionOperation.js";
 import { createLanAgentTerminalOperations } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentTerminalRoutes.js";
 import { computerAgentIdentityRequired, createLanAgentComputerOperations } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.js";
+import { desktopVideoPath } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentDesktopVideoRoute.js";
 import type { InteractiveContext } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentInteractiveContract.js";
 import { createLanAgentReadOperations, type LanAgentReadContext } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentReadOperations.js";
 import { createWebguiAccessOperations } from "./webguiAccessOperations.js";
@@ -2730,7 +2731,8 @@ async function requestPeerManagerResult(targetDeviceId: string, method: string, 
   }));
 }
 async function withPeerManagerResponse<T>(targetDeviceId: string, method: string, pathname: string, body: unknown,
-  readResponse: (response: Response, transport?: TunnelTransport) => Promise<T>, signal?: AbortSignal, targetHeaders?: Record<string, string>): Promise<T> {
+  readResponse: (response: Response, transport: TunnelTransport | undefined, assertCurrent: () => void) => Promise<T>,
+  signal?: AbortSignal, targetHeaders?: Record<string, string>, directStream = false): Promise<T> {
   const original = rabiLinkRelayConfigForMeta(), scope = rabiLinkConnectionScope(original);
   const peer = activePeerTunnel, ownerInstanceId = rabiGlobalConfig.read().rabiGuid;
   if (!scope) throw Object.assign(new Error("DEVICE_AGENT_CONNECTION_CHANGED"), { statusCode: 401 });
@@ -2743,20 +2745,25 @@ async function withPeerManagerResponse<T>(targetDeviceId: string, method: string
   };
   assertCurrent();
   signal?.throwIfAborted();
-  const deadline = AbortSignal.timeout(getTimeoutMs("backend.manager.controlPlaneRoutes.requestDeviceAgentPeerApi.AbortSignal.timeout.request", 30_000));
+  const deadline = directStream ? undefined : AbortSignal.timeout(getTimeoutMs("backend.manager.controlPlaneRoutes.requestDeviceAgentPeerApi.AbortSignal.timeout.request", 30_000));
   const result = targetDeviceId === original.deviceId
     ? { response: await rabiLinkRequestLocal(pathname, method, body, targetHeaders) }
     : peer ? await peer.fetchWithTransport(targetDeviceId, "manager", pathname, {
-        method, signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
+        method, signal: signal && deadline ? AbortSignal.any([signal, deadline]) : signal ?? deadline,
         headers: { ...targetHeaders, ...(body === undefined ? {} : { "content-type": "application/json" }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) })
-      }) : undefined;
-  assertCurrent();
+      }, directStream) : undefined;
   if (!result) throw Object.assign(new Error("DEVICE_AGENT_PEER_UNAVAILABLE"), { statusCode: 503 });
-  const value = await readResponse(result.response, "transport" in result ? result.transport : undefined);
-  signal?.throwIfAborted();
-  assertCurrent();
-  return value;
+  try {
+    assertCurrent();
+    const value = await readResponse(result.response, "transport" in result ? result.transport : undefined, assertCurrent);
+    signal?.throwIfAborted();
+    assertCurrent();
+    return value;
+  } catch (error) {
+    if (directStream) await result.response.body?.cancel().catch(() => {});
+    throw error;
+  }
 }
 
 function readPeerComputerSource(request: http.IncomingMessage) {
@@ -2766,12 +2773,73 @@ function readPeerComputerSource(request: http.IncomingMessage) {
   return scope ? rabiLinkPeerComputerSource(request, generation, scope) : undefined;
 }
 
+function desktopVideoUnavailable(): ApiOperationResult {
+  return { status: 503, headers: { "cache-control": "no-store" }, body: { code: -1,
+    errorCode: "COMPUTER_DESKTOP_STREAM_UNAVAILABLE", message: "The direct desktop video stream is unavailable." } };
+}
+
+async function forwardDirectDesktopVideo(input: ApiOperationInput, response: Response, transport: TunnelTransport | undefined,
+  assertCurrent: () => void): Promise<ApiOperationResult> {
+  const captureTransport = response.headers.get(COMPUTER_CAPTURE_TRANSPORT_HEADER);
+  if (!response.ok || !response.body || response.headers.get("content-type") !== "video/mp4" || (transport !== "lan" && transport !== "p2p") ||
+    (captureTransport !== "local" && captureTransport !== "lan")) {
+    await response.body?.cancel().catch(() => {});
+    return desktopVideoUnavailable();
+  }
+  const body = response.body;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let closing: Promise<void> | undefined;
+  const cancel = (reason?: unknown) => closing ??= (reader ? reader.cancel(reason) : body.cancel(reason)).catch(() => {});
+  async function* frames() {
+    if (closing) return;
+    reader = body.getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) return;
+        input.signal?.throwIfAborted();
+        assertCurrent();
+        if (!hasAuthenticatedConnectionRequest(input.request)) throw new Error("Desktop video connection changed.");
+        for (let offset = 0; offset < value.byteLength; offset += COMPUTER_LIMITS.chunkBytes) {
+          yield value.subarray(offset, offset + COMPUTER_LIMITS.chunkBytes);
+        }
+      }
+    } finally { await cancel(); reader.releaseLock(); }
+  }
+  return { status: 200, headers: { "cache-control": "no-store", [COMPUTER_CAPTURE_TRANSPORT_HEADER]: transport }, stream: { frames: frames(), cancel } };
+}
+
 function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPluginRouteRegistry, androidDisplays?: AndroidDisplayControl): DeviceComputerPort {
-  const operation = createLanAgentComputerOperations({
+  const [operation, desktopVideo] = createLanAgentComputerOperations({
     registry, isManagementRequestAuthorized: () => false
-  })[0]!;
+  });
   return {
-    operation,
+    operation: operation!,
+    desktopVideo: {
+      operation: desktopVideo!,
+      async invoke(input, target) {
+        const body = input.body as Record<string, unknown>;
+        const source = webGuiComputerSource(input.request, body, registry.localInstanceId);
+        if (!source || input.request.headers["x-rabilink-internal-hop"] !== undefined) return desktopVideoUnavailable();
+        const pathname = desktopVideoPath.replace(":instanceId", encodeURIComponent(target.instanceId));
+        if (target.ownerDeviceId) {
+          if (target.ownerDeviceId === rabiLinkRelayConfigForMeta().deviceId) return desktopVideoUnavailable();
+          try {
+            return await withPeerManagerResponse(target.ownerDeviceId, "POST", pathname, body,
+              (response, transport, assertCurrent) => forwardDirectDesktopVideo(input, response, transport, assertCurrent), input.signal,
+              { [COMPUTER_PEER_SOURCE_HEADER]: encodeComputerPeerSource(source.sourceId, source.sourceLabel), [COMPUTER_WEBGUI_HEADER]: "1" }, true);
+          } catch (error) {
+            input.signal?.throwIfAborted();
+            if (!hasAuthenticatedConnectionRequest(input.request)) throw error;
+            return desktopVideoUnavailable();
+          }
+        }
+        if (!routes.catalogSnapshot().operations.some(item => item.contract.operationId === desktopVideo!.contract.operationId)) return desktopVideoUnavailable();
+        const url = new URL(input.url);
+        url.pathname = pathname;
+        return desktopVideo!.handler({ ...input, url, path: { instanceId: target.instanceId } });
+      }
+    },
     list: () => registry.listComputers(),
     androidDisplays: androidDisplays && createAndroidDisplayRouting(androidDisplays, {
       localDeviceId: () => rabiLinkRelayConfigForMeta().deviceId,
@@ -2826,12 +2894,12 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
             return { status: response.status, body: await response.json(), headers };
           }, input.signal, targetHeaders);
       }
-      if (!routes.catalogSnapshot().operations.some(item => item.contract.operationId === operation.contract.operationId)) {
+      if (!routes.catalogSnapshot().operations.some(item => item.contract.operationId === operation!.contract.operationId)) {
         return { status: 503, body: { code: -1, errorCode: "DEVICE_COMPUTER_OWNER_UNAVAILABLE", message: "The original computer API is unavailable." } };
       }
       const url = new URL(input.url);
       url.pathname = pathname;
-      return operation.handler({ ...input, url, path: { instanceId: target.instanceId } });
+      return operation!.handler({ ...input, url, path: { instanceId: target.instanceId } });
     }
   };
 }

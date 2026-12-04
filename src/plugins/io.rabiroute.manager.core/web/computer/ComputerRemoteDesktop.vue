@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import type { DesktopVideoLink } from "./desktopVideoLink";
 import { DesktopVideoReceiver } from "./desktopVideoReceiver";
+import { DesktopMp4Receiver } from "./desktopMp4Receiver";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { ComputerControlRequestError, type ComputerControlClient } from "./computerControlClient";
@@ -36,15 +37,17 @@ function setStreamFps(value: number) {
   try { localStorage.setItem(streamKey, String(value)); } catch { /* The active dialog keeps the preference. */ }
   closeVideo();
 }
-async function updateVideoLink(candidate: DesktopVideoReceiver) {
+async function updateVideoLink(candidate: DesktopVideoReceiver | DesktopMp4Receiver) {
   clearTimeout(videoLinkTimer);
   const sample = ++linkSample;
   const link = await candidate.readLink(target.address);
-  if (candidate !== receiver || sample !== linkSample) return;
+  if (candidate !== (receiver ?? mp4Receiver) || sample !== linkSample) return;
   videoLink.value = link;
   videoLinkTimer = setTimeout(() => { void updateVideoLink(candidate); }, 1000);
 }
 let receiver: DesktopVideoReceiver | undefined;
+let mp4Receiver: DesktopMp4Receiver | undefined;
+let preferPeerVideo = false;
 let retryVideoAt = 0;
 let videoRetryDelay = 750;
 let answerAt = 0;
@@ -154,6 +157,9 @@ function closeVideo(retryDelay = 0) {
   clearTimeout(videoLinkTimer);
   receiver?.close();
   receiver = undefined;
+  mp4Receiver?.close();
+  mp4Receiver = undefined;
+  preferPeerVideo = false;
   answerAt = 0;
   videoPlaying.value = false;
   videoResolution.value = "";
@@ -165,7 +171,9 @@ function closeVideo(retryDelay = 0) {
 }
 
 function retryVideo() {
+  const wasRtc = !!receiver;
   closeVideo(videoRetryDelay);
+  preferPeerVideo = wasRtc;
   videoRetryDelay = Math.min(12_000, videoRetryDelay * 2);
 }
 
@@ -199,6 +207,27 @@ function tryVideo() {
   } catch { closeVideo(60_000); }
 }
 
+function tryPeerVideo(display: string, maxWidth: number) {
+  const player = video.value, controlSessionId = session.value, previous = frame.value;
+  if (!player?.requestVideoFrameCallback || !controlSessionId || !previous ||
+    typeof MediaSource === "undefined" || !MediaSource.isTypeSupported('video/mp4; codecs="avc1.42e01f"')) return false;
+  const candidate = new DesktopMp4Receiver(player, size => {
+    if (candidate !== mp4Receiver) return;
+    videoRetryDelay = 750;
+    videoPlaying.value = true;
+    videoResolution.value = size;
+    videoMetadataSupported = true;
+    void updateVideoLink(candidate);
+  });
+  mp4Receiver = candidate;
+  videoLayout = previous.source.layoutRevision;
+  const streamId = browserUuid();
+  void candidate.play(signal => props.client.remoteDesktopVideo(target, webSessionId, {
+    streamId, controlSessionId, fps: streamFps.value, maxWidth, ...(display ? { displayId: display } : {})
+  }, signal)).catch(() => { if (candidate === mp4Receiver) retryVideo(); });
+  return true;
+}
+
 function errorCode(error: unknown) {
   return error instanceof ComputerControlRequestError && (error.payload as { errorCode?: unknown } | null)?.errorCode;
 }
@@ -227,14 +256,17 @@ async function refreshControlStatus() {
 async function refresh() {
   if (stop.signal.aborted) return;
   let negotiatingReceiver: DesktopVideoReceiver | undefined;
-  let metadataReceiver: DesktopVideoReceiver | undefined;
+  let metadataReceiver: DesktopVideoReceiver | DesktopMp4Receiver | undefined;
   let previousHash: string | undefined;
   void refreshControlStatus();
   try {
     const display = displayId.value;
     const quality = props.quality ?? computerRecordingQuality();
     if (receiver && answerAt && performance.now() - (receiver.lastFrameAt || answerAt) > 6500) retryVideo();
-    const candidate = tryVideo();
+    if (mp4Receiver && performance.now() - mp4Receiver.lastFrameAt > 10000) retryVideo();
+    if (!receiver && !mp4Receiver && !document.hidden && performance.now() >= retryVideoAt &&
+      (preferPeerVideo || typeof RTCPeerConnection === "undefined")) tryPeerVideo(display, quality.maxWidth);
+    const candidate = !mp4Receiver ? tryVideo() : undefined;
     let offer: string | undefined;
     if (candidate) {
       try { offer = await candidate.offer(); }
@@ -243,12 +275,12 @@ async function refresh() {
     if (stop.signal.aborted) return;
     const negotiating = !!offer && candidate === receiver;
     if (negotiating) negotiatingReceiver = candidate;
-    if (!negotiating && videoMetadataSupported && !videoMetadataDisabled) metadataReceiver = receiver;
+    if (!negotiating && videoMetadataSupported && !videoMetadataDisabled) metadataReceiver = receiver ?? mp4Receiver;
     const captureStarted = performance.now();
     const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
     if (!metadataReceiver && !negotiating && !conditionalCaptureDisabled) previousHash = frame.value?.hash;
     const { image, transportLabels } = await props.client.remoteDesktopFrame(target, webSessionId, { ...capture, maxWidth: quality.maxWidth,
-      ...(receiver ? { controlSessionId: session.value } : {}),
+      ...(receiver || mp4Receiver ? { controlSessionId: session.value } : {}),
       ...(previousHash ? { desktopPreviousFrameHash: previousHash } : {}),
       ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: streamFps.value } } : {}),
       ...(metadataReceiver ? { desktopVideoMetadata: true } : {}) },
@@ -266,7 +298,7 @@ async function refresh() {
     }
     const metadata = image.desktopVideoMetadata === true;
     const previousFrame = frame.value;
-    if (metadata && (!metadataReceiver || metadataReceiver !== receiver || !previousFrame)) {
+    if (metadata && (!metadataReceiver || metadataReceiver !== (receiver ?? mp4Receiver) || !previousFrame)) {
       timer = setTimeout(refresh, 0);
       return;
     }
@@ -288,7 +320,7 @@ async function refresh() {
       } catch { if (candidate === receiver) retryVideo(); }
       if (stop.signal.aborted) return;
       if (display !== displayId.value) { timer = setTimeout(refresh, 0); return; }
-    } else if (receiver && (videoLayout !== nextFrame.source.layoutRevision ||
+    } else if ((receiver || mp4Receiver) && (videoLayout !== nextFrame.source.layoutRevision ||
       nextFrame.width !== frame.value?.width || nextFrame.height !== frame.value?.height)) {
       discardInput();
       closeVideo();
@@ -321,7 +353,7 @@ async function refresh() {
       timer = setTimeout(refresh, videoMetadataDisabled ? 0 : 400);
       return;
     }
-    if (receiver) retryVideo();
+    if (receiver || mp4Receiver) retryVideo();
     resetFrameStats();
     const interrupted = connectionInterrupted(error);
     const now = performance.now();

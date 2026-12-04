@@ -10,7 +10,8 @@ import { createPeerProxyUpgradeOperation } from "./apiProxyUpgradeOperation.js";
 import { PeerTunnelRuntime } from "./runtime.js";
 import { establishTunnel } from "./session.js";
 import { loadTunnelIdentity } from "./security.js";
-import { serveTunnel, PEER_PROXY_CONTRACT_HEADER, PEER_PROXY_TARGET_HEADERS } from "./http.js";
+import { serveTunnel, PEER_PROXY_CONTRACT_HEADER, PEER_PROXY_TARGET_HEADERS, PEER_PROXY_TRANSPORT_HEADER } from "./http.js";
+import { PeerConnections, type TunnelCandidate } from "./connections.js";
 import type { TunnelChannel } from "./channel.js";
 import { ManagerPluginRouteRegistry } from "../manager/managerPluginRouteRegistry.js";
 import { createApiDiscoveryOperations } from "../plugins/io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryRoutes.js";
@@ -45,6 +46,7 @@ async function fixture(t: test.TestContext) {
     }
     response.setHeader("content-type", "application/x-future-binary"); response.setHeader("x-future-repeated", ["one", "two"]);
     response.setHeader("x-rabiroute-api-contract", "original-target-response");
+    response.setHeader(PEER_PROXY_TRANSPORT_HEADER, "p2p");
     if (["GET", "HEAD", "OPTIONS"].includes(request.method!)) response.end(bytes);
     else { response.statusCode = 201; request.pipe(response); }
   });
@@ -81,7 +83,7 @@ async function fixture(t: test.TestContext) {
   });
   front.listen(0, "127.0.0.1"); await once(front, "listening");
   const base = `http://127.0.0.1:${(front.address() as import("node:net").AddressInfo).port}`;
-  return { api, definitions, registration, base, client: createManagerClient({ managerUrl: base, credential: credential.token }), credential, authority,
+  return { api, definitions, registration, base, runtime, client: createManagerClient({ managerUrl: base, credential: credential.token }), credential, authority,
     seen, bytes, caller, receiver, acquiring, sseClosed, acquisitions: () => acquisitions, gate: (value: Promise<void>) => { gate = value; } };
 }
 
@@ -105,9 +107,59 @@ test("all seven HTTP contracts preserve opaque bytes, raw paths, target conditio
     assert.equal(received.headers["idempotency-key"], "original-key"); assert.equal(received.headers["x-future-header"], "preserved");
     assert.equal(result.headers?.["x-rabiroute-api-contract"], "original-target-response");
     assert.equal(result.headers?.["x-future-repeated"], "one, two");
+    assert.equal(result.headers?.[PEER_PROXY_TRANSPORT_HEADER], undefined);
   }
   assert.equal(f.registration.activeOperationCount(), 0); assert.equal(f.caller.closed, false);
 });
+
+test("a malformed peer transport constraint cannot silently use the normal route", async t => {
+  const f = await fixture(t);
+  const response = await fetch(`${f.base}/api/rabilink/peer/http/b/manager/stream`, {
+    headers: { authorization: `Bearer ${f.credential.token}`, [PEER_PROXY_TRANSPORT_HEADER]: "relay" }
+  });
+  assert.equal(response.status, 400);
+  await response.body?.cancel();
+  assert.equal(f.acquisitions(), 0);
+  assert.equal(f.seen.length, 0);
+});
+
+for (const available of ["lan", "p2p", "relay"] as const) {
+  test(`direct-only HTTP accepts only a verified direct session when ${available} is available`, { timeout: 15000 }, async t => {
+    const f = await fixture(t);
+    const candidate: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: ["http://127.0.0.1"] };
+    const attempts: string[] = [];
+    const connections = new PeerConnections(async (_peer, transport) => {
+      attempts.push(transport);
+      if (transport !== available) throw new Error("Unavailable fixture route");
+      return f.caller;
+    });
+    t.after(() => connections.stop());
+    f.runtime.establishedDirectSession = async () => connections.establishedDirect(candidate);
+    const request = () => f.client.invokeOperation("manager.rabilink.peer.http.get", {
+      path: { deviceId: "b", service: "manager", path: "stream" }, responseMode: "bytes",
+      headers: { [PEER_PROXY_TRANSPORT_HEADER]: "direct", [PEER_PROXY_TARGET_HEADERS]: JSON.stringify({ [PEER_PROXY_TRANSPORT_HEADER]: "forged" }) }
+    });
+    const cold = await request();
+    assert.equal(cold.statusCode, 503);
+    assert.deepEqual(attempts, [], "A direct-only request must not initiate a fallback session");
+    assert.equal(f.seen.length, 0);
+    await connections.get(candidate);
+    const establishedAttempts = [...attempts];
+    const result = await request();
+    assert.deepEqual(attempts, establishedAttempts);
+    assert.equal(f.acquisitions(), 0, "The normal acquisition path can fall back to Relay");
+    if (available === "relay") {
+      assert.equal(result.statusCode, 503);
+      assert.equal(f.seen.length, 0);
+      assert.equal(f.caller.closed, false, "Other requests retain their existing Relay connection");
+    } else {
+      assert.equal(result.statusCode, 200);
+      assert.deepEqual(result.bodyBytes, f.bytes);
+      assert.equal(result.headers?.[PEER_PROXY_TRANSPORT_HEADER], available);
+      assert.equal(f.seen[0]?.headers[PEER_PROXY_TRANSPORT_HEADER], undefined);
+    }
+  });
+}
 
 test("wildcard PROPFIND preserves the signed native request, raw path, repeated query and target contract", { timeout: 15000 }, async t => {
   const f = await fixture(t), original = Buffer.from([0, 255, 137, 10, 13, 60, 62]);

@@ -142,3 +142,57 @@ test("video is scoped to the live web owner and retired on layout change, end an
   control.nativeEnded({ controlSessionId: "one" });
   assert.equal(last.aborted, true);
 });
+
+test("fragmented MP4 supports change-driven encoding with a constant-rate hardware fallback", () => {
+  const args = desktopEncoderCommands({ bounds, width: 1280, height: 720, fps: 60, singleDisplay: true, format: "mp4" });
+  assert.ok(args.length > 1);
+  for (const command of args) {
+    assert.equal(command[command.indexOf("-g") + 1], command.includes("-fps_mode") ? "60" : "9");
+    assert.equal(command[command.indexOf("-frag_duration") + 1], "150000");
+    assert.deepEqual(command.slice(-3), ["-f", "mp4", "pipe:1"]);
+    assert.ok(!command.some(value => value.includes("rtp://")));
+  }
+  assert.ok(args[0].some(value => value.includes("mpdecimate")));
+});
+
+test("desktop MP4 chunks use one encoder and replay only the last sequence to the live owner", async () => {
+  let layout = "a", encoders = 0, reads = 0, stop, release;
+  const native = { request: async (action, payload) => {
+    if (action === "displays.list") return { layoutRevision: layout, displays: [{ nativeBounds: bounds }] };
+    if (action !== "screen.capture") return {};
+    return { width: 1280, height: 720, rawBounds: bounds, data: payload.desktopVideoMetadataOnly ? "" : "preview",
+      source: { kind: "desktop", layoutRevision: layout, frameId: "view" } };
+  } };
+  const control = new ComputerControlService({ native, startMp4: async (geometry, fps, signal) => {
+    assert.equal(geometry.singleDisplay, true); assert.equal(fps, 60);
+    encoders++; stop = signal;
+    return { read: async () => { reads++; return new Promise(resolve => { release = resolve; }); } };
+  } });
+  const owner = { sourceId: "webgui:one" }, other = { sourceId: "webgui:two" };
+  control.session = { state: "active", source: { id: owner.sourceId }, controlSessionId: "one", webLiveInput: true };
+  const streamId = "a43e6ff6-84d5-4afa-9d11-07076ce073bf";
+  const command = (action, fields = {}, source = owner) => control.capture({ action: "screen.capture",
+    controlSessionId: "one", desktopStream: { action, streamId, ...fields } }, source);
+  await assert.rejects(command("open", { fps: 60 }, other), { code: "COMPUTER_DESKTOP_STREAM_OWNER_REQUIRED" });
+  await Promise.all([command("open", { fps: 60 }), command("open", { fps: 60 })]);
+  assert.equal(encoders, 1);
+  const first = command("read", { sequence: 0 });
+  const retry = command("read", { sequence: 0 });
+  await assert.rejects(command("read", { sequence: 1 }), { code: "COMPUTER_DESKTOP_STREAM_SEQUENCE" });
+  assert.equal(reads, 1);
+  release(Buffer.from("ftyp"));
+  const received = await first;
+  assert.equal(received.data, Buffer.from("ftyp").toString("base64"));
+  assert.deepEqual(await retry, received);
+  assert.deepEqual(await command("read", { sequence: 0 }), received);
+  assert.equal(reads, 1);
+  await assert.rejects(command("read", { sequence: 0 }, other), { code: "COMPUTER_DESKTOP_STREAM_OWNER_REQUIRED" });
+  await assert.rejects(command("close", {}, other), { code: "COMPUTER_DESKTOP_STREAM_OWNER_REQUIRED" });
+  assert.equal(stop.aborted, false);
+  layout = "b";
+  const still = await control.capture({ action: "screen.capture", controlSessionId: "one", desktopVideoMetadata: true }, owner);
+  assert.equal(still.data, "preview");
+  assert.equal(stop.aborted, true);
+  await assert.rejects(command("read", { sequence: 1 }), { code: "COMPUTER_DESKTOP_STREAM_NOT_OPEN" });
+  await command("close");
+});

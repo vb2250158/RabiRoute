@@ -111,7 +111,7 @@ test("built Manager read-only summary fails persona-scoped coverage when no pers
 });
 
 test("built Manager read-only summary waits for catalog and route registration", async () => {
-  let gatewayAttempts = 0;
+  let gatewayAttempts = 0, personaAttempts = 0;
   const fetchImpl = async url => {
     const request = new URL(url);
     if (request.pathname === "/meta") return jsonResponse({
@@ -137,7 +137,12 @@ test("built Manager read-only summary waits for catalog and route registration",
       return jsonResponse({ data: { manager: [] } });
     }
     assert.equal(gatewayAttempts, 3, "persona reads must wait for route registration");
-    if (request.pathname === "/api/personas") return jsonResponse({ personas: [] });
+    if (request.pathname === "/api/personas") {
+      if (++personaAttempts === 1) {
+        return new Response(JSON.stringify({ message: "Manager API route not found." }), { status: 404 });
+      }
+      return jsonResponse({ personas: [] });
+    }
     if (request.pathname === "/api/speech/messages") return jsonResponse({ data: { records: [] } });
     if (request.pathname === "/api/scan/message-adapters") {
       return jsonResponse({
@@ -151,6 +156,7 @@ test("built Manager read-only summary waits for catalog and route registration",
 
   await collectBuiltManagerReadOnlySummary("http://127.0.0.1:45678", fetchImpl);
   assert.equal(gatewayAttempts, 3);
+  assert.equal(personaAttempts, 2);
 });
 
 test("built Manager read-only summary fails when a gateway route remains missing", async () => {

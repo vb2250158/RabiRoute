@@ -1,7 +1,7 @@
 import { computerCaptureFields, normalizeComputerCaptureSpec } from "./interactive-protocol.mjs";
 import { isComputerSourceReference } from "./computer-image-view.mjs";
 import {BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION as bootstrapDefinition} from "./computer-control-contract.mjs";
-import { startDesktopVideo, validDesktopOffer } from "./desktop-video.mjs";
+import { startDesktopVideo, startDesktopMp4, validDesktopOffer } from "./desktop-video.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -24,8 +24,8 @@ const recordedActions = new Set([...detachedActions, "input.perform", "input.exe
 
 /** Authoritative ephemeral input/layer ownership; the Manager supplies trusted settings and source. */
 export class ComputerControlService {
-  constructor({ native, onChange = () => {}, receiptRoot, instanceId, startRecording, startVideo = startDesktopVideo, now = () => performance.now() } = {}) {
-    Object.assign(this, { native, onChange, receiptRoot, instanceId, startRecording, startVideo, now });
+  constructor({ native, onChange = () => {}, receiptRoot, instanceId, startRecording, startVideo = startDesktopVideo, startMp4 = startDesktopMp4, now = () => performance.now() } = {}) {
+    Object.assign(this, { native, onChange, receiptRoot, instanceId, startRecording, startVideo, startMp4, now });
     this.session = null; this.endedSessions = new Map(); this.receipts = new Map(); this.layers = new Map(); this.trackers = new Map();
     this.activeLayers = new Map(); this.activeTrackers = new Map(); this.notified = new WeakMap();
     this.inputQueue = Promise.resolve(); this.inflight = new Map(); this.agentPresentations = new Map(); this.stopped = false;
@@ -387,7 +387,7 @@ export class ComputerControlService {
     this.check(action, context);
     const normalized = normalizeComputerCaptureSpec(input);
     const captureSpec = input.captureSpec !== undefined || hasCaptureSelector(input) || normalized.layoutRevision !== undefined ? normalized : undefined;
-    const { desktopVideoOffer, desktopVideoMetadata, desktopPreviousFrameHash, ...captureInput } = input;
+    const { desktopVideoOffer, desktopVideoMetadata, desktopPreviousFrameHash, desktopStream, ...captureInput } = input;
     const video = this.desktopVideo;
     const ownsVideo = () => action === "screen.capture" && this.session?.state === "active"
       && this.session.controlSessionId === input.controlSessionId && this.session.source.id === this.source(context).id
@@ -402,6 +402,12 @@ export class ComputerControlService {
       instanceId: this.target(context), settings: this.settings(context, action),
       observerLabel: this.source(context).label, observerOwner: this.gamepadOwner(context), inlineObservation: context.operationInput?.action === "input.perform"
     });
+    if (desktopStream) {
+      if (!ownsVideo() || !["virtual", "display"].includes(normalized.scope)) {
+        throw fault("COMPUTER_DESKTOP_STREAM_OWNER_REQUIRED", "The active WebGUI desktop control session is required.");
+      }
+      return this.desktopStreamCommand(desktopStream, input.controlSessionId, normalized, readCapture, context);
+    }
     let result = await readCapture(Boolean(metadataOnly));
     context.guard?.();
     if (metadataOnly && result.data === "" && (this.desktopVideo !== video || !ownsVideo()
@@ -418,7 +424,8 @@ export class ComputerControlService {
       const owner = this.ownedSession(this.session.controlSessionId, context);
       const { width, height, source, rawBounds } = result;
       const key = desktopVideoGeometry(normalized, result);
-      if (this.desktopVideo && (input.controlSessionId !== owner.controlSessionId || this.desktopVideo.key !== key || desktopVideoOffer)) this.closeDesktopVideo();
+      if (this.desktopVideo && (input.controlSessionId !== owner.controlSessionId || desktopVideoOffer
+        || (this.desktopVideo.key !== undefined && this.desktopVideo.key !== key))) this.closeDesktopVideo();
       if (desktopVideoOffer && input.controlSessionId === owner.controlSessionId && validDesktopOffer(desktopVideoOffer)
         && source?.kind === "desktop" && rawBounds && ["virtual", "display"].includes(normalized.scope)) {
         const abort = new AbortController();
@@ -455,6 +462,69 @@ export class ComputerControlService {
       }
       return { ...result, desktopFrameHash };
     }
+    return result;
+  }
+
+  async desktopStreamCommand(command, controlSessionId, spec, readCapture, context) {
+    const { streamId, action } = command;
+    const current = this.desktopVideo;
+    const matches = current?.stream?.id === streamId && current.stream.controlSessionId === controlSessionId;
+    if (action === "close") {
+      if (matches) this.closeDesktopVideo();
+      return { state: "closed", streamId };
+    }
+    if (action === "open" && !matches) {
+      this.closeDesktopVideo();
+      const video = { abort: new AbortController(), ready: false, stream: { id: streamId, controlSessionId, sequence: 0 } };
+      this.desktopVideo = video;
+      this.renewDesktopVideo();
+      video.stream.open = (async () => {
+        try {
+          const capture = await readCapture(true);
+          const { width, height, source, rawBounds } = capture;
+          if (source?.kind !== "desktop" || !rawBounds) throw fault("COMPUTER_DESKTOP_STREAM_UNAVAILABLE", "No desktop capture source is available.");
+          const displays = await this.native.request("displays.list", {});
+          if (displays.layoutRevision !== source.layoutRevision) throw fault("COMPUTER_DESKTOP_STREAM_UNAVAILABLE", "Desktop layout changed.");
+          context.guard?.(); this.ownedSession(controlSessionId, context); video.abort.signal.throwIfAborted();
+          const single = displays.displays?.length === 1 && displays.displays[0].nativeBounds;
+          const singleDisplay = !!single && ["x", "y", "width", "height"].every(field => single[field] === rawBounds[field]);
+          video.stream.reader = await this.startMp4({ bounds: rawBounds, width, height, singleDisplay }, command.fps, video.abort.signal);
+          context.guard?.(); this.ownedSession(controlSessionId, context); video.abort.signal.throwIfAborted();
+          video.key = desktopVideoGeometry(spec, capture);
+          video.ready = true;
+          return { state: "streaming", streamId, mimeType: "video/mp4", source, width, height };
+        } catch (error) {
+          if (this.desktopVideo === video) this.closeDesktopVideo();
+          throw error;
+        }
+      })();
+      return video.stream.open;
+    }
+    if (!matches) throw fault("COMPUTER_DESKTOP_STREAM_NOT_OPEN", "The original desktop stream has ended.");
+    const stream = current.stream;
+    const opened = await stream.open;
+    context.guard?.(); this.ownedSession(controlSessionId, context); current.abort.signal.throwIfAborted();
+    this.renewDesktopVideo();
+    if (action === "open") return opened;
+    const { sequence } = command;
+    if (stream.last?.sequence === sequence) return stream.last;
+    if (action !== "read" || sequence !== stream.sequence || stream.last?.eof) {
+      throw fault("COMPUTER_DESKTOP_STREAM_SEQUENCE", "Read the next sequence or retry the last accepted sequence.");
+    }
+    stream.pending ??= (async () => {
+      try {
+        const bytes = await stream.reader.read();
+        current.abort.signal.throwIfAborted();
+        stream.last = { state: "chunk", streamId, sequence, data: bytes?.toString("base64") ?? "", eof: bytes === null };
+        stream.sequence++;
+        return stream.last;
+      } catch (error) {
+        if (this.desktopVideo === current) this.closeDesktopVideo();
+        throw error;
+      } finally { stream.pending = undefined; }
+    })();
+    const result = await stream.pending;
+    context.guard?.(); this.ownedSession(controlSessionId, context); current.abort.signal.throwIfAborted();
     return result;
   }
   renewDesktopVideo() {

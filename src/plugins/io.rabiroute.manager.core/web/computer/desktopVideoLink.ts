@@ -1,5 +1,5 @@
 export type DesktopVideoLink = {
-  route: "未知" | "P2P 直连" | "P2P 直连 · 私有网络" | "P2P 直连 · VPN" | "服务器中转";
+  route: "未知" | "本机" | "P2P 直连" | "P2P 直连 · 私有网络" | "P2P 直连 · VPN" | "服务器中转";
   protocol?: "UDP" | "TCP";
   rttMs?: number;
   presentedFps?: number;

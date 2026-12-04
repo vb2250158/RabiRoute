@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -348,6 +349,40 @@ test("phone location forwards one authorized fix and rejects fields for other ac
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), { code: 0, data: position });
   assert.equal(calls, 1);
+});
+
+test("unified device control registers the WebGUI video stream and keeps the selected host", async t => {
+  const [operation, desktopVideo] = createLanAgentComputerOperations({
+    registry: {} as LanAgentRegistry, isManagementRequestAuthorized: () => false
+  });
+  const calls: unknown[] = [];
+  const computer: DeviceComputerPort = {
+    operation: operation!,
+    list: async () => ({ computers: [], sourceErrors: [] }),
+    invoke: async () => { throw new Error("Video must use the streaming port."); },
+    desktopVideo: {
+      operation: desktopVideo!,
+      async invoke(input, target) {
+        calls.push({ target, body: input.body });
+        async function* frames() { yield Buffer.from("video frame"); }
+        return { status: 200, stream: { frames: frames(), cancel() {} } };
+      }
+    }
+  };
+  const base = await manager(t, () => config("http://127.0.0.1"), undefined, undefined, computer);
+  const target = { kind: "computer", instanceId: "remote-instance", ownerDeviceId: "remote-host" };
+  const body = { streamId: randomUUID(), webSessionToken: randomUUID(), controlSessionId: "original-control", fps: 60 };
+  const url = base + "/api/device-control/desktop-video";
+  const post = (origin: string, headers: Record<string, string> = {}) => fetch(url, { method: "POST",
+    headers: { "content-type": "application/json", origin, ...headers }, body: JSON.stringify({ ...body, target }) });
+  assert.equal((await post("http://unrelated.invalid")).status, 403);
+  assert.equal((await post(base, { "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "fixture-agent" })).status, 403);
+  assert.deepEqual(calls, []);
+  const response = await post(base);
+  assert.equal(response.status, 200, await response.clone().text());
+  assert.equal(response.headers.get("content-type"), "video/mp4");
+  assert.equal(await response.text(), "video frame");
+  assert.deepEqual(calls, [{ target, body }]);
 });
 
 test("unified device control keeps the selected owner, action, and receipt identity", async t => {

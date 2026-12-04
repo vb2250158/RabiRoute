@@ -1,7 +1,7 @@
 import type { ApiHttpProxyDefinition } from "../manager/apiOperationContract.js";
 import type { PeerTunnelRuntime } from "./runtime.js";
 import { TUNNEL_STREAM_LIMITS } from "./session.js";
-import { PEER_PROXY_CONTRACT_HEADER, PEER_PROXY_TARGET_HEADERS } from "./http.js";
+import { PEER_PROXY_CONTRACT_HEADER, PEER_PROXY_TARGET_HEADERS, PEER_PROXY_TRANSPORT_HEADER } from "./http.js";
 import { TunnelDenied } from "./security.js";
 
 export function createPeerProxyHttpOperations(owner: Pick<PeerTunnelRuntime, "openProxyHttp">): ApiHttpProxyDefinition[] {
@@ -13,7 +13,8 @@ export function createPeerProxyHttpOperations(owner: Pick<PeerTunnelRuntime, "op
         deviceId: { type: "string" }, service: { type: "string" }, path: { type: "string" }
       }, additionalProperties: false }, pathRemainder: "path", contractHeader: PEER_PROXY_CONTRACT_HEADER,
         query: { type: "object", additionalProperties: true }, headers: { type: "object", properties: {
-          [PEER_PROXY_TARGET_HEADERS]: { type: "string", description: "Optional JSON object of original target headers; existing credential and hop-header filters apply." }
+          [PEER_PROXY_TARGET_HEADERS]: { type: "string", description: "Optional JSON object of original target headers; existing credential and hop-header filters apply." },
+          [PEER_PROXY_TRANSPORT_HEADER]: { type: "string", enum: ["direct"], description: "Require an already-established LAN or P2P session at this Manager. Success returns its verified transport in this header. A missing direct session returns 503 before target dispatch." }
         }, additionalProperties: true }, body: { kind: "passthrough" } },
       httpProxy: { wire: TUNNEL_STREAM_LIMITS,
         completion: "The native upload/download stream, accepted writes and reset callbacks finish before its activation lease is released. Native target response-header and search timing policies remain effective.",
@@ -36,7 +37,15 @@ export function createPeerProxyHttpOperations(owner: Pick<PeerTunnelRuntime, "op
       catch (error) {
         if (input.response.headersSent) { input.response.destroy(); throw error; }
         input.assertCurrent();
-        const status = error instanceof TunnelDenied ? error.message === "manager_read_only" ? 423 : 403 : error instanceof Error && error.message === "peer_upgrade_required" ? 426 : 502;
+        let status = 502;
+        if (error instanceof TunnelDenied) {
+          switch (error.message) {
+            case "manager_read_only": status = 423; break;
+            case "peer_transport_invalid": status = 400; break;
+            case "peer_direct_transport_unavailable": status = 503; break;
+            default: status = 403;
+          }
+        } else if (error instanceof Error && error.message === "peer_upgrade_required") status = 426;
         input.prepareResponse(status, { "content-type": "application/json", "cache-control": "no-store" });
         input.response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
         input.response.end(JSON.stringify({ error: error instanceof TunnelDenied ? error.message : "Remote connection failed; check target version, connection and network." }));

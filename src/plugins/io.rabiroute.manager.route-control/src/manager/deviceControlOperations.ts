@@ -3,6 +3,7 @@ import { hasAuthenticatedConnectionRequest } from "@rabiroute/host-api/manager/c
 import type { ApiOperationDefinition, ApiOperationInput, ApiOperationResult, ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { createRabiApiOwner } from "./rabiApi.js";
 import { screenWaitCondition } from "@rabiroute/host-api/shared/agentInteractiveProtocol";
+import { DEVICE_DESKTOP_VIDEO_OPERATION } from "@rabiroute/host-api/shared/peerTunnelContract";
 import { adbChunkMaxBytes } from "./androidAdbControl.js";
 
 const targetDirectoryId = "manager.device-control.targets.list";
@@ -133,6 +134,10 @@ export type DeviceComputerPort = Readonly<{
   list(): Promise<{ computers: Record<string, unknown>[]; sourceErrors: readonly unknown[] }>;
   phoneModel?(deviceId: string): string | undefined;
   invoke(input: ApiOperationInput, target: ComputerTarget): Promise<ApiOperationResult>;
+  desktopVideo?: {
+    operation: ApiOperationDefinition;
+    invoke(input: ApiOperationInput, target: ComputerTarget): Promise<ApiOperationResult>;
+  };
   observationLabel?(request: ApiOperationInput["request"]): Promise<string | undefined>;
   androidDisplays?: {
     list(signal?: AbortSignal, ownedOnly?: boolean): Promise<{ targets: Record<string, unknown>[]; sourceErrors: readonly unknown[] }>;
@@ -191,6 +196,8 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
   const result = { ...desktopResult, properties: { ...desktopResult.properties,
     data: { anyOf: [desktopResult.properties.data!, locationSettingsResult, screenStatusResult, adbResult] } } };
   const selected = "/api/device-control/targets";
+  const video = computer.desktopVideo;
+  const videoBody = video?.operation.contract.request.body;
   return [{
     contract: {
       searchable: remoteControlSource, operationId: targetDirectoryId, contractVersion: "1.0.0", exposure: "public", transport: "http",
@@ -291,5 +298,19 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
       hasAuthenticatedConnectionRequest(input.request);
       return result;
     }
-  }];
+  }, ...(video && videoBody?.kind === "json" ? [{
+    contract: {
+      ...video.operation.contract, operationId: DEVICE_DESKTOP_VIDEO_OPERATION, pathTemplate: "/api/device-control/desktop-video",
+      request: { ...video.operation.contract.request, path: empty, body: { ...videoBody, schema: {
+        ...(videoBody.schema as { type: string }),
+        required: [...(videoBody.schema as { required: string[] }).required, "target"],
+        properties: { ...(videoBody.schema as { properties: Record<string, ApiSchema> }).properties, target: computerTarget }
+      } } }
+    },
+    async handler(input: ApiOperationInput) {
+      if (!hasAuthenticatedConnectionRequest(input.request)) return unavailable(401, "DEVICE_CONTROL_AUTH_REQUIRED", "Use an authenticated Rabi connection.");
+      const { target, ...body } = input.body as Record<string, unknown> & { target: ComputerTarget };
+      return video.invoke({ ...input, body }, target);
+    }
+  }] : [])];
 }

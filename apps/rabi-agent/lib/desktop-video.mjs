@@ -108,11 +108,14 @@ function containsIdr(packet) {
 }
 
 // Use the exact rectangle of the native capture. DXGI output 0 is unambiguous only on a single-display desktop.
-export function desktopEncoderCommands({ bounds, width, height, fps, singleDisplay, port }) {
+export function desktopEncoderCommands({ bounds, width, height, fps, singleDisplay, port, format = "rtp" }) {
   const even = n => Math.floor(n / 2) * 2;
-  if (![bounds.x, bounds.y, bounds.width, bounds.height, width, height, fps, port].every(Number.isSafeInteger)
+  if (![bounds.x, bounds.y, bounds.width, bounds.height, width, height, fps].every(Number.isSafeInteger)
     || width < 2 || height < 2 || width > bounds.width || height > bounds.height || fps < 1 || fps > 60
-    || port < 1 || port > 65535) throw new Error("Invalid desktop video dimensions or frame rate.");
+    || (format !== "rtp" && format !== "mp4")
+    || (format === "rtp" && (!Number.isSafeInteger(port) || port < 1 || port > 65535))) {
+    throw new Error("Invalid desktop video dimensions, frame rate or transport.");
+  }
   const outWidth = even(width), outHeight = even(height);
   const kbps = desktopBitrate(outWidth, outHeight, fps);
   const bitrate = kbps + "k";
@@ -128,6 +131,10 @@ export function desktopEncoderCommands({ bounds, width, height, fps, singleDispl
   const decimate = ",format=yuv420p,pad=iw+32:ih+16:16:0,mpdecimate=hi=0:lo=0:frac=0:max=" + maxDrops
     + ",crop=" + outWidth + ":" + outHeight + ":16:0";
   const candidates = [];
+  const fragmented = format === "mp4";
+  const output = fragmented
+    ? ["-movflags", "+empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "150000", "-f", "mp4", "pipe:1"]
+    : ["-f", "rtp", "-rtpflags", "skip_rtcp", "-payload_type", "96", "rtp://127.0.0.1:" + port + "?pkt_size=1150"];
   const codecs = [["h264_nvenc", "-preset", "p1", "-tune", "ull"], ["h264_qsv", "-async_depth", "1"],
     ["h264_amf", "-usage", "ultralowlatency"], ["h264_mf", "-hw_encoding", "1", "-scenario", "display_remoting", "-rate_control", "cbr"], ["libx264", "-preset", "ultrafast", "-tune", "zerolatency"]];
   const dxgiCodecs = singleDisplay ? codecs.filter(args => ["h264_nvenc", "h264_mf"].includes(args[0])) : [];
@@ -142,14 +149,50 @@ export function desktopEncoderCommands({ bounds, width, height, fps, singleDispl
       const forceIdr = codec === "h264_qsv" ? ["-forced_idr", "1"] : codec === "h264_nvenc" ? ["-forced-idr", "1"] : [];
       candidates.push(["-nostdin", "-hide_banner", "-loglevel", "error", ...(dxgi ? decoder : input),
         ...filter, "-an", "-c:v", codec, ...options, "-profile:v", codec === "h264_mf" ? "66" : "baseline", "-bf", "0",
-        "-g", String(adaptive ? fps : Math.max(1, Math.round(fps / 2))),
+        "-g", String(adaptive ? fps : Math.max(1, Math.round(fps * (fragmented ? 0.15 : 0.5)))),
         ...(adaptive ? [...forceIdr, "-fps_mode", "passthrough", "-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+1))"] : []),
-        ...(codec === "libx264" ? ["-x264-params", "slice-max-size=1050:repeat-headers=1"] : []),
-        "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", Math.max(64, Math.ceil(kbps / 8)) + "k", "-flush_packets", "1", "-f", "rtp",
-        "-rtpflags", "skip_rtcp", "-payload_type", "96", "rtp://127.0.0.1:" + port + "?pkt_size=1150"]);
+        ...(codec === "libx264" ? ["-x264-params", fragmented ? "scenecut=0" : "slice-max-size=1050:repeat-headers=1"] : []),
+        "-b:v", bitrate, "-maxrate", bitrate, "-bufsize", Math.max(64, Math.ceil(kbps / 8)) + "k", "-flush_packets", "1", ...output]);
     }
   }
   return candidates;
+}
+
+export const DESKTOP_MP4_CHUNK_BYTES = 48 * 1024;
+
+export async function startDesktopMp4(geometry, fps, signal) {
+  for (const args of desktopEncoderCommands({ ...geometry, fps, format: "mp4" })) {
+    signal.throwIfAborted();
+    const child = spawn(defaultRecorderExecutable(), args, { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+    const stop = () => { child.stdout.destroy(); child.kill(); };
+    const closed = () => signal.removeEventListener("abort", stop);
+    child.once("error", () => child.stdout.destroy());
+    child.once("close", closed);
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) stop();
+    const iterator = child.stdout[Symbol.asyncIterator]();
+    const watchdog = setTimeout(stop, 2300);
+    let initial;
+    try { initial = await iterator.next(); }
+    catch { /* Try the next supported encoder before exposing any bytes. */ }
+    finally { clearTimeout(watchdog); }
+    signal.throwIfAborted();
+    if (!initial || initial.done) { stop(); continue; }
+    let buffered = initial.value;
+    return { async read() {
+      signal.throwIfAborted();
+      if (!buffered.length) {
+        const next = await iterator.next();
+        signal.throwIfAborted();
+        if (next.done) return null;
+        buffered = next.value;
+      }
+      const bytes = buffered.subarray(0, DESKTOP_MP4_CHUNK_BYTES);
+      buffered = buffered.subarray(bytes.length);
+      return bytes;
+    } };
+  }
+  throw new Error("No fragmented MP4 desktop encoder is available.");
 }
 
 export function validDesktopOffer(offer) {

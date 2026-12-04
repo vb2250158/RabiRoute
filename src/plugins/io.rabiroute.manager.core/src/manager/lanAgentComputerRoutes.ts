@@ -3,6 +3,7 @@ import { assertTrustedLanAgentPrincipal } from "@rabiroute/host-api/manager/lanA
 import type { ApiOperationDefinition, ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
 import { COMPUTER_CAPTURE_TRANSPORT_HEADER, type ComputerCaptureTransport } from "@rabiroute/host-api/shared/peerTunnelContract";
 import { LAN_AGENT_INTERACTIVE_ROUTES, interactiveOperation, type InteractiveContext } from "./lanAgentInteractiveContract.js";
+import { createLanAgentDesktopVideoOperation } from "./lanAgentDesktopVideoRoute.js";
 
 export function computerAgentIdentityRequired(): ApiOperationResult {
   return { status: 400, headers: { "cache-control": "no-store" }, body: { code: -1, errorCode: "COMPUTER_AGENT_IDENTITY_REQUIRED",
@@ -12,7 +13,7 @@ export function computerAgentIdentityRequired(): ApiOperationResult {
 }
 
 export function createLanAgentComputerOperations(context: InteractiveContext & {computerSettingsDefinition?:ComputerSettingsDefinition}): readonly ApiOperationDefinition[] {
-  return LAN_AGENT_INTERACTIVE_ROUTES.filter(route => route.key === "computer.execute").map(route => {
+  const operations = LAN_AGENT_INTERACTIVE_ROUTES.filter(route => route.key === "computer.execute").map(route => {
     const operation = interactiveOperation(route, context, async (input, guard) => {
     const body = input.body as Record<string, unknown>, instanceId = input.path.instanceId!;
     const computerDefinition=context.computerSettingsDefinition??context.registry.getComputerSettingsDefinition?.()??BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION;
@@ -35,17 +36,26 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
       if (body.action !== "input.execute") {
         Object.assign(execution, context.registry.computerAgentPresentation(input.request, execution.sourceId, { agentType, taskId }));
       }
-    } else if (["screen.capture", "screen.capture.background", "screen.wait", "recording.start"].includes(String(body.action))) {
+    } else if (["screen.capture", "screen.capture.background", "screen.wait", "recording.start"].includes(String(body.action))
+      && (!command.desktopStream || (command.desktopStream as { action: string }).action === "open")) {
       const label = await context.registry.computerObservationLabel?.(input.request);
       if (label) execution.sourceLabel = label;
     }
     let data: unknown;
     let captureTransport: ComputerCaptureTransport | undefined;
+    const streamAction = (command.desktopStream as { action?: string } | undefined)?.action;
     const onCaptureTransport = command.action === "screen.capture"
-      ? (transport: ComputerCaptureTransport) => { captureTransport = transport; }
+      ? (transport: ComputerCaptureTransport) => {
+        if ((streamAction === "open" || streamAction === "read") && transport !== "local" && transport !== "lan") {
+          throw Object.assign(new Error("Continuous desktop video requires a direct connection to the encoder."),
+            { code: "COMPUTER_DESKTOP_STREAM_UNAVAILABLE" });
+        }
+        captureTransport = transport;
+      }
       : undefined;
     try { data = await context.registry.manageAgent(instanceId, "computer",
-      webGui && command.action === "input.execute" && webLiveInput === true ? { ...command, webLiveInput: true } : command, 45000, guard, execution, onCaptureTransport); }
+      webGui && command.action === "input.execute" && webLiveInput === true ? { ...command, webLiveInput: true } : command,
+      streamAction === "read" ? 4000 : streamAction === "close" ? 2000 : 45000, guard, execution, onCaptureTransport); }
     catch (error) {
       // Old connectors use an exception for an ordinary missing-upload status read.
       if (body.action !== "upload.status" || !(error instanceof Error)
@@ -81,4 +91,5 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
       effects:{...contract.effects,request:{bodyPath:["action"],modes:Object.fromEntries(Object.entries(definition.actions).map(([key,value])=>[key,value.readOnly?"read":"write"])) as Record<string,"read"|"write">}}
     }};
   });
+  return [...operations, createLanAgentDesktopVideoOperation(operations[0]!)];
 }

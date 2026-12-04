@@ -21,6 +21,7 @@ import { createApiDiscoveryOperations } from "../plugins/io.rabiroute.manager.ag
 import { LanAgentTerminals } from "./lanAgentTerminals.js";
 import { openTerminalEventStream } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentTerminalStream.js";
 import { TERMINAL_LIMITS } from "../../apps/rabi-agent/lib/interactive-protocol.mjs";
+import { COMPUTER_CAPTURE_TRANSPORT_HEADER } from "../shared/peerTunnelContract.js";
 
 async function fixture(t: import("node:test").TestContext) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "interactive-operations-"));
@@ -83,6 +84,53 @@ async function fixture(t: import("node:test").TestContext) {
     intercept: (value: typeof intercept) => { intercept = value; } };
 }
 
+test("desktop video uses the existing WebGUI admission and joins its original producer", { timeout: 15000 }, async t => {
+  const f = await fixture(t);
+  const streamId = randomUUID();
+  const commands: string[] = [];
+  const prefix = Buffer.from("video init");
+  t.mock.method(f.computers, "computerExecutionSource", (request: http.IncomingMessage) => ({
+    sourceId: request.headers.authorization === "Bearer fixture-link" ? "webgui:fixture" : "manager:fixture"
+  }));
+  let transport: Parameters<NonNullable<Parameters<LanAgentRegistry["manageAgent"]>[6]>>[0] = "agent-websocket";
+  t.mock.method(f.computers, "manageAgent", async (...[_instance, _operation, params, _timeout, _guard, execution, onTransport]: Parameters<LanAgentRegistry["manageAgent"]>) => {
+    onTransport?.(transport);
+    const command = params as { controlSessionId: string; desktopStream: { streamId: string; action: string; sequence: number } };
+    assert.equal(execution?.sourceId, "webgui:fixture");
+    assert.equal(command.controlSessionId, "active-control");
+    const stream = command.desktopStream;
+    assert.equal(stream.streamId, streamId);
+    commands.push(stream.action);
+    if (stream.action === "open") return { state: "streaming", streamId, mimeType: "video/mp4" };
+    if (stream.action === "close") return { state: "closed", streamId };
+    assert.ok(stream.sequence === 0 || stream.sequence === 1);
+    return { state: "chunk", streamId, sequence: stream.sequence,
+      data: stream.sequence ? "" : prefix.toString("base64"), eof: stream.sequence === 1 };
+  });
+  const url = `${f.base}/api/lan-agent/instances/${f.instanceId}/desktop-video`;
+  const request = { method: "POST", body: JSON.stringify({ webSessionToken: randomUUID(), controlSessionId: "active-control", streamId, fps: 60 }),
+    headers: { "content-type": "application/json", origin: f.base } };
+  const denied = await fetch(url, request);
+  assert.ok([401, 403].includes(denied.status), await denied.text());
+  assert.deepEqual(commands, []);
+  const admitted = { ...request, headers: { ...request.headers, authorization: "Bearer fixture-link" } };
+  const unverifiedHop = await fetch(url, admitted);
+  assert.equal(unverifiedHop.status, 503, await unverifiedHop.text());
+  assert.deepEqual(commands, []);
+  transport = "local";
+  const allowed = await fetch(url, admitted);
+  assert.equal(allowed.status, 200);
+  assert.match(allowed.headers.get("content-type") ?? "", /^video\/mp4/);
+  assert.equal(allowed.headers.get(COMPUTER_CAPTURE_TRANSPORT_HEADER), "local");
+  assert.deepEqual(Buffer.from(await allowed.arrayBuffer()), prefix);
+  assert.deepEqual(commands, ["open", "read", "read", "close"]);
+  transport = "lan";
+  const admittedLan = await fetch(url, admitted);
+  assert.equal(admittedLan.status, 200);
+  assert.equal(admittedLan.headers.get(COMPUTER_CAPTURE_TRANSPORT_HEADER), "lan");
+  assert.deepEqual(Buffer.from(await admittedLan.arrayBuffer()), prefix);
+});
+
 test('remote file lookup transport failure is not a parameter or missing-file result', { timeout: 15000 }, async t => {
   const f = await fixture(t);
   t.mock.method(f.computers, 'manageAgent', () => Promise.reject(Object.assign(new Error('Fixture remote transport failed'), { code: 'LAN_AGENT_MANAGEMENT_NOT_SENT' })));
@@ -138,9 +186,13 @@ test('terminal cursor and wait errors survive registered HTTP with no extra conn
   assert.equal(f.calls.length, before); assert.equal(f.sessions.size, 1);
 });
 
-test("five discovered operations use the original authenticated node, ordered terminal events and computer transport", { timeout: 15000 }, async t => {
+test("discovered operations use the original authenticated node, ordered terminal events and computer transport", { timeout: 15000 }, async t => {
   const f = await fixture(t);
-  assert.equal(f.api.catalogSnapshot().operations.filter(row => /manager\.lan-agent\.(terminals|computer)\./.test(row.contract.operationId)).length, 5);
+  assert.deepEqual(f.api.catalogSnapshot().operations.map(row => row.contract.operationId)
+    .filter(id => /manager\.lan-agent\.(terminals|computer)\./.test(id)).sort(), [
+      "manager.lan-agent.computer.desktop-video", "manager.lan-agent.computer.execute", "manager.lan-agent.terminals.events",
+      "manager.lan-agent.terminals.execute", "manager.lan-agent.terminals.list", "manager.lan-agent.terminals.read"
+    ]);
   assert.equal((await fetch(`${f.base}/api/lan-agent/instances/${f.instanceId}/terminals`)).status, 401);
   const opened = await f.execute({ action: "open", shell: "cmd" });
   assert.equal(opened.statusCode, 200, String(opened.body));

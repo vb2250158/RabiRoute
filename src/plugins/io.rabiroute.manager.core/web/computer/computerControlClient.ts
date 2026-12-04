@@ -89,6 +89,20 @@ export class ComputerControlClient {
       transportLabels: computerCaptureTransportLabelsFromHeader(response.headers.get(COMPUTER_CAPTURE_TRANSPORT_HEADER)) };
   }
 
+  async remoteDesktopVideo(target: ComputerTarget, webSessionToken: string, command: Record<string, unknown>, signal: AbortSignal) {
+    const headers = new Headers({ "content-type": "application/json" });
+    if (this.token) headers.set("x-rabiroute-webgui-token", this.token);
+    const response = await this.request("/api/device-control/desktop-video", { method: "POST", cache: "no-store", headers, signal,
+      body: JSON.stringify({ ...command, webSessionToken, target: { kind: "computer", instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId } }) });
+    const transport = response.headers.get(COMPUTER_CAPTURE_TRANSPORT_HEADER);
+    if (!response.ok || !response.body || (transport !== "local" && transport !== "lan" && transport !== "p2p") ||
+      response.headers.get("content-type") !== "video/mp4") {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("Direct desktop video unavailable");
+    }
+    return { body: response.body, transport } as const;
+  }
+
   private remoteDesktopRequest(target: ComputerTarget, webSessionId: string, command: Record<string, unknown>, signal?: AbortSignal, keepalive = false) {
     const computer = { kind: "computer", instanceId: target.instanceId, ownerDeviceId: target.ownerDeviceId || undefined };
     const polling = command.action === "screen.capture" || command.action === "control.status";

@@ -221,6 +221,11 @@ export const computerRequestSchema = { description: [
   }),
   branch("screen.capture", [], { ...computerCaptureFields, source: computerSourceSchema, controlSessionId,
     desktopVideoOffer: exact({ sdp: { type: "string", maxLength: 60000 }, fps: { type: "integer", minimum: 1, maximum: 60 } }),
+    desktopStream: { description: "For the active WebGUI control owner. Open, read ordered fragmented MP4 chunks or close the original stream.", anyOf: [
+      exact({ action: { const: "open" }, streamId: uploadId, fps: { type: "integer", minimum: 1, maximum: 60 } }),
+      exact({ action: { const: "read" }, streamId: uploadId, sequence: { type: "integer", minimum: 0 } }),
+      exact({ action: { const: "close" }, streamId: uploadId })
+    ] },
     desktopVideoMetadata: { ...bool, description: "For a negotiated WebGUI video session, omit PNG bytes while the capture source still matches the live video." },
     desktopPreviousFrameHash: { ...hash, description: "For WebGUI desktop viewing, omit the PNG when it matches this previously received frame." },
     captureSpec: { type: "object", properties: computerCaptureFields, additionalProperties: false },
@@ -243,6 +248,9 @@ export const computerResponseSchema = { anyOf: [
   exact({ windows: { type: "array", items: { ...windowSummary,
     properties: { ...windowSummary.properties, clientWidth: clientExtent, clientHeight: clientExtent } } }, truncated: bool }),
   { type: "object", required: ["mimeType", "width", "height", "bounds", "capturedAt", "data"], additionalProperties: true, properties: { frameId: text, source: computerSourceSchema, desktopVideoAnswer: exact({ sdp: text }), desktopVideoMetadataSupported: bool, desktopVideoMetadata: bool, desktopFrameHash: hash, desktopFrameUnchanged: bool, mimeType: { const: "image/png" }, width: { ...integer, minimum: 1 }, height: { ...integer, minimum: 1 }, bounds, capturedAt: text, data: text } },
+  exact({ state: { const: "streaming" }, streamId: uploadId, mimeType: { const: "video/mp4" }, source: computerSourceSchema, width: integer, height: integer }),
+  exact({ state: { const: "chunk" }, streamId: uploadId, sequence: integer, data: { type: "string" }, eof: bool }),
+  exact({ state: { const: "closed" }, streamId: uploadId }),
   exact({layers:{type:"array",items:{type:"object",required:["layerId","state"],properties:{layerId,state:text,version:integer},additionalProperties:true}}}),
   { type: "object", required: ["state"], properties: { status: text, state: text, requestId, controlSessionId, layerId, trackingId }, additionalProperties: true }
 ] };

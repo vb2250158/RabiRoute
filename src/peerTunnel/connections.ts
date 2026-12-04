@@ -47,6 +47,18 @@ export class PeerConnections extends EventEmitter {
     return this.sessionTransports.get(session);
   }
 
+  establishedDirect(peer: TunnelCandidate): { session: TunnelSession; transport: "lan" | "p2p" } {
+    this.controller.signal.throwIfAborted();
+    const entry = this.entry(peer);
+    this.assertTrusted(entry);
+    const session = entry.session;
+    const transport = session && this.transportOf(session);
+    if (!session || session.closed || (transport !== "lan" && transport !== "p2p")) {
+      throw new TunnelDenied("peer_direct_transport_unavailable");
+    }
+    return { session, transport };
+  }
+
   private own(session: TunnelSession, id: string, transport: TunnelTransport) {
     this.sessionTransports.set(session, transport);
     this.ownedSessions.add(session);

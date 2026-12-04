@@ -19,8 +19,10 @@ import { RabiLinkRelayRuntime } from "./rabiLinkRelayRuntime.js";
 import { validateInternalManagerHop } from "../shared/internalManagerHop.js";
 import { ACCOUNT_OFFER_PATH, RabiLinkAccountTunnel } from "./rabiLinkAccountTunnel.js";
 import { discoverRabiPeers } from "../rabiPeerDiscovery.js";
-import { proxyTunnelUpgrade } from "../peerTunnel/http.js";
+import { PEER_PROXY_TRANSPORT_HEADER, proxyTunnelUpgrade } from "../peerTunnel/http.js";
 import { PeerTunnelRuntime } from "../peerTunnel/runtime.js";
+import { createPeerProxyHttpOperations } from "../peerTunnel/apiProxyHttpOperations.js";
+import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 
 const pairingHash = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -290,6 +292,22 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
   assert.equal(Buffer.from(secondFrame.value!).toString(), "data: second\n\n");
   await reader.cancel();
   assert.equal((await native.directory()).peers.find(peer => peer.deviceId === "pc-b")?.transport, "lan");
+  const proxyRegistry = new ManagerPluginRouteRegistry();
+  const proxyOwner = proxyRegistry.registerHttpProxies("direct-only-account-test", createPeerProxyHttpOperations(savedSelection));
+  const proxy = http.createServer((request, response) => {
+    if (!proxyRegistry.handle(request, new URL(request.url!, "http://127.0.0.1"), response)) response.writeHead(404).end();
+  });
+  proxy.listen(0, "127.0.0.1"); await once(proxy, "listening");
+  stop.push(async () => { await proxyOwner.dispose(); proxy.closeAllConnections(); await new Promise<void>(resolve => proxy.close(() => resolve())); });
+  const proxyUrl = `http://127.0.0.1:${(proxy.address() as import("node:net").AddressInfo).port}/api/rabilink/peer/http`;
+  const onlyDirect = { headers: { [PEER_PROXY_TRANSPORT_HEADER]: "direct" } };
+  const unavailable = await fetch(`${proxyUrl}/${legacyId}/manager/meta`, onlyDirect);
+  assert.equal(unavailable.status, 503);
+  assert.deepEqual(await unavailable.json(), { error: "peer_direct_transport_unavailable" });
+  const admitted = await fetch(`${proxyUrl}/pc-b/manager/fixture/live`, onlyDirect);
+  assert.equal(admitted.status, 200);
+  assert.equal(admitted.headers.get(PEER_PROXY_TRANSPORT_HEADER), "lan");
+  await admitted.body?.cancel();
   const p2pOnly = await host("pc-without-lan", "pc-without-lan", "", randomUUID(), false, false);
   assert.equal((await p2pOnly.sign("login", alpha)).status, 200);
   const waitForNativePeer = async (deviceId: string) => {

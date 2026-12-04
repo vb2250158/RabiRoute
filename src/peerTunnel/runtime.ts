@@ -11,7 +11,7 @@ import { isTunnelPublicKey, loadTunnelIdentity, TunnelDenied, type TunnelGrant }
 import { establishTunnel, type TunnelSession } from "./session.js";
 import { PeerConnections, type TunnelCandidate } from "./connections.js";
 import { TunnelRtc } from "./rtc.js";
-import { proxyTunnel, proxyTunnelUpgrade, peerProxyRequestHeaders, serveTunnel, tunnelFetch, type TunnelService } from "./http.js";
+import { proxyTunnel, proxyTunnelUpgrade, peerProxyRequestHeaders, PEER_PROXY_TRANSPORT_HEADER, serveTunnel, tunnelFetch, type TunnelService } from "./http.js";
 import type { DiscoveredRabiPeer } from "../rabiPeerDiscovery.js";
 import type { PeerCall } from "../rabiPeerClient.js";
 import { PERSONA_PEER_SERVICE, PERSONA_REFERENCE_CAPABILITY, personaPeerRequestAllowed } from "../shared/personaPeerService.js";
@@ -284,9 +284,20 @@ export class PeerTunnelRuntime {
     await this.ensureApplicationConnection(id);
     const grant = this.grant(id);
     const session = await this.connections.get(await this.target(id), probe);
+    this.assertSessionIdentity(session, grant);
+    return session;
+  }
+
+  async establishedDirectSession(id: string): Promise<{ session: TunnelSession; transport: "lan" | "p2p" }> {
+    if (this.options.readOnly || !this.applicationConnectionAllowed()) throw new TunnelDenied("peer_service_denied");
+    const direct = this.connections.establishedDirect(await this.target(id));
+    this.assertSessionIdentity(direct.session, this.grant(id));
+    return direct;
+  }
+
+  private assertSessionIdentity(session: TunnelSession, grant: TunnelGrant): void {
     if (session.remote.publicKey !== grant.publicKey) { session.close(); throw new TunnelDenied("peer_identity_changed"); }
     if (this.sessionScopes.get(session) !== this.bootstrapScope()) { session.close(); throw new TunnelDenied("peer_service_denied"); }
-    return session;
   }
   async probe(ids: string[], assertCurrent?: () => void) {
     assertCurrent?.();
@@ -404,14 +415,20 @@ export class PeerTunnelRuntime {
     return (await this.fetchWithTransport(id, service, pathname, init)).response;
   }
 
-  async fetchWithTransport(id: string, service: string, pathname: string, init: RequestInit = {}): Promise<{ response: Response; transport: TunnelTransport | undefined }> {
+  async fetchWithTransport(id: string, service: string, pathname: string, init: RequestInit = {}, directOnly = false): Promise<{ response: Response; transport: TunnelTransport | undefined }> {
     if (service === PERSONA_PEER_SERVICE && !personaPeerRequestAllowed({ method: init.method || "GET", path: pathname })) throw new TunnelDenied("peer_service_denied");
     const account = this.options.accountRelay?.();
     if (account) {
       if (this.options.readOnly) throw new TunnelDenied("manager_read_only");
       const { tunnel, deviceId } = await this.accountPeerRoute(id, account);
-      if (tunnel) return tunnel.fetchWithTransport(deviceId, service, pathname, init);
+      this.assertAccountRelay(account);
+      if (tunnel) return tunnel.fetchWithTransport(deviceId, service, pathname, init, directOnly);
+      if (directOnly) throw new TunnelDenied("peer_direct_transport_unavailable");
       return { response: await fetchAccountHost(account, deviceId, service, pathname, init, () => this.assertAccountRelay(account)), transport: "relay" };
+    }
+    if (directOnly) {
+      const { session, transport } = await this.establishedDirectSession(id);
+      return { response: await tunnelFetch(session, service, pathname, init), transport };
     }
     const session = await this.session(id);
     return { response: await tunnelFetch(session, service, pathname, init), transport: this.connections.transportOf(session) };
@@ -542,20 +559,26 @@ export class PeerTunnelRuntime {
     };
     authorize();
     if (path.service === PERSONA_PEER_SERVICE && !personaPeerRequestAllowed({ method: request.method || "GET", path: pathname })) throw new TunnelDenied("peer_service_denied");
+    const transport = request.headers[PEER_PROXY_TRANSPORT_HEADER];
+    if (transport !== undefined && transport !== "direct") throw new TunnelDenied("peer_transport_invalid");
+    const forward = async (tunnel: PeerTunnelRuntime, deviceId: string) => {
+      const requestHeaders = peerProxyRequestHeaders(request.headers);
+      const route = transport === "direct" ? await tunnel.establishedDirectSession(deviceId) : { session: await tunnel.session(deviceId), transport: undefined };
+      authorize();
+      await proxyTunnel(route.session, path.service!, pathname, request, response, authorize, { ...input, requestHeaders, verifiedTransport: route.transport });
+    };
     if (account) {
       const { tunnel, deviceId } = await this.accountPeerRoute(path.deviceId!, account);
       authorize();
       if (tunnel) {
-        const session = await tunnel.session(deviceId);
-        authorize();
-        await proxyTunnel(session, path.service!, pathname, request, response, authorize, { ...input, requestHeaders: peerProxyRequestHeaders(request.headers) });
-      } else await proxyAccountHost({ ...input, path: { ...path, deviceId } }, account, authorize);
+        await forward(tunnel, deviceId);
+      } else {
+        if (transport === "direct") throw new TunnelDenied("peer_direct_transport_unavailable");
+        await proxyAccountHost({ ...input, path: { ...path, deviceId } }, account, authorize);
+      }
       return;
     }
-    const requestHeaders = peerProxyRequestHeaders(request.headers);
-    const session = await this.session(path.deviceId!);
-    authorize();
-    await proxyTunnel(session, path.service!, pathname, request, response, authorize, { ...input, requestHeaders });
+    await forward(this, path.deviceId!);
   }
   async openProxyUpgrade(input: ApiUpgradeInput): Promise<void> {
     const { request, url, socket } = input;

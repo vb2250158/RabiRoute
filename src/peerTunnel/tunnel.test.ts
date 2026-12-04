@@ -517,6 +517,34 @@ for (const reachable of [true, false]) test(`a LAN address announced during rela
   assert.deepEqual(published, [chosen]);
   assert.equal(relay.closed, reachable);
 });
+test("trust revocation closes both a provisional relay and the late direct candidate", async t => {
+  const [direct] = await sessions(t), [relay] = await sessions(t);
+  let enteredRelay!: () => void, completeRelay!: () => void;
+  let enteredLan!: () => void, completeLan!: () => void;
+  const relayStarted = new Promise<void>(resolve => { enteredRelay = resolve; });
+  const lanStarted = new Promise<void>(resolve => { enteredLan = resolve; });
+  const manager = new PeerConnections(async (_target, transport) => {
+    if (transport === "p2p") throw new Error("Public P2P unavailable");
+    if (transport === "relay") {
+      await new Promise<void>(resolve => { completeRelay = resolve; enteredRelay(); });
+      return relay;
+    }
+    await new Promise<void>(resolve => { completeLan = resolve; enteredLan(); });
+    return direct;
+  });
+  t.after(() => manager.stop());
+  const peer: TunnelCandidate = { id: "b", name: "B", online: true, supported: true, trusted: true, peerUrls: [] };
+  const pending = manager.get(peer);
+  await relayStarted;
+  await manager.reconsider({ ...peer, peerUrls: ["http://192.0.2.11:3801"] });
+  completeRelay();
+  await lanStarted;
+  manager.revoke(peer.id);
+  completeLan();
+  await assert.rejects(pending, /peer_upgrade_or_trust_required/);
+  assert.equal(relay.closed, true);
+  assert.equal(direct.closed, true);
+});
 test("an active relay stream retries P2P even when a LAN probe returns after its deadline", { timeout: 12_000 }, async t => {
   const [relay, remote] = await sessions(t);
   const [lateLan] = await sessions(t), [direct] = await sessions(t);

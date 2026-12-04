@@ -154,7 +154,7 @@ async function launchBuiltManager() {
 }
 
 async function requestJson(fetchImpl, baseUrl, pathname, boundaryName = pathname, startup = undefined) {
-  const deadline = startup ? Date.now() + startup.timeoutMs : 0;
+  const deadline = startup?.deadline ?? 0;
   for (let attempt = 0; ; attempt += 1) {
     let response;
     try {
@@ -180,19 +180,18 @@ async function requestJson(fetchImpl, baseUrl, pathname, boundaryName = pathname
       body?.message === "Manager read workers are busy; retry shortly."
       || body?.message === "The initial route catalog snapshot is not installed. Retry after startup recovery completes."
     );
-    // Only the initial gateway read has a registration window after the catalog
-    // gate opens. A persistent 404 still fails, and each retry is fenced to the
-    // same Manager generation before another business request is sent.
-    const gatewayRegistrationPending = startup && (
+    // Individual plugin owners can publish their routes after the required catalog
+    // opens. Only explicit startup probes share this deadline and identity fence.
+    const registrationPending = startup && (
       (response.status === 404 && body?.message === "Manager API route not found.")
       || retryableStartupState
       || (response.status === 503 && body?.message === "RabiRoute Manager is starting.")
     );
-    if (gatewayRegistrationPending && Date.now() < deadline) {
-      await startup.verifyIdentity();
-      const remaining = deadline - Date.now();
-      if (remaining > 0) {
-        await new Promise(resolve => setTimeout(resolve, Math.min(250 * (attempt + 1), 1000, remaining)));
+    const remaining = deadline - Date.now();
+    if (registrationPending && remaining > 0) {
+      await new Promise(resolve => setTimeout(resolve, Math.min(250 * (attempt + 1), 1000, remaining)));
+      if (Date.now() < deadline) {
+        await startup.verifyIdentity();
         if (Date.now() < deadline) continue;
       }
     }
@@ -221,19 +220,21 @@ export async function collectBuiltManagerReadOnlySummary(baseUrl, fetchImpl = gl
     return body;
   };
   const identity = await verifyIdentity(expectedIdentity);
-  const gateways = await requestJson(fetchImpl, baseUrl, "/gateways?summary=1", undefined, {
-    timeoutMs: options.gatewayStartupTimeoutMs ?? 30000,
+  const startup = {
+    deadline: Date.now() + (options.gatewayStartupTimeoutMs ?? 60000),
     verifyIdentity: () => verifyIdentity(identity)
-  });
+  };
+  const gateways = await requestJson(fetchImpl, baseUrl, "/gateways?summary=1", undefined, startup);
   const [personas, speechMessages] = await Promise.all([
-    requestJson(fetchImpl, baseUrl, "/api/personas"),
-    requestJson(fetchImpl, baseUrl, "/api/speech/messages?limit=1")
+    requestJson(fetchImpl, baseUrl, "/api/personas", undefined, startup),
+    requestJson(fetchImpl, baseUrl, "/api/speech/messages?limit=1", undefined, startup)
   ]);
   const messageAdapterScan = await requestJson(
     fetchImpl,
     baseUrl,
     "/api/scan/message-adapters",
-    "message_adapter_read_only_scan"
+    "message_adapter_read_only_scan",
+    startup
   );
   const managers = Array.isArray(gateways.body?.data?.manager) ? gateways.body.data.manager : [];
   const roles = Array.isArray(personas.body?.personas) ? personas.body.personas : [];

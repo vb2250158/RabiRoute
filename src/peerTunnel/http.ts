@@ -10,6 +10,7 @@ import { COMPUTER_WEBGUI_HEADER, COMPUTER_PEER_INTENT_HEADER, COMPUTER_PEER_SOUR
 export const PEER_PROXY_UPGRADE_HANDSHAKE_MS = 10_000;
 export const PEER_PROXY_CONTRACT_HEADER = "x-rabiroute-proxy-contract";
 export const PEER_PROXY_TARGET_HEADERS = "x-rabiroute-target-headers";
+export const PEER_PROXY_TRANSPORT_HEADER = "x-rabiroute-peer-transport";
 
 /** Consume current-hop version metadata without changing legacy target headers. */
 export function peerProxyRequestHeaders(headers: http.IncomingHttpHeaders): Record<string, string | string[]> {
@@ -45,7 +46,7 @@ export type TunnelService = {
 };
 export function tunnelHeaders(headers: Record<string, unknown>, response = false): Record<string, string | string[]> {
   const connection = String(headers.connection || "").toLowerCase().split(",").map(value => value.trim());
-  const excluded = new Set(["host", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-authenticate", "cookie", "set-cookie", "origin", "referer", "authorization", "content-length", ...connection]);
+  const excluded = new Set(["host", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-authenticate", "cookie", "set-cookie", "origin", "referer", "authorization", "content-length", PEER_PROXY_TRANSPORT_HEADER, ...connection]);
   const result: Record<string, string | string[]> = {};
   for (const [name, value] of Object.entries(headers)) {
     const key = name.toLowerCase();
@@ -175,7 +176,9 @@ export function serveTunnel(session: TunnelSession, services: () => Record<strin
   })()));
 }
 export async function proxyTunnel(session: TunnelSession, service: string, pathname: string, request: http.IncomingMessage, response: http.ServerResponse, authorize?: () => void,
-  binding?: Pick<ApiHttpProxyInput, "prepareResponse" | "signal" | "assertCurrent"> & { requestHeaders: Record<string, string | string[]> }) {
+  binding?: Pick<ApiHttpProxyInput, "prepareResponse" | "signal" | "assertCurrent"> & {
+    requestHeaders: Record<string, string | string[]>; verifiedTransport?: "lan" | "p2p";
+  }) {
   const assertCurrent = () => { binding?.assertCurrent(); authorize?.(); };
   assertCurrent();
   const timing = apiRequestTimingPolicy({ method: request.method, path: pathname }, { defaultBudgetMs: getTimeoutMs("history.transport", 3000) });
@@ -213,6 +216,8 @@ export async function proxyTunnel(session: TunnelSession, service: string, pathn
     // Keep redirects in the same selected target scope.
     const location = head.headers.location;
     if (typeof location === "string") head.headers.location = "/api/rabilink/peer/http/" + encodeURIComponent(session.remote.deviceId) + "/" + encodeURIComponent(service) + location;
+    delete head.headers[PEER_PROXY_TRANSPORT_HEADER];
+    if (binding?.verifiedTransport) head.headers[PEER_PROXY_TRANSPORT_HEADER] = binding.verifiedTransport;
     binding?.prepareResponse(head.status, head.headers);
     response.writeHead(head.status, head.headers);
     const output = new Writable({

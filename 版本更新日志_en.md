@@ -136,6 +136,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.151 - 2026-12-04
+
+- Core Manager 0.1.88, Route Control 0.1.24, and connector 0.4.34 can reuse a verified direct host connection to play H.264. The web client tries native WebRTC first and resumes screenshots if direct video is unavailable. Encoders with change detection send fewer frames while the desktop is still.
+
 ## 0.15.150 - 2026-12-04
 
 - RabiLink relay lets a signed-in account issue a device-bound upgrade code for an online legacy PC in the same account. The CLI enrollment download includes its required dependencies.
