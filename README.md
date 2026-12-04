@@ -15,7 +15,7 @@ English | <a href="./README_zh.md">简体中文</a> | <a href="./README_ja.md">�
 <p align="center">
   <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
   <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
-  <img alt="Current version: 0.15.154" src="https://img.shields.io/badge/version-0.15.154-3178c6">  <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-19bfc1">
+  <img alt="Current version: 0.15.155" src="https://img.shields.io/badge/version-0.15.155-3178c6">  <img alt="Status: active development" src="https://img.shields.io/badge/status-active%20development-19bfc1">
   <a href="#community"><img alt="QQ community: 1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
 
@@ -156,7 +156,7 @@ Inspect installed plugins and their running versions. Switch an instance to an u
 [![Plugins in the WebGUI with sample data](assets/screenshots/guide-plugins.png)](assets/screenshots/guide-plugins.png)
 
 ## Support and extensions
-The repository version is `0.15.154`. Windows installers are released separately. Check the version on the release asset when downloading.
+The repository version is `0.15.155`. Windows installers are released separately. Check the version on the release asset when downloading.
 
 | Use case | Current scope |
 | --- | --- |

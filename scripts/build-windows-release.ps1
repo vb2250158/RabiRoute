@@ -10,6 +10,7 @@ param(
     [switch]$SkipBuild,
     [switch]$SkipDesktopBuild,
     [switch]$IncludeSpeech,
+    [switch]$RespectPowerShellExecutionPolicy,
     [switch]$SkipInstaller,
     [switch]$SkipSmokeTest
 )
@@ -717,8 +718,13 @@ if (-not $SkipInstaller) {
     $iscc = Resolve-Iscc
     if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) was not found." }
     $installerBase = "RabiRoute-$Version-windows-x64-setup"
+    $policyDefine = @()
+    if ($RespectPowerShellExecutionPolicy) {
+        $installerBase = "RabiRoute-$Version-windows-x64-managed-setup"
+        $policyDefine = @('/DRespectPowerShellExecutionPolicy=1')
+    }
     Write-Step "Compiling $installerBase.exe"
-    & $iscc "/DAppVersion=$Version" "/DPortableZip=$portablePath" "/DReleaseId=$([string]$releaseManifest.releaseId)" "/DOutputDir=$OutputRoot" "/DOutputBaseFilename=$installerBase" (Join-Path $repo "installer\RabiRoute.iss")
+    & $iscc "/DAppVersion=$Version" "/DPortableZip=$portablePath" "/DReleaseId=$([string]$releaseManifest.releaseId)" "/DOutputDir=$OutputRoot" "/DOutputBaseFilename=$installerBase" @policyDefine (Join-Path $repo "installer\RabiRoute.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
     $installerPath = Join-Path $OutputRoot "$installerBase.exe"
     if (-not (Test-Path -LiteralPath $installerPath)) { throw "Installer output was not found: $installerPath" }

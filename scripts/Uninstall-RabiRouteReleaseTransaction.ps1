@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory = $true)][string]$LegacyTaskMigrationScript,
     [Parameter(Mandatory = $true)][string]$AutostartScript,
     [switch]$PreflightOnly,
+    [switch]$RespectPowerShellExecutionPolicy,
     [string]$TestLegacyTaskStorePath,
     [int]$TestFailDeleteAt = 0,
     [ValidateSet("", "manifest", "pointer", "bootstrap", "cleanup", "cleanup-after-root")][string]$TestFailStage = ""
@@ -11,6 +12,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 $AppId = "io.rabiroute.windows"
+$powerShellArguments = @("-NoProfile", "-NonInteractive")
+if (-not $RespectPowerShellExecutionPolicy) {
+    $powerShellArguments += @("-ExecutionPolicy", "Bypass")
+}
 function Full([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\') }
 function Is-Under([string]$Child,[string]$Parent) { ((Full $Child)+'\').StartsWith(((Full $Parent)+'\'),[StringComparison]::OrdinalIgnoreCase) }
 function Get-Sha256File([string]$Path) {
@@ -47,14 +52,14 @@ function Assert-NoReparse([string]$Root) {
     if ($bad.Count) { throw "Active release contains a reparse point: $($bad[0].FullName)" }
 }
 function Invoke-LegacyTaskMigration([string]$Mode, [string]$BackupRoot = "") {
-    $arguments = @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$LegacyTaskMigrationScript,"-Mode",$Mode)
+    $arguments = $powerShellArguments + @("-File",$LegacyTaskMigrationScript,"-Mode",$Mode)
     if ($BackupRoot) { $arguments += @("-BackupRoot",$BackupRoot) }
     if ($TestLegacyTaskStorePath) { $arguments += @("-TaskStorePath",$TestLegacyTaskStorePath) }
     & powershell.exe @arguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Legacy wearable task $Mode failed with ExitCode=$LASTEXITCODE." }
 }
 function Invoke-Autostart([string]$Mode) {
-    $arguments = @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$AutostartScript,"-InstallRoot",$install,"-Enabled","false")
+    $arguments = $powerShellArguments + @("-File",$AutostartScript,"-InstallRoot",$install,"-Enabled","false")
     if ($Mode -eq "Preflight") { $arguments += "-PreflightOnly" }
     elseif ($Mode -eq "Remove") { $arguments += "-RemoveOwnedStartup" }
     else { throw "Unknown autostart transaction mode: $Mode" }
@@ -276,7 +281,8 @@ if (Test-Path -LiteralPath $journalPath -PathType Leaf) {
     exit 0
 }
 
-& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $StopHostScript -InstallRoot $install -WorkingRoot (Join-Path $stagingRoot "uninstall")
+$stopArguments = $powerShellArguments + @("-File", $StopHostScript, "-InstallRoot", $install, "-WorkingRoot", (Join-Path $stagingRoot "uninstall"))
+& powershell.exe @stopArguments
 if ($LASTEXITCODE -ne 0) { throw "Fenced Host stop failed; uninstall is blocked." }
 if ($PreflightOnly) {
     [pscustomobject]@{ ok=$true; state=$(if ($journal) { "resumable" } else { "validated" }); releaseId=$(if ($journal) { $journal.releaseId } else { $release.pointer.releaseId }) } | ConvertTo-Json -Compress

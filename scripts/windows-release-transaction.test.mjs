@@ -1020,6 +1020,17 @@ test("installer embeds component archives and trusted rules without flat overwri
   assert.match(uninstallContract, /Active release file set does not match its manifest/);
 });
 
+test("managed installer propagates the current PowerShell policy to install and uninstall helpers", () => {
+  assert.match(build, /if \(\$RespectPowerShellExecutionPolicy\) \{[\s\S]*?-managed-setup[\s\S]*?\/DRespectPowerShellExecutionPolicy=1/);
+  assert.match(installer, /if '\{#RespectPowerShellExecutionPolicy\}' = '1' then\s+Arguments := Arguments \+ ' -RespectPowerShellExecutionPolicy'\s+else\s+ShellArguments := ShellArguments \+ ' -ExecutionPolicy Bypass'/);
+  for (const contract of [transactionContract, uninstallContract]) {
+    assert.match(contract, /\[switch\]\$RespectPowerShellExecutionPolicy/);
+    assert.equal((contract.match(/ExecutionPolicy",\s*"Bypass"/g) ?? []).length, 1);
+    assert.match(contract, /if \(-not \$RespectPowerShellExecutionPolicy\) \{\s*\$powerShellArguments \+= @\("-ExecutionPolicy", "Bypass"\)\s*\}/);
+    assert.match(contract, /\$powerShellArguments \+ @\("-File",\s*\$StopHostScript/);
+  }
+});
+
 function seedOwnedLegacyStableRuntime(fixture) {
   const staging = path.join(fixture.install, "versions", "old-stable-build");
   for (const relative of ["RabiRouteHost.Core.dll", "node.exe", "dist/manager.js", "ribiwebgui/dist/index.html", "desktop-runtime/main.py", "desktop-runtime/python/python.exe"]) {
