@@ -12,7 +12,7 @@ const intent = /(?:现在|当前)?(?:有)?谁(?:正在|在)?(?:用远程|远程(
 
 type Status = { state?: string; source?: { id?: string; label?: string; taskId?: string }; lastActivityAt?: string };
 
-export function remoteControlSearch(computer: DeviceComputerPort, request: IncomingMessage): SearchLane {
+export function remoteControlSearch(computer: Pick<DeviceComputerPort, "list" | "invoke">, request: IncomingMessage): SearchLane {
   return { key: "computer-control-sessions", source: scope, agent: null, async read({ query, signal }) {
     const explicit = query.scopes.length === 1 && query.scopes[0] === scope;
     if (query.agent || (!explicit && !intent.test(query.q))) return { items: [], version: "skipped", complete: true };

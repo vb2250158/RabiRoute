@@ -7,6 +7,7 @@ import { API_HEADERS, API_METHODS, apiRequestHeaderAllowed, apiRequestTimingPoli
 import { createDeviceApiService } from './rabilink-device-api.mjs';
 import { accountHostTargets, createHostAccountService, isHostAccountScope } from './rabilink-host-accounts.mjs';
 import { relayTimeout, clientTimeout } from "./lib/relay-timeouts.mjs";
+import { createRelayAccountLog, createRelayEventLog } from "./lib/rabilink-relay-logs.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -36,6 +37,8 @@ const outboxTtlMs = clamp(Number(process.env.RABILINK_RELAY_OUTBOX_TTL_MS || 48 
 const leaseMs = clamp(Number(process.env.RABILINK_RELAY_LEASE_MS || 3 * 60 * 1000), 5000, 10 * 60 * 1000);
 const dataDir = path.resolve(process.env.RABILINK_RELAY_DATA_DIR || path.join(process.cwd(), "data", "rabilink-relay"));
 const eventLogPath = path.join(dataDir, "events.jsonl");
+const eventLogMaxBytes = boundedLogSetting(process.env.RABILINK_RELAY_EVENT_LOG_MAX_BYTES, 32 * 1024 * 1024, 1024 * 1024, 1024 * 1024 * 1024);
+const eventLogArchives = boundedLogSetting(process.env.RABILINK_RELAY_EVENT_LOG_ARCHIVES, 4, 1, 16);
 const accountLogDir = path.join(dataDir, "account-logs");
 const deviceLogDir = path.join(dataDir, "device-logs");
 const deviceMediaDir = path.join(dataDir, "device-media");
@@ -47,6 +50,7 @@ const accountLogMaxRows = clamp(Number(process.env.RABILINK_RELAY_ACCOUNT_LOG_MA
 const deviceLogMaxRows = clamp(Number(process.env.RABILINK_RELAY_DEVICE_LOG_MAX_ROWS || 5000), 100, 50000);
 const deviceBindingClaimTtlMs = clamp(Number(process.env.RABILINK_RELAY_DEVICE_BINDING_CLAIM_TTL_MS || 10 * 60 * 1000), 60000, 60 * 60 * 1000);
 const appStorePath = path.resolve(process.env.RABILINK_RELAY_APP_STORE_FILE || path.join(dataDir, "apps.json"));
+const pcPairingClientPath = '/api/rabilink/pc-pairings/client/';
 const runtimeStatePath = path.join(dataDir, "runtime-state.json");
 const outboxCursorStatePath = path.join(dataDir, "outbox-cursor-state.json");
 const webguiDistPath = path.resolve(process.env.RABILINK_RELAY_WEBGUI_DIST_DIR || path.join(process.cwd(), "ribiwebgui", "dist"));
@@ -84,6 +88,8 @@ fs.mkdirSync(dataDir, { recursive: true });
 fs.mkdirSync(accountLogDir, { recursive: true });
 fs.mkdirSync(deviceLogDir, { recursive: true });
 fs.mkdirSync(deviceMediaDir, { recursive: true });
+const relayEventLog = createRelayEventLog({ file: eventLogPath, maxBytes: eventLogMaxBytes, archives: eventLogArchives });
+const relayAccountLog = createRelayAccountLog({ maxRows: accountLogMaxRows });
 scheduleDeviceMediaCleanup(cleanupExpiredDeviceMedia());
 if (!hasEnabledRabiLinkApps()) {
   console.warn("No enabled RabiLink app tokens exist yet. Open /manage to create the first account and app token.");
@@ -128,6 +134,7 @@ const speechRequests = new RelayProxyRequestQueue({
 /** @type {Map<string, ManageSession>} */
 const manageSessions = new Map();
 const mobileSettingsSessions = new Map();
+const mobileSettingsStreams = new Map();
 const mobileSettingsSessionMs = 30 * 60 * 1000;
 const mobileSettingsCookie = '__Secure-rabilink_mobile_settings';
 /** @type {Map<string, Set<http.ServerResponse>>} */
@@ -418,6 +425,11 @@ function nowIsoAfter(value) {
   return new Date(Math.max(Date.now(), Number.isFinite(previous) ? previous + 1 : 0)).toISOString();
 }
 
+function boundedLogSetting(value, fallback, min, max) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= min && number <= max ? number : fallback;
+}
+
 function sanitizeSharedEventData(value, depth = 0, key = "") {
   if (depth > 6) return "[truncated]";
   if (key && sensitiveEventKeyPattern.test(key)) {
@@ -437,12 +449,12 @@ function sanitizeSharedEventData(value, depth = 0, key = "") {
       ])
     );
   }
+  if (key === "path" && typeof value === "string") return value.split(/[?#]/, 1)[0];
   return value;
 }
 
-function writeEvent(event, data) {
-  const row = JSON.stringify({ time: nowIso(), event, data: sanitizeSharedEventData(historyDiagnosticData(data)) });
-  fs.appendFile(eventLogPath, `${row}\n`, () => {});
+function writeEvent(event, data, level) {
+  relayEventLog.append({ time: nowIso(), event, level, data: sanitizeSharedEventData(historyDiagnosticData(data)) });
 }
 
 function textPreview(value, maxLength = 140) {
@@ -454,15 +466,6 @@ function accountLogPath(accountId) {
   const id = sanitizeRabiLinkId(accountId, "");
   if (!id) return "";
   return path.join(accountLogDir, `${id}.jsonl`);
-}
-
-function trimAccountLogFile(filePath) {
-  fs.readFile(filePath, "utf8", (readError, text) => {
-    if (readError) return;
-    const lines = text.split(/\r?\n/).filter(Boolean);
-    if (lines.length <= accountLogMaxRows) return;
-    fs.writeFile(filePath, `${lines.slice(-accountLogMaxRows).join("\n")}\n`, () => {});
-  });
 }
 
 function writeAccountLog(account, event, data = {}) {
@@ -495,11 +498,7 @@ function writeAccountLog(account, event, data = {}) {
     textPreview: textPreview(data.textPreview || data.text || ""),
     error: textPreview(data.error || "", 220)
   };
-  fs.appendFile(filePath, `${JSON.stringify(row)}\n`, (error) => {
-    if (error) return;
-    trimAccountLogFile(filePath);
-    broadcastAccountLog(account.id, row);
-  });
+  relayAccountLog.append(row, { file: filePath, onCommitted: () => broadcastAccountLog(account.id, row) });
 }
 
 function writeAccountLogForApp(app, event, data = {}) {
@@ -800,6 +799,7 @@ function writeAppStore(store) {
     if (descriptor !== undefined) fs.closeSync(descriptor);
     if (fs.existsSync(temporary)) fs.unlinkSync(temporary);
   }
+  reconcileMobileSettingsStreams(store);
 }
 
 const deviceApiService = createDeviceApiService({
@@ -1926,6 +1926,7 @@ function cleanupWebguiRequests(now = Date.now()) {
   for (const [id, request] of webguiRequests.entries()) {
     if (request.status !== "done" && request.status !== "failed" && (request.singleAttempt ? performance.now() >= request.searchDeadlineAt : request.expiresAt <= now)) {
       request.status = "failed";
+      request.failureKind = "relay_wait_expired";
       request.updatedAt = now;
       request.error = request.singleAttempt ? "SEARCH_DEADLINE_EXCEEDED" : "WebGUI request timed out before the Rabi PC returned a response.";
       finishWebguiWaiters(request);
@@ -3741,6 +3742,7 @@ function handleWorkerWebguiEvent(req, url, res, body) {
     relayEventHub.publish(eventType, { appId: auth.app.id, data });
     return sendJson(res, 202, { code: 0, ok: true });
   }
+  reconcileMobileSettingsStreams(store);
   webguiEventHub.publish(eventType, {
     appId: auth.app.id,
     targetDeviceId: worker.guid || worker.id,
@@ -4718,6 +4720,8 @@ function adminPageHtml(integrationMode = false) {
         const app = state.apps.find(item => item.id === state.selectedAppId);
         const credential = app?.pcCredentials?.find(item => item.enabled && (item.deviceId === worker.id || item.deviceGuid === worker.guid));
         if (credential) node.querySelector('.worker-actions').append(pcRevokeButton(app, credential));
+        else if (app?.enabled && state.account && !integrationMode && worker.deviceKind === 'pc' && worker.guid)
+          node.querySelector('.worker-actions').append(pcUpgradeButton(worker));
         const webgui = node.querySelector(".webgui");
         const webguiUrl = workerWebguiUrl(worker);
         if (webguiUrl) {
@@ -5226,23 +5230,33 @@ function sendWebguiProxyResponse(res, request, externalPrefix) {
   res.end(body);
 }
 
-function sendRemoteWebguiEvents(req, res, target, streamPath, stillAuthorized) {
+function sendRemoteWebguiEvents(req, res, target, streamPath, binding) {
   const subscription = webguiEventHub.subscribe(res, {
     appId: target.app.id,
     deviceId: target.worker.id,
     deviceGuid: target.worker.guid,
     channel: streamPath
   });
-  const timer = stillAuthorized && setInterval(() => {
-    if (!stillAuthorized()) close();
-  }, 5000);
+  let expiry;
   const close = () => {
-    if (timer) clearInterval(timer);
+    clearTimeout(expiry);
+    mobileSettingsStreams.delete(close);
     subscription.close();
   };
+  if (binding) {
+    mobileSettingsStreams.set(close, binding);
+    expiry = setTimeout(close, Math.max(0, binding.session.expiresAt - Date.now()));
+    expiry.unref?.();
+  }
   req.once("close", close);
   res.once("close", close);
   return true;
+}
+
+function reconcileMobileSettingsStreams(store) {
+  for (const [close, { id, session }] of mobileSettingsStreams) {
+    if (mobileSettingsSessions.get(id) !== session || (store && !currentMobileSettingsTarget(session, store))) close();
+  }
 }
 
 function mobileWorkersForApp(app) {
@@ -5309,6 +5323,31 @@ function handlePeerDiscovery(req, url, res, body) {
 }
 
 // Peer RPC carries an opaque encrypted packet and never accepts a caller URL.
+function peerSignalLogFields(request, auth) {
+  return {
+    requestId: request.id,
+    path: request.path,
+    targetDeviceId: request.targetDeviceId,
+    appId: auth.app.id,
+    sourceScope: auth.pcCredential ? "pc" : auth.deviceBinding ? "device" : "application",
+    sourceDeviceId: auth.pcCredential?.deviceId || auth.deviceBinding?.id || undefined
+  };
+}
+
+function recordPeerSignalResult(fields, finished, relayStatus, startedAt, reason) {
+  const targetId = finished.response?.headers["x-rabiroute-request-id"] || "";
+  const outcome = finished.failureKind || { done: "target_replied", failed: "worker_failed" }[finished.status] || "relay_wait_expired";
+  writeEvent("peer_rpc_proxy_finished", {
+    ...fields,
+    relayStatus,
+    targetStatus: finished.response?.statusCode,
+    targetRequestId: /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(targetId) ? targetId : undefined,
+    outcome,
+    reason,
+    durationMs: Math.round(performance.now() - startedAt)
+  }, relayStatus >= 400 ? "warn" : "info");
+}
+
 async function handleAccountPeerSignal(req, url, res) {
   const auth = authorizeRabiLinkRequest(req, url);
   if (!auth.ok || !auth.pcCredential || !isHostAccountScope(auth.app)) return sendRabiLinkAuthError(res, auth);
@@ -5326,34 +5365,60 @@ async function handleAccountPeerSignal(req, url, res) {
   request.nonReplayable = true;
   request.accountForward = { sourceAppId: auth.app.id, sourceCredentialId: auth.pcCredential.id, sourceDeviceId: auth.pcCredential.deviceId,
     sourceCredentialHash: auth.pcCredential.credentialHash, targetRef: target.id, targetGuid: target.worker.guid };
+  const fields = peerSignalLogFields(request, auth);
+  const startedAt = performance.now();
+  writeEvent("peer_rpc_proxy_created", fields, "info");
+  res.setHeader("x-rabilink-relay-request-id", request.id);
   const finished = await waitForWebguiRequest(request, Math.max(1, request.expiresAt - Date.now()));
-  if (!accountForwardStillAuthorized(request)) return sendJson(res, 403, { code: 'HOST_ACCOUNT_CONNECTION_CHANGED' });
-  if (finished.status !== 'done' || finished.response?.statusCode !== 200) return sendJson(res, 502, { code: 'ACCOUNT_PEER_OFFER_REJECTED' });
-  const result = JSON.parse(Buffer.from(finished.response.bodyBase64, 'base64').toString('utf8'));
+  if (!accountForwardStillAuthorized(request)) {
+    recordPeerSignalResult(fields, finished, 403, startedAt, "account_connection_changed");
+    return sendJson(res, 403, { code: 'HOST_ACCOUNT_CONNECTION_CHANGED' });
+  }
+  if (finished.status !== 'done' || finished.response?.statusCode !== 200) {
+    recordPeerSignalResult(fields, finished, 502, startedAt);
+    return sendJson(res, 502, { code: 'ACCOUNT_PEER_OFFER_REJECTED' });
+  }
+  let result;
+  try {
+    result = JSON.parse(Buffer.from(finished.response.bodyBase64, 'base64').toString('utf8'));
+  } catch (error) {
+    recordPeerSignalResult(fields, finished, 500, startedAt, "invalid_target_reply");
+    throw error;
+  }
+  recordPeerSignalResult(fields, finished, 200, startedAt);
   return sendJson(res, 200, result, { 'cache-control': 'no-store' });
 }
 
 async function handlePeerRpcProxy(req, url, res, body) {
   const auth = authorizeRabiLinkRequest(req, url, body);
   if (!auth.ok) return sendRabiLinkAuthError(res, auth);
+  const now = Date.now();
+  const requestId = `rabilink-peer-rpc-${now}-${randomUUID().slice(0, 8)}`;
+  const requestPath = "/api/rabilink/peer/receive";
+  const startedAt = performance.now();
   const targetDeviceId = stringValue(body?.targetDeviceId);
   const worker = readAppStore().workers.find(item => item.appId === auth.app.id
     && (item.id === targetDeviceId || item.guid === targetDeviceId));
-  if (!worker) return sendJson(res, 404, { code: -1, ok: false, message: `Peer not found: ${targetDeviceId}` });
-  if (!workerOnline(worker)) return sendJson(res, 503, { code: -1, ok: false, message: `Peer is offline: ${worker.name || worker.id}` });
+  const fields = peerSignalLogFields({ id: requestId, path: requestPath, targetDeviceId: worker?.id }, auth);
+  const correlationHeader = { "x-rabilink-relay-request-id": requestId };
+  const reject = (status, reason, body) => {
+    writeEvent("peer_rpc_proxy_rejected", { ...fields, relayStatus: status, reason }, "warn");
+    return sendJson(res, status, body, correlationHeader);
+  };
+  if (!worker) return reject(404, "target_not_found", { code: -1, ok: false, message: `Peer not found: ${targetDeviceId}` });
+  if (!workerOnline(worker)) return reject(503, "target_offline", { code: -1, ok: false, message: `Peer is offline: ${worker.name || worker.id}` });
   if (!normalizeWorkerCapabilities(worker.capabilities).includes("peer-rpc-v1")) {
-    return sendJson(res, 409, { code: -1, ok: false, message: `Peer ${worker.name || worker.id} does not advertise peer-rpc-v1.` });
+    return reject(409, "target_capability_missing", { code: -1, ok: false, message: `Peer ${worker.name || worker.id} does not advertise peer-rpc-v1.` });
   }
   if (!body?.packet || body.packet.version !== 1 || Object.keys(body).some(key => !["targetDeviceId", "packet"].includes(key))) {
-    return sendJson(res, 400, { ok: false, message: "Peer proxy accepts only targetDeviceId and an encrypted packet." });
+    return reject(400, "invalid_envelope", { ok: false, message: "Peer proxy accepts only targetDeviceId and an encrypted packet." });
   }
   const bodyBase64 = Buffer.from(JSON.stringify(body.packet)).toString("base64");
   if (Buffer.byteLength(bodyBase64, "base64") > 1_500_000) {
-    return sendJson(res, 413, { code: -1, ok: false, message: "Peer RPC proxy body is too large." });
+    return reject(413, "packet_too_large", { code: -1, ok: false, message: "Peer RPC proxy body is too large." });
   }
-  const now = Date.now();
   const request = {
-    id: `rabilink-peer-rpc-${now}-${randomUUID().slice(0, 8)}`,
+    id: requestId,
     status: "queued",
     createdAt: now,
     updatedAt: now,
@@ -5364,7 +5429,7 @@ async function handlePeerRpcProxy(req, url, res, body) {
     appName: auth.app.name || "",
     targetDeviceId: worker.id,
     method: "POST",
-    path: "/api/rabilink/peer/receive",
+    path: requestPath,
     headers: {
       accept: "application/json",
       "content-type": "application/json; charset=utf-8"
@@ -5374,24 +5439,27 @@ async function handlePeerRpcProxy(req, url, res, body) {
   };
   applyWebguiRequestTiming(request);
   webguiRequests.set(request.id, request);
-  writeEvent("peer_rpc_proxy_created", { requestId: request.id, targetDeviceId: worker.id });
+  writeEvent("peer_rpc_proxy_created", fields, "info");
   relayEventHub.publish("webgui_available", {
     appId: request.appId,
     targetDeviceId: request.targetDeviceId,
     data: { requestId: request.id }
   });
   const finished = await waitForWebguiRequest(request, Math.max(1,request.expiresAt - Date.now()));
+  const relayStatus = finished.status === "done" && finished.response ? finished.response.statusCode : finished.status === "failed" ? 502 : 504;
+  recordPeerSignalResult(fields, finished, relayStatus, startedAt);
   if (finished.status !== "done" || !finished.response) {
-    return sendJson(res, finished.status === "failed" ? 502 : 504, {
+    return sendJson(res, relayStatus, {
       code: -1,
       ok: false,
       message: finished.error || "Peer did not return a response."
-    });
+    }, correlationHeader);
   }
   const headers = normalizeProxyResponseHeaders(finished.response.headers);
   const responseBody = Buffer.from(finished.response.bodyBase64 || "", "base64");
-  res.writeHead(finished.response.statusCode || 200, {
+  res.writeHead(relayStatus, {
     ...headers,
+    ...correlationHeader,
     "content-length": String(responseBody.byteLength),
     "cache-control": "no-store"
   });
@@ -5529,6 +5597,7 @@ async function issueMobileSettingsSession(req, url, res) {
   }
   const existing = [...mobileSettingsSessions].filter(([, session]) => session.appId === auth.app.id);
   if (existing.length >= 16) mobileSettingsSessions.delete(existing[0][0]);
+  reconcileMobileSettingsStreams();
   if (mobileSettingsSessions.size >= 1024) return sendJson(res, 503, { code: 'MOBILE_SETTINGS_CAPACITY' });
   const id = randomBytes(16).toString('base64url');
   const secret = randomBytes(32).toString('base64url');
@@ -5540,9 +5609,9 @@ async function issueMobileSettingsSession(req, url, res) {
   return sendJson(res, 200, { code: 0, data: { path: sessionPath, secret } }, { 'cache-control': 'no-store' });
 }
 
-function currentMobileSettingsTarget(session) {
+function currentMobileSettingsTarget(session, store) {
   if (session.expiresAt <= Date.now()) return null;
-  const store = readAppStore();
+  store ??= readAppStore();
   const app = store.apps.find(item => item.id === session.appId && item.enabled !== false && item.ownerAccountId === session.accountId);
   if (!app || sha256(app.token) !== session.credentialHash) return null;
   const worker = store.workers.find(item => item.appId === app.id && item.id === session.targetDeviceId &&
@@ -5577,7 +5646,7 @@ async function handleMobileSettings(req, url, res) {
     return sendRemoteWebguiStatic(req, res, restPath, externalPrefix);
   }
   if (method === 'GET' && webguiEventStreamPaths.has(restPath)) {
-    return sendRemoteWebguiEvents(req, res, target, restPath, () => currentMobileSettingsTarget(session));
+    return sendRemoteWebguiEvents(req, res, target, restPath, { id, session });
   }
   const headers = Object.fromEntries(API_HEADERS.filter(name => typeof req.headers[name] === 'string').map(name => [name, req.headers[name]]));
   const rawBody = mutation ? await readRawBody(req) : Buffer.alloc(0);
@@ -5668,7 +5737,7 @@ async function handleAdminApi(req, url, res) {
   if (pcTicketMatch && req.method === 'POST') {
     assertPcPairingCsrf(req);
     const data = pcPairingService.issue(auth.account.id, decodeURIComponent(pcTicketMatch[1]), body);
-    data.files = ['rabilink-pair-pc.mjs', 'rabilink-pc-pairing.mjs'].map(name => {
+    data.files = PC_PAIRING_CLIENT_FILES.map(name => {
       const source = fs.readFileSync(fileURLToPath(new URL(name, import.meta.url)));
       return { name, size: source.length, sha256: createHash('sha256').update(source).digest('hex') };
     });
@@ -5840,7 +5909,6 @@ const server = http.createServer(async (req, res) => {
       }
       return sendJson(res, 200, { code: 0, data: credentials }, { 'cache-control': 'no-store' });
     }
-    const pcPairingClientPath = '/api/rabilink/pc-pairings/client/';
     const pairingClientFile = url.pathname.startsWith(pcPairingClientPath) && url.pathname.slice(pcPairingClientPath.length);
     if (req.method === 'GET' && PC_PAIRING_CLIENT_FILES.includes(pairingClientFile)) {
       const source = fs.readFileSync(fileURLToPath(new URL(pairingClientFile, import.meta.url)));

@@ -423,6 +423,62 @@ test("two rules deliver to distinct sessions and replay keeps the original targe
   });
 });
 
+test("DSBot gets the chat reply locator and replay keeps the saved text", async t => {
+  const root = tempDir();
+  const target = { kind: "ds_bot" as const, agentAdapter: "dsh" as const, agentTargetId: "local:dsh",
+    dshBaseUrl: "http://127.0.0.1:1234", botScopeId: "scope", botId: "bot", botName: "Bot" };
+  const route = routeProfile(root, { notificationRules: [
+    { id: "private-bot", name: "Private Bot", enabled: true, routeKinds: ["private"], template: "Answer this chat", agentTarget: target }
+  ] });
+  const calls: Array<{ action: string; deliveryId: string; prompt: string }> = [];
+  let accept = false;
+  const server = http.createServer(async (request, response) => {
+    assert.equal(request.url, "/api/agent/threads");
+    const chunks: Buffer[] = [];
+    for await (const chunk of request) chunks.push(Buffer.from(chunk));
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    calls.push(body);
+    response.setHeader("content-type", "application/json");
+    if (body.action === "ds_bot_deliver" && !accept) {
+      response.statusCode = 503;
+      response.end(JSON.stringify({ code: -1, message: "DSBot unavailable", error: { commitState: "not_started" } }));
+      return;
+    }
+    response.end(JSON.stringify({ dsBot: { schemaVersion: 1, botScopeId: target.botScopeId, botId: target.botId,
+      deliveryId: body.deliveryId, requestId: body.deliveryId, sessionId: "bot-chat", state: body.action === "ds_bot_deliver" ? "accepted" : "not_found" } }));
+  });
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const previousUrl = process.env.GATEWAY_MANAGER_URL;
+  process.env.GATEWAY_MANAGER_URL = `http://127.0.0.1:${address.port}`;
+  t.after(async () => {
+    process.env.GATEWAY_MANAGER_URL = previousUrl;
+    await new Promise<void>(resolve => server.close(() => resolve()));
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  await withForwardingConfig({ agentAdapters: ["dsh"], dataDir: path.join(root, "data"), routeProfiles: [route] }, async () => {
+    const result = await forwardMessageAndWait("private", { time: 1710000000, userId: 42, rawMessage: "hello", messageId: "original-qq-message", instanceId: "qq-fixture" });
+    assert.equal(result.status, "failed");
+    const [send, reconcile] = calls;
+    assert.equal(reconcile.action, "ds_bot_reconcile");
+    assert.equal(reconcile.prompt, send.prompt);
+    assert.match(send.prompt, /消息源/);
+    const locator = send.prompt.match(/回传定位：([^\n]+)/)?.[1];
+    assert.ok(locator);
+    assert.deepEqual(JSON.parse(locator), { routeId: route.id, channel: "napcat", params: {
+      target: "private", userId: 42, instanceId: "qq-fixture", replyToMessageId: "original-qq-message"
+    } });
+    const attempt = (await readDeliveryReplayAttempts(config.dataDir)).at(-1)!;
+    assert.equal(attempt.packets[0].delivery?.messageContent, send.prompt);
+    accept = true;
+    assert.equal((await replayDeliveryAttempts(config.dataDir, { attemptId: attempt.attemptId })).ok, true);
+    assert.deepEqual(calls.map(({ action, deliveryId, prompt }) => [action, deliveryId, prompt]), [
+      ["ds_bot_deliver", send.deliveryId, send.prompt], ["ds_bot_reconcile", send.deliveryId, send.prompt], ["ds_bot_deliver", send.deliveryId, send.prompt]
+    ]);
+  });
+});
+
 test("the selected primary DSBot receives automation, role panel and voice messages", async t => {
   const root = tempDir();
   const bot = {

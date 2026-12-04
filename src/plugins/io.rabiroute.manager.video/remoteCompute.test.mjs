@@ -71,6 +71,49 @@ test("unknown remote submission is attempted once, blocks target, and never star
   await assert.rejects(f.service.submit(command,"uncertain-remote-003",undefined,{deviceId:"pc-b"}),/请核对原回执/);
 });
 
+test("remote CLI image uses the original compute receipt without starting a GPU provider", async t => {
+  const input = { model: "cli:workbuddy:fixture-image", prompt: "Paper boat", width: 512, height: 512, seed: 1 };
+  const f = await fixture(t, async (route, init) => {
+    if (route === "/api/video/compute/jobs") {
+      assert.deepEqual(JSON.parse(init.body), input);
+      return Response.json({ id: receipt, status: "succeeded" });
+    }
+    if (route.endsWith("/image")) return new Response(png);
+    if (route.endsWith(receipt) && init.method === "DELETE") return Response.json({ removed: true });
+    throw Error(`Unexpected route: ${route}`);
+  });
+  const options = { deviceId: "pc-b", cliImageAllowed: true };
+  const job = await f.service.submit(input, "workspace-remote-cli", undefined, options);
+  await f.service.runQueue();
+  const finished = f.service.jobs.get(job.id);
+  assert.equal(finished.status, "succeeded");
+  assert.equal(finished.providerJobId, receipt);
+  assert.deepEqual(await fs.readFile(await f.service.outputPath(finished)), png);
+  assert.equal((await f.service.submit(input, "workspace-remote-cli", undefined, options)).id, job.id);
+  assert.deepEqual(f.calls.map(call => call.route), [
+    "/api/video/compute/jobs", `/api/video/compute/jobs/${receipt}/image`, `/api/video/compute/jobs/${receipt}`,
+  ]);
+  assert.equal(f.localStarts(), 0);
+});
+
+test("remote CLI sharing denial reports whether a compute dispatch remains uncertain", async t => {
+  for (const mutation of ["not_started", "unknown"]) await t.test(mutation, async sub => {
+    const f = await fixture(sub, route => {
+      assert.equal(route, "/api/video/compute/jobs");
+      return Response.json({ message: "Model sharing denied", mutationOutcome: mutation }, { status: 403 });
+    });
+    const model = { model: "cli:workbuddy:fixture-image", prompt: "Paper boat", width: 512, height: 512 };
+    const options = { deviceId: "pc-b", cliImageAllowed: true };
+    const job = await f.service.submit(model, "denial-remote-cli", undefined, options);
+    await f.service.runQueue();
+    const failed = f.service.jobs.get(job.id);
+    assert.equal(failed.status, "failed");
+    assert.equal(failed.computeOutcome, mutation === "unknown" ? "unknown" : undefined);
+    assert.equal(f.service.remote.blocked.has("pc-b"), mutation === "unknown");
+    assert.equal(f.calls.length, 1);
+  });
+});
+
 test("explicit workspace read-only mode permits discovery and blocks remote compute mutations before dispatch",async t=>{
   const f=await fixture(t,()=>{throw new Error("No mutation may reach the peer");});
   f.runtime.readOnly=true;

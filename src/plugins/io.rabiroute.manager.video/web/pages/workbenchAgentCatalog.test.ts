@@ -122,8 +122,13 @@ test("a CLI row declares its own install and readiness while the catalogue keeps
 });
 
 test("local and fast peer targets appear while slow peer and CLI reads are pending", async t => {
-  const cli = Promise.withResolvers<Response>();
-  const slowPeer = Promise.withResolvers<Response>();
+  function deferredResponse() {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>(settle => { resolve = settle; });
+    return { promise, resolve };
+  }
+  const cli = deferredResponse();
+  const slowPeer = deferredResponse();
   const requests: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string) => {
     requests.push(url);

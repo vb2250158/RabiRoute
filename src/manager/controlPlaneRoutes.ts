@@ -511,7 +511,7 @@ import { mergeEndpointRouteDeclarations, readEndpointRouteDeclarations, readInst
 import type { RouteCatalogApplicationContext } from "./routeCatalogStartupLifecycle.js";
 import { RabiLinkRelayRuntime } from "./rabiLinkRelayRuntime.js";
 import { assertRabiLinkSpeechPolicySupport, rabiLinkSpeechPolicyHeaders } from "./rabiLinkSpeechModelPolicy.js";
-import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel, rabiLinkModelOverrideKey, rabiLinkModelSharingEnabled, rabiLinkSpeechCatalogScope, speechRequestNeedsEngine } from "../shared/rabiLinkModelServices.js";
+import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel, rabiLinkCategoryModelSharingEnabled, rabiLinkSpeechCatalogScope, speechRequestNeedsEngine, type RabiLinkModelCategory } from "../shared/rabiLinkModelServices.js";
 import { RuntimeRegistry, type GatewayRuntime } from "./runtimeRegistry.js";
 import {
   gatewayRuntimeStartDecision,
@@ -2684,6 +2684,15 @@ function rabiLinkRequestScope(request: http.IncomingMessage, generation: string)
   }
 }
 
+function modelSharingForRequest(request: http.IncomingMessage) {
+  const generation = () => managerHostIdentity?.applicationGenerationId ?? managerInstanceId;
+  const scope = rabiLinkRequestScope(request, generation());
+  if (!scope) return;
+  return (category: RabiLinkModelCategory, id: string) => hasAuthenticatedConnectionRequest(request)
+    && rabiLinkRequestScope(request, generation()) === scope
+    && rabiLinkCategoryModelSharingEnabled(rabiGlobalConfig.read().rabiLinkRelay, category, id);
+}
+
 const rabiLinkDeviceConnections = new RabiLinkDeviceConnections({
   dataDir: path.join(rootDir, "data", "rabilink"),
   readOnly: managerReadOnly,
@@ -2846,8 +2855,13 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
       peers: async () => (await activePeerTunnel?.directory())?.peers ?? [],
       async request(ownerDeviceId, method, pathname, body, signal, source) {
         const actor = source && (readPeerComputerSource(source.request) ?? computerAgentSession(source.request, registry.localInstanceId));
-        const targetHeaders = actor ? { [COMPUTER_PEER_SOURCE_HEADER]: encodeComputerPeerSource(actor.sourceId, source?.label || actor.sourceLabel) } : undefined;
-        return withPeerManagerResponse(ownerDeviceId, method, pathname, body, async response => ({
+        const targetHeaders: Record<string, string> = {};
+        if (actor) targetHeaders[COMPUTER_PEER_SOURCE_HEADER] = encodeComputerPeerSource(actor.sourceId, source?.label || actor.sourceLabel);
+        if (source && observedDeviceControlInput(source.request)?.webgui) targetHeaders[COMPUTER_WEBGUI_HEADER] = "1";
+        const identity = source && readComputerAgentIdentity(source.request);
+        const forwarded = identity && body && typeof body === "object" && String((body as Record<string, unknown>).action).startsWith("adb.")
+          ? { ...body, agentType: identity.agentType, id: identity.taskId } : body;
+        return withPeerManagerResponse(ownerDeviceId, method, pathname, forwarded, async response => ({
           status: response.status, body: await response.json() as Record<string, unknown>
         }), signal, targetHeaders);
       }
@@ -3161,6 +3175,20 @@ const gatewayRuntimeService = new ManagerGatewayRuntimeService<GatewayDefinition
   }),
   startRuntime: runtime => startGatewayRuntime(runtime.definition.id),
   stopRuntime: runtime => stopGatewayRuntime(runtime.definition.id),
+  canRecover: runtime => managerShouldAutostart
+    && gatewayRuntimePluginLease.active
+    && runtime.definition.enabled === true
+    && runtime.readiness !== "blocked"
+    && gatewayProcessAdapterTypes(runtime.definition).length > 0,
+  onRecoverySettled: (runtime, failures) => {
+    if (failures.length) {
+      const detail = failures.map(error => error instanceof Error ? error.message : String(error)).join("; ");
+      runtime.lastError ??= detail;
+      runtime.log.push(`[${new Date().toISOString()}] Gateway automatic recovery failed: ${detail}`);
+      if (runtime.log.length > 200) runtime.log.splice(0, runtime.log.length - 200);
+    }
+    publishManagerEvent("gateway_connection_changed", { gatewayId: runtime.definition.id });
+  },
   onRuntimeError: (runtime, error, action) => {
     const message = error instanceof Error ? error.message : String(error);
     // These facts belong to the original runtime before any fallible console/log observer.
@@ -3631,6 +3659,7 @@ function startGatewayRuntime(id: string): void {
   });
 
   let stopConnectionWatch: (() => void) | undefined;
+  let readySince: number | undefined;
   const closeConnectionWatch = () => stopConnectionWatch?.();
   child.once("close", closeConnectionWatch);
   child.once("error", closeConnectionWatch);
@@ -3653,6 +3682,7 @@ function startGatewayRuntime(id: string): void {
         pid: child.pid
       }) : null;
       if (ready && runtime.process === child) {
+        readySince ??= performance.now();
         runtime.readiness = "ready";
         runtime.endpoints = ready.endpoints;
         runtime.lastError = null;
@@ -3692,11 +3722,11 @@ function startGatewayRuntime(id: string): void {
     }
   });
 
-  child.on("exit", (code, signal) => {
+  const finishExit = (code: number | null, signal: NodeJS.Signals | null) => {
     closeConnectionWatch();
     if (runtime.process !== child) return;
+    const exitedFrom = runtime.readiness;
     runtime.process = null;
-    publishManagerEvent("gateway_connection_changed", { gatewayId: id });
     runtime.agentStateGeneration = undefined;
     agentStateByGateway.delete(runtime.definition.id);
     runtime.stoppedAt = new Date().toISOString();
@@ -3730,6 +3760,8 @@ function startGatewayRuntime(id: string): void {
         if (!runtime.process) runtime.readiness = "failed";
         backgroundFailures.push(...startFailures);
       }
+    } else if (exitedFrom === "ready" || exitedFrom === "starting") {
+      gatewayRuntimeService.recoverAfterExit(runtime, readySince === undefined ? 0 : performance.now() - readySince);
     }
     if (backgroundFailures.length) {
       const message = backgroundFailures.map(error => error instanceof Error ? error.message : String(error)).join("; ");
@@ -3738,6 +3770,15 @@ function startGatewayRuntime(id: string): void {
       runtime.log.push(`[${new Date().toISOString()}] Gateway background failure: ${message}`);
       if (runtime.log.length > 200) runtime.log.splice(0, runtime.log.length - 200);
     }
+    publishManagerEvent("gateway_connection_changed", { gatewayId: id });
+  };
+  child.once("exit", finishExit);
+  child.once("error", error => {
+    // A failed spawn has no PID and never emits exit. A live child's error alone does not prove termination.
+    if (child.pid !== undefined || runtime.process !== child) return;
+    runtime.readiness = "blocked";
+    runtime.lastError = error.message;
+    finishExit(null, null);
   });
 }
 
@@ -4528,7 +4569,10 @@ function readAdapterLogs(
 }
 
 function runtimeStatusWithEndpointPlugins(runtime: GatewayRuntime, cached?: Record<string, unknown>): Record<string, unknown> {
-  const status = memoryOnlyGatewayRuntimeStatus(rootDir, runtime, cached);
+  const status = {
+    ...memoryOnlyGatewayRuntimeStatus(rootDir, runtime, cached),
+    recoveryPending: gatewayRuntimeService.recoveryPending(runtime.definition.id)
+  };
   const gatewayEndpointPlugins = runtime.process && gatewayListenerPublicationHost?.readEndpointPlugins(runtime.definition.id, runtime.process);
   return gatewayEndpointPlugins ? { ...status, gatewayEndpointPlugins } : status;
 }
@@ -7808,6 +7852,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     fenceIngress(reason) {
       shuttingDown = true;
       rabiLinkHostAccount.stop();
+      gatewayRuntimeService.closeRecovery();
       // Cancel unpublished metadata before any admitted request owner joins its tail.
       // The catalog resource below still awaits the same memoized disposal.
       void stopPluginPackagePreparation?.().catch(() => {});
@@ -8423,6 +8468,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     }
   });
   const voiceAssistantHostPort = Object.freeze({
+    modelSharingForRequest,
     publishDesktopPresentation(data: Readonly<Record<string, unknown>>, publicReply: boolean) {
       const { inputPreview, ...publicData } = data;
       managerEventHub.publish("voice_assistant_presentation", data, publicReply ? { publicData } : {});
@@ -8455,6 +8501,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
         readOnly: () => managerReadOnly,
         getRuntimes: () => runtimes.values(),
         publishManagerEvent,
+        modelSharingForRequest,
         deviceContext: () => deviceAgentHostContext(lanAgentRegistry.localInstanceId),
         managerInstanceId: () => lanAgentRegistry.localInstanceId,
         runScan: (task: AgentAdapterCatalogWorkerTask, invocation?: AgentAdapterInvocation) =>
@@ -8598,9 +8645,9 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     Object.freeze({ capability: "host.manager.voice-assistant@1", value: voiceAssistantHostPort }),
     Object.freeze({ capability: "host.manager.voice-assistant@2", value: voiceAssistantHostPort }),
     Object.freeze({ capability: "host.manager.video@2", value: Object.freeze({ ...managerFeatureHostPorts, get rootDir() { return rootDir; },
+modelSharingForRequest,
 sharedVideoModelAllowed: (request: http.IncomingMessage, id: string, mode?: string) =>
-  !rabiLinkRequestScope(request, managerHostIdentity?.applicationGenerationId ?? managerInstanceId)
-  || rabiLinkModelSharingEnabled(rabiGlobalConfig.read().rabiLinkRelay, "workbench", rabiLinkModelOverrideKey(mode === "image" ? "image" : "video", id)),
+  modelSharingForRequest(request)?.(mode === "image" || id.startsWith("cli:") ? "image" : "video", id) ?? true,
 agentTasks: Object.freeze({
   events: () => managerEventHub.open(),
   send: (request: AgentThreadRequest) => {

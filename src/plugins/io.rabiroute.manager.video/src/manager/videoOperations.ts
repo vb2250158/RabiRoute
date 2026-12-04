@@ -69,10 +69,10 @@ export type VideoOperationsContext = {
     readMediaEditor(project: string, canvas: string, access: VideoRequestAccess): Promise<unknown>; saveMediaEditor(project: string, canvas: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
   };
   events: { compute(access: VideoRequestAccess): ApiOperationStream; job(service: VideoNativeService, job: VideoNativeJob, access: VideoRequestAccess): ApiOperationStream };
-  runs: {listCli(refresh?:boolean):Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>};
+  runs: {listCli(refresh?:boolean, sharing?: VideoRequestAccess["modelSharing"]):Promise<unknown>;generateCliText(body: unknown, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>};
 };
 type ReadTiming = (stage: string, durationMs: number) => void;
-type Options = { body?: ApiOperationContract["request"]["body"]; status?: number; model?: boolean; compute?: boolean; noStore?: boolean; media?: boolean; assetMetadata?: boolean; rawRemainder?: string; listTiming?: boolean };
+type Options = { body?: ApiOperationContract["request"]["body"]; status?: number; deadlineMs?: number; model?: boolean; compute?: boolean; noStore?: boolean; media?: boolean; assetMetadata?: boolean; rawRemainder?: string; listTiming?: boolean };
 const root = "/api/video", empty = { type: "object", additionalProperties: false }, ignored = { type: "object", additionalProperties: true };
 const json = (maxBytes: number, schema: ApiSchema) => ({ kind: "json" as const, maxBytes, schema, emptyValue: {}, allowAnyContentType: true });
 const nativeResult = { description: "Original native VideoService/Models/Projects result; provider/model/job fields remain owned and validated by the native services." };
@@ -96,6 +96,7 @@ const videoPurposes: Record<string, string> = {
   "project.save": "保存视频项目",
   "workbench.definition": "查询视频工作台能力与画布格式",
   "workbench.cli-list": "检查本机 CLI 安装及模型列表",
+  "workbench.cli-text": "使用所选 CLI 模型生成文字",
   "workbench.projects-create": "创建工作台项目",
   "workbench.project-read": "读取工作台项目",
   "workbench.project-save": "保存工作台项目",
@@ -158,7 +159,10 @@ function videoDiscovery(name: string): ApiOperationDefinition["discovery"] {
   if (!title) return undefined;
   return { title, summary: title + (name === "jobs.submit" || name === "compute.job-submit" ? "。先读取模型与素材目录，提交后保留任务 ID 和原 Idempotency-Key，通过任务状态确认结果。" : "。"),
     category: { id: "video", title: "视频生成与媒体工作台", parentId: "runtime" }, keywords: [title, name.replace(/[.-]/g, " "), "video"],
-    ...(name === "jobs.submit" || name === "compute.job-submit" ? { inputSources: [{ field: "body.model", operationId: "manager.video.models.read", resultPath: "/models", valuePath: "/id" }], relatedOperations: ["manager.video.models.read", "manager.video.assets.upload", "manager.video.jobs.list"] }
+    ...(name === "workbench.cli-text" ? { inputSources: [
+      { field: "body.provider", operationId: "manager.video.workbench.cli-list", resultPath: "/providers", valuePath: "/id" },
+    ], relatedOperations: ["manager.video.workbench.cli-list"] }
+      : name === "jobs.submit" || name === "compute.job-submit" ? { inputSources: [{ field: "body.model", operationId: "manager.video.models.read", resultPath: "/models", valuePath: "/id" }], relatedOperations: ["manager.video.models.read", "manager.video.assets.upload", "manager.video.jobs.list"] }
       : name === "job.read" || name === "job.cancel" || name === "job-image" || name === "job-video" ? { inputSources: [{ field: "path.mediaId", operationId: "manager.video.jobs.list", resultPath: "/jobs", valuePath: "/id" }] }
       : name.startsWith("workbench.") && name !== "workbench.definition" ? { relatedOperations: ["manager.video.workbench.definition", "manager.video.projects.list"] }
       : name.startsWith("models.") && name !== "models.read" ? { relatedOperations: ["manager.video.models.read", "manager.video.models.initialization"] } : {}) };
@@ -170,14 +174,18 @@ export function createVideoOperations(context: VideoOperationsContext) {
   const operations: ApiOperationDefinition[] = [], proxies: ApiHttpProxyDefinition[] = [];
   const contract = (name: string, method: ApiMethod, suffix: string, options: Options = {}): ApiOperationContract => ({
     operationId: "manager.video." + name, ...(method === "*" ? {} : { aliases: [`video:${method}:${root}${suffix}`] }), contractVersion: "1.0.0", method, pathTemplate: root + suffix,
-    exposure: "public", transport: "http", description: "Use the original video " + name + " owner.",
+    exposure: "public", transport: "http", description: name === "workbench.cli-text"
+      ? "Generate text using the selected installed CLI model in an isolated directory."
+      : "Use the original video " + name + " owner.",
     request: { path: options.rawRemainder ? { type: "object", required: [options.rawRemainder], properties: { [options.rawRemainder]: { type: "string" } }, additionalProperties: false } : suffix.includes(":projectId") ? { type:"object", required: ["projectId", ...(suffix.includes(":canvasId") ? ["canvasId"] : []), ...(suffix.includes(":mediaId") ? ["mediaId"] : [])], properties: {projectId:{type:"string",pattern:"^[a-f0-9-]{36}$"}, ...(suffix.includes(":canvasId") ? {canvasId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {}), ...(suffix.includes(":mediaId") ? {mediaId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {})}, additionalProperties:false } : suffix.includes(":modelId") ? idSchema("modelId", "^[a-z0-9-]+$") : suffix.includes(":mediaId") ? idSchema("mediaId") : empty,
       ...(options.rawRemainder ? { pathRemainder: options.rawRemainder } : {}),
       query: { ...ignored, properties: { computeDeviceId: { type: "string", description: "Original selected peer; first query value is used, maximum 200 characters. Projects and saved outputs remain local." }, ...(name.endsWith("upload") ? { kind: { description: "Native image/video/audio selection; omitted value defaults to image. Original MIME, limits and inspection remain native." } } : {}), ...(options.assetMetadata ? { metadata: { description: "Only the first query value exactly equal to 1 selects JSON metadata; every other value keeps original media." } } : {}) } }, headers: { ...ignored, ...(name === "jobs.submit" || name === "compute.job-submit" ? { properties: { "idempotency-key": { description: "Required original 8–128 ASCII [A-Za-z0-9._:-] key. Native 400 for invalid key, 409 for same key with different normalized intent; workspace and compute scopes stay separate." } } } : {}) },
-      body: options.body ?? { kind: "none", allowIgnoredBody: true } },
+      body: options.body ?? { kind: "none", allowIgnoredBody: true }, ...(options.deadlineMs ? { deadlineMs: options.deadlineMs } : {}) },
     responses: { [String(options.status ?? 200)]: { mediaType: "application/json", schema: contracts.responses[name] ?? { description: "Native exchange metadata; raw media and selected-peer extensions retain their own wire contract." } }, default: { mediaType: "application/json", schema: { type: "object", properties: { message: { type: "string" }, error: { type: "string" }, mutation: { enum: ["not_started", "unknown"] } }, additionalProperties: true } } },
-    effects: { mode: method === "GET" ? options.compute ? "native-read-and-compute-retention" : "native-read" : "native-video-action", description: "Original service retains project revisions, job keys, resource ownership, read-only checks, process leases, model roots and background lifecycle." },
-    recovery: { strategy: "inspect-original-project-job-or-model-operation", description: "Keep the original project revision, Idempotency-Key, workspace job, selected compute peer and remote receipt. Uncertain work is never automatically replayed or moved to local compute.", ...(name === "jobs.submit" || name === "compute.job-submit" ? { idempotencyHeader: "Idempotency-Key" } : {}) },
+    effects: name === "workbench.cli-text" ? { mode: "model-inference", description: "Runs one text inference with the selected model. Uses a temporary isolated directory and the host process lease." }
+      : { mode: method === "GET" ? options.compute ? "native-read-and-compute-retention" : "native-read" : "native-video-action", description: "Original service retains project revisions, job keys, resource ownership, read-only checks, process leases, model roots and background lifecycle." },
+    recovery: name === "workbench.cli-text" ? { strategy: "no-automatic-replay", description: "Keep the original request ID. Cancellation terminates the original CLI process; its upstream inference may already have been accepted." }
+      : { strategy: "inspect-original-project-job-or-model-operation", description: "Keep the original project revision, Idempotency-Key, workspace job, selected compute peer and remote receipt. Uncertain work is never automatically replayed or moved to local compute.", ...(name === "jobs.submit" || name === "compute.job-submit" ? { idempotencyHeader: "Idempotency-Key" } : {}) },
     validators: [...contracts.validators, { id: "video-native-owner", description: "Capture original request authority before body consumption; recheck in native queue/fs/process/network boundaries and before disclosure. Existing body caps and native DTO validators remain authoritative." }]
   });
   const add = (name: string, method: ApiMethod, suffix: string, invoke: (input: ApiOperationInput, saved: Admission, timing?: ReadTiming) => unknown, options: Options = {}) => {
@@ -210,12 +218,18 @@ export function createVideoOperations(context: VideoOperationsContext) {
   add("project.save", "PUT", "/projects/:mediaId", async (input, saved) => ({ revision: (await projects.save(input.path.mediaId, input.body, saved.access)).revision }), { body: json(64 * 1024 ** 2, contracts.requests.projectSave), noStore: true });
   const workbenchBody = { body: json(64 * 1024 ** 2, ignored), noStore:true };
   add("workbench.definition", "GET", "/v2/definition", () => projects.definition, { noStore:true });
-  add("workbench.cli-list", "GET", "/v2/cli", input => {
+  add("workbench.cli-list", "GET", "/v2/cli", (input, saved) => {
     if (!context.runtime.localSettingsAllowed(input.request)) {
       throw Object.assign(new Error("Workbench CLI discovery forbidden"), { code: "VIDEO_REQUEST_FORBIDDEN" });
     }
-    return runs.listCli(input.url.searchParams.get("refresh") === "1");
+    return runs.listCli(input.url.searchParams.get("refresh") === "1", saved.access.modelSharing);
   }, { noStore: true });
+  add("workbench.cli-text", "POST", "/v2/cli/text", (input, saved) => runs.generateCliText(input.body, saved.access, input.signal), {
+    noStore: true, deadlineMs: 125_000,
+    body: { kind: "json", maxBytes: 64 * 1024, schema: { type: "object", additionalProperties: false, required: ["provider", "model", "input"],
+      properties: { provider: { enum: ["codex", "workbuddy"] }, model: { type: "string", minLength: 1, maxLength: 256 },
+        input: { type: "string", minLength: 1, maxLength: 12_000 } } } },
+  });
   add("workbench.projects-create", "POST", "/v2/projects", (input,saved) => projects.createProjectV2(input.body,saved.access), workbenchBody);
   add("workbench.project-read", "GET", "/v2/projects/:projectId", (input,saved) => projects.readProject(input.path.projectId,saved.access), {noStore:true});
   add("workbench.project-save", "PUT", "/v2/projects/:projectId", (input,saved) => projects.saveProject(input.path.projectId,input.body,saved.access), workbenchBody);

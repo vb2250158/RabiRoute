@@ -7,12 +7,12 @@ import { antigravityModelIdPattern } from "./models.js";
 import { createModelCatalogCache } from "./modelCatalogCache.js";
 import { commonManagerOperations, createAgentScanOperations, type AgentOperationInvoker, type AgentOwnedManager } from "@rabiroute/host-api/agentAdapters/managerNativeOperations";
 import type { ApiOperationDefinition } from "@rabiroute/host-api/manager/apiOperationContract";
-import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
+import type { AgentManagerHostPorts, AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
 import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 
 type InteractiveTurn = { routeId: string; cwd: string; sessionId?: string; prompt: string };
 
-function modelOperations(invoke: AgentOperationInvoker): ApiOperationDefinition[] {
+function modelOperations(invoke: AgentOperationInvoker, modelSharingForRequest: AgentManagerHostPorts["modelSharingForRequest"]): ApiOperationDefinition[] {
   const empty = { type: "object", additionalProperties: false };
   const json = { mediaType: "application/json", schema: { type: "object", additionalProperties: true } };
   return [false, true].map<ApiOperationDefinition>(test => ({
@@ -34,8 +34,12 @@ function modelOperations(invoke: AgentOperationInvoker): ApiOperationDefinition[
     async handler(input) {
       try {
         const payload = test ? input.body : { refresh: input.query.refresh };
+        const sharing = test ? undefined : modelSharingForRequest?.(input.request);
         const body = await invoke(test ? "models.test" : "models.list", payload ?? {}, { signal: input.signal, assertCurrent: () => input.signal?.throwIfAborted() });
-        return { status: 200, body };
+        if (!sharing) return { status: 200, body };
+        const catalog = body as Awaited<ReturnType<ReturnType<typeof createModelCatalogCache>["read"]>>;
+        const models = catalog.models.filter(model => sharing("llm", `cli:${cliAdapterType}:${model.id}`));
+        return { status: 200, body: { ...catalog, models } };
       } catch (error) {
         const details = error as { code?: string; sessionId?: string };
         return { status: 409, ...(details.code === "AGENT_DELIVERY_UNCONFIRMED" ? { mutationOutcome: "unknown" as const } : {}),
@@ -104,7 +108,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         }
       }
     },
-    apiOperations: invoke => [...createAgentScanOperations(cliAdapterType, {}, invoke), ...modelOperations(invoke), {
+    apiOperations: invoke => [...createAgentScanOperations(cliAdapterType, {}, invoke), ...modelOperations(invoke, options.host.modelSharingForRequest), {
       contract: {
         operationId: "agent.adapters.antigravityCli.interactive.turn",
         contractVersion: "1.0.0", method: "POST", pathTemplate: "/api/agent-adapters/antigravityCli/interactive-turn",

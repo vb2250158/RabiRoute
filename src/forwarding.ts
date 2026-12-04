@@ -1342,6 +1342,15 @@ async function forwardMessageToRouteInternal(
         selectedTarget = { kind: "session", agentTargetId, agentAdapter: binding.agentType,
           sessionId: binding.sessionId, sessionName: binding.sessionTitle || binding.sessionId, workspace: binding.workspace };
       }
+      if (!original && executor === "ds_bot" && packet.messageSource.type === "message_adapter") {
+        // DSBot accepts one text field. Keep the existing source and reply locator in that field.
+        packet.delivery = {
+          messageSource: packet.delivery.messageSource,
+          sentAt: packet.delivery.sentAt,
+          deliveryId: packet.delivery.deliveryId,
+          messageContent: packet.message
+        };
+      }
       replayPacket.rule = { ...rule, agentTarget: selectedTarget };
       replayPacket.delivery = structuredClone(packet.delivery);
       if (original?.usesPrimaryBot || primaryBot) replayPacket.usesPrimaryBot = true;

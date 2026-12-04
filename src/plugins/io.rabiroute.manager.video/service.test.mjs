@@ -100,7 +100,7 @@ test("CLI sources use the existing image job and idempotency without starting Co
     const result = await service.submit(input, keys[index], index ? undefined : access, index ? { cliImageAllowed: true } : {});
     assert.equal(result.mediaKind, "image");
     assert.equal((await service.submit(input, keys[index], access)).id, result.id);
-    await assert.rejects(service.submit(input, keys[index] + "-remote", access, { deviceId: "peer" }), /本机/);
+    await assert.rejects(service.submit(input, keys[index] + "-remote", access, { deviceId: "peer", computeOnly: true }), /不能转给/);
   }
   await service.runQueue();
   assert.equal(launches, 2);

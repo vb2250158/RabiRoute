@@ -101,7 +101,10 @@ const controllerItems = computed<{ title: string; value: string; agentType?: str
   title: [controllersByDevice.value.get(item.deviceId || '')?.name, controllerAgent(item, item.deviceId)].filter(Boolean).join(' · '),
   value: item.key, agentType: item.agentType,
 }))]);
-const targetItems = computed(() => [all(), ...Array.from(devices.value, ([value, entry]) => ({ title: entry.name, value }))]);
+const targetItems = computed(() => [
+  { ...all(), icon: 'mdi-filter-variant' },
+  ...Array.from(devices.value, ([value, entry]) => ({ title: entry.name, value, icon: icon(entry) })),
+]);
 const statusLabels: Record<string, string> = {
   running: '进行中', succeeded: '成功', accepted: '已受理', failed: '失败', cancelled: '已取消', uncertain: '结果待确认',
 };
@@ -442,6 +445,32 @@ const relativeTime = (value: number | undefined) => {
   const minutes = Math.floor(elapsed / 60000), seconds = Math.floor(elapsed / 1000) % 60;
   return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(elapsed % 1000).padStart(3, '0')}`;
 };
+const callEvents = computed(() => groupCalls.value.map(call => ({
+  call, at: selected.value?.callId === call.callId ? callMoment.value : Date.parse(call.startedAt),
+})));
+const stepTimes = computed(() => new Map(stepReceipts.value.map(step => [step.index, step.startedAt])));
+const stepEvents = computed(() => steps.value.flatMap((step, index) => {
+  const at = stepTimes.value.get(index);
+  return at === undefined || !Number.isFinite(at) ? [] : [{ index, at, label: stepName(step) }];
+}));
+const timeline = computed(() => {
+  const start = Date.parse(selectedGroup.value?.startedAt ?? '');
+  if (!Number.isFinite(start)) return;
+  const calls = callEvents.value.filter((event): event is { call: Call; at: number } => Number.isFinite(event.at));
+  const steps = stepEvents.value;
+  let end = start;
+  for (const { at } of [...calls, ...steps]) end = Math.max(end, at);
+  for (const { endedAt } of playableFiles.value) {
+    if (endedAt !== undefined && Number.isFinite(endedAt)) end = Math.max(end, endedAt);
+  }
+  const span = Math.max(4, end - start);
+  return { calls, steps, ticks: Array.from({ length: 5 }, (_, index) => start + span * index / 4),
+    offset: (at: number) => `${Math.min(100, Math.max(0, (at - start) / span * 100))}%` };
+});
+function activateCall(call: Call) {
+  if (selected.value?.callId === call.callId) playStep(callMoment.value);
+  else void openDetail(call, true);
+}
 function lastAt<T>(entries: T[], match: (entry: T) => boolean) {
   for (let index = entries.length - 1; index >= 0; index--) if (match(entries[index])) return entries[index];
 }
@@ -656,7 +685,21 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
         </template>
       </v-autocomplete>
       <v-autocomplete v-model="targetFilter" :items="targetItems" :label="t('被控方')"
-        variant="outlined" density="compact" hide-details class="device-history-filter" />
+        variant="outlined" density="compact" hide-details class="device-history-filter">
+        <template #item="{ item, props: optionProps }">
+          <v-list-item v-bind="optionProps">
+            <template #prepend>
+              <v-icon size="18" :icon="item.raw.icon" aria-hidden="true" />
+            </template>
+          </v-list-item>
+        </template>
+        <template #selection="{ item }">
+          <span class="device-history-action-selection">
+            <v-icon size="18" :icon="item.raw.icon" aria-hidden="true" />
+            <span class="text-truncate">{{ item.title }}</span>
+          </span>
+        </template>
+      </v-autocomplete>
       <v-autocomplete v-model="actionFilter" :items="actionItems" :label="t('操作类型')"
         variant="outlined" density="compact" hide-details class="device-history-filter">
         <template #item="{ item, props: optionProps }">
@@ -750,6 +793,33 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
             </div>
             <img v-for="src in detailImages" :key="src" :src="src" :alt="t('截取画面')" />
           </section>
+          <section v-if="selectedGroup" class="device-history-steps" :aria-label="t('时间轴')">
+            <div v-if="timeline" class="timeline-dock device-history-ruler">
+              <div class="time-ruler" role="group" :aria-label="t('时间轴')">
+                <div class="time-ticks" aria-hidden="true">
+                  <time v-for="tick in timeline.ticks" :key="tick" :style="{ left: timeline.offset(tick) }">{{ relativeTime(tick) }}</time>
+                </div>
+                <div class="source-lane" role="group" :aria-label="t('调用')">
+                  <span class="lane-name" aria-hidden="true">{{ t('调用') }}</span>
+                  <button v-for="{ call, at } in timeline.calls" :key="call.callId" type="button" class="timeline-event"
+                    :class="{ selected: activeCall === call.callId }" :style="{ left: timeline.offset(at) }"
+                    :title="`${relativeTime(at)} · ${call.intent || actionLabel(call)}`"
+                    :aria-label="`${relativeTime(at)} · ${call.intent || actionLabel(call)}`"
+                    :aria-current="activeCall === call.callId ? 'true' : undefined" @click="activateCall(call)" />
+                </div>
+                <div v-if="timeline.steps.length" class="source-lane device-step-lane" role="group" :aria-label="t('操作步骤')">
+                  <span class="lane-name" aria-hidden="true">{{ t('操作步骤') }}</span>
+                  <button v-for="{ index, at, label } in timeline.steps" :key="index" type="button" class="timeline-event"
+                    :class="{ selected: activeSubstep === index }" :style="{ left: timeline.offset(at) }"
+                    :title="`${relativeTime(at)} · ${index + 1}. ${label}`"
+                    :aria-label="`${relativeTime(at)} · ${index + 1}. ${label}`"
+                    :aria-current="activeSubstep === index ? 'step' : undefined" :disabled="!videoAt(at)" @click="playStep(at)" />
+                </div>
+                <div v-if="playingAt !== undefined" class="timeline-cursor" :style="{ left: timeline.offset(playingAt) }" />
+              </div>
+            </div>
+            <v-alert v-if="groupError" type="warning" variant="tonal" density="compact">{{ groupError }}</v-alert>
+          </section>
           <dl>
             <dt>{{ t('调用 ID') }}</dt><dd>{{ selected.callId }}</dd>
             <dt>{{ t('控制方') }}</dt><dd>{{ controllerLabel(selected) }} · <AgentAvatar v-if="selected.agentType" :provider="selected.agentType" :size="20" /> {{ controllerAgent(selected, selected.controllerDeviceId) }}</dd>
@@ -771,40 +841,6 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
                 :loading="replayLoading" @click="readRecording()">{{ t('读取录像') }}</v-btn>
             </dd></template>
           </dl>
-          <section v-if="selectedGroup" class="device-history-steps" :aria-label="t('时间轴')">
-            <h3>{{ t('时间轴') }}</h3>
-            <v-alert v-if="groupError" type="warning" variant="tonal" density="compact">{{ groupError }}</v-alert>
-            <ol class="device-timeline">
-              <li v-for="event in groupCalls" :key="event.callId" class="device-timeline-event" :class="{ 'on-playhead': activeCall === event.callId }">
-                <button class="device-timeline-control" type="button" :aria-current="activeCall === event.callId ? 'true' : undefined"
-                  @click="selected.callId === event.callId ? playStep(callMoment) : openDetail(event, true)">
-                  <time :title="time(event.startedAt)">{{ relativeTime(selected.callId === event.callId ? callMoment : Date.parse(event.startedAt)) }}</time>
-                  <v-icon :icon="actionIcon(actionName(event))" size="17" />
-                  <span class="device-timeline-label">
-                    <strong>{{ event.intent || actionLabel(event) }}</strong>
-                    <span v-if="event.intent" class="text-medium-emphasis">{{ actionLabel(event) }}</span>
-                  </span>
-                  <span v-if="(selectedGroup.targetKeys?.length ?? 0) > 1" class="text-medium-emphasis">{{ targetLabel(event) }}</span>
-                  <span>{{ t(statusLabels[event.status] || event.status) }}</span>
-                </button>
-                <ol v-if="selected.callId === event.callId && steps.length" class="device-timeline-actions">
-                  <li v-for="(step, index) in steps" :key="index" :class="{ 'on-playhead': activeSubstep === index }">
-                    <div class="device-timeline-substep">
-                      <button v-if="videoAt(stepReceipts.find(result => result.index === index)?.startedAt)" type="button"
-                        class="device-timeline-seek" @click="playStep(stepReceipts.find(result => result.index === index)?.startedAt)">
-                        {{ relativeTime(stepReceipts.find(result => result.index === index)?.startedAt) }}
-                      </button>
-                      <time v-else>{{ relativeTime(stepReceipts.find(result => result.index === index)?.startedAt) }}</time>
-                      <details class="device-history-payload">
-                        <summary>{{ index + 1 }}. {{ stepName(step) }}<template v-if="step.type === 'wait' && typeof step.durationMs === 'number'"> · {{ step.durationMs }} ms</template></summary>
-                        <pre>{{ JSON.stringify(step, null, 2) }}</pre>
-                      </details>
-                    </div>
-                  </li>
-                </ol>
-              </li>
-            </ol>
-          </section>
           <template v-if="!detailLoading && !detailError">
             <details v-if="recordedRequest" class="device-history-payload">
               <summary>{{ t('已记录的操作数据') }}</summary>
@@ -819,6 +855,7 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
   </section>
 </template>
 
+<style scoped src="./personaTimelineRuler.css"></style>
 <style scoped>
 .device-history { min-width: 0; max-width: 100%; padding: 2px; }
 .device-history > * + * { margin-top: 12px; }
@@ -834,21 +871,30 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
 .device-history-preview img { width: 100%; height: 100%; object-fit: contain; }
 .device-history-preview .v-icon { position: absolute; color: white; filter: drop-shadow(0 1px 3px #000); }
 .device-history-preview-large { width: min(100%, 480px); margin-inline: auto; cursor: pointer; }
-.device-history-media { display: grid; gap: 8px; margin-bottom: 16px; }
+.device-history-media { display: grid; gap: 8px; margin-bottom: 8px; }
 .device-history-media > img { display: block; max-width: 100%; max-height: min(480px, 55vh); margin-inline: auto; object-fit: contain; }
 .device-history-segments { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px; }
 .device-history-steps { margin-bottom: 12px; }
-.device-history-steps h3 { font-size: 1rem; margin-bottom: 4px; }
-.device-timeline, .device-timeline-actions { list-style: none; padding: 0; }
-.device-timeline-event { border-inline-start: 2px solid var(--rr-divider); margin-inline-start: 6px; padding-inline-start: 10px; }
-.device-timeline-control { display: flex; gap: 10px; align-items: center; text-align: start; width: 100%; padding: 8px; border-radius: 5px; }
-.device-timeline-label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.device-timeline-label strong, .device-timeline-label span { display: block; }
-.device-timeline time, .device-timeline-seek { font-variant-numeric: tabular-nums; white-space: nowrap; min-width: 6rem; }
-.device-timeline-actions { padding-inline-start: 8px; }
-.device-timeline-substep { display: grid; grid-template-columns: 6rem minmax(0, 1fr); gap: 10px; padding: 4px 8px; border-radius: 5px; }
-.device-timeline-seek { text-align: start; text-decoration: underline; }
-.device-timeline-event.on-playhead > .device-timeline-control, .device-timeline-actions .on-playhead .device-timeline-substep { background: rgba(var(--v-theme-primary), .14); }
+.device-history-ruler {
+  margin-bottom: 8px;
+  --timeline-border: var(--rr-divider);
+  --timeline-lane-divider: var(--rr-divider);
+  --timeline-shadow: var(--rr-shadow-card);
+  --timeline-focus: rgb(var(--v-theme-on-surface));
+  --timeline-playhead: rgb(var(--v-theme-on-surface));
+}
+.device-history-ruler .time-ruler { margin-inline: 5rem 16px; cursor: default; }
+.device-history-ruler .lane-name { right: calc(100% + 10px); line-height: 21px; }
+.device-history-ruler .time-ticks { font-variant-numeric: tabular-nums; }
+.device-history-ruler .time-ticks time { position: absolute; transform: translateX(-50%); }
+.device-history-ruler .time-ticks time:first-child { transform: none; }
+.device-history-ruler .time-ticks time:last-child { transform: translateX(-100%); }
+.device-history-ruler .timeline-event { transform: translateX(-50%); --event-color: rgb(var(--v-theme-primary)); }
+.device-history-ruler .device-step-lane .timeline-event { --event-color: rgb(var(--v-theme-secondary)); }
+.device-history-ruler .timeline-event:disabled { cursor: default; opacity: .45; }
+@media (max-width: 560px) {
+  .device-history-ruler .time-ticks time:nth-child(even) { display: none; }
+}
 .device-history-table :deep(.v-table__wrapper) { overflow-x: auto; overscroll-behavior-inline: contain; }
 .device-history-table :deep(table) { width: 100%; min-width: 52rem; table-layout: fixed; }
 .device-history-table :deep(thead th) { white-space: nowrap; background: rgb(var(--v-theme-surface)); }
@@ -857,7 +903,7 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
 .device-history-detail dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 16px; margin-bottom: 12px; }
 .device-history-detail dd { margin: 0; overflow-wrap: anywhere; }
 .device-history-payload pre { margin-top: 8px; max-height: 280px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
-.device-history-detail video { display: block; width: 100%; max-height: min(360px, 45vh); margin-block: 12px; background: var(--rr-canvas); }
+.device-history-detail video { display: block; width: 100%; max-height: min(360px, 45vh); background: var(--rr-canvas); }
 .device-history-summary { min-width: 158px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .device-history-action-selection { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .device-history-intent { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

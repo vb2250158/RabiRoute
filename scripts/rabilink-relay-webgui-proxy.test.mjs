@@ -89,13 +89,13 @@ async function withProxyFixture(run) {
       body: JSON.stringify({ name: "Proxy app" })
     });
     assert.equal(appResponse.status, 200);
-    const token = (await appResponse.json()).app.token;
+    const { id: appId, token } = (await appResponse.json()).app;
     const workerQuery = "deviceId=pc-proxy&deviceGuid=guid-proxy&deviceName=Proxy%20PC&capabilities=webgui";
     const workerHeaders = { "x-rabilink-token": token };
     assert.equal((await fetch(`${baseUrl}/worker/webgui-requests?${workerQuery}&waitMs=0`, { headers: workerHeaders })).status, 200);
 
     const remotePrefix = `${baseUrl}/manage/proxy-test/guid-proxy`;
-    await run({ baseUrl, cookie, token, workerQuery, workerHeaders, dataDirectory, remotePrefix });
+    await run({ baseUrl, cookie, appId, token, workerQuery, workerHeaders, dataDirectory, remotePrefix });
   } finally {
     child.kill();
     await new Promise((resolve) => {
@@ -107,6 +107,35 @@ async function withProxyFixture(run) {
   }
   assert.equal(stderr.includes("SyntaxError"), false, stderr);
 }
+
+test("rotating the app credential closes an open mobile settings stream immediately", () =>
+  withProxyFixture(async ({ baseUrl, cookie, appId, workerHeaders }) => {
+    const issue = await fetch(`${baseUrl}/api/rabilink/mobile/web-session`, {
+      method: "POST",
+      headers: { ...workerHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ targetDeviceId: "pc-proxy" })
+    });
+    assert.equal(issue.status, 200);
+    const { data } = await issue.json();
+    const response = await fetch(`${baseUrl}${data.path}api/events`, {
+      headers: { cookie: `__Secure-rabilink_mobile_settings=${data.secret}` },
+      signal: AbortSignal.timeout(3000)
+    });
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    try {
+      await readUntil(reader, "event: ready");
+      const revoked = await fetch(`${baseUrl}/manage/api/apps/${encodeURIComponent(appId)}`, {
+        method: "PATCH",
+        headers: { cookie, "content-type": "application/json" },
+        body: JSON.stringify({ regenerateToken: true })
+      });
+      assert.equal(revoked.status, 200);
+      assert.equal((await reader.read()).done, true);
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  }));
 
 test("remote WebGUI proxies authenticated media ranges and isolated hot SSE channels", () =>
   withProxyFixture(async ({ baseUrl, cookie, workerQuery, workerHeaders, dataDirectory, remotePrefix }) => {

@@ -5,7 +5,7 @@ import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import PeerServerSelect from "../../../../../ribiwebgui/src/components/PeerServerSelect.vue";
 import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { cachedLocalCliProviders, localCliImageOptions, readLocalCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { cachedLocalCliProviders, localCliImageOptions, readLocalCliProviders, readPeerCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { createMediaServiceClient, MediaServiceChangedError } from "./mediaServiceClient";
 import ModelLibraryTable from "../../../../../ribiwebgui/src/components/ModelLibraryTable.vue";
 import { mediaLibraryAbilities, mediaLibrarySource, type ApiModelLibraryRow, type CliModelLibraryRow, type MediaModelCatalogEntry, type MediaWorkflow, type ModelLibraryLabels } from "../../../../../ribiwebgui/src/components/modelLibraryPresentation";
@@ -22,7 +22,7 @@ const error = ref("");
 const snapshot = ref<{ online: boolean; computeError?: string; models: MediaModelCatalogEntry[] }>();
 const cliProviders = ref(cachedLocalCliProviders() ?? []);
 const cliRows = computed<CliModelLibraryRow[]>(() => {
-  if (props.kind !== "image" || serviceDeviceId.value) return [];
+  if (props.kind !== "image") return [];
   const query = props.search.trim().toLocaleLowerCase();
   return localCliImageOptions(cliProviders.value)
     .filter(model => [model.label, model.id, model.provider].some(value => value.toLocaleLowerCase().includes(query)))
@@ -33,11 +33,12 @@ const cliRows = computed<CliModelLibraryRow[]>(() => {
       runtime: model.provider, runtimeIcon: "mdi-console",
       abilities: [{
         id: "image-generation", icon: "mdi-image-plus-outline", label: props.english ? "Text to image" : "文生图",
-        description: props.english ? "Generates an image through the CLI installed and signed in on this computer." : "调用本机已登录的 CLI 生图，可直接用于工作台图片节点。",
+        description: props.english ? "Generates an image through the CLI on the selected computer." : "通过所选电脑的 CLI 生成图片。",
       }],
     }));
 });
 let events: EventSource | undefined;
+let cliRequest: AbortController | undefined;
 
 type ModelFile = { name: string; bytes: number; installed: boolean; state: string };
 type ModelManagement = { runtimeInstalled: boolean; models: { id: string; label: string; bytes: number; installed: boolean; files: ModelFile[]; workflows?: MediaWorkflow[] }[]; job: { kind: string; state: string; bytes: number; total: number; message?: string; currentFile?: string } | null };
@@ -73,8 +74,16 @@ async function loadDirectory() {
 }
 async function loadModelService() {
   const requests = [refreshModels(), refreshStatus()];
-  if (props.kind === "image" && !serviceDeviceId.value)
-    void readLocalCliProviders().then(providers => { cliProviders.value = providers; }).catch(() => {});
+  if (props.kind === "image") {
+    cliRequest?.abort();
+    const controller = new AbortController();
+    cliRequest = controller;
+    const listing = serviceDeviceId.value
+      ? readPeerCliProviders(serviceDeviceId.value, controller.signal) : readLocalCliProviders();
+    requests.push(listing.then(providers => {
+      if (!controller.signal.aborted) cliProviders.value = providers;
+    }));
+  }
   if (props.settings && !directories.value) requests.push(loadDirectory());
   const results = await Promise.allSettled(requests);
   const failure = results.find(result => result.status === "rejected");
@@ -111,6 +120,8 @@ async function action(operation: () => Promise<unknown>) {
 }
 async function connect(deviceId: string) {
   client.invalidate();
+  cliRequest?.abort();
+  cliProviders.value = deviceId ? [] : cachedLocalCliProviders() ?? [];
   busy.value = false;
   serviceDeviceId.value = deviceId;
   management.value = undefined;
@@ -148,9 +159,11 @@ async function setRuntime(online: boolean) {
   await request(online ? "/runtime/start" : "/runtime/stop", { method: "POST" });
   await refreshStatus();
 }
-watch(requestedDevice, deviceId => { void connect(deviceId); });
+watch(() => [requestedDevice.value, props.kind] as const, ([deviceId, kind], [previousDevice, previousKind]) => {
+  if (deviceId !== previousDevice || (kind === "image" && previousKind !== "image")) void connect(deviceId);
+});
 onMounted(() => connect(requestedDevice.value));
-onBeforeUnmount(() => { client.invalidate(); events?.close(); });
+onBeforeUnmount(() => { client.invalidate(); cliRequest?.abort(); events?.close(); });
 </script>
 
 <template>

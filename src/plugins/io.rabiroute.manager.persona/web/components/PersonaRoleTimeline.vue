@@ -371,6 +371,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped src="./personaRecordingReview.css"></style>
+<style scoped src="./personaTimelineRuler.css"></style>
 <style scoped>
 .role-timeline { padding: 0 2px 16px; }
 .role-timeline .event-preview { max-height: calc(100% - 56px); margin-top: 36px; white-space: pre-wrap; overflow-wrap: anywhere; }

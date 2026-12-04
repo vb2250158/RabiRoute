@@ -134,8 +134,11 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
         </v-list-item>
         <v-list-item v-else :ref="itemRef" :key="row.key" class="history-session-row" :active="row.conversation.key===selected" @click="choose(row.conversation.key)">
           <template #prepend><AgentAvatar v-if="row.conversation.agentProvider" :provider="row.conversation.agentProvider" :size="compact ? 16 : 20" /><span v-else class="history-avatar" aria-hidden="true">{{ row.conversation.title.slice(0,1) }}</span></template>
-          <v-list-item-title class="history-row-title"><span data-no-i18n>{{row.conversation.title}}</span>
-            <v-progress-circular v-if="row.conversation.running" indeterminate size="11" width="1.5" class="history-row-running" :aria-label="t('运行中')" />
+          <v-list-item-title class="history-row-title"><span class="history-row-name" data-no-i18n>{{row.conversation.title}}</span>
+            <span v-if="row.conversation.running" class="history-row-running">
+              <span class="history-row-running-dot" aria-hidden="true"></span>
+              {{ t('运行中') }}
+            </span>
             <time v-else :datetime="row.conversation.time" :title="fullDate(row.conversation.time)">{{date(row.conversation.time)}}</time>
           </v-list-item-title>
         </v-list-item>
@@ -217,10 +220,42 @@ watch(() => props.selected, () => { if(props.infoOpen===undefined) infoOpen.valu
 .history-session-row :deep(.v-list-item--active),.history-session-row.v-list-item--active{background:rgba(var(--v-theme-secondary),.10);box-shadow:inset 2px 0 0 rgb(var(--v-theme-secondary));}
 .history-session-row.v-list-item--active:hover{background:rgba(var(--v-theme-secondary),.14);}
 .history-row-title{display:flex;align-items:baseline;gap:6px;font-size:12.5px;line-height:18px;font-weight:400;}
-.history-row-title>span{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.history-row-name{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 .history-row-title>time{flex:none;font-size:10px;opacity:.5;font-variant-numeric:tabular-nums;}
-/* A running session shows motion instead of a stale timestamp. */
-.history-row-running{flex:none;opacity:.85;}
+.history-row-running{
+  display:inline-flex;
+  align-self:center;
+  align-items:center;
+  flex:none;
+  gap:5px;
+  color:var(--rr-success-text);
+  font-size:11px;
+  font-weight:500;
+  white-space:nowrap;
+}
+.history-row-running-dot{
+  position:relative;
+  flex:none;
+  width:6px;
+  height:6px;
+  border-radius:50%;
+  background:currentColor;
+}
+.history-row-running-dot::after{
+  content:'';
+  position:absolute;
+  inset:0;
+  border-radius:inherit;
+  background:currentColor;
+  animation:history-running-pulse 2.4s ease-out infinite;
+}
+@keyframes history-running-pulse{
+  0%{transform:scale(1);opacity:.45;}
+  65%,100%{transform:scale(2.4);opacity:0;}
+}
+@media(prefers-reduced-motion:reduce){
+  .history-row-running-dot::after{animation:none;opacity:0;}
+}
 .history-project-more-row{font-size:11px;}
 .history-project-more-row :deep(.v-list-item__content){margin-inline-start:26px;}
 .history-more-label{font-size:11px;color:rgb(var(--v-theme-secondary));opacity:.85;}

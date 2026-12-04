@@ -186,6 +186,21 @@ test("Workbench CLI catalog registers the exact GET and serves only read-only di
   assert.deepEqual(f.calls, []);
 });
 
+test("CLI text operation accepts only provider, exact model and literal input", async t => {
+  const f = await fixture(t);
+  const received: unknown[] = [];
+  f.runs.generateCliText = async (body: unknown) => { received.push(body); return { text: "fixture result" }; };
+  const body = { provider: "codex", model: "fixture-variant", input: "fixture input" };
+  const json = { "content-type": "application/json" };
+  const denied = await f.request("/v2/cli/text", "POST", { ...body, cwd: "another-workspace" }, json);
+  assert.equal(denied.status, 400);
+  assert.deepEqual(received, []);
+  const accepted = await f.request("/v2/cli/text", "POST", body, json);
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(await accepted.json(), { text: "fixture result" });
+  assert.deepEqual(received, [body]);
+});
+
 test("Workbench CLI discovery rejects untrusted local origins and revoked Agent connections", async t => {
   const f = await fixture(t, true);
   let started!: () => void, finish!: () => void;

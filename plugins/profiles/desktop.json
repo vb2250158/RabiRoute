@@ -8,7 +8,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.87",
+      "version": "0.2.89",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -22,7 +22,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.88",
+      "version": "0.1.89",
       "enabled": true,
       "config": {},
       "grants": []
@@ -30,7 +30,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.97",
+      "version": "0.1.98",
       "enabled": true,
       "config": {},
       "grants": []
@@ -62,7 +62,7 @@
     {
       "id": "manager:route-control",
       "package": "io.rabiroute.manager.route-control",
-      "version": "0.1.24",
+      "version": "0.1.25",
       "enabled": true,
       "config": {},
       "grants": []
@@ -194,7 +194,7 @@
     {
       "id": "manager:desktop",
       "package": "io.rabiroute.manager.desktop",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "enabled": true,
       "config": {},
       "grants": []
@@ -369,7 +369,7 @@
     {
       "id": "agent:antigravity-cli",
       "package": "io.rabiroute.agent.antigravity-cli",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "enabled": true,
       "config": {},
       "grants": []
@@ -393,7 +393,7 @@
     {
       "id": "manager:voice-assistant",
       "package": "io.rabiroute.manager.voice-assistant",
-      "version": "1.1.52",
+      "version": "1.1.54",
       "enabled": true,
       "config": {},
       "grants": []

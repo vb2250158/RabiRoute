@@ -21,17 +21,29 @@ export function rabiLinkModelOverrideKey(kind: string, id: string): string {
 }
 
 export function isRabiLinkModelOverrideKey(key: string): boolean {
-  return /^(tts|asr|speaker|image|video):[^\u0000-\u001f\u007f]{1,300}$/u.test(key);
+  const separator = key.indexOf(":");
+  return separator > 0 && rabiLinkModelCategories.some(category => key.slice(0, separator) === category)
+    && /^[^\u0000-\u001f\u007f]{1,300}$/u.test(key.slice(separator + 1));
 }
 
-export function rabiLinkModelPreference(settings: RabiLinkModelSettings, service: RabiLinkModelService, key: string): boolean {
-  return settings.modelOverrides?.[key] ?? (settings.modelScope?.[service] !== false);
+export function rabiLinkModelServiceForCategory(category: RabiLinkModelCategory): RabiLinkModelService | undefined {
+  if (category === "speaker") return "asr";
+  if (category === "image" || category === "video") return "workbench";
+  if (category === "tts" || category === "asr") return category;
 }
 
-export function rabiLinkModelSharingEnabled(settings: RabiLinkModelSettings, service: RabiLinkModelService, key: string): boolean {
+export function rabiLinkModelPreference(settings: RabiLinkModelSettings, service: RabiLinkModelService | undefined, key: string): boolean {
+  return settings.modelOverrides?.[key] ?? (!service || settings.modelScope?.[service] !== false);
+}
+
+export function rabiLinkModelSharingEnabled(settings: RabiLinkModelSettings, service: RabiLinkModelService | undefined, key: string): boolean {
   return settings.provideModelServices !== false
     && rabiLinkModelCategoryEnabled(settings.modelCategoryScope, key.split(":", 1)[0]!)
     && rabiLinkModelPreference(settings, service, key);
+}
+
+export function rabiLinkCategoryModelSharingEnabled(settings: RabiLinkModelSettings, category: RabiLinkModelCategory, id: string): boolean {
+  return rabiLinkModelSharingEnabled(settings, rabiLinkModelServiceForCategory(category), rabiLinkModelOverrideKey(category, id));
 }
 
 export function rabiLinkModelScope(scope?: Partial<RabiLinkModelScope>): RabiLinkModelScope {
@@ -46,8 +58,12 @@ export function providesRabiLinkModel(settings: RabiLinkModelSettings, service: 
       enabled && key.startsWith(`${category}:`))));
 }
 
-export function rabiLinkSpeechCatalogScope(settings: RabiLinkModelSettings): readonly ("tts" | "asr")[] {
-  return (["tts", "asr"] as const).filter(service => providesRabiLinkModel(settings, service));
+export function rabiLinkSpeechCatalogScope(settings: RabiLinkModelSettings): readonly ("tts" | "asr" | "speaker")[] {
+  const scope: ("tts" | "asr" | "speaker")[] = (["tts", "asr"] as const).filter(service => providesRabiLinkModel(settings, service));
+  if (settings.provideModelServices !== false && rabiLinkModelCategoryEnabled(settings.modelCategoryScope, "speaker")
+    && (settings.modelScope?.asr !== false || Object.entries(settings.modelOverrides ?? {}).some(([key, enabled]) =>
+      enabled && key.startsWith("speaker:")))) scope.push("speaker");
+  return scope;
 }
 
 export function rabiLinkSpeechModelRequest(path: string): "tts" | "asr" | "catalog" | undefined {
@@ -61,7 +77,7 @@ export function rabiLinkSpeechModelRequest(path: string): "tts" | "asr" | "catal
 
 export function allowsRabiLinkSpeechModelRequest(settings: RabiLinkModelSettings, path: string): boolean {
   const service = rabiLinkSpeechModelRequest(path);
-  if (service === "catalog") return providesRabiLinkModel(settings, "tts") || providesRabiLinkModel(settings, "asr");
+  if (service === "catalog") return rabiLinkSpeechCatalogScope(settings).length > 0;
   return !service || providesRabiLinkModel(settings, service);
 }
 

@@ -4,9 +4,9 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { useRouter } from "vue-router";
 import AutoDlFields from './AutoDlFields.vue';
 import { workflowDefaults } from './workflowParameters';
-import { autodlVideoModels, autodlCommand } from './autodlVideo';
-import { readApiModelCatalog } from '../../../../../ribiwebgui/src/components/apiModelCatalog';
-import { cachedLocalCliProviders, localCliCatalogRoute, localCliImageOptions, readLocalCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { autodlVideoModels, sharedAutodlVideoModels, autodlCommand } from './autodlVideo';
+import { readApiModelCatalog, readSharedApiModels } from '../../../../../ribiwebgui/src/components/apiModelCatalog';
+import { cachedLocalCliProviders, localCliCatalogRoute, localCliImageOptions, readLocalCliProviders, readPeerCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { wireBend } from "../../workbenchThumbnail.mjs";
 import TtsModelParameters from "../../../../../ribiwebgui/src/components/TtsModelParameters.vue";
 import {normalizeTtsParameters,ttsCommandSettings,type TtsParameters} from "../../../io.rabiroute.manager.speech/web/speech/ttsParameters";
@@ -418,12 +418,16 @@ function addJobToCanvas(job: Job) {
   selectCard(item); showLibrary.value = false; canvas.center(item.id);
 }
 const cloudModels = ref<ReturnType<typeof autodlVideoModels>>([]);
-async function loadCloudModels() {
-  try { cloudModels.value = autodlVideoModels(await readApiModelCatalog()); }
-  catch { cloudModels.value = []; }
-  return cloudModels.value;
+async function loadCloudModels(deviceId = serviceDeviceId.value, signal = AbortSignal.timeout(12000)) {
+  try {
+    const models = deviceId
+      ? sharedAutodlVideoModels((await readSharedApiModels(deviceId, "video", signal)).services)
+      : autodlVideoModels(await readApiModelCatalog());
+    if (!signal.aborted && deviceId === serviceDeviceId.value) cloudModels.value = models;
+    return models;
+  } catch { return deviceId === serviceDeviceId.value ? cloudModels.value : []; }
 }
-onMounted(loadCloudModels);
+onMounted(() => { void loadCloudModels(); });
 const cloudOption = computed(() => cloudModels.value.find(row=>row.id === model.value));
 const cloudValues = ref<Record<string,unknown>>({});
 watch(() => cloudOption.value?.id, () => {cloudValues.value = workflowDefaults(cloudOption.value?.workflow.input_rules || {});});
@@ -431,14 +435,17 @@ const cloudVideo = computed(() => model.value.startsWith("api:"));
 const cliImageModels = ref(localCliImageOptions(cachedLocalCliProviders() ?? []));
 const imageModels = computed(() => [
   ...(snapshot.value?.models || []).filter(row => row.mode === "image"),
-  ...(!serviceDeviceId.value ? cliImageModels.value : []),
+  ...cliImageModels.value,
 ]);
 const defaultImageModel = computed(() => snapshot.value?.models.find(row => row.mode === "image")?.id);
-const workflowGenerationModels = computed(() => [...(snapshot.value?.models ?? []), ...cliImageModels.value, ...(!serviceDeviceId.value ? cloudModels.value : [])]);
+const workflowGenerationModels = computed(() => [...(snapshot.value?.models ?? []), ...cliImageModels.value, ...cloudModels.value]);
 const hasCliImageModel = (item: CanvasItem) => item.imageModel?.startsWith("cli:") === true;
-async function loadCliImageModels() {
-  try { return cliImageModels.value = localCliImageOptions(await readLocalCliProviders()); }
-  catch { return cliImageModels.value; }
+async function loadCliImageModels(deviceId = serviceDeviceId.value, signal = AbortSignal.timeout(12000)) {
+  try {
+    const models = localCliImageOptions(await (deviceId ? readPeerCliProviders(deviceId, signal) : readLocalCliProviders()));
+    if (!signal.aborted && deviceId === serviceDeviceId.value) cliImageModels.value = models;
+    return models;
+  } catch { return deviceId === serviceDeviceId.value ? cliImageModels.value : []; }
 }
 const imageRatios = [{label:"1:1",w:1024,h:1024},{label:"4:3",w:1152,h:864},{label:"3:4",w:864,h:1152},{label:"16:9",w:1344,h:768},{label:"9:16",w:768,h:1344},{label:"3:2",w:1248,h:832},{label:"2:3",w:832,h:1248}];
 function imageRatio(item: CanvasItem) {
@@ -517,8 +524,7 @@ function loadAudioModels() {
 }
 async function readAudioModels(speech: typeof speechControlClient, deviceId: string, signal: AbortSignal) {
   const pending = speech.models({ signal });
-  if (deviceId) return (await pending).models;
-  const [native, registered] = await Promise.allSettled([pending, readRegisteredSpeechModels(signal)]);
+  const [native, registered] = await Promise.allSettled([pending, readRegisteredSpeechModels(signal, deviceId)]);
   signal.throwIfAborted();
   if (native.status === "rejected" && registered.status === "rejected") throw native.reason;
   return [...(native.status === "fulfilled" ? native.value.models : []), ...(registered.status === "fulfilled" ? registered.value : [])];
@@ -536,10 +542,10 @@ async function loadModelOptions(kind: "image" | "video" | "audio", deviceId: str
   }
   const status = deviceId === serviceDeviceId.value && !refreshFlight &&
     !statusError.value && Date.now() - snapshotAt < 10_000 ? snapshot.value : undefined;
-  const cliOptions = kind === "image" && !deviceId ? (await loadCliImageModels()).map(row => ({
+  const cliOptions = kind === "image" ? (await loadCliImageModels(deviceId, signal)).map(row => ({
     value: row.id, title: row.label, subtitle: row.label === row.provider ? "默认生图" : row.provider,
   })) : [];
-  if (kind === "video" && !deviceId && mode.value === "text") cliOptions.push(...(await loadCloudModels()).map(row => ({ value: row.id, title: row.label, subtitle: "AutoDL · 云端视频" })));
+  if (kind === "video" && mode.value === "text") cliOptions.push(...(await loadCloudModels(deviceId, signal)).map(row => ({ value: row.id, title: row.label, subtitle: "AutoDL · 云端视频" })));
   const current = status ?? await preview.request<Snapshot>("/status", { signal }).catch(error => {
     if (!cliOptions.length || signal.aborted) throw error;
     return undefined;
@@ -576,8 +582,9 @@ async function generateAudioCard(item: CanvasItem) {
   try {
     const chosen=selectedAudioModel(item);if(!chosen?.available)throw new Error("所选 TTS 模型尚未就绪。");
     const apiServiceId = chosen.apiServiceId;
+    const computeDeviceId = serviceDeviceId.value;
     const synthesize = apiServiceId
-      ? (input: string) => synthesizeRegisteredSpeech(apiServiceId, input, AbortSignal.timeout(65000))
+      ? (input: string) => synthesizeRegisteredSpeech(apiServiceId, input, AbortSignal.timeout(65000), computeDeviceId)
       : async (input: string) => (await speechControlClient.synthesize({ ...ttsCommandSettings(chosen,audioParameterValues(item)), input })).audio;
     const audio = await synthesizeWithPauses(text, async input=>{
       if (selectionRevision !== mediaService.selectionRevision()) throw new MediaServiceChangedError();
@@ -650,7 +657,7 @@ function resetCanvasView() {
 const inputProblem = computed(() => {
   if (!cloudVideo.value && snapshot.value?.computeError) return snapshot.value.computeError;
   if (cloudVideo.value) {
-    if(!cloudOption.value || serviceDeviceId.value) return '请选择已配置的 AutoDL 工作流。';
+    if(!cloudOption.value) return '请选择已配置的 AutoDL 工作流。';
     try {autodlCommand(cloudOption.value,cloudValues.value); return '';}catch(error){return (error as Error).message;}
   }
   if (videoInputPrompt.value.length > 12000) return "当前提示词和连接的文本合计超过 12000 字。";
@@ -1177,7 +1184,10 @@ async function readProjects() {
   }
 }
 type CanvasRoute = { canvasId?: string; nodeId?: string; runId?: string; settings?: boolean };
+const nodeInspector = ref<InstanceType<typeof WorkbenchPanel>>();
 async function openProject(id: string, route?: CanvasRoute) {
+  await nodeInspector.value?.flushNodeEdits();
+  await waitForNodeSave();
   await workflowLayoutFlight;
   await saveCanvasDraft();
   if (savingDraft || savingGraph || draftFailure.value) return;
@@ -1305,9 +1315,11 @@ async function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => Workbenc
 function saveWorkflowNodes(editNodes: (nodes: FlowNode[]) => FlowNode[]) {
   return commitWorkflow(current => ({ ...current, graph: { ...current.graph, nodes: editNodes(current.graph.nodes) } }));
 }
-function saveInspectorDraft(edited: WorkbenchCanvas, nodeId?: string) {
-  return commitWorkflow(current => {
-    if (edited.id !== current.id) throw new Error("当前画布已切换。");
+let nodeSaveTail: Promise<unknown> | undefined;
+async function waitForNodeSave() { return nodeSaveTail; }
+function saveInspectorDraft(edited: WorkbenchCanvas, nodeId: string | undefined, originProjectId: string) {
+  const save = () => commitWorkflow(current => {
+    if (originProjectId !== projectId.value || edited.id !== current.id) throw new Error("当前画布已切换。");
     if (!nodeId) {
       if (edited.revision !== current.revision) throw new Error("画布已更新，请重新打开再编辑。");
       return edited;
@@ -1323,11 +1335,19 @@ function saveInspectorDraft(edited: WorkbenchCanvas, nodeId?: string) {
       return { ...group, nodeIds };
     });
     const edges = changed ? current.graph.edges : current.graph.edges.filter(edge => edge.from !== nodeId && edge.to !== nodeId);
-    const mediaLinks = changed ? current.mediaLinks : current.mediaLinks?.filter(link => link.from !== nodeId && link.to !== nodeId);
+    const mediaLinks = changed
+      ? [...(current.mediaLinks ?? []).filter(link => link.to !== nodeId), ...(edited.mediaLinks ?? []).filter(link => link.to === nodeId)]
+      : current.mediaLinks?.filter(link => link.from !== nodeId && link.to !== nodeId);
     return { ...current, mediaLinks, graph: { ...current.graph, nodes, groups, edges } };
   });
+  if (!nodeId) return save();
+  const operation = Promise.resolve(nodeSaveTail).then(save);
+  const tail = operation.catch(() => {}).finally(() => { if (nodeSaveTail === tail) nodeSaveTail = undefined; });
+  nodeSaveTail = tail;
+  return operation;
 }
 async function prepareNodeRun() {
+  await waitForNodeSave();
   await workflowLayoutFlight;
   await saveCanvasDraft();
   if (savingDraft || savingGraph || draftFailure.value || !workspaceGraph.value) throw new Error("请先完成当前画布的保存。");
@@ -2081,6 +2101,7 @@ async function runCanvasSelection(groupId?: string) {
   const group = groupId ? workspaceGraph.value?.graph.groups.find(row => row.id === groupId) : undefined;
   const ids = [...(groupId ? group?.nodeIds ?? [] : selectedIds.value)];
   contextMenu.value = undefined;
+  await nodeInspector.value?.flushNodeEdits();
   await prepareNodeRun();
   const nodes = workspaceGraph.value!.graph.nodes;
   const nodeIds = scopedRunNodeIds(nodes, ids);
@@ -2091,6 +2112,8 @@ async function runCanvasSelection(groupId?: string) {
 }
 async function openWorkflowPanel(mode: "settings" | "run", edgeId = "") {
   initialRunNodeIds.value = undefined;
+  await nodeInspector.value?.flushNodeEdits();
+  await waitForNodeSave();
   await workflowLayoutFlight;
   await saveCanvasDraft();
   if (savingDraft || draftFailure.value) return;
@@ -2116,6 +2139,8 @@ async function workbenchHome() {
   void loadProjects();
 }
 async function showProjects() {
+  await nodeInspector.value?.flushNodeEdits();
+  await waitForNodeSave();
   await workflowLayoutFlight;
   await saveCanvasDraft();
   if (savingDraft || draftFailure.value) return;
@@ -2253,6 +2278,10 @@ function connectModelService() {
   }
   connectedDeviceId = serviceDeviceId.value;
   mediaService.invalidate();
+  cloudModels.value = [];
+  void loadCloudModels();
+  cliImageModels.value = serviceDeviceId.value ? [] : localCliImageOptions(cachedLocalCliProviders() ?? []);
+  if (canvasItems.value.some(item => item.kind === "image" && hasCliImageModel(item))) void loadCliImageModels();
   statusController?.abort();
   refreshFlight = undefined;
   statusInvalidated = false;
@@ -2624,7 +2653,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <div class="composer-toolbar panel-toolbar">
           <ComputerModelPicker compact label="选择视频模型" :open="openPopover==='video-model'"
             @update:open="updatePopover('video-model',$event)" :device-id="serviceDeviceId" :computers="computers"
-            :model-id="model" :model-label="cloudModels.find(row => !serviceDeviceId && row.id === model)?.label || availableModels.find(row => row.id === model)?.label" :disabled="serviceBusy"
+            :model-id="model" :model-label="cloudOption?.label || availableModels.find(row => row.id === model)?.label" :disabled="serviceBusy"
             :load-models="(device, signal) => loadModelOptions('video', device, signal)"
             :choose="(device, id) => chooseMediaModel(undefined, device, id)" />
           <v-menu v-if="!cloudOption" :model-value="openPopover==='video-format'" @update:model-value="updatePopover('video-format',$event)" :close-on-content-click="false" location="top" offset="8" max-width="400">
@@ -2672,9 +2701,10 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
       <div v-if="selectedWorkflowNode && openPanelId === selectedWorkflowNode.id" class="composer workflow-node-parameters" role="dialog"
         :aria-label="`${selectedWorkflowNode.title || '节点'}参数`" :style="parameterPanelStyle" @pointerdown.stop @contextmenu.stop @wheel.stop>
 <div class="workflow-parameters-scroll">
-          <WorkbenchPanel :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="openCliCatalog" :project-id="projectId" :canvas-id="mediaCanvasId"
+          <WorkbenchPanel ref="nodeInspector" :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="openCliCatalog" :project-id="projectId" :canvas-id="mediaCanvasId"
             :generation-models="workflowGenerationModels"
-            :node-id="parameterNodeId" :material-inputs="selectedWorkflowNode.inputs" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" :save-result="saveNodeResult" :content-count="contentRefs.get(parameterNodeId)?.length">
+            :node-id="parameterNodeId" :material-inputs="selectedWorkflowNode.inputs" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" :wait-for-node-save="waitForNodeSave" :save-result="saveNodeResult" :content-count="contentRefs.get(parameterNodeId)?.length"
+            :notify-node-save-failure="message => { notice = message }">
             <template #references>
               <div v-if="pendingInput && pendingInput.to === parameterNodeId" class="canvas-reference-chips" role="group" aria-label="选择上游材料">
                 <button v-for="key in pendingInput.keys" :key="key" @click="action(() => confirmPendingInput(key))">{{ key }}</button>

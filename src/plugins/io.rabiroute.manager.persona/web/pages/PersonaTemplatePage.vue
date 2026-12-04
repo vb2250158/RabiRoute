@@ -57,7 +57,7 @@ import {
 } from "@shared/gatewayConfigModel";
 import { PERSONA_AVATAR_ACCEPT } from "@shared/personaAvatarContract";
 import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
-import { markdownPreviewExcerpt } from "../../../../../ribiwebgui/src/markdownPreview";
+import { personaPreviewBlocks } from "../persona/personaPreview";
 import { routeScopedPersonaDocumentPath } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { openXiaomiHomeRecordings, xiaomiHomeSettingsClient, type XiaomiHomeResource } from "../../../../../ribiwebgui/src/xiaomiHomeSettingsClient";
 import {
@@ -171,7 +171,6 @@ let releaseSpeech: (() => void) | null = null;
 let managerEvents: EventSource | null = null;
 let managerEventsReady = false;
 let personaMarkdownRequestVersion = 0;
-const PERSONA_SUMMARY_MAX_CHARACTERS = 420;
 
 const gateway = computed(() => store.sourceDeviceId === personaService.deviceId ? store.selectedGateway : null);
 const automationTemplateOwner = computed(() => JSON.stringify([store.selectedRoleId, store.sourceDeviceId,
@@ -217,10 +216,7 @@ const personaMarkdownError = computed(() => personaMarkdownLoadError.value
   || selectedRole.value?.roleError
   || runtime.value.roleInfo?.selectedRoleError
   || "");
-const personaMarkdownSummary = computed(() => markdownPreviewExcerpt(
-  personaMarkdownSource.value,
-  PERSONA_SUMMARY_MAX_CHARACTERS
-));
+const personaFilePath = computed(() => selectedRole.value?.rolePath || runtime.value.roleInfo?.selectedRolePath || "");
 const personaDocumentPath = computed(() => ({ path: `/roles/${encodeURIComponent(store.selectedRoleId)}/document`, query: store.sourceDeviceId ? { source: store.sourceDeviceId } : {} }));
 const voiceProfile = computed(() => {
   const roleId = gateway.value?.agentRoleId || "";
@@ -239,6 +235,7 @@ const voiceLanguageLabel = computed(() => {
   return labels[language] || language;
 });
 const selectedRoleTitle = computed(() => store.catalog.find(role => role.roleId === store.selectedRoleId)?.title || store.selectedRoleId);
+const personaMarkdownSummary = computed(() => personaPreviewBlocks(personaMarkdownSource.value, selectedRoleTitle.value));
 const hasPersona = computed(() => Boolean(gateway.value?.agentRoleId));
 const rules = computed(() => gateway.value ? notificationRulesForGateway(gateway.value) : []);
 const automations = computed(() => gateway.value ? automationRulesForGateway(gateway.value) : []);
@@ -1526,8 +1523,8 @@ onBeforeUnmount(() => {
           <v-tab value="shortcuts" prepend-icon="mdi-lightning-bolt-outline" :disabled="!hasPersona">{{ isEnglish ? "Shortcuts" : "快捷操作" }}</v-tab>
           <v-tab value="automation" prepend-icon="mdi-robot-outline">自动化</v-tab>
         </v-tabs>
-        <div class="persona-page-actions">
-          <RoleManagementActions hide-create />
+        <div v-if="!hasPersona || personaSecondaryNavItems.length" class="persona-page-actions">
+          <RoleManagementActions v-if="!hasPersona" hide-create />
           <template v-if="hasPersona">
             <v-btn v-for="item in personaSecondaryNavItems" :key="item.key" :to="item.to" :prepend-icon="item.icon" color="secondary" variant="tonal">{{ item.title }}</v-btn>
           </template>
@@ -1541,88 +1538,97 @@ onBeforeUnmount(() => {
       </div>
       <v-window v-model="activePersonaPageTab" class="persona-page-window" :touch="false">
         <v-window-item value="profile">
-          <div class="persona-tab-panel">
-
-      <div class="two-column">
-        <v-card class="app-card glass-card section-card">
-          <div class="section-title-row">
-            <div>
-              <div class="section-title">角色配置</div>
-              <div class="section-note" data-no-i18n>{{ gateway.agentRoleId }}</div>
-            </div>
-            <v-btn v-if="hasPersona" color="secondary" variant="tonal" prepend-icon="mdi-folder-open-outline"
-              @click="store.openConfigFile('role-folder', '', store.selectedRoleId)">
-              打开角色目录
-            </v-btn>
-          </div>
-          <template v-if="hasPersona">
-            <div class="persona-identity-row mt-3">
-              <PersonaAvatar :role-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :size="76" rounded="xl" />
-              <div class="persona-identity-copy">
-                <strong data-no-i18n>{{ selectedRoleTitle }}</strong>
-                <span>头像会用于角色选择、总览、语音和本地角色面板；未设置时显示角色首字。</span>
-                <div class="d-flex ga-2 flex-wrap mt-2">
+          <div v-if="hasPersona" class="persona-profile-grid">
+            <v-card class="app-card glass-card section-card persona-profile-card">
+              <div class="persona-profile-header">
+                <div class="persona-profile-identity">
+                  <PersonaAvatar :role-id="gateway.agentRoleId || ''" :avatar-url="selectedRole?.avatarUrl" :size="64" rounded="xl" />
+                  <div class="persona-profile-name" data-no-i18n>
+                    <h2>{{ selectedRoleTitle }}</h2>
+                    <p v-if="selectedRoleTitle !== gateway.agentRoleId" class="section-note">{{ gateway.agentRoleId }}</p>
+                  </div>
+                </div>
+                <div class="persona-profile-actions">
                   <v-btn size="small" color="secondary" variant="tonal" prepend-icon="mdi-image-edit-outline" :loading="avatarSaving" @click="chooseAvatar">
                     {{ selectedRole?.avatarConfigured ? "更换头像" : "设置头像" }}
                   </v-btn>
-                  <v-btn v-if="selectedRole?.avatarConfigured" size="small" color="error" variant="text" prepend-icon="mdi-image-remove-outline" :disabled="avatarSaving" @click="removeAvatar">移除</v-btn>
+                  <v-btn v-if="selectedRole?.avatarConfigured" size="small" color="error" variant="text" prepend-icon="mdi-image-remove-outline" :disabled="avatarSaving" @click="removeAvatar">移除头像</v-btn>
+                  <input ref="avatarInput" class="d-none" type="file" :accept="PERSONA_AVATAR_ACCEPT" @change="uploadAvatar" />
                 </div>
-                <input ref="avatarInput" class="d-none" type="file" :accept="PERSONA_AVATAR_ACCEPT" @change="uploadAvatar" />
               </div>
-            </div>
-            <v-alert v-if="avatarError" class="mt-3" type="error" variant="tonal" density="compact">{{ avatarError }}</v-alert>
-            <div class="status-row mt-3"><span>角色目录</span><b data-no-i18n>{{ roleDirLabel }}</b></div>
-            <div class="status-row"><span>角色路径</span><b data-no-i18n>{{ selectedRole?.rolePath || runtime.roleInfo?.selectedRolePath || "-" }}</b></div>
-            <PersonaMessages v-if="activePersonaPageTab === 'profile'" primary-only />
-          </template>
-          <v-alert v-else class="mt-3" type="info" variant="tonal">
-            这条路由不会注入角色、计划或记忆；RabiRoute 只把消息来源、原文和回复 API 包装后投递给 Agent。
-          </v-alert>
-        </v-card>
+              <v-alert v-if="avatarError" type="error" variant="tonal" density="compact">{{ avatarError }}</v-alert>
+              <PersonaMessages v-if="activePersonaPageTab === 'profile'" primary-only />
+              <details :key="personaReferenceIdentity(gateway)" class="persona-profile-tools">
+                <summary>
+                  <span>{{ t("文件与管理") }}</span>
+                  <v-icon icon="mdi-chevron-down" size="20" aria-hidden="true" />
+                </summary>
+                <dl class="persona-profile-files">
+                  <dt>角色目录</dt>
+                  <dd data-no-i18n>{{ roleDirLabel }}</dd>
+                  <dt>人格文件</dt>
+                  <dd v-if="personaFilePath" data-no-i18n>{{ personaFilePath }}</dd>
+                  <dd v-else>未读取到角色文件</dd>
+                </dl>
+                <div class="persona-profile-actions">
+                  <v-btn size="small" variant="tonal" prepend-icon="mdi-folder-open-outline"
+                    @click="store.openConfigFile('role-folder', '', store.selectedRoleId)">
+                    打开角色目录
+                  </v-btn>
+                  <RoleManagementActions hide-create />
+                </div>
+              </details>
+            </v-card>
 
-        <v-card v-if="hasPersona" class="app-card glass-card section-card persona-summary-card">
-          <div class="section-title-row">
-            <div>
-              <div class="section-title">persona.md 摘要</div>
-              <div class="section-note" :data-no-i18n="selectedRole?.rolePath || runtime.roleInfo?.selectedRolePath ? '' : undefined">{{ selectedRole?.rolePath || runtime.roleInfo?.selectedRolePath || "未读取到角色文件" }}</div>
-            </div>
-            <v-btn
-              :to="personaDocumentPath"
-              color="secondary"
-              variant="tonal"
-              prepend-icon="mdi-file-document-outline"
-            >
-              查看完整正文
-            </v-btn>
+            <v-card class="app-card glass-card section-card persona-profile-card">
+              <div class="persona-profile-header">
+                <div>
+                  <h2 class="section-title">人格预览</h2>
+                  <p class="section-note" data-no-i18n>{{ gateway.agentRoleFile || "persona.md" }}</p>
+                </div>
+                <v-btn :to="personaDocumentPath" size="small" color="secondary" variant="tonal" prepend-icon="mdi-file-document-outline">
+                  查看完整正文
+                </v-btn>
+              </div>
+              <v-alert v-if="personaMarkdownError" type="error" variant="tonal">{{ personaMarkdownError }}</v-alert>
+              <div v-else-if="personaMarkdownLoading" class="persona-summary-loading" role="status">
+                <v-progress-circular indeterminate color="secondary" size="24" />
+                <span>正在读取正文摘要…</span>
+              </div>
+              <div v-else-if="personaMarkdownSummary.length" class="persona-profile-preview" data-no-i18n>
+                <component v-for="(block, index) in personaMarkdownSummary" :key="index" :is="block.heading ? 'h3' : 'p'">
+                  {{ block.text }}
+                </component>
+              </div>
+              <v-alert v-else type="info" variant="tonal" density="compact">角色文件为空或尚未刷新。</v-alert>
+            </v-card>
           </div>
-          <v-alert v-if="personaMarkdownError" type="error" variant="tonal">
-            {{ personaMarkdownError }}
-          </v-alert>
-          <div v-else-if="personaMarkdownLoading" class="persona-summary-loading" aria-live="polite">
-            <v-progress-circular indeterminate color="secondary" size="24" />
-            <span>正在读取正文摘要…</span>
-          </div>
-          <div v-else-if="personaMarkdownSummary" class="persona-summary-preview" data-no-i18n>
-            {{ personaMarkdownSummary }}
-          </div>
-          <v-alert v-else type="info" variant="tonal" density="compact">角色文件为空或尚未刷新。</v-alert>
-        </v-card>
-        <v-card v-else class="app-card glass-card section-card">
-          <div class="section-title-row">
-            <div>
-              <div class="section-title">默认消息包装</div>
-              <div class="section-note">消息命中后会直接进入 Agent，不读取角色文件。</div>
-            </div>
-          </div>
-          <div class="empty-state compact-empty">
-            <div>
-              <strong>回复必须走 RabiRoute 回传 API</strong>
-              <span>Agent 会看到来源、发送者、消息目标和 `/api/agent/send`，需要发回消息端的文本都应通过该 API 投递。</span>
-            </div>
-          </div>
-        </v-card>
-      </div>
-
+          <div v-else class="two-column">
+            <v-card class="app-card glass-card section-card">
+              <div class="section-title-row">
+                <div>
+                  <div class="section-title">角色配置</div>
+                  <div class="section-note" data-no-i18n>{{ gateway.agentRoleId }}</div>
+                </div>
+              </div>
+              <v-alert class="mt-3" type="info" variant="tonal">
+                这条路由不会注入角色、计划或记忆；RabiRoute 只把消息来源、原文和回复 API 包装后投递给 Agent。
+              </v-alert>
+            </v-card>
+            <v-card class="app-card glass-card section-card">
+              <div class="section-title-row">
+                <div>
+                  <div class="section-title">默认消息包装</div>
+                  <div class="section-note">消息命中后会直接进入 Agent，不读取角色文件。</div>
+                </div>
+              </div>
+              <div class="empty-state compact-empty">
+                <div>
+                  <strong>回复必须走 RabiRoute 回传 API</strong>
+                  <span>Agent 会看到来源、发送者、消息目标和 `/api/agent/send`，需要发回消息端的文本都应通过该 API 投递。</span>
+                </div>
+              </div>
+            </v-card>
           </div>
         </v-window-item>
 
@@ -2490,6 +2496,116 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 18px;
   min-width: 0;
+}
+
+.persona-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  align-items: start;
+  gap: 18px;
+}
+
+.persona-profile-card {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+
+.persona-profile-header,
+.persona-profile-identity,
+.persona-profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.persona-profile-header {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.persona-profile-identity,
+.persona-profile-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.persona-profile-name h2 {
+  color: var(--rr-heading);
+  font-size: 1.25rem;
+  line-height: 1.25;
+}
+
+.persona-profile-actions {
+  flex-wrap: wrap;
+}
+
+.persona-profile-tools {
+  border-block-start: 1px solid var(--rr-border);
+  min-width: 0;
+}
+
+.persona-profile-tools summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  list-style: none;
+  color: var(--rr-muted);
+  cursor: pointer;
+}
+
+.persona-profile-tools summary::-webkit-details-marker {
+  display: none;
+}
+
+.persona-profile-tools summary:hover,
+.persona-profile-tools summary:focus-visible {
+  color: var(--rr-heading);
+}
+
+.persona-profile-tools[open] summary .v-icon {
+  transform: rotate(180deg);
+}
+
+.persona-profile-files {
+  display: grid;
+  gap: 4px;
+  margin-block: 4px 16px;
+  font-size: .875rem;
+}
+
+.persona-profile-files dt {
+  color: var(--rr-muted);
+}
+
+.persona-profile-files dd {
+  margin: 0;
+  color: var(--rr-text);
+  overflow-wrap: anywhere;
+}
+
+.persona-profile-files dd + dt {
+  margin-block-start: 6px;
+}
+
+.persona-profile-preview {
+  display: grid;
+  gap: .65rem;
+  max-inline-size: 65ch;
+  color: var(--rr-text);
+  font-size: .9375rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.persona-profile-preview h3 {
+  color: var(--rr-heading);
+  font-size: 1em;
+}
+
+.persona-profile-preview h3 + p {
+  margin-block-start: -.4rem;
 }
 
 .automation-rule-layout-empty {

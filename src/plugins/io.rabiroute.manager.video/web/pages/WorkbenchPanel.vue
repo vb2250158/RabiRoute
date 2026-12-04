@@ -28,7 +28,9 @@ const props = defineProps<{
   initialNodeIds?: string[];
   generationModels?: { id: string; label: string; provider?: string }[];
   prepareRun?: () => Promise<number>;
-  commit?: (draft: WorkbenchCanvas, nodeId?: string) => Promise<WorkbenchCanvas>;
+  waitForNodeSave?: () => Promise<unknown>;
+  commit?: (draft: WorkbenchCanvas, nodeId: string | undefined, projectId: string) => Promise<WorkbenchCanvas>;
+  notifyNodeSaveFailure?: (message: string) => void;
   saveResult?: (nodeId: string, result: TextPreview) => Promise<WorkbenchCanvas>;
 
 }>();
@@ -95,7 +97,7 @@ const apiServiceError = ref("");
 const cliServiceError = ref("");
 const serviceError = computed(() => [apiServiceError.value, cliServiceError.value].filter(Boolean).join(" "));
 const selectedTextModel = computed(() => {
-  const config = activeNode.value?.config;
+  const config = parsedNode.value?.config ?? activeNode.value?.config;
   if (config?.cli) return `cli:${config.cli.provider}:${config.cli.model ?? ""}`;
   return config?.apiModelId ? `api:${config.apiModelId}` : undefined;
 });
@@ -210,6 +212,8 @@ let disposed=false,actionId=0,openId=0,listId=0,initId=0;
 let openController:AbortController|undefined,listController:AbortController|undefined;
 let listFlight:{key:string;promise:Promise<void>}|undefined,saveFlight:Promise<void>|undefined;
 const draftKey=(projectId:string,id:string)=>`workbench-draft:${projectId}:${id}`;
+const nodeDraftKey = (projectId: string, id: string) => `${draftKey(projectId, id)}:node:${props.nodeId}`;
+const editorDraftKey = (projectId: string, id: string) => props.mode === "node" ? nodeDraftKey(projectId, id) : draftKey(projectId, id);
 const listError = ref("");
 const listLoaded = ref(!!listPreview);
 let lastListReadAt = 0;
@@ -279,8 +283,8 @@ async function list(append = false) {
   listFlight = { key, promise: operation };
   return operation;
 }
-function rememberDraft(projectId=props.projectId){if(!value.value||!dirty.value)return;try{const key=draftKey(projectId,value.value.id),keys=JSON.parse(sessionStorage.getItem("workbench-draft-keys")||"[]").filter((entry:string)=>entry!==key);keys.push(key);while(keys.length>8)sessionStorage.removeItem(keys.shift());sessionStorage.setItem(key,draftSnapshot(true));sessionStorage.setItem("workbench-draft-keys",JSON.stringify(keys));}catch{}}
-function forgetDraft(projectId=props.projectId,id=value.value?.id){if(id)try{sessionStorage.removeItem(draftKey(projectId,id));}catch{}}
+function rememberDraft(projectId=props.projectId){if(!value.value||!dirty.value)return;try{const key=editorDraftKey(projectId,value.value.id),keys=JSON.parse(sessionStorage.getItem("workbench-draft-keys")||"[]").filter((entry:string)=>entry!==key);keys.push(key);while(keys.length>8)sessionStorage.removeItem(keys.shift());sessionStorage.setItem(key,draftSnapshot(true));sessionStorage.setItem("workbench-draft-keys",JSON.stringify(keys));}catch{}}
+function forgetDraft(projectId=props.projectId,id=value.value?.id){if(id)try{sessionStorage.removeItem(editorDraftKey(projectId,id));}catch{}}
 type DraftRecord={savedAt?:number;canvas:WorkbenchCanvas;editor?:string;variables?:string;positions?:Record<string,Point>;nodeId?:string};
 function readDraftRecord(raw:string|undefined):DraftRecord|undefined{
   if(!raw)return undefined;
@@ -313,17 +317,35 @@ function discardDraft(){if(!discarding.value){discarding.value=true;return;}forg
 function settleNodeDraft(){
   if(props.mode!=="node"||!recovery.value)return;
   const record=draft.value;recovery.value=undefined;discarding.value=false;showDraftDiff.value=false;
-  if(record?.editor&&record.nodeId===props.nodeId){editor.value=record.editor;dirty.value=true;}
+  if(record?.editor&&record.nodeId===props.nodeId&&value.value){
+    editor.value=record.editor;
+    const belongs = (link: { to: string }) => link.to === record.nodeId;
+    value.value.mediaLinks = [ ...(value.value.mediaLinks ?? []).filter(link => !belongs(link)), ...(record.canvas.mediaLinks ?? []).filter(belongs) ];
+    dirty.value=true;
+  }
 }
 async function open(id:string){
   if(dirty.value)throw new Error("当前画布尚未保存。请保存或导出草稿后再切换。");
   const root=base.value,token=++openId;openController?.abort();const controller=new AbortController();openController=controller;
+  if (props.mode === "node") await props.waitForNodeSave?.();
+  if(disposed||token!==openId||root!==base.value)return;
   const record=await api<WorkbenchCanvas>(`/canvases/${encodeURIComponent(id)}`,"GET",undefined,{root,signal:AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])});
   if(disposed||token!==openId||root!==base.value)return;
   if(dirty.value)throw new Error("打开期间产生了新编辑，已保留当前画布。");
   value.value=record;selected.value="";selectedEdge.value="";editor.value="";variables.value=JSON.stringify(record.variables,null,2);conflict.value=false;
   positions.value=Object.fromEntries(record.graph.nodes.map(node=>[node.id,node.layout||{x:0,y:0}]));
-  try{recovery.value=sessionStorage.getItem(draftKey(props.projectId,id))||undefined;}catch{recovery.value=undefined;}
+  try{
+    recovery.value=sessionStorage.getItem(editorDraftKey(props.projectId,id))||undefined;
+    if (props.mode === "node" && !recovery.value) {
+      const legacyKey = draftKey(props.projectId,id);
+      const legacy = sessionStorage.getItem(legacyKey);
+      if (legacy && readDraftRecord(legacy)?.nodeId === props.nodeId) {
+        sessionStorage.setItem(nodeDraftKey(props.projectId,id),legacy);
+        sessionStorage.removeItem(legacyKey);
+        recovery.value=legacy;
+      }
+    }
+  }catch{recovery.value=undefined;}
 
 }
 async function chooseCanvas(id: string, runId?: string) {
@@ -356,12 +378,60 @@ function autoLayout() {
 }
 function draftPayload(){applyNode();const payload=JSON.parse(JSON.stringify(value.value)) as WorkbenchCanvas;payload.variables=parseDraft(variables.value,"变量");for(const node of payload.graph.nodes)node.layout=positions.value[node.id]||node.layout;return payload;}
 function draftSnapshot(stamped=false){return JSON.stringify({...(stamped?{savedAt:Date.now()}:{}),canvas:value.value,editor:editor.value,variables:variables.value,positions:positions.value,nodeId:selected.value});}
-async function save(){if(saveFlight)return saveFlight;if(!value.value)return;const current=value.value,root=base.value,projectId=props.projectId,payload=draftPayload(),submitted=draftSnapshot();
-  const operation=(async()=>{try{const saved=props.commit ? await props.commit(payload, props.mode==="node" ? props.nodeId : undefined) : await api<WorkbenchCanvas>(`/canvases/${payload.id}`,"PUT",payload,{root});if(disposed||root!==base.value||value.value!==current)return;if(draftSnapshot()===submitted){value.value=saved;dirty.value=false;forgetDraft(projectId,payload.id);}else{value.value.revision=saved.revision;dirty.value=true;}conflict.value=false;}catch(cause){if(root===base.value&&value.value===current&&cause instanceof RequestError&&cause.status===409){conflict.value=true;rememberDraft();}throw cause;}})();saveFlight=operation;try{await operation;}finally{if(saveFlight===operation)saveFlight=undefined;}}
+async function save() {
+  if (saveFlight) return saveFlight;
+  if (!value.value) return;
+  const current = value.value, root = base.value, projectId = props.projectId;
+  const nodeId = props.mode === "node" ? props.nodeId : undefined;
+  const payload = draftPayload(), submitted = draftSnapshot();
+  const operation = (async () => {
+    try {
+      const saved = props.commit ? await props.commit(payload, nodeId, projectId)
+        : await api<WorkbenchCanvas>(`/canvases/${payload.id}`, "PUT", payload, { root });
+      if ((disposed && !nodeId) || root !== base.value || value.value !== current) return;
+      if (draftSnapshot() === submitted) {
+        value.value = saved;
+        dirty.value = false;
+        forgetDraft(projectId, payload.id);
+      } else {
+        value.value.revision = saved.revision;
+      }
+      conflict.value = false;
+    } catch (cause) {
+      if (root === base.value && value.value === current && cause instanceof RequestError && cause.status === 409) {
+        conflict.value = true;
+        rememberDraft();
+      }
+      throw cause;
+    }
+  })();
+  saveFlight = operation;
+  try { await operation; }
+  finally { if (saveFlight === operation) saveFlight = undefined; }
+}
+let nodeSaveTimer: ReturnType<typeof setTimeout> | undefined;
+async function flushNodeEdits() {
+  clearTimeout(nodeSaveTimer);
+  while (dirty.value && value.value) await save();
+}
+defineExpose({ flushNodeEdits });
+async function autoSaveNode() {
+  error.value = "";
+  try { await flushNodeEdits(); }
+  catch (cause) {
+    rememberDraft();
+    error.value = cause instanceof Error ? cause.message : String(cause);
+    if (disposed) props.notifyNodeSaveFailure?.(`节点修改未保存，草稿已保留。${error.value}`);
+  }
+}
+watch([dirty, editor, () => value.value?.mediaLinks], () => {
+  clearTimeout(nodeSaveTimer);
+  if (props.mode !== "node" || !dirty.value) return;
+  nodeSaveTimer = setTimeout(autoSaveNode, 350);
+});
 async function saveBeforeRun(){
   if (!value.value || !activeNode.value) throw new Error("节点尚未打开。");
-  if (dirty.value) await save();
-  if (dirty.value || !value.value) throw new Error("请先保存当前节点的修改。");
+  await flushNodeEdits();
   return props.prepareRun ? await props.prepareRun() : value.value.revision;
 }
 async function storeResult(result:TextPreview){
@@ -407,7 +477,12 @@ watch(() => props.listHidden, hidden => {
       rows.value.length <= 50 && !trimmed.value && Date.now() - lastListReadAt > 15_000) void list();
 });
 onMounted(()=>{void (props.mode === "list" ? initialize() : action(initialize));window.addEventListener("beforeunload",protect);});
-onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++actionId;openController?.abort();listController?.abort();window.removeEventListener("beforeunload",protect);});
+onBeforeUnmount(()=>{
+  clearTimeout(nodeSaveTimer);
+  rememberDraft();
+  disposed=true;++openId;++listId;++initId;++actionId;openController?.abort();listController?.abort();window.removeEventListener("beforeunload",protect);
+  if (props.mode === "node" && dirty.value) void autoSaveNode();
+});
 </script>
 <template>
   <section class="workbench" :class="{'workbench-inline':mode==='node','workbench-catalog':mode==='list'}">
@@ -424,7 +499,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
       <v-btn v-if="mode === 'list'" :disabled="busy" variant="tonal" color="secondary" prepend-icon="mdi-plus" @click="action(create)">新建画布</v-btn>
       <v-btn v-if="mode !== 'list'" :disabled="busy" variant="text" @click="action(backToProjects)">关闭</v-btn>
     </header>
-    <v-alert v-if="error&&!conflict" type="error" variant="tonal">{{error}}</v-alert>
+    <v-alert v-if="error&&!conflict" type="error" variant="tonal">{{error}}<v-btn v-if="mode === 'node' && dirty" variant="text" @click="autoSaveNode">重试保存</v-btn></v-alert>
     <v-alert v-if="conflict" type="warning" variant="tonal">服务器版本已更新，本地编辑已保留。<div class="notice-actions"><v-btn @click="action(exportDraft)">导出本地草稿</v-btn><v-btn variant="text" @click="action(reloadServer)">放弃本地编辑，重载服务器版本</v-btn></div></v-alert>
     <div v-if="recovery && mode !== 'node'" class="draft-notice" role="status">
       <div class="draft-notice-head">
@@ -595,7 +670,6 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
 
           </footer>
           </section>
-          <button v-if="dirty" type="button" class="save-changes" :disabled="busy" @click="action(save)">保存修改</button>
         </aside>
       </div><div v-if="mode === 'settings' && activeEdge" class="edge-inspector"><strong>{{nodeIndex.get(activeEdge.from)?.title}} → {{nodeIndex.get(activeEdge.to)?.title}}</strong><label>触发条件<select v-model="activeEdge.condition" @change="if(activeEdge.condition!=='completed')delete activeEdge.allowSkip;dirty=true"><option value="success">前置成功后</option><option value="completed">前置结束后</option></select></label><label v-if="activeEdge.condition==='completed'&&nodeIndex.get(activeEdge.from)?.optional"><input v-model="activeEdge.allowSkip" type="checkbox" @change="dirty=true"/>允许前置跳过</label><button class="text-danger" @click="removeEdge(activeEdge.id)">移除连接</button></div>
       <section v-if="mode === 'run'" aria-label="画布运行">
@@ -696,7 +770,7 @@ onBeforeUnmount(()=>{rememberDraft();disposed=true;++openId;++listId;++initId;++
 .node-panel .node-fields input, .node-panel .node-fields textarea, .node-panel .node-fields select { padding:7px 9px; font-size:12.5px; }
 
 .workbench .node-panel textarea.creative-prompt,.workbench .node-panel textarea.node-panel-argv {width:100%;background:transparent;border:0;border-radius:0;padding:6px 0;resize:none;field-sizing:content;min-height:50px;max-height:28vh;color:var(--rr-text)}
-.node-settings{font-size:12px;color:var(--rr-muted);padding:0 12px}.workbench .editor-layout .node-settings{margin:4px 0}.save-changes{align-self:flex-end;margin:4px 12px;color:var(--rr-accent)}
+.node-settings{font-size:12px;color:var(--rr-muted);padding:0 12px}.workbench .editor-layout .node-settings{margin:4px 0}
 .workbench-inline {
   --wb-text: var(--rr-text);
   --wb-muted: var(--rr-muted);

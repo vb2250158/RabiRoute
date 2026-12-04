@@ -16,7 +16,7 @@ import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
 import {triggerWorkbench} from "./workbenchTriggers.mjs";
 import {resolveWorkbenchBinding, expandRootReferences, resolveNodeParameters} from "./workbenchBindings.mjs";
-import {createWorkbenchCliCatalog, readCliEvent} from "./workbenchCli.mjs";
+import {cliImageModelId, createWorkbenchCliCatalog, readCliEvent} from "./workbenchCli.mjs";
 
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const terminalRuns = new Set(Object.entries(definition.runStates).filter(([,row])=>row.terminal).map(([state])=>state));
@@ -96,7 +96,61 @@ export class WorkbenchRuns {
       },
     });
   }
-  listCli(refresh = false) { return this.cli.list(refresh); }
+  async listCli(refresh = false, sharing) {
+    const catalog = await this.cli.list(refresh);
+    if (!sharing) return catalog;
+    return { ...catalog, providers: catalog.providers.flatMap(provider => {
+      const models = provider.models.filter(model => sharing("llm", cliImageModelId(provider.id, model.id)));
+      const imageModels = (provider.imageModels ?? []).filter(model => sharing("image", cliImageModelId(provider.id, model.id)));
+      return models.length || imageModels.length ? [{ ...provider, models, imageModels }] : [];
+    }) };
+  }
+  async generateCliText({ provider, model, input }, access, signal = AbortSignal.timeout(125_000)) {
+    if (!this.runtime.modelSharingAvailable) throw new VideoError("请更新 RabiRoute 以使用独立 CLI 文字推理。", 503);
+    if (!access.modelServicesAllowed || access.modelSharing?.("llm", cliImageModelId(provider, model)) === false)
+      throw new VideoError("此电脑未提供所选 CLI 文字模型。", 403);
+    if (this.closing || this.runtime.readOnly) throw new VideoError("模型服务不可用或只读。", 423);
+    if (!input.trim()) throw new VideoError("请输入需要模型处理的文字。", 400);
+    signal.throwIfAborted();
+    access.beforeMutation();
+    await fs.mkdir(this.root, { recursive: true });
+    const cwd = await fs.mkdtemp(path.join(this.root, ".cli-inference-"));
+    try {
+      await this.runtime.validateWorkbenchRuntimeRoot?.(cwd);
+      const { executable, argv, env, textOnly } = await this.cli.resolve({ provider, model }, cwd, undefined, { textOnly: true, isolated: true });
+      if (!textOnly) throw new VideoError("所选 CLI 不支持独立文字推理。", 409);
+      let pending = "", text = "", completed = false;
+      const consume = line => {
+        const event = readCliEvent(provider, line);
+        if (typeof event?.text === "string") text = event.text;
+        if (typeof event?.completed === "boolean") completed = event.completed;
+      };
+      const output = (stream, chunk) => {
+        if (stream !== "stdout") return;
+        const lines = (pending + chunk).split("\n");
+        pending = lines.pop();
+        if (pending.length > 1024 * 1024) throw new Error("CLI 输出行过长。");
+        for (const line of lines) consume(line);
+      };
+      signal.throwIfAborted();
+      access.beforeMutation();
+      if (access.modelSharing?.("llm", cliImageModelId(provider, model)) === false)
+        throw new VideoError("此电脑未提供所选 CLI 文字模型。", 403);
+      const handle = this.runtime.launchWorkbenchProcess({ attemptId: randomUUID(), executable, argv, cwd, env, timeoutMs: 120_000, stdin: input }, output);
+      const cancel = () => void handle.cancel().catch(() => {});
+      signal.addEventListener("abort", cancel, { once: true });
+      if (signal.aborted) cancel();
+      try {
+        const receipt = await handle.settled;
+        signal.throwIfAborted();
+        if (pending) consume(pending);
+        if (receipt.timedOut) throw new VideoError("CLI 文字推理超时。", 504);
+        if (receipt.inputError || receipt.outputError || !completed || !text.trim() || text.length > 24_000)
+          throw new VideoError("CLI 未返回完整的文字结果。", 502);
+        return { text };
+      } finally { signal.removeEventListener("abort", cancel); }
+    } finally { await fs.rmdir(cwd).catch(error => { if (error.code !== "ENOENT") this.runtime.auditWorkbench?.("workbench_run_evidence_cleanup_failed", path.basename(cwd), "failed"); }); }
+  }
   /** A new state is written only once the published definition declares it; readers accept both. */
   approvalState() { return Object.hasOwn(this.projects.definition?.nodeStates ?? {}, "waiting_approval") ? "waiting_approval" : "waiting_human"; }
   resolveCli(node, binding) {
@@ -254,6 +308,19 @@ export class WorkbenchRuns {
         selected.has(node.id) && node.enabled !== false && node.kind === "generate" && isCliImageModel(node.config.command?.model));
       if (requiresCliImage && !access?.cliImageAllowed) throw new VideoError("当前请求没有调用本机 CLI 生图的权限。", 403);
       const agents = snapshot.graph.nodes.filter(node => selected.has(node.id) && node.enabled !== false && node.kind === "agent");
+      if (access?.modelSharing) {
+        for (const node of selectedNodes.filter(node => node.enabled !== false)) {
+          const { cli, command, apiModelId, textOutput } = node.config;
+          if (node.kind === "agent" && cli && textOutput && (!cli.model || !access.modelSharing("llm", cliImageModelId(cli.provider, cli.model))))
+            throw new VideoError("此电脑未提供所选 CLI 文字模型。", 403);
+          if (node.kind === "agent" && apiModelId && !access.modelSharing("llm", `api:${apiModelId}`))
+            throw new VideoError("此电脑未提供所选 API 文字模型。", 403);
+          if (node.kind === "generate" && isCliImageModel(command?.model) && !node.config.deviceId && !access.modelSharing("image", command.model))
+            throw new VideoError("此电脑未提供所选 CLI 生图模型。", 403);
+          if (node.kind === "generate" && isHostedVideo(command?.model) && !node.config.deviceId && !access.modelSharing("video", command.model))
+            throw new VideoError("此电脑未提供所选 API 视频模型。", 403);
+        }
+      }
       for (const node of agents) {
         delete node.config.manualContent;
         if (!body.nodeId && node.config.textOutput && typeof node.config.text === "string" && !node.config.textPrompt?.trim() && !node.config.cli && !node.config.apiModelId && !node.config.agentBindingKey && !node.config.target)
@@ -800,6 +867,7 @@ export class WorkbenchRuns {
         : await this.modelServices.generate(request, controller.signal);
       return { completed: true, provider: "model-service", modelServiceId: id, outputText };
     } catch (error) {
+      if (error?.message === 'MODEL_SERVICE_WORKBUDDY_SIGNIN_REQUIRED') throw new Error('WorkBuddy 本机生成服务要求登录。请在 WorkBuddy 完成登录后重试。');
       const code = /^(?:MODEL_SERVICE|ASSISTANT_MODEL)_[A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : "MODEL_SERVICE_LLM_REQUEST_FAILED";
       throw new Error(`模型请求失败（${code}）。`);
     } finally {

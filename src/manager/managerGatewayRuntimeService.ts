@@ -1,5 +1,14 @@
 export type GatewayRuntimeReconcileAction = "none" | "start" | "stop" | "restart";
 
+const automaticRecoveryDelaysMs = [1_000, 5_000, 15_000] as const;
+const stableGatewayUptimeMs = 60_000;
+
+type GatewayRecovery<TRuntime> = {
+  runtime: TRuntime;
+  attempts: number;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
 export type ManagerGatewayRuntimeRecord<TDefinition extends { id: string }> = {
   definition: TDefinition;
   needsRestart: boolean;
@@ -27,12 +36,17 @@ export type ManagerGatewayRuntimeServiceCallbacks<
   stopRuntime(runtime: TRuntime): void;
   restartRuntime?(runtime: TRuntime): void;
   onRuntimeError?(runtime: TRuntime, error: unknown, action: "reconcile" | "start" | "stop" | "restart"): void;
+  canRecover?(runtime: TRuntime): boolean;
+  onRecoverySettled?(runtime: TRuntime, failures: readonly unknown[]): void;
 };
 
 export class ManagerGatewayRuntimeService<
   TDefinition extends { id: string },
   TRuntime extends ManagerGatewayRuntimeRecord<TDefinition>
 > {
+  private readonly recoveries = new Map<string, GatewayRecovery<TRuntime>>();
+  private recoveryClosed = false;
+
   constructor(
     private readonly store: ManagerGatewayRuntimeStore<TRuntime>,
     private readonly callbacks: ManagerGatewayRuntimeServiceCallbacks<TDefinition, TRuntime>
@@ -56,17 +70,18 @@ export class ManagerGatewayRuntimeService<
         continue;
       }
 
-      if (
-        this.callbacks.definitionFingerprint(existing.definition)
-        !== this.callbacks.definitionFingerprint(definition)
-      ) {
-        existing.needsRestart = true;
-      }
+      const definitionChanged = this.callbacks.definitionFingerprint(existing.definition)
+        !== this.callbacks.definitionFingerprint(definition);
       existing.definition = definition;
+      if (definitionChanged) {
+        existing.needsRestart = true;
+        this.clearRecovery(id);
+      }
     }
 
     for (const id of [...this.store.keys()]) {
       if (seen.has(id)) continue;
+      this.clearRecovery(id);
       const runtime = this.store.get(id);
       if (runtime) {
         runtime.needsRestart = false;
@@ -85,7 +100,7 @@ export class ManagerGatewayRuntimeService<
       try {
         const id = runtime.definition.id;
         const requested = this.callbacks.reconcileAction(runtime);
-        if (requested === "none") continue;
+        if (requested === "none" || (requested === "start" && this.recoveries.has(id))) continue;
         action = requested;
         switch (requested) {
           case "start":
@@ -107,6 +122,11 @@ export class ManagerGatewayRuntimeService<
 
   start(id: string): boolean {
     const runtime = this.requireRuntime(id);
+    this.clearRecovery(id);
+    return this.startCurrent(runtime);
+  }
+
+  private startCurrent(runtime: TRuntime): boolean {
     if (this.callbacks.isRunning(runtime)) return false;
 
     this.callbacks.startRuntime(runtime);
@@ -128,6 +148,7 @@ export class ManagerGatewayRuntimeService<
 
   stop(id: string): boolean {
     const runtime = this.requireRuntime(id);
+    this.clearRecovery(id);
     runtime.needsRestart = false;
     if (!this.callbacks.isRunning(runtime)) return false;
 
@@ -137,6 +158,7 @@ export class ManagerGatewayRuntimeService<
 
   restart(id: string): boolean {
     const runtime = this.requireRuntime(id);
+    this.clearRecovery(id);
     if (this.callbacks.restartRuntime) {
       this.callbacks.restartRuntime(runtime);
       return true;
@@ -151,6 +173,7 @@ export class ManagerGatewayRuntimeService<
 
   stopAll(): void {
     const failures: unknown[] = [];
+    for (const id of this.recoveries.keys()) this.clearRecovery(id);
     for (const runtime of [...this.store.values()]) {
       try {
         runtime.needsRestart = false;
@@ -162,6 +185,56 @@ export class ManagerGatewayRuntimeService<
       }
     }
     if (failures.length) throw new AggregateError(failures, "Some Gateway runtimes could not be stopped.");
+  }
+
+  recoveryPending(id: string): boolean {
+    return this.recoveries.get(id)?.timer !== undefined;
+  }
+
+  /** Called only after the owning child unexpectedly exits; its owner publishes the resulting status. */
+  recoverAfterExit(runtime: TRuntime, readyUptimeMs: number): void {
+    const id = runtime.definition.id;
+    const previous = this.recoveries.get(id);
+    if (previous?.timer) return;
+    try { if (!this.canRecover(runtime)) return; }
+    catch (error) {
+      this.callbacks.onRecoverySettled?.(runtime, this.reportRuntimeError(runtime, error, "reconcile"));
+      return;
+    }
+    const attempts = previous?.runtime === runtime && readyUptimeMs < stableGatewayUptimeMs ? previous.attempts : 0;
+    const delay = automaticRecoveryDelaysMs[attempts];
+    if (delay === undefined) return;
+    const recovery: GatewayRecovery<TRuntime> = { runtime, attempts: attempts + 1 };
+    recovery.timer = setTimeout(() => {
+      if (this.recoveries.get(id) !== recovery) return;
+      recovery.timer = undefined;
+      let failures: readonly unknown[] = [];
+      try {
+        if (this.canRecover(runtime)) this.startCurrent(runtime);
+        else this.recoveries.delete(id);
+      } catch (error) { failures = this.reportRuntimeError(runtime, error, "start"); }
+      this.callbacks.onRecoverySettled?.(runtime, failures);
+    }, delay);
+    recovery.timer.unref();
+    this.recoveries.set(id, recovery);
+  }
+
+  closeRecovery(): void {
+    this.recoveryClosed = true;
+    for (const id of this.recoveries.keys()) this.clearRecovery(id);
+  }
+
+  private canRecover(runtime: TRuntime): boolean {
+    return !this.recoveryClosed && this.store.get(runtime.definition.id) === runtime
+      && !this.callbacks.isRunning(runtime) && this.callbacks.canRecover?.(runtime) === true;
+  }
+
+  private clearRecovery(id: string): void {
+    const recovery = this.recoveries.get(id);
+    this.recoveries.delete(id);
+    if (!recovery?.timer) return;
+    clearTimeout(recovery.timer);
+    this.callbacks.onRecoverySettled?.(recovery.runtime, []);
   }
 
   private requireRuntime(id: string): TRuntime {

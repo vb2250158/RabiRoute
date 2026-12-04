@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
 import {
-  rabiLinkModelCategoryEnabled, rabiLinkModelOverrideKey, rabiLinkModelPreference,
-  type RabiLinkModelCategoryScope, type RabiLinkModelOverrides, type RabiLinkModelScope, type RabiLinkModelService
+  rabiLinkModelCategoryEnabled, rabiLinkModelOverrideKey, rabiLinkModelPreference, rabiLinkModelServiceForCategory,
+  type RabiLinkModelCategoryScope, type RabiLinkModelOverrides, type RabiLinkModelScope
 } from "@shared/rabiLinkModelServices";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { modelLibraryCategories, type ModelLibraryCategory } from "../../../../../ribiwebgui/src/components/modelLibraryCategories";
 import { readApiModelCatalog, isApiModelProvider } from "../../../../../ribiwebgui/src/components/apiModelCatalog";
 import { localCliImageOptions, readLocalCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { antigravityCliProviderId, readAntigravityCliProvider } from "../../../../../ribiwebgui/src/antigravityCliModelService";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { speechModelManagementClient } from "../../../io.rabiroute.manager.speech/web/speech/speechModelManagementClient";
 import { createMediaServiceClient } from "../../../io.rabiroute.manager.video/web/pages/mediaServiceClient";
@@ -24,13 +25,13 @@ const categoryEnabled = computed({
 });
 const selectedCategory = computed(() => modelLibraryCategories.find(item => item.value === category.value)!);
 const search = ref("");
-type Row = { id: string; name: string; kind: ModelLibraryCategory; service?: RabiLinkModelService; installed?: boolean; detail?: string };
+type Row = { id: string; name: string; kind: ModelLibraryCategory; installed?: boolean; detail?: string };
 const sources = {
   speech: async (): Promise<Row[]> => {
     const snapshot = await speechModelManagementClient.snapshot();
     return snapshot.models.map(model => ({
       id: model.alias, name: model.name, kind: model.capability, installed: model.downloaded,
-      service: model.capability === "speaker" ? "asr" : model.capability, detail: model.family
+      detail: model.family
     }));
   },
   media: async (): Promise<Row[]> => {
@@ -41,23 +42,29 @@ const sources = {
     ]);
     const catalog = new Map(status.models.map(model => [model.id, model.mode]));
     return management.models.flatMap(model => catalog.has(model.id)
-      ? [{ id: model.id, name: model.label, kind: catalog.get(model.id) === "image" ? "image" : "video", service: "workbench", installed: model.installed }]
+      ? [{ id: model.id, name: model.label, kind: catalog.get(model.id) === "image" ? "image" : "video", installed: model.installed }]
       : []);
   },
   api: async (): Promise<Row[]> => (await readApiModelCatalog()).services.flatMap(model =>
     model.id && isApiModelProvider(model.provider, model.credentialMode) && modelLibraryCategories.some(item => item.value === model.kind)
-      ? [{ id: `api:${model.id}`, name: model.name, kind: model.kind as ModelLibraryCategory, detail: model.model }]
+      ? [{ id: `api:${model.id}`, name: model.name, kind: model.kind as ModelLibraryCategory, detail: model.model, installed: model.configured }]
       : []),
   cli: async (): Promise<Row[]> => {
     const providers = await readLocalCliProviders();
     return [
-      ...providers.flatMap(provider => provider.models.map(model => ({
+      ...providers.filter(provider => provider.id !== antigravityCliProviderId).flatMap(provider => provider.models.map(model => ({
         id: `cli:${provider.id}:${model.id}`, name: model.label, kind: "llm" as const, detail: provider.label
       }))),
       ...localCliImageOptions(providers).map(model => ({
         id: model.id, name: model.label, kind: "image" as const, detail: model.provider
       }))
     ];
+  },
+  antigravity: async (): Promise<Row[]> => {
+    const provider = await readAntigravityCliProvider();
+    return provider?.models.map(model => ({
+      id: `cli:${provider.id}:${model.id}`, name: model.label, kind: "llm", detail: provider.label
+    })) ?? [];
   }
 };
 type Source = keyof typeof sources;
@@ -65,7 +72,7 @@ const rows = ref<Partial<Record<Source, Row[]>>>({});
 const errors = ref<Partial<Record<Source, string>>>({});
 const pending = ref<Partial<Record<Source, boolean>>>({});
 const currentSources = computed<Source[]>(() => {
-  if (category.value === "llm") return ["cli", "api"];
+  if (category.value === "llm") return ["cli", "antigravity", "api"];
   if (category.value === "image") return ["media", "cli", "api"];
   if (category.value === "video") return ["media", "api"];
   if (category.value === "search") return ["api"];
@@ -80,7 +87,7 @@ const loading = computed(() => currentSources.value.some(source => pending.value
 const currentErrors = computed(() => currentSources.value.flatMap(source => errors.value[source] ? [errors.value[source]] : []));
 const keyFor = (row: Row) => rabiLinkModelOverrideKey(row.kind, row.id);
 function preference(row: Row) {
-  return row.service && rabiLinkModelPreference({ modelScope: props.scope, modelOverrides: overrides.value }, row.service, keyFor(row));
+  return rabiLinkModelPreference({ modelScope: props.scope, modelOverrides: overrides.value }, rabiLinkModelServiceForCategory(row.kind), keyFor(row));
 }
 async function load() {
   await Promise.all(currentSources.value.map(async source => {
@@ -129,13 +136,13 @@ onMounted(load);
         <v-list-item>
           <v-list-item-title>{{ row.name }}</v-list-item-title>
           <v-list-item-subtitle>{{ row.id.startsWith('api:') ? row.detail : row.id }}</v-list-item-subtitle>
-          <p v-if="row.service && row.installed === false" class="section-note">{{ label("尚未安装", "Not installed") }}</p>
+          <p v-if="row.installed === false" class="section-note">{{ row.id.startsWith('api:')
+            ? label("尚未配置", "Not configured") : label("尚未安装", "Not installed") }}</p>
           <template #append>
-            <v-switch v-if="row.service" :model-value="preference(row)" :aria-label="`${label('提供', 'Share')} ${row.name}`"
+            <v-switch :model-value="preference(row)" :aria-label="`${label('提供', 'Share')} ${row.name}`"
               :disabled="!categoryEnabled"
               :color="categoryEnabled ? 'success' : undefined" density="compact" inset hide-details
               @update:model-value="value => overrides = { ...overrides, [keyFor(row)]: value === true }" />
-            <span v-else class="section-note text-right">{{ label("仅本机使用", "Local use only") }}</span>
           </template>
         </v-list-item>
       </template>

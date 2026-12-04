@@ -184,11 +184,11 @@ export function workbenchAgentEntry(entries: readonly WorkbenchAgentEntry[], key
 
 type ChatService = { id: string; kind: string; provider: string; model: string; name: string; configured?: boolean };
 export async function readWorkbenchChatModels(signal: AbortSignal): Promise<WorkbenchAgentEntry[]> {
-  const response = await fetch("/api/model-services/api-models", { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) });
+  const response = await fetch("/api/model-services/api-models", { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
   const body = await response.json();
   if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) throw Error("无法读取已登记的 API 模型。");
   return (body.data.services as ChatService[])
-    .filter(row => row.kind === "llm" && row.configured && ["compatible", "workbuddy-cn"].includes(row.provider))
+    .filter(row => row.kind === "llm" && row.configured && ["compatible", "workbuddy-cn", "chatgpt-plan", "codex-subscription", "workbuddy-http"].includes(row.provider))
     .map(row => ({ key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label: row.name, detail: row.model }));
 }
 

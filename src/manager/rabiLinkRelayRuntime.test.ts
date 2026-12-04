@@ -436,7 +436,7 @@ test("global Relay runtime registers the PC and proxies remote WebGUI requests",
     deviceKind: "pc",
     deviceName: "Test PC",
     waitMs: "0",
-    capabilities: "wearable-observation-policy-v1,webgui,video-direct,peer-rpc-v1,peer-tunnel-v1,rabilink-application-access-v1,persona-reference-v1,rabi-pc-version-0.3.19",
+    capabilities: "wearable-observation-policy-v1,webgui,video-direct,peer-rpc-v1,peer-tunnel-v1,rabilink-application-access-v1,peer-reverse-lan-v1,persona-reference-v1,rabi-pc-version-0.3.19",
     peerUrls: JSON.stringify(["http://192.168.1.10:24001"])
   });
   assert.equal(eventCapabilities, claimedIdentity.capabilities);
@@ -887,7 +887,7 @@ for (const { asrEnabled, cold } of [{ asrEnabled: true, cold: false }, { asrEnab
     () => relayState.finishedBody !== undefined,
     () => ({ declaredCapabilities, localMethod: localState.method, relayReceiptReceived: relayState.finishedBody !== undefined })
   );
-  assert.equal(declaredCapabilities, "wearable-observation-policy-v1,webgui,video-direct,peer-rpc-v1,peer-tunnel-v1,rabilink-application-access-v1,persona-reference-v1,speech" + (asrEnabled && !cold ? ",asr" : ""));
+  assert.equal(declaredCapabilities, "wearable-observation-policy-v1,webgui,video-direct,peer-rpc-v1,peer-tunnel-v1,rabilink-application-access-v1,peer-reverse-lan-v1,persona-reference-v1,speech" + (asrEnabled && !cold ? ",asr" : ""));
   assert.deepEqual(preparations, asrEnabled ? ["POST /v1/audio/transcriptions?language=zh"] : []);
   if (!asrEnabled) {
     assert.equal(localState.method, undefined);

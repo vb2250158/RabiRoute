@@ -5,8 +5,12 @@ import {localModelSettingsRequestAllowed} from '@rabiroute/host-api/manager/spee
 const object={type:'object'},response={mediaType:'application/json',schema:{type:'object',additionalProperties:true}};
 const mobileSessionId={type:'string',minLength:1,maxLength:128};
 const mobileTranscribeLimit=2_100_000;
+const modelId={type:'string',minLength:1,maxLength:64,pattern:'^[A-Za-z0-9_-]+$'};
+const modelKinds=['llm','tts','asr','speaker','image','video','search'];
+const modelDiscovery={category:{id:'model-services',title:'模型服务'},provider:'voice-assistant'};
+const modelHeaders={'cache-control':'no-store'};
 
-async function readMobileAudio(body, signal) {
+async function readBoundedAudio(body, signal) {
   signal?.throwIfAborted();
   if (body instanceof Uint8Array) return body.byteLength <= mobileTranscribeLimit ? body : null;
   const chunks = [];
@@ -27,7 +31,29 @@ async function readMobileAudio(body, signal) {
   }
 }
 
-export function createVoiceAssistantOperations(owner,run,identity){
+function modelReplyError(error, fallback) {
+  const message=/^(?:MODEL_SERVICE|ASSISTANT|SPEECH|WEB_SEARCH|ASR_SAMPLE)_[A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : fallback;
+  const status=['MODEL_SERVICE_ACCESS_DENIED','MODEL_SERVICE_SHARING_DISABLED'].includes(message) ? 403
+    : message==='MODEL_SERVICE_SHARING_UNAVAILABLE' ? 503 : message==='MODEL_SERVICE_ASR_AUDIO_TOO_LARGE' ? 413 : 409;
+  return {status,headers:modelHeaders,body:{code:-1,message}};
+}
+
+export function createVoiceAssistantOperations(owner,run,identity,modelSharingForRequest){
+  function accessPolicy(input, requiresSharingPort) {
+    input.signal?.throwIfAborted();
+    if (!localModelSettingsRequestAllowed(input.request)) throw Error('MODEL_SERVICE_ACCESS_DENIED');
+    if (requiresSharingPort && !modelSharingForRequest) throw Error('MODEL_SERVICE_SHARING_UNAVAILABLE');
+    return modelSharingForRequest?.(input.request) ?? (()=>true);
+  }
+  function authorizeModel(input, kind, model, requiresSharingPort=true) {
+    const allowed=accessPolicy(input, requiresSharingPort);
+    const authorize=()=>{
+      input.signal?.throwIfAborted();
+      if (!allowed(kind, model)) throw Error('MODEL_SERVICE_SHARING_DISABLED');
+    };
+    authorize();
+    return authorize;
+  }
   const operations=[['state','GET'],['messages','GET'],['command','POST'],['scan','GET']].map(([action,method])=>({
     discovery:{title:'语音助手 · '+action,category:{id:'voice-assistant',title:'语音助手'},provider:'voice-assistant'},
     contract:{operationId:'manager.voice-assistant.'+action,contractVersion:'1.0.0',method,pathTemplate:'/api/voice-assistant/'+action,exposure:'public',transport:'http',description:'Access the plugin-owned shared assistant session; stopping it never exits Rabi PC.',
@@ -91,6 +117,63 @@ export function createVoiceAssistantOperations(owner,run,identity){
         const message=error?.message==='MODEL_SERVICE_NOT_FOUND'?error.message:'MODEL_SERVICE_OPERATION_FAILED';
         return {status:409,headers,body:{code:-1,message}};
       }
+    }
+  });
+  operations.push({
+    discovery:{...modelDiscovery,title:'列出此电脑共享的 API 模型'},
+    contract:{operationId:'manager.model-services.shared.read',contractVersion:'1.0.0',method:'GET',pathTemplate:'/api/model-services/shared',exposure:'public',transport:'http',
+      description:'List model connections permitted by this Manager sharing settings. Connection endpoints and credentials do not leave the source computer.',
+      request:{path:object,query:{...object,required:['kind'],properties:{kind:{enum:modelKinds}},additionalProperties:false},headers:object,body:{kind:'none'}},
+      responses:{200:response,403:response,409:response,503:response},
+      effects:{mode:'read',description:'Read the shared model list and invocation support without spending inference quota.'},
+      recovery:{strategy:'repeatable-read',description:'Read again when the selected model category or computer changes.'},
+      validators:[{id:'model-sharing-connection',description:'Use the original authenticated connection and the source computer sharing settings.'}]},
+    async handler(input) {
+      try {
+        const data=await run(()=>owner.sharedModelServices(input.query.kind,accessPolicy(input,true)));
+        return {status:200,headers:modelHeaders,body:{code:0,data}};
+      } catch(error) { return modelReplyError(error,'MODEL_SERVICE_OPERATION_FAILED'); }
+    }
+  });
+  const noQuery={...object,additionalProperties:false};
+  const modelJson=(field,maxLength)=>({kind:'json',maxBytes:262144,schema:{...object,required:['id',field],properties:{id:modelId,[field]:{type:'string',minLength:1,maxLength}},additionalProperties:false}});
+  const sharedInvocations=[
+    {action:'generate-text',kind:'llm',title:'通过共享模型生成文字',description:'Generate text with a saved language model. Accepts only model id and plain text.',deadlineMs:155000,
+      query:noQuery,body:modelJson('input',48000),id:input=>input.body.id,
+      async execute(input,authorize) {
+        const {id,input:text}=input.body;
+        const revision=await owner.chatModelServiceRevision(id);
+        authorize();
+        return {text:await owner.generateModelServiceText({id,revision,input:text},input.signal,authorize)};
+      }},
+    {action:'search',kind:'search',title:'通过共享搜索服务联网搜索',description:'Run one web query with the saved search service. Accepts only model id and search terms.',deadlineMs:65000,
+      query:noQuery,body:modelJson('query',2000),id:input=>input.body.id,
+      execute:(input,authorize)=>owner.searchModelService(input.body,input.signal,authorize)},
+    {action:'transcribe',kind:'asr',title:'通过共享模型识别语音',description:'Transcribe one WAV using the selected saved speech recognition service.',deadlineMs:71000,
+      query:{...noQuery,required:['id'],properties:{id:modelId}},body:{kind:'binary',mediaType:'audio/wav',maxBytes:mobileTranscribeLimit},id:input=>input.query.id,
+      async execute(input,authorize) {
+        const audio=await readBoundedAudio(input.body,input.signal);
+        if (audio===null) throw Error('MODEL_SERVICE_ASR_AUDIO_TOO_LARGE');
+        authorize();
+        return owner.transcribeModelService({id:input.query.id,audio},input.signal,authorize);
+      }},
+  ];
+  for (const model of sharedInvocations) operations.push({
+    discovery:{...modelDiscovery,title:model.title},
+    contract:{operationId:'manager.model-services.'+model.action,contractVersion:'1.0.0',method:'POST',pathTemplate:'/api/model-services/'+model.action,exposure:'public',transport:'http',description:model.description,
+      request:{path:object,query:model.query,headers:object,deadlineMs:model.deadlineMs,body:model.body},responses:{200:response,403:response,409:response,413:response,503:response},
+      effects:{mode:'model-service-inference',description:'Invoke only the saved connection through the source computer, using its configured model and quota.'},
+      recovery:{strategy:'no-automatic-replay',description:'Do not repeat inference whose provider result is unknown.'},
+      validators:[{id:'model-sharing-connection',description:'Verify the original connection, current saved model, and source computer sharing settings.'}]},
+    async handler(input) {
+      try {
+        return await run(async()=>{
+          const authorize=authorizeModel(input,model.kind,'api:'+model.id(input));
+          const data=await model.execute(input,authorize);
+          authorize();
+          return {status:200,headers:modelHeaders,body:{code:0,data}};
+        });
+      } catch(error) { return modelReplyError(error,'MODEL_SERVICE_OPERATION_FAILED'); }
     }
   });
   operations.push({
@@ -173,7 +256,7 @@ export function createVoiceAssistantOperations(owner,run,identity){
     async handler(input){
       try {
         return await run(async()=>{
-          const audio=await readMobileAudio(input.body,input.signal);
+          const audio=await readBoundedAudio(input.body,input.signal);
           if(audio===null) return {status:413,body:{code:-1,message:'MOBILE_ASR_AUDIO_TOO_LARGE'}};
           const body=await owner.transcribeMobile({audio,...input.query,signal:input.signal});
           return {status:200,headers:{'cache-control':'no-store'},body};
@@ -187,7 +270,16 @@ export function createVoiceAssistantOperations(owner,run,identity){
   operations.push({
     discovery:{title:'非本地 IndexTTS2 语音合成',category:{id:'model-services',title:'模型服务'},provider:'voice-assistant'},
     contract:{operationId:'manager.model-services.autodl-speech',contractVersion:'1.0.0',method:'POST',pathTemplate:'/api/model-services/autodl-speech',transport:'http',exposure:'public',description:'Use the selected cloud IndexTTS2 workflow to synthesize WAV.',request:{path:object,query:object,headers:object,deadlineMs:125000,body:{kind:'json',maxBytes:131072,schema:{type:'object',required:['model','workflowId','requestId','parameters'],properties:{model:{type:'string',maxLength:68},workflowId:{enum:['indextts2-v1']},requestId:{type:'string',maxLength:36},resumeOnly:{type:'boolean'},parameters:object},additionalProperties:false}}},responses:{200:{mediaType:'audio/wav',binary:{minBytes:44,maxBytes:mobileTtsAudioLimit}},403:response,409:response},effects:{mode:'model-service-synthesis',description:'Submit explicitly provided text and public audio references to the selected paid service.'},recovery:{strategy:'original-request-id',description:'Reuse the same request and ID to query the original task without resubmitting.'},validators:[{id:'local-model-settings',description:'Requires trusted local access and a configured cloud model.'}]},
-    async handler(input){const headers={'cache-control':'no-store'};if(!localModelSettingsRequestAllowed(input.request))return{status:403,headers,body:{code:-1,message:'MODEL_SERVICE_ACCESS_DENIED'}};try{return await run(async()=>({status:200,headers:{...headers,'content-type':'audio/wav'},body:await owner.synthesizeAutodlSpeech(input.body,input.signal)}));}catch(e){return{status:409,headers,body:{code:-1,message:/^MODEL_SERVICE_[A-Z_]+$/.test(e?.message)?e.message:'MODEL_SERVICE_TTS_FAILED'}};}}
+    async handler(input){
+      try {
+        return await run(async()=>{
+          const authorize=authorizeModel(input,'tts',input.body.model,false);
+          const body=await owner.synthesizeAutodlSpeech(input.body,input.signal,authorize);
+          authorize();
+          return {status:200,headers:{...modelHeaders,'content-type':'audio/wav'},body};
+        });
+      } catch(error) { return modelReplyError(error,'MODEL_SERVICE_TTS_FAILED'); }
+    }
   });
   operations.push({
     discovery:{title:'使用模型服务生成语音',category:{id:'model-services',title:'模型服务'},provider:'voice-assistant'},
@@ -200,10 +292,14 @@ export function createVoiceAssistantOperations(owner,run,identity){
       recovery:{strategy:'no-automatic-replay',description:'Do not repeat a synthesis whose provider receipt is unknown.'},
       validators:[{id:'model-service-connection',description:'Local model service access and a current saved synthesis connection are required.'}]},
     async handler(input){
-      const headers={'cache-control':'no-store'};
-      if(!localModelSettingsRequestAllowed(input.request))return{status:403,headers,body:{code:-1,message:'MODEL_SERVICE_ACCESS_DENIED'}};
-      try{return await run(async()=>({status:200,headers:{...headers,'content-type':'audio/wav'},body:await owner.synthesizeModelService(input.body,input.signal)}));}
-      catch(error){const message=/^(?:ASSISTANT|MODEL_SERVICE|SPEECH)_[A-Z0-9_]+$/.test(error?.message)?error.message:'MODEL_SERVICE_TTS_FAILED';return{status:409,headers,body:{code:-1,message}};}
+      try {
+        return await run(async()=>{
+          const authorize=authorizeModel(input,'tts','api:'+input.body.id,false);
+          const body=await owner.synthesizeModelService(input.body,input.signal,authorize);
+          authorize();
+          return {status:200,headers:{...modelHeaders,'content-type':'audio/wav'},body};
+        });
+      } catch(error) { return modelReplyError(error,'MODEL_SERVICE_TTS_FAILED'); }
     },
   });
   operations.push({

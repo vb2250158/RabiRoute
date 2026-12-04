@@ -484,6 +484,8 @@ export class AgentCallHistory {
         && (control.controlAction === "screen.capture" || control.controlAction === "control.status")) return;
       const body = bodyValue(responseChunks, String(response.getHeader("content-type") ?? ""), responseBytes > limit);
       const redactWebInput = control?.webDesktop && control.controlAction === "input.execute";
+      const redactApk = control?.controlAction === "adb.install.chunk";
+      const redactAdbLogs = control?.controlAction === "adb.logs.read";
       let controller: ReturnType<NonNullable<typeof resolveController>>;
       try { if (control) controller = resolveController?.(); }
       catch { /* Controller attribution can expire while the request is settling. */ }
@@ -495,9 +497,12 @@ export class AgentCallHistory {
         status: cancelled ? "cancelled" : responseStatus(response.statusCode, body), statusCode: response.statusCode,
         durationMs: Math.max(0, Date.now() - Date.parse(startedAt)), responseBytes,
         request: { query: Object.fromEntries(url.searchParams), queryValues: Object.fromEntries([...new Set(url.searchParams.keys())].map(key => [key, url.searchParams.getAll(key)])), headers: { ...request.headers },
-          body: redactWebInput ? { captured: "redacted", reason: "interactive keyboard and pointer input" }
+          body: redactApk ? { captured: "redacted", reason: "APK bytes" }
+            : redactWebInput ? { captured: "redacted", reason: "interactive keyboard and pointer input" }
             : bodyValue(requestChunks, String(request.headers["content-type"] ?? ""), requestBytes > limit) },
-        response: { statusCode: response.statusCode, headers: response.getHeaders(), body }, truncated: limit > 0 && (requestBytes > limit || responseBytes > limit) });
+        response: { statusCode: response.statusCode, headers: response.getHeaders(),
+          body: redactAdbLogs ? { captured: "redacted", reason: "application logs" } : body },
+        truncated: limit > 0 && (requestBytes > limit || responseBytes > limit) });
       if (controller?.title && control?.agentType && control.sessionId) {
         const callId = identifier.test(supplied) ? supplied : requestId;
         const written = this.writes;

@@ -22,6 +22,13 @@ import RemoteTerminalDialog from "../../../../../ribiwebgui/src/components/Remot
 const { t } = useI18n();
 const props = defineProps<{ target: ComputerTarget; expanded: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents }>();
 const emit = defineEmits<{ toggle: [] }>();
+const detailsVisited = ref(false);
+const observationOpen = ref(false);
+const observationVisited = ref(false);
+function toggleObservation(event: Event) {
+  observationOpen.value = (event.currentTarget as HTMLDetailsElement).open;
+  if (observationOpen.value) observationVisited.value = true;
+}
 const remoteDesktopOpen = ref(false);
 const remoteDesktopRevision = ref(0);
 const remoteDesktopClosing = ref(false);
@@ -253,7 +260,7 @@ async function loadWork() {
 }
 watch([()=>props.expanded,()=>props.active,()=>props.target.id,()=>props.target.ownerDeviceId],([expanded,active])=>{
  workUnsubscribe?.();workUnsubscribe=undefined;workLoaded=false;++workSequence;workController?.abort();
- if(expanded && active){if(!draft.value)void loadSettings();workUnsubscribe=props.events?.subscribe(props.target,invalidateWork);void loadWork();}
+ if(expanded && active){detailsVisited.value=true;if(!draft.value)void loadSettings();workUnsubscribe=props.events?.subscribe(props.target,invalidateWork);void loadWork();}
  else invalidateObservation();
 },{immediate:true});
 watch(() => props.target.id, () => { ++actionRevision;++observationRevision;for(const [lane,version]of laneVersions)laneVersions.set(lane,version+1);pending.clear();busy.value="";image.value = undefined; control.value = undefined; receipt.value = undefined; readController?.abort(); });
@@ -279,7 +286,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       <v-btn v-if="!expanded && target.status === 'online' && located && available('input') && available('observation')" size="small" variant="tonal" :loading="remoteDesktopClosing" :disabled="!enabled || features.input === false || features.observation === false" @click.stop="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
       <span v-if="remoteDesktopIssue" class="computer-note" role="status">{{ remoteDesktopIssue }}</span>
     </header>
-    <div v-show="expanded" class="computer-details">
+    <div v-if="detailsVisited" v-show="expanded" class="computer-details">
       <p v-if="!located" class="computer-note">{{ t('尚未取得此主机的执行实例。刷新连接目录后可读取设置；此条目没有猜测的执行目标。') }}</p>
       <p v-if="!target.platform || target.ownerName" class="computer-note"><template v-if="!target.platform">{{ t('系统未提供') }}</template><template v-if="target.ownerName">{{ t(' · 所属主机：') }}{{ target.ownerName }}</template></p>
       <v-alert v-if="target.issue" type="warning" variant="tonal">{{ target.issue }}{{ t(' · 最近信息保留，未将读取失败标记为离线。') }}</v-alert>
@@ -336,7 +343,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
           <span class="computer-capability-count">{{ groupSummary(group) }}</span>
         </header>
         <div v-for="feature in group.features" :key="feature.id" class="computer-feature-row" :class="{ 'is-unavailable': featureUnavailable(feature.id) }">
-          <details class="computer-feature">
+          <details class="computer-feature" @toggle="feature.id === 'observation' && toggleObservation($event)">
             <summary>
               <v-icon :icon="feature.icon" size="18" />
               <h4>{{ t(feature.title) }}</h4>
@@ -348,7 +355,8 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
             <template v-else-if="feature.id === 'files'"><ComputerControlFiles :call="body => client.action(target,body)" :disabled="!connected || !enabled || features.files === false || !available('files')" /></template>
             <template v-else-if="feature.id === 'agentTasks'"><p class="computer-note">{{ t('任务绑定和执行程序继续使用原智能体配置。') }}</p><v-btn variant="tonal" :disabled="!located" :to="{path:'/rabilink',query:{tab:'agents',deviceId:target.ownerDeviceId || undefined,instanceId:target.instanceId}}">{{ t('前往此电脑的智能体任务配置') }}</v-btn></template>
             <template v-else-if="feature.id === 'observation'"><ComputerControlObservation :windows="windows" :displays="displays" :foreground-display-id="foregroundDisplayId" :layout-revision="displayLayoutRevision" :capabilities="target.capabilities" :disabled="!connected || !enabled || features.observation === false" :busy="!!busy" @source-change="invalidateObservation" @submit="run" />
-              <ComputerRecordingPanel v-if="target.capabilities?.includes('screenRecording')" :client="client" :target="target" :enabled="connected && enabled && features.observation !== false" />
+              <ComputerRecordingPanel v-if="observationVisited && target.capabilities?.includes('screenRecording')" :client="client" :target="target"
+                :visible="active && expanded && observationOpen" :enabled="connected && enabled && features.observation !== false" />
               <ComputerControlSchemaFields v-if="draft && settingSchema?.properties?.recording"
                 :schema="{...settingSchema, properties:{recording:settingSchema.properties.recording}}" :model-value="draft.value" :disabled="!enabled" @change="edit" /></template>
             <template v-else-if="feature.id === 'input'"><ComputerControlInput :session-id="controlling ? sessionId : ''" :request-id="inputRequestId" :disabled="!connected || !enabled || features.input === false || !available('input') || !controlling" :busy="!!busy" @submit="run" /></template>

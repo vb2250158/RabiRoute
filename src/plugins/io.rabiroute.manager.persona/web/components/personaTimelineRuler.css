@@ -1,0 +1,9 @@
+.timeline-dock { background: rgb(var(--v-theme-surface)); border: 1px solid var(--timeline-border, #829aaa33); border-radius: 12px; box-shadow: var(--timeline-shadow, 0 6px 18px #0003); }
+.time-ruler { position: relative; margin: 0 28px 0 110px; padding: 30px 0 12px; touch-action: pan-y; cursor: grab; user-select: none; }
+.time-ticks { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; font-size: 11px; opacity: .65; pointer-events: none; }
+.source-lane { height: 22px; position: relative; border-bottom: 1px solid var(--timeline-lane-divider, #8197a215); }
+.lane-name { position: absolute; right: calc(100% + 14px); white-space: nowrap; font-size: 11px; opacity: .65; }
+.timeline-event { position: absolute; top: 0; height: 22px; min-width: 12px; cursor: pointer; touch-action: pan-y; background: transparent; }
+.timeline-event::before { content: ''; position: absolute; inset: 6px 0; border-radius: 2px; background: var(--event-color); opacity: .8; }
+.timeline-event.selected { z-index: 2; } .timeline-event.selected::before,.timeline-event:focus-visible::before { outline: 2px solid var(--timeline-focus, white); opacity: 1; } .timeline-event.failed::before { background: #e67979; }
+.timeline-cursor { position: absolute; top: 20px; bottom: 4px; width: 1px; background: var(--timeline-playhead, #fff9); pointer-events: none; }

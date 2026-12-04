@@ -38,6 +38,8 @@ Windows 部署使用 `scripts/deploy-rabilink-relay-windows.ps1`。`scripts/rabi
 
 部署默认 `RuntimeOnly`，只更新 Relay runtime；`-PrepareOnly` 只在本机生成 ZIP，不连接服务器。全量 Caddy/WebGUI 更新须显式传 `-RuntimeOnly:$false`。部署停止 Relay 后，按旧/新 manifest 和固定退役清单备份代码、ws 依赖、原计划任务及完整 data，并逐文件核对 SHA-256；runtime 复制不覆盖 data/logs，不导入旧业务或推断连接 owner。备份失败时恢复原任务运行，代码替换不继续。
 
+磁盘空间不足时，可传入 `-ReusePrivateStateBackup code-YYYYMMDD-HHMMSS`。新快照只对同盘已完成快照中 SHA-256 一致的文件使用硬链接，发生变化的文件独立复制。硬链接只指向旧快照，旧快照应作为只读归档使用。
+
 回滚包提供 `rollback-rabilink-relay.ps1 -Root <服务目录> -BackupRoot <该次 backups/code-...>`。该脚本先核验代码快照哈希，恢复原代码和计划任务，移除该次新增文件；保留部署后产生的实时数据。data 私有快照只供单独调查和明确授权的数据恢复，不随代码回滚覆盖。回滚后重新读取本地/公网 `/health`、原账号/任务 ID 和连接目录。
 
 ## 连接元数据
@@ -130,5 +132,9 @@ PC 通过 `taskFormat=opaque-route-v1` 按路线领取任务，任务信封仍�
 默认数据目录为 `data/rabilink-relay`，可由 `RABILINK_RELAY_DATA_DIR` 覆盖，应用文件可由 `RABILINK_RELAY_APP_STORE_FILE` 指定。常用传输参数包括 `RABILINK_RELAY_WEBGUI_REQUEST_WAIT_MS`、`RABILINK_RELAY_WEBGUI_BODY_MAX_BYTES`、`RABILINK_RELAY_SPEECH_REQUEST_WAIT_MS`、`RABILINK_RELAY_SPEECH_BODY_MAX_BYTES`、`RABILINK_RELAY_TASK_TTL_MS`、`RABILINK_RELAY_OUTBOX_TTL_MS` 和 `RABILINK_RELAY_LEASE_MS`；实际边界由源码 clamp 定义。旧 server 电量过期与 ASR 业务环境变量不再生效。
 
 先检查 `/health` 和同应用目录，再检查目标 PC 能力与实际运行版本、PC Manager generation、原请求 ID/operationId 和回执。日志只记录必要传输诊断并过滤凭据。存储替换失败须恢复快照；损坏存储失败关闭。不能通过换目标、换键或切角色重发结果不确定的写请求。
+
+在数据目录的 `events.jsonl` 和编号归档中，用响应头 `x-rabilink-relay-request-id` 查 `peer_rpc_proxy_created` 和 `peer_rpc_proxy_finished`。结束记录包含 Relay 状态码、目标状态码、目标 Manager 请求 ID（如果有）和耗时。旧版 Peer RPC 在转发前被 Relay 拒绝时，可查 `peer_rpc_proxy_rejected` 的原因。共享应用凭据只能确认来源应用。只有经过验证的设备身份才记录来源设备。Peer 转发事件仅保存诊断字段。
+
+事件日志按批有序写入。默认每个文件 32 MiB，保留当前文件及最近四个编号归档，编号越小越新。可通过 `RABILINK_RELAY_EVENT_LOG_MAX_BYTES`（1 MiB 至 1 GiB）和 `RABILINK_RELAY_EVENT_LOG_ARCHIVES`（1 至 16）调整。首次读取超出上限的旧活动文件时，将它保留为 `events.legacy-*.jsonl`，由维护者另行归档。账户日志继续沿用 `RABILINK_RELAY_ACCOUNT_LOG_MAX_ROWS`，按账户原子提交裁剪结果。磁盘写入失败或 4 MiB 写队列满时，服务进程日志按分钟聚合报告 `relay_log_write_failed`，业务请求仍按原结果返回。
 
 隔离测试覆盖真实 Relay runtime staging 启动、同应用隔离、未来 API 透传、固定目标、原请求头/回执、opaque 正文保留、PC 业务 owner 重启与旧入口退役。生产部署、账号登录、硬件唤醒、双工语音和平台上传须另行验证。

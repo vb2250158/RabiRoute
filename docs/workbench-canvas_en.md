@@ -6,7 +6,7 @@ Right-click a node to run it. With multiple nodes selected, use the context menu
 
 Text, image, video and audio nodes can hold existing content or generate a result. Double-click text to edit it directly. Select a node to see its floating composer. Open an attachment tile to preview it or use its corner × to remove it. On images and videos, Add to workflow saves the current generation settings on the media node. Update workflow settings captures subsequent edits; execution uses the media job receipt.
 
-The bottom row of each generation panel holds its model, options and paper-plane send button. Images and videos can be added to the workflow from the same row. Open workflow node settings from the bottom row, or right-click the canvas and choose Upload materials to select multiple files.
+The bottom row of each generation panel holds its model, options and paper-plane send button. Workbench saves workflow node models, prompts, and settings automatically, including when you click the canvas to close the panel. Images and videos can be added to the workflow from the same row. To select multiple files, right-click the canvas and choose Upload materials.
 
 Press briefly and release on the same node to open its parameters, centered below the card when space permits. Holding for half a second or dragging a closed card keeps its panel closed. Drag a node by its title or body to move it. Double-click text to edit it, or double-click an empty video card to choose a video file. Double-click an image or audio card to upload or replace its asset.
 

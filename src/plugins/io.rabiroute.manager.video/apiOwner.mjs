@@ -37,7 +37,10 @@ export function createVideoOperationsOwner(context) {
       const deviceId = url.searchParams.get("computeDeviceId") || "";
       if (deviceId.length > 200) throw new VideoError("模型服务电脑编号无效。");
       if (model && !runtime.localSettingsAllowed(request)) throw new VideoError("模型管理仅允许本机页面或已认证启用的 Agent 访问。", 403);
-      const modelAllowed = id => runtime.sharedModelAllowed?.(request, id, modelsById.get(id)?.mode) !== false;
+      const modelAllowed = id => {
+        const kind = isCliImageModel(id) || modelsById.get(id)?.mode === "image" ? "image" : "video";
+        return access.modelSharing?.(kind, id) ?? (runtime.sharedModelAllowed?.(request, id, kind) !== false);
+      };
       return { access, deviceId, modelAllowed };
     },
     async result(saved, method, operation, status = 200, headers) {

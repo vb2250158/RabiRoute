@@ -96,8 +96,7 @@ export function resolveEndpointExecutionOptions(request: AgentThreadRequest, own
   }
   const mode = explicit ?? defaultDeliveryMode;
   const dshDeliveryMode = request.dshDeliveryMode ?? (provider === "dsh" ? mode : undefined);
-  // An implicit preference for steering retains Codex’s native queue fallback when IPC is unavailable.
-  const codexDeliveryMode = request.codexDeliveryMode ?? (provider === "codex" ? explicit ?? (mode === "queue" ? "queue" : undefined) : undefined);
+  const codexDeliveryMode = request.codexDeliveryMode ?? (provider === "codex" ? mode : undefined);
   const workbuddyDeliveryMode = request.workbuddyDeliveryMode ?? (provider === "workbuddy" && mode === "steer" ? (explicit ? "steer" : "direct") : undefined);
   if (request.agentAdapter === "deviceAgent") {
     if (request.cwd !== undefined || request.model !== undefined || request.reasoningEffort !== undefined || request.sandbox !== undefined || request.dshDeliveryMode !== undefined || request.codexDeliveryMode !== undefined || request.workbuddyDeliveryMode !== undefined) {

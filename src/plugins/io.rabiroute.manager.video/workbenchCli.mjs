@@ -420,6 +420,8 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
       if (selection.provider === "codex") {
         argv.push("exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", textOnly ? "read-only" : "workspace-write", "--cd", cwd);
         if (textOnly) argv.push("--disable", "shell_tool", "--disable", "plugins", "--disable", "hooks", "-c", "project_doc_max_bytes=0");
+        if (options.isolated) argv.push("--disable", "multi_agent", "-c", 'approval_policy="never"', "-c", 'web_search="disabled"',
+          "-c", 'shell_environment_policy.inherit="none"');
         if (!textOnly && output && output !== cwd) argv.push("--add-dir", output);
         if (model) argv.push("--model", model);
         // A workflow node never uses MCP servers. The user's config can list ones that

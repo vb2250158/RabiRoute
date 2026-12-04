@@ -32,6 +32,8 @@ function serviceFixture(options: {
   initial?: readonly Runtime[];
   running?: readonly string[];
   actions?: Readonly<Record<string, "none" | "start" | "stop" | "restart">>;
+  recoveryAllowed?: (item: Runtime) => boolean;
+  onRecoverySettled?: (item: Runtime, failures: readonly unknown[]) => void;
 } = {}) {
   const runtimes = new Map((options.initial ?? []).map(item => [item.definition.id, item]));
   const running = new Set(options.running ?? []);
@@ -62,6 +64,8 @@ function serviceFixture(options: {
     },
     isRunning: item => running.has(item.definition.id),
     reconcileAction: item => options.actions?.[item.definition.id] ?? "none",
+    canRecover: options.recoveryAllowed,
+    onRecoverySettled: options.onRecoverySettled,
     startRuntime(item) {
       events.push(`start:${item.definition.id}`);
       running.add(item.definition.id);
@@ -83,6 +87,125 @@ function serviceFixture(options: {
     }
   };
 }
+
+test("unexpected exits retry one owned Route with a bounded backoff and reset after stable uptime", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const route = runtime("owned");
+  const fixture = serviceFixture({
+    initial: [route, runtime("other")],
+    actions: { owned: "start" },
+    recoveryAllowed: item => item === route
+  });
+  const { service, running, events } = fixture;
+
+  service.recoverAfterExit(route, 0);
+  service.recoverAfterExit(route, 0);
+  service.reconcile();
+  assert.equal(service.recoveryPending("owned"), true);
+  assert.deepEqual(events, []);
+
+  for (const [index, delay] of [1_000, 5_000, 15_000].entries()) {
+    t.mock.timers.tick(delay - 1);
+    assert.deepEqual(events, Array(index).fill("start:owned"));
+    t.mock.timers.tick(1);
+    assert.equal(service.recoveryPending("owned"), false);
+    assert.equal(running.delete("owned"), true);
+    service.recoverAfterExit(route, 10_000);
+  }
+  assert.equal(service.recoveryPending("owned"), false);
+  t.mock.timers.tick(120_000);
+  service.reconcile();
+  assert.deepEqual(events, Array(3).fill("start:owned"));
+
+  service.start("owned");
+  assert.equal(running.has("owned"), true);
+  assert.equal(running.delete("owned"), true);
+  service.recoverAfterExit(route, 60_000);
+  t.mock.timers.tick(1_000);
+  assert.equal(running.delete("owned"), true);
+  service.recoverAfterExit(route, 60_000);
+  t.mock.timers.tick(1_000);
+  assert.deepEqual(events, Array(6).fill("start:owned"));
+});
+
+test("stop, changed configuration, removed ownership and shutdown cancel pending automatic recovery", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const route = runtime("owned");
+  const { service, runtimes, events } = serviceFixture({ initial: [route], recoveryAllowed: item => item.definition.revision === 1 });
+
+  service.recoverAfterExit(route, 0);
+  assert.equal(service.stop("owned"), false);
+  t.mock.timers.tick(1_000);
+  assert.equal(service.recoveryPending("owned"), false);
+
+  service.recoverAfterExit(route, 0);
+  service.loadDefinitions([{ id: "owned", revision: 2 }]);
+  t.mock.timers.tick(1_000);
+  service.recoverAfterExit(route, 0);
+  assert.equal(service.recoveryPending("owned"), false);
+
+  service.loadDefinitions([{ id: "owned", revision: 1 }]);
+  service.recoverAfterExit(route, 0);
+  service.loadDefinitions([]);
+  service.loadDefinitions([{ id: "owned", revision: 1 }]);
+  t.mock.timers.tick(1_000);
+  service.recoverAfterExit(route, 0);
+  assert.equal(service.recoveryPending("owned"), false);
+
+  const current = runtimes.get("owned")!;
+  service.recoverAfterExit(current, 0);
+  assert.equal(service.recoveryPending("owned"), true);
+  service.closeRecovery();
+  service.recoverAfterExit(current, 0);
+  t.mock.timers.tick(1_000);
+  assert.equal(service.recoveryPending("owned"), false);
+  assert.equal(events.some(event => event.startsWith("start:")), false);
+});
+
+test("the recovery timer rechecks permission to start before using its owning Route", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let allowed = true;
+  const route = runtime("owned");
+  const fixture = serviceFixture({
+    initial: [route],
+    recoveryAllowed: () => allowed,
+    onRecoverySettled(item) {
+      assert.equal(item, route);
+      assert.equal(fixture.service.recoveryPending(item.definition.id), false);
+      fixture.events.push("settled");
+    }
+  });
+  fixture.service.recoverAfterExit(route, 0);
+  allowed = false;
+  t.mock.timers.tick(1_000);
+  assert.deepEqual(fixture.events, ["settled"]);
+});
+
+test("a failed configuration check is reported without escaping an exit handler or retry timer", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const route = runtime("owned");
+  const failure = new Error("configuration unavailable");
+  const observed: unknown[] = [];
+  let configAvailable = false;
+  const { service, events } = serviceFixture({
+    initial: [route],
+    recoveryAllowed: () => {
+      if (!configAvailable) throw failure;
+      return true;
+    },
+    onRecoverySettled: (_item, failures) => { observed.push(...failures); }
+  });
+
+  service.recoverAfterExit(route, 0);
+  assert.equal(service.recoveryPending("owned"), false);
+  configAvailable = true;
+  service.recoverAfterExit(route, 0);
+  configAvailable = false;
+  t.mock.timers.tick(1_000);
+  assert.equal(service.recoveryPending("owned"), false);
+  assert.deepEqual(observed, [failure, failure]);
+  assert.deepEqual(events, []);
+});
 
 test("load updates runtimes in definition order and stops removed runtimes before deletion", () => {
   const alpha = runtime("alpha", 1);

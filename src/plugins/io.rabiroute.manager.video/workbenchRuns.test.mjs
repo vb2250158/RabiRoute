@@ -41,6 +41,41 @@ function deferred() {
   const promise=new Promise(done=>{resolve=done;});
   return{promise,resolve};
 }
+test("shared CLI catalogue preserves the exact permitted variants and inference uses a clean workspace", async t => {
+  const { owner } = await fixture(t);
+  const providers = [{ id: "codex", models: [{ id: "gpt-shared" }, { id: "gpt-private" }], imageModels: [{ id: "default" }] }];
+  let resolutions = 0;
+  owner.cli = {
+    list: async () => ({ providers }),
+    async resolve(selection, cwd, output, options) {
+      resolutions++;
+      assert.deepEqual(selection, { provider: "codex", model: "gpt-shared" });
+      assert.deepEqual(options, { textOnly: true, isolated: true });
+      assert.equal(output, undefined);
+      assert.ok(path.basename(cwd).startsWith(".cli-inference-"));
+      assert.deepEqual(await fs.readdir(cwd), []);
+      return { executable: "fixture", argv: [], env: {}, textOnly: true };
+    },
+  };
+  owner.runtime.launchWorkbenchProcess = ({ stdin }, output) => {
+    assert.equal(stdin, "Reply once.");
+    output("stdout", '{"type":"item.completed","item":{"type":"agent_message","text":"re');
+    output("stdout", 'ply"}}\n{"type":"turn.completed"}');
+    return { settled: Promise.resolve({ exitCode: 0 }), cancel: async () => {} };
+  };
+  const sharing = (kind, id) => kind === "llm" && id === "cli:codex:gpt-shared";
+  const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true, modelSharing: sharing };
+  assert.deepEqual((await owner.listCli(false, sharing)).providers, [{ ...providers[0], models: [{ id: "gpt-shared" }], imageModels: [] }]);
+  assert.deepEqual((await owner.listCli()).providers, providers);
+  const signal = new AbortController().signal;
+  await assert.rejects(owner.generateCliText({ provider: "codex", model: "gpt-shared", input: "Reply once." }, access, signal), { status: 503 });
+  owner.runtime.modelSharingAvailable = true;
+  await assert.rejects(owner.generateCliText({ provider: "codex", model: "gpt-private", input: "Reply once." }, access, signal), { status: 403 });
+  assert.equal(resolutions, 0);
+  assert.deepEqual(await owner.generateCliText({ provider: "codex", model: "gpt-shared", input: "Reply once." }, access, signal), { text: "reply" });
+  assert.equal(resolutions, 1);
+  assert.deepEqual(await fs.readdir(owner.root), []);
+});
 test("registered API text requires local model authority and uses only the selected ID and text", async t => {
   const f = await fixture(t);
   const checks = [], calls = [];

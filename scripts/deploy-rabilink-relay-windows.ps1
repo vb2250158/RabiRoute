@@ -7,6 +7,7 @@ param(
     [string]$CaddyVersion = "2.8.4",
     [int]$PublicHttpPort = 0,
     [switch]$RuntimeOnly = $true,
+    [ValidatePattern('^code-[0-9]{8}-[0-9]{6}$')][string]$ReusePrivateStateBackup,
     [switch]$PrepareOnly
 )
 
@@ -466,9 +467,12 @@ function Remove-LegacyRelayRuntimeLayout {
     return $removed
 }
 function Backup-RelayPrivateState {
-    param([string]$Root, [string]$BackupRoot)
+    param([string]$Root, [string]$BackupRoot, [string]$ReuseRoot)
     $dataPath = Resolve-RelayLayoutPath -Root $Root -Relative 'data'
     if (-not (Test-Path -LiteralPath $dataPath)) { return }
+    if ($ReuseRoot -and -not (Test-Path -LiteralPath (Join-Path $ReuseRoot 'code-layout.json') -PathType Leaf)) {
+        throw 'Relay private state reuse requires a completed backup.'
+    }
     $pending = New-Object 'System.Collections.Generic.Queue[string]'
     $pending.Enqueue('data')
     while ($pending.Count -gt 0) {
@@ -477,8 +481,20 @@ function Backup-RelayPrivateState {
         foreach ($entry in Get-ChildItem -LiteralPath $directory -Force) {
             if (($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw "Relay state backup cannot traverse links." }
             $relative = $relativeDirectory + '/' + $entry.Name
-            if ($entry.PSIsContainer) { $pending.Enqueue($relative) }
-            else { Backup-RelayRuntimeLayout -Root $Root -BackupRoot $BackupRoot -Files @($relative) }
+            if ($entry.PSIsContainer) { $pending.Enqueue($relative); continue }
+            if ($ReuseRoot) {
+                $prior = Resolve-RelayLayoutPath -Root $ReuseRoot -Relative $relative
+                $priorFile = Get-Item -LiteralPath $prior -Force -ErrorAction SilentlyContinue
+                if ($priorFile -and -not $priorFile.PSIsContainer -and ($priorFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 `
+                    -and $priorFile.Length -eq $entry.Length -and (Get-RelayFileHash -LiteralPath $prior).Hash -eq (Get-RelayFileHash -LiteralPath $entry.FullName).Hash) {
+                    # Link to a previous snapshot, never to a file the live Relay can write.
+                    $destination = Resolve-RelayLayoutPath -Root $BackupRoot -Relative $relative
+                    New-Item -ItemType Directory -Force -Path (Split-Path $destination) | Out-Null
+                    New-Item -ItemType HardLink -Path $destination -Target $prior | Out-Null
+                    continue
+                }
+            }
+            Backup-RelayRuntimeLayout -Root $Root -BackupRoot $BackupRoot -Files @($relative)
         }
     }
 }
@@ -594,6 +610,7 @@ $relayServiceFunctions
 `$stagingRoot = Join-Path `$env:TEMP ("rabilink-relay-stage-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path `$remoteRoot | Out-Null
 `$backupRoot = Join-Path `$remoteRoot ("backups\code-" + [DateTime]::Now.ToString("yyyyMMdd-HHmmss"))
+`$reuseRoot = if ('$ReusePrivateStateBackup') { Resolve-RelayLayoutPath -Root `$remoteRoot -Relative 'backups/$ReusePrivateStateBackup' }
 New-Item -ItemType Directory -Force -Path `$backupRoot | Out-Null
 `$runtimeFiles = @($relayRuntimeLiteral)
 `$legacyRuntimeFiles = @(Get-LegacyRelayRuntimeFiles -Root `$remoteRoot -RuntimeFiles `$runtimeFiles)
@@ -622,7 +639,7 @@ if (Test-Path -LiteralPath `$wsDirectory) {
     `$codeFiles += @(Get-ChildItem -LiteralPath `$wsDirectory -Recurse -File | ForEach-Object { `$_.FullName.Substring(`$remoteRoot.TrimEnd('\', '/').Length + 1).Replace('\', '/') })
 }
 try {
-    Backup-RelayPrivateState -Root `$remoteRoot -BackupRoot `$backupRoot
+    Backup-RelayPrivateState -Root `$remoteRoot -BackupRoot `$backupRoot -ReuseRoot `$reuseRoot
     Backup-RelayRuntimeLayout -Root `$remoteRoot -BackupRoot `$backupRoot -Files `$codeFiles
 } catch {
     if (`$previousTask) { Start-ScheduledTask -TaskName 'RabiLinkRelay' -ErrorAction SilentlyContinue }

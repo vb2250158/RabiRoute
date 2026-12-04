@@ -34,7 +34,7 @@ onScopeDispose(() => store.discardEmptyRoleConnections());
 </script>
 
 <template>
-  <section :class="primaryOnly ? 'mt-4' : 'persona-messages'">
+  <section :class="{ 'persona-messages': !primaryOnly }">
     <component :is="routeConfigPage" v-if="selected && routeConfigPage" :key="selected.id"
       :connection-id="selected.id" :role-section="primaryOnly ? 'primary' : 'messages'" embedded />
     <v-alert v-else-if="routes.length > 1" type="warning" variant="tonal" density="compact">该角色有多条旧路由。请先合并旧配置，再编辑消息连接器。</v-alert>

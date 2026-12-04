@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { managerEventSource } from "../managerApi";
 import { speechServerOptions } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/peerServerPresentation";
 import type { PeerConnectionStatus, SpeechServerDirectory } from "@shared/peerTunnelContract";
+defineOptions({ inheritAttrs: false });
 const props = withDefaults(defineProps<{ modelValue?: string; persistSelection?: boolean; label?: string; disabled?: boolean }>(), {
   modelValue: "", persistSelection: false, label: "模型服务电脑", disabled: false
 });
@@ -82,7 +83,7 @@ onBeforeUnmount(() => { disposed = true; requestSequence++; events?.close(); cle
 
 <template>
   <slot :options="options" :loading="loading" :error="error" :select="select" :menuChanged="menuChanged">
-    <v-select class="peer-server-picker" :model-value="selected" :items="options" :label="label" :aria-label="`选择${label}`"
+    <v-autocomplete v-bind="$attrs" class="peer-server-picker" :model-value="selected" :items="options" :label="label" :aria-label="`选择${label}`"
       density="compact" variant="outlined" :loading="loading || saving" :disabled="disabled || saving" :error="!!error"
       :title="error || options.find(item => item.value === selected)?.detail"
       hide-details @update:model-value="select" @update:menu="menuChanged">
@@ -98,6 +99,6 @@ onBeforeUnmount(() => { disposed = true; requestSequence++; events?.close(); cle
         <div class="text-caption pa-3">自动选择：局域网 → P2P → 服务器中转。延迟为当前连接的往返时间，不含模型处理耗时。</div>
         <v-alert v-if="error" type="warning" variant="tonal" class="ma-2" role="alert">{{ error }}</v-alert>
       </template>
-    </v-select>
+    </v-autocomplete>
   </slot>
 </template>

@@ -30,22 +30,26 @@ const storageKey = "rabi-adb-install:" + JSON.stringify([props.entry.target.owne
 let installId = window.sessionStorage.getItem(storageKey) || undefined;
 let uploadFile: File | undefined;
 let launch: { packageId: string; requestId: string } | undefined;
-let receiptTimer: ReturnType<typeof setInterval> | undefined;
+let receiptTimer: ReturnType<typeof setTimeout> | undefined;
+let receiptPolls = 0;
+function scheduleReceipt() {
+  clearTimeout(receiptTimer);
+  if (lifetime.signal.aborted || receipt.value?.state !== "installing" || !props.entry.online || busy.value || receiptPolls >= 60) return;
+  receiptTimer = setTimeout(() => {
+    receiptPolls++;
+    void perform("receipt", checkReceipt).finally(scheduleReceipt);
+  }, 1500);
+}
 onBeforeUnmount(() => {
   lifetime.abort();
-  clearInterval(receiptTimer);
+  clearTimeout(receiptTimer);
 });
 watch(packageId, () => { logs.value = []; });
-watch(() => receipt.value?.state, state => {
-  clearInterval(receiptTimer);
-  if (state !== "installing") return;
-  let polls = 0;
-  receiptTimer = setInterval(() => {
-    if (!props.entry.online || busy.value) return;
-    if (++polls > 60) { clearInterval(receiptTimer); return; }
-    void perform("receipt", checkReceipt);
-  }, 1500);
+watch(() => receipt.value?.state, () => {
+  receiptPolls = 0;
+  scheduleReceipt();
 });
+watch([() => props.entry.online, busy], scheduleReceipt);
 
 function call(input: AndroidAdbAction) {
   return requestDeviceScreenOperation(props.entry.target, input, lifetime.signal, managerAccessToken());

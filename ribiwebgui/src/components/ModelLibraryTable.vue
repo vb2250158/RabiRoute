@@ -77,7 +77,7 @@ function restoreFocus() {
             <td>{{ type === "api" ? "API" : type === "cli" ? "CLI" : isEnglish ? "Local" : "本地模型" }}</td>
             <td>
               <ModelLibraryTags :name="row.name" :abilities="row.abilities"
-                :cli="type === 'cli' && !row.modelId ? { count: row.modelCount, models: row.models } : undefined"
+                :cli="type === 'cli' && !row.modelId ? { count: row.modelCount, models: row.matchingModels } : undefined"
                 @ability="(ability, event) => showAbility(row, ability, event)"
                 @cli-details="modelId => emit('cliDetails', row.id, modelId)" />
             </td>

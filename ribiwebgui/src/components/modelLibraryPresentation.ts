@@ -1,4 +1,5 @@
 import type { SpeechManagedModel } from "@shared/speechModelManagement";
+import type { LocalCliProvider } from "../localCliCatalog";
 import { speechModelDetails } from "./speechModelLibraryDetails";
 
 export type ModelLibraryCapability = { id: string; label: string; description: string; detail?: string; icon?: string; sourceUrl?: string };
@@ -15,11 +16,18 @@ export type ModelLibraryRow = {
 };
 
 export type ApiModelLibraryRow = ModelLibraryRow & { modelId: string };
-export type CliModelLibraryRow = ModelLibraryRow & {
-  modelId?: string;
-  modelCount: string;
-  models: readonly { id: string; label: string }[];
-};
+type CliModelMatches = readonly { id: string; label: string }[];
+export type CliModelLibraryRow = ModelLibraryRow & { modelCount: string } & (
+  { modelId?: undefined; matchingModels: CliModelMatches } |
+  { modelId: string; matchingModels?: CliModelMatches }
+);
+
+export function cliModelLibraryMatches(cli: LocalCliProvider, query: string): CliModelMatches | undefined {
+  const matches = (value: string) => value.toLocaleLowerCase().includes(query);
+  if (!query || matches(cli.label) || matches(cli.id)) return cli.models;
+  const matchingModels = cli.models.filter(model => matches(model.label) || matches(model.id));
+  return matchingModels.length ? matchingModels : undefined;
+}
 
 type BilingualAbility = { zh: string; en: string; zhDescription: string; enDescription: string };
 const capabilities = {

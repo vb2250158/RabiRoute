@@ -24,7 +24,7 @@ const relayRuntimePathRules = JSON.parse(fs.readFileSync(new URL('./lib/rabilink
 const relayRuntimePath = new RegExp(relayRuntimePathRules.runtime, 'i');
 const retiredRelayFiles = Object.freeze(['scripts/rabilink-knowledge-grant.mjs', 'scripts/rabilink-knowledge-grant-ui.mjs']);
 const developerMaintenanceFiles = Object.freeze([
-  'scripts/automatic-update-worker.mjs',
+  'scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1', 'scripts/automatic-update-worker.mjs',
   'scripts/new-rabiroute-developer-candidate.mjs',
   'scripts/lib/rabilink-relay-runtime-paths.ps1',
   'scripts/lib/rabilink-relay-runtime-paths.json',
@@ -53,13 +53,13 @@ function requireFile(root, relativePath) {
   return target;
 }
 
-function replaceDirectory(source, destination) {
+function replaceDirectory(source, destination, filter) {
   if (!fs.statSync(source, { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`Developer candidate input directory is missing: ${source}`);
   }
   fs.rmSync(destination, { recursive: true, force: true });
   fs.mkdirSync(path.dirname(destination), { recursive: true });
-  fs.cpSync(source, destination, { recursive: true, dereference: false, errorOnExist: false });
+  fs.cpSync(source, destination, { recursive: true, dereference: false, errorOnExist: false, filter });
 }
 
 function assertWebPluginEntries(root, resourceOwnerRoot = root) {
@@ -204,7 +204,10 @@ function createDeveloperCandidate(options) {
       fs.copyFileSync(requireFile(buildRoot, relative), destination);
     }
     for (const relative of retiredRelayFiles) fs.rmSync(path.join(stagingRoot, ...relative.split('/')), { force: true });
-    replaceDirectory(traySourceRoot, path.join(stagingRoot, "desktop-runtime"));
+    // An installed tray can regenerate bytecode after launch. Keep its writable
+    // cache out of the sealed release, as the clean desktop runtime builder does.
+    replaceDirectory(traySourceRoot, path.join(stagingRoot, "desktop-runtime"),
+      source => path.basename(source) !== "__pycache__");
     for (const name of ["RabiRouteHost.Core.dll", "RabiRouteHost.Core.deps.json"]) {
       const source = path.join(hostCoreRoot, name);
       if (fs.statSync(source, { throwIfNoEntry: false })?.isFile()) {

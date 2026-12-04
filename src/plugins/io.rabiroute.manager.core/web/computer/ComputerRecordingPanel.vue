@@ -8,7 +8,7 @@ import type { ComputerTarget } from "./computerControlPresentation";
 import type { ComputerControlClient } from "./computerControlClient";
 import { ComputerControlFiles } from "./computerControlFiles";
 
-const props = defineProps<{ client: ComputerControlClient; target: ComputerTarget; enabled: boolean }>();
+const props = defineProps<{ client: ComputerControlClient; target: ComputerTarget; enabled: boolean; visible: boolean }>();
 const { t } = useI18n();
 type WindowRow = { windowId: string; pid: number; title: string; minimized: boolean };
 type RecordingFile = { path: string; size: number };
@@ -32,6 +32,8 @@ const cache = ref<{ cacheBytes: number; permanentBytes: number; cacheMaxGiB: num
 const expiry = ref<number>();
 const refreshAt = ref<number>();
 const controller = new AbortController();
+let statusRead: AbortController | undefined;
+let refreshOnShow = false;
 const active = computed(() => ["scheduled", "recording", "paused", "clipping"].includes(state.value));
 const call = (body: Record<string, unknown>, signal = controller.signal) => props.client.action(props.target, body, signal);
 const labels: Record<string, string> = { scheduled: "待开始", recording: "录屏中", paused: "录屏已暂停", completed: "录屏已完成", cancelled: "录屏已取消", failed: "录屏失败", expired: "录像缓存已到期", clipping: "正在裁剪录像" };
@@ -52,15 +54,31 @@ function readStatus(result: Record<string, unknown>) {
   if (active.value && next.length) refreshAt.value = Math.min(...next) + 350;
   else if (active.value && finishDeadline > now) refreshAt.value = finishDeadline;
 }
-async function run(work: () => Promise<void>) {
-  if (busy.value || controller.signal.aborted) return;
+async function run(work: () => Promise<void>, signal = controller.signal) {
+  if (busy.value || signal.aborted) return;
   busy.value = true;
   error.value = "";
   try { await work(); }
-  catch (reason) { if (!controller.signal.aborted) error.value = userFacingError(reason); }
-  finally { busy.value = false; }
+  catch (reason) { if (!signal.aborted) error.value = userFacingError(reason); }
+  finally {
+    busy.value = false;
+    if (refreshOnShow) void status();
+  }
 }
-const status = () => run(async () => readStatus(await call({ action: "recording.status", ...(id.value ? { recordingId: id.value } : {}) })));
+async function status() {
+  if (busy.value || !props.visible || document.hidden || controller.signal.aborted) return;
+  refreshOnShow = false;
+  const request = new AbortController();
+  statusRead = request;
+  try {
+    await run(async () => {
+      const result = await call({ action: "recording.status", ...(id.value ? { recordingId: id.value } : {}) }, request.signal);
+      if (!request.signal.aborted) readStatus(result);
+    }, request.signal);
+  } finally {
+    if (statusRead === request) statusRead = undefined;
+  }
+}
 const cacheStatus = () => run(async () => {
   const result = await call({ action: "recording.cache.status" });
   cache.value = { cacheBytes: Number(result.cacheBytes), permanentBytes: Number(result.permanentBytes), cacheMaxGiB: Number(result.cacheMaxGiB) };
@@ -128,26 +146,30 @@ function download(file: RecordingFile) {
 let refresh: ReturnType<typeof setTimeout> | undefined;
 function scheduleStatus() {
   clearTimeout(refresh);
-  if (refreshAt.value === undefined || busy.value || document.hidden || controller.signal.aborted) return;
+  if (refreshAt.value === undefined || busy.value || !props.visible || document.hidden || controller.signal.aborted) return;
   refresh = setTimeout(() => {
-    if (refreshAt.value === undefined || busy.value || document.hidden) return;
+    if (refreshAt.value === undefined || busy.value || !props.visible || document.hidden) return;
     if (refreshAt.value > Date.now()) { scheduleStatus(); return; }
     refreshAt.value = undefined;
     void status();
   }, Math.min(2_147_483_647, Math.max(0, refreshAt.value - Date.now())));
 }
 function visibilityChanged() {
-  scheduleStatus();
-  if (!document.hidden) void status();
+  clearTimeout(refresh);
+  refreshOnShow = props.visible && !document.hidden;
+  if (refreshOnShow) void status();
+  else statusRead?.abort();
 }
 watch([refreshAt, busy], scheduleStatus);
+watch(() => props.visible, visibilityChanged);
 onMounted(() => {
   document.addEventListener("visibilitychange", visibilityChanged);
-  void status();
+  visibilityChanged();
 });
 onBeforeUnmount(() => {
   document.removeEventListener("visibilitychange", visibilityChanged);
   clearTimeout(refresh);
+  statusRead?.abort();
   controller.abort();
 });
 </script>

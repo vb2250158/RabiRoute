@@ -18,6 +18,7 @@ import { japaneseCatalog } from "../src/i18n/japaneseCatalog";
 import * as state from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlState";
 import * as presentation from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlPresentation";
 import { computerSettingsSchema, DEFAULT_COMPUTER_SETTINGS, COMPUTER_ACTIONS, computerActionDefinition, isComputerReadOnlyAction } from "../../src/shared/agentInteractiveProtocol";
+import { COMPUTER_CAPTURE_TRANSPORT_HEADER } from "../../src/shared/peerTunnelContract";
 import { drawingObject, drawingPoint, windowPreviewPointers } from "../../src/plugins/io.rabiroute.manager.core/web/computer/computerControlDrawing";
 import * as phoneFeedback from "../../src/plugins/io.rabiroute.manager.core/web/computer/phoneScreenFeedback";
 function fixture(t:import("node:test").TestContext, blockedCapture=false) {
@@ -123,7 +124,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  let videoClosed = 0;
  class VideoFixture {
    lastFrameAt = 0;
-   constructor(_player: unknown, private presented: (size: string) => void) {}
+   constructor(_player: unknown, private presented: (size: string) => void, readonly disconnect: () => void) {}
    async readLink() { return {route:"P2P 直连",rttMs:0,presentedFps:58}; }
    offer() { return Promise.resolve("fixture-offer"); }
    async answer(answer: {sdp: string}) {
@@ -166,7 +167,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    clock += 40;
    const transport = request.displayId ? "relay, agent-websocket" : "lan";
    return Response.json({ code: 0, data: { mimeType: "image/png", data: "dGVzdA==", source: {}, width: 10, height: 10 } },
-     { headers: { "x-rabiroute-computer-capture-transport": transport } });
+     { headers: { [COMPUTER_CAPTURE_TRANSPORT_HEADER]: transport } });
  });
  const target = { id: "test-node", instanceId: "test-node", kind: "node", local: false, status: "online" };
  let confirmation: Promise<boolean> | undefined;
@@ -184,6 +185,9 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(remote.frameStats.value.latencyMs, 40);
  remote.updateFrameStats(1340, 1380, 8);
  assert.equal(remote.frameStats.value.fps, 1);
+ assert.equal(remote.frameStats.value.bitrateKbps, 0.064);
+ remote.updateFrameStats(2340, 2380, 0);
+ assert.equal(remote.frameStats.value.fps, 0.5);
  remote.session.value = "original-control";
  await remote.close();
  assert.ok(confirmation);
@@ -286,14 +290,20 @@ test("remote desktop uses saved quality and closes immediately while confirming 
 
  const mediaRequests: Record<string, unknown>[] = [];
  let layoutRevision = "first";
+ let metadataError: number | undefined;
  let rejectsVideoOffer = false;
+ let completeStatus!: (response: Response) => void;
  const streamClient = new ComputerControlClient(async (_url, init) => {
    const body = JSON.parse(String(init?.body));
-   if (body.action === "control.status") return Response.json({code:0,data:{state:"active"}});
+   if (body.action === "control.status") return new Promise<Response>(resolve => { completeStatus = resolve; });
    mediaRequests.push(body);
    if (rejectsVideoOffer && body.desktopVideoOffer) return Response.json({code:-1}, {status:400});
-   return Response.json({code:0,data:{mimeType:"image/png",width:640,height:360,source:{layoutRevision},data:"dGVzdA==",
-     ...(body.desktopVideoOffer ? {desktopVideoAnswer:{sdp:"fixture-answer"}} : {})}});
+   if (metadataError && body.desktopVideoMetadata) return Response.json({code:-1}, {status:metadataError});
+   const metadata = Boolean(body.desktopVideoMetadata && layoutRevision === "first");
+   return Response.json({code:0,data:{mimeType:"image/png",width:640,height:360,
+     source:{layoutRevision,frameId:String(mediaRequests.length)},data:metadata ? "" : "dGVzdA==",
+     ...(metadata ? {desktopVideoMetadata:true} : {}),
+     ...(body.desktopVideoOffer ? {desktopVideoAnswer:{sdp:"fixture-answer"},desktopVideoMetadataSupported:true} : {})}});
  });
  const streamProps = require("vue").shallowReactive({target, client:streamClient, quality:{maxWidth:640,fps:10}});
  const stream = module.exports.default.setup(streamProps, {expose(){}, emit(){}});
@@ -302,7 +312,9 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await stream.refresh();
  assert.deepEqual(mediaRequests[0]?.desktopVideoOffer, {sdp:"fixture-offer",fps:60});
  assert.equal(mediaRequests[0]?.controlSessionId, "active-control");
+ stream.visibleFrame.value = stream.frame.value;
  assert.equal(stream.videoPlaying.value, true);
+ completeStatus(Response.json({code:0,data:{state:"active"}}));
  assert.equal(stream.actualFps.value, 58);
  assert.equal(stream.resolution.value, "1280 × 720");
  const originalPeer = stream.receiver;
@@ -324,6 +336,10 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await stream.refresh();
  assert.equal(mediaRequests[1]?.desktopVideoOffer, undefined);
  assert.equal(mediaRequests[1]?.controlSessionId, "active-control");
+ assert.equal(mediaRequests[1]?.desktopVideoMetadata, true);
+ assert.equal(stream.frame.value.url, "data:image/png;base64,dGVzdA==");
+ assert.equal(stream.frame.value.source.frameId, "2");
+ assert.equal(stream.visibleFrame.value.source.frameId, "2");
  layoutRevision = "changed";
  await stream.refresh();
  assert.equal(videoClosed, 1);
@@ -335,6 +351,26 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  stream.setStreamFps(24);
  await stream.refresh();
  assert.deepEqual(mediaRequests.at(-1)?.desktopVideoOffer, {sdp:"fixture-offer",fps:24});
+ stream.receiver.disconnect();
+ assert.equal(stream.videoPlaying.value, false);
+ clock += 500;
+ await stream.refresh();
+ assert.equal(mediaRequests.at(-1)?.desktopVideoOffer, undefined);
+ clock += 300;
+ await stream.refresh();
+ assert.deepEqual(mediaRequests.at(-1)?.desktopVideoOffer, {sdp:"fixture-offer",fps:24});
+ metadataError = 503;
+ await stream.refresh();
+ assert.equal(mediaRequests.at(-1)?.desktopVideoMetadata, true);
+ metadataError = undefined;
+ await stream.refresh();
+ assert.equal(mediaRequests.at(-1)?.desktopVideoMetadata, true);
+ metadataError = 400;
+ await stream.refresh();
+ assert.equal(mediaRequests.at(-1)?.desktopVideoMetadata, true);
+ assert.equal(stream.videoPlaying.value, true);
+ await stream.refresh();
+ assert.equal(mediaRequests.at(-1)?.desktopVideoMetadata, undefined);
 
  const legacyViewer = module.exports.default.setup(streamProps, {expose(){}, emit(){}});
  legacyViewer.session.value = "older-control";
@@ -517,10 +553,73 @@ async function renderRow(f:ReturnType<typeof fixture>) {const component=new URL(
 test("old host settings404 preserves rendered files and terminal entry through actual SFC and fake HTTP",async t=>{const f=fixture(t);const urls:string[]=[];const request=async(url:RequestInfo|URL,init?:RequestInit)=>{urls.push(String(url));if(String(url).endsWith("/computer-settings"))return Response.json({code:-1,message:"HTTP 404: settings are not provided by this version"},{status:404});if(String(url).endsWith("/computer")){const body=JSON.parse(String(init?.body));assert.equal(body.action,"file.stat");return Response.json({code:0,data:{path:"D:/fixture",size:3,version:"v1",chunkBytes:65536}});}if(String(url).endsWith("/terminals"))return Response.json({code:0,data:{shells:["cmd"],sessions:[]}});throw new Error("Unexpected old-host request "+url);};Object.assign(f.props.target,{ownerDeviceId:"older-host",capabilities:["files","windows","screenshots"],terminalShells:["cmd"]});f.props.client=new ComputerControlClient(request as typeof fetch);f.props.expanded=true;await f.flush();assert.equal(f.model.draft.value,undefined);assert.match(f.model.settingsError.value,/404/);assert.equal(f.model.available("files"),true);assert.equal(f.model.available("terminal"),true);assert.equal(f.model.available("input"),false);assert.equal(f.model.available("annotation"),false);const html=await renderRow(f);assert.ok(html.includes('data-computer-component="ComputerControlFiles.vue"'));assert.ok(html.includes("打开终端"));assert.equal(html.includes("控制体验、标注与资源参数"),false);assert.equal(html.includes("保存设置"),false);await f.model.run({action:"file.stat",path:"D:/fixture"});assert.equal(f.model.receipt.value.version,"v1");f.model.openTerminal();assert.equal(f.model.terminal.value,true);const terminal=new RemoteTerminalClient("local","",request as typeof fetch,"older-host");assert.deepEqual((await terminal.request<{shells:string[]}>()).shells,["cmd"]);assert.equal(urls.filter(url=>url.endsWith("/computer-settings")).length,1);assert.equal(urls.some(url=>url.endsWith("/computer")&&url.includes("control.status")),false);});
 test("missing new settings retains explicit old enabled=false and never invents support",async t=>{const f=fixture(t);Object.assign(f.props.target,{enabled:false,capabilities:undefined});f.props.client.settings=async()=>{throw new Error("settings404");};f.props.expanded=true;await f.flush();assert.equal(f.model.enabled.value,false);assert.equal(f.model.available("input"),false);assert.equal(f.model.available("annotation"),false);assert.equal(f.saves.length,0);});
 
-test("uncertain control is not active input but retains original end and status recovery",async t=>{const f=fixture(t);f.model.control.value={controlSessionId:"original",state:"uncertain"};assert.equal(f.model.controlling.value,false);assert.equal(f.model.hasControlSession.value,true);assert.equal(f.model.controlSummary.value,"控制状态待确认");const html=await renderRow(f);assert.ok(html.includes("控制状态待确认"));assert.ok(!html.includes(">正在控制<"));assert.match(html,/data-computer-component="ComputerControlInput.vue" data-disabled="true"/);await f.model.endControl();await f.flush();assert.equal(f.calls.at(-1)?.action,"control.end");assert.equal(f.calls.at(-1)?.controlSessionId,"original");});
+test("uncertain control is not active input but retains original end and status recovery", async t => {
+  const f = fixture(t);
+  f.props.expanded = true;
+  await f.flush();
+  f.model.control.value = { controlSessionId: "original", state: "uncertain" };
+  assert.equal(f.model.controlling.value, false);
+  assert.equal(f.model.hasControlSession.value, true);
+  assert.equal(f.model.controlSummary.value, "控制状态待确认");
+  const html = await renderRow(f);
+  assert.ok(html.includes("控制状态待确认"));
+  assert.ok(!html.includes(">正在控制<"));
+  assert.match(html, /data-computer-component="ComputerControlInput.vue" data-disabled="true"/);
+  await f.model.endControl();
+  await f.flush();
+  assert.equal(f.calls.at(-1)?.action, "control.end");
+  assert.equal(f.calls.at(-1)?.controlSessionId, "original");
+});
 test("paused and failed tracking render their real state with the original stop path",async t=>{const f=fixture(t);for(const [state,label]of [["paused","跟踪已暂停"],["failed","跟踪失败"]]){f.model.tracking.value={trackingId:"original-tracking",state};assert.equal(f.model.trackingActive.value,false);assert.equal(f.model.hasTrackingWork.value,true);const html=await renderRow(f);assert.ok(html.includes(label));assert.ok(!html.includes(">跟踪中<"));await f.model.stopTracking();assert.equal(f.calls.at(-1)?.action,"annotation.track.stop");assert.equal(f.calls.at(-1)?.trackingId,"original-tracking");}});
 
-test("starting, ending and unknown original sessions remain recoverable without enabling input",async t=>{const f=fixture(t);for(const [state,label]of [["starting","正在进入控制"],["ending","正在退出控制"],["future-pending-state","控制状态待确认"]]){f.model.control.value={controlSessionId:"original-pending",state};assert.equal(f.model.hasControlSession.value,true);assert.equal(f.model.controlling.value,false);assert.equal(f.model.controlSummary.value,label);const html=await renderRow(f);assert.ok(html.includes(label));assert.match(html,/data-computer-component="ComputerControlInput.vue" data-disabled="true"/);await f.model.endControl();await f.flush();assert.equal(f.calls.at(-1)?.action,"control.end");assert.equal(f.calls.at(-1)?.controlSessionId,"original-pending");}f.model.control.value={controlSessionId:"original-pending",state:"ended"};assert.equal(f.model.hasControlSession.value,false);});
+test("starting, ending and unknown original sessions remain recoverable without enabling input", async t => {
+  const f = fixture(t);
+  f.props.expanded = true;
+  await f.flush();
+  for (const [state, label] of [["starting", "正在进入控制"], ["ending", "正在退出控制"], ["future-pending-state", "控制状态待确认"]]) {
+    f.model.control.value = { controlSessionId: "original-pending", state };
+    assert.equal(f.model.hasControlSession.value, true);
+    assert.equal(f.model.controlling.value, false);
+    assert.equal(f.model.controlSummary.value, label);
+    const html = await renderRow(f);
+    assert.ok(html.includes(label));
+    assert.match(html, /data-computer-component="ComputerControlInput.vue" data-disabled="true"/);
+    await f.model.endControl();
+    await f.flush();
+    assert.equal(f.calls.at(-1)?.action, "control.end");
+    assert.equal(f.calls.at(-1)?.controlSessionId, "original-pending");
+  }
+  f.model.control.value = { controlSessionId: "original-pending", state: "ended" };
+  assert.equal(f.model.hasControlSession.value, false);
+});
 
 test("a late screenshot for an earlier target cannot replace the latest requested computer image",async t=>{const f=fixture(t);let release!:(value:Record<string,unknown>)=>void;f.props.client.action=async(target:any,body:Record<string,unknown>)=>body.action!=="screen.capture"?{state:"absent"}:target.instanceId==="local"?new Promise(resolve=>release=resolve):{mimeType:"image/png",data:"new-image",width:1,height:1};const pending=f.model.run({action:"screen.capture"});f.props.target={...f.props.target,id:"latest",instanceId:"latest",name:"Latest"};await f.flush();await f.model.run({action:"screen.capture"});release({mimeType:"image/png",data:"old-image",width:1,height:1});await pending;assert.equal(f.model.image.value.data,"new-image");assert.equal(f.props.target.name,"Latest");});
-test("mismatching settings readback retains submitted draft and accepted receipt without automatic overwrite",async t=>{const f=fixture(t);let patches=0;f.props.client=new ComputerControlClient(async(_url,init)=>{if(init?.method==="PATCH"){patches++;return Response.json({code:0,data:{settings:{enabled:false},schema:computerSettingsSchema,revision:'"v2"',execution:"applied"}},{headers:{etag:'"v2"'}});}return Response.json({code:0,data:{settings:{enabled:true},schema:computerSettingsSchema,revision:'"v3"'}},{headers:{etag:'"v3"'}});});await f.model.loadSettings();f.model.edit(["enabled"],false);await f.flush();assert.equal(patches,1);assert.equal(f.model.draft.value.readbackUnconfirmed,true);assert.equal(f.model.draft.value.value.enabled,false);assert.equal(f.model.draft.value.saved.settings.enabled,true);assert.match(f.model.draft.value.application.readbackIssue,/修改已提交/);f.model.edit(["control","showPointer"],false);await f.flush();assert.equal(patches,1);const html=await renderRow(f);assert.ok(html.includes("修改已提交，回读待确认"));assert.ok(!html.includes("未保存："));});
+test("mismatching settings readback retains submitted draft and accepted receipt without automatic overwrite", async t => {
+  const f = fixture(t);
+  let patches = 0;
+  f.props.client = new ComputerControlClient(async (_url, init) => {
+    if (init?.method === "PATCH") {
+      patches++;
+      return Response.json({ code: 0, data: { settings: { enabled: false }, schema: computerSettingsSchema, revision: '"v2"', execution: "applied" } },
+        { headers: { etag: '"v2"' } });
+    }
+    return Response.json({ code: 0, data: { settings: { enabled: true }, schema: computerSettingsSchema, revision: '"v3"' } },
+      { headers: { etag: '"v3"' } });
+  });
+  await f.model.loadSettings();
+  f.props.expanded = true;
+  await f.flush();
+  f.model.edit(["enabled"], false);
+  await f.flush();
+  assert.equal(patches, 1);
+  assert.equal(f.model.draft.value.readbackUnconfirmed, true);
+  assert.equal(f.model.draft.value.value.enabled, false);
+  assert.equal(f.model.draft.value.saved.settings.enabled, true);
+  assert.match(f.model.draft.value.application.readbackIssue, /修改已提交/);
+  f.model.edit(["control", "showPointer"], false);
+  await f.flush();
+  assert.equal(patches, 1);
+  const html = await renderRow(f);
+  assert.ok(html.includes("修改已提交，回读待确认"));
+  assert.ok(!html.includes("未保存："));
+});

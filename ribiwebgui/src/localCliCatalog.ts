@@ -1,4 +1,5 @@
 import { previewAccessDenied, readPreview, writePreview } from "./readPreviewCache";
+import { peerManagerPath } from "./peerManagerTarget";
 
 export type LocalCliProvider = {
   id: string;
@@ -31,6 +32,14 @@ let latest: { providers: LocalCliProvider[]; at: number } | undefined;
 let detection: { refresh: boolean; promise: Promise<LocalCliProvider[]> } | undefined;
 const freshProviders = () => latest && Date.now() - latest.at < memoryFreshMs ? latest.providers : undefined;
 export const cachedLocalCliProviders = () => freshProviders() ?? readPreview<LocalCliProvider[]>(previewKey);
+
+export async function readPeerCliProviders(deviceId: string, signal: AbortSignal): Promise<LocalCliProvider[]> {
+  const response = await fetch(peerManagerPath(deviceId, "/api/video/v2/cli"), { cache: "no-store", signal });
+  if (!response.ok) throw new Error(`CLI discovery returned HTTP ${response.status}`);
+  const { providers } = await response.json();
+  if (!Array.isArray(providers)) throw new Error("CLI discovery did not return a provider list");
+  return providers;
+}
 
 export function readLocalCliProviders(refresh = false, readLatest = false): Promise<LocalCliProvider[]> {
   if (detection) {

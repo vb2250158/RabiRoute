@@ -27,11 +27,12 @@ const systemHint = computed(() => ({
 const systemIcon = computed(() => deviceSystemIcon(systemHint.value));
 const systemLabel = computed(() => deviceSystemName(systemHint.value) || t("系统未提供"));
 const supportsFiles = () => props.phone.capabilities.includes("phone-file-control-v1");
+const detailsVisible = computed(() => props.active && props.expanded);
 let fileStatusRequest: AbortController | undefined;
 onBeforeUnmount(() => fileStatusRequest?.abort());
 
 async function updateStatus(enabled?: boolean) {
-  if (!props.expanded || !props.phone.online || !supportsFiles()) return;
+  if (!detailsVisible.value || !props.phone.online || !supportsFiles()) return;
   fileStatusRequest?.abort();
   const controller = new AbortController();
   fileStatusRequest = controller;
@@ -55,7 +56,7 @@ async function updateStatus(enabled?: boolean) {
 
 watch(() => {
   const phone = props.phone;
-  return props.expanded && phone ? JSON.stringify([phone.id, phone.guid, phone.online, supportsFiles()]) : "";
+  return detailsVisible.value ? JSON.stringify([phone.id, phone.guid, phone.online, supportsFiles()]) : "";
 }, () => {
   fileStatusRequest?.abort();
   status.value = undefined;
@@ -86,7 +87,7 @@ watch(() => {
       <v-btn v-if="expanded && phone.online && supportsFiles()" size="small" variant="text" prepend-icon="mdi-refresh"
         :loading="busy" @click="updateStatus()">{{ t('刷新状态') }}</v-btn>
     </header>
-    <div v-show="expanded" class="phone-details">
+    <div v-if="detailsVisible" class="phone-details">
       <p v-if="!phone.online" class="phone-note">{{ t('手机当前离线。') }}</p>
       <p v-else-if="!supportsFiles()" class="phone-note">{{ t('更新手机端后即可使用文件操作。') }}</p>
       <v-alert v-else-if="error" type="error" variant="tonal">{{ t('无法确认手机文件操作状态，请刷新。') }}</v-alert>
@@ -112,9 +113,9 @@ watch(() => {
             @update:model-value="value => updateStatus(value === true)" />
         </div>
       </section>
-      <RabiPhoneLocationControl v-if="expanded && phone.online && phone.capabilities.includes('phone-location-v1')"
+      <RabiPhoneLocationControl v-if="phone.online && phone.capabilities.includes('phone-location-v1')"
         :key="`${phone.id}:${phone.guid}`" :phone="phone" />
-      <RabiPhoneScreenControl v-if="expanded && !showRemoteControl && phone.online && supportsScreen"
+      <RabiPhoneScreenControl v-if="!showRemoteControl && phone.online && supportsScreen"
         :key="`screen:${phone.id}:${phone.guid}`" :phone="phone" />
     </div>
     <div v-if="adbBridges?.length" v-show="expanded" class="phone-adb">

@@ -2944,8 +2944,8 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
   },
   {
     "key": "peer.p2pConnect",
-    "defaultMs": 10000,
-    "label": "P2P设备连接",
+    "defaultMs": 15000,
+    "label": "P2P 设备连接总预算",
     "scope": "src/peerTunnel/connections.ts",
     "effect": "next-connection"
   },
@@ -2980,7 +2980,7 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
   {
     "key": "peer.rtcOpen",
     "defaultMs": 10000,
-    "label": "RTC 通道打开等待",
+    "label": "收到对端应答后等待 RTC 通道",
     "scope": "src/peerTunnel/rtc.ts",
     "effect": "next-operation-or-owner-initialization"
   },

@@ -529,8 +529,9 @@ test("ordinary Agent sends freeze the UI default and explicit overrides without 
   assert.equal((await send(request)).statusCode, 200);
   defaultMode = "steer";
   assert.equal((await send(request)).statusCode, 200);
+  assert.equal((await send({ ...request, deliveryId: "settings-default-steer" })).statusCode, 200);
   defaultMode = "queue";
   assert.equal((await send({ ...request, deliveryId: "settings-override", deliveryMode: "steer" })).statusCode, 200);
   assert.equal((await send({ ...request, deliveryId: "settings-plan", messageSource: { type: "plan", planId: "fixture", planName: "Fixture" } })).statusCode, 200);
-  assert.deepEqual(dispatched.map(item => item.codexDeliveryMode), ["queue", "steer", undefined]);
+  assert.deepEqual(dispatched.map(item => item.codexDeliveryMode), ["queue", "steer", "steer", undefined]);
 });

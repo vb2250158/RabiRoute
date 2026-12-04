@@ -248,6 +248,8 @@ Developer Channel 将 Qt 依赖的临时构建放在本机 `%TEMP%/rabi-qt-<唯�
 
 Developer Channel 只在本机执行增量 build，以当前不可变版本为基底生成带完整 manifest 的新候选版本，然后通过唯一 Host 做 fenced quit、原子切换 `current.json`、启动完整新 application generation，并核对 Host→Manager/Tray、动态 URL 与 `/meta` 身份。失败时指针自动回滚并恢复上一版本。它不从 NAS 运行代码、不直接启动 Manager/Tray，也不生成发行压缩包；`package-lock.json`、根 Bootstrap 或依赖运行时变化仍必须走完整发行流程。默认会重新构建托盘 Desktop runtime 与 Host Core，避免候选版本夹带基底中的陈旧二进制；只有明确复用已安装构建时才传 `-RebuildDesktopRuntime:$false` 或 `-RebuildHostCore:$false`。
 
+复用已安装的托盘运行时时，候选包跳过 Python 启动后生成的 `__pycache__`，避免把可变缓存写入发布清单。托盘源码随候选包交付。
+
 重复激活时，核对安装指针、候选摘要和 Host 状态中的 `applicationReleaseId`，同时读取同一就绪应用代。旧 Host 未返回发行 ID 时，使用能读到的 Manager 启动路径。证据一致时返回 `changed=false` 并保留运行进程。完成候选切换时返回 `changed=true`。
 
 候选版本同时完整替换本次源码中的 `docs/`、`plugins/`、`skills/` 和 `source-patches/`，删除候选内已退役的同层文件，避免新消息包指向旧接口合同、遗漏新模块开发指南或加载旧插件入口及清单；缺少任一目录时构造失败，旧版本保持不变。业务数据、补丁操作回执和动态注册记录不属于这些发行目录，不随构建清理。

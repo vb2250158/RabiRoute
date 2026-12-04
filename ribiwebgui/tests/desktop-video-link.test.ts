@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectedVideoLink } from "../../src/plugins/io.rabiroute.manager.core/web/computer/desktopVideoLink";
+import { receivedVideoSample, selectedVideoLink } from "../../src/plugins/io.rabiroute.manager.core/web/computer/desktopVideoLink";
 
 const local = { id:"local", type:"local-candidate", candidateType:"host" };
 const remote = { id:"remote", type:"remote-candidate", candidateType:"host", address:"192.168.1.4" };
@@ -20,6 +20,19 @@ test("only the selected pair of the video transport describes the active route",
   assert.deepEqual(selectedVideoLink(report,"192.168.1.4"), {route:"服务器中转",rttMs:1000});
   assert.deepEqual(selectedVideoLink(stats(pair,local,remote)), {route:"未知"});
   assert.deepEqual(selectedVideoLink(stats(transport, audio, pair,local,remote)), {route:"未知"});
+});
+
+test("media counters describe the sample interval and do not invent metrics after a restart", () => {
+  const prior = {id:"video",type:"inbound-rtp",kind:"video",timestamp:1000,bytesReceived:10_000,
+    packetsReceived:90,packetsLost:1,framesDecoded:5,totalDecodeTime:0.125};
+  const current = {...prior,timestamp:2000,bytesReceived:30_000,packetsReceived:188,packetsLost:3,framesDecoded:15,totalDecodeTime:0.25};
+  const { counters, metrics } = receivedVideoSample(stats(prior));
+  assert.deepEqual(metrics, {});
+  assert.deepEqual(receivedVideoSample(stats(current), counters).metrics, {bitrateKbps:160,decodeMs:12.5,lossPercent:2});
+  assert.deepEqual(receivedVideoSample(stats({...current,id:"next-stream"}),counters).metrics,{});
+  assert.deepEqual(receivedVideoSample(stats({...prior,timestamp:2000}),counters).metrics,{bitrateKbps:0});
+  const udp = {...local,protocol:"udp"};
+  assert.equal(selectedVideoLink(stats(transport,pair,udp,remote)).protocol,"UDP");
 });
 
 test("candidate type, target address and RTT must each have affirmative evidence", () => {

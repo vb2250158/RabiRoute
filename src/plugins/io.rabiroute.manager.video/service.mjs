@@ -11,7 +11,7 @@ import { generateCliImage } from "./cliImageGeneration.mjs";
 
 export const isCliImageModel = id => typeof id === "string" && id.startsWith("cli:");
 
-function cliImageCommand(input) {
+export function cliImageCommand(input) {
   const { model, prompt, width = 1024, height = 1024, seed, ...other } = input;
   if (Object.keys(other).length || (seed !== undefined && seed !== 1)) throw new Error("所选 CLI 生图模型接受提示词和宽高比例。");
   if (typeof prompt !== "string" || !prompt.trim() || prompt.length > commandFields.prompt.maxLength) throw new Error("请输入 1–12,000 字符的图片提示词。");
@@ -106,7 +106,7 @@ export class VideoService {
       const job = record.job;
       if (this.ownsJobState && !this.catalog.states[job.status].terminal) {
         if (job.computeDeviceId && job.status === "running" && !this.catalog.states[job.computeOutcome]?.terminal) job.computeOutcome = "unknown";
-        if (isHostedVideo(job.model) && !job.computeOnly && !job.computeDeviceId && job.providerJobId && job.hostedSubmitted) { job.status = "queued"; }
+        if (isHostedVideo(job.model) && !job.computeDeviceId && job.providerJobId && job.hostedSubmitted) { job.status = "queued"; }
         else { job.status = "interrupted"; job.error = "服务重启，任务未自动重试。"; }
         try { await this.save(job); } catch { isolate(record, "recovery_failed"); continue; }
       }
@@ -285,15 +285,21 @@ export class VideoService {
       if ([...this.jobs.values()].filter(job => !this.catalog.states[job.status].terminal).length >= 8) throw new VideoError("生成队列已满，最多接受 8 个待完成任务。", 429);
       if (isHostedVideo(command.model)) {
         if (this.runtime.readOnly) throw new VideoError("只读模式下不能修改视频任务。", 423);
-        if (deviceId || options.computeOnly) throw new VideoError("AutoDL 模型仅限本机直接调用。");
-        if (!(await this.videoModels?.listModels())?.some(row => row.id === command.model.slice(4) && row.model === command.workflowId)) throw new VideoError("AutoDL 模型不可用。",409);
-        return this.enqueue({...command,keyHash,commandHash},access);
+        if (deviceId && options.computeOnly) throw new VideoError("模型执行请求不能转给另一台电脑。");
+        if (!deviceId && !(await this.videoModels?.listModels())?.some(row => row.id === command.model.slice(4) && row.model === command.workflowId))
+          throw new VideoError("AutoDL 模型不可用。", 409);
+        if (options.modelAllowed?.(command.model) === false) throw new VideoError("此电脑未提供所选模型。", 403);
+        return this.enqueue({ ...command, ...(deviceId ? { computeDeviceId: deviceId } : {}),
+          ...(options.computeOnly ? { computeOnly: true } : {}), keyHash, commandHash }, access);
       }
       if (cliImage) {
-        if (options.computeOnly || deviceId) throw new VideoError("请在本机使用这项 CLI 生图能力。", 400);
+        if (deviceId && options.computeOnly) throw new VideoError("模型执行请求不能转给另一台电脑。");
         if (this.runtime.readOnly) throw new VideoError("只读模式下不能修改视频任务。", 423);
-        if (!await this.cli?.imageModel(command.model)) throw new VideoError("所选 CLI 生图模型不可用，请在模型服务中重新检测。", 409);
-        return this.enqueue({ ...command, keyHash, commandHash }, access);
+        if (!deviceId && !await this.cli?.imageModel(command.model))
+          throw new VideoError("所选 CLI 生图模型不可用，请在模型服务中重新检测。", 409);
+        if (options.modelAllowed?.(command.model) === false) throw new VideoError("此电脑未提供所选模型。", 403);
+        return this.enqueue({ ...command, ...(deviceId ? { computeDeviceId: deviceId } : {}),
+          ...(options.computeOnly ? { computeOnly: true } : {}), keyHash, commandHash }, access);
       }
       let capability = deviceId ? await this.remote.status(deviceId, access) : null;
       if (capability?.computeError) throw new VideoError(capability.computeError, 409);
@@ -359,10 +365,10 @@ export class VideoService {
         return next;
       });
       if (!job) return;
-      if (isHostedVideo(job.model)) {
+      if (isHostedVideo(job.model) && !job.computeDeviceId) {
         await runHosted(this,job); await this.save(job); continue;
       }
-      if (isCliImageModel(job.model)) {
+      if (isCliImageModel(job.model) && !job.computeDeviceId) {
         try {
           job.output = await generateCliImage(this.runtime, this.cli, job, this.controller.signal);
           job.status = "succeeded";
@@ -376,7 +382,7 @@ export class VideoService {
       }
       try {
         const model = this.catalog.models.find(item => item.id === job.model);
-        const isImage = model.mode === "image";
+        const isImage = isCliImageModel(job.model) || model?.mode === "image";
         if (job.computeDeviceId) {
           await this.remote.run(job, this.assets, value => this.save(value), this.controller.signal);
         } else {
@@ -418,12 +424,14 @@ export class VideoService {
         job.error = job.computeOutcome === "unknown" ? "远端推理结果未确认；原任务未重投，请核对原推理回执。" : error instanceof VideoError ? error.message : this.closing ? "插件停止，生成已中断。" : "生成失败，请检查视频服务日志；任务未自动重试。";
         // A lost result does not prove that GPU work stopped. Terminate our own
         // provider before accepting another job, rather than stacking unknown work.
-        if (!job.computeDeviceId) { this.online = false; await this.runtime.stop(); }
-        else this.remote.blocked.add(job.computeDeviceId);
-        for (const queued of this.jobs.values()) if (!isHostedVideo(queued.model) && !isCliImageModel(queued.model) && queued.status === "queued" && (queued.computeDeviceId || "") === (job.computeDeviceId || "")) {
-          queued.status = "interrupted";
-          queued.error = "生成服务停止，任务未自动重试。";
-          await this.save(queued);
+        if (!isHostedVideo(job.model) && !isCliImageModel(job.model)) {
+          if (!job.computeDeviceId) { this.online = false; await this.runtime.stop(); }
+          else this.remote.blocked.add(job.computeDeviceId);
+          for (const queued of this.jobs.values()) if (!isHostedVideo(queued.model) && !isCliImageModel(queued.model) && queued.status === "queued" && (queued.computeDeviceId || "") === (job.computeDeviceId || "")) {
+            queued.status = "interrupted";
+            queued.error = "生成服务停止，任务未自动重试。";
+            await this.save(queued);
+          }
         }
       }
       await this.save(job);

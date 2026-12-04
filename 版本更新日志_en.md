@@ -10,7 +10,22 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Core Manager 0.1.87 starts negotiating a direct desktop video stream with the first capture request. The web client resumes screenshot mode if an older node rejects video negotiation.
 
+- Core Manager 0.1.86 shows the transport, actual and target frame rates, receive bitrate, round-trip time, frame processing time, packet loss, and resolution in the remote desktop toolbar. Frame rate updates every second, including while the image is still.
+
 - Windows connector 0.4.33 reduces repeated encoding and transfer on still desktops. Supported encoders refresh an unchanged desktop about twice per second and resume immediately on change, with periodic keyframes available for recovery.
+
+- Host 0.15.148 checks direct addresses discovered during relay setup before releasing the connection to callers. The first request uses the established relay if the new direct route also fails.
+
+- Host 0.15.147 tries LAN addresses and reverse-connect capability discovered during a failed public P2P handshake before starting a server relay.
+
+- Windows Developer candidates omit runtime-generated Python bytecode caches when reusing an installed tray runtime. Remote updates can reuse release files without depending on the local cache contents.
+
+- Host 0.15.146 resumes direct connection attempts when an idle relayed peer is selected and lets existing relayed requests finish. Windows bundles connector 0.4.32.
+
+- Core Manager io.rabiroute.manager.core 0.1.85 consolidates the route, frame rate, bitrate, latency, decode time, packet loss, and resolution into a compact status strip. Video stats refresh independently of screenshot and coordinate requests, and late samples cannot override newer readings.
+
+- Core Manager io.rabiroute.manager.core 0.1.83 shows the active route, delivered frame rate, video bitrate and resolution in the desktop toolbar. WebRTC adds round-trip time, average frame decode time and packet loss. PNG mode shows screenshot request time.
+- Rabi Agent 0.4.32 limits duplicate frames to about 3 FPS on supported Windows encoding paths and processes changed frames immediately. Browser PNG mode refreshes coordinates and frame identity without resending identical image data.
 
 - Rabi Agent 0.4.31 refreshes coordinates without encoding or transferring extra screenshots during live browser desktop video. Video stays available through brief control request delays and stops when the session ends.
 
@@ -20,6 +35,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Core Manager io.rabiroute.manager.core 0.1.78 adds a remote-control entry for online phones. The window captures the first frame after consent and supports taps, swipes, and long presses in the preview.
 
+- Persona Manager io.rabiroute.manager.persona 0.1.96 identifies running Agent sessions with a pulsing green dot and a Running label. Device loading continues to use a spinner.
+
 - Route Control io.rabiroute.manager.route-control 0.1.23 supports the linked phone's market name as its default device name. A user-defined alias takes precedence.
 
 - Route Control io.rabiroute.manager.route-control 0.1.22 and Core Manager io.rabiroute.manager.core 0.1.75 show linked RabiLink and ADB connections as one phone, with ADB debugging in the phone details.
@@ -28,11 +45,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Core Management io.rabiroute.manager.core 0.1.74 places model search below the category tabs and Call history immediately to the left of Settings.
 
-- Route Control io.rabiroute.manager.route-control 0.1.19 and Core Manager io.rabiroute.manager.core 0.1.73 add remote ADB debugging to Device Control. Upload and install APKs, verify the installed version, launch apps, and read per-app logs.
-
 - Codex plugin io.rabiroute.agent.codex 0.1.40 batches Windows process identity checks and verifies the Desktop listener faster on a cold connection.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.39 skips task-title restoration when attaching a screenshot to an active turn and records timings for slow Desktop calls.
+
+- Route Control io.rabiroute.manager.route-control 0.1.19 and Core Manager io.rabiroute.manager.core 0.1.73 add remote ADB debugging to Device Control. Upload and install APKs, verify the installed version, launch apps, and read per-app logs.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.38 uses the confirmed first-turn ID to accept a follow-up screenshot before the conversation is written to disk.
 
@@ -45,25 +62,25 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Codex plugin io.rabiroute.agent.codex 0.1.36 launches the Desktop repair through the current Windows user's shell so the launch settings are preserved. The screenshot composer reads the original delivery receipt to show queue status and its reason.
 - Codex plugin io.rabiroute.agent.codex 0.1.37 prepares a verified Desktop connection on startup and reuses it for deliveries. A closed connection or a change in the owner record triggers a fresh verification.
 
- Message connectors io.rabiroute.manager.message-adapter-control 0.1.31 and DSH io.rabiroute.agent.dsh 0.1.21 place the DSH address and authorization under Message connectors. Primary Agent settings use the existing connection and retain the workspace, session, and model controls.
+- Message connectors io.rabiroute.manager.message-adapter-control 0.1.31 and DSH io.rabiroute.agent.dsh 0.1.21 place the DSH address and authorization under Message connectors. Primary Agent settings use the existing connection and retain the workspace, session, and model controls.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.35 checks Desktop connectivity before creating a session with an initial message, and can create and deliver through the repaired Desktop connection. Screenshot delivery checks the first-message receipt, continues slow requests in the background, and restores the draft on failure.
 
- Agent catalog io.rabiroute.manager.agent-adapter-catalog 0.1.7 submits full scans one adapter at a time to avoid misreporting running Agents as uninstalled. AstrBot io.rabiroute.agent.astrbot 0.1.9 suggests creating a session after confirming an empty WebChat catalog. WorkBuddy io.rabiroute.agent.workbuddy 0.1.21 reports task database read failures. Antigravity io.rabiroute.agent.antigravity 0.1.10 preserves connection status when a keyword or workspace filter has no matches.
+- Agent catalog io.rabiroute.manager.agent-adapter-catalog 0.1.7 submits full scans one adapter at a time to avoid misreporting running Agents as uninstalled. AstrBot io.rabiroute.agent.astrbot 0.1.9 suggests creating a session after confirming an empty WebChat catalog. WorkBuddy io.rabiroute.agent.workbuddy 0.1.21 reports task database read failures. Antigravity io.rabiroute.agent.antigravity 0.1.10 preserves connection status when a keyword or workspace filter has no matches.
 
 - Codex plugin io.rabiroute.agent.codex 0.1.33 fixes a permission error when confirming a Desktop connection repair through the computer's own LAN address.
 
-- DSH plugin io.rabiroute.agent.dsh 0.1.20 rechecks the discovered local service once after a failed probe and reports the address that failed to respond. It suggests creating a session only after reading an empty catalog.
-
 - Android 0.3.90-dev (93) adds a native persona settings home from the chat header. Change the avatar, open the primary Agent settings, or jump into one of seven sections on the persona's PC.
+
+- DSH plugin io.rabiroute.agent.dsh 0.1.20 rechecks the discovered local service once after a failed probe and reports the address that failed to respond. It suggests creating a session only after reading an empty catalog.
 
 - io.rabiroute.manager.message-adapter-control 0.1.30 and io.rabiroute.agent.dsh 0.1.19 use the Primary Agent settings title and show connection and session settings first. Hover over or focus a question mark for parameter help.
 
 - Windows Send to Agent keeps the send arrow in the lower right and shows the Ctrl+Enter shortcut on hover.
 
-- Windows Send to Agent shows hover feedback for closing and removing attachments. It scrolls to the latest attachment, returns focus to the message field after a capture, and shows when delivery is in progress.
-
 - Android 0.3.88-dev (91) opens persona settings from the avatar or name in the chat header. Edit wake words and the persona document on the phone and save them to the PC that owns the persona.
+
+- Windows Send to Agent shows hover feedback for closing and removing attachments. It scrolls to the latest attachment, returns focus to the message field after a capture, and shows when delivery is in progress.
 
 - Press Ctrl+Enter after selecting a Windows screenshot region to open Send to Agent. Press Enter to append another capture to an open draft. Ctrl+Enter sends from the message field, and the top-right × closes the window.
 
@@ -89,25 +106,25 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Workbench io.rabiroute.manager.video 0.2.83 lets text nodes use Codex CLI or WorkBuddy CLI with node parameters, text and image attachments, and saves the final answer into the node. Static image uploads support standalone validation.
 
-- Core Manager io.rabiroute.manager.core 0.1.69 remembers the browser video frame rate per computer and defaults to 60 FPS. The remote desktop toolbar shows actual and target FPS, the media connection, and its network round-trip time. Screenshot mode reports frame request latency.
-- Rabi Agent 0.4.29 adds Desktop Duplication capture with Media Foundation hardware encoding on compatible Windows devices. It limits H.264 bitrate spikes, paces outgoing RTP packets, bounds the number of queued video bytes and resumes from a complete keyframe after loss.
-
 - Workbench io.rabiroute.manager.video 0.2.80 adds single-node execution and multi-selection grouping alongside the existing copy, clone, export and delete actions.
 
 - Workbench io.rabiroute.manager.video 0.2.79 runs a group or selection with dependency-driven parallel execution and existing inputs from outside the selection.
 
-- Workbench 0.2.78 groups node settings and send actions in one row, simplifies inspectors and makes the entire Upload materials menu item clickable.
+- Core Manager io.rabiroute.manager.core 0.1.69 remembers the browser video frame rate per computer and defaults to 60 FPS. The remote desktop toolbar shows actual and target FPS, the media connection, and its network round-trip time. Screenshot mode reports frame request latency.
+- Rabi Agent 0.4.29 adds Desktop Duplication capture with Media Foundation hardware encoding on compatible Windows devices. It limits H.264 bitrate spikes, paces outgoing RTP packets, bounds the number of queued video bytes and resumes from a complete keyframe after loss.
 
-- Workbench 0.2.77 restores the dotted canvas and centers node controls on the card. A short click opens parameters. Holding or dragging a node keeps a closed panel closed.
+- Workbench 0.2.78 groups node settings and send actions in one row, simplifies inspectors and makes the entire Upload materials menu item clickable.
 
 - Clarify target selection, installer waits, peer connectivity checks and timing for updates to existing installations.
 
+- Workbench 0.2.77 restores the dotted canvas and centers node controls on the card. A short click opens parameters. Holding or dragging a node keeps a closed panel closed.
+
 - Codex Agent io.rabiroute.agent.codex 0.1.32 verifies the restarted Codex Desktop against the approved launch before reporting a successful repair.
+
+- Add a stable, one-line install and update entry for new agent sessions, covering channel selection and verification of the running installation.
 
 - Codex Agent io.rabiroute.agent.codex 0.1.31 adds an open-source Windows Codex Desktop connection repair. The verified original Desktop backend receives repaired connections. Installation and restart require user confirmation.
 - Message Connectors io.rabiroute.manager.message-adapter-control 0.1.29 offers the repair guide when Windows Codex Desktop is running without a direct connection.
-
-- Add a stable, one-line install and update entry for new agent sessions, covering channel selection and verification of the running installation.
 
 - RabiLink Android 0.3.87-dev (version code 90) and 0.3.8 (version code 11) align the single-line composer with Send, retain touch targets at least 48dp high, and expand longer drafts to five lines.
 
@@ -117,24 +134,32 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Document Windows release responsibilities and acceptance criteria for clean installation, upgrades with existing settings, and recovery after failure.
 
-- Core Manager io.rabiroute.manager.core 0.1.66 updates Windows enrollment instructions to use the workspace the node creates in the user cache.
+- Message Connectors io.rabiroute.manager.message-adapter-control 0.1.27 keeps the enable switch for detected Codex installations and explains delivery limits in connection details when direct access is unavailable.
 
-- Windows Rabi Agent 0.4.26 creates a workspace in the current user’s local RabiRoute cache for each node. Enrollment needs no workspace settings. A removed project directory no longer prevents the node from starting.
+- Core Manager io.rabiroute.manager.core 0.1.66 updates Windows enrollment instructions to use the workspace the node creates in the user cache.
 
 - io.rabiroute.manager.core 0.1.65 shows the purpose, input parameters, and return fields in control action details. Expand array items or try a command to inspect its actual response.
 
-- Core Manager io.rabiroute.manager.core 0.1.64 and Windows Rabi Agent 0.4.25 add direct H.264 video to the browser remote desktop, show the presented frame rate, and resume screenshots if video stops.
+- Windows Rabi Agent 0.4.26 creates a workspace in the current user’s local RabiRoute cache for each node. Enrollment needs no workspace settings. A removed project directory no longer prevents the node from starting.
 
 - Message Connectors 0.1.26 reuses scan results for 30 seconds on return visits and distinguishes loading status from connecting, restoring, starting and stopping.
+
+- Core Manager io.rabiroute.manager.core 0.1.64 and Windows Rabi Agent 0.4.25 add direct H.264 video to the browser remote desktop, show the presented frame rate, and resume screenshots if video stops.
 
 - Message Connectors io.rabiroute.manager.message-adapter-control 0.1.25 shows Codex Desktop direct connection status and explains how queued delivery and event hooks are tracked.
 
 - Antigravity CLI io.rabiroute.agent.antigravity-cli 0.1.6 saves the last successful model catalog to a local file so it can be reused across restarts, with background and manual refresh.
 
+- Web remote desktop shows the Manager’s connection to the frame source alongside frame latency and FPS. Frames without connection information show **Unknown**.
+
 - Codex Agent io.rabiroute.agent.codex 0.1.30 uses the Windows Desktop queue only for deliveries configured to queue. Steering reports not sent when Desktop IPC is unavailable.
 
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
+
+## 0.15.152 - 2026-12-04
+
+- Integrate device controls and model services, the message timeline, workbench draft saves, model selection and the voice assistant. Core 0.1.89, Persona 0.1.98, Workbench 0.2.89, Route Control 0.1.25, Desktop 0.1.9, Antigravity CLI 0.1.7 and Voice Assistant 1.1.54 ship their matching pages and operations.
 
 ## 0.15.151 - 2026-12-04
 
@@ -198,8 +223,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 ## 0.15.134 - 2026-12-02
 
 - WebGUI uses consistent body type, line height, block spacing, and list spacing for Agent, channel, and QQ messages, memories, plan attachments, role documents, and the user guide. Messages use 15 px type with 22.5 px line height. Standalone documents use 16 px type with 24 px line height.
-- Message connectors plugin io.rabiroute.manager.message-adapter-control 0.1.23 shows four two-line cards per row on wide screens. The gear opens connection settings. Open session, working directory, model, and reasoning settings from Profile → Settings details.
 - Core 0.1.57 keeps the standard system cursor over the remote desktop, including while browser input is paused or resumed.
+- Message connectors plugin io.rabiroute.manager.message-adapter-control 0.1.23 shows four two-line cards per row on wide screens. The gear opens connection settings. Open session, working directory, model, and reasoning settings from Profile → Settings details.
 - Core 0.1.56 fixes the first remote desktop frame. The browser requests the virtual desktop until a display is chosen, avoiding HTTP 400 after connecting.
 - DSH plugin io.rabiroute.agent.dsh 0.1.18 skips internal subagent sessions in role settings and shows a single notice for top-level sessions that cannot be bound. Available sessions remain selectable.
 - Device Control shows the local PC and directly connected nodes first, then merges other computers into the list. Core 0.1.55 preserves descending activity order and keeps visible rows while refreshing.
@@ -226,6 +251,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - The persona plugin io.rabiroute.manager.persona 0.1.81 lets users edit the shortest and longest random-playback waits per desktop pet mode or restore pack defaults. The tray uses the saved range for its next timer.
 
+## 0.15.129 - 2026-12-02
+
+- Manager retries an enabled message Gateway after an unexpected exit with a bounded backoff. Stopping or disabling its Route cancels recovery.
+- io.rabiroute.manager.message-adapter-control 0.1.19 checks enabled Agents in order, retries temporary connection checks, and shows separate states for setup, sign-in, and temporary outages.
+- io.rabiroute.agent.dsh 0.1.17 verifies sign-in against the selected DSH instance's session interface and uses the existing credential recovery flow.
+
 ## Unreleased
 
 - Core 0.1.59 fixes remote desktop disconnection and shows frame rate and capture latency in the toolbar. Rabi Agent 0.4.23 applies the shared device picture width and target frame rate to new recordings.
@@ -233,19 +264,28 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Codex Agent io.rabiroute.agent.codex 0.1.28 discovers the bundled CLI and reports Desktop IPC readiness separately. Hook updates reuse an existing source checkout, and packaged Hook updates use a stable marketplace directory across releases.
 - Message Connectors io.rabiroute.manager.message-adapter-control 0.1.24 distinguishes Codex CLI installation from Desktop connectivity. Channel checks reflect the latest connection scan, and Hook feedback stays with the Agent that received it.
 
-- The persona plugin io.rabiroute.manager.persona 0.1.86 renders Markdown headings, lists, and code when you expand Injected instructions under Message history → Agent sessions.
+- RabiLink Relay records Peer forwarding IDs, target request IDs, and both HTTP statuses. Event logs rotate by size, and account logs commit in atomic batches.
 
 - Desktop pets squash toward the bottom of the frame and spring back from the first frame of the click action as it crossfades from idle.
+
+- The persona plugin io.rabiroute.manager.persona 0.1.86 renders Markdown headings, lists, and code when you expand Injected instructions under Message history → Agent sessions.
 
 - Persona plugin io.rabiroute.manager.persona 0.1.84 prioritizes running Agent sessions and their projects, with newest activity first within each priority. The sorting controls were removed.
 - RabiRoute development now defaults to adopting features, fixes, and UI changes in the local installation. Choose the adoption path up front and verify the active version and changed behavior before closing the task.
 
-- Persona 0.1.83 and Message Adapter Control 0.1.21 move the Primary Agent selector to Role settings → Profile. The profile shows the session and model, opens the settings dialog, and can open a bound Codex or DSH session directly.
 
 - Persona plugin io.rabiroute.manager.persona 0.1.82 adds Active and Time ordering to Message history → Agent sessions. Time remains the default. Active prioritizes running sessions and their projects. Switching preserves the current search and open session.
+- Device control history uses slightly taller rows. The Details column shows available screenshot and recording thumbnails. Each opens the same dialog, with operation information and input batches below the media.
+
+- **Remote control** in the device list opens a browser desktop for direct user input, with live screen refresh, display selection, keyboard and mouse, full screen, and shortcuts. Updated Windows executors support held keys and live dragging and release input after a browser disconnect.
+
+- Persona 0.1.83 and Message Adapter Control 0.1.21 move the Primary Agent selector to Role settings → Profile. The profile shows the session and model, opens the settings dialog, and can open a bound Codex or DSH session directly.
+
+- Device Control sorts devices by most recent activity and places devices without an activity timestamp at the end.
+
 - Core plugin io.rabiroute.manager.core 0.1.51 shows matching operation icons in the device control history filter and details column. Persona plugin io.rabiroute.manager.persona 0.1.79 versions the component source.
-- io.rabiroute.manager.persona 0.1.77 makes Agent sessions the first tab and the default view in Message history.
 - Desktop pets can play PNG animations while loading at startup. Playback holds on the current frame if the buffer runs out and resumes as more frames arrive.
+- io.rabiroute.manager.persona 0.1.77 makes Agent sessions the first tab and the default view in Message history.
 - io.rabiroute.manager.message-adapter-control 0.1.18 shows “Initializing” on message and Agent connector cards during startup and health checks. Login, connection, and health-check failures can be retried from the affected card.
 - io.rabiroute.endpoint.qqbot 0.1.9 reports initial WebSocket setup, established connections, authorization problems, and disconnections separately.
 

@@ -5,6 +5,7 @@ import test, { type TestContext } from "node:test";
 import vm from "node:vm";
 import { compileScript, compileTemplate, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
+import type { WorkbenchCanvas } from "../../src/plugins/io.rabiroute.manager.video/web/pages/workbenchEditor";
 
 const pages = new URL("../../src/plugins/io.rabiroute.manager.video/web/pages/", import.meta.url);
 function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, unknown> = { projectId: "project" }) {
@@ -48,7 +49,7 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
   const scope = vue.effectScope();
   const reactiveProps=vue.reactive(props),model = scope.run(() => module.exports.default.setup(reactiveProps, { expose() {}, emit(name:string,value:unknown) {emitted.push({name,value});} }));
   if (model.positions) canvas.positions = model.positions;
-  const dispose=()=>{cleanup.forEach(fn=>fn());scope.stop();};t.after(dispose);
+  const dispose=()=>{cleanup.splice(0).forEach(fn=>fn());scope.stop();};t.after(dispose);
   return { model, canvas, requests, blobs, descriptor,storage,emitted,props:reactiveProps,dispose,flush:()=>vue.nextTick(),respond(fn: typeof respond) { respond = fn; } };
 }
 function canvasRecord() {
@@ -252,6 +253,60 @@ test("a node panel silently resumes its own draft instead of showing a canvas wa
   m.recovery.value=raw;m.settleNodeDraft();
   assert.equal(m.recovery.value,undefined);assert.ok(m.editor.value.includes("pickup"));assert.equal(m.dirty.value,true);
 });
+test("a text model displays immediately and saves when clicking away closes its panel", async t => {
+  const initial = canvasRecord();
+  let saved: WorkbenchCanvas = {
+    ...initial,
+    graph: { ...initial.graph, nodes: [{ ...initial.graph.nodes[0]!, kind: "agent", config: { textOutput: true } }] },
+  };
+  let complete!: () => void;
+  const committed = new Promise<void>(resolve => { complete = resolve; });
+  const f = fixture(t, "WorkbenchPanel", {
+    projectId: "project", mode: "node", canvasId: "canvas", nodeId: "first",
+    commit: async (payload: typeof saved) => { saved = structuredClone(payload); complete(); return saved; },
+  });
+  const m = f.model;
+  m.value.value = saved;
+  m.select(m.value.value.graph.nodes[0]);
+  m.apiLanguageServices.value = [{ key: "api:example", label: "API · Example", selection: { kind: "model-service", id: "example" } }];
+  m.chooseLanguageService("api:example");
+  assert.equal(m.selectedTextModel.value, "api:example");
+  assert.doesNotMatch(f.descriptor.template!.content, /保存修改/);
+  f.dispose();
+  await committed;
+  assert.equal(saved.graph.nodes[0]?.config.apiModelId, "example");
+  const reopened = fixture(t, "WorkbenchPanel", { projectId: "project", mode: "node", canvasId: "canvas", nodeId: "first" });
+  reopened.respond(() => saved);
+  await reopened.model.open("canvas");
+  reopened.model.select(reopened.model.value.value.graph.nodes[0]);
+  assert.equal(reopened.model.selectedTextModel.value, "api:example");
+});
+
+test("node autosave preserves and writes edits made during a slow save", async t => {
+  const writes: string[][] = [];
+  let releaseFirst!: () => void;
+  const first = new Promise<void>(resolve => { releaseFirst = resolve; });
+  const f = fixture(t, "WorkbenchPanel", {
+    projectId: "project", mode: "node", canvasId: "canvas", nodeId: "first",
+    commit: async (payload: ReturnType<typeof canvasRecord>) => {
+      writes.push(payload.graph.nodes[0]!.config.argv);
+      if (writes.length === 1) await first;
+      return { ...payload, revision: payload.revision + 1 };
+    },
+  });
+  const m = f.model;
+  m.value.value = canvasRecord();
+  m.select(m.value.value.graph.nodes[0]);
+  m.updateConfig({ argv: ["first edit"] });
+  const saving = m.autoSaveNode();
+  m.updateConfig({ argv: ["latest edit"] });
+  releaseFirst();
+  await saving;
+  assert.deepEqual(writes.map(argv => argv[0]), ["first edit", "latest edit"]);
+  assert.equal(m.dirty.value, false);
+  assert.equal(m.value.value.revision, 5);
+});
+
 test("discarding a recovery point needs a second click",async t=>{
   const f=fixture(t),m=f.model;m.value.value=canvasRecord();m.dirty.value=true;m.rememberDraft();
   assert.ok(f.storage.has("workbench-draft:project:canvas"));m.recovery.value=f.storage.get("workbench-draft:project:canvas");

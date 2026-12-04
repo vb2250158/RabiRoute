@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 import { pageRefreshEvent } from "../pageRefreshEvent";
 import { cachedAntigravityCliProvider, readAntigravityCliProvider, testAntigravityCliModel } from "../antigravityCliModelService";
-import type { CliModelLibraryRow } from "./modelLibraryPresentation";
+import { cliModelLibraryMatches, type CliModelLibraryRow } from "./modelLibraryPresentation";
 import ModelQuota from "./ModelQuota.vue";
 
 const props = defineProps<{ search: string }>();
@@ -15,39 +15,56 @@ const open = ref(false);
 const modelId = ref("");
 const testing = ref(false);
 const result = ref<{ ok: boolean; message: string } | undefined>();
+let mounted = false;
 
 const copy = computed(() => isEnglish.value ? {
   ready: "Models available", missing: "Not detected", unavailable: "Model list unavailable", models: "Models",
+  refreshing: "Refreshing models…", stale: "Showing previous list · Refresh failed",
   dialogue: "Text dialogue", detail: "Run a real connection test through the official Antigravity CLI.",
   test: "Test connection", testing: "Running a real model request…", passed: "Connection passed", failed: "Unexpected model reply",
   close: "Close", install: "Official installation",
 } : {
   ready: "已读取模型", missing: "本机未检测到", unavailable: "暂未读取到模型", models: "模型",
+  refreshing: "正在更新模型…", stale: "上次清单 · 更新失败",
   dialogue: "文字对话", detail: "可选择模型和推理档位，通过官方 Antigravity CLI 发起连接测试。",
   test: "连接测试", testing: "正在实际调用模型…", passed: "连接通过", failed: "模型返回了非预期内容",
   close: "关闭", install: "官方安装",
 });
 
-const status = computed(() => provider.value?.ready ? copy.value.ready : provider.value?.installed ? copy.value.unavailable : copy.value.missing);
+const status = computed(() => {
+  if (loading.value && provider.value) return copy.value.refreshing;
+  if (provider.value?.catalogState === "refresh-failed") return copy.value.stale;
+  if (provider.value?.ready) return copy.value.ready;
+  return provider.value?.installed ? copy.value.unavailable : copy.value.missing;
+});
 const rows = computed<CliModelLibraryRow[]>(() => {
   const cli = provider.value;
   if (!cli) return [];
   const query = props.search.trim().toLocaleLowerCase();
-  const matches = (text: string) => text.toLocaleLowerCase().includes(query);
-  const providerMatches = matches(cli.label) || matches(cli.id);
-  const models = providerMatches ? cli.models : cli.models.filter(model => matches(model.label) || matches(model.id));
-  if (!providerMatches && !models.length) return [];
+  const matchingModels = cliModelLibraryMatches(cli, query);
+  if (!matchingModels) return [];
   const count = cli.models.length;
   return [{ id: cli.id, name: cli.label, runtime: status.value, runtimeIcon: "mdi-console", size: "—", sourceUrl: cli.installUrl,
-    models, modelCount: isEnglish.value ? `${count} ${count === 1 ? "model" : "models"}` : `${count} 个模型`,
+    matchingModels, modelCount: isEnglish.value ? `${count} ${count === 1 ? "model" : "models"}` : `${count} 个模型`,
     abilities: [{ id: "dialogue", icon: "mdi-chat-processing-outline", label: copy.value.dialogue, description: copy.value.detail }] }];
 });
 
 async function load(refresh = false) {
   if (loading.value) return;
   loading.value = true;
-  try { provider.value = await readAntigravityCliProvider(refresh); }
-  catch { provider.value = cachedAntigravityCliProvider(); }
+  try {
+    provider.value = await readAntigravityCliProvider(refresh ? "refresh" : "cached");
+    if (mounted && provider.value?.catalogState === "refreshing") {
+      provider.value = await readAntigravityCliProvider("wait");
+    }
+    if (modelId.value && !provider.value?.models.some(model => model.id === modelId.value)) {
+      modelId.value = "";
+      result.value = undefined;
+    }
+  } catch {
+    const cached = cachedAntigravityCliProvider();
+    provider.value = cached?.ready ? { ...cached, catalogState: "refresh-failed" } : cached;
+  }
   finally { loading.value = false; }
 }
 
@@ -73,8 +90,8 @@ async function testModel() {
 }
 
 const refresh = () => { void load(true); };
-onMounted(() => { window.addEventListener(pageRefreshEvent, refresh); void load(); });
-onBeforeUnmount(() => window.removeEventListener(pageRefreshEvent, refresh));
+onMounted(() => { mounted = true; window.addEventListener(pageRefreshEvent, refresh); void load(); });
+onBeforeUnmount(() => { mounted = false; window.removeEventListener(pageRefreshEvent, refresh); });
 </script>
 
 <template>

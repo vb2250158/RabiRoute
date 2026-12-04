@@ -7,7 +7,7 @@ import test from "node:test";
 import { RabiGlobalConfigStore } from "./globalConfig.js";
 import { DeviceIdentityOwner, deviceIdentityConfigField } from "./deviceIdentity.js";
 import { createRabiApiOwner, publicRabiLinkRelayConfig, type RabiApiContext } from "../plugins/io.rabiroute.manager.route-control/src/manager/rabiApi.js";
-import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel, rabiLinkModelSharingEnabled } from "../shared/rabiLinkModelServices.js";
+import { allowsRabiLinkSpeechModelRequest, isNewRabiLinkWorkbenchModelRequest, providesRabiLinkModel, rabiLinkCategoryModelSharingEnabled, rabiLinkModelCategories, rabiLinkModelSharingEnabled, rabiLinkSpeechCatalogScope } from "../shared/rabiLinkModelServices.js";
 
 function tempRoot(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-global-config-"));
@@ -138,6 +138,28 @@ test("model services default on and persist independent scope updates", t => {
   assert.equal(rabiLinkModelSharingEnabled(resumed, "asr", "asr:asr-whisper-tiny"), true);
   assert.equal(rabiLinkModelSharingEnabled(resumed, "asr", "asr:asr-whisper-small"), false);
   assert.equal(resumed.modelCategoryScope?.image, false);
+});
+
+test("all model categories default to shared and saved overrides preserve their independent scope", t => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new RabiGlobalConfigStore(root);
+  const defaults = store.read().rabiLinkRelay;
+  for (const category of rabiLinkModelCategories) {
+    assert.equal(rabiLinkCategoryModelSharingEnabled(defaults, category, "api:fixture"), true);
+  }
+  assert.deepEqual(rabiLinkSpeechCatalogScope(defaults), ["tts", "asr", "speaker"]);
+  store.patch({ rabiLinkRelay: {
+    modelScope: { asr: false },
+    modelCategoryScope: { search: false },
+    modelOverrides: { "llm:cli:codex:fixture": false, "search:api:fixture": true, "speaker:fixture": true }
+  } });
+  const saved = new RabiGlobalConfigStore(root).read().rabiLinkRelay;
+  assert.equal(rabiLinkCategoryModelSharingEnabled(saved, "llm", "cli:codex:fixture"), false);
+  assert.equal(rabiLinkCategoryModelSharingEnabled(saved, "llm", "api:fixture"), true);
+  assert.equal(rabiLinkCategoryModelSharingEnabled(saved, "search", "api:fixture"), false);
+  assert.deepEqual(rabiLinkSpeechCatalogScope(saved), ["tts", "speaker"]);
+  assert.equal(rabiLinkCategoryModelSharingEnabled({ ...saved, provideModelServices: false }, "speaker", "fixture"), false);
 });
 
 test("identity API applies model settings without restarting Routes or disclosing credentials", async t => {

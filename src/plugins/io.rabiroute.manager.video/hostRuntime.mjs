@@ -24,7 +24,7 @@ export function createOwnedRuntime(ports) {
                 if (!ports.activePeerTunnel) throw new Error("Peer tunnel is not ready.");
                 await ports.activePeerTunnel.ensureApplicationConnection(deviceId);
                 return ports.activePeerTunnel.fetch(deviceId, "manager", pathname, init);
-            });
+            }, ports.modelSharingForRequest);
             return Object.freeze({ ...runtime, sharedModelAllowed: ports.sharedVideoModelAllowed, agentTasks: ports.agentTasks, readWorkBuddyCatalog: runWorkBuddyCli,
                 workBuddyDesktopAuth: async () => (await (desktopAuth ??= readDesktopAuth(ports.rootDir)))?.() });
         },

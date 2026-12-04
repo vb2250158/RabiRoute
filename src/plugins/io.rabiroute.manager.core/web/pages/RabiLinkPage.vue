@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
@@ -18,13 +18,13 @@ import {
   type RabiLinkHomeDevice
 } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import { createRabiLinkHomeLoader, type RabiLinkHomeState } from "../../../../../ribiwebgui/src/rabiLinkHomeState";
-import DeviceControlHistory from "../../../io.rabiroute.manager.persona/web/components/PersonaDeviceControlHistory.vue";
 import ComputerControlPage from "../computer/ComputerControlPage.vue";
 import DeviceInstructionCatalog from "../computer/DeviceInstructionCatalog.vue";
 import { phoneDeepLink } from "../computer/phoneDevice";
 import LanAgentsPage from "../../../../../ribiwebgui/src/pages/LanAgentsPage.vue";
 import RabiLinkSettings from "../components/RabiLinkSettings.vue";
 
+const DeviceControlHistory = defineAsyncComponent(() => import("../../../io.rabiroute.manager.persona/web/components/PersonaDeviceControlHistory.vue"));
 const route = useRoute();
 const router = useRouter();
 const store = useGatewayStore();

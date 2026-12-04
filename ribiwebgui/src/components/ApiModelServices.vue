@@ -1,5 +1,5 @@
 <script lang="ts">
-import { isApiModelProvider as isApiProvider, readApiModelCatalog, requestApiModel as request, type ApiModelCatalog as Catalog, type ApiModelService as Service } from "./apiModelCatalog";
+import { isApiModelProvider as isApiProvider, readApiModelCatalog, readSharedApiModels, requestApiModel as request, type ApiModelCatalog as Catalog, type ApiModelService as Service, type SharedApiModelService } from "./apiModelCatalog";
 let cachedCatalog: Catalog | undefined;
 let catalogRead: Promise<Catalog> | undefined;
 </script>
@@ -21,6 +21,8 @@ defineSlots<{
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const catalog = ref<Catalog | undefined>(cachedCatalog);
+const shared = ref<SharedApiModelService[]>([]);
+const sharedDetail = ref<SharedApiModelService>();
 const draft = ref<Service>();
 const original = ref<Service>();
 const key = ref("");
@@ -32,14 +34,14 @@ const controller = new AbortController();
 const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => isApiProvider(item.id, item.credentialMode)));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
 const rows = computed<ApiModelLibraryRow[]>(() => {
-  if (props.deviceId) return [];
   const query = props.search.trim().toLocaleLowerCase();
-  return (catalog.value?.services || []).flatMap(row => {
-    if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, row.credentialMode)) return [];
+  const source = props.deviceId ? shared.value : (catalog.value?.services || []);
+  return source.flatMap(row => {
+    if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
     const provider = providerLabel(row.provider);
     if (![row.name, row.model, provider].some(value => value.toLocaleLowerCase().includes(query))) return [];
     return [{ id: row.id, modelId: row.model, name: row.name, runtime: provider, runtimeIcon: "mdi-api", size: "—",
-      ...apiModelLibraryCapabilities(row, isEnglish.value) }];
+      ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "" }, isEnglish.value) }];
   });
 });
 const hasKey = computed(() => Boolean(original.value?.configured && original.value.provider === draft.value?.provider && original.value.endpoint === draft.value?.endpoint));
@@ -65,14 +67,20 @@ function serviceError(cause: unknown) {
 
 async function load(refresh = false) {
   if (loading.value) return;
-  if (!refresh && cachedCatalog) { catalog.value = cachedCatalog; return; }
+  if (!props.deviceId && !refresh && cachedCatalog) { catalog.value = cachedCatalog; return; }
   loading.value = true;
   error.value = "";
-  catalogRead ??= readApiModelCatalog().then(value => {
-    cachedCatalog = value;
-    return value;
-  }).finally(() => { catalogRead = undefined; });
-  try { catalog.value = await catalogRead; }
+  try {
+    if (props.deviceId) {
+      shared.value = (await readSharedApiModels(props.deviceId, props.kind, controller.signal)).services;
+    } else {
+      catalogRead ??= readApiModelCatalog().then(value => {
+        cachedCatalog = value;
+        return value;
+      }).finally(() => { catalogRead = undefined; });
+      catalog.value = await catalogRead;
+    }
+  }
   catch (cause) { if (!controller.signal.aborted) error.value = serviceError(cause); }
   finally { loading.value = false; }
 }
@@ -110,6 +118,10 @@ function edit(row?: Service) {
 }
 
 function editApiModel(id: string) {
+  if (props.deviceId) {
+    sharedDetail.value = shared.value.find(row => row.id === id);
+    return;
+  }
   const row = catalog.value?.services.find(row => row.kind === props.kind && row.id === id);
   if (row && !saving.value) edit(row);
 }
@@ -164,11 +176,22 @@ onBeforeUnmount(() => controller.abort());
         {{ kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model') }}
       </v-btn>
     </div>
-    <v-progress-linear v-if="!deviceId && loading" indeterminate />
-    <v-alert v-if="!deviceId && error" type="error" variant="tonal" density="compact">
-      {{ error }} <v-btn variant="text" size="small" @click="load">{{ label('重试', 'Retry') }}</v-btn>
+    <v-progress-linear v-if="loading" indeterminate />
+    <v-alert v-if="error" type="error" variant="tonal" density="compact">
+      {{ error }} <v-btn variant="text" size="small" @click="load(true)">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
-    <slot :api-rows="rows" :api-loading="!deviceId && loading" :edit-api-model="editApiModel" />
+    <slot :api-rows="rows" :api-loading="loading" :edit-api-model="editApiModel" />
+    <v-dialog :model-value="Boolean(sharedDetail)" max-width="520" @update:model-value="open => { if (!open) sharedDetail = undefined }">
+      <v-card v-if="sharedDetail" :title="sharedDetail.name" :subtitle="sharedDetail.model">
+        <v-card-text>
+          {{ sharedDetail.callable
+            ? label('由所选电脑提供', 'Provided by the selected computer')
+            : label('此连接暂无可用的远程调用', 'Remote inference is unavailable for this connection') }}
+          <ModelQuota />
+        </v-card-text>
+        <v-card-actions><v-spacer /><v-btn variant="text" @click="sharedDetail = undefined">{{ label('关闭', 'Close') }}</v-btn></v-card-actions>
+      </v-card>
+    </v-dialog>
     <v-dialog :model-value="Boolean(draft)" :persistent="saving" max-width="660" @update:model-value="open => { if (!open) cancel(); }">
       <v-card v-if="draft" :title="original?.name || (kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model'))">
         <form @submit.prevent="save">

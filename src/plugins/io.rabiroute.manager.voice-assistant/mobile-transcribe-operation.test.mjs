@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import test from 'node:test';
 import { createVoiceAssistantOperations } from './src/operations.mjs';
+import { sharedApiModelRows } from './src/shared-model-services.mjs';
 
 function transcribeOperation(transcribeMobile) {
   return createVoiceAssistantOperations({ transcribeMobile }, execute => execute())
@@ -54,4 +55,66 @@ test('API model service writes require an admitted origin and the current Manage
   assert.equal(result.status,200);
   assert.equal(writes,1);
   assert.doesNotMatch(JSON.stringify(result),/fixture-key/);
+});
+
+const modelRequest={socket:{remoteAddress:'127.0.0.1'},headers:{host:'127.0.0.1:8000'}};
+const modelOperations=(owner,sharing)=>Object.fromEntries(createVoiceAssistantOperations(owner, execute=>execute(), {},sharing)
+  .map(operation=>[operation.contract.operationId,operation]));
+
+test('shared API catalog reuses the model access key and exposes only public connection fields',async()=>{
+  const models=[
+    {id:'visible',kind:'llm',name:'Visible',provider:'compatible',model:'alpha',configured:true,endpoint:'https://internal.test',apiKey:'fixture'},
+    {id:'hidden',kind:'llm',name:'Hidden',provider:'compatible',model:'beta',configured:true},
+    {id:'generic',kind:'image',name:'Generic',provider:'http-api',model:'gamma',configured:true},
+  ];
+  const owner={sharedModelServices:(kind,allowed)=>({services:sharedApiModelRows(models,kind,allowed)})};
+  const policy=()=>((kind,key)=>kind!=='llm'||key!=='api:hidden');
+  const operation=modelOperations(owner,policy)['manager.model-services.shared.read'];
+  const read=kind=>operation.handler({request:modelRequest,query:{kind}});
+  const result=await read('llm');
+  assert.equal(result.status,200);
+  assert.deepEqual(result.body.data.services,[{id:'visible',kind:'llm',name:'Visible',provider:'compatible',model:'alpha',configured:true,callable:true}]);
+  assert.equal((await read('image')).body.data.services[0].callable,false);
+  const noPort=modelOperations(owner)['manager.model-services.shared.read'];
+  assert.equal((await noPort.handler({request:modelRequest,query:{kind:'llm'}})).status,503);
+});
+
+test('shared invocations enforce the saved model permission before dispatch',async()=>{
+  const checks=[];
+  const operations=modelOperations({},()=>((kind,key)=>{checks.push([kind,key]);return false}));
+  const fixtures=[
+    ['generate-text','llm',{body:{id:'saved',input:'hello'}}],
+    ['search','search',{body:{id:'saved',query:'hello'}}],
+    ['transcribe','asr',{query:{id:'saved'}}],
+    ['synthesize','tts',{body:{id:'saved',input:'hello'}}],
+    ['autodl-speech','tts',{body:{model:'api:saved'}}],
+  ];
+  for (const [action,kind,operationInput] of fixtures) {
+    const result=await operations['manager.model-services.'+action].handler({request:modelRequest,...operationInput});
+    assert.equal(result.status,403);
+    assert.equal(result.body.message,'MODEL_SERVICE_SHARING_DISABLED');
+    assert.deepEqual(checks.at(-1),[kind,'api:saved']);
+  }
+});
+
+test('shared text binds the saved configuration and rechecks permission before returning a result',async()=>{
+  let allowed=true;
+  let revisionId;
+  const owner={
+    chatModelServiceRevision(id){revisionId=id;return 'unchanged'},
+    async generateModelServiceText(body,signal,authorize){
+      authorize();
+      assert.deepEqual(body,{id:'saved',revision:'unchanged',input:'hello'});
+      assert.equal(signal,requestSignal);
+      allowed=false;
+      return 'not returned';
+    },
+  };
+  const requestSignal=new AbortController().signal;
+  const operation=modelOperations(owner,()=>()=>allowed)['manager.model-services.generate-text'];
+  assert.equal(operation.contract.request.body.schema.additionalProperties,false);
+  const result=await operation.handler({request:modelRequest,body:{id:'saved',input:'hello'},signal:requestSignal});
+  assert.equal(revisionId,'saved');
+  assert.equal(result.status,403);
+  assert.equal(result.body.message,'MODEL_SERVICE_SHARING_DISABLED');
 });

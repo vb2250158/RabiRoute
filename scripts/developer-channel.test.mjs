@@ -109,7 +109,7 @@ const knowledgeRuntimeFiles = [
   "apps/rabi-mcp/lib/knowledge-tools.mjs",
   "apps/rabi-mcp/lib/knowledge-receipt.mjs"
 ];
-const developerMaintenanceFiles = ['scripts/automatic-update-worker.mjs', 'scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', 'src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1'];
+const developerMaintenanceFiles = ['scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1', 'scripts/automatic-update-worker.mjs', 'scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', 'src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1'];
 function writeKnowledgeRuntime(build) {
   for (const relative of developerMaintenanceFiles) {
     write(build, relative, fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8'));
@@ -165,6 +165,7 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     write(base, 'scripts/rabilink-knowledge-grant.mjs', 'retired grant owner\n');
     write(base, 'scripts/rabilink-knowledge-grant-ui.mjs', 'retired grant editor\n');
     write(base, 'scripts/local-maintenance.ps1', 'keep local maintenance\n');
+    for (const relative of ['scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1']) write(base, relative, 'obsolete maintenance input');
     write(base, 'scripts/new-rabiroute-developer-candidate.mjs', 'obsolete candidate validator\n');
     write(base, 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'obsolete path helper\n');
     write(base, 'scripts/lib/rabilink-relay-runtime-paths.json', 'obsolete path rules\n');
@@ -195,6 +196,8 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     }
     write(tray, "main.py", "new tray\n");
     write(tray, "rabiroute_tray/tray_app.py", "new tray module\n");
+    const trayCache = "rabiroute_tray/__pycache__/tray_app.cpython-310.pyc";
+    write(tray, trayCache, "bytecode generated after startup\n");
     write(host, "RabiRouteHost.Core.dll", "new core\n");
     for (const filename of ["package.json", "rabi-agent.mjs", "README.md", "README_en.md", "lib/client.mjs", "runtime/management.mjs", "dist/agent-hooks/hook.mjs", "terminal/posix-host.mjs", "terminal/host.ps1", "desktop/tray.ps1", "desktop/computer.ps1"]) {
       write(build, `apps/rabi-agent/${filename}`, "fixture connector asset\n");
@@ -210,6 +213,10 @@ test("developer candidate overlays only built runtime layers and leaves the immu
       packageVersion: "0.2.2-dev.20260901T120000Z"
     });
 
+    assert.equal(fs.existsSync(path.join(tray, trayCache)), true);
+    assert.equal(fs.existsSync(path.join(result.packageRoot, "desktop-runtime", trayCache)), false);
+    assert.ok(!result.manifest.files.some(entry => entry.path === `desktop-runtime/${trayCache}`));
+    assert.ok(result.manifest.files.some(entry => entry.path === "desktop-runtime/rabiroute_tray/tray_app.py"));
     assert.equal(fs.existsSync(path.join(result.packageRoot, "apps/rabi-agent/data")), false);
     for (const relative of ["terminal/posix-host.mjs", "terminal/host.ps1", "desktop/tray.ps1", "desktop/computer.ps1"]) {
       assert.equal(fs.readFileSync(path.join(result.packageRoot, "apps/rabi-agent", relative), "utf8"), "fixture connector asset\n");

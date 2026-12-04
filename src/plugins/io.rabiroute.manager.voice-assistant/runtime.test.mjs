@@ -59,6 +59,46 @@ test('registered TTS synthesizes through its own saved provider without changing
     await assert.rejects(f.owner.synthesizeModelService({id:'unknown',input:'测试'}),/MODEL_SERVICE_TTS_UNAVAILABLE/);
   }finally{await f.close()}
 });
+
+test('shared API recognition sends one WAV to its own saved provider without conversation context',async()=>{
+  const wav=Buffer.alloc(46);
+  wav.write('RIFF');wav.writeUInt32LE(38,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);
+  wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);
+  wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(2,40);
+  const key=randomUUID(),endpoint='https://fixture.test/audio/transcriptions';
+  const f=await fixture({customProviderFactory:({config,credentials})=>({async recognize(audio){
+    assert.equal(config.asrUseContext,false);
+    assert.equal(config.asrModel,'fixture-asr');
+    assert.deepEqual(audio,wav);
+    await assert.rejects(credentials.resolve('asr','https://other.test/transcribe','compatible'),/MODEL_SERVICE_CONNECTION_CHANGED/);
+    assert.equal(await credentials.resolve('asr',endpoint,'compatible'),key);
+    return {text:'识别内容',confidence:0.9,providerDetails:{debug:'private'}};
+  }})});
+  try {
+    const selected=await f.owner.saveModelService({kind:'asr',provider:'compatible',name:'Fixture ASR',endpoint,model:'fixture-asr',apiKey:key},()=>{});
+    await assert.rejects(f.owner.transcribeModelService({id:selected.id,audio:Buffer.from('invalid')},undefined,()=>{}),/MODEL_SERVICE_ASR_AUDIO_INVALID/);
+    assert.deepEqual(await f.owner.transcribeModelService({id:selected.id,audio:wav},undefined,()=>{}),{text:'识别内容',confidence:0.9});
+    assert.equal((await f.owner.modelUsage({id:selected.id,kind:'asr'})).requests,1);
+  } finally { await f.close(); }
+});
+
+test('shared search uses the saved Tavily connection and sends only the requested query',async t=>{
+  const key=randomUUID(),f=await fixture();
+  try {
+    const row=await f.owner.saveModelService({kind:'search',provider:'tavily',name:'Fixture Search',apiKey:key},()=>{});
+    const calls=[];
+    t.mock.method(globalThis,'fetch',async(endpoint,options)=>{
+      calls.push([endpoint,JSON.parse(options.body)]);
+      assert.equal(options.headers.Authorization,'Bearer '+key);
+      assert.equal(options.redirect,'error');
+      return Response.json({results:[{url:'https://fixture.test/reference',title:'Result',content:'Snippet'}]});
+    });
+    const value=await f.owner.searchModelService({id:row.id,query:'fixture terms'},undefined,()=>{});
+    assert.deepEqual(value.sources,[{url:'https://fixture.test/reference',title:'Result',snippet:'Snippet'}]);
+    assert.deepEqual(calls,[['https://api.tavily.com/search',{query:'fixture terms',max_results:5,search_depth:'basic',include_answer:false}]]);
+    assert.equal((await f.owner.modelUsage({id:row.id,kind:'search'})).requests,1);
+  } finally { await f.close(); }
+});
 test('mobile custom TTS capability and endpoint use saved provider and authoritative current reply without a desktop device',async()=>{
   let calls=0;
   const wave=Buffer.alloc(48);wave.write('RIFF');wave.writeUInt32LE(40,4);wave.write('WAVE',8);

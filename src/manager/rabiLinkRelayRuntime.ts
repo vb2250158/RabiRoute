@@ -444,7 +444,7 @@ async function probeSpeechAdvertisement(config: RabiLinkRelayRuntimeConfig, sign
 function workerCapabilities(config: RabiLinkRelayRuntimeConfig): string {
   const speech = asrAdvertisements.get(config);
   const offersAsr = providesRabiLinkModel(config, "asr");
-  return ["wearable-observation-policy-v1", "webgui", "video-direct", "peer-rpc-v1", "peer-tunnel-v1", APPLICATION_ACCESS_CAPABILITY, REVERSE_LAN_CAPABILITY, PERSONA_REFERENCE_CAPABILITY, rabiPcVersionAdvertisement(config.rabiPcVersion), (speech?.speechAvailable || speech?.canStart) && (offersAsr || providesRabiLinkModel(config, "tts")) ? "speech" : "", speech?.available && offersAsr ? "asr" : "", config.accountTunnel ? "host-account-tunnel-v1" : ""]
+  return ["wearable-observation-policy-v1", "webgui", "video-direct", "peer-rpc-v1", "peer-tunnel-v1", APPLICATION_ACCESS_CAPABILITY, REVERSE_LAN_CAPABILITY, PERSONA_REFERENCE_CAPABILITY, rabiPcVersionAdvertisement(config.rabiPcVersion), (speech?.speechAvailable || speech?.canStart) && rabiLinkSpeechCatalogScope(config).length ? "speech" : "", speech?.available && offersAsr ? "asr" : "", config.accountTunnel ? "host-account-tunnel-v1" : ""]
     .filter(Boolean)
     .join(",");
 }

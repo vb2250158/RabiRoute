@@ -40,7 +40,7 @@ function failClosedServerRequest(method) {
 }
 
 export class CodexAppServerClient {
-  constructor({ cwd, logDir, version, onNotification, onExit, requestTimeoutMs, overloadRetryLimit, overloadRetryBaseMs, entrypoint }) {
+  constructor({ cwd, logDir, version, onNotification, onExit, requestTimeoutMs, overloadRetryLimit, overloadRetryBaseMs, entrypoint, launcher, env, clientName }) {
     this.cwd = cwd;
     this.logDir = logDir;
     this.version = version;
@@ -50,6 +50,9 @@ export class CodexAppServerClient {
     this.overloadRetryLimit = overloadRetryLimit ?? DEFAULT_OVERLOAD_RETRY_LIMIT;
     this.overloadRetryBaseMs = overloadRetryBaseMs ?? DEFAULT_OVERLOAD_RETRY_BASE_MS;
     this.entrypoint = entrypoint;
+    this.launcher = launcher;
+    this.env = env;
+    this.clientName = clientName;
     this.child = null;
     this.starting = null;
     this.stderrLog = null;
@@ -82,15 +85,16 @@ export class CodexAppServerClient {
   }
 
   async startInternal() {
-    const codexEntrypoint = this.entrypoint || resolvePinnedCodexEntrypoint();
-    if (!codexEntrypoint || !fs.existsSync(codexEntrypoint)) {
+    const codexEntrypoint = this.launcher ? undefined : this.entrypoint || resolvePinnedCodexEntrypoint();
+    if (!this.launcher && (!codexEntrypoint || !fs.existsSync(codexEntrypoint))) {
       throw new Error("Pinned @openai/codex runtime is missing. Run npm install in the bridge folder.");
     }
     fs.mkdirSync(this.logDir, { recursive: true });
     this.stderrLog = fs.createWriteStream(path.join(this.logDir, "codex-app-server.stderr.log"), { flags: "a" });
-    const child = spawn(process.execPath, [codexEntrypoint, "app-server", "--listen", "stdio://"], {
+    const launcher = this.launcher || { executable: process.execPath, prefix: [codexEntrypoint] };
+    const child = spawn(launcher.executable, [...launcher.prefix, "app-server", "--listen", "stdio://"], {
       cwd: this.cwd,
-      env: process.env,
+      env: this.env ?? process.env,
       shell: false,
       windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"]
@@ -109,8 +113,8 @@ export class CodexAppServerClient {
 
     await this.requestConnectedWithOverloadRetry("initialize", {
       clientInfo: {
-        name: "rabiroute-remote-agent",
-        title: "RabiRoute Remote Agent",
+        name: this.clientName ?? "rabiroute-remote-agent",
+        title: this.clientName ? "RabiRoute" : "RabiRoute Remote Agent",
         version: this.version
       },
       capabilities: {

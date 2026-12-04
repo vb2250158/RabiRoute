@@ -21,6 +21,7 @@ export const workbenchResponses = Object.freeze({
   "workbench.cli-list": object({ providers: array(object({ id: string, label: string, installUrl: string,
     installed: { type: "boolean" }, ready: { type: "boolean" }, models: array(object({ id: string, label: string, desktopAuthorized:{type:"boolean"}, workspaceAvailable:{type:"boolean"} })),
     imageModels: array(object({ id: string, label: string })) })) }),
+  "workbench.cli-text": object({ text: string }),
   "workbench.projects-create": project,
   "workbench.project-read": project,
   "workbench.project-save": project,

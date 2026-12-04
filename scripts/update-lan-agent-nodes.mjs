@@ -7,6 +7,8 @@ import { discoverManagerIdentity } from "./lib/discover-manager-url.mjs";
 
 const publication = /^[a-f0-9]{64}$/;
 const version = /^\d+\.\d+\.\d+$/;
+// The PowerShell script used to inspect the console must fit in one terminal input (16 KiB).
+const idleProbeBatchSize = 8;
 const cleanOutput = text => text.replace(/\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)/g, "");
 const terminalRoute = id => "/api/lan-agent/instances/" + encodeURIComponent(id) + "/terminals";
 
@@ -187,19 +189,22 @@ async function requestSwitch(api, node, receipt, save, closeOpenTerminals) {
     return;
   }
   if (current.length && !closeOpenTerminals) {
-    const prompts = await Promise.all(current.map(session => promptIsIdle(api, route, session)));
     if (current.some(session => !["powershell", "cmd"].includes(session.shell))) {
       node.state = "waiting-for-existing-terminals";
       node.openTerminals = current.length;
       save();
       return;
     }
-    const idle = await idleTerminals(api, route, current, prompts, id => { node.probeId = id; save(); });
-    if (current.some(session => !idle.has(session.pid))) {
-      node.state = "waiting-for-idle-confirmation";
-      node.openTerminals = current.length;
-      save();
-      return;
+    for (let start = 0; start < current.length; start += idleProbeBatchSize) {
+      const batch = current.slice(start, start + idleProbeBatchSize);
+      const prompts = await Promise.all(batch.map(session => promptIsIdle(api, route, session)));
+      const idle = await idleTerminals(api, route, batch, prompts, id => { node.probeId = id; save(); });
+      if (batch.some(session => !idle.has(session.pid))) {
+        node.state = "waiting-for-idle-confirmation";
+        node.openTerminals = current.length;
+        save();
+        return;
+      }
     }
     const refreshed = await activeTerminals(api, node.nodeId);
     const unchanged = refreshed.length === current.length && current.every(previous => refreshed.some(session =>

@@ -2,7 +2,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { validateCommand } from "./workflow.mjs";
 import { assetTypes } from "./assets.mjs";
-import { VideoError } from "./service.mjs";
+import { cliImageCommand, isCliImageModel, VideoError } from "./service.mjs";
+import { hostedCommand, isHostedVideo } from "./hostedVideo.mjs";
 import { safeTarget } from "./models.mjs";
 
 // The workspace remains local. Peer records are execution receipts and temporary inputs only.
@@ -26,7 +27,9 @@ export class RemoteVideoCompute {
     access?.assert();
     if (!response.ok) {
       const body = await response.json().catch(() => ({})); access?.assert();
-      throw new VideoError(body.message || `远端模型服务请求失败（HTTP ${response.status}）。`, response.status);
+      const error = new VideoError(body.message || `远端模型服务请求失败（HTTP ${response.status}）。`, response.status);
+      if (body.uncertain === true || body.mutationOutcome === "unknown" || body.mutation === "unknown") error.mutationUnknown = true;
+      throw error;
     }
     return response;
   }
@@ -66,8 +69,16 @@ export class RemoteVideoCompute {
     let remoteId;
     let submissionAttempted = false;
     const references = [];
+    const cliImage = isCliImageModel(job.model), hosted = isHostedVideo(job.model);
     try {
-      const command = validateCommand(Object.fromEntries(Object.entries(job).filter(([key]) => ["model","prompt","width","height","frames","seed","firstFrame","lastFrame","references","generateAudio","referenceVideoSound","quickGeneration"].includes(key))), this.catalog);
+      if ((cliImage || hosted) && this.blocked.has(deviceId))
+        throw new VideoError("该电脑有结果未确认的推理，请核对原回执。", 409);
+      const { model, prompt, width, height, seed, workflowId, parameters } = job;
+      const command = cliImage
+        ? cliImageCommand({ model, prompt, width, height, seed })
+        : hosted
+          ? hostedCommand({ model, workflowId, parameters })
+          : validateCommand(Object.fromEntries(Object.entries(job).filter(([key]) => ["model","prompt","width","height","frames","seed","firstFrame","lastFrame","references","generateAudio","referenceVideoSound","quickGeneration"].includes(key))), this.catalog);
       for (const id of command.references || []) {
         const {record, file} = await assets.file(id);
         references.push((await this.upload(deviceId, record.kind, file)).id);
@@ -105,7 +116,7 @@ export class RemoteVideoCompute {
       job.computeOutcome = state.status;
       if (state.outputPurged) throw new VideoError("远端推理结果已清理，原任务未重新执行。",410);
       if (state.status !== "succeeded") throw new VideoError(state.error || "远端推理失败，任务未自动重试。", 502);
-      const image = this.catalog.models.find(row => row.id === job.model)?.mode === "image";
+      const image = cliImage || this.catalog.models.find(row => row.id === job.model)?.mode === "image";
       const response = await this.response(deviceId, `/compute/jobs/${remoteId}/${image ? "image" : "video"}`, {signal});
       const root = path.join(this.runtime.stateRoot, "provider-output"); await fs.mkdir(root, {recursive:true});
       const filename = `${job.id}.${image ? "png" : "mp4"}`, temporary = await safeTarget(root, `${filename}.tmp`);
@@ -124,8 +135,13 @@ export class RemoteVideoCompute {
       // The local queue verifies the container before marking the workspace job successful.
     } catch (error) {
       // No fallback or replay after an uncertain write. Explicit start is required to resume this target.
-      this.blocked.add(deviceId);
-      if (submissionAttempted && !this.catalog.states[job.computeOutcome]?.terminal) job.computeOutcome = "unknown";
+      const rejectedBeforeStart = (cliImage || hosted) && !remoteId && !error.mutationUnknown
+        && [400, 401, 403, 404, 409, 413, 422, 423, 429].includes(error.status);
+      if (!cliImage && !hosted) this.blocked.add(deviceId);
+      if (submissionAttempted && !rejectedBeforeStart && !this.catalog.states[job.computeOutcome]?.terminal) {
+        this.blocked.add(deviceId);
+        job.computeOutcome = "unknown";
+      }
       throw error;
     } finally {
       // Assets can be removed only after a terminal receipt; unknown work retains its inputs.

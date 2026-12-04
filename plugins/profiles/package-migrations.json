@@ -473,16 +473,14 @@
         "0.1.77",
         "0.1.78",
         "0.1.79",
-        "0.1.80",
-        "0.1.81",
-        "0.1.82",
         "0.1.83",
         "0.1.84",
         "0.1.85",
         "0.1.86",
-        "0.1.87"
+        "0.1.87",
+        "0.1.88"
       ],
-      "toVersion": "0.1.88"
+      "toVersion": "0.1.89"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -493,9 +491,10 @@
         "0.1.3",
         "0.1.4",
         "0.1.5",
-        "0.1.6"
+        "0.1.6",
+        "0.1.8"
       ],
-      "toVersion": "0.1.8"
+      "toVersion": "0.1.9"
     },
     {
       "packageId": "io.rabiroute.manager.desktop-pet",
@@ -694,8 +693,8 @@
         "0.1.76",
         "0.1.77",
         "0.1.79",
-        "0.1.79-random-wait.1",
         "0.1.80",
+        "0.1.79-random-wait.1",
         "0.1.81-random-wait.1",
         "0.1.81-random-wait.2",
         "0.1.81",
@@ -714,9 +713,10 @@
         "0.1.94-random-loops.1",
         "0.1.94",
         "0.1.95",
-        "0.1.96"
+        "0.1.96",
+        "0.1.97"
       ],
-      "toVersion": "0.1.97"
+      "toVersion": "0.1.98"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -781,9 +781,10 @@
         "0.1.20",
         "0.1.21",
         "0.1.22",
-        "0.1.23"
+        "0.1.23",
+        "0.1.24"
       ],
-      "toVersion": "0.1.24"
+      "toVersion": "0.1.25"
     },
     {
       "packageId": "io.rabiroute.manager.voice-assistant",
@@ -831,9 +832,12 @@
         "1.1.47",
         "1.1.48",
         "1.1.49",
-        "1.1.50"
+        "1.1.50",
+        "1.1.51",
+        "1.1.52",
+        "1.1.53"
       ],
-      "toVersion": "1.1.51"
+      "toVersion": "1.1.54"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -930,9 +934,12 @@
         "0.2.82",
         "0.2.83",
         "0.2.84",
-        "0.2.85"
+        "0.2.85",
+        "0.2.86",
+        "0.2.87",
+        "0.2.88"
       ],
-      "toVersion": "0.2.86"
+      "toVersion": "0.2.89"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

@@ -6,8 +6,20 @@ import vm from "node:vm";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../src/localCliCatalog";
+import { cliModelLibraryMatches } from "../src/components/modelLibraryPresentation";
 import { readPreview, writePreview } from "../src/readPreviewCache";
 import { pageRefreshEvent } from "../src/pageRefreshEvent";
+
+test("CLI rows retain all relevant model labels for the overflow dialog", () => {
+  const models = Array.from({ length: 50 }, (_, index) => ({ id: `model-${index}`, label: `Family ${index}` }));
+  const cli = { id: "codex", label: "Codex CLI", installUrl: "", installed: true, models };
+  assert.deepEqual(cliModelLibraryMatches(cli, ""), models);
+  assert.deepEqual(cliModelLibraryMatches(cli, "codex"), models);
+  assert.deepEqual(cliModelLibraryMatches(cli, "family"), models);
+  assert.deepEqual(cliModelLibraryMatches(cli, "model-49"), [models[49]]);
+  assert.equal(cliModelLibraryMatches(cli, "unknown"), undefined);
+  assert.equal(cli.models.length, 50);
+});
 
 test("CLI catalog paints the saved preview and replaces or clears it after a live read", async t => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -70,6 +82,7 @@ test("the model service coalesces catalog changes and forces a scan on page refr
       if (name.endsWith("/managerApi")) return { managerEventSource: () => events };
       if (name.endsWith("/pageRefreshEvent")) return { pageRefreshEvent };
       if (name.endsWith("/localCliCatalog")) return { readLocalCliProviders: read, cachedLocalCliProviders: () => [workbuddy] };
+      if (name === "./modelLibraryPresentation") return { cliModelLibraryMatches };
       if (name.endsWith("/i18n/index")) return { useI18n: () => ({ isEnglish: vue.ref(true) }) };
       return {};
     },

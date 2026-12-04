@@ -1,3 +1,6 @@
+import {chatGPTPlanServices} from './chatgpt-plan-services.mjs';
+import {workBuddyHttpServices} from './workbuddy-http-services.mjs';
+import {codexSubscriptionServices} from './codex-subscription-services.mjs';
 import {hostAsrDictionaryPolicy,hostAsrDictionaryPrompt,hostSpeechDefaultModel,hostSpeechExpressionPolicy,hostSpeechCommand,hostSpeechModelSummary} from './host-speech.mjs';
 import {mkdir,readFile,writeFile,rename,copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -6,7 +9,7 @@ import {openAssistantRuntime} from '../../../../apps/desktop-assistant/src/runti
 import {snapshotRecentSpeech} from '../../../../packages/assistant-runtime/src/speech-observation.js';
 import {openSettingsStore} from '../../../../apps/desktop-assistant/src/settings-store.mjs';
 import {createModelUsageStore} from '../../../../apps/desktop-assistant/src/model-usage-store.mjs';
-import {runAutodlSpeech} from './autodl-speech.mjs';
+import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
 import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
 import {createChatModel} from '../../../../packages/desktop-voice-service/src/chat-model.mjs';
@@ -20,10 +23,13 @@ import {asrDictionaryPolicy,createSpeechProviders} from '@rabilink/desktop-voice
 import {listProviderModels} from '@rabilink/desktop-voice-service/model-providers';
 import {openDesktopDevice} from '@rabilink/desktop-voice-service/node';
 import {createRabiOperationTools} from './operation-tools.mjs';
+import {sharedApiModelRows} from './shared-model-services.mjs';
 import {createResidentWake,normalizeWakeAliases} from '../../../../packages/desktop-voice-service/src/resident-wake.mjs';
 import {mobileAsrSampleRate,openMobileAsrStream} from './mobile-asr-stream.mjs';
 import {createMobileTts,mobileCustomTtsReady,mobileTtsAudioLimit,mobileTtsTextLimit,renderWav} from './mobile-tts.mjs';
 import {initialAssistantSettings} from '@rabilink/desktop-voice-service/settings';
+import {recognizeStreamSample} from '@rabilink/desktop-voice-service/speech-sample';
+import {createWebSearchService} from '@rabilink/desktop-voice-service/web-search';
 
 const hash=value=>createHash('sha256').update(value).digest('hex');
 const payload=result=>{if(!result.ok)throw Object.assign(Error(result.data?.message||'RABI_OPERATION_FAILED'),{receipt:result});return result.data?.data??result.data};
@@ -130,13 +136,53 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   function selectedModelService(settings,id,kind){
     return (kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
   }
+  const planServices=chatGPTPlanServices();
+  const workBuddyServices=workBuddyHttpServices({lifecycleSignal:signal});
+  const codexServices=codexSubscriptionServices({lifecycleSignal:signal});
+  const subscriptionServices=[['plan-',planServices],['wb-http-',workBuddyServices],['codex-sub-',codexServices]];
   async function registeredChatModel(id) {
     assertWritable();
     const {modelServices}=await connectionSettings();
     assertWritable();
+    const subscription=subscriptionServices.find(([prefix])=>id.startsWith(prefix))?.[1];
+    if (subscription) {
+      const row=(await subscription.list()).find(service=>service.id===id);
+      assertWritable();
+      if (!row) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+      return {row,subscription};
+    }
     const row=modelServices.get(id,'llm');
     if(!row||!['compatible','workbuddy-cn'].includes(row.provider)||!modelServices.describe(id)?.configured)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     return {modelServices,row};
+  }
+  async function listRegisteredModels(modelServices, kind) {
+    const saved = modelServices.list().filter(row => row.provider !== 'workbuddy-cli' && (!kind || row.kind === kind));
+    if (kind && kind !== 'llm') return saved;
+    const subscriptions = await Promise.allSettled(subscriptionServices.map(([,service]) => service.list()));
+    return [...saved, ...subscriptions.flatMap(result => result.status === 'fulfilled' ? result.value : [])];
+  }
+  async function savedService(id, kind, abort, authorize) {
+    assertWritable();
+    authorize();
+    abort.throwIfAborted();
+    const {modelServices} = await connectionSettings();
+    const row = modelServices.get(id, kind);
+    const fingerprint = JSON.stringify(row);
+    const guard = () => {
+      assertWritable();
+      authorize();
+      abort.throwIfAborted();
+      if (JSON.stringify(modelServices.get(id, kind)) !== fingerprint) throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+    };
+    guard();
+    const credentials = { async resolve(selectedKind, endpoint, provider) {
+      guard();
+      if (selectedKind !== kind || endpoint !== row?.endpoint || provider !== row?.provider) throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+      const token = await modelServices.resolve(id);
+      guard();
+      return token;
+    } };
+    return { row, configured: modelServices.describe(id), guard, credentials };
   }
   const selectedServiceId=(bound,kind)=>['asr','tts'].includes(kind)&&bound[kind+'Source']==='host'?'':bound[modelServiceIdField(kind)]||defaultModelServiceId(kind);
   const supportsResidentCapture=()=>typeof speech.speechRuntimeControl?.setAssistantResident==='function';
@@ -707,7 +753,14 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const {modelServices}=await connectionSettings();
       const providers=modelServices.definitions();
       providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');
-      return {services:modelServices.list().filter(row=>row.provider!=='workbuddy-cli'),providers};
+      return {services:await listRegisteredModels(modelServices),providers};
+    },
+    async sharedModelServices(kind, allowed) {
+      assertCurrent();
+      const {modelServices} = await connectionSettings();
+      const models = await listRegisteredModels(modelServices, kind);
+      assertCurrent();
+      return {services:sharedApiModelRows(models, kind, allowed)};
     },
     modelOptions,
     async modelUsage({kind,id,deviceId}){
@@ -739,7 +792,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       return {requests:null,metrics:{},source:'unavailable'};
     },
     async chatModelServiceRevision(id){return hash(JSON.stringify((await registeredChatModel(id)).row));},
-    async generateModelServiceText({id,revision,input,parts=[]}, requestSignal){
+    async generateModelServiceText({id,revision,input,parts=[]}, requestSignal, authorize=()=>{}){
+      authorize();
       if(!Array.isArray(parts)||parts.length>24||typeof input!=='string'||input.length>48000||(!input.trim()&&!parts.length))throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
       let totalLength=0;
       for(const part of parts){
@@ -748,12 +802,18 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const pattern=part.type==='image_url' ? /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/ : part.type==='video_url' ? /^data:video\/mp4;base64,[A-Za-z0-9+/]+=*$/ : /^[A-Za-z0-9+/]+=*$/;
         if(!pattern.test(value))throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
       }
-      const {modelServices,row}=await registeredChatModel(id);
+      const {modelServices,row,subscription}=await registeredChatModel(id);
       const abort=AbortSignal.any([signal,requestSignal].filter(Boolean));
       const fingerprint=JSON.stringify(row);
       if(hash(fingerprint)!==revision)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+      if(subscription){
+        authorize();
+        const text=await subscription.generate(id,input,parts,abort);
+        authorize();
+        return text;
+      }
       const guard=()=>{
-        assertWritable();abort.throwIfAborted();
+        assertWritable();authorize();abort.throwIfAborted();
         if(JSON.stringify(modelServices.get(id,'llm'))!==fingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
       };
       guard();
@@ -783,29 +843,17 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         return text;
       }finally{try{await reply?.cancel();}finally{model.destroy();}}
     },
-    async synthesizeAutodlSpeech(request,requestSignal){
-      assertWritable();const settings=await connectionSettings();
-      return runAutodlSpeech({request,store:settings.modelServices,directory:join(directory,'autodl-speech'),guard:assertWritable,signal:AbortSignal.any([signal,requestSignal,AbortSignal.timeout(120000)].filter(Boolean))});
+    async synthesizeAutodlSpeech(request,requestSignal,authorize=()=>{}){
+      const guard=()=>{assertWritable();authorize()};
+      guard();const settings=await connectionSettings();
+      return runAutodlSpeech({request,store:settings.modelServices,directory:join(directory,'autodl-speech'),guard,signal:AbortSignal.any([signal,requestSignal,AbortSignal.timeout(120000)].filter(Boolean))});
     },
-    async synthesizeModelService({id,input}, requestSignal){
+    async synthesizeModelService({id,input}, requestSignal,authorize=()=>{}){
       if(typeof input!=='string'||!input.trim()||input.length>mobileTtsTextLimit)throw Error('MODEL_SERVICE_TTS_INPUT_INVALID');
-      assertWritable();
       const abort=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(60000)].filter(Boolean));
-      const settings=await connectionSettings();
-      const row=settings.modelServices.get(id,'tts');
+      const {row,configured,guard,credentials}=await savedService(id,'tts',abort,authorize);
       const config={...initialAssistantSettings(),...serviceSettings(row),ttsEncoding:'pcm'};
-      if(!row||!mobileCustomTtsReady('custom',config,settings.modelServices.describe(id)))throw Error('MODEL_SERVICE_TTS_UNAVAILABLE');
-      const fingerprint=JSON.stringify(row);
-      const guard=()=>{
-        assertWritable();abort.throwIfAborted();
-        if(JSON.stringify(settings.modelServices.get(id,'tts'))!==fingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
-      };
-      const credentials={async resolve(kind,endpoint,provider){
-        guard();
-        if(kind!=='tts'||endpoint!==row.endpoint||provider!==row.provider)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
-        const token=await settings.modelServices.resolve(id);
-        guard();return token;
-      }};
+      if(!row||!mobileCustomTtsReady('custom',config,configured))throw Error('MODEL_SERVICE_TTS_UNAVAILABLE');
       guard();
       const provider=customProviderFactory({config,credentials});
       const wav=Buffer.from(await renderWav(provider,config,input,undefined,abort));
@@ -813,6 +861,34 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if(wav.length<44||wav.length>mobileTtsAudioLimit||wav.toString('ascii',0,4)!=='RIFF'||wav.toString('ascii',8,12)!=='WAVE'||wav.readUInt32LE(4)+8!==wav.length)throw Error('MODEL_SERVICE_TTS_AUDIO_INVALID');
       recordUsage(row,{});
       return wav;
+    },
+    async transcribeModelService({id,audio}, requestSignal, authorize) {
+      if (!(audio instanceof Uint8Array) || !readableWave(Buffer.from(audio))) throw Error('MODEL_SERVICE_ASR_AUDIO_INVALID');
+      const abort = AbortSignal.any([signal, requestSignal, AbortSignal.timeout(67_000)].filter(Boolean));
+      const {row,configured,guard,credentials} = await savedService(id, 'asr', abort, authorize);
+      if (!['compatible','volcengine'].includes(row?.provider) || (row.provider==='volcengine' && !configured?.configured)) {
+        throw Error('MODEL_SERVICE_ASR_UNAVAILABLE');
+      }
+      const config = {...initialAssistantSettings(), ...serviceSettings(row), asrUseContext:false};
+      const provider = customProviderFactory({config,credentials});
+      const result = provider.createAsr
+        ? await recognizeStreamSample({createAsr:provider.createAsr,audio,signal:abort,timeoutMs:65_000})
+        : await provider.recognize(audio,abort);
+      guard();
+      recordUsage(row,{audioSeconds:result?.duration});
+      return {text:result.text, ...mobileProviderObservation({...result,...result.additions})};
+    },
+    async searchModelService({id,query}, requestSignal, authorize) {
+      const abort = AbortSignal.any([signal, requestSignal].filter(Boolean));
+      const {row,configured,guard,credentials} = await savedService(id, 'search', abort, authorize);
+      if (!configured?.configured || row?.provider !== 'tavily') throw Error('MODEL_SERVICE_SEARCH_UNAVAILABLE');
+      const config = {...initialAssistantSettings(), ...serviceSettings(row), webSearchEnabled:true};
+      const search = createWebSearchService({settings:()=>config,credentials,onUsage:()=>recordUsage(row)});
+      try {
+        const result = await search.search(query,{signal:abort});
+        guard();
+        return result;
+      } finally { search.dispose(); }
     },
     async saveModelService(request, guard){
       return withModelSelection(async()=>{

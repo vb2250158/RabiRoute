@@ -46,8 +46,6 @@ The role configuration page opens directly with section tabs. The current-role, 
 
 In Profile, choose the Primary Agent and select Primary Agent settings to edit its session, model, and other settings. Select Open session to open a bound Codex or DSH session. Add, enable, or disable Agent handlers in Message Connectors.
 
-In Profile, choose the Primary Agent and select Settings details to edit its session, model, and other settings. Select Open session to open a bound Codex or DSH session. Add, enable, or disable Agent handlers in Message Connectors.
-
 Open the role folder from Profile. Add and edit rules under Automation, where confirming saves them to the current role configuration. You can also disable or delete the role panel message rule. When the destination is a DS Bot, incoming messages are routed according to the rule's trigger conditions.
 
 ## Add message rules and scheduled tasks

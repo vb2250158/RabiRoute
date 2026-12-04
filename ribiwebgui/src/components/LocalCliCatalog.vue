@@ -4,7 +4,7 @@ import { useI18n } from "../i18n/index";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../localCliCatalog";
 import { managerEventSource } from "../managerApi";
 import { pageRefreshEvent } from "../pageRefreshEvent";
-import type { CliModelLibraryRow, ModelLibraryCapability } from "./modelLibraryPresentation";
+import { cliModelLibraryMatches, type CliModelLibraryRow, type ModelLibraryCapability } from "./modelLibraryPresentation";
 import ModelUsage from "./ModelUsage.vue";
 import ModelQuota from "./ModelQuota.vue";
 
@@ -46,15 +46,13 @@ const active = computed(() => providers.value.find(cli => cli.id === activeId.va
 const selectedModel = ref("");
 const rows = computed<CliModelLibraryRow[]>(() => {
   const search = props.search.trim().toLocaleLowerCase();
-  const matches = (value: string) => value.toLocaleLowerCase().includes(search);
   return providers.value.flatMap(cli => {
-    const providerMatches = matches(cli.label) || matches(cli.id);
-    const models = providerMatches ? cli.models : cli.models.filter(model => matches(model.label) || matches(model.id));
-    if (!providerMatches && !models.length) return [];
+    const matchingModels = cliModelLibraryMatches(cli, search);
+    if (!matchingModels) return [];
     return [{
       id: cli.id, name: cli.label, runtime: cliStatus(cli), runtimeIcon: "mdi-console",
       modelCount: modelCountLabel(cli),
-      models, size: "—", sourceUrl: cli.installUrl, abilities: cliAbilities(cli),
+      matchingModels, size: "—", sourceUrl: cli.installUrl, abilities: cliAbilities(cli),
     }];
   });
 });

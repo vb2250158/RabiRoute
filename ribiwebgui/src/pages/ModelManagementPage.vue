@@ -15,10 +15,11 @@ import ModelLibraryTable from "../components/ModelLibraryTable.vue";
 import ApiModelServices from "../components/ApiModelServices.vue";
 import LocalCliCatalog from "../components/LocalCliCatalog.vue";
 import AntigravityCliCatalog from "../components/AntigravityCliCatalog.vue";
-import { antigravityCliProviderId } from "../antigravityCliModelService";
+import { antigravityCliProviderId, readPeerAntigravityCliProvider } from "../antigravityCliModelService";
+import { readPeerCliProviders, type LocalCliProvider } from "../localCliCatalog";
 import PeerServerSelect from "../components/PeerServerSelect.vue";
 import { speechControlClient } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
-import { speechLibraryAbilities, type ModelLibraryRow } from "../components/modelLibraryPresentation";
+import { speechLibraryAbilities, type CliModelLibraryRow, type ModelLibraryRow } from "../components/modelLibraryPresentation";
 import { modelLibraryCategories, type ModelLibraryCategory } from "../components/modelLibraryCategories";
 import { speechModelManagementClient, SpeechModelManagementRequestError } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechModelManagementClient";
 
@@ -42,7 +43,7 @@ const capability = computed<CapabilityFilter>(() => {
   return tab === "asr" || tab === "speaker" || tab === "image" || tab === "video" || tab === "llm" || tab === "search" ? tab : "tts";
 });
 const mediaKind = computed(() => capability.value === "image" || capability.value === "video" ? capability.value : undefined);
-const hasDeviceModels = computed(() => capability.value !== "llm" && capability.value !== "search");
+const isSpeechCategory = computed(() => ["asr", "tts", "speaker"].includes(capability.value));
 function selectCapability(tab: CapabilityFilter | "calls") {
   void router.replace({ query: { ...route.query, tab, section: undefined } });
 }
@@ -149,8 +150,9 @@ const settingsLabel = computed(() => isEnglish.value ? "Model service settings" 
 const models = computed(() => (snapshot.value?.models ?? []).filter(model => model.capability === capability.value));
 const deviceId = computed(() => typeof route.query.deviceId === "string" ? route.query.deviceId : "");
 const remoteSpeech = ref<Awaited<ReturnType<typeof speechControlClient.models>>["models"]>([]);
-const remoteSpeechError = ref("");
-const remoteSpeechLoading = ref(false);
+const remoteCliProviders = ref<LocalCliProvider[]>([]);
+const remoteCatalogErrors = ref<string[]>([]);
+const remoteCatalogLoading = ref(false);
 function selectModelDevice(value: string) {
   void router.replace({ query: { ...route.query, deviceId: value || undefined } });
 }
@@ -158,19 +160,49 @@ watch(() => [deviceId.value, capability.value, callsOpen.value] as const, async 
   const controller = new AbortController();
   onCleanup(() => controller.abort());
   remoteSpeech.value = [];
-  remoteSpeechError.value = "";
-  remoteSpeechLoading.value = false;
-  if (calls || !device || !["asr", "tts", "speaker"].includes(kind)) return;
-  remoteSpeechLoading.value = true;
+  remoteCliProviders.value = [];
+  remoteCatalogErrors.value = [];
+  remoteCatalogLoading.value = false;
+  if (calls || !device || (!isSpeechCategory.value && kind !== "llm")) return;
+  remoteCatalogLoading.value = true;
   try {
-    const response = await speechControlClient.models({ computeDeviceId: device, signal: controller.signal });
-    if (!controller.signal.aborted) remoteSpeech.value = response.models;
+    if (kind === "llm") {
+      const [cli, antigravity] = await Promise.allSettled([
+        readPeerCliProviders(device, controller.signal), readPeerAntigravityCliProvider(device, controller.signal)
+      ]);
+      if (controller.signal.aborted) return;
+      const providers = cli.status === "fulfilled" ? cli.value : [];
+      const separate = antigravity.status === "fulfilled" ? antigravity.value : undefined;
+      remoteCliProviders.value = separate
+        ? [...providers.filter(provider => provider.id !== antigravityCliProviderId), separate] : providers;
+      for (const result of [cli, antigravity]) {
+        if (result.status === "rejected") remoteCatalogErrors.value.push(userFacingError(result.reason));
+      }
+    } else {
+      const response = await speechControlClient.models({ computeDeviceId: device, signal: controller.signal });
+      if (!controller.signal.aborted) remoteSpeech.value = response.models;
+    }
   } catch (error) {
-    if (!controller.signal.aborted) remoteSpeechError.value = userFacingError(error);
+    if (!controller.signal.aborted) remoteCatalogErrors.value.push(userFacingError(error));
   } finally {
-    if (!controller.signal.aborted) remoteSpeechLoading.value = false;
+    if (!controller.signal.aborted) remoteCatalogLoading.value = false;
   }
 }, { immediate: true });
+const remoteCliRows = computed<CliModelLibraryRow[]>(() => {
+  const query = (search.value ?? "").trim().toLocaleLowerCase();
+  return remoteCliProviders.value.flatMap(provider => provider.models
+    .filter(model => [provider.label, model.id, model.label].some(text => text.toLocaleLowerCase().includes(query)))
+    .map(model => ({
+      id: `cli:${provider.id}:${model.id}`, name: model.label, modelId: model.id,
+      size: "—", runtime: provider.label, runtimeIcon: "mdi-console", sourceUrl: provider.installUrl,
+      modelCount: "", models: [], matchingModels: [],
+      abilities: [{
+        id: "dialogue", icon: "mdi-chat-processing-outline",
+        label: isEnglish.value ? "Text dialogue" : "文字对话",
+        description: isEnglish.value ? "Model listed by the selected computer." : "由所选电脑提供的模型。"
+      }]
+    })));
+});
 const speechRows = computed<(ModelLibraryRow & { model?: SpeechManagedModel })[]>(() => {
   const query = (search.value ?? "").trim().toLocaleLowerCase();
   if (deviceId.value) return remoteSpeech.value.filter(model => model.capability === capability.value &&
@@ -402,6 +434,8 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
     </section>
 
     <template v-if="settings">
+    <v-btn class="me-auto" :to="{ path: '/rabilink', query: { tab: 'config', section: 'models' } }"
+      variant="tonal" prepend-icon="mdi-lan-connect">{{ isEnglish ? "Share with other computers" : "提供给其他电脑" }}</v-btn>
     <details class="model-help directory-settings">
       <summary>{{ directoryCopy.title }}</summary>
       <p v-if="directoryLocalOnly">{{ directoryCopy.localOnly }}</p>
@@ -465,7 +499,7 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
       </div>
 
       <ModelCallHistory v-if="callsOpen" />
-      <ApiModelServices v-else :kind="capability" :search="search ?? ''" :device-id="hasDeviceModels ? deviceId : ''">
+      <ApiModelServices v-else :key="deviceId ? deviceId + ':' + capability : ''" :kind="capability" :search="search ?? ''" :device-id="deviceId">
         <template #toolbar>
           <v-text-field
             v-model="search"
@@ -479,13 +513,13 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
             :placeholder="copy.search"
             :aria-label="copy.search"
           />
-          <PeerServerSelect v-if="hasDeviceModels" class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
+          <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
         </template>
         <template #default="{ apiRows, apiLoading, editApiModel }">
-          <v-alert v-if="!mediaKind && remoteSpeechError" type="error" variant="tonal" density="compact">{{ remoteSpeechError }}</v-alert>
+          <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
           <WorkbenchModels v-if="mediaKind" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''"
             :api-rows="apiRows" :api-loading="apiLoading" @api-details="editApiModel" />
-          <AntigravityCliCatalog v-else-if="capability === 'llm'" :search="search ?? ''">
+          <AntigravityCliCatalog v-else-if="capability === 'llm' && !deviceId" :search="search ?? ''">
             <template #default="{ rows: antigravityRows, loading: antigravityLoading, details: antigravityDetails }">
               <LocalCliCatalog :focus-on-open="route.query.section === 'local-cli'" :search="search ?? ''">
                 <template #default="{ rows, loading: cliLoading, details }">
@@ -496,8 +530,8 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
               </LocalCliCatalog>
             </template>
           </AntigravityCliCatalog>
-          <ModelLibraryTable v-else :rows="hasDeviceModels ? speechRows : []" :api-rows="apiRows" :labels="copy"
-            :loading="apiLoading || (hasDeviceModels && (loading || remoteSpeechLoading))" :usage-kind="capability" :device-id="deviceId"
+          <ModelLibraryTable v-else :rows="isSpeechCategory ? speechRows : []" :cli-rows="capability === 'llm' ? remoteCliRows : []" :api-rows="apiRows" :labels="copy"
+            :loading="apiLoading || remoteCatalogLoading || (isSpeechCategory && !deviceId && loading)" :usage-kind="capability" :device-id="deviceId"
             @api-details="editApiModel">
             <template #action="{ row: { model } }">
               <v-tooltip v-if="model && !model.downloaded" :text="!snapshot?.dependenciesInstalled ? copy.prepareFirst : ''" location="top">

@@ -215,7 +215,6 @@ test("peer discovery and RPC stay isolated while retired synchronization is unav
     }
     const downloadedClient = spawnSync(process.execPath, [path.join(clientRoot, "rabilink-pair-pc.mjs"), "--help"], { encoding: "utf8" });
     assert.equal(downloadedClient.status, 0, downloadedClient.stderr);
-    assert.equal((await fetch(baseUrl + '/api/rabilink/pc-pairings/client/lib/relay-timeouts.mjs')).status, 404);
     assert.equal((await accountDirectory("")).some(peer => peer.deviceKind === "phone"), false);
     const phone = (await accountDirectory("?includePortable=phone")).find(peer => peer.deviceKind === "phone");
     assert.equal(phone?.name, "Fixture phone");
@@ -383,7 +382,10 @@ test("peer discovery and RPC stay isolated while retired synchronization is unav
     });
     const packet = { version: 1, iv: "opaque", data: "encrypted", tag: "opaque" };
     assert.equal((await rpc(tokenB, { targetDeviceId: "pc-b", packet })).status, 404);
-    assert.equal((await rpc(tokenA, { targetDeviceId: "pc-b", packet, path: "/api/agent/send" })).status, 400);
+    const rejectedEnvelope = await rpc(tokenA, { targetDeviceId: "pc-b", packet, path: "/api/agent/send" });
+    assert.equal(rejectedEnvelope.status, 400);
+    const rejectedEnvelopeId = rejectedEnvelope.headers.get("x-rabilink-relay-request-id");
+    assert.ok(rejectedEnvelopeId);
     const rpcPending = rpc(tokenA, { targetDeviceId: "pc-b", packet });
     let rpcClaim;
     for (let attempt = 0; attempt < 30 && !rpcClaim; attempt++) {
@@ -400,7 +402,62 @@ test("peer discovery and RPC stay isolated while retired synchronization is unav
         headers: { "content-type": "application/json" }, bodyBase64: Buffer.from(JSON.stringify(packet)).toString("base64") })
     });
     assert.equal(rpcFinish.status, 200);
-    assert.deepEqual(await (await rpcPending).json(), packet);
+    const rpcSuccess = await rpcPending;
+    assert.equal(rpcSuccess.headers.get("x-rabilink-relay-request-id"), rpcClaim.id);
+    assert.deepEqual(await rpcSuccess.json(), packet);
+
+    const fixtureTargetRequestId = randomUUID();
+    const rejection = { error: "Peer request rejected.", detail: "fixture-response-body-must-not-be-logged" };
+    const rejectedRpcPending = rpc(tokenA, { targetDeviceId: "pc-b", packet });
+    let rejectedClaim;
+    for (let attempt = 0; attempt < 30 && !rejectedClaim; attempt++) {
+      const response = await fetch(`${baseUrl}/worker/webgui-requests?deviceId=pc-b&deviceGuid=guid-b&waitMs=100`, {
+        headers: { "x-rabilink-token": tokenA }
+      });
+      rejectedClaim = (await response.json()).requests?.[0];
+    }
+    assert.equal(rejectedClaim.path, "/api/rabilink/peer/receive");
+    const rejectionReceipt = await fetch(`${baseUrl}/worker/webgui-requests/${encodeURIComponent(rejectedClaim.id)}/response`, {
+      method: "POST", headers: { "content-type": "application/json", "x-rabilink-token": tokenA },
+      body: JSON.stringify({ deviceId: "pc-b", deviceGuid: "guid-b", ok: true, statusCode: 400,
+        headers: { "content-type": "application/json", "X-RabiRoute-Request-Id": fixtureTargetRequestId },
+        bodyBase64: Buffer.from(JSON.stringify(rejection)).toString("base64") })
+    });
+    assert.equal(rejectionReceipt.status, 200);
+    const rejectedRpc = await rejectedRpcPending;
+    assert.equal(rejectedRpc.status, 400);
+    assert.equal(rejectedRpc.headers.get("x-rabilink-relay-request-id"), rejectedClaim.id);
+    assert.equal(rejectedRpc.headers.get("x-rabiroute-request-id"), fixtureTargetRequestId);
+    assert.deepEqual(await rejectedRpc.json(), rejection);
+
+    const eventsPath = path.join(directory, "events.jsonl");
+    const logDeadline = Date.now() + 2_000;
+    let startEvent, finishEvent, preflightEvent, rawLog;
+    while (!(finishEvent && preflightEvent) && Date.now() < logDeadline) {
+      rawLog = fs.readFileSync(eventsPath, "utf8");
+      for (const line of rawLog.split("\n").slice(0, -1)) {
+        const record = JSON.parse(line);
+        if (record.event === "peer_rpc_proxy_rejected" && record.data?.requestId === rejectedEnvelopeId) preflightEvent = record;
+        if (record.data?.requestId !== rejectedClaim.id) continue;
+        if (record.event === "peer_rpc_proxy_created") startEvent = record;
+        if (record.event === "peer_rpc_proxy_finished") finishEvent = record;
+      }
+      if (!(finishEvent && preflightEvent)) await new Promise(resolve => setTimeout(resolve, 20));
+    }
+    assert.equal(preflightEvent?.data.reason, "invalid_envelope");
+    assert.equal(preflightEvent?.data.relayStatus, 400);
+    assert.equal(preflightEvent?.data.targetStatus, undefined);
+    assert.equal(startEvent?.data.sourceScope, "application");
+    assert.equal(startEvent?.data.sourceDeviceId, undefined);
+    assert.equal(finishEvent?.data.targetDeviceId, "pc-b");
+    assert.equal(finishEvent?.data.targetRequestId, fixtureTargetRequestId);
+    assert.equal(finishEvent?.data.targetStatus, 400);
+    assert.equal(finishEvent?.data.relayStatus, 400);
+    assert.equal(finishEvent?.data.outcome, "target_replied");
+    assert.ok(Number.isSafeInteger(finishEvent.data.durationMs) && finishEvent.data.durationMs >= 0);
+    assert.ok(!rawLog.includes(tokenA));
+    assert.ok(!rawLog.includes(rejection.detail));
+    assert.ok(!rawLog.includes(Buffer.from(JSON.stringify(rejection)).toString("base64")));
 
     await register(tokenA, "pc-b", "guid-b", [], "pc");
     await register(tokenA, "pc-b", "guid-b", []); // An old request cannot clear the type.

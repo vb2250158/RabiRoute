@@ -13,13 +13,15 @@ import { recordDataMutationAudit, type DataMutationAuditRecord } from "@rabirout
 import type { PluginIdentity } from "@rabiroute/host-api/plugin-kernel/types";
 import type { ProcessLease, ProcessLeaseRegistry } from "@rabiroute/host-api/runtime/processLeaseRegistry";
 
-export type VideoRequestAccess = { assert(): void; beforeMutation(): void; readonly denied: boolean; readonly mutationStarted: boolean; readonly cliImageAllowed?: boolean; readonly modelServicesAllowed?: boolean };
-export function createVideoRequestAccess(request: IncomingMessage): VideoRequestAccess {
+export type VideoModelSharing = (kind: "llm" | "image" | "video", id: string) => boolean;
+export type VideoRequestAccess = { assert(): void; beforeMutation(): void; readonly denied: boolean; readonly mutationStarted: boolean; readonly cliImageAllowed?: boolean; readonly modelServicesAllowed?: boolean; readonly modelSharing?: VideoModelSharing };
+export function createVideoRequestAccess(request: IncomingMessage, modelSharing?: VideoModelSharing): VideoRequestAccess {
   let denied = false, mutationStarted = false;
-  const access = {
+  const access: VideoRequestAccess = {
     get denied() { return denied; }, get mutationStarted() { return mutationStarted; },
     get cliImageAllowed() { access.assert(); return localModelSettingsRequestAllowed(request); },
     get modelServicesAllowed() { return access.cliImageAllowed; },
+    ...(modelSharing ? { modelSharing: (kind: "llm" | "image" | "video", id: string) => { access.assert(); return modelSharing(kind, id); } } : {}),
     assert() {
       if (!denied) { try { assertTrustedLanAgentPrincipal(request); hasAuthenticatedConnectionRequest(request); } catch { denied = true; } }
       if (denied) throw Object.assign(new Error("Video request forbidden"), { status: 403, code: "VIDEO_REQUEST_FORBIDDEN" });
@@ -64,7 +66,7 @@ async function validateWorkbenchLocalPath(directory:string) {
 }
 
 /** Only the installed, fixed video component can be launched; API callers never supply commands. */
-export function createVideoRuntime(rootDir: string, identity: PluginIdentity, leases: ProcessLeaseRegistry, readOnly = false, peerFetch?: (deviceId: string, pathname: string, init: RequestInit) => Promise<Response>) {
+export function createVideoRuntime(rootDir: string, identity: PluginIdentity, leases: ProcessLeaseRegistry, readOnly = false, peerFetch?: (deviceId: string, pathname: string, init: RequestInit) => Promise<Response>, modelSharingForRequest?: (request: IncomingMessage) => VideoModelSharing | undefined) {
   const componentRoot = path.join(rootDir, "components", "video");
   const comfyRoot = path.join(componentRoot, "ComfyUI");
   let lease: ProcessLease | undefined;
@@ -217,9 +219,10 @@ export function createVideoRuntime(rootDir: string, identity: PluginIdentity, le
     },
     stateRoot: path.join(rootDir, "data", "video"),
     readOnly,
+    modelSharingAvailable: Boolean(modelSharingForRequest),
     componentRoot,
     defaultModelRoot: path.join(comfyRoot, "models"),
-    requestAccess: createVideoRequestAccess,
+    requestAccess: (request: IncomingMessage) => createVideoRequestAccess(request, modelSharingForRequest?.(request)),
     localSettingsAllowed: localModelSettingsRequestAllowed,
     validateModelRoot: validateLocalModelRoot,
     peerFetch: (deviceId: string, pathname: string, init: RequestInit) => {

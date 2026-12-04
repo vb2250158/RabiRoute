@@ -33,7 +33,7 @@ test("persona configuration splits dense content into accessible page tabs", () 
 });
 
 test("each persona page tab owns one coherent group of existing cards", () => {
-  assert.match(pageSection("profile", "expression"), /角色配置[\s\S]*persona\.md 摘要/);
+  assert.match(pageSection("profile", "expression"), /<PersonaAvatar[\s\S]*<PersonaMessages[^>]*primary-only[\s\S]*<details[\s\S]*文件与管理[\s\S]*人格预览/);
   const expressionSection = pageSection("expression", "avatar");
   assert.match(expressionSection, /class="expression-layout"/);
   assert.match(expressionSection, /角色语音[\s\S]*<PersonaLanguageStylePreview[\s\S]*语音唤醒/);
