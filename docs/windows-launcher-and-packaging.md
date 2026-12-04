@@ -305,6 +305,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows-release.ps1 `
 
 GitHub Actions 通过 `RABIROUTE_RELEASE_OUTPUT` 显式指定 Runner 本机输出目录，并将同一目录传给打包脚本、构建产物上传和 Release 上传。依赖安装、完整构建、测试及公开配置检查分别执行；先构建 Agent runtime，再执行需要该产物的测试，任何步骤失败都阻止发布。
 
+受管 Windows 环境可在获准的构建机上对完整的已构建源码使用 `build-windows-release.ps1 -SkipBuild -RespectPowerShellExecutionPolicy`。生成的 `*-managed-setup.exe` 在安装、恢复及卸载事务和其子脚本中沿用目标机的 Windows PowerShell 执行策略。发布方仍须确认目标环境允许这些脚本执行。若策略拒绝脚本，检查安装日志和原事务状态，并使用组织批准的部署入口。源码构建和公开 Setup 的默认行为继续使用原有入口。
+
 发布包包含：
 
 - 单文件、自包含的 .NET 9 `RabiRouteHost.exe`；

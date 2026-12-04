@@ -305,6 +305,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows-release.ps1 `
 
 GitHub Actions explicitly sets a local Runner output directory through `RABIROUTE_RELEASE_OUTPUT` and uses it for packaging, workflow artifacts and Release uploads. Dependency installation, the full build, tests and public configuration checks run in separate steps. The Agent runtime is built before tests that require it, and any failed step blocks publication.
 
+For managed Windows environments, package fully built source on an approved build machine with `build-windows-release.ps1 -SkipBuild -RespectPowerShellExecutionPolicy`. The resulting `*-managed-setup.exe` uses the target machine's effective Windows PowerShell execution policy for the install, recovery and uninstall transactions and their child scripts. The publisher still needs to verify that the target permits those scripts. If policy rejects a script, inspect the Setup log and transaction state and use an organization-approved deployment path. Source builds and the default public Setup retain their existing entry points.
+
 The release contains:
 
 - a self-contained, single-file .NET 9 `RabiRouteHost.exe`;

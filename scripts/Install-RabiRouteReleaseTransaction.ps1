@@ -11,6 +11,7 @@ param(
     [Parameter(Mandatory = $true)][string]$AutostartScript,
     [ValidateSet("true", "false")][string]$AutostartEnabled = "false",
     [switch]$PreserveAutostart,
+    [switch]$RespectPowerShellExecutionPolicy,
     [switch]$RecoverOnly,
     [ValidateSet("", "after-recovery", "after-stage", "after-legacy-task-remove", "after-legacy-task-remove-before-journal", "after-version-move-before-journal", "before-pointer", "after-bootstrap", "after-pointer", "after-autostart-before-journal", "after-autostart")][string]$FaultPoint = "",
     [string]$TestSelfTestScript,
@@ -19,6 +20,10 @@ param(
 
 $ErrorActionPreference = "Stop"
 $AppId = "io.rabiroute.windows"
+$powerShellArguments = @("-NoProfile", "-NonInteractive")
+if (-not $RespectPowerShellExecutionPolicy) {
+    $powerShellArguments += @("-ExecutionPolicy", "Bypass")
+}
 
 function Full([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\') }
 function Get-InstallMutexName([string]$NormalizedInstallRoot) {
@@ -144,18 +149,18 @@ function Invoke-Checked([string]$File, [string[]]$Arguments, [string]$Label) {
 }
 function Invoke-BootstrapSelfTest([string]$Bootstrap, [string]$Label) {
     if ($TestSelfTestScript) {
-        Invoke-Checked "powershell.exe" @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$TestSelfTestScript,"-Bootstrap",$Bootstrap) $Label
+        Invoke-Checked "powershell.exe" ($powerShellArguments + @("-File",$TestSelfTestScript,"-Bootstrap",$Bootstrap)) $Label
     } else { Invoke-Checked $Bootstrap @("--self-test") $Label }
 }
 function Invoke-LegacyTaskMigration([string]$Mode, [string]$BackupRoot = "") {
-    $arguments = @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$LegacyTaskMigrationScript,"-Mode",$Mode)
+    $arguments = $powerShellArguments + @("-File",$LegacyTaskMigrationScript,"-Mode",$Mode)
     if ($BackupRoot) { $arguments += @("-BackupRoot",$BackupRoot) }
     if ($TestLegacyTaskStorePath) { $arguments += @("-TaskStorePath",$TestLegacyTaskStorePath) }
     & powershell.exe @arguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Legacy wearable task $Mode failed with ExitCode=$LASTEXITCODE." }
 }
 function Invoke-Autostart([switch]$Preflight, [switch]$Restore, [string]$SnapshotRoot = "") {
-    $arguments = @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$AutostartScript,"-InstallRoot",$install,"-Enabled",$AutostartEnabled)
+    $arguments = $powerShellArguments + @("-File",$AutostartScript,"-InstallRoot",$install,"-Enabled",$AutostartEnabled)
     if ($Preflight) { $arguments += "-PreflightOnly" }
     if ($Restore) { $arguments += "-RestoreSnapshot" }
     elseif ($PreserveAutostart) { $arguments += "-PreserveAutostart" }
@@ -697,8 +702,8 @@ try {
     $legacyTaskMigrationState = "removed"
     Save-Journal "legacy-task-removed" "not-started" $false
     if ($FaultPoint -eq "after-legacy-task-remove") { throw "Injected fault after-legacy-task-remove" }
-    Invoke-Checked "powershell.exe" @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$StopHostScript,"-InstallRoot",$install,"-WorkingRoot",$transactionRoot) "Fenced Host stop"
-    Invoke-Checked "powershell.exe" @("-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",$LegacyMigrationScript,"-InstallRoot",$install) "Legacy lifecycle migration"
+    Invoke-Checked "powershell.exe" ($powerShellArguments + @("-File",$StopHostScript,"-InstallRoot",$install,"-WorkingRoot",$transactionRoot)) "Fenced Host stop"
+    Invoke-Checked "powershell.exe" ($powerShellArguments + @("-File",$LegacyMigrationScript,"-InstallRoot",$install)) "Legacy lifecycle migration"
     $quarantineMoves = @(Get-LegacyQuarantinePlan $install $release.version $quarantineRoot)
     if ($quarantineMoves.Count) {
         Save-Journal "quarantining" "not-started" $false
