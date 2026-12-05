@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (io.rabiroute.manager.video) 0.2.95 shows WorkBuddy API, Codex API, and Grok API in the text model picker. Voice Assistant (io.rabiroute.manager.voice-assistant) 1.1.67 saves the API model catalog locally so the picker can display cached results. Codex API lists authorizations that can call the model endpoint.
+
+- Workbench 0.2.94 ends overflowing card text with an ellipsis and snaps connections dropped along the target card's left edge to its input port.
+
 - Persona (io.rabiroute.manager.persona) 0.1.103 shows original messages, deliveries, and saved records while capture is off. Recent records stay available when an older volume needs index repair.
 
 - Codex (io.rabiroute.agent.codex) 0.1.43 reads and resumes unloaded conversations through the repaired Desktop connection using the original conversation ID. Delivery stops before sending if resume fails or returns another conversation.

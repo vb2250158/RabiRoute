@@ -1576,13 +1576,14 @@ function trackWireTarget(event: PointerEvent) {
   wireTargetKind.value = target && target !== wire.from
     ? (event.altKey ? "step" : resolveEdgeKind(wire.from, target))
     : undefined;
+  if (target && wireTargetKind.value) return portPosition(target, "in");
 }
 function applyWorkspacePointer(event: PointerEvent) {
   if (!workflowWire.value) { canvas.move(event); return; }
   if (workflowWire.value.pointer !== undefined && workflowWire.value.pointer !== event.pointerId) return;
   const bounds = viewport.value?.getBoundingClientRect();
-  if (bounds) workflowWire.value.point = canvas.world({ x: event.clientX - bounds.left, y: event.clientY - bounds.top });
-  trackWireTarget(event);
+  const target = trackWireTarget(event);
+  if (bounds) workflowWire.value.point = target ?? canvas.world({ x: event.clientX - bounds.left, y: event.clientY - bounds.top });
 }
 // 节点复制粘贴：Ctrl+C 记录选中节点快照，Ctrl+V 以新 id 复原；媒体卡片留在本页，工作流节点随画布保存。
 let canvasClipboard: CanvasClipboard | undefined;
@@ -2534,6 +2535,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </template>
         <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && openMediaPanel(item)" @keydown="nudgeCard($event,item.id)"><v-icon :icon="canvasKinds.find(row=>row.kind===item.kind)?.icon" size="16" />{{ item.title }}</button>
         <div class="canvas-card-frame" data-canvas-card-body>
+          <span v-if="workflowWire?.pointer !== undefined && workflowWire.from !== item.id" class="canvas-input-hit-area" data-card-port="in" :data-card-id="item.id" aria-hidden="true" />
           <div v-if="item.kind==='text'" class="canvas-text-card" tabindex="0" @dblclick.stop="editMediaText(item)" @keydown.enter.self.prevent="editMediaText(item)"><p class="node-text-preview">{{ mediaPrompt(item.id, item.text) || '双击编辑文本' }}</p></div>
           <div v-else class="canvas-media-card" tabindex="0" @dblclick.stop="pickCanvasAsset(item)" @keydown.enter.self.prevent="pickCanvasAsset(item)">
             <img v-if="item.kind==='image' && imageSource(item)" draggable="false" :src="imageSource(item)" :alt="item.title" />
@@ -2618,6 +2620,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             @pointerdown.stop @click.stop @dblclick.stop @keydown="renameKeydown($event, node)" @blur="commitRename(node)" />
         </div>
         <div class="canvas-card-frame" data-canvas-card-body>
+          <span v-if="workflowWire?.pointer !== undefined && workflowWire.from !== node.id" class="canvas-input-hit-area" data-card-port="in" :data-card-id="node.id" aria-hidden="true" />
           <div class="workflow-card-body canvas-text-card"
             tabindex="0" @keydown.enter.self.prevent="action(() => openNodeEditor(node))" @dblclick.stop="action(() => openNodeEditor(node))"
             @mouseenter="showNodeTip(node, $event)" @mousemove="moveNodeTip($event)" @mouseleave="hideNodeTip">
@@ -2655,6 +2658,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </template>
         <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && openMediaPanel(item)" @keydown="nudgeCard($event,item.id)"><v-icon icon="mdi-video-outline" size="16" />{{ item.title }}</button>
         <div class="canvas-card-frame" data-canvas-card-body>
+          <span v-if="workflowWire?.pointer !== undefined && workflowWire.from !== item.id" class="canvas-input-hit-area" data-card-port="in" :data-card-id="item.id" aria-hidden="true" />
           <div class="preview-stage" tabindex="0" @dblclick.stop="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)" @keydown.enter.self.prevent="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)">
             <MediaVideoPlayer v-if="item.id===activeVideoId && canvasVideoUrl(item)" :key="item.id" :src="canvasVideoUrl(item)!" />
             <video v-else-if="canvasVideoUrl(item)" class="passive-video" draggable="false" :src="canvasVideoUrl(item)" preload="metadata" />
@@ -2958,7 +2962,6 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .canvas-dragging .canvas-object :is(.canvas-video-card,.canvas-media-card,.canvas-text-card,.preview-stage) { cursor:grabbing; }
 .preview-stage :deep(.media-video-player video) { cursor:grab; }
 .canvas-dragging .preview-stage :deep(.media-video-player video) { cursor:grabbing; }
-.creative-card .node-text-preview { overflow:auto; }
 .creative-card .node-text-preview.muted { color:var(--rr-muted); }
 .workspace-port.port-in { left:-6px; }
 .workspace-port.port-out { right:-6px; }
@@ -2973,6 +2976,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .canvas-source-chip > button { border:0; }
 .canvas-source-chip > button + button { padding-left:0; }
 .canvas-card-frame { position:relative; }
+.canvas-input-hit-area { position:absolute; inset-block:0; left:-10px; width:26px; z-index:2; cursor:crosshair; }
 .canvas-resize-handle { position:absolute; right:-5px; bottom:-5px; z-index:4; width:30px; height:30px; color:var(--rr-muted); cursor:nwse-resize; touch-action:none; opacity:0; }
 .canvas-resize-handle::after { content:""; position:absolute; bottom:11px; right:11px; width:8px; height:8px; border-right:1px solid currentColor; border-bottom:1px solid currentColor; }
 .canvas-object:is(:hover,.canvas-selected) > .canvas-card-frame > .canvas-resize-handle,.canvas-resize-handle:focus-visible { opacity:1; }
@@ -3146,7 +3150,20 @@ summary { cursor:pointer; }
 </style>
 
 <style scoped>
-.node-text-preview { height:var(--canvas-card-height,214px); margin:0; padding:16px; white-space:pre-wrap; overflow:auto; color:var(--rr-heading); font-size:14px; user-select:none; }
+.canvas-text-card:has(> .node-text-preview) { container-type:size; height:var(--canvas-card-height,214px); padding:16px; }
+.node-text-preview {
+  display:-webkit-box;
+  -webkit-box-orient:vertical;
+  -webkit-line-clamp:max(1, round(down, 100cqh / 1lh, 1));
+  max-height:100%;
+  margin:0;
+  overflow:hidden;
+  overflow-wrap:anywhere;
+  white-space:pre-wrap;
+  color:var(--rr-heading);
+  font-size:14px;
+  user-select:none;
+}
 .node-editor { width:640px; margin:14px 0 0 -130px; padding:16px; cursor:default; }
 .node-editor textarea { border:none;field-sizing:content;display:block; width:100%; min-height:64px;max-height:30vh;resize:none; padding:8px; background:transparent; color:var(--rr-text); outline:none; cursor:text; }
 .node-editor audio { display:block; width:100%; margin:0; color-scheme:inherit; }

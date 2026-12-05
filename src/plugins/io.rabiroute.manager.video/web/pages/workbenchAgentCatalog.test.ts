@@ -52,6 +52,25 @@ test("registered chat rows use their model service ID and never retain another e
   }
 });
 
+test("API subscriptions use product labels and keep independent service IDs in the same product family", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ code: 0, data: { services: [
+    { id: "workbuddy-1", provider: "workbuddy-http" },
+    { id: "codex-1", provider: "codex-subscription" },
+    { id: "codex-2", provider: "chatgpt-plan" },
+    { id: "grok-1", provider: "grok-subscription" },
+  ].map(row => ({ ...row, kind: "llm", name: row.id, model: "fixture", configured: true })) } });
+  try {
+    const rows = await readWorkbenchChatModels(new AbortController().signal);
+    assert.deepEqual(rows.map(row => [row.provider, row.modelProvider?.label]), [
+      ["workbuddy-1", "WorkBuddy API"], ["codex-1", "Codex API"], ["codex-2", "Codex API"], ["grok-1", "Grok API"],
+    ]);
+    assert.equal(rows[1].modelProvider?.id, rows[2].modelProvider?.id);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("connected instances become selectable sessions; only the owning side decides local versus remote", () => {
   const entries = agentEntriesFromInstances([localInstance, remoteInstance]);
   assert.deepEqual(entries.map(entry => [entry.group, entry.provider, entry.label]), [

@@ -29,6 +29,7 @@ import {listProviderModels} from '@rabilink/desktop-voice-service/model-provider
 import {openDesktopDevice} from '@rabilink/desktop-voice-service/node';
 import {createRabiOperationTools} from './operation-tools.mjs';
 import {sharedApiModelRows} from './shared-model-services.mjs';
+import {createSubscriptionModelCatalogCache} from './subscription-model-catalog-cache.mjs';
 import {createResidentWake,normalizeWakeAliases} from '../../../../packages/desktop-voice-service/src/resident-wake.mjs';
 import {mobileAsrSampleRate,openMobileAsrStream} from './mobile-asr-stream.mjs';
 import {createMobileTts,mobileCustomTtsReady,mobileTtsAudioLimit,mobileTtsTextLimit,renderWav} from './mobile-tts.mjs';
@@ -189,6 +190,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     const subscriptions = await Promise.allSettled(subscriptionServices.map(([,service]) => service.list()));
     return subscriptions.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   }
+  const cachedSubscriptionModels = createSubscriptionModelCatalogCache({
+    file: join(connectionDirectory, 'subscription-model-catalog-v1.json'),
+    discover: listSubscriptionModels,
+    canWrite: () => !readOnly() && !signal?.aborted,
+  });
   async function savedService(id, kind, abort, authorize) {
     assertWritable();
     authorize();
@@ -954,7 +960,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');
       const services=listConfiguredModels(modelServices);
       if (view === 'configured') return {view,services,providers};
-      return {services:[...services,...await listSubscriptionModels()],providers};
+      return {services:[...services,...await cachedSubscriptionModels()],providers};
     },
     async sharedModelServices(kind, allowed) {
       assertCurrent();

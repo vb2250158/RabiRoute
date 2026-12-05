@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
-import { readWorkbenchChatModels, type WorkbenchAgentEntry, type WorkbenchAgentSelection } from "./workbenchAgentCatalog";
+import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { cachedWorkbenchChatModels, readWorkbenchChatModels, type WorkbenchAgentEntry, type WorkbenchAgentSelection } from "./workbenchAgentCatalog";
 
 type Selection = Exclude<WorkbenchAgentSelection, { kind: "session" }>;
 type Model = { id: string; label: string; detail?: string; selection: Selection };
@@ -12,24 +13,27 @@ const emit = defineEmits<{ "update:modelValue": [selection: Selection] }>();
 const open = ref(false);
 const search = ref("");
 const browsing = ref("");
-const api = ref<WorkbenchAgentEntry[]>([]);
-const cli = ref<LocalCliProvider[]>([]);
+const api = ref<WorkbenchAgentEntry[]>(cachedWorkbenchChatModels() ?? []);
+const cli = ref<LocalCliProvider[]>(cachedLocalCliProviders() ?? []);
 const errors = ref<string[]>([]);
 const loading = ref(false);
 const controller = new AbortController();
+let lastLoadedAt = 0;
 
 async function loadModels() {
   if (loading.value) return;
   loading.value = true;
   errors.value = [];
   await Promise.all([
-    readWorkbenchChatModels(controller.signal).then(rows => { api.value = rows; }, () => {
+    readWorkbenchChatModels(controller.signal).then(rows => { api.value = rows; }, error => {
+      if (previewAccessDenied(error?.status)) api.value = [];
       if (!controller.signal.aborted) errors.value.push("无法读取已登记的 API 模型。");
     }),
     readLocalCliProviders().then(rows => { cli.value = rows; }, () => {
       if (!controller.signal.aborted) errors.value.push("无法读取本机 CLI 模型。");
     }),
   ]);
+  lastLoadedAt = Date.now();
   loading.value = false;
 }
 onMounted(() => void loadModels());
@@ -42,7 +46,7 @@ const providers = computed<Provider[]>(() => {
     const id = `api:${row.modelProvider.id}`;
     let provider = groups.get(id);
     if (!provider) {
-      provider = { id, label: row.modelProvider.label, detail: "API", models: [] };
+      provider = { id, label: row.modelProvider.label, detail: row.modelProvider.id.startsWith("api-family:") ? "" : "API", models: [] };
       groups.set(id, provider);
     }
     provider.models.push({
@@ -96,6 +100,7 @@ const activeProvider = computed(() =>
 function toggle(next: boolean) {
   open.value = next;
   if (!next) return;
+  if (Date.now() - lastLoadedAt >= 30_000) void loadModels();
   search.value = "";
   browsing.value = selectedProvider.value?.id ?? "";
 }
@@ -115,7 +120,7 @@ function choose(model: Model) {
     <v-card class="text-model-menu">
       <v-text-field v-model="search" aria-label="搜索提供商或模型" placeholder="搜索提供商或模型"
         prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details autofocus />
-      <v-progress-linear v-if="loading" indeterminate aria-label="正在读取模型" />
+      <v-progress-linear v-if="loading && !providers.length" indeterminate aria-label="正在读取模型" />
       <div v-if="filtered.length" class="text-model-columns">
         <v-list density="compact" aria-label="提供商" class="text-model-list">
           <v-list-subheader>提供商</v-list-subheader>

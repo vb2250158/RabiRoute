@@ -52,13 +52,17 @@ Under **Model services → Large language models**, WorkBuddy API, Codex API, an
 
 WorkBuddy API streams text through `/v2/chat/completions` and sends the default system message `You are a helpful assistant.`. Codex API and Grok API use their respective `/responses` endpoints.
 
+The text node groups models under names such as WorkBuddy API, Codex API, and Grok API. The picker can show the locally saved catalog while a refresh runs. Submitting a node checks the current model and authorization.
+
 Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing asset steps keep their file paths and output contracts. Existing generation steps retain their job records.
 
 ## Editing and execution
 
 The graph supports command, agent, human, generate and asset nodes, control edges, variables and group contracts. When a canvas contains media, the media editor shares its revision and stores its draft as a referenced material.
 
-Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap.
+Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Long text ends with an ellipsis. Double-click the card to read or edit the full text.
+
+When dragging a connection from an output, drop it anywhere along the target card's left edge. The line snaps to the input port.
 
 Flow Next defines execution order. Material ports connect declared outputs to downstream inputs. A node can accept multiple sources. Select it to see, locate, or remove its sources below the card. Nodes and incoming links reflect the live run state.
 

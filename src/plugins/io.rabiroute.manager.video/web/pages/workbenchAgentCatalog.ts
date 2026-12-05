@@ -7,6 +7,8 @@ import { agentInstanceDisplayName, normalizeAgentInstanceBinding, type AgentInst
 import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor } from "../../../../../ribiwebgui/src/agentSessionHistory";
 import { readAgentInstanceDirectory, type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { subscriptionModelFamily } from "../../../../../ribiwebgui/src/modelApiFamilies";
+import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 
 const detectionError = "暂时无法检测本机 Agent。";
@@ -184,22 +186,36 @@ export function workbenchAgentEntry(entries: readonly WorkbenchAgentEntry[], key
 }
 
 type ChatService = { id: string; kind: string; provider: string; model: string; name: string; configured?: boolean };
+const chatModelsPreviewKey = ["workbench-chat-api-models"];
+export const cachedWorkbenchChatModels = () => readPreview<WorkbenchAgentEntry[]>(chatModelsPreviewKey);
+
 export async function readWorkbenchChatModels(signal: AbortSignal): Promise<WorkbenchAgentEntry[]> {
   const response = await fetch("/api/model-services/api-models", { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+  if (previewAccessDenied(response.status)) writePreview(chatModelsPreviewKey, undefined);
   const body = await response.json();
-  if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) throw Error("无法读取已登记的 API 模型。");
+  if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) {
+    throw Object.assign(Error("无法读取已登记的 API 模型。"), { status: response.status });
+  }
   const providers = new Map<string, string>();
   if (Array.isArray(body.data.providers?.llm)) {
     for (const row of body.data.providers.llm) {
       if (typeof row?.id === "string" && typeof row.label === "string") providers.set(row.id, row.label);
     }
   }
-  return (body.data.services as ChatService[])
+  const rows = (body.data.services as ChatService[])
     .filter(row => row?.kind === "llm" && row.configured && row.id && ["compatible", "workbuddy-cn", "chatgpt-plan", "codex-subscription", "workbuddy-http", "grok-subscription"].includes(row.provider))
-    .map(row => ({
-      key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label: row.name, detail: row.model,
-      modelProvider: { id: row.provider, label: providers.get(row.provider) ?? row.provider },
-    }));
+    .map((row): WorkbenchAgentEntry => {
+      const family = subscriptionModelFamily(row.provider);
+      return {
+        key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label: row.name, detail: row.model,
+        modelProvider: {
+          id: family ? `api-family:${family}` : row.provider,
+          label: family ? `${family} API` : providers.get(row.provider) ?? row.name,
+        },
+      };
+    });
+  writePreview(chatModelsPreviewKey, rows);
+  return rows;
 }
 
 /** Session identity is the binding plus the exact thread; a CLI node carries no binding at all. */
