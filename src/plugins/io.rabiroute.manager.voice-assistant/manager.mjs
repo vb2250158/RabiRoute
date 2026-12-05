@@ -11,15 +11,25 @@ export const activate=definePlugin({async activate(context){
   const implementation=createImplementation(host);
   const owner=await implementation.createVoiceAssistantOwner({identity:context.identity,stateRoot:host.environment.RABIROUTE_STATE_ROOT,speech,managerEndpoint,signal:context.lifecycle.signal,readOnly:host.manager.readOnly,
     publish:host.manager.publishManagerEvent,publishDesktopPresentation:managerPort.publishDesktopPresentation,
+    publishCompanionPlayback:managerPort.publishCompanionPlayback,
+    prepareCompanionContext:managerPort.prepareCompanionContext,
+    wakeCompanion:managerPort.wakeCompanion,readWakeCompanionContext:managerPort.readWakeCompanionContext,
+    wakePersonaAliases:managerPort.wakePersonaAliases,activeCompanionRole:managerPort.activeCompanionRole,
+    prepareCompanionExit:managerPort.prepareCompanionExit,
     sendAgent:(request,sessionId)=>{if(!agentSender)throw Error('AGENT_SOURCE_OWNER_NOT_READY');return agentSender(request,sessionId)},runtimeEntry:fileURLToPath(new URL('./native-device/main.cjs',import.meta.url)),
     recognitionSampleUrl:new URL('./diagnostic-assets/recognition-zh-CN.wav',import.meta.url)});
   context.effects.adopt(()=>owner.dispose(),'dispose owned voice assistant audio/model client');
+  if(managerPort.subscribeWakePersonas)context.effects.adopt(managerPort.subscribeWakePersonas(owner.refreshWakePersonas),'unsubscribe persona wake aliases');
   const assertCurrent=()=>context.lifecycle.signal.throwIfAborted();
   const descriptor=JSON.parse(await readFile(new URL('./agent-adapter.json',import.meta.url),'utf8'));
   owner.agent=implementation.createVoiceAssistantAgent(owner,context.identity,assertCurrent,managerPort.deliveryAuthorityId());
   const provider=ownAgentAdapter(context,{...descriptor,...owner.agent,dispose:()=>owner.dispose()});
   agentSender=managerPort.bindAgentSender(provider);
-  context.services.provide('manager.voice-assistant@1',Object.freeze({instanceId:context.identity.instanceId,state:owner.state,command:owner.command}));
+  context.services.provide('manager.voice-assistant@1',Object.freeze({instanceId:context.identity.instanceId,state:owner.state,command:owner.command,
+    ...(managerPort.prepareCompanionContext?{
+      startCompanion:(roleId,guard)=>provider.runAcceptedWork(()=>owner.startCompanion(roleId,guard)),
+      observeCompanion:(roleId,review,guard)=>provider.runAcceptedWork(()=>owner.observeCompanion(roleId,review,guard))
+    }:{})}));
   context.services.provide('manager.model-services.video@1',owner.videoModelService);
   context.services.provide('manager.model-services.text@1',Object.freeze({revision:owner.chatModelServiceRevision,generate:owner.generateModelServiceText,generateWithAttachments:owner.generateModelServiceText}));
   context.contributions.register({kind:'page',id:'voice-assistant-page',value:{surface:'web.pages',label:{fallback:'语音助手'},routeId:'global.voice-assistant',rendererId:'builtin.web-page.voice-assistant.v1',slot:'route',hosts:['web'],order:51}});

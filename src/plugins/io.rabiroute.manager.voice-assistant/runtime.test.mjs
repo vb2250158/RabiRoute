@@ -4,10 +4,14 @@ import {mkdtemp,rm,readdir,readFile,writeFile} from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {PassThrough} from 'node:stream';
+import {setTimeout as delay} from 'node:timers/promises';
 import {createVoiceAssistantOwner} from './src/runtime.mjs';
 import {createVoiceAssistantAgent} from './src/agent-endpoint.mjs';
 import {createRabiOperationTools} from './src/operation-tools.mjs';
 import {createChatModel} from '@rabilink/desktop-voice-service/chat-model';
+import {createAgentProtocol} from '@rabilink/assistant-runtime/protocol';
+import {createAgentTurnRuntime} from '@rabilink/assistant-runtime/turn';
 import {createModelUsageStore} from '../../../apps/desktop-assistant/src/model-usage-store.mjs';
 const identity={applicationGenerationId:'app',managerInstanceId:'manager',activationId:'activation'};
 async function fixture(overrides={}){
@@ -30,11 +34,135 @@ test('the configured catalog exposes the saved model and provider definitions',a
     assert.ok(catalog.services.every(item=>item.credentialMode!=='subscription'));
   } finally { await f.close(); }
 });
+
+test('ambiguous aliases cannot activate a persona, and active voice or companionship blocks another wake', {timeout:12000}, async()=>{
+  let wakeStream,aliases=[],activeCompanion;
+  const captureId='a'.repeat(32),started=[];
+  const wakeEvents=[];
+  const emit=(type,fields={})=>wakeStream.write(JSON.stringify({type,captureId,sampleRate:16000,...fields})+'\n');
+  const models=['asr','tts'].map(capability=>({id:capability,capability,enabled:true,available:true}));
+  const f=await fixture({
+    speech:{
+      speechControl:{personas:()=>['A','B'].map(id=>({id,voiceReady:true,defaultModel:'tts',speed:1})),models:async()=>models},
+      speechRuntimeControl:{
+        async openAssistantWake(words,signal){
+          aliases=words;
+          wakeStream=new PassThrough();
+          wakeStream.statusCode=200;
+          wakeStream.headers={'content-type':'application/x-ndjson'};
+          signal.addEventListener('abort',()=>wakeStream.destroy(),{once:true});
+          emit('ready');
+          return wakeStream;
+        },
+        async openAssistantCapture(signal,cursor){
+          const capture=new PassThrough();
+          capture.statusCode=200;
+          capture.headers={'content-type':'application/octet-stream','x-rabispeech-sample-rate':'16000',
+            'x-rabispeech-capture-id':captureId,'x-rabispeech-start-sample':String(cursor.sample)};
+          signal.addEventListener('abort',()=>capture.destroy(),{once:true});
+          started.push(cursor.sample);
+          return capture;
+        }
+      }
+    },
+    deviceFactory:async()=>({close:async()=>{},configurePresenter:async()=>{},present:async()=>{}}),
+    wakePersonaAliases:async()=>[
+      {personaId:'A', aliases:['夜雨', '共同']},
+      {personaId:'B', aliases:['大肥鱼','共 同']}
+    ],
+    activeCompanionRole:()=>activeCompanion,
+    wakeCompanion:async role=>{wakeEvents.push(role);return undefined},
+    readWakeCompanionContext:async()=>undefined
+  });
+  async function waitFor(predicate){
+    for(let attempt=0;attempt<100;attempt++){
+      if(await predicate())return;
+      await delay(30);
+    }
+    assert.fail('Expected native wake state did not settle');
+  }
+  const wake=(alias,replayFromSample)=>emit('wake',{aliasIndex:aliases.indexOf(alias),replayFromSample,observedThroughSample:replayFromSample+500});
+  try{
+    await f.owner.command({action:'host-settings',patch:{personaId:'A'}});
+    await f.owner.submit('人格 A 的历史','a-history');
+    await waitFor(async()=>!(await f.owner.state()).activity.pending);
+    const aSession=(await f.owner.state()).sessionId;
+    await f.owner.command({action:'settings',patch:{voiceEnabled:true}});
+    f.owner.startWake();
+    await waitFor(()=>aliases.length>0);
+    assert.deepEqual(aliases,['夜雨','大肥鱼']);
+    assert.equal((await f.owner.state()).hostSettings.wake.conflictingAliases,1);
+    activeCompanion='A';
+    wake('大肥鱼',160);
+    await delay(80);
+    assert.deepEqual(started,[]);
+    activeCompanion=undefined;
+    wake('大肥鱼',800);
+    await waitFor(async()=>(await f.owner.state()).voice.phase==='running');
+    const b=await f.owner.state();
+    assert.equal(b.hostSettings.personaId,'B');
+    assert.notEqual(b.sessionId,aSession);
+    assert.doesNotMatch(JSON.stringify(await f.owner.messages()),/人格 A 的历史/);
+    wake('夜雨',1600);
+    await delay(80);
+    assert.equal((await f.owner.state()).hostSettings.personaId,'B');
+    assert.deepEqual(started,[800]);
+    await f.owner.command({action:'stop'});
+    wake('夜雨',2400);
+    await waitFor(async()=>(await f.owner.state()).voice.phase==='running');
+    assert.equal((await f.owner.state()).sessionId,aSession);
+    assert.match(JSON.stringify(await f.owner.messages()),/人格 A 的历史/);
+    assert.deepEqual(wakeEvents,['B','A']);
+  }finally{await f.close()}
+});
+
+test('the exit tool waits for the accepted farewell turn, then stops only its linked voice and companion', {timeout:10000}, async()=>{
+  const farewell=Promise.withResolvers(), entered=Promise.withResolvers(), receipt=Promise.withResolvers();
+  const exitCalls=[];
+  const f=await fixture({
+    createModel:()=>({async prompt(input){
+      const request=JSON.parse(input[0].content);
+      if(request.kind==='user-input')return JSON.stringify({
+        protocol:request.protocol,requestId:request.requestId,kind:'tool',name:'rabi_exit_companion',arguments:{}
+      });
+      assert.equal(request.observation.outcome.status,'accepted_after_farewell');
+      entered.resolve();
+      await farewell.promise;
+      return '好，我先休息一下。';
+    }}),
+    deviceFactory:async()=>({close:async()=>{},configurePresenter:async()=>{},present:async()=>{},
+      createRecording:()=>({start:async()=>{},amplitude:()=>0,dispose:async()=>{}})}),
+    prepareCompanionExit:roleId=>async guard=>{
+      guard();exitCalls.push(roleId);return {sessionId:'activity-fixture',status:'ended'};
+    },
+    publish(event,data){if(event==='voice_assistant_companion_exit')receipt.resolve(data)}
+  });
+  try{
+    await f.owner.command({action:'host-settings',patch:{personaId:'A'}});
+    await f.owner.command({action:'settings',patch:{voiceEnabled:true}});
+    await f.owner.command({action:'start'});
+    await f.owner.command({action:'mute',enabled:false});
+    await f.owner.submit('结束陪伴，去休息吧','end-linked-companion');
+    await entered.promise;
+    assert.deepEqual(exitCalls,[]);
+    assert.equal((await f.owner.state()).voice.phase,'running');
+    farewell.resolve();
+    assert.deepEqual(await receipt.promise,{
+      requestId:'end-linked-companion',sessionId:(await f.owner.state()).sessionId,activitySessionId:'activity-fixture',
+      status:'ended',voiceStopped:true
+    });
+    assert.deepEqual(exitCalls,['A']);
+    const state=await f.owner.state();
+    assert.equal(state.voice.phase,'stopped');
+    assert.equal(state.settings.voiceEnabled,true);
+    assert.match(JSON.stringify(await f.owner.messages()),/好，我先休息一下。/);
+  }finally{farewell.resolve();await f.close()}
+});
 test('registered API text uses the saved model and its exact credential, independently of assistant selection',async()=>{
-  const fixtureKey=randomUUID(),requests=[];
+  const fixtureKey=randomUUID(),requests=[],previews=[];
   const f=await fixture({createModel:options=>createChatModel({...options,fetcher:async(endpoint,init)=>{
     requests.push({endpoint,model:JSON.parse(init.body),authenticated:init.headers.authorization==='Bearer '+fixtureKey});
-    return new Response('data: {"choices":[{"delta":{"content":"工作台回复"}}]}\n\ndata: [DONE]\n\n');
+    return new Response('data: {"choices":[{"delta":{"content":"工作台"}}]}\n\ndata: {"choices":[{"delta":{"content":"回复"}}]}\n\ndata: [DONE]\n\n');
   }})});
   try{
     const row=await f.owner.saveModelService({kind:'llm',provider:'compatible',name:'Fixture Chat',endpoint:'https://fixture.test/chat/completions',model:'fixture-chat',apiKey:fixtureKey},()=>{});
@@ -42,7 +170,8 @@ test('registered API text uses the saved model and its exact credential, indepen
     const revision=await f.owner.chatModelServiceRevision(row.id);
     await assert.rejects(f.owner.generateModelServiceText({id:'unknown',input:'测试'}),/MODEL_SERVICE_LLM_UNAVAILABLE/);
     await assert.rejects(f.owner.generateModelServiceText({id:row.id,revision:'changed',input:'测试'}),/MODEL_SERVICE_CONNECTION_CHANGED/);
-    assert.equal(await f.owner.generateModelServiceText({id:row.id,revision,input:'模型服务测试'}),'工作台回复');
+    assert.equal(await f.owner.generateModelServiceText({id:row.id,revision,input:'模型服务测试',onPreview:text=>previews.push(text)}),'工作台回复');
+    assert.deepEqual(previews,['工作台','工作台回复']);
     assert.deepEqual(requests,[{endpoint:'https://fixture.test/chat/completions',model:{model:'fixture-chat',messages:[{role:'user',content:'模型服务测试'}],stream:true},authenticated:true}]);
     assert.equal((await f.owner.state()).hostSettings.modelSelections.llm.id,before);
     assert.equal((await f.owner.modelUsage({id:row.id,kind:'llm'})).requests,1);
@@ -313,6 +442,65 @@ test('dynamic SDK tools forward arbitrary operation IDs, schemas, original param
     const result=await backend.executeTool({functionName:'rabi_call',arguments:{operation:'unlisted.future.operation',input:{pathParams:{nodeId:'remote'},query:{target:'original'},body:{a:1}},requestId:'original-id'}});
     assert.equal(calls.length,1);assert.equal(calls[0].id,'unlisted.future.operation');assert.equal(calls[0].options.headers['idempotency-key'],'original-id');assert.deepEqual(calls[0].options.pathParams,{nodeId:'remote'});assert.equal(backend.toolPolicy.inspectOutcome(result).uncertain,true);
   }finally{await backend.dispose()}
+});
+test('a voice companion refreshes occluded pixels and reads a static layer when template tracking is disabled',async()=>{
+  const images=['aWRlbnRpZmljYXRpb24tb2NjbHVkZWQ=','aWRlbnRpZmljYXRpb24tdmlzaWJsZQ=='];
+  const sources=images.map((_,index)=>({frameId:'fixture-frame-'+index,imageItemId:'fixture-image-'+index,
+    instanceId:'fixture-pc',kind:'desktop',coordinateSpace:'capture',displayId:'fixture-display-two',width:100,height:60}));
+  const calls=[], requests=[];
+  const operation='manager.lan-agent.computer.execute';
+  const settings='manager.lan-agent.computer-settings.read';
+  const contract={transport:'http',method:'POST',effects:{mode:'native',request:{bodyPath:['action'],modes:{'screen.capture':'read','annotation.show':'write'}}},
+    request:{body:{kind:'json',schema:{type:'object'}}},responses:{200:{mediaType:'application/json',schema:{'x-rabiroute-media':[{path:'/data',type:'image'}]}}}};
+  const backend=createRabiOperationTools({
+    sdk:{describe:async id=>({operation:{id,contract:id===settings
+      ? {transport:'http',method:'GET',effects:{mode:'read'},request:{body:{kind:'none'}}}
+      : contract}}),invokeOperation:async(id,options)=>{
+      if(id===settings)return {ok:true,statusCode:200,bodyJson:{code:0,data:{settings:{annotation:{dynamicEnabled:false}}}}};
+      const body=options.body;
+      calls.push(body);
+      const index=calls.length-1;
+      const data=body.action==='screen.capture'?{mimeType:'image/png',data:images[index],source:sources[index],
+        imageItemId:sources[index].imageItemId,width:100,height:60}:{state:'active',layerId:body.layerId};
+      return {ok:true,statusCode:200,bodyJson:{code:0,data}};
+    }},
+    requestCompanionExit:()=>{}
+  });
+  const protocol=createAgentProtocol({toolInstructions:backend.instructions});
+  const {options}=protocol.modelOptions({},backend.tools);
+  const model=createChatModel({...options,endpoint:'https://fixture.test/chat/completions',model:'fixture',resolveCredential:async()=>undefined,
+    fetcher:async(_url,request)=>{
+      const value=JSON.parse(request.body);
+      requests.push(value);
+      assert.match(value.messages[0].content,/灵子自选被浮窗挡住/);
+      assert.match(value.messages[0].content,/动态标注关闭.+静态圈选/);
+      const content=value.messages.at(-1).content;
+      const {requestId}=JSON.parse(Array.isArray(content)?content[0].text:content);
+      const step=requests.length;
+      if(step===2||step===3)assert.equal(content[1].image_url.url,'data:image/png;base64,'+images[step-2]);
+      if(step===4)assert.equal(JSON.parse(content).observation.outcome.data.data.settings.annotation.dynamicEnabled,false);
+      if(step===6)assert.equal(JSON.parse(content).observation.outcome.data.data.state,'active');
+      const body=step<3?{action:'screen.capture',scope:'display',displayId:'fixture-display-two',intent:'查看浮窗及其后的灵子自选'}:step===5?{action:'annotation.status',layerId:'fixture-layer'}:{action:'annotation.show',intent:'圈出刚核实的灵子选项',
+        source:sources[1],requestId:'fixture-mark',layerId:'fixture-layer',
+        objects:[{id:'visible-choice',type:'ellipse',bounds:{x:20,y:20,width:25,height:18}}]};
+      const input={pathParams:{instanceId:'fixture-pc'},...(step===3?{}:{body})};
+      const response=step===6?'我给第二项加了静态圈。它对应你当前缺的属性。圈不会跟着卡面移动。':
+        JSON.stringify({protocol:'assistant-agent/v1',requestId,kind:'tool',name:'rabi_call',arguments:{operation:step===3?settings:operation,input}});
+      return new Response('data: '+JSON.stringify({choices:[{delta:{content:response}}]})+'\n\ndata: [DONE]\n\n');
+    }});
+  try{
+    const turn=createAgentTurnRuntime({model,protocol,tools:backend.tools,executeTool:backend.executeTool,toolPolicy:backend.toolPolicy});
+    const response=await turn.run('《蓝色星原》灵子自选被浮窗挡住了，选哪个？');
+    assert.equal(response.state,'completed');
+    assert.deepEqual(calls.map(body=>body.action),['screen.capture','screen.capture','annotation.show','annotation.status']);
+    assert.ok(calls.slice(0,2).every(body=>body.scope==='display'&&body.displayId==='fixture-display-two'));
+    assert.deepEqual(calls[2].source,sources[1]);
+    assert.equal(response.toolResults[0].screenImageAvailable,true);
+    for(const image of images){
+      assert.ok(!JSON.stringify(response).includes(image));
+      assert.ok(!JSON.stringify(requests.at(-1)).includes(image));
+    }
+  }finally{await model.destroy();await backend.dispose()}
 });
 test('owned Agent delivery forwards its original receipt and keeps reconciliation available after an unknown send',async()=>{
  const calls=[],backend=createRabiOperationTools({sdk:{describe:async()=>{throw Error('unexpected operation')},invokeOperation:async()=>{throw Error('unexpected operation')}},sendAgent:async request=>{calls.push(request);return {statusCode:request.action==='send'?202:200,data:{status:'accepted',deliveryId:request.deliveryId}}}});

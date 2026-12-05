@@ -628,8 +628,9 @@ class DesktopPetWindow(QWidget):
         self._bubble_deadline = time.monotonic() + (self._bubble.display_ms if duration_ms is None else max(1500, min(30000, int(duration_ms)))) / 1000
         self._arm_bubble_expiry()
 
-    def show_speech_bubble(self, text: str, *, playing: bool, key: str | None = None) -> None:
-        self._speech_active = playing
+    def show_speech_bubble(self, text: str, *, playing: bool | None, key: str | None = None) -> None:
+        if playing is not None:
+            self._speech_active = playing
         if not self._bubble_enabled or not self.isVisible() or not text:
             return
         self._bubble.set_open_key("")
@@ -675,6 +676,7 @@ class DesktopPetWindow(QWidget):
         if self._bubble_deadline is not None and self._bubble_deadline <= now:
             self._bubble.dismiss()
             self._bubble_displayed = False
+            self._bubble_deadline = None
         self._place_bubble()
         self._arm_bubble_expiry()
 
@@ -688,8 +690,7 @@ class DesktopPetWindow(QWidget):
         for bubble, _ in self._previous_bubbles:
             bubble.apply_style(self._bubble_style)
         self._trim_bubbles()
-        if self._bubble.isVisible() or self._work_bubble.isVisible():
-            self._place_bubble()
+        self._refresh_bubble_positions()
 
     def hide_bubble(self) -> None:
         self._bubble_timer.stop()
@@ -734,7 +735,7 @@ class DesktopPetWindow(QWidget):
             return
         bubbles = [bubble for bubble, _ in self._previous_bubbles] + ([self._bubble] if self._bubble_displayed else [])
         area = screen.availableGeometry()
-        while len(bubbles) > 1 and sum(b.height() + 8 for b in bubbles) > area.height() - 24:
+        while len(bubbles) > 1 and self._bubble_stack_height(bubbles) > area.height() - 32:
             bubble, _ = self._previous_bubbles.pop(0)
             bubble.close()
             bubble.deleteLater()
@@ -760,13 +761,15 @@ class DesktopPetWindow(QWidget):
         animate_reflow = anchor == self._bubble_layout_anchor
         self._bubble_layout_anchor = anchor
         if bubbles:
-            size = QSize(max(b.width() for b in bubbles), sum(b.height() for b in bubbles) + 8 * (len(bubbles) - 1))
+            attached = self._attached_bubble(bubbles)
+            size = QSize(max(b.width() for b in bubbles), self._bubble_stack_height(bubbles))
             position, _, upward = place_dialogue_bubble(anchor, size, area)
             y = position.y()
             for bubble in (list(reversed(bubbles)) if upward else bubbles):
                 x = max(area.left(), min(anchor.center().x() - bubble.width() // 2, area.right() - bubble.width() + 1))
-                bubble.set_tail_anchor(anchor.center().x() - x, upward)
-                bubble.set_tail_visible(bubble is (self._bubble if self._bubble in bubbles else self._work_bubble))
+                bubble.set_attachment(bubble is attached, upward=upward)
+                if bubble is attached:
+                    bubble.set_tail_anchor(anchor.center().x() - x)
                 bubble.transition_to(QPoint(x, y), animate_reflow=animate_reflow)
                 y += bubble.height() + 8
         if self._transcript_preview is not None:
@@ -780,9 +783,17 @@ class DesktopPetWindow(QWidget):
                     transcript.show()
 
 
+    def _attached_bubble(self, bubbles: list[DesktopPetBubble]) -> DesktopPetBubble | None:
+        nearest = bubbles[-1]
+        return nearest if nearest is self._bubble or nearest is self._work_bubble else None
+
+    def _bubble_stack_height(self, bubbles: list[DesktopPetBubble]) -> int:
+        attached = self._attached_bubble(bubbles)
+        return sum(bubble.height_with_attachment(bubble is attached) for bubble in bubbles) + 8 * (len(bubbles) - 1)
+
     def _can_place_work_bubble(self, bubbles: list[DesktopPetBubble], area: QRect) -> bool:
         return len(bubbles) < self._bubble_style["maxVisible"] and (
-            not bubbles or sum(bubble.height() + 8 for bubble in bubbles) + self._work_bubble.height() + 8 <= area.height() - 24
+            not bubbles or self._bubble_stack_height([*bubbles, self._work_bubble]) <= area.height() - 32
         )
 
     def _visible_sprite_rect(self) -> QRect:

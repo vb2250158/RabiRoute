@@ -47,10 +47,11 @@ function messageText(item) {
   return parts.length ? parts.map(part => part.text).join('') : undefined;
 }
 
-export async function readSubscriptionText(response) {
+export async function readSubscriptionText(response, onPreview) {
   const lines = createInterface({ input: response, crlfDelay: Infinity });
   const messages = new Map();
   let length = 0;
+  const outputText = () => [...messages.keys()].sort((a, b) => a - b).map(key => messages.get(key)).join('');
   function setMessage(index, text) {
     length += text.length - (messages.get(index)?.length ?? 0);
     if (length > 24_000) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
@@ -64,6 +65,7 @@ export async function readSubscriptionText(response) {
       const index = event.output_index ?? 0;
       if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') {
         setMessage(index, (messages.get(index) ?? '') + event.delta);
+        if (onPreview) onPreview(outputText());
       }
       if (event.type === 'response.output_item.done') {
         const text = messageText(event.item);
@@ -76,7 +78,7 @@ export async function readSubscriptionText(response) {
             if (text !== undefined) setMessage(outputIndex, text);
           });
         }
-        const output = [...messages.keys()].sort((a, b) => a - b).map(key => messages.get(key)).join('');
+        const output = outputText();
         if (output.trim()) return output;
       }
       if (['response.failed', 'response.incomplete', 'error'].includes(event.type)) break;

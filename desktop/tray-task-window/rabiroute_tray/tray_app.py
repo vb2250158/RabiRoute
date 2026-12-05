@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from .app_paths import project_dir_from_gateway, role_dir_from_gateway, role_id_from_gateway, runtime_dir_from_gateway
 from .desktop_adapter import DesktopAdapter
+from .desktop_companion_manager import DesktopCompanionManager
 from .desktop_feature_runtime import (
     DesktopFeatureContext,
     activate_builtin_features,
@@ -243,6 +244,8 @@ def run(
     menu = QMenu()
     plugin_menu = QMenu("插件", menu)
     themed_menus = [menu, more_personas_menu, plugin_menu]
+    companion_manager = DesktopCompanionManager(manager.manager_url, app)
+    app.aboutToQuit.connect(companion_manager.close)
     if desktop_pet_menu is not None:
         themed_menus.append(desktop_pet_menu)
     apply_rabi_menu_theme(*themed_menus)
@@ -455,6 +458,7 @@ def run(
             application=app,
             desktop_pet_menu=desktop_pet_menu,
             open_desktop_pet_persona=open_desktop_pet_persona,
+            companion_manager=companion_manager,
         )
         for dispose in activate_builtin_features(enabled_features, feature_context):
             app.aboutToQuit.connect(dispose)

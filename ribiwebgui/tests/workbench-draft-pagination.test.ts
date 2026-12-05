@@ -136,9 +136,21 @@ test("save completion preserves newer edits and Run waits for the complete saved
   release({ ...f.requests[0].body, revision: 4 }); await saving;
   assert.equal(m.dirty.value, true); assert.equal(m.editor.value.includes("newer"), true);
   assert.equal(m.value.value.name, "Newer name"); assert.equal(m.value.value.revision, 4);
-  const run = fixture(t, "WorkbenchRunPanel", { projectId: "project", canvasId: "canvas", revision: 4, dirty: true });
-  await run.model.action(() => run.model.start());
-  assert.equal(run.requests.length, 0); assert.match(run.model.error.value, /保存/);
+  let finishSave!: (revision: number) => void;
+  const pendingSave = new Promise<number>(resolve => { finishSave = resolve; });
+  const run = fixture(t, "WorkbenchRunPanel", {
+    projectId: "project", canvasId: "canvas", revision: 4, dirty: true, saveBeforeRun: () => pendingSave,
+  });
+  run.respond((url, method, input) => url.pathname.endsWith("/logs") ? { entries: [], nextCursor: 0 }
+    : { id: method === "POST" ? input.id : url.pathname.split("/").at(-1), projectId: "project", canvasId: "canvas", state: "succeeded", attempts: {} });
+  const starting = run.model.action(() => run.model.start());
+  assert.equal(run.requests.length, 0);
+  finishSave(5);
+  await starting;
+  const submissions = run.requests.filter(row => row.method === "POST");
+  assert.equal(submissions.length, 1);
+  assert.equal(submissions[0]!.body.revision, 5);
+  assert.equal(run.model.error.value, "");
 });
 
 test("canvas and run-history pagination append unique rows and replace on a new search", async t => {
@@ -268,9 +280,17 @@ test("a text model displays immediately and saves when clicking away closes its 
   const m = f.model;
   m.value.value = saved;
   m.select(m.value.value.graph.nodes[0]);
-  m.apiLanguageServices.value = [{ key: "api:example", label: "API · Example", selection: { kind: "model-service", id: "example" } }];
-  m.chooseLanguageService("api:example");
-  assert.equal(m.selectedTextModel.value, "api:example");
+  const picker = fixture(t, "WorkbenchTextModelPicker");
+  picker.model.api.value = [{ key: "model-service:example", provider: "example", label: "Example", detail: "Model A",
+    modelProvider: { id: "compatible", label: "API provider" } }];
+  const provider = picker.model.providers.value[0];
+  assert.equal(provider.id, "api:compatible");
+  picker.model.choose(provider.models[0]);
+  assert.equal(picker.emitted[0]?.name, "update:modelValue");
+  m.updateConfig(m.applyAgentSelection(m.parsedNode.value.config, picker.emitted[0]?.value));
+  const selection = m.agentSelectionFromConfig(m.parsedNode.value.config);
+  picker.props.modelValue = selection;
+  assert.equal(picker.model.triggerLabel.value, "API provider → Model A");
   assert.doesNotMatch(f.descriptor.template!.content, /保存修改/);
   f.dispose();
   await committed;
@@ -279,7 +299,7 @@ test("a text model displays immediately and saves when clicking away closes its 
   reopened.respond(() => saved);
   await reopened.model.open("canvas");
   reopened.model.select(reopened.model.value.value.graph.nodes[0]);
-  assert.equal(reopened.model.selectedTextModel.value, "api:example");
+  assert.deepEqual(reopened.model.agentSelectionFromConfig(reopened.model.parsedNode.value.config), { kind: "model-service", id: "example" });
 });
 
 test("node autosave preserves and writes edits made during a slow save", async t => {
@@ -298,7 +318,7 @@ test("node autosave preserves and writes edits made during a slow save", async t
   m.value.value = canvasRecord();
   m.select(m.value.value.graph.nodes[0]);
   m.updateConfig({ argv: ["first edit"] });
-  const saving = m.autoSaveNode();
+  const saving = m.autoSaveEdits();
   m.updateConfig({ argv: ["latest edit"] });
   releaseFirst();
   await saving;

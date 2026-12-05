@@ -43,11 +43,13 @@ class DesktopPetEventStream(QObject):
     role_panel_message = Signal(object)
     settings_changed = Signal(object)
     catalog_changed = Signal(object)
+    plugins_changed = Signal()
     motion_requested = Signal(object)
     companion_changed = Signal(object)
     companion_reaction = Signal(object)
     playback_changed = Signal(object)
     voice_assistant_presentation = Signal(object)
+    voice_assistant_playback = Signal(object)
     connection_changed = Signal(bool)
 
     def __init__(self, manager_url: str, *, path: str = "/api/events") -> None:
@@ -113,12 +115,16 @@ class DesktopPetEventStream(QObject):
                             self.settings_changed.emit(payload)
                         elif event_name == "route_catalog_startup_changed" and isinstance(payload, dict):
                             self.catalog_changed.emit(payload)
+                        elif event_name == "plugin_catalog_changed":
+                            self.plugins_changed.emit()
                         elif event_name == "companion_changed" and isinstance(payload, dict):
                             self.companion_changed.emit(payload)
                         elif event_name == "companion_reaction" and isinstance(payload, dict):
                             self.companion_reaction.emit(payload)
                         elif event_name == "voice_assistant_presentation" and isinstance(payload, dict):
                             self.voice_assistant_presentation.emit(payload)
+                        elif event_name == "voice_assistant_companion_playback" and isinstance(payload, dict):
+                            self.voice_assistant_playback.emit(payload)
                         elif event_name == "playback_changed" and isinstance(payload, dict):
                             self.playback_changed.emit(payload)
             except AttributeError:

@@ -69,7 +69,7 @@ export type VideoOperationsContext = {
     readMediaEditor(project: string, canvas: string, access: VideoRequestAccess): Promise<unknown>; saveMediaEditor(project: string, canvas: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
   };
   events: { compute(access: VideoRequestAccess): ApiOperationStream; job(service: VideoNativeService, job: VideoNativeJob, access: VideoRequestAccess): ApiOperationStream };
-  runs: {listCli(refresh?:boolean, sharing?: VideoRequestAccess["modelSharing"]):Promise<unknown>;generateCliText(body: unknown, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>};
+  runs: {readTextPreviews(project:string,canvas:string):{texts:Record<string,string>};listCli(refresh?:boolean, sharing?: VideoRequestAccess["modelSharing"]):Promise<unknown>;generateCliText(body: unknown, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>};
 };
 type ReadTiming = (stage: string, durationMs: number) => void;
 type Options = { body?: ApiOperationContract["request"]["body"]; status?: number; deadlineMs?: number; model?: boolean; compute?: boolean; noStore?: boolean; media?: boolean; assetMetadata?: boolean; rawRemainder?: string; listTiming?: boolean };
@@ -117,6 +117,7 @@ const videoPurposes: Record<string, string> = {
   "workbench.trigger-read": "查询原工作台触发回执",
   "workbench.runs-list": "查询画布生成任务",
   "workbench.run-read": "读取画布任务状态",
+  "workbench.text-previews": "读取画布生成中的文字预览",
   "workbench.run-refresh": "刷新画布任务状态",
   "workbench.run-logs": "查询画布任务日志",
   "workbench.run-cancel": "取消画布任务",
@@ -251,6 +252,7 @@ export function createVideoOperations(context: VideoOperationsContext) {
   add("workbench.run-create", "POST", "/v2/projects/:projectId/canvases/:canvasId/runs", (input,saved) => runs.start(input.path.projectId,input.path.canvasId,input.body,saved.access), {...workbenchBody,status:202});
   add("workbench.runs-list", "GET", "/v2/projects/:projectId/canvases/:canvasId/runs", input => runs.list(input.path.projectId,input.path.canvasId,Object.fromEntries(input.url.searchParams)), {noStore:true});
   add("workbench.run-read", "GET", "/v2/runs/:mediaId", input => runs.read(input.path.mediaId), {noStore:true});
+  add("workbench.text-previews", "GET", "/v2/projects/:projectId/canvases/:canvasId/text-previews", input => runs.readTextPreviews(input.path.projectId,input.path.canvasId), {noStore:true});
   add("workbench.run-refresh", "POST", "/v2/runs/:mediaId/refresh", (input,saved) => runs.refresh(input.path.mediaId,saved.access), {noStore:true});
   add("workbench.run-logs", "GET", "/v2/runs/:mediaId/logs", input => runs.logs(input.path.mediaId,Number(input.url.searchParams.get("after")||0),Number(input.url.searchParams.get("limit")||100)), {noStore:true});
   add("workbench.run-cancel", "POST", "/v2/runs/:mediaId/cancel", (input,saved) => runs.cancel(input.path.mediaId,saved.access), {noStore:true});

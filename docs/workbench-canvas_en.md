@@ -6,7 +6,7 @@ Right-click a node to run it. With multiple nodes selected, use the context menu
 
 Text, image, video and audio nodes can hold existing content or generate a result. Double-click text to edit it directly. Select a node to see its floating composer. Open an attachment tile to preview it or use its corner × to remove it. On images and videos, Add to workflow saves the current generation settings on the media node. Update workflow settings captures subsequent edits; execution uses the media job receipt.
 
-The bottom row of each generation panel holds its model, options and paper-plane send button. Workbench saves workflow node models, prompts, and settings automatically, including when you click the canvas to close the panel. Images and videos can be added to the workflow from the same row. To select multiple files, right-click the canvas and choose Upload materials.
+The bottom row of each generation panel holds its model, options and paper-plane send button. In the text model menu, pick a provider on the left and a model on the right. Search matches both. Workbench saves workflow node models, prompts, and settings automatically, including when you click the canvas to close the panel. Images and videos can be added to the workflow from the same row. To select multiple files, right-click the canvas and choose Upload materials.
 
 Press briefly and release on the same node to open its parameters, centered below the card when space permits. Holding for half a second or dragging a closed card keeps its panel closed. Drag a node by its title or body to move it. Double-click text to edit it, or double-click an empty video card to choose a video file. Double-click an image or audio card to upload or replace its asset.
 
@@ -46,7 +46,11 @@ Copying a canvas folder includes its definition and private materials. Copy/regi
 
 Text nodes can use local Codex CLI, WorkBuddy CLI, or a registered API model. CLI generation uses the prompt, node parameters, linked text, and text or image attachments. The answer becomes the current node’s text. For audio and video, choose an API model that supports that input.
 
+API models with streaming output show text on the card as it arrives. The complete text is saved to the node and made available to connected nodes after generation succeeds.
+
 Under **Model services → Large language models**, WorkBuddy API, Codex API, and Grok API each have one row. Open **Details** to see the models discovered for that service. Rabi can connect to the signed-in WorkBuddy desktop account and import enabled Codex and Grok authorizations from the local DSH subscription plugin. Rabi manages subsequent calls and token refreshes. Select the specific model in the Workbench text node.
+
+WorkBuddy API streams text through `/v2/chat/completions` and sends the default system message `You are a helpful assistant.`. Codex API and Grok API use their respective `/responses` endpoints.
 
 Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing asset steps keep their file paths and output contracts. Existing generation steps retain their job records.
 
@@ -60,7 +64,7 @@ Flow Next defines execution order. Material ports connect declared outputs to do
 
 Control edges use success or completed, with AND joins. Mandatory gate failures stop further dispatch; ordinary failures remain visible in the run result. Ready nodes run concurrently. Nodes with the same resourceKey execute in sequence. Run requests accept a nonempty nodeIds array to specify the execution scope.
 
-Saving, exporting and selecting another node apply the current parameter draft. Invalid JSON displays an error and preserves the edits. Save the canvas before running it. Exports include current variables and node positions, and edits made during a save remain unsaved for the next save.
+Workbench automatically saves canvas settings and node parameters. When you click Run, it saves the current edits and runs the saved revision. If the JSON is invalid or saving fails, the editor displays the reason and keeps your edits. Exports include the current variables and node positions.
 
 Canvas and run-history pages append to the current list. Logs load 100 entries per request and retain the latest 500 loaded entries in the page. Use the continue-reading control to advance or the restart control to return to the beginning.
 

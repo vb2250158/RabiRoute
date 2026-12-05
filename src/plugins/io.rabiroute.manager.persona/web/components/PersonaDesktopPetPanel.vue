@@ -14,8 +14,7 @@ const avatarTabs = [
   { id: "rules", label: "动画设置" },
   { id: "bubbles", label: "气泡设置" },
   { id: "assets", label: "动作素材" },
-  { id: "display", label: "本机显示" },
-  { id: "companion", label: "共同活动" }
+  { id: "display", label: "本机显示" }
 ] as const;
 const avatarTab = ref<typeof avatarTabs[number]["id"]>("rules");
 const tabId = (tab: string) => `desktop-pet-${props.personaId}-${tab}`;
@@ -33,6 +32,37 @@ const hydrating = ref(false);
 const petDirty = ref(false);
 const saving = ref(false);
 const error = ref("");
+const speechDefault = ref<boolean | null>(null);
+const speechDefaultSaving = ref(false);
+const speechDefaultError = ref("");
+watch([() => props.personaId, avatarTab], async ([personaId, tab], _previous, onCleanup) => {
+  let current = true;
+  onCleanup(() => { current = false; });
+  if (tab !== "bubbles") return;
+  speechDefault.value = null;
+  speechDefaultError.value = "";
+  try {
+    const value = await desktopPetClient.speechDefault(personaId);
+    if (current) speechDefault.value = value;
+  } catch (failure) {
+    if (current) speechDefaultError.value = userFacingError(failure);
+  }
+});
+
+async function saveSpeechDefault(tts: boolean | null): Promise<void> {
+  if (tts === null || speechDefault.value === null || speechDefaultSaving.value) return;
+  const personaId = props.personaId;
+  speechDefaultSaving.value = true;
+  speechDefaultError.value = "";
+  try {
+    const saved = await desktopPetClient.speechDefault(personaId, tts);
+    if (props.personaId === personaId) speechDefault.value = saved;
+  } catch (failure) {
+    if (props.personaId === personaId) speechDefaultError.value = userFacingError(failure);
+  } finally {
+    speechDefaultSaving.value = false;
+  }
+}
 const importFile = ref<File | null>(null);
 const importPackId = ref("");
 const importName = ref("");
@@ -548,6 +578,12 @@ onBeforeUnmount(() => {
       <div v-if="binding" class="pet-bubble-settings">
         <section class="pet-playback-rule">
           <h4>气泡行为</h4>
+          <div class="desktop-pet-slider-grid my-3">
+            <v-switch v-if="speechDefault !== null" :model-value="speechDefault" @update:model-value="saveSpeechDefault"
+              label="默认语音播报" color="secondary" density="compact" hide-details :loading="speechDefaultSaving"
+              :disabled="speechDefaultSaving" />
+          </div>
+          <p v-if="speechDefaultError" role="alert" class="section-note">{{ speechDefaultError }}</p>
           <div class="desktop-pet-slider-grid pet-bubble-sources my-3">
             <template v-for="source in bubbleSources" :key="source.key">
               <div v-if="typeof binding[source.key] === 'boolean'">
@@ -606,9 +642,6 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </v-card>
-    <div v-show="avatarTab === 'companion'" :id="`${tabId('companion')}-panel`" role="tabpanel" :aria-labelledby="tabId('companion')">
-      <slot name="companion" />
-    </div>
   </div>
 </template>
 

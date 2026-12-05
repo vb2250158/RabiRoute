@@ -83,6 +83,8 @@ export class WorkbenchRuns {
     this.recordIssues=[]; this.agentEventStream=undefined; this.agentEventFlight=undefined;
     this.agentRetryRequests = new Set();
     this.modelRequests = new Map();
+    this.modelPreviews = new Map();
+    this.modelPreviewNotices = new Map();
     this.cli = runtime.workbenchCli ?? createWorkbenchCliCatalog({
       validateExecutable: file => runtime.validateWorkbenchExecutable?.(file),
       readWorkBuddyCatalog: runtime.readWorkBuddyCatalog,
@@ -831,6 +833,19 @@ export class WorkbenchRuns {
     if (record.kind !== file.kind) throw new Error("附件类型与已保存素材不一致。");
     return { location, record };
   }
+  readTextPreviews(projectId, canvasId) {
+    this.projects.id(projectId); this.projects.id(canvasId);
+    const previews = this.modelPreviews.get(`${projectId}/${canvasId}`);
+    return { texts: Object.fromEntries([...(previews?.values() ?? [])].map(row => [row.nodeId, row.text])) };
+  }
+  notifyTextPreview(run, key) {
+    if (this.closing || this.modelPreviewNotices.has(key)) return;
+    const notice = setTimeout(() => {
+      this.modelPreviewNotices.delete(key);
+      this.publish("workbench.text-preview-changed", { projectId: run.projectId, canvasId: run.canvasId });
+    }, 100);
+    this.modelPreviewNotices.set(key, notice);
+  }
   async apiModelText(run, node, attempt) {
     if (!run.modelServicesAllowed || !this.modelServices) throw new Error("模型服务暂不可用。");
     if (run.cancelRequested || this.closing) return;
@@ -860,8 +875,23 @@ export class WorkbenchRuns {
       .filter(Boolean).join("\n\n");
     const controller = new AbortController();
     this.modelRequests.set(attempt.id, controller);
+    const key = `${run.projectId}/${run.canvasId}`;
+    const onPreview = text => {
+      if (this.modelRequests.get(attempt.id) !== controller || controller.signal.aborted || run.cancelRequested || this.closing || !text) return;
+      let previews = this.modelPreviews.get(key);
+      if (!previews) this.modelPreviews.set(key, previews = new Map());
+      previews.set(attempt.id, { nodeId: node.id, text });
+      this.notifyTextPreview(run, key);
+    };
+    const clearPreview = () => {
+      const previews = this.modelPreviews.get(key);
+      if (!previews?.delete(attempt.id)) return;
+      if (!previews.size) this.modelPreviews.delete(key);
+      this.notifyTextPreview(run, key);
+    };
+    controller.signal.addEventListener("abort", clearPreview, { once: true });
     try {
-      const request = {id, revision:run.apiModelRevisions[id], input};
+      const request = {id, revision:run.apiModelRevisions[id], input, ...(node.config.textOutput === true && {onPreview})};
       const outputText = parts.length
         ? await this.modelServices.generateWithAttachments({...request,parts},controller.signal)
         : await this.modelServices.generate(request, controller.signal);
@@ -873,6 +903,8 @@ export class WorkbenchRuns {
       const code = /^(?:MODEL_SERVICE|ASSISTANT_MODEL)_[A-Z0-9_]{1,100}$/.test(error?.message) ? error.message : "MODEL_SERVICE_LLM_REQUEST_FAILED";
       throw new Error(`模型请求失败（${code}）。`);
     } finally {
+      controller.signal.removeEventListener("abort", clearPreview);
+      clearPreview();
       this.modelRequests.delete(attempt.id);
     }
   }
@@ -956,7 +988,8 @@ export class WorkbenchRuns {
       if(!author || author.threadId===target.threadId && author.agentAdapter===target.agentAdapter) {attempt.state="failed";attempt.reason="independent_reviewer_required";return;}
     }
     let original = attempt.dispatchStarted ? await this.runtime.agentTasks.inspect(attempt.id, target.threadId, target.agentAdapter) : undefined;
-    const retryPrepared = retryPreparedAgent && preparedAgentCanRetry(attempt, original);
+    const connectionReservation = attempt.originalReceipt?.request?.source?.connection ?? original?.request?.source?.connection;
+    const retryPrepared = retryPreparedAgent && !connectionReservation && preparedAgentCanRetry(attempt, original);
     if(!attempt.dispatchStarted || retryPrepared) {
       if (!retryPrepared) await this.applyCheckParameters(run,node,attempt);
       if (typeof node.config.textPrompt !== "string" && !node.config.briefRef) { attempt.reason="agent_brief_reference_required"; return; }
@@ -982,10 +1015,15 @@ export class WorkbenchRuns {
       } catch {attempt.reason="delivery_outcome_unknown_query_original_request";}
       original = await this.runtime.agentTasks.inspect(attempt.id,target.threadId,target.agentAdapter);
     }
-    attempt.originalReceipt=original;
+    if (connectionReservation && attempt.originalReceipt && (original?.deliveryId !== attempt.originalReceipt.deliveryId
+      || original?.request?.id !== attempt.originalReceipt.request?.id)) {
+      attempt.reason = "original_agent_connection_reservation_requires_owner";
+      return;
+    }
+    if (!connectionReservation || !attempt.originalReceipt) attempt.originalReceipt=original;
     if(original?.request?.status!=="responded") {
       attempt.reason = preparedAgentCanRetry(attempt, original)
-        ? "Agent 任务尚未送达。连接恢复后，核对可继续原投递。"
+        ? (connectionReservation ? "original_agent_connection_reservation_requires_owner" : "Agent 任务尚未送达。连接恢复后，核对可继续原投递。")
         : "original_agent_completion_pending";
       if(original?.request?.status==="awaiting_response")attempt.state="running";
       return;
@@ -1007,27 +1045,64 @@ export class WorkbenchRuns {
     }
     catch(error){attempt.state="failed";attempt.reason=error.message;}
   }
-  async reconcileCancelledAgent(run, node, attempt) {
+  async reconcileCancelledAgent(run, node, attempt, access) {
     const tasks = this.runtime.agentTasks;
     const target = agentTarget(node, run.binding);
     const original = await tasks?.inspect(attempt.id, target?.threadId, target?.agentAdapter);
-    if (original?.request?.status === "responded") return true;
+    if (original?.request?.status === "responded") {
+      const recorded = attempt.originalReceipt;
+      if (!recorded?.request?.source?.connection && !original.request.source?.connection) return true;
+      return !!recorded?.deliveryId && recorded.deliveryId === original.deliveryId
+        && recorded.request?.id === original.request.id;
+    }
     if (!tasks?.freezeUnsent || !provenUnsentAgentReceipt(attempt, original,
       original?.state === "frozen" ? "frozen" : "prepared")) return false;
-    const source = agentSource(node, run.binding);
-    if (!source?.sourceThreadId || !target?.threadId || !target.agentAdapter) return false;
+    if (!target?.threadId || !target.agentAdapter) return false;
+    const source = original.request.source;
+    let sourceThreadId;
+    if (source?.connection) {
+      // Older runs reserved under a local Manager connection, not the configured task.
+      // Recover only the same connection from the original execution receipt. The ledger
+      // still checks the original IDs, target and transport proof before it freezes.
+      const recorded = attempt.originalReceipt?.request?.source;
+      const fields = ["managerInstanceId", "id", "authorizationIncarnation"];
+      if (source.threadId !== "" || recorded?.threadId !== "" || source.connection.kind !== "connection"
+        || recorded.connection?.kind !== "connection" || source.connection.transport !== "local"
+        || recorded.connection.transport !== "local" || !source.connection.managerInstanceId || !source.connection.id
+        || fields.some(field => source.connection[field] !== recorded.connection[field])) return false;
+      sourceThreadId = "";
+    } else {
+      sourceThreadId = agentSource(node, run.binding)?.sourceThreadId;
+      if (!sourceThreadId) return false;
+    }
     const binding = {
       callerDeliveryId: attempt.id,
       deliveryId: original.deliveryId,
       requestId: original.request.id,
-      sourceThreadId: source.sourceThreadId,
+      sourceThreadId,
       targetThreadId: target.threadId,
       targetProvider: target.agentAdapter,
     };
+    access?.beforeMutation();
     const receipt = await tasks.freezeUnsent(binding);
     if (receipt?.callerDeliveryId !== binding.callerDeliveryId || receipt.deliveryId !== binding.deliveryId
       || receipt.requestId !== binding.requestId || !Number.isFinite(Date.parse(receipt.frozenAt))) return false;
     attempt.cancellationEvidence = { kind: "original_agent_delivery_frozen", ...receipt };
+    return true;
+  }
+
+  async reconcileCancelledProcess(run, node, attempt) {
+    const processState = this.runtime.queryWorkbenchProcess?.(attempt.id)?.state;
+    if (processState === "exited") return true;
+    if (processState === "running" || node.kind !== "command" || !attempt.leaseId || !attempt.startedAt
+      || !run.generation || run.generation === this.runtime.generation || run.machineId !== this.runtime.machineId) return false;
+    const identity = { generation: run.generation, machineId: run.machineId, attemptId: attempt.id,
+      leaseId: attempt.leaseId, startedAt: attempt.startedAt };
+    const evidence = await this.runtime.queryWorkbenchProcessRetirement?.(identity);
+    if (evidence?.kind !== "host_generation_job_empty" || !evidence.hostOperationId
+      || Object.keys(identity).some(key => evidence[key] !== identity[key])
+      || !(Date.parse(evidence.stoppedAt) >= Date.parse(identity.startedAt))) return false;
+    attempt.cancellationEvidence = evidence;
     return true;
   }
 
@@ -1037,9 +1112,9 @@ export class WorkbenchRuns {
     if(run.cancelRequested) {
       for(const attempt of Object.values(run.attempts).filter(attempt=>attempt.uncertain)) {
         const node=run.snapshot.graph.nodes.find(node=>node.id===attempt.nodeId);
-        const exited=node.kind==="agent"&&!node.config.cli&&!node.config.apiModelId? await this.reconcileCancelledAgent(run,node,attempt)
+        const exited=node.kind==="agent"&&!node.config.cli&&!node.config.apiModelId? await this.reconcileCancelledAgent(run,node,attempt,access)
           :node.kind==="generate"? this.media.catalog?.states[this.media.jobs.get(attempt.jobId)?.status]?.terminal
-          :this.runtime.queryWorkbenchProcess?.(attempt.id)?.state==="exited";
+          :await this.reconcileCancelledProcess(run,node,attempt);
         if(exited){attempt.state="cancelled";delete attempt.uncertain;}
       }
       this.summarize(run);await this.persist(run);if(run.state==="cancelled")await this.release(run);
@@ -1221,5 +1296,13 @@ export class WorkbenchRuns {
       await fs.unlink(path.join(directory, "owner.json")); await fs.rmdir(directory);
     }})();this.releases.set(run.id,flight);return flight;
   }
-  async close() { this.closing = true; const cliClosed = this.cli.close?.(); const cancellations=Promise.all([...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id))); await Promise.all([cliClosed,cancellations,Promise.resolve(this.agentEventStream?.cancel()).then(()=>this.agentEventFlight)]); await Promise.all([...this.flights.values()]); }
+  async close() {
+    this.closing = true;
+    for (const notice of this.modelPreviewNotices.values()) clearTimeout(notice);
+    this.modelPreviewNotices.clear();
+    const cliClosed = this.cli.close?.();
+    const cancellations = Promise.all([...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id)));
+    await Promise.all([cliClosed,cancellations,Promise.resolve(this.agentEventStream?.cancel()).then(()=>this.agentEventFlight)]);
+    await Promise.all([...this.flights.values()]);
+  }
 }

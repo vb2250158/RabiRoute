@@ -7,6 +7,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { DEFAULT_COMPUTER_SETTINGS, normalizeComputerSettingsForAction, assertComputerActionEnabled, computerActionDefinition } from "./computer-control-contract.mjs";
 import { redactCallValue } from "./call-observation.mjs";
+import { resolveComputerCanvas } from "./computer-visual-canvas.mjs";
 
 const stable = value => value && typeof value === "object" ? Array.isArray(value) ? value.map(stable) : Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value;
 const hash = value => createHash("sha256").update(JSON.stringify(stable(value))).digest("hex");
@@ -21,6 +22,48 @@ const recovery = action => /\.(?:status|end|cancel|clear|stop|close)$/.test(acti
 const batchInputMode = input => input.inputMode ?? (input.action === "input.perform" ? "shared" : undefined);
 const detachedActions = new Set(["input.background", "input.gamepad", "windows.activate"]);
 const recordedActions = new Set([...detachedActions, "input.perform", "input.execute"]);
+
+function resolveAnnotationShapes(shapes, defaults) {
+  const ids = new Set();
+  function resolve(shape) {
+    if (ids.has(shape.id)) throw fault("COMPUTER_ANNOTATION_DUPLICATE_ID", "Shape and target IDs must be unique within their annotation layer.", { field: "id" });
+    ids.add(shape.id);
+    const style = { ...defaults, ...shape.style };
+    for (const field of ["glow", "outline", "shadow"]) {
+      if (defaults?.[field] || shape.style?.[field]) style[field] = { ...defaults?.[field], ...shape.style?.[field] };
+    }
+    return { ...clone(shape), style, ...(shape.decorations && { decorations: shape.decorations.map(resolve) }) };
+  }
+  return (shapes ?? []).map(resolve);
+}
+
+function prepareAnnotationCanvas(canvas, targets) {
+  if (canvas == null) return { canvas, nativeCanvas: canvas };
+  let rendered;
+  try { rendered = resolveComputerCanvas(canvas.document); }
+  catch (error) {
+    if (error.code !== "ASSISTANT_CANVAS_INVALID") throw error;
+    const field = error.path ? `canvas.document.${error.path}` : "canvas.document";
+    throw fault("COMPUTER_CANVAS_INVALID", error.reason ?? error.message, { field });
+  }
+  const { document, image } = rendered;
+  const bounds = canvas.bounds;
+  if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite) || bounds.width <= 0 || bounds.height <= 0) {
+    throw fault("COMPUTER_CANVAS_INVALID", "Canvas bounds must have finite coordinates and positive dimensions.", { field: "canvas.bounds" });
+  }
+  if (targets && !targets.some(target => target.id === canvas.targetId)) {
+    throw fault("COMPUTER_CANVAS_INVALID", "The canvas must name a target in this tracking layer.", { field: "canvas.targetId" });
+  }
+  const placement = { bounds: clone(bounds), ...(targets && { targetId: canvas.targetId }) };
+  return { canvas: { ...placement, document }, nativeCanvas: { ...placement, image } };
+}
+
+function verifyAnnotationPresentation(receipt) {
+  if (receipt?.state === "unavailable") throw fault("COMPUTER_ANNOTATION_UNAVAILABLE", "The annotation surface is unavailable.");
+  if (receipt?.state === "cleared" || receipt?.state === "stale") {
+    throw fault("COMPUTER_LAYER_CHANGED", "The annotation layer ended or was replaced before it could draw.");
+  }
+}
 
 /** Authoritative ephemeral input/layer ownership; the Manager supplies trusted settings and source. */
 export class ComputerControlService {
@@ -45,11 +88,12 @@ export class ComputerControlService {
     native.on?.("tracking", event => { const item = this.trackers.get(event.trackingId); if (item) {
       Object.assign(item, event); const layer = this.layers.get(item.layerId);
       if (layer?.trackingId === event.trackingId && layer.state === "visible") { if (event.source) layer.source = clone(event.source); if (event.objects) layer.objects = clone(event.objects); }
+      if (layer?.canvas && layer.trackingId === event.trackingId && Object.hasOwn(event,"canvasBounds")) layer.canvasBounds = clone(event.canvasBounds);
       this.notifyTracker(item);
     } });
     native.on?.("annotation-ended", event => {
       const layer = this.layers.get(event.layerId); if (!layer || layer.version > event.version) return;
-      clearTimeout(layer.timer); layer.version = event.version; layer.state = "cleared"; delete layer.objects; this.notifyLayer(layer);
+      clearTimeout(layer.timer); layer.version = event.version; layer.state = "cleared"; delete layer.objects; delete layer.canvas; this.notifyLayer(layer);
     });
     native.on?.("annotation-source", event => { const layer = this.layers.get(event.layerId); if (layer?.version === event.version) layer.source = clone(event.source); });
     native.on?.("annotation-static", event => {
@@ -627,9 +671,19 @@ export class ComputerControlService {
       if (trackingId) { const stopped = await this.native.request("annotation.track.stop", { trackingId, clear: true });
         const tracker = this.trackers.get(trackingId); if (tracker) { Object.assign(tracker, stopped, { stopped: stopped.state === "stopped" || stopped.state === "absent" }); this.notifyTracker(tracker); } }
       await this.native.request("annotation.clear", { layerId: id, version });
-      if (this.layers.get(id) === layer && layer.version === version) { layer.state = "cleared"; delete layer.objects; }
+      if (this.layers.get(id) === layer && layer.version === version) { layer.state = "cleared"; delete layer.objects; delete layer.canvas; }
       this.notifyLayer(layer); return { layerId: id, version, state: "cleared" };
     } catch (error) { if (this.layers.get(id) === layer && layer.version === version) { layer.state = "uncertain"; this.notifyLayer(layer); } throw error; }
+  }
+  setLayerExpiry(layer, duration) {
+    clearTimeout(layer.timer);
+    layer.expiresAt = duration === null ? null : new Date(Date.now() + duration).toISOString();
+    if (duration !== null) {
+      layer.timer = setTimeout(() => {
+        void this.clearLayer(layer.layerId).catch(error => this.onChange({ code: error.code, message: error.message }));
+      }, duration);
+      layer.timer.unref?.();
+    }
   }
   async execute(input, context = {}) {
     context = {...context};
@@ -688,11 +742,26 @@ export class ComputerControlService {
       const layer = this.layers.get(input.layerId);
       if (!layer || layer.state === "cleared" || layer.state === "clearing" || layer.version !== input.expectedVersion) throw fault("COMPUTER_LAYER_CHANGED", "Read the current layer version; a cleared or newer layer cannot be overwritten.");
       const version = layer.version + 1;
+      if (layer.trackingId && input.canvas !== undefined) {
+        throw fault("COMPUTER_LAYER_CHANGED", "Replace the tracking request to change its attached canvas.");
+      }
+      const objects = input.objects === undefined ? clone(layer.objects) : resolveAnnotationShapes(input.objects, this.settings(context, input.action).annotation?.style);
+      const source = clone(input.source ?? layer.source);
+      const { canvas, nativeCanvas } = layer.trackingId ? { canvas: layer.canvas } : prepareAnnotationCanvas(input.canvas === undefined ? layer.canvas : input.canvas);
       layer.version = version;
-      const objects = clone(input.objects ?? layer.objects), source = clone(input.source ?? layer.source);
-      await this.native.request(input.action, { ...input, objects, source, version, instanceId: this.target(context) });
+      try {
+        verifyAnnotationPresentation(await this.native.request(input.action, { ...input, canvas: nativeCanvas, objects, source, version, instanceId: this.target(context) }));
+      } catch (error) {
+        if (layer.version === version) {
+          if (error.uncertain) { layer.state = "uncertain"; this.notifyLayer(layer); }
+          else layer.version = input.expectedVersion;
+        }
+        throw error;
+      }
       if (this.layers.get(layer.layerId) !== layer || layer.version !== version || layer.state === "clearing" || layer.state === "cleared") return { layerId: layer.layerId, version: layer.version, state: "cleared" };
-      Object.assign(layer, { objects, source }); this.notifyLayer(layer); return this.execute({ action: "annotation.status", layerId: layer.layerId }, context);
+      Object.assign(layer, { objects, source, canvas, state: "visible" });
+      if (input.durationMs !== undefined) this.setLayerExpiry(layer, input.durationMs);
+      this.notifyLayer(layer); return this.execute({ action: "annotation.status", layerId: layer.layerId }, context);
     }
     this.trackAgentPresentation(context);
     return this.once(input, context, async entry => {
@@ -740,18 +809,21 @@ export class ComputerControlService {
         const previous = this.layers.get(input.layerId);
         if ((previous?.version ?? 0) !== initialLayerVersion) return { layerId: input.layerId, version: previous?.version, state: "cleared" };
         if (previous && previous.state !== "cleared") throw fault("COMPUTER_LAYER_EXISTS", "Update the existing layer with its version.");
-        const duration = input.durationMs === undefined ? this.settings(context, input.action).annotation.staticDurationMs : input.durationMs;
-        const layer = { layerId: input.layerId, requestId: input.requestId, version: initialLayerVersion + 1, state: "submitted", connectionId: context.connectionId, taskId: context.taskId, sourceId: this.source(context).id, source: clone(input.source), objects: clone(input.objects), controlSessionId: input.controlSessionId,
-          expiresAt: duration === null ? null : new Date(Date.now() + duration).toISOString() };
+        const settings = this.settings(context, input.action);
+        const duration = input.durationMs === undefined ? settings.annotation.staticDurationMs : input.durationMs;
+        const objects = resolveAnnotationShapes(input.objects, settings.annotation?.style);
+        const { canvas, nativeCanvas } = prepareAnnotationCanvas(input.canvas);
+        const layer = { layerId: input.layerId, requestId: input.requestId, version: initialLayerVersion + 1, state: "submitted", connectionId: context.connectionId, taskId: context.taskId, sourceId: this.source(context).id, source: clone(input.source), objects, ...(canvas && { canvas }), controlSessionId: input.controlSessionId };
         this.layers.set(input.layerId, layer); this.activeLayers.set(input.layerId, layer);
         const version = layer.version;
-        await this.native.request(input.action, { ...input, version, instanceId: this.target(context), durationMs: duration }, { beforeSend: () => { if (this.layers.get(input.layerId) !== layer || layer.version !== version || layer.state !== "submitted" || entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original annotation intent ended before native admission."); this.check("annotation.show", context); } });
+        const receipt = await this.native.request(input.action, { ...input, canvas: nativeCanvas, objects, version, instanceId: this.target(context), durationMs: duration }, { beforeSend: () => { if (this.layers.get(input.layerId) !== layer || layer.version !== version || layer.state !== "submitted" || entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original annotation intent ended before native admission."); this.check("annotation.show", context); } });
         if (this.layers.get(input.layerId) !== layer || layer.version !== version || layer.state !== "submitted") {
           await this.native.request("annotation.clear", { layerId: input.layerId, version });
           return { layerId: input.layerId, version: layer.version, state: "cleared" };
         }
+        verifyAnnotationPresentation(receipt);
         layer.state = "visible";
-        if (duration !== null) { layer.timer = setTimeout(() => { void this.clearLayer(layer.layerId).catch(error => this.onChange({ code: error.code, message: error.message })); }, duration); layer.timer.unref?.(); }
+        this.setLayerExpiry(layer, duration);
         return this.execute({ action: "annotation.status", layerId: layer.layerId }, context);
       }
       if (input.action === "annotation.track.start") {
@@ -759,9 +831,11 @@ export class ComputerControlService {
         const previous = this.layers.get(input.layerId);
         if ((previous?.version ?? 0) !== initialLayerVersion) return { trackingId, layerId: input.layerId, state: "stopped" };
         if (previous && previous.state !== "cleared") throw fault("COMPUTER_LAYER_EXISTS", "Clear or stop the original tracking layer before replacing it.");
-        const layer = { layerId: input.layerId, requestId: input.requestId, version: initialLayerVersion + 1, state: "submitted", connectionId: context.connectionId, sourceId: this.source(context).id, source: clone(input.source), objects: [], trackingId, taskId: context.taskId, expiresAt: input.expiresAt ?? null };
+        const targets = resolveAnnotationShapes(input.targets, settings.annotation?.style);
+        const { canvas, nativeCanvas } = prepareAnnotationCanvas(input.canvas, targets);
+        const layer = { layerId: input.layerId, requestId: input.requestId, version: initialLayerVersion + 1, state: "submitted", connectionId: context.connectionId, sourceId: this.source(context).id, source: clone(input.source), objects: [], ...(canvas && {canvas}), trackingId, taskId: context.taskId, expiresAt: input.expiresAt ?? null };
         this.layers.set(input.layerId, layer); this.activeLayers.set(input.layerId, layer); const version = layer.version;
-        const result = await this.native.request(input.action, { ...input, version, trackingId, instanceId: this.target(context), overrides: { backend: input.backend !== undefined, rateHz: input.rateHz !== undefined }, backend: input.backend ?? settings.annotation.backend, rateHz: input.rateHz ?? settings.annotation.rateHz, settings }, { beforeSend: () => { if (this.layers.get(input.layerId) !== layer || layer.version !== version || layer.state !== "submitted" || entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original tracking intent ended before native admission."); this.check("annotation.track.start", context); } });
+        const result = await this.native.request(input.action, { ...input, canvas: nativeCanvas, targets, version, trackingId, instanceId: this.target(context), overrides: { backend: input.backend !== undefined, rateHz: input.rateHz !== undefined }, backend: input.backend ?? settings.annotation.backend, rateHz: input.rateHz ?? settings.annotation.rateHz, settings }, { beforeSend: () => { if (this.layers.get(input.layerId) !== layer || layer.version !== version || layer.state !== "submitted" || entry.cancelled) throw fault("COMPUTER_SOURCE_CLOSED", "The original tracking intent ended before native admission."); this.check("annotation.track.start", context); } });
         if (this.layers.get(input.layerId) !== layer || layer.version !== version || layer.state !== "submitted") {
           await this.native.request("annotation.track.stop", { trackingId, clear: true });
           await this.native.request("annotation.clear", { layerId: input.layerId, version });
@@ -769,6 +843,7 @@ export class ComputerControlService {
         }
         const item = { ...result, trackingId, layerId: input.layerId, connectionId: context.connectionId, sourceId: this.source(context).id, taskId: context.taskId };
         this.trackers.set(trackingId, item); layer.state = "visible"; layer.source = clone(result.source ?? input.source); layer.objects = clone(result.objects ?? []);
+        if (canvas) layer.canvasBounds = clone(result.canvasBounds ?? null);
         return clone(item);
       }
       throw fault("COMPUTER_ACTION_UNSUPPORTED", "Read the current computer action contract.");

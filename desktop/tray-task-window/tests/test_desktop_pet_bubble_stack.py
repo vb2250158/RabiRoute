@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QAbstractAnimation, Qt
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu
 from PySide6.QtTest import QTest
 from rabiroute_tray.desktop_pet_window import DesktopPetWindow
 from rabiroute_tray.desktop_pet_work import DesktopPetWork
@@ -59,6 +59,59 @@ class BubbleStackTest(unittest.TestCase):
         for bubble in (previous, current):
             self.assertEqual(bubble._motion.state(), QAbstractAnimation.State.Stopped)
 
+    def test_call_caption_uses_the_speech_stack_without_changing_playback(self):
+        window = DesktopPetWindow()
+        self.addCleanup(window.close)
+        window.show_on_desktop()
+        speech = {"status": "playing", "text": "Local speech"}
+        controller = SimpleNamespace(
+            _closed=False, persona_id="sample", visible=True, _muted_until=0,
+            _binding_snapshot=None, _speech_job=speech, window=window,
+        )
+        window.show_speech_bubble(speech["text"], playing=True, key="local")
+        previous_bubble = window._bubble
+        event = {"personaId": "other", "id": "sentence", "text": "On the call"}
+        DesktopPetController._show_utterance(controller, event)
+        self.assertIs(window._bubble, previous_bubble)
+
+        DesktopPetController._show_utterance(controller, dict(event, personaId="sample"))
+        self.assertEqual(window._bubble_key, "utterance:sentence")
+        self.assertTrue(window._bubble.isVisible())
+        self.assertIs(window._previous_bubbles[0][0], previous_bubble)
+        self.assertTrue(window._speech_active)
+        self.assertIs(controller._speech_job, speech)
+        self.assertIsNotNone(window._bubble_deadline)
+
+    def test_call_caption_gets_a_new_deadline_after_the_previous_caption_expires(self):
+        window = DesktopPetWindow()
+        self.addCleanup(window.close)
+        window.show_on_desktop()
+        window.show_speech_bubble("First line", playing=None, key="first")
+        first_deadline = window._bubble_deadline
+        with patch("rabiroute_tray.desktop_pet_window.time.monotonic", return_value=first_deadline + 1):
+            window._expire_bubbles()
+            self.assertFalse(window._bubble_displayed)
+            window.show_speech_bubble("Next line", playing=None, key="next")
+            self.assertGreater(window._bubble_deadline, first_deadline + 1)
+
+    def test_pet_menu_loads_and_saves_the_default_for_the_selected_role(self):
+        menu = QMenu()
+        self.addCleanup(menu.close)
+        speech_default = Mock(side_effect=[False, True])
+        controller = SimpleNamespace(
+            _context_menu=menu, _closed=False, _client=SimpleNamespace(utterance_speech_default=speech_default),
+            window=Mock(),
+        )
+        with patch("rabiroute_tray.desktop_pet_controller.start_qt_task", side_effect=lambda work, done: done(None, work())):
+            DesktopPetController._add_speech_default(controller, menu)
+            action = menu.actions()[0]
+            self.assertTrue(action.isEnabled())
+            self.assertFalse(action.isChecked())
+            action.trigger()
+            self.assertTrue(action.isChecked())
+        self.assertEqual(speech_default.call_args_list[0].args, ())
+        self.assertEqual(speech_default.call_args_list[1].args, (True,))
+
     def test_concurrent_steps_results_and_click_targets(self):
         work = DesktopPetWork()
         first = dict(sessionKey="a", turnKey="1", openKey="open-a")
@@ -93,6 +146,24 @@ class BubbleStackTest(unittest.TestCase):
             self.assertEqual(opened, ["original"])
         finally:
             window.close()
+
+    def test_work_bubble_takes_attachment_when_its_slot_pushes_dialogue_away(self):
+        window = DesktopPetWindow()
+        self.addCleanup(window.close)
+        window.restore_placement({"xRatio": 0.5, "yRatio": 0.75})
+        window.show_on_desktop()
+        window.show_speech_bubble("Short", playing=True, key="first")
+        dialogue = window._bubble
+        attached_height = dialogue.height()
+        window.set_work_bubble("Longer work status to test positioning", open_key="work")
+        work = window._work_bubble
+        self.assertTrue(work._attached)
+        self.assertFalse(dialogue._attached)
+        self.assertLess(dialogue.height(), attached_height)
+        self.assertLess(dialogue.width(), work.width())
+        window.set_work_bubble("")
+        self.assertTrue(dialogue._attached)
+        self.assertEqual(dialogue.height(), attached_height)
 
     def test_open_resolves_the_binding_again_at_click_time(self):
         client = DesktopPetClient("http://localhost", "sample")
@@ -187,7 +258,7 @@ class BubbleStackTest(unittest.TestCase):
             window.set_work_bubble("")
             self.assertFalse(window._work_bubble.isVisible())
             self.assertTrue(window._bubble.isVisible())
-            self.assertEqual(window._bubble._text.text(), "新的语音回复")
+            self.assertEqual(window._bubble._text.toPlainText(), "新的语音回复")
         finally:
             window.close()
 
@@ -199,7 +270,7 @@ class BubbleStackTest(unittest.TestCase):
             for index in range(4):
                 window.show_speech_bubble(f"第{index}句。", playing=True, key=str(index))
             self.assertEqual(len(window._previous_bubbles), 2)
-            self.assertEqual([bubble._text.text() for bubble, _ in window._previous_bubbles], ["第1句。", "第2句。"])
+            self.assertEqual([bubble._text.toPlainText() for bubble, _ in window._previous_bubbles], ["第1句。", "第2句。"])
             previous = window._previous_bubbles[0][0]
             window.show_speech_bubble("第3句更新。", playing=True, key="3")
             self.assertEqual(len(window._previous_bubbles), 2)
@@ -248,7 +319,7 @@ class BubbleStackTest(unittest.TestCase):
             self.assertEqual(bubble.text.text(), "这是语音转写的最终稿。")
             self.assertTrue(bubble.windowFlags() & Qt.WindowType.WindowTransparentForInput)
             self.assertTrue(window._bubble.isVisible())
-            self.assertEqual(window._bubble._text.text(), "这是桌宠的回复。")
+            self.assertEqual(window._bubble._text.toPlainText(), "这是桌宠的回复。")
             self.assertFalse(window._previous_bubbles)
             for _ in range(2):
                 self.assertTrue(area.contains(bubble.frameGeometry()))
@@ -262,7 +333,7 @@ class BubbleStackTest(unittest.TestCase):
         finally:
             window.close()
 
-    def test_old_tail_retracts_and_repeated_updates_do_not_restart_motion_or_erase_text(self):
+    def test_old_bubble_loses_attachment_and_repeated_updates_keep_motion_and_text(self):
         window = DesktopPetWindow()
         window.move(300, 500)
         window.show()
@@ -276,10 +347,11 @@ class BubbleStackTest(unittest.TestCase):
                 window.set_bubble_style({})
                 window.show_speech_bubble("第二句。", playing=True, key="second")
             QTest.qWait(320)
-            self.assertAlmostEqual(first._tail_progress, 0)
-            self.assertAlmostEqual(window._bubble._tail_progress, 1)
+            self.assertFalse(first._attached)
+            self.assertEqual(first.height(), first.height_with_attachment(False))
+            self.assertTrue(window._bubble._attached)
             self.assertEqual(first.pos(), target)
-            self.assertEqual(first._text.text(), "第一句。")
+            self.assertEqual(first._text.toPlainText(), "第一句。")
             window.finish_speech_bubble()
             self.assertTrue(window._bubble.isVisible())
             self.assertEqual(len(window._previous_bubbles), 1)

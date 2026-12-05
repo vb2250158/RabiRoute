@@ -29,7 +29,7 @@ export class ComputerQtClient {
           const end = buffer.indexOf("\n"); if (end < 0) break;
           const line = buffer.slice(0, end); buffer = buffer.slice(end + 1);
           let message; try { message = JSON.parse(line); } catch { continue; }
-          if (message.event === "ready") { clearTimeout(timer); resolve(); }
+          if (message.event === "ready") { this.capabilities = message; clearTimeout(timer); resolve(); }
           if (message.event === "exit-control") this.onExit(message.controlSessionId);
           if (message.event === "stop-operation") this.onStop(message);
           if (message.event === "shown") {
@@ -54,7 +54,7 @@ export class ComputerQtClient {
     this.child.stdin.write(JSON.stringify(value) + "\n");
   }
   shown(revision) {
-    if (this.revision >= revision) return Promise.resolve({ revision });
+    if (this.revision >= revision) return Promise.resolve(this.lastShown ?? { revision });
     return new Promise((resolve, reject) => {
       const waiter = { revision, resolve, reject };
       waiter.timer = setTimeout(() => { this.waiters.delete(waiter); reject(new Error("Qt drawing result remains unconfirmed.")); }, this.timeout("agent.computer.process", 30000));

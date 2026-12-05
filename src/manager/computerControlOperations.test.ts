@@ -113,7 +113,7 @@ test("same-origin WebGUI opens, injects and ends its own desktop session without
 
 test("settings HTTP shares original owner, strong ETag and healthy public discovery",async t=>{
  const f=await fixture(t), first=await fetch(f.base+f.settingsPath);assert.equal(first.status,200);const etag=first.headers.get("etag")!;assert.match(etag,/^"sha256:[a-f0-9]{64}"$/);
- const value=await first.json() as any;assert.equal(checkedSettings(value.data).features.input,true);assert.equal(value.data.defaults.annotation.dynamicEnabled,false);assert.ok(value.data.schema.properties.features);
+ const value=await first.json() as any;assert.equal(checkedSettings(value.data).features.input,true);assert.equal(value.data.defaults.annotation.dynamicEnabled,true);assert.ok(value.data.schema.properties.features);
  const changed=await fetch(f.base+f.settingsPath,{method:"PATCH",headers:{"content-type":"application/json","if-match":etag},body:JSON.stringify({features:{files:false}})});assert.equal(changed.status,200,await changed.clone().text());
  assert.equal(checkedSettings(f.config.readComputerSettings()).features.files,false);assert.equal(checkedSettings(f.config.readComputerSettings()).features.input,true);
  const conflict=await fetch(f.base+f.settingsPath,{method:"PATCH",headers:{"content-type":"application/json","if-match":etag},body:JSON.stringify({enabled:false})});assert.equal(conflict.status,409);assert.equal(checkedSettings(f.config.readComputerSettings()).enabled,true);

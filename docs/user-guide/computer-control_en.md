@@ -77,7 +77,7 @@ Observation, injected input and application results are reported separately. `ca
 
 Draw rectangles, ellipses, arrows, paths, plain text or highlights on an observed frame. Static annotations last 10 seconds by default, with a custom duration or explicit cleanup. Annotations are independent of keyboard/mouse control; clearing annotations, stopping tracking and ending control are separate actions.
 
-Dynamic annotations default to off. Once enabled, explicitly start CPU KCF or local template matching; only then is the tracking library loaded. Requested and effective rates are separate. Lost targets, ambiguity, short predictions and resource reductions retain their actual status. Prediction is not reported as recognition. Automatic budgets first reduce preview work, then frame rate or analysis size. Paused work reports its reason. Advanced controls use the shared settings schema.
+Dynamic annotation defaults to on. A saved opt-out remains in effect. Explicitly start CPU KCF or local template matching to load the tracking library. Requested and effective rates are separate. Lost targets, ambiguity, short predictions and resource reductions retain their actual status. Prediction is not reported as recognition. Automatic budgets first reduce preview work, then frame rate or analysis size. Paused work reports its reason. Advanced controls use the shared settings schema.
 
 Tracking ends through explicit expiry, stop, a recorded source connection closing, or feature shutdown. Ending an ordinary HTTP request is not a business task ending; without a persistent source-connection scope, use explicit expiry or cleanup. A completed Rabi plan clears only work attributed through its exact task binding. One model turn ending is not a business task ending. Connections without a real task mapping do not invent one; use explicit expiry or cleanup.
 
@@ -100,6 +100,6 @@ Control, input and annotation actions share `POST /api/lan-agent/instances/:inst
 
 [Unified interfaces](../unified-agent-api_en.md) · [Implementation design](../computer-control-design_en.md)
 
-Dynamic annotation has a default memory budget of 512 MiB to cover normal operation after loading KCF; the budget covers the whole annotation executor process. Saved custom budgets retain their values, and dynamic tracking remains off by default.
+Dynamic annotation has a default memory budget of 512 MiB to cover normal operation after loading KCF; the budget covers the whole annotation executor process. Saved custom budgets retain their values.
 
 Search for the current remote controller with `GET /api/search?scope=remote-control&q=<computer name or instance ID>`. Each result carries the foreground Rabi control state, source and task ID when available. Offline or unreadable targets have unknown status. Search history with `scope=device-control&q=<instance ID>&sort=recent` to inspect recorded actions, times and receipts.

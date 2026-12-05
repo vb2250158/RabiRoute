@@ -4,7 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { isAbsolute, join, dirname } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash } from 'node:crypto';
-import {snapshotModelContext} from './model-context.mjs';
+import {readLiveModelImage,snapshotModelContext} from './model-context.mjs';
 import {workBuddyUsage} from './model-usage.mjs';
 
 const outstanding = new Set();
@@ -104,7 +104,7 @@ function authorizationError(message) {
 
 /** One owned CLI operation. Output is projected to text/models, never account payloads. */
 async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, onText = () => {}, onUsage,
-  timeoutMs = 120000, spawnProcess = spawn, executable, directory, cli, nativeWebSearch = false }, token) {
+  timeoutMs = 120000, spawnProcess = spawn, executable, directory, cli, nativeWebSearch = false, readCompanionImage, readToolImage }, token) {
   if (outstanding.size) throw Error('WORKBUDDY_CLI_EXIT_UNCONFIRMED');
   signal?.throwIfAborted();
   const command = executable || (cli?.resolveLauncher ? await cli.resolveLauncher() : await resolveWorkBuddyCli(cli));
@@ -115,13 +115,14 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
   const work = directory || join(tmpdir(), 'rabi-assistant-workbuddy');
   await mkdir(work, { recursive: true });
   const temporary = await mkdtemp(join(tmpdir(), 'rabi-workbuddy-prompt-'));
+  const imageInput = Boolean(readToolImage || readCompanionImage?.());
   const args = [...prefix, '--print', '--output-format', 'stream-json', '--verbose',
     '--setting-sources', '', '--permission-mode', 'dontAsk', '--tools', nativeWebSearch ? 'WebSearch' : '',
     '--strict-mcp-config', '--no-session-persistence'];
   if(nativeWebSearch)args.push('--allowedTools','WebSearch','--max-turns','3');
   if (catalog || token) args.push('--settings', '{"disableAllHooks":true,"enabledPlugins":{}}', '--mcp-config', '{"mcpServers":{}}');
-  if (catalog) args.push('--input-format', 'stream-json');
-  else {
+  if (catalog || imageInput) args.push('--input-format', 'stream-json');
+  if (!catalog) {
     if (!token) args.push('--include-partial-messages');
     args.push('--model', model);
     const file = join(temporary, 'system.txt');
@@ -273,6 +274,12 @@ async function runOwnedWorkBuddyCli({ model, prompt, systemPrompt = '', signal, 
       signal?.addEventListener('abort', cancel, { once: true });
       if (signal?.aborted) cancel();
       else if (catalog) askCatalog('models');
+      else if (imageInput) {
+        const frame=readLiveModelImage(readCompanionImage,readToolImage);
+        child.stdin.end(JSON.stringify({type:'user',message:{role:'user',content:[
+          {type:'text',text:prompt},...(frame?[{type:'image',source:{type:'base64',media_type:frame.mimeType,data:frame.data}}]:[])
+        ]}})+'\n');
+      }
       else child.stdin.end(prompt);
     } catch { reject(Error('WORKBUDDY_CLI_START_FAILED')); }
   });
@@ -287,7 +294,7 @@ export function createWorkBuddyModel({ model, initialPrompts = [], signal, runne
   const seed = initialPrompts.filter(item => item.role !== 'system');
   let history = snapshotModelContext(initialHistory), busy = false;
   return {
-    async promptStreaming(input) {
+    async promptStreaming(input, {retainHistory=true,readCompanionImage,readToolImage}={}) {
       if (busy) throw Error('ASSISTANT_MODEL_BUSY');
       busy = true;
       const abort = new AbortController();
@@ -296,10 +303,12 @@ export function createWorkBuddyModel({ model, initialPrompts = [], signal, runne
       let wake, done = false, failure;
       const notify = () => { wake?.(); wake = undefined; };
       const prompt = JSON.stringify({ messages: [...seed, ...history, ...input] });
-      const operation = runner({ model, prompt, systemPrompt, cli, signal: requestSignal, onUsage,
+      const operation = runner({ model, prompt, systemPrompt, cli, signal: requestSignal, onUsage, readCompanionImage,readToolImage,
         onText: text => { queue.push(text); notify(); } }).then(text => {
-        history=snapshotModelContext([...history,...input,{role:'assistant',content:projectAssistantHistory(text,input)}]);
-        onHistoryChange(snapshotModelContext(history));
+        if(retainHistory){
+          history=snapshotModelContext([...history,...input,{role:'assistant',content:projectAssistantHistory(text,input)}]);
+          onHistoryChange(snapshotModelContext(history));
+        }
       }).catch(error => { failure = error; }).finally(() => { done = true; busy = false; notify(); });
       return {
         async read() {

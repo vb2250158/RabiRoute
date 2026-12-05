@@ -31,13 +31,16 @@ export interface AssistantSession {
     limits?: TurnLimits; turnId?: string; inputScope?: string; takeGuidance?(): string[];
     speechCapabilities?: import('./speech-expression.js').SpeechExpressionPolicy;
     speechObservation?: import('./speech-observation.js').SpeechObservation;
-  recentSpeech?: import('./speech-observation.js').RecentSpeech;
+    recentSpeech?: import('./speech-observation.js').RecentSpeech;
+    /** Read trusted host context at model submission. Undefined means it is unavailable or stale. */
+    readCompanionContext?(): MaybePromise<import('./turn-runtime.js').CompanionTurnContext | undefined>;
     onText?(value: { delta: string; text: string }): void;
     onState?(value: TurnStatus): void;
   }): Promise<TurnResult>;
   /** Summarize adapter facts. This turn cannot execute tools or consume user guidance. */
   observe(observation: TaskObservation, options?: {
     assertCurrent?(): void;
+    readCompanionImage?: import('./turn-runtime.js').ModelTurnOptions['readCompanionImage'];
     limits?: TurnLimits; turnId?: string;
     onText?(value: { delta: string; text: string }): void;
     onState?(value: TurnStatus): void;

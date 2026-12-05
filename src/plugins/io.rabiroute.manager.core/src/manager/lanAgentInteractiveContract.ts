@@ -66,10 +66,10 @@ export function interactiveOperation(route: InteractiveRoute, context: Interacti
     } } : {}),
     ...(route.key === "computer.execute" ? { discovery: {
       title: "电脑控制",
-      summary: "先定位目标电脑和窗口。Windows 可用 windows.inspect 按名称和角色读控件，使用 screen.capture 查看自绘画面。用 input.perform 批量执行前台鼠标键盘动作，自动退出控制，按需立即回拍或等待区域变化后回拍。单独等画面时用 screen.wait。Windows 录屏通过 recording.start/status/pause/resume/stop 指定设备、窗口与时间。recording.clip 裁剪，recording.save 永久保存，recording.cache.status 查询容量。结束后按分段文件读取。指定窗口可用 windows.activate 切到前台、screen.capture.background 尝试后台截图、input.background 发送后台输入。input.gamepad 使用独立的玩家手柄。完整远端主机按 ownerDeviceId 通过原 Peer manager 服务转接，按代理合同传 x-rabiroute-proxy-contract。",
+      summary: "先定位目标电脑和窗口。Windows 可用 windows.inspect 按名称和角色读控件，使用 screen.capture 查看自绘画面。用 input.perform 批量执行前台鼠标键盘动作，自动退出控制，按需立即回拍或等待区域变化后回拍。单独等画面时用 screen.wait。annotation.show 可画静态标注或显示说明画布，annotation.track.start 让图形和画布跟随目标。原图层可查询、更新和清除。Windows 录屏通过 recording.start/status/pause/resume/stop 指定设备、窗口与时间。recording.clip 裁剪，recording.save 永久保存，recording.cache.status 查询容量。结束后按分段文件读取。指定窗口可用 windows.activate 切到前台、screen.capture.background 尝试后台截图、input.background 发送后台输入。input.gamepad 使用独立的玩家手柄。完整远端主机按 ownerDeviceId 通过原 Peer manager 服务转接，按代理合同传 x-rabiroute-proxy-contract。",
       relatedOperations: ["manager.lan-agent.computers.list", "manager.lan-agent.terminals.list", "manager.rabilink.peer.http.get", "manager.rabilink.peer.http.post", "manager.rabilink.peer.http.patch"],
       category: { id: "devices", title: "设备与电脑" },
-      keywords: ["电脑控制", "操作电脑", "控制电脑", "桌面操作", "远程控制", "远程桌面", "看屏幕", "截图", "等待画面变化", "批量输入", "屏幕标注", "动态跟踪", "鼠标", "键盘", "拖拽", "后台输入", "后台截图", "最小化", "切换前台", "手柄", "screen.capture", "screen.wait", "input.perform", "input.background", "input.gamepad", "computer control", "remote desktop", "annotation", "tracking", "shared input"],
+      keywords: ["电脑控制", "操作电脑", "控制电脑", "桌面操作", "远程控制", "远程桌面", "看屏幕", "截图", "等待画面变化", "批量输入", "屏幕标注", "动态跟踪", "桌面画布", "说明卡", "描边动效", "annotation.show", "annotation.track.start", "desktop canvas", "callout", "鼠标", "键盘", "拖拽", "后台输入", "后台截图", "最小化", "切换前台", "手柄", "screen.capture", "screen.wait", "input.perform", "input.background", "input.gamepad", "computer control", "remote desktop", "annotation", "tracking", "shared input"],
       inputSources: [{ field: "path.instanceId", operationId: "manager.lan-agent.instances.list", resultPath: "/instances", valuePath: "/instanceId" }]
     } } : {}),
     handler: async input => {

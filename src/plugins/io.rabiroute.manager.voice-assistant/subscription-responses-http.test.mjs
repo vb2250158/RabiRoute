@@ -18,6 +18,7 @@ test('reads a Grok stream whose only text is in the completed message item', asy
 });
 
 test('uses each final message once and keeps other streamed messages in output order', async () => {
+  const previews = [];
   assert.equal(await readSubscriptionText(response(
     delta('tail', 2),
     done({ type: 'reasoning', content: [{ type: 'output_text', text: 'hidden' }] }, 1),
@@ -25,7 +26,8 @@ test('uses each final message once and keeps other streamed messages in output o
     delta('ad'),
     done(message('head')),
     completed()
-  )), 'headtail');
+  ), text => previews.push(text)), 'headtail');
+  assert.deepEqual(previews, ['tail', 'hetail', 'headtail']);
 });
 
 test('reads final response text and rejects unfinished or oversized streams', async () => {

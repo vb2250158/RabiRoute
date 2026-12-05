@@ -10,8 +10,15 @@ namespace RabiComputerTracking {
     public sealed class Engine : IDisposable {
         sealed class Target : IDisposable {
             public string Id, Description, State; public Rect Bounds; public Mat Template; public TrackerKCF Kcf;
-            public double? Similarity; public int Lost; public Rect LastObserved,Display;public double ObservedMs,VelocityX,VelocityY; public Dictionary<string,object> Style;
+            public double? Similarity; public int Lost; public Rect LastObserved,Display;public double ObservedMs,VelocityX,VelocityY;
+            public ShapeSpec Shape;
+            public readonly List<ShapeSpec> Decorations = new List<ShapeSpec>();
             public void Dispose(){if(Template!=null)Template.Dispose();if(Kcf!=null)Kcf.Dispose();}
+        }
+        sealed class ShapeSpec {
+            public Dictionary<string,object> Appearance;
+            public Rect2d Bounds;
+            public readonly List<Point2d> PointOffsets = new List<Point2d>();
         }
         public sealed class PreparedFrame : IDisposable {
             public int Width,Height; public readonly Mat Color,Gray;
@@ -35,10 +42,11 @@ namespace RabiComputerTracking {
         static IEnumerable Items(object value){return value as IEnumerable??new object[0];}
         readonly List<Target> targets=new List<Target>();
         string id,layerId,backend,state="initializing";double expansion=2,threshold=.82,ambiguity=.05,rate=10,minRate=2,budget=20;
-        int maximumWidth=1280,minWidth=320,verifyEvery=10,lostAfter=2,steps,overBudget,rawWidth,rawHeight;bool updateTemplate,automatic=true,disposed;double predictionMs,smoothing;long memoryBudget=536870912;
+        int maximumWidth=1280,minWidth=320,verifyEvery=10,lostAfter=2,steps,overBudget,rawWidth,rawHeight;bool updateTemplate,automatic=true,disposed,sharedComputeBudget;double predictionMs,smoothing;long memoryBudget=536870912;
         readonly Stopwatch runtime=Stopwatch.StartNew();int measuredFrames,analysisWidth,configuredWidth,maxTargets=8;double configuredRate,requestedRate;string requestedBackend;bool overrideRate,overrideBackend;
         public Dictionary<string,object> Start(Dictionary<string,object> request,byte[] original,int width,int height,Dictionary<string,object> originalSource,byte[] current,int currentWidth,int currentHeight,Dictionary<string,object> currentSource){
             id=Str(request,"trackingId");layerId=Str(request,"layerId");backend=Str(request,"backend","kcf");if(backend!="kcf"&&backend!="template")throw new ArgumentException("Only kcf and template CPU backends are implemented.");
+            sharedComputeBudget=Bool(request,"sharedComputeBudget");
             var settings=Obj(Get(request,"settings"));var overrides=Obj(Get(request,"overrides"));
             overrideRate=Bool(overrides,"rateHz",request.ContainsKey("rateHz"));overrideBackend=Bool(overrides,"backend",request.ContainsKey("backend"));
             requestedRate=Num(request,"rateHz",10);requestedBackend=Str(request,"backend","kcf");Configure(settings);
@@ -47,8 +55,18 @@ namespace RabiComputerTracking {
             using(var oldFrame=new PreparedFrame(original,width,height))using(var frame=new PreparedFrame(current,currentWidth,currentHeight)){
                 var oldImages=oldFrame.At(maximumWidth);var images=frame.At(maximumWidth);analysisWidth=images[0].Width;double scale=images[0].Width/(double)currentWidth;
                 double sourceWidth=Num(originalSource,"width",width),sourceHeight=Num(originalSource,"height",height);
-                foreach(var value in Items(Get(request,"targets"))){var spec=Obj(value);var bounds=Obj(Get(spec,"bounds"));var target=new Target{Id=Str(spec,"id"),Description=Str(spec,"description"),Style=Obj(Get(spec,"style"))};
-                    var originalBounds=Clip(new Rect((int)(Num(bounds,"x")*width/sourceWidth*scale),(int)(Num(bounds,"y")*height/sourceHeight*scale),Math.Max(1,(int)(Num(bounds,"width")*width/sourceWidth*scale)),Math.Max(1,(int)(Num(bounds,"height")*height/sourceHeight*scale))),oldImages[1]);
+                double sourceToRawX=width/sourceWidth,sourceToRawY=height/sourceHeight;
+                foreach(var value in Items(Get(request,"targets"))){var spec=Obj(value);var bounds=Obj(Get(spec,"bounds"));
+                    var rawBounds=new Rect2d(Num(bounds,"x")*sourceToRawX,Num(bounds,"y")*sourceToRawY,
+                        Num(bounds,"width")*sourceToRawX,Num(bounds,"height")*sourceToRawY);
+                    var originalBounds=Clip(new Rect((int)(rawBounds.X*scale),(int)(rawBounds.Y*scale),
+                        Math.Max(1,(int)(rawBounds.Width*scale)),Math.Max(1,(int)(rawBounds.Height*scale))),oldImages[1]);
+                    double seedX=originalBounds.X/scale,seedY=originalBounds.Y/scale;
+                    var target=new Target{Id=Str(spec,"id"),Description=Str(spec,"description"),
+                        Shape=ReadShape(spec,seedX,seedY,sourceToRawX,sourceToRawY)};
+                    foreach(var item in Items(Get(spec,"decorations"))){
+                        target.Decorations.Add(ReadShape(Obj(item),seedX,seedY,sourceToRawX,sourceToRawY));
+                    }
                     if(originalBounds.Width<2||originalBounds.Height<2){target.State="lost";targets.Add(target);continue;}
                     target.Template=new Mat(oldImages[1],originalBounds).Clone();target.Bounds=originalBounds;
                     Cv2.MeanStdDev(target.Template,out Scalar mean,out Scalar deviation);
@@ -142,7 +160,7 @@ namespace RabiComputerTracking {
             measuredFrames++;state=Aggregate();if(targets.Count>maxTargets){state="paused";degradation="target-budget";return Result(source,scale,elapsed.Elapsed.TotalMilliseconds,captureMs,frame.KnownBytes);}double processing=elapsed.Elapsed.TotalMilliseconds;
             long knownBytes=frame.KnownBytes;foreach(var target in targets)if(target.Template!=null)knownBytes+=target.Template.Total()*target.Template.ElemSize();
             if(knownBytes>memoryBudget){state="paused";degradation="memory-budget";return Result(source,scale,processing,captureMs,knownBytes);}
-            if(automatic&&processing+captureMs>budget){
+            if(!sharedComputeBudget&&automatic&&processing+captureMs>budget){
                 if(++overBudget>=3){overBudget=0;if(rate>minRate){rate=Math.Max(minRate,rate*.75);degradation="update-rate";}
                     else if(maximumWidth>minWidth){maximumWidth=Math.Max(minWidth,(int)(maximumWidth*.75));ResizeTargets(frame,frame.At(maximumWidth));degradation="analysis-resolution";}
                     else{state="paused";degradation="compute-budget";}}
@@ -165,16 +183,58 @@ namespace RabiComputerTracking {
         string degradation;
         string Aggregate(){if(targets.Count==0)return "lost";bool active=false,ambiguous=false,predicted=false;foreach(var target in targets){if(target.State=="tracking"||target.State=="located")active=true;if(target.State=="ambiguous")ambiguous=true;if(target.State=="predicted")predicted=true;}return active?"tracking":ambiguous?"ambiguous":predicted?"predicted":"lost";}
         Dictionary<string,object> Result(Dictionary<string,object> source,double scale,double processing,double capture,long knownBytes=0){
-            var resultTargets=new List<object>();var objects=new List<object>();foreach(var target in targets){var bounds=new Dictionary<string,object>{{"x",target.Bounds.X/scale},{"y",target.Bounds.Y/scale},{"width",target.Bounds.Width/scale},{"height",target.Bounds.Height/scale}};
-                var entry=new Dictionary<string,object>{{"id",target.Id},{"description",target.Description},{"state",target.State},{"bounds",bounds}};if(target.Similarity.HasValue)entry["similarity"]=target.Similarity.Value;resultTargets.Add(entry);
+            var resultTargets=new List<object>();var objects=new List<object>();foreach(var target in targets){
+                var entry=new Dictionary<string,object>(target.Shape.Appearance){
+                    {"description",target.Description},{"state",target.State},
+                    {"bounds",Bounds(target.Bounds.X/scale,target.Bounds.Y/scale,target.Bounds.Width/scale,target.Bounds.Height/scale)}
+                };
+                if(target.Similarity.HasValue)entry["similarity"]=target.Similarity.Value;
+                resultTargets.Add(entry);
                 if(state!="paused"&&(target.State=="located"||target.State=="tracking"||target.State=="predicted")){
-                    var display=target.Display.Width>0?target.Display:target.Bounds;var style=new Dictionary<string,object>(target.Style);if(target.State=="predicted")style["dashed"]=true;
-                    objects.Add(new Dictionary<string,object>{{"id",target.Id},{"type","rect"},{"bounds",new Dictionary<string,object>{{"x",display.X/scale},{"y",display.Y/scale},{"width",display.Width/scale},{"height",display.Height/scale}}},{"style",style}});
+                    var display=target.Display.Width>0?target.Display:target.Bounds;
+                    bool predicted=target.State=="predicted";
+                    objects.Add(ProjectShape(target.Shape,display.X/scale,display.Y/scale,predicted));
+                    foreach(var decoration in target.Decorations)
+                        objects.Add(ProjectShape(decoration,display.X/scale,display.Y/scale,predicted));
                 }
             }
             return new Dictionary<string,object>{{"trackingId",id},{"layerId",layerId},{"state",state},{"targets",resultTargets},{"source",source},{"objects",objects},
                 {"effective",new Dictionary<string,object>{{"backend",backend},{"rateHz",rate},{"maxAnalysisWidth",maximumWidth},{"reason",degradation},{"predictionMs",predictionMs},{"smoothing",smoothing},{"memoryBudgetBytes",memoryBudget}}},
                 {"metrics",new Dictionary<string,object>{{"rateHz",runtime.Elapsed.TotalSeconds>0?measuredFrames/runtime.Elapsed.TotalSeconds:0},{"processingMs",processing},{"captureMs",capture},{"knownBufferBytes",knownBytes}}}};
+        }
+        static ShapeSpec ReadShape(Dictionary<string,object> spec,double seedX,double seedY,double sourceToRawX,double sourceToRawY){
+            var bounds=Obj(Get(spec,"bounds"));
+            var shape=new ShapeSpec{
+                Appearance=new Dictionary<string,object>{{"id",Str(spec,"id")},{"type",Str(spec,"type","rect")},{"style",Obj(Get(spec,"style"))}},
+                Bounds=new Rect2d(Num(bounds,"x")*sourceToRawX-seedX,Num(bounds,"y")*sourceToRawY-seedY,
+                    Num(bounds,"width")*sourceToRawX,Num(bounds,"height")*sourceToRawY)
+            };
+            foreach(string field in new[]{"text","animation"})if(spec.ContainsKey(field))shape.Appearance[field]=spec[field];
+            foreach(var value in Items(Get(spec,"points"))){
+                var point=Obj(value);
+                shape.PointOffsets.Add(new Point2d(Num(point,"x")*sourceToRawX-seedX,Num(point,"y")*sourceToRawY-seedY));
+            }
+            return shape;
+        }
+        static Dictionary<string,object> ProjectShape(ShapeSpec spec,double x,double y,bool predicted){
+            var appearance=spec.Bounds;
+            var shape=new Dictionary<string,object>(spec.Appearance){
+                {"bounds",Bounds(x+appearance.X,y+appearance.Y,appearance.Width,appearance.Height)}
+            };
+            if(spec.PointOffsets.Count>0){
+                var points=new List<object>();
+                foreach(var offset in spec.PointOffsets)points.Add(new{x=x+offset.X,y=y+offset.Y});
+                shape["points"]=points;
+            }
+            if(predicted){
+                var style=new Dictionary<string,object>(Obj(shape["style"]));
+                style["dashed"]=true;
+                shape["style"]=style;
+            }
+            return shape;
+        }
+        static Dictionary<string,object> Bounds(double x,double y,double width,double height){
+            return new Dictionary<string,object>{{"x",x},{"y",y},{"width",width},{"height",height}};
         }
         public void Dispose(){if(disposed)return;disposed=true;foreach(var target in targets)target.Dispose();targets.Clear();}
     }

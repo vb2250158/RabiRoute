@@ -142,11 +142,23 @@ Open **Virtual avatar**, select or import a GIF, PNG, or ZIP animation pack for 
 
 Animation assets live under the current role's `desktop-pet/packs/` directory and are retained after synchronization retirement. Size, position, opacity, always-on-top, click-through, locking, fullscreen hiding, result bubbles, and frame rate are display preferences for this PC. A size of 100% means a 512-pixel canvas height, with the width adjusted proportionally. Existing sizes display as percentages of the new reference.
 
-**Virtual avatar** groups the controls into **Animation settings**, **Bubble settings**, **Action assets**, **Display on this PC**, and **Shared activity**. Under **Animation settings**, set the frame rate and choose ordinary mode or a companion mode to see its playback rules. Each rule puts its controls next to its animations. The random playback switch applies across modes. Choose a mode, then set the random trigger and its range on the same row. Use elapsed seconds or the number of completed idle animation loops. Ordinary mode also supports a draw after each loop. Ordinary mode also lets you choose random and click actions and control automatic rest.
+In **Expression & voice**, open **Text expression** to configure the role's language style and existing checks for outgoing messages. **Voice** shows the role's voice, models, and wake words. The PC-wide switch remains on the **Voice assistant** page.
+
+**Companion mode** controls capture, the activity preset, and delivery. The PC tray follows the foreground window even when the role has no visible avatar. **Automatic delivery** uses the role's Agent. When the voice assistant module is available, **Link to voice assistant** sends periodic observations to the current voice conversation using the same activity preset. Work and quiet presets keep their silent behavior. A window change invalidates earlier observations and stale comments.
+
+On Windows PCs with continuous capture support, starting companionship records the foreground window and its playback audio. Ending companionship seals the last fragment and stops recording. The clock continues across foreground window changes. Use **Review** to find pictures, video, and original audio by seconds since the activity began. The latest 60 seconds are available until one minute after recording ends. The review shows gaps and keeps original fragments available when transcription falls behind.
+
+During play, ask which option to pick or ask the role to circle it. The role checks the target monitor for a fresh view before explaining or drawing. If a pop-up hides the target, move it aside first. Template tracking can follow a moving card when dynamic annotations are enabled. With tracking off, the role can refresh the view and circle the currently visible position. You still click to claim or confirm. If you cannot see the circle, ask the role to check the monitor again. See [Screen annotations](computer-control_en.md#screen-annotations).
+
+When the PC voice assistant is enabled and idle, any configured role can wake by name. A phrase shared by multiple roles is skipped. An active voice session or companion activity prevents other wake words from switching roles. Waking a linked role also starts or resumes its companionship. The first PC voice turn uses a fresh frame captured after wake, when one is ready.
+
+During linked companionship, ask the role to end the activity or rest. After the farewell plays, the role ends its companionship and live voice. Wake-word standby follows the PC-wide switch.
+
+**Virtual avatar** groups the controls into **Animation settings**, **Bubble settings**, **Action assets**, and **Display on this PC**. Under **Animation settings**, set the frame rate and choose ordinary mode or a companion mode to see its playback rules. Each rule puts its controls next to its animations. The random playback switch applies across modes. Choose a mode, then set the random trigger and its range on the same row. Use elapsed seconds or the number of completed idle animation loops. Ordinary mode also supports a draw after each loop. Ordinary mode also lets you choose random and click actions and control automatic rest.
 
 **Movement and teleporting** shows the wandering switch, wait range, and movement actions. Wandering pauses during companionship.
 
-In **Action assets**, select a card to preview it. The duration on a card is the clip length. A card's rule link opens its playback scene. **Shared activity** shows and controls the companion session.
+In **Action assets**, select a card to preview it. The duration on a card is the clip length. A card's rule link opens its playback scene. The desktop pet's **Companion mode** menu controls the same activity as the role settings.
 
 **Agent task activity** displays and edits the animations for each task phase. A role-bound Agent session can trigger feedback through Hook events in ordinary mode and work companionship. Task animations and status bubbles have separate switches. The pet returns to its companion idle after the task animation.
 

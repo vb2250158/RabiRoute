@@ -5,6 +5,10 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .desktop_companion_manager import DesktopCompanionManager
 
 
 _PROFILE_SCHEMA_VERSION = 1
@@ -20,6 +24,7 @@ class DesktopFeatureContext:
     application: object
     desktop_pet_menu: object
     open_desktop_pet_persona: Callable[[str], None]
+    companion_manager: DesktopCompanionManager | None = None
 
 
 def enabled_builtin_feature_ids(profile_path: Path | None = None) -> tuple[str, ...]:

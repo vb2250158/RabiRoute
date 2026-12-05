@@ -54,6 +54,18 @@ MCP 将有效图像作为图像内容返回，文本回执保存请求身份、�
 
 需要确认一个已知画面时，先在同一设备和范围采一张稳定的预期图。调用 `screen.wait` 传其原 `source` 和 `condition: "matches-reference"`。批量输入后确认时，在 `captureAfter` 里传预期图的 `source`、该条件和 `waitMs`，输入本身仍使用当前画面定位。`matched` 附带命中的图，`not-matched` 表示截至时限未确认。采用精确画面比对，适合稳定状态。Windows 优先选择小区域，Android 手机与独立屏使用当前屏幕范围。动画或动态文字可在回拍后由 Agent 判断。
 
+## 屏幕标注与跟踪
+
+固定位置调用 `annotation.show`。持续跟随调用 `annotation.track.start`，使用新截图的完整 `source` 和目标 `bounds`。两者共用矩形、椭圆、箭头、路径、文字和高亮。跟踪目标省略 `type` 时画矩形。需要箭头随同一个圈移动时，把箭头放进该目标的 `decorations`，在同一张源图上填箭头起点和终点。每层的图形和目标 ID 唯一。
+
+在电脑设置里保存 `annotation.style`。单次调用通过图形的 `style` 按字段覆盖默认值，可填写 `color`、`lineWidth`、`opacity`、`glow`、`outline` 或 `shadow`。效果的不透明度为 0 时关闭该效果。多个 Agent 用各自的颜色和图层。
+
+为圈设置 `animation: { "type": "draw", "durationMs": 600 }`。可选箭头使用 `{ "type": "draw", "delayMs": 600, "durationMs": 250, "holdMs": 350, "fadeOutMs": 300 }`，它会在圈画完后入场并单独淡出。跟踪移动沿用原图形的时间进度。用 `annotation.status` 核对图层，用 `annotation.track.status` 核对跟踪位置与停止原因。
+
+跟踪全屏内的小目标时，可先截取覆盖预期移动范围的显示器区域，用区域截图启动跟踪。暂停时读 `reason`、`effective.reason` 与 `metrics`，可区分到期、来源改变和预算限制。普通截图会排除标注层以避免跟踪读回自己的图形。在显示器上核对实际可见性。
+
+说明卡沿同一图层管理。传 `canvas.document` 与 `canvas.bounds`，需要跟随时另传 `canvas.targetId`。文档结构、更新、关闭和返回状态见[通用桌面画布](assistant-visual-canvas.md)。
+
 ## 一次完整输入
 
 发起键鼠控制、后台输入、手柄输入或切换前台时，传入 Agent 类型和会话 ID。CLI 使用 `--agent-type <type> --id <sessionId>`。HTTP 可传 `x-rabiroute-agent-type` 和 `x-rabiroute-session-id` 请求头，或在 JSON 里一起传 `agentType` 和 `id`。缺任一项返回 `COMPUTER_AGENT_IDENTITY_REQUIRED`。两项都有时，查询不到名称仍可执行。

@@ -10,7 +10,7 @@ This document is the implementation contract for this computer-control work. Exi
 
 ## 0. Read before execution
 
-1. Required scope is the dedicated tab, flat directory, shared local/remote six-feature settings, Windows input sessions, visible feedback/exit, static annotation, default-off dynamic annotation, WebGUI tuning and matching acceptance. Default-off does not make tracking optional to implement.
+1. Required scope is the dedicated tab, flat directory, shared local/remote six-feature settings, Windows input sessions, visible feedback/exit, static annotation, default-on dynamic annotation, WebGUI tuning and matching acceptance.
 2. Support/provide/default statements describe required delivered behavior. Inspect section 12's current source and the live operation contract; distinguish existing, new and verified items. Do not invoke absent tools/actions merely because they appear here.
 3. Section 3 is authoritative for defaults; section 7 fixes new action names/semantics. External references and algorithm comparisons explain choices without overriding this contract.
 4. The first implementation uses section 6.8's CPU/KCF and local-template paths. Other trackers, detection models, GPU backends and native input on other platforms are extension scope, not automatic Agent additions.
@@ -116,7 +116,7 @@ Enable this computer                 On
   Static lifetime                    10 seconds [Custom / Until cleared]
   Shapes for this request            [Box/Circle/Arrow/Path/Text/Highlight]
   Object style                       [Color] [Stroke] [Text size] [Opacity]
-  [Off] Dynamic annotation (track moving targets)
+  [On] Dynamic annotation (track moving targets)
   Continuous tracking uses more CPU/GPU; update rate is adjustable.
   Backend                            [KCF (default) / Template]
   Requested rate                     10 updates/second [Preset / Custom]
@@ -212,7 +212,7 @@ The master switch is **Enable this computer**. It controls Rabi's six operation 
 | Mouse and keyboard | Click, type, scroll, drag and use shortcuts | Rabi-native mouse, text, key and ordered input actions |
 | Screen annotation | Draw boxes, circles, arrows and explanation text | Create/update/display transparent overlays without injecting input or modifying the original image |
 
-Add Dynamic annotation (track moving targets) below Screen annotation, unchecked by default. It is an annotation mode, not a seventh permission. Unchecking stops continuous capture/tracking while static annotation remains available. Checking enables use of the mode; a target-specific Agent start call creates actual work, rather than permanently analyzing the screen. Do not claim improved computer/game performance: distinguish potential efficiency versus repeated full-frame recognition from added cost versus static drawing.
+Add Dynamic annotation (track moving targets) below Screen annotation, checked by default. It is an annotation mode, not a seventh permission. Unchecking stops continuous capture/tracking while static annotation remains available. Checking enables use of the mode; a target-specific Agent start call creates actual work, rather than permanently analyzing the screen. Do not claim improved computer/game performance: distinguish potential efficiency versus repeated full-frame recognition from added cost versus static drawing.
 
 Mouse and keyboard is a single switch covering all these input actions.
 
@@ -229,7 +229,7 @@ These first-release defaults are fixed in one shared declaration. Saved user val
 | Exit shortcut | Ctrl+Alt+Esc | Native registration with real success/conflict; no bare-Esc substitution |
 | Exit on deliberate local input | Off | Applies to Agent input sessions only when enabled |
 | Static annotation lifetime | 10 seconds | Custom lifetime or explicit keep until cleared |
-| Dynamic annotation | Off | User must enable it; checking alone starts no worker |
+| Dynamic annotation | On | A saved opt-out remains in effect. A tracking request starts the worker |
 | Dynamic update rate | Requested maximum 10 updates/second | 5/10/15/30 and custom; Auto may reduce and reports effective rate |
 | Performance mode | Auto | Section 6.10 policy; configured and effective values remain distinct |
 | Dynamic task duration | Owning-task lifecycle, not static 10-second expiry | Explicit deadline supported; section 6.7 defines termination |
@@ -528,7 +528,7 @@ Windows and screenshots covers the computer APIs in this design. Separate servic
 
 1. Policy: extend stable computer configuration, projections, public contracts and all relevant execution paths, preserving local/remote explicit choices.
 2. UI: add the tab and computer-control component in RabiLinkPage.vue; move controls out of LanAgentsPage.vue; reuse terminal/file/task paths and target links.
-3. Input/annotation/feedback: implement shared execution, Windows native assets, sessions, pointer/bar, static/dynamic annotation, receipts, shortcuts and cleanup. Tracking implementation/stop tests are required despite default-off. Update capability normalization/reporting, dispatch and schema so the old files/windows/screenshots normalization does not drop new capabilities.
+3. Input/annotation/feedback: implement shared execution, Windows native assets, sessions, pointer/bar, static/dynamic annotation, receipts, shortcuts and cleanup. Verify that tracking starts on request and stops when requested. Update capability normalization/reporting, dispatch and schema so the old files/windows/screenshots normalization does not drop new capabilities.
 4. Acceptance: verify an isolated candidate, publish through the formal lifecycle and read back behavior; synchronize bilingual guides, API help, capability catalog and release notes.
 
 Affected paths include `src/shared/agentInstance.ts`, the existing instance configuration/authority owner, `src/manager/lanAgentRegistry.ts`, `managerLocalComputer.ts`, terminal/computer operations, Peer/task delivery owners, `apps/rabi-agent/lib/computer-service.mjs`, `interactive-protocol.mjs`, `desktop/computer.ps1`, and WebGUI. Recheck current revisions and concurrent changes before implementation and continue the existing development line.

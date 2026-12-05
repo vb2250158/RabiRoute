@@ -16,7 +16,7 @@ export function parseWakeAliases(value) {
 }
 
 /** Desktop assistants borrow the same sample timeline and use the resident voice loop. */
-export function createResidentWake({ speechRuntime, acquireTarget, assertCurrent, canStart, shouldUseFallback, hasResidentCapture, sleepAfterMs }) {
+export function createResidentWake({ speechRuntime, acquireTarget, assertCurrent, canStart, shouldUseFallback, hasResidentCapture, sleepAfterMs, onWakeStart }) {
   let active, wakeError, handoffWrites = Promise.resolve();
   const idle = createVoiceIdleTimer({
     timeoutMs: sleepAfterMs,
@@ -47,13 +47,14 @@ export function createResidentWake({ speechRuntime, acquireTarget, assertCurrent
     if (lease?.handoffRequested) setPassiveHandoff(lease, false);
   }
 
-  async function startBorrowed(target, { createRecording, createFallbackRecording, recentSpeech, captureId, signal }) {
+  async function startBorrowed(target, { createRecording, createFallbackRecording, recentSpeech, captureId, signal, onStarting }) {
     if (['starting', 'running'].includes(target.host.captureState().phase)) return;
     if (!target.host.voiceEnabled() || !canStart(target)) throw Error('ASSISTANT_WAKE_CONFIGURATION_REQUIRED');
     const lease = { target, captureId, handoffRequested: false, usingFallback: false };
     active = lease;
     idle.renew();
     try {
+      onStarting?.();
       const fallback = shouldUseFallback(target) ? {
         createRecording: createFallbackRecording,
         recognize: (audio, abort) => speechRuntime.transcribeAssistantAudio(audio, abort),
@@ -75,13 +76,15 @@ export function createResidentWake({ speechRuntime, acquireTarget, assertCurrent
     }
   }
   const wake = createWakeListener({ speechRuntime,
-    async onWake({ createRecording, createFallbackRecording, recentSpeech, cursor, signal }) {
+    async onWake({ createRecording, createFallbackRecording, recentSpeech, cursor, alias, signal }) {
       assertCurrent();
       signal.throwIfAborted();
-      const target = await acquireTarget();
+      const target = await acquireTarget(alias, signal);
       assertCurrent();
       signal.throwIfAborted();
-      await startBorrowed(target, { createRecording, createFallbackRecording, recentSpeech, captureId: cursor.captureId, signal });
+      if (!target) return;
+      await startBorrowed(target, { createRecording, createFallbackRecording, recentSpeech, captureId: cursor.captureId, signal,
+        onStarting: () => onWakeStart?.(target, signal) });
     },
   });
 

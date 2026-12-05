@@ -3,10 +3,10 @@ import test from 'node:test';
 import { instanceAgentActionDefinition, DEFAULT_COMPUTER_SETTINGS, COMPUTER_FEATURES, normalizeComputerSettings, patchComputerSettings, assertComputerActionEnabled, isComputerReadOnlyAction } from '../lib/computer-control-contract.mjs';
 import { computerRequestSchema, computerResponseSchema } from '../lib/interactive-protocol.mjs';
 
-test('computer defaults keep public features enabled and dynamic annotation off', () => {
+test('computer defaults keep public features and dynamic annotation enabled', () => {
  const value=normalizeComputerSettings(); assert.equal(value.enabled,true);
  assert.deepEqual(Object.keys(value.features),Object.keys(COMPUTER_FEATURES)); assert.ok(Object.values(value.features).every(Boolean));
- assert.equal(value.control.idleTimeoutSeconds,120); assert.equal(value.control.exitShortcut,'Ctrl+Alt+Esc'); assert.equal(value.annotation.dynamicEnabled,false);
+ assert.equal(value.control.idleTimeoutSeconds,120); assert.equal(value.control.exitShortcut,'Ctrl+Alt+Esc'); assert.equal(value.annotation.dynamicEnabled,true);
  assert.equal(value.annotation.staticDurationMs,10000); assert.equal(value.annotation.rateHz,10); assert.ok(Object.isFrozen(DEFAULT_COMPUTER_SETTINGS));
 });
 test('partial updates preserve explicit false, saved extensions and unrelated feature choices', () => {
@@ -20,8 +20,8 @@ test('disabled features reject new work while original receipts and cleanup rema
  const off=normalizeComputerSettings({enabled:false});
  for(const action of ['file.read','screen.capture','control.begin','input.execute','annotation.show']) assert.throws(()=>assertComputerActionEnabled(off,action),{code:'COMPUTER_FEATURE_DISABLED'});
  for(const action of ['upload.status','upload.abort','control.status','control.end','input.status','input.cancel','annotation.status','annotation.clear','annotation.track.status','annotation.track.stop']) assert.doesNotThrow(()=>assertComputerActionEnabled(off,action));
- assert.throws(()=>assertComputerActionEnabled(DEFAULT_COMPUTER_SETTINGS,'annotation.track.start'),{code:'COMPUTER_DYNAMIC_DISABLED'});
- assert.doesNotThrow(()=>assertComputerActionEnabled(patchComputerSettings(DEFAULT_COMPUTER_SETTINGS,{annotation:{dynamicEnabled:true}}),'annotation.track.start'));
+ assert.throws(()=>assertComputerActionEnabled({annotation:{dynamicEnabled:false}},'annotation.track.start'),{code:'COMPUTER_DYNAMIC_DISABLED'});
+ assert.doesNotThrow(()=>assertComputerActionEnabled(undefined,'annotation.track.start'));
 });
 test('all thirteen declared desktop actions are discoverable and state reads remain read only', () => {
  const names=computerRequestSchema.anyOf.map(value=>value.properties.action.const);
@@ -39,7 +39,6 @@ test('explicit memory budgets survive unrelated settings changes and discovery d
  const changed=patchComputerSettings(saved,{control:{showPointer:false}});
  assert.equal(changed.performance.memoryBudgetBytes,explicit);
  assert.equal(changed.annotation.dynamicEnabled,true);
- assert.equal(normalizeComputerSettings().annotation.dynamicEnabled,false);
  assert.ok(normalizeComputerSettings().performance.memoryBudgetBytes>explicit);
 });
 

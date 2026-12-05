@@ -1,5 +1,6 @@
 export { COMPUTER_IMAGE_VIEW_CAPABILITY, computerRequestUsesImageView, computerRequestSchemaSupportsImageView } from "./computer-image-view.mjs";
-import { computerControlRequiresAgent } from './computer-control-contract.mjs';
+import { BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION, computerControlRequiresAgent } from './computer-control-contract.mjs';
+import { visualCanvasDocumentSchema } from './computer-visual-canvas.mjs';
 export * from './computer-control-contract.mjs';
 /** Protocol facts shared by the remote executors, Manager replay owner and API contracts. */
 export const TERMINAL_LIMITS = Object.freeze({ idPattern: "^[a-f0-9-]{36}$", inputBytes: 16384, eventCodeUnits: 16384,
@@ -110,11 +111,42 @@ export const computerInputActionSchema = { anyOf: [
   action('wait', ['durationMs'], { durationMs: integer }),
   action('text', ['text'], {text}), ...['key', 'keyDown', 'keyUp'].map(type => action(type, ['keys'], {keys}))
 ] };
-export const computerAnnotationShapeSchema = { type: 'object', required: ['id','type'], properties: { id:text,
-  type:{enum:['rect','ellipse','arrow','path','text','highlight']}, bounds: computerSourceSchema.properties.bounds,
-  points:{type:'array',items:point}, text, style:{type:'object',properties:{color:text,lineWidth:{type:'number',minimum:0},fontSize:{type:'number',exclusiveMinimum:0},opacity:{type:'number',minimum:0,maximum:1}},additionalProperties:true}
-},additionalProperties:true };
-export const computerTrackingTargetSchema = { type: 'object', required: ['id','bounds'], properties: { id: text, bounds: computerSourceSchema.properties.bounds, description: text, label: text }, additionalProperties: true };
+const annotationStyle = {type:'object',properties:{
+  ...BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION.schema.properties.annotation.properties.style.properties,
+  fontSize:{type:'number',exclusiveMinimum:0},dashed:bool
+},additionalProperties:true};
+const annotationProperties = {
+  id:text, type:{enum:['rect','ellipse','arrow','path','text','highlight']},
+  bounds:computerSourceSchema.properties.bounds, points:{type:'array',items:point}, text, style:annotationStyle,
+  animation:{type:'object',required:['type','durationMs'],additionalProperties:false,properties:{
+    type:{const:'draw',description:'Draw the outline from its start. Text and highlight fills appear immediately.'},
+    durationMs:{type:'integer',minimum:1},delayMs:integer,
+    holdMs:{...integer,description:'Time to keep a completed stroke before exiting. Omit both holdMs and fadeOutMs to keep it for the layer lifetime.'},
+    fadeOutMs:integer
+  }}
+};
+export const computerAnnotationShapeSchema = {type:'object',required:['id','type'],properties:annotationProperties,additionalProperties:true};
+export const computerTrackingTargetSchema = {type:'object',required:['id','bounds'],additionalProperties:true,properties:{
+  ...annotationProperties,
+  type:{...annotationProperties.type,description:'Uses the same shapes as static annotation. Omit for a rectangle.'},
+  description:text,label:text,
+  decorations:{type:'array',items:computerAnnotationShapeSchema,description:'Optional shapes in source coordinates that move with this same target. Each keeps its own animation and lifetime.'}
+}};
+const annotationCanvas = {
+  type:'object',required:['document','bounds'],additionalProperties:false,
+  description:'Show a structured visual canvas at these bounds using the annotation source coordinate space.',
+  properties:{
+    document:visualCanvasDocumentSchema,
+    bounds:{type:'object',required:['x','y','width','height'],additionalProperties:false,properties:{
+      ...xy,width:{type:'number',exclusiveMinimum:0},height:{type:'number',exclusiveMinimum:0}
+    }}
+  }
+};
+const trackingCanvas = {
+  ...annotationCanvas, required:[...annotationCanvas.required,'targetId'],
+  description:'Move this canvas with one target in this tracking layer. Bounds are the initial placement in the seed frame.',
+  properties:{...annotationCanvas.properties,targetId:text}
+};
 const requestId = text, controlSessionId = text, layerId = text, trackingId = text;
 const observation = { source: computerSourceSchema, captureAfter: bool, maxWidth: {type:'integer',minimum:1,maximum:3840}, ...computerCaptureFields, captureSpec: { type: "object", properties: computerCaptureFields, additionalProperties: false } };
 const screenWaitSource = { ...computerSourceSchema, required: [...computerSourceSchema.required, "frameId", "imageItemId"],
@@ -165,10 +197,10 @@ export const computerControlRequestBranches = [
   branch("input.gamepad.status", []),
   branch("input.gamepad.close", []),
   branch('input.status',['requestId'],{requestId}), branch('input.cancel',['requestId'],{requestId}),
-  branch('annotation.show',['requestId','source','layerId','objects'],{requestId,layerId,source:computerSourceSchema,objects:{type:'array',items:computerAnnotationShapeSchema},durationMs:{anyOf:[integer,{type:'null'}]},controlSessionId}),
-  branch('annotation.update',['layerId','expectedVersion'],{requestId,layerId,expectedVersion:integer,source:computerSourceSchema,objects:{type:'array',items:computerAnnotationShapeSchema},durationMs:{anyOf:[integer,{type:'null'}]}}),
+  branch('annotation.show',['requestId','source','layerId','objects'],{requestId,layerId,source:computerSourceSchema,objects:{type:'array',items:computerAnnotationShapeSchema},canvas:annotationCanvas,durationMs:{anyOf:[integer,{type:'null'}]},controlSessionId}),
+  branch('annotation.update',['layerId','expectedVersion'],{requestId,layerId,expectedVersion:integer,source:computerSourceSchema,objects:{type:'array',items:computerAnnotationShapeSchema},canvas:{anyOf:[annotationCanvas,{type:'null'}]},durationMs:{anyOf:[integer,{type:'null'}]}}),
   branch('annotation.status',[],{layerId}), branch('annotation.clear',[],{layerId,requestId}),
-  branch('annotation.track.start',['requestId','source','layerId','targets','taskId'],{requestId,layerId,source:computerSourceSchema,targets:{type:'array',minItems:1,items:computerTrackingTargetSchema},backend:{enum:['kcf','template']},rateHz:{type:'number',exclusiveMinimum:0},taskId:text,expiresAt:{anyOf:[{type:'string',format:'date-time'},{type:'null'}]}}),
+  branch('annotation.track.start',['requestId','source','layerId','targets','taskId'],{requestId,layerId,source:computerSourceSchema,targets:{type:'array',minItems:1,items:computerTrackingTargetSchema},canvas:trackingCanvas,backend:{enum:['kcf','template']},rateHz:{type:'number',exclusiveMinimum:0},taskId:text,expiresAt:{anyOf:[{type:'string',format:'date-time'},{type:'null'}]}}),
   branch('annotation.track.status',['trackingId'],{trackingId}), branch('annotation.track.stop',['trackingId'],{trackingId})
 ];
 export const computerRequestSchema = { description: [

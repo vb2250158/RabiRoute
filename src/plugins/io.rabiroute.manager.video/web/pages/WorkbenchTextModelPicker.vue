@@ -1,0 +1,152 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
+import { readWorkbenchChatModels, type WorkbenchAgentEntry, type WorkbenchAgentSelection } from "./workbenchAgentCatalog";
+
+type Selection = Exclude<WorkbenchAgentSelection, { kind: "session" }>;
+type Model = { id: string; label: string; detail?: string; selection: Selection };
+type Provider = { id: string; label: string; detail: string; models: Model[] };
+
+const props = defineProps<{ modelValue?: WorkbenchAgentSelection }>();
+const emit = defineEmits<{ "update:modelValue": [selection: Selection] }>();
+const open = ref(false);
+const search = ref("");
+const browsing = ref("");
+const api = ref<WorkbenchAgentEntry[]>([]);
+const cli = ref<LocalCliProvider[]>([]);
+const errors = ref<string[]>([]);
+const loading = ref(false);
+const controller = new AbortController();
+
+async function loadModels() {
+  if (loading.value) return;
+  loading.value = true;
+  errors.value = [];
+  await Promise.all([
+    readWorkbenchChatModels(controller.signal).then(rows => { api.value = rows; }, () => {
+      if (!controller.signal.aborted) errors.value.push("无法读取已登记的 API 模型。");
+    }),
+    readLocalCliProviders().then(rows => { cli.value = rows; }, () => {
+      if (!controller.signal.aborted) errors.value.push("无法读取本机 CLI 模型。");
+    }),
+  ]);
+  loading.value = false;
+}
+onMounted(() => void loadModels());
+onBeforeUnmount(() => controller.abort());
+
+const providers = computed<Provider[]>(() => {
+  const groups = new Map<string, Provider>();
+  for (const row of api.value) {
+    if (!row.modelProvider) continue;
+    const id = `api:${row.modelProvider.id}`;
+    let provider = groups.get(id);
+    if (!provider) {
+      provider = { id, label: row.modelProvider.label, detail: "API", models: [] };
+      groups.set(id, provider);
+    }
+    provider.models.push({
+      id: row.key, label: row.detail || row.label, detail: row.detail && row.detail !== row.label ? row.label : undefined,
+      selection: { kind: "model-service", id: row.provider },
+    });
+  }
+  for (const row of cli.value) {
+    if (!row.ready || !["codex", "workbuddy"].includes(row.id)) continue;
+    const id = `cli:${row.id}`;
+    groups.set(id, {
+      id, label: row.label, detail: "本机 CLI",
+      models: [{ id: "", label: "默认模型" }, ...row.models].map(model => ({
+        id: `${id}:${model.id}`, label: model.label, detail: model.id && model.id !== model.label ? model.id : undefined,
+        selection: { kind: "cli", provider: row.id, ...(model.id ? { model: model.id } : {}) },
+      })),
+    });
+  }
+  return [...groups.values()];
+});
+
+const selectedId = computed(() => {
+  const selection = props.modelValue;
+  if (selection?.kind === "cli") return `cli:${selection.provider}:${selection.model ?? ""}`;
+  return selection?.kind === "model-service" ? `model-service:${selection.id}` : "";
+});
+const selectedProvider = computed(() => providers.value.find(provider => provider.models.some(model => model.id === selectedId.value)));
+const triggerLabel = computed(() => {
+  const provider = selectedProvider.value;
+  const model = provider?.models.find(row => row.id === selectedId.value);
+  if (provider && model) return `${provider.label} → ${model.label}`;
+  const selection = props.modelValue;
+  if (selection?.kind === "cli") return `${selection.provider} → ${selection.model || "默认模型"}`;
+  return selection?.kind === "model-service" ? "已选 API 模型" : "选择文本模型";
+});
+const filtered = computed(() => {
+  const term = search.value.trim().toLowerCase();
+  if (!term) return providers.value;
+  return providers.value.flatMap(provider => {
+    if (`${provider.label} ${provider.detail}`.toLowerCase().includes(term)) return [provider];
+    const models = provider.models.filter(model => `${model.label} ${model.detail ?? ""}`.toLowerCase().includes(term));
+    return models.length ? [{ ...provider, models }] : [];
+  });
+});
+const activeProvider = computed(() =>
+  filtered.value.find(provider => provider.id === browsing.value)
+  ?? filtered.value.find(provider => provider.id === selectedProvider.value?.id)
+  ?? filtered.value[0],
+);
+
+function toggle(next: boolean) {
+  open.value = next;
+  if (!next) return;
+  search.value = "";
+  browsing.value = selectedProvider.value?.id ?? "";
+}
+function choose(model: Model) {
+  emit("update:modelValue", model.selection);
+  open.value = false;
+}
+</script>
+
+<template>
+  <v-menu :model-value="open" :close-on-content-click="false" location="bottom start" @update:model-value="toggle">
+    <template #activator="{ props: menu }">
+      <button v-bind="menu" type="button" class="settings-trigger text-model-trigger" aria-label="文本生成模型" :title="triggerLabel">
+        <span>{{ triggerLabel }}</span><v-icon icon="mdi-chevron-down" size="14" />
+      </button>
+    </template>
+    <v-card class="text-model-menu">
+      <v-text-field v-model="search" aria-label="搜索提供商或模型" placeholder="搜索提供商或模型"
+        prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details autofocus />
+      <v-progress-linear v-if="loading" indeterminate aria-label="正在读取模型" />
+      <div v-if="filtered.length" class="text-model-columns">
+        <v-list density="compact" aria-label="提供商" class="text-model-list">
+          <v-list-subheader>提供商</v-list-subheader>
+          <v-list-item v-for="provider in filtered" :key="provider.id" :title="provider.label" :subtitle="provider.detail"
+            :active="activeProvider?.id === provider.id" color="primary" append-icon="mdi-chevron-right" @click="browsing = provider.id" />
+        </v-list>
+        <v-list density="compact" aria-label="模型" class="text-model-list">
+          <v-list-subheader>模型</v-list-subheader>
+          <v-list-item v-for="model in activeProvider?.models ?? []" :key="model.id" :title="model.label" :subtitle="model.detail"
+            :active="model.id === selectedId" color="primary" @click="choose(model)" />
+        </v-list>
+      </div>
+      <p v-else-if="!loading && !errors.length" class="text-model-message" role="status">{{ search.trim() ? "没有匹配的模型。" : "没有可用的文本模型。" }}</p>
+      <div v-if="errors.length" class="text-model-message" role="status">
+        {{ errors.join(" ") }} <v-btn size="small" variant="text" @click="loadModels">重试</v-btn>
+      </div>
+    </v-card>
+  </v-menu>
+</template>
+
+<style scoped>
+.text-model-trigger { min-width: 0; max-width: 100%; }
+.text-model-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-model-menu { width: min(530px, calc(100vw - 24px)); padding: 8px; }
+.text-model-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; }
+.text-model-list { min-width: 0; max-height: min(320px, 42vh); overflow-y: auto; }
+.text-model-list + .text-model-list { border-inline-start: 1px solid var(--rr-border); }
+.text-model-message { padding: 8px; color: var(--rr-muted); font-size: 13px; }
+@media (max-width: 480px) {
+  .text-model-columns { grid-template-columns: 1fr; gap: 0; }
+  .text-model-list { max-height: 24vh; }
+  .text-model-list + .text-model-list { border-inline-start: 0; border-block-start: 1px solid var(--rr-border); }
+}
+</style>

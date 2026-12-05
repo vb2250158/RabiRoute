@@ -6,8 +6,8 @@ import { refreshWorkBuddyAuthorization } from './workbuddy-oauth.mjs';
 const valid=account=>Boolean(account?.accessToken && (!account.expiresAt || account.expiresAt>Date.now()));
 const hash=account=>createHash('sha256').update(JSON.stringify(account)).digest('hex');
 
-/** The vendor launcher can consume Rabi’s private copy after the original vault is removed. */
-export function createOwnedWorkBuddyAuthorization({source,resolveLauncher,snapshotFile,protect,unprotect,assertWritable,lifecycleSignal,refresh=refreshWorkBuddyAuthorization}) {
+/** Keeps the existing locally authorized account available to the model service. */
+export function createOwnedWorkBuddyAuthorization({source,snapshotFile,protect,unprotect,assertWritable,lifecycleSignal,refresh=refreshWorkBuddyAuthorization}) {
   let flight, current, committed, retryAt=0;
   async function readOwned() {
     if(current || !snapshotFile)return current;
@@ -55,6 +55,7 @@ export function createOwnedWorkBuddyAuthorization({source,resolveLauncher,snapsh
     flight??=load().finally(()=>{flight=undefined;});
     const account=await flight;
     if(!account)return;
-    return {resolveLauncher,desktopAuth:async()=>account.accessToken};
+    const {id, accessToken, domain, enterpriseId} = account;
+    return {id, accessToken, domain, enterpriseId};
   };
 }

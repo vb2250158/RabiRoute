@@ -12,6 +12,9 @@ const bindingInput = { anyOf: [{ type: "object", additionalProperties: true, pro
 const transcriptInput = { type: "object", required: ["personaId", "kind", "id", "text", "time"], additionalProperties: true, properties: {
   personaId: { type: "string" }, voice: { type: "string" }, source: { type: "string", minLength: 1, maxLength: 200 }, kind: { enum: ["tts", "asr"] }, id: { type: "string", minLength: 1, maxLength: 200 }, text: { type: "string", minLength: 1, maxLength: 100000 }, time: { type: "number", exclusiveMinimum: 0 }
 }, anyOf: [{ required: ["voice"], properties: { kind: { const: "tts" }, voice: { type: "string" } } }, { required: ["source"], properties: { kind: { const: "asr" }, source: { type: "string" } } }] };
+const sayInput = { type: "object", required: ["text"], additionalProperties: false,
+  properties: { text: { type: "string", minLength: 1, maxLength: 4000 }, tts: { type: "boolean", description: "True plays the persona's local voice. False only displays text. Omit to use the pet's saved speech default." } } };
+const speechSettingsInput = { type: "object", required: ["tts"], additionalProperties: false, properties: { tts: { type: "boolean" } } };
 const runtimeInput = { type: "object", additionalProperties: true, properties: { requestId: { description: "Absent/falsy requests the next accepted motion; otherwise selects its original receipt." }, token: { description: "Must exactly match the original renderer claim token when acknowledging a receipt." }, status: { description: "Native String(value) selects running, succeeded, failed or cancelled." }, position: { description: "Required acknowledgment point with integer x/y logical pixels within +/-100000." }, destination: { description: "A succeeded result must be within eight logical pixels of this destination." }, reason: { description: "Optional failure reason; native owner keeps at most 300 characters." }, travelKind: { description: "Optional native move, run or teleport classification." } } };
 const pointProperties = { x: { type: "integer" }, y: { type: "integer" } } as const;
 const pointSchema = { type: "object", required: ["x", "y"], properties: pointProperties } as const;
@@ -20,12 +23,15 @@ const primaryDisplayResponse = { ...envelope, properties: { ...envelope.properti
   required: ["personaId", "bounds", "workArea", "center", "bottomRight"], properties: { personaId: { type: "string" }, bounds: boundsSchema,
     workArea: boundsSchema, center: pointSchema, bottomRight: pointSchema } } } } as const;
 const first = (input: ApiOperationInput, key: string) => { const value = input.query[key]; return Array.isArray(value) ? value[0] : value; };
-type Operation = { id: string; method: "GET" | "POST" | "PATCH" | "PUT"; tail: string; action: "bindingRead" | "bindingWrite" | "dialogue" | "transcript" | "catalog" | "cache" | "import" | "asset" | "primaryDisplay" | "motion" | "receipt" | "runtime"; description: string };
+type Operation = { id: string; method: "GET" | "POST" | "PATCH" | "PUT"; tail: string; action: "bindingRead" | "bindingWrite" | "dialogue" | "transcript" | "say" | "speechSettings" | "catalog" | "cache" | "import" | "asset" | "primaryDisplay" | "motion" | "receipt" | "runtime"; description: string };
 const operations: readonly Operation[] = [
   { id: "binding.read", method: "GET", tail: "", action: "bindingRead", description: "Read the normalized persona pet binding from original host settings." },
   { id: "binding.patch", method: "PATCH", tail: "", action: "bindingWrite", description: "Merge a persona pet binding through the original pack validation and shared settings owner." },
   { id: "binding.put", method: "PUT", tail: "", action: "bindingWrite", description: "Preserve native PUT merge behavior for the persona pet binding." },
   { id: "dialogue.read", method: "GET", tail: "/dialogue", action: "dialogue", description: "Read persona-scoped native pet dialogue; preserve missing/malformed dialogue defaults." },
+  { id: "say", method: "POST", tail: "/say", action: "say", description: "Display text on the selected persona's desktop pet, optionally through its normal local speech playback." },
+  { id: "speech-settings.read", method: "GET", tail: "/speech-settings", action: "speechSettings", description: "Read this pet's default for utterance playback." },
+  { id: "speech-settings.update", method: "PATCH", tail: "/speech-settings", action: "speechSettings", description: "Save this pet's default for utterance playback." },
   { id: "transcripts.append", method: "POST", tail: "/transcripts", action: "transcript", description: "Append original persona ASR or host-playback TTS transcript; TTS keeps matching voice, ASR retains its original source and identity." },
   { id: "packs.list", method: "GET", tail: "/packs", action: "catalog", description: "Read the native pack catalog. scope=runtime excludes shared source; all other values retain native source selection." },
   { id: "packs.import", method: "POST", tail: "/packs/import", action: "import", description: "Import original GIF/PNG/ZIP bytes, validate the native pack and promote it into the runtime cache." },
@@ -52,6 +58,7 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
   return operations.map(operation => {
     const pathTemplate = "/api/desktop-pet/roles/:roleId" + operation.tail.replace(/\{(\w+)\}/g, ":$1");
     const motion = ["motion", "receipt", "runtime"].includes(operation.action);
+    const say = operation.action === "say";
     const capture = (input: Pick<ApiOperationInput, "path">): DesktopPetOwnerScope => {
       if ((operation.action === "bindingRead" || operation.action === "bindingWrite") && !owner.context.settings) throw Object.assign(new Error("Desktop pet settings are unavailable."), { status: 503 });
       if (motion || operation.action === "primaryDisplay") {
@@ -73,6 +80,8 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
           case "bindingWrite": return await owner.bindingWrite(scope, input.body);
           case "dialogue": return await owner.dialogue(scope);
           case "transcript": return owner.transcript(scope, input.body);
+          case "say": return owner.say(scope, input.body, input.signal);
+          case "speechSettings": return owner.speechSettings(scope, operation.method === "GET" ? undefined : input.body);
           case "catalog": return await owner.catalog(scope, first(input, "scope") !== "runtime");
           case "asset": return await owner.asset(scope, input.path.packId!, input.path.assetPath!);
           case "primaryDisplay":
@@ -94,9 +103,11 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
       operationId: "manager.desktop-pet." + operation.id, ...(["motion", "receipt"].includes(operation.action) ? { aliases: ["desktop-pet:" + operation.method + ":" + pathTemplate] } : {}), contractVersion: "1.0.0", method: operation.method, pathTemplate, exposure: "public", transport: "http", description: operation.description,
       request: { path: { type: "object", required: params, additionalProperties: false, properties: Object.fromEntries(params.map(key => [key, { type: "string" }])) }, ...(operation.action === "asset" ? { pathTails: ["assetPath"] } : {}),
         query: { type: "object", additionalProperties: operation.action !== "primaryDisplay", properties: Object.fromEntries(queryFields.map(key => [key, { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] }])) }, headers: ignored,
-        body: operation.action === "import" ? { kind: "binary", mediaType: "application/octet-stream", allowAnyContentType: true, maxBytes: DESKTOP_PET_LIMITS.importBytes, rules: ["Original GIF, PNG or ZIP bytes; native expanded-size, archive-entry, traversal, immutable-id and persona-manifest checks remain authoritative. No multipart or base64 conversion."] }
+        body: say ? { kind: "json", maxBytes: DESKTOP_PET_LIMITS.jsonBytes, schema: sayInput }
+          : operation.action === "speechSettings" && operation.method === "PATCH" ? { kind: "json", maxBytes: 1024, schema: speechSettingsInput }
+          : operation.action === "import" ? { kind: "binary", mediaType: "application/octet-stream", allowAnyContentType: true, maxBytes: DESKTOP_PET_LIMITS.importBytes, rules: ["Original GIF, PNG or ZIP bytes; native expanded-size, archive-entry, traversal, immutable-id and persona-manifest checks remain authoritative. No multipart or base64 conversion."] }
           : ["bindingWrite", "transcript", "motion", "runtime"].includes(operation.action) ? json(motion ? DESKTOP_PET_LIMITS.motionBytes : DESKTOP_PET_LIMITS.jsonBytes, operation.action === "motion" ? DESKTOP_PET_MOTION_SCHEMA : operation.action === "runtime" ? runtimeInput : operation.action === "transcript" ? transcriptInput : bindingInput) : { kind: "none", allowIgnoredBody: true } },
-      responses: { "200": response200, ...(["import", "cache"].includes(operation.action) ? { "201": { mediaType: "application/json", schema: envelope } } : {}), ...(operation.action === "motion" ? { "202": { mediaType: "application/json", schema: envelope } } : {}), "400": { mediaType: "application/json", schema: failure }, "404": { mediaType: "application/json", schema: failure }, "405": { mediaType: "application/json", schema: failure }, "409": { mediaType: "application/json", schema: failure }, "503": { mediaType: "application/json", schema: failure } },
+      responses: { ...(!say ? { "200": response200 } : {}), ...(["import", "cache"].includes(operation.action) ? { "201": { mediaType: "application/json", schema: envelope } } : {}), ...(operation.action === "motion" || say ? { "202": { mediaType: "application/json", schema: envelope } } : {}), "400": { mediaType: "application/json", schema: failure }, "404": { mediaType: "application/json", schema: failure }, "405": { mediaType: "application/json", schema: failure }, "409": { mediaType: "application/json", schema: failure }, ...(say ? { "422": { mediaType: "application/json", schema: failure }, "502": { mediaType: "application/json", schema: failure } } : {}), "503": { mediaType: "application/json", schema: failure } },
       effects: { mode: operation.method === "GET" ? "native-read" : "native-desktop-pet-write", description: motion ? "The original settings-scoped in-memory ledger owns motion identity, renderer claims, position checks, events, capacity and expiry. Submission does not execute desktop movement in this Manager process." : "Original persona files, catalog worker, pack importer/cache and shared settings own state and mutation audits. Events notify the existing renderer; HTTP does not start a replacement runtime." },
       recovery: { strategy: motion ? "original-motion-receipt" : operation.method === "GET" ? "repeatable-native-read" : "inspect-original-state-no-replay", ...(motion ? { receiptPath: "/api/desktop-pet/roles/{roleId}/motion/{requestId}", idempotencyHeader: "Idempotency-Key" } : {}), description: motion ? "Submit with Idempotency-Key equal to requestId; the original normalized fingerprint detects reuse. Inspect its generation-scoped receipt before retrying; accepted/running are not success. Renderer claims and verified arrival remain required, and receipts expire under native rules." : "Inspect original persona files, settings and immutable pack IDs after uncertain writes. Registration retirement joins accepted operations; the owner separately joins actual catalog worker release after a response timeout. Finite assets remain raw bytes; no SSE subscription is created." },
       validators: [{ id: "native-desktop-pet-owner", description: "Keep existing persona/voice matching, shared settings normalization, pack ownership, realpath confinement, archive validation, resource limits and renderer token provenance. Query fields use their first value. Authenticated remote connections need no additional function or local-origin grant." }]
@@ -106,6 +117,13 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
       category: { id: "desktop-pet", title: "桌宠" },
       keywords: ["桌宠走路", "屏幕中心", "屏幕中间", "主屏幕中央", "屏幕边缘"],
       relatedOperations: ["manager.desktop-pet.display.primary.read", "manager.desktop-pet.motion.receipt"]
+    } } : say ? { discovery: {
+      title: "让桌宠说话或只显示气泡",
+      summary: "选择角色并提交 text，省略 tts 采用该桌宠的默认设置。tts=true 使用本机角色语音；tts=false 只显示气泡，适用于已由通话播放的台词。",
+      category: { id: "desktop-pet", title: "桌宠" },
+      keywords: ["桌宠说话", "夜雨试播", "桌宠气泡", "通话字幕"],
+      relatedOperations: ["manager.desktop-pet.speech-settings.read", "manager.speech.playback.status"],
+      examples: [{ title: "只显示当前通话的台词", input: { path: { roleId: "sample" }, body: { text: "听得到喵。", tts: false } } }]
     } } : {}), prepare: input => {
       try { const scope = capture(input); return parsed => run(parsed, scope); }
       catch (error) { const failed = owner.failure(error, Number((error as { status?: unknown }).status) || (operation.action === "asset" || operation.action === "catalog" ? 404 : 400)); return motion ? { ...failed, headers: { ...failed.headers, "cache-control": "no-store" } } : failed; }

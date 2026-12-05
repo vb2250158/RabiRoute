@@ -36,7 +36,7 @@
 .video-workspace .panel-toolbar > *,
 .video-workspace .node-parameter-toolbar > * { flex-shrink: 0; }
 .video-workspace .panel-toolbar .computer-model-field.compact,
-.video-workspace .node-parameter-toolbar > :is(.v-autocomplete, .agent-picker) {
+.video-workspace .node-parameter-toolbar > :is(.text-model-trigger, .agent-picker) {
   flex: 1 1 120px;
   min-width: 72px;
   max-width: 100%;
@@ -62,7 +62,6 @@
 .video-workspace :is(.workflow-action, .settings-trigger, .computer-model-field.compact, .media-picker):is(:hover, :focus-visible),
 .video-workspace .settings-trigger[aria-expanded="true"] { color: var(--rr-accent-text); background: var(--rr-accent-surface); }
 .video-workspace .node-parameter-toolbar > .node-run-controls { margin: 0 0 0 auto; }
-.video-workspace .node-parameter-toolbar > .v-autocomplete .v-field { padding-inline: 6px; }
 .video-workspace .workbench-inline .node-settings { margin: 8px 0 0; padding: 0; }
 .video-workspace .composer .v-btn.panel-send {
   width: 34px;

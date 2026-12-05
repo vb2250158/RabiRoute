@@ -29,7 +29,7 @@ export interface AssistantConversation {
   run(text: string, options?: Parameters<AssistantSession['run']>[1]): Promise<TurnResult>;
   guide(text: string): ReturnType<AssistantSession['guide']>;
   interject: AssistantSession['interject'];
-  observe(observation: TaskObservation): Promise<ObservationResult>;
+  observe(observation: TaskObservation, options?: Parameters<AssistantSession['observe']>[1]): Promise<ObservationResult>;
   /** Call after presentation. Failure retains the generated result for explicit acknowledgement retry. */
   acknowledge(id: string): Promise<{ acknowledged: true }>;
   setListening(value: boolean): void;

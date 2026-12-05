@@ -6,7 +6,7 @@
 
 内置 Manager 插件复用原角色资源、桌面设置、目录工作进程与动作回执，提供 `manager.desktop-pet@1`。不在 Manager 内启动替代桌宠运行时。
 
-`DesktopPetOwner` 与 `createDesktopPetOperations` 从同一可执行合同安装 12 个公共 HTTP 操作。以下路径均以 `/api/desktop-pet/roles/:roleId` 开头，操作 ID 均以 `manager.desktop-pet.` 开头：
+`DesktopPetOwner` 与 `createDesktopPetOperations` 注册以下 HTTP 操作。路径均以 `/api/desktop-pet/roles/:roleId` 开头，操作 ID 均以 `manager.desktop-pet.` 开头。
 
 | 后缀 | 方法与路径后缀 | 结果 |
 | --- | --- | --- |
@@ -14,6 +14,10 @@
 | `binding.patch` | PATCH 空后缀 | 合并绑定并保存 |
 | `binding.put` | PUT 空后缀 | 保留原合并语义 |
 | `dialogue.read` | GET `/dialogue` | 角色对话文本 |
+| `say` | POST `/say` | 在角色桌宠上显示台词，可选本机语音 |
+| `speech-settings.read` | GET `/speech-settings` | 读取该桌宠的默认播报设置 |
+| `speech-settings.update` | PATCH `/speech-settings` | 保存该桌宠的默认播报设置 |
+| `display.primary.read` | GET `/display/primary` | 桌宠所在 Windows 会话的主屏坐标 |
 | `transcripts.append` | POST `/transcripts` | 保存角色 ASR 原始来源/ID/时间，或匹配角色与 voice 的 TTS 播放文本 |
 | `packs.list` | GET `/packs` | 原目录；`scope=runtime` 只查运行缓存 |
 | `packs.import` | POST `/packs/import` | 导入 GIF、PNG 或 ZIP 原始字节并同步运行缓存 |
@@ -22,6 +26,8 @@
 | `motion.submit` | POST `/motion` | 接收移动请求并返回原动作回执 |
 | `motion.receipt` | GET `/motion/:requestId` | 查询本 Manager generation 的动作回执 |
 | `motion.runtime` | POST `/motion/runtime` | 原渲染端领取任务或凭 claim token 回报动作 |
+
+向 `POST /say` 提交 `{"text":"听得到喵。","tts":false}`，气泡沿用桌宠的对话气泡设置。省略 `tts` 时使用该桌宠保存的默认值，未设置时仅显示气泡。右键桌宠的「默认语音播报」，或使用 `PATCH /speech-settings` 保存 `{"tts":true}` 或 `{"tts":false}`。显式参数只覆盖当次调用。语音客户端播放自己的声音时应显式传 `tts:false`。传 `tts:true` 会用该角色的默认声线合成，进入本机播放队列，在播放开始时显示同样的气泡。HTTP 202 表示文字已发布或播放已排队，`playbackJobId` 可在语音播放状态中核对。无声模式只发送临时气泡事件。
 
 静态资源保持原相对路径、realpath 边界、缓存优先与共享源回退，只返回有限的 GIF/PNG 文件，不做 JSON/base64 封装，也没有新增 SSE 或 WebSocket。资源上限为 64 MiB；绑定和字幕 JSON 为 64 KiB，动作 JSON 为 8 KiB，原始导入为 128 MiB。原归档展开、条目数、脚本与路径规则仍由原导入器校验。
 

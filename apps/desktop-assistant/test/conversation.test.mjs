@@ -4,6 +4,70 @@ import { createStandaloneConversation } from '../src/conversation.mjs';
 import { createChatModel } from '@rabilink/desktop-voice-service/chat-model';
 import {initialAssistantSettings} from '@rabilink/desktop-voice-service/settings';
 
+test('companion context joins only its first fresh speech turn and stays out of model history', async () => {
+  const requests = [];
+  let valid = true, prepared = 0;
+  const native = createStandaloneConversation({
+    settings: () => ({ ...initialAssistantSettings(), llmModel: 'fixture' }),
+    credentials: { resolve: async () => undefined }, onError: error => { throw error; },
+    prepareCompanionContext: () => {
+      prepared++;
+      return () => valid ? { context: { window: { title: 'Transient companion window' } },
+        readImage: () => Buffer.from([255,216,255,217]) } : undefined;
+    },
+    createModel: options => createChatModel({ ...options, fetcher: async (_url, request) => {
+      requests.push(JSON.parse(request.body));
+      return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: '收到。' } }] }) + '\n\ndata: [DONE]\n\n');
+    } })
+  });
+  try {
+    await native.submit('刚才我们看到什么？', 'voice-linked', { source: 'speech' });
+    await native.drain();
+    await native.submit('刚才我们看到什么？', 'voice-linked', { source: 'speech' });
+    await native.submit('继续', 'text-unlinked');
+    await native.drain();
+    valid = false;
+    await native.submit('再聊聊', 'voice-stale', { source: 'speech' });
+    await native.drain();
+    assert.equal(prepared, 2);
+    assert.equal(requests.length, 3);
+    assert.equal(JSON.parse(requests[0].messages.at(-1).content[0].text).companionContext.window.title, 'Transient companion window');
+    assert.equal(requests[0].messages.at(-1).content[1].image_url.url,'data:image/jpeg;base64,/9j/2Q==');
+    assert.doesNotMatch(JSON.stringify(requests.slice(1)), /Transient companion window/);
+    assert.equal(native.messages().find(message => message.id === 'voice-linked').text, '刚才我们看到什么？');
+  } finally { native.close(); await native.drain(); }
+});
+
+test('a periodic companion observation uses the current conversation and presents a comment once',async()=>{
+  const requests=[],spoken=[];
+  const native=createStandaloneConversation({
+    settings:()=>({...initialAssistantSettings(),llmModel:'fixture'}),credentials:{resolve:async()=>undefined},
+    onError:error=>{throw error},createModel:options=>createChatModel({...options,fetcher:async(_url,request)=>{
+      requests.push(JSON.parse(request.body));
+      const text=requests.length===1?'先听你说。':'watch\n这一幕挺好笑。';
+      return new Response('data: '+JSON.stringify({choices:[{delta:{content:text}}]})+'\n\ndata: [DONE]\n\n');
+    }})
+  });
+  const abort=new AbortController();
+  try{
+    await native.submit('一起看','conversation-first');await native.drain();
+    native.observe({voice:{getState:()=>({phase:'running'}),beginResponse:()=>({append:text=>spoken.push(text),finish(){}}),
+      interruptSpeech(_reason,id){spoken.push(id)}}});
+    const review={id:'review-1',guidance:'Together',context:{scene:'window'},readImage:()=>Buffer.from([255,216,255,217])};
+    const result=await native.observeCompanion(review,()=>{});
+    assert.deepEqual(result,{activityKind:'watch',text:'这一幕挺好笑。'});
+    const prompt=JSON.parse(requests[1].messages.at(-1).content[0].text);
+    assert.equal(prompt.observation.kind,'companion-observation');
+    assert.ok(JSON.stringify(requests[1].messages).includes('一起看'));
+    native.presentCompanionComment(review.id,result.text,abort.signal,()=>{});
+    native.presentCompanionComment(review.id,result.text,abort.signal,()=>{});
+    assert.deepEqual(spoken,['这一幕挺好笑。']);
+    assert.equal(native.messages().filter(item=>item.id==='companion-review-1').length,1);
+    abort.abort();
+    assert.equal(spoken.at(-1),'companion-review-1');
+  }finally{native.close();await native.drain()}
+});
+
 test('tools run while speech remains pending, and details retain sanitized execution receipts',async()=>{
   let receiveTool,releaseTool;const entered=new Promise(resolve=>receiveTool=resolve),gate=new Promise(resolve=>releaseTool=resolve),spoken=[];let step=0,segmentFinished=0,prompts;
   const native=createStandaloneConversation({settings:()=>({...initialAssistantSettings(),persona:'persona fixture',llmModel:'fixture'}),credentials:{resolve:async()=>undefined},onError:error=>{throw error},

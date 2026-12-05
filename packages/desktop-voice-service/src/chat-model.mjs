@@ -1,5 +1,5 @@
 import { createWorkBuddyModel } from './workbuddy-cli.mjs';
-import {snapshotModelContext} from './model-context.mjs';
+import {readLiveModelImage,snapshotModelContext} from './model-context.mjs';
 import {compatibleUsage} from './model-usage.mjs';
 
 /** Host model port for the shared assistant loop; no browser-owned keys. */
@@ -17,7 +17,7 @@ export function createChatModel({ endpoint, model, initialPrompts = [], resolveC
   const lifetime = new AbortController();
   let history = snapshotModelContext(initialHistory), busy = false;
   return {
-    async promptStreaming(input, { retainHistory = true } = {}) {
+    async promptStreaming(input, { retainHistory = true, readCompanionImage, readToolImage } = {}) {
       if (busy) throw Error('ASSISTANT_MODEL_BUSY');
       busy = true;
       const requestSignal = AbortSignal.any([lifetime.signal, ...(signal ? [signal] : []), AbortSignal.timeout(timeoutMs)]);
@@ -26,7 +26,12 @@ export function createChatModel({ endpoint, model, initialPrompts = [], resolveC
         requestSignal.throwIfAborted();
         const key = await resolveCredential(address.href);
         if (address.hostname === 'api.openai.com' && key?.startsWith('ck_')) throw Error('MODEL_CREDENTIAL_PROVIDER_MISMATCH');
-        const messages = [...initialPrompts, ...history, ...input];
+        const frame = readLiveModelImage(readCompanionImage,readToolImage);
+        const liveInput = frame ? [...input.slice(0, -1), { ...input.at(-1), content: [
+          { type: 'text', text: input.at(-1).content },
+          { type: 'image_url', image_url: { url: 'data:' + frame.mimeType + ';base64,' + frame.data } }
+        ] }] : input;
+        const messages = [...initialPrompts, ...history, ...liveInput];
         const response = await fetcher(address.href, {
           method: 'POST', redirect: 'error', signal: requestSignal,
           headers: { 'content-type': 'application/json', ...(key ? { authorization: 'Bearer ' + key } : {}) },

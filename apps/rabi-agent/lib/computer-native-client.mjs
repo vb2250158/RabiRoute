@@ -75,7 +75,14 @@ export class NativeComputerClient extends EventEmitter {
               this.emit("diagnostic", { code: "COMPUTER_QT_UNAVAILABLE", message: error.message });
             });
           } else {
-            void this.qt.shown(message.result.renderRevision).then(() => entry.resolve(message.result), entry.reject);
+            void this.qt.shown(message.result.renderRevision).then(shown => {
+              if (entry.action.startsWith("annotation.") && shown.nativeVisible === false) {
+                entry.reject(Object.assign(new Error("The Qt annotation surface is not visible."), { code: "COMPUTER_ANNOTATION_UNAVAILABLE", uncertain: true }));
+              } else if (entry.canvas && (entry.action !== "annotation.track.start" || message.result.canvasBounds) &&
+                         !shown.canvasLayerIds?.includes(entry.layerId)) {
+                entry.reject(Object.assign(new Error("The Qt annotation canvas could not be rendered."), { code: "COMPUTER_CANVAS_UNAVAILABLE", uncertain: true }));
+              } else entry.resolve(message.result);
+            }, cause => entry.reject(Object.assign(new Error(cause.message, { cause }), { code: "COMPUTER_RESULT_UNCERTAIN", uncertain: true })));
           }
         }
         else entry.resolve(message.result);
@@ -100,6 +107,17 @@ export class NativeComputerClient extends EventEmitter {
           throw Object.assign(new Error("Qt screen annotation is unavailable; terminal, files and native input remain usable.", { cause }), { code: "COMPUTER_ANNOTATION_UNAVAILABLE" });
         }
       }
+    }
+    if (body.canvas && (!this.qtAvailable || this.qt?.capabilities?.annotationCanvasVersion !== 1 ||
+        action === "annotation.track.start" && (await this.readNativeCapabilities()).annotationAppearanceVersion !== 1)) {
+      throw Object.assign(new Error("This target needs the updated Qt desktop annotation resource to display a canvas."), { code: "COMPUTER_CANVAS_UNAVAILABLE", field: "canvas" });
+    }
+    const requiresAppearance = shape => Boolean(shape.animation || shape.style?.glow?.opacity || shape.style?.outline?.opacity ||
+      shape.style?.shadow?.opacity || shape.decorations?.length || action === "annotation.track.start" && shape.type && shape.type !== "rect");
+    if ((body.objects ?? body.targets ?? []).some(requiresAppearance) &&
+        ((await this.readNativeCapabilities()).annotationAppearanceVersion !== 1 ||
+         this.qtAvailable && this.qt?.capabilities?.annotationAppearanceVersion !== 1)) {
+      throw Object.assign(new Error("This target needs an updated desktop annotation resource for this shape, style or animation."), { code: "COMPUTER_ANNOTATION_UNAVAILABLE", field: "objects" });
     }
     if (computerRequestUsesImageView(action, body)) {
       const capabilities = await this.readNativeCapabilities();
@@ -172,7 +190,7 @@ export class NativeComputerClient extends EventEmitter {
         }
         reject(Object.assign(new Error(action === "input.execute" ? "Native computer result remains unconfirmed; cancellation was requested for the original input intent." : "Native computer result remains unconfirmed; query the original request before continuing."), { code: "COMPUTER_RESULT_UNCERTAIN", uncertain: true, requestId: body.requestId, cancellationRequested: action === "input.execute" }));
       }, timeoutMs);
-      this.pending.set(id, { action, renderer, resolve, reject, timer });
+      this.pending.set(id, { action, renderer, resolve, reject, timer, canvas: Boolean(body.canvas), layerId: body.layerId });
       if (waitingForScreen) options.signal?.addEventListener("abort", cancelScreenWait, { once: true });
       if (detached) options.signal?.addEventListener("abort", cancelDetached, { once: true });
       this.child.stdin.write(JSON.stringify({ ...body, id, action }) + "\n", error => {

@@ -19,6 +19,7 @@ export interface VisualCanvas {
  observation():{revision:number;visible:boolean;persistent:boolean;document?:VisualCanvasDocument|null};
 }
 export const visualCanvasSize:Readonly<{width:960;height:540}>;
+export const visualCanvasDocumentSchema:Readonly<Record<string,unknown>>;
 /** Thrown by validation. `path` uses dotted/indexed notation such as `nodes[0].series[0].values[2]`. */
 export interface VisualCanvasValidationError extends Error {code:'ASSISTANT_CANVAS_INVALID';path:string;reason:string}
 /** Returned by the `assistant_canvas` tool when a call is rejected; the surface is unchanged. */

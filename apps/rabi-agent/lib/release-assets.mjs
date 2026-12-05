@@ -7,31 +7,36 @@ const require = createRequire(import.meta.url);
 const dshOwner = "io.rabiroute.agent.dsh";
 const dshSource = `src/plugins/${dshOwner}/apps/rabi-agent/lib/dsh.mjs`;
 const dshArtifact = `lib/plugin-owners/${dshOwner}/dsh.mjs`;
+const canvasSource = "packages/assistant-runtime/src/visual-canvas.js";
+const canvasArtifact = "lib/shared/visual-canvas.mjs";
 const sourceImports = new Map([
-  ["rabi-agent.mjs", `../../${dshSource}`],
-  ["lib/instance-agents.mjs", `../../../${dshSource}`]
+  ["rabi-agent.mjs", { specifier: `../../${dshSource}`, sourcePath: dshSource, artifactPath: dshArtifact }],
+  ["lib/instance-agents.mjs", { specifier: `../../../${dshSource}`, sourcePath: dshSource, artifactPath: dshArtifact }],
+  ["lib/computer-visual-canvas.mjs", { specifier: `../../../${canvasSource}`, sourcePath: canvasSource, artifactPath: canvasArtifact }]
 ]);
 
 // Publisher-only projection. Materialized releases retain their original bytes
 // and never load the source parser or look outside their package.
 function projectSourceImports(root, relative, bytes, pluginSourceRoot) {
   if (!pluginSourceRoot) return { bytes, projected: false };
-  const specifier = sourceImports.get(relative);
-  if (!specifier) return { bytes, projected: false };
+  const projection = sourceImports.get(relative);
+  if (!projection) return { bytes, projected: false };
+  const { specifier, sourcePath, artifactPath } = projection;
   const text = bytes.toString("utf8");
   if (!text.includes(specifier)) return { bytes, projected: false };
   const ts = require("typescript");
   const source = ts.createSourceFile(relative, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
   const edits = [];
   for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)
+    if ((!ts.isImportDeclaration(statement) && !ts.isExportDeclaration(statement))
+      || !statement.moduleSpecifier || !ts.isStringLiteral(statement.moduleSpecifier)
       || statement.moduleSpecifier.text !== specifier) continue;
     const importer = fs.realpathSync.native(path.join(root, relative));
     const actualSource = fs.realpathSync.native(path.resolve(path.dirname(importer), specifier));
-    const selectedSource = fs.realpathSync.native(path.resolve(pluginSourceRoot, dshSource));
+    const selectedSource = fs.realpathSync.native(path.resolve(pluginSourceRoot, sourcePath));
     if (actualSource !== selectedSource)
       throw new Error("Plugin source root does not match the Agent source import: " + relative);
-    let target = path.posix.relative(path.posix.dirname(relative), dshArtifact);
+    let target = path.posix.relative(path.posix.dirname(relative), artifactPath);
     if (!target.startsWith(".")) target = "./" + target;
     edits.push({ start: statement.moduleSpecifier.getStart(source), end: statement.moduleSpecifier.end, text: JSON.stringify(target) });
   }
@@ -40,19 +45,23 @@ function projectSourceImports(root, relative, bytes, pluginSourceRoot) {
   return { bytes: edits.length ? Buffer.from(projected) : bytes, projected: edits.length > 0 };
 }
 
-function hasSourceProjection(root, pluginSourceRoot) {
-  if (!pluginSourceRoot) return false;
-  for (const relative of sourceImports.keys()) {
+function projectedArtifacts(root, pluginSourceRoot) {
+  const artifacts = new Map();
+  if (!pluginSourceRoot) return artifacts;
+  for (const [relative, { sourcePath, artifactPath }] of sourceImports) {
     const file = path.join(root, relative);
-    if (fs.existsSync(file) && projectSourceImports(root, relative, fs.readFileSync(file), pluginSourceRoot).projected) return true;
+    if (fs.existsSync(file) && projectSourceImports(root, relative, fs.readFileSync(file), pluginSourceRoot).projected)
+      artifacts.set(artifactPath, sourcePath);
   }
-  return false;
+  return artifacts;
 }
 
 export function readReleaseAsset(root, relative, { pluginSourceRoot } = {}) {
   relative = normalizeReleaseAssetPath(relative);
-  if (pluginSourceRoot && relative === dshArtifact && hasSourceProjection(root, pluginSourceRoot))
-    return fs.readFileSync(path.resolve(pluginSourceRoot, dshSource));
+  if (pluginSourceRoot && (relative === dshArtifact || relative === canvasArtifact)) {
+    const source = projectedArtifacts(root, pluginSourceRoot).get(relative);
+    if (source) return fs.readFileSync(path.resolve(pluginSourceRoot, source));
+  }
   const bytes = fs.readFileSync(path.join(root, ...relative.split("/")));
   return projectSourceImports(root, relative, bytes, pluginSourceRoot).bytes;
 }
@@ -130,10 +139,10 @@ export function collectReleaseAssetPaths(root, relative = "", options = {}) {
       || child.startsWith("dist/agent-hooks/") && /\.(json|md)$/.test(entry.name)) return [normalizeReleaseAssetPath(child)];
     return [];
   });
-  if (!relative && hasSourceProjection(root, options.pluginSourceRoot)) {
-    // Validate the canonical owner before publishing a manifest or any bytes.
-    readReleaseAsset(root, dshArtifact, options);
-    if (!assets.includes(dshArtifact)) assets.push(dshArtifact);
+  if (!relative) {
+    for (const artifact of projectedArtifacts(root, options.pluginSourceRoot).keys()) {
+      if (!assets.includes(artifact)) assets.push(artifact);
+    }
   }
   return assets;
 }

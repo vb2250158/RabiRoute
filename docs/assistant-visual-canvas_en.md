@@ -1,6 +1,16 @@
 English | [简体中文](assistant-visual-canvas.md)
 
-# Voice assistant canvas
+# Structured canvas
+
+## Computer screen canvas
+
+An agent can place an information card or chart through computer control. Get the target display or window's `source` with `screen.capture`. Send `annotation.show` with that `source`, a `layerId` and `requestId`, `objects: []`, and `canvas: {document, bounds}`. The `x,y,width,height` bounds use the source image's coordinates. For example, `{"x":960,"y":270,"width":480,"height":270}`. Choose the rectangle on the observed image. The same layer can also contain static marks in `objects`.
+
+Replace the document atomically using `annotation.update` and the current `expectedVersion`, or send `canvas: null` to hide the card. Read the layer through `annotation.status`, remove it with `annotation.clear`, or set `durationMs` when showing it. The target computer renders the canvas through screen annotation. It remains available while the voice assistant is disabled and requires a compatible desktop renderer.
+
+To move a card with a target, pass `canvas: {document, bounds, targetId}` to `annotation.track.start`. Specify the initial card bounds and target rectangle in the same source image and choose a `targetId` from `targets`. The card keeps its offset and size. It hides when the tracker has no position to draw and moves again when the target is located.
+
+## Voice assistant canvas
 
 The assistant uses `assistant_canvas` to maintain one updateable 16:9 surface. Users request it by voice rather than filling chart parameters. A scene can combine line, area, bar, scatter and pie charts with text, rectangles, ellipses, arrows and tables.
 

@@ -10,6 +10,7 @@ def activate(context: DesktopFeatureContext):
         context.manager_url,
         context.desktop_pet_menu,
         context.open_desktop_pet_persona,
+        companion_manager=context.companion_manager,
     )
     manager.setParent(context.application)
     # Qt keeps bound-method connections weak; retain the Python manager as well.

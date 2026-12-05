@@ -16,7 +16,7 @@ import {createWebSearchService} from '@rabilink/desktop-voice-service/web-search
 import { createResidentWake, parseWakeAliases } from '../../../packages/desktop-voice-service/src/resident-wake.mjs';
 
 /** Thin binding only: shared host owns lifecycle and the shared SDK owns conversation. */
-export async function openAssistantRuntime({ directory, settingsDirectory=directory, settingsStore, deviceFactory = openDesktopDevice, providerFactory = createSpeechProviders, hostOptions, recognitionSampleUrl, discoverTools, pet, settingsOverlay = value => value, capabilities = {}, onOpenSettings = () => {}, createModel = createChatModel, credentialDescription = value => value, onSubmitted, expressionPolicy, onCaptureActivity, onCaptureStopped, residentSpeech, dictionaryPolicy, onSearchUsage }) {
+export async function openAssistantRuntime({ directory, settingsDirectory=directory, settingsStore, deviceFactory = openDesktopDevice, providerFactory = createSpeechProviders, hostOptions, recognitionSampleUrl, discoverTools, pet, settingsOverlay = value => value, capabilities = {}, onOpenSettings = () => {}, createModel = createChatModel, credentialDescription = value => value, onSubmitted, onTurnSettled, prepareCompanionContext, expressionPolicy, onCaptureActivity, onCaptureStopped, residentSpeech, dictionaryPolicy, onSearchUsage }) {
   const saved = settingsStore ?? await openSettingsStore(settingsDirectory);
   const store = { ...saved, credentials: { ...saved.credentials } };
   let options={};
@@ -74,7 +74,7 @@ export async function openAssistantRuntime({ directory, settingsDirectory=direct
     return {llm:catalogCache};
   };
   const host = createResidentHost({ settings: store.read, saveSettings: store.save, previewSettings: store.preview, saveSettingsBatch: store.saveBatch, credentials: store.credentials, deviceFactory,pet,supportsDynamicExpression:true,listModels,dictionaryPolicy,
-    conversation: ({ onError }) => conversation = createStandaloneConversation({ settings: store.read, credentials: store.credentials, onError,store:conversationStore,webSearch,discoverTools,onSubmitted,expressionPolicy,createModel:optionsForModel=>createModel({...optionsForModel,workbuddyCli:options.workbuddyCli}),
+    conversation: ({ onError }) => conversation = createStandaloneConversation({ settings: store.read, credentials: store.credentials, onError,store:conversationStore,webSearch,discoverTools,onSubmitted,onTurnSettled,prepareCompanionContext,expressionPolicy,createModel:optionsForModel=>createModel({...optionsForModel,workbuddyCli:options.workbuddyCli}),
       onCompleted:config=>diagnostics?.recordModel(config) }),
     observeOutput: ({ conversation, ...observer }) => conversation.observe(observer),
     createProviders: providers,

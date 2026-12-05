@@ -394,6 +394,10 @@ test("Workbench discovery validates original HTTP project, canvas, media, run an
   assert.equal(preview.thumbnail.nodes[0].id, "review");
   assert.equal(Object.hasOwn(preview, "graph"), false);
   assert.equal((await read(prefix+"/editor")).value,null);assert.equal((await read(prefix+"/export")).id,canvasId);
+  const liveText = await f.request(prefix + "/text-previews");
+  assert.equal(liveText.status, 200);
+  assert.equal(liveText.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await liveText.json(), { texts: {} });
   assert.equal((await read(`/v2/projects/${id}/index/rebuild`,"POST")).count,1);
   const runId=randomUUID(),run=await read(prefix+"/runs","POST",{id:runId,revision:saved.revision},202);assert.equal(run.id,runId);
   await f.runs.flights.get(runId);

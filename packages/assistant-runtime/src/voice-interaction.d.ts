@@ -48,7 +48,7 @@ export interface VoiceInteraction<Round extends object, Result, Event, Job exten
   /** True means delivered to onInput, not persisted, executed or completed. */
   submitText(text: string): boolean;
   beginResponse(options?: { id?: string; speech?: SpeechPlaybackInput }): VoiceResponse;
-  interruptSpeech(reason?: string): boolean;
+  interruptSpeech(reason?: string, responseId?: string): boolean;
   /** Mute current and future audio while preserving response text. Re-enabling does not replay muted tokens or start ASR. */
   setOutputEnabled(enabled: boolean): void;
   pauseListening(options?: { graceful?: boolean }): void;

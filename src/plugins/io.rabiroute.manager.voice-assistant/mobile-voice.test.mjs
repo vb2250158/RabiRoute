@@ -178,10 +178,16 @@ test('mobile speech uses the original role conversation and leaves desktop audio
     assert.deepEqual((await owner.messages()).filter(row=>row.id===textId).map(row=>row.source),['text']);
     assert.deepEqual(played,[]);
     const desktopId=randomUUID();
+    await owner.command({action:'settings',patch:{petEnabled:true}});
     await owner.command({action:'text',text:'Desktop text',sessionId,requestId:desktopId});
     await finish(desktopId);
     await waitFor(()=>played.length>0);
     await waitFor(async()=> (await owner.state()).activity.pending===0);
+    const desktopSpeechEvents=petEvents.filter(event=>event.personaId==='A'&&event.speechStatus==='playing');
+    assert.ok(desktopSpeechEvents.length>0);
+    assert.ok(desktopSpeechEvents.every(event=>event.tts===false));
+    assert.equal(played.length,1);
+    await owner.command({action:'settings',patch:{petEnabled:false}});
     await assert.rejects(owner.command({action:'start-for-persona',personaId:'B'}),/ASSISTANT_OTHER_PERSONA_ACTIVE/);
     assert.equal((await owner.state()).hostSettings.personaId,'A');
     await owner.command({action:'stop'});

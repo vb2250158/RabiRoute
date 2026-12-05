@@ -179,10 +179,51 @@
             ],
             "description": "null 表示保留至清除"
           },
+          "style": {
+            "type": "object",
+            "title": "默认标注样式",
+            "additionalProperties": true,
+            "properties": {
+              "color": { "type": "string", "title": "标注主色", "default": "#3de0cf" },
+              "lineWidth": { "type": "number", "title": "标注线宽", "minimum": 0, "default": 2 },
+              "opacity": { "type": "number", "title": "标注透明度", "minimum": 0, "maximum": 1, "default": 1 },
+              "glow": {
+                "type": "object",
+                "title": "柔光",
+                "additionalProperties": true,
+                "properties": {
+                  "radius": { "type": "number", "title": "柔光半径", "minimum": 0, "maximum": 12, "default": 5 },
+                  "opacity": { "type": "number", "title": "柔光不透明度", "minimum": 0, "maximum": 0.5, "default": 0 }
+                }
+              },
+              "outline": {
+                "type": "object",
+                "title": "外描边",
+                "additionalProperties": true,
+                "properties": {
+                  "color": { "type": "string", "title": "外描边颜色", "default": "#000000" },
+                  "width": { "type": "number", "title": "外描边宽度", "minimum": 0, "maximum": 12, "default": 2 },
+                  "opacity": { "type": "number", "title": "外描边不透明度", "minimum": 0, "maximum": 1, "default": 0 }
+                }
+              },
+              "shadow": {
+                "type": "object",
+                "title": "阴影",
+                "additionalProperties": true,
+                "properties": {
+                  "color": { "type": "string", "title": "阴影颜色", "default": "#000000" },
+                  "offsetX": { "type": "number", "title": "阴影水平偏移", "minimum": -24, "maximum": 24, "default": 2 },
+                  "offsetY": { "type": "number", "title": "阴影垂直偏移", "minimum": -24, "maximum": 24, "default": 3 },
+                  "blur": { "type": "number", "title": "阴影模糊半径", "minimum": 0, "maximum": 12, "default": 3 },
+                  "opacity": { "type": "number", "title": "阴影不透明度", "minimum": 0, "maximum": 1, "default": 0 }
+                }
+              }
+            }
+          },
           "dynamicEnabled": {
             "type": "boolean",
             "title": "动态标注（持续跟踪目标）",
-            "default": false,
+            "default": true,
             "description": "持续处理会增加 CPU 占用；启用本身不创建跟踪任务"
           },
           "backend": {
@@ -555,13 +596,15 @@
     },
     "annotation.show": {
       "settingsPaths": [
-        "annotation.staticDurationMs"
+        "annotation.staticDurationMs",
+        "annotation.style"
       ],
       "receipt": true,
       "feature": "annotation",
       "capability": "annotation"
     },
     "annotation.update": {
+      "settingsPaths": ["annotation.style"],
       "feature": "annotation",
       "capability": "annotation"
     },
@@ -581,6 +624,7 @@
         "annotation.dynamicEnabled",
         "annotation.backend",
         "annotation.rateHz",
+        "annotation.style",
         "annotation.tracking",
         "performance"
       ],

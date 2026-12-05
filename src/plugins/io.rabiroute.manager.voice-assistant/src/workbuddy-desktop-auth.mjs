@@ -83,7 +83,8 @@ export function createWorkBuddyDesktopAuth({ dshHome, localAppData, programFiles
           typeof token === 'string' && token.trim() && token.length <= 16384 && !/[\r\n\0]/.test(token)) {
           const data=saved.auth;
           const normalizeTime=value=>Number.isFinite(value)&&value>0?(value<1e12?value*1000:value):0;
-          matches.push({id:uid,accessToken:token.trim(),expiresAt:normalizeTime(data.expiresAt),
+          const domain = new URL(data.domain.includes('://') ? data.domain : 'https://' + data.domain).hostname;
+          matches.push({id:uid,accessToken:token.trim(),domain,expiresAt:normalizeTime(data.expiresAt),
             updatedAt:normalizeTime(data.lastRefreshTime),refreshExpiresAt:normalizeTime(data.refreshExpiresAt),
             ...(typeof saved.account.enterpriseId==='string'?{enterpriseId:saved.account.enterpriseId}:{}),
             ...(typeof data.refreshToken==='string'&&data.refreshToken?{refreshToken:data.refreshToken}:{})});

@@ -1,6 +1,16 @@
 [English](assistant-visual-canvas_en.md) | 简体中文
 
-# 语音助手画布
+# 结构化画布
+
+## 电脑屏幕画布
+
+Agent 可通过电脑控制把说明卡或图表放到指定屏幕位置。先调用 `screen.capture` 取得目标显示器或窗口的 `source`，然后用 `annotation.show` 提供同一个 `source`、`layerId`、`requestId`、`objects: []` 和 `canvas: {document, bounds}`。`bounds` 使用来源图像的坐标，字段为 `x,y,width,height`，例如 `{"x":960,"y":270,"width":480,"height":270}`。按实际来源图像选择区域。也可以在同一图层的 `objects` 中放置静态标注。
+
+`annotation.update` 配合当前 `expectedVersion` 原子替换文档，也可传 `canvas: null` 收起卡片。用 `annotation.status` 回读原图层，用 `annotation.clear` 清除，或在创建时用 `durationMs` 设置自动关闭时间。画布由目标电脑的标注呈现器显示，从语音助手停用的状态也可调用。需要能够呈现画布的电脑端渲染器。
+
+需要卡片跟随目标时，在 `annotation.track.start` 传 `canvas: {document, bounds, targetId}`。用同一来源图填写目标框和卡片初始位置，`targetId` 填 `targets` 列表中的对应 ID。卡片保留相对目标的距离和大小。目标没有可绘制位置时暂时隐藏卡片，重新定位后继续跟随。
+
+## 语音助手画布
 
 助手通过 `assistant_canvas` 展示一张可更新的 16:9 画布。用户通过语音提出需求，不需要填写图表参数。画布支持组合折线、面积、柱状、散点、饼图、文本、矩形、椭圆、箭头和表格；同一画布可以包含多个图表。
 

@@ -32,13 +32,15 @@ test("registered chat rows use their model service ID and never retain another e
   const row = { id: "registered", kind: "llm", provider: "compatible", name: "团队模型", model: "team-model", configured: true };
   globalThis.fetch = async (url) => {
     assert.equal(url, "/api/model-services/api-models");
-    return Response.json({ code: 0, data: { services: [
-      row, { ...row, id: "unconfigured", configured: false }, { ...row, id: "voice", kind: "tts" },
-    ] } });
+    return Response.json({ code: 0, data: {
+      providers: { llm: [null, { id: "compatible", label: "兼容 API" }] },
+      services: [null, row, { ...row, id: "unconfigured", configured: false }, { ...row, id: "voice", kind: "tts" }],
+    } });
   };
   try {
     const rows = await readWorkbenchChatModels(new AbortController().signal);
     assert.deepEqual(rows.map(item => [item.provider, item.label, item.detail]), [[row.id, row.name, row.model]]);
+    assert.deepEqual(rows[0].modelProvider, { id: "compatible", label: "兼容 API" });
     const selected = { kind: "model-service", id: row.id } as const;
     const config = applyAgentSelection({ cli: { provider: "codex" }, agentBindingKey: "old" }, selected);
     assert.deepEqual(config, { apiModelId: row.id });

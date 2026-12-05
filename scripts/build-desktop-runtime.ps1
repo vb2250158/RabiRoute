@@ -1,7 +1,9 @@
 param(
     [string]$OutputRoot,
     [string]$Python = "py.exe",
-    [string]$PythonVersion = "3.10.11"
+    [string]$PythonVersion = "3.10.11",
+    [string]$CompanionFfmpegPath,
+    [string]$CompanionFfmpegSha256
 )
 
 $ErrorActionPreference = "Stop"
@@ -109,7 +111,7 @@ Get-ChildItem -LiteralPath $pysideRoot -Recurse -Force -File | Where-Object {
 } | Remove-Item -Force
 
 $qtSmoke = @'
-from PySide6 import QtCore, QtGui, QtNetwork, QtWidgets
+from PySide6 import QtCore, QtGui, QtNetwork, QtSvg, QtWidgets
 import PIL, uiautomation, pip
 from rabiroute_tray import desktop_diagnostics
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -128,6 +130,10 @@ try {
     }
 } finally {
     $env:QT_QPA_PLATFORM = $previousQpaPlatform
+}
+
+if ($CompanionFfmpegPath) {
+    & (Join-Path $scriptDir "build-companion-capture-runtime.ps1") -OutputRoot (Join-Path $OutputRoot "companion-capture") -FfmpegPath $CompanionFfmpegPath -FfmpegSha256 $CompanionFfmpegSha256 -PythonLauncher $Python
 }
 
 Write-Step "Built modular Qt host runtime: $OutputRoot"

@@ -83,6 +83,7 @@ class DesktopPetController(QObject):
         event_stream: DesktopPetEventStream | None = None,
         speech_event_stream: DesktopPetEventStream | None = None,
         default_slot: int = 0,
+        companion: DesktopPetCompanion | None = None,
     ) -> None:
         super().__init__()
         self.persona_id = persona_id
@@ -135,10 +136,12 @@ class DesktopPetController(QObject):
         self._events.role_panel_message.connect(self._role_panel_message)
         self._companion_session: dict = {}
         self._companion_failure_notice = CompanionFailureNotice()
-        self._companion = DesktopPetCompanion(manager_url, persona_id, self)
+        self._owns_companion = companion is None
+        self._companion = companion if companion is not None else DesktopPetCompanion(manager_url, persona_id, self)
         self._companion.changed.connect(self._companion_changed)
-        self._companion.failed.connect(lambda _message: self._show_companion_bubble(self._dialogue.line("fallbacks", "companionFailed")))
-        self._events.companion_changed.connect(self._companion_changed)
+        self._companion.failed.connect(self._companion_failed)
+        if self._owns_companion:
+            self._events.companion_changed.connect(self._companion_changed)
         self._events.companion_reaction.connect(self._companion_reaction)
         self._events.connection_changed.connect(self._event_connection_changed)
         if self._owns_events:
@@ -209,6 +212,8 @@ class DesktopPetController(QObject):
         self._speech.reconnect()
         self._load_dialogue()
         # Shared streams may already be connected before the roster creates this controller.
+        if self._companion.session:
+            self._companion_changed({"roleId": persona_id, "session": self._companion.session})
         self._companion.reconnect()
 
     @property
@@ -241,7 +246,6 @@ class DesktopPetController(QObject):
         self._reaction_timer.stop()
         self._transient_state = ""
         self._pending_click_animation = None
-        self._companion.pause()
         self._hidden_for_fullscreen = False
         self._idle_scheduler.set_active(False)
         self.window.cancel_travel()
@@ -259,6 +263,8 @@ class DesktopPetController(QObject):
         self._persist({"clickThrough": self._click_through})
 
     def close(self) -> None:
+        if self._closed:
+            return
         self._closed = True
         self._events.voice_assistant_presentation.disconnect(self._assistant_changed)
         self._events.role_panel_message.disconnect(self._role_panel_message)
@@ -268,7 +274,13 @@ class DesktopPetController(QObject):
         self._pending_panel_messages.clear()
         self._animation_retry_timer.stop()
         self._reaction_timer.stop()
-        self._companion.close()
+        self._companion.changed.disconnect(self._companion_changed)
+        self._companion.failed.disconnect(self._companion_failed)
+        self._events.companion_reaction.disconnect(self._companion_reaction)
+        self._events.connection_changed.disconnect(self._event_connection_changed)
+        if self._owns_companion:
+            self._events.companion_changed.disconnect(self._companion_changed)
+            self._companion.close()
         self._speech.close()
         if self._owns_speech_events:
             self._speech_events.stop()
@@ -282,7 +294,6 @@ class DesktopPetController(QObject):
             self._events.stop()
         else:
             self._events.work_ended.disconnect(self._work_ended)
-            self._events.connection_changed.disconnect(self._event_connection_changed)
         self._preload_queue.clear()
         self._animation_cache.clear()
         self.window.close()
@@ -726,6 +737,9 @@ class DesktopPetController(QObject):
     def _assistant_changed(self, payload: object) -> None:
         if self._closed:
             return
+        if isinstance(payload, dict) and payload.get("kind") == "desktop-pet-utterance":
+            self._show_utterance(payload)
+            return
         previous = self._assistant_presentation.input_preview
         job = self._assistant_presentation.accept(payload, self._speech_job)
         if job is not None:
@@ -734,11 +748,21 @@ class DesktopPetController(QObject):
         if preview is not previous and (self._binding_snapshot is None or self._binding_snapshot.conversation_bubbles_enabled):
             self.window.set_transcript_preview(preview if self.visible and time.monotonic() >= self._muted_until else None)
 
+    def _show_utterance(self, payload: dict) -> None:
+        if self._closed or payload.get("personaId") != self.persona_id:
+            return
+        if not self.visible or time.monotonic() < self._muted_until:
+            return
+        if self._binding_snapshot is not None and not self._binding_snapshot.conversation_bubbles_enabled:
+            return
+        self.window.show_speech_bubble(payload["text"], playing=None, key=f"utterance:{payload['id']}")
+
     def _speech_changed(self, payload: object) -> None:
         job = payload if isinstance(payload, dict) else {}
         was_playing = self._speech_job.get("status") == "playing"
         self._speech_job = job
-        self._companion.set_playback_active(job.get("status") == "playing")
+        if self._owns_companion:
+            self._companion.set_playback_active(job.get("status") == "playing")
         if not self.visible or time.monotonic() < self._muted_until:
             if not job or job.get("status") != "playing":
                 self.window.finish_speech_bubble()
@@ -1047,7 +1071,8 @@ class DesktopPetController(QObject):
             return
         self._companion_session = session if session.get("status") in ("active", "paused") else {}
         self._present_work_bubble()
-        self._companion.accept(session)
+        if self._owns_companion:
+            self._companion.accept(session)
         if self._binding_snapshot is not None:
             self._apply_binding(self._binding_snapshot, force=True)
         if previous and not self._companion_session:
@@ -1090,13 +1115,18 @@ class DesktopPetController(QObject):
         if self._binding_snapshot is None or self._binding_snapshot.companion_bubbles_enabled:
             self.window.show_bubble(text)
 
+    def _companion_failed(self, _message: str) -> None:
+        if self.visible:
+            self._show_companion_bubble(self._dialogue.line("fallbacks", "companionFailed"))
+
     def _show_system_bubble(self, notice: str) -> None:
         if self._binding_snapshot is None or self._binding_snapshot.system_bubbles_enabled:
             self.window.show_bubble(self._dialogue.line("fallbacks", notice))
 
     def _event_connection_changed(self, connected: bool) -> None:
         if connected:
-            self._companion.reconnect()
+            if self._owns_companion:
+                self._companion.reconnect()
             self._load_binding()
             self._load_dialogue()
             if self.visible and self._requested_state == "concerned":
@@ -1107,7 +1137,8 @@ class DesktopPetController(QObject):
         self.window.set_transcript_preview(None)
         self._refresh_work()
         self._companion_session = {}
-        self._companion.disconnect()
+        if self._owns_companion:
+            self._companion.disconnect()
         if self._binding_snapshot is not None:
             self._apply_binding(self._binding_snapshot, force=True)
         self._configure_idle_scheduler()
@@ -1284,6 +1315,7 @@ class DesktopPetController(QObject):
         bubble.setCheckable(True)
         bubble.setChecked(self._bubble_enabled)
         bubble.toggled.connect(self._set_bubble_enabled)
+        self._add_speech_default(menu)
         menu.addAction("气泡样式…", self._edit_bubble_style)
         self._add_scale_control(menu)
         action_menu = menu.addMenu("播放动作")
@@ -1345,6 +1377,33 @@ class DesktopPetController(QObject):
             self._persist({"bubbleStyle": dialog.style})
         dialog.deleteLater()
         self._arm_wander()
+
+    def _add_speech_default(self, menu: QMenu) -> None:
+        action = menu.addAction("默认语音播报")
+        action.setCheckable(True)
+        action.setEnabled(False)
+
+        def loaded(_task, result):
+            if self._context_menu is not menu:
+                return
+            if isinstance(result, bool):
+                action.setChecked(result)
+                action.setEnabled(True)
+
+        def save(checked: bool) -> None:
+            action.setEnabled(False)
+
+            def saved(_task, result):
+                if self._closed:
+                    return
+                if not isinstance(result, bool):
+                    self.window.show_bubble("默认语音播报未保存，请重新打开设置。")
+                loaded(_task, result)
+
+            start_qt_task(lambda: self._client.utterance_speech_default(checked), saved)
+
+        action.triggered.connect(save)
+        start_qt_task(self._client.utterance_speech_default, loaded)
 
     def _current_height_px(self) -> float:
         if self._display_height_px is not None:

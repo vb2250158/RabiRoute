@@ -56,6 +56,15 @@ const desktopPetClient = {
     return (await responseData<{ personaId: string; binding: DesktopPetBinding }>(response)).binding;
   },
 
+  async speechDefault(personaId: string, tts?: boolean): Promise<boolean> {
+    const response = await fetch(`/api/desktop-pet/roles/${encodeURIComponent(personaId)}/speech-settings`, tts === undefined ? undefined : {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tts })
+    });
+    return (await responseData<{ personaId: string; tts: boolean }>(response)).tts;
+  },
+
   async importFile(personaId: string, file: File, options: { packId: string; state: string; name: string }): Promise<DesktopPetPackSummary> {
     const query = new URLSearchParams({ fileName: file.name, ...options });
     const response = await fetch(`/api/desktop-pet/roles/${encodeURIComponent(personaId)}/packs/import?${query}`, {

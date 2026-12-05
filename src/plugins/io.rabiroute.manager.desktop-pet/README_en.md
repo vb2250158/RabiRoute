@@ -6,7 +6,7 @@ Right-click the desktop pet and turn on Companion mode to start or resume live v
 
 This built-in Manager plugin reuses original persona assets, desktop settings, catalog workers and motion receipts, and provides `manager.desktop-pet@1`. It does not start a replacement pet runtime inside Manager.
 
-`DesktopPetOwner` and `createDesktopPetOperations` install twelve public HTTP operations from executable contracts. Every path starts with `/api/desktop-pet/roles/:roleId`; every operation ID starts with `manager.desktop-pet.`:
+`DesktopPetOwner` and `createDesktopPetOperations` register these HTTP operations. Paths start with `/api/desktop-pet/roles/:roleId` and operation IDs start with `manager.desktop-pet.`.
 
 | ID suffix | Method and path suffix | Result |
 | --- | --- | --- |
@@ -14,6 +14,10 @@ This built-in Manager plugin reuses original persona assets, desktop settings, c
 | `binding.patch` | PATCH empty suffix | Merge and persist binding |
 | `binding.put` | PUT empty suffix | Preserve native merge semantics |
 | `dialogue.read` | GET `/dialogue` | Persona dialogue text |
+| `say` | POST `/say` | Display a line on the persona's pet, with optional local speech |
+| `speech-settings.read` | GET `/speech-settings` | Read the pet's speech default |
+| `speech-settings.update` | PATCH `/speech-settings` | Save the pet's speech default |
+| `display.primary.read` | GET `/display/primary` | Primary display coordinates in the pet's Windows session |
 | `transcripts.append` | POST `/transcripts` | Persist original persona ASR source/id/time, or TTS playback text with matching persona and voice |
 | `packs.list` | GET `/packs` | Native catalog; `scope=runtime` selects runtime cache only |
 | `packs.import` | POST `/packs/import` | Import original GIF, PNG or ZIP bytes and populate runtime cache |
@@ -22,6 +26,8 @@ This built-in Manager plugin reuses original persona assets, desktop settings, c
 | `motion.submit` | POST `/motion` | Accept a motion request and return its native receipt |
 | `motion.receipt` | GET `/motion/:requestId` | Read a receipt from this Manager generation |
 | `motion.runtime` | POST `/motion/runtime` | Claim native renderer work or acknowledge it using the original claim token |
+
+Send `{"text":"I can hear you.","tts":false}` to `POST /say`. Omit `tts` to use the pet's saved default. Unconfigured pets display a bubble only. The pet's context menu or `PATCH /speech-settings` with `{"tts":true}` or `{"tts":false}` saves the default. An explicit value applies to just that request. Voice clients that play their own audio should send `tts:false`. With `tts:true`, the persona's default voice uses the local playback queue and the same bubble appears when playback starts. HTTP 202 confirms that text was published or speech was queued. Check `playbackJobId` in the speech playback status. Silent calls publish a temporary bubble event.
 
 Assets retain relative paths, realpath containment, cache preference and shared-source fallback. Only finite GIF/PNG files are returned, without JSON/base64 wrapping or new SSE/WebSocket endpoints. The asset limit is 64 MiB; binding/transcript JSON is 64 KiB, motion JSON is 8 KiB and raw imports are 128 MiB. Original expanded-archive size, entry, script and path rules remain enforced by the native importer.
 

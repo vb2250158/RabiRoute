@@ -17,6 +17,7 @@ import {
 } from "@rabiroute/host-api/shared/desktopSettingsContract";
 import { sanitizeRoleId } from "@rabiroute/host-api/shared/routeIdentity";
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
+import { atomicWriteFileSync, withFileLockSync } from "@rabiroute/host-api/shared/filePersistence";
 import { normalizeDesktopPetModeAnimationSets, type DesktopPetModeAnimationSet } from "@rabiroute/host-api/shared/desktopPetModeAnimationSets";
 
 const PACK_ID_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/;
@@ -390,6 +391,8 @@ export type DesktopPetOwnerContext = {
   settings?: DesktopPetSettingsAccess;
   cacheRoot?: string;
   publishEvent?: DesktopPetEventPublisher;
+  publishUtterance?: (utterance: { personaId: string; id: string; text: string }) => void;
+  playPersonaSpeech?: (roleId: string, text: string, sessionId: string, signal?: AbortSignal) => Promise<string>;
   readPrimaryDisplay?: () => Promise<DesktopPetPrimaryDisplay>;
   /** Controlled owner seam; completion callback must acknowledge the actual worker/task release, even after timeout. */
   catalogQuery?: (roleId: string, roleDir: string, cacheRoot: string, options: DesktopPetPackCatalogOptions, timeoutMs: number, onReleased: () => void) => Promise<DesktopPetPackCatalog>;
@@ -441,6 +444,63 @@ export class DesktopPetOwner {
   }
   async dialogue(scope: DesktopPetOwnerScope): Promise<ApiOperationResult> {
     return { status: 200, body: { code: 0, data: { personaId: scope.roleId, dialogue: await readDesktopPetDialogue(scope.roleId, scope.roleDir) } } };
+  }
+  private speechSettingsPath(scope: DesktopPetOwnerScope): string {
+    return path.join(scope.roleDir, "desktop-pet", "speech-settings.json");
+  }
+  private defaultSpeech(scope: DesktopPetOwnerScope): boolean {
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.speechSettingsPath(scope), "utf8"));
+      if (typeof saved.tts !== "boolean") throw new Error("Desktop pet speech settings must contain a boolean tts.");
+      return saved.tts;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+      throw error;
+    }
+  }
+  speechSettings(scope: DesktopPetOwnerScope, value?: unknown): ApiOperationResult {
+    if (value === undefined) {
+      return { status: 200, body: { code: 0, data: { personaId: scope.roleId, tts: this.defaultSpeech(scope) } } };
+    }
+    const { tts } = objectValue(value);
+    if (typeof tts !== "boolean") return { status: 400, body: { code: -1, message: "Supply a boolean tts." } };
+    const file = this.speechSettingsPath(scope);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    withFileLockSync(`${file}.lock`, () => atomicWriteFileSync(file, JSON.stringify({ tts }) + "\n"));
+    recordDataMutationAudit({
+      group: "config.desktop", event: "desktop_pet_speech_settings_updated", owner: "desktop-pet", action: "write",
+      target: { type: "persona", id: scope.roleId },
+      dataSource: { kind: "file", id: "desktop-pet/speech-settings.json" }, outcome: "committed"
+    });
+    return { status: 200, body: { code: 0, data: { personaId: scope.roleId, tts } } };
+  }
+  async say(scope: DesktopPetOwnerScope, value: unknown, signal?: AbortSignal): Promise<ApiOperationResult> {
+    const { roleId } = scope;
+    const body = objectValue(value);
+    const text = typeof body.text === "string" ? body.text.trim() : "";
+    if (!text || text.length > 4000 || (body.tts !== undefined && typeof body.tts !== "boolean")) {
+      return { status: 400, body: { code: -1, message: "Supply 1–4000 characters of text and an optional boolean tts." } };
+    }
+    const binding = this.context.settings && readBinding(this.context.settings, roleId);
+    if (!binding?.enabled || !binding.packId) {
+      return { status: 409, body: { code: -1, message: "Desktop pet is not enabled for this role." } };
+    }
+    const id = randomUUID();
+    if (body.tts ?? this.defaultSpeech(scope)) {
+      if (!this.context.playPersonaSpeech) return { status: 503, body: { code: -1, message: "Local persona speech is unavailable." } };
+      try {
+        const playbackJobId = await this.context.playPersonaSpeech(roleId, text, id, signal);
+        return { status: 202, body: { code: 0, data: { personaId: roleId, id, status: "queued", playbackJobId } } };
+      } catch (error) {
+        return this.failure(error, Number((error as { status?: unknown })?.status) || 502);
+      }
+    }
+    if (!this.context.publishUtterance) return { status: 503, body: { code: -1, message: "Local desktop pet presentation is unavailable." } };
+    if (!binding.bubbleEnabled || !binding.conversationBubblesEnabled) {
+      return { status: 409, body: { code: -1, message: "Conversation bubbles are disabled for this desktop pet." } };
+    }
+    this.context.publishUtterance({ personaId: roleId, id, text });
+    return { status: 202, body: { code: 0, data: { personaId: roleId, id, status: "published" } } };
   }
   transcript(scope: DesktopPetOwnerScope, value: unknown): ApiOperationResult {
     const body = objectValue(value);

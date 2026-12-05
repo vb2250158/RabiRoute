@@ -101,6 +101,7 @@ test("Windows release explicitly includes required discovery and Agent transport
       "packages/rabi-knowledge-contract/tools.mjs",
       "packages/rabi-knowledge-contract/receipt.mjs",
       "packages/rabi-api-contract/request.mjs",
+      "packages/assistant-runtime/src/visual-canvas.js",
       "packages/rabilink-agent-contract/profile.mjs",
       "packages/rabilink-agent-contract/state.mjs",
       "packages/rabilink-agent-contract/persona.mjs",
@@ -152,6 +153,7 @@ test("tracked release manifests accept only the stable shared runtime contracts"
     "packages/rabi-knowledge-contract/tools.mjs",
     "packages/rabi-knowledge-contract/receipt.mjs",
     "packages/rabi-api-contract/request.mjs",
+    "packages/assistant-runtime/src/visual-canvas.js",
     "packages/rabilink-agent-contract/profile.mjs",
     "packages/rabilink-agent-contract/state.mjs",
     "packages/rabilink-agent-contract/persona.mjs",
@@ -178,7 +180,7 @@ test("tracked release manifests accept only the stable shared runtime contracts"
     const accepted = known.map(entry);
     const result = run(accepted);
     assert.equal(result.status, 0, result.stderr || result.stdout);
-    for (const denied of ["packages/unknown-owner/schema.mjs", "packages/rabi-knowledge-contract/private.mjs", "packages/rabi-api-contract/private.mjs", "packages/rabilink-agent-contract/private.mjs", "apps/rabi-mcp/private.json"]) {
+    for (const denied of ["packages/unknown-owner/schema.mjs", "packages/rabi-knowledge-contract/private.mjs", "packages/rabi-api-contract/private.mjs", "packages/assistant-runtime/src/private.js", "packages/rabilink-agent-contract/private.mjs", "apps/rabi-mcp/private.json"]) {
       const rejected = run([entry(denied)]);
       assert.notEqual(rejected.status, 0, denied);
       assert.match(rejected.stderr + rejected.stdout, /Unsafe or duplicate tracked path/);

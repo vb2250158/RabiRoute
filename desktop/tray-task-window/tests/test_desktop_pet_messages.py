@@ -35,7 +35,7 @@ class PetMessagesTest(unittest.TestCase):
         self.events.role_panel_message.emit(dict(roleId="two", messageId="a", text="Other"))
         self.assertFalse(self.pet.window._bubble.isVisible())
         self.send()
-        self.assertEqual(self.pet.window._bubble._text.text(), "Delivered\nmessage")
+        self.assertEqual(self.pet.window._bubble._text.toPlainText(), "Delivered\nmessage")
         self.send()
         self.assertEqual(len(self.pet._pending_panel_messages), 0)
         self.pet.close()
@@ -66,7 +66,7 @@ class PetMessagesTest(unittest.TestCase):
             deadline = time.monotonic() + 3
             while not self.pet.window._bubble.isVisible() and time.monotonic() < deadline:
                 QTest.qWait(20)
-            self.assertEqual(self.pet.window._bubble._text.text(), "Live delivery")
+            self.assertEqual(self.pet.window._bubble._text.toPlainText(), "Live delivery")
         finally:
             stream.stop()
             server.shutdown()
@@ -91,7 +91,7 @@ class PetMessagesTest(unittest.TestCase):
         self.events.role_panel_message.emit(dict(roleId="one", messageId="b", text="Second"))
         self.assertFalse(self.pet.window._bubble.isVisible())
         self.pet._speech_changed(dict(status="done", text="Finished speech"))
-        self.assertEqual(self.pet.window._bubble._text.text(), "Delivered\nmessage")
+        self.assertEqual(self.pet.window._bubble._text.toPlainText(), "Delivered\nmessage")
         self.pet._panel_message_timer.stop()
         self.pet._show_next_panel_message()
-        self.assertEqual(self.pet.window._bubble._text.text(), "Second")
+        self.assertEqual(self.pet.window._bubble._text.toPlainText(), "Second")

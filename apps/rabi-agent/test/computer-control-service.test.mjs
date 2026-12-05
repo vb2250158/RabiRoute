@@ -217,12 +217,11 @@ test("static annotations do not enter input control; clear invalidates stale upd
   await f.owner.stop();
 });
 
-test("tracking is explicitly enabled, belongs to its task, and all-layer clear stops its worker", async () => {
+test("tracking starts on request, belongs to its task, and all-layer clear stops its worker", async () => {
   const f = fixture();
   const start = request("annotation.track.start", { layerId: "tracking-layer", source: { frameId: "fixture-frame" }, targets: [{ id: "moving", bounds: { x: 1, y: 1, width: 20, height: 20 } }] });
-  await assert.rejects(f.owner.execute(start, f.context), /Dynamic annotation is disabled/);
-  f.settings.annotation.dynamicEnabled = true;
-  const tracked = await f.owner.execute({ ...start, requestId: randomUUID() }, { ...f.context, taskId: "task-A" });
+  assert.equal(f.native.calls.some(call => call.action === "annotation.track.start"), false);
+  const tracked = await f.owner.execute(start, { ...f.context, taskId: "task-A" });
   const layers = await f.owner.execute({ action: "annotation.status" }, f.context);
   assert.equal(layers.layers[0].trackingId, tracked.trackingId);
   await f.owner.endTask("task-B"); assert.equal(f.native.calls.some(call => call.action === "annotation.track.stop"), false);
@@ -230,6 +229,46 @@ test("tracking is explicitly enabled, belongs to its task, and all-layer clear s
   assert.equal(f.native.calls.filter(call => call.action === "annotation.track.stop").length, 1);
   assert.equal((await f.owner.execute({ action: "annotation.status" }, f.context)).layers.length, 0);
   await f.owner.stop();
+});
+
+test("fixed and tracked shapes merge saved defaults with per-field overrides from each source", async t => {
+  const f = fixture();
+  t.after(() => f.owner.stop());
+  f.settings.annotation.style = {
+    color: "#ffe23a", lineWidth: 4, opacity: 1,
+    glow: { radius: 5, opacity: 0.25 }, outline: { color: "#000000", width: 2, opacity: 0.75 }
+  };
+  const preference = structuredClone(f.settings.annotation.style);
+  const source = { instanceId: "fixture-computer", kind: "desktop", coordinateSpace: "desktop" };
+  const bounds = { x: 50, y: 30, width: 36, height: 24 };
+  const circle = { id: "circle", type: "ellipse", bounds, animation: { type: "draw", durationMs: 400 } };
+  const fixed = await f.owner.execute(request("annotation.show", { layerId: "first-source", source, objects: [circle], durationMs: null }), f.context);
+  assert.equal(fixed.objects[0].style.color, "#ffe23a");
+  assert.equal(fixed.objects[0].style.lineWidth, 4);
+  const arrow = { id: "arrow", type: "arrow", points: [{ x: 35, y: 78 }, { x: 50, y: 54 }], style: { color: "#408afa" },
+    animation: { type: "draw", durationMs: 180, delayMs: 400, holdMs: 150, fadeOutMs: 320 } };
+  const tracked = await f.owner.execute(request("annotation.track.start", {
+    layerId: "second-source", source, taskId: "second-task",
+    targets: [{ ...circle, style: { color: "#fa7268", glow: { opacity: 0 } }, decorations: [arrow] }]
+  }), { ...f.context, sourceId: "trusted-connection-B", taskId: "second-task" });
+  const target = tracked.targets[0];
+  assert.equal(target.style.color, "#fa7268");
+  assert.deepEqual(target.style.glow, { radius: 5, opacity: 0 });
+  assert.deepEqual(target.style.outline, preference.outline);
+  assert.equal(target.decorations[0].style.color, "#408afa");
+  assert.deepEqual(target.decorations[0].animation, arrow.animation);
+  assert.equal((await f.owner.execute({ action: "annotation.status", layerId: fixed.layerId }, f.context)).objects[0].style.color, "#ffe23a");
+  assert.deepEqual(f.settings.annotation.style, preference);
+});
+
+test("native annotation unavailability is not reported as visible", async t => {
+  const f = fixture();
+  t.after(() => f.owner.stop());
+  const requestNative = f.native.request.bind(f.native);
+  f.native.request = (action, body) => action === "annotation.show" ? { state: "unavailable" } : requestNative(action, body);
+  await assert.rejects(f.owner.execute(request("annotation.show", { layerId: "unavailable", source: {}, objects: [] }), f.context),
+    { code: "COMPUTER_ANNOTATION_UNAVAILABLE" });
+  assert.equal((await f.owner.execute({ action: "annotation.status", layerId: "unavailable" }, f.context)).state, "absent");
 });
 
 test("captureAfter records unavailable observation separately from successful input", async () => {

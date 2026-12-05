@@ -54,6 +54,18 @@ A media-conversion failure retains the original business outcome and the corresp
 
 To confirm a known screen state, first capture a stable example on the same device and scope. Pass its original `source` and `condition: "matches-reference"` to `screen.wait`. For readback after a batch, put the expected `source`, condition and `waitMs` inside `captureAfter`. Use the current screen as the input coordinate source. `matched` returns the matching image. `not-matched` means the condition was unconfirmed at the deadline. Exact comparison suits stable visuals. Choose a small Windows region where possible. Android phones and independent displays compare their screen scope. For animation or dynamic text, inspect the returned scene separately.
 
+## Screen annotation and tracking
+
+Use `annotation.show` for a fixed position and `annotation.track.start` for tracking. Start tracking with the complete `source` from a fresh capture and the target `bounds`. Both modes accept rectangles, ellipses, arrows, paths, text and highlights. A tracking target with no `type` draws a rectangle. To move an arrow with the same circle, put it in the target's `decorations` and use endpoints in the seed image. Give each shape and target a unique ID within its layer.
+
+Save defaults in the computer's `annotation.style`. Each shape's `style` can override individual fields such as `color`, `lineWidth`, `opacity`, `glow`, `outline` and `shadow`. Set an effect's opacity to zero to turn it off. Different agents can use their own colors and layers.
+
+Draw a circle with `animation: { "type": "draw", "durationMs": 600 }`. An optional arrow with `{ "type": "draw", "delayMs": 600, "durationMs": 250, "holdMs": 350, "fadeOutMs": 300 }` starts after the circle finishes and fades independently. Tracking preserves each shape's animation timing as it moves. Read `annotation.status` for the layer and `annotation.track.status` for the moving target and its stop reason.
+
+For a small target inside a fullscreen app, capture the region that covers its expected movement and start tracking from that capture. On pause, read `reason`, `effective.reason` and `metrics` for expiry, source changes or budget limits. Standard captures exclude the overlay so tracking cannot match its own marks. Verify screen visibility on the display.
+
+Use `canvas.document` and `canvas.bounds` for an information card on the same layer. Add `canvas.targetId` to move the card with a tracked target. The [desktop canvas guide](assistant-visual-canvas_en.md) covers documents, updates, closure and status.
+
 ## Submit a complete input batch
 
 Keyboard and mouse control, background input, gamepad input, and window activation require an Agent type and session ID. Use `--agent-type <type> --id <sessionId>` with the CLI. In HTTP, send `x-rabiroute-agent-type` and `x-rabiroute-session-id`, or send `agentType` and `id` together in the JSON body. A missing field returns `COMPUTER_AGENT_IDENTITY_REQUIRED`. When both fields are present, the operation can proceed even if the Agent name cannot be resolved.

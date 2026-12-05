@@ -9,6 +9,7 @@ from rabiroute_tray.desktop_pet_controller import DesktopPetController
 from rabiroute_tray.desktop_pet_events import DesktopPetEventStream
 from rabiroute_tray.desktop_pet_client import DesktopPetBinding, DesktopPetPack, DesktopPetState
 from rabiroute_tray.desktop_pet_companion import DesktopPetCompanion
+from rabiroute_tray.desktop_companion_manager import DesktopCompanionManager
 from urllib.error import URLError, HTTPError
 
 class CompanionMenuTest(unittest.TestCase):
@@ -44,6 +45,42 @@ class CompanionMenuTest(unittest.TestCase):
         finally:
             controller._context_menu.close()
             controller.close()
+
+    def test_tray_captures_without_an_avatar_and_hiding_it_leaves_the_producer_running(self):
+        with patch.object(DesktopPetEventStream, "start"):
+            owner = DesktopCompanionManager("http://127.0.0.1:1", self.app)
+        controller = None
+        try:
+            active = {"id": "activity", "revision": 1, "version": 1, "status": "active", "observationOwner": "desktop"}
+            with patch.object(DesktopPetCompanion, "reconnect"):
+                owner.events.companion_changed.emit({"roleId": "one", "session": active})
+                capture = owner.for_role("one")
+                self.assertTrue(capture._enabled())
+                self.assertTrue(capture._timer.isActive())
+                owner.events.voice_assistant_playback.emit({"roleId": "one", "playing": True})
+                self.assertTrue(capture._recorder.suppressed)
+                owner.speech_events.playback_changed.emit({})
+                self.assertTrue(capture._recorder.suppressed)
+                owner.events.voice_assistant_playback.emit({"roleId": "one", "playing": False})
+                self.assertFalse(capture._recorder.suppressed)
+                controller = DesktopPetController("http://127.0.0.1:1", "one", lambda _: None,
+                    initial_binding=DesktopPetBinding(), event_stream=owner.events,
+                    speech_event_stream=owner.speech_events, companion=capture)
+                self.assertEqual(controller._companion_session["id"], "activity")
+                self.assertIs(controller._companion, capture)
+                with patch.object(controller, "_persist"):
+                    controller.hide()
+                controller.close()
+                self.assertTrue(capture._enabled())
+                self.assertTrue(capture._timer.isActive())
+                owner.events.companion_changed.emit({"roleId": "one", "session": {
+                    **active, "revision": 2, "version": 2, "status": "ended"
+                }})
+                self.assertFalse(capture._timer.isActive())
+        finally:
+            if controller is not None:
+                controller.close()
+            owner.close()
 
     def test_pet_menu_starts_companion_without_starting_the_voice_assistant(self):
         with patch.object(DesktopPetCompanion, "reconnect"):

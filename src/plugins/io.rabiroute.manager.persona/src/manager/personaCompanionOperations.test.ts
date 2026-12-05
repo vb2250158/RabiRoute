@@ -33,8 +33,8 @@ async function fixture(t:test.TestContext){
   const call=(suffix='',method='GET',body?:unknown,headers:Record<string,string>={})=>new Promise<{status:number;body:any;bytes:Buffer;contentType:string}>((resolve,reject)=>{const request=http.request(base+'/api/roles/Example/companion'+suffix,{method,headers:{authorization:'Bearer '+credential.token,'content-type':'application/json',...headers}},response=>{const chunks:Buffer[]=[];response.on('data',chunk=>chunks.push(Buffer.from(chunk)));response.on('error',reject);response.on('end',()=>{const bytes=Buffer.concat(chunks),contentType=String(response.headers['content-type']);resolve({status:response.statusCode!,body:contentType.startsWith('application/json')?JSON.parse(bytes.toString()):undefined,bytes,contentType});});});request.on('error',reject);request.end(body===undefined?undefined:JSON.stringify(body));});
   return {context,root,identity,connection,behavior,service,ports,continuation,definitions,call,delivered,spoken,records};
 }
-test('all nine companion operations succeed for an empty authenticated node through original native activity and frame owner',async t=>{
-  const f=await fixture(t);assert.equal(f.definitions.length,9);
+test('role companion operations succeed for an empty authenticated node through original native activity and frame owner',async t=>{
+  const f=await fixture(t);assert.equal(f.definitions.filter(operation=>operation.contract.exposure==='public').length,12);
   assert.equal((await f.call()).body.data.session,null);assert.equal((await f.call('/last')).body.data.id,'original-summary');
   const accepted=await f.call('/start','POST',start);assert.equal(accepted.status,200,JSON.stringify(accepted.body));const session=accepted.body.data.session;assert.equal(session.gatewayId,'original-route');
   const replay=await f.call('/start','POST',start);assert.equal(replay.body.data.session.id,session.id);assert.equal((await f.continuation.read('Example'))?.gatewayId,'original-route');
@@ -49,6 +49,75 @@ test('all nine companion operations succeed for an empty authenticated node thro
   const input={sessionId:session.id,revision:session.revision,reviewId,text:'Original reply' ,activityKind:'watch'};
   const reply=await f.call('/reply','POST',input);assert.equal(reply.status,200);assert.equal(reply.body.data.session.notes.length,1);assert.equal((await f.call('/reply','POST',input)).body.data.session.notes.length,1);
   const stopped=await f.call('/command','POST',{sessionId:session.id,revision:session.revision,action:'stop'});assert.equal(stopped.status,200);assert.equal(await f.continuation.read('Example'),null);assert.equal((await f.call('/frame?reviewId='+reviewId)).status,404);
+});
+test('companion recording review is scoped to the activity and forwards the exact read-only time range',async t=>{
+  const f=await fixture(t);
+  const reads:unknown[]=[];
+  f.ports.recording={
+    reconcile:()=>{},status:()=>undefined,close:async()=>{},
+    review:async(roleId,sessionId,startSeconds,endSeconds)=>{
+      reads.push({roleId,sessionId,startSeconds,endSeconds});
+      return {activityId:sessionId,requested:{start_s:startSeconds,end_s:endSeconds},spans:[]};
+    },
+    media:async(roleId,sessionId,offset,sequence,startSeconds,endSeconds,kind)=>{
+      reads.push({roleId,sessionId,offset,sequence,startSeconds,endSeconds,kind});
+      return kind==='storyboard'?jpeg:undefined;
+    },
+  };
+  const {id}=(await f.call('/start','POST',start)).body.data.session;
+  const review='/recording/review?sessionId='+id;
+  assert.equal((await f.call(review+'&startSeconds=6&endSeconds=3')).status,400);
+  assert.equal((await f.call('/recording/review?sessionId=other&startSeconds=3&endSeconds=6')).status,409);
+  const result=await f.call(review+'&startSeconds=3&endSeconds=6');
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  assert.deepEqual(result.body.data.requested,{start_s:3,end_s:6});
+  assert.deepEqual(reads,[{roleId:'Example',sessionId:id,startSeconds:3,endSeconds:6}]);
+  const fragment=`/recording/part?sessionId=${id}&offsetSeconds=1.5&sequence=2&startSeconds=3&endSeconds=6`;
+  assert.equal((await f.call(fragment+'&kind=../raw')).status,400);
+  const image=await f.call(fragment+'&kind=storyboard');
+  assert.equal(image.status,200);
+  assert.equal(image.contentType,'image/jpeg');
+  assert.deepEqual(image.bytes,jpeg);
+  assert.deepEqual(reads.at(-1),{roleId:'Example',sessionId:id,offset:1.5,sequence:2,startSeconds:3,endSeconds:6,kind:'storyboard'});
+  assert.equal((await f.call(fragment.replace(id,'another-session')+'&kind=storyboard')).status,409);
+});
+test('voice link uses the published assistant capability and preserves the same activity across switches',async t=>{
+  const f=await fixture(t);
+  assert.equal((await f.call()).body.data.voiceLinkAvailable,false);
+  assert.equal((await f.call('/start','POST',{...start,voiceLinked:true})).status,409);
+  const started=await f.call('/start','POST',start), initial=started.body.data.session;
+  let enabled=true;
+  f.context.voiceLinkAvailable=()=>enabled;
+  const linkedRoles:string[]=[];
+  f.ports.startVoiceAssistant=async (roleId,guard)=>{guard();linkedRoles.push(roleId);};
+  const change=(session:any,voiceLinked:boolean)=>f.call('/command','POST',{
+    sessionId:session.id,revision:session.revision,action:'set-voice-link',voiceLinked
+  });
+  const linked=(await change(initial,true)).body.data.session;
+  assert.equal(linked.id,initial.id);
+  assert.equal(linked.voiceLinked,true);
+  assert.deepEqual(linkedRoles,['Example']);
+  assert.equal((await f.continuation.read('Example'))?.voiceLinked,true);
+  assert.deepEqual(await f.continuation.roles(),['Example']);
+  enabled=false;
+  const unlinked=(await change(linked,false)).body.data.session;
+  assert.equal(unlinked.id,initial.id);
+  assert.equal(unlinked.voiceLinked,false);
+  assert.equal((await change(unlinked,true)).status,409);
+  assert.deepEqual(linkedRoles,['Example']);
+});
+
+test('selecting delivery mode while idle persists the wake choice without starting capture',async t=>{
+  const f=await fixture(t);
+  f.context.voiceLinkAvailable=()=>true;
+  const choice=await f.call('/delivery','POST',{mode:'voice',presetId:'adaptive'});
+  assert.equal(choice.status,200);
+  assert.equal(choice.body.data.session,null);
+  assert.equal((await f.call()).body.data.deliveryMode,'voice');
+  assert.deepEqual(await f.continuation.wakeTarget('Example'),{gatewayId:'original-route',presetId:'adaptive'});
+  assert.deepEqual(await f.continuation.roles(),[]);
+  assert.equal((await f.call('/delivery','POST',{mode:'system'})).status,200);
+  assert.equal(await f.continuation.wakeTarget('Example'),null);
 });
 test('companion native revisions, input bounds, content type and request fingerprint remain authoritative',async t=>{
   const f=await fixture(t);const accepted=await f.call('/start','POST',start),session=accepted.body.data.session;

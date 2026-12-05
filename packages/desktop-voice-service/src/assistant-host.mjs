@@ -449,7 +449,21 @@ export function createResidentHost({ conversation, observeOutput, settings, save
     const activity = voice.getPresentationState()
     return recognizing > 0 || Boolean(activity?.inputPending || activity?.outputActive || activity?.outputQueued)
   }
-  return { state, command, voiceEnabled, startWithRecording: startVoice, captureState: () => voice.getState(), captureHasWork, initialize:()=>synchronizePresenter().catch(()=>{}), openSettings(url) {
+  function waitForSpeechIdle(signal) {
+    return new Promise(resolve => {
+      const check = () => {
+        const activity = voice.getPresentationState();
+        if (!signal.aborted && (activity?.outputActive || activity?.outputQueued)) return;
+        unsubscribe();
+        signal.removeEventListener('abort',check);
+        resolve();
+      };
+      const unsubscribe = voice.subscribe(check);
+      signal.addEventListener('abort',check,{once:true});
+      check();
+    });
+  }
+  return { state, command, voiceEnabled, startWithRecording: startVoice, captureState: () => voice.getState(), captureHasWork, waitForSpeechIdle, initialize:()=>synchronizePresenter().catch(()=>{}), openSettings(url) {
     if (!device) throw Error('ASSISTANT_DEVICE_UNAVAILABLE')
     return device.request('presenter.open-settings', { url })
   }, async dispose() {

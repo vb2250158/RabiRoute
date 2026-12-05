@@ -183,7 +183,7 @@ export function createResidentInteraction({ openServices, onInput, onEvent, onEr
       if (command === outputCommand) emit({ type: 'state', state });
     },
     beginResponse(options) { return current?.voice?.beginResponse(options) ?? null; },
-    interruptSpeech(reason) { return current?.voice?.interruptSpeech(reason) ?? false; },
+    interruptSpeech(reason, responseId) { return current?.voice?.interruptSpeech(reason, responseId) ?? false; },
     async dispose() {
       if (closed) return;
       const lease = current; current = null; starting = null; closed = true; generation++;

@@ -44,6 +44,7 @@ public static class RabiComputer {
     [DllImport("user32.dll")] static extern uint MapVirtualKeyW(uint key,uint mapType);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr window,int command);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr window,IntPtr above,int x,int y,int width,int height,uint flags);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowTextW(IntPtr window,System.Text.StringBuilder title,int length);
@@ -1350,12 +1351,64 @@ public static class RabiComputer {
         if(!Bool(settings,"enabled",true)||!Bool(Obj(Get(settings,"features")),"annotation",true))throw new InvalidOperationException("Screen annotation was disabled before drawing.");
         request["source"]=ValidateSource(request,Obj(Get(request,"source")));
         Dictionary<string,object> previous;if(layers.TryGetValue(id,out previous)&&(int)Num(previous,"version",1)>version)return new{state="stale",layerId=id,version=Num(previous,"version")};
-        object duration=Get(request,"durationMs");if(duration!=null)request["expiresMono"]=Stopwatch.GetTimestamp()+Convert.ToDouble(duration)*Stopwatch.Frequency/1000;
+        object duration=Get(request,"durationMs");
+        if(duration!=null)request["expiresMono"]=Stopwatch.GetTimestamp()+Convert.ToDouble(duration)*Stopwatch.Frequency/1000;
+        else if(action=="annotation.update"&&!request.ContainsKey("durationMs")&&Get(previous,"expiresMono")!=null)request["expiresMono"]=Get(previous,"expiresMono");
+        SetLayerObjects(request,Get(request,"objects"),action=="annotation.update"?previous:null);
+        if(!externalQt)overlay.RaiseForAnnotation();
         layers[id]=request;overlay.Invalidate();PublishPresentation();return new{state=externalQt||IsWindowVisible(overlay.Handle)?"visible":"unavailable",layerId=id,version=version,renderRevision=presentationRevision};
+    }
+    static long UnixMilliseconds(){return DateTime.UtcNow.Ticks/TimeSpan.TicksPerMillisecond-62135596800000L;}
+    static void SetLayerObjects(Dictionary<string,object> layer,object objects,Dictionary<string,object> previous){
+        var shapes=Items(objects);
+        var starts=Obj(Get(previous,"animationStarts"));
+        var next=new Dictionary<string,object>();
+        foreach(var value in shapes){
+            var shape=Obj(value);
+            var animation=Obj(Get(shape,"animation"));
+            if(Str(animation,"type")!="draw")continue;
+            string id=Str(shape,"id");
+            next[id]=Get(starts,id,UnixMilliseconds());
+        }
+        layer["animationStarts"]=next;
+        layer["objects"]=shapes;
+    }
+    static void ShowTrackingFrame(Tracking item,Dictionary<string,object> result){
+        Dictionary<string,object> previous;layers.TryGetValue(item.layerId,out previous);
+        var layer=new Dictionary<string,object>{{"layerId",item.layerId},{"version",item.version},{"trackingId",item.id},{"source",Get(result,"source",Get(item.request,"source"))}};
+        SetLayerObjects(layer,Get(result,"objects"),Str(previous,"trackingId")==item.id?previous:null);
+        var canvas=Obj(Get(item.request,"canvas"));
+        if(canvas.Count>0){
+            string targetId=Str(canvas,"targetId");
+            var objects=Items(Get(result,"objects"));var tracked=Obj(objects.Find(value=>Str(Obj(value),"id")==targetId));
+            if(tracked.Count>0){
+                var targets=Items(Get(item.request,"targets"));var reference=Obj(targets.Find(value=>Str(Obj(value),"id")==targetId));
+                var seed=Obj(Get(reference,"bounds"));var current=Obj(Get(tracked,"bounds"));var authored=Obj(Get(canvas,"bounds"));
+                var dimensions=CoordinateDimensions(Obj(Get(item.request,"source")));
+                var resultSource=Obj(layer["source"]);
+                double sx=Num(resultSource,"width")/dimensions.Width,sy=Num(resultSource,"height")/dimensions.Height;
+                var placed=new Dictionary<string,object>{
+                    {"x",Num(current,"x")+(Num(authored,"x")-Num(seed,"x"))*sx},
+                    {"y",Num(current,"y")+(Num(authored,"y")-Num(seed,"y"))*sy},
+                    {"width",Num(authored,"width")*sx},{"height",Num(authored,"height")*sy}
+                };
+                layer["canvas"]=new Dictionary<string,object>{{"bounds",placed},{"image",Get(canvas,"image")}};
+                result["canvasBounds"]=placed;
+            }else result["canvasBounds"]=null;
+        }
+        // Remember the object's first appearance through temporary loss.
+        if(Str(previous,"trackingId")==item.id){
+            var starts=Obj(Get(layer,"animationStarts"));
+            foreach(var start in Obj(Get(previous,"animationStarts")))if(!starts.ContainsKey(start.Key))starts[start.Key]=start.Value;
+        }
+        layers[item.layerId]=layer;
     }
     static object StartTracking(Dictionary<string,object> request){
         var selectedSettings=RequestSettings(request);
         string id=Str(request,"trackingId"),layerId=Str(request,"layerId");var source=ValidateSource(request,Obj(Get(request,"source")));
+        request["source"]=source;
+        // The native scheduler accounts for shared capture and actual per-computer work.
+        request["sharedComputeBudget"]=true;
         string frameId=Str(source,"frameId");int proposed=Items(Get(request,"targets")).Count;
         var item=new Tracking{id=id,layerId=layerId,version=(int)Num(request,"version",1),targetCount=proposed,sourceKey=SourceKey(source),request=request,
             status=new Dictionary<string,object>{{"trackingId",id},{"layerId",layerId},{"state","initializing"}},rate=Num(request,"rateHz",10)};
@@ -1389,9 +1442,10 @@ public static class RabiComputer {
                 int retired;retiredLayers.TryGetValue(layerId,out retired);if(item.stopped||retired>=item.version){item.stopped=true;item.stopReason="layer-cleared";return;}
                 ApplyTrackingBudget(selectedSettings);
                 item.initialized=true;
-                layers[layerId]=new Dictionary<string,object>{{"layerId",layerId},{"version",item.version},{"trackingId",id},{"source",Get(item.status,"source",source)},{"objects",Get(item.status,"objects",new object[0])}};
+                ShowTrackingFrame(item,item.status);
+                if(!externalQt)overlay.RaiseForAnnotation();
                 lock(tracking){if(trackingWorker==null||!trackingWorker.IsAlive){trackingWorker=new Thread(TrackLoop);trackingWorker.IsBackground=true;trackingWorker.Start();}}
-                trackingWake.Set();Redraw();
+                overlay.Invalidate();PublishPresentation();item.status["renderRevision"]=presentationRevision;trackingWake.Set();
             });
             if(!item.initialized){FinalizeTracking(item);return new{trackingId=id,layerId=layerId,state="stopped"};}
             return item.status;
@@ -1414,6 +1468,9 @@ public static class RabiComputer {
         var objects=Items(Get(layer,"objects"));objects.RemoveAll(value=>Str(Obj(value),"id")=="rabi-tracking-stopped");
         if(objects.Count>0){var bounds=Obj(Get(Obj(objects[0]),"bounds"));objects.Add(new Dictionary<string,object>{{"id","rabi-tracking-stopped"},{"type","text"},{"text","已停止跟踪"},{"bounds",new Dictionary<string,object>{{"x",Num(bounds,"x")},{"y",Math.Max(16,Num(bounds,"y")-18)},{"width",160},{"height",18}}},{"style",new Dictionary<string,object>{{"fontSize",12}}}});}
         layer["objects"]=objects;
+        item.status["objects"]=objects;
+        item.status["source"]=Get(layer,"source");
+        if(Get(item.request,"canvas")!=null)item.status["canvasBounds"]=Get(Obj(Get(layer,"canvas")),"bounds");
         Event("annotation-static",new{layerId=item.layerId,version=item.version,source=Get(layer,"source"),objects=objects,expiresAt=expires,trackingId=item.id,trackingState="stopped"});Redraw();
     }
     static object StopTracking(Tracking item,bool clear,string reason){
@@ -1454,7 +1511,8 @@ public static class RabiComputer {
         active.Sort((a,b)=>b.lastCostMs.CompareTo(a.lastCostMs));var selected=active[0];
         Dictionary<string,object> adjustment;lock(selected.engine)adjustment=Obj(selected.engine.GetType().GetMethod("ApplyBudget").Invoke(selected.engine,new object[]{memory?"computer-memory-budget":"computer-compute-budget"}));
         selected.status["state"]=Get(adjustment,"state");selected.status["effective"]=Get(adjustment,"effective");selected.rate=Num(Obj(Get(adjustment,"effective")),"rateHz",selected.rate);
-        Event("tracking",selected.status);if(Str(adjustment,"state")=="paused")StopTracking(selected,false,memory?"computer-memory-budget":"computer-compute-budget");
+        if(Str(adjustment,"state")=="paused")StopTracking(selected,false,memory?"computer-memory-budget":"computer-compute-budget");
+        else Event("tracking",selected.status);
     }
     static void TrackLoop(){
         var clock=Stopwatch.StartNew();var buffers=new Dictionary<string,CaptureBuffer>();
@@ -1470,9 +1528,10 @@ public static class RabiComputer {
                     foreach(var item in group){if(item.stopped)continue;Dictionary<string,object> result;
                         lock(item.engine){if(item.stopped)continue;var pending=Interlocked.Exchange(ref item.pendingSettings,null);if(pending!=null){item.engine.GetType().GetMethod("Configure").Invoke(item.engine,new object[]{pending});}var cost=Stopwatch.StartNew();result=Obj(item.step.Invoke(item.engine,new object[]{prepared,current.source,captureMs}));item.lastCostMs=cost.Elapsed.TotalMilliseconds+captureMs/group.Count;}
                         Obj(Get(result,"metrics"))["preprocessMs"]=buffer.preprocessMs;item.status=result;item.rate=Num(Obj(Get(result,"effective")),"rateHz",item.rate);item.due=clock.ElapsedMilliseconds+(long)(1000/Math.Max(.001,item.rate));
-                        if(Str(Obj(Get(result,"effective")),"reason")=="source-dimensions-changed"){StopTracking(item,true,"source-changed");continue;}
-                        UI(()=>{if(item.stopped)return;int retired;retiredLayers.TryGetValue(item.layerId,out retired);if(retired>=item.version)return;layers[item.layerId]=new Dictionary<string,object>{{"layerId",item.layerId},{"version",item.version},{"trackingId",item.id},{"source",Get(result,"source",Get(item.request,"source"))},{"objects",Get(result,"objects",new object[0])}};overlay.Invalidate();PublishPresentation();});Event("tracking",result);
-                        if(Str(result,"state")=="paused")StopTracking(item,false,"budget-paused");
+                        var reason=Str(Obj(Get(result,"effective")),"reason");
+                        if(reason=="source-dimensions-changed"){StopTracking(item,true,"source-changed");continue;}
+                        if(Str(result,"state")=="paused"){StopTracking(item,false,String.IsNullOrEmpty(reason)?"budget-paused":reason);continue;}
+                        UI(()=>{if(item.stopped)return;int retired;retiredLayers.TryGetValue(item.layerId,out retired);if(retired>=item.version)return;ShowTrackingFrame(item,result);overlay.Invalidate();PublishPresentation();});Event("tracking",result);
                     }
                 }catch(Exception error){foreach(var item in group){item.status=new Dictionary<string,object>{{"trackingId",item.id},{"state","lost"},{"reason",error.GetBaseException().Message}};StopTracking(item,true,"source-unavailable");}}
                 finally{foreach(var item in group){item.inFlight=false;FinalizeTracking(item);}}
@@ -1523,7 +1582,7 @@ public static class RabiComputer {
         if(action=="annotation.track.stop"){Tracking item;lock(tracking)tracking.TryGetValue(Str(request,"trackingId"),out item);return item==null?(object)new{state="absent"}:StopTracking(item,Bool(request,"clear"),"requested");}
         if(action.StartsWith("annotation.")){object result=null;UI(()=>result=Annotation(request));return result;}
         if(Str(request,"renderer")=="qt")externalQt=true;
-        if(action=="capabilities"){bool inJob;IsProcessInJob(GetCurrentProcess(),IntPtr.Zero,out inJob);return new{protocolVersion=2,settingsPatchVersion=1,captureSpecVersion=1,inputBatchVersion=2,imageViewVersion=1,captureSourceReferenceVersion=1,screenWaitVersion=1,windowInspectionVersion=1,windowInputVersion=1,windowClientPreviewVersion=1,inheritedJob=inJob,features=new[]{"input","annotation","tracking","backgroundInput","backgroundCapture","windowActivation","gamepad","windowClientPreview"},trackingAvailable=File.Exists(Path.Combine(NativeDirectory,"RabiAgent.Computer.Tracking.dll"))};}
+        if(action=="capabilities"){bool inJob;IsProcessInJob(GetCurrentProcess(),IntPtr.Zero,out inJob);return new{protocolVersion=2,settingsPatchVersion=1,captureSpecVersion=1,inputBatchVersion=2,imageViewVersion=1,captureSourceReferenceVersion=1,screenWaitVersion=1,windowInspectionVersion=1,windowInputVersion=1,windowClientPreviewVersion=1,annotationAppearanceVersion=1,inheritedJob=inJob,features=new[]{"input","annotation","tracking","backgroundInput","backgroundCapture","windowActivation","gamepad","windowClientPreview"},trackingAvailable=File.Exists(Path.Combine(NativeDirectory,"RabiAgent.Computer.Tracking.dll"))};}
         throw new ArgumentException("Unsupported desktop operation.");
     }
     static void Handle(Dictionary<string,object> request){try{Emit(new{id=Get(request,"id"),result=Dispatch(request)});}catch(Exception error){var cause=error.GetBaseException();bool uncertain=false;lock(stateLock)uncertain=Str(request,"action")=="input.execute"&&(ownedKeys.Count>0||ownedButtons.Count>0||ownedUnicode.Count>0);Emit(new{id=Get(request,"id"),error=new{code="COMPUTER_NATIVE_FAILED",message=cause.Message,uncertain=uncertain}});}finally{if(Str(request,"action")=="input.execute")lock(stateLock){string id=Str(request,"requestId");int count;if(pendingInputCounts.TryGetValue(id,out count)){if(count<=1){pendingInputCounts.Remove(id);pendingInputSessions.Remove(id);cancelledRequests.Remove(id);}else pendingInputCounts[id]=count-1;}}if(Str(request,"action")=="control.begin")lock(stateLock){string id=Str(request,"controlSessionId");int count;if(pendingControlBegins.TryGetValue(id,out count)){if(count<=1){pendingControlBegins.Remove(id);endingControlSessions.Remove(id);}else pendingControlBegins[id]=count-1;}}}}
@@ -1881,10 +1940,19 @@ public static class RabiComputer {
         public void Expire(){if(Visible&&Stopwatch.GetTimestamp()>=until){Hide();recordingId=null;}}
     }
     class Overlay:Form {
-        public Overlay(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;Bounds=SystemInformation.VirtualScreen;BackColor=Color.Magenta;TransparencyKey=Color.Magenta;DoubleBuffered=true;}
+        readonly System.Windows.Forms.Timer animationTick=new System.Windows.Forms.Timer{Interval=16};
+        public Overlay(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;Bounds=SystemInformation.VirtualScreen;BackColor=Color.Magenta;TransparencyKey=Color.Magenta;DoubleBuffered=true;
+            animationTick.Tick+=(sender,eventArgs)=>{animationTick.Stop();Invalidate();};
+        }
+        protected override void Dispose(bool disposing){if(disposing)animationTick.Dispose();base.Dispose(disposing);}
         protected override bool ShowWithoutActivation{get{return true;}}
         protected override CreateParams CreateParams{get{var value=base.CreateParams;value.ExStyle|=0x80000|0x20|0x08000000|0x80;return value;}}
         protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);SetWindowDisplayAffinity(Handle,0x11);}
+        public void RaiseForAnnotation(){SetWindowPos(Handle,new IntPtr(-1),0,0,0,0,0x13);}
+        protected override void WndProc(ref Message message){
+            base.WndProc(ref message);
+            if(message.Msg==0x007e)Bounds=SystemInformation.VirtualScreen; // WM_DISPLAYCHANGE
+        }
         void DrawPointer(Graphics graphics,Point position,string label,Color color,List<RectangleF> labels){
             var point=new Point(position.X-Left,position.Y-Top);
             using(var pen=new Pen(color,3))graphics.DrawEllipse(pen,point.X-7,point.Y-7,14,14);
@@ -1900,14 +1968,113 @@ public static class RabiComputer {
             using(var background=new SolidBrush(Color.FromArgb(215,16,23,31)))graphics.FillRectangle(background,rect);
             graphics.DrawString(label,font,Brushes.White,rect.X+4,rect.Y+2);
         }
+        static PointF[] StrokePrefix(List<Point> points,double progress){
+            var prefix=new List<PointF>{points[0]};
+            var lengths=new double[points.Count-1];double total=0;
+            for(int i=0;i<lengths.Length;i++){
+                double dx=points[i+1].X-points[i].X,dy=points[i+1].Y-points[i].Y;
+                lengths[i]=Math.Sqrt(dx*dx+dy*dy);total+=lengths[i];
+            }
+            double remaining=total*progress;
+            for(int i=0;i<lengths.Length;i++){
+                var a=points[i];var b=points[i+1];var segment=lengths[i];
+                if(segment>remaining){
+                    double fraction=remaining/segment;
+                    prefix.Add(new PointF((float)(a.X+(b.X-a.X)*fraction),(float)(a.Y+(b.Y-a.Y)*fraction)));break;
+                }
+                prefix.Add(b);remaining-=segment;
+            }
+            return prefix.ToArray();
+        }
+        static Color StrokeColor(Dictionary<string,object> style,string key,string fallback){
+            try{return ColorTranslator.FromHtml(Str(style,key,fallback));}
+            catch{return ColorTranslator.FromHtml(fallback);}
+        }
+        static void DrawEffect(Pen pen,Color effectColor,float width,double opacity,Action<Pen> draw){
+            using(var effect=(Pen)pen.Clone()){
+                effect.Width=width;effect.Color=Color.FromArgb((int)Math.Round(pen.Color.A*opacity),effectColor);draw(effect);
+            }
+        }
+        static void SoftStroke(Pen pen,Color color,float radius,double opacity,Action<Pen> draw){
+            if(radius<=0||opacity<=0)return;
+            var spreads=new[]{1,.72,.46,.23};var strengths=new[]{.07,.11,.16,.24};
+            for(int ring=0;ring<spreads.Length;ring++)
+                DrawEffect(pen,color,Math.Max(1,pen.Width)+2*radius*(float)spreads[ring],opacity*strengths[ring],draw);
+        }
+        static void DrawStroke(Graphics graphics,Pen pen,Dictionary<string,object> style,Action<Pen> draw){
+            var shadow=Obj(Get(style,"shadow"));double shadowOpacity=Num(shadow,"opacity");
+            if(shadowOpacity>0){
+                var previous=graphics.Save();
+                try{
+                    graphics.TranslateTransform((float)Num(shadow,"offsetX"),(float)Num(shadow,"offsetY"));
+                    var color=StrokeColor(shadow,"color","#000000");float blur=(float)Num(shadow,"blur");
+                    SoftStroke(pen,color,blur,shadowOpacity,draw);
+                    DrawEffect(pen,color,Math.Max(1,pen.Width),blur==0?shadowOpacity:shadowOpacity*.5,draw);
+                }finally{graphics.Restore(previous);}
+            }
+            var glow=Obj(Get(style,"glow"));
+            SoftStroke(pen,pen.Color,(float)Num(glow,"radius"),Num(glow,"opacity"),draw);
+            var outline=Obj(Get(style,"outline"));float width=(float)Num(outline,"width");double opacity=Num(outline,"opacity");
+            if(width>0&&opacity>0)DrawEffect(pen,StrokeColor(outline,"color","#000000"),Math.Max(1,pen.Width)+2*width,opacity,draw);
+            draw(pen);
+        }
+        static void AnimationState(Dictionary<string,object> animation,long now,double start,out double progress,out double opacity,ref double nextFrame){
+            progress=opacity=1;
+            double duration=Num(animation,"durationMs");
+            if(start<=0||duration<=0)return;
+            double elapsed=now-start-Num(animation,"delayMs");
+            if(elapsed<0){progress=opacity=0;nextFrame=Math.Min(nextFrame,-elapsed);return;}
+            if(elapsed<duration){progress=elapsed/duration;nextFrame=Math.Min(nextFrame,16);return;}
+            if(!animation.ContainsKey("holdMs")&&!animation.ContainsKey("fadeOutMs"))return;
+            double remaining=duration+Num(animation,"holdMs")-elapsed;
+            if(remaining>0){nextFrame=Math.Min(nextFrame,remaining);return;}
+            double fade=Num(animation,"fadeOutMs");
+            if(-remaining<fade){opacity=1+remaining/fade;nextFrame=Math.Min(nextFrame,16);}
+            else opacity=0;
+        }
         protected override void OnPaint(PaintEventArgs e){base.OnPaint(e);if(externalQt)return;e.Graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            foreach(var layer in layers.Values)foreach(var entry in Items(Get(layer,"objects"))){var shape=Obj(entry);var source=Obj(Get(layer,"source"));var style=Obj(Get(shape,"style"));string type=Str(shape,"type");Color color;try{color=ColorTranslator.FromHtml(Str(style,"color","#3de0cf"));}catch{color=Color.Cyan;}color=Color.FromArgb((int)(255*Math.Max(0,Math.Min(1,Num(style,"opacity",1)))),color);
+            long now=UnixMilliseconds();double nextFrame=Double.PositiveInfinity;
+            foreach(var layer in layers.Values)foreach(var entry in Items(Get(layer,"objects"))){
+                var shape=Obj(entry);var source=Obj(Get(layer,"source"));var style=Obj(Get(shape,"style"));string type=Str(shape,"type");
+                double start=Num(Obj(Get(layer,"animationStarts")),Str(shape,"id")),progress,opacity;
+                AnimationState(Obj(Get(shape,"animation")),now,start,out progress,out opacity,ref nextFrame);
+                if(progress<=0||opacity<=0)continue;
+                Color color=Color.FromArgb((int)Math.Round(255*Math.Max(0,Math.Min(1,Num(style,"opacity",1)))*opacity),StrokeColor(style,"color","#3de0cf"));
                 using(var pen=new Pen(color,(float)Num(style,"lineWidth",2)))using(var brush=new SolidBrush(color)){
                     var bounds=Obj(Get(shape,"bounds"));Point a=Position(new Dictionary<string,object>{{"x",Num(bounds,"x")},{"y",Num(bounds,"y")}},source,"x","y"),b=Position(new Dictionary<string,object>{{"x",Num(bounds,"x")+Num(bounds,"width")},{"y",Num(bounds,"y")+Num(bounds,"height")}},source,"x","y");var rect=new Rectangle(a.X-Left,a.Y-Top,b.X-a.X,b.Y-a.Y);
                     if(Bool(style,"dashed"))pen.DashStyle=System.Drawing.Drawing2D.DashStyle.Dash;
-                    if(type=="rect")e.Graphics.DrawRectangle(pen,rect);else if(type=="ellipse")e.Graphics.DrawEllipse(pen,rect);else if(type=="highlight"){using(var translucent=new SolidBrush(Color.FromArgb(Math.Min(90,(int)color.A),color)))e.Graphics.FillRectangle(translucent,rect);}else if(type=="text"){using(var font=new Font(SystemFonts.DefaultFont.FontFamily,(float)Num(style,"fontSize",14)))e.Graphics.DrawString(Str(shape,"text"),font,brush,rect.Location);}
-                    else{var points=new List<Point>();foreach(var point in Items(Get(shape,"points"))){var q=Position(Obj(point),source,"x","y");points.Add(new Point(q.X-Left,q.Y-Top));}if(points.Count>=2){if(type=="arrow")pen.CustomEndCap=new System.Drawing.Drawing2D.AdjustableArrowCap(4,5);e.Graphics.DrawLines(pen,points.ToArray());}}
+                    if(type=="rect"){
+                        if(progress==1)DrawStroke(e.Graphics,pen,style,line=>e.Graphics.DrawRectangle(line,rect));
+                        else {
+                            var outline=StrokePrefix(new List<Point>{rect.Location,new Point(rect.Right,rect.Top),new Point(rect.Right,rect.Bottom),new Point(rect.Left,rect.Bottom),rect.Location},progress);
+                            DrawStroke(e.Graphics,pen,style,line=>e.Graphics.DrawLines(line,outline));
+                        }
+                    }else if(type=="ellipse"){
+                        if(rect.Width<=0||rect.Height<=0)continue;
+                        if(progress==1)DrawStroke(e.Graphics,pen,style,line=>e.Graphics.DrawEllipse(line,rect));
+                        else DrawStroke(e.Graphics,pen,style,line=>e.Graphics.DrawArc(line,rect,-90,(float)(360*progress)));
+                    }else if(type=="highlight"){using(var translucent=new SolidBrush(Color.FromArgb(Math.Min(90,(int)color.A),color)))e.Graphics.FillRectangle(translucent,rect);}else if(type=="text"){using(var font=new Font(SystemFonts.DefaultFont.FontFamily,(float)Num(style,"fontSize",14)))e.Graphics.DrawString(Str(shape,"text"),font,brush,rect.Location);}
+                    else{
+                        var points=new List<Point>();foreach(var point in Items(Get(shape,"points"))){var q=Position(Obj(point),source,"x","y");points.Add(new Point(q.X-Left,q.Y-Top));}
+                        if(points.Count>=2){
+                            var outline=StrokePrefix(points,progress);
+                            DrawStroke(e.Graphics,pen,style,line=>e.Graphics.DrawLines(line,outline));
+                            if(type=="arrow"&&progress==1){
+                                var tip=outline[outline.Length-1];var previous=outline[outline.Length-2];
+                                var angle=Math.Atan2(tip.Y-previous.Y,tip.X-previous.X);
+                                foreach(double offset in new[]{-.5,.5}){
+                                    var wing=new PointF(tip.X-(float)(12*Math.Cos(angle+offset)),tip.Y-(float)(12*Math.Sin(angle+offset)));
+                                    DrawStroke(e.Graphics,pen,style,line=>e.Graphics.DrawLine(line,tip,wing));
+                                }
+                            }
+                        }
+                    }
                 }
+            }
+            animationTick.Stop();
+            if(!Double.IsPositiveInfinity(nextFrame)){
+                animationTick.Interval=(int)Math.Max(1,Math.Min(Int32.MaxValue,Math.Ceiling(nextFrame)));
+                animationTick.Start();
             }
             var labels=new List<RectangleF>();
             if(showPointer&&pointerVisible&&session!=null)DrawPointer(e.Graphics,pointer,ActivityLabel(Str(bar.Source,"label")),Color.Cyan,labels);

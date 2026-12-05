@@ -415,6 +415,19 @@ class DesktopPetClient:
         data = payload.get("data") if isinstance(payload, dict) and isinstance(payload.get("data"), dict) else {}
         return parse_desktop_pet_binding(data.get("binding"))
 
+    def utterance_speech_default(self, tts: bool | None = None) -> bool:
+        role_id = quote(self.persona_id, safe="")
+        url = f"{self.manager_url}/api/desktop-pet/roles/{role_id}/speech-settings"
+        request = Request(url) if tts is None else Request(
+            url, method="PATCH", data=json.dumps({"tts": tts}).encode("utf-8"),
+            headers={"content-type": "application/json"})
+        with urlopen(request, timeout=get_timeout_seconds("desktop.pet.request", self.timeout_seconds)) as response:
+            payload = json.load(response)
+        data = payload.get("data") or {}
+        if payload.get("code") != 0 or data.get("personaId") != self.persona_id or not isinstance(data.get("tts"), bool):
+            raise ValueError("Manager did not confirm the pet's default speech setting.")
+        return data["tts"]
+
     def open_work_session(self, open_key: str) -> None:
         payload = json.loads(self._get("/api/codex-hook/sessions").decode("utf-8"))
         for binding in payload["data"]["sessions"]:

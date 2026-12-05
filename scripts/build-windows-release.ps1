@@ -7,6 +7,8 @@ param(
     [string]$ReuseInstalledHostRoot,
     [string]$ExpectedInstalledBootstrapSha256,
     [string]$TrackedFilesManifest,
+    [string]$CompanionFfmpegPath,
+    [string]$CompanionFfmpegSha256,
     [switch]$SkipBuild,
     [switch]$SkipDesktopBuild,
     [switch]$IncludeSpeech,
@@ -127,6 +129,7 @@ $requiredPortableRuntimeFiles = @(
     "packages/rabi-knowledge-contract/tools.mjs",
     "packages/rabi-knowledge-contract/receipt.mjs",
     "packages/rabi-api-contract/request.mjs",
+    "packages/assistant-runtime/src/visual-canvas.js",
     # PC persona/profile owners need these even when Relay no longer imports them.
     "packages/rabilink-agent-contract/profile.mjs",
     "packages/rabilink-agent-contract/state.mjs",
@@ -335,7 +338,7 @@ Assert-LocalDirectory $hostRuntime
 
 if (-not $SkipDesktopBuild) {
     Write-Step "Building the modular RabiRoute Desktop host runtime"
-    & (Join-Path $repo "scripts\build-desktop-runtime.ps1") -OutputRoot $desktopRuntime
+    & (Join-Path $repo "scripts\build-desktop-runtime.ps1") -OutputRoot $desktopRuntime -CompanionFfmpegPath $CompanionFfmpegPath -CompanionFfmpegSha256 $CompanionFfmpegSha256
     if ($LASTEXITCODE -ne 0) { throw "Desktop build failed." }
 }
 
@@ -371,6 +374,11 @@ $required = @(
 )
 $speechHostRelative = "src\plugins\rabi-speech\runtime\RabiSpeech.exe"
 if ($IncludeSpeech) { $required += $speechHostRelative }
+if ($CompanionFfmpegPath) {
+    $required += @("desktop-runtime\companion-capture\runtime.py",
+        "desktop-runtime\companion-capture\python\python.exe", "desktop-runtime\companion-capture\process_loopback.exe",
+        "desktop-runtime\companion-capture\build-receipt.json")
+}
 foreach ($relative in $required) {
     $requiredPath = if ($relative -eq "RabiRouteHost.exe") {
         Join-Path $hostRuntime $relative

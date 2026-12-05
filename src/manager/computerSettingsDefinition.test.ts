@@ -47,6 +47,27 @@ test("old complete values remain explicit and reset deletes only requested overr
  assert.deepEqual(raw.customExtension,{keep:"original"});
  assert.equal(raw.features.input,true);
 });
+test("dynamic annotation defaults on for absent settings and honors saved opt-outs",t=>{
+ const directory=root(t),file=path.join(directory,"data","manager.json");
+ const local=new ManagerConfigRepository({rootDir:directory,managerPort:31337});
+ const remote=new LanAgentAuthority({statePath:path.join(directory,"authority.json")});
+ remote.enroll(remote.issueBootstrapTicket().ticket,"annotation-node");
+ const readRemote=()=>remote.getComputerSettings("annotation-node");
+ assert.equal(value(local.readComputerSettings(),"annotation.dynamicEnabled"),true);
+ assert.equal(value(readRemote(),"annotation.dynamicEnabled"),true);
+ fs.writeFileSync(file,JSON.stringify({computerSettings:{annotation:{rateHz:8}}}));
+ assert.equal(value(local.readComputerSettings(true),"annotation.dynamicEnabled"),true);
+ fs.writeFileSync(file,JSON.stringify({computerSettings:{annotation:{dynamicEnabled:false,rateHz:8}}}));
+ const optedOut=local.readComputerSettings(true);
+ assert.equal(value(optedOut,"annotation.dynamicEnabled"),false);
+ remote.patchComputerSettings("annotation-node",{annotation:{dynamicEnabled:false}},readRemote().revision);
+ const reloadedRemote=new LanAgentAuthority({statePath:path.join(directory,"authority.json")});
+ assert.equal(value(reloadedRemote.getComputerSettings("annotation-node"),"annotation.dynamicEnabled"),false);
+ const restored=local.patchComputerSettings({},optedOut.revision,["annotation.dynamicEnabled"]);
+ assert.equal(value(restored,"annotation.dynamicEnabled"),true);
+ assert.equal(value(restored,"annotation.rateHz"),8);
+ assert.deepEqual(restored.rawSettings,{annotation:{rateHz:8}});
+});
 test("partial settings retain invalid explicit fields and allow unrelated sparse repairs",t=>{
  const directory=root(t),file=path.join(directory,"data","manager.json");
  fs.writeFileSync(file,JSON.stringify({computerSettings:{annotation:{tracking:{matchThreshold:"broken"}},performance:{memoryBudgetBytes:"broken"},privateExtension:{keep:1}}}));

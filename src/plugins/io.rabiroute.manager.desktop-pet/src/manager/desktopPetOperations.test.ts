@@ -42,7 +42,7 @@ async function fixture(t: test.TestContext, options: Partial<DesktopPetOwnerCont
 }
 
 test("an enrolled empty node imports native bytes, reads binary assets and updates the original binding", async t => {
-  const f = await fixture(t); assert.equal(f.definitions.length, 13); assert.equal(f.definitions.every(definition => definition.contract.exposure === "public"), true);
+  const f = await fixture(t); assert.equal(f.definitions.length, 16); assert.equal(f.definitions.every(definition => definition.contract.exposure === "public"), true);
   const bytes = Buffer.from("GIF89a");
   const imported = await f.send("/packs/import?fileName=fixture.gif&packId=sample-pack&name=Fixture", "POST", bytes, { "content-type": "image/gif" });
   assert.equal(imported.status, 201); assert.equal(imported.json().data.pack.id, "sample-pack");
@@ -71,6 +71,41 @@ test("the shared desktop pet display operation stays on its own session and acti
   assert.equal(reply.headers["cache-control"], "no-store");
   assert.deepEqual(reply.json().data, { personaId: "sample", ...display });
   assert.equal(reads, 1);
+});
+
+test("say publishes local text once or queues persona speech, depending on the call", async t => {
+  const played: Array<{ role: string; text: string; sessionId: string }> = [];
+  const events: Array<{ personaId: string; id: string; text: string }> = [];
+  const f = await fixture(t, {
+    publishUtterance: utterance => { events.push(utterance); },
+    playPersonaSpeech: async (role, text, sessionId) => {
+      played.push({ role, text, sessionId });
+      return "local-playback-job";
+    }
+  });
+  const headers = { "content-type": "application/json" };
+  assert.equal((await f.send("/say", "POST", { text: "Hello", tts: false }, headers)).status, 409);
+  f.settings.write({ pets: { sample: { enabled: true, packId: "fixture" } } });
+  assert.equal((await f.send("/speech-settings")).json().data.tts, false);
+  assert.equal((await f.send("/say", "POST", { text: "Hello", tts: null }, headers)).status, 400);
+  const silent = await f.send("/say", "POST", { text: " On the call. " }, headers);
+  assert.equal(silent.status, 202);
+  assert.equal(silent.json().data.status, "published");
+  assert.deepEqual(played, []);
+  assert.deepEqual(events, [{ personaId: "sample", id: silent.json().data.id, text: "On the call." }]);
+  const setting = await f.send("/speech-settings", "PATCH", { tts: true }, headers);
+  assert.equal(setting.status, 200, JSON.stringify(setting.json()));
+  assert.equal((await f.send("/speech-settings")).json().data.tts, true);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(f.roleDir, "desktop-pet", "speech-settings.json"), "utf8")), { tts: true });
+  const spoken = await f.send("/say", "POST", { text: "Read this." }, headers);
+  assert.equal(spoken.status, 202);
+  assert.equal(spoken.json().data.status, "queued");
+  assert.equal(spoken.json().data.playbackJobId, "local-playback-job");
+  assert.deepEqual(played, [{ role: "sample", text: "Read this.", sessionId: spoken.json().data.id }]);
+  assert.equal(events.length, 1);
+  assert.equal((await f.send("/say", "POST", { text: "Voice assistant already played it.", tts: false }, headers)).json().data.status, "published");
+  assert.equal(played.length, 1);
+  assert.equal((await f.send("/speech-settings")).json().data.tts, true);
 });
 
 test("dialogue and TTS transcript operations retain persona ownership and durable identity", async t => {

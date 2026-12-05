@@ -52,7 +52,7 @@ export function chatGPTPlanServices({directory=process.env.LOCALAPPDATA && path.
   return {
     async list(){return (await catalog()).map(x=>x.row);},
     async get(id){return (await catalog()).find(x=>x.row.id===id)?.row;},
-    async generate(id,input,parts,signal){
+    async generate(id,input,parts,signal,onPreview){
       const item=(await catalog()).find(x=>x.row.id===id);
       if(!item)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
       if(parts.some(part=>part.type!=='image_url'))throw Error('MODEL_SERVICE_ATTACHMENT_UNSUPPORTED');
@@ -76,7 +76,10 @@ export function chatGPTPlanServices({directory=process.env.LOCALAPPDATA && path.
             const data=line.slice(5).trim();
             if(!data||data==='[DONE]')continue;
             const e=JSON.parse(data);
-            if(e.type==='response.output_text.delta')text+=e.delta;
+            if(e.type==='response.output_text.delta') {
+              text+=e.delta;
+              if(text.length<=24000)onPreview?.(text);
+            }
             if(text.length>24000)throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
             if(e.type==='response.completed' && e.response?.status==='completed' && text.trim())return text;
             if(['error','response.failed','response.incomplete'].includes(e.type))throw Error('MODEL_SERVICE_PLAN_RESPONSE_FAILED');

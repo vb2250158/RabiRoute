@@ -65,7 +65,10 @@ import { DEFAULT_ALL_DAY_SETTINGS } from "../shared/allDayRecording.js";
 import { notificationRuleMismatch } from "../shared/messageRuleMatch.js";
 import { SYSTEM_EVENT_STDIN_FLAG } from "../shared/systemEventIngress.js";
 import { createPersonaRecordingOperations } from "../plugins/io.rabiroute.manager.persona/src/manager/personaRecordingOperations.js";
-import { CompanionActivity, companionSpeechScope, readCompanionPresets, recordCompanionInteraction, saveCompanionSummary, lastCompanionSummary } from "./companionActivity.js";
+import { CompanionActivity, companionSpeechScope, readCompanionPresets, recordCompanionInteraction, saveCompanionSummary, lastCompanionSummary, type LinkedCompanionReview, type LinkedCompanionReply } from "./companionActivity.js";
+import { createNativeCompanionCapture } from "./companionCaptureAdapter.js";
+import { CompanionRecordingRuntime } from "./companionRecordingRuntime.js";
+import { CompanionRecordingPublisher } from "./companionRecordingPublisher.js";
 import { readCompanionContext } from "./companionContextReader.js";
 import { CompanionWindowTypes } from "./companionWindowTypes.js";
 import { readCompanionSceneRules } from "./companionScene.js";
@@ -1293,8 +1296,74 @@ const allDayRecording = createAllDayRecording({
   readChanged: (roleId, event) => publishManagerEvent("all_day_recording", { roleId, ...event })
 });
 const companionFrameDelivery = new CompanionFrameDelivery(rootDir);
+let companionAssistantPlaybackRole: string | undefined;
+type CompanionVoiceAssistant = {
+  startCompanion(roleId: string, assertCurrent: () => void): Promise<unknown>;
+  observeCompanion(roleId: string, review: LinkedCompanionReview, assertCurrent: () => void): Promise<LinkedCompanionReply>;
+};
+function companionVoiceAssistant(): CompanionVoiceAssistant | undefined {
+  const service = resolvePublishedPluginService("manager.voice-assistant@1") as Partial<CompanionVoiceAssistant> | undefined;
+  return typeof service?.startCompanion === "function" && typeof service.observeCompanion === "function"
+    ? service as CompanionVoiceAssistant : undefined;
+}
 const companionObservationPolicy = readCompanionObservationPolicy(JSON.parse(fs.readFileSync(path.join(packageRoot, "packages", "rabi-companion", "observation.json"), "utf8")));
-const companionActivity = new CompanionActivity({
+const companionPresetDocument = JSON.parse(fs.readFileSync(path.join(packageRoot, "packages", "rabi-companion", "presets.json"), "utf8"));
+async function transcribeCompanionPlayback(reviewId: string, wav: Buffer, signal: AbortSignal, assertCurrent?: () => void) {
+  assertCurrent?.();
+  const form = new FormData();
+  form.set("job_key", `companion_${reviewId.replaceAll("-", "")}`);
+  form.set("response_format", "verbose_json");
+  form.set("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "system-playback.wav");
+  const serviceUrl = speechServiceUrl();
+  const response = await currentSpeechService().runAcceptedWork(() => {
+    assertCurrent?.();
+    return requestLocalSpeech(serviceUrl, "/v1/archive/transcriptions", { method: "POST", body: form }, {
+      timeoutMs: companionObservationPolicy.transcriptionTimeoutSeconds * 1000,
+      fetchImpl: ((input, init) => fetch(input, { ...init, signal: AbortSignal.any([signal, init!.signal!]) })) as typeof fetch
+    });
+  });
+  assertCurrent?.();
+  signal.throwIfAborted();
+  if (response.status !== 200) throw new Error(`System playback ASR HTTP ${response.status}`);
+  const body = JSON.parse(response.body.toString("utf8"));
+  if (typeof body.text !== "string") throw new Error("System playback ASR returned no text");
+  return body.text as string;
+}
+const companionCaptureRoot = path.join(rootDir, "data", ".runtime", "companion-capture");
+const companionCapturePublisher = new CompanionRecordingPublisher({
+  active: source => {
+    const session = companionActivity.snapshot(source.roleId).session;
+    return !managerReadOnly && session?.id === source.activityId && session.status === "active" &&
+      session.window?.id === source.target.windowId + ":" + source.target.pid;
+  },
+  publish: (source, observation, signal) => companionActivity.acceptRecordedObservation(source.roleId, source.activityId, observation, signal),
+  transcribe: transcribeCompanionPlayback,
+});
+const companionRecording = new CompanionRecordingRuntime({
+  start: createNativeCompanionCapture(path.join(packageRoot, "desktop-runtime", "companion-capture"), path.join(companionCaptureRoot, "leases")),
+  consume: (source, part, capture, signal) => companionCapturePublisher.consume(source, part, capture, signal),
+  gap: (_source, gap, sequence, capture, signal) => companionCapturePublisher.gap(gap, sequence, capture, signal),
+  changed: (roleId, recording) => publishManagerEvent("companion_recording", { roleId, recording }),
+});
+const companionActivity: CompanionActivity = new CompanionActivity({
+  recording: companionRecording,
+  deliverVoice: async (session, review, assertCurrent) => {
+    const assistant = companionVoiceAssistant();
+    if (!assistant) throw Object.assign(new Error("语音助手不可用"), { code: "COMPANION_VOICE_ASSISTANT_UNAVAILABLE" });
+    return assistant.observeCompanion(session.roleId, review, () => {
+      assertCurrent();
+      if (companionVoiceAssistant() !== assistant || managerReadOnly) throw new Error("语音助手已更换");
+      companionActivityContext.verifyGateway(session.roleId, session.gatewayId);
+    });
+  },
+  startVoiceAssistant: async (roleId, assertCurrent) => {
+    const assistant = companionVoiceAssistant();
+    if (!assistant) throw new Error("语音助手不可用");
+    await assistant.startCompanion(roleId, () => {
+      assertCurrent();
+      if (companionVoiceAssistant() !== assistant || managerReadOnly) throw new Error("语音助手已更换");
+    });
+  },
   observationPolicy: companionObservationPolicy,
   transcripts: async (roleId, startedAt, endedAt, assertCurrent) => {
     assertCurrent?.();
@@ -1302,31 +1371,14 @@ const companionActivity = new CompanionActivity({
     assertCurrent?.(); return result;
   },
   transcribe: async (reviewId, wav, signal, interval, assertCurrent) => {
+    const text = await transcribeCompanionPlayback(reviewId, wav, signal, assertCurrent);
+    await allDayRecording.service.savePlayback(interval.roleId, reviewId, interval.startedAt, interval.endedAt, text, wav, assertCurrent);
     assertCurrent?.();
-    const form = new FormData();
-    form.set("job_key", `companion_${reviewId.replaceAll("-", "")}`);
-    form.set("response_format", "verbose_json");
-    form.set("file", new Blob([new Uint8Array(wav)], { type: "audio/wav" }), "system-playback.wav");
-    const serviceUrl = speechServiceUrl();
-    const response = await currentSpeechService().runAcceptedWork(() => {
-      assertCurrent?.();
-      return requestLocalSpeech(serviceUrl, "/v1/archive/transcriptions", { method: "POST", body: form }, {
-      timeoutMs: companionObservationPolicy.transcriptionTimeoutSeconds * 1000,
-      fetchImpl: ((input, init) => fetch(input, { ...init, signal: AbortSignal.any([signal, init!.signal!]) })) as typeof fetch
-    });
-    });
-    assertCurrent?.();
-    if (response.status !== 200) throw new Error(`System playback ASR HTTP ${response.status}`);
-    const body = JSON.parse(response.body.toString("utf8"));
-    if (typeof body.text !== "string") throw new Error("System playback ASR returned no text");
-    if (signal.aborted) throw new Error("Companion observation changed");
-    assertCurrent?.();
-    await allDayRecording.service.savePlayback(interval.roleId, reviewId, interval.startedAt, interval.endedAt, body.text, wav, assertCurrent);
-    assertCurrent?.();
-    return body.text;
+    return text;
   },
   windowTypes: new CompanionWindowTypes(roleDirForApi),
-  presets: readCompanionPresets(JSON.parse(fs.readFileSync(path.join(packageRoot, "packages", "rabi-companion", "presets.json"), "utf8"))),
+  presets: readCompanionPresets(companionPresetDocument),
+  screenGuidance: companionPresetDocument.screenGuidance?.join("\n"),
   sceneRules: readCompanionSceneRules(JSON.parse(fs.readFileSync(path.join(packageRoot, "packages", "rabi-companion", "scene-rules.json"), "utf8"))),
   changed: (roleId, session) => {
     publishManagerEvent("companion_changed", { roleId, session });
@@ -1434,6 +1486,8 @@ const companionActivityContext: PersonaCompanionContext = {
   roleDirectory: roleDirForApi,
   identity: () => ({ applicationGenerationId: managerHostIdentity?.applicationGenerationId ?? managerInstanceId, managerInstanceId }),
   continuation: new CompanionContinuationStore(),
+  voiceLinkAvailable: () => !managerReadOnly && Boolean(companionVoiceAssistant()),
+  playbackRole: () => companionAssistantPlaybackRole,
   local: request => isLocalMachineRemoteAddress(request.socket.remoteAddress, []), readOnly: () => managerReadOnly,
   verifyGateway: (roleId, gatewayId) => {
     const candidates = [...runtimes.values()].filter(item => roleIdForDefinition(item.definition) === roleId && !item.definition.agentRoleDeviceId && item.definition.enabled);
@@ -1445,6 +1499,31 @@ const companionActivityContext: PersonaCompanionContext = {
   saveSummaryDefault: async roleId => (await allDayRecording.service.snapshot(roleId)).enabled === true,
   last: roleId => lastCompanionSummary(roleDirForApi(roleId))
 };
+async function wakeCompanionActivity(roleId: string, assertCurrent: () => void) {
+  const target = await companionActivityContext.continuation?.wakeTarget(roleId);
+  assertCurrent();
+  if (!target) return;
+  const current = companionActivity.snapshot(roleId).session;
+  if (current && current.status !== "ended") {
+    if (!current.voiceLinked) return;
+    companionActivityContext.verifyGateway(roleId, current.gatewayId);
+    if (current.status === "paused") {
+      const resumed = await companionActivity.command(roleId, { sessionId: current.id, revision: current.revision, action: "resume" }, assertCurrent);
+      if (resumed.session) await companionActivityContext.continuation?.save(resumed.session, assertCurrent);
+    }
+    return current.id;
+  }
+  const gatewayId = companionActivityContext.verifyGateway(roleId, target.gatewayId);
+  const saveSummary = await companionActivityContext.saveSummaryDefault(roleId);
+  assertCurrent();
+  // Recheck the one saved selection before admitting a new capture after the async defaults read.
+  const latest = await companionActivityContext.continuation?.wakeTarget(roleId);
+  if (latest?.gatewayId !== target.gatewayId || latest.presetId !== target.presetId) return;
+  const started = await companionActivity.start(roleId, { requestId: randomUUID(), gatewayId, presetId: target.presetId,
+    title: "", autoReview: true, voice: true, voiceLinked: true, saveSummary, observationOwner: "desktop" }, assertCurrent);
+  if (started.session) await companionActivityContext.continuation?.save(started.session, assertCurrent);
+  return started.session?.id;
+}
 const resourceCache = new ResourceCache(path.join(rootDir, "data"));
 const protectedResourceObjects = createProtectedResourceObjects(
   resourceCache,
@@ -1658,7 +1737,13 @@ const managerEventHub = new ManagerEventHub({
 });
 
 export function closeManagerEventClients(): void { managerEventHub.closeAll(); }
-function publishManagerEvent(eventType: string, data: unknown): void { managerEventHub.publish(eventType, data); }
+const wakePersonaListeners = new Set<() => void>();
+function publishManagerEvent(eventType: string, data: unknown): void {
+  managerEventHub.publish(eventType, data);
+  if (eventType === "role_catalog_changed" || eventType === "route_catalog_startup_changed") {
+    for (const listener of wakePersonaListeners) listener();
+  }
+}
 export function createManagerEventOperationDefinition(): ApiOperationDefinition { return createManagerEventsOperation(managerEventHub); }
 
 export type ManagerSignalTarget = {
@@ -8496,9 +8581,55 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
   });
   const voiceAssistantHostPort = Object.freeze({
     modelSharingForRequest,
+    async wakePersonaAliases() {
+      const rolesRoot = path.resolve(managerRolesRoot());
+      const roles = routeCatalogPersonas().filter(role => role.isPersona && !role.archivedAt && !role.lifecycleError && path.resolve(role.rolesRoot) === rolesRoot);
+      const settled = await Promise.allSettled(roles.map(async role => ({
+        personaId: role.roleId, aliases: (await configRepository.readRoleMessageConfigAsync(role.roleId)).speechTriggerKeywords ?? []
+      })));
+      return settled.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+    },
+    subscribeWakePersonas(listener: () => void) {
+      wakePersonaListeners.add(listener);
+      return () => { wakePersonaListeners.delete(listener); };
+    },
+    activeCompanionRole: () => companionActivity.activeRoleId(),
+    prepareCompanionExit(roleId: string) {
+      voiceAssistantAccess.assertSendAllowed();
+      const current = companionActivity.snapshot(roleId).session;
+      if (!current?.voiceLinked || current.status === "ended") return;
+      return async (assertCurrent: () => void) => {
+        const guard = () => { assertCurrent(); voiceAssistantAccess.assertSendAllowed(); };
+        await companionActivity.stopLinkedActivity(roleId, current.id, guard);
+        await companionActivityContext.continuation?.clear(roleId, () => {
+          guard();
+          if (companionActivity.snapshot(roleId).session?.id !== current.id) throw new Error("陪伴活动已更换");
+        });
+        return { sessionId: current.id, status: "ended" };
+      };
+    },
+    wakeCompanion: wakeCompanionActivity,
+    async readWakeCompanionContext(roleId: string, wake: { sessionId: string; notBefore: number }, signal: AbortSignal) {
+      const read = await companionActivity.waitForWakeObservation(roleId, wake, session => {
+        voiceAssistantAccess.assertSendAllowed();
+        companionActivityContext.verifyGateway(session.roleId, session.gatewayId);
+      }, signal);
+      return read?.();
+    },
+    prepareCompanionContext(roleId: string) {
+      return companionActivity.prepareVoiceContext(roleId, session => {
+        voiceAssistantAccess.assertSendAllowed();
+        companionActivityContext.verifyGateway(session.roleId, session.gatewayId);
+      });
+    },
     publishDesktopPresentation(data: Readonly<Record<string, unknown>>, publicReply: boolean) {
       const { inputPreview, ...publicData } = data;
       managerEventHub.publish("voice_assistant_presentation", data, publicReply ? { publicData } : {});
+    },
+    publishCompanionPlayback(roleId: string, playing: boolean) {
+      if (playing) companionAssistantPlaybackRole = roleId;
+      else if (companionAssistantPlaybackRole === roleId) companionAssistantPlaybackRole = undefined;
+      managerEventHub.publish("voice_assistant_companion_playback", { roleId, playing }, {});
     },
     deliveryAuthorityId: voiceAssistantAccess.deliveryAuthorityId,
     bindAgentSender: createOwnedServiceAgentSender({

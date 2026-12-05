@@ -6,8 +6,8 @@ export type CompanionPreset = {
   allowAutomaticReplies?: boolean;
 };
 export type CompanionCommand = {
-  sessionId: string; revision: number; action: "pause" | "resume" | "seek" | "stop" | "interrupt" | "set-mode";
-  positionSeconds?: number; pauseReason?: "capture_lost"; presetId?: string;
+  sessionId: string; revision: number; action: "pause" | "resume" | "seek" | "stop" | "interrupt" | "set-mode" | "set-voice-link";
+  positionSeconds?: number; pauseReason?: "capture_lost"; presetId?: string; voiceLinked?: boolean;
 };
 export type CompanionObservation = {
   sequence: number; capturedAt: number; source: "window" | "player";
@@ -24,6 +24,11 @@ export type CompanionObservationPolicy = {
   transcriptionTimeoutSeconds: number; initialReviewSeconds: number;
 };
 export type CompanionNote = { at: number; speaker: "user" | "assistant"; text: string };
+export type CompanionVoiceContext = {
+  sessionId: string; revision: number; observedAt: number; activityKind: CompanionActivityKind; mode: string;
+  window?: Omit<NonNullable<CompanionObservation["window"]>, "id">;
+  media?: CompanionObservation["media"]; title?: string; subtitle?: string; positionSeconds?: number;
+};
 export type CompanionSession = {
   id: string; roleId: string; gatewayId: string; presetId: string; title: string;
   status: "active" | "paused" | "ended"; revision: number; startedAt: number; endedAt?: number;
@@ -31,7 +36,7 @@ export type CompanionSession = {
   pauseReason?: "capture_lost" | "user";
   lastObservationAt: number | null; positionSeconds: number | null; subtitle: string;
   observationStartedAt?: number; audioThrough?: number;
-  autoReview: boolean; voice: boolean; saveSummary: boolean; notes: CompanionNote[];
+  autoReview: boolean; voice: boolean; voiceLinked?: boolean; saveSummary: boolean; notes: CompanionNote[];
   participation?: { lastCommentAt: number | null; quietReplies: number };
   review: { id: string; status: "dispatching" | "delivered" | "replied" | "failed" | "expired"; error?: string; errorCode?: string;
     outcome?: "commented" | "quiet" | "comment_expired"; deliveredAt?: number; reactionExpiresAt?: number;
@@ -43,5 +48,14 @@ export type CompanionSession = {
   activityKind: CompanionActivityKind;
   version: number;
 };
-export type CompanionResumeIntent = Pick<CompanionSession, "gatewayId" | "presetId" | "title" | "autoReview" | "voice" | "saveSummary"> & { observationOwner: "desktop" };
-export type CompanionSnapshot = { presets: CompanionPreset[]; session: CompanionSession | null; resumeIntent?: CompanionResumeIntent | null; observationPolicy?: CompanionObservationPolicy };
+export type CompanionResumeIntent = Pick<CompanionSession, "gatewayId" | "presetId" | "title" | "autoReview" | "voice" | "voiceLinked" | "saveSummary"> & { observationOwner: "desktop" };
+export type CompanionRecordingStatus = {
+  activityId: string;
+  state: "awaiting-window" | "starting" | "recording" | "paused" | "stopping" | "stopped" | "unavailable";
+  startedAt: number;
+  acknowledgedThrough: number;
+  acknowledgedThroughSeconds: number;
+  gaps: { start_s: number; end_s: number; reason: string }[];
+  fault?: string;
+};
+export type CompanionSnapshot = { presets: CompanionPreset[]; session: CompanionSession | null; resumeIntent?: CompanionResumeIntent | null; observationPolicy?: CompanionObservationPolicy; voiceLinkAvailable?: boolean; deliveryMode?: "system" | "voice"; recording?: CompanionRecordingStatus };

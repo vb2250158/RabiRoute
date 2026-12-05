@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from PySide6.QtCore import QPoint, QPointF, QRect, Qt
 from PySide6.QtWidgets import QApplication, QWidget
-from PySide6.QtGui import QPalette, QColor
+from PySide6.QtGui import QPalette, QColor, QImage, QPainter
 from PySide6.QtTest import QTest
 from rabiroute_tray.computer_control_overlay import ControlBar, DrawingSurface, Presentation, map_source_point, centered_bar_position
 from rabiroute_tray.themes import theme_definition
@@ -57,6 +57,109 @@ class ComputerControlOverlayTest(unittest.TestCase):
         self.assertGreater(image.pixelColor(110, 20).alpha(), 0)
         self.assertEqual(len(surface.findChildren(type(surface))), 0)
         surface.close()
+
+    def test_draw_effect_completes_and_keeps_its_progress_when_shapes_move(self):
+        surface = DrawingSurface(self.app.primaryScreen())
+        self.addCleanup(surface.close)
+        surface.resize(320, 240)
+        surface.physical = (0, 0, 320, 240)
+        style = {"color": "#ffdd00", "lineWidth": 4, "opacity": 0.75}
+        animation = {"type": "draw", "durationMs": 1000}
+        shapes = [
+            {"type": "rect", "bounds": {"x": 20, "y": 20, "width": 100, "height": 50}},
+            {"type": "ellipse", "bounds": {"x": 160, "y": 20, "width": 100, "height": 60}},
+            {"type": "path", "points": [{"x": 20, "y": 140}, {"x": 90, "y": 140}, {"x": 140, "y": 160}]},
+            {"type": "arrow", "points": [{"x": 160, "y": 140}, {"x": 260, "y": 140}]},
+        ]
+        sample_points = [((50, 20), (50, 70)), ((210, 20), (210, 80)),
+                         ((40, 140), (140, 160)), ((180, 140), (260, 140))]
+        layer = {
+            "source": {"coordinateSpace": "capture", "width": 320, "height": 240,
+                       "bounds": {"x": 0, "y": 0, "width": 320, "height": 240}},
+            "objects": [{"id": shape["type"], "style": style, "animation": animation, **shape} for shape in shapes],
+            "animationStarts": {shape["type"]: 1000 for shape in shapes},
+        }
+        surface.show()
+        surface.state = {"layers": [layer]}
+        with patch("rabiroute_tray.computer_control_overlay.time.time", return_value=1.32):
+            part = surface.grab().toImage()
+        layer["source"]["bounds"].update({"x": 12, "y": 55})
+        with patch("rabiroute_tray.computer_control_overlay.time.time", return_value=2.1):
+            # A tracking update can replace the coordinates without resetting animationStarts.
+            surface.resize(360, 260)
+            surface.physical = (0, 0, 360, 260)
+            done = surface.grab().toImage()
+        for kind, (start, end) in zip(("rect", "ellipse", "path", "arrow"), sample_points):
+            with self.subTest(shape=kind):
+                yellow = part.pixelColor(*start)
+                self.assertGreater(yellow.red(), 245)
+                self.assertLess(yellow.blue(), 10)
+                self.assertTrue(175 <= yellow.alpha() <= 205)
+                self.assertEqual(part.pixelColor(*end).alpha(), 0)
+                self.assertEqual(done.pixelColor(*start).alpha(), 0)
+                self.assertGreater(done.pixelColor(end[0] + 12, end[1] + 55).alpha(), 140)
+        surface.state = {"layers": []}
+        self.assertEqual(surface.grab().toImage().pixelColor(62, 125).alpha(), 0)
+
+    def test_glow_follows_current_stroke_and_keeps_core_distinct_on_dark_and_light(self):
+        surface = DrawingSurface(self.app.primaryScreen())
+        self.addCleanup(surface.close)
+        surface.resize(160, 100)
+        surface.physical = (0, 0, 160, 100)
+        rectangle = {"id": "outline", "type": "rect", "bounds": {"x": 20, "y": 25, "width": 120, "height": 55},
+                     "style": {"color": "#ffdd00", "lineWidth": 4, "glow": {"radius": 5, "opacity": .42}},
+                     "animation": {"type": "draw", "durationMs": 1000}}
+        surface.state = {"layers": [{"source": {"coordinateSpace": "desktop"},
+                                     "objects": [rectangle], "animationStarts": {"outline": 1000}}]}
+        surface.show()
+        with patch("rabiroute_tray.computer_control_overlay.time.time", return_value=1.22):
+            stroke = surface.grab().toImage()
+        core = stroke.pixelColor(60, 25)
+        self.assertEqual(core.name(), "#ffdd00")
+        self.assertEqual(core.alpha(), 255)
+        self.assertTrue(8 <= stroke.pixelColor(60, 21).alpha() <= 48)
+        self.assertEqual(stroke.pixelColor(60, 12).alpha(), 0)
+        self.assertEqual(stroke.pixelColor(60, 80).alpha(), 0)
+        self.assertEqual(stroke.pixelColor(120, 25).alpha(), 0)
+        for background in ("#101010", "#f4f4f4"):
+            with self.subTest(background=background):
+                canvas = QImage(160, 100, QImage.Format.Format_RGB32)
+                canvas.fill(QColor(background))
+                painter = QPainter(canvas)
+                painter.drawImage(0, 0, stroke)
+                painter.end()
+                self.assertEqual(canvas.pixelColor(60, 25).name(), "#ffdd00")
+                self.assertNotEqual(canvas.pixelColor(60, 21).name(), background)
+                self.assertEqual(canvas.pixelColor(60, 12).name(), background)
+
+    def test_delay_hold_and_fade_apply_to_the_whole_stroke_stack(self):
+        surface = DrawingSurface(self.app.primaryScreen())
+        self.addCleanup(surface.close)
+        surface.resize(160, 100)
+        surface.physical = (0, 0, 160, 100)
+        shape = {"id": "sequence", "type": "rect", "bounds": {"x": 25, "y": 30, "width": 105, "height": 50},
+                 "style": {"color": "#ffdd00", "lineWidth": 4, "glow": {"radius": 5, "opacity": .4},
+                           "outline": {"width": 2, "opacity": .9},
+                           "shadow": {"color": "#2244ff", "offsetX": -8, "offsetY": -10, "blur": 2, "opacity": .8}},
+                 "animation": {"type": "draw", "durationMs": 1000, "delayMs": 350, "holdMs": 300, "fadeOutMs": 400}}
+        surface.state = {"layers": [{"source": {"coordinateSpace": "desktop"},
+                                     "objects": [shape], "animationStarts": {"sequence": 1000}}]}
+        surface.show()
+        images = []
+        for now in (1.2, 2.45, 2.85, 3.1):
+            with patch("rabiroute_tray.computer_control_overlay.time.time", return_value=now):
+                images.append(surface.grab().toImage())
+        hidden, held, faded, ended = images
+        core, outline, glow, shadow = (60, 30), (60, 27), (60, 25), (60, 20)
+        self.assertEqual(held.pixelColor(*core).name(), "#ffdd00")
+        self.assertLess(held.pixelColor(*outline).red(), 40)
+        self.assertGreater(held.pixelColor(*glow).red(), 160)
+        self.assertGreater(held.pixelColor(*shadow).blue(), 220)
+        for point in (core, outline, glow, shadow):
+            self.assertEqual(hidden.pixelColor(*point).alpha(), 0)
+            self.assertEqual(ended.pixelColor(*point).alpha(), 0)
+            self.assertGreater(faded.pixelColor(*point).alpha(), 0)
+            self.assertLess(faded.pixelColor(*point).alpha(), held.pixelColor(*point).alpha())
 
     def test_native_source_label_and_configured_shortcut_are_plain_text(self):
         presentation = Presentation(self.app)

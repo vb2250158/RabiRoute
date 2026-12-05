@@ -11,7 +11,7 @@ import {recordExecution} from './execution-details.mjs';
 import {createVisualCanvas,createVisualCanvasTools,withVisualCanvasProtocol} from '@rabilink/assistant-runtime/canvas';
 
 /** Standalone binding for the shared session/queue. No DSH tools or accounts are impersonated. */
-export function createStandaloneConversation({ settings, credentials, onError, onCompleted = () => {}, createModel = createChatModel,store,webSearch,discoverTools,onSubmitted=()=>{},expressionPolicy=speechExpressionPolicy }) {
+export function createStandaloneConversation({ settings, credentials, onError, onCompleted = () => {}, createModel = createChatModel,store,webSearch,discoverTools,onSubmitted=()=>{},onTurnSettled,prepareCompanionContext,expressionPolicy=speechExpressionPolicy }) {
   const restored=store?.read();
   let id=restored?.id||'local-'+randomUUID().slice(0,30),committedContext=restored?.context||[],stagedContext=committedContext;
   const listeners=new Set(),accepted=new Map(),pending=new Set(),dirty=new Map();
@@ -115,6 +115,7 @@ export function createStandaloneConversation({ settings, credentials, onError, o
         return { accepted: true, sessionId: id, requestId };
       }
       if (pending.size >= 8) throw Error('ASSISTANT_INPUT_QUEUE_FULL');
+      const readCompanionContext=source==='speech'?prepareCompanionContext?.({output}):undefined;
       const visualInputEpoch=visualCanvas.beginInput();
       accepted.set(requestId, text);
       while (accepted.size > 256) accepted.delete(accepted.keys().next().value);
@@ -144,7 +145,7 @@ export function createStandaloneConversation({ settings, credentials, onError, o
         if (voiceState?.phase === 'running') token = observer.voice.beginResponse({ id: response.id });
       };
       const work = conversation.run(text, {
-        speechCapabilities:policy,speechObservation,recentSpeech:source==='speech'?recentSpeech:undefined,
+        speechCapabilities:policy,speechObservation,recentSpeech:source==='speech'?recentSpeech:undefined,readCompanionContext,
         assertCurrent() { if (closed) throw Error('ASSISTANT_CLOSED'); },
         onState(value) {
           if(closed)return;
@@ -192,9 +193,45 @@ export function createStandaloneConversation({ settings, credentials, onError, o
         if(response){recordExecution(response.details,{state:'failed'});response.details.execution.error=code;mark(response)}
         if(!limited){const notice={id:'error-'+requestId,role:'assistant',text:code,notice:true,status:'failed'};messages.push(notice);mark(notice)}try{flush()}catch{}
         messages = messages.slice(-100); publish(); onError(Error(code));
-      }).finally(() => {if(activeSearchOwner?.requestId===requestId)activeSearchOwner=undefined;pending.delete(work);});
+      }).finally(() => {
+        if(activeSearchOwner?.requestId===requestId)activeSearchOwner=undefined;
+        pending.delete(work);
+        if(!closed)onTurnSettled?.(requestId);
+      });
       pending.add(work);void work.catch(()=>{});
       return { accepted: true, sessionId: id, requestId };
+    },
+    async observeCompanion(review, assertCurrent) {
+      assertCurrent();
+      const observation = { id:review.id,scope:id,kind:'companion-observation',status:'observed',
+        body:{presetGuidance:review.guidance,scene:review.context} };
+      const pendingObservation = conversation.observe(observation, {
+        assertCurrent, readCompanionImage:review.readImage
+      });
+      review.accepted?.();
+      const result = await pendingObservation;
+      if (result.status !== 'processed') throw Error('COMPANION_VOICE_OBSERVATION_UNCONFIRMED');
+      await conversation.acknowledge(review.id);
+      assertCurrent();
+      const match = /^(play|watch|work|other|uncertain)(?:\r?\n([\s\S]*))?$/.exec(result.result.text.trim());
+      if (!match) throw Error('COMPANION_VOICE_RESPONSE_INVALID');
+      return { activityKind:match[1],text:(match[2]||'').trim().slice(0,1000) };
+    },
+    presentCompanionComment(reviewId,text,signal,assertCurrent) {
+      assertCurrent();
+      signal.throwIfAborted();
+      const responseId='companion-'+reviewId;
+      if(messages.some(message=>message.id===responseId)||store?.find(responseId))return;
+      const response={id:responseId,role:'assistant',text,status:'completed',createdAt:new Date().toISOString()};
+      messages.push(response);mark(response);flush();messages=messages.slice(-100);publish();
+      const voice=observer?.voice;
+      if(pending.size||voice?.getState().phase!=='running'||signal.aborted)return;
+      assertCurrent();
+      const token=voice.beginResponse({id:responseId});
+      if(!token)return;
+      signal.addEventListener('abort',()=>voice.interruptSpeech('companion-observation-expired',responseId),{once:true});
+      token.append(text);
+      token.finish();
     },
     close(){if(closed)return;closed=true;conversation.dispose();session.dispose();for(const m of messages)if(['queued','generating'].includes(m.status)){m.status='interrupted';mark(m)}try{flush()}catch{}observer=undefined;listeners.clear()},
     async drain(){await Promise.allSettled([...pending]);flush()},

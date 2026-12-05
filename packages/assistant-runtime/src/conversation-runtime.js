@@ -63,7 +63,8 @@ export function createAssistantConversation({ session, scope, receipts, capacity
         next.resolve(await session.run(next.input, next.options));
         return;
       }
-      const result = await session.observe(next.input, { onText() {}, onState() {} });
+      checkCurrent(next.options?.assertCurrent);
+      const result = await session.observe(next.input, { ...next.options, onText() {}, onState() {} });
       if (closed || result.state === 'cancelled') {
         records.delete(next.input.id);
         next.resolve({ status: 'cancelled', observation: next.input });
@@ -116,7 +117,7 @@ export function createAssistantConversation({ session, scope, receipts, capacity
       }
       return session.interject(input, options);
     },
-    observe(value) {
+    observe(value, options) {
       assertOpen();
       const observation = snapshotTaskObservation(value);
       if (observation.scope !== scope) throw failure('ASSISTANT_OBSERVATION_SCOPE_MISMATCH');
@@ -126,7 +127,7 @@ export function createAssistantConversation({ session, scope, receipts, capacity
         return existing.promise;
       }
       assertCapacity('observation');
-      const entry = job('observation', observation);
+      const entry = job('observation', observation, options);
       records.set(observation.id, entry);
       // Receipt I/O never occupies the foreground model or delays user input.
       receipt(() => receipts.has(scope, observation.id)).then(acknowledged => {

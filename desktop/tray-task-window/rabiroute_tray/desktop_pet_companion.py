@@ -1,7 +1,4 @@
-"""Explicit pet-menu companionship; bounded acquisition through desktop capture.
-
-Manager owns activity state. No player/game input, screenshots on disk, or browser picker.
-"""
+"""Watch the foreground and keep the Manager-owned desktop activity connected."""
 from __future__ import annotations
 
 from .timeout_settings import get_timeout_seconds
@@ -79,6 +76,7 @@ class DesktopPetCompanion(QObject):
         self._base = f"{manager_url.rstrip('/')}/api/roles/{quote(persona_id, safe='')}/companion"
         self._persona_id = persona_id
         self.session: dict = {}
+        self._last_session: dict = {}
         self.presets: list[dict] = []
         self.busy = False
         self.control_busy = False
@@ -90,6 +88,7 @@ class DesktopPetCompanion(QObject):
         self._reconnect_requested = False
         self._retry_delay = 5000
         self._observation_policy = None
+        self._legacy_capture = False
         self._recorder = CompanionRecorder(foreground_observation)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
@@ -105,12 +104,17 @@ class DesktopPetCompanion(QObject):
             raise RuntimeError(payload.get("message") or "陪伴请求失败")
         return payload["data"]
 
-    def accept(self, session: dict) -> None:
-        old = self.session
+    def accept(self, session: dict) -> bool:
+        old = self._last_session
+        if self.closed:
+            return False
+        if old.get("id") != session.get("id") and session and session.get("startedAt", 0) < old.get("startedAt", 0):
+            return False
         if old.get("id") == session.get("id") and int(session.get("version", 0)) < int(old.get("version", 0)):
-            return
+            return False
         if old.get("id") == session.get("id") and int(session.get("revision", 0)) < int(old.get("revision", 0)):
-            return
+            return False
+        self._last_session = session
         self.session = session if session.get("status") in ("active", "paused") else {}
         if old.get("id") != session.get("id") or old.get("revision") != session.get("revision"):
             self._sequence = 0
@@ -119,8 +123,16 @@ class DesktopPetCompanion(QObject):
             self._recorder.stop()
         elif not self.busy and not self.control_busy and not self._timer.isActive():
             self._timer.start(350)
-        if self._enabled() and self._observation_policy:
+        if self._enabled() and self._observation_policy and self._legacy_capture:
             self._recorder.configure((session["id"], session["revision"]), self._observation_policy)
+        return True
+
+    def receive(self, session: dict) -> None:
+        if not self.accept(session):
+            return
+        self.changed.emit({"roleId": self._persona_id, "session": session})
+        if self._enabled() and not self._observation_policy:
+            self.reconnect()
 
     def _enabled(self) -> bool:
         running = self.session.get("status") == "active" or (self.session.get("status") == "paused" and self.session.get("pauseReason") == "capture_lost")
@@ -146,7 +158,7 @@ class DesktopPetCompanion(QObject):
             session = snapshot.get("session") or {}
             if session.get("status") in ("active", "paused"):
                 return self._request("command", {"sessionId": session["id"], "revision": session["revision"], "action": "stop"})
-            return self._start_from_menu("adaptive")
+            return self._start_from_menu(session.get("presetId") or "adaptive")
         self._work(operation, control=True)
 
     def select_mode(self, preset_id: str) -> None:
@@ -183,7 +195,7 @@ class DesktopPetCompanion(QObject):
                         and isinstance(intent, dict) and intent.get("observationOwner") == "desktop"):
                     return self._request("start", {**intent, "requestId": str(uuid.uuid4())})
                 return snapshot
-            self._work(operation)
+            self._work(operation, reconcile_conflict=False)
 
     def pause(self) -> None:
         self._timer.stop()
@@ -204,7 +216,7 @@ class DesktopPetCompanion(QObject):
             return snapshot
         self._work(operation, control=True)
 
-    def _work(self, operation, *, control: bool = False) -> None:
+    def _work(self, operation, *, control: bool = False, reconcile_conflict: bool = True) -> None:
         if control:
             self.control_busy = True
         else:
@@ -231,7 +243,7 @@ class DesktopPetCompanion(QObject):
                     self._reconnect_requested = False
                     self.reconnect()
                     return
-                if isinstance(result, HTTPError) and result.code == 409:
+                if reconcile_conflict and isinstance(result, HTTPError) and result.code == 409:
                     self.reconnect()
                     return
                 self.failed.emit(str(result))
@@ -248,9 +260,14 @@ class DesktopPetCompanion(QObject):
                                 if isinstance(preset, dict) and isinstance(preset.get("id"), str)]
             if isinstance(result.get("observationPolicy"), dict):
                 self._observation_policy = result["observationPolicy"]
+            if isinstance(result.get("recording"), dict):
+                legacy_capture = result["recording"].get("state") == "unavailable"
+                if self._legacy_capture and not legacy_capture:
+                    self._recorder.stop()
+                self._legacy_capture = legacy_capture
             session = result.get("session") or {}
-            self.accept(session)
-            self.changed.emit({"roleId": self._persona_id, "session": session})
+            if self.accept(session):
+                self.changed.emit({"roleId": self._persona_id, "session": session})
             if self._pause_pending and not self.control_busy:
                 self._pause_pending = False
                 self.pause()
@@ -270,17 +287,20 @@ class DesktopPetCompanion(QObject):
             self.reconnect()  # reconcile uncertain writes; never replay them
             return
         captured = dict(self.session)
+        epoch = self._epoch
         self._sequence += 1
         sequence = self._sequence
         def operation():
-            observation = self._recorder.snapshot(captured, sequence) if self._observation_policy else foreground_observation(sequence)
+            observation = self._recorder.snapshot(captured, sequence) if self._observation_policy and self._legacy_capture else None
             if observation is None:
+                observation = foreground_observation(sequence)
+            if observation is None or self.closed or epoch != self._epoch:
                 return {"session": captured}
             session = captured
             if session.get("status") == "paused" and session.get("pauseReason") == "capture_lost":
                 session = self._request("command", {"sessionId": session["id"], "revision": session["revision"], "action": "resume"})["session"]
                 # A resume has a new boundary; acquire it on the next recorder cycle.
-                if self._observation_policy:
+                if self._observation_policy and self._legacy_capture:
                     return {"session": session}
                 observation = foreground_observation(1)
                 if observation is None:
@@ -291,9 +311,12 @@ class DesktopPetCompanion(QObject):
         self._work(operation)
 
     def disconnect(self) -> None:
+        self._epoch += 1
         self._timer.stop()
         self._recorder.stop()
         self.session = {}
+        self._last_session = {}
+        self._legacy_capture = False
         self._needs_reconnect = True
 
     def close(self) -> None:

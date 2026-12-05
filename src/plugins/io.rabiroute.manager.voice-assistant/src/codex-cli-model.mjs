@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { discoverLocalCli } from '../../io.rabiroute.manager.video/workbenchCli.mjs';
 import { createWorkBuddyModel } from '../../../../packages/desktop-voice-service/src/workbuddy-cli.mjs';
 import { compatibleUsage } from '../../../../packages/desktop-voice-service/src/model-usage.mjs';
+import { readLiveModelImage } from '../../../../packages/desktop-voice-service/src/model-context.mjs';
 
 const textOnlyArgs = [
   'exec', '--json', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules',
@@ -13,7 +14,7 @@ const textOnlyArgs = [
   '-c', 'mcp_servers={}', '-c', 'project_doc_max_bytes=0', '-c', 'shell_environment_policy.inherit="none"',
 ];
 
-export async function runCodexCliTurn({ model, prompt, systemPrompt, signal, onText, onUsage,
+export async function runCodexCliTurn({ model, prompt, systemPrompt, signal, onText, onUsage, readCompanionImage,readToolImage,
   locate = discoverLocalCli, spawnProcess = spawn }) {
   signal.throwIfAborted();
   const command = await locate('codex');
@@ -23,9 +24,13 @@ export async function runCodexCliTurn({ model, prompt, systemPrompt, signal, onT
     /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|TEMP|TMP|USERPROFILE|HOME|APPDATA|LOCALAPPDATA|CODEX_HOME|HTTPS?_PROXY|NO_PROXY)$/i.test(key)));
   const deadline = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
   try {
+    const frame = readLiveModelImage(readCompanionImage,readToolImage);
+    const imagePath = join(directory, frame?.mimeType==='image/png'?'screen.png':'companion.jpg');
+    if (frame) await writeFile(imagePath, frame.data, {mode:0o600,encoding:'base64'});
     const input = systemPrompt + '\n\n' + prompt;
     const events = await new Promise((resolve, reject) => {
-      const child = spawnProcess(command.executable, [...command.prefix, ...textOnlyArgs, '--cd', directory, '--model', model, '-'], {
+      const image = frame && (readToolImage?.() || readCompanionImage?.()) ? ['--image', imagePath] : [];
+      const child = spawnProcess(command.executable, [...command.prefix, ...textOnlyArgs, '--cd', directory, '--model', model, ...image, '-'], {
         cwd: directory, env, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], signal: deadline,
       });
       let text = '', failure;

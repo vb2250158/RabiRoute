@@ -76,8 +76,14 @@ function locate(id:string){if(props.nodeId){try{sessionStorage.setItem(lastRunKe
 function keepRequest(value:Request|undefined){request.value=value;try{if(value)sessionStorage.setItem(pendingKey,JSON.stringify(value));else sessionStorage.removeItem(pendingKey);}catch{}}
 function keepEdition(value:EditionRequest|undefined){editionRequest.value=value;try{if(value)sessionStorage.setItem(editionKey,JSON.stringify(value));else sessionStorage.removeItem(editionKey);}catch{}}
 async function triggerEdition(){
-  if(props.dirty)throw new Error("请先保存模板画布。");if(request.value)throw new Error("请先核对未决运行请求。");
-  if(!editionRequest.value){const date=editionDate.value;if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw new Error("请选择有效的期次日期。");keepEdition({id:browserUuid(),date,...(editionLabel.value.trim()?{label:editionLabel.value.trim()}:{})});}
+  if(request.value)throw new Error("请先核对未决运行请求。");
+  if(!editionRequest.value){
+    const date=editionDate.value;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)throw new Error("请选择有效的期次日期。");
+    if(props.saveBeforeRun)await props.saveBeforeRun();
+    if(disposed)return;
+    keepEdition({id:browserUuid(),date,...(editionLabel.value.trim()?{label:editionLabel.value.trim()}:{})});
+  }
   const original=editionRequest.value!,result=await api<EditionResult>(`/api/video/v2/projects/${props.projectId}/canvases/${props.canvasId}/trigger`,"POST",original);
   if(disposed)return;if(result.trigger.phase!=="accepted"||result.trigger.id!==original.id||result.trigger.date!==original.date||result.trigger.projectId!==props.projectId||result.trigger.templateId!==props.canvasId||result.trigger.canvasId!==result.run.canvasId||result.trigger.runId!==result.run.id||result.run.projectId!==props.projectId)throw new Error("期次回执与原请求不一致，请保留原请求继续核对。");
   acceptedEdition.value=result;keepEdition(undefined);emit("edition",result.trigger.canvasId,result.run.id);
@@ -124,7 +130,6 @@ async function loadHistory(next=false){
 }
 async function openRun(id:string){if(request.value)throw new Error('请先核对未决运行请求。');invalidate();const token=epoch,result=await api<Run>(`/api/video/v2/runs/${id}`);if(disposed||token!==epoch)return;belongs(result);run.value=result;clearLogs();locate(id);await refresh();}
 async function start(resume=false){
-  if(!props.nodeId && props.dirty)throw new Error("请先保存画布。");
   if(editionRequest.value)throw new Error("请先恢复原期次请求。");
   if(!request.value){
     const revision=props.saveBeforeRun ? await props.saveBeforeRun() : props.revision;

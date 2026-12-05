@@ -12,7 +12,8 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
       "feature": "annotation",
       "receipt": true,
       "settingsPaths": [
-        "annotation.staticDurationMs"
+        "annotation.staticDurationMs",
+        "annotation.style"
       ]
     },
     "annotation.status": {
@@ -34,6 +35,7 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
         "annotation.dynamicEnabled",
         "annotation.backend",
         "annotation.rateHz",
+        "annotation.style",
         "annotation.tracking",
         "performance"
       ]
@@ -51,7 +53,10 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
     },
     "annotation.update": {
       "capability": "annotation",
-      "feature": "annotation"
+      "feature": "annotation",
+      "settingsPaths": [
+        "annotation.style"
+      ]
     },
     "control.begin": {
       "capability": "input",
@@ -316,7 +321,7 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
             "type": "string"
           },
           "dynamicEnabled": {
-            "default": false,
+            "default": true,
             "description": "持续处理会增加 CPU 占用；启用本身不创建跟踪任务",
             "title": "动态标注（持续跟踪目标）",
             "type": "boolean"
@@ -342,6 +347,118 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
             "description": "null 表示保留至清除",
             "title": "静态标注时长",
             "unit": "毫秒"
+          },
+          "style": {
+            "additionalProperties": true,
+            "properties": {
+              "color": {
+                "default": "#3de0cf",
+                "title": "标注主色",
+                "type": "string"
+              },
+              "glow": {
+                "additionalProperties": true,
+                "properties": {
+                  "opacity": {
+                    "default": 0,
+                    "maximum": 0.5,
+                    "minimum": 0,
+                    "title": "柔光不透明度",
+                    "type": "number"
+                  },
+                  "radius": {
+                    "default": 5,
+                    "maximum": 12,
+                    "minimum": 0,
+                    "title": "柔光半径",
+                    "type": "number"
+                  }
+                },
+                "title": "柔光",
+                "type": "object"
+              },
+              "lineWidth": {
+                "default": 2,
+                "minimum": 0,
+                "title": "标注线宽",
+                "type": "number"
+              },
+              "opacity": {
+                "default": 1,
+                "maximum": 1,
+                "minimum": 0,
+                "title": "标注透明度",
+                "type": "number"
+              },
+              "outline": {
+                "additionalProperties": true,
+                "properties": {
+                  "color": {
+                    "default": "#000000",
+                    "title": "外描边颜色",
+                    "type": "string"
+                  },
+                  "opacity": {
+                    "default": 0,
+                    "maximum": 1,
+                    "minimum": 0,
+                    "title": "外描边不透明度",
+                    "type": "number"
+                  },
+                  "width": {
+                    "default": 2,
+                    "maximum": 12,
+                    "minimum": 0,
+                    "title": "外描边宽度",
+                    "type": "number"
+                  }
+                },
+                "title": "外描边",
+                "type": "object"
+              },
+              "shadow": {
+                "additionalProperties": true,
+                "properties": {
+                  "blur": {
+                    "default": 3,
+                    "maximum": 12,
+                    "minimum": 0,
+                    "title": "阴影模糊半径",
+                    "type": "number"
+                  },
+                  "color": {
+                    "default": "#000000",
+                    "title": "阴影颜色",
+                    "type": "string"
+                  },
+                  "offsetX": {
+                    "default": 2,
+                    "maximum": 24,
+                    "minimum": -24,
+                    "title": "阴影水平偏移",
+                    "type": "number"
+                  },
+                  "offsetY": {
+                    "default": 3,
+                    "maximum": 24,
+                    "minimum": -24,
+                    "title": "阴影垂直偏移",
+                    "type": "number"
+                  },
+                  "opacity": {
+                    "default": 0,
+                    "maximum": 1,
+                    "minimum": 0,
+                    "title": "阴影不透明度",
+                    "type": "number"
+                  }
+                },
+                "title": "阴影",
+                "type": "object"
+              }
+            },
+            "title": "默认标注样式",
+            "type": "object"
           },
           "tracking": {
             "additionalProperties": true,
@@ -741,4 +858,4 @@ export const COMPUTER_SETTINGS_DEFINITION = freeze({
   },
   "schemaVersion": 1
 });
-export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "653da61afb1d5542ba52ea59d9bb5730878cb1d0e24a7bbb371235cbec861d70";
+export const COMPUTER_SETTINGS_DEFINITION_DIGEST = "018bd64e5d5d19c2ddc6c7416beb3c18811e4da0306c92881b8d56f26ffe388f";

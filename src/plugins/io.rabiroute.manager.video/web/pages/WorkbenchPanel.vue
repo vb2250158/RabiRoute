@@ -3,8 +3,8 @@ import { previewAccessDenied, readPreview, writePreview } from "../../../../../r
 import { loadWorkbenchDefinition } from "./workbenchDefinition";
 import WorkbenchAgentPicker from "./WorkbenchAgentPicker.vue";
 import WorkbenchAgentChat from "./WorkbenchAgentChat.vue";
-import { readLocalCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
-import { type WorkbenchAgentSelection, readWorkbenchChatModels, agentSelectionFromConfig, applyAgentSelection } from "./workbenchAgentCatalog";
+import WorkbenchTextModelPicker from "./WorkbenchTextModelPicker.vue";
+import { agentSelectionFromConfig, applyAgentSelection } from "./workbenchAgentCatalog";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import WorkbenchRunPanel from "./WorkbenchRunPanel.vue";
@@ -89,49 +89,6 @@ const activeEdge=computed(()=>value.value?.graph.edges.find(edge=>edge.id===sele
  */
 const BINDING_FIELD = /^(agentBindingKey|target\.|source\.|independentFromNodeId|briefRef\.)/;
 const selectableCapabilities = computed(() => Object.fromEntries(Object.entries(definition.value?.capabilities ?? {}).filter(([kind]) => kind !== "asset" && kind !== "generate")));
-type TextModelOption = { key: string; label: string; selection: WorkbenchAgentSelection };
-const apiLanguageServices = ref<TextModelOption[]>([]);
-const cliLanguageServices = ref<TextModelOption[]>([]);
-const languageServices = computed(() => [...apiLanguageServices.value, ...cliLanguageServices.value]);
-const apiServiceError = ref("");
-const cliServiceError = ref("");
-const serviceError = computed(() => [apiServiceError.value, cliServiceError.value].filter(Boolean).join(" "));
-const selectedTextModel = computed(() => {
-  const config = parsedNode.value?.config ?? activeNode.value?.config;
-  if (config?.cli) return `cli:${config.cli.provider}:${config.cli.model ?? ""}`;
-  return config?.apiModelId ? `api:${config.apiModelId}` : undefined;
-});
-watch(() => activeNode.value?.config.textOutput === true, (enabled, _, cleanup) => {
-  if (!enabled) return;
-  const controller = new AbortController();
-  cleanup(() => controller.abort());
-  void readWorkbenchChatModels(controller.signal).then(rows => {
-    if (controller.signal.aborted) return;
-    apiLanguageServices.value = rows.map(row => ({key: `api:${row.provider}`, label: `API · ${row.label}`, selection: {kind: "model-service", id: row.provider}}));
-    apiServiceError.value = "";
-  }, () => {
-    if (controller.signal.aborted) return;
-    apiLanguageServices.value = [];
-    apiServiceError.value = "无法读取 API 模型。";
-  });
-  void readLocalCliProviders().then(providers => {
-    if (controller.signal.aborted) return;
-    cliLanguageServices.value = providers.filter(provider => provider.ready && ["codex", "workbuddy"].includes(provider.id))
-      .flatMap(provider => [{id: "", label: "默认模型"}, ...provider.models].map(model => ({
-        key: `cli:${provider.id}:${model.id}`, label: `${provider.label} · ${model.label}`,
-        selection: {kind: "cli", provider: provider.id, ...(model.id ? {model: model.id} : {})},
-      })));
-    cliServiceError.value = "";
-  }, () => {
-    if (controller.signal.aborted) return;
-    cliLanguageServices.value = [];
-    cliServiceError.value = "无法读取本机 CLI。";
-  });
-}, { immediate: true });
-function chooseLanguageService(key: string) {
-  const selection = languageServices.value.find(row => row.key === key)?.selection;
-  if (parsedNode.value && selection) updateConfig(applyAgentSelection(parsedNode.value.config, selection));
-}
 const mainFieldPaths = computed(() => {
   switch (activeNode.value?.kind) {
     case "agent": return ["agentBindingKey", "briefRef.root", "briefRef.path"];
@@ -398,7 +355,7 @@ async function save() {
       }
       conflict.value = false;
     } catch (cause) {
-      if (root === base.value && value.value === current && cause instanceof RequestError && cause.status === 409) {
+      if (root === base.value && value.value === current && (cause as { status?: number } | undefined)?.status === 409) {
         conflict.value = true;
         rememberDraft();
       }
@@ -409,13 +366,13 @@ async function save() {
   try { await operation; }
   finally { if (saveFlight === operation) saveFlight = undefined; }
 }
-let nodeSaveTimer: ReturnType<typeof setTimeout> | undefined;
+let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
 async function flushNodeEdits() {
-  clearTimeout(nodeSaveTimer);
+  clearTimeout(autoSaveTimer);
   while (dirty.value && value.value) await save();
 }
 defineExpose({ flushNodeEdits });
-async function autoSaveNode() {
+async function autoSaveEdits() {
   error.value = "";
   try { await flushNodeEdits(); }
   catch (cause) {
@@ -424,13 +381,13 @@ async function autoSaveNode() {
     if (disposed) props.notifyNodeSaveFailure?.(`节点修改未保存，草稿已保留。${error.value}`);
   }
 }
-watch([dirty, editor, () => value.value?.mediaLinks], () => {
-  clearTimeout(nodeSaveTimer);
-  if (props.mode !== "node" || !dirty.value) return;
-  nodeSaveTimer = setTimeout(autoSaveNode, 350);
-});
+watch([dirty, editor, variables, positions, () => value.value?.mediaLinks, () => value.value?.name, () => value.value?.workspaceBindingKey], () => {
+  clearTimeout(autoSaveTimer);
+  if ((props.mode !== "node" && props.mode !== "settings") || !dirty.value) return;
+  autoSaveTimer = setTimeout(autoSaveEdits, 350);
+}, { deep: true });
 async function saveBeforeRun(){
-  if (!value.value || !activeNode.value) throw new Error("节点尚未打开。");
+  if (!value.value || (props.mode === "node" && !activeNode.value)) throw new Error("画布或节点尚未打开。");
   await flushNodeEdits();
   return props.prepareRun ? await props.prepareRun() : value.value.revision;
 }
@@ -442,7 +399,7 @@ async function storeResult(result:TextPreview){
 async function reloadServer(){if(!value.value)return;const id=value.value.id,wasDirty=dirty.value;dirty.value=false;try{await open(id);forgetDraft();recovery.value=undefined;}catch(cause){dirty.value=wasDirty;throw cause;}}
 async function backToProjects() {
   // Keep the editor and its unsaved changes visible if the save fails.
-  if (dirty.value) await save();
+  await flushNodeEdits();
   if (!dirty.value) emit("back");
 }
 async function copy(row:{id:string;name:string}){const root=base.value,copied=await api<WorkbenchCanvas>("/canvases/copy","POST",{id:browserUuid(),requestId:browserUuid(),sourceCanvasId:row.id,name:`${row.name} 副本`},{root});if(root===base.value&&!disposed)await chooseCanvas(copied.id);}
@@ -478,10 +435,10 @@ watch(() => props.listHidden, hidden => {
 });
 onMounted(()=>{void (props.mode === "list" ? initialize() : action(initialize));window.addEventListener("beforeunload",protect);});
 onBeforeUnmount(()=>{
-  clearTimeout(nodeSaveTimer);
+  clearTimeout(autoSaveTimer);
   rememberDraft();
   disposed=true;++openId;++listId;++initId;++actionId;openController?.abort();listController?.abort();window.removeEventListener("beforeunload",protect);
-  if (props.mode === "node" && dirty.value) void autoSaveNode();
+  if (props.mode === "node" && dirty.value) void autoSaveEdits();
 });
 </script>
 <template>
@@ -493,13 +450,12 @@ onBeforeUnmount(()=>{
       <template v-if="value && mode === 'settings'">
         <v-btn :disabled="busy" variant="text" @click="action(exportDraft)">导出定义</v-btn>
         <v-btn :disabled="busy || project?.defaultCanvasId === value.id" variant="text" @click="action(setDefault)">设为默认</v-btn>
-        <v-btn :disabled="busy || !dirty" color="primary" @click="action(save)">保存</v-btn>
       </template>
       <v-btn v-if="mode === 'list'" variant="text" prepend-icon="mdi-cube-outline" @click="emit('cliSettings')">模型服务</v-btn>
       <v-btn v-if="mode === 'list'" :disabled="busy" variant="tonal" color="secondary" prepend-icon="mdi-plus" @click="action(create)">新建画布</v-btn>
       <v-btn v-if="mode !== 'list'" :disabled="busy" variant="text" @click="action(backToProjects)">关闭</v-btn>
     </header>
-    <v-alert v-if="error&&!conflict" type="error" variant="tonal">{{error}}<v-btn v-if="mode === 'node' && dirty" variant="text" @click="autoSaveNode">重试保存</v-btn></v-alert>
+    <v-alert v-if="error&&!conflict" type="error" variant="tonal">{{error}}<v-btn v-if="dirty" variant="text" @click="autoSaveEdits">重试保存</v-btn></v-alert>
     <v-alert v-if="conflict" type="warning" variant="tonal">服务器版本已更新，本地编辑已保留。<div class="notice-actions"><v-btn @click="action(exportDraft)">导出本地草稿</v-btn><v-btn variant="text" @click="action(reloadServer)">放弃本地编辑，重载服务器版本</v-btn></div></v-alert>
     <div v-if="recovery && mode !== 'node'" class="draft-notice" role="status">
       <div class="draft-notice-head">
@@ -566,7 +522,6 @@ onBeforeUnmount(()=>{
               <textarea class="creative-prompt" :value="parsedNode.config.textPrompt" aria-label="任务要求" maxlength="10000" rows="2"
                 :placeholder="parsedNode.config.textOutput ? '描述要生成的文本…' : '写下交给 Agent 的任务…'" @input="updateConfig({...parsedNode.config,textPrompt:($event.target as HTMLTextAreaElement).value})"/>
 
-              <p v-if="serviceError && parsedNode.config.textOutput" role="status">{{serviceError}}</p>
             </template>
             <template v-else-if="activeNode.kind==='command'">
               <label class="node-panel-row">命令工具
@@ -602,8 +557,8 @@ onBeforeUnmount(()=>{
 
           <div class="node-parameter-toolbar">
             <template v-if="parsedNode && activeNode.kind === 'agent'">
-                <v-autocomplete v-if="parsedNode.config.textOutput === true" :model-value="selectedTextModel" :items="languageServices"
-                  item-title="label" item-value="key" aria-label="文本生成模型" placeholder="选择 CLI 或 API 模型" density="compact" variant="plain" hide-details @update:model-value="chooseLanguageService"/>
+                <WorkbenchTextModelPicker v-if="parsedNode.config.textOutput === true" :model-value="agentSelectionFromConfig(parsedNode.config)"
+                  @update:model-value="selection => updateConfig(applyAgentSelection(parsedNode.config, selection))"/>
                 <button v-else type="button" class="settings-trigger agent-trigger" :aria-expanded="agentExpanded" :aria-controls="`agent-${activeNode.id}`" @click="agentExpanded = !agentExpanded">
                   <v-icon icon="mdi-robot-outline" size="16" /><span>{{ agentButtonLabel }}</span><v-icon icon="mdi-chevron-down" size="14" />
                 </button>
@@ -673,7 +628,7 @@ onBeforeUnmount(()=>{
         </aside>
       </div><div v-if="mode === 'settings' && activeEdge" class="edge-inspector"><strong>{{nodeIndex.get(activeEdge.from)?.title}} → {{nodeIndex.get(activeEdge.to)?.title}}</strong><label>触发条件<select v-model="activeEdge.condition" @change="if(activeEdge.condition!=='completed')delete activeEdge.allowSkip;dirty=true"><option value="success">前置成功后</option><option value="completed">前置结束后</option></select></label><label v-if="activeEdge.condition==='completed'&&nodeIndex.get(activeEdge.from)?.optional"><input v-model="activeEdge.allowSkip" type="checkbox" @change="dirty=true"/>允许前置跳过</label><button class="text-danger" @click="removeEdge(activeEdge.id)">移除连接</button></div>
       <section v-if="mode === 'run'" aria-label="画布运行">
-        <WorkbenchRunPanel v-if="!initialNodeIds || !busy" :key="projectId+':'+value.id" :project-id="projectId" :canvas-id="value.id" :revision="value.revision" :dirty="dirty||busy" :initial-node-ids="initialNodeIds" :states="definition?.nodeStates" :run-states="definition?.runStates" @edition="(canvasId,runId)=>action(()=>chooseCanvas(canvasId,runId))" @run-selected="runId => emit('runSelected', runId)" @focus-node="nodeId => emit('focusNode', nodeId)"/>
+        <WorkbenchRunPanel v-if="!initialNodeIds || !busy" :key="projectId+':'+value.id" :project-id="projectId" :canvas-id="value.id" :revision="value.revision" :dirty="dirty||busy" :save-before-run="saveBeforeRun" :initial-node-ids="initialNodeIds" :states="definition?.nodeStates" :run-states="definition?.runStates" @edition="(canvasId,runId)=>action(()=>chooseCanvas(canvasId,runId))" @run-selected="runId => emit('runSelected', runId)" @focus-node="nodeId => emit('focusNode', nodeId)"/>
       </section>
     </template>
   </section>

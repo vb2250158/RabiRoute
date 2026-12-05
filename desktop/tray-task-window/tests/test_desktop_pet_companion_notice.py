@@ -65,7 +65,7 @@ class CompanionFailureNoticeTest(unittest.TestCase):
     def test_controller_reports_one_classified_failure_across_review_retries(self):
         from rabiroute_tray.desktop_pet_controller import DesktopPetController
         from rabiroute_tray.desktop_pet_dialogue import DesktopPetDialogue
-        controller = SimpleNamespace(persona_id="one", _companion_session={}, _companion=Mock(),
+        controller = SimpleNamespace(persona_id="one", _companion_session={}, _companion=Mock(), _owns_companion=False,
             _binding_snapshot=None, _idle_scheduler=Mock(), _configure_idle_scheduler=Mock(),
             _wander_timer=Mock(), window=Mock(travelling=False, pointer_engaged=False),
             _present_work_bubble=Mock(),

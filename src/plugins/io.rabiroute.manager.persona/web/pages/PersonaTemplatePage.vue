@@ -87,6 +87,7 @@ const personaAvatarClient = createPersonaAvatarClient(personaService.fetch);
 const personaSpeech = createSpeechControlClient(personaService.fetch);
 const remoteVoiceProfiles = ref<SpeechPersona[]>([]);
 const petCompanionSession = ref<CompanionSession | null>(null);
+const expressionTab = ref<"text" | "voice" | "companion">("text");
 const automationPreview = ref<PersonaAutomationRuleDefinition | null>(null);
 const automationTestOpen = ref(false);
 const dailyTimeDrafts = ref<Record<string, string[]>>({});
@@ -1632,10 +1633,44 @@ onBeforeUnmount(() => {
           </div>
         </v-window-item>
 
-        <v-window-item value="expression">
-          <div class="persona-tab-panel">
-            <div v-if="hasPersona" class="expression-layout">
-              <v-card class="app-card glass-card section-card expression-primary">
+        <v-window-item value="expression" eager>
+          <div v-if="hasPersona" class="persona-tab-panel">
+            <v-tabs v-model="expressionTab" color="secondary" density="compact" show-arrows aria-label="表达与语音">
+              <v-tab value="text">文字表达</v-tab>
+              <v-tab value="voice">语音</v-tab>
+              <v-tab value="companion">陪伴模式</v-tab>
+            </v-tabs>
+            <v-window v-model="expressionTab" class="mt-4">
+              <v-window-item value="text">
+              <v-card class="app-card glass-card section-card">
+                <div class="section-title-row">
+                  <div>
+                    <div class="section-title">语言风格</div>
+                    <div class="section-note">查看角色的表达指引与外发消息校验规则。</div>
+                  </div>
+                  <v-chip size="small" variant="tonal" :color="gateway.languageStyle?.styleSkillUrl ? 'secondary' : undefined">{{ gateway.languageStyle?.styleSkillUrl ? "已配置" : "未配置" }}</v-chip>
+                </div>
+                <PersonaLanguageStylePreview
+                  v-if="activePersonaPageTab === 'expression' && expressionTab === 'text'"
+                  :role-id="store.selectedRoleId"
+                  :saved-source="store.detail?.config.languageStyle?.styleSkillUrl || ''"
+                  :draft-source="gateway.languageStyle?.styleSkillUrl || ''"
+                />
+                <v-text-field
+                  class="mt-3"
+                  :model-value="gateway.languageStyle?.styleSkillUrl || ''"
+                  label="目标语言风格 Skill URL"
+                  placeholder="file:///.../Skill 或 https://.../Skill"
+                  hint="Skill 目录、SKILL.md 或 references/style-data.json；留空表示不校验。"
+                  persistent-hint
+                  clearable
+                  @update:model-value="setLanguageStyleSkillUrl"
+                />
+              </v-card>
+              </v-window-item>
+              <v-window-item value="voice">
+                <div class="expression-layout">
+              <v-card class="app-card glass-card section-card">
                 <div class="section-title-row">
                   <div>
                     <div class="section-title">角色语音</div>
@@ -1695,32 +1730,6 @@ onBeforeUnmount(() => {
               <v-card class="app-card glass-card section-card">
                 <div class="section-title-row">
                   <div>
-                    <div class="section-title">语言风格</div>
-                    <div class="section-note">查看角色的表达指引与外发消息校验规则。</div>
-                  </div>
-                  <v-chip size="small" variant="tonal" :color="gateway.languageStyle?.styleSkillUrl ? 'secondary' : undefined">{{ gateway.languageStyle?.styleSkillUrl ? "已配置" : "未配置" }}</v-chip>
-                </div>
-                <PersonaLanguageStylePreview
-                  v-if="activePersonaPageTab === 'expression'"
-                  :role-id="store.selectedRoleId"
-                  :saved-source="store.detail?.config.languageStyle?.styleSkillUrl || ''"
-                  :draft-source="gateway.languageStyle?.styleSkillUrl || ''"
-                />
-                <v-text-field
-                  class="mt-3"
-                  :model-value="gateway.languageStyle?.styleSkillUrl || ''"
-                  label="目标语言风格 Skill URL"
-                  placeholder="file:///.../Skill 或 https://.../Skill"
-                  hint="Skill 目录、SKILL.md 或 references/style-data.json；留空表示不校验。"
-                  persistent-hint
-                  clearable
-                  @update:model-value="setLanguageStyleSkillUrl"
-                />
-              </v-card>
-
-              <v-card class="app-card glass-card section-card">
-                <div class="section-title-row">
-                  <div>
                     <div class="section-title">语音唤醒</div>
                     <div class="section-note">关键词归角色所有，绑定该角色的语音 Route 共用。</div>
                   </div>
@@ -1740,19 +1749,21 @@ onBeforeUnmount(() => {
                 <p v-if="gateway.speechPushMode === 'keyword' && !(gateway.speechTriggerKeywords || []).length" class="persona-card-hint mt-1 is-warning">当前关键词为空：转写会继续记录，但不会唤醒 Agent。建议至少加入角色名和常用称呼。</p>
                 <p class="persona-card-hint mt-1">关闭 Route 的热投递后，只有 ASR 文本命中这里的关键词才提醒 Agent；所有 ASR 仍会持续记录。</p>
               </v-card>
-            </div>
+                </div>
+              </v-window-item>
+              <v-window-item value="companion" eager>
+                <PersonaCompanionActivity :key="store.sourceDeviceId + ':' + gateway.agentRoleId"
+                  :role-id="gateway.agentRoleId || ''" :gateway-id="gateway.id"
+                  @session-changed="petCompanionSession = $event" />
+              </v-window-item>
+            </v-window>
           </div>
         </v-window-item>
 
         <v-window-item value="avatar">
           <div class="persona-tab-panel">
-            <PersonaDesktopPetPanel v-if="hasPersona" :key="`${store.sourceDeviceId}:${gateway.agentRoleId}`" :persona-id="gateway.agentRoleId || ''"
-              :companion-session="petCompanionSession">
-              <template #companion>
-                <PersonaCompanionActivity v-if="activePersonaPageTab === 'avatar'" :role-id="gateway.agentRoleId || ''" :gateway-id="gateway.id"
-                  @session-changed="petCompanionSession = $event" />
-              </template>
-            </PersonaDesktopPetPanel>
+            <PersonaDesktopPetPanel v-if="hasPersona" :key="store.sourceDeviceId + ':' + gateway.agentRoleId"
+              :persona-id="gateway.agentRoleId || ''" :companion-session="petCompanionSession" />
           </div>
         </v-window-item>
 
@@ -2618,7 +2629,6 @@ onBeforeUnmount(() => {
   }
 }
 
-/* 表达与语音：主卡 + 两张规则卡，统一标题行 / 状态 facts / 底部说明结构 */
 .expression-layout {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(min(320px, 100%), .85fr);
@@ -2626,9 +2636,6 @@ onBeforeUnmount(() => {
   align-items: start;
 }
 
-.expression-layout > .expression-primary {
-  grid-row: span 2;
-}
 
 .persona-action-row {
   display: flex;
@@ -2776,9 +2783,6 @@ onBeforeUnmount(() => {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .expression-layout > .expression-primary {
-    grid-row: auto;
-  }
 }
 
 </style>

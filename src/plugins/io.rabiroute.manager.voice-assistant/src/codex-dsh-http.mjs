@@ -16,12 +16,12 @@ export function discoverDshCodexModels(account, signal) {
   }, undefined, accountHeaders(account));
 }
 
-export function generateWithDshCodex(account, model, prompt, parts, signal) {
+export function generateWithDshCodex(account, model, prompt, parts, signal, onPreview) {
   const body = JSON.stringify({
     model, input: subscriptionInput(prompt,parts),
     instructions: '根据用户给出的输入和附件生成当前文本节点的正文。直接返回正文。',
     store: false, stream: true, include: ['reasoning.encrypted_content'],
   });
-  return withSubscriptionResponse('CODEX', origin+'/responses', account, signal, readSubscriptionText, body,
+  return withSubscriptionResponse('CODEX', origin+'/responses', account, signal, response=>readSubscriptionText(response,onPreview), body,
     {...accountHeaders(account), 'session-id':randomUUID()});
 }

@@ -42,6 +42,7 @@ export const workbenchResponses = Object.freeze({
   "workbench.run-create": run,
   "workbench.runs-list": object({ runs: array(object({ id: string, projectId: string, canvasId: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string })), nextCursor: cursor, recordIssues: issues }),
   "workbench.run-read": run,
+  "workbench.text-previews": object({ texts: { type: "object", additionalProperties: string } }),
   "workbench.run-refresh": run,
   "workbench.run-logs": object({ entries: array(object({ sequence: integer, nodeId: string, stream: string, text: string })), nextCursor: integer }),
   "workbench.run-cancel": run,

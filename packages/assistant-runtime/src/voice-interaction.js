@@ -77,8 +77,8 @@ export function createVoiceInteraction({ runtime, onInput, onEvent = () => {}, o
   };
   const active = () => !closed && enabled && isActive() === true;
   let playback, listening;
-  const interruptSpeech = (reason = 'manual') => {
-    if (closed) return false;
+  const interruptSpeech = (reason = 'manual', responseId) => {
+    if (closed || responseId !== undefined && foreground?.id !== responseId) return false;
     for (const response of responses) { response.suppressed = true; response.buffer = ''; }
     if (foreground) foreground.suppressed = true;
     playback.cancel();

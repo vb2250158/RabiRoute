@@ -92,7 +92,7 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     pending = refresh().finally(() => { pending = undefined; });
     return pending;
   }
-  async function generate(id, prompt, parts, requestSignal) {
+  async function generate(id, prompt, parts, requestSignal, onPreview) {
     const row = (await list()).find(item => item.id === id);
     if (!row) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     if (parts.some(part => part.type !== 'image_url')) throw Error('MODEL_SERVICE_ATTACHMENT_UNSUPPORTED');
@@ -100,15 +100,20 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     if (importedId) {
       const account = (await importedAccounts()).find(entry=>entry.id===importedId);
       if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
-      return generateWithDshCodex(account,row.model,prompt,parts,deadline(150000,requestSignal));
+      return generateWithDshCodex(account,row.model,prompt,parts,deadline(150000,requestSignal),onPreview);
     }
     const signal = deadline(150000,requestSignal);
-    let threadId, lastText = '';
+    let threadId, lastText = '', previewItem, preview = '';
     const terminal = Promise.withResolvers();
     terminal.promise.catch(() => {});
     const fail = () => terminal.reject(Error('MODEL_SERVICE_CODEX_TURN_FAILED'));
     function onNotification({method, params}) {
       if (!threadId || params?.threadId !== threadId) return;
+      if (onPreview && method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+        if (previewItem !== params.itemId) { previewItem = params.itemId; preview = ''; }
+        if (preview.length <= 24000) preview += params.delta;
+        if (preview.length <= 24000) onPreview(preview);
+      }
       if (method === 'item/completed' && params.item?.type === 'agentMessage') lastText = params.item.text;
       if (method === 'turn/completed') {
         if (params.turn?.status === 'completed' && lastText?.trim() && lastText.length <= 24000) terminal.resolve(lastText);

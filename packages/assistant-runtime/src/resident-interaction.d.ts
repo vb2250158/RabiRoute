@@ -36,7 +36,7 @@ export interface ResidentInteraction<Round extends object, Result> {
   resumeCapture(): Promise<ResidentState>;
   setOutputEnabled(enabled: boolean): void;
   beginResponse(options?: Parameters<import('./voice-interaction.js').VoiceInteraction<Round, Result, unknown, PlaybackJob>['beginResponse']>[0]): VoiceResponse | null;
-  interruptSpeech(reason?: string): boolean;
+  interruptSpeech(reason?: string, responseId?: string): boolean;
   getPresentationState(): { inputPending: boolean; outputActive: boolean; outputQueued: number; responseSuppressed: boolean } | null;
   getState(): ResidentState;
   subscribe(callback: (event: ResidentEvent<Round, Result>) => unknown): () => void;

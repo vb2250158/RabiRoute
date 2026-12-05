@@ -9,11 +9,13 @@ import math
 import os
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QObject, Signal, QTimer
+from PySide6.QtCore import QByteArray, QPoint, QPointF, QRect, QRectF, Qt, QObject, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QWidget, QHBoxLayout, QVBoxLayout, QLabel, QPushButton, QSizePolicy
 
 # The installed standalone entry uses its own packaged parent, never the caller's cwd.
@@ -65,6 +67,91 @@ def map_source_point(source: dict, x: float, y: float) -> tuple[float, float]:
     return x, y
 
 
+def stroke_prefix(points, progress):
+    if progress >= 1:
+        path = QPainterPath(points[0])
+        for point in points[1:]:
+            path.lineTo(point)
+        return path
+    segments = [(a, b, math.hypot(b.x() - a.x(), b.y() - a.y())) for a, b in zip(points, points[1:])]
+    remaining = progress * sum(length for _, _, length in segments)
+    path = QPainterPath(points[0])
+    for a, b, length in segments:
+        if length > remaining:
+            path.lineTo(a + (b - a) * (remaining / length))
+            break
+        path.lineTo(b)
+        remaining -= length
+    return path
+
+
+def effect_pen(pen, width, color):
+    result = QPen(pen)
+    result.setWidthF(width)
+    dash_pattern = pen.dashPattern()
+    if dash_pattern:
+        result.setDashPattern([length * max(1, pen.widthF()) / width for length in dash_pattern])
+    result.setColor(color)
+    return result
+
+
+def soft_stroke(painter, path, pen, color, radius, opacity):
+    if radius > 0 and opacity > 0:
+        core_width = max(1, pen.widthF())
+        for spread, strength in ((1, .07), (.72, .11), (.46, .16), (.23, .24)):
+            tint = QColor(color)
+            tint.setAlphaF(opacity * strength)
+            painter.setPen(effect_pen(pen, core_width + radius * spread * 2, tint))
+            painter.drawPath(path)
+
+
+def paint_outline(painter, path, pen, style):
+    core = pen.color()
+    core_width = max(1, pen.widthF())
+    shadow = style.get("shadow", {})
+    shadow_opacity = core.alphaF() * shadow.get("opacity", 0)
+    if shadow_opacity > 0:
+        shadow_path = path.translated(shadow.get("offsetX", 0), shadow.get("offsetY", 0))
+        shadow_color = QColor(shadow.get("color", "#000000"))
+        blur = shadow.get("blur", 0)
+        soft_stroke(painter, shadow_path, pen, shadow_color, blur, shadow_opacity)
+        shadow_color.setAlphaF(shadow_opacity if blur == 0 else shadow_opacity * .5)
+        painter.setPen(effect_pen(pen, core_width, shadow_color))
+        painter.drawPath(shadow_path)
+    glow = style.get("glow", {})
+    soft_stroke(painter, path, pen, core, glow.get("radius", 0), core.alphaF() * glow.get("opacity", 0))
+    outline = style.get("outline", {})
+    outline_width = outline.get("width", 0)
+    outline_opacity = core.alphaF() * outline.get("opacity", 0)
+    if outline_width > 0 and outline_opacity > 0:
+        color = QColor(outline.get("color", "#000000"))
+        color.setAlphaF(outline_opacity)
+        painter.setPen(effect_pen(pen, core_width + outline_width * 2, color))
+        painter.drawPath(path)
+    painter.setPen(pen)
+    painter.drawPath(path)
+
+
+def animation_state(animation, started_at, now):
+    duration = animation.get("durationMs", 0)
+    if started_at is None or duration <= 0:
+        return 1, 1, None
+    elapsed = now - started_at - animation.get("delayMs", 0)
+    if elapsed < 0:
+        return 0, 0, -elapsed
+    if elapsed < duration:
+        return elapsed / duration, 1, 16
+    if "holdMs" not in animation and "fadeOutMs" not in animation:
+        return 1, 1, None
+    remaining = duration + animation.get("holdMs", 0) - elapsed
+    if remaining > 0:
+        return 1, 1, remaining
+    fade = animation.get("fadeOutMs", 0)
+    if -remaining < fade:
+        return 1, 1 + remaining / fade, 16
+    return 1, 0, None
+
+
 class DrawingSurface(QWidget):
     def __init__(self, screen):
         super().__init__(None, Qt.WindowType.Tool | Qt.WindowType.FramelessWindowHint |
@@ -76,7 +163,11 @@ class DrawingSurface(QWidget):
         self.screen_name = screen.name()
         self.physical = physical_bounds(screen)
         self.state: dict[str, Any] = {}
+        self.canvas_renderers: dict[str, QSvgRenderer] = {}
         self.capture_excluded: bool | None = None
+        self.animation_tick = QTimer(self)
+        self.animation_tick.setSingleShot(True)
+        self.animation_tick.timeout.connect(self.update)
 
     def ensure_native_visible(self):
         if os.name == "nt" and QApplication.platformName() == "windows":
@@ -86,6 +177,12 @@ class DrawingSurface(QWidget):
             self.capture_excluded = bool(user32.SetWindowDisplayAffinity(ctypes.c_void_p(int(self.winId())), 0x11))
         else:
             self.native_visible = None
+
+    def raise_for_annotation(self):
+        if os.name == "nt" and QApplication.platformName() == "windows":
+            hwnd = ctypes.c_void_p(int(self.winId()))
+            ctypes.windll.user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x13)
+            self.native_visible = bool(ctypes.windll.user32.IsWindowVisible(hwnd))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -99,30 +196,54 @@ class DrawingSurface(QWidget):
     def paintEvent(self, _event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        now = time.time() * 1000
+        next_frame = None
         for layer in self.state.get("layers", []):
             source = layer.get("source", {})
+            renderer = self.canvas_renderers.get(layer.get("layerId"))
+            if renderer:
+                bounds = layer["canvas"]["bounds"]
+                x, y, width, height = (bounds[key] for key in ("x", "y", "width", "height"))
+                area = QRectF(self.point(source, x, y), self.point(source, x + width, y + height))
+                renderer.render(painter, area)
             for shape in layer.get("objects", []):
+                start = layer.get("animationStarts", {}).get(shape.get("id"))
+                progress, opacity, frame = animation_state(shape.get("animation", {}), start, now)
+                if frame is not None and (next_frame is None or frame < next_frame):
+                    next_frame = frame
+                if opacity <= 0:
+                    continue
                 style = shape.get("style", {})
                 color = QColor(style.get("color", "#3de0cf"))
-                color.setAlphaF(max(0, min(1, style.get("opacity", 1))))
+                color.setAlphaF(max(0, min(1, style.get("opacity", 1))) * opacity)
                 pen = QPen(color, style.get("lineWidth", 2))
                 if style.get("dashed"):
                     pen.setStyle(Qt.PenStyle.DashLine)
-                painter.setPen(pen)
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 bounds = shape.get("bounds", {})
                 x, y, width, height = (bounds.get(k, 0) for k in ("x", "y", "width", "height"))
                 a, b = self.point(source, x, y), self.point(source, x + width, y + height)
                 rect = QRectF(a, b)
                 kind = shape.get("type")
+                if progress == 0:
+                    continue
+                path = QPainterPath()
                 if kind == "rect":
-                    painter.drawRect(rect)
+                    if progress == 1:
+                        path.addRect(rect)
+                    else:
+                        path = stroke_prefix([a, rect.topRight(), b, rect.bottomLeft(), a], progress)
                 elif kind == "ellipse":
-                    painter.drawEllipse(rect)
+                    if progress == 1:
+                        path.addEllipse(rect)
+                    else:
+                        path.arcMoveTo(rect, 90)
+                        path.arcTo(rect, 90, -360 * progress)
                 elif kind == "highlight":
                     color.setAlphaF(min(color.alphaF(), 0.35))
                     painter.fillRect(rect, color)
                 elif kind == "text":
+                    painter.setPen(pen)
                     font = QFont()
                     font.setPointSizeF(style.get("fontSize", 14))
                     painter.setFont(font)
@@ -131,15 +252,21 @@ class DrawingSurface(QWidget):
                     points = [self.point(source, p["x"], p["y"]) for p in shape.get("points", [])]
                     if len(points) < 2:
                         continue
-                    path = QPainterPath(points[0])
-                    for point in points[1:]:
-                        path.lineTo(point)
-                    painter.drawPath(path)
-                    if kind == "arrow":
+                    path = stroke_prefix(points, progress)
+                    if kind == "arrow" and progress == 1:
                         angle = math.atan2(points[-1].y() - points[-2].y(), points[-1].x() - points[-2].x())
                         for offset in (-0.5, 0.5):
                             end = points[-1] - QPointF(12 * math.cos(angle + offset), 12 * math.sin(angle + offset))
-                            painter.drawLine(points[-1], end)
+                            path.moveTo(points[-1])
+                            path.lineTo(end)
+                if not path.isEmpty():
+                    paint_outline(painter, path, pen, style)
+        if next_frame is None:
+            self.animation_tick.stop()
+        else:
+            interval = min(2_147_483_647, max(1, math.ceil(next_frame)))
+            if not self.animation_tick.isActive() or self.animation_tick.remainingTime() > interval:
+                self.animation_tick.start(interval)
         pointers = self.state.get("pointers")
         if pointers is None:
             pointer = self.state.get("pointer")
@@ -455,6 +582,8 @@ class Presentation:
         self.app = app
         self.resolved_theme = apply_rabi_application_theme(app, "system")
         self.state = {}
+        self.canvas_cache = {}
+        self.annotation_versions = set()
         self.surfaces = [DrawingSurface(screen) for screen in app.screens()]
         self.bar = ControlBar(self.stop)
         self.bridge = Bridge()
@@ -493,6 +622,7 @@ class Presentation:
             surface.setGeometry(screen.geometry())
             surface.physical = physical_bounds(screen)
             surface.state = self.state
+            surface.canvas_renderers = {key: renderer for key, (_, renderer) in self.canvas_cache.items()}
             self.surfaces.append(surface)
         self.reposition()
 
@@ -558,8 +688,38 @@ class Presentation:
                 self.resolved_theme = apply_rabi_application_theme(self.app, "system")
                 print(json.dumps({"event": "theme-diagnostic", "message": str(error), "resolved": self.resolved_theme}), flush=True)
         self.state = state
+        canvas_cache = {}
+        annotation_versions = set()
+        for layer in state.get("layers", []):
+            layer_id = layer.get("layerId")
+            annotation_versions.add((layer_id, layer.get("version")))
+            canvas = layer.get("canvas")
+            if not canvas:
+                continue
+            image = canvas.get("image", {})
+            data = image.get("data")
+            if not data or image.get("mimeType") != "image/svg+xml":
+                continue
+            current = self.canvas_cache.get(layer_id)
+            if current and current[0] == data:
+                canvas_cache[layer_id] = current
+                continue
+            try:
+                renderer = QSvgRenderer(QByteArray(base64.b64decode(data, validate=True)))
+            except (ValueError, binascii.Error):
+                continue
+            if renderer.isValid():
+                renderer.setAspectRatioMode(Qt.AspectRatioMode.KeepAspectRatio)
+                canvas_cache[layer_id] = (data, renderer)
+        self.canvas_cache = canvas_cache
+        new_annotation = bool(annotation_versions - self.annotation_versions)
+        self.annotation_versions = annotation_versions
+        canvases = {key: renderer for key, (_, renderer) in canvas_cache.items()}
         for surface in self.surfaces:
             surface.state = state
+            surface.canvas_renderers = canvases
+            if new_annotation:
+                surface.raise_for_annotation()
             surface.repaint()
         phase = state.get("phase") or ("ready" if state.get("controlSessionId") else "")
         observing = not state.get("controlSessionId") and (
@@ -644,6 +804,7 @@ class Presentation:
 
         print(json.dumps({"event": "shown", "revision": state.get("revision", 0), "theme": self.resolved_theme,
                           "nativeVisible": all(getattr(s, "native_visible", None) is True for s in self.surfaces),
+                          "canvasLayerIds": list(canvases),
                           "captureExcluded": all(s.capture_excluded is True for s in self.surfaces)}), flush=True)
 
     def read(self):
@@ -658,7 +819,9 @@ def main():
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(False)
     presentation = Presentation(app)
-    print(json.dumps({"event": "ready", "nativeVisible": all(getattr(s, "native_visible", None) is True for s in presentation.surfaces) if QApplication.platformName() == "windows" else None}), flush=True)
+    print(json.dumps({"event": "ready", "annotationAppearanceVersion": 1, "annotationCanvasVersion": 1,
+                      "nativeVisible": all(getattr(s, "native_visible", None) is True for s in presentation.surfaces)
+                      if QApplication.platformName() == "windows" else None}), flush=True)
     threading.Thread(target=presentation.read, daemon=True).start()
     return app.exec()
 

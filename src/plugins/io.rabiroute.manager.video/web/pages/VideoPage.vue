@@ -824,9 +824,9 @@ type SavedCanvas = { version: 1; modelComputeDeviceId?: string; serviceDeviceId?
 const draftLoaded = ref(true);
 const draftFailure = ref("");
 let draftRevision = 0;
-let savingDraft = false;
 let draftSaveFlight: Promise<void> | undefined;
-let savingGraph = false;
+let graphSaveTail: Promise<unknown> | undefined;
+const draftWriteFailed = ref(false);
 let workflowLayoutFlight: Promise<void> | undefined;
 let workflowLayoutRequested = false;
 let pendingDraft = false;
@@ -874,6 +874,29 @@ const pendingInput = ref<{ from: string; to: string; keys: string[] }>();
 const workspaceGraph = ref<WorkbenchCanvas>();
 const workspaceDefinition = ref<WorkbenchDefinition>();
 const canvasActivity = ref<{ canvasId: string; runId: string; attemptStates: Record<string, string> }>();
+const textPreviews = ref<Record<string, string>>({});
+let previewRequest: AbortController | undefined;
+let previewChanged = false;
+function refreshTextPreviews() {
+  const project = projectId.value, canvasId = mediaCanvasId.value;
+  if (disposed || !project || !canvasId) return;
+  if (previewRequest) { previewChanged = true; return; }
+  const controller = new AbortController();
+  previewRequest = controller;
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+  void request<{ texts: Record<string, string> }>(`/v2/projects/${project}/canvases/${canvasId}/text-previews`, { signal })
+    .then(result => {
+      if (!signal.aborted && project === projectId.value && canvasId === mediaCanvasId.value) textPreviews.value = result.texts;
+    })
+    .catch(() => {
+      if (previewRequest === controller) textPreviews.value = {};
+    })
+    .finally(() => {
+      if (previewRequest !== controller) return;
+      previewRequest = undefined;
+      if (previewChanged) { previewChanged = false; refreshTextPreviews(); }
+    });
+}
 const focusedRunId = ref("");
 const activeCanvasRunId = computed(() => focusedRunId.value || (canvasActivity.value?.canvasId === mediaCanvasId.value ? canvasActivity.value.runId : ""));
 const flowNodes = computed(() => workspaceGraph.value?.graph.nodes.filter(node => !node.config.legacyCardId) ?? []);
@@ -959,8 +982,6 @@ function mediaStep(item: CanvasItem) {
 }
 async function configureMediaStep(item: CanvasItem) {
   if (item.kind !== "video" && item.kind !== "image") return;
-  await saveCanvasDraft();
-  if (draftFailure.value) throw new Error(draftFailure.value);
   const command = item.kind === "image" ? imageCommand(item) : videoCommand();
   if (!command.model || ('prompt' in command && !command.prompt.trim())) throw new Error("请先选择模型并填写生成要求。");
   await saveWorkflowNodes(nodes=>{
@@ -1187,10 +1208,7 @@ type CanvasRoute = { canvasId?: string; nodeId?: string; runId?: string; setting
 const nodeInspector = ref<InstanceType<typeof WorkbenchPanel>>();
 async function openProject(id: string, route?: CanvasRoute) {
   await nodeInspector.value?.flushNodeEdits();
-  await waitForNodeSave();
-  await workflowLayoutFlight;
-  await saveCanvasDraft();
-  if (savingDraft || savingGraph || draftFailure.value) return;
+  await flushCanvasSaves();
   const url = new URL(location.href);
   if (!route && url.searchParams.get("project") === id && url.searchParams.get("view") !== "canvases") {
     route = {
@@ -1241,8 +1259,8 @@ async function openProject(id: string, route?: CanvasRoute) {
     [savedCanvas, draft] = await readCanvas(canvasId);
     if (savedCanvas.revision !== draft.revision) throw new Error("画布正在其他窗口更新，请重新打开。");
   }
-  await saveCanvasDraft();
-  if (disposed || draftFailure.value || savingGraph) return;
+  await flushCanvasSaves();
+  if (disposed) return;
   if (savedCanvas && id === projectId.value && canvasId === mediaCanvasId.value && savedCanvas.revision < draftRevision) {
     throw new Error("已保存当前编辑，请再次打开画布读取最新版本。");
   }
@@ -1279,22 +1297,25 @@ async function openProject(id: string, route?: CanvasRoute) {
   } else if (route?.runId) workflowPanel.value = "run";
   else if (route?.settings) workflowPanel.value = "settings";
 }
-async function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanvas) {
-  await saveCanvasDraft();
-  if (savingDraft || savingGraph || draftFailure.value) throw new Error("请先完成当前画布的保存。");
+function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanvas) {
   const id = workspaceGraph.value?.id;
-  if (!id) throw new Error("画布尚未打开。");
-  const endpoint = `/v2/projects/${encodeURIComponent(projectId.value)}/canvases/${id}`;
-  savingGraph = true;
-  try {
+  const originProjectId = projectId.value;
+  if (!id) return Promise.reject(new Error("画布尚未打开。"));
+  const endpoint = `/v2/projects/${encodeURIComponent(originProjectId)}/canvases/${id}`;
+  const operation = Promise.resolve(graphSaveTail).then(async () => {
+    if (originProjectId !== projectId.value || id !== workspaceGraph.value?.id) throw new Error("当前画布已切换。");
+    await nextTick();
+    await flushMediaDraft();
+    if (draftFailure.value) throw new Error(draftFailure.value);
     const current = await request<WorkbenchCanvas>(endpoint);
-    if (current.revision !== draftRevision) throw new Error("画布已在其他窗口更新。请重新打开再编辑。");
+    if (current.revision !== draftRevision) throw Object.assign(new Error("画布已在其他窗口更新，当前编辑已保留。"), { status: 409 });
     const edited = editCanvas(current);
     const positionsAtSubmission = new Map(Object.entries(canvas.positions.value));
     const saved = await request<WorkbenchCanvas>(endpoint, {
       method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(edited)
     });
     workspaceGraph.value = saved;
+    if (edited.name !== current.name && projectTitle.value === current.name) projectTitle.value = saved.name;
     draftRevision = saved.revision;
     catalogRevision.value++;
     const ids = new Set(saved.graph.nodes.map(node => node.config.legacyCardId || node.id));
@@ -1306,11 +1327,14 @@ async function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => Workbenc
     }
     selectedIds.value = selectedIds.value.filter(id => ids.has(id));
     return saved;
-  } finally {
-    savingGraph = false;
+  });
+  const tail = operation.catch(() => {}).finally(() => {
+    if (graphSaveTail !== tail) return;
+    graphSaveTail = undefined;
     if (pendingDraft) void saveCanvasDraft();
-    if (workflowLayoutRequested) persistWorkflowLayout();
-  }
+  });
+  graphSaveTail = tail;
+  return operation;
 }
 function saveWorkflowNodes(editNodes: (nodes: FlowNode[]) => FlowNode[]) {
   return commitWorkflow(current => ({ ...current, graph: { ...current.graph, nodes: editNodes(current.graph.nodes) } }));
@@ -1321,7 +1345,7 @@ function saveInspectorDraft(edited: WorkbenchCanvas, nodeId: string | undefined,
   const save = () => commitWorkflow(current => {
     if (originProjectId !== projectId.value || edited.id !== current.id) throw new Error("当前画布已切换。");
     if (!nodeId) {
-      if (edited.revision !== current.revision) throw new Error("画布已更新，请重新打开再编辑。");
+      if (edited.revision !== current.revision) throw Object.assign(new Error("画布已更新，当前编辑已保留。"), { status: 409 });
       return edited;
     }
     if (!current.graph.nodes.some(node => node.id === nodeId)) throw new Error("当前节点已移除。");
@@ -1346,11 +1370,19 @@ function saveInspectorDraft(edited: WorkbenchCanvas, nodeId: string | undefined,
   nodeSaveTail = tail;
   return operation;
 }
-async function prepareNodeRun() {
+async function flushCanvasSaves() {
+  await nextTick();
   await waitForNodeSave();
-  await workflowLayoutFlight;
-  await saveCanvasDraft();
-  if (savingDraft || savingGraph || draftFailure.value || !workspaceGraph.value) throw new Error("请先完成当前画布的保存。");
+  do {
+    await workflowLayoutFlight;
+    await graphSaveTail;
+    await saveCanvasDraft();
+    if (draftFailure.value) throw new Error(draftFailure.value);
+  } while (workflowLayoutFlight || graphSaveTail);
+}
+async function prepareNodeRun() {
+  await flushCanvasSaves();
+  if (!workspaceGraph.value) throw new Error("画布尚未打开。");
   return draftRevision;
 }
 async function saveNodeResult(nodeId: string, textPreview: TextPreview) {
@@ -1922,7 +1954,7 @@ function persistWorkflowLayout() {
   const canvasId = workspaceGraph.value?.id;
   if (!canvasId) return;
   workflowLayoutRequested = true;
-  if (savingGraph || workflowLayoutFlight) return;
+  if (workflowLayoutFlight) return;
   workflowLayoutFlight = (async () => {
     try {
       while (workflowLayoutRequested && workspaceGraph.value?.id === canvasId) {
@@ -2113,10 +2145,7 @@ async function runCanvasSelection(groupId?: string) {
 async function openWorkflowPanel(mode: "settings" | "run", edgeId = "") {
   initialRunNodeIds.value = undefined;
   await nodeInspector.value?.flushNodeEdits();
-  await waitForNodeSave();
-  await workflowLayoutFlight;
-  await saveCanvasDraft();
-  if (savingDraft || draftFailure.value) return;
+  await flushCanvasSaves();
   selectedEdgeId.value = edgeId;
   workflowPanel.value = mode;
 }
@@ -2140,10 +2169,7 @@ async function workbenchHome() {
 }
 async function showProjects() {
   await nodeInspector.value?.flushNodeEdits();
-  await waitForNodeSave();
-  await workflowLayoutFlight;
-  await saveCanvasDraft();
-  if (savingDraft || draftFailure.value) return;
+  await flushCanvasSaves();
   await workbenchHome();
 }
 function canvasRecord(): SavedCanvas {
@@ -2164,11 +2190,14 @@ function canvasRecord(): SavedCanvas {
   return { version: 1, modelComputeDeviceId: serviceDeviceId.value, items, active: activeVideoId.value, selected: storedMediaSelection.value.filter(id => ids.has(id)), positions, drafts: JSON.parse(JSON.stringify([...allDrafts])), audio };
 }
 async function saveCanvasDraft() {
+  if (graphSaveTail) return;
+  await flushMediaDraft();
+}
+async function flushMediaDraft() {
   clearTimeout(draftSaveTimer);
   draftSaveTimer = undefined;
   if (draftSaveFlight) return draftSaveFlight;
-  if (savingGraph || draftFailure.value || !pendingDraft) return;
-  savingDraft = true;
+  if (draftFailure.value || !pendingDraft) return;
   const flight = (async () => {
     try {
       while (pendingDraft) {
@@ -2179,19 +2208,29 @@ async function saveCanvasDraft() {
       }
     } catch (failure) {
       pendingDraft = true;
+      draftWriteFailed.value = true;
       draftFailure.value = failure instanceof Error ? failure.message : "草稿保存失败。";
     }
   })();
   draftSaveFlight = flight;
   try { await flight; }
-  finally { draftSaveFlight = undefined; savingDraft = false; }
+  finally { draftSaveFlight = undefined; }
 }
-watch(() => [captureDraft(), canvasItems.value, canvasItems.value.map(item => canvas.positions.value[item.id]), activeVideoId.value, storedMediaSelection.value, projectTitle.value, serviceDeviceId.value, canvas.changingLayout.value], () => {
+async function retryMediaDraft() {
+  draftFailure.value = "";
+  draftWriteFailed.value = false;
+  await flushCanvasSaves();
+}
+function scheduleMediaDraft() {
   if (!draftLoaded.value || projectHome.value || !mediaCanvasId.value || !canvasItems.value.length || draftFailure.value || canvas.changingLayout.value) return;
   pendingDraft = true;
   clearTimeout(draftSaveTimer);
   draftSaveTimer = setTimeout(saveCanvasDraft, 350);
-}, { deep: true, flush: "post" });
+}
+watch(() => [captureDraft(), canvasItems.value, canvasItems.value.map(item => canvas.positions.value[item.id]), activeVideoId.value, storedMediaSelection.value, serviceDeviceId.value, canvas.changingLayout.value], scheduleMediaDraft, { deep: true, flush: "post" });
+watch(projectTitle, title => {
+  if (title !== workspaceGraph.value?.name) scheduleMediaDraft();
+}, { flush: "post" });
 function isSavedCanvas(value: SavedCanvas) {
   if (value.version !== 1 || !Array.isArray(value.items)) return false;
   return value.active
@@ -2201,6 +2240,7 @@ function isSavedCanvas(value: SavedCanvas) {
 async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>) {
   try {
     draftFailure.value = "";
+    draftWriteFailed.value = false;
     for (const url of generatedAudio.keys()) URL.revokeObjectURL(url);
     generatedAudio.clear();
     draftRevision = record.revision;
@@ -2259,7 +2299,7 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>) {
   connectModelService();
 }
 function protectUnsavedDraft(event: BeforeUnloadEvent) {
-  if (savingDraft || pendingDraft || draftFailure.value) { event.preventDefault(); event.returnValue = ""; }
+  if (graphSaveTail || draftSaveFlight || pendingDraft || draftFailure.value) { event.preventDefault(); event.returnValue = ""; }
 }
 const serviceBusy = computed(() => busy.value || uploading.value || !draftLoaded.value || canvasItems.value.some(item => item.audioBusy));
 async function selectModelService(deviceId: string): Promise<boolean> {
@@ -2329,6 +2369,7 @@ onBeforeUnmount(() => {
   finishPointerFrame();
   void saveCanvasDraft();
   projectsRequest?.abort();
+  previewRequest?.abort();
   window.removeEventListener("focus", refreshCliCatalogAfterReturn);
   window.removeEventListener("beforeunload", protectUnsavedDraft);
   window.removeEventListener("keyup", releaseCanvasSpace);
@@ -2338,6 +2379,11 @@ watch([projectId, mediaCanvasId], () => {
   openPanelId.value = "";
   canvas.clearHistory();
   releaseCanvasSpace();
+  previewRequest?.abort();
+  previewRequest = undefined;
+  previewChanged = false;
+  textPreviews.value = {};
+  refreshTextPreviews();
 });
 onMounted(() => {
   if (!projectId.value) void connectModelService();
@@ -2347,6 +2393,10 @@ onMounted(() => {
       const payload = JSON.parse((event as MessageEvent).data);
       const value = payload.data?.instanceId ? payload.data : payload;
       if (value.instanceId !== "manager:video") return;
+      if (value.name === "workbench.text-preview-changed") {
+        if (value.data?.projectId === projectId.value && value.data?.canvasId === mediaCanvasId.value) refreshTextPreviews();
+        return;
+      }
       if (value.name === "workbench.changed") {
         if (value.data?.projectId === projectId.value && value.data?.canvasId === mediaCanvasId.value && typeof value.data.runId === "string" && value.data.attemptStates) {
           canvasActivity.value = { canvasId: value.data.canvasId, runId: value.data.runId, attemptStates: value.data.attemptStates };
@@ -2362,7 +2412,10 @@ onMounted(() => {
       } else if (value.name === "video.changed" || (value.name === "video.models" && !serviceDeviceId.value)) void refresh(true);
     } catch { statusError.value = "任务事件读取失败。"; }
   });
-  events.onopen = () => { if (connectedDeviceId !== undefined) void refresh(); };
+  events.onopen = () => {
+    if (connectedDeviceId !== undefined) void refresh();
+    refreshTextPreviews();
+  };
 });
 onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusController?.abort(); events?.close(); computeEvents?.close(); for (const url of generatedAudio.keys()) URL.revokeObjectURL(url); generatedAudio.clear(); });
 </script>
@@ -2409,7 +2462,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
     </section>
     <v-dialog v-if="workflowPanel && mediaCanvasId && !projectHome" :model-value="true" persistent max-width="760" scrollable>
       <v-card><v-card-text class="workflow-dialog-content">
-        <WorkbenchPanel :key="workflowPanel + mediaCanvasId" :project-id="projectId" :canvas-id="mediaCanvasId" :mode="workflowPanel" :initial-node-ids="initialRunNodeIds" :edge-id="selectedEdgeId" :commit="saveInspectorDraft" @back="closeWorkflowPanel" @media="(id,runId)=>action(()=>openMediaCanvas(id,runId))" @run-selected="focusedRunId = $event" @focus-node="focusRunNode"/>
+        <WorkbenchPanel :key="workflowPanel + mediaCanvasId" :project-id="projectId" :canvas-id="mediaCanvasId" :mode="workflowPanel" :initial-node-ids="initialRunNodeIds" :edge-id="selectedEdgeId" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" @back="closeWorkflowPanel" @media="(id,runId)=>action(()=>openMediaCanvas(id,runId))" @run-selected="focusedRunId = $event" @focus-node="focusRunNode"/>
       </v-card-text></v-card>
     </v-dialog>
     <PeerServerSelect :model-value="serviceDeviceId" v-slot="computers">
@@ -2429,8 +2482,11 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
       </div>
     </header>
-    <v-alert v-if="draftFailure" type="error" variant="tonal">{{ draftFailure }}</v-alert>
-    <v-alert v-if="error || snapshot?.computeError" type="error" variant="tonal" class="mb-4">{{ error || snapshot?.computeError }}</v-alert>
+    <v-alert v-if="draftFailure" type="error" variant="tonal" density="compact" class="canvas-message">
+      {{ draftFailure }}
+      <v-btn v-if="draftWriteFailed" size="small" variant="text" :disabled="busy" @click="action(retryMediaDraft)">重试保存</v-btn>
+    </v-alert>
+    <v-alert v-else-if="error || snapshot?.computeError" type="error" variant="tonal" density="compact" class="canvas-message">{{ error || snapshot?.computeError }}</v-alert>
     <div ref="viewport" class="video-workspace" tabindex="0" aria-label="画布编辑区" :class="{'canvas-dragging':dragging,'canvas-hand':canPan,'linking-port':!!workflowWire}" :style="canvasGrid" @contextmenu="openCanvasMenu" @pointerdown.capture="dismissCanvasPopovers" @pointerdown="backgroundPointerDown" @dblclick="backgroundDoubleClick" @pointermove="moveWorkspacePointer" @pointerup="endWorkspaceGesture" @pointercancel="cancelWorkspaceGesture" @lostpointercapture.self="cancelWorkspaceGesture" @pointerleave="canvas.leave" @click.capture="canvas.preventDragClick" @wheel="canvas.wheel" @focusout="keepCanvasFocus" @keydown="canvasKeyDown" @keydown.esc="closeCanvasOverlays">
       <nav class="workspace-tools" aria-label="创作工具"><button aria-label="添加画布卡片" @click="openCanvasMenu"><v-icon icon="mdi-plus" size="23" /></button><button :class="{active:showLibrary}" :aria-expanded="showLibrary" aria-controls="video-history-panel" aria-label="作品历史" @click="showLibrary=!showLibrary"><v-icon icon="mdi-history" size="23" /></button></nav>
       <div v-if="marquee" class="canvas-selection-box" :style="{left:marquee.x+'px',top:marquee.y+'px',width:marquee.width+'px',height:marquee.height+'px'}" />
@@ -2477,13 +2533,15 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button class="workspace-port port-out" :data-card-output="'out'" :data-card-id="item.id" aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event, item.id)" @click.stop="armPortFromKeyboard($event, item.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
         </template>
         <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && openMediaPanel(item)" @keydown="nudgeCard($event,item.id)"><v-icon :icon="canvasKinds.find(row=>row.kind===item.kind)?.icon" size="16" />{{ item.title }}</button>
-        <div v-if="item.kind==='text'" class="canvas-text-card" data-canvas-card-body tabindex="0" @dblclick.stop="editMediaText(item)" @keydown.enter.self.prevent="editMediaText(item)"><p class="node-text-preview">{{ mediaPrompt(item.id, item.text) || '双击编辑文本' }}</p></div>
-        <div v-else class="canvas-media-card" data-canvas-card-body tabindex="0" @dblclick.stop="pickCanvasAsset(item)" @keydown.enter.self.prevent="pickCanvasAsset(item)">
-          <img v-if="item.kind==='image' && imageSource(item)" draggable="false" :src="imageSource(item)" :alt="item.title" />
-          <div v-else-if="item.kind==='audio' && audioSource(item)" class="canvas-card-empty"><v-icon icon="mdi-music-note-outline" size="32" /><audio :src="audioSource(item)" controls preload="metadata" :aria-label="`播放${item.title}`" @pointerdown.stop /></div>
-          <div v-else class="canvas-card-empty"><v-icon :icon="item.kind==='image' ? 'mdi-image-outline' : 'mdi-music-note-outline'" size="32" /><span>双击上传{{ item.kind==='audio' ? '音频' : '图片' }}</span></div>
+        <div class="canvas-card-frame" data-canvas-card-body>
+          <div v-if="item.kind==='text'" class="canvas-text-card" tabindex="0" @dblclick.stop="editMediaText(item)" @keydown.enter.self.prevent="editMediaText(item)"><p class="node-text-preview">{{ mediaPrompt(item.id, item.text) || '双击编辑文本' }}</p></div>
+          <div v-else class="canvas-media-card" tabindex="0" @dblclick.stop="pickCanvasAsset(item)" @keydown.enter.self.prevent="pickCanvasAsset(item)">
+            <img v-if="item.kind==='image' && imageSource(item)" draggable="false" :src="imageSource(item)" :alt="item.title" />
+            <div v-else-if="item.kind==='audio' && audioSource(item)" class="canvas-card-empty"><v-icon icon="mdi-music-note-outline" size="32" /><audio :src="audioSource(item)" controls preload="metadata" :aria-label="`播放${item.title}`" @pointerdown.stop /></div>
+            <div v-else class="canvas-card-empty"><v-icon :icon="item.kind==='image' ? 'mdi-image-outline' : 'mdi-music-note-outline'" size="32" /><span>双击上传{{ item.kind==='audio' ? '音频' : '图片' }}</span></div>
+          </div>
+          <button type="button" class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         </div>
-        <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         <Teleport v-if="viewport" :to="viewport">
         <section v-if="openPanelId===item.id" class="composer node-editor media-floating-panel" :style="floatingPanelStyle(item.id, item.kind === 'audio' ? 520 : 460)" @wheel.stop :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
           <CanvasAttachments :items="linkedTextTiles(item.id)" @remove="source => action(() => removeContentLink(source, item.id))"/>
@@ -2559,22 +2617,25 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <input :ref="setRenameInput" v-model="renameDraft" class="canvas-rename-input" :aria-label="`改名 ${node.title || '节点'}`"
             @pointerdown.stop @click.stop @dblclick.stop @keydown="renameKeydown($event, node)" @blur="commitRename(node)" />
         </div>
-        <div class="workflow-card-body canvas-text-card" data-canvas-card-body
-          tabindex="0" @keydown.enter.self.prevent="action(() => openNodeEditor(node))" @dblclick.stop="action(() => openNodeEditor(node))"
-          @mouseenter="showNodeTip(node, $event)" @mousemove="moveNodeTip($event)" @mouseleave="hideNodeTip">
-          <span v-if="nodeRunStates?.[node.id]" class="node-run-badge" role="status">{{ workspaceDefinition?.nodeStates[nodeRunStates[node.id]!]?.label || nodeRunStates[node.id] }}</span>
-          <p v-if="node.config.textOutput===true" class="node-text-preview" :class="{muted:!nodeText(node).trim()}" :style="{ fontSize: `${textSize(node.id)}px` }">{{ nodeText(node) || '双击编辑文本，或让 Agent 生成' }}</p>
-          <template v-else>
-            <!-- §2.2: the first command artifact previews inline instead of opening a new tab. -->
-            <template v-if="cardPreviews.get(node.id)">
-              <img v-if="cardPreviews.get(node.id)!.mode === 'image'" class="card-inline-preview" :src="(cardPreviews.get(node.id) as any).url" :alt="node.title" draggable="false" />
-              <video v-else-if="cardPreviews.get(node.id)!.mode === 'video'" class="card-inline-preview" :src="(cardPreviews.get(node.id) as any).url" preload="metadata" muted playsinline />
-              <audio v-else-if="cardPreviews.get(node.id)!.mode === 'audio'" class="card-inline-audio" :src="(cardPreviews.get(node.id) as any).url" controls preload="metadata" @pointerdown.stop />
-              <pre v-else-if="cardPreviews.get(node.id)!.mode === 'text'" class="card-inline-text" :class="{ truncated: (cardPreviews.get(node.id) as any).truncated }">{{ (cardPreviews.get(node.id) as any).text }}</pre>
-              <span v-else class="card-inline-empty">{{ (cardPreviews.get(node.id) as any).reason }}</span>
+        <div class="canvas-card-frame" data-canvas-card-body>
+          <div class="workflow-card-body canvas-text-card"
+            tabindex="0" @keydown.enter.self.prevent="action(() => openNodeEditor(node))" @dblclick.stop="action(() => openNodeEditor(node))"
+            @mouseenter="showNodeTip(node, $event)" @mousemove="moveNodeTip($event)" @mouseleave="hideNodeTip">
+            <span v-if="nodeRunStates?.[node.id]" class="node-run-badge" role="status">{{ workspaceDefinition?.nodeStates[nodeRunStates[node.id]!]?.label || nodeRunStates[node.id] }}</span>
+          <p v-if="node.config.textOutput===true" class="node-text-preview" :class="{muted:!textPreviews[node.id] && !nodeText(node).trim()}" :style="{ fontSize: `${textSize(node.id)}px` }">{{ textPreviews[node.id] || nodeText(node) || '双击编辑文本，或让 Agent 生成' }}</p>
+            <template v-else>
+              <!-- §2.2: the first command artifact previews inline instead of opening a new tab. -->
+              <template v-if="cardPreviews.get(node.id)">
+                <img v-if="cardPreviews.get(node.id)!.mode === 'image'" class="card-inline-preview" :src="(cardPreviews.get(node.id) as any).url" :alt="node.title" draggable="false" />
+                <video v-else-if="cardPreviews.get(node.id)!.mode === 'video'" class="card-inline-preview" :src="(cardPreviews.get(node.id) as any).url" preload="metadata" muted playsinline />
+                <audio v-else-if="cardPreviews.get(node.id)!.mode === 'audio'" class="card-inline-audio" :src="(cardPreviews.get(node.id) as any).url" controls preload="metadata" @pointerdown.stop />
+                <pre v-else-if="cardPreviews.get(node.id)!.mode === 'text'" class="card-inline-text" :class="{ truncated: (cardPreviews.get(node.id) as any).truncated }">{{ (cardPreviews.get(node.id) as any).text }}</pre>
+                <span v-else class="card-inline-empty">{{ (cardPreviews.get(node.id) as any).reason }}</span>
+              </template>
+              <span v-else>{{ workspaceDefinition?.capabilities[node.kind]?.label || node.kind }}<template v-if="node.enabled === false"> · 已停用</template></span>
             </template>
-            <span v-else>{{ workspaceDefinition?.capabilities[node.kind]?.label || node.kind }}<template v-if="node.enabled === false"> · 已停用</template></span>
-          </template>
+          </div>
+          <button type="button" class="canvas-resize-handle" :aria-label="`调整 ${node.title || '流程节点'} 的大小`" @pointerdown.stop="canvas.beginResize($event, node.id)" @keydown="resizeCardWithKeyboard($event, node.id)" />
         </div>
         <button v-if="nodeBadge(node).inputCount" type="button" class="canvas-badge canvas-badge-in"
           :aria-label="`输入材料 ${nodeBadge(node).inputCount} 份`" :title="`输入材料 ${nodeBadge(node).inputCount} 份`"
@@ -2586,7 +2647,6 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           @pointerdown.stop @click.stop="selectNodeForPanel(node.id)">
           <span v-for="(glyph, index) in nodeBadge(node).outputGlyphs" :key="index" aria-hidden="true">{{ glyph }}</span>
         </button>
-        <button class="canvas-resize-handle" :aria-label="`调整 ${node.title || '流程节点'} 的大小`" @pointerdown.stop="canvas.beginResize($event, node.id)" @keydown="resizeCardWithKeyboard($event, node.id)" />
       </article>
       <div v-for="item in visibleVideoItems" :key="item.id" class="canvas-object" :data-canvas-node="item.id" :class="{'creation-stage':item.id===activeVideoId,'canvas-card':item.id!==activeVideoId,'canvas-selected':selectedIds.includes(item.id)}" :style="canvas.position(item.id)" @pointerdown="cardPointerDown($event,item)" @contextmenu="openCardMenu($event,item)">
         <template v-if="workspaceGraph">
@@ -2594,20 +2654,22 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button v-if="item.id!==activeVideoId" class="workspace-port port-out" data-card-output="out" :data-card-id="item.id" aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event,item.id)" @click.stop="armPortFromKeyboard($event,item.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
         </template>
         <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && openMediaPanel(item)" @keydown="nudgeCard($event,item.id)"><v-icon icon="mdi-video-outline" size="16" />{{ item.title }}</button>
-        <div class="preview-stage" data-canvas-card-body tabindex="0" @dblclick.stop="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)" @keydown.enter.self.prevent="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)">
-          <MediaVideoPlayer v-if="item.id===activeVideoId && canvasVideoUrl(item)" :key="item.id" :src="canvasVideoUrl(item)!" />
-          <video v-else-if="canvasVideoUrl(item)" class="passive-video" draggable="false" :src="canvasVideoUrl(item)" preload="metadata" />
-          <div v-else class="preview-empty">
-            <v-icon :icon="item.id === activeVideoId && selected ? 'mdi-movie-open-outline' : 'mdi-play-box-outline'" size="32" />
-            <template v-if="item.id === activeVideoId && selected">
-              <VideoGenerationProgress v-if="['running', 'queued'].includes(selected.status)" :job="selected" />
-              <h2 v-else>{{ snapshot?.states[selected.status]?.label || selected.status }}</h2>
-              <p v-if="selected.error">{{ selected.error }}</p>
-            </template>
-            <p v-else-if="!item.jobId">双击上传视频</p>
+        <div class="canvas-card-frame" data-canvas-card-body>
+          <div class="preview-stage" tabindex="0" @dblclick.stop="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)" @keydown.enter.self.prevent="!canvasVideoUrl(item) && !item.jobId && pickCanvasAsset(item)">
+            <MediaVideoPlayer v-if="item.id===activeVideoId && canvasVideoUrl(item)" :key="item.id" :src="canvasVideoUrl(item)!" />
+            <video v-else-if="canvasVideoUrl(item)" class="passive-video" draggable="false" :src="canvasVideoUrl(item)" preload="metadata" />
+            <div v-else class="preview-empty">
+              <v-icon :icon="item.id === activeVideoId && selected ? 'mdi-movie-open-outline' : 'mdi-play-box-outline'" size="32" />
+              <template v-if="item.id === activeVideoId && selected">
+                <VideoGenerationProgress v-if="['running', 'queued'].includes(selected.status)" :job="selected" />
+                <h2 v-else>{{ snapshot?.states[selected.status]?.label || selected.status }}</h2>
+                <p v-if="selected.error">{{ selected.error }}</p>
+              </template>
+              <p v-else-if="!item.jobId">双击上传视频</p>
+            </div>
           </div>
+          <button type="button" class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         </div>
-        <button class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         <div v-if="item.id===activeVideoId && selected" class="result-details"><div class="result-actions"><v-chip v-if="canvasVideoUrl(item)" size="small" variant="tonal">{{ snapshot?.states[selected.status]?.label || selected.status }}</v-chip><span class="video-hint">{{ selected.width }} × {{ selected.height }} · {{ ((selected.frames || 0)/24).toFixed(2) }} 秒</span><v-spacer /><v-btn v-if="selected.videoUrl" :href="managerResourceUrl(selected.videoUrl)" :download="`${selected.id}.mp4`" variant="outlined" size="small" prepend-icon="mdi-download">下载</v-btn><v-btn variant="text" size="small" @click="copyPrompt(selected)">复制提示词</v-btn><v-btn variant="tonal" size="small" @click="reuse(selected)">复用参数</v-btn><v-btn v-if="selected.status==='queued'" variant="text" size="small" :disabled="busy" @click="cancelSelected">取消排队</v-btn></div><details class="result-prompt"><summary>生成提示词</summary><p class="video-prompt">{{ selected.prompt }}</p></details></div>
       <Teleport v-if="viewport" :to="viewport">
       <section v-if="item.id===activeVideoId && activeVideo" v-show="openPanelId===item.id" class="composer media-floating-panel" :style="floatingPanelStyle(item.id, 630)" @pointerdown.stop @wheel.stop @contextmenu.stop aria-label="视频创作">
@@ -2802,6 +2864,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 :global(.shell-main:has(.video-page--canvas) > :is(.page-bar, .v-alert, .v-btn)) { display:none !important; }
 :global(.v-application__wrap:has(> .shell-main .video-page--canvas) > :is(.app-sidebar, .v-navigation-drawer__scrim)) { display:none !important; }
 .workbench-canvas-shell { display:flex; flex-direction:column; height:100%; }
+.canvas-message { flex:0 0 auto; margin:8px 16px 0; }
 .video-hint,small,time { color:var(--rr-muted); }
 .workflow-dialog-content { padding:0 !important; }
 /* P0-2：参数面板是画布内独立浮层，只由内容和拖拽决定卡片尺寸。 */
@@ -2909,12 +2972,11 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .canvas-source-chip { display:inline-flex; border:1px solid var(--rr-border); border-radius:20px; }
 .canvas-source-chip > button { border:0; }
 .canvas-source-chip > button + button { padding-left:0; }
-.canvas-resize-handle { position:absolute; top:calc(14px + var(--canvas-card-height,var(--canvas-default-height,214px))); right:4px; z-index:4; width:20px; height:20px; color:var(--rr-muted); cursor:nwse-resize; touch-action:none; opacity:0; }
-.canvas-resize-handle::after { content:""; position:absolute; bottom:4px; right:4px; width:8px; height:8px; border-right:1px solid currentColor; border-bottom:1px solid currentColor; }
-.canvas-object:is(:hover,.canvas-selected) > .canvas-resize-handle,.canvas-resize-handle:focus-visible { opacity:1; }
+.canvas-card-frame { position:relative; }
+.canvas-resize-handle { position:absolute; right:-5px; bottom:-5px; z-index:4; width:30px; height:30px; color:var(--rr-muted); cursor:nwse-resize; touch-action:none; opacity:0; }
+.canvas-resize-handle::after { content:""; position:absolute; bottom:11px; right:11px; width:8px; height:8px; border-right:1px solid currentColor; border-bottom:1px solid currentColor; }
+.canvas-object:is(:hover,.canvas-selected) > .canvas-card-frame > .canvas-resize-handle,.canvas-resize-handle:focus-visible { opacity:1; }
 .canvas-resize-handle:is(:hover,:focus-visible) { color:var(--rr-accent); }
-.creation-stage .canvas-resize-handle { right:134px; }
-.workflow-card:not(.creative-card) { --canvas-default-height:78px; }
 .workflow-card { width:206px; min-height:128px; }
 .workflow-card-body { position:relative; display:flex; align-items:flex-start; min-height:76px; height:var(--canvas-card-height,auto); padding:16px; font-size:13px; color:var(--rr-muted); cursor:grab; }
 .workflow-card-processing .workflow-card-body { border-color:var(--rr-accent); }
@@ -3042,7 +3104,7 @@ summary { cursor:pointer; }
 .canvas-selection-box { position:absolute; box-sizing:border-box; border:1px solid var(--rr-accent); background:color-mix(in srgb, var(--rr-accent) 9%, transparent); pointer-events:none; z-index:10; }
 .canvas-card,.preview-stage { cursor:pointer; }
 .passive-video { pointer-events:none; }
-.canvas-selected > .canvas-video-card,.canvas-selected > .canvas-media-card,.canvas-selected > .canvas-text-card,.canvas-selected > .preview-stage { outline:1px solid var(--rr-accent); box-shadow:0 0 0 3px var(--rr-accent-surface); }
+.canvas-selected > .canvas-card-frame > :is(.canvas-media-card,.canvas-text-card,.preview-stage) { outline:1px solid var(--rr-accent); box-shadow:0 0 0 3px var(--rr-accent-surface); }
 .canvas-card { position:absolute; width:var(--canvas-card-width,206px); margin-left:130px; }
 .canvas-drag-handle { display:flex; align-items:center; gap:8px; height:34px; width:var(--canvas-card-width,206px); max-width:100%; color:var(--rr-heading); font-size:13px; cursor:grab; text-align:left; touch-action:none; overflow:hidden; white-space:nowrap; }
 /* F4：改名输入框占满标题行，保持与标题相同的排版。 */

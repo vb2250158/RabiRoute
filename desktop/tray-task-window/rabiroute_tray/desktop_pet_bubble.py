@@ -3,9 +3,9 @@ from __future__ import annotations
 import math
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
-from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QEasingCurve, QPoint, QPropertyAnimation, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap, QTextOption
+from PySide6.QtWidgets import QFrame, QLabel, QSizePolicy, QTextEdit, QVBoxLayout, QWidget
 
 
 from .theme import rabi_scrollbar_stylesheet
@@ -37,6 +37,10 @@ def normalize_bubble_style(value: object) -> dict:
 
 
 TAIL_HEIGHT = 14
+TEXT_SIDE_PADDING = 20
+TEXT_TOP_PADDING = 18
+TEXT_BOTTOM_PADDING = 14
+PAW_BOTTOM_PADDING = 44
 
 
 def place_dialogue_bubble(anchor: QRect, size: QSize, area: QRect):
@@ -140,6 +144,7 @@ class DesktopPetBubble(QWidget):
         self._skin_rect = QRectF(self._skin.rect())
         self._tail_x = 160
         self._tail_up = False
+        self._attached = True
         self._skin_fill = QColor("#fffaf3")
         self._skin_border = QColor("#a58b98")
         if not self._skin.isNull():
@@ -157,11 +162,6 @@ class DesktopPetBubble(QWidget):
             self._skin_fill = image.pixelColor(cx, max(cy, bottom - 20))
             self._skin_border = image.pixelColor(cx, max(cy, bottom - 5))
         self._style = {}
-        self._tail_progress = 1.0
-        self._tail_animation = QVariantAnimation(self)
-        self._tail_animation.setDuration(160)
-        self._tail_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self._tail_animation.valueChanged.connect(self._set_tail_progress)
         self._motion = QPropertyAnimation(self, b"pos", self)
         self._motion.setDuration(260)
         self._motion.setEasingCurve(QEasingCurve.Type.OutCubic)
@@ -173,17 +173,16 @@ class DesktopPetBubble(QWidget):
         self._exiting = False
         self._delete_after_exit = False
         self._content_text = None
-        self._text = QLabel()
-        self._text.setTextFormat(Qt.TextFormat.PlainText)
-        self._text.setWordWrap(True)
-        self._text.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self._scroll = QScrollArea()
-        self._scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self._scroll.setWidgetResizable(True)
-        self._scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self._scroll.setWidget(self._text)
+        self._text = QTextEdit()
+        self._text.setReadOnly(True)
+        self._text.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
+        self._text.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._text.setFrameShape(QFrame.Shape.NoFrame)
+        self._text.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._text.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        self._text.document().setDocumentMargin(0)
         self._layout = QVBoxLayout(self)
-        self._layout.addWidget(self._scroll)
+        self._layout.addWidget(self._text)
         self.apply_style({})
 
     @property
@@ -195,37 +194,17 @@ class DesktopPetBubble(QWidget):
         if style == self._style:
             return
         self._style = style
-        self.setFixedWidth(int(self._style["maxWidth"]))
         font = QFont(self._style["fontFamily"]) if self._style["fontFamily"] else QFont()
         font.setPixelSize(int(self._style["fontSize"]))
         self._text.setFont(font)
-        palette = self._text.palette()
-        palette.setColor(self._text.foregroundRole(), QColor(self._style["textColor"]))
-        self._text.setPalette(palette)
-        self._text.setStyleSheet(f"background: transparent; color: {self._style['textColor']};")
-        self._scroll.setStyleSheet(
-            "QScrollArea, QScrollArea > QWidget > QWidget {background: transparent;}"
+        self._text.setStyleSheet(
+            f"QTextEdit {{background: transparent; color: {self._style['textColor']};}}"
             + rabi_scrollbar_stylesheet(foreground=self._style["textColor"])
         )
-        self._scroll.viewport().setAutoFillBackground(False)
+        self._text.viewport().setAutoFillBackground(False)
         self.setWindowOpacity(float(self._style["opacity"]))
-        self._update_margins()
-        self._content_text = None
-        self.set_content(self._text.text())
+        self._fit_content()
         self.update()
-
-    def _set_tail_progress(self, value: float) -> None:
-        self._tail_progress = float(value)
-        self.update()
-
-    def set_tail_visible(self, visible: bool) -> None:
-        target = 1.0 if visible else 0.0
-        if self._tail_animation.endValue() == target:
-            return
-        self._tail_animation.stop()
-        self._tail_animation.setStartValue(self._tail_progress)
-        self._tail_animation.setEndValue(target)
-        self._tail_animation.start()
 
     def placement_bounds(self) -> QRect:
         bounds = self.frameGeometry()
@@ -272,63 +251,95 @@ class DesktopPetBubble(QWidget):
             if self._delete_after_exit:
                 self.deleteLater()
 
-    def set_tail_anchor(self, x: float, upward: bool = False) -> None:
-        direction_changed = self._tail_up != bool(upward)
-        self._tail_x = max(2, min(self.width() - 2, float(x)))
-        self._tail_up = bool(upward)
-        if direction_changed:
+    def set_attachment(self, attached: bool, *, upward: bool = False) -> None:
+        upward = attached and upward
+        if (attached, upward) != (self._attached, self._tail_up):
+            self._attached = attached
+            self._tail_up = upward
             self._update_margins()
-        self.update()
+            self.update()
+
+    def set_tail_anchor(self, x: float) -> None:
+        x = max(2, min(self.width() - 2, x))
+        if x != self._tail_x:
+            self._tail_x = x
+            self.update()
+
+    def _bottom_padding(self, attached: bool) -> int:
+        return PAW_BOTTOM_PADDING if attached and self._style["skin"] == "cat-paw" else TEXT_BOTTOM_PADDING
+
+    def height_with_attachment(self, attached: bool) -> int:
+        return (self._text.height() + TEXT_TOP_PADDING + self._bottom_padding(attached)
+                + (TAIL_HEIGHT if attached else 0))
 
     def _update_margins(self) -> None:
-        bottom = 44 if self._style["skin"] == "cat-paw" else 14
-        self._layout.setContentsMargins(20, 18 + (TAIL_HEIGHT if self._tail_up else 0),
-                                       20, bottom + (0 if self._tail_up else TAIL_HEIGHT))
+        tail = TAIL_HEIGHT if self._attached else 0
+        above = tail if self._tail_up else 0
+        self._layout.setContentsMargins(TEXT_SIDE_PADDING, TEXT_TOP_PADDING + above,
+                                       TEXT_SIDE_PADDING, self._bottom_padding(self._attached) + tail - above)
+        self.setFixedHeight(self.height_with_attachment(self._attached))
 
     def set_content(self, text: str) -> None:
         value = str(text or "")[:4000]
         if value == self._content_text:
             return
         self._content_text = value
-        self._text.setText(value)
-        text_width = self.width() - 56
-        self._text.setMinimumWidth(text_width)
-        height = max(28, min(180, self._text.heightForWidth(text_width) + 6))
-        self._scroll.setFixedHeight(height)
-        self._scroll.verticalScrollBar().setValue(0)
-        self.adjustSize()
+        self._text.setPlainText(value)
+        self._fit_content()
+        self._text.verticalScrollBar().setValue(0)
+
+    def _fit_content(self) -> None:
+        # Use the same document for measurement and painting, including font fallback.
+        document = self._text.document()
+        document.setTextWidth(-1)
+        minimum = 132 if self._style["skin"] == "cat-paw" else 76
+        natural = math.ceil(document.idealWidth())
+        width = max(minimum, min(int(self._style["maxWidth"]), natural + 2 * TEXT_SIDE_PADDING + 2))
+        self.setFixedWidth(width)
+        text_width = width - 2 * TEXT_SIDE_PADDING
+        document.setTextWidth(text_width)
+        height = math.ceil(document.size().height()) + 2
+        # Avoid letting a scrollbar from the previous message force an extra wrap.
+        scroll = height > 180
+        self._text.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn if scroll
+                                               else Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._text.setFixedHeight(max(18, min(180, height)))
+        self._update_margins()
+        if scroll:
+            document.setTextWidth(text_width - self._text.verticalScrollBar().sizeHint().width())
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         body_y = TAIL_HEIGHT if self._tail_up else 0
-        body_height = self.height() - TAIL_HEIGHT
+        body_height = self.height() - (TAIL_HEIGHT if self._attached else 0)
         base_x = max(30, min(self.width() - 30, self._tail_x))
         base_y = body_y + 2 if self._tail_up else body_y + body_height - 2
         tip_y = 1 if self._tail_up else self.height() - 1
         tail = QPainterPath()
         tail.moveTo(base_x - 10, base_y)
-        tail.lineTo(self._tail_x, base_y + (tip_y - base_y) * self._tail_progress)
+        tail.lineTo(self._tail_x, tip_y)
         tail.lineTo(base_x + 10, base_y)
-        if self._style["skin"] == "cat-paw" and not self._skin.isNull():
+        cat_paw = self._style["skin"] == "cat-paw"
+        if self._attached and cat_paw and not self._skin.isNull():
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             for destination, source in nine_slice_rects(round(self._skin_rect.width()), round(self._skin_rect.height()), self.width(), body_height):
                 destination.translate(0, body_y)
                 source.translate(self._skin_rect.topLeft())
                 painter.drawPixmap(destination, self._skin, source)
-            if self._tail_progress > .001:
-                painter.setOpacity(self._tail_progress)
-                painter.fillPath(tail, self._skin_fill)
-                painter.setPen(QPen(self._skin_border, 1.2))
-                painter.drawPath(tail)
+            painter.fillPath(tail, self._skin_fill)
+            painter.setPen(QPen(self._skin_border, 1.2))
+            painter.drawPath(tail)
             return
         path = QPainterPath()
         path.addRoundedRect(QRectF(1, body_y + 1, self.width() - 2, body_height - 2), 16, 16)
-        if self._tail_progress > .001:
+        if self._attached:
             tail.closeSubpath()
             path = path.united(tail)
-        painter.setPen(QPen(QColor(self._style["borderColor"]), 1.2))
-        painter.setBrush(QColor(self._style["backgroundColor"]))
+        border = self._skin_border if cat_paw else QColor(self._style["borderColor"])
+        fill = self._skin_fill if cat_paw else QColor(self._style["backgroundColor"])
+        painter.setPen(QPen(border, 1.2))
+        painter.setBrush(fill)
         painter.drawPath(path)
 
 
@@ -345,7 +356,7 @@ class DesktopPetWorkBubble(DesktopPetBubble):
             return
         self.open_key = key
         self._pressed_key = ""
-        self._scroll.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, bool(key))
+        self._text.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, bool(key))
         self.setCursor(Qt.CursorShape.PointingHandCursor if key else Qt.CursorShape.ArrowCursor)
         self.setToolTip(tooltip if key else "")
 

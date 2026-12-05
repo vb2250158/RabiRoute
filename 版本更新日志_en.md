@@ -192,6 +192,20 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.161 - 2026-12-06
+
+- Character settings have separate Text expression, Voice, and Companion mode tabs. Companion mode records the foreground window and its playback audio without requiring an avatar. Raw fragments remain readable during transcription, and expired ranges are recorded before reading resumes.
+
+- Companion mode sends observations to either the regular agent or the linked voice assistant. Linked mode keeps the preset schedule and adds a fresh view to PC speech turns. Wake words select an idle persona, active personas retain ownership, and playback can finish before the farewell closes the session.
+
+- Computer control supports static highlights, template tracking, and an independent canvas. Refresh the capture when the target moves to a different view or is obscured. Use a static highlight when tracking is unavailable.
+
+- Each desktop pet can default to spoken replies or text bubbles. Voice-assistant bubbles reuse playback. Long bubbles wrap, and older bubbles lose their decorations.
+
+- Workbench streams text onto cards, separates provider and model selection, and saves canvas settings automatically. Cancelling a node verifies and freezes the original delivery when it is proven unsent.
+
+- WorkBuddy text generation uses /v2/chat/completions with existing model selections and streaming previews. Codex and Grok retain their existing connections.
+
 ## 0.15.160 - 2026-12-04
 
 - Compact RabiLink phone deliveries to the primary DS Bot. Route, device, and source-message identifiers appear once, with Markdown reply instructions. Include up to three prior messages from the same chat within five minutes.

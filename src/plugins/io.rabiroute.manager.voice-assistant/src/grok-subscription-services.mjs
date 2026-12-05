@@ -41,7 +41,7 @@ export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, re
     flight??=refresh().finally(()=>{flight=undefined;});
     return flight;
   }
-  async function generate(id,prompt,parts,signal) {
+  async function generate(id,prompt,parts,signal,onPreview) {
     const model=(await list()).find(row=>row.id===id);
     if(!model)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     const accountId=cache.accountByService.get(id);
@@ -50,7 +50,7 @@ export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, re
     const body=JSON.stringify({model:model.model,input:subscriptionInput(prompt,parts),
       instructions:'根据用户给出的输入和附件生成当前文本节点的正文。直接返回正文。',
       store:false,stream:true});
-    return request('GROK',origin+'/responses',account,deadline(150000,signal),readSubscriptionText,body);
+    return request('GROK',origin+'/responses',account,deadline(150000,signal),response=>readSubscriptionText(response,onPreview),body);
   }
   return {list,generate};
 }

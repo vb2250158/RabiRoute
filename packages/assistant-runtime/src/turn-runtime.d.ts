@@ -3,10 +3,17 @@ export type MaybePromise<T> = T | PromiseLike<T>;
 export interface TextChunk { done?: boolean; value?: string | { text?: string } }
 export interface TextReader { read(): MaybePromise<TextChunk | undefined>; cancel?(): MaybePromise<unknown> }
 export interface HostModel {
-  prompt?(input: Message[]): MaybePromise<string>;
-  promptStreaming?(input: Message[]): MaybePromise<TextReader | { getReader(): TextReader }>;
+  prompt?(input: Message[], options?: ModelTurnOptions): MaybePromise<string>;
+  promptStreaming?(input: Message[], options?: ModelTurnOptions): MaybePromise<TextReader | { getReader(): TextReader }>;
   destroy?(): MaybePromise<unknown>;
 }
+export const toolImageForModel: unique symbol;
+export interface ModelTurnOptions {
+  retainHistory?: boolean;
+  readCompanionImage?(): Uint8Array | undefined;
+  readToolImage?(): {mimeType: 'image/png' | 'image/jpeg'; data: string} | undefined;
+}
+export interface CompanionTurnContext { context: Record<string, unknown>; readImage?(): Uint8Array | undefined }
 export interface ToolEvent { callId: string; functionName: string; arguments: Record<string, unknown>; isComplete: true }
 export interface OutcomeStatus { uncertain: boolean; failed: boolean; terminal: boolean }
 export interface ToolPolicy {
@@ -41,6 +48,8 @@ export interface TurnOptions extends TurnLimits {
   speechCapabilities?: import('./speech-expression.js').SpeechExpressionPolicy;
     speechObservation?: import('./speech-observation.js').SpeechObservation;
   recentSpeech?: import('./speech-observation.js').RecentSpeech;
+  readCompanionContext?(): MaybePromise<CompanionTurnContext | undefined>;
+  readCompanionImage?: ModelTurnOptions["readCompanionImage"];
   model: HostModel; protocol: AgentProtocol; toolPolicy: ToolPolicy;
   executeTool(event: ToolEvent): MaybePromise<unknown>;
   tools?: (ToolDeclaration | string)[]; turnId?: string;

@@ -5,6 +5,7 @@ from collections.abc import Callable
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtWidgets import QMenu
 
+from .desktop_companion_manager import DesktopCompanionManager
 from .desktop_pet_client import DesktopPetPersona, DesktopPetRosterClient
 from .desktop_pet_controller import DesktopPetController
 from .desktop_pet_events import DesktopPetEventStream
@@ -19,16 +20,19 @@ class DesktopPetManager(QObject):
         manager_url: str,
         menu: QMenu,
         open_persona: Callable[[str], None],
+        *,
+        companion_manager: DesktopCompanionManager | None = None,
     ) -> None:
         super().__init__()
         self._manager_url = manager_url
         self._menu = menu
         self._open_persona = open_persona
         self._client = DesktopPetRosterClient(manager_url)
-        self._events = DesktopPetEventStream(manager_url)
-        self._speech_events = DesktopPetEventStream(manager_url, path="/api/speech/events")
-        self._events.settings_changed.connect(lambda _payload: self.refresh())
-        self._events.catalog_changed.connect(lambda _payload: self.refresh())
+        self._companion_manager = companion_manager
+        self._events = companion_manager.events if companion_manager else DesktopPetEventStream(manager_url)
+        self._speech_events = companion_manager.speech_events if companion_manager else DesktopPetEventStream(manager_url, path="/api/speech/events")
+        self._events.settings_changed.connect(self._refresh_for_event)
+        self._events.catalog_changed.connect(self._refresh_for_event)
         self._events.connection_changed.connect(self._connection_changed)
         self._refresh_task: QtAsyncTask | None = None
         self._refresh_pending = False
@@ -42,8 +46,9 @@ class DesktopPetManager(QObject):
         self._retry_timer.setSingleShot(True)
         self._retry_timer.timeout.connect(self.refresh)
         self._rebuild_menu()
-        self._events.start()
-        self._speech_events.start()
+        if companion_manager is None:
+            self._events.start()
+            self._speech_events.start()
         self.refresh()
 
     @property
@@ -100,8 +105,12 @@ class DesktopPetManager(QObject):
         self._retry_timer.stop()
         self._loading = False
         self._load_error = ""
-        self._events.stop()
-        self._speech_events.stop()
+        self._events.settings_changed.disconnect(self._refresh_for_event)
+        self._events.catalog_changed.disconnect(self._refresh_for_event)
+        self._events.connection_changed.disconnect(self._connection_changed)
+        if self._companion_manager is None:
+            self._events.stop()
+            self._speech_events.stop()
         for controller in tuple(self._controllers.values()):
             controller.close()
         self._controllers.clear()
@@ -111,6 +120,9 @@ class DesktopPetManager(QObject):
     def _connection_changed(self, connected: bool) -> None:
         if connected:
             self.refresh()
+
+    def _refresh_for_event(self, _payload: object) -> None:
+        self.refresh()
 
     def _apply_roster(self, roster: tuple[DesktopPetPersona, ...]) -> None:
         next_roster = {item.persona_id: item for item in roster}
@@ -129,6 +141,7 @@ class DesktopPetManager(QObject):
                     initial_binding=item.binding,
                     event_stream=self._events,
                     speech_event_stream=self._speech_events,
+                    companion=self._companion_manager.for_role(item.persona_id) if self._companion_manager else None,
                     default_slot=slot,
                 )
                 controller.visibility_changed.connect(lambda _visible: self._rebuild_menu())

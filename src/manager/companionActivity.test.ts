@@ -8,7 +8,8 @@ import { CompanionActivity, lastCompanionSummary, readCompanionPresets, recordCo
 import { CompanionWindowTypes } from "./companionWindowTypes.js";
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString("base64");
 const start = { requestId: "request-first", gatewayId: "route", presetId: "adaptive", title: "", autoReview: false, voice: true, saveSummary: false, observationOwner: "desktop" as const };
-const catalog = readCompanionPresets(JSON.parse(readFileSync("packages/rabi-companion/presets.json", "utf8")));
+const presetDocument = JSON.parse(readFileSync("packages/rabi-companion/presets.json", "utf8"));
+const catalog = readCompanionPresets(presetDocument);
 
 test("companion publishes structured context failure without guessing from message text", async t => {
   for (const code of ["COMPANION_CONTEXT_FAILED", undefined]) {
@@ -38,6 +39,7 @@ function fixture(t: import("node:test").TestContext, overrides: Partial<Companio
   let now = 1_000_000;
   const cancelled: string[] = [], spoken: string[] = [], delivered: string[] = [];
   const service = new CompanionActivity({ presets: readCompanionPresets({ presets: [{ id: "adaptive", label: "自适应", labelEn: "Adaptive", reviewSeconds: 25, replyAgeSeconds: 30, guidance: "observe" }] }),
+    screenGuidance: presetDocument.screenGuidance.join("\n"),
     now: () => now, changed: () => {}, reaction: () => {}, context: async () => "fixture persona", save: async () => {}, cancelSpeech: async scope => { cancelled.push(scope); },
     speak: async (_s, text) => { spoken.push(text); }, deliver: async (_s, review) => { delivered.push(review.text); }, ...overrides });
   t.after(() => service.dispose());
@@ -52,6 +54,99 @@ test("menu start is explicit, idempotent, role isolated and owns no saved record
   assert.equal(first.session?.observationOwner, "desktop"); assert.equal(first.session?.saveSummary, false);
   assert.equal(f.service.snapshot("two").session, null);
   await assert.rejects(f.service.start("two", { ...start, requestId: "another-request" }), /结束/);
+});
+
+test("voice linking keeps sampling while fencing the current scene, role, permission and freshness", async t => {
+  let linkedReviews = 0;
+  const f = fixture(t, { deliverVoice: async (_session, review) => {
+    linkedReviews++;
+    assert.deepEqual(review.readImage(), Buffer.from(jpeg,"base64"));
+    return { text: "", present: async () => assert.fail("Quiet observations must stay silent") };
+  } });
+  const s = (await f.service.start("one", { ...start, voiceLinked: true, autoReview: true })).session!;
+  const observe = (title: string, sequence: number) => {
+    const current = f.service.snapshot("one").session!;
+    return f.service.observe("one", current.id, current.revision, {
+      sequence, capturedAt: 1_000_000, source: "window", jpeg, subtitle: "Current subtitle",
+      window: { id: "window", title, processName: "player.exe" }, media: { title, kind: "video", status: "playing" }
+    }).session!;
+  };
+  assert.equal(f.service.prepareVoiceContext("one", () => {}), undefined);
+  observe("Episode 1", 1);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(linkedReviews, 1);
+  assert.equal(f.delivered.length, 0);
+  assert.equal(f.service.prepareVoiceContext("two", () => {}), undefined);
+  assert.equal(f.service.prepareVoiceContext("one", () => { throw Error("revoked"); })?.(), undefined);
+  const current = f.service.prepareVoiceContext("one", () => {})!;
+  assert.equal(current()?.context.window?.title, "Episode 1");
+  assert.equal(current()?.context.subtitle, "Current subtitle");
+  await assert.rejects(f.service.review("one", s.id, s.revision, "explicit"), /语音助手/);
+  const switched = observe("Episode 2", 2);
+  assert.equal(current(), undefined);
+  const second = f.service.prepareVoiceContext("one", () => {})!;
+  assert.equal(second()?.context.media?.title, "Episode 2");
+  f.advance(15_001);
+  assert.equal(second(), undefined);
+  assert.equal(f.service.prepareVoiceContext("one", () => {}), undefined);
+  await f.service.command("one", { sessionId: s.id, revision: switched.revision, action: "set-voice-link", voiceLinked: false });
+  f.observe();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(f.delivered.length, 1);
+});
+
+test("the first wake turn waits for a new frame and a scene change invalidates its image handle", async t => {
+  const f = fixture(t);
+  const started = (await f.service.start("one", { ...start, voiceLinked: true })).session!;
+  const now = 1_000_000;
+  f.observe();
+  let received=false;
+  const wait=f.service.waitForWakeObservation("one",{sessionId:started.id,notBefore:now+1},()=>{},AbortSignal.timeout(1000))
+    .then(value=>{received=true;return value});
+  await Promise.resolve();
+  assert.equal(received,false);
+  f.advance(2);
+  f.observe(2);
+  const context=(await wait)?.();
+  assert.equal(context?.context.observedAt,now+2);
+  assert.deepEqual(context?.readImage?.(),Buffer.from(jpeg,"base64"));
+  await f.command("stop");
+  assert.equal(context?.readImage?.(),undefined);
+});
+
+test("a delayed exit matches the linked activity identity and cannot stop a replacement", async t => {
+  const f = fixture(t);
+  const first=(await f.service.start("one",{...start,voiceLinked:true})).session!;
+  await f.command("seek",5);
+  f.observe();
+  const stopped=await f.service.stopLinkedActivity("one",first.id,()=>{});
+  assert.equal(stopped.session?.status,"ended");
+  const newer=(await f.service.start("one",{...start,requestId:"second-link",voiceLinked:true})).session!;
+  await assert.rejects(f.service.stopLinkedActivity("one",first.id,()=>{}),/已改变/);
+  assert.equal(f.service.snapshot("one").session?.id,newer.id);
+  assert.equal(f.service.snapshot("one").session?.status,"active");
+});
+
+test("switching to voice linking rejects an in-flight system review and leaves its old reply silent", async t => {
+  let unblock!: () => void, entered!: () => void;
+  const gate = new Promise<void>(resolve => { unblock = resolve; });
+  const delivery = new Promise<void>(resolve => { entered = resolve; });
+  let sent = 0;
+  const f = fixture(t, { deliver: async (_session, _review, guard) => { entered(); await gate; guard?.(); sent++; } });
+  t.after(unblock);
+  const initial = (await f.service.start("one", start)).session!;
+  f.observe();
+  const pending = f.service.review("one", initial.id, initial.revision, "");
+  await delivery;
+  const reviewId = f.service.snapshot("one").session!.review!.id;
+  const linked = await f.service.command("one", { sessionId: initial.id, revision: initial.revision, action: "set-voice-link", voiceLinked: true });
+  assert.equal(linked.session?.id, initial.id);
+  assert.equal(linked.session?.review, null);
+  unblock();
+  await pending;
+  await assert.rejects(f.service.reply("one", { sessionId: initial.id, revision: initial.revision, reviewId, text: "old reply" }), /版本/);
+  assert.equal(sent, 0);
+  assert.deepEqual(f.spoken, []);
 });
 
 test("local scene evidence immediately updates animation context and survives an uncertain reply", async t => {
@@ -159,6 +254,7 @@ test("persona setup repeats until acknowledged, then the same mode sends only th
   assert.doesNotMatch(f.delivered[2], /specific persona|memory\/recent|\[陪伴方式\]/);
   assert.match(f.delivered[2], /Episode 1/);
   assert.match(f.delivered[2], /POST \/api\/roles\/one\/companion\/reply/);
+  assert.match(f.delivered[2], /时间线标记用来回看记录/);
   assert.ok(f.delivered[2].includes(next.review!.id));
   assert.ok(f.delivered[2].length < f.delivered[1].length);
 
@@ -181,6 +277,61 @@ test("persona setup repeats until acknowledged, then the same mode sends only th
   f.observe();
   await f.service.review("one", fresh.id, fresh.revision, "");
   assert.match(f.delivered[4], /memory\/recent/);
+});
+
+test("an explicit companion screen question receives fresh-screen and overlay guidance after setup acknowledgement", async t => {
+  const f = fixture(t);
+  const session = (await f.service.start("one", start)).session!;
+  f.observe();
+  const first = (await f.service.review("one", session.id, session.revision, "")).session!;
+  await f.service.reply("one", { sessionId: session.id, revision: first.revision, reviewId: first.review!.id, text: "" });
+  await f.service.review("one", session.id, first.revision, "《蓝色星原》灵子自选被浮窗挡住了，选哪个？");
+  assert.match(f.delivered[1], /"userText":"《蓝色星原》灵子自选被浮窗挡住了，选哪个？"/);
+  assert.match(f.delivered[1], /目标被浮窗挡住、页面翻动、前台窗口变化或画面过期时，先重新取图/);
+  assert.match(f.delivered[1], /screen\.capture.+annotation\.show/);
+  assert.match(f.delivered[1], /不代用户点击、领取或确认/);
+  assert.doesNotMatch(f.delivered[1], /fixture persona/);
+});
+
+test("desktop companion recording follows the activity across linked delivery and stops at its owned exit", async t => {
+  const changes: Array<{ id: string; status: string; window?: string }> = [];
+  const f = fixture(t, { recording: {
+    reconcile(session) {
+      const change = { id: session.id, status: session.status, window: session.window?.id };
+      if (JSON.stringify(changes.at(-1)) !== JSON.stringify(change)) changes.push(change);
+    },
+    status: () => undefined,
+    review: async () => undefined,
+    close: async () => {},
+  } });
+  const started = (await f.service.start("one", start)).session!;
+  assert.deepEqual(changes, [{ id: started.id, status: "active", window: undefined }]);
+  f.observe();
+  f.observe(2);
+  assert.equal(changes[1].window, "123:45");
+  assert.equal(changes.length, 2);
+  await f.service.command("one", { sessionId: started.id, revision: started.revision, action: "set-voice-link", voiceLinked: true });
+  assert.equal(changes.length, 2);
+  await f.service.stopLinkedActivity("one", started.id, () => {});
+  assert.equal(changes.at(-1)?.status, "ended");
+  assert.ok(changes.every(change => change.id === started.id));
+});
+
+test("the periodic companion delivery uses the fresh recorded scene while its ASR is pending", async t => {
+  const f = fixture(t, { transcribe: async () => assert.fail("already recorded audio cannot block delivery") });
+  const session = (await f.service.start("one", start)).session!;
+  f.observe();
+  f.advance(3000);
+  f.observe(2);
+  const signal = new AbortController().signal;
+  const recordedFrame = Buffer.from([255, 216, 1, 255, 217]);
+  f.service.acceptRecordedObservation("one", session.id, {
+    windowId: "123:45", startedAt: 1_000_000, endedAt: 1_003_000, frame: recordedFrame,
+    audioStatus: "pending", transcript: "", missingAudioMs: 100,
+  }, signal);
+  const reviewed = (await f.service.review("one", session.id, session.revision, "")).session!;
+  assert.deepEqual(f.service.frameFor("one", reviewed.review!.id), recordedFrame);
+  assert.match(f.delivered[0], /"source":"当前窗口连续录制","status":"pending","missingMs":100/);
 });
 
 test("a mode switch or stop during persona loading cannot deliver the previous review", async t => {

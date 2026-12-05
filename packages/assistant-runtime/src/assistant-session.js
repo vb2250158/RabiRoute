@@ -168,7 +168,7 @@ export function createAssistantSession({ profile, createModel, discoverTools, pr
       if (active) throw failure('ASSISTANT_BUSY');
       if (!observation && (typeof input !== 'string' || !input.trim() || input.length > 16000)) throw failure('TURN_INPUT_INVALID');
       if (!runOptions || typeof runOptions !== 'object' || Array.isArray(runOptions)
-          || ['takeGuidance', 'onText', 'onState', 'assertCurrent'].some(key => runOptions[key] !== undefined && typeof runOptions[key] !== 'function')
+          || ['takeGuidance', 'onText', 'onState', 'assertCurrent', 'readCompanionContext'].some(key => runOptions[key] !== undefined && typeof runOptions[key] !== 'function')
           || (runOptions.inputScope !== undefined && (typeof runOptions.inputScope !== 'string' || !runOptions.inputScope.trim() || runOptions.inputScope.length > 512))
           || (runOptions.limits !== undefined && (!runOptions.limits || typeof runOptions.limits !== 'object' || Array.isArray(runOptions.limits)))) throw failure('ASSISTANT_RUN_OPTIONS_INVALID');
       runOptions = { ...runOptions, speechObservation:snapshotSpeechObservation(runOptions.speechObservation), recentSpeech:snapshotRecentSpeech(runOptions.recentSpeech), limits: { ...runOptions.limits } };
@@ -185,6 +185,8 @@ export function createAssistantSession({ profile, createModel, discoverTools, pr
         checkCurrent(assertCurrent);
         owner.turn = createAgentTurnRuntime({ ...limits, ...runOptions.limits, model: session.model, protocol,
           speechCapabilities:runOptions.speechCapabilities,speechObservation:runOptions.speechObservation,recentSpeech:runOptions.recentSpeech,
+          readCompanionContext:runOptions.readCompanionContext,
+          readCompanionImage:runOptions.readCompanionImage,
           assertCurrent, inputScope: observation ? undefined : runOptions.inputScope,
           tools: session.tools, toolPolicy: session.backend.toolPolicy,
           turnId: runOptions.turnId || sessionId + ':' + (++turnSequence),

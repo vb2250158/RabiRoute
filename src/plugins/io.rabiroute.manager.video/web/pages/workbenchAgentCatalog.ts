@@ -26,6 +26,7 @@ export type WorkbenchAgentEntry = {
   provider: string;
   label: string;
   detail?: string;
+  modelProvider?: { id: string; label: string };
   disabled?: boolean;
   installUrl?: string;
   models?: { id: string; label: string }[];
@@ -187,9 +188,18 @@ export async function readWorkbenchChatModels(signal: AbortSignal): Promise<Work
   const response = await fetch("/api/model-services/api-models", { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
   const body = await response.json();
   if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) throw Error("无法读取已登记的 API 模型。");
+  const providers = new Map<string, string>();
+  if (Array.isArray(body.data.providers?.llm)) {
+    for (const row of body.data.providers.llm) {
+      if (typeof row?.id === "string" && typeof row.label === "string") providers.set(row.id, row.label);
+    }
+  }
   return (body.data.services as ChatService[])
-    .filter(row => row.kind === "llm" && row.configured && ["compatible", "workbuddy-cn", "chatgpt-plan", "codex-subscription", "workbuddy-http", "grok-subscription"].includes(row.provider))
-    .map(row => ({ key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label: row.name, detail: row.model }));
+    .filter(row => row?.kind === "llm" && row.configured && row.id && ["compatible", "workbuddy-cn", "chatgpt-plan", "codex-subscription", "workbuddy-http", "grok-subscription"].includes(row.provider))
+    .map(row => ({
+      key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label: row.name, detail: row.model,
+      modelProvider: { id: row.provider, label: providers.get(row.provider) ?? row.provider },
+    }));
 }
 
 /** Session identity is the binding plus the exact thread; a CLI node carries no binding at all. */

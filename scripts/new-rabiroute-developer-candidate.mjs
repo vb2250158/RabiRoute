@@ -8,11 +8,12 @@ import { assertDeveloperLocksCompatible } from "./lib/developer-lock-compatibili
 
 import { writeManifest } from "./create-windows-release-manifest.mjs";
 
-const knowledgeRuntimeFiles = Object.freeze([
+const sharedRuntimeFiles = Object.freeze([
   "packages/rabi-knowledge-contract/schema.mjs",
   "packages/rabi-knowledge-contract/tools.mjs",
   "packages/rabi-knowledge-contract/receipt.mjs",
   "packages/rabi-api-contract/request.mjs",
+  "packages/assistant-runtime/src/visual-canvas.js",
   "packages/rabilink-agent-contract/profile.mjs",
   "packages/rabilink-agent-contract/state.mjs",
   "packages/rabilink-agent-contract/persona.mjs",
@@ -140,7 +141,7 @@ function createDeveloperCandidate(options) {
   const buildLock = fs.readFileSync(requireFile(buildRoot, "package-lock.json"));
   assertDeveloperLocksCompatible(baseLock.toString("utf8"), buildLock.toString("utf8"));
   requireFile(hostCoreRoot, "RabiRouteHost.Core.dll");
-  for (const relative of knowledgeRuntimeFiles) requireFile(buildRoot, relative);
+  for (const relative of sharedRuntimeFiles) requireFile(buildRoot, relative);
   requireFile(buildRoot, "packages/rabi-companion/presets.json");
   requireFile(buildRoot, "packages/rabi-companion/scene-rules.json");
   const relayRuntimeFiles = readRelayRuntimeFiles(buildRoot);
@@ -160,7 +161,7 @@ function createDeveloperCandidate(options) {
     replaceDirectory(path.join(buildRoot, "assets"), path.join(stagingRoot, "assets"));
     replaceDirectory(path.join(buildRoot, "packages/rabi-companion"), path.join(stagingRoot, "packages/rabi-companion"));
     // Overlay the shared owner and compatibility wrappers even if the immutable base contains older MCP code.
-    for (const relative of knowledgeRuntimeFiles) {
+    for (const relative of sharedRuntimeFiles) {
       const destination = path.join(stagingRoot, ...relative.split("/"));
       fs.mkdirSync(path.dirname(destination), { recursive: true });
       fs.copyFileSync(requireFile(buildRoot, relative), destination);

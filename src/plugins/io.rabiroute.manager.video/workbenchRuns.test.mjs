@@ -81,7 +81,10 @@ test("registered API text requires local model authority and uses only the selec
   const checks = [], calls = [];
   f.owner.modelServices = {
     async revision(id) { checks.push(id); return "model-revision"; },
-    async generate(input, signal) { calls.push(input); assert.equal(signal.aborted, false); return "工作台 API 回复"; },
+    async generate({ onPreview, ...input }, signal) {
+      assert.equal(typeof onPreview, "function");
+      calls.push(input); assert.equal(signal.aborted, false); return "工作台 API 回复";
+    },
   };
   const node = { id: "text", kind: "agent", config: {
     apiModelId: "registered-text", textOutput: true, textPrompt: "仅发送该提示词",
@@ -102,28 +105,46 @@ test("registered API text requires local model authority and uses only the selec
   await assert.rejects(f.start([{...node, config:{...node.config, cli:{provider:"codex"}}}], [], {}, allowed), /已登记 API/);
 });
 
-test("cancelling a registered API text node aborts the original request without retrying", async t => {
+for (const outcome of ["succeeded", "failed", "cancelled"]) test(`registered API text previews are temporary when the run ${outcome}`, async t => {
   const f = await fixture(t);
-  const started = deferred();
+  const visible = deferred(), finish = deferred();
+  const notices = [];
+  f.owner.publish = (name, data) => {
+    if (name !== "workbench.text-preview-changed") return;
+    notices.push(data);
+    visible.resolve();
+  };
   let calls = 0;
   f.owner.modelServices = {
     async revision() { return "model-revision"; },
-    generate(_input, signal) {
+    async generate({ onPreview }, signal) {
       calls++;
-      const outcome = new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
-      started.resolve();
-      return outcome;
+      onPreview("首段");
+      onPreview("首段和次段");
+      if (outcome === "cancelled") {
+        return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+      }
+      await finish.promise;
+      if (outcome === "failed") throw Error("MODEL_SERVICE_LLM_REQUEST_FAILED");
+      return "最终正文";
     },
   };
   const run = await f.start([{ id:"text", kind:"agent", config:{apiModelId:"registered-text", textOutput:true, textPrompt:"测试"} }], [], {},
     { assert() {}, beforeMutation() {}, modelServicesAllowed:true });
-  await started.promise;
+  await visible.promise;
+  assert.deepEqual(notices, [{projectId:f.project.id, canvasId:f.canvas.id}]);
+  assert.deepEqual(f.owner.readTextPreviews(f.project.id, f.canvas.id), {texts:{text:"首段和次段"}});
+  assert.deepEqual(f.owner.readTextPreviews(f.project.id, randomUUID()), {texts:{}});
+  assert.equal((await f.owner.read(run.id)).attempts.text.outputText, undefined);
+  assert.doesNotMatch(await fs.readFile(f.owner.file(run.id), "utf8"), /首段/);
   const flight = f.owner.flights.get(run.id);
-  await f.owner.cancel(run.id);
+  if (outcome === "cancelled") await f.owner.cancel(run.id);
+  else finish.resolve();
   await flight;
   const final = await f.owner.read(run.id);
-  assert.equal(final.state, "cancelled");
-  assert.equal(final.attempts.text.state, "cancelled");
+  assert.equal(final.attempts.text.state, outcome);
+  assert.equal(final.attempts.text.outputText, outcome === "succeeded" ? "最终正文" : undefined);
+  assert.deepEqual(f.owner.readTextPreviews(f.project.id, f.canvas.id), {texts:{}});
   assert.equal(calls, 1);
 });
 
@@ -436,6 +457,52 @@ test("cancellation waits for real command exit and keeps the durable result",asy
   const stopped=await f.owner.cancel(run.id);await f.owner.flights.get(run.id);
   assert.equal(stopped.state,"cancelled");assert.equal((await f.owner.read(run.id)).state,"cancelled");
 });
+test("recovery retains the original command lock until the host proves its exact older job empty", async t => {
+  const f = await fixture(t);
+  const launched = deferred();
+  const settled = deferred();
+  const leaseId = randomUUID();
+  f.owner.runtime.launchWorkbenchProcess = () => {
+    launched.resolve();
+    return { id: leaseId, settled: settled.promise, cancel: async () => settled.resolve({ exitCode: null, terminated: true }) };
+  };
+  const run = await f.start([{ ...f.command("long"), resourceKey: "production" }]);
+  await launched.promise;
+  const attempt = f.owner.runs.get(run.id).attempts.long;
+  await f.owner.writes.get(run.id);
+  const file = f.owner.file(run.id);
+  const stored = JSON.parse(await fs.readFile(file, "utf8"));
+  assert.equal(stored.attempts.long.leaseId, leaseId);
+  stored.cancelRequested = true;
+  stored.state = "cancelling";
+  stored.attempts.long.state = "interrupted";
+  stored.attempts.long.uncertain = true;
+  await fs.writeFile(file, JSON.stringify(stored));
+  const current = { ...f.owner.runtime, generation: "new-generation",
+    launchWorkbenchProcess: () => assert.fail("reconciliation must not launch anything"),
+    queryWorkbenchProcess: () => ({ state: "unknown" }) };
+  const recovered = new WorkbenchRuns(current, f.projects, { jobs: new Map() }, () => {});
+  await recovered.initialize();
+  assert.equal((await recovered.refresh(run.id)).state, "cancelling");
+  const query = { generation: run.generation, machineId: run.machineId, attemptId: attempt.id, leaseId, startedAt: attempt.startedAt };
+  const evidence = { kind: "host_generation_job_empty", ...query, hostOperationId: "old-host-operation", stoppedAt: new Date().toISOString() };
+  current.queryWorkbenchProcessRetirement = async input => {
+    assert.deepEqual(input, query);
+    return { ...evidence, leaseId: "another-lease" };
+  };
+  assert.equal((await recovered.refresh(run.id)).state, "cancelling");
+  current.queryWorkbenchProcessRetirement = async input => {
+    assert.deepEqual(input, query);
+    return evidence;
+  };
+  const result = await recovered.refresh(run.id);
+  assert.equal(result.state, "cancelled");
+  assert.deepEqual(result.attempts.long.cancellationEvidence, evidence);
+  assert.equal(result.attempts.long.exitCode, undefined);
+  assert.deepEqual(await fs.readdir(path.join(recovered.root, "locks")), []);
+  assert.deepEqual((await recovered.refresh(run.id)).attempts.long.cancellationEvidence, evidence);
+});
+
 test("independent branches overlap by default while shared resource keys serialize",async t=>{
   const f=await fixture(t);let active=0,maximum=0;const launch=f.owner.runtime.launchWorkbenchProcess;
   f.owner.runtime.launchWorkbenchProcess=(...args)=>{active++;maximum=Math.max(active,maximum);const process=launch(...args);process.settled.finally(()=>active--);return process;};
@@ -713,6 +780,54 @@ test("cancelling a prepared Agent attempt retains its lock until the original de
   });
   assert.equal((await f.owner.runtime.agentTasks.inspect(callerDeliveryId)).request.status, "pending_delivery");
   assert.equal(sends, 1);
+});
+
+test("old connection-attributed Agent attempts freeze only against their original reservation", async t => {
+  const f = await fixture(t);
+  await fs.writeFile(path.join(f.output, "brief.txt"), "original brief");
+  const deliveryId = "original-delivery";
+  const connection = { kind: "connection", transport: "local", managerInstanceId: "former-manager", id: "former-manager" };
+  const request = { id: "original-request", status: "pending_delivery", source: { threadId: "", connection } };
+  let callerDeliveryId, changedSource, sealed = false;
+  let sends = 0;
+  const calls = [];
+  f.owner.runtime.agentTasks = {
+    async send(input) {
+      sends++;
+      callerDeliveryId = input.deliveryId;
+      return { statusCode: 503, data: { delivery: { deliveryId, status: "prepared", retryable: true },
+        communication: { deliveryId, requestId: request.id }, error: { stage: "target_verification" } } };
+    },
+    async inspect(id) {
+      assert.equal(id, callerDeliveryId);
+      return { deliveryId, state: sealed ? "frozen" : "prepared", request: { ...request,
+        source: { ...request.source, connection: changedSource ?? connection } } };
+    },
+    async freezeUnsent(binding) {
+      calls.push(binding);
+      if (binding.sourceThreadId !== "") return undefined;
+      sealed = true;
+      return { deliveryId, requestId: request.id, callerDeliveryId, frozenAt: "2026-11-21T00:00:00.000Z" };
+    },
+  };
+  const run = await f.run([{ id: "agent", kind: "agent", config: {
+    target: { threadId: "original-target", agentAdapter: "test" },
+    source: { sourceThreadId: "configured-thread", sourceAgentType: "codex" },
+    briefRef: { root: "output", path: "brief.txt" },
+  } }]);
+  await f.owner.refresh(run.id);
+  await f.owner.flights.get(run.id);
+  assert.equal(sends, 1, "ordinary refresh must not replace the older connection's reservation");
+  await f.owner.cancel(run.id);
+  changedSource = { ...connection, id: "another-local-owner" };
+  assert.equal((await f.owner.refresh(run.id)).state, "cancelling");
+  assert.equal(calls.length, 0);
+  changedSource = undefined;
+  const restored = await f.owner.refresh(run.id);
+  assert.equal(restored.state, "cancelled");
+  assert.equal(restored.attempts.agent.cancellationEvidence.kind, "original_agent_delivery_frozen");
+  assert.deepEqual(calls, [{ callerDeliveryId, deliveryId, requestId: request.id, sourceThreadId: "",
+    targetThreadId: "original-target", targetProvider: "test" }]);
 });
 
 test("queued or preparing starts recheck authorization and owner availability before durable acceptance",async t=>{

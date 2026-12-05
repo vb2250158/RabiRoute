@@ -488,9 +488,10 @@
         "0.1.92",
         "0.1.93",
         "0.1.94",
-        "0.1.95"
+        "0.1.95",
+        "0.1.96"
       ],
-      "toVersion": "0.1.96"
+      "toVersion": "0.1.97"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -517,9 +518,12 @@
         "0.1.5",
         "0.1.6",
         "0.1.7",
-        "0.1.8"
+        "0.1.8",
+        "0.1.9",
+        "0.1.10",
+        "0.1.11"
       ],
-      "toVersion": "0.1.9"
+      "toVersion": "0.1.12"
     },
     {
       "packageId": "io.rabiroute.manager.diagnostics",
@@ -729,9 +733,10 @@
         "0.1.99",
         "0.1.100",
         "0.1.101",
-        "0.1.102"
+        "0.1.102",
+        "0.1.103"
       ],
-      "toVersion": "0.1.103"
+      "toVersion": "0.1.104"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -863,9 +868,11 @@
         "1.1.59",
         "1.1.60",
         "1.1.61",
-        "1.1.62"
+        "1.1.62",
+        "1.1.63",
+        "1.1.64"
       ],
-      "toVersion": "1.1.63"
+      "toVersion": "1.1.66"
     },
     {
       "packageId": "io.rabiroute.manager.speech",
@@ -968,9 +975,10 @@
         "0.2.88",
         "0.2.89",
         "0.2.90",
-        "0.2.91"
+        "0.2.91",
+        "0.2.92"
       ],
-      "toVersion": "0.2.92"
+      "toVersion": "0.2.93"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",
