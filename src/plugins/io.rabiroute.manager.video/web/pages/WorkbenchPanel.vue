@@ -12,6 +12,7 @@ import WorkbenchMediaBindings from './WorkbenchMediaBindings.vue';
 import WorkbenchNodeFields from "./WorkbenchNodeFields.vue";
 import WorkbenchCanvasList from "./WorkbenchCanvasList.vue";
 import { connectGraph, stageLayout, initialFlowNodeConfig, mergePage, rebaseWorkflowInputs, type CanvasCover, type CanvasPreview, type CanvasSummary, type FlowNode, type TextPreview, type Point, type WorkbenchCanvas, type WorkbenchDefinition } from "./workbenchEditor";
+import { sameCanvasValue } from "../../workbenchCanvasMerge.mjs";
 const props = defineProps<{
   projectId: string;
   projectTitle?: string;
@@ -20,16 +21,17 @@ const props = defineProps<{
   lastOpenedCanvasId?: string;
   resolveCover?: (preview?: CanvasPreview) => CanvasCover | undefined;
   canvasId?: string;
+  liveCanvas?: WorkbenchCanvas;
   nodeId?: string;
   materialInputs?: FlowNode["inputs"];
   edgeId?: string;
-  mode?: "node" | "settings" | "list" | "run";
+  mode?: "node" | "settings" | "list" | "run" | "parameters";
   contentCount?: number;
   initialNodeIds?: string[];
   generationModels?: { id: string; label: string; provider?: string }[];
   prepareRun?: () => Promise<number>;
   waitForNodeSave?: () => Promise<unknown>;
-  commit?: (draft: WorkbenchCanvas, nodeId: string | undefined, projectId: string) => Promise<WorkbenchCanvas>;
+  commit?: (draft: WorkbenchCanvas, nodeId: string | undefined, projectId: string, base: WorkbenchCanvas) => Promise<WorkbenchCanvas>;
   notifyNodeSaveFailure?: (message: string) => void;
   saveResult?: (nodeId: string, result: TextPreview) => Promise<WorkbenchCanvas>;
 
@@ -40,39 +42,62 @@ const listPreviewKey = (projectId: string) => ["workbench", "canvases", projectI
 const listPreview = props.mode === "list" ? readPreview<CanvasSummary[]>(listPreviewKey(props.projectId)) : undefined;
 const rows=ref<CanvasSummary[]>(listPreview ?? []),cursor=ref<string|null>(null),search=ref(""),trimmed=ref(0),listLoading=ref(false);
 const value=ref<WorkbenchCanvas>(),error=ref(""),busy=ref(false),dirty=ref(false),selected=ref(""),selectedEdge=ref("");
+let savedBase: WorkbenchCanvas | undefined;
 const editor=ref(""),variables=ref("[]"),edgeFrom=ref(""),edgeTo=ref(""),edgeCondition=ref("success"),pastedFolder=ref("");
 const conflict=ref(false),recovery=ref<string>(),showAdvanced=ref(false),discarding=ref(false),showDraftDiff=ref(false);
-// 画布参数（变量）用行编辑，不用裸 JSON：改一个值不该要求用户先学会变量对象形状。
+type VariableType = "string" | "number" | "boolean" | "date";
+type CanvasVariable = { name: string; type: VariableType; value: string | number | boolean };
+const variableTypes: { title: string; value: VariableType; initial: () => CanvasVariable["value"] }[] = [
+  { title: "文本", value: "string", initial: () => "" },
+  { title: "数字", value: "number", initial: () => 0 },
+  { title: "开关", value: "boolean", initial: () => false },
+  { title: "日期", value: "date", initial: () => new Date().toLocaleDateString("sv-SE") },
+];
 const variableError=ref("");
-const variableList=computed<{name:string;type:string;value:string|number|boolean}[]>(()=>{
+const variableList=computed<CanvasVariable[]>(()=>{
   try{const parsed=JSON.parse(variables.value);return Array.isArray(parsed)?parsed:[];}catch{return[];}
 });
-function writeVariables(rows:{name:string;type:string;value:string|number|boolean}[]){
-  variables.value=JSON.stringify(rows.map(row=>({name:row.name,type:row.type,value:row.type==="number"?Number(row.value):row.type==="boolean"?row.value===true:row.value})),null,2);
-  variableError.value="";dirty.value=true;
+const parametersExpanded = ref<boolean>();
+const showParameters = computed(() => parametersExpanded.value ?? (variableList.value.length > 0 || !!recovery.value));
+function writeVariables(rows: CanvasVariable[]) {
+  variableError.value = "";
+  const next = JSON.stringify(rows, null, 2);
+  if (next === variables.value) return;
+  variables.value = next;
+  dirty.value = true;
 }
-function addVariable(){
-  const taken=new Set(variableList.value.map(row=>row.name));
-  let index=1,name="参数1";
-  while(taken.has(`param${index}`)||taken.has(name)){index++;name=`参数${index}`;}
-  writeVariables([...variableList.value,{name:`param${index}`,type:"string",value:""}]);
+function addVariable() {
+  const taken = new Set(variableList.value.map(row => row.name));
+  let index = 1;
+  while (taken.has(`param${index}`)) index++;
+  parametersExpanded.value = true;
+  writeVariables([...variableList.value, { name: `param${index}`, type: "string", value: "" }]);
 }
-function updateVariable(index:number,key:string,next:string){
-  const rows=variableList.value.map(row=>({...row}));
-  if(key==="name"){
-    const name=String(next).trim();
-    if(!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)){variableError.value="参数名只能用字母、数字、下划线，且不能以数字开头。";return;}
-    if(rows.some((row,at)=>at!==index&&row.name===name)){variableError.value="参数名不能重复。";return;}
-    rows[index].name=name;
-  }else if(key==="type"){
-    rows[index].type=next;
-    rows[index].value=next==="number"?0:next==="boolean"?false:next==="date"?new Date().toISOString().slice(0,10):"";
-  }else{
-    rows[index].value=next;
+function renameVariable(row: CanvasVariable, event: Event) {
+  const input = event.target as HTMLInputElement;
+  const name = input.value.trim();
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+    variableError.value = "参数名只能用字母、数字、下划线，且不能以数字开头。";
+  } else if (name !== row.name && variableList.value.some(variable => variable.name === name)) {
+    variableError.value = "参数名不能重复。";
+  } else {
+    input.value = name;
+    writeVariables(variableList.value.map(variable => variable === row ? { ...row, name } : variable));
+    return;
   }
-  writeVariables(rows);
+  input.value = row.name;
 }
-function removeVariable(index:number){writeVariables(variableList.value.filter((_,at)=>at!==index));}
+function changeVariableType(row: CanvasVariable, type: VariableType) {
+  const option = variableTypes.find(entry => entry.value === type);
+  if (!option || type === row.type) return;
+  writeVariables(variableList.value.map(variable => variable === row ? { ...row, type, value: option.initial() } : variable));
+}
+function changeVariableValue(row: CanvasVariable, event: Event) {
+  const input = event.target as HTMLInputElement;
+  const value = row.type === "boolean" ? input.checked : row.type === "number" ? input.valueAsNumber : input.value;
+  if ((typeof value === "number" && !Number.isFinite(value)) || (row.type === "date" && !value)) return;
+  writeVariables(variableList.value.map(variable => variable === row ? { ...row, value } : variable));
+}
 const positions = ref<Record<string, Point>>({});
 const base=computed(()=>`/api/video/v2/projects/${encodeURIComponent(props.projectId)}`);
 const nodeIndex=computed(()=>new Map(value.value?.graph.nodes.map(node=>[node.id,node])||[]));
@@ -170,7 +195,11 @@ let openController:AbortController|undefined,listController:AbortController|unde
 let listFlight:{key:string;promise:Promise<void>}|undefined,saveFlight:Promise<void>|undefined;
 const draftKey=(projectId:string,id:string)=>`workbench-draft:${projectId}:${id}`;
 const nodeDraftKey = (projectId: string, id: string) => `${draftKey(projectId, id)}:node:${props.nodeId}`;
-const editorDraftKey = (projectId: string, id: string) => props.mode === "node" ? nodeDraftKey(projectId, id) : draftKey(projectId, id);
+const editorDraftKey = (projectId: string, id: string) => {
+  if (props.mode === "node") return nodeDraftKey(projectId, id);
+  if (props.mode === "parameters") return `${draftKey(projectId, id)}:parameters`;
+  return draftKey(projectId, id);
+};
 const listError = ref("");
 const listLoaded = ref(!!listPreview);
 let lastListReadAt = 0;
@@ -242,7 +271,7 @@ async function list(append = false) {
 }
 function rememberDraft(projectId=props.projectId){if(!value.value||!dirty.value)return;try{const key=editorDraftKey(projectId,value.value.id),keys=JSON.parse(sessionStorage.getItem("workbench-draft-keys")||"[]").filter((entry:string)=>entry!==key);keys.push(key);while(keys.length>8)sessionStorage.removeItem(keys.shift());sessionStorage.setItem(key,draftSnapshot(true));sessionStorage.setItem("workbench-draft-keys",JSON.stringify(keys));}catch{}}
 function forgetDraft(projectId=props.projectId,id=value.value?.id){if(id)try{sessionStorage.removeItem(editorDraftKey(projectId,id));}catch{}}
-type DraftRecord={savedAt?:number;canvas:WorkbenchCanvas;editor?:string;variables?:string;positions?:Record<string,Point>;nodeId?:string};
+type DraftRecord={savedAt?:number;canvas:WorkbenchCanvas;base?:WorkbenchCanvas;editor?:string;variables?:string;positions?:Record<string,Point>;nodeId?:string};
 function readDraftRecord(raw:string|undefined):DraftRecord|undefined{
   if(!raw)return undefined;
   try{const parsed=JSON.parse(raw);if(Array.isArray(parsed)){const [canvas,editor,variables,positions,nodeId]=parsed;return canvas?{canvas,editor,variables,positions,nodeId}:undefined;}return parsed&&parsed.canvas?parsed as DraftRecord:undefined;}catch{return undefined;}
@@ -264,10 +293,14 @@ const draftSummary=computed(()=>{
 function restoreDraft(){
   if(!recovery.value)return;
   const record=draft.value;if(!record)return;
-  const revision=value.value?.revision,canvas=JSON.parse(JSON.stringify(record.canvas)) as WorkbenchCanvas;
-  if(revision!==undefined)canvas.revision=revision;
-  value.value=canvas;editor.value=record.editor??"";if(typeof record.variables==="string")variables.value=record.variables;
-  positions.value=record.positions||{};selected.value=record.nodeId||"";
+  savedBase = record.base ?? savedBase;
+  if (props.mode !== "parameters") {
+    const revision=savedBase?.revision,canvas=JSON.parse(JSON.stringify(record.canvas)) as WorkbenchCanvas;
+    if(revision!==undefined)canvas.revision=revision;
+    value.value=canvas;editor.value=record.editor??"";
+    positions.value=record.positions||{};selected.value=record.nodeId||"";
+  }
+  if(typeof record.variables==="string")variables.value=record.variables;
   dirty.value=true;discarding.value=false;showDraftDiff.value=false;recovery.value=undefined;
 }
 function discardDraft(){if(!discarding.value){discarding.value=true;return;}forgetDraft();recovery.value=undefined;discarding.value=false;showDraftDiff.value=false;}
@@ -275,6 +308,11 @@ function settleNodeDraft(){
   if(props.mode!=="node"||!recovery.value)return;
   const record=draft.value;recovery.value=undefined;discarding.value=false;showDraftDiff.value=false;
   if(record?.editor&&record.nodeId===props.nodeId&&value.value){
+    if (record.base) {
+      savedBase = record.base;
+      value.value = record.canvas;
+      positions.value = record.positions ?? positions.value;
+    }
     editor.value=record.editor;
     const belongs = (link: { to: string }) => link.to === record.nodeId;
     value.value.mediaLinks = [ ...(value.value.mediaLinks ?? []).filter(link => !belongs(link)), ...(record.canvas.mediaLinks ?? []).filter(belongs) ];
@@ -289,8 +327,8 @@ async function open(id:string){
   const record=await api<WorkbenchCanvas>(`/canvases/${encodeURIComponent(id)}`,"GET",undefined,{root,signal:AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])});
   if(disposed||token!==openId||root!==base.value)return;
   if(dirty.value)throw new Error("打开期间产生了新编辑，已保留当前画布。");
-  value.value=record;selected.value="";selectedEdge.value="";editor.value="";variables.value=JSON.stringify(record.variables,null,2);conflict.value=false;
-  positions.value=Object.fromEntries(record.graph.nodes.map(node=>[node.id,node.layout||{x:0,y:0}]));
+  loadRecord(record);
+  selected.value="";selectedEdge.value="";editor.value="";conflict.value=false;
   try{
     recovery.value=sessionStorage.getItem(editorDraftKey(props.projectId,id))||undefined;
     if (props.mode === "node" && !recovery.value) {
@@ -304,6 +342,20 @@ async function open(id:string){
     }
   }catch{recovery.value=undefined;}
 
+}
+function loadRecord(record: WorkbenchCanvas) {
+  if (props.mode === "parameters") {
+    savedBase = record;
+    value.value = record;
+    variables.value = JSON.stringify(record.variables, null, 2);
+    return;
+  }
+  savedBase = JSON.parse(JSON.stringify(record)) as WorkbenchCanvas;
+  value.value = JSON.parse(JSON.stringify(record)) as WorkbenchCanvas;
+  variables.value = JSON.stringify(record.variables, null, 2);
+  positions.value = Object.fromEntries(record.graph.nodes.flatMap(node => node.layout ? [[node.id, { ...node.layout }]] : []));
+  const node = record.graph.nodes.find(row => row.id === selected.value);
+  editor.value = node ? JSON.stringify({config:node.config,inputs:node.inputs||[],requirements:node.requirements||[]},null,2) : "";
 }
 async function chooseCanvas(id: string, runId?: string) {
   if (dirty.value) await save();
@@ -333,25 +385,37 @@ function autoLayout() {
   for (const node of value.value.graph.nodes) if (!node.config.legacyCardId && layout[node.id]) positions.value[node.id] = { ...node.layout, ...layout[node.id]! };
   dirty.value = true;
 }
-function draftPayload(){applyNode();const payload=JSON.parse(JSON.stringify(value.value)) as WorkbenchCanvas;payload.variables=parseDraft(variables.value,"变量");for(const node of payload.graph.nodes)node.layout=positions.value[node.id]||node.layout;return payload;}
-function draftSnapshot(stamped=false){return JSON.stringify({...(stamped?{savedAt:Date.now()}:{}),canvas:value.value,editor:editor.value,variables:variables.value,positions:positions.value,nodeId:selected.value});}
+function draftPayload() {
+  if (props.mode === "parameters" && savedBase) return { ...savedBase, variables: variableList.value };
+  applyNode();
+  const payload = JSON.parse(JSON.stringify(value.value)) as WorkbenchCanvas;
+  payload.variables = parseDraft(variables.value, "变量");
+  for (const node of payload.graph.nodes) node.layout = positions.value[node.id] || node.layout;
+  return payload;
+}
+function draftSnapshot(stamped=false){return JSON.stringify({...(stamped?{savedAt:Date.now(),base:savedBase}:{}),canvas:value.value,editor:editor.value,variables:variables.value,positions:positions.value,nodeId:selected.value});}
 async function save() {
   if (saveFlight) return saveFlight;
-  if (!value.value) return;
+  if (!value.value || !savedBase) return;
   const current = value.value, root = base.value, projectId = props.projectId;
   const nodeId = props.mode === "node" ? props.nodeId : undefined;
-  const payload = draftPayload(), submitted = draftSnapshot();
+  const snapshot = () => props.mode === "parameters" ? variables.value : draftSnapshot();
+  const payload = draftPayload(), before = savedBase, submitted = snapshot();
+  payload.revision = before.revision;
   const operation = (async () => {
     try {
-      const saved = props.commit ? await props.commit(payload, nodeId, projectId)
-        : await api<WorkbenchCanvas>(`/canvases/${payload.id}`, "PUT", payload, { root });
+      const saved = props.commit ? await props.commit(payload, nodeId, projectId, before)
+        : await api<WorkbenchCanvas>(`/canvases/${payload.id}`, "PATCH", { base: before, edited: payload }, { root });
       if ((disposed && !nodeId) || root !== base.value || value.value !== current) return;
-      if (draftSnapshot() === submitted) {
-        value.value = saved;
+      if (snapshot() === submitted) {
+        loadRecord(props.liveCanvas?.id === saved.id && props.liveCanvas.revision > saved.revision ? props.liveCanvas : saved);
         dirty.value = false;
         forgetDraft(projectId, payload.id);
       } else {
-        value.value.revision = saved.revision;
+        // Use the submitted values as the comparison point for any keystrokes made during the request.
+        // Do not attribute fields accepted from another editor to the still-unsubmitted local draft.
+        savedBase = { ...payload, revision: saved.revision };
+        current.revision = saved.revision;
       }
       conflict.value = false;
     } catch (cause) {
@@ -369,7 +433,16 @@ async function save() {
 let autoSaveTimer: ReturnType<typeof setTimeout> | undefined;
 async function flushNodeEdits() {
   clearTimeout(autoSaveTimer);
-  while (dirty.value && value.value) await save();
+  try {
+    while (dirty.value && value.value) await save();
+  } catch (cause) {
+    if (props.mode === "parameters") {
+      rememberDraft();
+      error.value = cause instanceof Error ? cause.message : String(cause);
+      parametersExpanded.value = true;
+    }
+    throw cause;
+  }
 }
 defineExpose({ flushNodeEdits });
 async function autoSaveEdits() {
@@ -383,7 +456,7 @@ async function autoSaveEdits() {
 }
 watch([dirty, editor, variables, positions, () => value.value?.mediaLinks, () => value.value?.name, () => value.value?.workspaceBindingKey], () => {
   clearTimeout(autoSaveTimer);
-  if ((props.mode !== "node" && props.mode !== "settings") || !dirty.value) return;
+  if (!dirty.value || (props.mode !== "node" && props.mode !== "settings" && props.mode !== "parameters")) return;
   autoSaveTimer = setTimeout(autoSaveEdits, 350);
 }, { deep: true });
 async function saveBeforeRun(){
@@ -410,6 +483,12 @@ function ports(node:FlowNode,direction:"in"|"out"){return definition.value?.capa
 function protect(event:BeforeUnloadEvent){if(dirty.value){rememberDraft();event.preventDefault();event.returnValue="";}}
 async function initialize(){
   if (props.mode === "list") { await list(); return; }
+  if (props.mode === "parameters" && props.liveCanvas) {
+    loadRecord(props.liveCanvas);
+    try { recovery.value = sessionStorage.getItem(editorDraftKey(props.projectId, props.liveCanvas.id)) || undefined; }
+    catch { recovery.value = undefined; }
+    return;
+  }
   const token = ++initId, root = base.value;
   const params = new URL(location.href).searchParams;
   const canvasId = props.canvasId || params.get("canvas");
@@ -429,6 +508,11 @@ async function initialize(){
 }
 watch(()=>props.projectId,(_next,previous)=>{rememberDraft(previous);++actionId;++openId;++listId;++initId;openController?.abort();listController?.abort();busy.value=false;saveFlight=undefined;listFlight=undefined;value.value=undefined;project.value=undefined;dirty.value=false;selected.value="";editor.value="";rows.value=[];cursor.value=null;listLoading.value=false;listLoaded.value=false;listError.value="";recovery.value=undefined;void action(initialize);});
 watch(() => props.listRevision, () => { lastListReadAt = 0; });
+watch(() => props.liveCanvas, record => {
+  if (!record || record.id !== value.value?.id || record.revision <= value.value.revision || dirty.value || saveFlight ||
+    (props.mode !== "parameters" && sameCanvasValue(record, savedBase))) return;
+  loadRecord(record);
+});
 watch(() => props.listHidden, hidden => {
   if (props.mode === "list" && !hidden && loadedTerm === search.value &&
       rows.value.length <= 50 && !trimmed.value && Date.now() - lastListReadAt > 15_000) void list();
@@ -442,8 +526,19 @@ onBeforeUnmount(()=>{
 });
 </script>
 <template>
-  <section class="workbench" :class="{'workbench-inline':mode==='node','workbench-catalog':mode==='list'}">
-    <header v-if="mode !== 'node'" class="workbench-header">
+  <section class="workbench" :class="{'workbench-inline':mode==='node','workbench-catalog':mode==='list','workbench-parameters':mode==='parameters'}">
+    <header v-if="mode === 'parameters'" class="variable-header">
+      <button type="button" class="variable-toggle" :aria-expanded="showParameters" aria-controls="workbench-canvas-parameters"
+        @click="parametersExpanded = !showParameters">
+        <v-icon :icon="showParameters ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="16" />
+        <span>画布参数</span>
+        <span v-if="!showParameters && variableList.length" class="variable-count" aria-hidden="true">{{ variableList.length }}</span>
+      </button>
+      <v-btn v-if="showParameters && value" size="x-small" variant="text" icon="mdi-plus" aria-label="添加参数" title="添加参数" @click="addVariable" />
+    </header>
+    <div v-show="mode !== 'parameters' || showParameters" :id="mode === 'parameters' ? 'workbench-canvas-parameters' : undefined"
+      :class="mode === 'parameters' ? 'variable-content' : 'workbench-content'">
+    <header v-if="mode !== 'node' && mode !== 'parameters'" class="workbench-header">
       <v-btn v-if="mode === 'list'" :disabled="busy" prepend-icon="mdi-arrow-left" variant="text" @click="action(backToProjects)">我的项目</v-btn>
       <strong>{{mode === 'run' ? '运行与记录' : mode === 'list' ? projectTitle || '画布列表' : '画布设置'}}</strong>
       <v-spacer/>
@@ -476,7 +571,27 @@ onBeforeUnmount(()=>{
         <li v-for="line in draftSummary.changes" :key="line">{{line}}</li>
       </ul>
     </div>
-    <template v-if="mode === 'settings' && value?.importReport || mode === 'settings' && value?.externalDependencies">
+    <template v-if="mode === 'parameters' && value">
+      <p class="variable-hint">节点中用 <code>${参数名}</code> 引用。</p>
+      <p v-if="variableError" class="variable-error" role="alert">{{ variableError }}</p>
+      <ul v-if="variableList.length" class="variable-rows">
+        <li v-for="row in variableList" :key="row.name">
+          <input class="variable-name" :value="row.name" aria-label="参数名" spellcheck="false"
+            @change="renameVariable(row, $event)" @keydown.enter="($event.target as HTMLInputElement).blur()" />
+          <v-autocomplete class="variable-type" :items="variableTypes" :model-value="row.type" aria-label="参数类型"
+            density="compact" variant="outlined" hide-details @update:model-value="changeVariableType(row, $event)" />
+          <input v-if="row.type === 'boolean'" class="variable-value" type="checkbox" :checked="row.value === true" :aria-label="`${row.name} 参数值`"
+            @change="changeVariableValue(row, $event)" />
+          <input v-else class="variable-value" :type="row.type === 'number' ? 'number' : row.type === 'date' ? 'date' : 'text'" :value="row.value"
+            :step="row.type === 'number' ? 'any' : undefined" :aria-label="`${row.name} 参数值`" @input="changeVariableValue(row, $event)"
+            @blur="($event.target as HTMLInputElement).value ||= String(row.value)" />
+          <v-btn class="drop-variable" icon="mdi-close" size="x-small" variant="text" :aria-label="`删除参数 ${row.name}`"
+            @click="writeVariables(variableList.filter(variable => variable !== row))" />
+        </li>
+      </ul>
+      <p v-else class="variable-empty">还没有参数。</p>
+    </template>
+    <template v-if="mode === 'settings' && (value?.importReport || value?.externalDependencies)">
       <details class="report"><summary>导入来源</summary>
         <p class="report-hint">只读：这张画布是从哪份流程导入的，以及它引用了哪些外部文件。日常编辑用不到。</p>
         <pre v-if="value?.importReport">{{JSON.stringify(value.importReport,null,2)}}</pre>
@@ -510,9 +625,9 @@ onBeforeUnmount(()=>{
       </div>
       <details class="import-tools"><summary>导入与文件夹副本</summary><label>导入定义或材料包<input type="file" accept="application/json,.json" :disabled="busy" @change="event=>action(()=>importFile(event))"/></label><div class="list-tools"><input v-model="pastedFolder" aria-label="已粘贴的文件夹名" placeholder="已粘贴到 canvases/ 的文件夹名"/><v-btn :disabled="!pastedFolder||busy" @click="action(registerFolder)">登记副本</v-btn></div></details>
     </template>
-    <template v-else-if="value">
+    <template v-else-if="value && mode !== 'parameters'">
       <div class="editor-layout">
-        <aside v-if="mode === 'settings'" class="tool-rail"><label>画布名称<input v-model="value.name" @input="dirty=true"/></label><v-btn variant="text" size="small" @click="action(async()=>autoLayout())">排列流程节点</v-btn><label>执行目录绑定<input v-model="value.workspaceBindingKey" @input="dirty=true"/></label><section class="variable-board" aria-label="画布参数"><header><h3>参数</h3><button type="button" class="add-variable" @click="addVariable">＋ 添加</button></header><p class="variable-hint">节点里用 <code>${参数名}</code> 引用这里的值。调用这张画布的子画布可以改这些值。</p><p v-if="variableError" class="variable-error" role="alert">{{variableError}}</p><ul v-if="variableList.length" class="variable-rows"><li v-for="(row,index) in variableList" :key="row.name+index"><input class="variable-name" :value="row.name" aria-label="参数名" @change="updateVariable(index,'name',($event.target as HTMLInputElement).value)"/><select class="variable-type" :value="row.type" aria-label="参数类型" @change="updateVariable(index,'type',($event.target as HTMLSelectElement).value)"><option value="string">文本</option><option value="number">数字</option><option value="boolean">开关</option><option value="date">日期</option></select><input v-if="row.type==='boolean'" class="variable-value" type="checkbox" :checked="row.value===true" aria-label="参数值" @change="updateVariable(index,'value',($event.target as HTMLInputElement).checked?'true':'false')"/><input v-else class="variable-value" :type="row.type==='number'?'number':row.type==='date'?'date':'text'" :value="row.value" aria-label="参数值" @input="updateVariable(index,'value',($event.target as HTMLInputElement).value)"/><button type="button" class="drop-variable" :aria-label="`删除参数 ${row.name}`" @click="removeVariable(index)">×</button></li></ul><p v-else class="variable-empty">还没有参数。日期、路径这类每期会变的值放在这里，节点里引用即可。</p></section><h3>添加节点</h3><div class="node-palette"><button v-for="(entry,kind) in selectableCapabilities" :key="kind" @click="action(async()=>add(String(kind)))"><span aria-hidden="true">＋</span>{{entry.label}}</button></div><details class="connection-tools"><summary>键盘连接</summary><select v-model="edgeFrom" aria-label="前置节点"><option value="">选择前置</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'out').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeTo" aria-label="后继节点"><option value="">选择后继</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'in').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeCondition" aria-label="连接条件"><option value="success">成功后</option><option value="completed">结束后</option></select><v-btn :disabled="!edgeFrom||!edgeTo" @click="action(async()=>connect())">连接</v-btn></details></aside>
+        <aside v-if="mode === 'settings'" class="tool-rail"><label>画布名称<input v-model="value.name" @input="dirty=true"/></label><v-btn variant="text" size="small" @click="action(async()=>autoLayout())">排列流程节点</v-btn><label>执行目录绑定<input v-model="value.workspaceBindingKey" @input="dirty=true"/></label><h3>添加节点</h3><div class="node-palette"><button v-for="(entry,kind) in selectableCapabilities" :key="kind" @click="action(async()=>add(String(kind)))"><span aria-hidden="true">＋</span>{{entry.label}}</button></div><details class="connection-tools"><summary>键盘连接</summary><select v-model="edgeFrom" aria-label="前置节点"><option value="">选择前置</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'out').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeTo" aria-label="后继节点"><option value="">选择后继</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'in').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeCondition" aria-label="连接条件"><option value="success">成功后</option><option value="completed">结束后</option></select><v-btn :disabled="!edgeFrom||!edgeTo" @click="action(async()=>connect())">连接</v-btn></details></aside>
         <aside v-if="mode === 'node' && activeNode" class="inspector node-panel" :class="{'creative-inspector':creativeNode}" aria-label="节点参数">
           <!-- 主操作区：每个类型只放它最常用的动作，首屏就这一块。 -->
           <section class="node-panel-main" :aria-label="mainAreaLabel">
@@ -631,6 +746,7 @@ onBeforeUnmount(()=>{
         <WorkbenchRunPanel v-if="!initialNodeIds || !busy" :key="projectId+':'+value.id" :project-id="projectId" :canvas-id="value.id" :revision="value.revision" :dirty="dirty||busy" :save-before-run="saveBeforeRun" :initial-node-ids="initialNodeIds" :states="definition?.nodeStates" :run-states="definition?.runStates" @edition="(canvasId,runId)=>action(()=>chooseCanvas(canvasId,runId))" @run-selected="runId => emit('runSelected', runId)" @focus-node="nodeId => emit('focusNode', nodeId)"/>
       </section>
     </template>
+    </div>
   </section>
 </template>
 <style scoped>
@@ -646,20 +762,47 @@ onBeforeUnmount(()=>{
 </style>
 
 <style scoped>
-.variable-board{margin:16px 0;padding:12px;border:1px solid var(--wb-border);border-radius:8px;background:rgba(255,255,255,.02)}
-.variable-board header{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.variable-board h3{margin:0;font-size:13px;font-weight:600;letter-spacing:.04em}
-.variable-board .add-variable{background:none;border:1px solid var(--wb-border);border-radius:6px;color:var(--wb-accent);font:inherit;font-size:12px;padding:3px 9px;cursor:pointer}
-.variable-board .variable-hint{margin:8px 0 0;font-size:11px;line-height:1.5;color:var(--wb-muted)}
-.variable-board .variable-hint code{padding:1px 4px;border-radius:3px;background:var(--wb-input);font-size:11px}
-.variable-board .variable-error{margin:8px 0 0;font-size:11px;color:#f0a3a3}
-.variable-board .variable-empty{margin:10px 0 0;font-size:11px;line-height:1.5;color:var(--wb-muted)}
-.variable-rows{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
-.variable-rows li{display:grid;grid-template-columns:minmax(0,1fr) 74px minmax(0,1fr) 24px;align-items:center;gap:6px}
-.variable-rows input,.variable-rows select{width:100%;padding:5px 7px;font-size:12px}
-.variable-rows input[type=checkbox]{width:auto;justify-self:start}
-.variable-rows .drop-variable{background:none;border:0;color:var(--wb-muted);font-size:16px;line-height:1;cursor:pointer;padding:0}
-.variable-rows .drop-variable:hover{color:#f0a3a3}
+.workbench-parameters {
+  --wb-bg: var(--rr-surface);
+  --wb-input: var(--rr-input);
+  --wb-text: var(--rr-text);
+  --wb-muted: var(--rr-muted);
+  --wb-border: var(--rr-border);
+  --wb-accent: var(--rr-accent);
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 392px);
+  min-height: 0;
+  border: 1px solid var(--wb-border);
+  border-radius: var(--rr-radius-m);
+  box-shadow: var(--rr-shadow-card);
+  container-type: inline-size;
+}
+.workbench-parameters:has(.variable-toggle[aria-expanded="false"]) { width: max-content; max-width: 100%; }
+.variable-header { display: flex; align-items: center; justify-content: space-between; padding-inline: 6px; }
+.variable-toggle { display: flex; align-items: center; gap: 6px; flex: 1; min-height: 34px; padding-inline: 6px; font-size: 13px; font-weight: 600; text-align: start; }
+.variable-toggle:hover { color: var(--rr-accent-text); }
+.variable-toggle:focus-visible { outline-offset: -2px; border-radius: var(--rr-radius-s); }
+.variable-count { color: var(--wb-muted); font-size: 11px; font-weight: 400; }
+.variable-content { min-height: 0; padding: 10px; border-top: 1px solid var(--wb-border); overflow: auto; overscroll-behavior: contain; touch-action: pan-y; }
+.variable-content .draft-notice { margin: 0 0 8px; }
+.variable-hint, .variable-empty { color: var(--wb-muted); font-size: 12px; }
+.variable-hint code { padding: 1px 4px; border-radius: var(--rr-radius-s); background: var(--wb-input); }
+.variable-error { margin-top: 6px; color: var(--rr-error-text); font-size: 12px; }
+.variable-empty { margin-top: 8px; }
+.variable-rows { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.variable-rows li { display: grid; grid-template-columns: minmax(0, 1fr) 80px minmax(0, 1.15fr) auto; align-items: center; gap: 6px; }
+.variable-rows input { min-width: 0; padding: 5px 7px; font-size: 12px; }
+.variable-rows input[type=checkbox] { justify-self: start; margin-inline-start: 6px; }
+.variable-type :deep(.v-field) { --v-input-control-height: 30px; --v-field-padding-start: 6px; --v-field-padding-end: 4px; font-size: 12px; }
+.variable-type :deep(.v-field__input) { padding-block: 3px; }
+.drop-variable { color: var(--wb-muted); }
+.drop-variable:hover { color: var(--rr-error-text); }
+@container (max-width: 350px) {
+  .variable-rows li { grid-template-columns: minmax(0, 1fr) 80px auto; }
+  .variable-value { grid-row: 2; grid-column: 1 / 3; }
+  .drop-variable { grid-row: 1; grid-column: 3; }
+}
 .workbench-inline {
   --wb-text: var(--rr-text);
   --wb-muted: var(--rr-muted);
@@ -671,14 +814,14 @@ onBeforeUnmount(()=>{
 </style>
 
 <style scoped>
-.workbench-catalog > .workbench-header { padding:0 0 12px; gap:8px; }.workbench-catalog > .workbench-header > strong { min-width:0; overflow-wrap:anywhere; font-size:16px; }
-.workbench-catalog > .list-tools { flex-wrap:wrap; gap:8px; padding:16px 0 12px; }
-.workbench-catalog > .list-tools > h2 { font-size:20px; font-weight:600; letter-spacing:0; }
-.workbench-catalog > .list-tools > input { width:min(100%, 280px); }
-.workbench-catalog > .list-message,.workbench-catalog > .draft-notice,.workbench-catalog > .import-tools { margin-inline:0; }
-.workbench-catalog > .list-footer { flex-wrap:wrap; padding-inline:0; }
+.workbench-catalog .workbench-header { padding:0 0 12px; gap:8px; }.workbench-catalog .workbench-header > strong { min-width:0; overflow-wrap:anywhere; font-size:16px; }
+.workbench-catalog .workbench-content > .list-tools { flex-wrap:wrap; gap:8px; padding:16px 0 12px; }
+.workbench-catalog .workbench-content > .list-tools > h2 { font-size:20px; font-weight:600; letter-spacing:0; }
+.workbench-catalog .workbench-content > .list-tools > input { width:min(100%, 280px); }
+.workbench-catalog .list-message,.workbench-catalog .draft-notice,.workbench-catalog .import-tools { margin-inline:0; }
+.workbench-catalog .list-footer { flex-wrap:wrap; padding-inline:0; }
 @media(max-width:600px) {
-  .workbench-catalog > .list-tools > input { flex:1 1 100%; max-width:none; }
+  .workbench-catalog .workbench-content > .list-tools > input { flex:1 1 100%; max-width:none; }
 }
 .creative-inspector { gap:8px; }
 .creative-inspector .creative-prompt { font-size:14px; line-height:1.6; }

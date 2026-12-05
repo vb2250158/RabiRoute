@@ -28,6 +28,34 @@ test("separate canvas folders survive reload; CAS is scoped to the edited canvas
   await assert.rejects(store.read(id), error => error.status === 426);
   await assert.rejects(store.save(id, { revision: 0, value: null }), error => error.status === 426);
 });
+test("collaborative canvas saves merge independent edits, notify committed revisions, and preserve the winning value on conflict", async t => {
+  const { store, id, project } = await fixture(t);
+  const notifications = [];
+  store.runtime.onCanvasSaved = data => notifications.push(data);
+  const empty = await store.readCanvas(id, project.defaultCanvasId);
+  const base = await store.saveCanvas(id, empty.id, { ...empty, graph: { ...empty.graph,
+    nodes: [{ id: "a", kind: "command", title: "Original", config: {}, layout: { x: 0, y: 0 } },
+      { id: "b", kind: "human", config: {}, layout: { x: 0, y: 0 } }] } });
+  const update = async transform => {
+    const edited = structuredClone(base);
+    transform(edited);
+    return store.saveCanvas(id, base.id, { base, edited }, undefined, true);
+  };
+  await Promise.all([
+    update(canvas => { canvas.graph.nodes[0].layout.x = 120; }),
+    update(canvas => { canvas.graph.nodes[0].title = "Agent renamed"; canvas.graph.nodes[1].layout.y = 90; }),
+  ]);
+  const saved = await store.readCanvas(id, base.id);
+  assert.equal(saved.revision, 3);
+  assert.equal(saved.graph.nodes[0].title, "Agent renamed");
+  assert.equal(saved.graph.nodes[0].layout.x, 120);
+  assert.equal(saved.graph.nodes[1].layout.y, 90);
+  assert.equal((await update(canvas => { canvas.graph.nodes[0].layout.x = 120; })).revision, 3);
+  await assert.rejects(update(canvas => { canvas.graph.nodes[0].layout.x = 240; }), error =>
+    error.status === 409 && error.message.includes("graph.nodes.a.layout.x"));
+  assert.deepEqual(await store.readCanvas(id, base.id), saved);
+  assert.deepEqual(notifications, [1, 2, 3].map(revision => ({ projectId: id, canvasId: base.id, revision })));
+});
 test("migration is explicit and lossless with a recoverable original", async t => {
   const stateRoot = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-migration-"));
   t.after(() => fs.rm(stateRoot, { recursive: true, force: true }));
@@ -98,6 +126,7 @@ test("paged index handles 5000 canvases without reading graph bodies", async t =
   const first = await restarted.listCanvases(id, { limit: 50 });
   assert.equal(first.canvases.length, 50);
   assert.equal(first.canvases[0].id, project.defaultCanvasId);
+  assert.equal(first.canvases[0].editorPath, `/gui?project=${id}&canvas=${project.defaultCanvasId}#/video`);
   const source = await restarted.readCanvas(id, project.defaultCanvasId);
   await restarted.saveCanvas(id, source.id, { ...source, name: "刚保存" });
   assert.equal((await restarted.listCanvases(id, { limit: 1 })).canvases[0].name, "刚保存");
@@ -133,6 +162,30 @@ test("committed canvas remains visible when the derived summary write fails", as
   await store.saveCanvas(id, canvas.id, { ...saved, name: "已同步" });
   assert.equal((await restarted.listCanvases(id)).canvases[0].name, "已同步");
   assert.deepEqual(await fs.readdir(store.pendingSummaryDirectory(id)), []);
+});
+
+test("each committed canvas revision is announced before summary indexing completes", async t => {
+  const { store, id, project } = await fixture(t);
+  const canvas = await store.readCanvas(id, project.defaultCanvasId);
+  const indexEntered = Promise.withResolvers();
+  const continueIndex = Promise.withResolvers();
+  const indexEntry = store.indexEntry.bind(store);
+  const notifications = [];
+  store.runtime.onCanvasSaved = event => notifications.push(event);
+  store.indexEntry = async (...args) => {
+    indexEntered.resolve();
+    await continueIndex.promise;
+    return indexEntry(...args);
+  };
+  const saved = store.saveCanvas(id, canvas.id, { ...canvas, name: "已提交" });
+  try {
+    await indexEntered.promise;
+    assert.deepEqual(notifications, [{ projectId: id, canvasId: canvas.id, revision: 1 }]);
+    assert.equal((await store.readCanvas(id, canvas.id)).name, "已提交");
+  } finally {
+    continueIndex.resolve();
+    await saved;
+  }
 });
 
 test("revision thumbnail serves only card geometry without loading the canvas body", async t => {

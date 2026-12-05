@@ -189,19 +189,35 @@ export class WorkbenchRuns {
     }
     for (const id of activeIds) {
       try{
-      await this.read(id);const run=this.runs.get(id);
-      if(terminalRuns.has(run.state)){await this.release(run);continue;}
-      if (!terminalRuns.has(run.state)) {
-        // Absence from a new registry is not process-death evidence. Keep the durable resource lock.
-        for (const attempt of Object.values(run.attempts)) if (["running", "cancelling"].includes(attempt.state)) {
-          const node=run.snapshot.graph.nodes.find(node=>node.id===attempt.nodeId);
-          attempt.state = node?.kind==="agent"&&attempt.dispatchStarted?"waiting_agent":"interrupted"; attempt.reason = "original_execution_liveness_unknown"; attempt.uncertain = true;
+        await this.read(id);
+        const run = this.runs.get(id);
+        if (terminalRuns.has(run.state)) {
+          await this.release(run);
+          continue;
         }
-        run.state = "interrupted"; run.reason = "original_owner_reconciliation_required"; await this.persist(run);
-      }
+        // The new registry cannot prove the original execution has stopped.
+        let changed = false;
+        for (const attempt of Object.values(run.attempts)) {
+          if (attempt.state !== "running" && attempt.state !== "cancelling") continue;
+          const node = run.snapshot.graph.nodes.find(node => node.id === attempt.nodeId);
+          attempt.state = node?.kind === "agent" && attempt.dispatchStarted ? "waiting_agent" : "interrupted";
+          attempt.reason = "original_execution_liveness_unknown";
+          attempt.uncertain = true;
+          changed = true;
+        }
+        if (run.cancelRequested) {
+          if (run.state === "cancelling" && !changed) continue;
+          run.state = "cancelling";
+        } else {
+          run.state = "interrupted";
+          run.reason = "original_owner_reconciliation_required";
+        }
+        await this.persist(run);
       }catch{this.recordIssues.push({id,scope:"runs",code:"unreadable_record"});}
     }
-    for(const run of this.runs.values())if(Object.values(run.attempts).some(attempt=>attempt.dispatchStarted&&!attempt.completionConfirmed))this.pump(run);
+    for (const run of this.runs.values()) {
+      if (!run.cancelRequested && Object.values(run.attempts).some(attempt => attempt.dispatchStarted && !attempt.completionConfirmed)) this.pump(run);
+    }
   }
   async read(id) {
     this.projects.id(id);let run=this.runs.get(id);

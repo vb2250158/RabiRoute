@@ -408,6 +408,18 @@ test("Workbench discovery validates original HTTP project, canvas, media, run an
   const contract=f.bundle.operations.find(row=>row.contract.operationId==="manager.video.workbench.canvas-read")!;
   assert.doesNotThrow(()=>validateApiOperationResult(compileApiContract(contract),{status:200,body:saved}));
   assert.throws(()=>validateApiOperationResult(compileApiContract(contract),{status:200,body:{...saved,revision:"wrong"}}));
+  const patch = async (edited: unknown, status = 200) => {
+    const response = await f.request(prefix, "PATCH", { base: saved, edited }, { "content-type": "application/json" });
+    assert.equal(response.status, status, await response.clone().text());
+    return response.json();
+  };
+  const renamed = await patch({ ...saved, name: "Agent title" });
+  const concurrent = await patch({ ...saved, graph: { ...saved.graph, nodes: [{ ...saved.graph.nodes[0], layout: { x: 90, y: 40 } }] } });
+  assert.equal(concurrent.revision, renamed.revision + 1);
+  assert.equal(concurrent.name, "Agent title");
+  assert.equal(concurrent.graph.nodes[0].layout.x, 90);
+  assert.match((await patch({ ...saved, name: "Conflicting title" }, 409)).message, /name/);
+  assert.deepEqual(await read(prefix), concurrent);
 });
 
 test("project native coercion, ignored root fields and opaque canvas data survive the same registered JSON parser", async t => {

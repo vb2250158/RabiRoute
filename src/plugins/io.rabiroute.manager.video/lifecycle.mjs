@@ -63,7 +63,8 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
         assets = new VideoAssets(runtime); service.assets = assets;
         computeAssets = new VideoAssets({ ...runtime, stateRoot: path.join(runtime.stateRoot, "compute"), inspectAsset: (id, kind, access) => runtime.inspectAsset(id, kind, access, true) });
         service.computeAssets = computeAssets; service.remote = remote();
-        const projects = new VideoProjects({...runtime,workbenchProjectsRoot:await runtime.workbenchProjectRoot?.()});
+        const projects = new VideoProjects({ ...runtime, workbenchProjectsRoot: await runtime.workbenchProjectRoot?.(),
+          onCanvasSaved: data => publish("workbench.canvas-saved", data) });
         runs = new WorkbenchRuns(runtime, projects, service, publish, modelServices);
         service.cli = runs.cli;
         stage = "model snapshot";

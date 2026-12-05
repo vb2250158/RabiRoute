@@ -10,7 +10,8 @@ const cursor = { type: ["string", "null"] };
 const graph = object({ nodes: array(object({ id: string, kind: { enum: Object.keys(definition.capabilities) }, title: string, config: object({}), inputs: array(opaque), requirements: array(opaque), layout: object({}) })), edges: array(object({ id: string, from: string, to: string, condition: { enum: definition.edgeConditions } })), groups: array(opaque) });
 const project = object({ version: { const: 2 }, id: string, title: string, revision: integer, updatedAt: string, defaultCanvasId: string, migration: object({ phase: { enum: ["prepared", "committed"] }, sourceRevision: integer, sourceHash: string, machineId: string }) });
 const canvas = object({ version: { const: 2 }, id: string, name: string, revision: integer, updatedAt: string, workspaceBindingKey: string, variables: array(object({ name: string, type: { enum: definition.variableTypes }, value: opaque })), graph, externalDependencies: array(opaque), mediaEditor: object({ path: string, version: integer }), importReport: object({ gaps: array(opaque) }) });
-const summary = object({ id: string, name: string, revision: integer, updatedAt: string, nodeCount: integer });
+const summary = object({ id: string, name: string, revision: integer, updatedAt: string, nodeCount: integer,
+  editorPath: { type: "string", description: "Direct canvas editor path. Resolve against the same Manager origin used for this request." } });
 const attempt = object({ id: string, nodeId: string, title: string, state: { enum: Object.keys(definition.nodeStates) }, artifacts: array(opaque), receipt: opaque, error: string, approval: opaque, confirmation: opaque });
 const run = object({ id: string, projectId: string, canvasId: string, projectRevision: integer, canvasRevision: integer, machineId: string, generation: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string, snapshot: canvas, attempts: { type: "object", additionalProperties: attempt }, sequence: integer, concurrency: integer, resumedFromRunId: string });
 const issues = array(object({ id: string, scope: string, code: string }));
@@ -34,6 +35,7 @@ export const workbenchResponses = Object.freeze({
   "workbench.canvas-thumbnail": object({ revision: integer, thumbnail: { anyOf: [{ type: "null" }, object({ viewBox: string, nodes: array(opaque), wires: array(string) })] } }),
   "workbench.canvas-export": { description: "Current Workbench canvas or the losslessly reconstructed original linear definition.", anyOf: [canvas, object({ nodes: array(opaque) })] },
   "workbench.canvas-save": canvas,
+  "workbench.canvas-edit": canvas,
   "workbench.media-read": object({ revision: integer, title: string, value: { anyOf: [{ type: "null" }, object({ version: integer, items: array(opaque), drafts: array(opaque) })] } }),
   "workbench.media-save": revision,
   "workbench.index-rebuild": object({ count: integer }),

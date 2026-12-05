@@ -190,7 +190,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     const pan = canPan.value || event.button === 1;
     const kind = pan ? "pan" : id ? "card" : "selection";
     event.preventDefault();
-    viewport.value?.focus?.({ preventScroll: true });
+    if (event.button === 0) viewport.value?.focus?.({ preventScroll: true });
     gesture = {
       pointer: event.pointerId,
       start: { x: event.clientX, y: event.clientY },
@@ -199,6 +199,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
       kind, id, select, started: false, pressedAt: event.timeStamp,
       selectionMode: event.metaKey || event.ctrlKey ? "toggle" : event.shiftKey ? "add" : "replace",
     };
+    if (event.button === 1) viewport.value?.setPointerCapture(event.pointerId);
   }
   function beginResize(event: PointerEvent, id: string) {
     if (event.isPrimary === false || gesture || event.button !== 0) return;
@@ -226,7 +227,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
   function backgroundDown(event: PointerEvent) {
     const target = event.target as HTMLElement;
     if (target.closest(".canvas-minimap,.canvas-tools,.workspace-tools,.output-library,.canvas-menu,.v-overlay")) return;
-    if (target.closest(".canvas-object") && event.button !== 1) return;
+    if (target.closest(".canvas-object")) return;
     begin(event);
   }
   function move(event: PointerEvent) {
@@ -236,7 +237,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     if (!current.started) {
       if (Math.hypot(dx, dy) < current.threshold) return;
       current.started = true;
-      viewport.value?.setPointerCapture(event.pointerId);
+      if (!viewport.value?.hasPointerCapture(event.pointerId)) viewport.value?.setPointerCapture(event.pointerId);
       selectionBeforeDrag = selectedIds.value.slice();
       if (current.kind === "card") {
         const id = current.id!;
@@ -412,5 +413,12 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
   onBeforeUnmount(() => observer?.disconnect());
   function world(point: Point) { return { x: (point.x - offset.value.x) / scale.value, y: (point.y - offset.value.y) / scale.value }; }
   function moving(pointerId: number) { return gesture?.pointer === pointerId && gesture.started; }
-  return { selectedIds, marquee, minimap, locateMinimap, viewport, viewportSize: readonly(viewportSize), scale, offset, handMode, spacePan, canPan, dragging, changingLayout, positions, transform, grid, visibleBounds, visibleCardIds, add, position, cardSize, cardRect, portOffsets, zoom, center, fit, begin, beginResize, resizeWithKeyboard, backgroundDown, move, moving, end, cancel, leave, clearDragClick, preventDragClick, wheel, nudge, world, canUndo, canRedo, restoreLayout, clearHistory, applyLayout };
+  function layoutGestureIds(pointerId?: number) {
+    if (!gesture || (pointerId !== undefined && gesture.pointer !== pointerId)) return [];
+    if (gesture.kind === "resize") return [gesture.id!];
+    if (gesture.kind !== "card") return [];
+    if (gesture.started) return Object.keys(origins);
+    return selectedIds.value.includes(gesture.id!) ? [...selectedIds.value] : [gesture.id!];
+  }
+  return { selectedIds, marquee, minimap, locateMinimap, viewport, viewportSize: readonly(viewportSize), scale, offset, handMode, spacePan, canPan, dragging, changingLayout, positions, transform, grid, visibleBounds, visibleCardIds, add, position, cardSize, cardRect, portOffsets, zoom, center, fit, begin, beginResize, resizeWithKeyboard, backgroundDown, move, moving, layoutGestureIds, end, cancel, leave, clearDragClick, preventDragClick, wheel, nudge, world, canUndo, canRedo, restoreLayout, clearHistory, applyLayout };
 }

@@ -61,17 +61,24 @@ function canvasRecord() {
 function edit(f: ReturnType<typeof fixture>, argv = "edited") {
   f.model.editor.value = JSON.stringify({ config: { argv: [argv] }, inputs: [], requirements: [] });
 }
+async function openCanvas(f: ReturnType<typeof fixture>) {
+  f.respond(() => canvasRecord());
+  await f.model.open("canvas");
+  f.requests.length = 0;
+}
 
 test("parameter input marks dirty and saving includes unapplied parameters, variables and positions", async t => {
   const f = fixture(t), m = f.model;
-  m.value.value = canvasRecord(); m.select(m.value.value.graph.nodes[0]); edit(f);
+  await openCanvas(f); m.select(m.value.value.graph.nodes[0]); edit(f);
   assert.match(f.descriptor.template!.content, /v-model="editor"[^>]*@input="dirty=true"/);
   m.dirty.value = true;
   m.variables.value = '[{"name":"topic","type":"string","value":"new"}]';
   f.canvas.positions.value = { first: { x: 44, y: 55 } };
-  f.respond((_url, _method, body) => ({ ...body, revision: 4 }));
+  f.respond((_url, _method, body) => ({ ...body.edited, revision: 4 }));
   await m.action(m.save);
-  const sent = f.requests[0].body;
+  assert.equal(f.requests[0].method, "PATCH");
+  assert.deepEqual(f.requests[0].body.base, canvasRecord());
+  const sent = f.requests[0].body.edited;
   assert.deepEqual(sent.graph.nodes[0].config.argv, ["edited"]);
   assert.equal(sent.variables[0].value, "new");
   assert.deepEqual(sent.graph.nodes[0].layout, { x: 44, y: 55 });
@@ -112,7 +119,7 @@ test("export includes current parameters, variables and dragged layout and repor
 
 test("invalid drafts and failed saves preserve local work and block canvas switching", async t => {
   const f = fixture(t), m = f.model;
-  m.value.value = canvasRecord(); m.select(m.value.value.graph.nodes[0]); edit(f); m.dirty.value = true;
+  await openCanvas(f); m.select(m.value.value.graph.nodes[0]); edit(f); m.dirty.value = true;
   m.editor.value = "{broken"; await m.action(m.save);
   assert.equal(f.requests.length, 0); assert.equal(m.editor.value, "{broken"); assert.equal(m.dirty.value, true);
   edit(f); f.respond(() => { throw new Error("save failed"); });
@@ -125,7 +132,7 @@ test("invalid drafts and failed saves preserve local work and block canvas switc
 
 test("save completion preserves newer edits and Run waits for the complete saved draft", async t => {
   const f = fixture(t), m = f.model;
-  m.value.value = canvasRecord(); m.select(m.value.value.graph.nodes[0]); edit(f); m.dirty.value = true;
+  await openCanvas(f); m.select(m.value.value.graph.nodes[0]); edit(f); m.dirty.value = true;
   let release!: (value: unknown) => void;
   f.respond(() => new Promise(resolve => { release = resolve; }));
   const saving = m.action(m.save);
@@ -133,7 +140,7 @@ test("save completion preserves newer edits and Run waits for the complete saved
   assert.equal(m.busy.value, true);
   assert.match(f.descriptor.template!.content, /:dirty="dirty\|\|busy"/);
   edit(f, "newer"); m.value.value.name = "Newer name";
-  release({ ...f.requests[0].body, revision: 4 }); await saving;
+  release({ ...f.requests[0].body.edited, revision: 4 }); await saving;
   assert.equal(m.dirty.value, true); assert.equal(m.editor.value.includes("newer"), true);
   assert.equal(m.value.value.name, "Newer name"); assert.equal(m.value.value.revision, 4);
   let finishSave!: (revision: number) => void;
@@ -216,15 +223,15 @@ test("a newly accepted run clears old log state when the previous log read fails
 });
 
 test("409 saves retain the exact draft and failed reloads do not clear dirty state",async t=>{
-  const f=fixture(t),m=f.model;m.value.value=canvasRecord();m.select(m.value.value.graph.nodes[0]);edit(f,"unsaved");m.dirty.value=true;
+  const f=fixture(t),m=f.model;await openCanvas(f);m.select(m.value.value.graph.nodes[0]);edit(f,"unsaved");m.dirty.value=true;
   f.respond(()=>new Response(JSON.stringify({message:"服务器已更新"}),{status:409}));await m.action(m.save);
   assert.equal(m.conflict.value,true);assert.equal(m.value.value.revision,3);assert.equal(m.dirty.value,true);assert.ok(f.storage.get("workbench-draft:project:canvas")?.includes("unsaved"));
   f.respond(()=>{throw new Error("offline");});await m.action(m.reloadServer);assert.equal(m.dirty.value,true);assert.ok(m.editor.value.includes("unsaved"));
   f.respond(()=>({...canvasRecord(),revision:10}));await m.action(m.reloadServer);assert.equal(m.value.value.revision,10);assert.equal(m.dirty.value,false);assert.equal(f.storage.has("workbench-draft:project:canvas"),false);
 });
 test("concurrent save calls send one write and retain newer edits",async t=>{
-  const f=fixture(t),m=f.model;m.value.value=canvasRecord();let release!:(result:any)=>void;f.respond(()=>new Promise(resolve=>{release=resolve;}));
-  const first=m.save(),second=m.save();assert.equal(f.requests.length,1);m.value.value.name="Newer";m.dirty.value=true;release({...f.requests[0].body,revision:4});await Promise.all([first,second]);assert.equal(m.value.value.name,"Newer");assert.equal(m.value.value.revision,4);assert.equal(m.dirty.value,true);
+  const f=fixture(t),m=f.model;await openCanvas(f);let release!:(result:any)=>void;f.respond(()=>new Promise(resolve=>{release=resolve;}));
+  const first=m.save(),second=m.save();assert.equal(f.requests.length,1);m.value.value.name="Newer";m.dirty.value=true;release({...f.requests[0].body.edited,revision:4});await Promise.all([first,second]);assert.equal(m.value.value.name,"Newer");assert.equal(m.value.value.revision,4);assert.equal(m.dirty.value,true);
 });
 test("late A to B to A canvas responses cannot replace the last selected definition",async t=>{
   const f=fixture(t),m=f.model,releases:((value:any)=>void)[]=[];f.respond(()=>new Promise(resolve=>releases.push(resolve)));
@@ -240,9 +247,9 @@ test("out of order searches and duplicated next-page requests cannot mix query g
   const next=m.list(true),duplicate=m.list(true);assert.equal(f.requests.length,4);releases[3]({canvases:[{id:"next-A"}],nextCursor:null});await Promise.all([next,duplicate]);assert.deepEqual(Array.from(m.rows.value,(row:any)=>row.id),["latest-A","next-A"]);
 });
 test("changing projects preserves its draft and ignores a late save from the old project",async t=>{
-  const f=fixture(t),m=f.model;m.value.value=canvasRecord();m.select(m.value.value.graph.nodes[0]);edit(f,"old project edit");m.dirty.value=true;let release!:(value:any)=>void;
-  f.respond((url,method,body)=>{if(method==="PUT")return new Promise(resolve=>{release=resolve;});if(url.pathname.endsWith("/definition"))return {capabilities:{},nodeStates:{}};if(url.pathname.endsWith("/other"))return {title:"Other",revision:0,defaultCanvasId:"other-canvas"};return {...canvasRecord(),id:"other-canvas",name:"Other canvas",revision:7};});
-  const saving=m.save();f.props.projectId="other";await f.flush();await new Promise(resolve=>setImmediate(resolve));release({...f.requests[0].body,revision:4});await saving;assert.equal(m.value.value.id,"other-canvas");assert.equal(m.value.value.revision,7);assert.ok(f.storage.get("workbench-draft:project:canvas")?.includes("old project edit"));
+  const f=fixture(t),m=f.model;await openCanvas(f);m.select(m.value.value.graph.nodes[0]);edit(f,"old project edit");m.dirty.value=true;let release!:(value:any)=>void;
+  f.respond((url,method)=>{if(method==="PATCH")return new Promise(resolve=>{release=resolve;});if(url.pathname.endsWith("/definition"))return {capabilities:{},nodeStates:{}};if(url.pathname.endsWith("/other"))return {title:"Other",revision:0,defaultCanvasId:"other-canvas"};return {...canvasRecord(),id:"other-canvas",name:"Other canvas",revision:7};});
+  const saving=m.save();f.props.projectId="other";await f.flush();await new Promise(resolve=>setImmediate(resolve));release({...f.requests[0].body.edited,revision:4});await saving;assert.equal(m.value.value.id,"other-canvas");assert.equal(m.value.value.revision,7);assert.ok(f.storage.get("workbench-draft:project:canvas")?.includes("old project edit"));
 });
 test("recovering a raw draft restores its selected node and unapplied editor contents",async t=>{
   const f=fixture(t),m=f.model;m.value.value=canvasRecord();m.select(m.value.value.graph.nodes[0]);edit(f,"recovered");m.recovery.value=m.draftSnapshot();m.value.value=canvasRecord();m.editor.value="";m.selected.value="";m.restoreDraft();assert.equal(m.selected.value,"first");assert.equal(m.dirty.value,true);assert.equal(m.draftPayload().graph.nodes[0].config.argv[0],"recovered");
@@ -253,15 +260,20 @@ test("legacy array drafts stay restorable after the record format changes",async
   m.value.value=canvasRecord();m.editor.value="";m.selected.value="";
   m.recovery.value=legacy;m.restoreDraft();assert.equal(m.selected.value,"first");assert.equal(m.draftPayload().graph.nodes[0].config.argv[0],"legacy");
 });
-test("restoring a draft keeps the current server revision so the first save is not a conflict",async t=>{
-  const f=fixture(t),m=f.model;m.value.value=canvasRecord();m.select(m.value.value.graph.nodes[0]);edit(f,"draft edit");m.dirty.value=true;
-  const raw=m.draftSnapshot(true);m.value.value={...canvasRecord(),revision:9};m.editor.value="";
-  m.recovery.value=raw;m.restoreDraft();assert.equal(m.value.value.revision,9);assert.equal(m.draftPayload().graph.nodes[0].config.argv[0],"draft edit");
+test("restoring a collaborative draft keeps its original comparison revision",async t=>{
+  const f=fixture(t),m=f.model;await openCanvas(f);m.select(m.value.value.graph.nodes[0]);edit(f,"draft edit");m.dirty.value=true;
+  const raw=m.draftSnapshot(true);m.dirty.value=false;
+  f.respond((_url,method,body)=>method==="PATCH"?{...body.edited,revision:10}:{...canvasRecord(),revision:9});
+  await m.open("canvas");m.recovery.value=raw;m.restoreDraft();
+  await m.save();
+  const patch=f.requests.find(row=>row.method==="PATCH");
+  assert.equal(patch?.body.base.revision,3);assert.equal(patch?.body.edited.graph.nodes[0].config.argv[0],"draft edit");
+  assert.equal(m.value.value.revision,10);
 });
 test("a node panel silently resumes its own draft instead of showing a canvas warning",async t=>{
   const f=fixture(t,"WorkbenchPanel",{projectId:"project",mode:"node",canvasId:"canvas",nodeId:"first"}),m=f.model;
-  m.value.value=canvasRecord();m.select(m.value.value.graph.nodes[0]);edit(f,"pickup");m.dirty.value=true;
-  const raw=m.draftSnapshot(true);m.value.value=canvasRecord();m.editor.value="";m.selected.value="";
+  await openCanvas(f);m.select(m.value.value.graph.nodes[0]);edit(f,"pickup");m.dirty.value=true;
+  const raw=m.draftSnapshot(true);m.dirty.value=false;await openCanvas(f);
   m.recovery.value=raw;m.settleNodeDraft();
   assert.equal(m.recovery.value,undefined);assert.ok(m.editor.value.includes("pickup"));assert.equal(m.dirty.value,true);
 });
@@ -271,14 +283,15 @@ test("a text model displays immediately and saves when clicking away closes its 
     ...initial,
     graph: { ...initial.graph, nodes: [{ ...initial.graph.nodes[0]!, kind: "agent", config: { textOutput: true } }] },
   };
-  let complete!: () => void;
-  const committed = new Promise<void>(resolve => { complete = resolve; });
+  const committed = Promise.withResolvers<void>();
   const f = fixture(t, "WorkbenchPanel", {
     projectId: "project", mode: "node", canvasId: "canvas", nodeId: "first",
-    commit: async (payload: typeof saved) => { saved = structuredClone(payload); complete(); return saved; },
+    notifyNodeSaveFailure: (message: string) => committed.reject(new Error(message)),
+    commit: async (payload: typeof saved) => { saved = JSON.parse(JSON.stringify(payload)); committed.resolve(); return saved; },
   });
   const m = f.model;
-  m.value.value = saved;
+  f.respond(() => saved);
+  await m.open("canvas");
   m.select(m.value.value.graph.nodes[0]);
   const picker = fixture(t, "WorkbenchTextModelPicker");
   picker.model.api.value = [{ key: "model-service:example", provider: "example", label: "Example", detail: "Model A",
@@ -293,7 +306,7 @@ test("a text model displays immediately and saves when clicking away closes its 
   assert.equal(picker.model.triggerLabel.value, "API provider → Model A");
   assert.doesNotMatch(f.descriptor.template!.content, /保存修改/);
   f.dispose();
-  await committed;
+  await committed.promise;
   assert.equal(saved.graph.nodes[0]?.config.apiModelId, "example");
   const reopened = fixture(t, "WorkbenchPanel", { projectId: "project", mode: "node", canvasId: "canvas", nodeId: "first" });
   reopened.respond(() => saved);
@@ -315,7 +328,7 @@ test("node autosave preserves and writes edits made during a slow save", async t
     },
   });
   const m = f.model;
-  m.value.value = canvasRecord();
+  await openCanvas(f);
   m.select(m.value.value.graph.nodes[0]);
   m.updateConfig({ argv: ["first edit"] });
   const saving = m.autoSaveEdits();
@@ -386,7 +399,7 @@ test("canvas list distinguishes waiting, failure and a successful empty response
 
 test("return to projects preserves a draft when saving fails", async t => {
   const f = fixture(t), m = f.model;
-  m.value.value = canvasRecord();
+  await openCanvas(f);
   m.value.value.name = "Edited";
   m.dirty.value = true;
   f.respond(() => new Response(JSON.stringify({ message: "offline" }), { status: 503 }));
@@ -394,7 +407,7 @@ test("return to projects preserves a draft when saving fails", async t => {
   assert.equal(f.emitted.length, 0);
   assert.equal(m.value.value.name, "Edited");
   assert.equal(m.dirty.value, true);
-  f.respond((_url, _method, body) => ({ ...body, revision: 4 }));
+  f.respond((_url, _method, body) => ({ ...body.edited, revision: 4 }));
   await m.action(m.backToProjects);
   assert.equal(m.dirty.value, false);
   assert.deepEqual(f.emitted.map(event => event.name), ["back"]);

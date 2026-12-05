@@ -8,6 +8,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (io.rabiroute.manager.video) 0.2.101 publishes an update after each Agent canvas write commits. Other nodes and connections refresh while a node is being dragged. Conflicting layout edits keep the local position and show a conflict.
+
+- Workbench (io.rabiroute.manager.video) 0.2.100 returns editor links in the canvas list API. After plugin updates, runs whose cancellation is still unconfirmed stay in Cancelling and retain their resource locks.
+
+- Workbench (io.rabiroute.manager.video) 0.2.99 moves canvas parameters into a collapsible panel in the upper-left corner. Edit text, number, toggle, and date parameters directly, with automatic saving.
+
+- Workbench (io.rabiroute.manager.video) 0.2.98 lets users and Agents edit the same canvas. Open canvases refresh after saves, independent workflow changes merge, and conflicting local drafts are kept. Clicking outside Run and History dismisses the dialog while tasks continue. Middle-button panning also works over groups, ports, and the minimap.
+
 - Workbench (io.rabiroute.manager.video) 0.2.97 reads the latest canvas revision and retries safe saves when workflow edits and media drafts contend. Competing media edits keep their save status near the toolbar and leave the canvas usable.
 
 - Workbench (io.rabiroute.manager.video) 0.2.95 shows WorkBuddy API, Codex API, and Grok API in the text model picker. Voice Assistant (io.rabiroute.manager.voice-assistant) 1.1.67 saves the API model catalog locally so the picker can display cached results. Codex API lists authorizations that can call the model endpoint.

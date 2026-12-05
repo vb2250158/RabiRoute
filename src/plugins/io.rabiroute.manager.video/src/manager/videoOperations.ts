@@ -59,7 +59,7 @@ export type VideoOperationsContext = {
   assets: VideoNativeAssets; computeAssets: VideoNativeAssets;
   projects: { recordIssues?: readonly unknown[]; definition?: unknown; list(access: VideoRequestAccess, timing?: ReadTiming): Promise<unknown[]>; create(body: unknown, access: VideoRequestAccess): Promise<unknown>; read(id: string, access: VideoRequestAccess): Promise<unknown>; save(id: string, body: unknown, access: VideoRequestAccess): Promise<{ revision: number }>;
     readProject(id: string, access: VideoRequestAccess): Promise<unknown>; createProjectV2(body: unknown, access: VideoRequestAccess): Promise<unknown>; saveProject(id: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
-    readCanvas(project: string, canvas: string, access: VideoRequestAccess): Promise<unknown>; saveCanvas(project: string, canvas: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
+    readCanvas(project: string, canvas: string, access: VideoRequestAccess): Promise<unknown>; saveCanvas(project: string, canvas: string, body: unknown, access: VideoRequestAccess, collaborative?: boolean): Promise<unknown>;
     readCanvasThumbnail(project: string, canvas: string, revision: string, access: VideoRequestAccess): Promise<unknown>;
     listCanvases(project: string, query: unknown, access: VideoRequestAccess, timing?: ReadTiming): Promise<unknown>; createCanvas(project: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
     copyCanvas(project: string, body: unknown, access: VideoRequestAccess): Promise<unknown>; migrateProject(project: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
@@ -109,6 +109,7 @@ const videoPurposes: Record<string, string> = {
   "workbench.canvas-thumbnail": "读取画布缩略图",
   "workbench.canvas-export": "导出项目画布",
   "workbench.canvas-save": "保存项目画布",
+  "workbench.canvas-edit": "协同编辑项目画布，合并独立修改",
   "workbench.media-read": "读取画布媒体编辑信息",
   "workbench.media-save": "保存画布媒体编辑信息",
   "workbench.index-rebuild": "重建项目画布索引",
@@ -163,6 +164,9 @@ function videoDiscovery(name: string): ApiOperationDefinition["discovery"] {
     ...(name === "workbench.cli-text" ? { inputSources: [
       { field: "body.provider", operationId: "manager.video.workbench.cli-list", resultPath: "/providers", valuePath: "/id" },
     ], relatedOperations: ["manager.video.workbench.cli-list"] }
+      : name === "workbench.canvas-edit" ? { inputSources: [
+        { field: "body.base", operationId: "manager.video.workbench.canvas-read", resultPath: "" },
+      ], relatedOperations: ["manager.video.workbench.canvas-read", "manager.video.workbench.canvases-list"] }
       : name === "jobs.submit" || name === "compute.job-submit" ? { inputSources: [{ field: "body.model", operationId: "manager.video.models.read", resultPath: "/models", valuePath: "/id" }], relatedOperations: ["manager.video.models.read", "manager.video.assets.upload", "manager.video.jobs.list"] }
       : name === "job.read" || name === "job.cancel" || name === "job-image" || name === "job-video" ? { inputSources: [{ field: "path.mediaId", operationId: "manager.video.jobs.list", resultPath: "/jobs", valuePath: "/id" }] }
       : name.startsWith("workbench.") && name !== "workbench.definition" ? { relatedOperations: ["manager.video.workbench.definition", "manager.video.projects.list"] }
@@ -177,7 +181,9 @@ export function createVideoOperations(context: VideoOperationsContext) {
     operationId: "manager.video." + name, ...(method === "*" ? {} : { aliases: [`video:${method}:${root}${suffix}`] }), contractVersion: "1.0.0", method, pathTemplate: root + suffix,
     exposure: "public", transport: "http", description: name === "workbench.cli-text"
       ? "Generate text using the selected installed CLI model in an isolated directory."
-      : "Use the original video " + name + " owner.",
+      : name === "workbench.canvas-edit"
+        ? "Read the canvas first. Submit the original base and your edited copy. Independent changes merge; overlapping changes return 409 without writing."
+        : "Use the original video " + name + " owner.",
     request: { path: options.rawRemainder ? { type: "object", required: [options.rawRemainder], properties: { [options.rawRemainder]: { type: "string" } }, additionalProperties: false } : suffix.includes(":projectId") ? { type:"object", required: ["projectId", ...(suffix.includes(":canvasId") ? ["canvasId"] : []), ...(suffix.includes(":mediaId") ? ["mediaId"] : [])], properties: {projectId:{type:"string",pattern:"^[a-f0-9-]{36}$"}, ...(suffix.includes(":canvasId") ? {canvasId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {}), ...(suffix.includes(":mediaId") ? {mediaId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {})}, additionalProperties:false } : suffix.includes(":modelId") ? idSchema("modelId", "^[a-z0-9-]+$") : suffix.includes(":mediaId") ? idSchema("mediaId") : empty,
       ...(options.rawRemainder ? { pathRemainder: options.rawRemainder } : {}),
       query: { ...ignored, properties: { computeDeviceId: { type: "string", description: "Original selected peer; first query value is used, maximum 200 characters. Projects and saved outputs remain local." }, ...(name.endsWith("upload") ? { kind: { description: "Native image/video/audio selection; omitted value defaults to image. Original MIME, limits and inspection remain native." } } : {}), ...(options.assetMetadata ? { metadata: { description: "Only the first query value exactly equal to 1 selects JSON metadata; every other value keeps original media." } } : {}) } }, headers: { ...ignored, ...(name === "jobs.submit" || name === "compute.job-submit" ? { properties: { "idempotency-key": { description: "Required original 8–128 ASCII [A-Za-z0-9._:-] key. Native 400 for invalid key, 409 for same key with different normalized intent; workspace and compute scopes stay separate." } } } : {}) },
@@ -244,6 +250,13 @@ export function createVideoOperations(context: VideoOperationsContext) {
     projects.readCanvasThumbnail(input.path.projectId, input.path.canvasId, input.url.searchParams.get("revision") ?? "", saved.access), { noStore: true });
   add("workbench.canvas-export", "GET", "/v2/projects/:projectId/canvases/:canvasId/export", (input,saved) => projects.exportCanvas(input.path.projectId,input.path.canvasId,input.url.searchParams.get("format"),saved.access), {noStore:true});
   add("workbench.canvas-save", "PUT", "/v2/projects/:projectId/canvases/:canvasId", (input,saved) => projects.saveCanvas(input.path.projectId,input.path.canvasId,input.body,saved.access), workbenchBody);
+  add("workbench.canvas-edit", "PATCH", "/v2/projects/:projectId/canvases/:canvasId", (input,saved) =>
+    projects.saveCanvas(input.path.projectId,input.path.canvasId,input.body,saved.access,true), {
+    noStore: true, body: { kind: "json", maxBytes: 64 * 1024 ** 2, schema: {
+      type: "object", required: ["base", "edited"], additionalProperties: false,
+      properties: { base: { type: "object", description: "Unmodified canvas-read result." }, edited: { type: "object", description: "Copy of base with only intended edits; preserve id and revision." } },
+    } },
+  });
   add("workbench.media-read", "GET", "/v2/projects/:projectId/canvases/:canvasId/editor", (input,saved) => projects.readMediaEditor(input.path.projectId,input.path.canvasId,saved.access), {noStore:true});
   add("workbench.media-save", "PUT", "/v2/projects/:projectId/canvases/:canvasId/editor", (input,saved) => projects.saveMediaEditor(input.path.projectId,input.path.canvasId,input.body,saved.access), workbenchBody);
   add("workbench.index-rebuild", "POST", "/v2/projects/:projectId/index/rebuild", (input,saved) => projects.rebuildCanvasIndex(input.path.projectId,saved.access), {noStore:true});

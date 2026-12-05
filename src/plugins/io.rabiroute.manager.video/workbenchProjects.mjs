@@ -8,6 +8,7 @@ import { importWorkbench,exportLinear } from "./workbenchImport.mjs";
 import {projectRules} from "./contracts.mjs";
 import { WorkbenchCanvasIndex } from "./workbenchCanvasIndex.mjs";
 import { canvasGraphThumbnail } from "./workbenchThumbnail.mjs";
+import { mergeCanvasEdits, sameCanvasValue } from "./workbenchCanvasMerge.mjs";
 
 const uuid = /^[a-f0-9-]{36}$/;
 const digest = value => createHash("sha256").update(value).digest("hex");
@@ -194,6 +195,7 @@ export class WorkbenchProjects {
     const marker = path.join(this.pendingSummaryDirectory(projectId), `${canvas.id}.json`);
     await this.atomic(marker, { revision: canvas.revision }, access);
     await publish();
+    this.runtime.onCanvasSaved?.({ projectId, canvasId: canvas.id, revision: canvas.revision });
     try {
       await this.locked(`index:${projectId}`, access, () => this.indexEntry(projectId, canvas, access));
       await checkedFs(access).unlink(marker);
@@ -291,7 +293,11 @@ export class WorkbenchProjects {
       const items = rows.slice(0, limit), last = items.at(-1);
       const nextCursor = rows.length > limit ? Buffer.from(JSON.stringify({ projectId, search, id: last.id, updatedAt: last.updatedAt, version })).toString("base64url") : null;
       timing("query", performance.now() - queryStarted);
-      return { canvases: items, nextCursor };
+      const canvases = items.map(row => ({
+        ...row,
+        editorPath: `/gui?${new URLSearchParams({ project: projectId, canvas: row.id })}#/video`,
+      }));
+      return { canvases, nextCursor };
     } finally { db.close(); }
   }
   async saveProject(id, body, access) {
@@ -304,10 +310,24 @@ export class WorkbenchProjects {
       await this.atomic(path.join(this.projectDirectory(id), "project.json"), record, access); return record;
     });
   }
-  async saveCanvas(projectId, canvasId, body, access) {
+  async saveCanvas(projectId, canvasId, body, access, collaborative = false) {
     return this.locked(`canvas:${this.id(projectId)}:${this.id(canvasId)}`, access, async () => {
       const previous = await this.readCanvas(projectId, canvasId, access);
-      if (body?.revision !== previous.revision) throw new VideoError("此画布已更新，请保留编辑并重读。", 409);
+      if (collaborative) {
+        const { base, edited } = body ?? {};
+        if (base?.id !== canvasId || edited?.id !== canvasId || !Number.isSafeInteger(base.revision) ||
+          base.revision < 0 || base.revision > previous.revision || edited.revision !== base.revision) {
+          throw new VideoError("请使用同一画布的原始版本和编辑版本。", 400);
+        }
+        try {
+          validateCanvas(base, this.definition);
+          validateCanvas(edited, this.definition);
+          body = mergeCanvasEdits(base, edited, previous);
+        } catch (error) { throw new VideoError(error.message, error.status ?? 400); }
+        if (sameCanvasValue(body, previous)) return { ...previous, externalDependencies: externalDependencies(previous) };
+      } else if (body?.revision !== previous.revision) {
+        throw new VideoError("此画布已更新，请保留编辑并重读。", 409);
+      }
       const record = { ...body, id: canvasId, version: 2, revision: previous.revision + 1, updatedAt: now() };
       record.preview = previous.preview;
       delete record.externalDependencies;

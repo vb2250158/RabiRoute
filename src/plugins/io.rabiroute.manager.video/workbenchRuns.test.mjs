@@ -483,6 +483,11 @@ test("recovery retains the original command lock until the host proves its exact
     queryWorkbenchProcess: () => ({ state: "unknown" }) };
   const recovered = new WorkbenchRuns(current, f.projects, { jobs: new Map() }, () => {});
   await recovered.initialize();
+  assert.equal((await recovered.read(run.id)).state, "cancelling");
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), stored);
+  await assert.rejects(recovered.start(f.project.id, f.canvas.id, {
+    id: randomUUID(), revision: run.canvasRevision,
+  }), error => error.status === 409);
   assert.equal((await recovered.refresh(run.id)).state, "cancelling");
   const query = { generation: run.generation, machineId: run.machineId, attemptId: attempt.id, leaseId, startedAt: attempt.startedAt };
   const evidence = { kind: "host_generation_job_empty", ...query, hostOperationId: "old-host-operation", stoppedAt: new Date().toISOString() };

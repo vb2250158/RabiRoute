@@ -12,6 +12,10 @@ Press briefly and release on the same node to open its parameters, centered belo
 
 Open a project from My Projects and choose a canvas. The editor fills the browser viewport. Select Exit Canvas in the upper-left corner to save your edits and return to the project's canvas list.
 
+Agents can call `manager.video.workbench.canvases-list` to get each canvas's `editorPath`. Resolve it against the Manager origin used for the query to open that canvas directly. The path has the form `/gui?project=<projectId>&canvas=<canvasId>#/video`.
+
+Hold the middle mouse button anywhere in the canvas editing area and drag to pan.
+
 Workbench upgrades legacy projects on first open, keeps their name and identifier, and places their original cards, layout, and prompts in the first canvas. It retains a recoverable copy of the prior record. Flow node settings appear below the selected card. Drag from a Flow Next port to schedule the next node, or link text cards to pass text into other media cards.
 
 Migration backs up the complete original, fences the legacy file against old writers, then commits the new project. Interrupted commits appear as “恢复迁移” in the project list and resume on the original machine. A changed source or backup digest stops recovery and preserves both records.
@@ -26,6 +30,10 @@ projects/<projectId>/
 ```
 
 Each canvas has its own revision and CAS. Editing another canvas does not update the project revision. When workflow edits and media drafts contend for a revision, the page reads the latest version and retries safe saves in the background. Competing changes to a media draft stay visible locally with a save status next to the toolbar. A committed canvas stays saved if updating its derived summary or thumbnail fails. A pending marker lets the service read the committed version, and maintainers can rebuild the index.
+
+You and an Agent can edit the same canvas at the same time. Each write through the same Manager sends a save event as soon as the canvas is committed. Other nodes and connections keep updating while you drag a node. Your drag and unfinished input stay local. Independent workflow edits merge. Different changes to the same field show a conflict and keep the local draft. Media drafts follow their existing save rules.
+
+Agents first read the canvas with `manager.video.workbench.canvas-read`, then call `manager.video.workbench.canvas-edit` (`PATCH /api/video/v2/projects/{projectId}/canvases/{canvasId}`). Send `{ "base": <original read result>, "edited": <edited copy> }` with matching canvas IDs and revisions. Use the saved canvas returned by each command as the base for the next command. On `409`, reread it and resolve the overlapping fields before resubmitting. Existing `PUT` clients can keep saving full records with a revision check.
 
 The canvas list is a responsive grid ordered by recent updates and supports name searches. A tile shows its media cover when available. Other visible tiles load node and connection geometry for the requested revision from the thumbnail endpoint. On first opening an older project, the server builds a local pagination index from its summaries. The shared directory keeps at most 64 recent summary updates for other computers to apply. If the project changes during pagination, the interface retains the current cards and asks the user to reload.
 
@@ -68,7 +76,9 @@ Flow Next defines execution order. Material ports connect declared outputs to do
 
 Control edges use success or completed, with AND joins. Mandatory gate failures stop further dispatch; ordinary failures remain visible in the run result. Ready nodes run concurrently. Nodes with the same resourceKey execute in sequence. Run requests accept a nonempty nodeIds array to specify the execution scope.
 
-Workbench automatically saves canvas settings and node parameters. When you click Run, it saves the current edits and runs the saved revision. If the JSON is invalid or saving fails, the editor displays the reason and keeps your edits. Exports include the current variables and node positions.
+The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, and date parameters. Nodes reference values with `${parameterName}`, and sub-canvas nodes can override them when calling the canvas.
+
+Workbench automatically saves canvas settings, canvas parameters, and node parameters. When you click Run, it saves the current edits and runs the saved revision. If the JSON is invalid or saving fails, the editor displays the reason and keeps your edits. Exports include the current variables and node positions.
 
 Canvas and run-history pages append to the current list. Logs load 100 entries per request and retain the latest 500 loaded entries in the page. Use the continue-reading control to advance or the restart control to return to the beginning.
 

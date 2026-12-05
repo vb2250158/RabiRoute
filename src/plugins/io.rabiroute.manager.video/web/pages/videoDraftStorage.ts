@@ -62,14 +62,13 @@ export async function writeDraft<T>(key: string,value:T,revision:number,title:st
   return record.revision;
 }
 
-async function sameDraftContent<T>(previous: DraftRecord<T>, latest: DraftRecord<T>) {
-  if (previous.title !== latest.title) return false;
+export async function sameDraftValue(previous: unknown, latest: unknown) {
   function sortedJson(value: unknown) {
     return JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
       ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
       : item);
   }
-  const [base, remote] = await Promise.all([encode(previous.value), encode(latest.value)]);
+  const [base, remote] = await Promise.all([encode(previous), encode(latest)]);
   return sortedJson(base) === sortedJson(remote);
 }
 
@@ -77,10 +76,13 @@ export async function saveCanvasMediaDraft<T>(projectId: string, canvasId: strin
   const edited = { ...base, value, title };
   return retryCanvasRevision(base, () => readDraft<T>(projectId, canvasId), async current => {
     if (current !== base) {
-      if (await sameDraftContent(edited, current)) return { record: current, recovered: true };
-      if (!await sameDraftContent(base, current)) throw new Error('媒体卡片在别处有新编辑，当前编辑已留在此页。');
+      if (edited.title === current.title && await sameDraftValue(edited.value, current.value)) return { record: current, recovered: true };
+      if (!await sameDraftValue(base.value, current.value) || (base.title !== title && base.title !== current.title && title !== current.title)) {
+        throw new Error('媒体卡片在别处有新编辑，当前编辑已留在此页。');
+      }
     }
-    const revision = await writeDraft(projectId, value, current.revision, title, canvasId);
-    return { record: { ...edited, revision }, recovered: current !== base };
+    const savedTitle = title === base.title ? current.title : title;
+    const revision = await writeDraft(projectId, value, current.revision, savedTitle, canvasId);
+    return { record: { ...edited, title: savedTitle, revision }, recovered: current !== base };
   });
 }

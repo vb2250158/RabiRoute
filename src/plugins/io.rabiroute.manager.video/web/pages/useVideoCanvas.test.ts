@@ -187,10 +187,17 @@ test("left background drag selects cards without panning, then selected cards mo
   assert.deepEqual(canvas.positions.value.a,{x:50,y:25});
   assert.deepEqual(canvas.positions.value.b,{x:770,y:25});
 });
-test("middle button pans without selecting or moving cards", async () => {
+test("middle button pans without changing focus, selection or layout", async () => {
   const canvas = await fixture(); canvas.add("a"); canvas.selectedIds.value=["a"];
-  const down = { ...pointer(0,0), button:1, target:{closest(){return null;}} } as unknown as PointerEvent;
-  canvas.backgroundDown(down); canvas.move(pointer(80,40)); canvas.end(pointer(80,40));
+  canvas.viewport.value!.focus = () => assert.fail("panning must keep the active editor focused");
+  let prevented = false;
+  const down = { ...pointer(0,0), button:1, preventDefault() { prevented = true; } } as PointerEvent;
+  canvas.begin(down);
+  assert.equal(canvas.viewport.value!.hasPointerCapture(down.pointerId), true);
+  canvas.move(pointer(80,40));
+  assert.equal(canvas.end(pointer(80,40)), false);
+  assert.equal(canvas.viewport.value!.hasPointerCapture(down.pointerId), false);
+  assert.equal(prevented, true);
   assert.deepEqual(canvas.positions.value.a,{x:0,y:0});
   assert.deepEqual(canvas.world({x:0,y:0}),{x:-80,y:-40});
   assert.deepEqual(canvas.selectedIds.value,["a"]);

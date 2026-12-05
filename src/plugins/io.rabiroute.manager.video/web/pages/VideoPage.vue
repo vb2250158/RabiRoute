@@ -14,7 +14,8 @@ import AudioPromptEditor from "../components/AudioPromptEditor.vue";
 import { synthesizeWithPauses } from "../../../io.rabiroute.manager.speech/web/speech/audioPause";
 import { createSpeechControlClient } from "../../../io.rabiroute.manager.speech/web/speech/speechControlClient";
 import { readRegisteredSpeechModels, synthesizeRegisteredSpeech, type WorkbenchSpeechModel } from "./workbenchSpeechModels";
-import { readDraft, restoreMediaComputeSelection, retryCanvasRevision, saveCanvasMediaDraft, type DraftRecord } from "./videoDraftStorage";
+import { readDraft, restoreMediaComputeSelection, retryCanvasRevision, sameDraftValue, saveCanvasMediaDraft, type DraftRecord } from "./videoDraftStorage";
+import { sameCanvasValue } from "../../workbenchCanvasMerge.mjs";
 import { useVideoCanvas, type NodeLayout } from "./useVideoCanvas";
 import CanvasAttachments, { type CanvasAttachment } from "./CanvasAttachments.vue";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
@@ -246,8 +247,16 @@ function updatePopover(key: string, opened: boolean) {
   if (opened) openPopover.value = key;
   else if (openPopover.value === key) openPopover.value = "";
 }
-function dismissCanvasPopovers(event: PointerEvent) {
+function workspacePointerDownCapture(event: PointerEvent) {
   canvas.clearDragClick();
+  if (event.button === 1) {
+    // Handle middle-button panning before groups and controls stop propagation.
+    event.stopPropagation();
+    if (event.isPrimary === false || groupGesture.value || workflowWire.value?.pointer !== undefined) return;
+    cancelPort();
+    canvas.begin(event);
+    return;
+  }
   const target = event.target as Element;
   if (!target.closest(".canvas-group")) selectedGroupId.value = undefined;
   if (target.closest(".canvas-object,.canvas-tools,.workspace-tools,.canvas-minimap,.canvas-menu,.output-library,.v-overlay")) return;
@@ -310,7 +319,7 @@ function openMediaPanel(item: CanvasItem) {
   openPanelId.value = item.id;
 }
 function nodePointerDown(event: PointerEvent, id: string, select: () => void) {
-  if (event.isPrimary === false || (event.button !== 0 && event.button !== 1)) return;
+  if (event.isPrimary === false || event.button !== 0) return;
   const target = event.target as Element;
   if (target.closest(".composer,input,textarea,select,summary,label,a,audio[controls],video[controls],[contenteditable=true],button:not(.canvas-drag-handle)")) return;
   if (workflowWire.value?.pointer !== undefined) return;
@@ -322,6 +331,7 @@ function nodePointerDown(event: PointerEvent, id: string, select: () => void) {
     select();
     openPanelId.value = id;
   });
+  capturePointerLayout(event.pointerId);
 }
 function cardPointerDown(event: PointerEvent, item: CanvasItem) {
   nodePointerDown(event, item.id, () => selectCard(item));
@@ -834,10 +844,16 @@ let draftSaveFlight: Promise<void> | undefined;
 let graphSaveTail: Promise<unknown> | undefined;
 const draftWriteFailed = ref(false);
 let workflowLayoutFlight: Promise<void> | undefined;
-let workflowLayoutRequested = false;
+const layoutSaveFailure = ref("");
+const unsavedWorkflowLayouts = new Map<string, NodeLayout>();
+const deferredWorkflowLayouts = new Set<string>();
+let pointerLayoutBase: { pointerId: number; canvas: WorkbenchCanvas } | undefined;
 let pendingDraft = false;
 let draftSaveTimer: ReturnType<typeof setTimeout> | undefined;
 let recentDraft: { projectId: string; canvasId: string; record: DraftRecord<SavedCanvas> } | undefined;
+let canvasRefresh: AbortController | undefined;
+let requestedCanvasRevision: number | undefined;
+let canvasRefreshEpoch = 0;
 const projectId = ref(new URL(location.href).searchParams.get("project") || "");
 const projectTitle = ref("未命名画布");
 const workbenchProjectTitle = ref("");
@@ -859,16 +875,18 @@ function refreshCliCatalogAfterReturn() {
 }
 /** §1.1: the content window edits the node's own text and writes it back on save. */
 const nodeEditorId = ref("");
-const nodeEditorNode = computed(() => nodeEditorId.value ? flowNodesById.value.get(nodeEditorId.value) : undefined);
+const nodeEditorNode = computed(() => nodeEditorId.value
+  ? flowNodesById.value.get(nodeEditorId.value) ?? nodeEditorBase?.graph.nodes.find(node => node.id === nodeEditorId.value) : undefined);
 const nodeEditorDraft = ref("");
 const nodeEditorSize = ref(16);
-watch(nodeEditorNode, node => { nodeEditorDraft.value = node ? nodeText(node) : ""; }, { immediate: true });
-function closeNodeEditor() { nodeEditorId.value = ""; }
+let nodeEditorBase: WorkbenchCanvas | undefined;
+function closeNodeEditor() { nodeEditorId.value = ""; nodeEditorBase = undefined; }
 async function saveNodeEditor() {
-  const node = nodeEditorNode.value;
-  if (!node) return;
-  node.config = { ...node.config, text: nodeEditorDraft.value };
-  await persistNodeText(node);
+  const base = nodeEditorBase, id = nodeEditorId.value;
+  if (!base || !id) return;
+  const text = nodeEditorDraft.value;
+  await commitWorkflow(current => ({ ...current, graph: { ...current.graph, nodes: current.graph.nodes.map(node =>
+    node.id === id ? { ...node, config: { ...node.config, text } } : node) } }), base);
   closeNodeEditor();
 }
 const selectedEdgeId = ref("");
@@ -1212,6 +1230,7 @@ async function readProjects() {
 }
 type CanvasRoute = { canvasId?: string; nodeId?: string; runId?: string; settings?: boolean };
 const nodeInspector = ref<InstanceType<typeof WorkbenchPanel>>();
+const canvasParameters = ref<InstanceType<typeof WorkbenchPanel>>();
 async function openProject(id: string, route?: CanvasRoute) {
   await nodeInspector.value?.flushNodeEdits();
   await flushCanvasSaves();
@@ -1305,8 +1324,72 @@ async function openProject(id: string, route?: CanvasRoute) {
     canvas.center(route.nodeId);
   } else if (route?.runId) workflowPanel.value = "run";
   else if (route?.settings) workflowPanel.value = "settings";
+  // Catch a write that landed between the opening reads and listening for this canvas.
+  queueCanvasRefresh();
 }
-function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanvas) {
+function queueCanvasRefresh(revision = 0) {
+  if (!mediaCanvasId.value || (revision && revision <= Math.min(draftRevision, workspaceGraph.value?.revision ?? 0))) return;
+  requestedCanvasRevision = Math.max(requestedCanvasRevision ?? 0, revision);
+  canvasRefreshEpoch++;
+  refreshOpenCanvas();
+}
+function refreshOpenCanvas() {
+  const canvasId = mediaCanvasId.value, project = projectId.value;
+  const revision = requestedCanvasRevision;
+  const mediaBusy = () => {
+    const active = new Set(activeWorkflowLayouts());
+    return !!draftSaveFlight || (pendingDraft && !draftFailure.value) || canvasItems.value.some(item => active.has(item.id));
+  };
+  if (disposed || !draftLoaded.value || !canvasId || revision === undefined || canvasRefresh) return;
+  const controller = new AbortController(), epoch = canvasRefreshEpoch;
+  canvasRefresh = controller;
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+  const stillOpen = () => !signal.aborted && !disposed && canvasRefresh === controller && mediaCanvasId.value === canvasId && projectId.value === project;
+  void (async () => {
+    const route = `/v2/projects/${encodeURIComponent(project)}/canvases/${encodeURIComponent(canvasId)}`;
+    const saved = await request<WorkbenchCanvas>(route, { signal });
+    const previous = workspaceGraph.value;
+    if (!stillOpen()) return;
+    if (saved.revision < Math.max(revision, previous?.revision ?? 0)) return;
+    if (saved.revision > (previous?.revision ?? -1)) {
+      applyWorkflowRecord(saved, new Map(Object.entries(canvas.positions.value)));
+      if (selectedGroupId.value && !saved.graph.groups.some(group => group.id === selectedGroupId.value)) selectedGroupId.value = undefined;
+      if (projectTitle.value === previous?.name || !previous) projectTitle.value = saved.name;
+    }
+    // Workflow feedback does not wait for a media draft or an active gesture.
+    // Retry only the media refresh once the affected local editor is safe to update.
+    if (mediaBusy() && saved.revision > draftRevision) return;
+    const draft = saved.revision > draftRevision && !draftFailure.value
+      ? await readDraft<SavedCanvas>(project, canvasId, signal) : undefined;
+    if (draft && draft.revision !== saved.revision) {
+      if (!signal.aborted && draft.revision > saved.revision) queueCanvasRefresh(draft.revision);
+      return;
+    }
+    const mediaChanged = draft && !await sameDraftValue(mediaDraftBase?.value ?? null, draft.value);
+    const removePlaceholder = !mediaDraftBase?.value && canvasItems.value.length === 1 && canvasItems.value[0]?.id === "draft-1" &&
+      saved.graph.nodes.some(node => !node.config.legacyCardId);
+    if (!stillOpen() || (draft && mediaBusy())) return;
+    if (draft && (draft.revision < draftRevision || draft.revision < (workspaceGraph.value?.revision ?? 0))) return;
+    if (draft) {
+      if (mediaChanged || removePlaceholder) {
+        if (draft.value && !isSavedCanvas(draft.value)) throw new Error("新版本的媒体草稿格式无法识别。");
+        draftLoaded.value = false;
+        await restoreCanvasDraft(draft, true);
+      } else {
+        draftRevision = draft.revision;
+        mediaDraftBase = draft;
+      }
+    }
+    if (canvasRefreshEpoch === epoch) requestedCanvasRevision = undefined;
+  })().catch(failure => {
+    if (!controller.signal.aborted && !disposed) notice.value = failure instanceof Error ? failure.message : "画布同步失败。";
+  }).finally(() => {
+    if (canvasRefresh !== controller) return;
+    canvasRefresh = undefined;
+    if (canvasRefreshEpoch !== epoch) refreshOpenCanvas();
+  });
+}
+function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanvas, editBase?: WorkbenchCanvas) {
   const id = workspaceGraph.value?.id;
   const originProjectId = projectId.value;
   if (!id) return Promise.reject(new Error("画布尚未打开。"));
@@ -1317,22 +1400,28 @@ function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanva
     await flushMediaDraft();
     if (draftFailure.value) throw new Error(draftFailure.value);
     const readCurrent = () => request<WorkbenchCanvas>(endpoint, { signal: AbortSignal.timeout(15000) });
-    const initial = await readCurrent();
     const positionsAtSubmission = new Map(Object.entries(canvas.positions.value));
-    const { current, saved } = await retryCanvasRevision(initial, readCurrent, async current => {
+    const current = editBase ? workspaceGraph.value! : await readCurrent();
+    const saved = editBase ? await request<WorkbenchCanvas>(endpoint, {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ base: editBase, edited: editCanvas(editBase) }),
+    }) : await retryCanvasRevision(current, readCurrent, async current => {
       const edited = editCanvas(current);
-      const saved = await request<WorkbenchCanvas>(endpoint, {
+      return request<WorkbenchCanvas>(endpoint, {
         method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(edited)
       });
-      return { current, saved };
     });
+    const knownRevision = workspaceGraph.value?.revision ?? 0;
     applyWorkflowRecord(saved, positionsAtSubmission);
-    if (projectTitle.value === current.name || projectTitle.value === mediaDraftBase?.title) projectTitle.value = saved.name;
-    // Only advance the media editor's baseline across writes this tab performed.
-    if (draftRevision === current.revision) {
+    if (saved.revision >= knownRevision && (projectTitle.value === current.name || projectTitle.value === mediaDraftBase?.title)) projectTitle.value = saved.name;
+    // Graph saves preserve the media baseline only if the material and its card projection are unchanged.
+    const mediaCards = (record: WorkbenchCanvas) => record.graph.nodes.filter(node => node.config.legacyCardId);
+    if (draftRevision === current.revision && saved.revision <= current.revision + 1 && sameCanvasValue(current.mediaEditor, saved.mediaEditor) &&
+      sameCanvasValue(mediaCards(current), mediaCards(saved))) {
       draftRevision = saved.revision;
       if (mediaDraftBase) mediaDraftBase = { ...mediaDraftBase, revision: saved.revision, title: saved.name };
     }
+    queueCanvasRefresh(saved.revision);
     catalogRevision.value++;
     return saved;
   });
@@ -1340,48 +1429,54 @@ function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanva
     if (graphSaveTail !== tail) return;
     graphSaveTail = undefined;
     if (pendingDraft) void saveCanvasDraft();
+    refreshOpenCanvas();
   });
   graphSaveTail = tail;
   return operation;
 }
 function applyWorkflowRecord(saved: WorkbenchCanvas, previousPositions: ReadonlyMap<string, NodeLayout>) {
+  if (saved.revision < (workspaceGraph.value?.revision ?? 0)) return;
   const previousWorkflowIds = flowNodes.value.map(node => node.id);
+  const activeLayouts = new Set(activeWorkflowLayouts());
   workspaceGraph.value = saved;
   const workflowIds = new Set(flowNodes.value.map(node => node.id));
-  for (const id of previousWorkflowIds) if (!workflowIds.has(id)) delete canvas.positions.value[id];
+  for (const id of previousWorkflowIds) {
+    if (workflowIds.has(id)) continue;
+    if (activeLayouts.has(id)) deferredWorkflowLayouts.add(id);
+    else delete canvas.positions.value[id];
+  }
   for (const node of flowNodes.value) {
-    if (node.layout && canvas.positions.value[node.id] === previousPositions.get(node.id)) canvas.positions.value[node.id] = node.layout;
+    if (activeLayouts.has(node.id)) deferredWorkflowLayouts.add(node.id);
+    else if (!unsavedWorkflowLayouts.has(node.id) && canvas.positions.value[node.id] === previousPositions.get(node.id)) {
+      canvas.positions.value[node.id] = node.layout ?? { x: 0, y: 0 };
+    }
   }
   selectedIds.value = selectedIds.value.filter(id => workflowIds.has(id) || canvasItems.value.some(item => item.id === id));
+}
+function activeWorkflowLayouts() {
+  const group = groupGesture.value;
+  return [...canvas.layoutGestureIds(), ...Object.keys(group?.mode === "move" ? group.members : {})];
+}
+function applyDeferredWorkflowLayouts() {
+  const active = new Set(activeWorkflowLayouts());
+  for (const id of deferredWorkflowLayouts) {
+    if (active.has(id) || unsavedWorkflowLayouts.has(id)) continue;
+    const node = flowNodesById.value.get(id);
+    if (node) canvas.positions.value[id] = node.layout ?? { x: 0, y: 0 };
+    else delete canvas.positions.value[id];
+    deferredWorkflowLayouts.delete(id);
+  }
 }
 function saveWorkflowNodes(editNodes: (nodes: FlowNode[]) => FlowNode[]) {
   return commitWorkflow(current => ({ ...current, graph: { ...current.graph, nodes: editNodes(current.graph.nodes) } }));
 }
 let nodeSaveTail: Promise<unknown> | undefined;
 async function waitForNodeSave() { return nodeSaveTail; }
-function saveInspectorDraft(edited: WorkbenchCanvas, nodeId: string | undefined, originProjectId: string) {
+function saveInspectorDraft(edited: WorkbenchCanvas, nodeId: string | undefined, originProjectId: string, base: WorkbenchCanvas) {
   const save = () => commitWorkflow(current => {
     if (originProjectId !== projectId.value || edited.id !== current.id) throw new Error("当前画布已切换。");
-    if (!nodeId) {
-      if (edited.revision !== current.revision) throw Object.assign(new Error("画布已更新，当前编辑已保留。"), { status: 409 });
-      return edited;
-    }
-    if (!current.graph.nodes.some(node => node.id === nodeId)) throw new Error("当前节点已移除。");
-    const changed = edited.graph.nodes.find(node => node.id === nodeId);
-    const stageId = edited.graph.groups.find(group => group.nodeIds.includes(nodeId))?.id;
-    const nodes = current.graph.nodes.flatMap(node => node.id !== nodeId ? [node] : changed ? [{ ...changed, config: { ...changed.config, attachments: node.config.attachments, text: node.config.text }, layout: node.layout, textPreview: node.textPreview }] : []);
-    const groups = current.graph.groups.map(group => {
-      const belongs = !!changed && group.id === stageId;
-      if (group.nodeIds.includes(nodeId) === belongs) return group;
-      const nodeIds = belongs ? [...group.nodeIds, nodeId] : group.nodeIds.filter(id => id !== nodeId);
-      return { ...group, nodeIds };
-    });
-    const edges = changed ? current.graph.edges : current.graph.edges.filter(edge => edge.from !== nodeId && edge.to !== nodeId);
-    const mediaLinks = changed
-      ? [...(current.mediaLinks ?? []).filter(link => link.to !== nodeId), ...(edited.mediaLinks ?? []).filter(link => link.to === nodeId)]
-      : current.mediaLinks?.filter(link => link.from !== nodeId && link.to !== nodeId);
-    return { ...current, mediaLinks, graph: { ...current.graph, nodes, groups, edges } };
-  });
+    return edited;
+  }, base);
   if (!nodeId) return save();
   const operation = Promise.resolve(nodeSaveTail).then(save);
   const tail = operation.catch(() => {}).finally(() => { if (nodeSaveTail === tail) nodeSaveTail = undefined; });
@@ -1390,12 +1485,14 @@ function saveInspectorDraft(edited: WorkbenchCanvas, nodeId: string | undefined,
 }
 async function flushCanvasSaves() {
   await nextTick();
+  await canvasParameters.value?.flushNodeEdits();
   await waitForNodeSave();
   do {
     await workflowLayoutFlight;
     await graphSaveTail;
     await saveCanvasDraft();
     if (draftFailure.value) throw new Error(draftFailure.value);
+    if (layoutSaveFailure.value) throw new Error(layoutSaveFailure.value);
   } while (workflowLayoutFlight || graphSaveTail);
 }
 async function prepareNodeRun() {
@@ -1412,15 +1509,6 @@ async function saveNodeResult(nodeId: string, textPreview: TextPreview) {
 }
 function nodeText(node: FlowNode) {
   return typeof node.config.text === "string" ? node.config.text : (node.textPreview?.text || "");
-}
-async function persistNodeText(node: FlowNode) {
-  const text = typeof node.config.text === "string" ? node.config.text : undefined;
-  if (text === undefined) return;
-  try {
-    await saveWorkflowNodes(nodes => nodes.map(row => row.id === node.id ? { ...row, config: { ...row.config, text } } : row));
-  } catch (failure) {
-    notice.value = failure instanceof Error ? failure.message : "文本保存失败。";
-  }
 }
 /** §5.2: the toolbar is its own canvas layer above the card, never a second in-card path. */
 const TOOLBAR_TEXT_STEPS = [12, 14, 16, 20, 24, 30] as const;
@@ -1453,6 +1541,8 @@ async function downloadNodeContent(node: FlowNode) {
     : "这个节点还没有可下载的内容。";
 }
 async function openNodeEditor(node: FlowNode) {
+  nodeEditorBase = workspaceGraph.value && cloneJson(workspaceGraph.value);
+  nodeEditorDraft.value = nodeText(node);
   selectedIds.value = [node.id];
   openPanelId.value = node.id;
   nodeEditorId.value = node.id;
@@ -1737,6 +1827,7 @@ function hideNodeTip() { nodeTip.value = undefined; }
 /** F4: double-clicking the title renames in place; the body keeps the content-window entry. */
 const renamingNodeId = ref("");
 const renameDraft = ref("");
+let renameBase: WorkbenchCanvas | undefined;
 const renameInput = ref<HTMLInputElement>();
 // The rename input lives inside `v-for="node in visibleFlowNodes"`, so a plain `ref`
 // turns into an array of every rendered card. Bind through a function instead: only the
@@ -1745,6 +1836,7 @@ function setRenameInput(el: unknown) {
   renameInput.value = (el instanceof HTMLInputElement ? el : undefined);
 }
 async function beginRename(node: FlowNode) {
+  renameBase = workspaceGraph.value && cloneJson(workspaceGraph.value);
   selectedIds.value = [node.id];
   renamingNodeId.value = node.id;
   renameDraft.value = node.title || "";
@@ -1753,14 +1845,18 @@ async function beginRename(node: FlowNode) {
   renameInput.value?.select();
 }
 function cancelRename() {
+  renameBase = undefined;
   renamingNodeId.value = "";
   renameDraft.value = "";
 }
 async function commitRename(node: FlowNode) {
   const title = renameDraft.value.trim();
-  if (!title || title === (node.title || "")) { cancelRename(); return; }
+  const base = renameBase;
+  if (!base) return;
+  if (!title || title === (base.graph.nodes.find(row => row.id === node.id)?.title || "")) { cancelRename(); return; }
   try {
-    await saveWorkflowNodes(nodes => nodes.map(row => row.id === node.id ? { ...row, title } : row));
+    await commitWorkflow(current => ({ ...current, graph: { ...current.graph, nodes: current.graph.nodes.map(row =>
+      row.id === node.id ? { ...row, title } : row) } }), base);
     cancelRename();
   } catch (failure) {
     notice.value = failure instanceof Error ? failure.message : "节点名称保存失败。";
@@ -1832,6 +1928,15 @@ function cancelWorkspaceGesture(event: PointerEvent) {
   finishPointerFrame(event.pointerId);
   if (workflowWire.value?.pointer === event.pointerId) cancelPort();
   canvas.cancel(event);
+  if (pointerLayoutBase?.pointerId === event.pointerId) pointerLayoutBase = undefined;
+  applyDeferredWorkflowLayouts();
+}
+function leaveWorkspaceGesture(event: PointerEvent) {
+  canvas.leave(event);
+  if (pointerLayoutBase?.pointerId === event.pointerId && !canvas.layoutGestureIds(event.pointerId).length) {
+    pointerLayoutBase = undefined;
+    applyDeferredWorkflowLayouts();
+  }
 }
 function endWorkspaceGesture(event: PointerEvent) {
   finishPointerFrame(event.pointerId, true);
@@ -1846,7 +1951,20 @@ function endWorkspaceGesture(event: PointerEvent) {
     }
     return;
   }
-  if (canvas.end(event)) persistWorkflowLayout();
+  const ids = canvas.layoutGestureIds(event.pointerId);
+  const base = pointerLayoutBase?.pointerId === event.pointerId ? pointerLayoutBase.canvas : undefined;
+  if (base) pointerLayoutBase = undefined;
+  if (canvas.end(event)) persistWorkflowLayout(base, ids);
+  applyDeferredWorkflowLayouts();
+}
+function capturePointerLayout(pointerId: number) {
+  if (!pointerLayoutBase && workspaceGraph.value && canvas.layoutGestureIds(pointerId).length) {
+    pointerLayoutBase = { pointerId, canvas: workspaceGraph.value };
+  }
+}
+function beginResizeCard(event: PointerEvent, id: string) {
+  canvas.beginResize(event, id);
+  capturePointerLayout(event.pointerId);
 }
 function resizeCardWithKeyboard(event: KeyboardEvent, id: string) {
   if (canvas.resizeWithKeyboard(event, id)) persistWorkflowLayout();
@@ -1969,35 +2087,58 @@ function canvasKeyDown(event: KeyboardEvent) {
     nudgeCard(event);
   }
 }
-function persistWorkflowLayout() {
-  const canvasId = workspaceGraph.value?.id;
-  if (!canvasId) return;
-  workflowLayoutRequested = true;
-  if (workflowLayoutFlight) return;
-  workflowLayoutFlight = (async () => {
-    try {
-      while (workflowLayoutRequested && workspaceGraph.value?.id === canvasId) {
-        workflowLayoutRequested = false;
-        const edits = new Map<string, NodeLayout>();
-        for (const node of flowNodes.value) {
-          const position = canvas.positions.value[node.id];
-          if (position && (position.x !== (node.layout?.x ?? 0) || position.y !== (node.layout?.y ?? 0) ||
-            position.width !== node.layout?.width || position.height !== node.layout?.height)) edits.set(node.id, { ...position });
-        }
-        if (edits.size) await saveWorkflowNodes(nodes => nodes.map(node => {
-          const layout = edits.get(node.id);
-          return layout ? { ...node, layout } : node;
-        }));
-      }
-    } catch (failure) {
-      notice.value = failure instanceof Error ? failure.message : "节点位置与尺寸保存失败。";
+function persistWorkflowLayout(base = workspaceGraph.value, changedIds?: readonly string[]) {
+  if (!base) return;
+  const changed = changedIds && new Set(changedIds);
+  const edits = new Map<string, NodeLayout>();
+  const submittedBase = new Map<string, NodeLayout>();
+  for (const node of base.graph.nodes) {
+    if (node.config.legacyCardId || (changed && !changed.has(node.id))) continue;
+    const position = canvas.positions.value[node.id];
+    const pending = unsavedWorkflowLayouts.get(node.id);
+    if (position && !sameCanvasValue(position, pending ?? node.layout ?? { x: 0, y: 0 })) {
+      edits.set(node.id, { ...position });
+      if (pending && !layoutSaveFailure.value) submittedBase.set(node.id, pending);
     }
-  })().finally(() => { workflowLayoutFlight = undefined; });
+  }
+  if (!edits.size) return;
+  for (const [id, layout] of edits) unsavedWorkflowLayouts.set(id, layout);
+  const withLayouts = (current: WorkbenchCanvas, layouts: ReadonlyMap<string, NodeLayout>) => ({
+    ...current, graph: { ...current.graph, nodes: current.graph.nodes.map(node =>
+      layouts.has(node.id) ? { ...node, layout: layouts.get(node.id) } : node) },
+  });
+  const flight = commitWorkflow(current => withLayouts(current, edits), withLayouts(base, submittedBase)).then(() => {
+    for (const [id, layout] of edits) {
+      if (unsavedWorkflowLayouts.get(id) !== layout) continue;
+      unsavedWorkflowLayouts.delete(id);
+      deferredWorkflowLayouts.add(id);
+    }
+    applyDeferredWorkflowLayouts();
+    if (!unsavedWorkflowLayouts.size && !Object.keys(unsavedGroupLayouts.value).length) layoutSaveFailure.value = "";
+  }).catch(failure => {
+    layoutSaveFailure.value = failure instanceof Error ? failure.message : "节点位置与尺寸保存失败。";
+  }).finally(() => {
+    if (workflowLayoutFlight === flight) workflowLayoutFlight = undefined;
+    refreshOpenCanvas();
+  });
+  workflowLayoutFlight = flight;
+}
+function discardLocalLayout() {
+  for (const id of unsavedWorkflowLayouts.keys()) {
+    const node = flowNodesById.value.get(id);
+    if (node) canvas.positions.value[id] = node.layout ?? { x: 0, y: 0 };
+  }
+  unsavedWorkflowLayouts.clear();
+  unsavedGroupLayouts.value = {};
+  layoutSaveFailure.value = "";
+  applyDeferredWorkflowLayouts();
+  queueCanvasRefresh();
 }
 // 画布分组：组框渲染、Ctrl+G 成组、整组拖动、右下角缩放、取消分组
 type GroupRect = { x: number; y: number; width: number; height: number };
 const GROUP_HEAD = 26;
 const groupDraft = ref<{ id: string; rect: GroupRect }>();
+const unsavedGroupLayouts = ref<Record<string, GroupRect>>({});
 function groupRectOf(group: { layout?: GroupRect }): GroupRect | undefined {
   const layout = group.layout;
   return layout && Number.isFinite(layout.x) && Number.isFinite(layout.y)
@@ -2012,7 +2153,7 @@ function groupRectOf(group: { layout?: GroupRect }): GroupRect | undefined {
 const displayIdByNode = computed(() => new Map(workspaceGraph.value?.graph.nodes.map(node => [node.id, String(node.config.legacyCardId || node.id)])));
 const layoutGroups = computed(() => (workspaceGraph.value?.graph.groups ?? [])
   .map(group => ({ ...group, layout: group.layout, nodeIds: group.nodeIds.map(id => displayIdByNode.value.get(id) ?? id) }))
-  .map(group => groupDraft.value?.id === group.id ? { ...group, layout: groupDraft.value.rect } : group)
+  .map(group => ({ ...group, layout: groupDraft.value?.id === group.id ? groupDraft.value.rect : unsavedGroupLayouts.value[group.id] ?? group.layout }))
   .flatMap(group => {
     const stored = groupRectOf(group as { layout?: GroupRect });
     if (stored) return [{ ...group, layout: stored }];
@@ -2035,7 +2176,34 @@ function groupStyle(group: any) {
   return rect ? { left: `${rect.x}px`, top: `${rect.y}px`, width: `${rect.width}px`, height: `${rect.height}px` } : {};
 }
 async function saveGroups(edit: (groups: any[]) => any[]) {
-  return commitWorkflow(current => ({ ...current, graph: { ...current.graph, groups: edit(current.graph.groups as any[]) } }));
+  const base = workspaceGraph.value;
+  return commitWorkflow(current => ({ ...current, graph: { ...current.graph, groups: edit(current.graph.groups as any[]) } }), base);
+}
+async function saveGroupLayout(groupId: string, rect: GroupRect, memberIds: readonly string[], base = workspaceGraph.value) {
+  if (!base) return;
+  const edits = new Map<string, NodeLayout>();
+  for (const id of memberIds) {
+    const position = canvas.positions.value[id];
+    if (position && flowNodesById.value.has(id)) edits.set(id, { ...position });
+  }
+  unsavedGroupLayouts.value[groupId] = rect;
+  for (const [id, layout] of edits) unsavedWorkflowLayouts.set(id, layout);
+  try {
+    const saved = await commitWorkflow(current => ({ ...current, graph: { ...current.graph,
+      nodes: current.graph.nodes.map(node => edits.has(node.id) ? { ...node, layout: edits.get(node.id) } : node),
+      groups: current.graph.groups.map(group => group.id === groupId ? { ...group, layout: rect } : group),
+    } }), base);
+    if (sameCanvasValue(unsavedGroupLayouts.value[groupId], rect)) delete unsavedGroupLayouts.value[groupId];
+    for (const node of saved.graph.nodes) {
+      if (!edits.has(node.id) || unsavedWorkflowLayouts.get(node.id) !== edits.get(node.id)) continue;
+      unsavedWorkflowLayouts.delete(node.id);
+      deferredWorkflowLayouts.add(node.id);
+    }
+    applyDeferredWorkflowLayouts();
+    if (!unsavedWorkflowLayouts.size && !Object.keys(unsavedGroupLayouts.value).length) layoutSaveFailure.value = "";
+  } catch (failure) {
+    layoutSaveFailure.value = failure instanceof Error ? failure.message : "分组布局保存失败。";
+  }
 }
 async function createGroup() {
   contextMenu.value = undefined;
@@ -2056,7 +2224,7 @@ async function createGroup() {
 const selectedGroupId = ref<string>();
 function removeGroup(group: { id: string }) {
   selectedGroupId.value = undefined;
-  void saveGroups(groups => groups.filter(row => row.id !== group.id));
+  void action(() => saveGroups(groups => groups.filter(row => row.id !== group.id)));
 }
 function selectGroup(group: { id: string }) {
   selectedGroupId.value = selectedGroupId.value === group.id ? undefined : group.id;
@@ -2088,21 +2256,20 @@ function arrangeGroup(group: any, mode: ArrangeMode) {
   });
   const nextRect: GroupRect = { ...rect, width: Math.max(rect.width, contentW + 48), height: Math.max(rect.height, contentH + GROUP_HEAD + 48) };
   canvas.applyLayout(after);
-  persistWorkflowLayout();
-  void saveGroups(groups => groups.map(row => row.id === group.id ? { ...row, layout: nextRect } : row));
+  void saveGroupLayout(group.id, nextRect, ids);
   notice.value = `已按${ARRANGE_LABELS[mode]}整理 ${ids.length} 个节点。`;
 }
 type GroupCorner = "nw" | "ne" | "sw" | "se";
 const GROUP_CORNERS: GroupCorner[] = ["nw", "ne", "sw", "se"];
 const groupGesture = ref<{ id: string; mode: "move" | "resize"; corner?: GroupCorner; startX: number; startY: number;
-  rect: GroupRect; members: Record<string, { x: number; y: number }>; moved: boolean }>();
+  rect: GroupRect; members: Record<string, { x: number; y: number }>; moved: boolean; base?: WorkbenchCanvas }>();
 function beginGroupGesture(event: PointerEvent, group: any, mode: "move" | "resize", corner?: GroupCorner) {
   const rect = groupRectOf(group);
   if (event.button !== 0 || !rect) return;
   event.preventDefault(); event.stopPropagation();
   const members: Record<string, { x: number; y: number }> = {};
   for (const id of group.nodeIds) { const point = canvas.positions.value[id]; if (point) members[id] = { x: point.x, y: point.y }; }
-  groupGesture.value = { id: group.id, mode, corner, startX: event.clientX, startY: event.clientY, rect: { ...rect }, members, moved: false };
+  groupGesture.value = { id: group.id, mode, corner, startX: event.clientX, startY: event.clientY, rect: { ...rect }, members, moved: false, base: workspaceGraph.value };
   (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
 }
 function moveGroupGesture(event: PointerEvent) {
@@ -2133,10 +2300,10 @@ function endGroupGesture() {
   groupGesture.value = undefined;
   const rect = groupDraft.value?.id === gesture.id ? groupDraft.value.rect : undefined;
   groupDraft.value = undefined;
-  if (!gesture.moved) { selectGroup({ id: gesture.id }); return; }
+  if (!gesture.moved) { selectGroup({ id: gesture.id }); applyDeferredWorkflowLayouts(); return; }
   if (!rect) return;
-  void saveGroups(groups => groups.map(row => row.id === gesture.id ? { ...row, layout: rect } : row));
-  if (gesture.mode === "move") persistWorkflowLayout();
+  void saveGroupLayout(gesture.id, rect, gesture.mode === "move" ? Object.keys(gesture.members) : [], gesture.base);
+  applyDeferredWorkflowLayouts();
 }
 async function createProject() {
   const project = await request<{ id: string }>("/v2/projects", {
@@ -2246,7 +2413,7 @@ async function flushMediaDraft() {
   })();
   draftSaveFlight = flight;
   try { await flight; }
-  finally { draftSaveFlight = undefined; }
+  finally { draftSaveFlight = undefined; refreshOpenCanvas(); }
 }
 async function retryMediaDraft() {
   draftFailure.value = "";
@@ -2269,7 +2436,7 @@ function isSavedCanvas(value: SavedCanvas) {
     ? value.items.some(item => item.id === value.active && item.kind === "video")
     : !value.items.some(item => item.kind === "video");
 }
-async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>) {
+async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>, background = false) {
   try {
     draftFailure.value = "";
     draftWriteFailed.value = false;
@@ -2277,6 +2444,14 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>) {
     generatedAudio.clear();
     draftRevision = record.revision;
     mediaDraftBase = record;
+    const workflowPositions = { ...flowPositions.value };
+    if (background) {
+      const protectedLayouts = new Set([...activeWorkflowLayouts(), ...unsavedWorkflowLayouts.keys()]);
+      for (const id of protectedLayouts) {
+        const position = canvas.positions.value[id];
+        if (position && Object.hasOwn(workflowPositions, id)) workflowPositions[id] = position;
+      }
+    }
     if (!workspaceGraph.value || record.value || !flowNodes.value.length) projectTitle.value = record.title;
     if (record.value) {
       const value = structuredClone(record.value);
@@ -2287,7 +2462,7 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>) {
       for (const item of canvasItems.value) {
         if (item.imageKey && item.imageComputeDeviceId === undefined) item.imageComputeDeviceId = compute.pendingImageDeviceId;
       }
-      canvas.positions.value = { ...flowPositions.value, ...value.positions };
+      canvas.positions.value = { ...workflowPositions, ...value.positions };
       drafts.clear(); for (const [id, draft] of value.drafts) drafts.set(id, draft);
       for (const [id, blob] of value.audio || []) {
         const item = canvasItems.value.find(row => row.id === id);
@@ -2300,10 +2475,11 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>) {
       if (video) selectCanvasVideo(video);
       busy.value = wasBusy;
       drafts.delete("");
-      selectedIds.value = value.selected.filter(id => value.items.some(item => item.id === id));
+      selectedIds.value = (background ? selectedIds.value : value.selected).filter(id =>
+        value.items.some(item => item.id === id) || (background && flowNodesById.value.has(id)));
       selectedCanvasId.value = selectedIds.value[0] || value.active;
       const focus = value.active || selectedCanvasId.value || value.items[0]?.id;
-      if (focus) canvas.center(focus);
+      if (!background && focus) canvas.center(focus);
     }
     if (!record.value && flowNodes.value.length) {
       serviceDeviceId.value = "";
@@ -2311,20 +2487,22 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>) {
       canvasItems.value = [];
       activeVideoId.value = "";
       selectedCanvasId.value = "";
-      selectedIds.value = [];
-      canvas.positions.value = flowPositions.value;
+      selectedIds.value = background ? selectedIds.value.filter(id => flowNodesById.value.has(id)) : [];
+      canvas.positions.value = workflowPositions;
       await nextTick();
       // 步骤多的画布不再一进来就缩成全图：先给一个可读的落点，全貌交给「适应画布」。
       const anchor = flowNodes.value[0]?.id;
-      if (flowNodes.value.length > 6 && anchor) { canvas.zoom(1); canvas.center(anchor); }
-      else canvas.fit();
+      if (!background) {
+        if (flowNodes.value.length > 6 && anchor) { canvas.zoom(1); canvas.center(anchor); }
+        else canvas.fit();
+      }
     } else if (!record.value) {
       if (mediaCanvasId.value && record.title === "新画布") projectTitle.value = "未命名画布";
       serviceDeviceId.value = "";
       drafts.clear(); canvasItems.value = [{id:"draft-1",kind:"video",title:"视频 1",text:""}];
       canvas.positions.value={};canvas.add("draft-1");
       activeVideoId.value=""; const wasBusy=busy.value;busy.value=false;selectCanvasVideo(canvasItems.value[0]!);busy.value=wasBusy;drafts.delete("");
-      selectedIds.value=["draft-1"];selectedCanvasId.value="draft-1";canvas.center("draft-1");
+      selectedIds.value=["draft-1"];selectedCanvasId.value="draft-1";if (!background) canvas.center("draft-1");
     }
   } catch (failure) {
     draftFailure.value = failure instanceof Error ? failure.message : "草稿恢复失败，原内容未覆盖。";
@@ -2332,7 +2510,7 @@ async function restoreCanvasDraft(record: DraftRecord<SavedCanvas>) {
   connectModelService();
 }
 function protectUnsavedDraft(event: BeforeUnloadEvent) {
-  if (graphSaveTail || draftSaveFlight || pendingDraft || draftFailure.value) { event.preventDefault(); event.returnValue = ""; }
+  if (graphSaveTail || draftSaveFlight || pendingDraft || draftFailure.value || layoutSaveFailure.value || nodeEditorId.value) { event.preventDefault(); event.returnValue = ""; }
 }
 const serviceBusy = computed(() => busy.value || uploading.value || !draftLoaded.value || canvasItems.value.some(item => item.audioBusy));
 async function selectModelService(deviceId: string): Promise<boolean> {
@@ -2394,6 +2572,7 @@ onMounted(() => {
     });
   } else void loadProjects();
   window.addEventListener("focus", refreshCliCatalogAfterReturn);
+  window.addEventListener("focus", refreshCanvasOnFocus);
   window.addEventListener("beforeunload", protectUnsavedDraft);
   window.addEventListener("keyup", releaseCanvasSpace);
   document.addEventListener("keydown", canvasClipboardShortcut);
@@ -2404,11 +2583,22 @@ onBeforeUnmount(() => {
   projectsRequest?.abort();
   previewRequest?.abort();
   window.removeEventListener("focus", refreshCliCatalogAfterReturn);
+  window.removeEventListener("focus", refreshCanvasOnFocus);
   window.removeEventListener("beforeunload", protectUnsavedDraft);
   window.removeEventListener("keyup", releaseCanvasSpace);
   document.removeEventListener("keydown", canvasClipboardShortcut);
 });
 watch([projectId, mediaCanvasId], () => {
+  canvasRefresh?.abort();
+  canvasRefresh = undefined;
+  requestedCanvasRevision = undefined;
+  pointerLayoutBase = undefined;
+  deferredWorkflowLayouts.clear();
+  unsavedWorkflowLayouts.clear();
+  unsavedGroupLayouts.value = {};
+  layoutSaveFailure.value = "";
+  closeNodeEditor();
+  cancelRename();
   openPanelId.value = "";
   canvas.clearHistory();
   releaseCanvasSpace();
@@ -2418,6 +2608,8 @@ watch([projectId, mediaCanvasId], () => {
   textPreviews.value = {};
   refreshTextPreviews();
 });
+function refreshCanvasOnFocus() { queueCanvasRefresh(); }
+watch([canvas.changingLayout, groupGesture, draftLoaded], refreshOpenCanvas, { flush: "post" });
 onMounted(() => {
   if (!projectId.value) void connectModelService();
   events = managerEventSource("/api/events");
@@ -2426,6 +2618,13 @@ onMounted(() => {
       const payload = JSON.parse((event as MessageEvent).data);
       const value = payload.data?.instanceId ? payload.data : payload;
       if (value.instanceId !== "manager:video") return;
+      if (value.name === "workbench.canvas-saved") {
+        if (value.data?.projectId === projectId.value) {
+          catalogRevision.value++;
+          if (value.data.canvasId === mediaCanvasId.value && Number.isSafeInteger(value.data.revision)) queueCanvasRefresh(value.data.revision);
+        }
+        return;
+      }
       if (value.name === "workbench.text-preview-changed") {
         if (value.data?.projectId === projectId.value && value.data?.canvasId === mediaCanvasId.value) refreshTextPreviews();
         return;
@@ -2448,9 +2647,10 @@ onMounted(() => {
   events.onopen = () => {
     if (connectedDeviceId !== undefined) void refresh();
     refreshTextPreviews();
+    queueCanvasRefresh();
   };
 });
-onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusController?.abort(); events?.close(); computeEvents?.close(); for (const url of generatedAudio.keys()) URL.revokeObjectURL(url); generatedAudio.clear(); });
+onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusController?.abort(); canvasRefresh?.abort(); events?.close(); computeEvents?.close(); for (const url of generatedAudio.keys()) URL.revokeObjectURL(url); generatedAudio.clear(); });
 </script>
 
 <template>
@@ -2493,9 +2693,10 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
       <v-btn prepend-icon="mdi-arrow-left" variant="text" @click="action(showProjects)">我的项目</v-btn>
       <v-alert type="error" variant="tonal">{{ error }}</v-alert>
     </section>
-    <v-dialog v-if="workflowPanel && mediaCanvasId && !projectHome" :model-value="true" persistent max-width="760" scrollable>
+    <v-dialog v-if="workflowPanel && mediaCanvasId && !projectHome" :model-value="true" :persistent="workflowPanel === 'settings'"
+      max-width="760" scrollable @update:model-value="open => { if (!open) closeWorkflowPanel(); }">
       <v-card><v-card-text class="workflow-dialog-content">
-        <WorkbenchPanel :key="workflowPanel + mediaCanvasId" :project-id="projectId" :canvas-id="mediaCanvasId" :mode="workflowPanel" :initial-node-ids="initialRunNodeIds" :edge-id="selectedEdgeId" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" @back="closeWorkflowPanel" @media="(id,runId)=>action(()=>openMediaCanvas(id,runId))" @run-selected="focusedRunId = $event" @focus-node="focusRunNode"/>
+        <WorkbenchPanel :key="workflowPanel + mediaCanvasId" :project-id="projectId" :canvas-id="mediaCanvasId" :live-canvas="workspaceGraph" :mode="workflowPanel" :initial-node-ids="initialRunNodeIds" :edge-id="selectedEdgeId" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" @back="closeWorkflowPanel" @media="(id,runId)=>action(()=>openMediaCanvas(id,runId))" @run-selected="focusedRunId = $event" @focus-node="focusRunNode"/>
       </v-card-text></v-card>
     </v-dialog>
     <PeerServerSelect :model-value="serviceDeviceId" v-slot="computers">
@@ -2515,12 +2716,18 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>
       </div>
     </header>
-    <div v-if="draftFailure || error || snapshot?.computeError" class="canvas-message">
-      <span role="status">{{ draftFailure || error || snapshot?.computeError }}</span>
+    <div v-if="draftFailure || layoutSaveFailure || error || snapshot?.computeError" class="canvas-message">
+      <span role="status">{{ draftFailure || layoutSaveFailure || error || snapshot?.computeError }}</span>
       <v-btn v-if="draftFailure && draftWriteFailed" size="small" variant="text" :disabled="busy" @click="action(retryMediaDraft)">重试保存</v-btn>
+      <v-btn v-else-if="layoutSaveFailure" size="small" variant="text" @click="discardLocalLayout">采用已保存布局</v-btn>
       <v-btn v-else-if="error && !draftFailure" size="small" variant="text" icon="mdi-close" aria-label="关闭提示" @click="error = ''" />
     </div>
-    <div ref="viewport" class="video-workspace" tabindex="0" aria-label="画布编辑区" :class="{'canvas-dragging':dragging,'canvas-hand':canPan,'linking-port':!!workflowWire}" :style="canvasGrid" @contextmenu="openCanvasMenu" @pointerdown.capture="dismissCanvasPopovers" @pointerdown="backgroundPointerDown" @dblclick="backgroundDoubleClick" @pointermove="moveWorkspacePointer" @pointerup="endWorkspaceGesture" @pointercancel="cancelWorkspaceGesture" @lostpointercapture.self="cancelWorkspaceGesture" @pointerleave="canvas.leave" @click.capture="canvas.preventDragClick" @wheel="canvas.wheel" @focusout="keepCanvasFocus" @keydown="canvasKeyDown" @keydown.esc="closeCanvasOverlays">
+    <div ref="viewport" class="video-workspace" tabindex="0" aria-label="画布编辑区" :class="{'canvas-dragging':dragging,'canvas-hand':canPan,'linking-port':!!workflowWire}" :style="canvasGrid" @contextmenu="openCanvasMenu" @pointerdown.capture="workspacePointerDownCapture" @pointerdown="backgroundPointerDown" @auxclick.capture.middle.prevent @dblclick="backgroundDoubleClick" @pointermove="moveWorkspacePointer" @pointerup="endWorkspaceGesture" @pointercancel="cancelWorkspaceGesture" @lostpointercapture.self="cancelWorkspaceGesture" @pointerleave="leaveWorkspaceGesture" @click.capture="canvas.preventDragClick" @wheel="canvas.wheel" @focusout="keepCanvasFocus" @keydown="canvasKeyDown" @keydown.esc="closeCanvasOverlays">
+      <aside v-if="canvasOpen && workspaceGraph" class="canvas-parameters" aria-label="画布参数"
+        @pointerdown.stop @contextmenu.stop @dblclick.stop @wheel.stop @keydown.stop>
+        <WorkbenchPanel ref="canvasParameters" :key="projectId + ':' + workspaceGraph.id" mode="parameters"
+          :project-id="projectId" :canvas-id="workspaceGraph.id" :live-canvas="workspaceGraph" :commit="saveInspectorDraft" />
+      </aside>
       <nav class="workspace-tools" aria-label="创作工具"><button aria-label="添加画布卡片" @click="openCanvasMenu"><v-icon icon="mdi-plus" size="23" /></button><button :class="{active:showLibrary}" :aria-expanded="showLibrary" aria-controls="video-history-panel" aria-label="作品历史" @click="showLibrary=!showLibrary"><v-icon icon="mdi-history" size="23" /></button></nav>
       <div v-if="marquee" class="canvas-selection-box" :style="{left:marquee.x+'px',top:marquee.y+'px',width:marquee.width+'px',height:marquee.height+'px'}" />
       <div class="canvas-world" :style="canvasTransform">
@@ -2574,7 +2781,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             <div v-else-if="item.kind==='audio' && audioSource(item)" class="canvas-card-empty"><v-icon icon="mdi-music-note-outline" size="32" /><audio :src="audioSource(item)" controls preload="metadata" :aria-label="`播放${item.title}`" @pointerdown.stop /></div>
             <div v-else class="canvas-card-empty"><v-icon :icon="item.kind==='image' ? 'mdi-image-outline' : 'mdi-music-note-outline'" size="32" /><span>双击上传{{ item.kind==='audio' ? '音频' : '图片' }}</span></div>
           </div>
-          <button type="button" class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
+          <button type="button" class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="beginResizeCard($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         </div>
         <Teleport v-if="viewport" :to="viewport">
         <section v-if="openPanelId===item.id" class="composer node-editor media-floating-panel" :style="floatingPanelStyle(item.id, item.kind === 'audio' ? 520 : 460)" @wheel.stop :class="{'audio-node-editor':item.kind==='audio'}" :aria-label="`${item.title}编辑`" @pointerdown.stop @contextmenu.stop>
@@ -2670,7 +2877,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
               <span v-else>{{ workspaceDefinition?.capabilities[node.kind]?.label || node.kind }}<template v-if="node.enabled === false"> · 已停用</template></span>
             </template>
           </div>
-          <button type="button" class="canvas-resize-handle" :aria-label="`调整 ${node.title || '流程节点'} 的大小`" @pointerdown.stop="canvas.beginResize($event, node.id)" @keydown="resizeCardWithKeyboard($event, node.id)" />
+          <button type="button" class="canvas-resize-handle" :aria-label="`调整 ${node.title || '流程节点'} 的大小`" @pointerdown.stop="beginResizeCard($event, node.id)" @keydown="resizeCardWithKeyboard($event, node.id)" />
         </div>
         <button v-if="nodeBadge(node).inputCount" type="button" class="canvas-badge canvas-badge-in"
           :aria-label="`输入材料 ${nodeBadge(node).inputCount} 份`" :title="`输入材料 ${nodeBadge(node).inputCount} 份`"
@@ -2704,7 +2911,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
               <p v-else-if="!item.jobId">双击上传视频</p>
             </div>
           </div>
-          <button type="button" class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="canvas.beginResize($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
+          <button type="button" class="canvas-resize-handle" :aria-label="`调整 ${item.title} 的大小`" @pointerdown.stop="beginResizeCard($event, item.id)" @keydown="resizeCardWithKeyboard($event, item.id)" />
         </div>
         <div v-if="item.id===activeVideoId && selected" class="result-details"><div class="result-actions"><v-chip v-if="canvasVideoUrl(item)" size="small" variant="tonal">{{ snapshot?.states[selected.status]?.label || selected.status }}</v-chip><span class="video-hint">{{ selected.width }} × {{ selected.height }} · {{ ((selected.frames || 0)/24).toFixed(2) }} 秒</span><v-spacer /><v-btn v-if="selected.videoUrl" :href="managerResourceUrl(selected.videoUrl)" :download="`${selected.id}.mp4`" variant="outlined" size="small" prepend-icon="mdi-download">下载</v-btn><v-btn variant="text" size="small" @click="copyPrompt(selected)">复制提示词</v-btn><v-btn variant="tonal" size="small" @click="reuse(selected)">复用参数</v-btn><v-btn v-if="selected.status==='queued'" variant="text" size="small" :disabled="busy" @click="cancelSelected">取消排队</v-btn></div><details class="result-prompt"><summary>生成提示词</summary><p class="video-prompt">{{ selected.prompt }}</p></details></div>
       <Teleport v-if="viewport" :to="viewport">
@@ -2800,7 +3007,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         :aria-label="`${selectedWorkflowNode.title || '节点'}参数`" :style="parameterPanelStyle" @pointerdown.stop @contextmenu.stop @wheel.stop>
 <div class="workflow-parameters-scroll">
           <WorkbenchPanel ref="nodeInspector" :key="projectId + ':' + mediaCanvasId + ':' + parameterNodeId" mode="node" @cli-settings="openCliCatalog" :project-id="projectId" :canvas-id="mediaCanvasId"
-            :generation-models="workflowGenerationModels"
+            :generation-models="workflowGenerationModels" :live-canvas="workspaceGraph"
             :node-id="parameterNodeId" :material-inputs="selectedWorkflowNode.inputs" :commit="saveInspectorDraft" :prepare-run="prepareNodeRun" :wait-for-node-save="waitForNodeSave" :save-result="saveNodeResult" :content-count="contentRefs.get(parameterNodeId)?.length"
             :notify-node-save-failure="message => { notice = message }">
             <template #references>
@@ -3107,6 +3314,8 @@ summary { cursor:pointer; }
 .workspace-heading .project-title { width:100%; min-width:0; max-width:300px; padding:6px 8px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--rr-text); font-size:14px; text-overflow:ellipsis; }
 .workspace-heading .project-title:is(:hover,:focus-within) { border-color:var(--rr-border); background:var(--rr-surface); }
 .workspace-heading :deep(.v-btn) { font-size:12px; letter-spacing:0; }
+.canvas-parameters { position:absolute; z-index:9; top:14px; left:16px; display:flex; width:392px; max-width:calc(100% - 32px); max-height:min(420px, max(110px, calc(50% - 70px))); cursor:default; }
+.canvas-parameters:has(.variable-toggle[aria-expanded="false"]) { width:max-content; }
 .workspace-tools { position:absolute; z-index:6; left:16px; top:50%; transform:translateY(-50%); display:grid; gap:4px; padding:6px; border:1px solid var(--rr-border); border-radius:24px; background:var(--rr-surface); }
 .workspace-tools button { width:36px; height:40px; border-radius:18px; color:var(--rr-text); }
 .composer :deep(.v-field__input) { font-size:13px; line-height:1.7; }
@@ -3126,6 +3335,7 @@ summary { cursor:pointer; }
   .workspace-heading .canvas-status { display:none; }
 
 
+  .canvas-parameters { top:10px; left:10px; max-width:calc(100% - 20px); }
   .workspace-tools { left:10px; }
   .mode-tabs { padding:8px 8px 0; gap:3px; }
   .mode-tabs button { flex:1; padding:8px 4px; font-size:11px; }
