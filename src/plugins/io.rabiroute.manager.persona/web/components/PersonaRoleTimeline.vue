@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from "vue";
-import type { AllDayEvent } from "@shared/allDayRecording";
+import type { AllDayCatalog, AllDayEvent } from "@shared/allDayRecording";
 import type { PersonaChatHistoryPage } from "@shared/personaChatHistory";
 import { chatHistoryCategory, type ChatHistoryCategory } from "@shared/personaHistoryChannels";
+import { MESSAGE_EVENT_CATEGORIES, RECORDING_CAPTURE_TYPES } from "@shared/personaEventTypes";
 import type { MessageContextRecord } from "../../../../../src/messageContextStore";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { chatHistoryLabels, type HistoryChannel } from "../../../../../ribiwebgui/src/personaHistoryChannels";
@@ -10,30 +11,35 @@ import { adapterLabel } from "../../../../../ribiwebgui/src/utils/gatewayHelpers
 import { usePersonaService } from "../persona/personaServiceClient";
 
 type Source = "endpoint" | "chat" | "capture";
-type Entry = { id: string; time: number; channel: string; label: string; text?: string; image?: string; fullText?: string };
+type Entry = { id: string; time: number; channel: string; label: string; text?: string; image?: string; fullText?: string; originalMessageId?: string };
 type Cursor = string | number;
-type Page = { entries: Entry[]; cursor: Cursor | null; pending?: boolean };
+type Page = { entries: Entry[]; cursor: Cursor | null; pending?: boolean; incompleteDay?: string; failed?: boolean };
 const props = defineProps<{
   roleId: string;
   version: number;
   messageVersion: number;
   captureVersion: number;
-  sourceFilter?: "capture" | { adapter?: string; category?: ChatHistoryCategory };
+  indexResult?: { day: string; failed: boolean };
+  sourceFilter?: "capture" | "saved" | { adapter?: string; category?: ChatHistoryCategory };
   channels?: HistoryChannel[];
 }>();
 const { t } = useI18n();
 const service = usePersonaService();
 const base = `/api/roles/${encodeURIComponent(props.roleId)}`;
 // Each filter mounts a timeline with its own source cursors.
-const sources: Source[] = props.sourceFilter === "capture" ? ["capture"]
+const sources: Source[] = typeof props.sourceFilter === "string" ? ["capture"]
   : props.sourceFilter?.adapter ? ["endpoint"]
   : props.sourceFilter?.category ? ["chat"]
   : ["endpoint", "chat", "capture"];
-const lanes = reactive(Object.fromEntries(sources.map(source => [source, { entries: [] as Entry[], cursor: null as Cursor | null, loading: false, waiting: false, failed: false }])) as Record<Source, {
-  entries: Entry[]; cursor: Cursor | null; loading: boolean; waiting: boolean; failed: boolean;
+const lanes = reactive(Object.fromEntries(sources.map(source => [source, { entries: [] as Entry[], cursor: null as Cursor | null, initialized: false, loading: false, waiting: false, failed: false }])) as Record<Source, {
+  entries: Entry[]; cursor: Cursor | null; initialized: boolean; loading: boolean; waiting: boolean; failed: boolean;
 }>);
 const requests = new Map<Source, AbortController>();
 const refreshPending = new Set<Source>();
+const incompleteDay = ref<string>();
+let resumeOlderCapture = false;
+const repair = ref<{ day: string; request: AbortController }>();
+const repairFailed = ref(false);
 const byId = (entries: Entry[]) => [...new Map(entries.map(entry => [entry.id, entry])).values()];
 const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
 const tickFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
@@ -43,8 +49,11 @@ const localDate = (time: number) => {
 };
 const channelCatalog = computed(() => new Map(props.channels?.filter(channel => channel.adapter || channel.category)
   .map(channel => [channel.id, channel])));
-const rows = computed(() => sources.flatMap(source => lanes[source].entries)
-  .sort((left, right) => right.time - left.time || left.id.localeCompare(right.id)));
+const rows = computed(() => {
+  const originals = new Set(lanes.endpoint?.entries.flatMap(row => row.originalMessageId ? [row.originalMessageId] : []));
+  return sources.flatMap(source => lanes[source].entries.filter(row => source !== "capture" || !row.originalMessageId || !originals.has(row.originalMessageId)))
+    .sort((left, right) => right.time - left.time || left.id.localeCompare(right.id));
+});
 const loading = computed(() => sources.some(source => lanes[source].loading));
 const canLoadOlder = computed(() => sources.some(source => lanes[source].cursor !== null));
 const hasProblems = computed(() => sources.some(source => lanes[source].failed));
@@ -54,6 +63,23 @@ async function read<T>(path: string, query: URLSearchParams, signal: AbortSignal
   const result = await response.json();
   if (!response.ok || result.code !== 0) throw new Error("History read failed");
   return result.data;
+}
+
+const captureLabels = new Map<string, string>([
+  ...RECORDING_CAPTURE_TYPES.map(source => [source.value, source.title] as const),
+  ...MESSAGE_EVENT_CATEGORIES.map(source => [`message:${source.value}`, source.title] as const),
+]);
+
+function fromSavedEvent(event: AllDayEvent): Entry {
+  const image = event.kind === "image";
+  return {
+    id: `capture:${event.id}`, time: event.startedAt, channel: image ? "capture" : "saved",
+    label: t(captureLabels.get(event.source) ?? event.source), text: event.text,
+    image: image && event.media ? service.resource(`${base}/all-day-recording/${event.media}`) : undefined,
+    // The old ingress used the original endpoint ledger ID as the suffix.
+    originalMessageId: event.kind === "message" && event.id.startsWith(`${event.source}:`)
+      ? event.id.slice(event.source.length + 1) : undefined,
+  };
 }
 
 async function readSource(source: Source, cursor: Cursor | null, signal: AbortSignal): Promise<Page> {
@@ -69,6 +95,7 @@ async function readSource(source: Source, cursor: Cursor | null, signal: AbortSi
       return {
         id: `${channel}:${row.conversationKey}:${row.id ?? row.messageId ?? row.sequence}`, time: row.time * 1000,
         channel, label: [t(channelCatalog.value.get(channel)?.label ?? adapterLabel(row.adapter)), row.sender].filter(Boolean).join(" · "), text: row.text,
+        originalMessageId: row.adapter === "heartbeat" && row.messageId ? String(row.messageId) : row.id,
       };
     }), cursor: page.nextCursor, pending: page.coverage?.indexCoverage === "partial" };
   }
@@ -87,20 +114,30 @@ async function readSource(source: Source, cursor: Cursor | null, signal: AbortSi
     }), cursor: page.nextCursor };
   }
   const anchor: { time: number; id: string } = typeof cursor === "string" ? JSON.parse(cursor) : { time: Date.now() + 1, id: "" };
-  const page = await read<{ events: AllDayEvent[]; cursor: { time: number; id: string }; hasMore: boolean; loading: boolean; readError?: string }>(
-    "all-day-recording/page", new URLSearchParams({ direction: "older", type: "image", time: String(anchor.time), id: anchor.id }), signal);
-  if (page.readError) throw new Error(page.readError);
-  return { entries: page.events.filter(event => event.kind === "image" && event.media).map(event => ({
-    id: `capture:${event.id}`, time: event.startedAt, channel: "capture", label: t("画面采集"), text: event.text,
-    image: service.resource(`${base}/all-day-recording/${event.media}`),
-  })), cursor: page.hasMore && page.events.length ? JSON.stringify(page.cursor) : null, pending: page.loading };
+  const imagesOnly = props.sourceFilter === "capture";
+  const page = await read<{ events: AllDayEvent[]; cursor: { time: number; id: string }; hasMore: boolean; loading: boolean; pendingDays?: string[]; readError?: string }>(
+    "all-day-recording/page", new URLSearchParams({ direction: "older", type: imagesOnly ? "image" : "all", time: String(anchor.time), id: anchor.id }), signal);
+  const day = page.pendingDays?.[0];
+  const [recent, catalog] = await Promise.allSettled([
+    cursor === null && (page.loading || page.readError) ? read<AllDayCatalog>("all-day-recording/recent", new URLSearchParams(), signal) : undefined,
+    day && !page.readError ? read<AllDayCatalog>("all-day-recording/catalog", new URLSearchParams({ day, summary: "1" }), signal) : undefined,
+  ]);
+  const preview = recent.status === "fulfilled" ? recent.value?.events ?? [] : [];
+  const records = catalog.status === "fulfilled" ? catalog.value : undefined;
+  const missing = !records?.loading && day && records?.incompleteDays.includes(day) ? day : undefined;
+  return {
+    entries: [...preview, ...page.events].filter(event => !imagesOnly || event.kind === "image").map(fromSavedEvent),
+    cursor: page.hasMore && page.events.length ? JSON.stringify(page.cursor) : null,
+    pending: (page.loading || (recent.status === "fulfilled" && recent.value?.loading)) && !missing && !page.readError,
+    incompleteDay: missing, failed: !!page.readError || catalog.status === "rejected",
+  };
 }
 
 async function load(source: Source, older = false): Promise<void> {
   if (!sources.includes(source)) return;
   const lane = lanes[source];
   if (requests.has(source)) {
-    if (!older) refreshPending.add(source);
+    refreshPending.add(source);
     return;
   }
   const cursor = older ? lane.cursor : null;
@@ -114,16 +151,45 @@ async function load(source: Source, older = false): Promise<void> {
     const existing = new Set(lane.entries.map(entry => entry.id));
     lane.entries = byId([...lane.entries, ...page.entries.filter(entry => Number.isFinite(entry.time))]);
     const hasGap = page.entries.length > 0 && !page.entries.some(entry => existing.has(entry.id));
-    if ((!page.pending || page.entries.length) && (older || !existing.size || hasGap)) lane.cursor = page.cursor;
+    const hasBoundary = page.cursor !== null || (!page.pending && !page.incompleteDay && !page.failed);
+    if (hasBoundary && (older || !lane.initialized || hasGap)) {
+      lane.cursor = page.cursor;
+      lane.initialized = true;
+    }
     lane.waiting = Boolean(page.pending);
-    lane.failed = false;
+    lane.failed = Boolean(page.failed);
+    if (source === "capture") {
+      incompleteDay.value = page.incompleteDay;
+      resumeOlderCapture = older && Boolean(page.pending || page.incompleteDay);
+      if (repair.value && !page.pending && !page.failed && repair.value.day !== page.incompleteDay) repair.value = undefined;
+    }
   } catch {
     if (!request.signal.aborted) lane.failed = true;
   } finally {
     if (requests.get(source) === request) {
       requests.delete(source);
       lane.loading = false;
-      if (refreshPending.delete(source)) void load(source);
+      if (refreshPending.delete(source)) void load(source, source === "capture" && resumeOlderCapture);
+    }
+  }
+}
+
+async function repairHistory(): Promise<void> {
+  const day = incompleteDay.value;
+  if (!day || repair.value) return;
+  const controller = new AbortController();
+  repair.value = { day, request: controller };
+  repairFailed.value = false;
+  try {
+    const response = await service.fetch(`${base}/all-day-recording/index-repair/${day}`, {
+      method: "POST", headers: { "content-type": "application/json" }, signal: controller.signal,
+    });
+    if (!response.ok || (await response.json()).code !== 0) throw new Error("History index repair failed");
+    // The next recording invalidation reads the repair result through the original page owner.
+  } catch {
+    if (!controller.signal.aborted && repair.value?.request === controller) {
+      repairFailed.value = true;
+      repair.value = undefined;
     }
   }
 }
@@ -170,6 +236,9 @@ const channelInfo = computed(() => {
     title: t(channel.label), icon: channel.icon, color: channel.category ? "#8cbbeb" : "#ba9deb",
   }]));
   info.set("capture", { title: t("画面采集"), icon: "mdi-monitor-screenshot", color: "#65cde4" });
+  if (rows.value.some(row => row.channel === "saved") || props.sourceFilter === "saved") {
+    info.set("saved", { title: t("已保存的记录"), icon: "mdi-history", color: "#65cde4" });
+  }
   for (const row of rows.value) {
     if (info.has(row.channel)) continue;
     const [type, id] = row.channel.split(":");
@@ -181,7 +250,9 @@ const channelInfo = computed(() => {
 });
 const trackChannels = computed(() => {
   const filter = props.sourceFilter;
-  const id = filter === "capture" ? "capture" : filter?.adapter ? `endpoint:${filter.adapter}` : filter?.category ? `chat:${filter.category}` : undefined;
+  const id = filter === "capture" ? "capture"
+    : typeof filter === "object" && filter.adapter ? `endpoint:${filter.adapter}`
+    : typeof filter === "object" && filter.category ? `chat:${filter.category}` : undefined;
   return [...channelInfo.value].filter(([channel]) => !id || id === channel);
 });
 const viewStart = computed(() => reviewTime.value - span.value / 2);
@@ -285,10 +356,16 @@ watch([() => props.version, () => props.messageVersion, () => props.captureVersi
 });
 watch(() => props.version, () => { void load("chat"); }, { immediate: true });
 watch(() => props.messageVersion, () => { void load("endpoint"); }, { immediate: true });
-watch(() => props.captureVersion, () => { void load("capture"); }, { immediate: true });
+watch(() => props.captureVersion, () => { void load("capture", resumeOlderCapture); }, { immediate: true });
+watch(() => props.indexResult, result => {
+  if (!repair.value || result?.day !== repair.value.day) return;
+  repairFailed.value = result.failed;
+  repair.value = undefined;
+});
 onBeforeUnmount(() => {
   stopLive();
   detail?.abort();
+  repair.value?.request.abort();
   for (const request of requests.values()) request.abort();
   requests.clear();
   refreshPending.clear();
@@ -303,6 +380,11 @@ onBeforeUnmount(() => {
     </div>
     <v-progress-linear v-if="loading || sources.some(source => lanes[source].waiting)" indeterminate color="secondary" />
     <v-alert v-if="hasProblems" type="warning" variant="tonal">{{ t("部分记录暂不可用。") }}</v-alert>
+    <v-alert v-if="incompleteDay" type="warning" variant="tonal" density="compact">
+      {{ incompleteDay }} UTC · {{ t("历史索引待修复") }}
+      <v-btn variant="text" :loading="!!repair" @click="repairHistory">{{ t("修复索引") }}</v-btn>
+      <span v-if="repairFailed" role="status">{{ t("索引修复失败") }}</span>
+    </v-alert>
     <div class="recording-workspace">
       <div class="review-column">
         <v-card class="app-card glass-card review-card">
@@ -354,7 +436,7 @@ onBeforeUnmount(() => {
       </div>
       <div class="events-column">
         <div ref="list" class="events-scroller" tabindex="0" role="region" :aria-label="t('事件')" @scroll.passive="scrollTop = ($event.currentTarget as HTMLElement).scrollTop">
-          <div v-if="!rows.length && !loading && !sources.some(source => lanes[source].waiting)" class="no-events">{{ t("暂无消息记录") }}</div>
+          <div v-if="!rows.length && !loading && !sources.some(source => lanes[source].waiting)" class="no-events">{{ t("暂无记录") }}</div>
           <div v-else class="virtual-events" :style="{ height: `${rows.length * rowStride}px` }">
             <button v-for="(row, offset) in listRows" :key="row.id" type="button" class="recording-event-row" :class="{ active: selected?.id === row.id }"
               :style="{ top: `${(listStart + offset) * rowStride}px` }" :aria-pressed="selected?.id === row.id" @click="select(row, false)">
@@ -363,7 +445,7 @@ onBeforeUnmount(() => {
               <div><b>{{ row.label }}</b><p v-if="row.text">{{ row.text }}</p></div>
             </button>
           </div>
-          <v-btn v-if="canLoadOlder" variant="text" :loading="loading" @click="loadOlder">{{ t("加载更早的消息") }}</v-btn>
+          <v-btn v-if="canLoadOlder" variant="text" :loading="loading" @click="loadOlder">{{ t("加载更早的记录") }}</v-btn>
         </div>
       </div>
     </div>

@@ -2,7 +2,9 @@ English | [简体中文](persona-all-day-recording.md)
 
 # Persona all-day recording
 
-Open **All-day recording** in the role's **Message history** toolbar. The preview is on the left, the draggable, zoomable timeline is below it, and the event list is on the right. Select a timeline marker or an event to preview it. The timeline brings together endpoint messages, Agent-to-Agent deliveries, persona panel messages, task replies, and saved captures. Use **Source** to filter the view, or select a channel tab to return to its conversations. Records update automatically as their sources change.
+Open **All-day recording** in the role's **Message history** toolbar. You can browse history while capture is off. Select a marker or list item to preview it, and drag or zoom the timeline to browse a different period. The timeline reads original messages and deliveries alongside saved images, transcripts, and device events. It prefers the original message when a saved copy has a matching identifier. Use **Source** to filter the view, or select a channel tab to return to its conversations.
+
+Recent records and messages remain visible when a history shard needs an index. Select **Repair index** next to the affected date to rebuild its derived index. The timeline refreshes when repair completes. Original records and media stay in place.
 
 To save screen captures, add a **Screen** message rule under **Role configuration → Automation** and select **Save to persona history only**. An enabled rule uses the established 60-second capture interval. Agents can search for **screen capture** and open the original image using its authenticated media link. Speech service rules expose **Voice received**, when an accepted segment is saved before transcription, and **Transcription completed**, when the transcript is available to match.
 

@@ -62,7 +62,7 @@ test('channel tabs and accessible actions share one responsive sticky header', (
   const navigation = children[0].children.filter(node => node.type === NodeTypes.ELEMENT) as ElementNode[];
   assert.deepEqual(navigation.map(node => node.tag), ['v-btn', 'v-tabs']);
   const actions = children[1].children.filter(node => node.type === NodeTypes.ELEMENT) as ElementNode[];
-  assert.deepEqual(actions.map(node => node.tag), ['v-btn', 'v-btn', 'v-select']);
+  assert.deepEqual(actions.map(node => node.tag), ['v-btn', 'v-btn', 'v-autocomplete']);
   const buttons = actions.filter(node => node.tag === 'v-btn');
   assert.equal(buttons.length, 2);
   for (const button of buttons) {

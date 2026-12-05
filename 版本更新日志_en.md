@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona (io.rabiroute.manager.persona) 0.1.103 shows original messages, deliveries, and saved records while capture is off. Recent records stay available when an older volume needs index repair.
+
 - Codex (io.rabiroute.agent.codex) 0.1.43 reads and resumes unloaded conversations through the repaired Desktop connection using the original conversation ID. Delivery stops before sending if resume fails or returns another conversation.
 
 - New deliveries from RabiLink, the role panel, QQ, other message adapters, and Bots show the session name and ID on one line. Duplicate sender and route names collapse into the same ID. Historical receipts retain their original format for reconciliation.

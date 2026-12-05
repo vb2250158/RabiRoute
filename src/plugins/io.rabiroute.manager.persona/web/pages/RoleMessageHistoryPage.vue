@@ -13,6 +13,7 @@ const version = ref(0);
 const messageVersion = ref(0);
 const catalogVersion = ref(0);
 const captureVersion = ref(0);
+const indexResult = ref<{ day: string; failed: boolean }>();
 let events: EventSource | undefined;
 let connected = false;
 let routeConfigHash: string | undefined;
@@ -47,7 +48,9 @@ onMounted(() => {
   events.addEventListener("all_day_recording", raw => {
     try {
       const data = JSON.parse((raw as MessageEvent).data);
-      if (data.roleId === roleId) captureVersion.value += 1;
+      if (data.roleId !== roleId) return;
+      if (typeof data.indexDay === "string") indexResult.value = { day: data.indexDay, failed: data.indexFailed === true };
+      captureVersion.value += 1;
     } catch { /* Ignore malformed invalidations. */ }
   });
   events.addEventListener("persona_chat_history_changed", raw => {
@@ -62,7 +65,7 @@ onBeforeUnmount(() => { events?.close(); });
 
 <template>
   <div class="page-shell">
-    <PersonaMessageHistory v-if="roleId" :key="roleId" :role-id="roleId" :version="version" :message-version="messageVersion" :catalog-version="catalogVersion" :capture-version="captureVersion" />
+    <PersonaMessageHistory v-if="roleId" :key="roleId" :role-id="roleId" :version="version" :message-version="messageVersion" :catalog-version="catalogVersion" :capture-version="captureVersion" :index-result="indexResult" />
     <v-alert v-else type="info" variant="tonal">{{ t('请选择或新建角色。') }}</v-alert>
   </div>
 </template>

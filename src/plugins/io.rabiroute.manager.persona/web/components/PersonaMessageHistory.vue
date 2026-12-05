@@ -16,7 +16,7 @@ import PersonaAgentSessions from './PersonaAgentSessions.vue';
 import PersonaSearchTestDialog from './PersonaSearchTestDialog.vue';
 import PersonaRoleTimeline from './PersonaRoleTimeline.vue';
 
-const props = defineProps<{ roleId: string; version: number; messageVersion: number; catalogVersion: number; captureVersion: number }>();
+const props = defineProps<{ roleId: string; version: number; messageVersion: number; catalogVersion: number; captureVersion: number; indexResult?: { day: string; failed: boolean } }>();
 const { fetch, deviceId } = usePersonaService(), { t } = useI18n();
 const route = useRoute(), router = useRouter();
 const recordingOpen = computed(() => route.query.tab === 'all-day-recording');
@@ -64,6 +64,7 @@ const timelineFilters = computed(() => [
   ...channels.value.filter(channel => channel.adapter || channel.category)
     .map(channel => ({ value: channel.id, title: t(channel.label), source: channel })),
   { value: 'capture', title: t('画面采集'), source: 'capture' as const },
+  { value: 'saved', title: t('已保存的记录'), source: 'saved' as const },
 ]);
 const timelineFilter = computed(() => timelineFilters.value.find(option => option.value === timelineSource.value) ?? timelineFilters.value[0]!);
 const searchTestOpen = ref(false);
@@ -139,14 +140,14 @@ onBeforeUnmount(() => { request?.abort(); });
         <v-btn v-if="!recordingOpen" variant="text" prepend-icon="mdi-timeline-clock-outline" :aria-label="t('全天记录')" :title="t('全天记录')" :to="recordingLocation">
           <span class="history-channel-action-label">{{ t('全天记录') }}</span>
         </v-btn>
-        <v-select v-else v-model="timelineSource" :items="timelineFilters" :label="t('来源')" variant="outlined"
+        <v-autocomplete v-else v-model="timelineSource" :items="timelineFilters" :label="t('来源')" variant="outlined"
           density="compact" hide-details class="history-timeline-filter" />
       </div>
     </div>
     <p v-if="catalogPreview" class="text-caption text-medium-emphasis">{{ t('上次读取') }}</p>
     <PersonaSearchTestDialog v-model="searchTestOpen" :role-id="roleId" />
     <div v-if="recordingOpen" class="history-recording-panel">
-      <PersonaRoleTimeline :key="timelineFilter.value" :role-id="roleId" :version="version" :message-version="messageVersion" :capture-version="captureVersion" :source-filter="timelineFilter.source" :channels="channels" />
+      <PersonaRoleTimeline :key="timelineFilter.value" :role-id="roleId" :version="version" :message-version="messageVersion" :capture-version="captureVersion" :index-result="indexResult" :source-filter="timelineFilter.source" :channels="channels" />
     </div>
     <v-alert v-if="!recordingOpen && error" type="error" variant="tonal" class="mb-3">{{ error }}</v-alert>
     <v-alert v-if="!recordingOpen&&!catalogLoading&&!channels.length&&!error" type="info" variant="tonal" class="mb-3">{{ t('请先在角色配置中添加消息端。') }}</v-alert>
