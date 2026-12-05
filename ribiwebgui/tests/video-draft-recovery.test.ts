@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { retryCanvasRevision, saveCanvasMediaDraft } from "../../src/plugins/io.rabiroute.manager.video/web/pages/videoDraftStorage";
+
+const base = { revision: 3, title: "Canvas", value: { items: [{ id: "a", text: "before" }] } };
+const edited = { items: [{ id: "a", text: "local edit" }] };
+
+test("a graph-only revision change retries media save against the current revision", async t => {
+  const attempts: number[] = [];
+  t.mock.method(globalThis, "fetch", async (_url, init?: RequestInit) => {
+    if (init?.method !== "PUT") return Response.json({ ...base, revision: 4 });
+    const body = JSON.parse(String(init.body));
+    attempts.push(body.revision);
+    assert.deepEqual(body.value, edited);
+    return body.revision === 3 ? Response.json({ message: "conflict" }, { status: 409 }) : Response.json({ revision: 5 });
+  });
+  const saved = await saveCanvasMediaDraft("project", "canvas", base, edited, base.title);
+  assert.deepEqual(attempts, [3, 4]);
+  assert.deepEqual(saved, { record: { ...base, revision: 5, value: edited }, recovered: true });
+});
+
+test("media conflicts preserve different remote edits and recognize an already saved draft", async t => {
+  let puts = 0;
+  let remote = { items: [{ id: "a", text: "remote edit" }] };
+  t.mock.method(globalThis, "fetch", async (_url, init?: RequestInit) => {
+    if (init?.method !== "PUT") return Response.json({ ...base, value: remote, revision: 4 });
+    puts++;
+    return Response.json({ message: "conflict" }, { status: 409 });
+  });
+  await assert.rejects(saveCanvasMediaDraft("project", "canvas", base, edited, base.title), /当前编辑已留在此页/);
+  assert.equal(puts, 1);
+  remote = edited;
+  const saved = await saveCanvasMediaDraft("project", "canvas", base, edited, base.title);
+  assert.equal(puts, 2);
+  assert.equal(saved.record.revision, 4);
+});
+
+test("a workflow edit reapplies its intent to the latest graph and retries only explicit conflicts", async () => {
+  const conflict = Object.assign(new Error("conflict"), { status: 409 });
+  const initial = { revision: 3, nodes: ["existing"] };
+  const current = { revision: 4, nodes: ["existing", "remote"] };
+  const result = await retryCanvasRevision(initial, async () => current, async record => {
+    if (record === initial) throw conflict;
+    return [...record.nodes, "local"];
+  });
+  assert.deepEqual(result, ["existing", "remote", "local"]);
+  await assert.rejects(retryCanvasRevision(initial, async () => initial, async () => { throw conflict; }), conflict);
+  await assert.rejects(retryCanvasRevision(initial, async () => assert.fail("unexpected read"), async () => {
+    throw new Error("connection lost");
+  }), /connection lost/);
+});

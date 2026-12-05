@@ -1,5 +1,24 @@
 export type DraftRecord<T> = { revision: number; value: T | null; title: string };
 
+export function canvasRevisionConflict(failure: unknown): boolean {
+  return (failure as { status?: number } | null)?.status === 409;
+}
+
+export async function retryCanvasRevision<T extends { revision: number }, R>(
+  initial: T, readCurrent: () => Promise<T>, save: (current: T) => Promise<R>,
+): Promise<R> {
+  let current = initial;
+  for (let attempt = 0; ; attempt++) {
+    try { return await save(current); }
+    catch (failure) {
+      if (!canvasRevisionConflict(failure) || attempt === 2) throw failure;
+      const latest = await readCurrent();
+      if (latest.revision <= current.revision) throw failure;
+      current = latest;
+    }
+  }
+}
+
 export function restoreMediaComputeSelection(value: { modelComputeDeviceId?: string; serviceDeviceId?: string }) {
   const modelDeviceId = typeof value.modelComputeDeviceId === "string" ? value.modelComputeDeviceId : undefined;
   const legacyDeviceId = typeof value.serviceDeviceId === "string" ? value.serviceDeviceId : "";
@@ -8,8 +27,9 @@ export function restoreMediaComputeSelection(value: { modelComputeDeviceId?: str
 
 async function api(url: string, init?: RequestInit) {
   const response = await fetch(url, init);
-  const value = await response.json();
-  if (!response.ok) throw new Error(value.message || '项目保存服务不可用。');
+  const value = await response.json().catch(() => null);
+  if (!response.ok) throw Object.assign(new Error(value?.message || '项目保存服务不可用。'), { status: response.status });
+  if (!value) throw new Error('项目保存服务返回了无效的响应。');
   return value;
 }
 async function encode(value: unknown): Promise<unknown> {
@@ -40,4 +60,27 @@ export async function readDraft<T>(key: string,canvasId?:string, signal = AbortS
 export async function writeDraft<T>(key: string,value:T,revision:number,title:string,canvasId?:string):Promise<number> {
   const record=await api(draftPath(key,canvasId),{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({value:await encode(value),revision,title})});
   return record.revision;
+}
+
+async function sameDraftContent<T>(previous: DraftRecord<T>, latest: DraftRecord<T>) {
+  if (previous.title !== latest.title) return false;
+  function sortedJson(value: unknown) {
+    return JSON.stringify(value, (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]))
+      : item);
+  }
+  const [base, remote] = await Promise.all([encode(previous.value), encode(latest.value)]);
+  return sortedJson(base) === sortedJson(remote);
+}
+
+export async function saveCanvasMediaDraft<T>(projectId: string, canvasId: string, base: DraftRecord<T>, value: T, title: string) {
+  const edited = { ...base, value, title };
+  return retryCanvasRevision(base, () => readDraft<T>(projectId, canvasId), async current => {
+    if (current !== base) {
+      if (await sameDraftContent(edited, current)) return { record: current, recovered: true };
+      if (!await sameDraftContent(base, current)) throw new Error('媒体卡片在别处有新编辑，当前编辑已留在此页。');
+    }
+    const revision = await writeDraft(projectId, value, current.revision, title, canvasId);
+    return { record: { ...edited, revision }, recovered: current !== base };
+  });
 }

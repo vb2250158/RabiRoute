@@ -25,7 +25,7 @@ projects/<projectId>/
   .canvas-index/
 ```
 
-Each canvas has its own revision and CAS. Editing another canvas does not update the project revision. A conflict preserves unsaved edits for the user to resolve. A committed canvas is saved even if updating its derived summary or thumbnail fails; a pending marker lets the service read the committed version, and maintainers can rebuild the index.
+Each canvas has its own revision and CAS. Editing another canvas does not update the project revision. When workflow edits and media drafts contend for a revision, the page reads the latest version and retries safe saves in the background. Competing changes to a media draft stay visible locally with a save status next to the toolbar. A committed canvas stays saved if updating its derived summary or thumbnail fails. A pending marker lets the service read the committed version, and maintainers can rebuild the index.
 
 The canvas list is a responsive grid ordered by recent updates and supports name searches. A tile shows its media cover when available. Other visible tiles load node and connection geometry for the requested revision from the thumbnail endpoint. On first opening an older project, the server builds a local pagination index from its summaries. The shared directory keeps at most 64 recent summary updates for other computers to apply. If the project changes during pagination, the interface retains the current cards and asks the user to reload.
 

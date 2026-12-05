@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench (io.rabiroute.manager.video) 0.2.97 reads the latest canvas revision and retries safe saves when workflow edits and media drafts contend. Competing media edits keep their save status near the toolbar and leave the canvas usable.
+
 - Workbench (io.rabiroute.manager.video) 0.2.95 shows WorkBuddy API, Codex API, and Grok API in the text model picker. Voice Assistant (io.rabiroute.manager.voice-assistant) 1.1.67 saves the API model catalog locally so the picker can display cached results. Codex API lists authorizations that can call the model endpoint.
 
 - Workbench 0.2.94 ends overflowing card text with an ellipsis and snaps connections dropped along the target card's left edge to its input port.
