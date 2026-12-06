@@ -123,7 +123,8 @@ class DesktopPetWindow(QWidget):
         self._previous_frame.setGraphicsEffect(self._previous_opacity)
         self._previous_frame.hide()
         self._transition = QPropertyAnimation(self._previous_opacity, b"opacity", self)
-        self._transition.setStartValue(1.0)
+        # The old pose must remain visible over shared pixels without hiding the new pose.
+        self._transition.setStartValue(.45)
         self._transition.setEndValue(0.0)
         self._transition.finished.connect(self._finish_transition)
         self._click_fade_out_easing = QEasingCurve(QEasingCurve.Type.BezierSpline)
@@ -460,9 +461,9 @@ class DesktopPetWindow(QWidget):
         if fade_previous:
             self._previous_frame.setGeometry(self.rect())
             self._previous_frame.set_frame(previous, mirrored=previous_mirrored)
-            self._previous_opacity.setOpacity(1)
-            self._previous_frame.stackUnder(self._label)
+            self._previous_opacity.setOpacity(self._transition.startValue())
             self._previous_frame.show()
+            self._previous_frame.raise_()
             self._transition.setDuration(_CLICK_FADE_OUT_DURATION_MS if click_feedback else 120)
             self._transition.setEasingCurve(self._click_fade_out_easing if click_feedback else QEasingCurve.Type.Linear)
             self._transition.start()

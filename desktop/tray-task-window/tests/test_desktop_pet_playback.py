@@ -491,7 +491,9 @@ class PetPlaybackTest(unittest.TestCase):
         self.assertTrue(self.window._png_timer.isActive())
         self.assertEqual(self.window._png_index, 0)
         self.assertEqual(self.window._travel_opacity.opacity(), 1)
-        self.assertEqual(self.window._previous_opacity.opacity(), 1)
+        initial_opacity = self.window._previous_opacity.opacity()
+        self.assertGreater(initial_opacity, 0)
+        self.assertLess(initial_opacity, .5)
         transition = self.window._transition
         duration = transition.duration()
         transition.setCurrentTime(duration // 2)
@@ -499,9 +501,9 @@ class PetPlaybackTest(unittest.TestCase):
         self.assertEqual(self.window._png_index, 1)
         self.assertEqual(self.window._previous_frame.pixmap().cacheKey(), previous_frame)
         self.assertEqual(self.window._travel_opacity.opacity(), 1)
-        self.assertEqual(self.window._previous_opacity.opacity(), .5)
+        self.assertAlmostEqual(self.window._previous_opacity.opacity(), initial_opacity / 2)
         self.window.cancel_travel()
-        self.assertEqual(self.window._previous_opacity.opacity(), .5)
+        self.assertAlmostEqual(self.window._previous_opacity.opacity(), initial_opacity / 2)
         transition.setCurrentTime(duration)
         self.assertTrue(self.window._png_timer.isActive())
         self.assertEqual(self.window._png_index, 1)
@@ -510,7 +512,7 @@ class PetPlaybackTest(unittest.TestCase):
         self.assertTrue(self.window._previous_frame.isHidden())
         self.assertTrue(self.window._png_timer.isActive())
 
-    def test_transition_paints_new_frame_opaque_and_fades_old_silhouette(self):
+    def test_previous_frame_fades_visibly_even_where_the_two_frames_overlap(self):
         self.assertTrue(self.window.play(self.pack, self.animations["attention"]))
         width, height = self.window.width(), self.window.height()
         previous = QPixmap(width, height)
@@ -520,14 +522,22 @@ class PetPlaybackTest(unittest.TestCase):
         incoming.fill(QColor("blue"))
         self.window._label.set_frame(incoming, mirrored=False)
         transition = self.window._transition
-        self.assertEqual(self.window.grab().toImage().pixelColor(self.window.rect().center()), QColor("blue"))
+        center = self.window.rect().center()
+        first_pixel = self.window.grab().toImage().pixelColor(center)
+        self.assertEqual(first_pixel.alpha(), 255)
+        self.assertGreater(first_pixel.red(), 0)
+        self.assertGreater(first_pixel.blue(), first_pixel.red())
         transition.setCurrentTime(transition.duration() // 2)
         image = self.window.grab().toImage()
-        self.assertEqual(image.pixelColor(self.window.rect().center()), QColor("blue"))
+        middle_pixel = image.pixelColor(center)
+        self.assertGreater(middle_pixel.red(), 0)
+        self.assertLess(middle_pixel.red(), first_pixel.red())
         edge = image.pixelColor(1, height // 2)
         self.assertEqual(edge.red(), 255)
         self.assertGreater(edge.alpha(), 0)
         self.assertLess(edge.alpha(), 255)
+        transition.setCurrentTime(transition.duration())
+        self.assertEqual(self.window.grab().toImage().pixelColor(center), QColor("blue"))
 
     def test_manual_rest_works_when_automatic_idle_actions_are_off(self):
         self.animations["sleep"] = replace(
