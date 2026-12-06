@@ -13,8 +13,22 @@ class RabiConversationRulesTest {
         assertEquals("已送达", RabiConversationRules.deliveryStateLabel("delivered"))
         assertEquals("送达待确认", RabiConversationRules.deliveryStateLabel("sent"))
         assertTrue(RabiConversationRules.canUpdateDeliveryState("host_received", "delivered"))
-        assertFalse(RabiConversationRules.canUpdateDeliveryState("host_received", "unconfirmed"))
+        assertTrue(RabiConversationRules.canUpdateDeliveryState("host_received", "unconfirmed"))
+        assertFalse(RabiConversationRules.canUpdateDeliveryState("unconfirmed", "host_received"))
+        assertTrue(RabiConversationRules.canUpdateDeliveryState("unconfirmed", "delivered"))
         assertFalse(RabiConversationRules.canUpdateDeliveryState("delivered", "host_received"))
+    }
+
+    @Test fun terminalRelayReceiptRequiresConfirmationFromTheAgent() {
+        assertEquals("", RabiConversationRules.chatDeliveryState("leased", ""))
+        assertEquals("host_received", RabiConversationRules.chatDeliveryState("leased", "host_received"))
+        assertEquals("unconfirmed", RabiConversationRules.chatDeliveryState("done", "host_received"))
+        assertEquals("unconfirmed", RabiConversationRules.chatDeliveryState("failed", "host_received"))
+        assertEquals("unconfirmed", RabiConversationRules.chatDeliveryState("done", ""))
+        assertEquals("unconfirmed", RabiConversationRules.chatDeliveryState("expired", "host_received"))
+        assertEquals("unconfirmed", RabiConversationRules.chatDeliveryState("expired", ""))
+        assertEquals("failed", RabiConversationRules.chatDeliveryState("failed", ""))
+        assertEquals("delivered", RabiConversationRules.chatDeliveryState("done", "delivered"))
     }
 
     @Test fun lastActivityUsesSavedAndLocalMessagesForTheSameRoleOnTheSamePc() {

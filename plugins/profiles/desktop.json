@@ -305,7 +305,7 @@
     {
       "id": "endpoint:rabilink",
       "package": "io.rabiroute.endpoint.rabilink",
-      "version": "0.1.12",
+      "version": "0.1.13",
       "enabled": true,
       "config": {},
       "grants": []

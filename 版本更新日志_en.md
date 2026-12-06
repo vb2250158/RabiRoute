@@ -30,6 +30,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Route Control (io.rabiroute.manager.route-control) 0.1.29 lets DS Bot persona linking create a missing role route, enable DSH, and set the Bot as the primary Agent. The primary Agent can still be changed in role settings.
 
+- RabiLink Android 0.3.95-dev (98) shows Delivery unconfirmed when host processing ends without a receipt from the Primary Agent.
+
+- The RabiLink endpoint (io.rabiroute.endpoint.rabilink) 0.1.13 closes the original Relay task and keeps the host receipt when delivery fails after host admission.
+
 - WebGUI shows route save progress, confirmations, and action failures in bottom-right toasts. The toolbar offers a reload action after a route conflict.
 
 - When saving a route detects a Manager change, WebGUI reloads the selected role's avatar and name while keeping the existing preview visible.

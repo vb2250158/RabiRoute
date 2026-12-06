@@ -13,6 +13,7 @@ import {
   setRabiLinkRelayWorkerTestOverrides
 } from "./rabilinkRelayWorker.js";
 import { config } from "../../../../config.js";
+import { resolvePipeline } from "../../../../pipelines.js";
 import type { ForwardRecord, ForwardRouteKind, ForwardTemplateValues } from "../../../../routing/types.js";
 import type { WebhookAdapterProfile } from "../../../../adapters/webhookAdapter.js";
 
@@ -261,6 +262,72 @@ test("retiring a Relay worker waits for an accepted task's original finish reque
     assert.equal(finishAttempts[0].body.accepted, true);
   } finally {
     completeFinish();
+    await lease.release();
+  }
+});
+
+test("a phone chat whose persona context fails still finishes with only the host receipt", async t => {
+  configureRelay(t, true);
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabilink-phone-receipt-"));
+  const originalConfig = { dataDir: config.dataDir, memoryDataDir: config.memoryDataDir, routeProfiles: config.routeProfiles };
+  Object.assign(config, { dataDir, memoryDataDir: dataDir, routeProfiles: [{
+    id: "fixture-role", name: "Fixture role", enabled: true, agentRoleId: "Fixture",
+    agentRoleFile: "persona.md", rolesDir: path.join(dataDir, "roles"), dataDir,
+    recentMessageLimit: 10, resolvedPipeline: resolvePipeline("qq_chat"),
+    routeVariables: {}, notificationRules: []
+  }] });
+  t.after(() => {
+    Object.assign(config, originalConfig);
+    fs.rmSync(dataDir, { force: true, recursive: true });
+  });
+  const projectionEnv = { GATEWAY_MANAGER_URL: "http://127.0.0.1:12345", GATEWAY_ID: "fixture-role",
+    PERSONA_MESSAGING_CAPABILITY: "fixture-capability" };
+  const originalEnv = Object.keys(projectionEnv).map(key => [key, process.env[key]] as const);
+  Object.assign(process.env, projectionEnv);
+  t.after(() => {
+    for (const [key, value] of originalEnv) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  let onEvent!: (eventType: string) => void;
+  let claims = 0;
+  let drainError = "";
+  const restore = setRabiLinkRelayWorkerTestOverrides({
+    consumeEvents: async (signal, callback) => { onEvent = callback; await waitForAbort(signal); },
+    claimTask: async () => claims++ === 0
+      ? { id: "failed-persona-projection", ingressPath: "/api/rabilink/devices/input", inputFormat: "opaque-v1",
+          raw: { type: "rabilink.message", deliveryMode: "direct", routeProfileId: "fixture-role",
+            sourceDeviceKind: "phone", sourceDeviceId: "fixture-phone", clientMessageId: "fixture-message", text: "fixture chat" } }
+      : null,
+    patchStatus: () => undefined,
+    appendLog: (_type, entry) => {
+      if (entry.event === "relay_event_drain_failed") drainError = entry.message ?? "";
+    },
+    startReviewer: () => undefined
+  });
+  t.after(restore);
+  const requests: string[] = [];
+  let completion: Record<string, unknown> | undefined;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const pathname = new URL(String(input)).pathname;
+    requests.push(pathname);
+    if (pathname === "/api/internal/role-context/resolve") throw new Error("Role context request timed out.");
+    if (pathname.endsWith("/finish")) completion = JSON.parse(String(init?.body));
+    return Response.json({});
+  });
+  const lease = await acquireRabiLinkRelayWorker(relayProfile, "/rabilink");
+  try {
+    onEvent("ready");
+    await waitFor(() => completion !== undefined || Boolean(drainError));
+    assert.deepEqual(requests.filter(pathname => !pathname.startsWith("/api/desktop-pet/")), [
+      "/worker/tasks/failed-persona-projection/host-received",
+      "/api/internal/role-context/resolve",
+      "/worker/tasks/failed-persona-projection/finish"
+    ], drainError);
+    assert.equal(completion?.status, "done");
+    assert.equal(completion?.chatDeliveryStatus, "host_received");
+  } finally {
     await lease.release();
   }
 });

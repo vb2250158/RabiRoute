@@ -137,7 +137,7 @@ The Devices page exposes Wearable Health settings with a Health Connect or “Xi
 
 ### Everyday chat and navigation
 
-Text sent to a persona shows Sending, Received by host, and Delivered. The host confirms once it records the message. Delivered appears after the configured Primary Agent accepts it. After reconnecting, the app checks the original message receipt.
+Persona chats show Received by host once the host records the message and Delivered once the Primary Agent accepts it. If processing ends without the Primary Agent's receipt, the app shows Delivery unconfirmed. After reconnecting, the app checks pending deliveries using their original message IDs.
 
 - When an Agent asks a question, tap an option to submit it immediately. You can also write an answer in the final field and tap Send below it or use the keyboard's send action. Skip question tells the original session you skipped it.
 

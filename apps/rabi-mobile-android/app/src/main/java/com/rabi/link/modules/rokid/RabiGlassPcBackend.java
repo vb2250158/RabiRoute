@@ -1,5 +1,6 @@
 package com.rabi.link.modules.rokid;
 
+import com.rabi.link.RabiConversationRules;
 import com.rabi.link.RabiConversationSettings;
 import com.rabi.link.RabiConversationTarget;
 import com.rabi.link.RabiLinkRelayConfig;
@@ -1437,15 +1438,12 @@ public final class RabiGlassPcBackend {
             return;
         }
         if (!eventId.equals(receipt.optString("taskId"))) return;
-        String delivery = receipt.optString("chatDeliveryStatus");
         String taskStatus = receipt.optString("status");
-        boolean terminal = "done".equals(taskStatus) || "failed".equals(taskStatus);
-        if ("host_received".equals(delivery) || "delivered".equals(delivery)) {
-            listener.onDeliveryState(messageId, routeId, delivery, "");
-        } else if (terminal) {
-            listener.onDeliveryState(messageId, routeId, "failed".equals(taskStatus) ? "failed" : "unconfirmed", "");
+        String delivery = RabiConversationRules.chatDeliveryState(taskStatus, receipt.optString("chatDeliveryStatus"));
+        if (!delivery.isEmpty()) listener.onDeliveryState(messageId, routeId, delivery, "");
+        if (RabiConversationRules.isTerminalChatTask(taskStatus) && !item.delete() && item.exists()) {
+            listener.onError("无法清理已结束的消息回执");
         }
-        if (terminal && !item.delete() && item.exists()) listener.onError("无法清理已结束的消息回执");
     }
 
     public void submitMedia(byte[] data, String contentType, String fileName, String caption) {

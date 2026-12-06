@@ -678,10 +678,19 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
             }) }
         );
       } catch (error) {
-        if (!questionAnswer) throw error;
-        await finishRelayTask(taskId, { ok: false, status: "done", accepted: false,
-          error: error instanceof Error ? error.message : "The Agent could not receive the answer." });
-        return;
+        if (questionAnswer) {
+          await finishRelayTask(taskId, { ok: false, status: "done", accepted: false,
+            error: error instanceof Error ? error.message : "The Agent could not receive the answer." });
+          return;
+        }
+        if (chatDeliveryStatus !== "host_received") throw error;
+        // The phone already owns an ingress receipt. Settle that same task without redoing delivery.
+        appendAdapterLog(profile.type, {
+          level: "warning",
+          event: "relay_chat_delivery_unconfirmed",
+          message: error instanceof Error ? error.message : String(error),
+          data: { taskId }
+        });
       }
     }
     appendRabiLinkConversationEntry(config.memoryDataDir, {

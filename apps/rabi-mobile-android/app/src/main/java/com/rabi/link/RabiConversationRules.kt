@@ -19,9 +19,23 @@ object RabiConversationRules {
     }
 
     @JvmStatic
+    fun isTerminalChatTask(taskStatus: String): Boolean =
+        taskStatus == "done" || taskStatus == "failed" || taskStatus == "expired"
+
+    @JvmStatic
+    fun chatDeliveryState(taskStatus: String, receipt: String): String = when {
+        receipt == "delivered" -> "delivered"
+        taskStatus == "failed" && receipt != "host_received" -> "failed"
+        isTerminalChatTask(taskStatus) -> "unconfirmed"
+        receipt == "host_received" -> "host_received"
+        else -> ""
+    }
+
+    @JvmStatic
     fun canUpdateDeliveryState(current: String, next: String): Boolean = when (current) {
         "delivered" -> next == "delivered"
-        "host_received" -> next == "host_received" || next == "delivered"
+        "host_received" -> next == "host_received" || next == "unconfirmed" || next == "delivered"
+        "unconfirmed" -> next == "unconfirmed" || next == "delivered"
         else -> true
     }
 
