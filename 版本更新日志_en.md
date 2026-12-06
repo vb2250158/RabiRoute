@@ -8,6 +8,9 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- When desktop pets switch actions, the last frame of the previous action fades out after the new action has fully faded in.
+- Fixed seams in Windows desktop pet cat-paw bubbles at fractional display scales.
+
 - Local WebGUI tabs share live event connections. Workbench releases idle connections when there are no remote devices to monitor, keeping canvas lists and details responsive across tabs.
 
 - Model Services lists installed local CLIs. It retries temporary connection failures and keeps the last successfully loaded models available.

@@ -299,7 +299,8 @@ class DesktopPetWindow(QWidget):
 
     def cancel_travel(self, *, completed: bool = False) -> None:
         self._cancel_turn()
-        active = self.travelling
+        if not self.travelling:
+            return
         self._travel_kind = ""
         self._travel_timer.stop()
         self._travel_opacity.setOpacity(1)
@@ -307,10 +308,9 @@ class DesktopPetWindow(QWidget):
         self._travel_halo.hide()
         if self._png_frames and self._active_animation:
             self._png_timer.start(self._frame_interval(self._active_animation.state.fps))
-        if active:
-            qInfo("rabiroute.desktop-pet.motion " + ("desktop_pet_travel_completed" if completed else "desktop_pet_travel_cancelled"))
-            self.travel_result.emit(completed)
-            self.travel_finished.emit()
+        qInfo("rabiroute.desktop-pet.motion " + ("desktop_pet_travel_completed" if completed else "desktop_pet_travel_cancelled"))
+        self.travel_result.emit(completed)
+        self.travel_finished.emit()
 
     def face_toward(self, target: QPoint, *, arrival: bool = True) -> None:
         """Turn in place toward a logical desktop point."""
@@ -461,12 +461,12 @@ class DesktopPetWindow(QWidget):
             self._previous_frame.set_frame(previous, mirrored=previous_mirrored)
             self._previous_opacity.setOpacity(1)
             self._travel_opacity.setOpacity(0)
+            self._previous_frame.stackUnder(self._label)
             self._previous_frame.show()
-            self._previous_frame.raise_()
             self._transition.setDuration(_CLICK_CROSSFADE_DURATION_MS if click_feedback else 120)
             self._transition.setEasingCurve(self._click_crossfade_easing if click_feedback else QEasingCurve.Type.Linear)
             self._transition.setStartValue(0.0)
-            self._transition.setEndValue(1.0)
+            self._transition.setEndValue(2.0)
             self._transition.start()
         if click_feedback:
             self.play_click_feedback()
@@ -488,8 +488,9 @@ class DesktopPetWindow(QWidget):
 
     def _blend_frames(self, value: object) -> None:
         progress = float(value)
-        self._previous_opacity.setOpacity(1 - progress)
-        self._travel_opacity.setOpacity(progress)
+        # Keep the old frame opaque under the incoming frame until fade-in completes.
+        self._travel_opacity.setOpacity(min(1.0, progress))
+        self._previous_opacity.setOpacity(min(1.0, 2.0 - progress))
 
     def _finish_transition(self, *, resume_playback: bool = True) -> None:
         was_blending = not self._previous_frame.isHidden()

@@ -65,6 +65,7 @@ Companion observation captures the visible foreground-window region in the backg
 Submitting approval feedback, or triggering a rule is an explicit user action. The panel never creates, edits, completes, archives, or deletes plan and memory files directly; Manager writes approval feedback to its audit record and the Agent decides whether to update the plan.
 
 Click a desktop pet to see it squash toward the bottom of its frame and spring back while its usual click animation plays.
+During a transition, the previous action's last frame stays underneath until the new action has fully faded in, then fades out.
 
 ## Pet wandering
 

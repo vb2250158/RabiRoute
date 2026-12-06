@@ -9,6 +9,7 @@ from unittest.mock import patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PIL import Image
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtTest import QTest, QSignalSpy
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QSlider
 from rabiroute_tray.desktop_pet_client import DesktopPetBinding, DesktopPetIdleBehavior, LoadedDesktopPetAnimation
@@ -303,7 +304,7 @@ class PetPlaybackTest(unittest.TestCase):
         self.finish_reaction()
         self.assertEqual(self.window.active_state, "idle")
 
-    def test_click_squashes_the_incoming_action_while_both_layers_crossfade(self):
+    def test_click_squashes_the_incoming_action_during_the_transition(self):
         origin = self.window.geometry()
         QTest.mouseClick(self.window, Qt.MouseButton.LeftButton, pos=QPoint(20, 20))
         self.assertEqual(self.window.active_state, "attention")
@@ -313,6 +314,10 @@ class PetPlaybackTest(unittest.TestCase):
         self.assertEqual(animation.duration(), 220)
         self.assertEqual(self.window._transition.duration(), 180)
         self.assertAlmostEqual(self.window._transition.easingCurve().valueForProgress(.5), .8024, places=3)
+        self.window._transition.setCurrentTime(20)
+        self.assertGreater(self.window._travel_opacity.opacity(), 0)
+        self.assertLess(self.window._travel_opacity.opacity(), 1)
+        self.assertEqual(self.window._previous_opacity.opacity(), 1)
         self.assertTrue(self.window._png_timer.isActive())
         animation.setCurrentTime(99)
         self.assertAlmostEqual(self.window._label.squash_scale, .55)
@@ -478,16 +483,50 @@ class PetPlaybackTest(unittest.TestCase):
         self.assertFalse(self.window._png_timer.isActive())
 
     def test_transition_keeps_first_frame_until_fade_and_replay_starts_immediately(self):
+        self.window._advance_png_frame()
+        previous_frame = self.window._label.pixmap().cacheKey()
         action = self.animations["attention"]
         self.assertTrue(self.window.play(self.pack, action))
         self.assertTrue(self.window.animation_running)
         self.assertFalse(self.window._png_timer.isActive())
-        self.window._transition.setCurrentTime(self.window._transition.duration())
+        transition = self.window._transition
+        duration = transition.duration()
+        transition.setCurrentTime(duration // 4)
+        self.assertEqual(self.window._previous_frame.pixmap().cacheKey(), previous_frame)
+        self.assertEqual(self.window._travel_opacity.opacity(), .5)
+        self.assertEqual(self.window._previous_opacity.opacity(), 1)
+        self.window.cancel_travel()
+        self.assertEqual(self.window._travel_opacity.opacity(), .5)
+        self.assertFalse(self.window._png_timer.isActive())
+        transition.setCurrentTime(duration // 2)
+        self.assertEqual(self.window._travel_opacity.opacity(), 1)
+        self.assertEqual(self.window._previous_opacity.opacity(), 1)
+        transition.setCurrentTime(duration * 3 // 4)
+        self.assertEqual(self.window._travel_opacity.opacity(), 1)
+        self.assertEqual(self.window._previous_opacity.opacity(), .5)
+        transition.setCurrentTime(duration)
         self.assertTrue(self.window._png_timer.isActive())
         self.assertEqual(self.window._png_index, 0)
+        self.assertTrue(self.window._previous_frame.isHidden())
         self.assertTrue(self.window.play(self.pack, action))
         self.assertTrue(self.window._previous_frame.isHidden())
         self.assertTrue(self.window._png_timer.isActive())
+
+    def test_transition_paints_the_incoming_frame_over_the_opaque_previous_frame(self):
+        self.assertTrue(self.window.play(self.pack, self.animations["attention"]))
+        for layer, color in ((self.window._previous_frame, "red"), (self.window._label, "blue")):
+            frame = QPixmap(self.window.size())
+            frame.fill(QColor(color))
+            layer.set_frame(frame, mirrored=False)
+        transition = self.window._transition
+        transition.setCurrentTime(transition.duration() // 4)
+        pixel = self.window.grab().toImage().pixelColor(self.window.rect().center())
+        self.assertEqual(pixel.alpha(), 255)
+        self.assertGreater(pixel.red(), 0)
+        self.assertGreater(pixel.blue(), 0)
+        transition.setCurrentTime(transition.duration() // 2)
+        pixel = self.window.grab().toImage().pixelColor(self.window.rect().center())
+        self.assertEqual(pixel, QColor("blue"))
 
     def test_manual_rest_works_when_automatic_idle_actions_are_off(self):
         self.animations["sleep"] = replace(

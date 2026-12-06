@@ -1,12 +1,13 @@
+import math
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import unittest
 from unittest.mock import patch
 from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
-from PySide6.QtWidgets import QApplication, QPushButton
-from rabiroute_tray.desktop_pet_bubble import nine_slice_rects, place_dialogue_bubble
+from PySide6.QtWidgets import QApplication, QPushButton, QWidget
+from rabiroute_tray.desktop_pet_bubble import TAIL_HEIGHT, DesktopPetBubble, nine_slice_rects, place_dialogue_bubble
 from rabiroute_tray.desktop_pet_bubble_settings import DesktopPetBubbleSettings
 from rabiroute_tray.desktop_pet_events import DesktopPetEventStream
 from rabiroute_tray.desktop_pet_speech import DesktopPetSpeech
@@ -58,7 +59,6 @@ class PetSpeechTest(unittest.TestCase):
 
 
     def test_bubble_scrollbar_keeps_custom_text_skin_opacity_and_tracks_style_updates(self):
-        from rabiroute_tray.desktop_pet_bubble import DesktopPetBubble
         from rabiroute_tray.theme import apply_rabi_application_theme
         from PySide6.QtGui import QPalette
         bubble = DesktopPetBubble(Qt.WindowType.Tool)
@@ -153,6 +153,34 @@ class PetSpeechTest(unittest.TestCase):
             self.assertFalse(dialog.preview._skin.isNull())
         finally:
             dialog.close()
+
+    def test_cat_paw_skin_has_no_translucent_seams_at_fractional_display_scales(self):
+        bubble = DesktopPetBubble(Qt.WindowType.Tool)
+        self.addCleanup(bubble.close)
+        bubble.set_content("A single line")
+        bubble.setFixedWidth(271)
+        self.assertFalse(bubble._skin.isNull())
+        for scale in (1, 1.25, 1.5, 1.75, 2):
+            for tail_up in (False, True):
+                with self.subTest(scale=scale, tail_up=tail_up):
+                    bubble.set_attachment(True, upward=tail_up)
+                    image = QImage(math.ceil(bubble.width() * scale), math.ceil(bubble.height() * scale),
+                                   QImage.Format.Format_ARGB32_Premultiplied)
+                    image.setDevicePixelRatio(scale)
+                    image.fill(Qt.GlobalColor.transparent)
+                    with QPainter(image) as painter:
+                        bubble.render(painter, QPoint(), renderFlags=QWidget.RenderFlag(0))
+
+                    # Cross both inner tile boundaries in each direction.
+                    offset = TAIL_HEIGHT if tail_up else 0
+                    row = round((offset + 38) * scale)
+                    column = round(100 * scale)
+                    horizontal = (image.pixelColor(x, row).alpha()
+                                  for x in range(round(30 * scale), round((bubble.width() - 30) * scale)))
+                    vertical = (image.pixelColor(column, y).alpha()
+                                for y in range(round((offset + 8) * scale), round((offset + 68) * scale)))
+                    self.assertGreaterEqual(min(min(horizontal), min(vertical)), 250)
+                    self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
 
     def test_pointer_tracks_pet_after_frame_is_clamped_at_screen_edges(self):
         area = QRect(-1920, 0, 1920, 1080)

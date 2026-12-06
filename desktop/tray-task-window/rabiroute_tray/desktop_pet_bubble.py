@@ -322,11 +322,16 @@ class DesktopPetBubble(QWidget):
         tail.lineTo(base_x + 10, base_y)
         cat_paw = self._style["skin"] == "cat-paw"
         if self._attached and cat_paw and not self._skin.isNull():
+            # At fractional display scales, antialiasing each tile's edges
+            # separately leaves translucent seams. The texture has its own
+            # smooth outline, so only the separately drawn pointer needs AA.
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
             painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             for destination, source in nine_slice_rects(round(self._skin_rect.width()), round(self._skin_rect.height()), self.width(), body_height):
                 destination.translate(0, body_y)
                 source.translate(self._skin_rect.topLeft())
                 painter.drawPixmap(destination, self._skin, source)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.fillPath(tail, self._skin_fill)
             painter.setPen(QPen(self._skin_border, 1.2))
             painter.drawPath(tail)
