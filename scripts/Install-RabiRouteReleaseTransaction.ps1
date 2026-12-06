@@ -192,20 +192,13 @@ function Get-Sha256File([string]$Path) {
     try { return ([BitConverter]::ToString($sha.ComputeHash($stream))).Replace('-','').ToLowerInvariant() }
     finally { $sha.Dispose(); $stream.Dispose() }
 }
-# Expand-Archive in Windows PowerShell 5.1 spends tens of minutes on payloads with
-# tens of thousands of small files. bsdtar ships with Windows 10 1803+, handles zip
-# input, and preserves the UTF-8 entry names these release archives use, so prefer
-# it and keep Expand-Archive only as a fallback.
+# Use the framework ZIP reader directly. The Windows inbox tar on some builds
+# loses characters when opening Unicode archive and destination paths.
 function Expand-ReleaseArchive([string]$LiteralPath, [string]$DestinationPath) {
     [IO.Directory]::CreateDirectory($DestinationPath) | Out-Null
     Assert-NoReparse $DestinationPath
-    $tar = Join-Path $env:SystemRoot "System32\tar.exe"
-    if (Test-Path -LiteralPath $tar -PathType Leaf) {
-        & $tar "-xf" $LiteralPath "-C" $DestinationPath
-        if ($LASTEXITCODE -eq 0) { Assert-NoReparse $DestinationPath; return }
-        throw "Release archive extraction failed (tar exit $LASTEXITCODE): $LiteralPath"
-    }
-    Expand-Archive -LiteralPath $LiteralPath -DestinationPath $DestinationPath -Force
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::ExtractToDirectory($LiteralPath, $DestinationPath, [Text.Encoding]::UTF8)
     Assert-NoReparse $DestinationPath
 }
 function Read-Candidate([string]$Candidate, [string]$Expected) {

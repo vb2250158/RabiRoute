@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 
 const repository = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const windows = { skip: process.platform !== "win32", timeout: 120_000 };
+// The Windows release runner provisions a supported interpreter on PATH.
+const python = "python.exe";
 function run(executable, args, options = {}) {
   const result = spawnSync(executable, args, { encoding: "utf8", windowsHide: true, timeout: 90_000, ...options });
   assert.equal(result.status, 0, result.stderr || result.stdout || String(result.error));
@@ -59,7 +61,7 @@ test("Windows runtime has product metadata, the exact product icons, and working
     const identity = JSON.parse(run(executable, [parentScript, childScript]));
     assert.equal(identity.parent.toLowerCase(), executable.toLowerCase());
     assert.equal(identity.child.toLowerCase(), executable.toLowerCase());
-    run("py.exe", ["-3.10", "-c", iconCheck, executable, path.join(repository, "assets/rabiroute-icon.ico")],
+    run(python, ["-c", iconCheck, executable, path.join(repository, "assets/rabiroute-icon.ico")],
       { env: { ...process.env, PYTHONPATH: path.join(process.env.LOCALAPPDATA, "RabiRoute/build-cache/executable-identity-pyinstaller-6.16.0") } });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
@@ -86,10 +88,10 @@ test("Speech launcher preserves its interpreter version and copyright with the o
     for (const value of [environment.HOME, environment.APPDATA, environment.LOCALAPPDATA, environment.TEMP]) fs.mkdirSync(value, { recursive: true });
     fs.mkdirSync(environment.RABISPEECH_DATA_ROOT, { recursive: true });
     fs.writeFileSync(environment.RABISPEECH_CONFIG, "{}\n");
-    const interpreter = JSON.parse(run("py.exe", ["-3.10", "-c", "import sys,json; print(json.dumps(dict(executable=sys.executable,home=sys.base_prefix,version=sys.version)))"], { env: environment }));
+    const interpreter = JSON.parse(run(python, ["-c", "import sys,json; print(json.dumps(dict(executable=sys.executable,home=sys.base_prefix,version=sys.version)))"], { env: environment }));
     const originalBytes = fs.readFileSync(interpreter.executable);
     run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File",
-      path.join(source, "scripts/build-windows-host.ps1"), "-ApplicationRoot", repository, "-Python", "py -3.10"], { env: environment });
+      path.join(source, "scripts/build-windows-host.ps1"), "-ApplicationRoot", repository, "-Python", python], { env: environment });
     const executable = path.join(source, "runtime/RabiSpeech.exe");
     const original = metadata(interpreter.executable), actual = metadata(executable);
     assert.equal(actual.description, "RabiSpeech");
@@ -108,6 +110,6 @@ test("Speech launcher preserves its interpreter version and copyright with the o
     assert.equal(fs.realpathSync.native(probe.config), fs.realpathSync.native(environment.RABISPEECH_CONFIG));
     assert.equal(fs.realpathSync.native(probe.executable), fs.realpathSync.native(executable));
     assert.equal(run(executable, ["-c", "import sys; print(sys.version)"], { env: runtimeEnvironment }), interpreter.version);
-    run("py.exe", ["-3.10", "-c", iconCheck, executable, path.join(repository, "assets/rabiroute-icon.ico")], { env: environment });
+    run(python, ["-c", iconCheck, executable, path.join(repository, "assets/rabiroute-icon.ico")], { env: environment });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

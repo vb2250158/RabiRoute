@@ -159,9 +159,9 @@ test("fenced stop selects the state-owned generation and fails closed on incompl
   }
 });
 
-function makeFixture(scenario = "success", packageVersion = "9.9.9") {
+function makeFixture(scenario = "success", packageVersion = "9.9.9", installName = "install") {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-release-transaction-"));
-  const install = path.join(root, "install");
+  const install = path.join(root, installName);
   const distribution = path.join(root, "distribution");
   const version = path.join(distribution, "version-build");
   fs.mkdirSync(version, { recursive: true });
@@ -1198,7 +1198,7 @@ test("PowerShell 5.1 -File consumes structured component paths across all select
     await new Promise((resolve, reject) => { const out = fs.createWriteStream(filename); zip.outputStream.pipe(out); out.on("close", resolve); out.on("error", reject); zip.outputStream.on("error", reject); zip.end(); });
   }
   for (const selected of [[], ["agent-codex"], ["agent-cli"], ["agent-codex", "agent-cli"]]) {
-    const f = makeFixture();
+    const f = makeFixture("success", "9.9.9", "已安装 with spaces");
     try {
       const distribution = path.join(f.root, "distribution"), archiveDir = path.join(f.root, "路径 with spaces");
       fs.mkdirSync(archiveDir);

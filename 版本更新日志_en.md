@@ -210,6 +210,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.166 - 2026-12-06
+
+- Windows setup and upgrades support component archives and installation directories with Unicode characters and spaces.
+
 ## 0.15.165 - 2026-12-06
 
 - Message history verifies archive lookup hints and cached records against the file contents, so same-size replacements with unchanged timestamps are detected. Existing archives and indexes continue to work.
