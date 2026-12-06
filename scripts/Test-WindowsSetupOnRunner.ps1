@@ -13,12 +13,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 $root = Join-Path $env:RUNNER_TEMP 'Rabi Setup QA'
 if (Test-Path -LiteralPath $root) { throw "Installation destination must be empty: $root" }
 
-function Install-AndCheck([string]$Setup, [version]$Expected, [string]$Components) {
-    $log = Join-Path $env:RUNNER_TEMP "setup-$Expected.log"
-    $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$root`" /COMPONENTS=`"$Components`" /LOG=`"$log`""
-    $process = Start-Process $Setup -ArgumentList $arguments -PassThru
-    if (-not $process.WaitForExit(900000)) { throw "Setup timed out. See $log" }
-    if ($process.ExitCode) { throw "Setup failed with code $($process.ExitCode). See $log" }
+function Confirm-InstalledRuntime([version]$Expected) {
     $pointer = Get-Content (Join-Path $root 'current.json') -Raw | ConvertFrom-Json
     if ($pointer.appId -ne 'io.rabiroute.windows' -or $pointer.releaseId -notmatch ('^' + [regex]::Escape([string]$Expected) + '-[0-9a-f]{12}$')) {
         throw "Setup did not install the expected release $Expected"
@@ -39,7 +34,7 @@ function Install-AndCheck([string]$Setup, [version]$Expected, [string]$Component
         } catch { Write-Verbose $_ }
         Start-Sleep -Seconds 2
     } while ([datetime]::UtcNow -lt $deadline)
-    throw "The installed $Expected Host, Manager and WebGUI did not become ready. See $log"
+    throw "The installed $Expected Host, Manager and WebGUI did not become ready."
 }
 
 if ($Scenario -eq 'upgrade') {
@@ -49,19 +44,28 @@ if ($Scenario -eq 'upgrade') {
         Sort-Object { [version]$_.tagName.Substring(1) } -Descending | Select-Object -First 1
     if (-not $previous) { throw 'No earlier public release found for the upgrade test.' }
     $oldVersion = $previous.tagName.Substring(1)
-    $name = "RabiRoute-$oldVersion-windows-x64-setup.exe"
+    $name = "RabiRoute-$oldVersion-windows-x64-portable.zip"
     $old = Join-Path $env:RUNNER_TEMP 'previous-release'
     gh release download $previous.tagName --repo $env:GITHUB_REPOSITORY --dir $old --pattern $name --pattern SHA256SUMS.txt
     if ($LASTEXITCODE) { throw 'Could not obtain the previous release.' }
-    $setup = Join-Path $old $name
-    $hash = (Get-FileHash -LiteralPath $setup).Hash
-    if (-not (Select-String -LiteralPath (Join-Path $old 'SHA256SUMS.txt') -Pattern ("^$hash\s+\*?" + [regex]::Escape($name) + '$'))) { throw 'Previous setup checksum mismatch.' }
-    $previousGeneration = Install-AndCheck $setup $oldVersion 'core,desktop'
+    $archive = Join-Path $old $name
+    $hash = (Get-FileHash -LiteralPath $archive).Hash
+    if (-not (Select-String -LiteralPath (Join-Path $old 'SHA256SUMS.txt') -Pattern ("^$hash\s+\*?" + [regex]::Escape($name) + '$'))) { throw 'Previous portable release checksum mismatch.' }
+    # Establish a real previous runtime without relying on its historical installer.
+    [IO.Compression.ZipFile]::ExtractToDirectory($archive, $root)
+    $previousGeneration = Confirm-InstalledRuntime $oldVersion
+    Write-Host "The verified $oldVersion portable release is running in $root."
     $marker = Join-Path $root 'data\upgrade-qa.txt'
     $value = [guid]::NewGuid().ToString()
     Set-Content -LiteralPath $marker -Value $value -NoNewline
 }
-$generation = Install-AndCheck (Join-Path $Assets "RabiRoute-$Version-windows-x64-setup.exe") $Version 'core,desktop,agentcodex,agentcli'
+$setup = Join-Path $Assets "RabiRoute-$Version-windows-x64-setup.exe"
+$log = Join-Path $env:RUNNER_TEMP "setup-$Version.log"
+$arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}" /COMPONENTS="core,desktop,agentcodex,agentcli" /LOG="{1}"' -f $root, $log
+$process = Start-Process $setup -ArgumentList $arguments -PassThru
+if (-not $process.WaitForExit(900000)) { throw "Setup timed out. See $log" }
+if ($process.ExitCode) { throw "Setup failed with code $($process.ExitCode). See $log" }
+$generation = Confirm-InstalledRuntime $Version
 if ($Scenario -eq 'upgrade' -and ($generation -eq $previousGeneration -or (Get-Content -LiteralPath $marker -Raw) -ne $value)) {
     throw 'Upgrade did not adopt the new generation or retain existing data.'
 }

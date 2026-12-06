@@ -218,6 +218,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.170 - 2026-12-07
+
+- Windows upgrade verification starts a checksummed previous portable release, applies the new Setup, and verifies the new Host generation and retained data. An existing build can rerun the same upgrade check.
+
 ## 0.15.169 - 2026-12-06
 
 - The Windows splash waits for the tray to become ready. A tray startup failure shows a dismissible message.

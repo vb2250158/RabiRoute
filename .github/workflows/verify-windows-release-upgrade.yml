@@ -1,0 +1,82 @@
+name: Verify Windows release upgrade
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Run that produced the Windows release artifact
+        required: true
+        type: string
+      version:
+        description: Tagged Windows release version without the v prefix
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify-existing-upgrade:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify the source workflow and tag
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:SOURCE_RUN -notmatch '^[0-9]+$' -or $env:RELEASE_VERSION -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+              throw 'Invalid release run or version.'
+          }
+          $tag = "v$env:RELEASE_VERSION"
+          $run = gh run view $env:SOURCE_RUN --repo $env:GITHUB_REPOSITORY --json event,headBranch,headSha,workflowName,jobs | ConvertFrom-Json
+          if ($LASTEXITCODE -or $run.event -ne 'workflow_dispatch' -or $run.workflowName -ne 'Release Windows package' -or
+              $run.headBranch -cne $tag -or @($run.jobs | Where-Object { $_.name -ceq 'windows-x64' -and $_.conclusion -ceq 'success' }).Count -ne 1) {
+              throw 'The original Windows build must pass for the requested release tag.'
+          }
+          $ref = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/tags/$tag" | ConvertFrom-Json
+          if ($LASTEXITCODE) { throw 'Cannot read the source tag.' }
+          $target = $ref.object
+          if ($target.type -eq 'tag') {
+              $annotated = gh api "repos/$env:GITHUB_REPOSITORY/git/tags/$($target.sha)" | ConvertFrom-Json
+              if ($LASTEXITCODE) { throw 'Cannot resolve the annotated source tag.' }
+              $target = $annotated.object
+          }
+          if ($target.type -ne 'commit' -or $target.sha -cne $run.headSha) { throw 'The artifact run does not match the tagged source.' }
+          Write-Host "Verified source workflow $env:SOURCE_RUN for $tag at $($target.sha)."
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: RabiRoute-${{ inputs.version }}-windows-x64
+          path: ${{ runner.temp }}/release-assets
+      - name: Verify the release artifact bytes and exercise the upgrade
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: |
+          $assets = Join-Path $env:RUNNER_TEMP 'release-assets'
+          $setup = "RabiRoute-$env:RELEASE_VERSION-windows-x64-setup.exe"
+          $portable = "RabiRoute-$env:RELEASE_VERSION-windows-x64-portable.zip"
+          $manifest = Get-Content -LiteralPath (Join-Path $assets 'SHA256SUMS.txt')
+          foreach ($name in @($setup, $portable, 'component-core.zip', 'component-desktop.zip', 'component-agent-codex.zip', 'component-agent-cli.zip')) {
+              $hash = (Get-FileHash -LiteralPath (Join-Path $assets $name)).Hash
+              if (@($manifest | Where-Object { $_ -match ('^' + $hash + '\s+\*?' + [regex]::Escape($name) + '$') }).Count -ne 1) {
+                  throw "Release checksum mismatch for $name."
+              }
+          }
+          ./scripts/Test-WindowsSetupOnRunner.ps1 -Assets $assets -Version $env:RELEASE_VERSION -Scenario upgrade
+      - name: Preserve Setup diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: setup-diagnostics-upgrade
+          path: ${{ runner.temp }}/setup-*.log
+          retention-days: 7
