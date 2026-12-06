@@ -5,20 +5,35 @@ import { executeDsBotRequestOnOwner } from "./agentAdapters/dshOwnerExecution.js
 const catalog = { schemaVersion: 1 as const, botScopeId: "scope", runtimeId: "runtime", bots: [{ botId: "bot", botName: "Bot" }] };
 const payload = { schemaVersion: 1 as const, botScopeId: "scope", botId: "bot", deliveryId: "tick", message: "task" };
 const accepted = { ...payload, state: "accepted", sessionId: "current-part", requestId: "tick" };
+const fixtureBaseUrl = "http://127.0.0.1:1234";
 
 test("DSBot catalog uses authenticated native channel without session or primary binding", async () => {
   const calls: unknown[] = [];
-  const result = await requestDshBotAutomation("rabi-automation-catalog", { schemaVersion: 1 }, { baseUrl: "http://127.0.0.1:1234", fetch: async (base, method, body) => {
+  const result = await requestDshBotAutomation("rabi-automation-catalog", { schemaVersion: 1 }, { baseUrl: fixtureBaseUrl, fetch: async (base, method, body) => {
     calls.push([base, method, JSON.parse(body)]); return Response.json({ ok: true, value: catalog });
   } });
-  assert.deepEqual(result, { ...catalog, dshBaseUrl: "http://127.0.0.1:1234" });
-  assert.deepEqual(calls, [["http://127.0.0.1:1234", "bot", { endpoint: "rabi-automation-catalog", payload: { schemaVersion: 1 } }]]);
+  assert.deepEqual(result, { ...catalog, dshBaseUrl: fixtureBaseUrl });
+  assert.deepEqual(calls, [[fixtureBaseUrl, "bot", { endpoint: "rabi-automation-catalog", payload: { schemaVersion: 1 } }]]);
 });
 
 test("DSBot native receipts require exact scope, Bot and request identity", async () => {
-  for (const value of [{ ...accepted, botScopeId: "copied" }, { ...accepted, botId: "other" }, { ...accepted, requestId: "other" }, { ...accepted, deliveryId: "other" }]) await assert.rejects(requestDshBotAutomation("rabi-automation-deliver", payload, { fetch: async () => Response.json({ ok: true, value }) }));
-  await assert.rejects(requestDshBotAutomation("rabi-automation-deliver", payload, { fetch: async () => { throw new Error("lost response"); } }), error => (error as { uncertain: boolean }).uncertain === true);
-  await assert.rejects(requestDshBotAutomation("rabi-automation-catalog", { schemaVersion: 1 }, { fetch: async () => new Response(null, { status: 404 }) }), error => (error as { code: string }).code === "DS_BOT_UNSUPPORTED");
+  for (const identity of [{ botScopeId: "copied" }, { botId: "other" }, { deliveryId: "other" }]) {
+    await assert.rejects(requestDshBotAutomation("rabi-automation-deliver", payload, {
+      baseUrl: fixtureBaseUrl,
+      fetch: async () => Response.json({ ok: true, value: { ...accepted, ...identity } })
+    }), { message: "DSBot receipt does not match the original destination and delivery.", uncertain: true });
+  }
+  await assert.rejects(requestDshBotAutomation("rabi-automation-deliver", payload, {
+    baseUrl: fixtureBaseUrl,
+    fetch: async () => Response.json({ ok: true, value: { ...accepted, requestId: "other" } })
+  }), { message: "DSBot returned no native admission receipt.", uncertain: true });
+  await assert.rejects(requestDshBotAutomation("rabi-automation-deliver", payload, {
+    baseUrl: fixtureBaseUrl,
+    fetch: async () => { throw new Error("lost response"); }
+  }), { message: "lost response", uncertain: true });
+  await assert.rejects(requestDshBotAutomation("rabi-automation-catalog", { schemaVersion: 1 }, {
+    baseUrl: fixtureBaseUrl, fetch: async () => new Response(null, { status: 404 })
+  }), { code: "DS_BOT_UNSUPPORTED" });
 });
 
 test("DSBot owner branch needs no cwd and never routes through ordinary Session transport", async () => {
@@ -63,7 +78,7 @@ test("original UTC schedule occurrence reaches deliver and reconcile without cha
 test("DSBot HTTP channel serializes the supplied UTC occurrence and omits absent occurrence", async () => {
   for (const scheduledAt of [undefined, "2030-06-10T02:00:00.000Z"]) {
     const original = { ...payload, ...(scheduledAt ? { scheduledAt } : {}) };
-    await requestDshBotAutomation("rabi-automation-reconcile", original, { baseUrl: "http://127.0.0.1:1234", fetch: async (_base, method, body) => {
+    await requestDshBotAutomation("rabi-automation-reconcile", original, { baseUrl: fixtureBaseUrl, fetch: async (_base, method, body) => {
       assert.equal(method, "bot");
       assert.deepEqual(JSON.parse(body), { endpoint: "rabi-automation-reconcile", payload: original });
       assert.equal(Object.hasOwn(JSON.parse(body).payload, "scheduledAt"), scheduledAt !== undefined);

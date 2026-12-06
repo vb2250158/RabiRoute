@@ -215,19 +215,45 @@ test("self destination resolves exact local scope, Bot and live runtime without 
   for (const query of ["botScopeId=other&botId=bot&runtimeId=runtime", "botScopeId=scope&botId=bot&runtimeId=copied-runtime", "botScopeId=scope&botId=missing&runtimeId=runtime"]) assert.equal((await selected.handler(input("/?" + query))).status, 404);
 });
 
-test("self destination refuses incomplete remote discovery or ambiguous local configuration", async () => {
-  let calls = 0;
+test("self destination refuses incomplete remote discovery or ambiguous local configuration", async t => {
+  const cleanHome = await fs.mkdtemp(path.join(os.tmpdir(), "dsh-no-local-owner-"));
+  const previousHome = process.env.DSH_HOME, previousUrl = process.env.DSH_WEB_URL;
+  process.env.DSH_HOME = cleanHome;
+  delete process.env.DSH_WEB_URL;
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    if (previousUrl === undefined) delete process.env.DSH_WEB_URL;
+    else process.env.DSH_WEB_URL = previousUrl;
+    await fs.rm(cleanHome, { recursive: true, force: true });
+  });
+  const calls: Array<string | undefined> = [];
+  const origin = "http://127.0.0.1:1234";
   const catalog = { schemaVersion: 1 as const, botScopeId: "scope", runtimeId: "runtime", bots: [{ botId: "bot", botName: "Bot" }] };
   const query = "/?botScopeId=scope&botId=bot&runtimeId=runtime";
-  const operations = createDshNativeOperations({ configuredTargets: () => ({ localBaseUrls: [], remoteTargetIds: ["remote:configured:dsh"] }), botRequest: async () => { calls++; return catalog; } });
+  const operations = createDshNativeOperations({
+    configuredTargets: () => ({ localBaseUrls: [origin], remoteTargetIds: ["remote:configured:dsh"] }),
+    botRequest: async (_endpoint, _payload, options) => { calls.push(options?.baseUrl); return catalog; }
+  });
   const selected = operation(operations, "ds-bot-destination.read");
-  assert.equal((await selected.handler(input(query))).status, 200); assert.equal(calls, 1);
-  assert.equal((await selected.handler(input(query.replace("runtimeId=runtime", "runtimeId=another-runtime")))).status, 503); assert.equal(calls, 2);
+  const exact = await selected.handler(input(query));
+  assert.equal(exact.status, 200);
+  assert.deepEqual(exact.body, { code: 0, data: { target: { kind: "ds_bot", agentAdapter: "dsh", agentTargetId: "local:dsh", dshBaseUrl: origin, botScopeId: "scope", botId: "bot", botName: "Bot" } } });
+  assert.equal((await selected.handler(input(query.replace("runtimeId=runtime", "runtimeId=another-runtime")))).status, 503);
   assert.equal((await selected.handler(input(query + "&agentTargetId=remote:unknown:dsh"))).status, 404);
-  assert.equal((await selected.handler(input(query + "&agentTargetId=remote:configured:dsh"))).status, 503); assert.equal(calls, 2);
-  assert.equal((await selected.handler(input(query + "&agentTargetId=local:dsh"))).status, 200); assert.equal(calls, 3);
+  assert.equal((await selected.handler(input(query + "&agentTargetId=remote:configured:dsh"))).status, 503);
+  assert.equal((await selected.handler(input(query + "&dshBaseUrl=http://unknown.invalid"))).status, 404);
+  assert.deepEqual(calls, [origin, origin]);
+  assert.equal((await selected.handler(input(query + "&agentTargetId=local:dsh"))).status, 200);
+  assert.deepEqual(calls, [origin, origin, origin]);
   const ambiguous = createDshNativeOperations({ configuredTargets: () => ({ localBaseUrls: ["http://one.invalid", "http://two.invalid"], remoteTargetIds: [] }), botRequest: async () => catalog });
   assert.equal((await operation(ambiguous, "ds-bot-destination.read").handler(input(query))).status, 409);
+  let unconfiguredRequests = 0;
+  const unconfigured = createDshNativeOperations({ botRequest: async () => { unconfiguredRequests++; return catalog; } });
+  const unavailable = await operation(unconfigured, "ds-bot-destination.read").handler(input(query));
+  assert.equal(unavailable.status, 503);
+  assert.equal((unavailable.body as { errorCode: string }).errorCode, "DSH_NATIVE_UNAVAILABLE");
+  assert.equal(unconfiguredRequests, 0);
 });
 
 test("self discovery checks formal origins with bounded parallelism and isolates failed profiles", async () => {

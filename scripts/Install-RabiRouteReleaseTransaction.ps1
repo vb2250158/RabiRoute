@@ -61,11 +61,27 @@ function Write-Durable([string]$Path, [byte[]]$Bytes) {
     $stream = [IO.FileStream]::new($Path, [IO.FileMode]::Create, [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough)
     try { $stream.Write($Bytes, 0, $Bytes.Length); $stream.Flush($true) } finally { $stream.Dispose() }
 }
+function Replace-ReleaseFile([string]$Source, [string]$Destination) {
+    for ($attempt = 1; $attempt -le 13; $attempt++) {
+        try {
+            [IO.File]::Replace($Source, $Destination, [System.Management.Automation.Language.NullString]::Value, $true)
+            return
+        } catch {
+            $failure = $_.Exception
+            while ($failure.InnerException) { $failure = $failure.InnerException }
+            # These Win32 errors leave both original names intact. The 1176 and
+            # 1177 failures may already have moved one file and need recovery.
+            if ($attempt -eq 13 -or $failure -isnot [IO.IOException] -or $failure.HResult -notin @(0x80070020, 0x80070021, 0x80070497) -or
+                -not [IO.File]::Exists($Source) -or -not [IO.File]::Exists($Destination)) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
 function Write-JsonDurable([string]$Path, [object]$Value) {
     $tmp = "$Path.$PID.$([guid]::NewGuid().ToString('N')).tmp"
     Write-Durable $tmp ([Text.UTF8Encoding]::new($false).GetBytes(($Value | ConvertTo-Json -Depth 20) + "`n"))
     if (Test-Path -LiteralPath $Path -PathType Leaf) {
-        [IO.File]::Replace($tmp, $Path, [System.Management.Automation.Language.NullString]::Value, $true)
+        Replace-ReleaseFile $tmp $Path
     } else { [IO.File]::Move($tmp, $Path) }
 }
 function ConvertTo-WindowsArgument([AllowEmptyString()][string]$Value) {
@@ -374,7 +390,7 @@ function Restore-Previous([string]$Install, [string]$PointerBackup, [string]$Boo
         $temporary = "$($item.Destination).restore.$PID.tmp"
         Write-Durable $temporary ([IO.File]::ReadAllBytes($item.Backup))
         if (Test-Path -LiteralPath $item.Destination -PathType Leaf) {
-            [IO.File]::Replace($temporary, $item.Destination, [System.Management.Automation.Language.NullString]::Value, $true)
+            Replace-ReleaseFile $temporary $item.Destination
         } else { [IO.File]::Move($temporary, $item.Destination) }
     }
 }
@@ -634,8 +650,9 @@ if (Test-Path -LiteralPath $journal) {
         }
         throw "Previous install recovery was incomplete. autostart=$autostartMessage pointer=$pointerMessage"
     }
-    Remove-Item -LiteralPath $previousRoot -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $journal -Force
+    Remove-Item -LiteralPath $previousRoot -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $previousRoot) { Write-Verbose "Recovered install staging still contains files: $previousRoot" }
 }
 if ($RecoverOnly) {
     [pscustomobject]@{ ok=$true; state="recovered" } | ConvertTo-Json -Compress
@@ -722,11 +739,11 @@ try {
     Write-Durable "$pointerPath.new" ([IO.File]::ReadAllBytes((Join-Path $candidate "current.json")))
     $switched = $true
     if ($hadBootstrap) {
-        [IO.File]::Replace("$bootstrapPath.new", $bootstrapPath, [System.Management.Automation.Language.NullString]::Value, $true)
+        Replace-ReleaseFile "$bootstrapPath.new" $bootstrapPath
     } else { [IO.File]::Move("$bootstrapPath.new", $bootstrapPath) }
     if ($FaultPoint -eq "after-bootstrap") { throw "Injected fault after-bootstrap" }
     if ($hadPointer) {
-        [IO.File]::Replace("$pointerPath.new", $pointerPath, [System.Management.Automation.Language.NullString]::Value, $true)
+        Replace-ReleaseFile "$pointerPath.new" $pointerPath
     } else { [IO.File]::Move("$pointerPath.new", $pointerPath) }
     Save-Journal "switched" "committed" $true
     if ($FaultPoint -eq "after-pointer") { throw "Injected fault after-pointer" }
@@ -741,8 +758,6 @@ try {
     Save-Journal "autostart-applied" "committed" $true
     if ($FaultPoint -eq "after-autostart") { throw "Injected fault after-autostart" }
     Remove-Item -LiteralPath $journal -Force
-    Remove-Item -LiteralPath $transactionRoot -Recurse -Force
-    [pscustomobject]@{ ok=$true; releaseId=$ExpectedReleaseId; state="committed" } | ConvertTo-Json -Compress
 } catch {
     $failure = $_
     $initialPointerRollbackFailure = $null
@@ -789,7 +804,11 @@ try {
     } elseif ($initialPointerRollbackFailure) {
         $failureMessage += " | initial pointer rollback retried and verified after autostart"
     }
-    Save-Journal "rolled-back" ($(if ($versionCommitted) { "committed" } else { "not-started" })) $versionCommitted $failureMessage
+    try {
+        Save-Journal "rolled-back" ($(if ($versionCommitted) { "committed" } else { "not-started" })) $versionCommitted $failureMessage
+    } catch {
+        throw "Install transaction failed and could not record rollback. original=$failureMessage journal=$($_.Exception.Message)"
+    }
     if ($autostartRollbackFailure -or $pointerRollbackFailure) {
         $autostartMessage = if ($autostartRollbackFailure) { $autostartRollbackFailure.Exception.Message } else { "none" }
         $pointerMessage = if ($pointerRollbackFailure) { $pointerRollbackFailure.Exception.Message } else { "none" }
@@ -797,6 +816,10 @@ try {
     }
     throw $failure
 }
+
+Remove-Item -LiteralPath $transactionRoot -Recurse -Force -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $transactionRoot) { Write-Verbose "Committed install staging still contains files: $transactionRoot" }
+[pscustomobject]@{ ok=$true; releaseId=$ExpectedReleaseId; state="committed" } | ConvertTo-Json -Compress
 }
 finally {
     $installMutex.ReleaseMutex()

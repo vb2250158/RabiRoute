@@ -33,7 +33,7 @@ test("native retention receipt commits the missing prefix before offering the su
 });
 
 test("slow playback ASR does not stop the native cursor, raw review, or the next part", async context => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-companion-publisher-"));
+  const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "rabi-companion-publisher-")));
   context.after(() => fs.rm(root, { recursive: true, force: true }));
   const lease = path.join(root, "capture");
   const start = Date.now();

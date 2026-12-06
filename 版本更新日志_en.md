@@ -210,6 +210,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.164 - 2026-12-06
+
+- Windows Setup retries atomic file replacement when a file is briefly held open. Transaction evidence is kept until the active journal is cleared.
+
+- DSH (io.rabiroute.agent.dsh) 0.1.24 discovers Bots at saved local endpoints when automatic discovery has no endpoint. Xiaomi Home (io.rabiroute.manager.xiaomi-home) 0.1.17 safely closes the camera probe when FFmpeg fails to start.
+
+- Role knowledge reloads changed content when a filesystem notification has no filename, including edits that preserve file size and timestamps.
+
 ## 0.15.163 - 2026-12-06
 
 - When a RabiLink file chunk stalls in the native tunnel, retrieve it through the account relay with the original file version and offset. Closed incoming tunnels release their connection slots immediately.

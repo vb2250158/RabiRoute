@@ -14,14 +14,18 @@ export function probeFfmpeg(executable: string, signal: AbortSignal, timeoutMs: 
       resolve(false);
       return;
     }
-    let timedOut = false;
-    const cancel = () => { timedOut = true; child.kill(); };
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+      // A failed spawn can report its error on the next tick without a child to kill.
+      if (child.pid !== undefined) child.kill();
+    };
     const timer = setTimeout(cancel, timeoutMs);
     signal.addEventListener("abort", cancel, { once: true });
     const finish = (success: boolean) => {
       clearTimeout(timer);
       signal.removeEventListener("abort", cancel);
-      resolve(success && !timedOut && !signal.aborted);
+      resolve(success && !cancelled && !signal.aborted);
     };
     child.once("error", () => finish(false));
     child.once("exit", code => finish(code === 0));

@@ -218,31 +218,40 @@ test("standalone process awaits run and stop then exits without a keepalive wrap
   assert.ok(evidence.stopMs<5000); console.log(JSON.stringify({standaloneStopMs:evidence.stopMs}));
 });
 
-test("unknown events reuse reliable metadata; same-mtime replacement and watch error rehydrate",async t=>{
+test("unknown events and watch errors rehydrate plans after metadata-preserving edits",async t=>{
   const {root,file,plan}=fixture(); t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
   fs.utimesSync(file,new Date("2026-01-01"),new Date("2026-01-01"));
   let changed:(event:fs.WatchEventType,name:string|null)=>void=()=>{};
   const watcher=Object.assign(new EventEmitter(),{close(){},unref(){return this;},ref(){return this;}});
   t.mock.method(fs,"watch",(_file:fs.PathLike,_options:unknown,listener:typeof changed)=>{changed=listener;return watcher;});
+  const originalStat=fs.promises.stat;
+  const unchangedStat=fs.statSync(file);
+  let preserveMetadata=true;
+  // Model a filesystem that reports the same size, timestamps and inode after a rapid rewrite.
+  t.mock.method(fs.promises,"stat",async (...args:Parameters<typeof originalStat>)=>
+    preserveMetadata && String(args[0])===file ? unchangedStat : originalStat(...args));
   await readPlanPageCatalogInWorker(root,planReadFence(root));
   const reads=t.mock.method(fs.promises,"readFile");
-  changed("change",null);
-  await readPlanPageCatalogInWorker(root,planReadFence(root));
-  assert.equal(reads.mock.callCount(),0,"an unchanged unknown event must not reread the body");
-  for(const atomic of [false,true]) {
-    const stat=fs.statSync(file); const content=JSON.stringify({...plan,focus:atomic?"two":"one"});
+  const edits = [
+    { focus: "one", notify: () => changed("change",null) },
+    { focus: "two", notify: () => changed("change","active/sample/plan.json") },
+    { focus: "new", notify: () => watcher.emit("error",new Error("synthetic watch overflow")) },
+    { focus: "end", notify: () => changed("rename",null), atomic: true }
+  ];
+  for(const {focus,notify,atomic} of edits) {
+    const stat=fs.statSync(file); const content=JSON.stringify({...plan,focus});
     if(atomic) {
+      preserveMetadata=false;
       const replacement=path.join(root,"replacement.json"); fs.writeFileSync(replacement,content); fs.utimesSync(replacement,stat.atime,stat.mtime);
       fs.renameSync(replacement,file);
     } else {fs.writeFileSync(file,content);fs.utimesSync(file,stat.atime,stat.mtime);}
     assert.equal(fs.statSync(file).size,stat.size);
     assert.equal(fs.statSync(file).mtimeMs,stat.mtimeMs);
-    changed("change",null);
-    assert.equal((await readPlanPageCatalogInWorker(root,planReadFence(root)))[0]!.focus,atomic?"two":"one");
+    const before=reads.mock.callCount();
+    notify();
+    assert.equal((await readPlanPageCatalogInWorker(root,planReadFence(root)))[0]!.focus,focus);
+    assert.ok(reads.mock.callCount()>before,"watch invalidation reads the plan body");
   }
-  const before=reads.mock.callCount(); watcher.emit("error",new Error("synthetic watch overflow"));
-  await readPlanPageCatalogInWorker(root,planReadFence(root));
-  assert.ok(reads.mock.callCount()>before,"watch errors force content hydration");
 });
 
 test("first-screen counts and page bypass an occupied catalog lane and preserve every count field",async t=>{

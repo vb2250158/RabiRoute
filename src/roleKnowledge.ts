@@ -2088,9 +2088,9 @@ function planCollectionProjection(roleDir: string, files: ReadonlyMap<string, Pl
   }
   const plans = [...files.values()].flatMap(entry => entry.plan && !entry.diagnostic && !duplicate.has(entry.plan.id) ? [entry.plan] : []);
   const signature = [...files].map(([file, entry]) => planFileSignature(file, entry)).join("\u001e") + JSON.stringify(diagnostics);
-  const previous = planListCache.get(planListCacheKey(roleDir));
+  // Reconciliation can read a different body while the filesystem still reports identical metadata.
   return { signature, validUntil: Date.now() + PLAN_LIST_CACHE_TTL_MS,
-    plans: previous?.signature === signature ? previous.plans : immutablePlanCatalog(plans), diagnostics };
+    plans: immutablePlanCatalog(plans), diagnostics };
 }
 
 async function readPlanCollectionFile(roleDir: string, file: string, previous?: PlanFileCacheEntry, force = false): Promise<PlanFileCacheEntry | undefined> {
@@ -2405,7 +2405,11 @@ function ensurePlanListWatchers(roleDir: string): boolean {
         return;
       }
       if (!fileName) {
-        if (planPageWorkerRoles.has(cacheKey)) planPageWatchEvents.set(cacheKey,[`${_eventType}:<unknown>`]);
+        if (planPageWorkerRoles.has(cacheKey)) {
+          planPageWatchEvents.set(cacheKey,[`${_eventType}:<unknown>`]);
+          // An unnamed event cannot identify which file to reread, and timestamps can collide.
+          planPageStrongInvalidations.add(cacheKey);
+        }
         markPlanListCacheDirty(roleDir);
         return;
       }

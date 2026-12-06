@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import { XiaomiHomeClipCaptureWorker, parseHlsMediaPlaylist } from "./clipCapture.js";
 import type { XiaomiHomeArtifactStore } from "./artifactStore.js";
 
-test("camera capture status reports the probe lifecycle without exposing allowed hosts", async () => {
+test("camera capture status reports the probe lifecycle without exposing allowed hosts", async context => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-camera-probe-"));
+  context.after(() => fs.rmdir(root));
   const worker = new XiaomiHomeClipCaptureWorker({
     cameraClipCaptureEnabled: true,
-    cameraClipAllowedHosts: ["media.private.local"]
+    cameraClipAllowedHosts: ["media.private.local"],
+    ffmpegPath: path.join(root, "missing-ffmpeg.exe")
   }, {} as XiaomiHomeArtifactStore);
   assert.deepEqual(worker.status(), {
     enabled: true,

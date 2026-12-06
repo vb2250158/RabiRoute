@@ -2,7 +2,7 @@ import { normalizeDsBotConnectionOrigin } from "@rabiroute/host-api/shared/agent
 import { apiDigest, type ApiOperationDefinition, type ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { SearchBatch, SearchItem, SearchLane } from "../../../../manager/unifiedSearch.js";
 import { DshSessionNotFoundError, dshRpc, listDshSessions, readAllDshSessions, readDshSession, requestDshBotAutomation, type DshSessionSummary } from "../dshSessionBridge.js";
-import { resolveDshBaseUrl } from "../dshDiscovery.js";
+import { discoverLocalDsh, resolveDshBaseUrl } from "../dshDiscovery.js";
 
 type NativeRpc = (method: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
 export async function readDshNativeHistory(sessionId: string, options: {
@@ -169,7 +169,9 @@ export function createDshNativeOperations(dependencies: DshNativeOperationDepend
       if (!configured.remoteTargetIds.includes(selected)) throw new DshNativeError(404, "DS_BOT_TARGET_NOT_CONFIGURED", "The selected DSH reference is not configured.");
       throw new DshNativeError(503, "DS_BOT_REMOTE_DISCOVERY_UNAVAILABLE", "This resolver currently supports local:dsh only. Use the selected remote owner's DSBot catalog; no local destination was substituted.");
     }
-    const urls = [...new Set([baseUrl(), ...configured.localBaseUrls].map(value => normalizeDsBotConnectionOrigin(value)))];
+    const preferredOrigin = dependencies.baseUrl?.trim() || discoverLocalDsh().discoveredBaseUrls[0];
+    const localBaseUrls = preferredOrigin ? [preferredOrigin, ...configured.localBaseUrls] : configured.localBaseUrls;
+    const urls = [...new Set(localBaseUrls.map(value => normalizeDsBotConnectionOrigin(value)))];
     const selectedOrigin = input.url.searchParams.get("dshBaseUrl");
     if (selectedOrigin && !urls.includes(normalizeDsBotConnectionOrigin(selectedOrigin))) throw new DshNativeError(404, "DS_BOT_TARGET_NOT_CONFIGURED", "The DSH connection origin is not in the actual configured or discovered catalog.");
     const candidates = selectedOrigin ? [normalizeDsBotConnectionOrigin(selectedOrigin)] : urls;
@@ -190,6 +192,7 @@ export function createDshNativeOperations(dependencies: DshNativeOperationDepend
     if (matches.length > 1) throw new DshNativeError(409, "DS_BOT_DESTINATION_AMBIGUOUS", "Multiple DSH connection origins match this live Bot. Select its exact configured connection origin.");
     if (!matches.length) {
       if (!selected && configured.remoteTargetIds.length) throw new DshNativeError(503, "DS_BOT_REMOTE_DISCOVERY_UNAVAILABLE", "No exact local DSBot destination was confirmed. Query the selected remote owner; no local destination was substituted.");
+      if (!candidates.length) throw new DshNativeError(503, "DSH_NATIVE_UNAVAILABLE", "Configure the DSH owner URL or start the existing DSH owner.");
       throw new DshNativeError(failures ? 503 : 404, failures ? "DS_BOT_CATALOG_UNAVAILABLE" : "DS_BOT_SELF_NOT_FOUND", "The exact live DSBot was not found in the selected DSH connection catalog. Refresh its connection and preserve the original destination.");
     }
     return { target: { kind: "ds_bot" as const, agentAdapter: "dsh" as const, agentTargetId: "local:dsh", dshBaseUrl: matches[0].origin, botScopeId, botId, botName: matches[0].botName } };

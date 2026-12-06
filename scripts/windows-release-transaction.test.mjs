@@ -60,6 +60,61 @@ function cleanupFixture(fixture, processOwner) {
   fs.rmSync(fixture.root, { recursive: true, force: true });
 }
 
+test("release replacement retries a held Windows file and preserves both files if the lock persists", { skip: process.platform !== "win32" }, () => {
+  const fixture = { root: fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-replace-lock-")) };
+  const script = String.raw`
+$ErrorActionPreference = 'Stop'
+$errors = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:RABI_RELEASE_TEST_INSTALLER, [ref]$null, [ref]$errors)
+if ($errors.Count) { throw 'The Windows installer failed to parse' }
+$definition = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Replace-ReleaseFile'
+}, $true)
+if (-not $definition) { throw 'The installer does not expose its atomic replacement helper' }
+. ([scriptblock]::Create($definition.Extent.Text))
+$source = Join-Path $env:RABI_RELEASE_TEST_ROOT 'journal.new'
+$destination = Join-Path $env:RABI_RELEASE_TEST_ROOT 'journal.json'
+[IO.File]::WriteAllText($source, 'next')
+[IO.File]::WriteAllText($destination, 'original')
+$lock = [IO.File]::Open($destination, 'Open', 'Read', 'Read')
+$waits = 0
+$releaseOnRetry = $false
+function Start-Sleep([int]$Milliseconds) {
+    if ($Milliseconds -ne 250) { throw 'Unexpected replacement retry interval' }
+    $script:waits++
+    if ($script:releaseOnRetry) { $script:lock.Dispose() }
+}
+try {
+    $blocked = $false
+    try { Replace-ReleaseFile $source $destination } catch { $blocked = $true }
+    if (-not $blocked -or $waits -ne 12) { throw 'A persistent sharing lock did not use bounded retries' }
+    if ([IO.File]::ReadAllText($destination) -cne 'original' -or [IO.File]::ReadAllText($source) -cne 'next') {
+        throw 'A blocked replacement moved or changed a journal file'
+    }
+    $waits = 0
+    $releaseOnRetry = $true
+    Replace-ReleaseFile $source $destination
+    if ($waits -ne 1 -or [IO.File]::Exists($source) -or [IO.File]::ReadAllText($destination) -cne 'next') {
+        throw 'Retry did not atomically publish the original staged bytes'
+    }
+} finally { $lock.Dispose() }
+Write-Output 'replaced'
+`;
+  try {
+    const result = requireFixtureProcessExit(fixture, spawnSync(powershell, [
+      "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64"),
+    ], {
+      encoding: "utf8", timeout: 20_000,
+      env: windowsPowerShellEnvironment({ RABI_RELEASE_TEST_INSTALLER: transaction, RABI_RELEASE_TEST_ROOT: fixture.root }),
+    }), "Atomic replacement fixture");
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    assert.equal(result.stdout.trim(), "replaced");
+  } finally {
+    cleanupFixture(fixture);
+  }
+});
+
 function runQuitFenceResolver(status) {
   const start = stopContract.indexOf("function Resolve-HostQuitFence");
   const end = stopContract.indexOf("function Invoke-HostJson", start);
