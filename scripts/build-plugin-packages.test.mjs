@@ -113,7 +113,11 @@ test("video package preserves the workbench JSON definition through selected bui
     const pluginRoot = path.join(root, "src/plugins", pluginId);
     await fs.cp(source, pluginRoot, { recursive: true });
     for (const relative of [
+      "packages/autodl-workflows/catalog.json",
+      "packages/autodl-workflows/transport.mjs",
+      "packages/autodl-workflows/validate.mjs",
       "packages/desktop-voice-service/src/workbuddy-cli.mjs",
+      "packages/desktop-voice-service/src/workbuddy-desktop-launcher.mjs",
       "packages/desktop-voice-service/src/model-context.mjs",
       "packages/desktop-voice-service/src/model-usage.mjs",
       "src/plugins/io.rabiroute.manager.voice-assistant/src/workbuddy-desktop-auth.mjs",

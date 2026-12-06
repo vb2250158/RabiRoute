@@ -94,13 +94,13 @@ async function exerciseStartup(fixture) {
   }]));
   let registryEvent, cleanup;
   const context = vm.createContext({
-    agentEndpointDelivery: { recovery: observed },
+    agentEndpointDelivery: { recovery: observed, stopSessionTitles: async () => {} },
     lanAgentRegistry: { onDeliveryRecoveryEvent: callback => { calls.registrySubscriptions++; registryEvent = callback; return () => {}; }, close: () => {} },
     managerRuntimeOwner: { register: (_id, callback) => { cleanup = callback; } },
     managerOperationalLog: { record: () => {} }, managerOperationalError: () => {}, rootDir: 'fixture-root',
     rabiLinkBusinessOwners: {}, instanceThreadTransport: {}
   });
-  const start = controlText.indexOf('  const endpointRecovery = agentEndpointDelivery.recovery;');
+  const start = controlText.indexOf('  const { recovery: endpointRecovery, stopSessionTitles } = agentEndpointDelivery;');
   const end = controlText.indexOf('  managerRuntimeOwner.register("local_computer",', start);
   assert.ok(start >= 0 && end > start, 'Capture the production recovery registration and retirement block.');
   vm.runInContext(controlText.slice(start, end), context);

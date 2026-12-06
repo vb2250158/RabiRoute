@@ -10092,14 +10092,28 @@ createManagerEventOperationDefinition
       if (await rabiLinkHostAccount.handle(request, requestUrl, response, managerReadOnly, () =>
         isWebguiLanAccountRequestAuthorized(request, requestUrl, rabiGlobalConfig.read().webguiLan))) return;
       if (pathname === ACCOUNT_OFFER_PATH && request.method === "POST") {
+        let offerKind: string | undefined;
         try {
           const peer = activePeerRuntime;
           if (!incomingScope || !peer) throw new Error("Unavailable account tunnel.");
-          const body = await readJsonBody(request, 131_072);
+          const body = await readJsonBody<{ kind?: unknown } | null>(request, 131_072);
+          const kind = body?.kind;
+          if (typeof kind === "string" && ["bootstrap-application", "reverse-lan", "p2p", "relay"].includes(kind)) offerKind = kind;
           if (peer !== activePeerRuntime) throw new Error("Account tunnel owner changed.");
           const result = await peer.accountTunnel.receive(request, body);
           jsonResponse(response, 200, result);
-        } catch { jsonResponse(response, 403, { error: "ACCOUNT_PEER_OFFER_REJECTED" }); }
+        } catch (error) {
+          if (incomingScope) {
+            const detail = error instanceof Error ? error.message : "";
+            const outcome = /^peer_[a-z_]{1,60}$/.test(detail) ? detail
+              : detail === "Tunnel connection limit reached." ? "peer_incoming_capacity"
+              : error instanceof AggregateError ? "peer_offer_candidates_failed" : "peer_offer_rejected";
+            managerOperationalLog.record("warn", "rabilink_account_offer_failed", {
+              requestId, pathname, action: offerKind, outcome, durationMs: Math.max(0, Date.now() - requestStartedAt)
+            });
+          }
+          jsonResponse(response, 403, { error: "ACCOUNT_PEER_OFFER_REJECTED" });
+        }
         return;
       }
       if (managerReadOnly && !managerReadOnlyRequestAllowed(request.method, pathname)) {

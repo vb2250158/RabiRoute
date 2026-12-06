@@ -105,7 +105,7 @@ Results are wrapped in `{code:0,data:{structuredContent:{ok,statusCode,headers,d
 
 Requests and responses preserve new business headers such as `x-token-count` and `x-secret-version`; sensitive substrings in a name do not deny it. Only explicit authentication, source identity and framing headers, plus the internal `x-rabilink-*` and `x-forwarded-*` namespaces, are denied. The transport generates local credentials and signatures, which callers cannot override.
 
-Writes durably record operationId before dispatch through the existing WebGUI HTTP queue. `GET /api/rabilink/device/api/operations/{operationId}` returns transport state. Different intent under the same key is rejected. Uncertain writes are never automatically replayed; read the original PC resource or business receipt. Transport state is not a business receipt. The current 2048-write ledger fails closed at capacity without evicting keys. No second per-business Relay dispatch exists.
+Writes durably record `operationId` before dispatch through the existing WebGUI HTTP queue. `GET /api/rabilink/device/api/operations/{operationId}` returns transport state. Read the original PC resource or business receipt to verify the operation. Different intent under the same key is rejected, and uncertain writes require readback of the original request. The existing ledger retains the first 2,048 receipts for each application and binding. Later receipts are committed atomically to files keyed by the operation ID hash. Failed initial persistence prevents dispatch. New Relay versions read both forms. After a rollback, the full legacy ledger blocks new writes and prevents replay of operations stored only in the newer files.
 
 ## Tasks, output and service forwarding
 

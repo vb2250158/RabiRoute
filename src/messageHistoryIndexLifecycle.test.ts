@@ -80,7 +80,11 @@ test("invalid derived projections quarantine their generation and recover from u
     const original = JSON.parse(String(damaged.prepare("SELECT payload FROM documents").get()!.payload));
     const payload = failure === "invalid_json" ? "{invalid-json" : failure === "null" ? "null"
       : JSON.stringify({ ...original, ...(failure === "mismatch" ? { text: "wrong text" } : { segments: {} }) });
-    try { damaged.prepare("UPDATE documents SET payload=?").run(payload); } finally { damaged.close(); }
+    try {
+      // Model a persisted malformed projection that predates the JSON expression index.
+      if (failure === "invalid_json") damaged.exec("DROP INDEX document_exact_message_id");
+      damaged.prepare("UPDATE documents SET payload=?").run(payload);
+    } finally { damaged.close(); }
     assert.throws(() => searchMessageHistoryIndex(f.role, { limit: 10 }, f.index), /MESSAGE_HISTORY_INDEX_NOT_READY/);
     assert.equal(fs.existsSync(path.join(path.dirname(first.databasePath), "quarantine.json")), true);
     refreshMessageHistoryIndex(f.role, f.index);

@@ -210,6 +210,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.162 - 2026-12-06
+
+- RabiLink uses separate deadlines for forward dialing, reverse dialing, and invitation delivery. Device status and executor discovery can use the existing account relay when native setup stalls. Handshake failures record their stage. Full operation ledgers accept new operations while keeping the original receipts.
+
+- Update the Web rich-text DOMPurify dependency to address known security issues.
+
 ## 0.15.161 - 2026-12-06
 
 - Character settings have separate Text expression, Voice, and Companion mode tabs. Companion mode records the foreground window and its playback audio without requiring an avatar. Raw fragments remain readable during transcription, and expired ranges are recorded before reading resumes.

@@ -2964,6 +2964,27 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
     "effect": "next-connection"
   },
   {
+    "key": "peer.accountReadFallback",
+    "defaultMs": 6000,
+    "label": "账号状态查询等待原生隧道",
+    "scope": "src/peerTunnel/runtime.ts",
+    "effect": "next-request"
+  },
+  {
+    "key": "peer.reverseLanConnect",
+    "defaultMs": 4500,
+    "label": "反向局域网候选发现和拨号",
+    "scope": "src/peerTunnel/runtime.ts",
+    "effect": "next-connection"
+  },
+  {
+    "key": "peer.reverseLanSignal",
+    "defaultMs": 2500,
+    "label": "反向局域网连接信令额外等待",
+    "scope": "src/peerTunnel/connections.ts",
+    "effect": "next-connection"
+  },
+  {
     "key": "peer.responseHeaders",
     "defaultMs": 190000,
     "label": "跨设备响应头等待",

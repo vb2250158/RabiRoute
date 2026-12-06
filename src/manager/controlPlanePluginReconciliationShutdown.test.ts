@@ -81,6 +81,7 @@ function actualControlPlane(input: {
     const activeServer = { removeAllListeners() {}, on() {}, removeListener() {} };
     const managerStoppingRequest = () => {}, closeManagerEventClients = () => {};
     const agentRequests = { close: async () => {} }, agentRequestRouteReconciliation = { stopAccepting() {} };
+    const rabiLinkHostAccount = { stop() {} }, gatewayRuntimeService = { closeRecovery() {} };
     const managerOperationalLog = { record: (...args) => events.push(String(args[1])) }, managerOperationalError = error => error;
     ${earlyStopText}
     ${declaration("managerRuntimeOwner")}

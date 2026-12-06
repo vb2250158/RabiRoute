@@ -33,7 +33,7 @@ test("the real package bundle shares its runtime, error class, receipt map and e
   const runtime = implementation.createCodexRuntime({ createDesktopBridge: () => ({ close() { closes++; }, async isReady() { return true; },
     threadActiveSince() { return null; }, async deliver() { attempts++; throw new implementation.CodexDesktopPromptNotSentError(new Error("Fixture zero frames")); } }) });
   const events: Array<{ type: string; data: any }> = [];
-  const owner = implementation.createManager({ host: { publishManagerEvent(type: string, data: unknown) { events.push({ type, data }); } } },
+  const owner = implementation.createManager({ host: { readOnly: () => true, publishManagerEvent(type: string, data: unknown) { events.push({ type, data }); } } },
     { type: "codex", capability: "agent.adapter.codex@1", manifest: { type: "codex", label: "Codex", maturity: "experimental", transport: { protocol: "fixture", mode: "owner" }, capabilities: {} }, sessionBinding: {} }, new AbortController().signal);
   const bridge = new implementation.CodexDesktopBridge();
   t.after(async () => { bridge.close(); await owner.dispose(); await runtime.disposeCodexAdapterTransport(); });

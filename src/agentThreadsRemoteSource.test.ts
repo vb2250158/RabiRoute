@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { handleAgentThreadRequest, type AgentThreadDriver, type AgentThreadRequest, type AgentThreadRemoteSource } from "./agentThreads.js";
 import { createAgentThreadControlOwner, type AgentThreadControlRoutesContext } from "./plugins/io.rabiroute.manager.agent-thread-control/src/manager/agentThreadControlRoutes.js";
-import type http from "node:http";
+import http from "node:http";
+import { Socket } from "node:net";
 import { nativeOperations } from "./agentAdapters/managerNativeOperations.js";
 import type { AgentManagerOperationInvoker } from "./agentAdapters/managerInvocation.js";
 import { resolveCodexSession } from "./plugins/io.rabiroute.agent.codex/src/codexSessionResolver.js";
@@ -79,7 +80,8 @@ test("local declared sources never read their owner", async () => {
 
 test("thread ingress takes connector authority from context and explicit session display metadata from the canonical source", async () => {
   for (const trusted of [undefined, remote]) {
-    const incoming = { method: "POST" } as http.IncomingMessage;
+    const incoming = new http.IncomingMessage(new Socket());
+    incoming.method = "POST";
     let captured: unknown;
     const context = {
       applyManagedAgentThreadDefaults: (body: AgentThreadRequest) => body,

@@ -26,15 +26,19 @@ Model requests use the existing device connection. Workbench can use the selecte
 
 The Device Control page can show recently registered computers from a local file cache. On Windows, the cache is in `%LOCALAPPDATA%\RabiRoute\Cache` and the preview expires after 24 hours. The live directory confirms status and remote controls. Expanding a computer can check it independently.
 
-1. Probe up to eight advertised LAN addresses in parallel. A peer that supports reverse connections can dial the requester within the same two-second budget. Both endpoints still authenticate the device during the tunnel handshake.
+1. Probe up to eight advertised LAN addresses in parallel with a default two-second dial budget. A peer that supports reverse connections can dial the requester. By default, that peer gets 4.5 seconds to discover an address and connect, and the requester gives the Relay another 2.5 seconds to deliver the invitation. Both endpoints authenticate the device during the tunnel handshake.
 2. Otherwise attempt WebRTC P2P within a default total budget of fifteen seconds. After a valid answer arrives, allow up to ten seconds to open the channel within the remaining budget. Uses STUN without TURN.
-3. If public P2P fails, use one two-second attempt for any LAN addresses or reverse-connect capability discovered during negotiation. If direct connections still fail, establish a server-mediated tunnel within five seconds. A new direct candidate discovered during relay setup gets a two-second check before the first request uses that tunnel.
+3. If public P2P fails, apply step 1 once to any LAN addresses or reverse-connect capability discovered during negotiation. If direct connections still fail, establish a server-mediated tunnel within five seconds. Apply step 1 to a new direct candidate found during relay setup before the first request uses that tunnel.
 
 Healthy connections are reused. Trusted LAN peers are discovered through DNS-SD's rabitunnel service and authenticated in the encrypted handshake. Already discovered LAN peers remain usable without the server. New LAN announcements can upgrade connectivity: new requests use the better connection while existing streams drain on the old one.
 
 New requests, incoming traffic, and a retry deadline can trigger background direct connection attempts, at most once every 30 seconds per connection. Selected relay connections and those with open streams retry at the deadline even while traffic is quiet. Selecting an idle relayed peer schedules another attempt even if its previous deadline already passed. Once a LAN or WebRTC P2P path is verified, new requests use it while existing requests finish on their original connection. Cross-host desktop video uses STUN to gather public candidates and reports the browser's selected video path. Devices limited to the legacy account HTTP relay need a native connection on the same account to participate in direct host connections.
 
 Requests that acquired a relay connection just before promotion can open their streams and finish there. Revoking trust closes both the device's active connection and any draining connections immediately.
+
+Reverse connections use the existing invitation format, so older peers that support this capability can still participate. Older receivers continue using their own `peer.lanConnect` setting. New Managers log the offer kind, failure stage and request ID as `rabilink_account_offer_failed`. Clients still receive `ACCOUNT_PEER_OFFER_REJECTED` on rejection.
+
+With an account connection, ordinary reads of `/meta`, `/health` and `/api/lan-agent/instances` wait up to six seconds for the native handshake by default. The read uses the authenticated account HTTP relay if the native connection is still pending, and native negotiation continues in the background. Direct-only requests, authorization denials, writes and streams keep their existing behavior.
 
 Compatible remote desktop devices return only the frame metadata needed to map input while WebRTC video plays. The browser resumes PNG captures after a display switch, a layout change, or a video interruption. The video handshake advertises support, so older devices can continue returning full PNG images.
 

@@ -22,7 +22,7 @@ function actualNativeReceiptLifecycle(publish: (type: string, data: Partial<Code
   let subscriptions = 0, releases = 0;
   const lifecycle = new Function("subscribeCodexDesktopDelivery", "options", compiled + "\nreturn lifecycle;")(
     (listener: ReceiptListener) => { subscriptions++; listeners.add(listener); return () => { releases++; listeners.delete(listener); }; },
-    { host: { publishManagerEvent: publish } }
+    { host: { readOnly: () => true, publishManagerEvent: publish } }
   ) as { start(): void; unpublish(): void };
   return { ...lifecycle, emit: (event: Partial<CodexDesktopDeliveryEvent>) => { for (const listener of [...listeners]) listener(event); },
     subscriptions: () => subscriptions, releases: () => releases, listeners: () => listeners.size };

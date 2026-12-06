@@ -105,7 +105,7 @@ Android 使用安装时生成的稳定设备 ID。Manager 从 `GET /api/rabilink
 
 请求和响应允许新增业务头，例如 `x-token-count`、`x-secret-version`，不按名称中的敏感词拦截。仅拒绝明确的鉴权、来源身份、报文控制头及 `x-rabilink-*`、`x-forwarded-*` 内部命名空间；本机连接凭据和签名由传输层生成，调用方不能覆盖。
 
-写请求先持久记录 `operationId`，再经同一 WebGUI HTTP queue 分发。`GET /api/rabilink/device/api/operations/{operationId}` 读取传输操作状态。相同键异意图拒绝；不确定写入不会自动重放，必须回读原 PC 资源或原业务回执。传输状态不是业务回执。当前最多 2048 个写操作记录，满后失败关闭，不淘汰原键造成重放。没有另造一套按业务 API 分发的 Relay 通道。
+写请求先持久记录 `operationId`，再经同一 WebGUI HTTP 队列分发。`GET /api/rabilink/device/api/operations/{operationId}` 读取传输操作状态，业务结果从原 PC 资源或业务回执核实。相同键异意图会被拒绝，结果不确定的写入须核对原请求。每个应用和绑定的现有账本保留前 2048 条，之后的回执按操作 ID 的哈希分文件原子保存。首次落盘失败时请求不会分发。新版本同时读取两种记录，旧版 Relay 回滚时仍由满载的原账本拒绝新增写入，避免重放只存入新文件的操作。
 
 ## 任务、下行和服务中转
 

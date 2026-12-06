@@ -23,6 +23,8 @@ import { PEER_PROXY_TRANSPORT_HEADER, proxyTunnelUpgrade } from "../peerTunnel/h
 import { PeerTunnelRuntime } from "../peerTunnel/runtime.js";
 import { createPeerProxyHttpOperations } from "../peerTunnel/apiProxyHttpOperations.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
+import { configureTimeouts, readTimeoutOverrides } from "../shared/timeoutSettings.js";
+import { TunnelDenied } from "../peerTunnel/security.js";
 
 const pairingHash = (value: string) => createHash("sha256").update(value).digest("hex");
 
@@ -308,6 +310,29 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
   assert.equal(admitted.status, 200);
   assert.equal(admitted.headers.get(PEER_PROXY_TRANSPORT_HEADER), "lan");
   await admitted.body?.cancel();
+  const previousTimeouts = readTimeoutOverrides();
+  const blockedSession = new Promise<never>(() => {});
+  const nativeSession = native.session.bind(native);
+  const mockSession = t.mock.method(native, "session", (deviceId: string, probe?: boolean) =>
+    deviceId === "pc-b" ? blockedSession : nativeSession(deviceId, probe));
+  try {
+    configureTimeouts({ ...previousTimeouts, "peer.accountReadFallback": 40 });
+    const result = await Promise.race([
+      savedSelection.fetchWithTransport("pc-b", "manager", "/meta", { signal: AbortSignal.timeout(1_000) }),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Metadata read waited for a stalled native tunnel")), 1_200).unref())
+    ]);
+    assert.equal(result.transport, "relay");
+    assert.equal((await result.response.json()).name, "pc-b");
+    const proxied = await fetch(`${proxyUrl}/pc-b/manager/meta`, { signal: AbortSignal.timeout(1_000) });
+    assert.equal((await proxied.json()).name, "pc-b");
+    mockSession.mock.mockImplementation(async () => { throw new TunnelDenied("peer_identity_changed"); });
+    await assert.rejects(savedSelection.fetch("pc-b", "manager", "/meta"), /peer_identity_changed/);
+    const denied = await fetch(`${proxyUrl}/pc-b/manager/meta`);
+    assert.equal(denied.status, 403);
+  } finally {
+    mockSession.mock.restore();
+    configureTimeouts(previousTimeouts);
+  }
   const p2pOnly = await host("pc-without-lan", "pc-without-lan", "", randomUUID(), false, false);
   assert.equal((await p2pOnly.sign("login", alpha)).status, 200);
   const waitForNativePeer = async (deviceId: string) => {

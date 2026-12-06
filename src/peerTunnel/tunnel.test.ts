@@ -206,7 +206,7 @@ test("runtime LAN discovery uses pinned identity and selection is persisted",{ti
   const directory=await a.directory();assert.equal(directory.peers[0].transport,"lan");assert.ok(directory.peers[0].latencyMs!>=0);
 });
 
-test("a peer reachable only in the reverse direction serves the request over LAN", { timeout: 10_000 }, async t => {
+test("a reverse-only peer uses LAN after slow invitation delivery and receiver discovery", { timeout: 12_000 }, async t => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "rabi-reverse-lan-test-"));
   const receiver = await fixtureServer(t, (_req, res) => res.end("reverse direct"));
   const callerLan = await fixtureServer(t, (_req, res) => res.end());
@@ -217,12 +217,18 @@ test("a peer reachable only in the reverse direction serves the request over LAN
   const options = { generation: "generation", relay: () => ({ url: "http://127.0.0.1", token: "test-token" }),
     allowApplicationConnection: () => true, services: () => ({ test: { baseUrl: receiver.url } }), onStatus: () => {} };
   const remote = new PeerTunnelRuntime({ ...options, deviceId: "remote", dataDir: path.join(dir, "remote"),
-    discover: async () => [advertised("caller", [callerLan.url])], signal: async () => assert.fail("Reverse LAN uses the existing application grant") });
+    discover: async () => {
+      await new Promise(resolve => setTimeout(resolve, 2_150));
+      return [advertised("caller", [callerLan.url])];
+    }, signal: async () => assert.fail("Reverse LAN uses the existing application grant") });
   const caller = new PeerTunnelRuntime({ ...options, deviceId: "caller", dataDir: path.join(dir, "caller"),
     discover: async () => [advertised("remote", [])], signal: async ({ input }) => {
       const value = input as { kind: string; invitationId?: string };
       signalKinds.push(value.kind);
-      if (value.invitationId) usedInvitation = value.invitationId;
+      if (value.invitationId) {
+        usedInvitation = value.invitationId;
+        await new Promise(resolve => setTimeout(resolve, 2_150));
+      }
       return remote.offer(input);
     } });
   t.after(async () => {

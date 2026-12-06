@@ -4,12 +4,13 @@ import path from "node:path";
 import { Bonjour, type Browser, type Service } from "bonjour-service";
 import { randomUUID, verify, createHash, sign } from "node:crypto";
 import type http from "node:http";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Duplex } from "node:stream";
 import { WebSocketServer } from "ws";
 import { connectWebsocket, websocketChannel, type TunnelChannel } from "./channel.js";
 import { isTunnelPublicKey, loadTunnelIdentity, TunnelDenied, type TunnelGrant } from "./security.js";
 import { establishTunnel, type TunnelSession } from "./session.js";
-import { PeerConnections, type TunnelCandidate } from "./connections.js";
+import { PeerConnections, reverseLanConnectTimeoutMs, type TunnelCandidate } from "./connections.js";
 import { TunnelRtc } from "./rtc.js";
 import { proxyTunnel, proxyTunnelUpgrade, peerProxyRequestHeaders, PEER_PROXY_TRANSPORT_HEADER, serveTunnel, tunnelFetch, type TunnelService } from "./http.js";
 import type { DiscoveredRabiPeer } from "../rabiPeerDiscovery.js";
@@ -422,7 +423,14 @@ export class PeerTunnelRuntime {
       if (this.options.readOnly) throw new TunnelDenied("manager_read_only");
       const { tunnel, deviceId } = await this.accountPeerRoute(id, account);
       this.assertAccountRelay(account);
-      if (tunnel) return tunnel.fetchWithTransport(deviceId, service, pathname, init, directOnly);
+      if (tunnel) {
+        if (directOnly) return tunnel.fetchWithTransport(deviceId, service, pathname, init, true);
+        const metadata = this.isAccountMetadataRead(service, pathname, init.method, new Headers(init.headers).get("accept"));
+        init.signal?.throwIfAborted();
+        const session = await this.acquireAccountSession(tunnel.session(deviceId), metadata, init.signal);
+        this.assertAccountRelay(account);
+        if (session) return { response: await tunnelFetch(session, service, pathname, init), transport: tunnel.connections.transportOf(session) };
+      }
       if (directOnly) throw new TunnelDenied("peer_direct_transport_unavailable");
       return { response: await fetchAccountHost(account, deviceId, service, pathname, init, () => this.assertAccountRelay(account)), transport: "relay" };
     }
@@ -432,6 +440,26 @@ export class PeerTunnelRuntime {
     }
     const session = await this.session(id);
     return { response: await tunnelFetch(session, service, pathname, init), transport: this.connections.transportOf(session) };
+  }
+  private isAccountMetadataRead(service: string, pathname: string, method?: string, accept?: string | null) {
+    const pathOnly = pathname.split("?", 1)[0];
+    return service === "manager" && ["GET", "HEAD"].includes((method ?? "GET").toUpperCase())
+      && !accept?.includes("text/event-stream") && ["/meta", "/health", "/api/lan-agent/instances"].includes(pathOnly);
+  }
+  private async acquireAccountSession(pending: Promise<TunnelSession>, allowFallback: boolean, signal?: AbortSignal | null) {
+    if (!allowFallback) return pending;
+    const timer = new AbortController();
+    try {
+      return await Promise.race([
+        pending.catch(error => {
+          if (error instanceof TunnelDenied || signal?.aborted) throw error;
+          return undefined;
+        }),
+        sleep(getTimeoutMs("peer.accountReadFallback", 6_000), undefined, {
+          signal: signal ? AbortSignal.any([timer.signal, signal]) : timer.signal, ref: false
+        })
+      ]);
+    } finally { timer.abort(); }
   }
   private assertAccountRelay(account: AccountProxyRelay) {
     const current = this.options.accountRelay?.();
@@ -528,14 +556,23 @@ export class PeerTunnelRuntime {
     if (value.kind === "reverse-lan" && typeof value.invitationId === "string" && /^[a-f0-9-]{36}$/.test(value.invitationId)
       && !value.source.startsWith("glasses-")) {
       const scope = this.bootstrapScope();
-      const signal = AbortSignal.any([this.controller.signal, AbortSignal.timeout(getTimeoutMs("peer.lanConnect", 2_000))]);
+      const deadline = AbortSignal.timeout(reverseLanConnectTimeoutMs());
+      const signal = AbortSignal.any([this.controller.signal, deadline]);
       this.accepting++;
+      let phase = "discovery";
       try {
         const peer = await this.target(value.source);
+        signal.throwIfAborted();
+        phase = "dial";
         const session = await this.raceLan(this.lanDials(peer, async (channel, attempt) =>
           establishTunnel(channel, this.identity, grant, false, attempt), value.invitationId), signal);
         await this.serveIncoming(session, value.source, scope, grant.epoch);
         return { ready: true };
+      } catch (error) {
+        if (deadline.aborted && !this.controller.signal.aborted) {
+          throw new Error(phase === "discovery" ? "peer_reverse_lan_discovery_timeout" : "peer_reverse_lan_dial_timeout", { cause: error });
+        }
+        throw error;
       } finally { this.accepting--; }
     }
     if (value.kind === "p2p") return this.rtc.offer(value.sdp, channel => this.accept(channel, value.source!));
@@ -561,21 +598,25 @@ export class PeerTunnelRuntime {
     if (path.service === PERSONA_PEER_SERVICE && !personaPeerRequestAllowed({ method: request.method || "GET", path: pathname })) throw new TunnelDenied("peer_service_denied");
     const transport = request.headers[PEER_PROXY_TRANSPORT_HEADER];
     if (transport !== undefined && transport !== "direct") throw new TunnelDenied("peer_transport_invalid");
-    const forward = async (tunnel: PeerTunnelRuntime, deviceId: string) => {
+    const forward = async (tunnel: PeerTunnelRuntime, deviceId: string, accountRead = false) => {
       const requestHeaders = peerProxyRequestHeaders(request.headers);
-      const route = transport === "direct" ? await tunnel.establishedDirectSession(deviceId) : { session: await tunnel.session(deviceId), transport: undefined };
+      const direct = transport === "direct" ? await tunnel.establishedDirectSession(deviceId) : undefined;
+      const accept = Array.isArray(requestHeaders.accept) ? requestHeaders.accept.join(",") : requestHeaders.accept;
+      const metadata = accountRead && this.isAccountMetadataRead(path.service!, pathname, request.method, accept);
+      input.signal.throwIfAborted();
+      const session = direct?.session ?? await this.acquireAccountSession(tunnel.session(deviceId), metadata, input.signal);
       authorize();
-      await proxyTunnel(route.session, path.service!, pathname, request, response, authorize, { ...input, requestHeaders, verifiedTransport: route.transport });
+      input.signal.throwIfAborted();
+      if (!session) return false;
+      await proxyTunnel(session, path.service!, pathname, request, response, authorize, { ...input, requestHeaders, verifiedTransport: direct?.transport });
+      return true;
     };
     if (account) {
       const { tunnel, deviceId } = await this.accountPeerRoute(path.deviceId!, account);
       authorize();
-      if (tunnel) {
-        await forward(tunnel, deviceId);
-      } else {
-        if (transport === "direct") throw new TunnelDenied("peer_direct_transport_unavailable");
-        await proxyAccountHost({ ...input, path: { ...path, deviceId } }, account, authorize);
-      }
+      if (tunnel && await forward(tunnel, deviceId, true)) return;
+      if (transport === "direct") throw new TunnelDenied("peer_direct_transport_unavailable");
+      await proxyAccountHost({ ...input, path: { ...path, deviceId } }, account, authorize);
       return;
     }
     await forward(this, path.deviceId!);
@@ -683,9 +724,13 @@ export class PeerTunnelRuntime {
       this.sessionScopes.set(session, scope); return session;
     };
     if (transport === "lan") {
-      const dials = this.lanDials(peer, establish);
-      if (peer.reverseLan) dials.push(attempt => this.requestReverseLan(peer, establish, attempt));
-      return this.raceLan(dials, signal);
+      const direct = this.lanDials(peer, establish);
+      if (!peer.reverseLan) return this.raceLan(direct, signal);
+      const directDeadline = AbortSignal.timeout(getTimeoutMs("peer.lanConnect", 2_000));
+      return this.raceLan([
+        ...direct.map(dial => (attempt: AbortSignal) => dial(AbortSignal.any([attempt, directDeadline]))),
+        attempt => this.requestReverseLan(peer, establish, attempt)
+      ], signal);
     }
     const signalRemote = (input: unknown) => this.options.signal({ targetDeviceId: peer.id, capability: "transport", operation: "tunnel", input }, signal);
     if (transport === "p2p") {

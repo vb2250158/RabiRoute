@@ -802,19 +802,27 @@ function writeAppStore(store) {
   reconcileMobileSettingsStreams(store);
 }
 
+const deviceApiLedgerDir = path.join(dataDir, 'api-operations');
+const legacyDeviceApiLedgerFile = scope => path.join(deviceApiLedgerDir, scope + '.json');
+function deviceApiReceiptFile(scope, operationId) {
+  const key = sha256(operationId);
+  return path.join(deviceApiLedgerDir, scope, key.slice(0, 2), key + '.json');
+}
+function loadDeviceApiLedgerFile(file) {
+  recoverInterruptedFileReplacement(file);
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : undefined;
+}
+function saveDeviceApiLedgerFile(file, record) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const temporary = file + '.' + randomUUID() + '.tmp';
+  fs.writeFileSync(temporary, JSON.stringify(record));
+  replaceFileSync(temporary, file);
+}
 const deviceApiService = createDeviceApiService({
-  load(scope) {
-    const file = path.join(dataDir, 'api-operations', scope + '.json');
-    recoverInterruptedFileReplacement(file);
-    return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
-  },
-  save(scope, rows) {
-    const file = path.join(dataDir, 'api-operations', scope + '.json');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const temporary = file + '.' + randomUUID() + '.tmp';
-    fs.writeFileSync(temporary, JSON.stringify(rows));
-    replaceFileSync(temporary, file);
-  },
+  load: scope => loadDeviceApiLedgerFile(legacyDeviceApiLedgerFile(scope)),
+  save: (scope, rows) => saveDeviceApiLedgerFile(legacyDeviceApiLedgerFile(scope), rows),
+  loadOverflow: (scope, id) => loadDeviceApiLedgerFile(deviceApiReceiptFile(scope, id)),
+  saveOverflow: (scope, id, row) => saveDeviceApiLedgerFile(deviceApiReceiptFile(scope, id), row),
   async dispatch(identity, packet, nonReplayable) {
     const store = readAppStore();
     const source = store.apps.find(item => item.id === identity.appId && item.enabled !== false);

@@ -724,7 +724,7 @@ test("workbench migration preserves saved settings and leaves unknown versions u
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const profilePath = path.join(root, "profile.json");
   const migrationsPath = fileURLToPath(new URL("../../plugins/profiles/package-migrations.json", import.meta.url));
-  for (const version of ["1.0.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.2.0", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.99"]) {
+  for (const version of ["1.0.0", "0.1.1", "0.1.2", "0.1.3", "0.1.4", "0.2.0", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.99", "0.2.9999"]) {
     const instance = { id: "manager:video", package: "io.rabiroute.manager.video", version, enabled: false,
       config: { selected: "fixture", nested: { retained: true } }, grants: ["network.local"],
       policy: { resources: { maxChildProcesses: 2, shutdownTimeoutMs: 5000 } } };
@@ -732,7 +732,7 @@ test("workbench migration preserves saved settings and leaves unknown versions u
     await fs.writeFile(profilePath, raw);
     const result = await readPluginProfile(profilePath, { migrationsPath });
     assert.equal(result.instances.length, 1);
-    assert.equal(result.instances[0]?.version, version === "0.2.99" ? version : targetVersion);
+    assert.equal(result.instances[0]?.version, version === "0.2.9999" ? version : targetVersion);
     assert.equal(result.instances[0]?.id, instance.id);
     assert.equal(result.instances[0]?.enabled, false);
     assert.deepEqual(result.instances[0]?.config, instance.config);

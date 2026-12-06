@@ -691,6 +691,7 @@ for (const [action, timesOut] of [["started", false], ["steered", false], ["stee
       sessionBinding: { sessionId: "fixtureSessionId", sessionName: "fixtureSessionName", workspace: "fixtureCwd", defaultName: "Existing task" }
     };
     const nativeOwner = createManager({ host: {
+      readOnly: () => true,
       publishManagerEvent: (type: string, event: CodexDesktopDeliveryEvent & { provider: string }) => { published.push({ type, event }); } } } as AgentManagerImplementationOptions,
       descriptor, new AbortController().signal);
     let afterUnpublishBridge: CodexDesktopBridge | undefined;

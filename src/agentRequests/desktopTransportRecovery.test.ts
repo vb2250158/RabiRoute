@@ -344,7 +344,7 @@ test("Desktop queue pins the attempt before enqueue and waits for exact original
   const { executeNativeOwnerDelivery } = await import("./endpointExecution.js");
   const deliveryId = randomUUID();
   const prompt = `## 消息源\n- 投递 ID：${deliveryId}\n\n## 消息内容\nfixture`;
-  const executionOptions = { cwd: root };
+  const executionOptions = { cwd: root, codexDeliveryMode: "queue" as const };
   const target = { kind: "local", managerInstanceId: "manager", agentId: "codex", provider: "codex", sessionId: threadId, authorizationIncarnation: "fixture-epoch" } as const;
   const delivery = { deliveryId, prompt, generation: "fixture-generation", target, executionOptions,
     promptHash: agentDeliveryPromptHash(prompt), executionOptionsHash: endpointExecutionOptionsHash(executionOptions) };

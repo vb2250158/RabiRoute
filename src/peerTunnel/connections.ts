@@ -6,6 +6,19 @@ import { TunnelDenied } from "./security.js";
 import type { TunnelSession } from "./session.js";
 export type TunnelCandidate = { id: string; name: string; online: boolean; supported: boolean; trusted: boolean; peerUrls: string[]; reverseLan?: boolean };
 const directRetryIntervalMs = 30_000;
+export function reverseLanConnectTimeoutMs(): number {
+  return getTimeoutMs("peer.reverseLanConnect", 4_500);
+}
+function connectionBudgetMs(peer: TunnelCandidate, transport: TunnelTransport): number {
+  if (transport === "lan") {
+    const dialMs = getTimeoutMs("peer.lanConnect", 2_000);
+    // The reverse peer starts its LAN dial only after Relay delivers the invitation.
+    if (!peer.reverseLan) return dialMs;
+    const reverseMs = reverseLanConnectTimeoutMs() + getTimeoutMs("peer.reverseLanSignal", 2_500);
+    return Math.min(2_147_483_647, Math.max(dialMs, reverseMs));
+  }
+  return transport === "p2p" ? getTimeoutMs("peer.p2pConnect", 15_000) : getTimeoutMs("peer.relayConnect", 5_000);
+}
 type ConnectionEntry = {
   peer: TunnelCandidate;
   status: PeerConnectionStatus;
@@ -183,7 +196,7 @@ export class PeerConnections extends EventEmitter {
   private async connectVerified(entry: ConnectionEntry, target: TunnelCandidate, transport: TunnelTransport) {
     this.controller.signal.throwIfAborted();
     this.assertTrusted(entry);
-    const timeout = transport === "lan" ? getTimeoutMs("peer.lanConnect", 2000) : transport === "p2p" ? getTimeoutMs("peer.p2pConnect", 15000) : getTimeoutMs("peer.relayConnect", 5000);
+    const timeout = connectionBudgetMs(target, transport);
     const attempt = new AbortController();
     const timer = setTimeout(() => attempt.abort(), timeout);
     const signal = AbortSignal.any([attempt.signal, this.controller.signal]);
@@ -275,7 +288,7 @@ export class PeerConnections extends EventEmitter {
       const transports = entry.status.transport === "p2p" ? ["lan"] as const : ["lan", "p2p"] as const;
       for (const transport of transports) {
         if (transport === "lan" && !peer.peerUrls.length && !peer.reverseLan) continue;
-        const controller = new AbortController(), timer = setTimeout(() => controller.abort(), transport === "lan" ? getTimeoutMs("peer.lanConnect", 2000) : getTimeoutMs("peer.p2pConnect", 15000));
+        const controller = new AbortController(), timer = setTimeout(() => controller.abort(), connectionBudgetMs(peer, transport));
         try {
           const session = await this.connect(peer, transport, AbortSignal.any([controller.signal, this.controller.signal]));
           if (superseded()) { await session.close(); return; }
