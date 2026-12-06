@@ -146,14 +146,29 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
           return;
         }
         response.writeHead(200, { "content-type": "application/json" });
-        if (stallFileBody && target.kind === "peer" && body.action === "file.read") {
+        if (stallFileBody && target.kind === "peer" && ["file.read", "file.stat"].includes(body.action)) {
+          response.write('{"action":');
+          return;
+        }
+        if (target.kind === "peer" && body.action === "upload.begin" && body.path === "C:/unknown-outcome.txt") {
           response.write('{"action":');
           return;
         }
         response.end(JSON.stringify({ body, hop: target.kind }));
+      } else if (requestUrl.pathname === "/api/lan-agent/instances/fixture/terminals/example") {
+        const target = validateInternalManagerHop(request, { generation });
+        if (!target) { response.writeHead(403).end(); return; }
+        fileHops.push(`${target.kind}:terminal.read`);
+        response.writeHead(200, { "content-type": "application/json" });
+        if (stallFileBody && target.kind === "peer") { response.write('{"terminal":'); return; }
+        response.end(JSON.stringify({ hop: target.kind }));
       } else if (request.url?.startsWith("/meta")) {
         const target = validateInternalManagerHop(request, { generation });
         if (!target) { response.writeHead(403).end(); return; }
+        if (target.kind === "peer" && requestUrl.searchParams.has("stall")) {
+          response.writeHead(200, { "content-type": "application/json" }).write('{"name":');
+          return;
+        }
         calls++;
         response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ name, source: target.deviceId, calls }));
       } else if (speech && request.url === "/api/speech/events") {
@@ -347,12 +362,22 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
     });
     assert.equal(inner.transport, "relay");
     assert.deepEqual(await inner.response.json(), { body: fileRead, hop: "relay" });
+    const fileStat = { action: "file.stat", path: fileRead.path };
+    assert.deepEqual(await (await sendComputer(fileStat)).json(), { body: fileStat, hop: "relay" });
+    const terminal = await fetch(`${proxyUrl}/pc-b/manager/api/lan-agent/instances/fixture/terminals/example?after=0`, { signal: AbortSignal.timeout(1_500) });
+    assert.deepEqual(await terminal.json(), { hop: "relay" });
+    const metadata = await savedSelection.fetchWithTransport("pc-b", "manager", "/meta?stall", { signal: AbortSignal.timeout(1_500) });
+    assert.equal(metadata.transport, "relay");
+    assert.equal((await metadata.response.json()).name, "pc-b");
     const deniedFile = await sendComputer({ ...fileRead, version: "denied" });
     assert.equal(deniedFile.status, 403);
     assert.deepEqual(await deniedFile.json(), { code: -1, error: "peer_file_error_response_incomplete" });
     const mutation = { action: "upload.begin", path: "C:/fixture.txt" };
     assert.deepEqual(await (await sendComputer(mutation)).json(), { body: mutation, hop: "peer" });
-    assert.deepEqual(second.fileHops, ["peer:file.read", "peer:file.read", "relay:file.read", "peer:file.read", "relay:file.read", "peer:file.read", "peer:upload.begin"]);
+    assert.deepEqual(second.fileHops, ["peer:file.read", "peer:file.read", "relay:file.read", "peer:file.read", "relay:file.read",
+      "peer:file.stat", "relay:file.stat", "peer:terminal.read", "relay:terminal.read", "peer:file.read", "peer:upload.begin"]);
+    await assert.rejects(async () => (await sendComputer({ ...mutation, path: "C:/unknown-outcome.txt" })).json());
+    assert.deepEqual(second.fileHops.slice(-2), ["peer:upload.begin", "peer:upload.begin"]);
   } finally { configureTimeouts(previousTimeouts); }
   const blockedSession = new Promise<never>(() => {});
   const nativeSession = native.session.bind(native);
@@ -368,6 +393,12 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
     assert.equal((await result.response.json()).name, "pc-b");
     const proxied = await fetch(`${proxyUrl}/pc-b/manager/meta`, { signal: AbortSignal.timeout(1_000) });
     assert.equal((await proxied.json()).name, "pc-b");
+    const relayProbe = (await savedSelection.probe(["pc-b"])).peers.find(peer => peer.deviceId === "pc-b");
+    assert.equal(relayProbe?.state, "connected");
+    assert.equal(relayProbe?.transport, "relay");
+    const beforeDispatch = { action: "upload.begin", path: "C:/before-dispatch.txt" };
+    assert.deepEqual(await (await sendComputer(beforeDispatch)).json(), { body: beforeDispatch, hop: "relay" });
+    assert.deepEqual(second.fileHops.slice(-2), ["peer:upload.begin", "relay:upload.begin"]);
     mockSession.mock.mockImplementation(async () => { throw new TunnelDenied("peer_identity_changed"); });
     await assert.rejects(savedSelection.fetch("pc-b", "manager", "/meta"), /peer_identity_changed/);
     const denied = await fetch(`${proxyUrl}/pc-b/manager/meta`);

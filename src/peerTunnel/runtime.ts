@@ -29,6 +29,7 @@ const LAN_CANDIDATE_LIMIT = 8;
 const PEER_FILE_REQUEST_LIMIT = 16 * 1024;
 // One file.read reply carries at most 64 KiB of file data and its JSON/base64 envelope.
 const PEER_FILE_RESPONSE_LIMIT = 160 * 1024;
+const PEER_MANAGER_READ_RESPONSE_LIMIT = 2 * 1024 * 1024;
 function computerJsonRequest(service: string | undefined, pathname: string, method: string | undefined, headers: Headers) {
   return service === "manager" && method?.toUpperCase() === "POST"
     && /^\/api\/lan-agent\/instances\/[^/%?]+\/computer$/.test(pathname)
@@ -36,12 +37,39 @@ function computerJsonRequest(service: string | undefined, pathname: string, meth
     && !headers.get("accept")?.includes("text/event-stream");
 }
 
-function pinnedFileRead(bytes: Buffer) {
+function computerRead(bytes: Buffer) {
   try {
     const value = JSON.parse(bytes.toString("utf8"));
-    return value?.action === "file.read" && typeof value.path === "string"
-      && typeof value.version === "string" && Number.isSafeInteger(value.offset) && value.offset >= 0;
-  } catch { return false; }
+    if (typeof value?.path !== "string") return;
+    if (value.action === "file.stat") return "file.stat";
+    if (value.action === "file.read" && typeof value.version === "string"
+      && Number.isSafeInteger(value.offset) && value.offset >= 0) return "file.read";
+  } catch { /* The target owns JSON validation for other requests. */ }
+}
+
+function recoverableManagerRead(service: string | undefined, pathname: string, method: string, headers: Headers, bytes?: Buffer) {
+  if (service !== "manager" || headers.get("accept")?.includes("text/event-stream")) return;
+  const computer = bytes && computerJsonRequest(service, pathname, method, headers) && computerRead(bytes);
+  if (computer) return { limit: PEER_FILE_RESPONSE_LIMIT, waitMs: 0, error: "peer_file_error_response_incomplete" };
+  if (method !== "GET" && method !== "HEAD") return;
+  const [route = "", query] = pathname.split("?", 2);
+  if (["/meta", "/health", "/api/lan-agent/instances"].includes(route)) {
+    return { limit: PEER_MANAGER_READ_RESPONSE_LIMIT, waitMs: 0, error: "peer_read_error_response_incomplete" };
+  }
+  if (method === "GET" && /^\/api\/lan-agent\/instances\/[^/%]+\/terminals(?:\/[^/%]+)?$/.test(route)) {
+    const wait = new URLSearchParams(query).get("waitMs") ?? "0";
+    const waitMs = Number(wait);
+    if (/^[0-9]+$/.test(wait) && Number.isSafeInteger(waitMs) && waitMs <= getTimeoutMs("agent.terminalWait", 25_000)) {
+      return { limit: PEER_MANAGER_READ_RESPONSE_LIMIT, waitMs, error: "peer_read_error_response_incomplete" };
+    }
+  }
+}
+
+function canUseAccountBeforeDispatch(service: string | undefined, pathname: string, method: string, headers: Headers) {
+  return service === "manager" && method === "POST"
+    && /^\/api\/lan-agent\/instances\/[^/%?]+\/(?:computer|terminals)$/.test(pathname)
+    && /^application\/json(?:\s*;|$)/i.test(headers.get("content-type") ?? "")
+    && !headers.get("accept")?.includes("text/event-stream");
 }
 
 function peerFetchHeaders(headers: Record<string, string | string[]>) {
@@ -296,7 +324,8 @@ export class PeerTunnelRuntime {
     const peers = this.mergedPeers().filter(peer => peer.id !== this.identity.deviceId && (!account || peer.capabilities.includes("host-account-http-v1"))).map(peer => {
       const native = account && peer.capabilities.includes("host-account-tunnel-v1") ? this.options.accountTunnel?.() : undefined;
       const status = native ? native.connections.snapshot(native.candidate(peer)) : this.connections.snapshot(this.candidate(peer));
-      const snapshot = account && !native && peer.online ? this.accountProbes.get(peer.id) : undefined;
+      const relayed = account && peer.online ? this.accountProbes.get(peer.id) : undefined;
+      const snapshot = relayed && (!native || !status.measuredAt || (relayed.measuredAt ?? 0) > status.measuredAt) ? relayed : undefined;
       // An account Relay forwards the same authenticated Manager HTTP paths, so every peer listed through it
       // stays readable; a real 404 still reports the upgrade.
       return { ...status, ...snapshot, personaSupported: Boolean(account)
@@ -354,11 +383,25 @@ export class PeerTunnelRuntime {
         this.assertAccountRelay(account);
         if (!peer?.online) return;
         const { tunnel, deviceId } = await this.accountPeerRoute(id, account, peer);
-        if (tunnel) { await tunnel.probe([deviceId], assertCurrent); return; }
+        if (tunnel) {
+          try {
+            const session = await this.acquireAccountSession(tunnel.session(deviceId, true), true);
+            assertCurrent?.();
+            this.assertAccountRelay(account);
+            if (session) { this.accountProbes.delete(deviceId); return; }
+          } catch (error) {
+            assertCurrent?.();
+            this.assertAccountRelay(account);
+            if (error instanceof TunnelDenied) return;
+            throw error;
+          }
+        }
         const start = performance.now();
         let connected = false;
         try {
-          const result = await this.fetch(id, "manager", "/meta");
+          const result = await fetchAccountHost(account, deviceId, "manager", "/meta", {
+            signal: AbortSignal.timeout(getTimeoutMs("peer.accountReadFallback", 6_000))
+          }, () => { assertCurrent?.(); this.assertAccountRelay(account); });
           connected = result.ok;
           await result.body?.cancel();
         } catch { /* Report a failed probe without changing the Relay registration. */ }
@@ -468,19 +511,20 @@ export class PeerTunnelRuntime {
       this.assertAccountRelay(account);
       if (tunnel) {
         if (directOnly) return tunnel.fetchWithTransport(deviceId, service, pathname, init, true);
+        const method = (init.method ?? "GET").toUpperCase();
         const headers = new Headers(init.headers);
-        const bytes = typeof init.body === "string" && computerJsonRequest(service, pathname, init.method, headers)
+        const bytes = typeof init.body === "string" && computerJsonRequest(service, pathname, method, headers)
           && Buffer.byteLength(init.body) <= PEER_FILE_REQUEST_LIMIT ? Buffer.from(init.body) : undefined;
-        if (bytes && pinnedFileRead(bytes)) {
-          const result = await this.tryNativeFileRead(tunnel, deviceId, pathname, headers, bytes, () => this.assertAccountRelay(account), init.signal);
+        const recoverable = recoverableManagerRead(service, pathname, method, headers, bytes);
+        if (recoverable) {
+          const result = await this.tryNativeRead(tunnel, deviceId, pathname, { method, headers, bytes, signal: init.signal }, recoverable, () => this.assertAccountRelay(account));
           if (result) {
-            const body = [204, 205, 304].includes(result.status) ? null : new Uint8Array(result.body);
+            const body = method === "HEAD" || [204, 205, 304].includes(result.status) ? null : new Uint8Array(result.body);
             return { response: new Response(body, { status: result.status, headers: peerFetchHeaders(result.headers) }), transport: result.transport };
           }
         } else {
-          const metadata = this.isAccountMetadataRead(service, pathname, init.method, headers.get("accept"));
           init.signal?.throwIfAborted();
-          const session = await this.acquireAccountSession(tunnel.session(deviceId), metadata, init.signal);
+          const session = await this.acquireAccountSession(tunnel.session(deviceId), canUseAccountBeforeDispatch(service, pathname, method, headers), init.signal);
           this.assertAccountRelay(account);
           if (session) return { response: await tunnelFetch(session, service, pathname, init), transport: tunnel.connections.transportOf(session) };
         }
@@ -494,11 +538,6 @@ export class PeerTunnelRuntime {
     }
     const session = await this.session(id);
     return { response: await tunnelFetch(session, service, pathname, init), transport: this.connections.transportOf(session) };
-  }
-  private isAccountMetadataRead(service: string, pathname: string, method?: string, accept?: string | null) {
-    const pathOnly = pathname.split("?", 1)[0];
-    return service === "manager" && ["GET", "HEAD"].includes((method ?? "GET").toUpperCase())
-      && !accept?.includes("text/event-stream") && ["/meta", "/health", "/api/lan-agent/instances"].includes(pathOnly);
   }
   private async acquireAccountSession(pending: Promise<TunnelSession>, allowFallback: boolean, signal?: AbortSignal | null) {
     if (!allowFallback) return pending;
@@ -515,8 +554,9 @@ export class PeerTunnelRuntime {
       ]);
     } finally { timer.abort(); }
   }
-  private async tryNativeFileRead(tunnel: PeerTunnelRuntime, deviceId: string, pathname: string,
-    headers: Headers, bytes: Buffer, authorize: () => void, signal?: AbortSignal | null) {
+  private async tryNativeRead(tunnel: PeerTunnelRuntime, deviceId: string, pathname: string,
+    { method, headers, bytes, signal }: { method: string; headers: Headers; bytes?: Buffer; signal?: AbortSignal | null },
+    policy: NonNullable<ReturnType<typeof recoverableManagerRead>>, authorize: () => void) {
     const attempt = new AbortController();
     const attemptSignal = signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal;
     let refusal: { status: number; headers: Record<string, string | string[]>; transport: TunnelTransport | undefined } | undefined;
@@ -525,7 +565,7 @@ export class PeerTunnelRuntime {
       authorize();
       attemptSignal.throwIfAborted();
       const response = await tunnelFetch(session, "manager", pathname, {
-        method: "POST", headers, body: new Uint8Array(bytes), signal: attemptSignal
+        method, headers, ...(bytes ? { body: new Uint8Array(bytes) } : {}), signal: attemptSignal
       }, authorize);
       const head = { status: response.status, headers: tunnelHeaders(Object.fromEntries(response.headers), true), transport: tunnel.connections.transportOf(session) };
       if (!response.ok) refusal = head;
@@ -539,7 +579,7 @@ export class PeerTunnelRuntime {
             if (next.done) break;
             authorize();
             size += next.value.byteLength;
-            if (size > PEER_FILE_RESPONSE_LIMIT) throw new Error("Peer file response exceeds the bounded read size.");
+            if (size > policy.limit) throw new Error("Peer response exceeds the bounded read size.");
             chunks.push(Buffer.from(next.value));
           }
         }
@@ -548,7 +588,8 @@ export class PeerTunnelRuntime {
     };
     let result;
     try {
-      result = await Promise.race([receive(), sleep(getTimeoutMs("peer.accountReadFallback", 6_000), undefined, { signal: attemptSignal, ref: false })]);
+      const timeout = Math.min(2_147_483_647, policy.waitMs + getTimeoutMs("peer.accountReadFallback", 6_000));
+      result = await Promise.race([receive(), sleep(timeout, undefined, { signal: attemptSignal, ref: false })]);
     } catch (error) {
       authorize();
       signal?.throwIfAborted();
@@ -559,7 +600,7 @@ export class PeerTunnelRuntime {
     if (result || !refusal) return result;
     const responseHeaders: Record<string, string | string[]> = { ...refusal.headers, "content-type": "application/json" };
     delete responseHeaders["content-encoding"];
-    return { ...refusal, headers: responseHeaders, body: Buffer.from(JSON.stringify({ code: -1, error: "peer_file_error_response_incomplete" })) };
+    return { ...refusal, headers: responseHeaders, body: Buffer.from(JSON.stringify({ code: -1, error: policy.error })) };
   }
   private assertAccountRelay(account: AccountProxyRelay) {
     const current = this.options.accountRelay?.();
@@ -702,13 +743,11 @@ export class PeerTunnelRuntime {
     if (path.service === PERSONA_PEER_SERVICE && !personaPeerRequestAllowed({ method: request.method || "GET", path: pathname })) throw new TunnelDenied("peer_service_denied");
     const transport = request.headers[PEER_PROXY_TRANSPORT_HEADER];
     if (transport !== undefined && transport !== "direct") throw new TunnelDenied("peer_transport_invalid");
-    const forward = async (tunnel: PeerTunnelRuntime, deviceId: string, accountRead = false, bufferedBody?: Buffer) => {
+    const forward = async (tunnel: PeerTunnelRuntime, deviceId: string, bufferedBody?: Buffer, allowAccountBeforeDispatch = false) => {
       const requestHeaders = peerProxyRequestHeaders(request.headers);
       const direct = transport === "direct" ? await tunnel.establishedDirectSession(deviceId) : undefined;
-      const accept = Array.isArray(requestHeaders.accept) ? requestHeaders.accept.join(",") : requestHeaders.accept;
-      const metadata = accountRead && this.isAccountMetadataRead(path.service!, pathname, request.method, accept);
       input.signal.throwIfAborted();
-      const session = direct?.session ?? await this.acquireAccountSession(tunnel.session(deviceId), metadata, input.signal);
+      const session = direct?.session ?? await this.acquireAccountSession(tunnel.session(deviceId), allowAccountBeforeDispatch, input.signal);
       authorize();
       input.signal.throwIfAborted();
       if (!session) return false;
@@ -720,10 +759,12 @@ export class PeerTunnelRuntime {
       authorize();
       const requestHeaders = tunnel && !transport ? peerFetchHeaders(peerProxyRequestHeaders(request.headers)) : undefined;
       const buffered = requestHeaders && await inspectComputerRequest(input, pathname, requestHeaders);
-      if (buffered && tunnel && requestHeaders && pinnedFileRead(buffered)) {
-        // The read only fetches bytes of the caller's pinned file version. Hold back its
-        // response until complete so that a stalled body can be read through the same account.
-        const result = await this.tryNativeFileRead(tunnel, deviceId, pathname, requestHeaders, buffered, authorize, input.signal);
+      const method = (request.method ?? "GET").toUpperCase();
+      const recoverable = requestHeaders && recoverableManagerRead(path.service, pathname, method, requestHeaders, buffered);
+      if (tunnel && requestHeaders && recoverable) {
+        // Hold finite read responses until complete so that a stalled native body
+        // can be read through the same account before any bytes reach the caller.
+        const result = await this.tryNativeRead(tunnel, deviceId, pathname, { method, headers: requestHeaders, bytes: buffered, signal: input.signal }, recoverable, authorize);
         if (result) {
           if (typeof result.headers.location === "string") {
             result.headers.location = `/api/rabilink/peer/http/${encodeURIComponent(deviceId)}/manager${result.headers.location}`;
@@ -732,7 +773,10 @@ export class PeerTunnelRuntime {
           response.writeHead(result.status, result.headers).end(result.body);
           return;
         }
-      } else if (tunnel && await forward(tunnel, deviceId, true, buffered)) return;
+      } else if (tunnel) {
+        const allowBeforeDispatch = requestHeaders && canUseAccountBeforeDispatch(path.service, pathname, method, requestHeaders);
+        if (await forward(tunnel, deviceId, buffered, allowBeforeDispatch)) return;
+      }
       if (transport === "direct") throw new TunnelDenied("peer_direct_transport_unavailable");
       await proxyAccountHost({ ...input, path: { ...path, deviceId } }, account, authorize, buffered);
       return;

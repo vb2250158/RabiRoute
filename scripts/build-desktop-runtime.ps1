@@ -1,6 +1,6 @@
 param(
     [string]$OutputRoot,
-    [string]$Python = "py.exe",
+    [string]$Python = $env:RABIROUTE_DESKTOP_BUILD_PYTHON,
     [string]$PythonVersion = "3.10.11",
     [string]$CompanionFfmpegPath,
     [string]$CompanionFfmpegSha256
@@ -11,6 +11,12 @@ $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = [System.IO.Path]::GetFullPath((Join-Path $scriptDir ".."))
 
 function Write-Step([string]$Message) { Write-Host "[build-desktop-runtime] $Message" }
+
+if (!$Python) { $Python = "py.exe" }
+$pythonPrefix = @()
+if ([IO.Path]::GetFileNameWithoutExtension($Python) -ieq "py") { $pythonPrefix = @("-3.10") }
+& $Python @pythonPrefix -c "import sys; assert sys.version_info[:2] == (3, 10)"
+if ($LASTEXITCODE -ne 0) { throw "Desktop runtime build requires a Python 3.10 interpreter." }
 
 function Assert-LocalDirectory([string]$PathValue) {
     $fullPath = [System.IO.Path]::GetFullPath($PathValue)
@@ -76,7 +82,7 @@ $pthFile = Get-ChildItem -LiteralPath $pythonRoot -File -Filter "python*._pth" |
 if (-not $pthFile) { throw "The embeddable Python path configuration is missing." }
 @("python310.zip", ".", "..", "Lib\site-packages", "import site") |
     Set-Content -LiteralPath $pthFile.FullName -Encoding ASCII
-& $Python -3.10 -m pip install --disable-pip-version-check --ignore-installed --no-warn-conflicts --target $sitePackages `
+& $Python @pythonPrefix -m pip install --disable-pip-version-check --ignore-installed --no-warn-conflicts --target $sitePackages `
     -r (Join-Path $hostSource "requirements.txt") "pip>=24,<27"
 if ($LASTEXITCODE -ne 0) { throw "Installing RabiRoute Desktop Qt dependencies failed." }
 
