@@ -8,7 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
-- When desktop pets switch actions, the last frame of the previous action fades out after the new action has fully faded in.
+- When desktop pets switch actions, the new action plays immediately while the previous action's last frame fades out underneath it.
 - Fixed seams in Windows desktop pet cat-paw bubbles at fractional display scales.
 - Windows desktop pet bubbles preserve the original proportions of their rounded corners and paw prints as the text area grows.
 

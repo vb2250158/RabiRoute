@@ -4,7 +4,7 @@ import math
 from collections import OrderedDict
 import time
 
-from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QRect, QSize, Qt, QTimer, QVariantAnimation, Signal, qInfo
+from PySide6.QtCore import QEasingCurve, QEvent, QPoint, QPointF, QPropertyAnimation, QRect, QSize, Qt, QTimer, QVariantAnimation, Signal, qInfo
 from PySide6.QtGui import QColor, QCursor, QMouseEvent, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QApplication, QGraphicsOpacityEffect, QLabel, QStyle, QWidget
 
@@ -21,7 +21,7 @@ from .desktop_pet_bubble import (
 _PREPARED_FRAME_BUDGET = 128 * 1024 * 1024
 _CLICK_SQUASH_DURATION_MS = 220
 _CLICK_SQUASH_DEPTH = .55
-_CLICK_CROSSFADE_DURATION_MS = 180
+_CLICK_FADE_OUT_DURATION_MS = 180
 PreparedFrameKey = tuple[str, FrameSource, int, int]
 
 
@@ -122,11 +122,12 @@ class DesktopPetWindow(QWidget):
         self._previous_opacity = QGraphicsOpacityEffect(self._previous_frame)
         self._previous_frame.setGraphicsEffect(self._previous_opacity)
         self._previous_frame.hide()
-        self._transition = QVariantAnimation(self)
-        self._transition.valueChanged.connect(self._blend_frames)
+        self._transition = QPropertyAnimation(self._previous_opacity, b"opacity", self)
+        self._transition.setStartValue(1.0)
+        self._transition.setEndValue(0.0)
         self._transition.finished.connect(self._finish_transition)
-        self._click_crossfade_easing = QEasingCurve(QEasingCurve.Type.BezierSpline)
-        self._click_crossfade_easing.addCubicBezierSegment(QPointF(.25, .1), QPointF(.25, 1), QPointF(1, 1))
+        self._click_fade_out_easing = QEasingCurve(QEasingCurve.Type.BezierSpline)
+        self._click_fade_out_easing.addCubicBezierSegment(QPointF(.25, .1), QPointF(.25, 1), QPointF(1, 1))
         self._travel_halo = _TravelHalo(self)
         self._travel_timer = QTimer(self)
         self._travel_timer.setSingleShot(True)
@@ -448,25 +449,22 @@ class DesktopPetWindow(QWidget):
         previous = self._label.pixmap()
         previous_mirrored = self._label.mirrored
         previous_state = self.active_state
-        blend = (previous is not None and not previous.isNull() and self._active_pack is pack
-                 and not self.travelling and not self.pointer_engaged and self._turn_scale is None
-                 and previous_state != animation.state.name
-                 and previous_state not in _DIRECT_MOTION_STATES
-                 and animation.state.name not in _DIRECT_MOTION_STATES)
+        fade_previous = (previous is not None and not previous.isNull() and self._active_pack is pack
+                         and not self.travelling and not self.pointer_engaged and self._turn_scale is None
+                         and previous_state != animation.state.name
+                         and previous_state not in _DIRECT_MOTION_STATES
+                         and animation.state.name not in _DIRECT_MOTION_STATES)
         target = self._target_size(pack)
         self._set_animation(pack, animation, target)
-        self._play_png_sequence(animation, target, start_clock=not blend or click_feedback)
-        if blend:
+        self._play_png_sequence(animation, target)
+        if fade_previous:
             self._previous_frame.setGeometry(self.rect())
             self._previous_frame.set_frame(previous, mirrored=previous_mirrored)
             self._previous_opacity.setOpacity(1)
-            self._travel_opacity.setOpacity(0)
             self._previous_frame.stackUnder(self._label)
             self._previous_frame.show()
-            self._transition.setDuration(_CLICK_CROSSFADE_DURATION_MS if click_feedback else 120)
-            self._transition.setEasingCurve(self._click_crossfade_easing if click_feedback else QEasingCurve.Type.Linear)
-            self._transition.setStartValue(0.0)
-            self._transition.setEndValue(2.0)
+            self._transition.setDuration(_CLICK_FADE_OUT_DURATION_MS if click_feedback else 120)
+            self._transition.setEasingCurve(self._click_fade_out_easing if click_feedback else QEasingCurve.Type.Linear)
             self._transition.start()
         if click_feedback:
             self.play_click_feedback()
@@ -486,20 +484,11 @@ class DesktopPetWindow(QWidget):
         self._label.setText("")
         self._label.setStyleSheet("background: transparent;")
 
-    def _blend_frames(self, value: object) -> None:
-        progress = float(value)
-        # Keep the old frame opaque under the incoming frame until fade-in completes.
-        self._travel_opacity.setOpacity(min(1.0, progress))
-        self._previous_opacity.setOpacity(min(1.0, 2.0 - progress))
-
-    def _finish_transition(self, *, resume_playback: bool = True) -> None:
-        was_blending = not self._previous_frame.isHidden()
+    def _finish_transition(self) -> None:
         self._transition.stop()
         self._previous_frame.hide()
         self._previous_frame.clear()
         self._travel_opacity.setOpacity(1)
-        if resume_playback and was_blending and self._active_animation and not self._png_timer.isActive():
-            self._png_timer.start(self._frame_interval(self._active_animation.state.fps))
 
     def prepare_animation(self, pack: DesktopPetPack, animation: LoadedDesktopPetAnimation,
                           decoded: DesktopPetFrames | None = None) -> bool:
@@ -575,7 +564,7 @@ class DesktopPetWindow(QWidget):
         self._prepared_gif_delays.clear()
 
     def stop_animation(self) -> None:
-        self._finish_transition(resume_playback=False)
+        self._finish_transition()
         self._png_timer.stop()
         if self._buffer_target is not None:
             self._buffer_target = None
@@ -969,7 +958,7 @@ class DesktopPetWindow(QWidget):
         self._keep_visible()
         self._refresh_bubble_positions()
 
-    def _play_png_sequence(self, animation: LoadedDesktopPetAnimation, target: QSize, *, start_clock: bool) -> None:
+    def _play_png_sequence(self, animation: LoadedDesktopPetAnimation, target: QSize) -> None:
         cache_key = self._prepared_key(self._active_pack, animation, target)
         frames = self._prepared_png_frames.get(cache_key)
         if frames is None:
@@ -993,7 +982,7 @@ class DesktopPetWindow(QWidget):
         self._png_loop = animation.state.loop
         self._png_next_state = animation.state.next_state
         self._display_png_frame()
-        if start_clock and self._travel_kind not in {"move", "run"}:
+        if self._travel_kind not in {"move", "run"}:
             self._png_timer.start(self._frame_interval(animation.state.fps))
 
     def _frame_interval(self, fps: int) -> int:
