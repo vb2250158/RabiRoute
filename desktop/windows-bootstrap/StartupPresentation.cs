@@ -102,16 +102,19 @@ internal sealed class StartupPresentation : IAsyncDisposable
         await Task.WhenAny(_monitor!, _window.Closed);
     }
 
-    internal void Complete() => _window.Close();
-
-    internal async Task FollowActivationAsync(int activationExitCode)
+    internal async Task FollowCoreExitAsync(int exitCode)
     {
-        if (activationExitCode == 0)
+        if (_window.Closed.IsCompleted) return;
+
+        // A competing launcher can acquire the Host mutex between discovery and Core entry.
+        if (exitCode is 0 or 2 && (await _probe(CancellationToken.None)).IsRunning)
         {
-            _window.Present(StartupDisplay.Ready);
-            await _window.Closed;
+            await WaitForHandoffAsync();
+            return;
         }
-        else await WaitForHandoffAsync(); // An already-starting Host has no active surface yet.
+
+        if (exitCode == 0) _window.Close();
+        else await ShowFailureAsync($"RabiRoute 宿主已退出（{exitCode}）。请查看宿主日志。");
     }
 
     internal async Task ShowFailureAsync(string message)
@@ -139,8 +142,11 @@ internal sealed class StartupPresentation : IAsyncDisposable
                     statusSilence.Restart();
                     using var document = JsonDocument.Parse(result.Json);
                     var root = document.RootElement;
-                    var state = root.TryGetProperty("state", out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
-                    if (result.Ok && state is "healthy" or "degraded")
+                    var state = ReadString(root, "state");
+                    var trayState = ReadString(root, "trayState");
+                    var hostReady = root.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True
+                        && state is "healthy" or "degraded";
+                    if (hostReady && HasReadyTray(root, trayState))
                     {
                         _window.Present(StartupDisplay.Ready);
                         await _window.Closed;
@@ -153,13 +159,16 @@ internal sealed class StartupPresentation : IAsyncDisposable
                     }
                     var message = state switch
                     {
+                        _ when hostReady && trayState == "unavailable" => "RabiRoute 托盘未能启动。可关闭此窗口并查看宿主日志。",
+                        _ when hostReady => "正在等待 RabiRoute 托盘…",
                         "starting" => "正在启动 RabiRoute 服务…",
                         "recovering" or "backoff" => "RabiRoute 正在恢复服务…",
                         "stopping" => "RabiRoute 正在退出…",
                         "faulted" => "RabiRoute 启动未完成，请查看宿主日志。可关闭此窗口并在后台处理。",
                         _ => "正在等待 RabiRoute 就绪…"
                     };
-                    _window.Present(new StartupDisplay(message, StartupStage.Starting, IsError: state == "faulted"));
+                    _window.Present(new StartupDisplay(message, StartupStage.Starting,
+                        IsError: state == "faulted" || (hostReady && trayState == "unavailable")));
                 }
                 else
                 {
@@ -177,6 +186,20 @@ internal sealed class StartupPresentation : IAsyncDisposable
             _window.Present(new StartupDisplay("暂时无法读取启动状态，可关闭此窗口并继续后台启动。", IsError: true));
             await _window.Closed;
         }
+    }
+
+    private static string? ReadString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static bool HasReadyTray(JsonElement root, string? trayState)
+    {
+        // Older Core versions only published the Tray PID and its bound Manager after Tray READY.
+        if (trayState is not (null or "ready")) return false;
+        var managerInstanceId = ReadString(root, "managerInstanceId");
+        return !string.IsNullOrWhiteSpace(managerInstanceId)
+            && managerInstanceId == ReadString(root, "trayBoundManagerInstanceId")
+            && root.TryGetProperty("trayPid", out var pid) && pid.ValueKind == JsonValueKind.Number
+            && pid.TryGetUInt32(out var trayPid) && trayPid != 0;
     }
 
     public async ValueTask DisposeAsync()

@@ -212,6 +212,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.169 - 2026-12-06
+
+- The Windows splash waits for the tray to become ready. A tray startup failure shows a dismissible message.
+
+- Workbench and other plugins resume initialization automatically after a superseded activation has confirmed retirement.
+
 ## 0.15.168 - 2026-12-06
 
 - RabiLink recovers device, file, and terminal state reads through the account Relay when a native tunnel is stalled. It can choose the Relay before dispatching a write, while dispatched writes retain their original outcome and receipt.

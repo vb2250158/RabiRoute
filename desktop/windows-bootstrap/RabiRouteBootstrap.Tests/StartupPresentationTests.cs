@@ -21,21 +21,37 @@ internal static class StartupPresentationTests
             var surface = new Surface(); var probes = 0;
             var replies = new Queue<ReadOnlyHostStatusResult>(new[] {
                 new ReadOnlyHostStatusResult(true, "{\"state\":\"stopped\"}", ReceivedResponse: false),
-                Status("starting"), Status(finalState) });
+                Status("starting"), Status(finalState, trayState: "switching"),
+                Status(finalState, "ready", 4243, "previous-manager"),
+                Status(finalState, "ready", 4244, "current-manager") });
             await using var presentation = new StartupPresentation(surface,
                 _ => { probes++; return Task.FromResult(replies.Dequeue()); }, (_, _) => Task.CompletedTask);
             await presentation.WaitForHandoffAsync();
-            check(surface.Closed.IsCompleted && probes == 3, "real Host healthy/degraded completes the startup artwork");
-            check(surface.Displays.Count == 3 && surface.Displays.All(item => !item.IsError)
-                && surface.Displays[^1].Stage == StartupStage.Ready, "disconnected status keeps waiting until a real ready response");
+            check(surface.Closed.IsCompleted && probes == 5, "healthy/degraded Manager keeps the logo open until its own Tray is ready");
+            check(surface.Displays.Count == 5 && surface.Displays.All(item => !item.IsError)
+                && surface.Displays[^1].Stage == StartupStage.Ready, "only readiness from the current Tray completes the logo");
+        }
+
+        foreach (var coreExitCode in new[] { 0, 2 })
+        {
+            var surface = new Surface(); var probes = 0;
+            var replies = new Queue<ReadOnlyHostStatusResult>(new[] {
+                Status("healthy", trayState: "switching"), Status("healthy", trayState: "switching"),
+                Status("healthy", trayPid: 4244, trayBoundManagerInstanceId: "current-manager") });
+            await using var presentation = new StartupPresentation(surface,
+                _ => { probes++; return Task.FromResult(replies.Dequeue()); }, (_, _) => Task.CompletedTask);
+            await presentation.FollowCoreExitAsync(coreExitCode);
+            check(probes == 3 && surface.Closed.IsCompleted && surface.Displays[^1].Stage == StartupStage.Ready,
+                $"when another launcher wins the Host mutex, Core exit {coreExitCode} still waits for that Host's Tray");
         }
 
         {
-            var surface = new Surface(); var probes = 0;
+            var surface = new Surface { CloseOnError = true };
             await using var presentation = new StartupPresentation(surface,
-                _ => { probes++; return Task.FromResult(Status("healthy")); }, (_, _) => Task.CompletedTask);
-            await presentation.FollowActivationAsync(2);
-            check(probes == 1 && surface.Closed.IsCompleted, "second launch follows an already-starting Host instead of treating no-surface activation as startup failure");
+                _ => Task.FromResult(Status("healthy", "unavailable")), (_, _) => Task.CompletedTask);
+            await presentation.WaitForHandoffAsync();
+            check(surface.Displays.Single().IsError && surface.Closed.IsCompleted,
+                "a healthy Manager with an unavailable Tray shows a dismissible error");
         }
 
         {
@@ -90,9 +106,9 @@ internal static class StartupPresentationTests
         {
             var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var surface = new Surface { ReadyTask = pending.Task };
-            await using var presentation = new StartupPresentation(surface, _ => Task.FromResult(Status("healthy")));
+            await using var presentation = new StartupPresentation(surface, _ => Task.FromResult(Status("stopped")));
             check(!surface.Ready.IsCompleted, "an unpainted surface does not block creation of the presentation owner");
-            presentation.Complete();
+            await presentation.FollowCoreExitAsync(0);
             pending.TrySetException(new InvalidOperationException("Closed before first paint."));
             check(surface.Closed.IsCompleted, "Host completion dismisses a never-painted presentation");
         }
@@ -144,18 +160,26 @@ internal static class StartupPresentationTests
         var firstFrame = System.Diagnostics.Stopwatch.StartNew();
         using (var window = new StartupWindow())
         {
+            var waitingForTray = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var trayReady = new TaskCompletionSource<ReadOnlyHostStatusResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var probes = 0;
+            await using var presentation = new StartupPresentation(window,
+                token => probes++ == 0 ? Task.FromResult(Status("healthy", "switching")) : trayReady.Task.WaitAsync(token),
+                (_, _) => { waitingForTray.TrySetResult(); return Task.CompletedTask; });
             await window.Ready;
             Console.WriteLine($"Native startup first frame: {firstFrame.Elapsed.TotalMilliseconds:0.0} ms; current fixture PID {Environment.ProcessId}; no child Host/Manager.");
             check(!window.Closed.IsCompleted, "real Win32 window completed its first paint in the current test process");
             var hwnd = FindStartupWindow();
             var style = unchecked((uint)GetWindowLong(hwnd, -16));
             check(hwnd != IntPtr.Zero && (style & 0x80CC0000) == 0x80000000, "startup is a borderless popup without a system menu or resize frame");
+            var handoff = presentation.WaitForHandoffAsync();
+            await waitingForTray.Task.WaitAsync(TimeSpan.FromSeconds(5));
             SendMessage(hwnd, 0x0112, new UIntPtr(0xF060), IntPtr.Zero);
             SendMessage(hwnd, 0x0010, UIntPtr.Zero, IntPtr.Zero);
-            check(IsWindow(hwnd) && !window.Closed.IsCompleted, "system close and WM_CLOSE are ignored while loading");
-            window.Present(StartupDisplay.Ready);
-            await window.Closed.WaitAsync(TimeSpan.FromSeconds(5));
-            check(!IsWindow(hwnd), "native surface automatically closes after the final ready frame");
+            check(IsWindow(hwnd) && !window.Closed.IsCompleted, "native splash stays open with a healthy Manager and a pending Tray");
+            trayReady.SetResult(Status("healthy", "ready", 4244, "current-manager"));
+            await handoff.WaitAsync(TimeSpan.FromSeconds(5));
+            check(!IsWindow(hwnd), "native splash closes after the Tray confirmation and final ready frame");
         }
         using (var window = new StartupWindow())
         {
@@ -235,7 +259,11 @@ internal static class StartupPresentationTests
     [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr hwnd, uint message, UIntPtr word, IntPtr value);
 
-    private static ReadOnlyHostStatusResult Status(string state) => new(true, JsonSerializer.Serialize(new { ok = true, state }));
+    private static ReadOnlyHostStatusResult Status(string state, string? trayState = null, int? trayPid = null,
+        string? trayBoundManagerInstanceId = null) => new(true, JsonSerializer.Serialize(new
+        {
+            ok = true, state, managerInstanceId = "current-manager", trayState, trayPid, trayBoundManagerInstanceId
+        }));
 
     private sealed class Surface : IStartupWindow
     {

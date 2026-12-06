@@ -72,6 +72,66 @@ test("removing an initializing instance aborts it and retains a late resource un
   assert.equal(published, 0);
 });
 
+test("a superseded initializer unblocks its replacement after the original owner actually retires", async t => {
+  const { runtime, plugin } = fixture();
+  const entered = gate(), releaseActivation = gate(), releaseDisposal = gate(), disposing = gate();
+  t.after(async () => { releaseActivation.resolve(); releaseDisposal.resolve(); await turn(); await runtime.dispose(); });
+  let replacements = 0;
+  const original = plugin("workbench", async context => {
+    context.effects.adopt(async () => { disposing.resolve(); await releaseDisposal.promise; });
+    entered.resolve();
+    await releaseActivation.promise;
+  });
+  const replacement = plugin("workbench", () => { replacements++; }, [], "two");
+  const independent = plugin("independent", () => {});
+  await runtime.switch([original], { initialization: "background" });
+  await entered.promise;
+  await runtime.switch([replacement, independent], { initialization: "background" });
+  await disposing.promise;
+  await runtime.settle("independent");
+  await turn();
+  assert.equal(replacements, 0);
+  assert.equal(runtime.current().services.services.has("test.workbench@1"), false);
+  releaseDisposal.resolve();
+  await turn();
+  assert.equal(replacements, 0);
+  releaseActivation.resolve();
+  await turn();
+  await runtime.settle();
+  assert.equal(replacements, 1);
+  const current = runtime.current().records.find(record => record.identity.instanceId === "workbench");
+  assert.equal(current?.status, "active");
+  assert.equal(current?.identity.revision, "two");
+});
+
+test("a newly available optional provider resumes the same workbench revision after cancellation", async t => {
+  const { runtime, plugin } = fixture();
+  const entered = gate(), release = gate(), retiring = gate();
+  t.after(async () => { release.resolve(); await turn(); await runtime.dispose(); });
+  const bindings: unknown[] = [];
+  const workbench = plugin("workbench", async context => {
+    const provider = context.services.optional("test.models@1");
+    bindings.push(provider);
+    if (provider) return;
+    context.lifecycle.signal.addEventListener("abort", () => retiring.resolve(), { once: true });
+    entered.resolve();
+    await release.promise;
+  }, [], "one", ["test.models@1"]);
+  const models = plugin("models", () => {});
+  await runtime.switch([workbench], { initialization: "background" });
+  await entered.promise;
+  await runtime.switch([workbench, models], { initialization: "background" });
+  await retiring.promise;
+  assert.deepEqual(bindings, [undefined]);
+  assert.equal(runtime.current().services.services.has("test.models@1"), true);
+  assert.equal(runtime.current().services.services.has("test.workbench@1"), false);
+  release.resolve();
+  await turn();
+  await runtime.settle();
+  assert.deepEqual(bindings, [undefined, { revision: "one" }]);
+  assert.equal(runtime.current().services.services.has("test.workbench@1"), true);
+});
+
 test("failed asynchronous replacement retains the original published provider", async t => {
   const { runtime, plugin } = fixture(); t.after(() => runtime.dispose());
   const original = plugin("a", () => {}); await runtime.switch([original]);

@@ -115,6 +115,20 @@ export class EffectScope {
   retirementConfirmed(): boolean {
     return this.#disposalFinished && !this.#unsettledDisposers.size && !this.#unsettledOperations.size && !this.#retirementFailed;
   }
+
+  /** Observe the original owner. A disposal deadline alone cannot settle this result. */
+  whenRetirementSettles(): Promise<void> {
+    return new Promise(resolve => {
+      const changed = () => {
+        if (!this.retirementConfirmed() && !this.#retirementFailed) return;
+        this.#retirementWaiters.delete(changed);
+        resolve();
+      };
+      this.#retirementWaiters.add(changed);
+      changed();
+    });
+  }
+
   /** Application shutdown may join actual owners after ordinary disposal's budget expired. */
   async waitForRetirement(options: Readonly<{ timeoutMs?: number }> = {}): Promise<void> {
     if (!this.#disposal) throw new Error("Plugin effect scope has not started retirement.");

@@ -356,6 +356,7 @@ export class GenerationRuntime {
   #current: PluginGeneration;
   #active = new Map<string, ActivePluginState>();
   readonly #unconfirmedRetirements = new Map<string, Set<ActivePluginState>>();
+  readonly #cancelledInitializationScopes = new WeakSet<EffectScope>();
 
   constructor(options: GenerationRuntimeOptions) {
     this.#host = options.host;
@@ -473,6 +474,17 @@ export class GenerationRuntime {
     for (const state of flight.ownedStates) {
       const owned = this.#unconfirmedRetirements.get(state.identity.instanceId) ?? new Set<ActivePluginState>();
       owned.add(state); this.#unconfirmedRetirements.set(state.identity.instanceId, owned);
+      const { scope } = state;
+      // Failed initialization and failed rollback keep their existing retry
+      // contract. Only a superseded, otherwise live initializer is deferred.
+      if (flight.failure || scope.signal().aborted) continue;
+      this.#cancelledInitializationScopes.add(scope);
+      void scope.whenRetirementSettles().then(() => {
+        this.#cancelledInitializationScopes.delete(scope);
+        // Re-evaluate the current desired snapshot. It may no longer request
+        // this instance, or it may require a different replacement by now.
+        return this.#continueInitialization();
+      });
     }
     for (const scope of flight.scopes) scope.abort(new Error("Plugin initialization was superseded or removed."));
     if (flight.settled && flight.prepared?.length) {
@@ -746,7 +758,11 @@ export class GenerationRuntime {
         || [...externalServices].some(([capability, service]) => flight!.externalServices.get(capability) !== service))) {
         this.#cancelInitialization(flight); flight = undefined;
       }
-      if (!flight) {
+      const waitingForCancelledInitialization = !flight && component.some(instanceId => {
+        const retirements = this.#unconfirmedRetirements.get(instanceId);
+        return retirements && [...retirements].some(state => this.#cancelledInitializationScopes.has(state.scope));
+      });
+      if (!flight && !waitingForCancelledInitialization) {
         flight = { key, candidates: component.map(id => byId.get(id)!), signatures: component.map(id => signatures.get(id)!),
           identities: component.map(id => identities.get(id)!), externalServices, scopes: new Set(), ownedStates: [], cancelled: false, settled: false };
         this.#initializations.set(key, flight);
@@ -888,15 +904,16 @@ export class GenerationRuntime {
         });
         this.#trackWork(component, completion);
       }
-      if (!flight.settled) {
+      if (!flight?.settled) {
         for (const instanceId of component) {
           const old = previousActive.get(instanceId);
-          const initialization = Object.freeze({ state: "initializing" as const, identity: flight.identities[component.indexOf(instanceId)]! });
+          const initialization = flight && Object.freeze({ state: "initializing" as const, identity: flight.identities[component.indexOf(instanceId)]! });
           if (old) {
-            nextActive.set(instanceId, old); records.push(Object.freeze({ ...activeRecord(old), initialization }));
+            nextActive.set(instanceId, old);
+            records.push(initialization ? Object.freeze({ ...activeRecord(old), initialization }) : activeRecord(old));
             for (const contribution of old.contributions) claimedContributionKeys.add(contributionKey(contribution));
-          } else records.push(Object.freeze({ identity: initialization.identity, manifest: byId.get(instanceId)!.manifest,
-            status: "initializing" as const, missingCapabilities: Object.freeze([]), initialization }));
+          } else records.push(Object.freeze({ identity: initialization?.identity ?? identities.get(instanceId)!, manifest: byId.get(instanceId)!.manifest,
+            status: "initializing" as const, missingCapabilities: Object.freeze([]), ...(initialization ? { initialization } : {}) }));
         }
         continue;
       }

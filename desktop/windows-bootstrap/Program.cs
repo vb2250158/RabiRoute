@@ -48,7 +48,7 @@ internal static class Program
                 if (args.Length == 0 && (await ReadOnlyHostStatusProbe.QueryAsync()).IsRunning)
                 {
                     var activationExitCode = await VersionHostCoreLoader.LoadAndRunAsync(release, args);
-                    if (startup is not null) await startup.FollowActivationAsync(activationExitCode);
+                    if (startup is not null) await startup.WaitForHandoffAsync();
                     return activationExitCode;
                 }
                 var elevated = false;
@@ -90,11 +90,7 @@ internal static class Program
             var running = VersionHostCoreLoader.LoadAndRunAsync(release, args);
             startup?.ObserveHost();
             var exitCode = await running;
-            if (startup is not null)
-            {
-                if (exitCode == 0) startup.Complete();
-                else await startup.ShowFailureAsync($"RabiRoute 宿主已退出（{exitCode}）。请查看宿主日志。");
-            }
+            if (startup is not null) await startup.FollowCoreExitAsync(exitCode);
             return exitCode;
         }
         catch (Exception error)

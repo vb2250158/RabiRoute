@@ -2,7 +2,7 @@
 
 [简体中文](startup-and-plugin-lifecycle.md)
 
-Double-clicking RabiRoute opens a centered, borderless splash screen. Light fills the logo as startup progresses, with a short message for the current stage. Once the Host reports readiness, the light finishes filling the logo and the splash closes automatically. The launcher controls when the splash closes during startup. If an error appears, you can dismiss it. Command queries, background autostart and elevated scheduled tasks keep their windowless launch paths.
+Double-clicking RabiRoute opens a centered, borderless splash screen. Light fills the logo as startup progresses, with a short message for the current stage. Once the running Host's tray is ready, the light finishes filling the logo and the splash closes automatically. The launcher controls when the splash closes during startup. If an error appears, you can dismiss it. Command queries, background autostart and elevated scheduled tasks keep their windowless launch paths.
 
 Window creation and its first paint are presentation work and do not gate Host startup, including launches explicitly hidden by the caller.
 
@@ -20,6 +20,8 @@ The UI distinguishes desired configuration from runtime facts:
 - **Retirement unconfirmed**: the original owner's diagnostic remains visible without disabling unrelated functionality.
 
 Confirmed retirement clears the current stopping state. Historical diagnostics do not permanently classify a stopped plugin as unconfirmed.
+
+When configuration or dependencies change during initialization, the Kernel cancels the superseded initialization. The replacement waits while the original activation still owns resources, then initialization continues with the currently requested version after retirement is confirmed. A late retirement cannot restart a disabled or removed instance. Cleanup failure still prevents the replacement from taking ownership.
 
 ## Install, disable and uninstall
 
