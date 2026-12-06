@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Local WebGUI tabs share live event connections. Workbench releases idle connections when there are no remote devices to monitor, keeping canvas lists and details responsive across tabs.
+
 - Model Services lists installed local CLIs. It retries temporary connection failures and keeps the last successfully loaded models available.
 
 - Workbench (io.rabiroute.manager.video) 0.2.101 publishes an update after each Agent canvas write commits. Other nodes and connections refresh while a node is being dragged. Conflicting layout edits keep the local position and show a conflict.

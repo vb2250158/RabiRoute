@@ -32,8 +32,9 @@ function expireLatency() {
 }
 function subscribe() {
   events?.close();
+  events = undefined;
   const ids = peers.value.filter(peer => (menuOpen.value || peer.deviceId === selected.value) && peer.online && peer.supported).slice(0, 10).map(peer => peer.deviceId);
-
+  if (!ids.length && !props.persistSelection) return;
   events = managerEventSource("/api/rabilink/peer/events?ids=" + encodeURIComponent(JSON.stringify(ids)));
   events.addEventListener("selection", () => { if (!disposed) void refresh(false); });
   events.addEventListener("status", event => {

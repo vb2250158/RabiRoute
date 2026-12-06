@@ -91,7 +91,8 @@ function isSameOriginManagerUrl(value: string | URL): boolean {
 export function managerEventSource(pathname: string): EventSource {
   const prefixed = prefixedManagerUrl(pathname);
   const url = appendWebguiTokenQuery(prefixed, managerAccessToken(), window.location.href);
-  return pathname === "/api/events" ? subscribeToManagerEvents(url) : new EventSource(url);
+  return pathname === "/api/events" || pathname.startsWith("/api/rabilink/peer/events?")
+    ? subscribeToManagerEvents(url) : new EventSource(url);
 }
 
 export function managerResourceUrl(pathname: string): string {
