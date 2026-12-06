@@ -1,4 +1,5 @@
 import type { GatewayDefinition } from "./gatewayConfigModel.js";
+import type { AgentDsBotDestination } from "./agentDeliveryTarget.js";
 
 // Only role-owned fields cross the independent role editor boundary.
 export const ROLE_CONFIGURATION_KEYS = [
@@ -15,6 +16,7 @@ export type CustomAutomationDeliveryTemplate = {
 export type RoleConfigurationRoute = {
   id: string;
   name: string;
+  primaryScheduleBot?: AgentDsBotDestination;
   primaryAgent?: {
     type: string;
     label: string;

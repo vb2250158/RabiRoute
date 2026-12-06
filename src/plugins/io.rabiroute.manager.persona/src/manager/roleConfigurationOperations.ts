@@ -43,7 +43,8 @@ const roleDetail = { type: "object", required: ["roleId", "schemaVersion", "revi
   properties: { roleId, schemaVersion: { const: 1 }, revision: { type: "string", pattern: "^[a-f0-9]{64}$" }, archivedAt: { type: ["string", "null"] },
     config: configuration, personaConfig: { type: "object" }, runningWork: { type: "integer", minimum: 0 }, rolePath: string, roleDir: string,
     routes: { type: "array", items: { type: "object", required: ["id", "name"], properties: {
-      id: string, name: string, primaryAgent: { type: "object", required: ["type", "label", "hasSessionId"],
+      id: string, name: string, primaryScheduleBot: { type: "object", description: "The exact DS Bot destination for this enabled Route's primary schedule recipient." },
+      primaryAgent: { type: "object", required: ["type", "label", "hasSessionId"],
         properties: { type: string, label: string, sessionName: string, hasSessionId: { type: "boolean" } } }
     } } } } };
 const documentDetail = { type: "object", required: ["roleId", "document", "personaConfig", "revision", "configurationRevision"], properties: { roleId, document: string, personaConfig: { type: "object" }, revision: string, configurationRevision: string } };

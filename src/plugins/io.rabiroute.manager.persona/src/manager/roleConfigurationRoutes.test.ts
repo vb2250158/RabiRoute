@@ -235,6 +235,25 @@ test("role detail exposes primary destination labels only for its own Routes", a
   assert.equal(role.config.primaryAgent, undefined);
 }));
 
+test("role detail exposes the exact Bot only for an enabled Route with a primary schedule recipient", async () => fixture(async f => {
+  const target = { kind: "ds_bot" as const, agentAdapter: "dsh" as const, agentTargetId: "local:dsh",
+    botScopeId: "fixture-scope", botId: "fixture-bot", botName: "Fixture Bot", dshBaseUrl: "http://127.0.0.1:3810" };
+  const route = { gatewayPort: 0, agentRoleId: "Example", primaryAgentTarget: "local:dsh",
+    primaryAgentAdapter: "dsh" as const, agentAdapters: ["dsh" as const], dshPrimaryBot: target };
+  f.routes.push(
+    { ...route, id: "actual" },
+    { ...route, id: "disabled", enabled: false },
+    { ...route, id: "different-recipient", agentRecipients: [{ id: "primary", name: "Primary", executor: "plan_secretary" }] },
+    { ...route, id: "away", agentRoleId: "Different" }
+  );
+  const role = await f.get();
+  assert.deepEqual(role.routes, [
+    { id: "actual", name: "actual", primaryScheduleBot: target },
+    { id: "disabled", name: "disabled" },
+    { id: "different-recipient", name: "different-recipient" }
+  ]);
+}));
+
 test("daily time points save through one role rule with its original identity and extensions", async () => fixture(async f => {
   const before = await f.get();
   const rule = { id: "daily-review", enabled: true, privateRule: { retained: true },

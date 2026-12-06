@@ -10,8 +10,8 @@ import { readPersonaLastActiveAt } from "@rabiroute/host-api/personaChatHistory"
 import { sanitizeRoleId } from "@rabiroute/host-api/shared/routeIdentity";
 import { roleFolderPath } from "@rabiroute/host-api/shared/routePaths";
 import { ROLE_CONFIGURATION_KEYS, roleConfigurationOf, type RoleConfiguration, type RoleConfigurationRoute } from "@rabiroute/host-api/shared/roleConfiguration";
-import { ensureDefaultPersonaAutomations, normalizeDailyScheduleTimes, type GatewayDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
-import { normalizeAgentDeliveryTarget, validateAgentDeliveryTarget } from "@rabiroute/host-api/shared/agentDeliveryTarget";
+import { ensureDefaultPersonaAutomations, normalizeDailyScheduleTimes, routePrimaryDsBot, type GatewayDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
+import { normalizeAgentDeliveryTarget, normalizeAgentRecipients, validateAgentDeliveryTarget } from "@rabiroute/host-api/shared/agentDeliveryTarget";
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import {
   RoleLifecycleError, readRoleMetadata, roleWorkCount, roleStateRoot, withRoleLock,
@@ -122,7 +122,11 @@ async function detail(context: Context, roleId: string) {
     rolePath: path.join(directory, "persona.md"), roleDir: directory,
     routes: context.routes().filter(route => !route.agentRoleDeviceId && route.agentRoleId === roleId).map(route => {
       const primaryAgent = context.describeRoutePrimaryAgent?.(route);
-      return { id: route.id, name: route.routeName || route.name || route.id, ...(primaryAgent ? { primaryAgent } : {}) };
+      const primaryScheduleBot = route.enabled !== false
+        && normalizeAgentRecipients(route.agentRecipients).some(recipient => recipient.id === "primary" && recipient.executor === "primary")
+        ? routePrimaryDsBot(route) : undefined;
+      return { id: route.id, name: route.routeName || route.name || route.id, ...(primaryAgent ? { primaryAgent } : {}),
+        ...(primaryScheduleBot ? { primaryScheduleBot } : {}) };
     }) };
 }
 
