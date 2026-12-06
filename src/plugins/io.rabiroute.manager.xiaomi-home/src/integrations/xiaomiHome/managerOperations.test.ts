@@ -71,7 +71,7 @@ async function fixture(t: test.TestContext) {
     assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir())); assert.ok(path.basename(directory).startsWith("xiaomi-contract-http-")); fs.rmSync(directory, { recursive: true, force: true });
   });
   const request = (suffix: string, method = "GET", body?: unknown, headers?: Record<string, string>, signal?: AbortSignal) => new Promise<Response>((resolve, reject) => {
-    const outgoing = http.request(managerBase + basePath + suffix, { method, signal, headers: { authorization: "Bearer " + credential.token, "content-type": "text/plain", ...headers } }, incoming => {
+    const outgoing = http.request(managerBase + basePath + suffix, { method, signal, agent: false, headers: { authorization: "Bearer " + credential.token, "content-type": "text/plain", ...headers } }, incoming => {
       const chunks: Buffer[] = []; incoming.on("data", chunk => chunks.push(Buffer.from(chunk))); incoming.on("error", reject);
       incoming.on("end", () => resolve(new Response(Buffer.concat(chunks), { status: incoming.statusCode!, headers: incoming.headers as Record<string, string> })));
     }); outgoing.on("error", reject); outgoing.setTimeout(15000, () => outgoing.destroy(new Error("Owned Xiaomi HTTP fixture timeout."))); outgoing.end(body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body));
