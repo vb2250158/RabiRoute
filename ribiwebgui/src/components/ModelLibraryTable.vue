@@ -81,7 +81,15 @@ function restoreFocus() {
                 @ability="(ability, event) => showAbility(row, ability, event)"
                 @cli-details="modelId => type === 'api' ? emit('apiDetails', row.id, modelId) : emit('cliDetails', row.id, modelId)" />
             </td>
-            <td class="model-table-size">{{ row.size }}</td>
+            <td class="model-table-size">
+              <template v-if="type === 'api'">
+                <a v-if="row.quotaUrl" :href="row.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
+                  {{ isEnglish ? "Check balance" : "查看余额" }} <v-icon size="12">mdi-open-in-new</v-icon>
+                </a>
+                <span v-else>{{ isEnglish ? "Unavailable" : "未提供" }}</span>
+              </template>
+              <template v-else>{{ row.size }}</template>
+            </td>
             <td><v-icon size="16" class="mr-1">{{ row.runtimeIcon }}</v-icon>{{ row.runtime }}</td>
             <td><v-btn v-if="row.sourceUrl" variant="text" size="small" append-icon="mdi-open-in-new"
               :href="row.sourceUrl" target="_blank" rel="noreferrer">{{ labels.source }}</v-btn></td>
@@ -139,6 +147,8 @@ function restoreFocus() {
 .model-name-button:hover, .model-name-button:focus-visible { text-decoration: underline; }
 .model-table-name code { color: var(--rr-muted); font-size: 10px; overflow-wrap: anywhere; }
 .model-table-size { white-space: nowrap; }
+.model-quota-link { color: var(--rr-accent); text-decoration: none; }
+.model-quota-link:hover, .model-quota-link:focus-visible { text-decoration: underline; }
 .model-table td:last-child, .model-table th:last-child { text-align: right; }
 .model-ability-detail { margin-top: 10px; overflow-wrap: anywhere; }
 .model-ability-description, .model-ability-detail { white-space: pre-line; line-height: 1.6; }

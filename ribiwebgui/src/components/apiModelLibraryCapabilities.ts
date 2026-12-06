@@ -1,9 +1,10 @@
 import openAiSpeech from "../../../packages/desktop-voice-service/src/openai-speech-catalog.json";
 import { volcanoVoices } from "../../../packages/desktop-voice-service/src/volcano-voices.mjs";
+import type { AutoDlWorkflow } from "./apiModelCatalog";
 import type { ModelLibraryCapability } from "./modelLibraryPresentation";
 
 type Copy = readonly [zh: string, en: string];
-type Service = { kind: string; provider: string; model: string; endpoint: string; voice?: string; recognitionMode?: string };
+type Service = { kind: string; provider: string; model: string; endpoint: string; voice?: string; recognitionMode?: string; workflow?: AutoDlWorkflow };
 const kinds: Record<string, readonly [Copy, Copy, string]> = {
   llm: [["文字对话", "Text conversation"], ["接收文字和对话上下文，生成回复。", "Generate replies from text and conversation history."], "mdi-chat-processing-outline"],
   search: [["联网搜索", "Web search"], ["搜索网页并返回相关来源。", "Find relevant pages and return sources."], "mdi-web"],
@@ -16,6 +17,57 @@ const kinds: Record<string, readonly [Copy, Copy, string]> = {
 const volcanoTts = "https://docs.volcengine.com/docs/doubao-voice/bidirectional-streaming-text-to-speech-websocket?lang=zh";
 const volcanoAsr = "https://docs.volcengine.com/docs/doubao-voice/bidirectional-streaming-automatic-speech-recognition-websocket?lang=zh";
 const ttsModels = new Set(volcanoVoices.map(voice => voice.model).concat(["seed-icl-1.0", "seed-icl-2.0"]));
+
+function autoDlCapabilities(workflow: AutoDlWorkflow, english: boolean): ModelLibraryCapability[] {
+  const rules = workflow.input_rules;
+  const inputs = Object.entries(rules);
+  const abilities: ModelLibraryCapability[] = [];
+  const lang = english ? 1 : 0;
+  const add = (id: string, title: Copy, description: Copy, detail?: string) =>
+    abilities.push({ id, label: title[lang], description: description[lang], detail });
+  const options = (key: string) => rules[key]?.options?.map(option => option.label).join(english ? ", " : "、");
+
+  if (workflow.outputType === "video" && rules.prompt &&
+    !inputs.some(([, rule]) => rule.required && ["image", "audio", "video"].includes(rule.type))) {
+    add("text-to-video", ["文生视频", "Text to video"], ["只用提示词即可生成视频。", "Generate video from a text prompt alone."]);
+  }
+  if (rules.first_frame && rules.last_frame) {
+    add("keyframes", ["首尾帧", "First and last frames"], ["提供首帧和尾帧，生成中间的动作与画面。", "Supply the first and last frames to guide the motion between them."]);
+  }
+  for (const [type, title, description] of [
+    ["image", ["参考图", "Image references"], ["用图片作为生成参考。", "Use images as generation references."]],
+    ["audio", ["参考音频", "Audio references"], ["用音频作为生成参考。", "Use audio as a generation reference."]],
+    ["video", ["参考视频", "Video references"], ["用视频作为生成参考。", "Use video as a generation reference."]]
+  ] as const) {
+    const references = inputs.filter(([key, rule]) => key.startsWith("ref_") && rule.type === type);
+    if (!references.length) continue;
+    const required = references.filter(([, rule]) => rule.required).length;
+    const count = required === references.length ? String(required) : `${required}–${references.length}`;
+    const formats = [...new Set(references.flatMap(([, rule]) => rule.accept_types ?? []))].join(", ");
+    add(`reference-${type}`, title, description, [english ? `Inputs: ${count}` : `可传入 ${count} 个`, formats].filter(Boolean).join(" · "));
+  }
+  if (workflow.id === "wan2.2animate-v4-motion_retargeting") {
+    add("motion-transfer", ["动作迁移", "Motion transfer"], ["将参考视频中的动作迁移到参考图中的角色。", "Transfer motion from a reference video to the subject in a reference image."]);
+  }
+  if (workflow.id === "minimax_h3_image_audio_to_video") {
+    add("lip-sync", ["音频对口型", "Lip sync"], ["上传角色图片和音频，生成与音频同步的角色视频。", "Animate a character image in sync with the supplied audio."]);
+  }
+  if (rules.video_subject_to_replace) {
+    add("subject-replacement", ["视频主体替换", "Video subject replacement"], ["指定要替换的视频主体，并提供替换对象的参考图。", "Specify the video subject to replace and provide reference images of the replacement."]);
+  }
+  const duration = rules.duration ?? rules.audio_duration;
+  if (duration?.min !== undefined && duration.max !== undefined) {
+    add("duration", ["时长可调", "Adjustable duration"], ["可设置生成时长。", "Set the generation length."],
+      english ? `${duration.min}–${duration.max}s` : `${duration.min}–${duration.max} 秒`);
+  }
+  if (rules.resolution) add("resolution", ["分辨率与画幅", "Resolution and aspect ratio"], ["从工作流提供的分辨率档位选择。", "Choose from the workflow’s available resolutions."], options("resolution"));
+  if (rules.seed) add("seed", ["可设种子", "Seed control"], ["可指定生成所用的随机种子。", "Specify the random seed for generation."]);
+  if (rules.mode) add("mode", ["生成模式", "Generation modes"], ["可切换工作流提供的生成模式。", "Switch between the workflow’s generation modes."], options("mode"));
+  if (rules.style_preset) add("style", ["风格预设", "Style presets"], ["可选择工作流提供的画面风格。", "Choose from the workflow’s visual style presets."], options("style_preset"));
+  if (rules.prompt_simple?.type === "audio") add("voice-clone", ["音色复刻", "Voice cloning"], ["使用参考音频的音色朗读输入文字。", "Read the input text in the voice of a reference recording."], rules.prompt_simple.accept_types?.join(", "));
+  if (rules.emo_control_method) add("emotion", ["情感控制", "Emotion control"], ["可沿用音色参考的情感，或用情感参考音频或向量控制。", "Follow the voice reference’s emotion or control it with a separate reference or emotion vector."]);
+  return abilities;
+}
 
 function isOfficialOpenAi(service: Service) {
   try { return new URL(service.endpoint).origin === "https://api.openai.com"; }
@@ -33,7 +85,13 @@ export function apiModelLibraryCapabilities(service: Service, english: boolean):
     abilities[0]!.icon = kind[2];
   }
   let sourceUrl: string | undefined;
-  if (service.provider === "volcengine" && service.kind === "tts" && ttsModels.has(service.model)) {
+  if (service.provider === "autodl-comfyui") {
+    const workflow = service.workflow;
+    if (workflow) {
+      sourceUrl = `https://autodl.art/large-model/comfyui/${encodeURIComponent(workflow.id)}`;
+      abilities.push(...autoDlCapabilities(workflow, english));
+    }
+  } else if (service.provider === "volcengine" && service.kind === "tts" && ttsModels.has(service.model)) {
     sourceUrl = volcanoTts;
     const voice = volcanoVoices.find(item => item.id === service.voice && item.model === service.model && item.bidirectional);
     const currentVoice = voice?.languages && voice.languages !== "---"
@@ -100,8 +158,6 @@ export function apiModelLibraryCapabilities(service: Service, english: boolean):
     add("sources", ["来源链接与摘要", "Source links and snippets"], ["返回搜索结果的网页链接、标题和摘要。", "Return links, titles and snippets for search results."]);
   } else if (service.kind === "search" && service.provider === "model-native") {
     add("follow", ["跟随对话模型", "Follow chat model"], ["使用当前对话模型的原生搜索，需所选连接支持该功能。", "Uses native search when supported by the selected chat connection."]);
-  } else {
-    add("unverified", ["其他特性待确认", "Additional capabilities unverified"], ["此连接未提供可核实的额外能力。请以所接 API 的模型文档为准。", "Check the connected API’s model documentation for additional capabilities."]);
   }
   return { abilities, ...(sourceUrl && { sourceUrl }) };
 }

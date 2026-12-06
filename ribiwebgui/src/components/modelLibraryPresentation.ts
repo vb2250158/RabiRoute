@@ -16,23 +16,26 @@ export type ModelLibraryRow = {
 };
 
 type CliModelMatches = readonly { id: string; label: string }[];
-type ApiCatalogModel = { id: string; label: string; serviceId: string };
+type ApiCatalogModel = { id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string };
 export type ApiModelLibraryRow = ModelLibraryRow & {
   modelId?: string;
-  catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[] };
+  quotaUrl?: string;
+  catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[]; workflows?: boolean };
 };
 type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string };
 
 export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean): ApiModelLibraryRow[] {
   const matches = (value: string) => value.toLocaleLowerCase().includes(search);
-  const matchesEntry = (entry: ApiModelLibraryEntry) => [entry.name, entry.modelId, entry.runtime].some(matches);
+  const matchesEntry = (entry: ApiModelLibraryEntry) => [entry.name, entry.modelId, entry.runtime].some(matches)
+    || (entry.provider === "autodl-comfyui" && entry.abilities.some(ability => matches(ability.label)));
   const groups = new Map<string, ApiModelLibraryEntry[]>();
   const rows: ApiModelLibraryRow[] = [];
 
   for (const entry of entries) {
     const family = entry.provider === "workbuddy-http" ? "WorkBuddy"
       : ["chatgpt-plan", "codex-subscription"].includes(entry.provider) ? "Codex"
-      : entry.provider === "grok-subscription" ? "Grok" : undefined;
+      : entry.provider === "grok-subscription" ? "Grok"
+      : entry.provider === "autodl-comfyui" ? "AutoDL" : undefined;
     if (!family) {
       if (matchesEntry(entry)) rows.push(entry);
       continue;
@@ -44,25 +47,36 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
 
   const grouped: ApiModelLibraryRow[] = [];
   for (const [family, group] of groups) {
-    const name = family + " API";
+    const workflows = family === "AutoDL";
+    const name = workflows ? family : family + " API";
     const matching = matches(name) ? group : group.filter(matchesEntry);
     if (!matching.length) continue;
-    const modelLabels = (members: ApiModelLibraryEntry[]) => members.map(row => ({
-      id: row.modelId, label: row.name.replace(family + " · ", ""), serviceId: row.id
+    const allModels = group.map(row => ({
+      id: row.modelId, label: row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.name,
+      serviceId: row.id, abilities: row.abilities, sourceUrl: row.sourceUrl
     }));
-    const allModels = modelLabels(group);
     const count = new Set(allModels.map(model => model.id)).size;
+    const matchingIds = new Set(matching.map(row => row.id));
+    const summary = [...new Map(group.flatMap(row => row.abilities).map(ability => [ability.id, ability])).values()];
     grouped.push({
       id: "api-family:" + family.toLowerCase(),
       name,
-      abilities: [...new Map(group.flatMap(row => row.abilities).map(ability => [ability.id, ability])).values()],
-      runtime: isEnglish ? "Catalog loaded" : "已读取模型",
+      abilities: workflows ? summary.map(ability => ({
+        ...ability, detail: isEnglish ? "See the workflow for supported inputs and settings." : "适用范围和参数见各工作流。",
+        sourceUrl: undefined
+      })) : summary,
+      runtime: workflows ? "AutoDL ComfyUI" : isEnglish ? "Catalog loaded" : "已读取模型",
       runtimeIcon: "mdi-api",
       size: "—",
+      ...(workflows ? { quotaUrl: "https://autodl.art/large-model/tokens", sourceUrl: "https://autodl.art/docs/comfyui_api/" } : {}),
       catalog: {
-        count: isEnglish ? `${count} ${count === 1 ? "model" : "models"}` : `${count} 个模型`,
-        models: [...new Map(modelLabels(matching).map(model => [model.id, model])).values()],
-        allModels
+        count: workflows
+          ? (isEnglish ? `${count} ${count === 1 ? "workflow" : "workflows"}` : `${count} 个工作流`)
+          : (isEnglish ? `${count} ${count === 1 ? "model" : "models"}` : `${count} 个模型`),
+        models: workflows && matching.length === group.length ? []
+          : [...new Map(allModels.filter(model => matchingIds.has(model.serviceId)).map(model => [model.id, model])).values()],
+        allModels,
+        workflows
       }
     });
   }

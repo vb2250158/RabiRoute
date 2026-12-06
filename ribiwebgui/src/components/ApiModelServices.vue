@@ -44,11 +44,13 @@ const localServices = computed(() => catalog.value?.services.concat(showSubscrip
 const rows = computed<ApiModelLibraryRow[]>(() => {
   const query = props.search.trim().toLocaleLowerCase();
   const source = props.deviceId ? shared.value : localServices.value;
+  const autoDlWorkflows = new Map(providers.value.find(item => item.id === "autodl-comfyui")?.workflows?.map(workflow => [workflow.id, workflow]));
   const entries = source.flatMap(row => {
     if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
     const provider = providerLabel(row.provider);
     return [{ id: row.id, modelId: row.model, name: row.name, provider: row.provider, runtime: provider, runtimeIcon: "mdi-api", size: "—",
-      ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "" }, isEnglish.value) }];
+      ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "",
+        workflow: row.provider === "autodl-comfyui" && !props.deviceId ? autoDlWorkflows.get(row.model) : undefined }, isEnglish.value) }];
   });
   return apiModelLibraryRows(entries, query, isEnglish.value);
 });
@@ -150,10 +152,16 @@ function edit(row?: Service) {
 function editApiModel(id: string, modelId?: string) {
   const group = rows.value.find(row => row.id === id && row.catalog);
   if (group) {
-    catalogModelId.value = group.catalog?.models.find(model => model.id === modelId)?.serviceId ?? "";
+    const models = group.catalog?.models ?? [];
+    catalogModelId.value = (modelId ? models.find(model => model.id === modelId) : group.catalog?.workflows && models.length === 1 ? models[0] : undefined)?.serviceId ?? "";
     catalogDetail.value = group;
     return;
   }
+  openService(id);
+}
+
+function openService(id: string) {
+  catalogDetail.value = undefined;
   if (props.deviceId) {
     sharedDetail.value = shared.value.find(row => row.id === id);
     return;
@@ -226,10 +234,26 @@ onBeforeUnmount(() => controller.abort());
       <v-card v-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">
         <v-card-text>
           <v-list density="compact">
-            <v-list-item v-for="model in catalogDetail.catalog.allModels" :key="model.serviceId" :title="model.label" :subtitle="model.id"
-              :active="catalogModelId === model.serviceId" @click="catalogModelId = model.serviceId" />
+            <template v-for="model in catalogDetail.catalog.allModels" :key="model.serviceId">
+              <v-list-item :title="model.label"
+                :subtitle="catalogDetail.catalog.workflows ? model.abilities.slice(1).map(ability => ability.label).join(label('、', ', ')) || model.id : model.id"
+                :active="catalogModelId === model.serviceId" @click="catalogModelId = model.serviceId" />
+              <section v-if="catalogDetail.catalog.workflows && catalogModelId === model.serviceId"
+                class="workflow-details" :aria-label="model.label">
+                <code>{{ model.id }}</code>
+                <dl>
+                  <template v-for="ability in model.abilities" :key="ability.id">
+                    <dt>{{ ability.label }}</dt>
+                    <dd>{{ ability.detail || ability.description }}</dd>
+                  </template>
+                </dl>
+                <v-btn variant="text" size="small" @click="openService(model.serviceId)">{{ label('服务详情', 'Service details') }}</v-btn>
+                <v-btn v-if="model.sourceUrl" :href="model.sourceUrl" target="_blank" rel="noreferrer"
+                  variant="text" size="small" append-icon="mdi-open-in-new">{{ label('官方说明', 'Official documentation') }}</v-btn>
+              </section>
+            </template>
           </v-list>
-          <template v-if="catalogModelId">
+          <template v-if="catalogModelId && !catalogDetail.catalog.workflows">
             <ModelQuota :key="catalogModelId" />
             <ModelUsage v-if="!deviceId" :key="'usage:' + catalogModelId" :kind="kind" :model-id="catalogModelId" />
           </template>
@@ -285,4 +309,9 @@ onBeforeUnmount(() => controller.abort());
 .model-library-toolbar { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; }
 .api-note { margin: 0; color: var(--rr-muted-soft); font-size: 13px; }
 .api-form { display: grid; gap: 2px; }
+.workflow-details { padding: 12px; border: 1px solid var(--rr-border); border-radius: 8px; }
+.workflow-details code { overflow-wrap: anywhere; color: var(--rr-muted); }
+.workflow-details dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; margin: 8px 0; }
+.workflow-details dt { font-weight: 600; }
+.workflow-details dd { margin: 0; overflow-wrap: anywhere; }
 </style>

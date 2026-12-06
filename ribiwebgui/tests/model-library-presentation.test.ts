@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { apiModelLibraryRows, mediaLibraryAbilities, mediaLibrarySource, speechLibraryAbilities } from "../src/components/modelLibraryPresentation";
 import { speechModelDetails } from "../src/components/speechModelLibraryDetails";
 import { apiModelLibraryCapabilities } from "../src/components/apiModelLibraryCapabilities";
+import type { AutoDlWorkflow } from "../src/components/apiModelCatalog";
 import type { SpeechManagedModel } from "../../src/shared/speechModelManagement";
 
 test("subscription API models stay grouped while search and details retain the exact models", () => {
@@ -24,6 +25,32 @@ test("subscription API models stay grouped while search and details retain the e
   assert.equal(apiModelLibraryRows(entries, "codex api", true)[0]?.catalog?.models[0]?.id, "gpt-6.2-sol");
 });
 
+test("AutoDL renders one provider with searchable, workflow-specific capabilities", () => {
+  const workflows = JSON.parse(readFileSync(new URL("../../packages/autodl-workflows/catalog.json", import.meta.url), "utf8")) as AutoDlWorkflow[];
+  const workflow = (id: string) => workflows.find(item => item.id === id);
+  const entries = [
+    { id: "auto-text", modelId: "minimax_h3_lightx2v_no_pic", name: "AutoDL · H3 文生视频" },
+    { id: "auto-ref", modelId: "minimax_h3_zm_nono", name: "AutoDL · H3 多参考" },
+    { id: "auto-frames", modelId: "minimax_h3_lightx2v", name: "AutoDL · H3 首尾帧" }
+  ].map(row => ({ ...row, provider: "autodl-comfyui", runtime: "AutoDL ComfyUI", runtimeIcon: "mdi-api", size: "—",
+    ...apiModelLibraryCapabilities({ provider: "autodl-comfyui", kind: "video", model: row.modelId, endpoint: "", workflow: workflow(row.modelId) }, false) }));
+  const [provider] = apiModelLibraryRows(entries, "", false);
+  assert.equal(apiModelLibraryRows(entries, "", false).length, 1);
+  assert.equal(provider?.name, "AutoDL");
+  assert.equal(provider?.catalog?.count, "3 个工作流");
+  assert.deepEqual(provider?.catalog?.models, []);
+  assert.equal(provider?.quotaUrl, "https://autodl.art/large-model/tokens");
+  const [text, reference, frames] = provider!.catalog!.allModels;
+  assert.ok(text?.abilities.some(item => item.id === "text-to-video"));
+  assert.equal(text?.abilities.some(item => item.id === "reference-image"), false);
+  assert.match(reference?.abilities.find(item => item.id === "reference-audio")?.detail ?? "", /0–3/);
+  assert.equal(reference?.abilities.some(item => item.id === "text-to-video"), false);
+  assert.ok(frames?.abilities.some(item => item.id === "keyframes"));
+  assert.deepEqual(apiModelLibraryRows(entries, "参考音频", false)[0]?.catalog?.models.map(item => item.serviceId), ["auto-ref"]);
+  const tts = apiModelLibraryCapabilities({ provider: "autodl-comfyui", kind: "tts", model: "indextts2-v1", endpoint: "", workflow: workflow("indextts2-v1") }, true);
+  assert.deepEqual(tts.abilities.map(item => item.id), ["tts", "voice-clone", "emotion"]);
+});
+
 test("Volcengine TTS 2.0 exposes documented features and qualifies the selected voice", () => {
   const service = { kind: "tts", provider: "volcengine", model: "seed-tts-2.0",
     endpoint: "wss://openspeech.bytedance.com/api/v3/tts/bidirection", voice: "zh_female_tuanzi_uranus_bigtts" };
@@ -42,9 +69,9 @@ test("API catalog matches the saved recognition mode and does not infer OpenAI c
   assert.equal(apiModelLibraryCapabilities(speech, false).abilities.find(tag => tag.id === "recognition-mode")?.label, "整句出字");
   const tts = { kind: "tts", provider: "compatible", model: "gpt-4o-mini-tts", endpoint: "https://api.openai.com/v1/audio/speech" };
   assert.ok(apiModelLibraryCapabilities(tts, true).abilities.some(tag => tag.id === "instructions"));
-  assert.deepEqual(apiModelLibraryCapabilities({ ...tts, endpoint: "https://compatible.test/v1/audio/speech" }, true).abilities.map(tag => tag.id), ["tts", "unverified"]);
+  assert.deepEqual(apiModelLibraryCapabilities({ ...tts, endpoint: "https://compatible.test/v1/audio/speech" }, true).abilities.map(tag => tag.id), ["tts"]);
   for (const kind of ["image", "video", "speaker"]) {
-    assert.deepEqual(apiModelLibraryCapabilities({ ...tts, kind, provider: "http-api" }, false).abilities.map(tag => tag.id), [kind, "unverified"]);
+    assert.deepEqual(apiModelLibraryCapabilities({ ...tts, kind, provider: "http-api" }, false).abilities.map(tag => tag.id), [kind]);
   }
 });
 
