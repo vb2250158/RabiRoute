@@ -121,11 +121,15 @@ class DesktopPetTranscriptBubble(QWidget):
 
 
 def nine_slice_rects(source_width: int, source_height: int, width: int, height: int):
-    """Keep the paw fixed; the pointer is drawn independently from the skin."""
-    sx = (0., source_width * .25, source_width * .65, float(source_width))
-    sy = (0., source_height * .24, source_height * .72, float(source_height))
-    dx = (0., 40., float(width - 84), float(width))
-    dy = (0., 28., float(height - 50), float(height))
+    """Scale the corners uniformly and stretch the straight edges and center."""
+    # These cuts land on straight edges and keep both paw prints in one tile.
+    # Each logical pixel in the fixed insets covers five source pixels.
+    left, top, right, bottom = 28, 29, 69, 46
+    pixels_per_dip = 5
+    sx = (0, left * pixels_per_dip, source_width - right * pixels_per_dip, source_width)
+    sy = (0, top * pixels_per_dip, source_height - bottom * pixels_per_dip, source_height)
+    dx = (0, left, width - right, width)
+    dy = (0, top, height - bottom, height)
     for y in range(3):
         for x in range(3):
             yield (QRectF(dx[x], dy[y], dx[x + 1] - dx[x], dy[y + 1] - dy[y]),

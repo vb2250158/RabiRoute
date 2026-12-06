@@ -139,12 +139,17 @@ class PetSpeechTest(unittest.TestCase):
         self.assertFalse(bubble._text.verticalScrollBar().isVisible())
 
     def test_nine_slice_preserves_corner_dimensions_and_covers_canvas(self):
-        short = list(nine_slice_rects(1254, 1254, 220, 104))
-        long = list(nine_slice_rects(1254, 1254, 480, 256))
+        short = list(nine_slice_rects(1191, 1126, 132, 80))
+        long = list(nine_slice_rects(1191, 1126, 480, 256))
         self.assertEqual(len(short), 9)
-        self.assertEqual(short[-1][0].size(), long[-1][0].size())
-        self.assertEqual(short[-1][1], long[-1][1])
-        self.assertEqual(sum(d.width() * d.height() for d, _ in short), 220 * 104)
+        for index in (0, 2, 6, 8):
+            with self.subTest(corner=index):
+                target, source = short[index]
+                self.assertEqual(target.size(), long[index][0].size())
+                self.assertEqual(source, long[index][1])
+                self.assertEqual(target.width() * source.height(), target.height() * source.width())
+        self.assertTrue(all(not target.isEmpty() for target, _ in short))
+        self.assertEqual(sum(d.width() * d.height() for d, _ in short), 132 * 80)
         dialog = DesktopPetBubbleSettings(dict(maxWidth=280, fontSize=18))
         try:
             dialog.preview.set_content("A long sample sentence. " * 10)
