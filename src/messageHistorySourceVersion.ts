@@ -14,6 +14,25 @@ export function messageHistoryFileVersion(file: string): string {
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing"; throw error; }
 }
 
+/** Immutable archive contents can be replaced without a detectable timestamp change. */
+export function messageHistoryArchiveVersion(file: string): string {
+  const fd = fs.openSync(file, "r");
+  try {
+    const size = fs.fstatSync(fd).size;
+    const buffer = Buffer.allocUnsafe(Math.min(size, 64 * 1024));
+    const hash = createHash("sha256");
+    let offset = 0;
+    while (offset < size) {
+      const read = fs.readSync(fd, buffer, 0, Math.min(buffer.length, size - offset), offset);
+      if (!read) throw new Error("Conversation archive changed while reading its fingerprint.");
+      hash.update(buffer.subarray(0, read));
+      offset += read;
+    }
+    if (fs.fstatSync(fd).size !== size) throw new Error("Conversation archive changed while reading its fingerprint.");
+    return `sha256:${hash.digest("hex")}`;
+  } finally { fs.closeSync(fd); }
+}
+
 export function messageHistoryLayoutVersion(archives: readonly ArchiveVersion[]): string {
   return createHash("sha256").update(JSON.stringify(archives.map(item => ({ file: path.basename(item.file),
     first: item.firstSequence, last: item.lastSequence, start: item.startedAt, end: item.endedAt })))).digest("hex");

@@ -112,10 +112,12 @@ test("Windows owner query parses the actual OS script and fails closed for ambig
   ].join("\n");
   try {
     const powershell = path.join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe");
-    const { stdout } = await promisify(execFile)(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
+    const scriptPath = path.join(path.dirname(fixturePath), "fixtures.ps1");
+    fs.writeFileSync(scriptPath, "\uFEFF" + script, "utf8");
+    const { stdout } = await promisify(execFile)(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath], {
       // This process runs the entire fixture matrix. The production timeout above covers one owner query.
       windowsHide: true, timeout: 30_000,
-      env: { SystemRoot: process.env.SystemRoot, SPEECH_OWNER_FIXTURES: fixturePath, RABIROUTE_SPEECH_PORT: "54321", RABIROUTE_SPEECH_EXE: "C:/fixture.exe", RABIROUTE_SPEECH_HOST_SCRIPT: "C:/fixture-host.py" }
+      env: { ...process.env, SPEECH_OWNER_FIXTURES: fixturePath, RABIROUTE_SPEECH_PORT: "54321", RABIROUTE_SPEECH_EXE: "C:/fixture.exe", RABIROUTE_SPEECH_HOST_SCRIPT: "C:/fixture-host.py" }
     });
     const results = JSON.parse(stdout.trim()) as Array<{ id: string; value?: unknown; error?: string; nativeDisposals: number; wmiDisposals: number; processDisposals: number; collectionDisposals: number }>;
     assert.equal(results.length, cases.length);

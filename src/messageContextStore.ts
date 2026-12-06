@@ -10,7 +10,7 @@ import { recordDataMutationAudit } from "./observability/dataMutationAudit.js";
 import type { MessageContextArchiveReadCache } from "./messageContextArchiveReadCache.js";
 import { acquireFileLockSync } from "./shared/filePersistence.js";
 import { publishMessageHistoryChange } from "./messageHistoryChanges.js";
-import { messageHistoryFileVersion, messageHistoryLayoutVersion } from "./messageHistorySourceVersion.js";
+import { messageHistoryArchiveVersion, messageHistoryFileVersion, messageHistoryLayoutVersion } from "./messageHistorySourceVersion.js";
 import { qqStructuredMessageParts, storedQqParts, type QqMessagePart } from './shared/qqMessageParts.js';
 
 export const MESSAGE_CONTEXT_FILE = "message-context.jsonl";
@@ -748,7 +748,7 @@ function duplicateFilterPositions(key: string, byteLength: number): number[] {
   return [0, 4, 8, 12].map(offset => hash.readUInt32LE(offset) % (byteLength * 8));
 }
 
-function buildDuplicateFilter(records: readonly MessageContextRecord[], filename: string, sourceVersion = messageHistoryFileVersion(filename)): NonNullable<MessageContextArchiveItem["duplicateFilter"]> {
+function buildDuplicateFilter(records: readonly MessageContextRecord[], filename: string, sourceVersion = messageHistoryArchiveVersion(filename)): NonNullable<MessageContextArchiveItem["duplicateFilter"]> {
   const bits = Buffer.alloc(Math.min(1024 * 1024, Math.max(128, Math.ceil(records.length * 2))));
   for (const record of records) for (const position of duplicateFilterPositions(dedupeKey(record), bits.length)) bits[position >> 3]! |= 1 << (position & 7);
   const stat = fs.statSync(filename);
@@ -761,12 +761,12 @@ function buildDuplicateFilter(records: readonly MessageContextRecord[], filename
     sourceVersion, ...(records.length ? { queryBounds } : {}) };
 }
 
-function archiveIdentityProbe(archive: MessageContextArchiveItem, filename: string): (key: string) => boolean {
+function archiveIdentityProbe(archive: MessageContextArchiveItem, filename: string, sourceVersion?: string): (key: string) => boolean {
   const filter = archive.duplicateFilter;
   if (!filter || filter.schemaVersion !== 1 || typeof filter.bits !== "string") return () => true;
   const stat = fs.statSync(filename);
   if (stat.size !== filter.byteLength || stat.mtimeMs !== filter.mtimeMs) return () => true;
-  if (filter.sourceVersion !== messageHistoryFileVersion(filename)) return () => true;
+  if (filter.sourceVersion !== (sourceVersion ?? messageHistoryArchiveVersion(filename))) return () => true;
   const bits = Buffer.from(filter.bits, "base64");
   if (!bits.length || createHash("sha256").update(bits).digest("hex") !== filter.sha256) return () => true;
   return key => duplicateFilterPositions(key, bits.length).every(position => (bits[position >> 3]! & (1 << (position & 7))) !== 0);
@@ -782,13 +782,13 @@ function prepareArchiveDuplicateFilters(dataDir: string, index: MessageContextAr
   for (const archive of index.archives) {
     const filename = path.join(messageContextArchiveDir(dataDir), path.basename(archive.file));
     const filter = archive.duplicateFilter;
-    const beforeVersion = messageHistoryFileVersion(filename);
+    const beforeVersion = messageHistoryArchiveVersion(filename);
     const before = fs.statSync(filename);
     if (filter && filter.schemaVersion === 1 && filter.byteLength === before.size && filter.mtimeMs === before.mtimeMs
       && filter.sourceVersion === beforeVersion
       && typeof filter.bits === "string" && createHash("sha256").update(Buffer.from(filter.bits, "base64")).digest("hex") === filter.sha256) continue;
     const records = recordsFromFile(filename);
-    if (beforeVersion !== messageHistoryFileVersion(filename)) throw new Error("Conversation archive changed while preparing duplicate hints.");
+    if (beforeVersion !== messageHistoryArchiveVersion(filename)) throw new Error("Conversation archive changed while preparing duplicate hints.");
     archive.duplicateFilter = buildDuplicateFilter(records, filename, beforeVersion);
   }
 }
@@ -833,7 +833,8 @@ function archiveEligiblePrefix(
   const archiveDir = messageContextArchiveDir(dataDir);
   fs.mkdirSync(archiveDir, { recursive: true });
   const archivedPath = path.join(archiveDir, `${firstSequence}~${lastSequence}.jsonl`);
-  if (!fs.existsSync(archivedPath)) {
+  const recoveredArchive = fs.existsSync(archivedPath);
+  if (!recoveredArchive) {
     atomicWrite(archivedPath, archived.map((item) => JSON.stringify(item)).join("\n") + "\n");
   }
   index.archives = sortArchives([
@@ -845,7 +846,7 @@ function archiveEligiblePrefix(
       entryCount: archived.length,
       firstSequence,
       lastSequence,
-      duplicateFilter: buildDuplicateFilter(archived, archivedPath)
+      duplicateFilter: buildDuplicateFilter(recoveredArchive ? recordsFromFile(archivedPath) : archived, archivedPath)
     }
   ]);
   writeCurrent(dataDir, remaining);
@@ -1149,23 +1150,23 @@ function archiveRecords(dataDir: string, query: RecentMessageContextQuery, curre
   const archives = readArchiveIndex(dataDir, current).archives.map(item => {
     const filename = path.join(messageContextArchiveDir(dataDir), path.basename(item.file));
     const bounds = item.duplicateFilter?.queryBounds;
-    const verified = bounds && Object.values(bounds).every(Number.isFinite)
-      && item.duplicateFilter?.sourceVersion === messageHistoryFileVersion(filename);
-    const outside = Boolean(!preserveAllIdentities && verified && ((Number.isFinite(query.from) && bounds.maxTime < Number(query.from))
+    const outsideBounds = Boolean(!preserveAllIdentities && bounds && Object.values(bounds).every(Number.isFinite)
+      && ((Number.isFinite(query.from) && bounds.maxTime < Number(query.from))
       || (Number.isFinite(query.to) && bounds.minTime > Number(query.to))
       || (query.afterSequence !== undefined && bounds.maxSequence <= query.afterSequence)
       || (query.beforeSequence !== undefined && bounds.minSequence > query.beforeSequence)));
-    return { item, filename, outside };
+    const sourceVersion = outsideBounds && item.duplicateFilter?.sourceVersion?.startsWith("sha256:") ? messageHistoryArchiveVersion(filename) : undefined;
+    return { item, filename, outside: sourceVersion !== undefined && sourceVersion === item.duplicateFilter?.sourceVersion, sourceVersion };
   });
   const read = (filename: string) => cache ? cache.read(filename, recordsFromFile) : recordsFromFile(filename);
   const loaded = new Map(archives.filter(entry => !entry.outside).map(entry => [entry.filename, read(entry.filename)]));
   const candidateKeys = new Set(current.map(dedupeKey));
   for (const records of loaded.values()) for (const record of records) candidateKeys.add(dedupeKey(record));
-  return archives.flatMap(({ item, filename, outside }) => {
+  return archives.flatMap(({ item, filename, outside, sourceVersion }) => {
     if (!outside) return loaded.get(filename)!;
     // A nonmatching earlier write still owns its identity. Skip its body only
     // when the verified negative hint excludes every later candidate identity.
-    const mayContain = archiveIdentityProbe(item, filename);
+    const mayContain = archiveIdentityProbe(item, filename, sourceVersion);
     for (const key of candidateKeys) if (mayContain(key)) return read(filename);
     return [];
   });

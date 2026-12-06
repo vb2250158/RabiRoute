@@ -32,8 +32,10 @@ for (const legacyFilter of [false, true]) test(`archive negative hints cannot pr
     fs.writeFileSync(messageContextArchiveIndexPath(dir), JSON.stringify(index));
   }
   const before = fs.statSync(archive);
-  fs.writeFileSync(archive, fs.readFileSync(archive, "utf8").replace("old-a", "old-b")); fs.utimesSync(archive, fixed, fixed);
+  fs.writeFileSync(archive, fs.readFileSync(archive, "utf8").replace("old-a", "old-b").replace('"time":1,', '"time":2,'));
+  fs.utimesSync(archive, fixed, fixed);
   const after = fs.statSync(archive); assert.equal(after.size, before.size); assert.equal(after.mtimeMs, before.mtimeMs);
+  assert.deepEqual(recentMessageContextItems([dir], { limit: 10, includeArchives: true, from: 2, to: 2 }).map(record => record.id), ["old-b"]);
   const current = fs.readFileSync(messageContextCurrentPath(dir)), preservedArchive = fs.readFileSync(archive);
   const result = appendMessageContextToDir(dir, { ...original, id: "old-b" }, { archiveCheck: false })!;
   assert.equal(result.appended, false); assert.equal(result.record.id, "old-b"); assert.equal(result.record.sequence, 1);

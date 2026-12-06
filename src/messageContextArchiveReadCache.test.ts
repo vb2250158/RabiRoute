@@ -66,6 +66,16 @@ test("a file that changes while loading is not cached", t => {
   assert.equal(cache.read(file, load)[0].text, "changed-during-read");
 });
 
+test("same-size archive edits with identical stat metadata invalidate cached records", t => {
+  const { file, write, load } = fixture(t);
+  const cache = new MessageContextArchiveReadCache();
+  const stat = fs.statSync(file);
+  t.mock.method(fs, "statSync", () => stat);
+  assert.equal(cache.read(file, load)[0].text, "first");
+  write(file, "other");
+  assert.equal(cache.read(file, load)[0].text, "other");
+});
+
 test("cached searches preserve dedupe before filtering and reread current messages; returned values cannot poison the cache", t => {
   const { root, record, write } = fixture(t);
   const archive = path.join(root, "conversation", "archive");

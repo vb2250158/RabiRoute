@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomBytes, randomUUID, sign } from "node:crypto";
@@ -12,6 +12,7 @@ import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
 import { RabiLinkRelayRuntime, type RabiLinkRelayRuntimeConfig } from "./rabiLinkRelayRuntime.js";
 import { rabiLinkAgentDevicePrincipal, rabiLinkConnectionScope } from "./rabiLinkAgentDeviceConnection.js";
 import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
+import { listenForFixtureFetch } from "./nativeHttpTestClient.js";
 import { validateInternalManagerHop, type InternalManagerHopClaims } from "../shared/internalManagerHop.js";
 import { createDeviceAgentOwner } from "../plugins/io.rabiroute.agent.device-agent/src/agentAdapters/deviceAgentOwner.js";
 import { createDeviceAgentOperations } from "../plugins/io.rabiroute.agent.device-agent/src/agentAdapters/deviceAgentOperations.js";
@@ -29,9 +30,7 @@ async function readBody(request: http.IncomingMessage): Promise<unknown> {
   return parts.length ? JSON.parse(Buffer.concat(parts).toString()) : undefined;
 }
 async function listen(server: http.Server) {
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address(); assert.ok(address && typeof address !== "string");
-  return "http://127.0.0.1:" + address.port;
+  return "http://127.0.0.1:" + await listenForFixtureFetch(server);
 }
 async function until(predicate: () => Promise<boolean>, description: string, timeout = 10_000) {
   const deadline = Date.now() + timeout;
@@ -153,7 +152,12 @@ test("actual Relay device credential → worker MAC → PC grant → Eye encrypt
   assert.equal(reply.sourceDeviceId, f.nativeDeviceId); assert.equal(reply.expiresAt, input.expiresAt);
   const original = f.admissions[0]!;
   assert.equal(original.kind, "relay"); assert.equal(original.deviceId, f.nativeDeviceId);
-  assert.ok(original.authenticatedAt! >= began && original.authenticatedAt! <= original.issuedAt);
+  // Relay and Manager sample wall time in separate processes. Verify the
+  // original authentication time arrived, allowing Windows clock granularity.
+  const clockToleranceMs = 100;
+  assert.ok(Number.isSafeInteger(original.authenticatedAt), "Relay authentication time must be forwarded");
+  assert.ok(original.authenticatedAt! >= began - clockToleranceMs && original.authenticatedAt! <= original.issuedAt + clockToleranceMs,
+    `Relay authenticated at ${original.authenticatedAt}, Manager issued at ${original.issuedAt}, fixture began at ${began}`);
   const session = await f.connect(reply);
   const registered = await f.native(session, "/session", "PUT", { sessionId: "original-eye-session", name: "Fixture Eye", loaded: true, capabilities: ["steer"] });
   assert.equal(registered.status, 200);
@@ -213,19 +217,26 @@ test("actual queued device authorization expires before a freshly signed main-pr
   "original worker disconnect observed by Relay");
   const registration = new URLSearchParams({ deviceId: f.target, deviceGuid: f.workerConfig.deviceGuid, deviceName: "Fixture PC", deviceKind: "pc", waitMs: "0", capabilities: "webgui" });
   assert.equal((await f.relayRequest("/worker/webgui-requests?" + registration, "GET", undefined, { "x-rabilink-token": f.app.token })).status, 200);
-  const input = f.signed(f.eye, Date.now() + 10_000), operationId = randomUUID();
+  const input = f.signed(f.eye, Date.now() + 2_500), operationId = randomUUID();
   const pending = f.relayRequest("/api/rabilink/device/api", "POST", { targetDeviceId: f.target,
     request: { method: "POST", path: DEVICE_PEER_BOOTSTRAP_PATH, body: input, operationId } }, { "x-rabilink-token": f.deviceToken });
   await until(async () => {
     const result = await f.relayRequest("/api/rabilink/device/api/operations/" + operationId, "GET", undefined, { "x-rabilink-token": f.deviceToken });
     return (result.wire.data as { receipt?: { state: string } })?.receipt?.state === "pending";
   }, "original operation queued before worker restart");
-  // Advance only the PC clock after original Relay authentication has queued
-  // the request. Network deadlines remain real and the signed expiry is unchanged.
-  t.mock.timers.enable({ apis: ["Date"], now: input.expiresAt + 50 });
+  // Keep all transport clocks real. The Relay queue outlives the signed lease,
+  // so a worker that reconnects after that lease expires must return a denial.
+  await new Promise(resolve => setTimeout(resolve, Math.max(0, input.expiresAt - Date.now() + 100)));
   await f.worker.sync(f.workerConfig);
   const finished = await pending;
-  assert.equal(finished.status, 200); assert.equal(finished.wire.data?.structuredContent?.statusCode, 400, JSON.stringify(finished.wire));
+  assert.equal(finished.status, 200);
+  const statusCode = finished.wire.data?.structuredContent?.statusCode;
+  if (statusCode !== 400) {
+    const events = readFileSync(path.join(f.dir, "relay", "events.jsonl"), "utf8").trim().split("\n");
+    const outcomes = events.map(line => JSON.parse(line)).map(({ event, data }) => ({ event, status: data?.status, error: data?.error }));
+    t.diagnostic(JSON.stringify({ outcomes, admissions: f.admissions.length, worker: f.worker.status().state }));
+  }
+  assert.equal(statusCode, 400, JSON.stringify(finished.wire));
   const admission = f.admissions.at(-1)!;
   assert.equal(admission.deviceId, f.nativeDeviceId);
   assert.ok(admission.authenticatedAt! < input.expiresAt && admission.issuedAt > input.expiresAt);

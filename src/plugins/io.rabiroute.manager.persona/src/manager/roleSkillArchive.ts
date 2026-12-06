@@ -176,6 +176,7 @@ export async function buildRoleSkillArchive(
       fail("conflict", "Flat and directory skill entries conflict.");
     }
     const entries: ArchiveEntry[] = [];
+    const selectedDirectories = new Map<string, string[]>();
     const zipNames = new Set<string>();
     let totalBytes = 0;
     const add = (source: Source, zipPath: string, depth: number): void => {
@@ -195,6 +196,7 @@ export async function buildRoleSkillArchive(
       // Reserve names already collected from ancestors, not just entries added
       // to the ZIP, so nested scans share the same remaining entry budget.
       const names = await directoryNames(folder.filePath, bound.maxEntries - entries.length - pendingNames);
+      selectedDirectories.set(folder.filePath, names);
       pendingNames += names.length;
       for (const name of names) {
         pendingNames -= 1;
@@ -263,6 +265,12 @@ export async function buildRoleSkillArchive(
     zip.end();
     await writing;
     for (const source of snapshots.values()) await verify(source, root);
+    for (const [folder, expected] of selectedDirectories) {
+      const current = await directoryNames(folder, bound.maxEntries);
+      if (current.length !== expected.length || current.some((name, i) => name !== expected[i])) {
+        fail("conflict", "Skill directory contents changed during archive generation.");
+      }
+    }
     for (const before of ancestors) {
       const after = await inspect(before.filePath);
       if (before.stat.dev !== after.stat.dev || before.stat.ino !== after.stat.ino || before.stat.mode !== after.stat.mode) {
