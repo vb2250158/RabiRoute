@@ -75,6 +75,7 @@ export type CliModelLibraryRow = ModelLibraryRow & { modelCount: string } & (
 );
 
 export function cliModelLibraryMatches(cli: LocalCliProvider, query: string): CliModelMatches | undefined {
+  if (!cli.installed) return undefined;
   const matches = (value: string) => value.toLocaleLowerCase().includes(query);
   if (!query || matches(cli.label) || matches(cli.id)) return cli.models;
   const matchingModels = cli.models.filter(model => matches(model.label) || matches(model.id));

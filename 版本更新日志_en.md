@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Model Services lists installed local CLIs. It retries temporary connection failures and keeps the last successfully loaded models available.
+
 - Workbench (io.rabiroute.manager.video) 0.2.101 publishes an update after each Agent canvas write commits. Other nodes and connections refresh while a node is being dragged. Conflicting layout edits keep the local position and show a conflict.
 
 - Workbench (io.rabiroute.manager.video) 0.2.100 returns editor links in the canvas list API. After plugin updates, runs whose cancellation is still unconfirmed stay in Cancelling and retain their resource locks.

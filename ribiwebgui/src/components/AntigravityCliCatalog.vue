@@ -18,24 +18,24 @@ const result = ref<{ ok: boolean; message: string } | undefined>();
 let mounted = false;
 
 const copy = computed(() => isEnglish.value ? {
-  ready: "Models available", missing: "Not detected", unavailable: "Model list unavailable", models: "Models",
+  ready: "Models available", unavailable: "Model list unavailable", models: "Models",
   refreshing: "Refreshing models…", stale: "Showing previous list · Refresh failed",
   dialogue: "Text dialogue", detail: "Run a real connection test through the official Antigravity CLI.",
   test: "Test connection", testing: "Running a real model request…", passed: "Connection passed", failed: "Unexpected model reply",
-  close: "Close", install: "Official installation",
+  close: "Close",
 } : {
-  ready: "已读取模型", missing: "本机未检测到", unavailable: "暂未读取到模型", models: "模型",
+  ready: "已读取模型", unavailable: "暂未读取到模型", models: "模型",
   refreshing: "正在更新模型…", stale: "上次清单 · 更新失败",
   dialogue: "文字对话", detail: "可选择模型和推理档位，通过官方 Antigravity CLI 发起连接测试。",
   test: "连接测试", testing: "正在实际调用模型…", passed: "连接通过", failed: "模型返回了非预期内容",
-  close: "关闭", install: "官方安装",
+  close: "关闭",
 });
 
 const status = computed(() => {
   if (loading.value && provider.value) return copy.value.refreshing;
   if (provider.value?.catalogState === "refresh-failed") return copy.value.stale;
   if (provider.value?.ready) return copy.value.ready;
-  return provider.value?.installed ? copy.value.unavailable : copy.value.missing;
+  return copy.value.unavailable;
 });
 const rows = computed<CliModelLibraryRow[]>(() => {
   const cli = provider.value;
@@ -57,6 +57,7 @@ async function load(refresh = false) {
     if (mounted && provider.value?.catalogState === "refreshing") {
       provider.value = await readAntigravityCliProvider("wait");
     }
+    if (!provider.value?.installed) open.value = false;
     if (modelId.value && !provider.value?.models.some(model => model.id === modelId.value)) {
       modelId.value = "";
       result.value = undefined;
@@ -97,7 +98,7 @@ onBeforeUnmount(() => { mounted = false; window.removeEventListener(pageRefreshE
 <template>
   <slot :rows="rows" :loading="loading" :details="details" />
   <v-dialog v-model="open" :aria-label="provider?.label" max-width="600">
-    <v-card v-if="provider" :title="provider.label" :subtitle="status">
+    <v-card v-if="provider?.installed" :title="provider.label" :subtitle="status">
       <v-card-text class="d-flex flex-column ga-3">
         <ModelQuota v-if="open" />
         <v-autocomplete v-if="provider.models.length" v-model="modelId" :items="provider.models"
@@ -108,7 +109,6 @@ onBeforeUnmount(() => { mounted = false; window.removeEventListener(pageRefreshE
         <v-alert v-else-if="result" :type="result.ok ? 'success' : 'error'" density="compact" variant="tonal">{{ result.message }}</v-alert>
       </v-card-text>
       <v-card-actions>
-        <v-btn v-if="!provider.installed" :href="provider.installUrl" target="_blank" rel="noopener noreferrer">{{ copy.install }}</v-btn>
         <v-spacer />
         <v-btn @click="open = false">{{ copy.close }}</v-btn>
       </v-card-actions>

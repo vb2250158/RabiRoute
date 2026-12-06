@@ -18,6 +18,8 @@ test("CLI rows retain all relevant model labels for the overflow dialog", () => 
   assert.deepEqual(cliModelLibraryMatches(cli, "family"), models);
   assert.deepEqual(cliModelLibraryMatches(cli, "model-49"), [models[49]]);
   assert.equal(cliModelLibraryMatches(cli, "unknown"), undefined);
+  assert.equal(cliModelLibraryMatches({ ...cli, installed: false }, ""), undefined);
+  assert.equal(cliModelLibraryMatches({ ...cli, installed: false }, "codex"), undefined);
   assert.equal(cli.models.length, 50);
 });
 
@@ -43,8 +45,10 @@ test("CLI catalog paints the saved preview and replaces or clears it after a liv
   const requests: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string) => {
     requests.push(url);
-    return requests.length === 1 ? response.promise : requests.length === 2
-      ? Response.json({ providers: updated }) : new Response(null, { status: 403 });
+    if (requests.length === 1) return response.promise;
+    if (requests.length === 2) return new Response(null, { status: 503 });
+    if (requests.length === 3) return Response.json({ providers: updated });
+    return new Response(null, { status: 403 });
   });
   const read = readLocalCliProviders(false, true);
   assert.deepEqual(cachedLocalCliProviders(), old);
@@ -55,7 +59,7 @@ test("CLI catalog paints the saved preview and replaces or clears it after a liv
   assert.deepEqual(readPreview(key), updated);
   await assert.rejects(readLocalCliProviders(true), /403/);
   assert.equal(cachedLocalCliProviders(), undefined);
-  assert.deepEqual(requests, ["/api/video/v2/cli", "/api/video/v2/cli?refresh=1", "/api/video/v2/cli?refresh=1"]);
+  assert.deepEqual(requests, ["/api/video/v2/cli", "/api/video/v2/cli?refresh=1", "/api/video/v2/cli?refresh=1", "/api/video/v2/cli?refresh=1"]);
 });
 
 test("the model service coalesces catalog changes and forces a scan on page refresh", async t => {

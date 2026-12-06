@@ -41,6 +41,19 @@ export async function readPeerCliProviders(deviceId: string, signal: AbortSignal
   return providers;
 }
 
+async function fetchLocalCliCatalog(refresh: boolean): Promise<Response> {
+  const url = `/api/video/v2/cli${refresh ? "?refresh=1" : ""}`;
+  const request = () => fetch(url, { cache: "no-store", signal: AbortSignal.timeout(45_000) });
+  const response = await request().catch((error: unknown) => {
+    if (error instanceof TypeError || (error instanceof DOMException && error.name === "TimeoutError")) return undefined;
+    throw error;
+  });
+  if (response && ![408, 502, 503, 504].includes(response.status)) return response;
+  await response?.body?.cancel().catch(() => {});
+  await new Promise(resolve => setTimeout(resolve, 500));
+  return request();
+}
+
 export function readLocalCliProviders(refresh = false, readLatest = false): Promise<LocalCliProvider[]> {
   if (detection) {
     const { promise, refresh: forceInProgress } = detection;
@@ -50,10 +63,7 @@ export function readLocalCliProviders(refresh = false, readLatest = false): Prom
   const cached = freshProviders();
   if (!refresh && !readLatest && cached) return Promise.resolve(cached);
   const promise = (async () => {
-    const response = await fetch(`/api/video/v2/cli${refresh ? "?refresh=1" : ""}`, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
-    });
+    const response = await fetchLocalCliCatalog(refresh);
     if (!response.ok) {
       if (previewAccessDenied(response.status)) {
         latest = undefined;

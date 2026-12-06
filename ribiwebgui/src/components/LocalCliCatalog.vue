@@ -20,29 +20,23 @@ let events: EventSource | undefined;
 let pendingReload: "read" | "refresh" | undefined;
 const copy = computed(() => isEnglish.value ? {
   checking: "Checking local CLIs…",
-  failed: "Could not check local CLIs.",
-  empty: "No local CLIs are listed.",
+  retry: "Reload local CLI models",
   ready: "Launch check passed",
-  missing: "Not detected",
   cannotLaunch: "Launch check failed",
-  install: "Official installation",
   account: "Account access is verified by the connection test.",
   models: "Models",
   close: "Close",
 } : {
   checking: "正在检测本机 CLI…",
-  failed: "暂时无法检测本机 CLI。",
-  empty: "没有可检测的本机 CLI。",
+  retry: "重新读取本机 CLI 模型",
   ready: "启动检查通过",
-  missing: "本机未检测到",
   cannotLaunch: "启动检查失败",
-  install: "官方安装",
   account: "账号能否使用，以实际连接测试为准。",
   models: "模型",
   close: "关闭",
 });
 const activeId = ref("");
-const active = computed(() => providers.value.find(cli => cli.id === activeId.value));
+const active = computed(() => providers.value.find(cli => cli.installed && cli.id === activeId.value));
 const selectedModel = ref("");
 const rows = computed<CliModelLibraryRow[]>(() => {
   const search = props.search.trim().toLocaleLowerCase();
@@ -124,7 +118,6 @@ async function load(refresh = false) {
 }
 
 function cliStatus(cli: LocalCliProvider) {
-  if (!cli.installed) return copy.value.missing;
   if (!cli.ready) return copy.value.cannotLaunch;
   return copy.value.ready;
 }
@@ -161,9 +154,10 @@ watch(() => props.focusOnOpen, async focused => {
 
 <template>
   <div ref="panel" class="cli-panel" tabindex="-1">
-    <p v-if="refreshing || (loading && !providers.length)" role="status">{{ copy.checking }}</p>
-    <v-alert v-else-if="failed" type="error" variant="tonal" density="compact">{{ copy.failed }}</v-alert>
-    <p v-else-if="!providers.length">{{ copy.empty }}</p>
+    <p v-if="loading && !providers.some(cli => cli.installed)" role="status">{{ copy.checking }}</p>
+    <div v-else-if="failed && !providers.some(cli => cli.installed)">
+      <v-btn variant="tonal" prepend-icon="mdi-refresh" @click="refreshFromPage">{{ copy.retry }}</v-btn>
+    </div>
     <slot :rows="rows" :loading="loading" :details="details" />
   </div>
   <v-dialog :model-value="Boolean(active)" :aria-label="active?.label" max-width="600"
@@ -177,8 +171,6 @@ watch(() => props.focusOnOpen, async focused => {
         <ModelUsage v-if="selectedModel" kind="llm" :model-id="`cli:${active.id}:${selectedModel}`" />
       </v-card-text>
       <v-card-actions>
-        <v-btn v-if="!active.installed && active.installUrl" :href="active.installUrl" variant="tonal"
-          target="_blank" rel="noopener noreferrer">{{ copy.install }}</v-btn>
         <v-spacer />
         <v-btn @click="activeId = ''">{{ copy.close }}</v-btn>
       </v-card-actions>
