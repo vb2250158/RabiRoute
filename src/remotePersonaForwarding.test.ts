@@ -6,6 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { config, type RouteProfile } from "./config.js";
 import { forwardMessageAndWait, resetMessageProcessingRuntime } from "./forwarding.js";
+import { listenForFixtureFetch } from "./manager/nativeHttpTestClient.js";
 import { resolvePipeline } from "./pipelines.js";
 import type { RemotePersonaSnapshot } from "./routing/remotePersonaClient.js";
 
@@ -31,10 +32,7 @@ async function withRemoteRoute(
     response.writeHead(result.status, { "content-type": "application/json" });
     response.end(JSON.stringify(result.payload));
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  assert.ok(address && typeof address === "object");
-  baseUrl = `http://127.0.0.1:${address.port}`;
+  baseUrl = `http://127.0.0.1:${await listenForFixtureFetch(server)}`;
   const previousEnvironment = Object.fromEntries(identityKeys.map(key => [key, process.env[key]]));
   Object.assign(process.env, {
     GATEWAY_MANAGER_URL: baseUrl, GATEWAY_ID: "local-route", PERSONA_MESSAGING_CAPABILITY: "route-capability",
