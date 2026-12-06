@@ -22,6 +22,7 @@ import { unifiedSearchDefaults, unifiedSearchLimits } from '../shared/unifiedSea
 import { createSearchLanes } from './unifiedSearchSources.js';
 import { createPersonaSkillOperations } from '../plugins/io.rabiroute.manager.persona/src/manager/personaSkillOperations.js';
 import { createPersonaShortcutOperations } from '../plugins/io.rabiroute.manager.persona/src/manager/personaShortcutOperations.js';
+import { installDataMutationAuditSink, type RecordedDataMutationAudit } from '../observability/dataMutationAudit.js';
 import { createPersonaHistoryOperations } from '../plugins/io.rabiroute.manager.persona/src/manager/personaHistoryOperations.js';
 import { createPersonaIdentityOperations } from '../plugins/io.rabiroute.manager.persona/src/manager/personaIdentityOperations.js';
 import { appendPersonaChatReply } from '../personaChatHistory.js';
@@ -128,6 +129,11 @@ test('executable shortcuts persist step results, skip unmet conditions and reuse
 test('shortcut run parameters are validated before dispatch and keep their JSON values in device and script steps', async t => {
     const f = await fixture(t, 0);
     const calls: Record<string, unknown>[] = [];
+    const mutations: RecordedDataMutationAudit[] = [];
+    t.after(installDataMutationAuditSink(record => {
+        if (record.event === 'role_shortcut_attachment_write' ||
+            (record.event === 'role_file_committed' && record.dataSource.id === 'definition.json')) mutations.push(record);
+    }));
     const registration = f.registry.registerOperations('shortcut-parameters', createPersonaShortcutOperations({
         rolesRoot: () => path.dirname(f.roleDirectory('first')),
         identity: () => ({ applicationGenerationId: 'fixture', managerInstanceId: 'fixture' }),
@@ -150,13 +156,24 @@ test('shortcut run parameters are validated before dispatch and keep their JSON 
                 nested: [{ $param: 'number' }, { $param: 'enabled' }, { $param: 'extra' }] } },
             { id: 'verify', kind: 'script', resource: 'verify.js', parameters: { text: { $param: 'text' }, outcome: { $step: 'apply', path: '/state' } } }
         ] } };
-    const save = (program = definition.executable) => send('', 'PUT', { expectedRevision: 'new', definition: { ...definition, executable: program },
-        attachments: [{ name: 'verify.js', content: '({ args }) => { if (args.text !== "" || args.outcome !== "done") throw Error("Unexpected arguments"); return { done: true }; }' }] });
+    const content = '({ args }) => { if (args.text !== "" || args.outcome !== "done") throw Error("Unexpected arguments"); return { done: true }; }';
+    const save = (program = definition.executable, expectedRevision = 'new', title = definition.title) => send('', 'PUT', {
+        expectedRevision, definition: { ...definition, executable: program, title }, attachments: [{ name: 'verify.js', content }]
+    });
     assert.equal((await save({ ...definition.executable, parameters: parameters.slice(1) })).status, 400);
     assert.equal((await save({ ...definition.executable, parameters: [...parameters, parameters[0]] })).status, 400);
+    assert.deepEqual(mutations, []);
     const saved = await save();
     assert.equal(saved.status, 200, await saved.clone().text());
-    const { revision } = (await saved.json()).data;
+    const first = (await saved.json()).data;
+    assert.deepEqual((await (await save()).json()).data, first);
+    const amended = await save(definition.executable, first.revision, 'Amended parameters fixture');
+    assert.equal(amended.status, 200, await amended.clone().text());
+    const { revision } = (await amended.json()).data;
+    assert.deepEqual(mutations.map(({ event, outcome }) => [event, outcome]), [
+        ['role_shortcut_attachment_write', 'committed'], ['role_file_committed', 'committed'], ['role_file_committed', 'committed']
+    ]);
+    assert.doesNotMatch(JSON.stringify(mutations), /Unexpected arguments|verify\.js|Amended parameters fixture/);
     const detail = await nativeHttpTestFetch(url);
     assert.deepEqual((await detail.json()).data.executable.parameters, parameters);
     const command = { executionId: randomUUID(), revision, target: { kind: 'phone', deviceId: 'fixture' } };

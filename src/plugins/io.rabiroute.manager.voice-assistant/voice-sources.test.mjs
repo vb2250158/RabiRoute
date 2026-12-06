@@ -48,7 +48,17 @@ for(const asrSource of ['host','custom'])for(const ttsSource of ['host','custom'
  const sdk={async call(id,input){if(id==='manager.desktop-pet.transcripts.append'){transcripts.push(input.body);return {ok:true,data:{code:0,data:{appended:true}}}}return {ok:true,data:{code:0,data:id==='manager.roles.list'?{roles:[{roleId:'A'}],nextCursor:null}:{document:'测试人格',personaConfig:{}}}}},describe:async()=>({operation:{contract:{transport:'http'}}}),invokeOperation:async()=>({ok:true,statusCode:200,body:'{}'})};
  const speech={speechControl:{personas:()=>[{id:'A',voiceReady:true,defaultModel:'tts',speed:1}],models:async()=>[{id:'asr',capability:'asr',enabled:true,available:true},{id:'tts',capability:'tts',enabled:true,available:true}],async transcribe(type,bytes,guard){guard();calls.hostAsr++;assert.match(type,/multipart/);assert.ok(bytes.length);return {status:200,body:Buffer.from(JSON.stringify({text:'实际识别文本',additions:{emotion:'happy'}}))}},async synthesize(command,guard){guard();calls.hostTts++;assert.equal(command.play,false);assert.equal(command.voice,'A');return {status:200,body:Buffer.alloc(44)}}}};
  const deviceFactory=async({onEvent})=>{calls.opened++;let disposed=false;return {async close(){if(!disposed){disposed=true;calls.closed++}},configurePresenter:async()=>{},present:async()=>{},
-   createRecording(){calls.recordings++;let tick=0,released=false;return {start:async()=>{},amplitude:()=>++tick<5?.5:0,markSpeech(){},take:async()=>new Uint8Array(44),async dispose(){if(!released){released=true;calls.released++}}}},
+   createRecording(){calls.recordings++;let released=false;return {
+     async start(_onError,{onLevel}) {
+       setImmediate(()=>{
+         if(released)return;
+         onLevel(.5);
+         onLevel(0);
+       });
+     },
+     markSpeech(){},take:async()=>new Uint8Array(44),
+     async dispose(){if(!released){released=true;calls.released++}}
+   }},
    async createPlayer(){calls.players++;const events=new EventTarget();return {events,async play(){queueMicrotask(()=>{events.dispatchEvent(new Event('ended'));onEvent({type:'playback-ended'})})},stop:async()=>{},destroy:async()=>{}}}}};
  try{
   owner=await createVoiceAssistantOwner({identity:{applicationGenerationId:'app',managerInstanceId:'manager',activationId:'activation'},stateRoot,speech,publish(){},signal:abort.signal,clientFactory:async()=>({operations:sdk,close:async()=>{}}),deviceFactory,modelCatalog:async()=>[{id:'fixture',isDefault:true}],
@@ -163,6 +173,7 @@ for (const [asrSource,primaryFails,label] of [
     await owner.command({action:'host-settings',patch:{personaId:'A',asrSource,ttsSource:'custom',...(asrSource==='host'?{asrModel:'host-asr'}:{})}});
     await owner.command({action:'settings',patch:{electronExecutable:process.execPath,asrModel:'fixture',ttsModel:'fixture',ttsVoice:'fixture',sampleMs:10,silenceDurationMs:200}});
     await owner.command({action:'settings',patch:{voiceEnabled:true}});
+    owner.startWake();
     await armed;
     wake.write(JSON.stringify({type:'ready',captureId,sampleRate:16000})+'\n');
     wake.write(JSON.stringify({type:'wake',captureId,sampleRate:16000,aliasIndex:0,replayFromSample:9200,observedThroughSample:18000,recentSpeech})+'\n');

@@ -134,11 +134,13 @@ test("device control lists computers and phones in one list without a second tab
   assert.match(source("computer/ComputerControlRow.vue"), /deviceSystemIcon\(/);
 });
 
-test("device connections separates control and history from connection settings", () => {
+test("device connections keeps control, history, and instructions separate from connection settings", () => {
   const page = source("pages/RabiLinkPage.vue");
   const group = page.match(/<template v-if="deviceLink">([\s\S]*?)<\/template>/)?.[1] ?? "";
-  assert.deepEqual([...group.matchAll(/<v-tab value="([^"]+)"/g)].map(match => match[1]), ["computer", "history"]);
+  assert.deepEqual([...group.matchAll(/<v-tab value="([^"]+)"/g)].map(match => match[1]), ["computer", "history", "instructions"]);
   assert.match(page, /<DeviceControlHistory v-if="tab === 'history'"/);
+  assert.match(page, /<DeviceInstructionCatalog v-if="tab === 'instructions'"/);
+  assert.match(page, /<RabiLinkSettings v-if="!deviceLink" v-show="tab === 'config'"/);
   assert.match(page, /path: '\/device-link', query: \{ tab: 'computer'/);
   const router = fs.readFileSync(new URL("../src/router.ts", import.meta.url), "utf8");
   assert.match(router, /to.path === "\/rabilink" && to.query.tab === "computer"/);

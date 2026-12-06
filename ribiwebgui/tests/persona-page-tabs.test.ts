@@ -8,39 +8,42 @@ const source = fs.readFileSync(
 );
 
 function pageSection(value: string, nextValue?: string): string {
-  const start = source.indexOf(`<v-window-item value="${value}">`);
-  const end = nextValue
-    ? source.indexOf(`<v-window-item value="${nextValue}">`, start + 1)
-    : source.indexOf('<v-dialog v-model="automationDialog"', start + 1);
+  const openWindowItem = (tab: string) => new RegExp(`<v-window-item value="${tab}"(?:\\s[^>]*)?>`);
+  const start = source.search(openWindowItem(value));
   assert.ok(start >= 0, `missing ${value} section`);
-  assert.ok(end > start, `missing end of ${value} section`);
-  return source.slice(start, end);
+  const remaining = source.slice(start + 1);
+  const end = nextValue
+    ? remaining.search(openWindowItem(nextValue))
+    : remaining.indexOf('<v-dialog v-model="automationDialog"');
+  assert.ok(end >= 0, `missing end of ${value} section`);
+  return source.slice(start, start + end + 1);
 }
 
 test("persona configuration splits dense content into accessible page tabs", () => {
-  assert.match(source, /v-model="activePersonaPageTab"/);
-  assert.match(source, /:aria-label="t\('角色配置分区'\)"/);
-  assert.match(source, /<v-tab value="profile"[^>]*>基础资料<\/v-tab>/);
-  assert.match(source, /<v-tab value="expression"[^>]*:disabled="!hasPersona"[^>]*>表达与语音<\/v-tab>/);
-  assert.match(source, /<v-tab value="avatar"[^>]*:disabled="!hasPersona"[^>]*>虚拟形象<\/v-tab>/);
-  assert.match(source, /<v-tab value="skills"[^>]*:disabled="!hasPersona"[^>]*>\{\{ isEnglish \? "Skills" : "技能" \}\}<\/v-tab>/);
-  assert.match(source, /<v-tab value="shortcuts"[^>]*:disabled="!hasPersona"[^>]*>\{\{ isEnglish \? "Shortcuts" : "快捷操作" \}\}<\/v-tab>/);
-  assert.doesNotMatch(source, /<v-tab value="identity"/);
-  assert.doesNotMatch(source, /<v-tab value="(?:context|companion)"/);
-  assert.doesNotMatch(source, /<v-window-item value="(?:context|companion)"/);
-  assert.match(source, /<v-tab value="automation"[^>]*>自动化<\/v-tab>/);
+  const tabs = source.match(/<v-tabs\b[^>]*v-model="activePersonaPageTab"[^>]*>([\s\S]*?)<\/v-tabs>/)?.[0] ?? "";
+  assert.match(tabs, /:aria-label="t\('角色配置分区'\)"/);
+  assert.match(tabs, /<v-tab value="profile"[^>]*>基础资料<\/v-tab>/);
+  assert.deepEqual([...tabs.matchAll(/<v-tab value="([^"]+)"/g)].map(match => match[1]),
+    ["profile", "messages", "expression", "avatar", "skills", "shortcuts", "automation"]);
+  assert.match(tabs, /<v-tab value="messages"[^>]*:disabled="!hasPersona"[^>]*>消息连接器<\/v-tab>/);
+  assert.match(tabs, /<v-tab value="expression"[^>]*:disabled="!hasPersona"[^>]*>表达与语音<\/v-tab>/);
+  assert.match(tabs, /<v-tab value="avatar"[^>]*:disabled="!hasPersona"[^>]*>虚拟形象<\/v-tab>/);
+  assert.match(tabs, /<v-tab value="skills"[^>]*:disabled="!hasPersona"[^>]*>\{\{ isEnglish \? "Skills" : "技能" \}\}<\/v-tab>/);
+  assert.match(tabs, /<v-tab value="shortcuts"[^>]*:disabled="!hasPersona"[^>]*>\{\{ isEnglish \? "Shortcuts" : "快捷操作" \}\}<\/v-tab>/);
+  assert.match(tabs, /<v-tab value="automation"[^>]*>自动化<\/v-tab>/);
   assert.match(source, /watch\(hasPersona,[\s\S]*\["expression", "avatar", "skills", "shortcuts"\][\s\S]*activePersonaPageTab\.value = "profile"/);
 });
 
 test("each persona page tab owns one coherent group of existing cards", () => {
+  assert.match(source, /v-if="hasPersona && activePersonaPageTab === 'messages'"[^>]*>\s*<PersonaMessages\s*\/>/);
   assert.match(pageSection("profile", "expression"), /<PersonaAvatar[\s\S]*<PersonaMessages[^>]*primary-only[\s\S]*<details[\s\S]*文件与管理[\s\S]*人格预览/);
   const expressionSection = pageSection("expression", "avatar");
-  assert.match(expressionSection, /class="expression-layout"/);
-  assert.match(expressionSection, /角色语音[\s\S]*<PersonaLanguageStylePreview[\s\S]*语音唤醒/);
-  assert.match(expressionSection, /persona-speech-facts[\s\S]*persona-speech-quote[\s\S]*persona-file-row/);
+  assert.match(expressionSection, /<v-tabs v-model="expressionTab"[^>]*>[\s\S]*<v-tab value="text">文字表达<\/v-tab>[\s\S]*<v-tab value="voice">语音<\/v-tab>[\s\S]*<v-tab value="companion">陪伴模式<\/v-tab>/);
+  assert.match(pageSection("text", "voice"), /<PersonaLanguageStylePreview/);
+  assert.match(pageSection("voice", "companion"), /class="expression-layout"[\s\S]*角色语音[\s\S]*persona-speech-facts[\s\S]*persona-speech-quote[\s\S]*persona-file-row[\s\S]*语音唤醒/);
+  assert.match(pageSection("companion", "avatar"), /<PersonaCompanionActivity[\s\S]*@session-changed="petCompanionSession = \$event"/);
   assert.doesNotMatch(expressionSection, /readonly/);
-  assert.match(pageSection("avatar", "skills"), /PersonaDesktopPetPanel/);
-  assert.match(pageSection("avatar", "skills"), /<PersonaCompanionActivity[^>]*activePersonaPageTab === 'avatar'/);
+  assert.match(pageSection("avatar", "skills"), /<PersonaDesktopPetPanel[^>]*:companion-session="petCompanionSession"/);
   assert.match(pageSection("skills", "shortcuts"), /<RoleSkillBrowser/);
   assert.match(pageSection("shortcuts", "automation"), /<RoleShortcutBrowser/);
   const identityWorkspace = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/RoleIdentityWorkspace.vue", import.meta.url), "utf8");

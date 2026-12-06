@@ -210,6 +210,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.163 - 2026-12-06
+
+- When a RabiLink file chunk stalls in the native tunnel, retrieve it through the account relay with the original file version and offset. Closed incoming tunnels release their connection slots immediately.
+
+- Persona (io.rabiroute.manager.persona) 0.1.105 audits successful and failed shortcut attachment writes and verifies stored content when reusing an attachment.
+
+- Update the Vue type checker's minimatch dependency to 11.0.10 to resolve the development dependency advisories.
+
+- Antigravity CLI (io.rabiroute.agent.antigravity-cli) 0.1.8 adds English and Japanese interface labels. The Japanese guides now cover device control, message history, and screen annotations.
+
 ## 0.15.162 - 2026-12-06
 
 - RabiLink uses separate deadlines for forward dialing, reverse dialing, and invitation delivery. Device status and executor discovery can use the existing account relay when native setup stalls. Handshake failures record their stage. Full operation ledgers accept new operations while keeping the original receipts.

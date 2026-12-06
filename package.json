@@ -1,6 +1,6 @@
 {
   "name": "rabiroute",
-  "version": "0.15.162",
+  "version": "0.15.163",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -123,5 +123,10 @@
   },
   "optionalDependencies": {
     "node-pty": "1.1.0"
+  },
+  "overrides": {
+    "@vue/language-core": {
+      "minimatch": "11.0.10"
+    }
   }
 }

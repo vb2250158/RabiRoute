@@ -2966,7 +2966,7 @@ export const timeoutCatalog: readonly TimeoutCatalogEntry[] = [
   {
     "key": "peer.accountReadFallback",
     "defaultMs": 6000,
-    "label": "账号状态查询等待原生隧道",
+    "label": "账号状态查询和文件读取等待原生隧道",
     "scope": "src/peerTunnel/runtime.ts",
     "effect": "next-request"
   },

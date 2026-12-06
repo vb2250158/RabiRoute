@@ -20,6 +20,7 @@ import { validateInternalManagerHop } from "../shared/internalManagerHop.js";
 import { createPeerProxyHttpOperations } from "./apiProxyHttpOperations.js";
 import { createPeerControlOperations } from "./apiControlOperations.js";
 import { ManagerPluginRouteRegistry } from "../manager/managerPluginRouteRegistry.js";
+import { listenForFixtureFetch } from "../manager/nativeHttpTestClient.js";
 
 function peerHttpRoutes(t: test.TestContext, runtime: PeerTunnelRuntime) {
   const registry = new ManagerPluginRouteRegistry();
@@ -89,10 +90,55 @@ async function sessions(t: test.TestContext) {
   t.after(() => pair.forEach(session => session.close())); return pair;
 }
 async function fixtureServer(t: test.TestContext, handler: http.RequestListener) {
-  const server = http.createServer(handler); server.listen(0, "127.0.0.1"); await once(server,"listening");
+  const server = http.createServer(handler);
+  const port = await listenForFixtureFetch(server);
   t.after(() => { server.closeAllConnections(); server.close(); });
-  return { server, url: "http://127.0.0.1:" + (server.address() as import("node:net").AddressInfo).port };
+  return { server, url: `http://127.0.0.1:${port}` };
 }
+test("a closed incoming transport releases admission while its resources finish closing", async t => {
+  const { a, folder } = identities(t);
+  const dir = path.join(folder, "receiver");
+  const relay = () => ({ url: "http://127.0.0.1", token: "application" });
+  const runtime = new PeerTunnelRuntime({ dataDir: dir, deviceId: "b", generation: "receiver", relay,
+    allowApplicationConnection: () => true, discover: async () => [], signal: async () => {},
+    services: () => ({}), onStatus: () => {} });
+  const scope = createHash("sha256").update(`${relay().url}\n${relay().token}`).digest("hex");
+  const source = { deviceId: a.deviceId, publicKey: a.publicKey, services: [], bootstrapScope: scope };
+  writeFileSync(path.join(dir, "tunnel.json"), JSON.stringify({ selectedDeviceId: "", trustedDevices: [source] }));
+  const owner = runtime as unknown as { serveIncoming(session: TunnelSession, source: string, scope: string): Promise<void> };
+  let finishNativeClose!: () => void;
+  const nativeClose = new Promise<void>(resolve => { finishNativeClose = resolve; });
+  const callers: TunnelSession[] = [];
+  const incoming: TunnelSession[] = [];
+  t.after(async () => {
+    finishNativeClose();
+    await Promise.all(callers.map(session => session.close()));
+    await runtime.stop();
+  });
+  for (let index = 0; index < 8; ++index) {
+    const [clientChannel, receiverChannel] = channelPair();
+    const beforeClose = receiverChannel.close;
+    if (index === 0) receiverChannel.close = async () => { await nativeClose; await beforeClose(); };
+    const signal = AbortSignal.timeout(2000);
+    const [client, receiver] = await Promise.all([
+      establishTunnel(clientChannel, a, { deviceId: "b", publicKey: runtime.identity.publicKey, services: [] }, true, signal),
+      establishTunnel(receiverChannel, runtime.identity, source, false, signal)
+    ]);
+    callers.push(client);
+    incoming.push(receiver);
+    await owner.serveIncoming(receiver, a.deviceId, scope);
+  }
+  const offer = { source: a.deviceId, kind: "p2p", sdp: "not an SDP offer" };
+  await assert.rejects(runtime.offer(offer), /Tunnel connection limit reached/);
+  const closing = incoming[0].close();
+  await assert.rejects(runtime.offer(offer), /Invalid tunnel SDP/);
+  let stopped = false;
+  const stopping = runtime.stop().then(() => { stopped = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(stopped, false, "shutdown still owns the retiring native channel");
+  finishNativeClose();
+  await Promise.all([closing, stopping]);
+});
 test("verified opens arriving before the server listener are delivered once and cleared on close", async t => {
   const [caller, receiver] = await sessions(t);
   const arrived = once(receiver, "activity"), stream = caller.open({ service: "test", method: "GET", path: "/first", headers: {} });

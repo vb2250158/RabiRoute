@@ -18,6 +18,19 @@
       "toVersion": "0.1.10"
     },
     {
+      "packageId": "io.rabiroute.agent.antigravity-cli",
+      "fromVersions": [
+        "0.1.1",
+        "0.1.2",
+        "0.1.3",
+        "0.1.4",
+        "0.1.5",
+        "0.1.6",
+        "0.1.7"
+      ],
+      "toVersion": "0.1.8"
+    },
+    {
       "packageId": "io.rabiroute.agent.astrbot",
       "fromVersions": [
         "1.0.0",
@@ -735,9 +748,10 @@
         "0.1.100",
         "0.1.101",
         "0.1.102",
-        "0.1.103"
+        "0.1.103",
+        "0.1.104"
       ],
-      "toVersion": "0.1.104"
+      "toVersion": "0.1.105"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",

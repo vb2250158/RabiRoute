@@ -23,6 +23,7 @@ import { PEER_PROXY_TRANSPORT_HEADER, proxyTunnelUpgrade } from "../peerTunnel/h
 import { PeerTunnelRuntime } from "../peerTunnel/runtime.js";
 import { createPeerProxyHttpOperations } from "../peerTunnel/apiProxyHttpOperations.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
+import { listenForFixtureFetch } from "./nativeHttpTestClient.js";
 import { configureTimeouts, readTimeoutOverrides } from "../shared/timeoutSettings.js";
 import { TunnelDenied } from "../peerTunnel/security.js";
 
@@ -68,6 +69,8 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
     let migrationRequests = 0;
     let rejectDirectOffers = false;
     let rejectReverseOffers = false;
+    let stallFileBody = false;
+    const fileHops: string[] = [];
     const peerOffers: string[] = [];
     const observedLogins: string[] = [];
     const config = () => ({ relay: legacy, deviceName: name, deviceGuid });
@@ -131,6 +134,23 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
         response.writeHead(200, { "content-type": "text/event-stream" }).write("data: first\n\n");
         const delayed = setTimeout(() => response.write("data: second\n\n"), 60);
         response.once("close", () => clearTimeout(delayed));
+      } else if (request.url === "/api/lan-agent/instances/fixture/computer") {
+        const target = validateInternalManagerHop(request, { generation });
+        if (!target) { response.writeHead(403).end(); return; }
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(chunk);
+        const body = JSON.parse(Buffer.concat(chunks).toString());
+        fileHops.push(`${target.kind}:${body.action}`);
+        if (body.action === "file.read" && body.version === "denied") {
+          response.writeHead(403, { "content-type": "application/json" }).write('{"error":');
+          return;
+        }
+        response.writeHead(200, { "content-type": "application/json" });
+        if (stallFileBody && target.kind === "peer" && body.action === "file.read") {
+          response.write('{"action":');
+          return;
+        }
+        response.end(JSON.stringify({ body, hop: target.kind }));
       } else if (request.url?.startsWith("/meta")) {
         const target = validateInternalManagerHop(request, { generation });
         if (!target) { response.writeHead(403).end(); return; }
@@ -154,9 +174,8 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
         void tunnel.runtime()!.session("pc-b").then(session => proxyTunnelUpgrade(session, "manager", "/fixture/socket", request, socket, head)).catch(() => socket.destroy());
       } else if (!tunnel.upgrade(request, socket, head)) socket.destroy();
     });
-    server.listen(0, "127.0.0.1"); await once(server, "listening");
-    const endpoint = server.address(); assert.ok(endpoint && typeof endpoint !== "string");
-    url = `http://127.0.0.1:${endpoint.port}`;
+    const port = await listenForFixtureFetch(server);
+    url = `http://127.0.0.1:${port}`;
     async function start() {
       tunnel.runtime();
       const config = account.relay() ?? legacy;
@@ -168,6 +187,7 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
     stop.push(async () => { account.stop(); await tunnel.stop(); await runtime.stop(); sockets.close(); server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); });
     const sign = (action: string, credentials?: { username: string; password: string }) => send(url, "/api/rabilink/host-account", { action, ...credentials });
     return { account, sign, url, file, start, calls: () => calls, legacy, tunnel, observedLogins, deviceGuid,
+      fileHops, stallFileBody() { stallFileBody = true; },
       rejectDirectOffers() { rejectDirectOffers = true; }, rejectReverseOffers() { rejectReverseOffers = true; }, peerOffers,
       failNextMigration() { migrationTemporarilyUnavailable = true; }, migrationRequests: () => migrationRequests,
       dropNext(action: "login" | "confirm") { loseResponse = action; suspendRecovery = true; }, resume() { suspendRecovery = false; },
@@ -299,9 +319,9 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
   const proxy = http.createServer((request, response) => {
     if (!proxyRegistry.handle(request, new URL(request.url!, "http://127.0.0.1"), response)) response.writeHead(404).end();
   });
-  proxy.listen(0, "127.0.0.1"); await once(proxy, "listening");
+  const proxyPort = await listenForFixtureFetch(proxy);
   stop.push(async () => { await proxyOwner.dispose(); proxy.closeAllConnections(); await new Promise<void>(resolve => proxy.close(() => resolve())); });
-  const proxyUrl = `http://127.0.0.1:${(proxy.address() as import("node:net").AddressInfo).port}/api/rabilink/peer/http`;
+  const proxyUrl = `http://127.0.0.1:${proxyPort}/api/rabilink/peer/http`;
   const onlyDirect = { headers: { [PEER_PROXY_TRANSPORT_HEADER]: "direct" } };
   const unavailable = await fetch(`${proxyUrl}/${legacyId}/manager/meta`, onlyDirect);
   assert.equal(unavailable.status, 503);
@@ -310,7 +330,30 @@ test("account-only hosts join automatically, call a legacy PC, and isolate other
   assert.equal(admitted.status, 200);
   assert.equal(admitted.headers.get(PEER_PROXY_TRANSPORT_HEADER), "lan");
   await admitted.body?.cancel();
+  const fileReadUrl = `${proxyUrl}/pc-b/manager/api/lan-agent/instances/fixture/computer`;
+  const fileRead = { action: "file.read", path: "C:/fixture.txt", version: "original", offset: 0 };
+  const sendComputer = (body: object) => fetch(fileReadUrl, {
+    method: "POST", body: JSON.stringify(body), headers: { "content-type": "application/json" },
+    signal: AbortSignal.timeout(1_500)
+  });
+  assert.deepEqual(await (await sendComputer(fileRead)).json(), { body: fileRead, hop: "peer" });
   const previousTimeouts = readTimeoutOverrides();
+  try {
+    configureTimeouts({ ...previousTimeouts, "peer.accountReadFallback": 160 });
+    second.stallFileBody();
+    assert.deepEqual(await (await sendComputer(fileRead)).json(), { body: fileRead, hop: "relay" });
+    const inner = await savedSelection.fetchWithTransport("pc-b", "manager", "/api/lan-agent/instances/fixture/computer", {
+      method: "POST", body: JSON.stringify(fileRead), headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(1_500)
+    });
+    assert.equal(inner.transport, "relay");
+    assert.deepEqual(await inner.response.json(), { body: fileRead, hop: "relay" });
+    const deniedFile = await sendComputer({ ...fileRead, version: "denied" });
+    assert.equal(deniedFile.status, 403);
+    assert.deepEqual(await deniedFile.json(), { code: -1, error: "peer_file_error_response_incomplete" });
+    const mutation = { action: "upload.begin", path: "C:/fixture.txt" };
+    assert.deepEqual(await (await sendComputer(mutation)).json(), { body: mutation, hop: "peer" });
+    assert.deepEqual(second.fileHops, ["peer:file.read", "peer:file.read", "relay:file.read", "peer:file.read", "relay:file.read", "peer:file.read", "peer:upload.begin"]);
+  } finally { configureTimeouts(previousTimeouts); }
   const blockedSession = new Promise<never>(() => {});
   const nativeSession = native.session.bind(native);
   const mockSession = t.mock.method(native, "session", (deviceId: string, probe?: boolean) =>

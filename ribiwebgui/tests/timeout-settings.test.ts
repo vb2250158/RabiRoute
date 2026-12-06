@@ -87,12 +87,12 @@ test("settings component retains invalid and conflicting drafts and supports res
   assert.equal(copied.includes("700"), false);
   component.settings.value.catalog = Array.from({ length: 85 }, (_, index) => ({ key: "item." + index, defaultMs: 100, label: "Item " + index, scope: "fixture", effect: "new-request" }));
   await vue.nextTick();
-  assert.equal(component.pageEntries.value.length, 40);
-  assert.equal(component.pageCount.value, 3);
+  assert.equal(component.pageEntries.value.length, 12);
+  assert.equal(component.pageCount.value, 8);
   component.change("item.0", 101);
-  component.page.value = 3;
-  assert.equal(component.pageEntries.value.length, 5);
-  assert.equal(component.pageEntries.value[0].key, "item.80");
+  component.page.value = 8;
+  assert.equal(component.pageEntries.value.length, 1);
+  assert.equal(component.pageEntries.value[0].key, "item.84");
   component.change("item.84", 184);
   component.search.value = "Item 84";
   await vue.nextTick();
@@ -101,7 +101,7 @@ test("settings component retains invalid and conflicting drafts and supports res
   assert.equal(component.pageEntries.value[0].key, "item.84");
   component.search.value = "";
   await vue.nextTick();
-  assert.equal(component.pageEntries.value.length, 40);
+  assert.equal(component.pageEntries.value.length, 12);
   assert.equal(component.draft.value["item.0"], 101);
   assert.equal(component.draft.value["item.84"], 184);
   assert.equal(component.draft.value.request, 700);

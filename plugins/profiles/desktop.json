@@ -30,7 +30,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.104",
+      "version": "0.1.105",
       "enabled": true,
       "config": {},
       "grants": []
@@ -369,7 +369,7 @@
     {
       "id": "agent:antigravity-cli",
       "package": "io.rabiroute.agent.antigravity-cli",
-      "version": "0.1.7",
+      "version": "0.1.8",
       "enabled": true,
       "config": {},
       "grants": []

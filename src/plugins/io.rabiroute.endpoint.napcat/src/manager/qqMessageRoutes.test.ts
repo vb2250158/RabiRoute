@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import http from "node:http";
-import { nativeHttpTestFetch } from "../../../../manager/nativeHttpTestClient.js";
+import { listenForFixtureFetch, nativeHttpTestFetch } from "../../../../manager/nativeHttpTestClient.js";
 import test from "node:test";
 import os from "node:os";
 import path from "node:path";
@@ -290,18 +290,23 @@ test("attachment download follows a real HTTP resource redirect without OneBot c
     if (request.url === "/redirect") { response.writeHead(302, { location: "/video" }); response.end(); }
     else { response.writeHead(200); response.end(bytes); }
   });
-  await new Promise<void>(resolve => mediaServer.listen(0, "127.0.0.1", resolve));
-  const mediaUrl = `http://127.0.0.1:${(mediaServer.address() as { port: number }).port}/redirect`;
+  const mediaPort = await listenForFixtureFetch(mediaServer);
+  t.after(async () => {
+    mediaServer.closeAllConnections();
+    await new Promise<void>(resolve => mediaServer.close(() => resolve()));
+  });
+  const mediaUrl = `http://127.0.0.1:${mediaPort}/redirect`;
   const napcat = http.createServer((request, response) => {
     assert.equal(request.url, "/get_file"); assert.equal(request.headers.authorization, "Bearer fixture");
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify({ status: "ok", retcode: 0, data: { url: mediaUrl } }));
   });
-  await new Promise<void>(resolve => napcat.listen(0, "127.0.0.1", resolve));
+  const napcatPort = await listenForFixtureFetch(napcat);
   t.after(async () => {
-    for (const server of [napcat, mediaServer]) { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
+    napcat.closeAllConnections();
+    await new Promise<void>(resolve => napcat.close(() => resolve()));
   });
-  const result = await readQqMedia({ httpUrl: `http://127.0.0.1:${(napcat.address() as { port: number }).port}`, accessToken: "fixture" },
+  const result = await readQqMedia({ httpUrl: `http://127.0.0.1:${napcatPort}`, accessToken: "fixture" },
     { kind: "video", name: "video.mp4", file: "video-id" }, AbortSignal.timeout(3000));
   assert.deepEqual(result, bytes);
 });

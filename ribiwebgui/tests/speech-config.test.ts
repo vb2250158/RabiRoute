@@ -5,6 +5,7 @@ import vm from "node:vm";
 import { createRequire } from "node:module";
 import { compileScript, parse } from "@vue/compiler-sfc";
 import { transformSync } from "esbuild";
+import { modelLibraryCategories } from "../src/components/modelLibraryCategories";
 import * as speechContract from "../../src/shared/speechControlContract";
 import { ManagerSpeechControl } from "../../src/plugins/io.rabiroute.manager.speech/src/manager/speechControl";
 import * as playbackPresentation from "../../src/plugins/io.rabiroute.manager.speech/web/speech/playbackPresentation";
@@ -140,7 +141,9 @@ test("Model Services owns the unified model library and legacy address", () => {
   assert.doesNotMatch(page, /modelManagementDialog|ModelManagementPage/);
   assert.match(models, /<ModelManagementPage\s*\/>/);
   assert.doesNotMatch(models, /<v-tab/);
-  assert.match(library, /value: "image".*value: "video"/s);
+  assert.deepEqual(modelLibraryCategories.filter(({ value }) => value === "image" || value === "video").map(({ value }) => value), ["image", "video"]);
+  assert.match(library, /capabilityItems = computed\(\(\) => modelLibraryCategories\.map\(/);
+  assert.match(library, /v-for="item in capabilityItems"[\s\S]*?@click="selectCapability\(item\.value\)"/);
   assert.match(library, /<template v-if="settings">\s*<section class="environment-bar"/);
   assert.match(library, /icon="mdi-cog-outline"[^>]*@click="openSettings\(true\)"/);
   assert.match(library, /<SpeechDiagnostics v-if="speechDiagnosticsOpen"/);

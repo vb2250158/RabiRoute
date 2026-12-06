@@ -24,7 +24,7 @@ function session(overrides: Partial<CompanionSession> = {}): CompanionSession {
 function component(client: {
   companionRequest: (roleId: string, action?: string, body?: any) => Promise<CompanionSnapshot>;
   setCompanionMode: (roleId: string, current: CompanionSession, presetId: string) => Promise<CompanionSnapshot>;
-}) {
+}, onSessionChanged: (value: CompanionSession | null) => void = () => {}) {
   const source = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/PersonaCompanionActivity.vue", import.meta.url), "utf8");
   const { descriptor } = parse(source);
   const script = compileScript(descriptor, { id: "companion-mode-test" });
@@ -48,7 +48,13 @@ function component(client: {
     document: { createElement: () => ({}) }, crypto: { randomUUID: () => "start-request" },
     URL, AbortSignal, clearTimeout, setTimeout, console
   });
-  return output.exports.default.setup({ roleId: "persona", gatewayId: "route" }, { expose() {} });
+  return output.exports.default.setup({ roleId: "persona", gatewayId: "route" }, {
+    expose() {},
+    emit(event: string, value: CompanionSession | null) {
+      assert.equal(event, "session-changed");
+      onSessionChanged(value);
+    }
+  });
 }
 
 test("desktop start uses the selected directory mode", async () => {
@@ -110,18 +116,23 @@ test("failed mode switch restores the Manager selection and reports the error", 
   assert.equal(panel.busy.value, false);
 });
 
-test("Manager updates synchronize selection and reject an older revision", () => {
+test("Manager updates synchronize selection and reject an older revision", async () => {
+  const changes: (CompanionSession | null)[] = [];
   const panel = component({
     async companionRequest() { throw new Error("No command expected"); },
     async setCompanionMode() { throw new Error("No command expected"); }
-  });
+  }, value => { changes.push(value); });
   const current = session({ presetId: "work", activityKind: "work", revision: 5 });
   panel.accept({ presets, session: current });
+  await vue.nextTick();
   panel.accept({ presets, session: session({ presetId: "adaptive", revision: 4 }) });
+  await vue.nextTick();
   assert.equal(panel.mode.value, "work");
   assert.equal(panel.session.value.revision, 5);
   panel.accept({ presets: [presets[2]], session: null });
+  await vue.nextTick();
   assert.equal(panel.mode.value, "custom-focus");
+  assert.deepEqual(changes, [null, current, null]);
 });
 
 test("mode API sends the current activity fence and uses the returned snapshot", async () => {

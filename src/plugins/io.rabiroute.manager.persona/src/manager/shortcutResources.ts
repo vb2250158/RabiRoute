@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
+import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 
 export type ShortcutResource = { name: string; digest: string; bytes: number };
 export type ShortcutAttachment = { name: string; content: string };
@@ -66,11 +67,21 @@ export async function readShortcutResource(group: string, resource: ShortcutReso
 
 export async function writeShortcutResource(group: string, parsed: ReturnType<typeof parseShortcutAttachment>) {
   const file = artifactFile(await resourceDirectory(group, true), parsed.manifest);
+  const audit = (outcome: "committed" | "failed") => {
+    const id = digest(Buffer.from(file));
+    recordDataMutationAudit({ group: "persona", event: "role_shortcut_attachment_write", owner: "persona-shortcut",
+      action: "publish-attachment", target: { type: "shortcut-attachment", id }, dataSource: { kind: "file", id }, outcome });
+  };
   try { await fs.writeFile(file, parsed.data, { flag: "wx" }); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    await readShortcutResource(group, parsed.manifest);
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      await readShortcutResource(group, parsed.manifest);
+      return;
+    }
+    audit("failed");
+    throw error;
   }
+  audit("committed");
 }
 
 export function matchShortcutTemplate(value: unknown, template: Buffer, threshold: number) {

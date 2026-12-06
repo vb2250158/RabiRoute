@@ -12,11 +12,12 @@ import { isTunnelPublicKey, loadTunnelIdentity, TunnelDenied, type TunnelGrant }
 import { establishTunnel, type TunnelSession } from "./session.js";
 import { PeerConnections, reverseLanConnectTimeoutMs, type TunnelCandidate } from "./connections.js";
 import { TunnelRtc } from "./rtc.js";
-import { proxyTunnel, proxyTunnelUpgrade, peerProxyRequestHeaders, PEER_PROXY_TRANSPORT_HEADER, serveTunnel, tunnelFetch, type TunnelService } from "./http.js";
+import { proxyTunnel, proxyTunnelUpgrade, peerProxyRequestHeaders, PEER_PROXY_TRANSPORT_HEADER, serveTunnel, tunnelFetch, tunnelHeaders, type TunnelService } from "./http.js";
 import type { DiscoveredRabiPeer } from "../rabiPeerDiscovery.js";
 import type { PeerCall } from "../rabiPeerClient.js";
 import { PERSONA_PEER_SERVICE, PERSONA_REFERENCE_CAPABILITY, personaPeerRequestAllowed } from "../shared/personaPeerService.js";
 import { fetchAccountHost, proxyAccountHost, type AccountProxyRelay } from "../manager/rabiLinkHostAccountProxy.js";
+import { rabiLinkTransportAssertionPresent } from "../manager/rabiLinkAgentDeviceConnection.js";
 import type { PeerConnectionStatus, TunnelTransport } from "../shared/peerTunnelContract.js";
 import { issueInternalManagerHopHeaders } from "../shared/internalManagerHop.js";
 import type { ApiUpgradeInput, ApiHttpProxyInput } from "../manager/apiOperationContract.js";
@@ -25,6 +26,47 @@ import { openPeerEvents, PEER_EVENT_LIMITS } from "./events.js";
 type Config = { selectedDeviceId: string; accountSelections?: Record<string, string>; trustedDevices: TunnelGrant[]; services: Record<string, TunnelService> };
 // The Relay directory accepts up to eight advertised addresses per peer.
 const LAN_CANDIDATE_LIMIT = 8;
+const PEER_FILE_REQUEST_LIMIT = 16 * 1024;
+// One file.read reply carries at most 64 KiB of file data and its JSON/base64 envelope.
+const PEER_FILE_RESPONSE_LIMIT = 160 * 1024;
+function computerJsonRequest(service: string | undefined, pathname: string, method: string | undefined, headers: Headers) {
+  return service === "manager" && method?.toUpperCase() === "POST"
+    && /^\/api\/lan-agent\/instances\/[^/%?]+\/computer$/.test(pathname)
+    && /^application\/json(?:\s*;|$)/i.test(headers.get("content-type") ?? "")
+    && !headers.get("accept")?.includes("text/event-stream");
+}
+
+function pinnedFileRead(bytes: Buffer) {
+  try {
+    const value = JSON.parse(bytes.toString("utf8"));
+    return value?.action === "file.read" && typeof value.path === "string"
+      && typeof value.version === "string" && Number.isSafeInteger(value.offset) && value.offset >= 0;
+  } catch { return false; }
+}
+
+function peerFetchHeaders(headers: Record<string, string | string[]>) {
+  const result = new Headers();
+  for (const [name, values] of Object.entries(headers)) {
+    for (const value of Array.isArray(values) ? values : [values]) result.append(name, value);
+  }
+  return result;
+}
+
+async function inspectComputerRequest(input: ApiHttpProxyInput, pathname: string, headers: Headers) {
+  const length = Number(input.request.headers["content-length"]);
+  if (!computerJsonRequest(input.path.service, pathname, input.request.method, headers) || rabiLinkTransportAssertionPresent(input.request)
+    || !Number.isSafeInteger(length) || length < 1 || length > PEER_FILE_REQUEST_LIMIT) return;
+  const bytes = Buffer.alloc(length);
+  let offset = 0;
+  for await (const chunk of input.request) {
+    input.signal.throwIfAborted();
+    if (offset + chunk.length > length) throw new Error("Unexpected computer request size.");
+    bytes.set(chunk, offset);
+    offset += chunk.length;
+  }
+  if (offset !== length) throw new Error("Incomplete computer request body.");
+  return bytes;
+}
 export const APPLICATION_ACCESS_CAPABILITY = "rabilink-application-access-v1";
 export const REVERSE_LAN_CAPABILITY = "peer-reverse-lan-v1";
 export const APPLICATION_BOOTSTRAP_DOMAIN = "rabi-application-bootstrap-v1";
@@ -57,6 +99,7 @@ export class PeerTunnelRuntime {
   private readonly accountProbes = new Map<string, Pick<PeerConnectionStatus, "state" | "transport" | "latencyMs" | "measuredAt">>();
   private readonly revokedAccountPeers = new Set<string>();
   private retirement?: Promise<void>;
+  private incomingCloseFailure?: { error: unknown };
   readonly identity;
   private track<T>(work: Promise<T>): Promise<T> {
     this.pending.add(work);
@@ -425,11 +468,22 @@ export class PeerTunnelRuntime {
       this.assertAccountRelay(account);
       if (tunnel) {
         if (directOnly) return tunnel.fetchWithTransport(deviceId, service, pathname, init, true);
-        const metadata = this.isAccountMetadataRead(service, pathname, init.method, new Headers(init.headers).get("accept"));
-        init.signal?.throwIfAborted();
-        const session = await this.acquireAccountSession(tunnel.session(deviceId), metadata, init.signal);
-        this.assertAccountRelay(account);
-        if (session) return { response: await tunnelFetch(session, service, pathname, init), transport: tunnel.connections.transportOf(session) };
+        const headers = new Headers(init.headers);
+        const bytes = typeof init.body === "string" && computerJsonRequest(service, pathname, init.method, headers)
+          && Buffer.byteLength(init.body) <= PEER_FILE_REQUEST_LIMIT ? Buffer.from(init.body) : undefined;
+        if (bytes && pinnedFileRead(bytes)) {
+          const result = await this.tryNativeFileRead(tunnel, deviceId, pathname, headers, bytes, () => this.assertAccountRelay(account), init.signal);
+          if (result) {
+            const body = [204, 205, 304].includes(result.status) ? null : new Uint8Array(result.body);
+            return { response: new Response(body, { status: result.status, headers: peerFetchHeaders(result.headers) }), transport: result.transport };
+          }
+        } else {
+          const metadata = this.isAccountMetadataRead(service, pathname, init.method, headers.get("accept"));
+          init.signal?.throwIfAborted();
+          const session = await this.acquireAccountSession(tunnel.session(deviceId), metadata, init.signal);
+          this.assertAccountRelay(account);
+          if (session) return { response: await tunnelFetch(session, service, pathname, init), transport: tunnel.connections.transportOf(session) };
+        }
       }
       if (directOnly) throw new TunnelDenied("peer_direct_transport_unavailable");
       return { response: await fetchAccountHost(account, deviceId, service, pathname, init, () => this.assertAccountRelay(account)), transport: "relay" };
@@ -460,6 +514,52 @@ export class PeerTunnelRuntime {
         })
       ]);
     } finally { timer.abort(); }
+  }
+  private async tryNativeFileRead(tunnel: PeerTunnelRuntime, deviceId: string, pathname: string,
+    headers: Headers, bytes: Buffer, authorize: () => void, signal?: AbortSignal | null) {
+    const attempt = new AbortController();
+    const attemptSignal = signal ? AbortSignal.any([signal, attempt.signal]) : attempt.signal;
+    let refusal: { status: number; headers: Record<string, string | string[]>; transport: TunnelTransport | undefined } | undefined;
+    const receive = async () => {
+      const session = await tunnel.session(deviceId);
+      authorize();
+      attemptSignal.throwIfAborted();
+      const response = await tunnelFetch(session, "manager", pathname, {
+        method: "POST", headers, body: new Uint8Array(bytes), signal: attemptSignal
+      }, authorize);
+      const head = { status: response.status, headers: tunnelHeaders(Object.fromEntries(response.headers), true), transport: tunnel.connections.transportOf(session) };
+      if (!response.ok) refusal = head;
+      const reader = response.body?.getReader();
+      const chunks: Buffer[] = [];
+      let size = 0;
+      try {
+        if (reader) {
+          for (;;) {
+            const next = await reader.read();
+            if (next.done) break;
+            authorize();
+            size += next.value.byteLength;
+            if (size > PEER_FILE_RESPONSE_LIMIT) throw new Error("Peer file response exceeds the bounded read size.");
+            chunks.push(Buffer.from(next.value));
+          }
+        }
+      } finally { reader?.releaseLock(); }
+      return { ...head, body: Buffer.concat(chunks, size) };
+    };
+    let result;
+    try {
+      result = await Promise.race([receive(), sleep(getTimeoutMs("peer.accountReadFallback", 6_000), undefined, { signal: attemptSignal, ref: false })]);
+    } catch (error) {
+      authorize();
+      signal?.throwIfAborted();
+      if (error instanceof TunnelDenied) throw error;
+    } finally { attempt.abort(); }
+    authorize();
+    signal?.throwIfAborted();
+    if (result || !refusal) return result;
+    const responseHeaders: Record<string, string | string[]> = { ...refusal.headers, "content-type": "application/json" };
+    delete responseHeaders["content-encoding"];
+    return { ...refusal, headers: responseHeaders, body: Buffer.from(JSON.stringify({ code: -1, error: "peer_file_error_response_incomplete" })) };
   }
   private assertAccountRelay(account: AccountProxyRelay) {
     const current = this.options.accountRelay?.();
@@ -496,7 +596,11 @@ export class PeerTunnelRuntime {
     };
     try { assertSessionCurrent(); } catch (error) { await session.close(); throw error; }
     this.incoming.add(session);
-    session.once("close", () => { void this.track(session.close()).then(() => this.incoming.delete(session), () => undefined); });
+    session.once("close", () => {
+      // The transport has stopped accepting streams. Its asynchronous retirement still belongs to shutdown.
+      this.incoming.delete(session);
+      void this.track(session.close()).catch(error => { this.incomingCloseFailure ??= { error }; });
+    });
     serveTunnel(session, () => {
       const builtIn = this.options.services();
       const services = { ...builtIn, ...this.config().services };
@@ -598,7 +702,7 @@ export class PeerTunnelRuntime {
     if (path.service === PERSONA_PEER_SERVICE && !personaPeerRequestAllowed({ method: request.method || "GET", path: pathname })) throw new TunnelDenied("peer_service_denied");
     const transport = request.headers[PEER_PROXY_TRANSPORT_HEADER];
     if (transport !== undefined && transport !== "direct") throw new TunnelDenied("peer_transport_invalid");
-    const forward = async (tunnel: PeerTunnelRuntime, deviceId: string, accountRead = false) => {
+    const forward = async (tunnel: PeerTunnelRuntime, deviceId: string, accountRead = false, bufferedBody?: Buffer) => {
       const requestHeaders = peerProxyRequestHeaders(request.headers);
       const direct = transport === "direct" ? await tunnel.establishedDirectSession(deviceId) : undefined;
       const accept = Array.isArray(requestHeaders.accept) ? requestHeaders.accept.join(",") : requestHeaders.accept;
@@ -608,15 +712,29 @@ export class PeerTunnelRuntime {
       authorize();
       input.signal.throwIfAborted();
       if (!session) return false;
-      await proxyTunnel(session, path.service!, pathname, request, response, authorize, { ...input, requestHeaders, verifiedTransport: direct?.transport });
+      await proxyTunnel(session, path.service!, pathname, request, response, authorize, { ...input, requestHeaders, verifiedTransport: direct?.transport, bufferedBody });
       return true;
     };
     if (account) {
       const { tunnel, deviceId } = await this.accountPeerRoute(path.deviceId!, account);
       authorize();
-      if (tunnel && await forward(tunnel, deviceId, true)) return;
+      const requestHeaders = tunnel && !transport ? peerFetchHeaders(peerProxyRequestHeaders(request.headers)) : undefined;
+      const buffered = requestHeaders && await inspectComputerRequest(input, pathname, requestHeaders);
+      if (buffered && tunnel && requestHeaders && pinnedFileRead(buffered)) {
+        // The read only fetches bytes of the caller's pinned file version. Hold back its
+        // response until complete so that a stalled body can be read through the same account.
+        const result = await this.tryNativeFileRead(tunnel, deviceId, pathname, requestHeaders, buffered, authorize, input.signal);
+        if (result) {
+          if (typeof result.headers.location === "string") {
+            result.headers.location = `/api/rabilink/peer/http/${encodeURIComponent(deviceId)}/manager${result.headers.location}`;
+          }
+          input.prepareResponse(result.status, result.headers);
+          response.writeHead(result.status, result.headers).end(result.body);
+          return;
+        }
+      } else if (tunnel && await forward(tunnel, deviceId, true, buffered)) return;
       if (transport === "direct") throw new TunnelDenied("peer_direct_transport_unavailable");
-      await proxyAccountHost({ ...input, path: { ...path, deviceId } }, account, authorize);
+      await proxyAccountHost({ ...input, path: { ...path, deviceId } }, account, authorize, buffered);
       return;
     }
     await forward(this, path.deviceId!);
@@ -762,6 +880,7 @@ export class PeerTunnelRuntime {
       ]);
       for (const result of await cleanup) if (result.status === "rejected") errors.push(result.reason);
       while (this.pending.size) await Promise.allSettled([...this.pending]);
+      if (this.incomingCloseFailure && !errors.includes(this.incomingCloseFailure.error)) errors.push(this.incomingCloseFailure.error);
       this.incoming.clear();
       if (errors.length === 1) throw errors[0];
       if (errors.length) throw new AggregateError(errors, "Peer transport cleanup failed.");

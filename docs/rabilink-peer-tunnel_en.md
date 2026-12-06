@@ -40,6 +40,8 @@ Reverse connections use the existing invitation format, so older peers that supp
 
 With an account connection, ordinary reads of `/meta`, `/health` and `/api/lan-agent/instances` wait up to six seconds for the native handshake by default. The read uses the authenticated account HTTP relay if the native connection is still pending, and native negotiation continues in the background. Direct-only requests, authorization denials, writes and streams keep their existing behavior.
 
+For a computer API `file.read` with a JSON body of known length up to 16 KiB, an account connection prefers the native tunnel and waits for the complete chunk before replying. If the native handshake or chunk body exceeds the same budget, both the peer HTTP proxy and the device-control entry point cancel the original read and retrieve the chunk through the relay using the same account, version and offset. Error statuses already returned by the target go directly back to the caller. Direct-only requests, uploads, recording and remote control commands retain their transport contracts.
+
 Compatible remote desktop devices return only the frame metadata needed to map input while WebRTC video plays. The browser resumes PNG captures after a display switch, a layout change, or a video interruption. The video handshake advertises support, so older devices can continue returning full PNG images.
 
 When the native WebRTC video connection fails, a desktop opened directly on a Manager can receive fragmented H.264 over a verified direct host or LAN connector connection, or capture it on the Manager's own computer. Each hop from the Manager to the target computer must be direct. The browser continues showing PNG captures if direct video or target support is unavailable. Encoders with change detection send fewer frames on an idle desktop and resume normal delivery when the picture changes.
@@ -118,6 +120,8 @@ Proxy digest and target-version conditions are separate. The target-header JSON 
 Pinned Ed25519 identities authenticate ephemeral X25519 sessions with direction-specific AES-GCM keys and ordered replay protection. All transports use identical authentication and grants. Relay rooms are application-isolated opaque byte channels.
 
 A room has at most two endpoints, sixteen KiB of pre-pair buffering, two MiB of queued sends, and an eight-MiB-per-second limit. Pairing and idle lifetimes are bounded. Limits close connections with an explicit interruption rather than unlimited buffering. Connections do not survive Manager generations. Plugin disposal closes channels, streams and event subscriptions.
+
+An incoming tunnel releases its connection slot as soon as it closes. The runtime still tracks retirement of the underlying channel and requests, waits for it during shutdown, and reports cleanup failures.
 
 The separate direct-video channel retains its no-video-relay contract.
 

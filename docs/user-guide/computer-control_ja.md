@@ -20,7 +20,9 @@ Rabi の API カタログからショートカットを見つけられます。�
 
 「ロール設定 → ショートカット」で操作コマンドのグループを保存します。前面入力、バックグラウンド入力、待機、画像認識、添付スクリプトを組み合わせ、結果の条件で完了を判定できます。対象を選んで「実行」を 1 回クリックするとグループ全体が実行されます。エージェントは同じグループを `manager.personas.shortcuts.run` の 1 回の呼び出しで実行できます。実行中のダイアログには各手順の進捗が表示されます。切断や再読み込みの後は、ショートカットの「実行履歴」で元の実行 ID、実行元、各手順の結果を確認できます。
 
-実行定義の JSON の最上位に `"parameters": [{"name":"text","type":"string","label":"入力するテキスト"}]` を追加します。デバイス操作やスクリプトの引数で `"text": {"$param":"text"}` のように参照します。型は `string`、`number`、`boolean`、`json` から選べます。`default` がないパラメーターは必須です。実行画面で値を入力して確定します。エージェントは `executable.parameters` を取得し、実行リクエストに `"parameters": {"text":"例"}` を指定します。
+「JSON を表示・編集」を開き、実行定義の最上位に `"parameters": [{"name":"text","type":"string","label":"Text to enter"}]` を追加します。デバイス操作やスクリプトの引数の値に `{"$param":"text"}` を指定します。例えば `"text": {"$param":"text"}` のように記述します。型は `string`、`number`、`boolean`、`json` から選べます。`default` で既定値を指定できます。既定値がないパラメーターは必須です。
+
+「実行」をクリックし、値を入力して確定します。エージェントはショートカットの詳細から `executable.parameters` を読み取り、実行リクエストに `"parameters": {"text":"Example"}` を指定します。実行結果を確認したり再試行したりするときは、元の実行 ID とパラメーター値を使用してください。
 
 **デバイス操作 → デバイス一覧**を開きます。この PC、接続済みの RabiPC ホスト、軽量クライアントのノード、接続済みのスマートフォンを同じ一覧に表示し、先頭のアイコンで Windows、Mac、Linux、Android、iOS を区別します。システムが報告されていないデバイスは汎用のコンピューターまたはスマートフォンのアイコンになります。行を展開しても、設定と作業状態を読み込むだけです。取得に失敗した場合は前回の情報を保持し、状態不明とオフラインを区別します。
 
@@ -97,3 +99,7 @@ node apps/rabi-agent/rabi-cli.mjs describe manager.lan-agent.computer.execute --
 操作、入力、注釈は `POST /api/lan-agent/instances/:instanceId/computer` の `body.action` を使用します。`control.status` などの action は別の operation ID ではありません。結果の照会には元のリクエスト ID を保持し、入力を自動で再送しません。設定は同じ対象の `GET/PATCH .../computer-settings` と元の ETag を使用します。
 
 [共通インターフェース](../unified-agent-api_en.md) · [実装設計](../computer-control-design_en.md)
+
+動的注釈の既定のメモリ予算は 512 MiB です。KCF を読み込んだ後の通常動作に必要なメモリを確保し、注釈の実行プロセス全体に適用します。保存済みのカスタム設定は引き続き使用されます。
+
+現在の遠隔操作担当を調べるには `GET /api/search?scope=remote-control&q=<computer name or instance ID>` で検索します。結果には、取得できる場合に Rabi の前面操作状態、操作元、タスク ID が含まれます。オフラインまたは読み取り不能な対象の状態は不明と表示されます。`scope=device-control&q=<instance ID>&sort=recent` で履歴を検索すると、記録された操作、時刻、結果の受領記録を確認できます。

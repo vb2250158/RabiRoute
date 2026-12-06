@@ -10,6 +10,7 @@ import { installDataMutationAuditSink, type RecordedDataMutationAudit } from "..
 import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
 import { assertTrustedLanAgentPrincipal } from "./lanAgentRequestAccess.js";
 import { ManagerPluginRouteRegistry } from "./managerPluginRouteRegistry.js";
+import { listenForFixtureFetch } from "./nativeHttpTestClient.js";
 import { createRoleConfigurationOperations } from "../plugins/io.rabiroute.manager.persona/src/manager/roleConfigurationOperations.js";
 
 async function fixture(t: test.TestContext) {
@@ -35,8 +36,7 @@ async function fixture(t: test.TestContext) {
     assert.equal(assertTrustedLanAgentPrincipal(request), undefined);
     if (!registry.handle(request, new URL(request.url!, "http://fixture.invalid"), response)) response.writeHead(404).end("{}");
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const base = "http://127.0.0.1:" + (server.address() as { port: number }).port;
+  const base = `http://127.0.0.1:${await listenForFixtureFetch(server)}`;
   t.after(async () => {
     server.closeAllConnections(); await registration.dispose(); await new Promise<void>(resolve => server.close(() => resolve()));
     assert.equal(path.dirname(path.resolve(directory)), path.resolve(os.tmpdir()));

@@ -94,7 +94,7 @@ export async function fetchAccountHost(relay: AccountProxyRelay, deviceId: strin
   return new Response(response, { status: result.statusCode, headers: result.headers });
 }
 
-export async function proxyAccountHost(input: ApiHttpProxyInput, relay: AccountProxyRelay, authorize: () => void) {
+export async function proxyAccountHost(input: ApiHttpProxyInput, relay: AccountProxyRelay, authorize: () => void, bufferedBody?: Buffer) {
   if (rabiLinkTransportAssertionPresent(input.request)) throw new TunnelDenied("peer_service_denied");
   const method = input.request.method || "GET";
   const path = servicePath(input.path.service!, `/${input.path.path}${input.url.search}`);
@@ -103,7 +103,7 @@ export async function proxyAccountHost(input: ApiHttpProxyInput, relay: AccountP
     .map(([key, value]) => [key, Array.isArray(value) ? value.join(", ") : value] as const)
     .filter(([key, value]) => apiRequestHeaderAllowed(key) && value.length <= 512));
   if (headers.accept?.includes("text/event-stream")) throw new TunnelDenied("peer_service_denied");
-  const bodyBase64 = await requestBody(input);
+  const bodyBase64 = bufferedBody === undefined ? await requestBody(input) : bufferedBody.toString("base64");
   authorize();
   const result = await callAccountHost(relay, input.path.deviceId!, {
     method, path, headers,

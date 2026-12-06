@@ -177,7 +177,7 @@ export function serveTunnel(session: TunnelSession, services: () => Record<strin
 }
 export async function proxyTunnel(session: TunnelSession, service: string, pathname: string, request: http.IncomingMessage, response: http.ServerResponse, authorize?: () => void,
   binding?: Pick<ApiHttpProxyInput, "prepareResponse" | "signal" | "assertCurrent"> & {
-    requestHeaders: Record<string, string | string[]>; verifiedTransport?: "lan" | "p2p";
+    requestHeaders: Record<string, string | string[]>; verifiedTransport?: "lan" | "p2p"; bufferedBody?: Buffer;
   }) {
   const assertCurrent = () => { binding?.assertCurrent(); authorize?.(); };
   assertCurrent();
@@ -210,7 +210,8 @@ export async function proxyTunnel(session: TunnelSession, service: string, pathn
   input.on("error", error => stream.destroy(error));
   try {
     assertCurrent();
-    request.pipe(input);
+    if (binding?.bufferedBody) input.end(binding.bufferedBody);
+    else request.pipe(input);
     const head = await stream.response; if (!timing) clearTimeout(timer);
     assertCurrent();
     // Keep redirects in the same selected target scope.
@@ -252,13 +253,13 @@ export async function proxyTunnel(session: TunnelSession, service: string, pathn
     response.off("close", cancel); request.off("aborted", cancel); request.off("error", requestError);
   }
 }
-export async function tunnelFetch(session: TunnelSession, service: string, pathname: string, init: RequestInit = {}): Promise<Response> {
+export async function tunnelFetch(session: TunnelSession, service: string, pathname: string, init: RequestInit = {}, authorize?: () => void): Promise<Response> {
   const timing = apiRequestTimingPolicy({ method: init.method, path: pathname }, { defaultBudgetMs: getTimeoutMs("history.transport", 3000) });
   const deadline = timing ? AbortSignal.timeout(timing.budgetMs) : undefined;
   const signal = deadline && init.signal ? AbortSignal.any([init.signal, deadline]) : deadline ?? init.signal;
   signal?.throwIfAborted();
   const request = new Request("http://tunnel.local" + pathname, { ...init, signal });
-  const stream = session.open({ service, path: pathname, method: request.method, headers: Object.fromEntries(request.headers) });
+  const stream = session.open({ service, path: pathname, method: request.method, headers: Object.fromEntries(request.headers) }, authorize);
   const abort = () => stream.destroy(new Error(deadline?.aborted ? "SEARCH_DEADLINE_EXCEEDED" : "Tunnel request cancelled."));
   if (request.signal.aborted) abort(); else request.signal.addEventListener("abort", abort, { once: true });
   stream.once("close", () => request.signal.removeEventListener("abort", abort));

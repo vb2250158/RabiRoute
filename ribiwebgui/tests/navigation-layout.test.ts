@@ -60,7 +60,9 @@ test("the role list displays catalog roles while host settings live on the Setti
   assert.match(overviewSource, /grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/);
   assert.doesNotMatch(overviewSource, /Rabi 实例|目录配置|局域网访问 WebGUI|RabiLink 系统转接服务/);
   assert.match(settingsSource, /class="section-title">目录配置<\/div>/);
-  assert.match(settingsSource, /class="section-title small-title">局域网访问 WebGUI<\/div>/);
+  const lanSettings = settingsSource.match(/<section\b[^>]*id="settings-panel-lan"[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? "";
+  assert.match(lanSettings, /class="section-title">局域网访问 WebGUI<\/div>/);
+  assert.match(lanSettings, /<v-switch\b[^>]*@update:model-value="toggleWebguiLanAccess"/);
 });
 
 test("role cards show connector icons and open route actions without an enable switch", () => {
