@@ -11,6 +11,11 @@ on:
         description: Tagged Windows release version without the v prefix
         required: true
         type: string
+      upload_to_draft:
+        description: Upload the same verified artifacts to the existing stable release draft
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -20,11 +25,14 @@ jobs:
   verify-existing-upgrade:
     runs-on: windows-2022
     timeout-minutes: 45
+    outputs:
+      source_sha: ${{ steps.source.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Verify the source workflow and tag
+        id: source
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -49,6 +57,7 @@ jobs:
               $target = $annotated.object
           }
           if ($target.type -ne 'commit' -or $target.sha -cne $run.headSha) { throw 'The artifact run does not match the tagged source.' }
+          "sha=$($target.sha)" >> $env:GITHUB_OUTPUT
           Write-Host "Verified source workflow $env:SOURCE_RUN for $tag at $($target.sha)."
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
         with:
@@ -80,3 +89,52 @@ jobs:
           name: setup-diagnostics-upgrade
           path: ${{ runner.temp }}/setup-*.log
           retention-days: 7
+
+  upload-to-draft:
+    needs: verify-existing-upgrade
+    if: inputs.upload_to_draft
+    runs-on: windows-2022
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: RabiRoute-${{ inputs.version }}-windows-x64
+          path: ${{ runner.temp }}/release-assets
+      - name: Upload the verified files to the stable release draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          VERIFIED_SHA: ${{ needs.verify-existing-upgrade.outputs.source_sha }}
+        run: |
+          $tag = "v$env:RELEASE_VERSION"
+          $source = gh run view $env:SOURCE_RUN --repo $env:GITHUB_REPOSITORY --json headSha,jobs | ConvertFrom-Json
+          if ($LASTEXITCODE -or $source.headSha -cne $env:VERIFIED_SHA -or
+              @($source.jobs | Where-Object { $_.name -ceq 'verify-setup (clean)' -and $_.conclusion -ceq 'success' }).Count -ne 1) {
+              throw 'The verified source run must also pass Windows clean Setup.'
+          }
+          $release = gh release view $tag --repo $env:GITHUB_REPOSITORY --json isDraft,isPrerelease,tagName | ConvertFrom-Json
+          if ($LASTEXITCODE -or !$release.isDraft -or $release.isPrerelease -or $release.tagName -cne $tag) {
+              throw 'The matching stable release draft is required.'
+          }
+          $assets = Join-Path $env:RUNNER_TEMP 'release-assets'
+          $names = @("RabiRoute-$env:RELEASE_VERSION-windows-x64-setup.exe", "RabiRoute-$env:RELEASE_VERSION-windows-x64-portable.zip",
+              'component-core.zip', 'component-desktop.zip', 'component-agent-codex.zip', 'component-agent-cli.zip')
+          $manifest = Join-Path $assets 'SHA256SUMS.txt'
+          $checksums = Get-Content -LiteralPath $manifest
+          $files = foreach ($name in $names) {
+              $file = Join-Path $assets $name
+              $hash = (Get-FileHash -LiteralPath $file).Hash
+              if (@($checksums | Where-Object { $_ -match ('^' + $hash + '\s+\*?' + [regex]::Escape($name) + '$') }).Count -ne 1) {
+                  throw "Release checksum mismatch for $name."
+              }
+              $file
+          }
+          gh release upload $tag --repo $env:GITHUB_REPOSITORY @files $manifest --clobber
+          if ($LASTEXITCODE) { throw 'Could not upload the verified release files.' }

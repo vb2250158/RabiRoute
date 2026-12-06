@@ -220,7 +220,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.170 - 2026-12-07
 
-- Windows upgrade verification starts a checksummed previous portable release, applies the new Setup, and verifies the new Host generation and retained data. An existing build can rerun the same upgrade check.
+- Windows upgrade verification starts a checksummed previous portable release, applies the new Setup, and verifies the new Host generation and retained data. An existing build can rerun the same upgrade check and upload verified artifacts to a release draft once clean Setup also passes.
 
 ## 0.15.169 - 2026-12-06
 
