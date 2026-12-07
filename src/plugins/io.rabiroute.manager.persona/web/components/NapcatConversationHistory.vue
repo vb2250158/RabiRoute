@@ -211,13 +211,14 @@ watch([()=>selected.value?qqConversationIdentity(selected.value):'',ownQqId,()=>
 });
 watch(()=>props.routes,()=>{directoryRequest?.abort();directoryRequest=undefined;signedOutRoutes.value=[];if(props.active){void loadContacts();void loadMembers();}});
 watch([()=>props.active,()=>signedOutRoutes.value.length>0],([active,signedOut],_,cleanup)=>{
-  if(!active||!signedOut)return;
-  const timer=window.setInterval(()=>void loadContacts(),15000);
-  cleanup(()=>window.clearInterval(timer));
+  if(!active||!signedOut||typeof window==='undefined')return;
+  const refresh=()=>void loadContacts();
+  window.addEventListener('focus',refresh);
+  cleanup(()=>window.removeEventListener('focus',refresh));
 });
 watch(()=>props.active,active=>{if(active){pendingRefresh=false;void load();void loadContacts();}else{restorePosition?.abort();request?.abort();memberRequest?.abort();directoryRequest?.abort();}},{immediate:true});
 watch(()=>props.version,()=>{if(props.active)void load();});
-watch(()=>props.messageVersion,()=>{if(props.active)void load();});
+watch(()=>props.messageVersion,()=>{if(props.active){void load();if(signedOutRoutes.value.length)void loadContacts();}});
 onBeforeUnmount(()=>{restorePosition?.abort();request?.abort();memberRequest?.abort();directoryRequest?.abort();});
 </script>
 
