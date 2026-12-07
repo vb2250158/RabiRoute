@@ -68,7 +68,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       contract:{operationId:'manager.model-services.api-models.'+(write?'save':'read'),contractVersion:'1.0.0',method,
         pathTemplate:'/api/model-services/api-models',exposure:'public',transport:'http',
         description:'Manage named API connections and their write-only credentials on this Manager.',
-        request:{path:object,query:write?object:{...object,properties:{view:{enum:['configured','subscriptions']}}},headers:object,body:write?{kind:'json',maxBytes:16384,schema:{type:'object',required:['kind','name','provider'],properties:{
+        request:{path:object,query:write?object:{...object,properties:{view:{enum:['configured','subscriptions','workbench']}}},headers:object,body:write?{kind:'json',maxBytes:16384,schema:{type:'object',required:['kind','name','provider'],properties:{
           id:{type:'string',maxLength:64},kind:{enum:['llm','asr','tts','search','speaker','image','video']},name:{type:'string',minLength:1,maxLength:128},provider:{type:'string',maxLength:40},
           endpoint:{type:'string',maxLength:2048},model:{type:'string',maxLength:256},resourceId:{type:'string',maxLength:256},voice:{type:'string',maxLength:256},recognitionMode:{type:'string',maxLength:30},apiKey:{type:'string',maxLength:8192,writeOnly:true}
         },additionalProperties:false}}:{kind:'none'}},
@@ -139,7 +139,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
   const modelJson=(field,maxLength)=>({kind:'json',maxBytes:262144,schema:{...object,required:['id',field],properties:{id:modelId,[field]:{type:'string',minLength:1,maxLength}},additionalProperties:false}});
   const sharedInvocations=[
     {action:'generate-text',kind:'llm',title:'通过共享模型生成文字',description:'Generate text with a saved language model. Accepts only model id and plain text.',deadlineMs:155000,
-      query:noQuery,body:modelJson('input',48000),id:input=>input.body.id,
+      query:noQuery,body:modelJson('input',500000),id:input=>input.body.id,
       async execute(input,authorize) {
         const {id,input:text}=input.body;
         const revision=await owner.chatModelServiceRevision(id);

@@ -2,6 +2,16 @@
 export class WorkbenchValidationError extends Error {}
 const fail = message => { throw new WorkbenchValidationError(message); };
 const object = value => value && typeof value === "object" && !Array.isArray(value);
+// 文本/连线的字符上限。2026-12-05 从 24,000 提到 500,000：
+// 旧值沿用自小窗口时代，一份 raw-*.jsonl 就 100 KB+，连进来必被挡。
+// 500k 字约为 1M token 上下文的一半，给提示词和产出行留余量。
+export const TEXT_LIMIT_CHARS = 500000;
+export const COMMAND_INPUT_PARAMETER = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+export const cliProviderIdPattern = "^[A-Za-z][A-Za-z0-9_.-]{0,63}$";
+const cliProviderId = new RegExp(cliProviderIdPattern);
+export function isCliNode(node) {
+  return Boolean(node?.kind === "command" || (node?.kind === "agent" && node.config?.cli && !node.config.manualContent));
+}
 // Validate the expanded run graph with the same command parser used by media.submit.
 export function validateHostedVideoNodes(nodes, models, parseCommand, snapshot, workflowRules) {
   const registered = new Map(models.map(model => [`api:${model.id}`, model]));
@@ -59,18 +69,24 @@ export function validateGraph(graph, definition) {
         if (file.kind === "text" && typeof file.text === "string") textLength += file.text.length;
         else if (!["image","audio","video"].includes(file.kind) || typeof file.assetId !== "string" || !/^[a-f0-9-]{36}$/.test(file.assetId)) fail("附件素材引用无效。");
       }
-      if (textLength > 24000) fail("文本附件总长超过 24,000 字符。");
+      // 2026-12-05：24,000 字是早期沿用的小上限，和当前 1M 上下文的模型严重不匹配。
+      // 原料一份 raw-*.jsonl 就 100 KB+，连进来必被这条挡住。放到 500,000 字
+      // （约 1M token 的一半，留出提示词与产出的余量），不再是「几千字就寄」。
+      if (textLength > TEXT_LIMIT_CHARS) fail(`文本附件总长超过 ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} 字符。`);
     }
     const cli = node.config.cli;
     const apiModelId = node.config.apiModelId;
+    // 2026-12-06：API 文字节点原先被禁掉 requirements / inputs。
+    // 但「采编」这类活既要用 API 出字，又要落盘一份选题 JSON——
+    // 现在允许 requirements，产物由 apiModelText 把 outputText 写进声明的路径。
     if (apiModelId !== undefined && (node.kind !== "agent" || node.config.textOutput !== true || typeof node.config.textPrompt !== "string"
       || typeof apiModelId !== "string" || !/^[\w-]{1,64}$/.test(apiModelId) || cli !== undefined || node.config.target || node.config.agentBindingKey
-      || node.config.contextProjection || node.requirements?.length || node.inputs?.length)) fail("已登记 API 模型仅用于纯文本生成。请先移除会话绑定、文件输入及产物检查。");
-    if (cli !== undefined && (node.kind !== "agent" || !object(cli) || !["workbuddy","codex"].includes(cli.provider)
+      || node.config.contextProjection)) fail("已登记 API 模型仅用于纯文本生成。请先移除会话绑定与结构化上下文。");
+    if (cli !== undefined && (node.kind !== "agent" || !object(cli) || typeof cli.provider !== "string" || !cliProviderId.test(cli.provider)
       || Object.keys(cli).some(key=>key!=="provider" && key!=="model")
       || cli.model !== undefined && (typeof cli.model !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9_.:/-]{0,119}$/.test(cli.model)))) fail("CLI 和模型选择无效。");
     if (node.textPreview !== undefined && (!object(node.textPreview) || typeof node.textPreview.attemptId !== "string"
-      || typeof node.textPreview.text !== "string" || node.textPreview.text.length > 24000)) fail("文本预览无效。");
+      || typeof node.textPreview.text !== "string" || node.textPreview.text.length > TEXT_LIMIT_CHARS)) fail("文本预览无效。");
     if(node.config.independentFromNodeId&&!ids.has(node.config.independentFromNodeId))fail("独立核验节点引用无效。");
     if (node.gate && node.enabled === false && !node.optional) fail(`必须门禁 ${node.id} 不能禁用。`);
     if (node.layout && (!Number.isFinite(node.layout.x) || !Number.isFinite(node.layout.y))) fail("节点坐标无效。");
@@ -83,7 +99,16 @@ export function validateGraph(graph, definition) {
       relativeMaterialPath(requirement.path);
       if (requirement.minCount !== undefined && (!Number.isSafeInteger(requirement.minCount) || requirement.minCount < 1)) fail("产物最少数量无效。");
     }
+    const parameters = new Set();
     for (const input of node.inputs || []) {
+      if (!object(input)) fail("数据输入无效。");
+      if (input.parameter !== undefined) {
+        if (node.kind !== "command" || typeof input.parameter !== "string" || !COMMAND_INPUT_PARAMETER.test(input.parameter)) {
+          fail("命令路径参数名需以英文字母或下划线开头，可包含数字，最多 64 位。");
+        }
+        if (parameters.has(input.parameter)) fail(`命令路径参数名重复：${input.parameter}。`);
+        parameters.add(input.parameter);
+      }
       if (input.producerNodeId) {
         if (!ids.has(input.producerNodeId) || input.producerNodeId === node.id || typeof input.artifactKey !== "string") fail("数据输入引用无效。");
       } else if (!input.ref) fail("数据输入缺少来源。");

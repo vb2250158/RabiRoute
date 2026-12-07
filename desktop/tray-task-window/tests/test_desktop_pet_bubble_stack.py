@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QMenu
 from PySide6.QtTest import QTest
 from rabiroute_tray.desktop_pet_window import DesktopPetWindow
 from rabiroute_tray.desktop_pet_work import DesktopPetWork
+from rabiroute_tray.desktop_pet_dialogue import DesktopPetDialogue
 from rabiroute_tray.desktop_pet_client import DesktopPetClient, DesktopPetWorkBindingMissing
 from rabiroute_tray.desktop_pet_controller import DesktopPetController
 from rabiroute_tray.desktop_pet_assistant import speech_bubble_segment, AssistantPresentation
@@ -136,6 +137,7 @@ class BubbleStackTest(unittest.TestCase):
         try:
             window.set_work_bubble("校验设置", open_key="original")
             bubble = window._work_bubble
+            self.assertEqual(bubble._text.toPlainText(), "校验设置")
             QTest.mouseClick(bubble, Qt.MouseButton.LeftButton)
             self.assertEqual(opened, ["original"])
             QTest.mousePress(bubble, Qt.MouseButton.LeftButton)
@@ -197,7 +199,7 @@ class BubbleStackTest(unittest.TestCase):
     def test_missing_binding_exposes_settings_but_open_failure_offers_retry(self):
         window = Mock()
         controller = SimpleNamespace(_closed=False, _opening_work_session=False, _click_through=False,
-                                     window=window, _client=Mock())
+                                     window=window, _client=Mock(), _dialogue=DesktopPetDialogue())
         def run_task(work, finish):
             try:
                 work()
@@ -222,6 +224,7 @@ class BubbleStackTest(unittest.TestCase):
         window.show()
         try:
             window.show_bubble("打开消息连接器", open_work_settings=True)
+            self.assertEqual(window._bubble._text.toPlainText(), "打开消息连接器")
             QTest.mouseClick(window._bubble, Qt.MouseButton.LeftButton)
             self.assertEqual(opened, [True])
             window.show_speech_bubble("语音回复", playing=True, key="speech")

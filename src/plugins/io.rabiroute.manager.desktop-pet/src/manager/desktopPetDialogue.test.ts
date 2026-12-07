@@ -77,6 +77,18 @@ test("HTTP dialogue and transcript routes preserve persona identity, method and 
   const base = `http://127.0.0.1:${address.port}/api/desktop-pet/roles`;
   const one = await (await fetch(`${base}/one/dialogue`)).json();
   assert.equal(one.data.dialogue.openers.work, "一起努力。");
+  const save = (revision: string) => fetch(`${base}/one/dialogue`, {
+    method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      revision, dialogue: { ...one.data.dialogue, work: { working: [" 翻翻工具箱。 ", "我试一下。", "我试一下。"] }, idle: ["读到哪一页了？"] }
+    })
+  });
+  const write = await save(one.data.revision);
+  assert.equal(write.status, 200);
+  const saved = (await write.json()).data;
+  assert.notEqual(saved.revision, one.data.revision);
+  assert.deepEqual(saved.dialogue.work.working, ["翻翻工具箱。", "我试一下。"]);
+  assert.deepEqual((await (await fetch(`${base}/one/dialogue`)).json()).data, saved);
+  assert.equal((await save(one.data.revision)).status, 409);
   assert.deepEqual((await (await fetch(`${base}/two/dialogue`)).json()).data.dialogue.openers, {});
   assert.equal((await fetch(`${base}/one/dialogue`, { method: "POST" })).status, 405);
   assert.equal((await fetch(`${base}/bad%20id/dialogue`)).status, 400);

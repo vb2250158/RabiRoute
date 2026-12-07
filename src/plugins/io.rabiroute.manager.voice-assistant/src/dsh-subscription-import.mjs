@@ -38,6 +38,7 @@ function providerAccounts(provider, document, catalog) {
         !Number.isFinite(session.expiresAt)) continue;
     const identity = provider === 'codex' ? session.accountId : session.subject || session.account || key;
     if (typeof identity !== 'string' || !identity) continue;
+    const username = provider === 'codex' ? session.emailAddress : session.account;
     const snapshot = catalog?.accounts?.[provider]?.[key] ?? (key === defaultKey ? catalog?.[provider] : undefined);
     const models = Array.isArray(snapshot?.models) ? snapshot.models.flatMap(model => {
       if (!record(model) || typeof model.id !== 'string' || !model.id) return [];
@@ -45,6 +46,7 @@ function providerAccounts(provider, document, catalog) {
     }) : [];
     accounts.push({
       id: digest(identity + '\0' + key),
+      ...(typeof username === 'string' && username.trim() ? { username: username.trim() } : {}),
       ...(provider === 'codex' ? { accountId: session.accountId } : {}),
       accessToken: session.accessToken,
       ...(typeof session.refreshToken==='string'&&session.refreshToken?{refreshToken:session.refreshToken}:{}),
@@ -120,7 +122,11 @@ export function createDshSubscriptionAccountSource({
     }
     for (const sourceAccount of discovered) {
       const owned=accounts.get(sourceAccount.id);
-      const current=owned && owned.expiresAt>=sourceAccount.expiresAt ? {...sourceAccount,...owned,models:sourceAccount.models.length?sourceAccount.models:owned.models} : sourceAccount;
+      const current=owned && owned.expiresAt>=sourceAccount.expiresAt ? {
+        ...sourceAccount, ...owned,
+        username: sourceAccount.username ?? owned.username,
+        models: sourceAccount.models.length ? sourceAccount.models : owned.models,
+      } : sourceAccount;
       accounts.set(current.id,proxyUrl?{...current,proxyUrl}:current);
     }
     // Persistence is required before refreshing a grant that its provider may rotate.

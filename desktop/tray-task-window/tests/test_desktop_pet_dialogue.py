@@ -81,6 +81,33 @@ class PetDialogueTest(unittest.TestCase):
         self.assertEqual(other._dialogue.line("openers", "work"), "一起看星星。")
         self.assertEqual(cat._dialogue.line("openers", "watch"), "一起看，喵。")
 
+    def test_idle_lines_avoid_visible_bubbles_and_immediate_repeats(self):
+        controller = self.controller("cat-persona")
+        controller._dialogue = DesktopPetDialogue(idle=("翻一页。", "耳朵有点痒。"))
+        with patch.object(DesktopPetController, "visible", new_callable=PropertyMock, return_value=True), \
+                patch.object(controller.window, "has_active_bubbles", return_value=True) as has_bubbles, \
+                patch.object(controller.window, "show_bubble") as show:
+            controller._show_idle_line()
+            show.assert_not_called()
+            has_bubbles.return_value = False
+            controller._show_idle_line()
+            controller._show_idle_line()
+            self.assertCountEqual([call.args[0] for call in show.call_args_list], controller._dialogue.idle)
+            controller._work_phase = "working"
+            controller._show_idle_line()
+            self.assertEqual(show.call_count, 2)
+
+    def test_work_phrase_stays_stable_and_yields_to_the_current_step(self):
+        controller = self.controller("cat-persona")
+        dialogue = DesktopPetDialogue(work={"working": ("翻翻工具箱。", "我试一下。")})
+        event = dict(sessionKey="session", turnKey="turn", openKey="original", phase="working", taskStep="检查设置")
+        controller._work.accept(event, 1)
+        first = controller._work.bubble(1, "phase", 5, dialogue)
+        self.assertIn(first[0], dialogue.work["working"])
+        controller._work.accept(event, 2)
+        self.assertEqual(controller._work.bubble(2, "phase", 5, dialogue), first)
+        self.assertEqual(controller._work.bubble(2, "step", 5, dialogue), ("检查设置", "original", False, 0))
+
     def test_wrong_persona_payload_rejected_and_bad_fields_use_neutral_fallback(self):
         with self.assertRaises(ValueError):
             parse_desktop_pet_dialogue({"data": {"personaId": "cat-persona"}}, "other-persona")

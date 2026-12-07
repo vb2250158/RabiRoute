@@ -69,10 +69,19 @@ export type VideoOperationsContext = {
     readMediaEditor(project: string, canvas: string, access: VideoRequestAccess): Promise<unknown>; saveMediaEditor(project: string, canvas: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
   };
   events: { compute(access: VideoRequestAccess): ApiOperationStream; job(service: VideoNativeService, job: VideoNativeJob, access: VideoRequestAccess): ApiOperationStream };
-  runs: {readTextPreviews(project:string,canvas:string):{texts:Record<string,string>};listCli(refresh?:boolean, sharing?: VideoRequestAccess["modelSharing"]):Promise<unknown>;generateCliText(body: unknown, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>};
+  runs: {readTextPreviews(project:string,canvas:string):{texts:Record<string,string>};listCli(refresh?:boolean, sharing?: VideoRequestAccess["modelSharing"], signal?: AbortSignal):Promise<unknown>;generateCliText(body: unknown, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>
+    canvasActivity(project:string,canvas:string,access:VideoRequestAccess):Promise<unknown>;
+    readArtifactText(id:string,artifactId:string,access: VideoRequestAccess):Promise<unknown>;
+    saveArtifactText(id:string,artifactId:string,body:unknown,access: VideoRequestAccess):Promise<unknown>;
+    nodeTextVersions(project:string,canvas:string,query:Record<string,string>,access:VideoRequestAccess,signal?:AbortSignal):Promise<unknown>;
+    existingAudioContent(id:string,nodeId:string,key:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>;
+    cliRunResults(id:string,access:VideoRequestAccess,signal?:AbortSignal):Promise<unknown>;
+    cliResultContent(id:string,nodeId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>;
+    nodeResultContent(id:string,nodeId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>;
+  };
 };
 type ReadTiming = (stage: string, durationMs: number) => void;
-type Options = { body?: ApiOperationContract["request"]["body"]; status?: number; deadlineMs?: number; model?: boolean; compute?: boolean; noStore?: boolean; media?: boolean; assetMetadata?: boolean; rawRemainder?: string; listTiming?: boolean };
+type Options = { body?: ApiOperationContract["request"]["body"]; query?: ApiSchema; status?: number; deadlineMs?: number; model?: boolean; compute?: boolean; noStore?: boolean; media?: boolean; assetMetadata?: boolean; rawRemainder?: string; listTiming?: boolean };
 const root = "/api/video", empty = { type: "object", additionalProperties: false }, ignored = { type: "object", additionalProperties: true };
 const json = (maxBytes: number, schema: ApiSchema) => ({ kind: "json" as const, maxBytes, schema, emptyValue: {}, allowAnyContentType: true });
 const nativeResult = { description: "Original native VideoService/Models/Projects result; provider/model/job fields remain owned and validated by the native services." };
@@ -118,12 +127,20 @@ const videoPurposes: Record<string, string> = {
   "workbench.trigger-read": "查询原工作台触发回执",
   "workbench.runs-list": "查询画布生成任务",
   "workbench.run-read": "读取画布任务状态",
+  "workbench.canvas-activity": "读取画布节点状态与产物",
   "workbench.text-previews": "读取画布生成中的文字预览",
   "workbench.run-refresh": "刷新画布任务状态",
   "workbench.run-logs": "查询画布任务日志",
+  "workbench.cli-results": "查询本次运行的命令及 CLI 执行结果摘要",
+  "workbench.cli-result-file": "读取命令执行结果的本地文本文件",
+  "workbench.node-result-file": "读取运行归档的节点本地文本文件",
   "workbench.run-cancel": "取消画布任务",
   "workbench.run-human": "提交画布人工步骤结果",
   "workbench.artifact-content": "读取画布任务产物",
+  "workbench.artifact-text-read": "读取画布产物正文和版本",
+  "workbench.artifact-text-save": "保存画布产物正文",
+  "workbench.text-versions": "读取节点正文历史版本",
+  "workbench.existing-audio": "试听画布声明的现有音频",
   "compute.status": "查询视频计算节点状态",
   "compute.runtime-start": "启动视频计算环境",
   "compute.runtime-stop": "停止视频计算环境",
@@ -186,7 +203,7 @@ export function createVideoOperations(context: VideoOperationsContext) {
         : "Use the original video " + name + " owner.",
     request: { path: options.rawRemainder ? { type: "object", required: [options.rawRemainder], properties: { [options.rawRemainder]: { type: "string" } }, additionalProperties: false } : suffix.includes(":projectId") ? { type:"object", required: ["projectId", ...(suffix.includes(":canvasId") ? ["canvasId"] : []), ...(suffix.includes(":mediaId") ? ["mediaId"] : [])], properties: {projectId:{type:"string",pattern:"^[a-f0-9-]{36}$"}, ...(suffix.includes(":canvasId") ? {canvasId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {}), ...(suffix.includes(":mediaId") ? {mediaId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {})}, additionalProperties:false } : suffix.includes(":modelId") ? idSchema("modelId", "^[a-z0-9-]+$") : suffix.includes(":mediaId") ? idSchema("mediaId") : empty,
       ...(options.rawRemainder ? { pathRemainder: options.rawRemainder } : {}),
-      query: { ...ignored, properties: { computeDeviceId: { type: "string", description: "Original selected peer; first query value is used, maximum 200 characters. Projects and saved outputs remain local." }, ...(name.endsWith("upload") ? { kind: { description: "Native image/video/audio selection; omitted value defaults to image. Original MIME, limits and inspection remain native." } } : {}), ...(options.assetMetadata ? { metadata: { description: "Only the first query value exactly equal to 1 selects JSON metadata; every other value keeps original media." } } : {}) } }, headers: { ...ignored, ...(name === "jobs.submit" || name === "compute.job-submit" ? { properties: { "idempotency-key": { description: "Required original 8–128 ASCII [A-Za-z0-9._:-] key. Native 400 for invalid key, 409 for same key with different normalized intent; workspace and compute scopes stay separate." } } } : {}) },
+      query: options.query ?? { ...ignored, properties: { computeDeviceId: { type: "string", description: "Original selected peer; first query value is used, maximum 200 characters. Projects and saved outputs remain local." }, ...(name.endsWith("upload") ? { kind: { description: "Native image/video/audio selection; omitted value defaults to image. Original MIME, limits and inspection remain native." } } : {}), ...(options.assetMetadata ? { metadata: { description: "Only the first query value exactly equal to 1 selects JSON metadata; every other value keeps original media." } } : {}) } }, headers: { ...ignored, ...(name === "jobs.submit" || name === "compute.job-submit" ? { properties: { "idempotency-key": { description: "Required original 8–128 ASCII [A-Za-z0-9._:-] key. Native 400 for invalid key, 409 for same key with different normalized intent; workspace and compute scopes stay separate." } } } : {}) },
       body: options.body ?? { kind: "none", allowIgnoredBody: true }, ...(options.deadlineMs ? { deadlineMs: options.deadlineMs } : {}) },
     responses: { [String(options.status ?? 200)]: { mediaType: "application/json", schema: contracts.responses[name] ?? { description: "Native exchange metadata; raw media and selected-peer extensions retain their own wire contract." } }, default: { mediaType: "application/json", schema: { type: "object", properties: { message: { type: "string" }, error: { type: "string" }, mutation: { enum: ["not_started", "unknown"] } }, additionalProperties: true } } },
     effects: name === "workbench.cli-text" ? { mode: "model-inference", description: "Runs one text inference with the selected model. Uses a temporary isolated directory and the host process lease." }
@@ -229,12 +246,12 @@ export function createVideoOperations(context: VideoOperationsContext) {
     if (!context.runtime.localSettingsAllowed(input.request)) {
       throw Object.assign(new Error("Workbench CLI discovery forbidden"), { code: "VIDEO_REQUEST_FORBIDDEN" });
     }
-    return runs.listCli(input.url.searchParams.get("refresh") === "1", saved.access.modelSharing);
-  }, { noStore: true });
+    return runs.listCli(input.url.searchParams.get("refresh") === "1", saved.access.modelSharing, input.signal);
+  }, { noStore: true, deadlineMs: 42_000 });
   add("workbench.cli-text", "POST", "/v2/cli/text", (input, saved) => runs.generateCliText(input.body, saved.access, input.signal), {
     noStore: true, deadlineMs: 125_000,
     body: { kind: "json", maxBytes: 64 * 1024, schema: { type: "object", additionalProperties: false, required: ["provider", "model", "input"],
-      properties: { provider: { enum: ["codex", "workbuddy"] }, model: { type: "string", minLength: 1, maxLength: 256 },
+      properties: { provider: { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_.-]{0,63}$" }, model: { type: "string", minLength: 1, maxLength: 256 },
         input: { type: "string", minLength: 1, maxLength: 12_000 } } } },
   });
   add("workbench.projects-create", "POST", "/v2/projects", (input,saved) => projects.createProjectV2(input.body,saved.access), workbenchBody);
@@ -265,11 +282,38 @@ export function createVideoOperations(context: VideoOperationsContext) {
   add("workbench.run-create", "POST", "/v2/projects/:projectId/canvases/:canvasId/runs", (input,saved) => runs.start(input.path.projectId,input.path.canvasId,input.body,saved.access), {...workbenchBody,status:202});
   add("workbench.runs-list", "GET", "/v2/projects/:projectId/canvases/:canvasId/runs", input => runs.list(input.path.projectId,input.path.canvasId,Object.fromEntries(input.url.searchParams)), {noStore:true});
   add("workbench.run-read", "GET", "/v2/runs/:mediaId", input => runs.read(input.path.mediaId), {noStore:true});
+  add("workbench.canvas-activity", "GET", "/v2/projects/:projectId/canvases/:canvasId/activity", (input, saved) =>
+    runs.canvasActivity(input.path.projectId, input.path.canvasId, saved.access), {noStore:true});
   add("workbench.text-previews", "GET", "/v2/projects/:projectId/canvases/:canvasId/text-previews", input => runs.readTextPreviews(input.path.projectId,input.path.canvasId), {noStore:true});
+  add("workbench.text-versions", "GET", "/v2/projects/:projectId/canvases/:canvasId/text-versions", (input, saved) =>
+    runs.nodeTextVersions(input.path.projectId, input.path.canvasId, Object.fromEntries(input.url.searchParams), saved.access, input.signal), {
+      noStore: true, query: { type: "object", additionalProperties: false, required: ["node"], properties: {
+        node: { type: "string", minLength: 1, maxLength: 200 },
+        version: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        cursor: { type: "string", maxLength: 90, pattern: "^(?:\\d{17}-[a-f0-9]{64}\\.json|legacy-(?:start|[a-f0-9-]{36})(?:\\.\\d+)?)$" },
+      } },
+    });
   add("workbench.run-refresh", "POST", "/v2/runs/:mediaId/refresh", (input,saved) => runs.refresh(input.path.mediaId,saved.access), {noStore:true});
   add("workbench.run-logs", "GET", "/v2/runs/:mediaId/logs", input => runs.logs(input.path.mediaId,Number(input.url.searchParams.get("after")||0),Number(input.url.searchParams.get("limit")||100)), {noStore:true});
+  add("workbench.cli-results", "GET", "/v2/runs/:mediaId/cli-results", (input, saved) =>
+    runs.cliRunResults(input.path.mediaId, saved.access, input.signal), { noStore: true });
   add("workbench.run-cancel", "POST", "/v2/runs/:mediaId/cancel", (input,saved) => runs.cancel(input.path.mediaId,saved.access), {noStore:true});
   add("workbench.run-human", "POST", "/v2/runs/:mediaId/complete", (input,saved) => runs.completeHuman(input.path.mediaId,input.body,saved.access), workbenchBody);
+  const artifactTextRoute = "/v2/runs/:mediaId/artifact-text";
+  const artifactTextOptions = { noStore: true, query: idSchema("artifact") };
+  add("workbench.artifact-text-read", "GET", artifactTextRoute, (input,saved) =>
+    runs.readArtifactText(input.path.mediaId, input.url.searchParams.get("artifact") || "", saved.access), artifactTextOptions);
+  add("workbench.artifact-text-save", "PUT", artifactTextRoute, (input,saved) =>
+    runs.saveArtifactText(input.path.mediaId, input.url.searchParams.get("artifact") || "", input.body, saved.access), {
+      ...artifactTextOptions,
+      body: { kind: "json", maxBytes: 4 * 1024 ** 2, schema: {
+        type: "object", required: ["text", "revision"], additionalProperties: false,
+        properties: {
+          text: { type: "string", maxLength: 500000 }, revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
+          version: { type: "string", pattern: "^[a-f0-9]{64}$" },
+        },
+      } },
+    });
   add("compute.status", "GET", "/compute/status", (_, saved) => owner.computeStatus(saved.modelAllowed), { compute: true });
   add("compute.runtime-start", "POST", "/compute/runtime/start", async (_, saved) => { await owner.startLocal(saved.access); return owner.computeStatus(saved.modelAllowed); }, { compute: true });
   add("compute.runtime-stop", "POST", "/compute/runtime/stop", async (_, saved) => { await service.stop(saved.access); return owner.computeStatus(saved.modelAllowed); }, { compute: true });
@@ -348,6 +392,13 @@ export function createVideoOperations(context: VideoOperationsContext) {
   }, { model: true });
   modelProxy("models.runtime-install", "/models/runtime", saved => owner.installRuntime(saved.access));
   proxy("workbench.artifact-content","GET","/v2/runs/:mediaId/artifacts",(input,saved)=>runs.artifactContent(input.path.mediaId,input.url.searchParams.get("artifact")||"",input.request,saved.access,input.signal),{media:true});
+  proxy("workbench.cli-result-file","GET","/v2/runs/:mediaId/cli-result-file",(input,saved)=>
+    runs.cliResultContent(input.path.mediaId,input.url.searchParams.get("node")||"",input.request,saved.access,input.signal),{media:true});
+  proxy("workbench.node-result-file","GET","/v2/runs/:mediaId/node-result-file",(input,saved)=>
+    runs.nodeResultContent(input.path.mediaId,input.url.searchParams.get("node")||"",input.request,saved.access,input.signal),{media:true});
+  proxy("workbench.existing-audio", "GET", "/v2/runs/:mediaId/existing-audio", (input, saved) =>
+    runs.existingAudioContent(input.path.mediaId, input.url.searchParams.get("node") || "",
+      input.url.searchParams.get("output") || "", input.request, saved.access, input.signal), { media: true });
   modelProxy("model.download", "/models/:modelId/download", (saved, input) => service.exclusive(() => models.download(input.path.modelId, saved.access), saved.access));
   proxy("models.remote-exchange", "*", "/models:suffix", async (input, saved) => {
     if (!saved.deviceId) { input.request.resume(); return owner.unmatchedModel(); }

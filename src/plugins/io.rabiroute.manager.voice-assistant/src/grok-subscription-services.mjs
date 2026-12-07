@@ -20,6 +20,7 @@ export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, re
     });
     return [...new Set(ids)].map(model=>({id:modelId(account,model),
       name:'Grok · '+(labels.get(model) || model)+' · 订阅账号 '+(index+1),model,
+      modelLabel: labels.get(model) || model, accountUsername: account.username,
       kind:'llm',provider:'grok-subscription',configured:true,credentialMode:'subscription',endpoint:'grok://subscription-api'}));
   }
   async function refresh() {

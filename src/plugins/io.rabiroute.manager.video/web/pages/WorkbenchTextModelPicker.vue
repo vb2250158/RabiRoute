@@ -5,7 +5,7 @@ import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCa
 import { cachedWorkbenchChatModels, readWorkbenchChatModels, type WorkbenchAgentEntry, type WorkbenchAgentSelection } from "./workbenchAgentCatalog";
 
 type Selection = Exclude<WorkbenchAgentSelection, { kind: "session" }>;
-type Model = { id: string; label: string; detail?: string; selection: Selection };
+type Model = { id: string; label: string; modelId?: string; accountUsername?: string; selection: Selection };
 type Provider = { id: string; label: string; detail: string; models: Model[] };
 
 const props = defineProps<{ modelValue?: WorkbenchAgentSelection }>();
@@ -50,17 +50,18 @@ const providers = computed<Provider[]>(() => {
       groups.set(id, provider);
     }
     provider.models.push({
-      id: row.key, label: row.detail || row.label, detail: row.detail && row.detail !== row.label ? row.label : undefined,
+      id: row.key, label: row.label, modelId: row.detail, accountUsername: row.accountUsername,
       selection: { kind: "model-service", id: row.provider },
     });
   }
   for (const row of cli.value) {
-    if (!row.ready || !["codex", "workbuddy"].includes(row.id)) continue;
+    if (!row.ready) continue;
+    const models = row.workbenchTextModel === 1 ? row.models : [{ id: "", label: "默认模型" }, ...row.models];
     const id = `cli:${row.id}`;
     groups.set(id, {
       id, label: row.label, detail: "本机 CLI",
-      models: [{ id: "", label: "默认模型" }, ...row.models].map(model => ({
-        id: `${id}:${model.id}`, label: model.label, detail: model.id && model.id !== model.label ? model.id : undefined,
+      models: models.map(model => ({
+        id: `${id}:${model.id}`, label: model.label, modelId: model.id,
         selection: { kind: "cli", provider: row.id, ...(model.id ? { model: model.id } : {}) },
       })),
     });
@@ -74,20 +75,21 @@ const selectedId = computed(() => {
   return selection?.kind === "model-service" ? `model-service:${selection.id}` : "";
 });
 const selectedProvider = computed(() => providers.value.find(provider => provider.models.some(model => model.id === selectedId.value)));
+const selectedModel = computed(() => selectedProvider.value?.models.find(row => row.id === selectedId.value));
 const triggerLabel = computed(() => {
-  const provider = selectedProvider.value;
-  const model = provider?.models.find(row => row.id === selectedId.value);
-  if (provider && model) return `${provider.label} → ${model.label}`;
+  if (selectedModel.value) return selectedModel.value.label;
   const selection = props.modelValue;
-  if (selection?.kind === "cli") return `${selection.provider} → ${selection.model || "默认模型"}`;
+  if (selection?.kind === "cli") return selection.model ? "已选 CLI 模型" : "默认模型";
   return selection?.kind === "model-service" ? "已选 API 模型" : "选择文本模型";
 });
+const triggerTitle = computed(() => [triggerLabel.value, selectedModel.value?.accountUsername].filter(Boolean).join("\n"));
 const filtered = computed(() => {
   const term = search.value.trim().toLowerCase();
   if (!term) return providers.value;
   return providers.value.flatMap(provider => {
     if (`${provider.label} ${provider.detail}`.toLowerCase().includes(term)) return [provider];
-    const models = provider.models.filter(model => `${model.label} ${model.detail ?? ""}`.toLowerCase().includes(term));
+    const models = provider.models.filter(model =>
+      [model.label, model.modelId, model.accountUsername].some(value => value?.toLowerCase().includes(term)));
     return models.length ? [{ ...provider, models }] : [];
   });
 });
@@ -113,8 +115,12 @@ function choose(model: Model) {
 <template>
   <v-menu :model-value="open" :close-on-content-click="false" location="bottom start" @update:model-value="toggle">
     <template #activator="{ props: menu }">
-      <button v-bind="menu" type="button" class="settings-trigger text-model-trigger" aria-label="文本生成模型" :title="triggerLabel">
-        <span>{{ triggerLabel }}</span><v-icon icon="mdi-chevron-down" size="14" />
+      <button v-bind="menu" type="button" class="settings-trigger text-model-trigger" :aria-label="`文本生成模型，${triggerTitle}`" :title="triggerTitle">
+        <span class="text-model-selection">
+          <span>{{ triggerLabel }}</span>
+          <small v-if="selectedModel?.accountUsername">{{ selectedModel.accountUsername }}</small>
+        </span>
+        <v-icon icon="mdi-chevron-down" size="14" />
       </button>
     </template>
     <v-card class="text-model-menu">
@@ -129,8 +135,8 @@ function choose(model: Model) {
         </v-list>
         <v-list density="compact" aria-label="模型" class="text-model-list">
           <v-list-subheader>模型</v-list-subheader>
-          <v-list-item v-for="model in activeProvider?.models ?? []" :key="model.id" :title="model.label" :subtitle="model.detail"
-            :active="model.id === selectedId" color="primary" @click="choose(model)" />
+          <v-list-item v-for="model in activeProvider?.models ?? []" :key="model.id" :title="model.label" :subtitle="model.accountUsername"
+            :active="model.id === selectedId" class="text-model-option" color="primary" @click="choose(model)" />
         </v-list>
       </div>
       <p v-else-if="!loading && !errors.length" class="text-model-message" role="status">{{ search.trim() ? "没有匹配的模型。" : "没有可用的文本模型。" }}</p>
@@ -143,7 +149,9 @@ function choose(model: Model) {
 
 <style scoped>
 .text-model-trigger { min-width: 0; max-width: 100%; }
-.text-model-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-model-selection { display: grid; min-width: 0; text-align: start; }
+.text-model-selection > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-model-option :deep(.v-list-item-subtitle) { display: block; white-space: normal; overflow-wrap: anywhere; }
 .text-model-menu { width: min(530px, calc(100vw - 24px)); padding: 8px; }
 .text-model-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; }
 .text-model-list { min-width: 0; max-height: min(320px, 42vh); overflow-y: auto; }

@@ -78,6 +78,7 @@ function fixtureChildCommand(worker, kind, payload) {
 async function startBuiltManager(t, readOnly = true, bridgeFixture, peerFixture, contractFixture, nativeFixture) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "api-contract-built-manager-"));
   const stateRoot = path.join(root, "state"); await fs.mkdir(stateRoot);
+  await contractFixture?.configure?.({ root, stateRoot });
   const generation = randomUUID();
   const controlToken = randomUUID();
   // Select the exercised API/native owners from the real published graph. Core
@@ -265,6 +266,64 @@ async function startBuiltManager(t, readOnly = true, bridgeFixture, peerFixture,
   }
   return { root, stateRoot, generation, ready, get, worker, output: () => output };
 }
+
+test("compiled RabiLink proactive sends carry the paired PC identity", { timeout: 90_000 }, async t => {
+  const deviceId = "fixture-sending-pc";
+  const deviceGuid = randomUUID();
+  const deliveryId = randomUUID();
+  const routeId = "FixturePhone";
+  const accepted = [];
+  const relay = http.createServer(async (request, response) => {
+    if (request.method !== "POST" || request.url !== "/worker/messages") {
+      response.writeHead(404).end();
+      return;
+    }
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    const identityMatches = request.headers["x-rabilink-token"] === "fixture-paired-pc-token"
+      && body.deviceId === deviceId && body.deviceGuid === deviceGuid;
+    if (identityMatches) accepted.push(body);
+    response.writeHead(identityMatches ? 200 : 403, { "content-type": "application/json" });
+    response.end(JSON.stringify(identityMatches ? { ok: true, messages: [{ id: "fixture-outbox" }] }
+      : { ok: false, message: "PC_CREDENTIAL_IDENTITY_REQUIRED" }));
+  });
+  relay.listen(0, "127.0.0.1");
+  await once(relay, "listening");
+  t.after(() => new Promise(resolve => relay.close(resolve)));
+
+  const instance = await startBuiltManager(t, false, undefined, undefined, {
+    capabilities: ["manager.gateway-runtime@1", "endpoint.rabilink@1", "endpoint.rabilink.egress@1"],
+    async configure({ root, stateRoot }) {
+      await fs.mkdir(path.join(stateRoot, "data"));
+      await fs.writeFile(path.join(stateRoot, "data", "Config.json"), JSON.stringify({
+        rabiGuid: deviceGuid, rabiName: "Fixture PC", rabiLinkRelay: {
+          enabled: true, url: `http://127.0.0.1:${relay.address().port}`, token: "fixture-paired-pc-token", deviceId
+        }
+      }));
+      const { ManagerConfigRepository } = await import(pathToFileURL(path.join(packageRoot, "dist/manager/configRepository.js")).href);
+      const repository = new ManagerConfigRepository({ rootDir: stateRoot, managerPort: 0,
+        routeRoot: path.join(root, "routes"), rolesRoot: path.join(root, "roles") });
+      repository.writeConfig({ gateways: [{ id: routeId, configName: routeId, enabled: true, gatewayPort: 0,
+        messageAdapters: ["rabilink"], notificationRules: [], automationRules: [], agentAdapters: [] }] });
+    }
+  });
+  await pollFixture(async () => (await instance.get("/gateways")).json(),
+    response => response.data?.manager?.some(route => route.id === routeId), "the send Route");
+  const response = await fetch(instance.ready.baseUrl + "/api/agent/send", {
+    method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(30_000),
+    body: JSON.stringify({ deliveryId, sender: { agentType: "codex", sessionId: randomUUID() }, routeId, channel: "rabilink",
+      params: { proactive: true, targetDeviceIds: ["fixture-phone"], presentation: ["text", "notification"] },
+      payload: { type: "text", text: "A new message for the phone." } })
+  });
+  const result = await response.json();
+  assert.equal(response.status, 202, JSON.stringify(result));
+  assert.equal(result.ok, true);
+  assert.equal(accepted.length, 1);
+  assert.equal(accepted[0].deliveryId, deliveryId);
+  assert.equal(accepted[0].proactive, true);
+  assert.deepEqual(accepted[0].targetDeviceIds, ["fixture-phone"]);
+});
 
 test("built Manager starts 96 sessions on one persona and reports inaccessible role storage", { timeout: 90_000 }, async t => {
   const { root, ready } = await startBuiltManager(t, false);

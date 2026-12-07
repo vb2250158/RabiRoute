@@ -33,3 +33,23 @@ test('a reopened catalogue reads a persisted display snapshot and refreshes it w
   assert.equal((await readOnly())[0].id, 'model-2');
   assert.equal(JSON.parse(await readFile(file, 'utf8')).rows[0].id, initial.id);
 });
+
+test('Workbench reads account usernames without exposing them through the default catalogue or disk snapshot', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'rabi-model-catalog-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'models.json');
+  const row = { id: 'codex-model-1', kind: 'llm', configured: true, name: 'Codex · Example · 订阅账号 1',
+    model: 'example', modelLabel: 'Example', provider: 'codex-subscription', endpoint: 'codex://subscription-api',
+    accountUsername: 'full.username@example.test' };
+  const options = { file, canWrite: () => true, discover: async () => [row] };
+  const initial = createSubscriptionModelCatalogCache(options);
+  assert.equal((await initial())[0].accountUsername, undefined);
+  assert.doesNotMatch(await readFile(file, 'utf8'), /full\.username/);
+
+  const reopened = createSubscriptionModelCatalogCache(options);
+  assert.equal((await reopened())[0].accountUsername, undefined);
+  const [display] = await reopened({ includeAccountNames: true });
+  assert.equal(display.modelLabel, 'Example');
+  assert.equal(display.accountUsername, row.accountUsername);
+  assert.equal((await reopened())[0].accountUsername, undefined);
+});

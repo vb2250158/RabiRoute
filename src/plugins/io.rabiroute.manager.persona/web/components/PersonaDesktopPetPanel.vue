@@ -8,6 +8,7 @@ import { usePersonaService } from "../persona/personaServiceClient";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
 import { desktopPetActions, desktopPetActiveCompanionMode, desktopPetCompanionPlayback, desktopPetDailyPlayback, desktopPetModeName, desktopPetWorkRows } from "../../../../../ribiwebgui/src/desktopPetActions";
 import DesktopPetAnimationPreview from "./DesktopPetAnimationPreview.vue";
+import DesktopPetDialogueEditor from "./DesktopPetDialogueEditor.vue";
 
 const props = defineProps<{ personaId: string; companionSession?: CompanionSession | null }>();
 const avatarTabs = [
@@ -17,6 +18,7 @@ const avatarTabs = [
   { id: "display", label: "本机显示" }
 ] as const;
 const avatarTab = ref<typeof avatarTabs[number]["id"]>("rules");
+const bubbleTabVisited = ref(false);
 const tabId = (tab: string) => `desktop-pet-${props.personaId}-${tab}`;
 const bubbleSources = [
   { key: "companionBubblesEnabled", label: "陪伴提示", description: "陪伴开场、互动短评和结果，例如「陪伴操作未完成，请稍后重试」。" },
@@ -39,6 +41,7 @@ watch([() => props.personaId, avatarTab], async ([personaId, tab], _previous, on
   let current = true;
   onCleanup(() => { current = false; });
   if (tab !== "bubbles") return;
+  bubbleTabVisited.value = true;
   speechDefault.value = null;
   speechDefaultError.value = "";
   try {
@@ -374,7 +377,7 @@ onBeforeUnmount(() => {
               :aria-pressed="scene === `mode:${id}`" @click="selectedScene = `mode:${id}`">
               {{ desktopPetModeName(id) }}
             </button>
-            <button type="button" :aria-pressed="scene === 'agent'" @click="selectedScene = 'agent'">Agent 任务联动</button>
+            <button type="button" :aria-pressed="scene === 'agent'" @click="selectedScene = 'agent'">任务联动</button>
             <button type="button" :aria-pressed="scene === 'movement'" @click="selectedScene = 'movement'">移动与传送</button>
           </div>
           <p v-if="!actions.length" class="section-note">此动作包暂无动作。</p>
@@ -565,7 +568,7 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </v-card>
-    <v-card v-if="avatarTab === 'bubbles'" :id="`${tabId('bubbles')}-panel`" role="tabpanel" :aria-labelledby="tabId('bubbles')"
+    <v-card v-if="bubbleTabVisited" v-show="avatarTab === 'bubbles'" :id="`${tabId('bubbles')}-panel`" role="tabpanel" :aria-labelledby="tabId('bubbles')"
       class="app-card glass-card section-card">
       <div class="section-title-row">
         <div>
@@ -617,6 +620,7 @@ onBeforeUnmount(() => {
               hint="适用于本机已绑定的 Codex 和 DSH 会话。开启鼠标点透时无法点击。" persistent-hint color="secondary" density="compact" />
           </fieldset>
         </section>
+        <DesktopPetDialogueEditor :key="personaId" :persona-id="personaId" class="pet-playback-rule" />
         <section class="pet-playback-rule">
           <h4>气泡样式</h4>
           <div class="desktop-pet-slider-grid mt-3">

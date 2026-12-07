@@ -195,8 +195,8 @@ export function buildRabiLinkConversationReviewPrompt(input: {
   const localEvidenceLines = evidenceToolPath
     ? [
       "\n### 本机现场取证\n",
-      "仅在当前角色提供取证工具、且已有明确授权覆盖本轮采集时运行一次；工具存在不代表获得授权。静默不能证明用户不在场。",
-      `\`${evidenceToolPath} -CaptureScreen -CaptureCamera -IncludeWindowTitle -OutputPath <本机临时 manifest>\`。只使用本机临时目录，不把 manifest 或原始材料写回角色目录。`,
+      "先用事件和已授权的低敏摘要判断。仅当补查会改变本轮行动、已有授权覆盖所需来源时，运行一次对应探针。",
+      `\`${evidenceToolPath}\` 只启用本轮需要的采集选项。使用本机临时目录，原始材料只供本轮查看。`,
       "查看成功采样的一帧，记录来源、时间、事实与未知；前台窗口或探针活动不能证明用户正在操作，摄像头画面不用于身份、健康或情绪诊断。",
       "本机语音只读取已运行的 RabiRoute speech/RabiLink 摘要；不启动第二个常驻录音器。探针失败时回退到低敏元数据并保留未知，不因单个传感器失败结束本轮。",
       "查看后删除 manifest、屏幕图、摄像头图和证据临时目录，并核对已不存在；原始图像、音频和完整转写不得写入日记、记忆或任何外发消息。"
@@ -204,13 +204,14 @@ export function buildRabiLinkConversationReviewPrompt(input: {
     : [];
   const proactiveSendBody = JSON.stringify({
     deliveryId: "<为本次发送生成稳定 ID；重试时保持不变>",
+    sender: { agentType: "codex", sessionId: "<当前 Codex 会话的完整 ID>" },
     routeId: input.routeProfileId,
     channel: "rabilink",
     params: {
       proactive: true,
       source: "RabiLink active intelligence",
-      targetDeviceKinds: ["glasses"],
-      presentation: ["tts"]
+      targetDeviceIds: ["<当前 Route 已核对并获授权的手机设备 ID>"],
+      presentation: ["text", "notification"]
     },
     payload: {
       type: "text",
@@ -223,7 +224,7 @@ export function buildRabiLinkConversationReviewPrompt(input: {
       ? "用户刚刚在眼镜连接会话模式单击触摸板，要求你现在查看会话账本。若当前 turn 正在执行，这是一条引导：不要丢弃当前任务，在本轮下一个安全点完成审阅。"
       : input.reflection
         ? "固定 Codex 线程当前空闲。这是一次主动智能连续反思：即使没有新语音，也要结合账本、计划、承诺和本地工作状态，重新判断用户正在做什么、接下来可能需要什么。"
-        : "RabiRoute 检测到固定 Codex 线程空闲，并发现尚未审阅的眼镜观察记录。",
+        : "RabiRoute 检测到固定 Codex 线程空闲，并发现尚未审阅的设备观察记录。",
     "这不是一条可直接回答的转写正文。不要只根据本提示猜测用户说了什么。",
     "",
     `\n- 统一会话账本：${input.ledgerPath}`,
@@ -247,14 +248,14 @@ export function buildRabiLinkConversationReviewPrompt(input: {
       : "2. 阅读全部本次新增用户记录，并回看当前账本中足够的先前用户与 Agent 消息；需要跨会话恢复语境时，先读历史索引，再按文件名读取日期归档。归档只分割原始数据，没有摘要。",
     "3. 区分明确对你说的话、环境交谈、媒体声音、半句话和 ASR 噪声。不要把持续录音中的每句话都当成命令。",
     "4. 结合记录判断当前意图、阻碍和下一步；区分事实、推断与未知。",
-    "5. 只有在能带来明确帮助时才主动打断：直接问题、时间敏感提醒、风险、重要遗漏、可立即推进的下一步，或用户明确要求你介入。普通闲聊、重复、背景音和低置信片段保持安静。",
+    "5. 根据当前情景、用户偏好和人格判断是否开口。合适时可以先发一条有具体由来的日常分享、共同话题或关心，也可以回复请求、提醒重要变化或推进已承担的事。背景音、重复记录和低置信片段用于理解情景，需有新的可靠线索才能据此开场。",
     "6. 任何外发、删除、购买、设备控制或配置高风险动作仍需遵守 RabiRoute 安全门；不要因为旁听到一句话就擅自执行。",
     ...localEvidenceLines,
-    `\n### 回传参数\n\nPOST ${sendApiUrl}\n\n\`\`\`json\n${proactiveSendBody}\n\`\`\`\n\n多个 Route 按记录的 routeProfileId 分别投递。`,
-    "只有接口返回 ok=true 且 status=sent 才视为已投递；成功下行会自动写回同一账本。不要复述内部路径、entryId、JSON 字段或审阅过程，也不要重复已经投递过的内容。",
+    `\n### 回传参数\n\nPOST ${sendApiUrl}\n\n下例为手机文字。先核对当前会话、发送能力和获授权目标。眼镜被明确选作当前接收端且适合听时，使用相应眼镜目标和语音呈现。多个 Route 按记录的 routeProfileId 分别投递。\n\n\`\`\`json\n${proactiveSendBody}\n\`\`\``,
+    "RabiLink 的 ok=true 且 status=sent 表示中转接受。按原 deliveryId 核对目标设备的接收回执；结果不明时保留原请求和目标。用户只看自然的消息正文，内部判断和诊断留在工作会话。",
     input.manual
-      ? "这是用户手动要求审阅：即使暂时没有要执行的动作，也应给眼镜一句很短的自然确认，说明你已经看过并给出最有用的一点结论。"
-      : "如果没有值得打断用户的内容，不调用下行接口；可以完成有用的静默准备，并在 Codex 线程内简短记录判断。"
+      ? "这是用户手动要求审阅：在原会话与接收端简短确认，给出眼下最有用的一点。"
+      : "有合适的话要说时，通过已授权的目标消息端实际发出。场景或话题还不合适时，可以静默准备，在 Codex 线程内简短记录判断。"
   ].filter(Boolean).join("\n");
 }
 

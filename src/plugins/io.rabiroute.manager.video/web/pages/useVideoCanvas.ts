@@ -24,8 +24,8 @@ function selectionWith(existing: string[], ids: string[], mode: SelectionMode): 
 }
 
 /** Minimums follow the prototype: a card never shrinks below 140x80. */
-function resizedCard(width: number, height: number): CardSize {
-  return { width: Math.round(Math.max(140, Math.min(1600, width))), height: Math.round(Math.max(80, Math.min(1200, height))) };
+function resizedCard(width: number, height: number, minimumHeight: number): CardSize {
+  return { width: Math.round(Math.max(140, Math.min(1600, width))), height: Math.round(Math.max(minimumHeight, Math.min(1200, height))) };
 }
 type SelectionCard = { id: string; left: number; top: number; right: number; bottom: number };
 
@@ -58,7 +58,7 @@ type Gesture = {
   size?: CardSize;
   selection?: { viewport: DOMRect; cards: SelectionCard[] };
 };
-export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214) {
+export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214, minimumHeight: (id: string) => number = () => 80) {
   const viewport = ref<HTMLElement>();
   const scale = ref(1);
   const viewportSize = ref({ x: 1200, y: 900 });
@@ -101,7 +101,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
   function cardSize(id: string): CardSize {
     const layout = positions.value[id];
     return resizedCard(Number.isFinite(layout?.width) ? layout!.width! : 206,
-      Number.isFinite(layout?.height) ? layout!.height! : defaultHeight(id));
+      Number.isFinite(layout?.height) ? layout!.height! : defaultHeight(id), minimumHeight(id));
   }
   function cardBounds(id: string, point: Point) {
     return { id, x: point.x + CARD_LEFT, y: point.y + CARD_HEADER, ...cardSize(id) };
@@ -221,7 +221,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     add(id);
     const before = { [id]: { ...positions.value[id]! } };
     const { width, height } = cardSize(id), step = event.shiftKey ? 50 : 10;
-    positions.value[id] = { ...positions.value[id]!, ...resizedCard(width + horizontal * step, height + vertical * step) };
+    positions.value[id] = { ...positions.value[id]!, ...resizedCard(width + horizontal * step, height + vertical * step, minimumHeight(id)) };
     return recordLayout(before);
   }
   function backgroundDown(event: PointerEvent) {
@@ -269,7 +269,7 @@ export function useVideoCanvas(defaultHeight: (id: string) => number = () => 214
     } else if (current.kind === "resize") {
       const { width, height } = current.size!;
       positions.value[current.id!] = dx || dy
-        ? { ...current.origin, ...resizedCard(width + dx / scale.value, height + dy / scale.value) }
+        ? { ...current.origin, ...resizedCard(width + dx / scale.value, height + dy / scale.value, minimumHeight(current.id!)) }
         : current.origin;
     } else {
       offset.value = { x: current.origin.x + dx, y: current.origin.y + dy };

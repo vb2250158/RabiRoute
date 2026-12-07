@@ -5669,6 +5669,7 @@ async function performConversationAgentSend(
     };
   }
 
+  const relayDeviceGuid = rabiGlobalConfig.read().rabiGuid;
   const replyOptions = {
     endpointEgress: (capability: string) => resolvePublishedPluginService(capability) as import("@rabiroute/plugin-sdk").MessageEndpointEgressProvider | undefined,
     rootDir,
@@ -5700,7 +5701,7 @@ async function performConversationAgentSend(
       const relay = rabiLinkRelayConfigFor(runtime.definition);
       return {
         ...runtime.definition,
-        rabiLinkRelay: relay,
+        rabiLinkRelay: { ...relay, deviceGuid: relayDeviceGuid },
         napcatInstances: (runtime.definition.napcatInstances ?? sharedNormalizeNapCatInstances(runtime.definition)).map(instance => ({
           ...instance,
           accessToken: instance.accessToken ?? ""

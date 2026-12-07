@@ -1,8 +1,9 @@
 // Persist only the references needed by this selection. Resolve selected producers
 // from their actual attempts when the dependent node becomes runnable.
+import { TEXT_LIMIT_CHARS } from "./workbenchGraph.mjs";
 export async function prepareScopedInputs(owner, run, canvas, access) {
   const selected = new Set(run.selected);
-  const nodes = new Map(canvas.graph.nodes.map(node => [node.id, node]));
+  const nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
   const byCard = new Map(canvas.graph.nodes.map(node => [node.config.legacyCardId || node.id, node]));
   const links = new Map();
   for (const link of canvas.mediaLinks ?? []) {
@@ -40,8 +41,10 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
         source.current = true;
       } else if (kind === 'text') {
         if (item) for (const upstream of links.get(cardId) ?? []) visit(upstream, true);
-        source.text = item?.text ?? node.config.text ?? node.textPreview?.text;
-        if (node.kind === 'agent') externalIds.add(node.id);
+        const manual = node.textPreview?.manual === true;
+        source.text = manual ? node.config.text ?? node.textPreview.text : item?.text ?? node.config.text ?? node.textPreview?.text;
+        if (manual) source.manual = true;
+        else if (node.kind === 'agent') externalIds.add(node.id);
       } else {
         source.assetId = item?.asset?.id;
         source.jobId = item?.jobId;
@@ -84,13 +87,14 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
       }
       if (!externalIds.size) break;
     }
+    const currentArtifacts = new Map();
     for (const entry of Object.values(scoped)) {
       for (const source of entry.sources) {
         if (source.current) continue;
         const old = latest.get(source.id);
         if (!old) continue;
         // Manual edits after generation take precedence over execution history.
-        if (source.kind === 'text' && typeof old.attempt.outputText === 'string' &&
+        if (source.kind === 'text' && !source.manual && typeof old.attempt.outputText === 'string' &&
             (source.text === undefined || source.text === old.node?.config.text)) source.text = old.attempt.outputText;
         if (old.attempt.jobId && ((!source.assetId && !source.jobId) ||
             (old.baseline && source.assetId === old.baseline.assetId && source.jobId === old.baseline.jobId))) {
@@ -98,9 +102,10 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
           source.jobId = old.attempt.jobId;
         }
       }
-      entry.artifacts = Object.fromEntries(entry.externalArtifacts.map(input => {
-        const old = latest.get(input.producerNodeId);
-        const current = nodes.get(input.producerNodeId);
+      const producers = new Set(entry.externalArtifacts.map(input => input.producerNodeId));
+      entry.artifacts = Object.fromEntries(await Promise.all([...producers].map(async producerId => {
+        const old = latest.get(producerId);
+        const current = nodes.get(producerId);
         const artifacts = (old?.attempt.artifacts ?? []).filter(row => {
           if (old.roots[row.root] !== run.binding.roots[row.root] || old.node?.kind !== current?.kind) return false;
           if (current.kind === 'asset') return current.config.ref?.root === row.root && current.config.ref.path === row.path;
@@ -108,8 +113,16 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
           const original = old.node.requirements?.find(requirement => requirement.key === row.key);
           return declared && original && declared.path === original.path && (declared.root || 'output') === (original.root || 'output');
         });
-        return [input.producerNodeId, { state:'succeeded', artifacts }];
-      }));
+        const resolved = await Promise.all(artifacts.map(row => {
+          if (!currentArtifacts.has(row.artifactId)) {
+            const evidence = owner.currentArtifactEvidence(run.binding.roots[row.root], row).catch(() => row);
+            currentArtifacts.set(row.artifactId, evidence);
+          }
+          return currentArtifacts.get(row.artifactId);
+        }));
+        const validation = old?.attempt.validation;
+        return [producerId, { state:'succeeded', artifacts: resolved, ...(validation?.length && { validation }) }];
+      })));
       delete entry.externalArtifacts;
     }
   }
@@ -137,7 +150,9 @@ export function resolveScopedContent(node, entry, attempts) {
     }
   }
   const context = text.join('\n\n');
-  if (context.length > 24000) throw new Error('连入的文本超过 24,000 字符，请缩短后运行。');
+  // 2026-12-05：上限从 24,000 提到 500,000，与 workbenchGraph.TEXT_LIMIT_CHARS 一致。
+  // 原料 raw-*.jsonl 是 100 KB+，旧上限让「连线传上游产物」这条路根本走不通。
+  if (context.length > TEXT_LIMIT_CHARS) throw new Error(`连入的文本超过 ${TEXT_LIMIT_CHARS.toLocaleString('en-US')} 字符，请缩短后运行。`);
   if (attachments.length) config.attachments = attachments;
   if (node.kind === 'generate' && entry.prompt !== undefined) {
     config.command = {...config.command, prompt:[context, entry.prompt].filter(Boolean).join('\n\n')};

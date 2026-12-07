@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { discoverDshCodexModels, generateWithDshCodex } from './codex-dsh-http.mjs';
+import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 
 export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [] } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
@@ -14,8 +15,10 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     } catch (error) {
       if (error.message === 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED' || !models.size) throw error;
     }
+    const username = account.username || subscriptionTokenUsername(account.accessToken);
     return [...models].map(([model, label]) => ({
       id: idFor(account.id, model), name: 'Codex · ' + label + ' · 订阅账号 ' + (index + 1), model,
+      modelLabel: label, accountUsername: username,
       kind: 'llm', provider: 'codex-subscription', configured: true, credentialMode: 'subscription', endpoint: 'codex://subscription-api',
     }));
   }

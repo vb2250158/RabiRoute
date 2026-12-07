@@ -35,6 +35,18 @@ test('the configured catalog exposes the saved model and provider definitions',a
   } finally { await f.close(); }
 });
 
+test('the subscription catalog view serves the same persisted display rows as the combined catalog',async()=>{
+  const f=await fixture();
+  try {
+    const row={id:'wb-http-fixture',name:'Fixture subscription',model:'fixture-chat',provider:'workbuddy-http',
+      endpoint:'https://fixture.test/chat/completions',kind:'llm',configured:true,credentialMode:'subscription'};
+    const cache=join(f.args.stateRoot,'data','voice-assistant','connection','subscription-model-catalog-v1.json');
+    await writeFile(cache,JSON.stringify({version:1,checkedAt:Date.now(),rows:[row]}));
+    assert.deepEqual(await f.owner.modelServices('subscriptions'),{view:'subscriptions',services:[row],providers:{}});
+    assert.deepEqual((await f.owner.modelServices()).services.filter(item=>item.credentialMode==='subscription'),[row]);
+  } finally { await f.close(); }
+});
+
 test('ambiguous aliases cannot activate a persona, and active voice or companionship blocks another wake', {timeout:12000}, async()=>{
   let wakeStream,aliases=[],activeCompanion;
   const captureId='a'.repeat(32),started=[];

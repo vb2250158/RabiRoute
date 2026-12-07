@@ -2,9 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { transformWindowsSecret } from '../../../../packages/desktop-voice-service/src/windows-secrets.mjs';
+import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 
 const endpoint = 'https://api.openai.com/v1';
 const digest = value => createHash('sha256').update(value).digest('hex');
+
 export function chatGPTPlanServices({directory=process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA,'RabiRoute','model-accounts','chatgpt'),
   fetcher=fetch,protect=transformWindowsSecret}={}) {
   const refreshing = new Map();
@@ -38,11 +40,13 @@ export function chatGPTPlanServices({directory=process.env.LOCALAPPDATA && path.
     if(Date.now()<until && cached.every(row=>entries.includes(row.file)) && entries.every(f=>cached.some(row=>row.file===f))) return cached;
     const results=await Promise.allSettled(entries.map(async file=>{
       const grant=await credential(path.join(directory,file));
+      const username=subscriptionTokenUsername(grant.idToken);
       const r=await fetcher(endpoint+'/models',{redirect:'error',signal:AbortSignal.timeout(15000),headers:{authorization:'Bearer '+grant.accessToken}});
       if(!r.ok)throw Error('MODEL_SERVICE_PLAN_MODELS_HTTP_'+r.status);
       const body=await r.json();
       return body.data.filter(m=>typeof m.id==='string' && m.id.length<=256).map(m=>({file,row:{
         id:'plan-'+digest(file+'\0'+m.id).slice(0,48),name:'Codex · '+m.id+(entries.length>1?' · '+file.slice(0,8):''),
+        modelLabel:m.id,accountUsername:username,
         model:m.id,kind:'llm',provider:'chatgpt-plan',credentialMode:'subscription',configured:true,endpoint:endpoint+'/responses'}}));
     }));
     cached=results.flatMap(r=>r.status==='fulfilled'?r.value:[]);

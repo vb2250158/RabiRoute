@@ -441,8 +441,10 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
         argv.push("-");
       } else {
         const tools = textOnly ? "" : "Read,Write,Edit,Glob,Grep,WebFetch,WebSearch" + (options.allowShell === true ? ",Bash" : "");
+        // 2026-12-06：acceptEdits 在非交互模式下仍然会拒 Read（提示不可用即拒绝），
+        // 于是 agent 节点读不到任何上游文件。dontAsk + 显式 allowedTools 才真的放行。
         argv.push("-p", "--output-format", "stream-json", "--port", "0", "--no-session-persistence",
-          "--permission-mode", textOnly || options.allowShell === true ? "dontAsk" : "acceptEdits", "--allowedTools", tools, "--tools", tools);
+          "--permission-mode", "dontAsk", "--allowedTools", tools, "--tools", tools);
         if (textOnly) argv.push("--verbose", "--setting-sources", "", "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--settings", '{"disableAllHooks":true,"enabledPlugins":{}}');
         if (!textOnly && output && output !== cwd) argv.push("--add-dir", output);
         if (model) argv.push("--model", model);

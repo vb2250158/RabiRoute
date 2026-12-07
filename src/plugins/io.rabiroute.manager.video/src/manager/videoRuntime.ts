@@ -12,6 +12,37 @@ import { localModelSettingsRequestAllowed } from "@rabiroute/host-api/manager/sp
 import { recordDataMutationAudit, type DataMutationAuditRecord } from "@rabiroute/host-api/observability/dataMutationAudit";
 import type { PluginIdentity } from "@rabiroute/host-api/plugin-kernel/types";
 import type { ProcessLease, ProcessLeaseRegistry } from "@rabiroute/host-api/runtime/processLeaseRegistry";
+import { currentAgentAdapterGeneration, resolveAgentAdapterProviders } from "@rabiroute/host-api/runtime/agentAdapterProviders";
+import type { AgentAdapterProvider, WorkbenchTextModelCatalog, WorkbenchTextModelInvocation } from "@rabiroute/plugin-sdk";
+
+function workbenchTextAdapters() {
+  const providers = () => [...resolveAgentAdapterProviders(currentAgentAdapterGeneration()).providers.values()]
+    .filter(owner => owner.manifest.capabilities.workbenchTextModel === 1 &&
+      /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(owner.type) && owner.type !== "codex" && owner.type !== "workbuddy");
+  const read = async (owner: AgentAdapterProvider, refresh: boolean, signal: AbortSignal) => {
+    try {
+      const row = await owner.invoke<WorkbenchTextModelCatalog>("workbench.text.v1.catalog", { refresh }, { signal });
+      return { ...row, id: owner.type, imageModels: [], workbenchTextModel: 1 };
+    } catch {
+      signal.throwIfAborted();
+      return { id: owner.type, label: owner.manifest.label, installUrl: "", imageModels: [], installed: false, ready: false,
+        models: [], workbenchTextModel: 1, refreshError: "模型插件暂时未能读取清单。" };
+    }
+  };
+  return {
+    has: (id: string) => providers().some(owner => owner.type === id),
+    list: (refresh: boolean, signal: AbortSignal) => Promise.all(providers().map(owner => read(owner, refresh, signal))),
+    read(id: string, signal: AbortSignal) {
+      const owner = providers().find(candidate => candidate.type === id);
+      return owner ? read(owner, false, signal) : undefined;
+    },
+    run(id: string, model: string, text: string, invocation: WorkbenchTextModelInvocation) {
+      const owner = providers().find(candidate => candidate.type === id);
+      if (!owner) throw new Error("所选 CLI 模型插件未启用。");
+      return owner.invoke<{ text: string }>("workbench.text.v1.run", { model, text }, invocation);
+    },
+  };
+}
 
 export type VideoModelSharing = (kind: "llm" | "image" | "video", id: string) => boolean;
 export type VideoRequestAccess = { assert(): void; beforeMutation(): void; readonly denied: boolean; readonly mutationStarted: boolean; readonly cliImageAllowed?: boolean; readonly modelServicesAllowed?: boolean; readonly modelSharing?: VideoModelSharing };
@@ -148,6 +179,7 @@ export function createVideoRuntime(rootDir: string, identity: PluginIdentity, le
     machineId: process.env.COMPUTERNAME || process.env.HOSTNAME || identity.managerInstanceId,
     generation: identity.applicationGenerationId,
     workbenchRuntimeRoot: path.join(rootDir, "data", "workbench-runtime"),
+    workbenchTextAdapters: workbenchTextAdapters(),
     async workbenchBindings() {
       return JSON.parse(await rawFs.readFile(path.join(componentRoot, "workbench-bindings.json"), "utf8"));
     },

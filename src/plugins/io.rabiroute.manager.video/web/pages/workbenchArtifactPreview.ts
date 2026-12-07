@@ -1,9 +1,11 @@
 // §2.2: an artifact previewed inside the card. The bytes always come from the
 // run-scoped endpoint — the browser cannot read a local path, and the owner
 // re-checks ownership, root and hash on every read.
-import { artifactKind, type ArtifactKind } from "./workbenchCardView";
+import { artifactKind, artifactKindIcons, type ArtifactKind } from "./workbenchCardView";
 
-export type PreviewArtifact = { id: string; name: string; path: string; href: string };
+export type PreviewArtifact = { id: string; name: string; path: string; href: string; key?: string; sourceRunId?: string; textRoute?: string; existing?: boolean };
+
+export type ArtifactPreviewChoice = { id: string; name: string; path: string; icon: string; artifact?: PreviewArtifact };
 
 export type Preview =
   | { mode: "text"; url: string; kind: ArtifactKind }
@@ -32,7 +34,32 @@ export function previewText(source: string, lineLimit = 6) {
   return { text: shown, truncated: lines.length > lineLimit };
 }
 
-/** Only the first artifact of a card is previewed; the rest stay in the list. */
-export function primaryArtifact(artifacts: readonly PreviewArtifact[]): PreviewArtifact | undefined {
-  return artifacts[0];
+/** Verified files come first. Auxiliary files stay in the node's artifact list. */
+export function artifactPreviewChoices(
+  artifacts: readonly PreviewArtifact[],
+  requirements: readonly { key?: unknown; path?: unknown; auxiliary?: unknown }[],
+): ArtifactPreviewChoice[] {
+  const auxiliaryKeys = new Set(requirements.filter(requirement => requirement.auxiliary === true).map(requirement => requirement.key));
+  const presentKeys = new Set(artifacts.flatMap(artifact => artifact.key === undefined ? [] : [artifact.key]));
+  const presentPaths = new Set(artifacts.filter(artifact => artifact.key === undefined).map(artifact => artifact.path));
+  const choices: ArtifactPreviewChoice[] = artifacts.filter(artifact => !auxiliaryKeys.has(artifact.key)).map(artifact => ({
+    id: artifact.id, name: artifact.name, path: artifact.path,
+    icon: artifactKindIcons[artifactKind(artifact.path || artifact.name)], artifact,
+  }));
+  for (const [index, requirement] of requirements.entries()) {
+    if (requirement.auxiliary === true) continue;
+    const key = typeof requirement.key === "string" ? requirement.key : "";
+    const path = typeof requirement.path === "string" ? requirement.path : "";
+    if (presentKeys.has(key) || presentPaths.has(path)) continue;
+    const name = path.split(/[\\/]/).at(-1) || key || `产物 ${index + 1}`;
+    choices.push({ id: `requirement:${key || path}:${index}`, name, path, icon: artifactKindIcons[artifactKind(path || key)] });
+  }
+  return choices;
+}
+
+export function selectedArtifactPreview(
+  choices: readonly ArtifactPreviewChoice[],
+  selectedId?: string,
+): ArtifactPreviewChoice | undefined {
+  return choices.find(choice => choice.id === selectedId) ?? choices.find(choice => choice.artifact);
 }

@@ -36,7 +36,9 @@ export const installedAgentAdapterManifests = [
       "name": "Antigravity CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": {
+      "workbenchTextModel": 1
+    }
   },
   {
     "type": "astrbot",

@@ -2,7 +2,9 @@ English | [简体中文](workbench-canvas.md)
 
 # Workbench canvases
 
-Right-click a node to run it. With multiple nodes selected, use the context menu to run, group, copy, clone empty nodes, export parameters or delete the selection. Right-click a group to run it. Independent workflow nodes start together. Each dependent node starts when its own inputs are ready. Sources outside the selection supply existing results. Missing required inputs block the affected branch while independent branches continue.
+Right-click a node to run it. With multiple nodes selected, use the context menu to run, group, copy, clone empty nodes, export parameters or delete the selection. Press `Delete` to remove the selected cards directly. Right-click a group to run it. Independent workflow nodes start together. Each dependent node starts when its own inputs are ready. Sources outside the selection supply existing results. Missing required inputs block the affected branch while independent branches continue.
+
+When you run a node, its panel names any prerequisites currently running. Node submission and execution errors appear at the bottom of the canvas. The water level animates on running cards, then turns green, fills the card, and fades when the node succeeds. Reopening a canvas restores its run state and latest verified artifacts. Each card previews its first artifact. Select the node to see and download the rest.
 
 Text, image, video and audio nodes can hold existing content or generate a result. Double-click text to edit it directly. Select a node to see its floating composer. Open an attachment tile to preview it or use its corner × to remove it. On images and videos, Add to workflow saves the current generation settings on the media node. Update workflow settings captures subsequent edits; execution uses the media job receipt.
 
@@ -39,6 +41,17 @@ The canvas list is a responsive grid ordered by recent updates and supports name
 
 Copying a canvas folder includes its definition and private materials. Copy/register operations allocate new identities and remap internal graph references. Junctions, escaping paths and broken references are rejected. Shared models, external assets, machine bindings and templates remain explicit dependencies. Copies do not inherit running processes or execution claims.
 
+## Planned multi-user collaboration
+
+Browser and Agent edits through the same Manager already share a canvas revision and merge independent changes. Multi-user editing builds on that mechanism.
+
+- One Manager owns commits for a canvas. Use the authenticated session to identify the author, and check read, edit, run and approval permissions per project. Deduplicate writes by mutation ID and a server-verified base revision. Independent changes merge by object and field. Conflicting changes preserve the local draft and identify the affected field.
+- Each run pins the accepted graph, parameters and input file versions. Output versions belong to their original attempts. Updating the current output checks the current revision so a late run cannot replace a manual edit. Reads may share resources. Writes to the same file, overlapping paths, repeated executions of a node, and explicit resource keys require coordination. Initially allow overlapping runs only for independent nodes with verifiable access scopes.
+- Store the receipt and change record with the committed revision before publishing the canvas ID, revision, change ID and affected objects. Reconnect resumes from the last applied revision using that record. When the retained range has a gap, reload the authoritative snapshot and merge pending local edits. Run state has its own sequence and tracks each attempt. Logs remain paginated per run. Artifact events send identifiers and versions, and clients load file contents separately. Presence and drag previews can be coalesced or dropped.
+- Reuse one connection per session and restrict subscriptions by canvas permission. Maintain a rebuildable index for active attempts and current outputs. Serve canvas state from that index and load historical runs, logs, and version bodies on demand. Batch UI changes per frame and render only visible cards.
+
+Initial targets for a fixture with 1,000 nodes, 1,500 edges, 10,000 past runs and eight editors are p95 at or below 250 ms for commit acknowledgement, 500 ms for applying a colleague's change, and 200 ms for a warm activity query. Raising history to 50,000 runs must leave the number of history reads and file hashes per activity query unchanged. Before rollout, exercise conflicts, duplication, event reordering, reconnects and Host retirement. No confirmed edit may disappear, no execution may be duplicated, and writes to a shared artifact must remain exclusive.
+
 ## Choose a node
 
 | Node | Use it for | Actions and results |
@@ -68,17 +81,21 @@ Legacy notes open as editable text nodes. Use Agent for rehearsals. Existing ass
 
 The graph supports command, agent, human, generate and asset nodes, control edges, variables and group contracts. When a canvas contains media, the media editor shares its revision and stores its draft as a referenced material.
 
-Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Long text ends with an ellipsis. Double-click the card to read or edit the full text.
+Drag a card's bottom-right handle to resize its preview, or focus the handle and use the arrow keys. The canvas saves the size and updates its connections and minimap. Click an output icon at the lower right of a card to choose which file to preview and download. Double-click a text card to read or edit the full text. Generated text and saved edits appear in the version history on the right. Selecting an earlier version makes it current and updates the nodes that directly use it. Prerequisite conditions and approvals still apply.
 
 When dragging a connection from an output, drop it anywhere along the target card's left edge. The line snaps to the input port.
 
-Flow Next defines execution order. Material ports connect declared outputs to downstream inputs. A node can accept multiple sources. Select it to see, locate, or remove its sources below the card. Nodes and incoming links reflect the live run state.
+Flow Next defines execution order. The condition stays visible on a control connection. Click it or activate it with the keyboard to change it. Material ports connect declared outputs to downstream inputs. A node can accept multiple sources. Select it to see, locate, or remove its sources below the card. Nodes and incoming links reflect the live run state.
 
 Control edges use success or completed, with AND joins. Mandatory gate failures stop further dispatch; ordinary failures remain visible in the run result. Ready nodes run concurrently. Nodes with the same resourceKey execute in sequence. Run requests accept a nonempty nodeIds array to specify the execution scope.
 
+After connecting an upstream file to a command node, name its path parameter under **Input materials**, for example `report`. Put `{input:report}` on its own line in **Command arguments**. The command receives the absolute path of one verified local file as a single argument, preserving spaces in the filename.
+
+Run this node executes the selected node using existing prerequisite results and artifacts. The canvas identifies the blocked node when a required result or input is unavailable. Clearing prerequisite run state from the card's context menu reruns the prerequisite nodes on the next run. A command card without verified outputs shows its execution result, which is available as a downloadable text file.
+
 The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, and date parameters. Nodes reference values with `${parameterName}`, and sub-canvas nodes can override them when calling the canvas.
 
-Workbench automatically saves canvas settings, canvas parameters, and node parameters. When you click Run, it saves the current edits and runs the saved revision. If the JSON is invalid or saving fails, the editor displays the reason and keeps your edits. Exports include the current variables and node positions.
+Workbench automatically saves canvas settings, canvas parameters, and node parameters. Click outside the canvas settings dialog to save and close it. When you click Run, it saves the current edits and runs the saved revision. If the JSON is invalid or saving fails, the editor displays the reason and keeps your edits. Exports include the current variables and node positions.
 
 Canvas and run-history pages append to the current list. Logs load 100 entries per request and retain the latest 500 loaded entries in the page. Use the continue-reading control to advance or the restart control to return to the beginning.
 
@@ -104,7 +121,7 @@ Requirements declare key, root, relative path, type=file, required, minCount and
 
 Runs freeze graphs, variables, resolved templates, bindings and external input hashes. Resume creates a new run and rechecks configuration, inputs and artifact hashes. A changed predecessor invalidates affected descendants. Cancellation waits for confirmed process exit; an unconfirmed stop remains pending after three seconds. Recovery retains resource locks when original execution liveness is unknown.
 
-Versioned project APIs use `/api/video/v2/projects`; run APIs use `/api/video/v2/runs`. They retain Manager authentication and unified discovery. Logs use incremental sequence cursors. Artifact reads require the owning run and opaque artifact ID, then recheck ownership, canonical roots and hashes. Active content is downloaded.
+Versioned project APIs use `/api/video/v2/projects`; run APIs use `/api/video/v2/runs`. They retain Manager authentication and unified discovery. Logs use incremental sequence cursors. Verified artifact reads require the owning run and opaque artifact ID, then recheck ownership, canonical roots and hashes. An audio declaration with `previewExistingAudio` allows auditioning the file in the bound output directory when an earlier run has no verification record for it. Active content is downloaded.
 
 ## Material bundles and edition triggers
 

@@ -15,6 +15,10 @@ const transcriptInput = { type: "object", required: ["personaId", "kind", "id", 
 const sayInput = { type: "object", required: ["text"], additionalProperties: false,
   properties: { text: { type: "string", minLength: 1, maxLength: 4000 }, tts: { type: "boolean", description: "True plays the persona's local voice. False only displays text. Omit to use the pet's saved speech default." } } };
 const speechSettingsInput = { type: "object", required: ["tts"], additionalProperties: false, properties: { tts: { type: "boolean" } } };
+const dialogueInput = { type: "object", required: ["revision", "dialogue"], additionalProperties: false, properties: {
+  revision: { type: "string", pattern: "^[0-9a-f]{64}$" },
+  dialogue: { type: "object", description: "Persona lines by cue in openers, fallbacks and work; idle is a pool. A cue accepts a single string or a pool of lines." }
+} };
 const runtimeInput = { type: "object", additionalProperties: true, properties: { requestId: { description: "Absent/falsy requests the next accepted motion; otherwise selects its original receipt." }, token: { description: "Must exactly match the original renderer claim token when acknowledging a receipt." }, status: { description: "Native String(value) selects running, succeeded, failed or cancelled." }, position: { description: "Required acknowledgment point with integer x/y logical pixels within +/-100000." }, destination: { description: "A succeeded result must be within eight logical pixels of this destination." }, reason: { description: "Optional failure reason; native owner keeps at most 300 characters." }, travelKind: { description: "Optional native move, run or teleport classification." } } };
 const pointProperties = { x: { type: "integer" }, y: { type: "integer" } } as const;
 const pointSchema = { type: "object", required: ["x", "y"], properties: pointProperties } as const;
@@ -23,12 +27,13 @@ const primaryDisplayResponse = { ...envelope, properties: { ...envelope.properti
   required: ["personaId", "bounds", "workArea", "center", "bottomRight"], properties: { personaId: { type: "string" }, bounds: boundsSchema,
     workArea: boundsSchema, center: pointSchema, bottomRight: pointSchema } } } } as const;
 const first = (input: ApiOperationInput, key: string) => { const value = input.query[key]; return Array.isArray(value) ? value[0] : value; };
-type Operation = { id: string; method: "GET" | "POST" | "PATCH" | "PUT"; tail: string; action: "bindingRead" | "bindingWrite" | "dialogue" | "transcript" | "say" | "speechSettings" | "catalog" | "cache" | "import" | "asset" | "primaryDisplay" | "motion" | "receipt" | "runtime"; description: string };
+type Operation = { id: string; method: "GET" | "POST" | "PATCH" | "PUT"; tail: string; action: "bindingRead" | "bindingWrite" | "dialogue" | "dialogueWrite" | "transcript" | "say" | "speechSettings" | "catalog" | "cache" | "import" | "asset" | "primaryDisplay" | "motion" | "receipt" | "runtime"; description: string };
 const operations: readonly Operation[] = [
   { id: "binding.read", method: "GET", tail: "", action: "bindingRead", description: "Read the normalized persona pet binding from original host settings." },
   { id: "binding.patch", method: "PATCH", tail: "", action: "bindingWrite", description: "Merge a persona pet binding through the original pack validation and shared settings owner." },
   { id: "binding.put", method: "PUT", tail: "", action: "bindingWrite", description: "Preserve native PUT merge behavior for the persona pet binding." },
   { id: "dialogue.read", method: "GET", tail: "/dialogue", action: "dialogue", description: "Read persona-scoped native pet dialogue; preserve missing/malformed dialogue defaults." },
+  { id: "dialogue.update", method: "PUT", tail: "/dialogue", action: "dialogueWrite", description: "Save this persona's editable desktop pet dialogue using the revision from dialogue.read." },
   { id: "say", method: "POST", tail: "/say", action: "say", description: "Display text on the selected persona's desktop pet, optionally through its normal local speech playback." },
   { id: "speech-settings.read", method: "GET", tail: "/speech-settings", action: "speechSettings", description: "Read this pet's default for utterance playback." },
   { id: "speech-settings.update", method: "PATCH", tail: "/speech-settings", action: "speechSettings", description: "Save this pet's default for utterance playback." },
@@ -79,6 +84,7 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
           case "bindingRead": return owner.bindingRead(scope.roleId);
           case "bindingWrite": return await owner.bindingWrite(scope, input.body);
           case "dialogue": return await owner.dialogue(scope);
+          case "dialogueWrite": return owner.dialogueWrite(scope, input.body);
           case "transcript": return owner.transcript(scope, input.body);
           case "say": return owner.say(scope, input.body, input.signal);
           case "speechSettings": return owner.speechSettings(scope, operation.method === "GET" ? undefined : input.body);
@@ -94,7 +100,7 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
           case "motion": return executeDesktopPetMotion("submit", scope.roleId, input.body, undefined, input.request.headers["idempotency-key"], owner.context.settings, owner.context.publishEvent);
           case "runtime": return executeDesktopPetMotion("runtime", scope.roleId, input.body, undefined, undefined, owner.context.settings, owner.context.publishEvent);
         }
-      } catch (error) { return owner.failure(error, operation.action === "asset" ? 404 : operation.action === "catalog" ? 503 : 400, operation.action === "asset"); }
+      } catch (error) { return owner.failure(error, operation.action === "asset" ? 404 : operation.action === "catalog" ? 503 : operation.action === "dialogueWrite" ? Number((error as { status?: unknown })?.status) || 400 : 400, operation.action === "asset"); }
     };
     const params = ["roleId", ...(operation.tail.includes("{packId}") ? ["packId"] : []), ...(operation.tail.includes("{assetPath}") ? ["assetPath"] : []), ...(operation.tail.includes("{requestId}") ? ["requestId"] : [])];
     const queryFields = operation.action === "catalog" ? ["scope"] : operation.action === "import" ? ["fileName", "packId", "state", "name"] : [];
@@ -104,6 +110,7 @@ export function createDesktopPetOperations(owner: DesktopPetOwner): readonly Api
       request: { path: { type: "object", required: params, additionalProperties: false, properties: Object.fromEntries(params.map(key => [key, { type: "string" }])) }, ...(operation.action === "asset" ? { pathTails: ["assetPath"] } : {}),
         query: { type: "object", additionalProperties: operation.action !== "primaryDisplay", properties: Object.fromEntries(queryFields.map(key => [key, { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] }])) }, headers: ignored,
         body: say ? { kind: "json", maxBytes: DESKTOP_PET_LIMITS.jsonBytes, schema: sayInput }
+          : operation.action === "dialogueWrite" ? json(DESKTOP_PET_LIMITS.jsonBytes, dialogueInput)
           : operation.action === "speechSettings" && operation.method === "PATCH" ? { kind: "json", maxBytes: 1024, schema: speechSettingsInput }
           : operation.action === "import" ? { kind: "binary", mediaType: "application/octet-stream", allowAnyContentType: true, maxBytes: DESKTOP_PET_LIMITS.importBytes, rules: ["Original GIF, PNG or ZIP bytes; native expanded-size, archive-entry, traversal, immutable-id and persona-manifest checks remain authoritative. No multipart or base64 conversion."] }
           : ["bindingWrite", "transcript", "motion", "runtime"].includes(operation.action) ? json(motion ? DESKTOP_PET_LIMITS.motionBytes : DESKTOP_PET_LIMITS.jsonBytes, operation.action === "motion" ? DESKTOP_PET_MOTION_SCHEMA : operation.action === "runtime" ? runtimeInput : operation.action === "transcript" ? transcriptInput : bindingInput) : { kind: "none", allowIgnoredBody: true } },

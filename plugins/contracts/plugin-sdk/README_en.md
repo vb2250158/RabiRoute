@@ -58,6 +58,15 @@ export const activate = definePlugin({ async activate(context) {
 
 Run `node scripts/generate-agent-plugin-metadata.mjs` to derive the synchronous compatibility projection from `agent-adapter.json`. This supports legacy synchronous declarations and wire compatibility, and implies neither enabled nor ready status. Running applications resolve the original profile, native services, and declaration metadata. Remove this generated projection and its compatibility exports after all synchronous consumers use declaration ports and historical binding regressions pass. See the [Agent integration requirements](../../../docs/agent-adapter-standard-requirements_en.md) and [publication lifecycle](../../../docs/plugin-publication-lifecycle_en.md) for configuration switching and real shared-worker dependencies.
 
+### Workbench text model protocol v1
+
+Declare `"workbenchTextModel": 1` in the Agent Manager plugin's `manifest.capabilities` and implement `WorkbenchTextModelOperations`. Workbench discovers published adapters and saves the adapter `type` and exact model ID. The same catalog refresh picks up new models and reasoning levels.
+
+- `workbench.text.v1.catalog({ refresh })` returns installation status, model IDs and labels, with optional cache state and a redacted refresh error.
+- `workbench.text.v1.run({ model, text }, invocation)` validates the exact model ID and uses `invocation.execute` for an empty directory, process lease, timeout and cancellation. The adapter launches text-only mode, interprets the native receipt and returns `{ text }` on completion. The client submits a model and text, and the adapter passes the prompt on standard input.
+
+Workbench checks model-sharing authorization before process launch. Version 1 supports text input and output. Saved selections remain readable when the adapter is disabled and report the unavailable runtime at execution.
+
 ## Build from an independent plugin repository
 
 Install `@rabiroute/plugin-sdk` and `@rabiroute/host-api`, then run `rabi-plugin-build --root . --output ./dist`. `runtime.build.json`, `manager-runtime.build.json`, and `egress-runtime.build.json` select the plugin’s real implementation entry points. Source imports stay inside the plugin folder; shared host dependencies use `@rabiroute/host-api/<moduleId>`. The builder reads published export signatures without reading host TypeScript source. An existing output with this plugin’s build receipt can be rebuilt; failed compilation preserves the previous output, and unknown directories are never replaced.

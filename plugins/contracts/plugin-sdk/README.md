@@ -60,6 +60,15 @@ export const activate = definePlugin({ async activate(context) {
 
 `agent-adapter.json` 的同步兼容投影由 `node scripts/generate-agent-plugin-metadata.mjs` 生成。它仅服务旧同步描述及 wire 兼容调用，不代表启用或就绪；运行中通过原 profile、原生服务和声明元数据解析。待这些同步消费者全部迁到声明读取端口并完成历史绑定回归后，删除生成投影及兼容导出。配置增量及共享 worker 的实际依赖边界见 [Agent 接入规范](../../../docs/agent-adapter-standard-requirements.md) 和 [publication 生命周期](../../../docs/plugin-publication-lifecycle.md)。
 
+### 工作台纯文本模型 v1
+
+Agent Manager 插件在 `manifest.capabilities` 声明 `"workbenchTextModel": 1` 并实现 `WorkbenchTextModelOperations`。工作台动态发现已发布的插件，以适配器 `type` 和原始模型 ID 保存选择。上游增加模型或推理档位时，由原目录接口刷新。
+
+- `workbench.text.v1.catalog({ refresh })` 返回安装状态、模型 ID 和显示名称，可附带缓存状态和脱敏的刷新错误。
+- `workbench.text.v1.run({ model, text }, invocation)` 校验确切模型 ID，再通过 `invocation.execute` 使用工作台提供的空目录、进程租约、超时和取消。适配器启动纯文本模式并解析原生回执，完成后返回 `{ text }`。客户端提交模型与文字，提示词经标准输入传入。
+
+工作台在启动进程前检查模型共享授权。v1 支持文字输入和输出。适配器停用后，画布仍能读取原模型引用，执行时报告该执行端不可用。
+
 ## 在独立插件仓库构建
 
 安装 `@rabiroute/plugin-sdk` 与 `@rabiroute/host-api`，在包中运行 `rabi-plugin-build --root . --output ./dist`。`runtime.build.json`、`manager-runtime.build.json` 和 `egress-runtime.build.json` 描述本插件真实源码入口。源码在自己的目录内相互引用；共享宿主能力使用 `@rabiroute/host-api/<moduleId>`。builder 只读已发布的导出签名，不读取宿主 TypeScript 源码。已有输出带有本插件构建回执时可重复构建；编译失败保留上一份可用输出，未知目录不会被覆盖。

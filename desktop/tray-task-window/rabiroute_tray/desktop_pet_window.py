@@ -591,8 +591,6 @@ class DesktopPetWindow(QWidget):
 
     def set_work_bubble(self, text: str, *, terminal: bool = False, open_key: str = "") -> None:
         self._work_bubble.set_open_key(open_key if text else "")
-        if text and open_key:
-            text += "  ↗"
         self._work_bubble_terminal = bool(text and terminal)
         if text != self._work_bubble_text:
             self._work_bubble_text = text
@@ -605,6 +603,10 @@ class DesktopPetWindow(QWidget):
         bubble.open_requested.connect(lambda _key: self.work_settings_requested.emit())
         return bubble
 
+    def has_active_bubbles(self) -> bool:
+        return bool(self._bubble_displayed or self._previous_bubbles or self._work_bubble_text
+                    or self._transcript_bubble.isVisible())
+
     def show_bubble(self, text: str, duration_ms: int | None = None, *, open_work_settings: bool = False) -> None:
         if not self._bubble_enabled or self._speech_active:
             return
@@ -612,7 +614,7 @@ class DesktopPetWindow(QWidget):
         if not normalized:
             return
         self._bubble.set_open_key("work-settings" if open_work_settings else "", tooltip="打开角色的消息连接器")
-        self._bubble.set_content(normalized + "  ↗" if open_work_settings else normalized)
+        self._bubble.set_content(normalized)
         self._bubble_displayed = True
         self._place_bubble()
         self._bubble.raise_()

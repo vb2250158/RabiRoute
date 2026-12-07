@@ -15,9 +15,29 @@ test("custom actions use manifest triggers and single PNG images are counted sep
   assert.equal(result.filter(item => item.staticImage).length, 4);
   assert.equal(result.find(item => item.id === "nap")?.group, "待机与休眠");
   assert.equal(result.find(item => item.id === "stretch")?.group, "空闲随机动作");
-  assert.deepEqual(result.find(item => item.id === "thinking")?.uses, ["Agent 工作联动 · 正在思考、正在动手", "工作模式 · 待机时循环"]);
+  assert.deepEqual(result.find(item => item.id === "thinking")?.uses, ["任务联动 · 正在思考、正在动手", "工作模式 · 待机时循环"]);
   assert.equal(result.find(item => item.id === "success")?.group, "任务与连接反馈");
   assert.equal(result.find(item => item.id === "attention")?.group, "鼠标交互");
+});
+
+test("desktop pet actions use Chinese names without changing the IDs used by playback rules", () => {
+  const image: DesktopPetAnimation = { type: "png-sequence", assets: ["/frame.png"], fps: 12, loop: true };
+  const names = {
+    "companion-watch": "陪你看视频",
+    "companion-play": "陪你玩游戏",
+    "companion-work": "陪你工作",
+    lift: "提起",
+    throw: "抛出",
+    airborne: "空中待机",
+    reviewing: "整理结果",
+    waiting: "等待输入",
+    "custom-action": "custom-action"
+  };
+  const pack = { id: "sample", name: "Sample", personaId: "sample",
+    states: Object.fromEntries(Object.keys(names).map(id => [id, image])) };
+
+  assert.deepEqual(Object.fromEntries(desktopPetActions(pack).map(({ id, name }) => [id, name])), names);
+  assert.deepEqual(desktopPetWorkRows(pack).find(row => row.id === "reviewing")?.names, ["整理结果"]);
 });
 
 test("older packs expose the same fallback and inherited clicks as the Desktop player", () => {
@@ -89,7 +109,7 @@ test("the displayed triggers follow the current binding and leave unattached ass
   assert.deepEqual(result.wave, [
     "日常待机 · 待机每轮播完时抽选（随机播放已关闭）",
     "日常单击桌宠（鼠标点透已开启）",
-    "Agent 工作联动 · 正在思考"
+    "任务联动 · 正在思考"
   ]);
   assert.deepEqual(desktopPetWorkRows(pack, binding).slice(0, 2).map(row => row.ids), [["wave"], ["thinking"]]);
 });

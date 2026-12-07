@@ -2,9 +2,9 @@ export function wireBend(from, to) {
   return Math.max(70, Math.abs(to.x - from.x) * 0.45);
 }
 
-export function wirePath(from, to) {
+export function wirePath(from, to, lane = 0) {
   const bend = wireBend(from, to);
-  return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y}, ${to.x - bend} ${to.y}, ${to.x} ${to.y}`;
+  return `M ${from.x} ${from.y} C ${from.x + bend} ${from.y + lane}, ${to.x - bend} ${to.y + lane}, ${to.x} ${to.y}`;
 }
 
 export function canvasGraphThumbnail(canvas) {

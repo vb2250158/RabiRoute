@@ -120,7 +120,10 @@ async function fixture(t: test.TestContext, allowLoopback = false) {
 test("original Video contracts and separate Workbench contracts register with public connection access", async t => {
   const f = await fixture(t), original = (row: { contract: { operationId: string } }) => !row.contract.operationId.startsWith("manager.video.workbench.");
   assert.equal(f.bundle.operations.filter(original).length, 25); assert.equal(f.bundle.proxies.filter(original).length, 10);
-  assert.equal(f.bundle.proxies.filter(row => !original(row)).length, 1);
+  assert.deepEqual(f.bundle.proxies.filter(row => !original(row)).map(row => row.contract.operationId), [
+    "manager.video.workbench.artifact-content", "manager.video.workbench.cli-result-file",
+    "manager.video.workbench.node-result-file", "manager.video.workbench.existing-audio",
+  ]);
   const rows = f.registry.catalogSnapshot().operations;
   assert.equal(new Set(rows.map(row => row.contract.operationId)).size, rows.length);
   assert.ok(rows.every(row => row.contract.exposure === "public"));

@@ -8,6 +8,9 @@ const actionLabels: Record<string, string> = {
   "wake-up": "醒来",
   attention: "回应",
   drag: "拖动",
+  lift: "提起",
+  throw: "抛出",
+  airborne: "空中待机",
   move: "走路",
   run: "奔跑",
   "teleport-out": "传送离开",
@@ -15,6 +18,8 @@ const actionLabels: Record<string, string> = {
   thinking: "思考",
   talking: "说话",
   working: "工作中",
+  reviewing: "整理结果",
+  waiting: "等待输入",
   success: "完成",
   error: "任务出错",
   concerned: "担心",
@@ -25,6 +30,10 @@ const actionLabels: Record<string, string> = {
   "idle-cover-mouth": "捂嘴",
   "idle-look-around": "环顾四周",
   "idle-stretch": "伸懒腰",
+
+  "companion-watch": "陪你看视频",
+  "companion-play": "陪你玩游戏",
+  "companion-work": "陪你工作",
 
   "work-idle": "工作 · 待机",
   "work-type": "工作 · 打字",
@@ -158,7 +167,7 @@ export function desktopPetActions(pack: DesktopPetPackSummary, binding?: Desktop
     if (id === "success") uses.push(`绑定任务完成时${workOff}`);
     if (id === "concerned") uses.push("连接中断时");
     const phases = work.filter(phase => phase.ids.includes(id)).map(phase => phase.label);
-    if (phases.length) uses.push(`Agent 工作联动 · ${phases.join("、")}${workOff}`);
+    if (phases.length) uses.push(`任务联动 · ${phases.join("、")}${workOff}`);
     const modes: string[] = [];
     const modeUses: string[] = [];
     for (const [mode, group] of sets) {
@@ -181,7 +190,7 @@ export function desktopPetActions(pack: DesktopPetPackSummary, binding?: Desktop
         : modes.length === 1 ? desktopPetModeName(modes[0])
         : modes.length > 1 ? "陪伴模式动作"
         : daily.randomStates.includes(id) ? "空闲随机动作"
-        : phases.length ? "Agent 工作联动" : "其他动作",
+        : phases.length ? "任务联动" : "其他动作",
       uses: uses.length ? uses : ["暂无默认触发"],
       ruleScene: id === daily.idleState || id === pack.idleBehavior?.sleepState || daily.randomStates.includes(id) || daily.clickStates.includes(id) ? "daily"
         : modes.length ? `mode:${modes[0]}`

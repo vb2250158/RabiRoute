@@ -12,7 +12,11 @@ const emit = defineEmits<{ "update:modelValue": [value: WorkbenchAgentSelection 
 const chatModels = ref<WorkbenchAgentEntry[]>([]);
 const chatModelError = ref("");
 const controller = new AbortController();
-const entries = computed(() => [...workbenchAgentCatalog.value.entries, ...(props.allowChatModels ? chatModels.value : [])]);
+const entries = computed(() => [
+  ...workbenchAgentCatalog.value.entries.filter(entry => props.textOnlyCli || entry.kind !== "cli" ||
+    !workbenchCliProviders.value.some(provider => provider.id === entry.provider && provider.workbenchTextModel === 1)),
+  ...(props.allowChatModels ? chatModels.value : []),
+]);
 const groups = computed(() => workbenchAgentGroups(entries.value));
 const entryKey = computed(() => selectedEntryKey(entries.value, props.modelValue));
 const selected = computed(() => entries.value.find(entry => entry.key === entryKey.value));
@@ -39,6 +43,8 @@ const cliModels = computed(() => {
   return props.textOnlyCli ? models : models.filter(model => model.workspaceAvailable !== false);
 });
 const currentModel = computed(() => (props.modelValue?.kind === "cli" ? props.modelValue.model ?? "" : ""));
+const registeredText = computed(() => selected.value?.kind === "cli" &&
+  workbenchCliProviders.value.some(provider => provider.id === selected.value?.provider && provider.workbenchTextModel === 1));
 const currentModelListed = computed(() => !currentModel.value || cliModels.value.some(model => model.id === currentModel.value));
 
 onMounted(() => { void loadWorkbenchAgentCatalog(); });
@@ -119,7 +125,7 @@ function chooseSession(id: string) {
     </label>
     <label v-if="!modelValue || modelValue.kind === 'cli'">模型
       <select :value="currentModel" :disabled="!modelValue" @change="chooseModel(($event.target as HTMLSelectElement).value)">
-        <option value="">{{ modelValue ? '默认模型' : '先选择 Agent' }}</option>
+        <option value="" :disabled="registeredText">{{ registeredText ? '选择模型' : modelValue ? '默认模型' : '先选择 Agent' }}</option>
         <option v-if="!currentModelListed" :value="currentModel" disabled>{{ currentModel }}（当前不可用）</option>
         <option v-for="model in cliModels" :key="model.id" :value="model.id">{{ model.label }}</option>
       </select>

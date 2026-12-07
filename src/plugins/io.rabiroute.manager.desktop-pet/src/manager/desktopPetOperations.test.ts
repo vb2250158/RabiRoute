@@ -42,7 +42,7 @@ async function fixture(t: test.TestContext, options: Partial<DesktopPetOwnerCont
 }
 
 test("an enrolled empty node imports native bytes, reads binary assets and updates the original binding", async t => {
-  const f = await fixture(t); assert.equal(f.definitions.length, 16); assert.equal(f.definitions.every(definition => definition.contract.exposure === "public"), true);
+  const f = await fixture(t); assert.equal(f.definitions.length, 17); assert.equal(f.definitions.every(definition => definition.contract.exposure === "public"), true);
   const bytes = Buffer.from("GIF89a");
   const imported = await f.send("/packs/import?fileName=fixture.gif&packId=sample-pack&name=Fixture", "POST", bytes, { "content-type": "image/gif" });
   assert.equal(imported.status, 201); assert.equal(imported.json().data.pack.id, "sample-pack");

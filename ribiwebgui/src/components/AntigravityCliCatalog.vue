@@ -22,13 +22,13 @@ const copy = computed(() => isEnglish.value ? {
   refreshing: "Refreshing models…", stale: "Showing previous list · Refresh failed",
   dialogue: "Text dialogue", detail: "Run a real connection test through the official Antigravity CLI.",
   test: "Test connection", testing: "Running a real model request…", passed: "Connection passed", failed: "Unexpected model reply",
-  close: "Close",
+  requestFailed: "The model list request failed.", close: "Close",
 } : {
   ready: "已读取模型", unavailable: "暂未读取到模型", models: "模型",
   refreshing: "正在更新模型…", stale: "上次清单 · 更新失败",
   dialogue: "文字对话", detail: "可选择模型和推理档位，通过官方 Antigravity CLI 发起连接测试。",
   test: "连接测试", testing: "正在实际调用模型…", passed: "连接通过", failed: "模型返回了非预期内容",
-  close: "关闭",
+  requestFailed: "模型清单请求失败。", close: "关闭",
 });
 
 const status = computed(() => {
@@ -64,7 +64,7 @@ async function load(refresh = false) {
     }
   } catch {
     const cached = cachedAntigravityCliProvider();
-    provider.value = cached?.ready ? { ...cached, catalogState: "refresh-failed" } : cached;
+    provider.value = cached ? { ...cached, catalogState: "refresh-failed", refreshError: copy.value.requestFailed } : cached;
   }
   finally { loading.value = false; }
 }
@@ -100,6 +100,7 @@ onBeforeUnmount(() => { mounted = false; window.removeEventListener(pageRefreshE
   <v-dialog v-model="open" :aria-label="provider?.label" max-width="600">
     <v-card v-if="provider?.installed" :title="provider.label" :subtitle="status">
       <v-card-text class="d-flex flex-column ga-3">
+        <v-alert v-if="provider.refreshError" type="warning" density="compact" variant="tonal">{{ provider.refreshError }}</v-alert>
         <ModelQuota v-if="open" />
         <v-autocomplete v-if="provider.models.length" v-model="modelId" :items="provider.models"
           item-title="label" item-value="id" :label="copy.models" :disabled="testing"

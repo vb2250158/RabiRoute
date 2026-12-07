@@ -9,6 +9,7 @@ import {projectRules} from "./contracts.mjs";
 import { WorkbenchCanvasIndex } from "./workbenchCanvasIndex.mjs";
 import { canvasGraphThumbnail } from "./workbenchThumbnail.mjs";
 import { mergeCanvasEdits, sameCanvasValue } from "./workbenchCanvasMerge.mjs";
+import { prepareManualTextVersions, WorkbenchTextVersions } from "./workbenchTextVersions.mjs";
 
 const uuid = /^[a-f0-9-]{36}$/;
 const digest = value => createHash("sha256").update(value).digest("hex");
@@ -36,6 +37,7 @@ export class WorkbenchProjects {
     this.pool = pool(this.root);
     this.canvasIndex = new WorkbenchCanvasIndex(runtime.stateRoot, this.root);
     this.canonicalRoots=new Map();
+    this.textVersions = runtime.workbenchRuntimeRoot ? new WorkbenchTextVersions(runtime.workbenchRuntimeRoot) : undefined;
   }
   id(id) { if (typeof id !== "string" || !uuid.test(id)) throw new VideoError("项目或画布不存在。", 404); return id; }
   projectDirectory(id) { return path.join(this.root, this.id(id)); }
@@ -332,7 +334,12 @@ export class WorkbenchProjects {
       record.preview = previous.preview;
       delete record.externalDependencies;
       try { validateCanvas(record, this.definition); } catch (error) { throw new VideoError(error.message); }
-      await this.commitCanvas(projectId, record, () => this.atomic(path.join(this.canvasDirectory(projectId, canvasId), "canvas.json"), record, access), access);
+      const versions = this.textVersions ? await prepareManualTextVersions(this.textVersions, projectId, previous, record, access) : [];
+      await this.commitCanvas(projectId, record, async () => {
+        await this.atomic(path.join(this.canvasDirectory(projectId, canvasId), "canvas.json"), record, access);
+        for (const version of versions) await this.textVersions.commit(version, access)
+          .catch(() => this.runtime.auditWorkbench?.("workbench_text_version_archive_failed", version.id, "failed"));
+      }, access);
       return {...record,externalDependencies:externalDependencies(record)};
     });
   }

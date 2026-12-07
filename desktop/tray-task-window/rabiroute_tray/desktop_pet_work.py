@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from .desktop_pet_dialogue import DesktopPetDialogue
 
 
 WORK_PHASE_ACTIONS = {
@@ -45,8 +46,13 @@ class _WorkTurn:
 
     @property
     def presentation(self) -> tuple[str, str]:
+        phase, cue = self.presentation_cue
+        return phase, TOOL_TEXT.get(cue) or WORK_TEXT[cue]
+
+    @property
+    def presentation_cue(self) -> tuple[str, str]:
         phase, activity = next(reversed(self.tools.values())) if self.tools else (self.phase, self.activity)
-        return phase, TOOL_TEXT.get(activity, WORK_TEXT[phase])
+        return phase, activity if activity in TOOL_TEXT else phase
 
 
 class DesktopPetWork:
@@ -144,16 +150,24 @@ class DesktopPetWork:
             return self._finished_phase, WORK_TEXT[self._finished_phase], self._finished_until
         return "", "", 0
 
-    def bubble(self, now: float, mode: str, result_seconds: int) -> tuple[str, str, bool, float]:
+    def bubble(self, now: float, mode: str, result_seconds: int,
+               dialogue: DesktopPetDialogue | None = None) -> tuple[str, str, bool, float]:
         if self._result:
-            _, _, phase, open_key, finished = self._result
+            session, turn_key, phase, open_key, finished = self._result
             if now < finished + result_seconds:
-                return WORK_TEXT[phase], open_key, True, finished + result_seconds
+                text = WORK_TEXT[phase]
+                if dialogue:
+                    text = dialogue.line("work", phase, selection_key=f"{session}\0{turn_key}", default=text)
+                return text, open_key, True, finished + result_seconds
         if self._turns and mode != "hidden":
-            turn = next(reversed(self._turns.values()))
-            phase, text = turn.presentation
+            session, turn = next(reversed(self._turns.items()))
+            phase, cue = turn.presentation_cue
             if mode == "step" and turn.step and phase != "waiting":
                 text = turn.step
+            else:
+                text = TOOL_TEXT.get(cue) or WORK_TEXT[cue]
+                if dialogue:
+                    text = dialogue.line("work", cue, selection_key=f"{session}\0{turn.key}", default=text)
             return text, turn.open_key, False, 0
         return "", "", False, 0
 

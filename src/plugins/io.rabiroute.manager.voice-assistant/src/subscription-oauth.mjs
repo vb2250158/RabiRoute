@@ -5,6 +5,16 @@ const endpoints = {
   grok: { url:'https://auth.x.ai/oauth2/token', client:'b1a00492-073a-47ea-816f-4c329264a828' },
 };
 
+/** Reads a display label from an already-owned token. Authentication still uses the grant itself. */
+export function subscriptionTokenUsername(token) {
+  if (typeof token !== 'string') return undefined;
+  try {
+    const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
+    return [claims?.email, claims?.['https://api.openai.com/profile']?.email, claims?.preferred_username]
+      .find(value => typeof value === 'string' && value.trim())?.trim();
+  } catch { return undefined; }
+}
+
 export async function refreshSubscriptionAccount(provider, account, signal, request=withSubscriptionResponse) {
   const route=endpoints[provider];
   if (!route || typeof account.refreshToken!=='string' || !account.refreshToken) throw Error('MODEL_SERVICE_SUBSCRIPTION_SIGNIN_REQUIRED');

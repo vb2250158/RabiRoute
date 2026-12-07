@@ -28,6 +28,7 @@ export type WorkbenchAgentEntry = {
   provider: string;
   label: string;
   detail?: string;
+  accountUsername?: string;
   modelProvider?: { id: string; label: string };
   disabled?: boolean;
   installUrl?: string;
@@ -185,12 +186,18 @@ export function workbenchAgentEntry(entries: readonly WorkbenchAgentEntry[], key
   return entries.find(entry => entry.key === key);
 }
 
-type ChatService = { id: string; kind: string; provider: string; model: string; name: string; configured?: boolean };
-const chatModelsPreviewKey = ["workbench-chat-api-models"];
+type ChatService = {
+  id: string; kind: string; provider: string; model: string; name: string;
+  modelLabel?: string; accountUsername?: string; configured?: boolean;
+};
+const chatModelsPreviewKey = ["workbench-chat-api-model-display"];
 export const cachedWorkbenchChatModels = () => readPreview<WorkbenchAgentEntry[]>(chatModelsPreviewKey);
 
 export async function readWorkbenchChatModels(signal: AbortSignal): Promise<WorkbenchAgentEntry[]> {
-  const response = await fetch("/api/model-services/api-models", { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) });
+  const url = "/api/model-services/api-models";
+  const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) };
+  let response = await fetch(url + "?view=workbench", options);
+  if (response.status === 400) response = await fetch(url, options);
   if (previewAccessDenied(response.status)) writePreview(chatModelsPreviewKey, undefined);
   const body = await response.json();
   if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) {
@@ -206,15 +213,28 @@ export async function readWorkbenchChatModels(signal: AbortSignal): Promise<Work
     .filter(row => row?.kind === "llm" && row.configured && row.id && ["compatible", "workbuddy-cn", "chatgpt-plan", "codex-subscription", "workbuddy-http", "grok-subscription"].includes(row.provider))
     .map((row): WorkbenchAgentEntry => {
       const family = subscriptionModelFamily(row.provider);
+      const prefix = family ? `${family} · ` : "";
+      let label = row.modelLabel || (prefix && row.name.startsWith(prefix) ? row.name.slice(prefix.length) : row.name);
+      if (!row.modelLabel) {
+        if (row.provider === "codex-subscription" || row.provider === "grok-subscription") {
+          label = label.replace(/ · 订阅账号 \d+$/, "");
+        } else if (row.provider === "chatgpt-plan") {
+          label = label.replace(/ · [a-f0-9]{8}$/, "");
+        }
+      }
+      if (row.provider === "workbuddy-http" && row.model.endsWith("-free") && !/free|免费/i.test(label)) {
+        label += "（免费）";
+      }
       return {
-        key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label: row.name, detail: row.model,
+        key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label, detail: row.model,
+        ...(row.accountUsername ? { accountUsername: row.accountUsername } : {}),
         modelProvider: {
           id: family ? `api-family:${family}` : row.provider,
           label: family ? `${family} API` : providers.get(row.provider) ?? row.name,
         },
       };
     });
-  writePreview(chatModelsPreviewKey, rows);
+  writePreview(chatModelsPreviewKey, rows.map(({ accountUsername, ...row }) => row));
   return rows;
 }
 

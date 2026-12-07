@@ -1,5 +1,6 @@
 import path from 'node:path';
-import {expandVariables} from './workbenchGraph.mjs';
+import {COMMAND_INPUT_PARAMETER, expandVariables} from './workbenchGraph.mjs';
+import {fingerprint, ownedFile} from './workbenchArtifacts.mjs';
 
 /** Trusted per-machine roots may vary by a validated date, never by an arbitrary path variable. */
 export function resolveWorkbenchBinding(binding, variables) {
@@ -18,6 +19,59 @@ export function expandRootReferences(value, roots) {
     if(!roots[key])throw new Error('未配置目录绑定：'+key);
     return roots[key];
   });
+}
+
+/** A linked file is passed as a single argv element, using live-verified evidence for this attempt. */
+export async function resolveCommandInputArgs(args, node, run, attempt) {
+  const roots = run.binding.roots;
+  const resolved = new Map();
+  const result = [];
+  for (const arg of args) {
+    if (!arg.includes('{input:')) {
+      result.push(expandRootReferences(arg, roots));
+      continue;
+    }
+    const name = /^\{input:([^{}]+)\}$/.exec(arg)?.[1];
+    if (!name || !COMMAND_INPUT_PARAMETER.test(name)) {
+      throw new Error('输入路径占位符须独立占一项，例如 {input:report}。');
+    }
+    if (resolved.has(name)) {
+      result.push(resolved.get(name));
+      continue;
+    }
+    const input = (node.inputs ?? []).find(row => row.parameter === name);
+    if (!input) throw new Error(`命令路径参数未连接：${name}。`);
+
+    const evidence = attempt.inputEvidence ?? [];
+    let verified, ref;
+    if (input.producerNodeId) {
+      const parent = run.attempts[input.producerNodeId] ?? run.scopedInputs?.[node.id]?.artifacts?.[input.producerNodeId];
+      const files = parent?.artifacts?.filter(row => row.key === input.artifactKey) ?? [];
+      if (parent?.state !== 'succeeded' || parent.validation?.some(row => row.key === input.artifactKey && row.passed === false)) {
+        throw new Error(`命令路径参数的产物尚未通过校验：${name}。`);
+      }
+      if (files.length !== 1) throw new Error(`命令路径参数须对应一份文件：${name}。`);
+      const file = files[0];
+      ref = file;
+      verified = evidence.find(row => row.artifactId === file.artifactId && row.key === file.key &&
+        row.root === file.root && row.path === file.path && row.sha256 === file.sha256 && row.bytes === file.bytes);
+    } else {
+      ref = input.ref;
+      verified = evidence.find(row => row.ref?.root === ref?.root && row.ref?.path === ref?.path);
+    }
+    const root = roots[ref?.root];
+    if (!verified || typeof root !== 'string' || !path.isAbsolute(root)) {
+      throw new Error(`命令路径参数缺少本机文件校验：${name}。`);
+    }
+    const file = await ownedFile(root, ref.path);
+    const actual = await fingerprint(path.dirname(file), path.basename(file));
+    if (actual.sha256 !== verified.sha256 || actual.bytes !== verified.bytes) {
+      throw new Error(`命令路径参数的文件已发生变化：${name}。`);
+    }
+    resolved.set(name, file);
+    result.push(file);
+  }
+  return result;
 }
 /** Parameters are data; check parameters retain their configuration reference rather than becoming unknown CLI flags. */
 export function resolveNodeParameters(node) {

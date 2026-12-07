@@ -17,7 +17,7 @@
       "name": "Antigravity CLI",
       "required": true
     },
-    "capabilities": {}
+    "capabilities": { "workbenchTextModel": 1 }
   },
   "sessionBinding": {
     "sessionId": "antigravityCliSessionId",

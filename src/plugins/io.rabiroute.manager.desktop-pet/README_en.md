@@ -13,7 +13,8 @@ This built-in Manager plugin reuses original persona assets, desktop settings, c
 | `binding.read` | GET empty suffix | Original persona binding and defaults |
 | `binding.patch` | PATCH empty suffix | Merge and persist binding |
 | `binding.put` | PUT empty suffix | Preserve native merge semantics |
-| `dialogue.read` | GET `/dialogue` | Persona dialogue text |
+| `dialogue.read` | GET `/dialogue` | Persona dialogue and its revision |
+| `dialogue.update` | PUT `/dialogue` | Save the selected persona's lines |
 | `say` | POST `/say` | Display a line on the persona's pet, with optional local speech |
 | `speech-settings.read` | GET `/speech-settings` | Read the pet's speech default |
 | `speech-settings.update` | PATCH `/speech-settings` | Save the pet's speech default |

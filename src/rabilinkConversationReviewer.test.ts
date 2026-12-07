@@ -77,6 +77,7 @@ test("automatic conversation review waits for an idle Codex thread and then adva
   assert.match(prompts.at(-1) || "", /identity-relations\/observations/);
   assert.match(prompts.at(-1) || "", /"routeId":"Ilias"/);
   assert.match(prompts.at(-1) || "", /"channel":"rabilink"/);
+  assert.match(prompts.at(-1) || "", /日常分享、共同话题或关心/);
   assert.doesNotMatch(prompts.at(-1) || "", /这句话只应该先进入账本/);
   assert.equal(listIdentityEndpointAccounts(roleDir).length, 1);
   assert.equal(listIdentityParticipants(roleDir).length, 1);
@@ -119,8 +120,11 @@ test("a touchpad review request guides the current turn immediately even without
   assert.match(guided[0], /"routeId":"RabiLink"/);
   assert.match(guided[0], /"channel":"rabilink"/);
   assert.match(guided[0], /"proactive":true/);
-  assert.match(guided[0], /"targetDeviceKinds":\["glasses"\]/);
-  assert.match(guided[0], /ok=true 且 status=sent/);
+  assert.match(guided[0], /"sender":\{"agentType":"codex","sessionId":/);
+  assert.match(guided[0], /"targetDeviceIds":\[/);
+  assert.match(guided[0], /"presentation":\["text","notification"\]/);
+  assert.match(guided[0], /原会话与接收端/);
+  assert.match(guided[0], /status=sent 表示中转接受/);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dataDir, "rabilink-conversation-review-state.json"), "utf8")), {
     schemaVersion: 1,
     lastHandledReviewRequestId: "rabilink-control:review-1",
@@ -222,7 +226,9 @@ test("an idle Codex thread periodically reflects on user intent even without a n
   assert.match(prompts[0], /计划、任务、记忆或最近工具结果/);
   assert.match(prompts[0], /先完整读取并遵循主动审阅策略/);
   assert.match(prompts[0], /### 本机现场取证/);
-  assert.match(prompts[0], /collect-heartbeat-evidence\.ps1 -CaptureScreen -CaptureCamera -IncludeWindowTitle/);
+  assert.match(prompts[0], /仅当补查会改变本轮行动、已有授权覆盖所需来源/);
+  assert.match(prompts[0], /collect-heartbeat-evidence\.ps1/);
+  assert.doesNotMatch(prompts[0], /-CaptureScreen -CaptureCamera/);
   assert.match(prompts[0], /查看后删除 manifest、屏幕图、摄像头图和证据临时目录/);
 
   const second = await reviewer.check();

@@ -1,10 +1,11 @@
 // Presentation geometry and form metadata. Persistence and DAG rules stay with the original owner.
 // @ts-ignore Shared pure graph contract, also used by the storage/run owners.
-import { validateGraph, resolveLinkedText } from "../../workbenchGraph.mjs";
+import { validateGraph, resolveLinkedText, isCliNode } from "../../workbenchGraph.mjs";
 import type { NodeLayout } from "./useVideoCanvas";
 export { canvasGraphThumbnail, wirePath } from "../../workbenchThumbnail.mjs";
+export { isCliNode };
 export type Point = { x:number; y:number };
-export type TextPreview = { attemptId:string; text:string };
+export type TextPreview = { attemptId:string; text:string; manual?:boolean };
 export type FlowNode = { id:string; kind:string; title?:string; enabled?:boolean; gate?:boolean; optional?:boolean; config:Record<string,any>; textPreview?:TextPreview; layout?:NodeLayout; inputs?:any[]; requirements?:any[]; [key:string]:unknown };
 /** Canvas cards may keep a display ID distinct from the workflow node ID. */
 export function scopedRunNodeIds(nodes: readonly FlowNode[], ids: readonly string[]) {
@@ -18,7 +19,7 @@ export type FlowGraph = { nodes:FlowNode[]; edges:FlowEdge[]; groups:FlowGroup[]
 export type MediaLink = { from: string; to: string; parameter?: string };
 export type WorkflowInputLink = MediaLink & { sourceTitle: string; artifactKeys: string[] };
 export type WorkbenchCanvas = { mediaLinks?: MediaLink[]; version:number; id:string; name:string; revision:number; workspaceBindingKey:string; variables:unknown[]; graph:FlowGraph; [key:string]:unknown };
-export type WorkbenchDefinition = { capabilities:Record<string,WorkbenchCapability>; edgeConditions:string[]; nodeStates:Record<string,{label:string}>; runStates?:Record<string,{label:string}>; [key:string]:unknown };
+export type WorkbenchDefinition = { capabilities:Record<string,WorkbenchCapability>; edgeConditions:string[]; nodeStates:Record<string,{label:string; terminal?:boolean}>; runStates?:Record<string,{label:string}>; [key:string]:unknown };
 export function nodeConfigFields(definition: WorkbenchDefinition | undefined, kind: string): ConfigField[] {
   const defined = definition?.capabilities?.[kind]?.fields;
   return Array.isArray(defined) && defined.length ? defined : (configFields[kind] ?? []);
@@ -27,8 +28,59 @@ export type WorkbenchRunReceipt = {
   id: string;
   projectId: string;
   canvasId: string;
-  attempts: Record<string, { nodeId: string; artifacts?: { artifactId: string; key: string; path: string }[] }>;
+  attempts: Record<string, { id?:string; nodeId:string; state?:string; reason?:string; startedAt?:string; finishedAt?:string;
+    artifacts?: { artifactId: string; key: string; path: string }[];
+    validation?: { key: string; passed: boolean }[];
+  }>;
 };
+export type WorkbenchRunActivity = {
+  runId: string;
+  projectId: string;
+  canvasId: string;
+  attemptStates: Record<string, string>;
+  attemptTimes?: Record<string, WorkbenchAttemptTime>;
+};
+export type WorkbenchAttemptTime = { startedAt: string; finishedAt?: string };
+
+export function workbenchRunDuration(time: WorkbenchAttemptTime | undefined, live: boolean, now: number) {
+  if (!time) return;
+  const start = Date.parse(time.startedAt);
+  if (!Number.isFinite(start)) return;
+  const elapsed = time.finishedAt ? Date.parse(time.finishedAt) - start : live ? Math.max(0, now - start) : NaN;
+  if (!Number.isFinite(elapsed) || elapsed < 0) return;
+  if (elapsed < 1000) return live ? "0秒" : `${elapsed}ms`;
+  const seconds = Math.floor(elapsed / 1000);
+  const minutes = Math.floor(seconds / 60);
+  if (minutes >= 60) return `${Math.floor(minutes / 60)}时${String(minutes % 60).padStart(2, "0")}分`;
+  return minutes ? `${minutes}分${String(seconds % 60).padStart(2, "0")}秒` : `${seconds}秒`;
+}
+
+export type WorkbenchArtifactReference = { key: string; path: string } &
+  ({ artifactId: string; existingNodeId?: never } | { existingNodeId: string; artifactId?: never });
+
+export function workflowArtifactLink(runId: string, artifact: WorkbenchArtifactReference) {
+  const runRoute = `/v2/runs/${encodeURIComponent(runId)}`;
+  const name = artifact.path.split("/").at(-1) || artifact.key;
+  if (artifact.artifactId === undefined) return {
+    id: `${runId}:${artifact.existingNodeId}:${artifact.key}`,
+    name,
+    path: artifact.path,
+    key: artifact.key,
+    sourceRunId: runId,
+    href: `/api/video${runRoute}/existing-audio?${new URLSearchParams({ node: artifact.existingNodeId, output: artifact.key })}`,
+    existing: true,
+  };
+  const query = `?artifact=${encodeURIComponent(artifact.artifactId)}`;
+  return {
+    id: artifact.artifactId,
+    name,
+    path: artifact.path,
+    key: artifact.key,
+    sourceRunId: runId,
+    href: `/api/video${runRoute}/artifacts${query}`,
+    textRoute: `${runRoute}/artifact-text${query}`,
+  };
+}
 
 export function workflowRunArtifacts(
   receipt: WorkbenchRunReceipt,
@@ -37,12 +89,8 @@ export function workflowRunArtifacts(
   if (receipt.id !== scope.runId || receipt.projectId !== scope.projectId || receipt.canvasId !== scope.canvasId) return [];
   const attempt = receipt.attempts[scope.nodeId];
   if (attempt?.nodeId !== scope.nodeId) return [];
-  return (attempt.artifacts ?? []).map(artifact => ({
-    id: artifact.artifactId,
-    name: artifact.path.split("/").at(-1) || artifact.key,
-    path: artifact.path,
-    href: `/api/video/v2/runs/${encodeURIComponent(receipt.id)}/artifacts?artifact=${encodeURIComponent(artifact.artifactId)}`
-  }));
+  const unverified = new Set(attempt.validation?.filter(result => result.passed === false).map(result => result.key));
+  return (attempt.artifacts ?? []).filter(artifact => !unverified.has(artifact.key)).map(artifact => workflowArtifactLink(receipt.id, artifact));
 }
 
 export function initialFlowNodeConfig(kind: string): Record<string, unknown> {
@@ -82,8 +130,16 @@ export function workflowInputLinks(nodes: readonly FlowNode[]) {
   }
   return linksByTarget;
 }
-export function workflowArtifactKeys(node?: FlowNode) {
+export function workflowArtifactKeys(node?: FlowNode): string[] {
+  if (node?.kind === "asset" && !node.config.legacyCardId && typeof node.config.ref?.path === "string" && node.config.ref.path) {
+    const key = node.config.artifactKey ?? "asset";
+    return [typeof key === "string" && key ? key : "asset"];
+  }
   return [...new Set((node?.requirements ?? []).map(item => item?.key).filter((key): key is string => typeof key === "string" && key.length > 0))];
+}
+export function workflowArtifactPath(node: FlowNode | undefined, key: string): string | undefined {
+  if (node?.kind === "asset" && !node.config.legacyCardId && workflowArtifactKeys(node).includes(key)) return node.config.ref?.path;
+  return node?.requirements?.find(item => item?.key === key)?.path;
 }
 /** Edge kinds stay three in storage; the canvas only offers one in port and one out port. */
 export type EdgeKind = "step" | "input" | "content";
@@ -104,9 +160,10 @@ export function resolveEdgeKind(input: {
   const textSources = new Set(input.textSourceIds ?? []);
   const mediaTargets = new Set(input.mediaIds ?? []);
   if (textSources.has(input.from) && mediaTargets.has(input.to)) return "content";
+  if (input.sourceNode && input.targetNode && workflowArtifactKeys(input.sourceNode).length) return "input";
   if (input.targetNode?.config.textOutput === true && (mediaTargets.has(input.from) || input.sourceNode?.config.textOutput === true)) return "content";
   if (!input.sourceNode || !input.targetNode) return undefined;
-  return workflowArtifactKeys(input.sourceNode).length ? "input" : "step";
+  return "step";
 }
 export function connectWorkflowInput(graph: FlowGraph, definition: WorkbenchDefinition, from: string, to: string, artifactKey: string) {
   const source = graph.nodes.find(node => node.id === from);

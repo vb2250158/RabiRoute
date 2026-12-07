@@ -238,6 +238,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.173 - 2026-12-07
+
+- RabiRoute 0.15.173 adds shared CLI text model discovery, Workbench run history, cached subscription models, and configurable desktop pet dialogue.
+- The Workbench (io.rabiroute.manager.video) 0.2.139 text model picker displays standard models by name on one line. Subscription models show the full account username on a second line, supplied by Voice Assistant (io.rabiroute.manager.voice-assistant) 1.1.74.
+- Roles and Personas (io.rabiroute.manager.persona) 0.1.109 adds missing Chinese labels for companion, lift, throw, and airborne actions and uses consistent task-linked animation labels in the library and playback rules.
+- Voice Assistant (io.rabiroute.manager.voice-assistant) 1.1.72 shows cached subscription API models on the Model Services page while refreshing the catalog in the background.
+- Workbench reuses the open canvas when showing node settings, reducing delays from repeated requests.
+- Desktop pet bubble settings let each persona customize work statuses, companion greetings, operation notices, and idle remarks. Cues can choose from several lines. Status bubbles omit the arrow and still open the bound session when clicked.
+- Workbench 0.2.140 discovers CLI plugins that declare text model protocol v1. Antigravity CLI 0.1.9 supplies the shared catalog; refreshes expose new models, reasoning levels, and catalog failure details.
+
 ## 0.15.172 - 2026-12-07
 
 - RabiRoute 0.15.172 enables LAN access by default and generates an access key for each host.

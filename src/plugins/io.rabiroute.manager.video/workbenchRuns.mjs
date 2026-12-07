@@ -10,18 +10,56 @@ import { AUTODL_WORKFLOWS } from './src/autodlWorkflow.mjs';
 const hostedRules = new Map(AUTODL_WORKFLOWS.map(row => [row.id,row.input_rules]));
 import { isHostedVideo, hostedCommand } from "./hostedVideo.mjs";
 import { VideoError, isCliImageModel } from "./service.mjs";
-import { validateCanvas, validateHostedVideoNodes, expandVariables,resolveTemplates,resolveLinkedText } from "./workbenchGraph.mjs";
+import { validateCanvas, validateHostedVideoNodes, expandVariables,resolveTemplates,resolveLinkedText, TEXT_LIMIT_CHARS, isCliNode } from "./workbenchGraph.mjs";
 import { fingerprint, inspectRequirements, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
 import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
 import {triggerWorkbench} from "./workbenchTriggers.mjs";
-import {resolveWorkbenchBinding, expandRootReferences, resolveNodeParameters} from "./workbenchBindings.mjs";
+import {resolveWorkbenchBinding, expandRootReferences, resolveCommandInputArgs, resolveNodeParameters} from "./workbenchBindings.mjs";
 import {cliImageModelId, createWorkbenchCliCatalog, readCliEvent} from "./workbenchCli.mjs";
+import { sameCanvasValue } from "./workbenchCanvasMerge.mjs";
+import { archiveGeneratedTextVersions, editableArtifactExtensions, generatedVersionId, legacyEditVersionId, queryNodeTextVersions,
+  readNodeTextVersion, WorkbenchTextVersions } from "./workbenchTextVersions.mjs";
 
 const hash = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const artifactEditByteLimit = TEXT_LIMIT_CHARS * 4 + 3;
+const artifactAudioTypes = new Map(Object.entries({
+  ".wav": "audio/wav", ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac",
+  ".flac": "audio/flac", ".ogg": "audio/ogg", ".opus": "audio/ogg",
+}));
 const terminalRuns = new Set(Object.entries(definition.runStates).filter(([,row])=>row.terminal).map(([state])=>state));
+const cliResultLineLimit = 18;
+const cliResultLineChars = 360;
+const cliResultTextChars = 6000;
+const hasCliResult = attempt => Boolean(attempt?.startedAt && definition.nodeStates[attempt.state]?.terminal);
+const hasGeneratedText = (node, attempt) => Boolean(node.kind === "agent" && node.config.textOutput === true &&
+  !node.config.manualContent && attempt?.state === "succeeded" && typeof attempt.outputText === "string" && attempt.outputText.trim());
+function runAttemptActivity(run) {
+  const attempts = Object.entries(run.attempts);
+  return {
+    runId: run.id,
+    attemptStates: Object.fromEntries(attempts.map(([nodeId, attempt]) => [nodeId, attempt.state])),
+    attemptTimes: Object.fromEntries(attempts.flatMap(([nodeId, attempt]) => typeof attempt.startedAt === "string"
+      ? [[nodeId, { startedAt: attempt.startedAt, ...(typeof attempt.finishedAt === "string" ? { finishedAt: attempt.finishedAt } : {}) }]]
+      : [])),
+  };
+}
 const timestamp = () => new Date().toISOString();
 const missing = error => { if (error.code === "ENOENT") return undefined; throw error; };
+const executionNode = ({ layout, textPreview, ...node }) => node;
+function sameExecutionNode(previous, current, outputText) {
+  if (current.kind === "agent" && !current.config.manualContent && typeof outputText === "string" && current.config.text === outputText) {
+    const { text, ...config } = current.config;
+    if (previous.config.text !== undefined) config.text = previous.config.text;
+    current = { ...current, config };
+  }
+  return sameCanvasValue(executionNode(previous), executionNode(current));
+}
+const executionInput = ({ artifactId, attemptId, ...row }) => row;
+const agentFileRefs = node => node.kind === "agent" ? [node.config.briefRef, node.config.contextProjection?.ref].filter(Boolean) : [];
+const originalAttemptId = attempt => attempt?.reusedFromAttemptId ?? attempt?.id;
+const incomingConditions = (run, id) => run.snapshot.graph.edges.filter(edge => edge.to === id)
+  .map(edge => JSON.stringify([edge.from, edge.fromPort, edge.toPort, edge.condition, edge.allowSkip === true])).sort();
 /** Plain-object test shared by the run contract; arrays and null are not variable maps. */
 const object = value => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 // Old records always read both names; only the declared one is ever written.
@@ -80,6 +118,7 @@ export class WorkbenchRuns {
     this.runtime = runtime; this.projects = projects; this.media = media; this.publish = publish; this.modelServices = modelServices;
     this.root = runtime.workbenchRuntimeRoot; this.runs = new Map(); this.flights = new Map(); this.repump = new Set(); this.writes=new Map(); this.logWrites=new Map(); this.mediaWaiters=new Map(); this.processes = new Map(); this.releases = new Map(); this.serial = Promise.resolve(); this.closing = false;
     this.schedulerWake = new Map();
+    this.textVersions = this.root ? new WorkbenchTextVersions(this.root) : undefined;
     this.recordIssues=[]; this.agentEventStream=undefined; this.agentEventFlight=undefined;
     this.agentRetryRequests = new Set();
     this.modelRequests = new Map();
@@ -98,8 +137,12 @@ export class WorkbenchRuns {
       },
     });
   }
-  async listCli(refresh = false, sharing) {
-    const catalog = await this.cli.list(refresh);
+  async listCli(refresh = false, sharing, signal = AbortSignal.timeout(40_000)) {
+    const [legacy, registered] = await Promise.all([
+      this.cli.list(refresh),
+      this.runtime.workbenchTextAdapters?.list(refresh, signal) ?? [],
+    ]);
+    const catalog = { ...legacy, providers: [...legacy.providers, ...registered] };
     if (!sharing) return catalog;
     return { ...catalog, providers: catalog.providers.flatMap(provider => {
       const models = provider.models.filter(model => sharing("llm", cliImageModelId(provider.id, model.id)));
@@ -113,6 +156,14 @@ export class WorkbenchRuns {
       throw new VideoError("此电脑未提供所选 CLI 文字模型。", 403);
     if (this.closing || this.runtime.readOnly) throw new VideoError("模型服务不可用或只读。", 423);
     if (!input.trim()) throw new VideoError("请输入需要模型处理的文字。", 400);
+    if (this.runtime.workbenchTextAdapters?.has(provider)) {
+      const text = await this.runRegisteredCliText({ provider, model }, input, randomUUID(), signal, () => {
+        access.beforeMutation();
+        if (access.modelSharing?.("llm", cliImageModelId(provider, model)) === false)
+          throw new VideoError("此电脑未提供所选 CLI 文字模型。", 403);
+      }, 24_000);
+      return { text };
+    }
     signal.throwIfAborted();
     access.beforeMutation();
     await fs.mkdir(this.root, { recursive: true });
@@ -155,7 +206,16 @@ export class WorkbenchRuns {
   }
   /** A new state is written only once the published definition declares it; readers accept both. */
   approvalState() { return Object.hasOwn(this.projects.definition?.nodeStates ?? {}, "waiting_approval") ? "waiting_approval" : "waiting_human"; }
-  resolveCli(node, binding) {
+  async resolveCli(node, binding) {
+    const selection = node.config.cli;
+    if (this.runtime.workbenchTextAdapters?.has(selection.provider)) {
+      if (node.config.textOutput !== true || node.requirements?.length || node.config.attachments?.some(file => file.kind !== "text") ||
+        node.config.linkedMediaContext) throw new Error("所选 CLI 仅支持文字输入和输出。");
+      const provider = await this.runtime.workbenchTextAdapters.read(selection.provider, AbortSignal.timeout(40_000));
+      if (!provider?.models.some(model => model.id === selection.model))
+        throw new Error(provider?.refreshError || "请从该 CLI 当前清单中选择一个模型。");
+      return { registeredText: true };
+    }
     const profile = binding.workbuddyCli;
     return this.cli.resolve(node.config.cli,binding.roots.project || binding.roots.runtime || path.join(this.root,"text-cli"),binding.roots.output,{
       legacyPanelAuth: profile?.useLegacyPanelAuth === true,
@@ -164,18 +224,80 @@ export class WorkbenchRuns {
       textOnly: node.config.textOutput === true && !node.requirements?.length,
     });
   }
+  async runRegisteredCliText(selection, input, attemptId, signal, beforeLaunch, maxChars) {
+    signal.throwIfAborted();
+    await fs.mkdir(this.root, { recursive: true });
+    const cwd = await fs.mkdtemp(path.join(this.root, ".cli-inference-"));
+    try {
+      await this.runtime.validateWorkbenchRuntimeRoot?.(cwd);
+      let launched = false;
+      const result = await this.runtime.workbenchTextAdapters.run(selection.provider, selection.model, input, {
+        signal, assertCurrent: () => signal.throwIfAborted(),
+        execute: async ({ executable, argv, env, stdin }, readLine) => {
+          if (launched) throw new Error("CLI 文字请求已有进程租约。");
+          launched = true;
+          if (!path.isAbsolute(executable)) throw new Error("CLI 必须由模型插件提供本机可执行文件。");
+          await this.runtime.validateWorkbenchExecutable?.(executable);
+          signal.throwIfAborted();
+          beforeLaunch();
+          let pending = "", parseError;
+          const handle = this.runtime.launchWorkbenchProcess({ attemptId, executable, argv, env, cwd, stdin, timeoutMs: 120_000 }, (stream, chunk) => {
+            if (stream !== "stdout") return;
+            try {
+              const lines = (pending + chunk).split("\n");
+              pending = lines.pop();
+              if (pending.length > 4 * 1024 ** 2) throw new Error("CLI 输出行过长。");
+              for (const line of lines) readLine(line);
+            } catch (error) {
+              parseError = error instanceof SyntaxError ? new Error("CLI 返回了无效的文字协议消息。") : error;
+              throw parseError;
+            }
+          });
+          const cancel = () => void handle.cancel().catch(() => {});
+          signal.addEventListener("abort", cancel, { once: true });
+          if (signal.aborted) cancel();
+          try {
+            const receipt = await handle.settled;
+            signal.throwIfAborted();
+            if (receipt.timedOut) throw new VideoError("CLI 文字推理超时。", 504);
+            if (parseError) throw parseError;
+            if (receipt.inputError || receipt.outputError) throw new VideoError("CLI 文字输入或输出失败。", 502);
+            if (pending) readLine(pending);
+            return { exitCode: receipt.exitCode };
+          } finally { signal.removeEventListener("abort", cancel); }
+        },
+      });
+      if (!launched || typeof result?.text !== "string" || !result.text.trim() || result.text.length > maxChars)
+        throw new VideoError("CLI 未返回有效的文字结果。", 502);
+      return result.text;
+    } finally { await fs.rmdir(cwd).catch(error => { if (error.code !== "ENOENT") this.runtime.auditWorkbench?.("workbench_run_evidence_cleanup_failed", path.basename(cwd), "failed"); }); }
+  }
   async atomic(file, value) {
-    await fs.mkdir(path.dirname(file), { recursive: true }); const temp = `${file}.${randomUUID()}.tmp`;
-    await fs.writeFile(temp, JSON.stringify(value), { flag: "wx" }); await fs.rename(temp, file);
+    await this.atomicContent(file, JSON.stringify(value));
+  }
+  async atomicContent(file, content) {
+    const temp = `${file}.${randomUUID()}.tmp`;
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    try {
+      await fs.writeFile(temp, content, { flag: "wx" });
+      for (let attempt = 0; ; attempt++) {
+        try { await fs.rename(temp, file); return; }
+        catch (error) {
+          // A concurrent reader can briefly prevent Windows from replacing the record.
+          if (attempt >= 4 || !["EPERM", "EACCES", "EBUSY"].includes(error.code)) throw error;
+          await new Promise(resolve => setTimeout(resolve, 25 * (attempt + 1)));
+        }
+      }
+    } finally { await fs.unlink(temp).catch(() => {}); }
   }
   file(id) { this.projects.id(id); return path.join(this.root, "runs", `${id}.json`); }
   persist(run) {
     const previous=this.writes.get(run.id)||Promise.resolve();
     const operation=previous.then(async()=>{await this.atomic(this.file(run.id), run);
-    await this.atomic(path.join(this.root,"history",`${run.id}.json`),{id:run.id,projectId:run.projectId,canvasId:run.canvasId,state:run.state,createdAt:run.createdAt,canvasRevision:run.canvasRevision});
+    await this.atomic(path.join(this.root,"history",`${run.id}.json`),{id:run.id,projectId:run.projectId,canvasId:run.canvasId,state:run.state,createdAt:run.createdAt,canvasRevision:run.canvasRevision,
+      ...(run.textVersionsTracked ? { textVersionsTracked: true } : {})});
     this.runtime.auditWorkbench?.("workbench_run_saved", run.id, "committed");
-    const attemptStates = Object.fromEntries(Object.entries(run.attempts).map(([id, attempt]) => [id, attempt.state]));
-    this.publish("workbench.changed", { runId: run.id, state: run.state, projectId: run.projectId, canvasId: run.canvasId, attemptStates });
+    this.publish("workbench.changed", { state: run.state, projectId: run.projectId, canvasId: run.canvasId, ...runAttemptActivity(run) });
     });this.writes.set(run.id,operation);return operation.finally(()=>{if(this.writes.get(run.id)===operation)this.writes.delete(run.id);});
   }
   async initialize() {
@@ -219,10 +341,14 @@ export class WorkbenchRuns {
       if (!run.cancelRequested && Object.values(run.attempts).some(attempt => attempt.dispatchStarted && !attempt.completionConfirmed)) this.pump(run);
     }
   }
-  async read(id) {
+  async readRecord(id) {
     this.projects.id(id);let run=this.runs.get(id);
     if(!run){const raw=await fs.readFile(this.file(id),"utf8").catch(missing);if(!raw)throw new VideoError("运行记录不存在。",404);try{run=JSON.parse(raw);}catch{throw new VideoError("原运行记录损坏；已保留文件和执行锁，请恢复原证据。",409);}}
     if(!run || run.id!==id || !Array.isArray(run.snapshot?.graph?.nodes) || !run.binding?.roots || !run.attempts || typeof run.attempts!=="object")throw new VideoError("原运行记录损坏；已保留文件和执行锁，请恢复原证据。",409);
+    return run;
+  }
+  async read(id) {
+    const run = await this.readRecord(id);
     this.runs.set(id,run);
     const completed=[...this.runs.values()].filter(row=>terminalRuns.has(row.state));
     for(const row of completed.slice(0,Math.max(0,completed.length-32)))if(row.id!==id)this.runs.delete(row.id);
@@ -230,16 +356,89 @@ export class WorkbenchRuns {
     for(const attempt of Object.values(view.attempts))attempt.title=titles.get(attempt.nodeId)||attempt.nodeId;
     return view;
   }
-  async list(projectId,canvasId,query={}) {
+  async list(projectId,canvasId,query={},include) {
     const limit=Number(query.limit||20);if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw new VideoError("历史分页数量无效。");
     const after=String(query.cursor||"");if(after)this.projects.id(after);
     const names=await fs.readdir(path.join(this.root,"history")).catch(error=>{if(error.code==="ENOENT")return[];throw error;});
     const rows=[];
     for(const name of names.sort().filter(name=>/^[a-f0-9-]{36}\.json$/.test(name)&&name.slice(0,-5)>after)) {
       const row=JSON.parse(await fs.readFile(path.join(this.root,"history",name),"utf8"));
-      if(row.projectId===projectId&&row.canvasId===canvasId)rows.push(row);if(rows.length>limit)break;
+      if(row.projectId===projectId&&row.canvasId===canvasId&&(!include||include(row)))rows.push(row);if(rows.length>limit)break;
     }
     return{runs:rows.slice(0,limit),nextCursor:rows.length>limit?rows[limit-1].id:null,recordIssues:this.recordIssues};
+  }
+  async listTextVersionRuns(projectId, canvasId, cursor) {
+    return this.list(projectId, canvasId, { cursor, limit: 12 }, row => !row.textVersionsTracked);
+  }
+  async canvasActivity(projectId, canvasId, access) {
+    const canvas = await this.projects.readCanvas(projectId, canvasId, access);
+    const cliNodes = new Set(canvas.graph.nodes.filter(isCliNode).map(node => node.id));
+    const textNodes = new Set(canvas.graph.nodes.filter(node => node.kind === "agent" && node.config.textOutput === true).map(node => node.id));
+    const outputs = new Map(canvas.graph.nodes.map(node => [node.id, {
+      node, requirements: node.kind === "asset" ? [{ key: node.config.artifactKey || "asset" }] : node.requirements ?? [],
+    }]).filter(([, entry]) => entry.requirements.length));
+    const history = [];
+    let cursor;
+    do {
+      const page = await this.list(projectId, canvasId, { limit:100, cursor });
+      history.push(...page.runs);
+      cursor = page.nextCursor;
+    } while (cursor);
+    history.sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id));
+    const current = history.find(row => !terminalRuns.has(row.state) && row.state !== "interrupted") ?? history[0];
+    const artifacts = Object.create(null);
+    const cliResults = Object.create(null);
+    const textResults = Object.create(null);
+    const readHistory = row => this.readRecord(row.id).catch(error => {
+      if (error instanceof VideoError && [404, 409].includes(error.status)) return undefined;
+      throw error;
+    });
+    const currentRun = current && await readHistory(current);
+    const activity = currentRun ? runAttemptActivity(currentRun) : null;
+    const missingStates = new Set(currentRun?.scoped
+      ? canvas.graph.nodes.map(node => node.id).filter(id => !Object.hasOwn(activity.attemptStates, id))
+      : []);
+    for (const row of history) {
+      if (!missingStates.size && !outputs.size && !cliNodes.size && !textNodes.size) break;
+      const run = row.id === current?.id ? currentRun : await readHistory(row);
+      if (!run) continue;
+      const sameScope = missingStates.size > 0 && run.id !== currentRun.id &&
+        sameCanvasValue(run.snapshot.variables, currentRun.snapshot.variables);
+      const executedCliNodes = cliNodes.size ? new Set(run.snapshot.graph.nodes.filter(isCliNode).map(node => node.id)) : undefined;
+      for (const [nodeId, attempt] of Object.entries(run.attempts)) {
+        if (sameScope && missingStates.has(nodeId) && this.projects.definition.nodeStates[attempt.state]?.terminal) {
+          activity.attemptStates[nodeId] = attempt.state;
+          if (attempt.startedAt) activity.attemptTimes[nodeId] = {
+            startedAt: attempt.startedAt, ...(attempt.finishedAt ? { finishedAt: attempt.finishedAt } : {}),
+          };
+          missingStates.delete(nodeId);
+        }
+        if (textNodes.has(nodeId) && attempt.textResultFile && attempt.state === "succeeded") {
+          textResults[nodeId] = { runId: run.id, attemptId: attempt.id };
+          textNodes.delete(nodeId);
+        }
+        if (cliNodes.has(nodeId) && executedCliNodes?.has(nodeId) && hasCliResult(attempt)) {
+          cliResults[nodeId] = { runId: run.id, attemptId: attempt.id };
+          cliNodes.delete(nodeId);
+        }
+        const entry = outputs.get(nodeId);
+        if (!entry || attempt.state !== "succeeded") continue;
+        const matched = [];
+        for (const requirement of entry.requirements) {
+          const verified = attempt.validation?.some(result => result.key === requirement.key && result.passed === false)
+            ? [] : (attempt.artifacts ?? []).filter(item => item.key === requirement.key);
+          for (const { artifactId, key, path } of verified) matched.push({ runId: run.id, artifactId, key, path });
+          if (verified.length || requirement.previewExistingAudio !== true) continue;
+          const existing = await this.existingAudioFile(run, canvas, entry.node, requirement).catch(() => undefined);
+          if (existing) matched.push({ runId: run.id, existingNodeId: nodeId, key: requirement.key, path: existing.relative });
+        }
+        if (!matched.length) continue;
+        artifacts[nodeId] = matched;
+        outputs.delete(nodeId);
+      }
+    }
+    access?.assert();
+    return { activity, artifacts, cliResults, textResults };
   }
   async bindings(canvas) {
     const bindings = await this.runtime.workbenchBindings();
@@ -262,10 +461,34 @@ export class WorkbenchRuns {
   async start(projectId, canvasId, body, access, inheritedModelAccess = false) {
     access?.beforeMutation();
     if (this.closing || this.runtime.readOnly || !this.root) throw new VideoError("运行拥有者不可用或只读。", 423);
+    this.projects.id(body?.id);
+    const intent = hash({ projectId, canvasId, ...body });
+    const existingRun = async () => {
+      const existing = await this.read(body.id).catch(error => {
+        if (error.status !== 404) throw error;
+      });
+      if (existing && existing.intent !== intent) throw new VideoError("运行请求身份已用于不同参数。", 409);
+      return existing;
+    };
+    const resource = `canvas:${projectId}:${canvasId}`;
+    const ownerFile = path.join(this.root, "locks", hash(resource), "owner.json");
+    // The atomic acquisition below still arbitrates races. A known conflicting owner
+    // can answer immediately without entering the queue for model and input preflight.
+    const ownerText = await fs.readFile(ownerFile, "utf8").catch(missing);
+    if (ownerText) {
+      let owner;
+      try { owner = JSON.parse(ownerText); } catch { /* Leave unknown owners to atomic acquisition. */ }
+      if (owner?.resource === resource && typeof owner.runId === "string" && owner.runId !== body.id) {
+        access?.assert();
+        const existing = await existingRun();
+        if (existing) return existing;
+        throw new VideoError("画布仍被原运行占用，请在运行记录中核对原执行。", 409);
+      }
+    }
     const operation = async () => {
-      this.projects.id(body?.id);
-      const intent = hash({ projectId, canvasId, ...body });
-      const existing = await this.read(body.id).catch(error=>{if(error.status===404)return undefined;throw error;}); if (existing) { if (existing.intent !== intent) throw new VideoError("运行请求身份已用于不同参数。", 409); return existing; }
+      access?.beforeMutation();
+      const existing = await existingRun();
+      if (existing) return existing;
       const project = await this.projects.readProject(projectId, access), canvas = await this.projects.readCanvas(projectId, canvasId, access);
       if (body.revision !== canvas.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
       // A caller may override declared variables for this one run. Rewriting the canvas
@@ -289,20 +512,73 @@ export class WorkbenchRuns {
       if (body.resumeRunId && (!previous || previous.projectId !== projectId || previous.canvasId !== canvasId || !terminalRuns.has(previous.state))) throw new VideoError("原运行仍未结束或不属于此画布。", 409);
       const nodeIds = body.nodeIds === undefined && previous?.scoped && !body.nodeId && !body.untilNodeId
         ? previous.selected : body.nodeIds;
-      const scoped = nodeIds !== undefined;
-      if (scoped) {
+      const singleTarget = !body.mode && !body.untilNodeId && !previous
+        ? body.nodeId ?? (body.upstreamMode !== undefined && Array.isArray(nodeIds) && nodeIds.length === 1 ? nodeIds[0] : undefined)
+        : undefined;
+      if (body.upstreamMode !== undefined && (!singleTarget || !["reuse", "rerun"].includes(body.upstreamMode)))
+        throw new VideoError("前置复用方式仅适用于新建的单节点运行。", 400);
+      const explicitSelection = nodeIds !== undefined;
+      const targetOnly = Boolean(singleTarget && body.upstreamMode !== "rerun");
+      const scoped = explicitSelection || targetOnly;
+      if (explicitSelection) {
         if (!Array.isArray(nodeIds) || !nodeIds.length || body.nodeId || body.untilNodeId || body.mode)
           throw new VideoError("请选择本次要运行的节点。", 400);
         for (const id of nodeIds) if (!selected.has(id)) throw new VideoError("选区含有无效的执行节点。", 400);
         selected.clear();
         for (const id of nodeIds) selected.add(id);
       }
-      if (body.nodeId) {
-        if (!selected.has(body.nodeId)) throw new VideoError("所选节点不存在。", 404);
-        selected.clear(); selected.add(body.nodeId);
-        if (body.mode === "from") for (const id of selected) for (const edge of graph.outgoing.get(id)) selected.add(edge.to);
-        // Do not bypass dependencies outside the selected closure.
-        for (const node of snapshot.graph.nodes.filter(node => selected.has(node.id))) if (graph.incoming.get(node.id).some(edge => !selected.has(edge.from)) || (node.inputs || []).some(input => input.producerNodeId && !selected.has(input.producerNodeId))) throw new VideoError("所选范围缺少前置完成证据，请先运行完整流程。", 409);
+      if (body.updatedFromNodeId !== undefined) {
+        const producer = graph.nodes.get(body.updatedFromNodeId);
+        if (!scoped || previous || body.upstreamMode !== undefined || !producer || producer.enabled === false)
+          throw new VideoError("请指定一次独立运行和已启用的上游产物节点。", 400);
+        const sourceCard = producer.config.legacyCardId || producer.id;
+        const linkedCards = new Set((canvas.mediaLinks ?? []).filter(link => link.from === sourceCard && link.parameter === undefined).map(link => link.to));
+        for (const id of selected) {
+          const target = graph.nodes.get(id);
+          const directlyLinked = target.inputs?.some(input => input.producerNodeId === producer.id) ||
+            linkedCards.has(target.config.legacyCardId || target.id);
+          if (target.id === producer.id || target.enabled === false || !directlyLinked)
+            throw new VideoError("只能运行直接使用该产物且已启用的下游节点。", 400);
+        }
+      }
+      const expandTarget = body.nodeId ?? singleTarget;
+      if (expandTarget) {
+        if (!selected.has(expandTarget)) throw new VideoError("所选节点不存在。", 404);
+        selected.clear(); selected.add(expandTarget);
+      }
+      if (expandTarget && !targetOnly) {
+        const contentParents = new Map();
+        if (scoped || body.upstreamMode === "rerun") {
+          const byCard = new Map(canvas.graph.nodes.map(node => [node.config.legacyCardId || node.id, node]));
+          for (const link of canvas.mediaLinks ?? []) {
+            if (link.parameter !== undefined) continue;
+            const producer = byCard.get(link.from), consumer = byCard.get(link.to);
+            if (!producer || !consumer || (producer.config.legacyCardId && producer.kind === "asset") ||
+                (body.upstreamMode !== "rerun" && producer.textPreview?.manual === true)) continue;
+            const parents = contentParents.get(consumer.id) ?? [];
+            parents.push(producer.id);
+            contentParents.set(consumer.id, parents);
+          }
+        }
+        // Expand the prerequisite closure only for an explicitly requested rerun or range.
+        const pending = [expandTarget];
+        while (pending.length) {
+          const id = pending.pop();
+          for (const edge of graph.incoming.get(id) ?? []) {
+            if (selected.has(edge.from)) continue;
+            selected.add(edge.from); pending.push(edge.from);
+          }
+          for (const input of graph.nodes.get(id)?.inputs ?? []) {
+            const producer = input.producerNodeId;
+            if (!producer || selected.has(producer)) continue;
+            selected.add(producer); pending.push(producer);
+          }
+          for (const producer of contentParents.get(id) ?? []) {
+            if (selected.has(producer)) continue;
+            selected.add(producer); pending.push(producer);
+          }
+        }
+        if (body.mode === "from") for (const id of [...selected]) for (const edge of graph.outgoing.get(id)) selected.add(edge.to);
       }
       if(body.untilNodeId) {
         if(body.nodeId||!selected.has(body.untilNodeId))throw new VideoError('运行边界节点无效。',400);
@@ -393,7 +669,7 @@ export class WorkbenchRuns {
           }
           if (linkedFiles.length) node.config.attachments = [...(node.config.attachments ?? []),...linkedFiles];
           const context = resolveLinkedText(sources, contentLinks, node.id);
-          if (context.length > 24000) throw new VideoError("连入的文本超过 24,000 字符，请缩短后运行。", 400);
+          if (context.length > TEXT_LIMIT_CHARS) throw new VideoError(`连入的文本超过 ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} 字符，请缩短后运行。`, 400);
           if (context) node.config.linkedMediaContext = context;
         }
       }
@@ -402,7 +678,8 @@ export class WorkbenchRuns {
           const target = agentTarget(node, binding), source = agentSource(node, binding);
           if (!node.config.cli && !node.config.apiModelId && (!this.runtime.agentTasks || !target?.threadId || !target.agentAdapter || !source?.sourceThreadId || !source.sourceAgentType)) throw new VideoError("请先为此节点选择模型或 Agent 会话。", 409);
           if (node.config.textPrompt.length > 10000) throw new VideoError("提示词最多 10,000 字符。", 400);
-          if (!(scoped && receivesContent.has(node.id)) && !node.config.textPrompt.trim() && !node.config.linkedMediaContext && !node.config.attachments?.length && !node.config.text?.trim()) throw new VideoError("请输入提示词或连接有内容的文本。", 400);
+          // 2026-12-06：有 briefRef 时正文由 Manager 从上下文包读入，不再要求 textPrompt 非空。
+          if (!(scoped && receivesContent.has(node.id)) && !node.config.textPrompt.trim() && !node.config.briefRef && !node.config.linkedMediaContext && !node.config.attachments?.length && !node.config.text?.trim()) throw new VideoError("请输入提示词、指定任务书或连接有内容的文本。", 400);
         } catch (error) {
           if (!scoped) throw error;
           inputErrors[node.id] = error.message;
@@ -434,15 +711,19 @@ export class WorkbenchRuns {
       const run = { id: body.id, intent, projectId, canvasId, projectRevision: project.revision, canvasRevision: canvas.revision,
         generation: this.runtime.generation, machineId: this.runtime.machineId, createdAt: timestamp(), state: "running", snapshot,
         binding: structuredClone(binding), selected: [...selected], scoped, dependencyLinks: canvas.mediaLinks ?? [], attempts: {}, sequence: 0,
+        textVersionsTracked: Boolean(this.textVersions),
         ...(requiresCliImage ? { cliImageAllowed: true } : {}), ...(modelServicesAllowed ? { modelServicesAllowed: true } : {}),
         ...(modelNodes.length ? { apiModelRevisions } : {}),
         ...(previous ? { resumedFromRunId: previous.id } : {}) };
-      if (scoped) {
+      if (scoped || (singleTarget && body.upstreamMode === "rerun")) {
         run.scopedInputs = await prepareScopedInputs(this, run, canvas, access);
+      }
+      if (targetOnly || body.updatedFromNodeId !== undefined) {
+        Object.assign(inputErrors, await this.checkExternalControl(run, graph.incoming, access));
       }
       run.frozenInputs={};
       for(const node of snapshot.graph.nodes.filter(node=>selected.has(node.id))) {
-        const refs=[...(node.inputs||[]).filter(input=>input.ref).map(input=>input.ref),...(node.kind==="agent"&&typeof node.config.textPrompt!=="string"&&node.config.briefRef?[node.config.briefRef]:[])];
+        const refs=[...(node.inputs||[]).filter(input=>input.ref).map(input=>input.ref),...agentFileRefs(node)];
         try {
           run.frozenInputs[node.id]=await Promise.all(refs.map(async ref=>({ref,...await fingerprint(binding.roots[ref.root],ref.path)})));
         } catch (error) {
@@ -471,6 +752,89 @@ export class WorkbenchRuns {
     };
     const next = this.serial.then(operation); this.serial = next.catch(() => {}); return next;
   }
+  async *comparableRunRecords(run, access) {
+    const history = [];
+    let cursor;
+    do {
+      const page = await this.list(run.projectId, run.canvasId, { limit:100, cursor });
+      history.push(...page.runs);
+      cursor = page.nextCursor;
+    } while (cursor);
+    history.sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+    for (const row of history) {
+      access?.assert();
+      if (!terminalRuns.has(row.state)) continue;
+      const source = await this.readRecord(row.id).catch(error => {
+        if (![404, 409].includes(error.status)) throw error;
+      });
+      if (!source || source.machineId !== run.machineId ||
+          source.snapshot.workspaceBindingKey !== run.snapshot.workspaceBindingKey ||
+          !sameCanvasValue(source.binding, run.binding) || !sameCanvasValue(source.snapshot.variables, run.snapshot.variables)) continue;
+      yield source;
+    }
+  }
+  async checkExternalControl(run, incoming, access) {
+    const selected = new Set(run.selected);
+    const external = run.selected.flatMap(id => incoming.get(id).filter(edge => !selected.has(edge.from)));
+    const needed = new Set(external.map(edge => edge.from));
+    const nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
+    const states = new Map();
+    if (!needed.size) return {};
+    for await (const source of this.comparableRunRecords(run, access)) {
+      for (const id of needed) {
+        const attempt = source.attempts[id];
+        if (!attempt || !this.projects.definition.nodeStates[attempt.state]?.terminal) continue;
+        if (!["succeeded", "skipped"].includes(attempt.state) && !attempt.startedAt && !attempt.dispatchStarted) continue;
+        needed.delete(id);
+        const before = source.snapshot.graph.nodes.find(node => node.id === id);
+        if (!before || !sameExecutionNode(before, nodes.get(id), attempt.outputText) ||
+            !sameCanvasValue(incomingConditions(run, id), incomingConditions(source, id))) continue;
+        try {
+          for (const row of attempt.inputEvidence ?? []) {
+            const ref = row.ref ?? row;
+            const current = await fingerprint(run.binding.roots[ref.root], ref.path);
+            if (current.sha256 !== row.sha256 || current.bytes !== row.bytes) throw new Error("前置材料已变化。");
+          }
+          states.set(id, attempt.state);
+        } catch { /* The external prerequisite has no current compatible receipt. */ }
+      }
+      if (!needed.size) break;
+    }
+    const errors = Object.create(null);
+    for (const { from, to, condition, allowSkip } of external) {
+      const state = states.get(from);
+      const accepted = state === "skipped" ? condition === "completed" && allowSkip : state && (condition === "completed" || state === "succeeded");
+      if (!accepted) errors[to] ??= `前置节点「${nodes.get(from)?.title || from}」缺少有效运行结果。`;
+    }
+    return errors;
+  }
+  async reusableUpstreamAttempt(run, node, inputEvidence, parentIds, source) {
+    const pin = run.upstreamReuse?.[node.id], old = source?.attempts[node.id];
+    if (!pin || old?.id !== pin.attemptId || old.state !== "succeeded") return;
+    const original = source.snapshot.graph.nodes.find(candidate => candidate.id === node.id);
+    if (!original || !sameCanvasValue(incomingConditions(run, node.id), incomingConditions(source, node.id))) return;
+    if ([...parentIds].some(parentId => {
+      const parent = run.attempts[parentId], previousParent = source.attempts[parentId];
+      return !parent?.reusedFromAttemptId || parent.reusedFromAttemptId !== originalAttemptId(previousParent);
+    })) return;
+    let originalNode;
+    try { originalNode = resolveScopedContent(original, source.scopedInputs?.[node.id], source.attempts); }
+    catch { return; }
+    if (!sameExecutionNode(originalNode, node, old.outputText) ||
+        !sameCanvasValue((old.inputEvidence ?? []).map(executionInput), inputEvidence.map(executionInput)) ||
+        (node.config.apiModelId && source.apiModelRevisions?.[node.config.apiModelId] !== run.apiModelRevisions?.[node.config.apiModelId])) return;
+    if (old.jobId && this.media.jobs.get(old.jobId)?.status !== "succeeded") return;
+    const products = (old.artifacts ?? []).filter(artifact => !old.validation?.some(row => row.key === artifact.key && row.passed === false));
+    try {
+      if (old.parameterDocument) {
+        const { ref, sha256, bytes } = old.parameterDocument;
+        const settings = await fingerprint(run.binding.roots[ref.root], ref.path);
+        if (settings.sha256 !== sha256 || settings.bytes !== bytes) return;
+      }
+      const artifacts = await Promise.all(products.map(row => this.currentArtifactEvidence(run.binding.roots[row.root], row)));
+      return { old, artifacts };
+    } catch { return; }
+  }
   pump(run, previous, retryPreparedAgent = false) {
     if (retryPreparedAgent) this.agentRetryRequests.add(run.id);
     if (this.flights.has(run.id)) {
@@ -495,6 +859,8 @@ export class WorkbenchRuns {
   }
   async advance(run, previous, retryPreparedAgent) {
     const { nodes, incoming } = validateCanvas(run.snapshot, this.projects.definition);
+    const dependencies = scopedDependencies(run.snapshot, run.selected, incoming, run.dependencyLinks);
+    const upstreamSources = new Map();
     const retryIds = new Set(retryPreparedAgent ? run.selected : []);
     const execute=async nodeId=>{for (const id of [nodeId]) {
       if (run.cancelRequested || this.closing) break;
@@ -528,8 +894,7 @@ export class WorkbenchRuns {
           inputEvidence.push({ ref: input.ref, ...await fingerprint(run.binding.roots[input.ref.root], input.ref.path) });
         }
       }
-      if(node.kind==="agent" && typeof node.config.textPrompt!=="string" && node.config.briefRef) {
-        const ref=node.config.briefRef;
+      for (const ref of agentFileRefs(node)) {
         inputEvidence.push({ref,...await fingerprint(run.binding.roots[ref.root],ref.path)});
       }
       for(const frozen of run.frozenInputs[id]||[]) {
@@ -539,6 +904,22 @@ export class WorkbenchRuns {
       }catch(error){attempt.state="blocked";attempt.reason=error.message;continue;}
       attempt.signature = hash({ node, variables: run.snapshot.variables, binding: run.binding, inputs: inputEvidence,
         ...(node.config.apiModelId ? { modelServiceRevision: run.apiModelRevisions[node.config.apiModelId] } : {}) });
+      const pin = run.upstreamReuse?.[id];
+      if (pin) {
+        if (!upstreamSources.has(pin.runId)) upstreamSources.set(pin.runId, this.readRecord(pin.runId).catch(() => undefined));
+        const reusable = await this.reusableUpstreamAttempt(run, node, inputEvidence, dependencies.get(id), await upstreamSources.get(pin.runId));
+        if (reusable && !run.cancelRequested && !this.closing) {
+          const { old, artifacts } = reusable;
+          Object.assign(attempt, { state: "succeeded", reusedFromAttemptId: old.id, reusedFromRunId: pin.runId, artifacts, inputEvidence,
+            ...(old.validation ? { validation: old.validation } : {}),
+            ...(old.jobId ? { jobId: old.jobId } : {}),
+            ...(old.outputText !== undefined ? { outputText: old.outputText } : {}) });
+          await this.log(run, { attemptId: attempt.id, nodeId: id, stream: "status", kind: "reuse",
+            text: `✓ ${node.title || id} 复用有效前置结果` });
+          await this.persist(run);
+          continue;
+        }
+      }
       const old = previous?.attempts[id];
       const parentsReused = [...edges.map(edge => edge.from), ...(node.inputs || []).map(input => input.producerNodeId).filter(Boolean)].every(parentId => run.attempts[parentId]?.reusedFromAttemptId);
       if (old?.state === "succeeded" && old.signature === attempt.signature && parentsReused) {
@@ -615,10 +996,12 @@ export class WorkbenchRuns {
       } catch (error) { attempt.state = error.uncertain?"interrupted":run.cancelRequested ? "cancelled" : "failed";if(error.uncertain)attempt.uncertain=true;attempt.reason = error.message; }
       attempt.finishedAt = timestamp();
       await this.log(run, { attemptId: attempt.id, nodeId: node.id, stream: "status", kind: attempt.state === "succeeded" ? "finish" : "error", text: this.finishLine(node, attempt) });
+      await this.archiveNodeResult(run, node, attempt).catch(() => this.runtime.auditWorkbench?.("workbench_node_result_archive_failed", attempt.id, "failed"));
+      await this.archiveTextVersions(run, node, attempt);
       await this.persist(run);
     }};
     await advanceReadyNodes({
-      parents: scopedDependencies(run.snapshot, run.selected, incoming, run.dependencyLinks),
+      parents: dependencies,
       nodes, attempts: run.attempts,
       isTerminal: attempt => this.projects.definition.nodeStates[attempt.state]?.terminal,
       stopping: () => run.cancelRequested || this.closing,
@@ -660,21 +1043,27 @@ export class WorkbenchRuns {
     this.runtime.auditWorkbench?.('workbench_parameters_saved',attempt.id,'committed');
   }
   async prepareCommandEvidence(run, nodeId) {
-    const earlierRuns = [];
-    const visited = new Set([run.id]);
-    let current = run;
-    while (current.resumedFromRunId && !visited.has(current.resumedFromRunId) &&
-        Object.values(current.attempts).some(attempt => attempt.reusedFromAttemptId)) {
-      const previous = await this.read(current.resumedFromRunId).catch(error => {
-        if (error.status === 404) return;
-        throw error;
-      });
-      if (!previous || previous.projectId !== run.projectId || previous.canvasId !== run.canvasId) break;
-      visited.add(previous.id);
-      earlierRuns.push(previous);
-      current = previous;
-    }
+    const earlierRuns = await this.reusedEvidenceRuns(run);
     return prepareLinearRunEvidence(run, path.join(this.root, "runs", run.id + ".jsonl"), nodeId, run.binding.roots.runtime, earlierRuns);
+  }
+  async reusedEvidenceRuns(run) {
+    const visited = new Set([run.id]);
+    const previousRuns = [], queue = [run];
+    for (const current of queue) {
+      const sourceIds = new Set(Object.values(current.attempts).filter(attempt => attempt.reusedFromAttemptId)
+        .map(attempt => attempt.reusedFromRunId ?? current.resumedFromRunId).filter(Boolean));
+      for (const sourceId of sourceIds) {
+        if (visited.has(sourceId)) continue;
+        visited.add(sourceId);
+        const previous = await this.readRecord(sourceId).catch(error => {
+          if (error.status !== 404) throw error;
+        });
+        if (!previous || previous.projectId !== run.projectId || previous.canvasId !== run.canvasId) continue;
+        previousRuns.push(previous);
+        queue.push(previous);
+      }
+    }
+    return previousRuns;
   }
   async command(run, node, attempt, cli) {
     if (!cli) await this.applyCheckParameters(run,node,attempt);
@@ -730,7 +1119,10 @@ export class WorkbenchRuns {
         env.RABI_WORKBENCH_RUN_EVIDENCE = evidence.file;
         this.runtime.auditWorkbench?.("workbench_run_evidence_prepared", attempt.id, "committed");
       }
-      const argv = cli ? args : [...(tool.argvPrefix || []), ...args].map(arg=>expandRootReferences(arg,run.binding.roots));
+      const argv = cli ? args : [
+        ...(tool.argvPrefix || []).map(arg => expandRootReferences(arg, run.binding.roots)),
+        ...await resolveCommandInputArgs(args, node, run, attempt),
+      ];
       const handle = this.runtime.launchWorkbenchProcess({ attemptId: attempt.id, executable: tool.executable, argv, cwd: cli?.cwd ?? run.binding.roots.runtime, env, timeoutMs, ...(cli && { stdin: cli.prompt }) }, output);
       this.processes.set(attempt.id, handle); attempt.leaseId = handle.id; await this.persist(run);
       const receipt = await handle.settled;delete attempt.uncertain;for (const [stream, text] of buffers) if (text) output(stream, "\n"); await logQueue;
@@ -753,14 +1145,84 @@ export class WorkbenchRuns {
       if (evidence) await evidence.dispose().catch(() => this.runtime.auditWorkbench?.("workbench_run_evidence_cleanup_failed", attempt.id, "failed"));
     }
   }
-  async agentBrief(run,node,attempt) {
-    let brief = node.config.textPrompt;
-    if (typeof brief !== "string") {
-      const ref = node.config.briefRef;
-      if (!ref) throw new Error("Agent 节点缺少任务书。");
+  /**
+   * 把节点 inputs 里声明的上游产物读成文字，作为 API 文字节点的附件内容。
+   *
+   * 2026-12-06 修正：这里原来自己发明了 upstreamPick / upstreamOmit / upstreamDepth
+   * 三套配置去扫整条控制链，绕开了画布本来就有的 inputs 机制。正确做法是：
+   * **上游节点声明了产物（requirements），下游在 inputs 里用
+   * {producerNodeId, artifactKey} 把它引进来，运行时把该文件读成文本附件。**
+   *
+   * 这样带来的好处是既有语义都保留：上游没跑完 / 没产物 → inputs 校验先拦；
+   * 上游产物在本次运行中被改动 → 指纹校验也会拦。不再有「扫到哪算哪」的含糊。
+   */
+  async inputAttachments(run, node) {
+    const MAX_FILE = 400_000;
+    const MAX_TOTAL = 900_000;
+    const rows = [];
+    const blocks = [];
+    let total = 0;
+
+    // 2026-12-06：上游产物一律走画布自己的 inputs 声明，不再自己扫控制链。
+    // inputs 项形如 { producerNodeId, artifactKey }，artifactKey 对应上游
+    // requirements 里声明的 key。运行时把该产物读成文本，拼进 prompt。
+    for (const input of node.inputs ?? []) {
+      if (!input.producerNodeId) continue;
+      const parent = run.attempts[input.producerNodeId] ?? run.scopedInputs?.[node.id]?.artifacts?.[input.producerNodeId];
+      if (!parent || parent.state !== "succeeded") continue;
+      const parentNode = run.snapshot.graph.nodes.find(row => row.id === input.producerNodeId);
+      const label = (parentNode && parentNode.title) || input.producerNodeId;
+      const picked = (parent.artifacts ?? []).filter(row => !input.artifactKey || row.key === input.artifactKey);
+      for (const artifact of picked) {
+        const root = run.binding.roots[artifact.root];
+        if (!root) continue;
+        const ext = path.extname(artifact.path).toLowerCase();
+        const textExt = [".json", ".jsonl", ".md", ".txt", ".csv", ".yaml", ".yml", ".log"];
+        if (!textExt.includes(ext)) {
+          rows.push({ node: label, path: artifact.path, bytes: artifact.bytes ?? 0, kind: "binary" });
+          blocks.push("## 附件：" + label + " → " + artifact.path + "\n（二进制产物未内联）");
+          continue;
+        }
+        if (total >= MAX_TOTAL) {
+          rows.push({ node: label, path: artifact.path, skipped: "超出总预算" });
+          continue;
+        }
+        const absolute = await ownedFile(root, artifact.path);
+        const bytes = await fs.readFile(absolute);
+        if (bytes.length !== artifact.bytes || createHash("sha256").update(bytes).digest("hex") !== artifact.sha256)
+          throw new Error("上游产物在完成后发生变化。");
+        let text = bytes.toString("utf8");
+        let truncated = false;
+        if (text.length > MAX_FILE) { text = text.slice(0, MAX_FILE); truncated = true; }
+        if (total + text.length > MAX_TOTAL) {
+          text = text.slice(0, Math.max(0, MAX_TOTAL - total));
+          truncated = true;
+        }
+        total += text.length;
+        rows.push({ node: label, path: artifact.path, bytes: artifact.bytes ?? text.length, ...(truncated ? { truncated: true } : {}) });
+        blocks.push("## 附件：" + label + " → " + artifact.path + (truncated ? "（已截断）" : "")
+          + "\n\n~~FENCE~~\n" + text + "\n~~FENCE~~");
+      }
+    }
+    if (!blocks.length) return { rows: [], text: "" };
+    const joined = blocks.join("\n\n").split("~~FENCE~~").join("```");
+    return { rows, text: "# 上游产物（inputs 声明的附件）\n\n" + joined };
+  }
+  async agentBrief(run, node, attempt, { includeExecutionEvidence = true } = {}) {
+    // 2026-12-06：textPrompt 与 briefRef 不再是二选一。
+    //   briefRef  = 上下文包（任务书 + 上游原料），由 Manager 自己读文件拼进来；
+    //   textPrompt = 本次要它做什么的短指令，拼在上下文包之后。
+    // 这样 API 文字节点也能「看全量原料 + 按一句指令产出」，
+    // 模型的 Read 工具在非交互环境会被权限拒绝，这条路才走得通。
+    const prompt = typeof node.config.textPrompt === "string" ? node.config.textPrompt.trim() : "";
+    let brief = "";
+    const ref = node.config.briefRef;
+    if (ref) {
       const file = await ownedFile(run.binding.roots[ref.root],ref.path);
       brief = expandRootReferences(expandVariables(await fs.readFile(file,"utf8"),run.snapshot.variables),run.binding.roots);
     }
+    if (prompt) brief = brief ? brief + "\n\n## 本次要求\n\n" + prompt : prompt;
+    if (!brief && includeExecutionEvidence) throw new Error("Agent 节点缺少任务书或提示词。");
     for (const file of node.config.attachments ?? []) if (file.kind === "text") brief += "\n\n" + file.name + "\n" + file.text;
     if (node.config.linkedMediaContext) brief += "\n\n引用的画布文本：\n" + node.config.linkedMediaContext;
     if (node.config.multiTurn === true) brief += multiTurnContext(node.config.conversation);
@@ -776,7 +1238,11 @@ export class WorkbenchRuns {
       if (!Array.isArray(projection.fields) || projection.fields.some(key=>typeof key!=="string")) throw new Error("结构化上下文字段无效。");
       brief += "\n本期结构化输入（沿用上游结果）：\n" + JSON.stringify(rows.map(row=>Object.fromEntries(projection.fields.map(key=>[key,row?.[key]??null]))));
     }
-    return brief + "\n\n" + JSON.stringify({attemptId:attempt.id,variables:run.snapshot.variables,context:node.config.context||{},parameters:node.config.parameterValues||{},requirements:node.requirements||[],roots:run.binding.roots});
+    // 上游产物按 inputs 声明读成附件（见 inputAttachments 的注释）。
+    const attached = await this.inputAttachments(run, node);
+    if (attached.text) brief += "\n\n" + attached.text;
+    if (!includeExecutionEvidence) return brief.trim();
+    return brief + "\n\n" + JSON.stringify({attemptId:attempt.id,variables:run.snapshot.variables,context:node.config.context||{},parameters:node.config.parameterValues||{},requirements:node.requirements||[],roots:run.binding.roots,inputAttachments:attached.rows});
   }
   /**
    * A sub-canvas node starts another canvas as its own run and optionally waits for it.
@@ -866,12 +1332,15 @@ export class WorkbenchRuns {
     if (!run.modelServicesAllowed || !this.modelServices) throw new Error("模型服务暂不可用。");
     if (run.cancelRequested || this.closing) return;
     const id = node.config.apiModelId;
+    // 2026-12-06：API 文字节点现在也走 briefRef。任务书 + 上游原料由 Manager
+    // 用 fs.readFile 直接读进 prompt，不经过模型的读工具——非交互环境里
+    // Read/Glob/Grep 全部会被权限拒绝，只有这条路径稳。
+    const input = await this.agentBrief(run, node, attempt, { includeExecutionEvidence: false });
     const files = node.config.attachments ?? [];
     const parts = [];
-    const textFiles = [];
     let bytes = 0;
     for (const file of files) {
-      if (file.kind === "text") { textFiles.push(file.name + "\n" + file.text); continue; }
+      if (file.kind === "text") continue;
       if (!this.modelServices.generateWithAttachments) throw new Error("当前模型服务尚未支持媒体附件。");
       if (file.draftAudio && file.kind === "audio") {
         bytes += Buffer.byteLength(file.draftAudio, "base64");
@@ -887,8 +1356,7 @@ export class WorkbenchRuns {
       if (file.kind === "audio") parts.push({type:"input_audio",input_audio:{data,format:"wav"}});
       if (file.kind === "video") parts.push({type:"video_url",video_url:{url:"data:video/mp4;base64,"+data}});
     }
-    const input = [node.config.textPrompt, ...textFiles, node.config.linkedMediaContext, node.config.multiTurn === true ? multiTurnContext(node.config.conversation) : ""]
-      .filter(Boolean).join("\n\n");
+    if (!input && !parts.length) throw new Error("请输入提示词、指定任务书或连接有内容的文本。");
     const controller = new AbortController();
     this.modelRequests.set(attempt.id, controller);
     const key = `${run.projectId}/${run.canvasId}`;
@@ -911,7 +1379,59 @@ export class WorkbenchRuns {
       const outputText = parts.length
         ? await this.modelServices.generateWithAttachments({...request,parts},controller.signal)
         : await this.modelServices.generate(request, controller.signal);
-      return { completed: true, provider: "model-service", modelServiceId: id, outputText };
+      // 2026-12-06：API 文字节点也能落盘。requirements 里声明了路径的，把
+      // outputText 原样写进去，并把 sha256 作为 writes 回报给产物校验。
+      // 这样「采编用 API 出字 + 产出 选题-{date}.json」可以同时成立。
+      const writes = [];
+      const roots = run.binding.roots;
+      const vars = run.snapshot.variables ?? [];
+      const expand = value => String(value).replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
+        (_, name) => { const row = vars.find(v => v.name === name); return row ? String(row.value) : `\${${name}}`; });
+      // 模型爱在正文前写「[进度] …」。JSON 产物直接落盘会变成非法 JSON
+      // （2026-12-06 采编/核验都踩到）。这里只对 .json/.jsonl 做一次净化：
+      // 从第一个 { 或 [ 开始截取，并剥掉 ``` 围栏。md/txt 保持原文不动。
+      const sanitize = (relative, text) => {
+        if (!/\.jsonl?$/i.test(relative)) return text;
+        let body = String(text).trim();
+        const fence = body.match(/^```[a-zA-Z]*\s*\n([\s\S]*?)\n?```$/);
+        if (fence) body = fence[1].trim();
+        // 「[进度] …」本身以 [ 开头，不能只取第一个 [ 或 {。
+        // 逐个候选起点试 JSON.parse，取第一个真能解析的位置。
+        if (body.startsWith("{") || body.startsWith("[")) {
+          try { JSON.parse(body); return body + "\n"; } catch {}
+        }
+        // 模型有时在 JSON 前后塞进度行，有时在结尾又补一段伪工具标签
+        // （`</｜｜DSML｜｜ invoke>` 之类）。起点和终点都要试：
+        // 从后往前找最近的 } 或 ]，逐个当终点试 parse，取第一个成功的。
+        // 起点只在开头 500 字内找；终点只在结尾 4000 字内找，
+        // 否则 O(n²) 在大文件上会卡住。
+        const head = Math.min(body.length, 500);
+        const tailWindow = Math.max(0, body.length - 4000);
+        for (let i = 0; i < head; i += 1) {
+          const ch = body[i];
+          if (ch !== "{" && ch !== "[") continue;
+          try { JSON.parse(body.slice(i)); return body.slice(i) + "\n"; } catch {}
+          for (let end = body.length; end > tailWindow; end -= 1) {
+            const tail = body[end - 1];
+            if (tail !== "}" && tail !== "]") continue;
+            try { JSON.parse(body.slice(i, end)); return body.slice(i, end) + "\n"; } catch {}
+          }
+        }
+        return body + "\n";
+      };
+      for (const requirement of node.requirements ?? []) {
+        if (typeof outputText !== "string" || !outputText.length) break;
+        const rootKey = requirement.root || "output";
+        const root = roots[rootKey];
+        if (!root) throw new Error(`未配置产物绑定根：${rootKey}`);
+        const relative = expand(requirement.path);
+        const target = path.join(root, relative);
+        await fs.mkdir(path.dirname(target), { recursive: true });
+        await fs.writeFile(target, sanitize(relative, outputText), "utf8");
+        const digest = createHash("sha256").update(await fs.readFile(target)).digest("hex");
+        writes.push({ root: rootKey, path: relative, sha256: digest, attemptId: attempt.id });
+      }
+      return { completed: true, provider: "model-service", modelServiceId: id, outputText, ...(writes.length ? { writes } : {}) };
     } catch (error) {
       if (error?.message === 'MODEL_SERVICE_WORKBUDDY_SIGNIN_REQUIRED') throw new Error('WorkBuddy 本机生成服务要求登录。请在 WorkBuddy 完成登录后重试。');
       if (error?.message === 'MODEL_SERVICE_GROK_RATE_LIMITED') throw new Error('Grok 订阅接口已限流，请等额度恢复后重试。');
@@ -927,6 +1447,20 @@ export class WorkbenchRuns {
   async cliAgent(run,node,attempt) {
     await this.applyCheckParameters(run,node,attempt);
     const { roots } = run.binding, selection = node.config.cli;
+    if (this.runtime.workbenchTextAdapters?.has(selection.provider)) {
+      await this.resolveCli(node,run.binding);
+      const brief = await this.agentBrief(run,node,attempt);
+      if (run.cancelRequested || this.closing) return;
+      const controller = new AbortController();
+      this.modelRequests.set(attempt.id, controller);
+      try {
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(125_000)]);
+        const outputText = await this.runRegisteredCliText(selection, brief, attempt.id, signal, () => {
+          if (run.cancelRequested || this.closing) throw new Error("运行已停止。");
+        }, TEXT_LIMIT_CHARS);
+        return { completed: true, provider: selection.provider, outputText };
+      } finally { this.modelRequests.delete(attempt.id); }
+    }
     const cwd = roots.project || roots.runtime || path.join(this.root,"text-cli");
     if (!roots.runtime) await fs.mkdir(cwd,{recursive:true});
     await this.runtime.validateWorkbenchRuntimeRoot?.(cwd);
@@ -940,8 +1474,8 @@ export class WorkbenchRuns {
     await this.log(run, { attemptId: attempt.id, stream: "status", kind: "cli",
       text: `CLI ${selection.provider}/${selection.model || "默认"} argv=${JSON.stringify(execution.argv.filter(a => !a.startsWith("-c")))} cwd=${execution.cwd} env=${Object.keys(execution.env).sort().join(",")}` }).catch(() => {});
     let prompt = brief + (execution.textOnly
-      ? '\n\n按任务书生成文字。最终回答直接返回当前节点的正文，最多 24,000 字符。'
-      : '\n\n只执行本节点，在声明的目录保存产物。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason。把实际检查过的核验产物相对路径放入 reviewedPaths 数组，文件摘要由工作台读取。只有这次确实写出的同内容文件才能回报 writes:[{root,path,sha256,attemptId}]。' + (node.config.textOutput === true ? ' 将生成的文字放在 text 字段，最多 24,000 字符。' : ''));
+      ? `\n\n按任务书生成文字。最终回答直接返回当前节点的正文，最多 ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} 字符。`
+      : '\n\n只执行本节点，在声明的目录保存产物。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason。把实际检查过的核验产物相对路径放入 reviewedPaths 数组，文件摘要由工作台读取。只有这次确实写出的同内容文件才能回报 writes:[{root,path,sha256,attemptId}]。' + (node.config.textOutput === true ? ` 将生成的文字放在 text 字段，最多 ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} 字符。` : ''));
     const argv = [...execution.argv];
     const images = (node.config.attachments ?? []).filter(file => file.kind === "image");
     if (images.length) {
@@ -975,7 +1509,7 @@ export class WorkbenchRuns {
     if (authenticationRequired) throw new Error("WorkBuddy CLI 需要登录或补齐当前工作区的授权。");
     if (!completed || !response) throw new Error("CLI 没有返回完成回执。");
     if (execution.textOnly) {
-      if (!response.trim() || response.length > 24000) throw new Error("CLI 没有返回有效的生成文本。");
+      if (!response.trim() || response.length > TEXT_LIMIT_CHARS) throw new Error("CLI 没有返回有效的生成文本。");
       return { ...receipt, provider: selection.provider, outputText: response };
     }
     const json = response.trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i,"$1");
@@ -984,7 +1518,7 @@ export class WorkbenchRuns {
     const redact = value => Object.entries(execution.env).filter(([key,value])=>value && /(_KEY|_PROXY|_TOKEN)$/i.test(key)).reduce((text,[,secret])=>text.split(secret).join("[redacted]"),value);
     if (result?.status !== "succeeded") throw new Error(redact(String(result?.reason || "CLI 任务失败。")).slice(0,500));
     const outputText = node.config.textOutput === true ? result.text : undefined;
-    if (node.config.textOutput === true && (typeof outputText !== "string" || !outputText.trim() || outputText.length > 24000)) throw new Error("CLI 没有返回有效的生成文本。");
+    if (node.config.textOutput === true && (typeof outputText !== "string" || !outputText.trim() || outputText.length > TEXT_LIMIT_CHARS)) throw new Error("CLI 没有返回有效的生成文本。");
     const reviewed = new Set(Array.isArray(result.reviewedPaths) ? result.reviewedPaths : []);
     const files = await inspectRequirements(node.requirements?.filter(row=>row.freshness === "validated"), roots);
     const validated = files.filter(file=>reviewed.has(file.path)).map(({path,sha256})=>({path,sha256}));
@@ -1027,7 +1561,7 @@ export class WorkbenchRuns {
         const {threadId,agentAdapter,instanceBinding,agentTargetId,cwd}=target,{sourceThreadId,sourceAgentType,messageSource}=source;
         attempt.acceptance=await this.runtime.agentTasks.send({threadId,agentAdapter,instanceBinding,agentTargetId,cwd,sourceThreadId,sourceAgentType,messageSource,action:"send",createIfMissing:false,deliveryId:attempt.id,responsePolicy:"required",
           model:node.config.parameterValues?.model || node.config.parameterSchema?.find(row=>row.name==="model")?.default,
-          responseInstruction:'Use the original Agent reply contract to submit the result field for this request. A chat message does not complete the workflow node. Set result to a plain JSON string with status succeeded|failed and reason. For validated requirements include validated:[{path,sha256}]; for unchanged produced files provide writes:[{root,path,sha256,attemptId}] only when this attempt actually wrote them. All required artifacts are independently checked.'+(node.config.textOutput === true ? ' Include the generated answer in a string field named "text" (up to 24,000 characters).' : ""),prompt:brief});
+          responseInstruction:'Use the original Agent reply contract to submit the result field for this request. A chat message does not complete the workflow node. Set result to a plain JSON string with status succeeded|failed and reason. For validated requirements include validated:[{path,sha256}]; for unchanged produced files provide writes:[{root,path,sha256,attemptId}] only when this attempt actually wrote them. All required artifacts are independently checked.'+(node.config.textOutput === true ? ` Include the generated answer in a string field named "text" (up to ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} characters).` : ""),prompt:brief});
       } catch {attempt.reason="delivery_outcome_unknown_query_original_request";}
       original = await this.runtime.agentTasks.inspect(attempt.id,target.threadId,target.agentAdapter);
     }
@@ -1053,11 +1587,14 @@ export class WorkbenchRuns {
     if (completion?.status === "failed") { attempt.state = "failed"; attempt.reason = String(completion.reason || "Agent 执行失败。"); return; }
     if (completion?.status !== "succeeded") { attempt.state = "failed"; attempt.reason = "structured_completion_receipt_required"; return; }
     try {
-      if (node.config.textOutput === true && (typeof completion.text !== "string" || !completion.text.trim() || completion.text.length > 24000)) throw new Error("Agent 没有返回有效的生成文本。");
+      if (node.config.textOutput === true && (typeof completion.text !== "string" || !completion.text.trim() || completion.text.length > TEXT_LIMIT_CHARS)) throw new Error("Agent 没有返回有效的生成文本。");
       Object.assign(attempt,await validateArtifacts(node,run.binding.roots,attempt.baseline,completion,attempt.id,run.machineId));
       if (node.config.textOutput === true) attempt.outputText = completion.text;
       delete attempt.reason;
       attempt.state="succeeded";attempt.receipt={requestId:original.request.id,deliveryId:original.deliveryId,response:original.request.response};
+      attempt.finishedAt ??= timestamp();
+      await this.archiveNodeResult(run, node, attempt).catch(() => this.runtime.auditWorkbench?.("workbench_node_result_archive_failed", attempt.id, "failed"));
+      await this.archiveTextVersions(run, node, attempt);
     }
     catch(error){attempt.state="failed";attempt.reason=error.message;}
   }
@@ -1219,13 +1756,295 @@ export class WorkbenchRuns {
     finally { reader.close(); stream.destroy(); }
     return { entries: rows, nextCursor: rows.at(-1)?.sequence ?? after };
   }
-  async artifactContent(id,artifactId,request,access,signal) {
-    access?.assert();this.projects.id(artifactId);const run=await this.read(id);
-    const artifact=Object.values(run.attempts).flatMap(attempt=>attempt.artifacts||[]).find(row=>row.artifactId===artifactId);
+  async cliRunResults(id, access, signal) {
+    const run = await this.readRecord(id);
+    await this.projects.readCanvas(run.projectId, run.canvasId, access);
+    const results = await this.collectCliResults(run, undefined, signal);
+    access?.assert();
+    return { results };
+  }
+  async collectCliResults(run, onlyNodeId, signal) {
+    const results = Object.create(null), byAttemptId = new Map();
+    for (const node of run.snapshot.graph.nodes.filter(isCliNode)) {
+      if (onlyNodeId && node.id !== onlyNodeId) continue;
+      const attempt = run.attempts[node.id];
+      if (!hasCliResult(attempt)) continue;
+      const output = typeof attempt.outputText === "string" ? attempt.outputText.trim() : "";
+      const result = {
+        attemptId: attempt.id, state: attempt.state, startedAt: attempt.startedAt,
+        ...(attempt.finishedAt ? { finishedAt: attempt.finishedAt } : {}),
+        ...(Number.isSafeInteger(attempt.receipt?.exitCode) ? { exitCode: attempt.receipt.exitCode } : {}),
+        ...(output ? { output: output.slice(0, cliResultTextChars) } : {}),
+        ...(attempt.cliResultFile ? { fileAvailable: true } : {}),
+        logAvailable: false, lines: [], truncated: output.length > cliResultTextChars,
+      };
+      results[node.id] = result;
+      byAttemptId.set(attempt.id, result);
+    }
+    const file = path.join(this.root, "runs", `${run.id}.jsonl`);
+    if (byAttemptId.size && await fs.stat(file).catch(missing)) {
+      const stream = createReadStream(file, { signal });
+      const reader = createInterface({ input: stream, crlfDelay: Infinity });
+      let incomplete = false;
+      try {
+        for await (const line of reader) {
+          let row;
+          try { row = JSON.parse(line); } catch { incomplete = true; continue; }
+          const result = byAttemptId.get(row?.attemptId);
+          if (!result || typeof row.text !== "string") continue;
+          if (row.stream === "status" && row.kind === "error") {
+            result.error = row.text.slice(0, cliResultLineChars);
+          } else if ((row.stream === "stdout" || row.stream === "stderr") && row.text.trim()) {
+            if (result.lines.length === cliResultLineLimit) {
+              result.lines.shift();
+              result.truncated = true;
+            }
+            if (row.text.length > cliResultLineChars) result.truncated = true;
+            result.lines.push({ stream: row.stream, text: row.text.slice(0, cliResultLineChars) });
+          }
+        }
+      } finally { reader.close(); stream.destroy(); }
+      for (const result of byAttemptId.values()) {
+        result.logAvailable = !incomplete;
+        result.truncated ||= incomplete;
+      }
+    }
+    signal?.throwIfAborted();
+    return results;
+  }
+  nodeResultLocation(runId, attemptId) {
+    this.projects.id(runId); this.projects.id(attemptId);
+    return { root: path.join(this.root, "runs", runId), relative: `results/${attemptId}.txt` };
+  }
+  async archiveTextVersions(run, node, attempt) {
+    await archiveGeneratedTextVersions(this, run, node, attempt)
+      .catch(() => {
+        run.textVersionsTracked = false;
+        this.runtime.auditWorkbench?.("workbench_text_version_archive_failed", attempt.id, "failed");
+      });
+  }
+  async nodeTextVersions(projectId, canvasId, query, access, signal) {
+    return queryNodeTextVersions(this, projectId, canvasId, query, access, signal);
+  }
+  async archiveNodeResult(run, node, attempt) {
+    if (attempt.artifacts?.some(artifact => !attempt.validation?.some(row => row.key === artifact.key && row.passed === false))) return;
+    const prose = hasGeneratedText(node, attempt);
+    let content;
+    if (prose) content = attempt.outputText;
+    else if (isCliNode(node) && hasCliResult(attempt)) {
+      const result = (await this.collectCliResults(run, node.id))[node.id];
+      if (!result) return;
+      const lines = [
+        node.title || node.id, `状态：${definition.nodeStates[attempt.state]?.label || attempt.state}`,
+        ...(result.exitCode !== undefined ? [`退出码：${result.exitCode}`] : []),
+        `开始：${result.startedAt}`, ...(result.finishedAt ? [`结束：${result.finishedAt}`] : []), "",
+        ...[result.error, ...result.lines.map(line => `[${line.stream}] ${line.text}`), result.output].filter(Boolean),
+      ];
+      if (!result.error && !result.lines.length && !result.output) lines.push(result.logAvailable ? "未输出内容。" : "原执行未保留可读取的输出。");
+      if (result.truncated) lines.push("", "此文件含最近一段输出，完整日志见原运行记录。");
+      content = lines.join("\n") + "\n";
+    } else return;
+    const { root, relative } = this.nodeResultLocation(run.id, attempt.id);
+    await this.atomicContent(path.join(root, relative), content);
+    attempt[prose ? "textResultFile" : "cliResultFile"] = {
+      sha256: createHash("sha256").update(content).digest("hex"), bytes: Buffer.byteLength(content),
+    };
+  }
+  async cliResultContent(id, nodeId, request, access, signal) {
+    return this.nodeResultContent(id, nodeId, request, access, signal, true);
+  }
+  async nodeResultContent(id, nodeId, request, access, signal, cliOnly = false) {
+    access?.assert();
+    const run = await this.readRecord(id);
+    await this.projects.readCanvas(run.projectId, run.canvasId, access);
+    const node = run.snapshot.graph.nodes.find(row => row.id === nodeId);
+    const attempt = node && run.attempts[node.id];
+    const text = !cliOnly && attempt?.textResultFile;
+    const record = text || (node && isCliNode(node) && attempt?.cliResultFile);
+    if (!record) throw new VideoError("该节点没有归档的执行结果文件。", 404);
+    const { root, relative } = this.nodeResultLocation(run.id, attempt.id);
+    const file = await ownedFile(root, relative);
+    const current = await fingerprint(root, relative);
+    if (current.sha256 !== record.sha256 || current.bytes !== record.bytes)
+      throw new VideoError("执行结果文件已变化，请核对原运行日志。", 409);
+    access?.assert();
+    return openMedia(request, file, "text/plain; charset=utf-8", `${node.title || node.id}${text ? "" : "-执行结果"}.txt`, access, { signal });
+  }
+  async existingAudioFile(run, canvas, node, requirement) {
+    if (requirement?.previewExistingAudio !== true || (requirement.root || "output") !== "output" ||
+        run.snapshot.workspaceBindingKey !== canvas.workspaceBindingKey) return;
+    const producer = run.snapshot.graph.nodes.find(row => row.id === node.id);
+    if (run.attempts[node.id]?.state !== "succeeded" || producer?.kind !== node.kind) return;
+    const relative = expandVariables(requirement.path, run.snapshot.variables);
+    const mime = artifactAudioTypes.get(path.extname(relative).toLowerCase());
+    if (!mime || relative.includes("*")) return;
+    const root = run.binding.roots.output;
+    const bindings = await this.runtime.workbenchBindings();
+    const current = bindings.workspaces?.[canvas.workspaceBindingKey];
+    // Playback resolves the same trusted roots without probing the disk used to launch CLI tools.
+    const binding = current && resolveWorkbenchBinding(current, run.snapshot.variables);
+    if (!root || !path.isAbsolute(root) || binding?.roots.output !== root) return;
+    const file = await ownedFile(root, relative);
+    const info = await fs.stat(file);
+    if (!info.isFile() || !info.size) return;
+    return { file, mime, relative };
+  }
+  async existingAudioContent(id, nodeId, key, request, access, signal) {
+    access?.assert();
+    const run = await this.read(id);
+    const canvas = await this.projects.readCanvas(run.projectId, run.canvasId, access);
+    const node = canvas.graph.nodes.find(row => row.id === nodeId);
+    const requirement = node?.requirements?.find(row => row.key === key);
+    const audio = requirement && await this.existingAudioFile(run, canvas, node, requirement).catch(missing);
+    if (!audio) throw new VideoError("该运行没有可试听的现有音频。", 404);
+    access?.assert();
+    return openMedia(request, audio.file, audio.mime, path.basename(audio.relative), access, { signal });
+  }
+  async runArtifact(id, artifactId, access) {
+    access?.assert();
+    this.projects.id(artifactId);
+    const run = await this.read(id);
+    const attempt = Object.values(run.attempts).find(row => row.artifacts?.some(item => item.artifactId === artifactId));
+    const artifact = attempt?.artifacts.find(row => row.artifactId === artifactId);
     if(!artifact)throw new VideoError("产物不属于此运行。",404);
-    const root=run.binding.roots[artifact.root],file=await ownedFile(root,artifact.path),current=await fingerprint(root,artifact.path);
-    if(current.sha256!==artifact.sha256||current.bytes!==artifact.bytes)throw new VideoError("产物已变化，请核对原验证记录。",409);
-    const extension=path.extname(artifact.path).toLowerCase(),mime={".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".mp4":"video/mp4",".wav":"audio/wav",".mp3":"audio/mpeg",".txt":"text/plain; charset=utf-8",".json":"text/plain; charset=utf-8",".md":"text/plain; charset=utf-8"}[extension]||"application/octet-stream";
+    return { run, attempt, artifact, root: run.binding.roots[artifact.root] };
+  }
+  artifactEditRecord(artifact, sha256) {
+    return path.join(this.root, "artifact-edits", artifact.artifactId, sha256 + ".json");
+  }
+  async currentArtifactEvidence(root, artifact) {
+    const current = await fingerprint(root, artifact.path);
+    if (current.sha256 === artifact.sha256 && current.bytes === artifact.bytes) return artifact;
+    const edit = await fs.readFile(this.artifactEditRecord(artifact, current.sha256), "utf8")
+      .then(JSON.parse).catch(missing);
+    if (!edit || edit.bytes !== current.bytes) throw new VideoError("产物已变化，请核对原验证记录。", 409);
+    return { ...artifact, ...current };
+  }
+  async editableRunArtifact(id, artifactId, access) {
+    const record = await this.runArtifact(id, artifactId, access);
+    const { run, attempt, artifact, root } = record;
+    const producer = run.snapshot.graph.nodes.find(node => node.id === attempt.nodeId);
+    if (attempt.state !== "succeeded" || !producer?.requirements?.some(row => row.key === artifact.key) ||
+        !editableArtifactExtensions.has(path.extname(artifact.path).toLowerCase())) {
+      throw new VideoError("此产物不支持正文编辑。", 415);
+    }
+    const revision = await this.currentArtifactEvidence(root, artifact);
+    if (revision.bytes > artifactEditByteLimit) throw new VideoError("产物超过正文编辑上限。", 413);
+    const file = await ownedFile(root, artifact.path);
+    const handle = await fs.open(file, "r");
+    const buffer = Buffer.alloc(revision.bytes + 1);
+    let offset = 0;
+    try {
+      if (!(await handle.stat()).isFile()) throw new VideoError("产物不是普通文件。", 409);
+      while (offset < buffer.length) {
+        const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, null);
+        if (!bytesRead) break;
+        offset += bytesRead;
+      }
+    } finally { await handle.close(); }
+    const bytes = buffer.subarray(0, offset);
+    if (offset !== revision.bytes || createHash("sha256").update(bytes).digest("hex") !== revision.sha256) {
+      throw new VideoError("产物已变化，请重新打开。", 409);
+    }
+    let text;
+    try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); }
+    catch { throw new VideoError("只支持 UTF-8 文本产物。", 415); }
+    if (text.includes("\u0000")) throw new VideoError("只支持 UTF-8 文本产物。", 415);
+    if (text.length > TEXT_LIMIT_CHARS) throw new VideoError("产物超过正文编辑上限。", 413);
+    return { ...record, file, text, bytes, revision: revision.sha256, bom: bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) };
+  }
+  async readArtifactText(id, artifactId, access) {
+    const { text, revision } = await this.editableRunArtifact(id, artifactId, access);
+    access?.assert();
+    return { text, revision };
+  }
+  saveArtifactText(id, artifactId, body, access) {
+    const operation = async () => {
+      access?.assert();
+      if (this.closing || this.runtime.readOnly) throw new VideoError("运行拥有者不可用或只读。", 423);
+      if (typeof body?.text !== "string" || body.text.length > TEXT_LIMIT_CHARS || body.text.includes("\u0000") ||
+          typeof body.revision !== "string" || !/^[a-f0-9]{64}$/.test(body.revision)) {
+        throw new VideoError("产物正文或版本无效。", 400);
+      }
+      const current = await this.editableRunArtifact(id, artifactId, access);
+      const { run, artifact, attempt, root, file } = current;
+      const canvas = await this.projects.readCanvas(run.projectId, run.canvasId, access);
+      const node = resolveTemplates(canvas, this.projects.definition).graph.nodes.find(row => row.id === attempt.nodeId);
+      const producer = run.snapshot.graph.nodes.find(row => row.id === attempt.nodeId);
+      const binding = await this.bindings(canvas);
+      const requirement = node?.requirements?.find(row => row.key === artifact.key);
+      const original = producer.requirements.find(row => row.key === artifact.key);
+      const runRoot = run.snapshot.workspaceBindingKey;
+      if (!requirement || (requirement.root || "output") !== artifact.root ||
+          runRoot !== canvas.workspaceBindingKey || binding.roots[artifact.root] !== root ||
+          !original || expandVariables(requirement.path, run.snapshot.variables) !== original.path) {
+        throw new VideoError("产物的画布绑定已变化，请刷新后重试。", 409);
+      }
+      const active = path.join(this.root, "locks", hash(`canvas:${run.projectId}:${run.canvasId}`));
+      if (await fs.stat(active).catch(missing)) throw new VideoError("该画布正在运行，结束后可保存产物。", 409);
+      const { artifacts } = await this.canvasActivity(run.projectId, run.canvasId, access);
+      if (!artifacts[attempt.nodeId]?.some(row => row.artifactId === artifactId)) {
+        throw new VideoError("此产物已有更新的运行结果，请打开最新产物。", 409);
+      }
+      const scope = { projectId: run.projectId, canvasId: run.canvasId, nodeId: attempt.nodeId };
+      const spec = { ...scope, key: artifact.key, file: path.basename(artifact.path) };
+      const restored = body.version !== undefined ? await readNodeTextVersion(this, scope, body.version, access) : undefined;
+      if (restored && (restored.version.key !== spec.key || restored.version.file !== spec.file)) {
+        throw new VideoError("该文字版本属于另一项产物。", 409);
+      }
+      const crlf = current.text.includes("\r\n") && !current.text.replace(/\r\n/g, "").includes("\n");
+      const text = restored?.text ?? (crlf ? body.text.replace(/\r?\n/g, "\r\n") : body.text);
+      const bytes = restored?.bytes ?? Buffer.from((current.bom ? "\ufeff" : "") + text);
+      const revision = createHash("sha256").update(bytes).digest("hex");
+      if (revision === current.revision) return { text, revision };
+      if (body.revision !== current.revision) throw new VideoError("产物已被更新，当前修改已保留，请复制草稿后重新打开。", 409);
+      const previousEdit = await fs.readFile(this.artifactEditRecord(artifact, current.revision), "utf8").then(JSON.parse).catch(missing);
+      if (previousEdit?.textVersion?.revision === current.revision &&
+          previousEdit.textVersion.projectId === scope.projectId && previousEdit.textVersion.canvasId === scope.canvasId &&
+          previousEdit.textVersion.nodeId === scope.nodeId && previousEdit.textVersion.key === artifact.key) {
+        await this.textVersions.commit(previousEdit.textVersion, access);
+      } else if (current.revision === artifact.sha256) {
+        const id = generatedVersionId(run, attempt, artifact);
+        await this.textVersions.record({ ...spec, id, source: "generated", at: attempt.finishedAt ?? attempt.startedAt ?? run.createdAt }, current.bytes, access);
+      } else if (previousEdit?.editedAt) {
+        await this.textVersions.record({ ...spec, source: "edited", id: legacyEditVersionId(run, artifact, current.revision),
+          at: previousEdit.editedAt }, current.bytes, access);
+      }
+      const editedAt = timestamp();
+      const textVersion = await this.textVersions.prepare({ ...spec, source: "edited", event: randomUUID(), at: editedAt }, bytes, access);
+      const temp = path.join(path.dirname(file), `.workbench-edit-${randomUUID()}.tmp`);
+      access?.beforeMutation();
+      try {
+        await fs.writeFile(temp, bytes, { flag: "wx", mode: (await fs.stat(file)).mode & 0o777 });
+        // A prepared receipt is only read when the live file matches its digest.
+        const receiptFile = this.artifactEditRecord(artifact, revision);
+        const prior = await fs.readFile(receiptFile, "utf8").then(JSON.parse).catch(missing);
+        const legacyEdit = prior?.legacyEdit ?? (prior?.textVersion ? undefined : prior);
+        await this.atomic(receiptFile, { bytes: bytes.length, previous: current.revision, editedAt, textVersion,
+          ...(legacyEdit ? { legacyEdit } : {}) });
+        const live = await fingerprint(root, artifact.path);
+        if (live.sha256 !== current.revision || await ownedFile(root, artifact.path) !== file) {
+          throw new VideoError("产物已被更新，当前修改已保留，请复制草稿后重新打开。", 409);
+        }
+        access?.beforeMutation();
+        if (this.closing) throw new VideoError("工作台正在关闭，产物尚未保存。", 409);
+        await fs.rename(temp, file);
+      } finally { await fs.unlink(temp).catch(missing); }
+      await this.textVersions.commit(textVersion, access)
+        .catch(() => this.runtime.auditWorkbench?.("workbench_text_version_archive_failed", artifactId, "failed"));
+      this.runtime.auditWorkbench?.("workbench_artifact_edited", artifactId, "committed");
+      this.publish("workbench.artifact-changed", { projectId: run.projectId, canvasId: run.canvasId, artifactId });
+      return { text, revision };
+    };
+    const next = this.serial.then(operation);
+    this.serial = next.catch(() => {});
+    return next;
+  }
+  async artifactContent(id,artifactId,request,access,signal) {
+    const { artifact, root } = await this.runArtifact(id, artifactId, access);
+    await this.currentArtifactEvidence(root, artifact);
+    const file = await ownedFile(root, artifact.path);
+    const extension=path.extname(artifact.path).toLowerCase(),mime=artifactAudioTypes.get(extension) || {".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".mp4":"video/mp4",".txt":"text/plain; charset=utf-8",".json":"text/plain; charset=utf-8",".md":"text/plain; charset=utf-8"}[extension]||"application/octet-stream";
     access?.assert();return openMedia(request,file,mime,path.basename(artifact.path),access,{signal});
   }
   /** What a confirmation relies on: frozen inputs, upstream products and the products it accounts for. */
@@ -1319,6 +2138,6 @@ export class WorkbenchRuns {
     const cliClosed = this.cli.close?.();
     const cancellations = Promise.all([...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id)));
     await Promise.all([cliClosed,cancellations,Promise.resolve(this.agentEventStream?.cancel()).then(()=>this.agentEventFlight)]);
-    await Promise.all([...this.flights.values()]);
+    await Promise.all([...this.flights.values(), this.serial]);
   }
 }

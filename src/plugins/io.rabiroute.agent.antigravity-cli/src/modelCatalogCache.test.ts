@@ -49,7 +49,7 @@ test("retains a usable snapshot on temporary failure and rebuilds invalid or exp
   const now = Date.now();
   const models = [{ id: "model-a", label: "Model A" }];
   const snapshot = { schemaVersion: 1, checkedAt: now, models };
-  const unavailable = { ...antigravityCatalogInfo, installed: true, ready: false, models: [] as typeof models };
+  const unavailable = { ...antigravityCatalogInfo, installed: true, ready: false, models: [] as typeof models, refreshError: "连接超时" };
   const inspect = t.mock.fn(async () => unavailable);
   const signal = new AbortController().signal;
   const cache = () => createModelCatalogCache({ file, signal, readOnly: () => false, inspect, clock: () => now });
@@ -58,6 +58,7 @@ test("retains a usable snapshot on temporary failure and rebuilds invalid or exp
   const failed = await live.read("refresh");
   assert.deepEqual(failed.models, models);
   assert.equal(failed.catalogState, "refresh-failed");
+  assert.equal(failed.refreshError, "连接超时");
   assert.deepEqual(JSON.parse(await readFile(file, "utf8")), snapshot);
   await live.read();
   assert.equal(inspect.mock.callCount(), 1);

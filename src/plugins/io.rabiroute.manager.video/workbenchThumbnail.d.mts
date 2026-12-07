@@ -6,6 +6,6 @@ export type CanvasThumbnail = {
   wires: string[];
 };
 
-export function wirePath(from: Point, to: Point): string;
+export function wirePath(from: Point, to: Point, lane?: number): string;
 export function wireBend(from: Point, to: Point): number;
 export function canvasGraphThumbnail(canvas: WorkbenchCanvas): CanvasThumbnail | undefined;

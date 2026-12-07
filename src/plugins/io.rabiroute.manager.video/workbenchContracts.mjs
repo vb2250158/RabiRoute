@@ -12,16 +12,22 @@ const project = object({ version: { const: 2 }, id: string, title: string, revis
 const canvas = object({ version: { const: 2 }, id: string, name: string, revision: integer, updatedAt: string, workspaceBindingKey: string, variables: array(object({ name: string, type: { enum: definition.variableTypes }, value: opaque })), graph, externalDependencies: array(opaque), mediaEditor: object({ path: string, version: integer }), importReport: object({ gaps: array(opaque) }) });
 const summary = object({ id: string, name: string, revision: integer, updatedAt: string, nodeCount: integer,
   editorPath: { type: "string", description: "Direct canvas editor path. Resolve against the same Manager origin used for this request." } });
-const attempt = object({ id: string, nodeId: string, title: string, state: { enum: Object.keys(definition.nodeStates) }, artifacts: array(opaque), receipt: opaque, error: string, approval: opaque, confirmation: opaque });
+const attempt = object({ id: string, nodeId: string, title: string, state: { enum: Object.keys(definition.nodeStates) },
+  startedAt: string, finishedAt: string, artifacts: array(opaque), receipt: opaque, error: string, approval: opaque, confirmation: opaque,
+  textResultFile: object({sha256: string, bytes: integer}) });
 const run = object({ id: string, projectId: string, canvasId: string, projectRevision: integer, canvasRevision: integer, machineId: string, generation: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string, snapshot: canvas, attempts: { type: "object", additionalProperties: attempt }, sequence: integer, concurrency: integer, resumedFromRunId: string });
 const issues = array(object({ id: string, scope: string, code: string }));
 const revision = object({ revision: integer });
+const artifactText = object({ text: string, revision: { type: "string", pattern: "^[a-f0-9]{64}$" } });
+const textVersion = object({ id: string, key: string, file: string, revision: string, at: string,
+  source: { enum: ["generated", "edited"] }, available: { type: "boolean" } });
 
 export const workbenchResponses = Object.freeze({
   "workbench.definition": object({ version: integer, capabilities: { type: "object", additionalProperties: object({ label: string, executable: { type: "boolean" }, ports: object({ in: array(string), out: array(string) }) }) }, edgeConditions: array(string), variableTypes: array(string), freshness: array(string), templates: array(opaque), runStates: object({}), nodeStates: object({}) }),
   "workbench.cli-list": object({ providers: array(object({ id: string, label: string, installUrl: string,
     installed: { type: "boolean" }, ready: { type: "boolean" }, models: array(object({ id: string, label: string, desktopAuthorized:{type:"boolean"}, workspaceAvailable:{type:"boolean"} })),
-    imageModels: array(object({ id: string, label: string })) })) }),
+    imageModels: array(object({ id: string, label: string })), workbenchTextModel: { type: "integer", const: 1 },
+    catalogState: { enum: ["refreshing", "refresh-failed"] }, refreshError: string })) }),
   "workbench.cli-text": object({ text: string }),
   "workbench.projects-create": project,
   "workbench.project-read": project,
@@ -44,9 +50,27 @@ export const workbenchResponses = Object.freeze({
   "workbench.run-create": run,
   "workbench.runs-list": object({ runs: array(object({ id: string, projectId: string, canvasId: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string })), nextCursor: cursor, recordIssues: issues }),
   "workbench.run-read": run,
+  "workbench.canvas-activity": object({
+    activity: { anyOf: [{ type: "null" }, object({ runId: string, attemptStates: { type: "object", additionalProperties: string },
+      attemptTimes: { type: "object", additionalProperties: object({ startedAt: string, finishedAt: string }) },
+    })] },
+    artifacts: { type: "object", additionalProperties: array(object({ runId: string, artifactId: string, existingNodeId: string, key: string, path: string })) },
+    cliResults: { type: "object", additionalProperties: object({ runId: string, attemptId: string }) },
+    textResults: { type: "object", additionalProperties: object({ runId: string, attemptId: string }) },
+  }),
+  "workbench.artifact-text-read": artifactText,
+  "workbench.artifact-text-save": artifactText,
+  "workbench.text-versions": { anyOf: [object({ versions: array(textVersion), nextCursor: cursor }), object({ text: string, version: textVersion })] },
   "workbench.text-previews": object({ texts: { type: "object", additionalProperties: string } }),
   "workbench.run-refresh": run,
   "workbench.run-logs": object({ entries: array(object({ sequence: integer, nodeId: string, stream: string, text: string })), nextCursor: integer }),
+  "workbench.cli-results": object({
+    results: { type: "object", additionalProperties: object({
+      attemptId: string, state: string, startedAt: string, finishedAt: string, exitCode: integer, output: string, error: string,
+      logAvailable: { type: "boolean" }, truncated: { type: "boolean" }, fileAvailable: { type: "boolean" },
+      lines: array(object({ stream: { enum: ["stdout", "stderr"] }, text: string })),
+    }) },
+  }),
   "workbench.run-cancel": run,
   "workbench.run-human": run
 });

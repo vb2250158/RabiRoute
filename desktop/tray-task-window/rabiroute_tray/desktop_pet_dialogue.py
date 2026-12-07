@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from hashlib import blake2s
+from random import choice
 
 
 _NEUTRAL_LINES = {
@@ -17,18 +19,38 @@ _NEUTRAL_LINES = {
         "companionFailed": "陪伴操作未完成，请稍后重试",
         "bubbleStyleSaved": "气泡样式已保存",
         "bubbleStyleFailed": "气泡样式未保存，请稍后重试",
+        "workBindingMissing": "找不到原会话的角色绑定。打开消息连接器",
+        "workSessionUnavailable": "原会话暂时打不开，请稍后重试。",
+        "workSettingsUnavailable": "打开设置失败，请在 RabiRoute 的角色配置里选择「消息连接器」。",
+        "speechDefaultFailed": "默认语音播报未保存，请重新打开设置。",
     },
 }
 
 
 @dataclass(frozen=True)
 class DesktopPetDialogue:
-    openers: dict[str, str] = field(default_factory=dict)
-    fallbacks: dict[str, str] = field(default_factory=dict)
+    openers: dict[str, str | tuple[str, ...]] = field(default_factory=dict)
+    fallbacks: dict[str, str | tuple[str, ...]] = field(default_factory=dict)
+    work: dict[str, str | tuple[str, ...]] = field(default_factory=dict)
+    idle: tuple[str, ...] = ()
 
-    def line(self, group: str, key: str) -> str:
-        configured = getattr(self, group, {}).get(key)
-        return configured or _NEUTRAL_LINES.get(group, {}).get(key, "")
+    def line(self, group: str, key: str, *, selection_key: str = "", default: str = "") -> str:
+        configured = getattr(self, group).get(key)
+        if isinstance(configured, str):
+            return configured
+        if configured:
+            if selection_key:
+                # Stable across repeated updates for the same work cue and turn.
+                index = int.from_bytes(blake2s(f"{selection_key}\0{key}".encode(), digest_size=8).digest(), "big")
+                return configured[index % len(configured)]
+            return choice(configured)
+        return _NEUTRAL_LINES.get(group, {}).get(key, default)
+
+
+def _pool(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(dict.fromkeys(item.strip()[:1000] for item in value if isinstance(item, str) and item.strip()))[:20]
 
 
 def parse_desktop_pet_dialogue(payload: object, persona_id: str) -> DesktopPetDialogue:
@@ -39,8 +61,12 @@ def parse_desktop_pet_dialogue(payload: object, persona_id: str) -> DesktopPetDi
     if not isinstance(dialogue, dict):
         return DesktopPetDialogue()
     groups = {}
-    for group in ("openers", "fallbacks"):
+    for group in ("openers", "fallbacks", "work"):
         rows = dialogue.get(group)
-        groups[group] = {key: value.strip() for key, value in rows.items()
-                         if isinstance(key, str) and isinstance(value, str) and value.strip()} if isinstance(rows, dict) else {}
-    return DesktopPetDialogue(**groups)
+        groups[group] = {}
+        if isinstance(rows, dict):
+            for key, value in rows.items():
+                line = value.strip()[:1000] if isinstance(value, str) else _pool(value)
+                if isinstance(key, str) and line:
+                    groups[group][key] = line
+    return DesktopPetDialogue(**groups, idle=_pool(dialogue.get("idle")))

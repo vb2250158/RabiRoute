@@ -30,15 +30,15 @@ export function createManager(options: AgentManagerImplementationOptions, descri
         return sendDshTask({ baseUrl: payload.baseUrl, sessionId: payload.threadId }, payload.prompt);
       },
       "endpoint.execute": (_payload, invocation) => {
-        const args = invocation?.nativeArgs as Parameters<typeof endpointOwner.executeEndpointOnOwner> | undefined;
+        // The shared host tuple ends in transport options, not an AbortSignal.
+        const args = invocation?.nativeArgs as Parameters<typeof import('@rabiroute/host-api/agentRequests/ownerExecution').executeEndpointOnOwner> | undefined;
         if (!args) throw new Error("Original native endpoint arguments are required.");
-        const [delivery, options, guard, requestedSignal] = args;
-        const signals = [requestedSignal, invocation?.signal].filter((value): value is AbortSignal => value !== undefined);
+        const [delivery, options, guard] = args;
         const assertCurrent = async () => {
           invocation?.assertCurrent?.();
           await guard();
         };
-        return endpointOwner.executeEndpointOnOwner(delivery, options, assertCurrent, signals.length > 0 ? AbortSignal.any(signals) : undefined);
+        return endpointOwner.executeEndpointOnOwner(delivery, options, assertCurrent, invocation?.signal);
       },
       "endpoint.recover": () => undefined,
       ...commonManagerOperations(options, descriptor, signal, {

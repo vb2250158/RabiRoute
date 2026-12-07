@@ -12,11 +12,15 @@ const extensions: Record<string, ArtifactKind> = {
   wav: "audio", mp3: "audio", m4a: "audio", flac: "audio", ogg: "audio", aac: "audio", opus: "audio",
 };
 
-export const artifactKindGlyphs: Record<ArtifactKind, string> = {
-  text: "T", image: "◫", video: "▶", audio: "♪", other: "•",
+export const artifactKindIcons: Record<ArtifactKind, string> = {
+  text: "mdi-format-text",
+  image: "mdi-image-outline",
+  video: "mdi-video-outline",
+  audio: "mdi-music-note-outline",
+  other: "mdi-file-outline",
 };
 
-/** The path decides the icon; an unknown extension stays a neutral dot rather than a wrong glyph. */
+/** The path decides the icon. An unknown extension uses the generic file icon. */
 export function artifactKind(value: string | undefined): ArtifactKind {
   if (!value) return "other";
   const match = /\.([a-z0-9]+)(?:$|[?#])/i.exec(value);
@@ -25,10 +29,10 @@ export function artifactKind(value: string | undefined): ArtifactKind {
 
 export type ArtifactLike = { key?: string; path?: string };
 
-/** One glyph per artifact: a card that writes three files shows three icons. */
+/** One icon per artifact: a card that writes three files shows three icons. */
 export function artifactBadge(artifacts: readonly ArtifactLike[]) {
   const kinds = artifacts.map(artifact => artifactKind(artifact.path ?? artifact.key));
-  return { count: artifacts.length, kinds, glyphs: kinds.map(kind => artifactKindGlyphs[kind]) };
+  return { count: artifacts.length, kinds, icons: kinds.map(kind => artifactKindIcons[kind]) };
 }
 
 export type MergedInput = {
@@ -58,13 +62,15 @@ export function mergedInputs(input: {
     return path ? artifactKind(path) : artifactKind(key);
   };
   for (const link of input.material) {
-    const keys = [...link.artifactKeys];
     const current = rows.get(link.from);
-    rows.set(link.from, current
-      ? { ...current, artifactKeys: [...new Set([...current.artifactKeys, ...keys])],
-        artifactKinds: [...new Set([...current.artifactKinds, ...keys.map(key => kindOf(link.from, key))])] }
-      : { from: link.from, title: link.sourceTitle, kind: "material", artifactKeys: keys,
-        artifactKinds: [...new Set(keys.map(key => kindOf(link.from, key)))] });
+    const artifactKeys = [...new Set([...(current?.artifactKeys ?? []), ...link.artifactKeys])];
+    rows.set(link.from, {
+      from: link.from,
+      title: current?.title ?? link.sourceTitle,
+      kind: "material",
+      artifactKeys,
+      artifactKinds: artifactKeys.map(key => kindOf(link.from, key)),
+    });
   }
   for (const source of input.text) {
     const current = rows.get(source.id);
@@ -74,14 +80,12 @@ export function mergedInputs(input: {
   return [...rows.values()];
 }
 
-/** Counts shown on the two corners of a card. */
 /**
- * Counts and type glyphs shown on the two corners of a card.
+ * Counts and type icons shown on the two corners of a card.
  *
  * A card that has not run yet still declares what it will produce, and those
- * declarations carry a path — so the corner can show the real type. Falling back
- * to bare placeholders would print one neutral dot per artifact, which reads as
- * "unknown" even though the node told us exactly what it writes.
+ * declarations carry a path, so the corner can show the real type before the
+ * files are created.
  */
 export function cardBadges(node: FlowNode | undefined, outputs: readonly ArtifactLike[], inputs: readonly MergedInput[]) {
   const declared = (node?.requirements ?? []).map(requirement => ({
@@ -89,10 +93,11 @@ export function cardBadges(node: FlowNode | undefined, outputs: readonly Artifac
     path: typeof requirement?.path === "string" ? requirement.path : undefined,
   }));
   const output = artifactBadge(outputs.length ? outputs : declared);
+  const inputIcons = inputs.flatMap(row => row.artifactKinds).map(kind => artifactKindIcons[kind]);
   return {
     outputCount: output.count,
-    outputGlyphs: output.glyphs,
-    inputCount: inputs.length,
-    inputGlyphs: [...new Set(inputs.flatMap(row => row.artifactKinds))].map(kind => artifactKindGlyphs[kind]),
+    outputIcons: output.icons,
+    inputCount: inputIcons.length,
+    inputIcons,
   };
 }

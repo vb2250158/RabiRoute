@@ -4,6 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { executeEndpointOnOwner } from "./agentAdapters/dshOwnerExecution.js";
+import { createManager } from "./agentAdapters/dshManagerProvider.js";
+import type { AgentManagerImplementationOptions } from "@rabiroute/host-api/manager/agentManagerHostPorts";
+import type { AgentManagerDescriptor } from "@rabiroute/host-api/manager/agentManagerProviders";
 import { EndpointDeliveryNotSentError } from "@rabiroute/host-api/agentRequests/deliveryFailure";
 import type { NativeOwnerDelivery } from "@rabiroute/host-api/agentRequests/nativeOwnerDelivery";
 import {
@@ -96,7 +99,7 @@ function installDshRpcStub(rows: SessionRow[], response?: (body: RpcRequest, sig
       value = { selected: selection };
     } else if (body.method === "session/prompt") {
       assert.equal(request.sessionId, id(1));
-      assert.match(request.requestId, /^[0-9a-f-]{36}$/);
+      assert.match(request.requestId, /^(?:session-)?[0-9a-f-]{36}$/);
       assert.equal(request.mode, mode);
       assert.ok(Array.isArray(request.content));
       value = { accepted: true };
@@ -127,6 +130,25 @@ test("complete owner list: filter and paginate locally beyond 50/100; read exact
     assert.equal(resolved.kind, "id");
     assert.deepEqual(stub.requests[2]?.payload.args, { _request: { sessionIds: [id(220)] } });
     assert.ok(stub.requests.every(request => request.method === "session/list"));
+  } finally { stub.restore(); }
+});
+
+test("manager endpoint.execute keeps transport options out of the owner's abort signals", async () => {
+  const cwd = process.cwd();
+  const stub = installDshRpcStub([{ ...row(1), cwd }]);
+  const invocation = new AbortController();
+  const manager = createManager({} as AgentManagerImplementationOptions, { type: "dsh", manifest: { capabilities: {} } } as AgentManagerDescriptor, new AbortController().signal);
+  const delivery = { target: { sessionId: id(1) }, deliveryId: id(3), executionOptions: { cwd }, prompt: "fixture only" };
+  let checked = 0;
+  const guard = () => { checked++; };
+  const execute = manager.operations["endpoint.execute"]!;
+  try {
+    await execute({}, { nativeArgs: [delivery, { dshBaseUrl: fixtureBaseUrl }, guard, {}], signal: invocation.signal });
+    assert.ok(checked > 0);
+    assert.equal(stub.requests.filter(row => row.method === "session/prompt").length, 1);
+    invocation.abort(new Error("fixture authority expired"));
+    await assert.rejects(async () => execute({}, { nativeArgs: [delivery, { dshBaseUrl: fixtureBaseUrl }, guard, {}], signal: invocation.signal }), EndpointDeliveryNotSentError);
+    assert.equal(stub.requests.filter(row => row.method === "session/prompt").length, 1);
   } finally { stub.restore(); }
 });
 

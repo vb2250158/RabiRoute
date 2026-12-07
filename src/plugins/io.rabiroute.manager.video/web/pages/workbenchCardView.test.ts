@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { artifactBadge, artifactKind, cardBadges, mergedInputs, artifactKindGlyphs } from "./workbenchCardView";
+import { artifactBadge, artifactKind, cardBadges, mergedInputs, artifactKindIcons } from "./workbenchCardView";
 import type { FlowNode } from "./workbenchEditor";
 
 const node = (extra: Partial<FlowNode> = {}): FlowNode => ({ id: "n", kind: "command", config: {}, ...extra });
 
-test("the artifact extension picks the glyph and unknown files stay neutral", () => {
+test("the artifact extension picks the same icon as the creation menu", () => {
   assert.equal(artifactKind("reports/warnings.md"), "text");
   assert.equal(artifactKind("cover.PNG"), "image");
   assert.equal(artifactKind("clips/intro.mp4"), "video");
@@ -13,18 +13,19 @@ test("the artifact extension picks the glyph and unknown files stay neutral", ()
   assert.equal(artifactKind("archive.bin"), "other");
   assert.equal(artifactKind(undefined), "other");
   assert.equal(artifactKind("no-extension"), "other");
-  assert.deepEqual(artifactKindGlyphs, { text: "T", image: "◫", video: "▶", audio: "♪", other: "•" });
+  assert.deepEqual(artifactKindIcons, {
+    text: "mdi-format-text", image: "mdi-image-outline", video: "mdi-video-outline",
+    audio: "mdi-music-note-outline", other: "mdi-file-outline",
+  });
 });
 
-test("a badge shows one glyph per artifact, not one per distinct kind", () => {
-  // The corner lists every artifact it will write: two text files plus a clip
-  // read as "T T ▶", so the icon row itself carries the count.
+test("a badge shows one icon per artifact, including files of the same kind", () => {
   const badge = artifactBadge([
     { path: "a.md" }, { path: "b.txt" }, { path: "c.mp4" },
   ]);
   assert.equal(badge.count, 3);
   assert.deepEqual(badge.kinds, ["text", "text", "video"]);
-  assert.deepEqual(badge.glyphs, ["T", "T", "▶"]);
+  assert.deepEqual(badge.icons, ["mdi-format-text", "mdi-format-text", "mdi-video-outline"]);
 });
 
 test("a material link resolves its type from the producer's requirement path", () => {
@@ -37,7 +38,8 @@ test("a material link resolves its type from the producer's requirement path", (
       ? ({ "result-1": "reports/raw.jsonl", "raw-markdown": "reports/raw.md" } as Record<string, string>)[key]
       : undefined,
   });
-  assert.deepEqual(rows[0]!.artifactKinds, ["text"]);
+  assert.deepEqual(rows[0]!.artifactKinds, ["text", "text"]);
+  assert.deepEqual(cardBadges(node(), [], rows).inputIcons, ["mdi-format-text", "mdi-format-text"]);
 });
 
 test("a material link whose producer has no matching path stays neutral", () => {
@@ -49,7 +51,7 @@ test("a material link whose producer has no matching path stays neutral", () => 
   assert.deepEqual(rows[0]!.artifactKinds, ["other"]);
 });
 
-test("mixed material types from one producer keep each glyph once", () => {
+test("mixed material types from one producer keep each icon once", () => {
   const rows = mergedInputs({
     material: [{ from: "src", sourceTitle: "出片", artifactKeys: ["clip", "cover"] }],
     text: [],
@@ -66,9 +68,8 @@ test("material links and text links from the same source merge into one row", ()
     text: [{ id: "sources", title: "采集" }, { id: "notes", title: "笔记" }],
   });
   assert.equal(rows.length, 2);
-  // Types are deduplicated per source, so two text artifacts yield one glyph.
   assert.deepEqual(rows[0], { from: "sources", title: "采集", kind: "material",
-    artifactKeys: ["news.md", "raw.json"], artifactKinds: ["text"] });
+    artifactKeys: ["news.md", "raw.json"], artifactKinds: ["text", "text"] });
   assert.deepEqual(rows[1], { from: "notes", title: "笔记", kind: "text", artifactKeys: [], artifactKinds: ["text"] });
 });
 
@@ -90,7 +91,21 @@ test("the same source connected twice keeps one row and deduplicates its keys", 
   });
   assert.equal(rows.length, 1);
   assert.deepEqual(rows[0]!.artifactKeys, ["x.png", "y.png"]);
-  assert.deepEqual(rows[0]!.artifactKinds, ["image"]);
+  assert.deepEqual(rows[0]!.artifactKinds, ["image", "image"]);
+});
+
+test("two text inputs with the same declaration key from different nodes show two icons", () => {
+  const rows = mergedInputs({
+    material: [
+      { from: "editor", sourceTitle: "采编", artifactKeys: ["result"] },
+      { from: "collector", sourceTitle: "采集", artifactKeys: ["result"] },
+    ],
+    pathByKey: source => source === "editor" ? "reports/picks.json" : "reports/raw.jsonl",
+    text: [],
+  });
+  const badge = cardBadges(node(), [], rows);
+  assert.equal(badge.inputCount, 2);
+  assert.deepEqual(badge.inputIcons, ["mdi-format-text", "mdi-format-text"]);
 });
 
 test("card corners read declared outputs and merged inputs together", () => {
@@ -102,13 +117,13 @@ test("card corners read declared outputs and merged inputs together", () => {
     text: [],
   }));
   assert.equal(badges.outputCount, 2);
-  assert.deepEqual(badges.inputGlyphs, ["T"]);
+  assert.deepEqual(badges.inputIcons, ["mdi-format-text"]);
   assert.equal(badges.inputCount, 1);
 });
 
 test("a card with no artifacts and no inputs shows zero on both corners", () => {
   const badges = cardBadges(node(), [], []);
-  assert.deepEqual({ out: badges.outputCount, into: badges.inputCount, glyphs: badges.outputGlyphs }, { out: 0, into: 0, glyphs: [] });
+  assert.deepEqual({ out: badges.outputCount, into: badges.inputCount, icons: badges.outputIcons }, { out: 0, into: 0, icons: [] });
 });
 
 test("a declared-but-unrun node still shows the real artifact type", () => {
@@ -121,28 +136,30 @@ test("a declared-but-unrun node still shows the real artifact type", () => {
   ] });
   const badges = cardBadges(pending, [], []);
   assert.equal(badges.outputCount, 2);
-  assert.deepEqual(badges.outputGlyphs, ["T", "T"]);
+  assert.deepEqual(badges.outputIcons, ["mdi-format-text", "mdi-format-text"]);
 });
 
-test("declared mixed media keeps one glyph per distinct kind", () => {
+test("declared mixed media uses the icon for each file kind", () => {
   const pending = node({ requirements: [
     { key: "clip", path: "成片/早报.mp4", freshness: "produced" },
     { key: "voice", path: "音频/配音.wav", freshness: "produced" },
     { key: "cover", path: "封面/封面.png", freshness: "produced" },
     { key: "script", path: "台本/净台词.txt", freshness: "produced" },
   ] });
-  assert.deepEqual(cardBadges(pending, [], []).outputGlyphs, ["▶", "♪", "◫", "T"]);
+  assert.deepEqual(cardBadges(pending, [], []).outputIcons, [
+    "mdi-video-outline", "mdi-music-note-outline", "mdi-image-outline", "mdi-format-text",
+  ]);
 });
 
 test("a requirement without a path is not invented as a typed artifact", () => {
   const pending = node({ requirements: [{ key: "report", freshness: "validated" }] });
   const badges = cardBadges(pending, [], []);
   assert.equal(badges.outputCount, 1);
-  assert.deepEqual(badges.outputGlyphs, ["•"]);
+  assert.deepEqual(badges.outputIcons, ["mdi-file-outline"]);
 });
 
 test("produced artifacts win over declarations once the node has run", () => {
   const badges = cardBadges(node({ requirements: [{ key: "a", freshness: "produced" }] }), [{ path: "out.mp4" }], []);
   assert.equal(badges.outputCount, 1);
-  assert.deepEqual(badges.outputGlyphs, ["▶"]);
+  assert.deepEqual(badges.outputIcons, ["mdi-video-outline"]);
 });

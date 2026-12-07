@@ -11,7 +11,7 @@ import WorkbenchRunPanel from "./WorkbenchRunPanel.vue";
 import WorkbenchMediaBindings from './WorkbenchMediaBindings.vue';
 import WorkbenchNodeFields from "./WorkbenchNodeFields.vue";
 import WorkbenchCanvasList from "./WorkbenchCanvasList.vue";
-import { connectGraph, stageLayout, initialFlowNodeConfig, mergePage, rebaseWorkflowInputs, type CanvasCover, type CanvasPreview, type CanvasSummary, type FlowNode, type TextPreview, type Point, type WorkbenchCanvas, type WorkbenchDefinition } from "./workbenchEditor";
+import { connectGraph, stageLayout, initialFlowNodeConfig, mergePage, rebaseWorkflowInputs, type CanvasCover, type CanvasPreview, type CanvasSummary, type FlowNode, type TextPreview, type Point, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunActivity } from "./workbenchEditor";
 import { sameCanvasValue } from "../../workbenchCanvasMerge.mjs";
 const props = defineProps<{
   projectId: string;
@@ -22,12 +22,14 @@ const props = defineProps<{
   resolveCover?: (preview?: CanvasPreview) => CanvasCover | undefined;
   canvasId?: string;
   liveCanvas?: WorkbenchCanvas;
+  liveDefinition?: WorkbenchDefinition;
   nodeId?: string;
   materialInputs?: FlowNode["inputs"];
   edgeId?: string;
   mode?: "node" | "settings" | "list" | "run" | "parameters";
   contentCount?: number;
   initialNodeIds?: string[];
+  upstreamMode?: "reuse" | "rerun";
   generationModels?: { id: string; label: string; provider?: string }[];
   prepareRun?: () => Promise<number>;
   waitForNodeSave?: () => Promise<unknown>;
@@ -36,8 +38,10 @@ const props = defineProps<{
   saveResult?: (nodeId: string, result: TextPreview) => Promise<WorkbenchCanvas>;
 
 }>();
-const emit = defineEmits<{back:[];media:[canvasId:string,runId?:string];runSelected:[runId:string];cliSettings:[];focusNode:[nodeId:string]}>();
-const project=ref<{title:string;revision:number;defaultCanvasId:string}>(),definition=ref<WorkbenchDefinition>();
+const emit = defineEmits<{back:[];media:[canvasId:string,runId?:string];runSelected:[runId:string];cliSettings:[];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string]}>();
+const project=ref<{title:string;revision:number;defaultCanvasId:string}>();
+const loadedDefinition=ref<WorkbenchDefinition>();
+const definition=computed(() => props.liveDefinition ?? loadedDefinition.value);
 const listPreviewKey = (projectId: string) => ["workbench", "canvases", projectId];
 const listPreview = props.mode === "list" ? readPreview<CanvasSummary[]>(listPreviewKey(props.projectId)) : undefined;
 const rows=ref<CanvasSummary[]>(listPreview ?? []),cursor=ref<string|null>(null),search=ref(""),trimmed=ref(0),listLoading=ref(false);
@@ -319,12 +323,14 @@ function settleNodeDraft(){
     dirty.value=true;
   }
 }
-async function open(id:string){
+async function open(id:string, useLiveCanvas = false){
   if(dirty.value)throw new Error("当前画布尚未保存。请保存或导出草稿后再切换。");
   const root=base.value,token=++openId;openController?.abort();const controller=new AbortController();openController=controller;
   if (props.mode === "node") await props.waitForNodeSave?.();
   if(disposed||token!==openId||root!==base.value)return;
-  const record=await api<WorkbenchCanvas>(`/canvases/${encodeURIComponent(id)}`,"GET",undefined,{root,signal:AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])});
+  const live = useLiveCanvas ? props.liveCanvas : undefined;
+  const record = live?.id === id ? live
+    : await api<WorkbenchCanvas>(`/canvases/${encodeURIComponent(id)}`,"GET",undefined,{root,signal:AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])});
   if(disposed||token!==openId||root!==base.value)return;
   if(dirty.value)throw new Error("打开期间产生了新编辑，已保留当前画布。");
   loadRecord(record);
@@ -444,7 +450,7 @@ async function flushNodeEdits() {
     throw cause;
   }
 }
-defineExpose({ flushNodeEdits });
+defineExpose({ flushNodeEdits, requestClose: () => action(backToProjects) });
 async function autoSaveEdits() {
   error.value = "";
   try { await flushNodeEdits(); }
@@ -492,14 +498,29 @@ async function initialize(){
   const token = ++initId, root = base.value;
   const params = new URL(location.href).searchParams;
   const canvasId = props.canvasId || params.get("canvas");
-  const opening = canvasId ? open(canvasId) : undefined;
-  const identity = api<typeof project.value>("", "GET", undefined, { root, signal: AbortSignal.timeout(10000) });
-  const definitions = loadWorkbenchDefinition(fetch);
-  const [record, entry] = await Promise.all([identity, definitions, opening]);
-  if (disposed || token !== initId || root !== base.value) return;
-  definition.value = entry;
-  project.value = record;
-  if (!canvasId && record) await open(record.defaultCanvasId);
+  if (props.mode === "node" && canvasId && props.liveCanvas?.id === canvasId) {
+    // The canvas already owns the current revision and keeps it synchronized.
+    await open(canvasId, true);
+    if (!definition.value) {
+      void loadWorkbenchDefinition(fetch).then(entry => {
+        if (!disposed && token === initId && root === base.value) loadedDefinition.value = entry;
+      }).catch(cause => {
+        if (!disposed && token === initId && root === base.value && !definition.value) {
+          error.value = cause instanceof Error ? cause.message : String(cause);
+        }
+      });
+    }
+  } else {
+    const [record, entry] = await Promise.all([
+      api<typeof project.value>("", "GET", undefined, { root, signal: AbortSignal.timeout(10000) }),
+      loadWorkbenchDefinition(fetch),
+      canvasId ? open(canvasId) : undefined,
+    ]);
+    if (disposed || token !== initId || root !== base.value) return;
+    loadedDefinition.value = entry;
+    project.value = record;
+    if (!canvasId && record) await open(record.defaultCanvasId);
+  }
   if (disposed || token !== initId || root !== base.value) return;
   const node = props.nodeId && nodeIndex.value.get(props.nodeId);
   if (node && !node.config.legacyCardId) select(node);
@@ -642,7 +663,7 @@ onBeforeUnmount(()=>{
               <label class="node-panel-row">命令工具
                 <input :value="activeNode.config.toolKey ?? ''" @input="updateConfig({...activeNode.config,toolKey:($event.target as HTMLInputElement).value})"/>
               </label>
-              <label class="node-panel-row">命令参数<textarea class="node-panel-argv" :value="argvText" rows="1" @input="updateConfig({...activeNode.config,argv:($event.target as HTMLTextAreaElement).value.split('\n').map(line=>line.trim()).filter(Boolean)})"/></label>
+              <label class="node-panel-row">命令参数<textarea class="node-panel-argv" :value="argvText" rows="1" @input="updateConfig({...parsedNode?.config,argv:($event.target as HTMLTextAreaElement).value.split('\n').map(line=>line.trim()).filter(Boolean)})"/></label>
             </template>
 
             <template v-else-if="activeNode.kind==='human'">
@@ -683,14 +704,14 @@ onBeforeUnmount(()=>{
             </button>
             <WorkbenchRunPanel v-if="parsedNode && ['agent','command','canvas','generate','human'].includes(activeNode.kind)"
               :key="activeNode.id" :run-label="activeNode.kind === 'agent' ? (parsedNode.config.textOutput ? '生成文本' : '运行 Agent') : activeNode.kind === 'human' ? '开始检查' : '运行节点'"
-              :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id" :revision="value.revision" :dirty="dirty||busy"
-              :can-run="activeNode.enabled!==false" :save-before-run="saveBeforeRun" :save-result="storeResult" :states="definition?.nodeStates" :run-states="definition?.runStates"/>
+              :project-id="projectId" :canvas-id="value.id" :node-id="activeNode.id" :upstream-mode="upstreamMode" :revision="value.revision" :dirty="dirty||busy"
+              :can-run="activeNode.enabled!==false" :save-before-run="saveBeforeRun" :save-result="storeResult" :states="definition?.nodeStates" :run-states="definition?.runStates"
+              @run-selected="runId => emit('runSelected', runId)" @run-activity="emit('runActivity', $event)" @run-error="emit('runError', $event)" @prerequisites-rerun="emit('prerequisitesRerun', $event)"/>
           </div>
           <div v-if="activeNode.kind === 'agent' && parsedNode && !parsedNode.config.textOutput && agentExpanded" :id="`agent-${activeNode.id}`" class="agent-parameters">
                 <WorkbenchAgentPicker :config="parsedNode.config" :model-value="agentSelectionFromConfig(parsedNode.config)"
                   @update:model-value="selection=>updateConfig(applyAgentSelection(parsedNode!.config,selection))" @settings="emit('cliSettings')"/>
           </div>
-          <slot name="artifacts"/>
           <section v-show="settingsExpanded" :id="`settings-${activeNode.id}`" class="node-settings">
           <!-- 三个折叠项：参数、输入材料与产物、高级。默认全部收起。 -->
           <details class="node-panel-fold">
@@ -707,6 +728,11 @@ onBeforeUnmount(()=>{
               <div v-for="(input,index) in parsedNode.inputs||[]" :key="'in'+index" class="requirement-row">
                 <template v-if="input.producerNodeId"><label>前置节点<select :value="input.producerNodeId" @change="updateRows('inputs',index,'producerNodeId',($event.target as HTMLSelectElement).value)"><option v-for="node in value.graph.nodes.filter(node=>node.id!==selected)" :key="node.id" :value="node.id">{{node.title}}</option></select></label><label>产物名称<input :value="input.artifactKey" @input="updateRows('inputs',index,'artifactKey',($event.target as HTMLInputElement).value)"/></label></template>
                 <template v-else><label>位置<select :value="input.ref?.root" @change="updateRef(index,'root',($event.target as HTMLSelectElement).value)"><option v-for="root in ['canvas','materials','output','runtime']" :key="root">{{root}}</option></select></label><label>相对路径<input :value="input.ref?.path" @input="updateRef(index,'path',($event.target as HTMLInputElement).value)"/></label></template>
+                <template v-if="activeNode.kind === 'command'">
+                  <label>路径参数名<input :value="input.parameter ?? ''" placeholder="例如 report" maxlength="64"
+                    @change="updateRows('inputs', index, 'parameter', ($event.target as HTMLInputElement).value.trim() || undefined)"/></label>
+                  <p v-if="input.parameter" class="node-panel-empty">在命令参数中单独填写 <code>{{ '{input:' + input.parameter + '}' }}</code>。</p>
+                </template>
                 <button class="text-danger" @click="removeRow('inputs',index)">移除输入</button>
               </div>
               <button class="add-row" @click="addRow('inputs')">＋ 添加材料输入</button>
@@ -717,6 +743,7 @@ onBeforeUnmount(()=>{
               </div>
               <button class="add-row" @click="addRow('requirements')">＋ 添加产物检查</button>
             </div>
+            <slot name="artifacts"/>
           </details>
 
           <details class="node-panel-fold">
@@ -743,7 +770,7 @@ onBeforeUnmount(()=>{
         </aside>
       </div><div v-if="mode === 'settings' && activeEdge" class="edge-inspector"><strong>{{nodeIndex.get(activeEdge.from)?.title}} → {{nodeIndex.get(activeEdge.to)?.title}}</strong><label>触发条件<select v-model="activeEdge.condition" @change="if(activeEdge.condition!=='completed')delete activeEdge.allowSkip;dirty=true"><option value="success">前置成功后</option><option value="completed">前置结束后</option></select></label><label v-if="activeEdge.condition==='completed'&&nodeIndex.get(activeEdge.from)?.optional"><input v-model="activeEdge.allowSkip" type="checkbox" @change="dirty=true"/>允许前置跳过</label><button class="text-danger" @click="removeEdge(activeEdge.id)">移除连接</button></div>
       <section v-if="mode === 'run'" aria-label="画布运行">
-        <WorkbenchRunPanel v-if="!initialNodeIds || !busy" :key="projectId+':'+value.id" :project-id="projectId" :canvas-id="value.id" :revision="value.revision" :dirty="dirty||busy" :save-before-run="saveBeforeRun" :initial-node-ids="initialNodeIds" :states="definition?.nodeStates" :run-states="definition?.runStates" @edition="(canvasId,runId)=>action(()=>chooseCanvas(canvasId,runId))" @run-selected="runId => emit('runSelected', runId)" @focus-node="nodeId => emit('focusNode', nodeId)"/>
+        <WorkbenchRunPanel v-if="!initialNodeIds || !busy" :key="projectId+':'+value.id" :project-id="projectId" :canvas-id="value.id" :revision="value.revision" :dirty="dirty||busy" :save-before-run="saveBeforeRun" :initial-node-ids="initialNodeIds" :upstream-mode="upstreamMode" :states="definition?.nodeStates" :run-states="definition?.runStates" @edition="(canvasId,runId)=>action(()=>chooseCanvas(canvasId,runId))" @run-selected="runId => emit('runSelected', runId)" @run-activity="emit('runActivity', $event)" @prerequisites-rerun="emit('prerequisitesRerun', $event)" @focus-node="nodeId => emit('focusNode', nodeId)"/>
       </section>
     </template>
     </div>

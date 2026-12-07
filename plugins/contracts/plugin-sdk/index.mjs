@@ -205,6 +205,10 @@ export function ownAgentAdapter(context, definition) {
   }
   const operations = Object.freeze({ ...definition.operations });
   for (const operation of Object.values(operations)) if (typeof operation !== "function") throw new Error("Agent adapter operations must be functions.");
+  if (context.identity.host === "manager" && manifest.capabilities.workbenchTextModel === 1
+    && (typeof operations["workbench.text.v1.catalog"] !== "function" || typeof operations["workbench.text.v1.run"] !== "function")) {
+    throw new Error("Agent adapter declares Workbench text model v1 without its catalog and run operations.");
+  }
   const initialization = definition.initialization;
   if (initialization !== undefined && (!initialization || !["exclusive", "independent"].includes(initialization.mode)
     || (initialization.start !== undefined && typeof initialization.start !== "function"))) {

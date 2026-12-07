@@ -25,11 +25,22 @@ export async function inspectAntigravityModels(signal: AbortSignal) {
   try {
     const env = await acpProcessEnvironment(process.env, signal);
     const { stdout } = await exec(executable, ["models"], { cwd: os.homedir(), env, windowsHide: true,
-      timeout: 50_000, signal, maxBuffer: 128 * 1024 });
+      timeout: 32_000, signal, maxBuffer: 128 * 1024 });
     const models = parseAntigravityModels(stdout);
-    return { ...antigravityCatalogInfo, installed: true, ready: models.length > 0, models };
+    return { ...antigravityCatalogInfo, installed: true, ready: models.length > 0, models,
+      ...(models.length ? {} : { refreshError: "CLI 未返回可识别的模型清单。" }) };
   } catch (error) {
     signal.throwIfAborted();
-    return { ...antigravityCatalogInfo, installed: (error as NodeJS.ErrnoException).code !== "ENOENT", ready: false, models: [] };
+    const failure = error as NodeJS.ErrnoException & { killed?: boolean; stderr?: string };
+    const installed = failure.code !== "ENOENT";
+    const diagnostic = failure.stderr || "";
+    const refreshError = !installed ? "找不到 agy 可执行文件。"
+      : failure.killed ? "读取 agy 模型清单超时。"
+      : /\b(?:401|unauthenticated|authentication required)\b/i.test(diagnostic) ? "Antigravity CLI 登录已失效或尚未登录。"
+      : /\b(?:403|permission denied)\b/i.test(diagnostic) ? "Antigravity CLI 无权读取当前账号的模型清单。"
+      : /\b(?:429|resource exhausted)\b/i.test(diagnostic) ? "Antigravity CLI 读取模型清单时受到限流。"
+      : /(?:connection refused|no such host|proxyconnect|TLS handshake|i\/o timeout)/i.test(diagnostic) ? "Antigravity CLI 连接模型服务失败。"
+      : typeof failure.code === "number" ? `agy models 退出码 ${failure.code}。` : "agy models 未能完成。";
+    return { ...antigravityCatalogInfo, installed, ready: false, models: [], refreshError };
   }
 }

@@ -62,7 +62,8 @@ export function createModelCatalogCache({ file, signal, readOnly, inspect = insp
 
   function fromFile(cached: Snapshot, catalogState?: Catalog["catalogState"]): Catalog {
     return { ...antigravityCatalogInfo, installed: true, ready: true, models: cached.models,
-      ...(catalogState ? { catalogState } : {}) };
+      ...(catalogState ? { catalogState } : {}),
+      ...(catalogState === "refresh-failed" && failure?.result.refreshError ? { refreshError: failure.result.refreshError } : {}) };
   }
 
   function refresh() {

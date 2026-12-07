@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { primaryArtifact, previewFor, previewText, type PreviewArtifact } from "./workbenchArtifactPreview";
+import { artifactPreviewChoices, previewFor, previewText, selectedArtifactPreview, type PreviewArtifact } from "./workbenchArtifactPreview";
 
 const artifact = (path: string): PreviewArtifact =>
   ({ id: "a1", name: path.split("/").at(-1) || path, path, href: `/api/video/v2/runs/r1/artifacts?artifact=a1` });
 const resolve = (href: string) => `manager:${href}`;
 
 test("the artifact extension picks the inline renderer", () => {
-  // §2.2: the card body renders whatever the first artifact is, instead of
+  // §2.2: the card body renders the selected artifact, instead of
   // sending the user out to a new tab.
   assert.equal(previewFor(artifact("out/note.md"), resolve).mode, "text");
   assert.equal(previewFor(artifact("out/cover.png"), resolve).mode, "image");
@@ -53,7 +53,31 @@ test("windows line endings do not produce blank preview lines", () => {
   assert.equal(previewText("a\r\nb\r\nc").text, "a\nb\nc");
 });
 
-test("only the first artifact becomes the card body", () => {
-  assert.equal(primaryArtifact([]), undefined);
-  assert.equal(primaryArtifact([artifact("a.md"), artifact("b.png")])?.path, "a.md");
+test("artifact choices use stable file IDs and default to the first available output", () => {
+  const first = { ...artifact("a.md"), key: "notes" };
+  const second = { ...artifact("b.png"), id: "a2", key: "cover" };
+  const requirements = [
+    { key: "notes", path: "output/${date}/a.md" },
+    { key: "cover", path: "output/${date}/cover.png" },
+    { key: "voice", path: "audio/narration.wav" },
+  ];
+  const choices = artifactPreviewChoices([first, second], requirements);
+  assert.deepEqual(choices.map(({ name, icon }) => [name, icon]), [
+    ["a.md", "mdi-format-text"], ["b.png", "mdi-image-outline"], ["narration.wav", "mdi-music-note-outline"],
+  ]);
+  assert.equal(selectedArtifactPreview(choices)?.artifact, first);
+  assert.equal(selectedArtifactPreview(choices, second.id)?.artifact, second);
+  assert.equal(selectedArtifactPreview(artifactPreviewChoices([second, first], requirements), second.id)?.artifact, second);
+  assert.equal(selectedArtifactPreview(artifactPreviewChoices([first], requirements), second.id)?.artifact, first);
+  assert.equal(selectedArtifactPreview(choices, choices[2]!.id)?.artifact, undefined);
+  assert.equal(selectedArtifactPreview(artifactPreviewChoices([], requirements)), undefined);
+});
+
+test("an auxiliary output does not create a card preview choice", () => {
+  const script = { ...artifact("script.txt"), key: "script" };
+  const report = { ...artifact("report.md"), id: "a2", key: "legacy-report" };
+  const requirements = [{ key: "script", path: "script.txt" },
+    { key: "legacy-report", path: "report.md", auxiliary: true }];
+  assert.deepEqual(artifactPreviewChoices([script, report], requirements).map(choice => choice.name), ["script.txt"]);
+  assert.deepEqual(artifactPreviewChoices([], requirements).map(choice => choice.name), ["script.txt"]);
 });

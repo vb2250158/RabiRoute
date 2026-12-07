@@ -13,7 +13,8 @@
 | `binding.read` | GET 空后缀 | 原角色绑定及默认值 |
 | `binding.patch` | PATCH 空后缀 | 合并绑定并保存 |
 | `binding.put` | PUT 空后缀 | 保留原合并语义 |
-| `dialogue.read` | GET `/dialogue` | 角色对话文本 |
+| `dialogue.read` | GET `/dialogue` | 角色台词及保存版本 |
+| `dialogue.update` | PUT `/dialogue` | 保存指定角色的台词 |
 | `say` | POST `/say` | 在角色桌宠上显示台词，可选本机语音 |
 | `speech-settings.read` | GET `/speech-settings` | 读取该桌宠的默认播报设置 |
 | `speech-settings.update` | PATCH `/speech-settings` | 保存该桌宠的默认播报设置 |

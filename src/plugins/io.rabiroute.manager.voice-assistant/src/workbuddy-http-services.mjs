@@ -118,7 +118,8 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
         const part = await reply.read();
         if (part.done) break;
         text += part.value;
-        if (text.length > 24000) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
+        // 2026-12-06：24000 字挡住早报采编（一次 16 条选题）。与 runtime.mjs 统一到 200000。
+        if (text.length > 200000) throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
         onPreview?.(text);
       }
       if (!text.trim()) throw Error('MODEL_SERVICE_WORKBUDDY_INCOMPLETE');

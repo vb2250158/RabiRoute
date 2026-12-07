@@ -7,6 +7,7 @@ import { pageRefreshEvent } from "../pageRefreshEvent";
 import { cliModelLibraryMatches, type CliModelLibraryRow, type ModelLibraryCapability } from "./modelLibraryPresentation";
 import ModelUsage from "./ModelUsage.vue";
 import ModelQuota from "./ModelQuota.vue";
+import { antigravityCliProviderId } from "../antigravityCliModelService";
 
 const props = defineProps<{ focusOnOpen: boolean; search: string }>();
 defineSlots<{ default(props: { rows: CliModelLibraryRow[]; loading: boolean; details: (id: string, modelId?: string) => void }): unknown }>();
@@ -41,6 +42,7 @@ const selectedModel = ref("");
 const rows = computed<CliModelLibraryRow[]>(() => {
   const search = props.search.trim().toLocaleLowerCase();
   return providers.value.flatMap(cli => {
+    if (cli.id === antigravityCliProviderId) return [];
     const matchingModels = cliModelLibraryMatches(cli, search);
     if (!matchingModels) return [];
     return [{

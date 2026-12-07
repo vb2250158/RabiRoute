@@ -41,6 +41,338 @@ function deferred() {
   const promise=new Promise(done=>{resolve=done;});
   return{promise,resolve};
 }
+test("canvas activity restores a running node and its last verified artifact", async t => {
+  const f = await fixture(t);
+  const earlier = await f.run([f.command("report", "first result")]);
+  const produced = earlier.attempts.report.artifacts[0];
+  const started = deferred();
+  const finished = deferred();
+  f.owner.runtime.launchWorkbenchProcess = () => {
+    started.resolve();
+    return { settled:finished.promise, cancel:async () => finished.resolve({ exitCode:1 }) };
+  };
+  const current = await f.start([f.command("report", "next result")]);
+  try {
+    await started.promise;
+    await f.owner.writes.get(current.id);
+    const result = await f.owner.canvasActivity(f.project.id, f.canvas.id);
+    const running = (await f.owner.read(current.id)).attempts.report;
+    assert.deepEqual(result.activity, {
+      runId: current.id, attemptStates: { report: "running" }, attemptTimes: { report: { startedAt: running.startedAt } },
+    });
+    assert.deepEqual(result.artifacts.report, [{
+      runId:earlier.id, artifactId:produced.artifactId, key:"result", path:"report.txt"
+    }]);
+  } finally {
+    finished.resolve({ exitCode:1 });
+    await f.owner.flights.get(current.id);
+  }
+});
+test("parallel scoped attempts expose individual start and finish times through canvas activity and SSE", async t => {
+  const f = await fixture(t);
+  const launching = new Map(), bothStarted = deferred(), firstFinished = deferred();
+  const changes = [];
+  f.owner.publish = (name, data) => {
+    if (name !== "workbench.changed") return;
+    changes.push(data);
+    if (data.attemptStates.first === "succeeded") firstFinished.resolve();
+  };
+  f.owner.runtime.launchWorkbenchProcess = ({ argv }) => {
+    const finished = deferred();
+    launching.set(argv[0], finished);
+    if (launching.size === 2) bothStarted.resolve();
+    return { id: randomUUID(), settled: finished.promise, cancel: async () => finished.resolve({ exitCode: 1 }) };
+  };
+  const nodes = ["first", "second", "outside"].map(id => ({ id, kind: "command", config: { toolKey: "node", argv: [id] } }));
+  const run = await f.start(nodes, [], { nodeIds: ["first", "second"], concurrency: 2 });
+  try {
+    await bothStarted.promise;
+    await f.owner.writes.get(run.id);
+    const running = (await f.owner.canvasActivity(f.project.id, f.canvas.id)).activity;
+    const read = await f.owner.read(run.id);
+    const reasons = Object.fromEntries(Object.entries(read.attempts).map(([nodeId, attempt]) => [nodeId, attempt.reason]));
+    assert.deepEqual(running.attemptStates, { first: "running", second: "running" }, JSON.stringify(reasons));
+    assert.deepEqual(running.attemptTimes, {
+      first: { startedAt: read.attempts.first.startedAt },
+      second: { startedAt: read.attempts.second.startedAt },
+    });
+    launching.get("first").resolve({ exitCode: 0 });
+    await firstFinished.promise;
+    const middle = changes.at(-1);
+    assert.equal(middle.attemptStates.second, "running");
+    assert.ok(Date.parse(middle.attemptTimes.first.finishedAt) >= Date.parse(running.attemptTimes.first.startedAt));
+    assert.equal(middle.attemptTimes.second.finishedAt, undefined);
+  } finally {
+    for (const launch of launching.values()) launch.resolve({ exitCode: 1 });
+    await f.owner.flights.get(run.id);
+  }
+  const finished = (await f.owner.canvasActivity(f.project.id, f.canvas.id)).activity;
+  const receipt = await f.owner.read(run.id);
+  assert.deepEqual(finished.attemptStates, { first: "succeeded", second: "failed" });
+  for (const nodeId of ["first", "second"]) assert.deepEqual(finished.attemptTimes[nodeId], {
+    startedAt: receipt.attempts[nodeId].startedAt, finishedAt: receipt.attempts[nodeId].finishedAt,
+  });
+  assert.deepEqual(changes.at(-1).attemptTimes, finished.attemptTimes);
+});
+test("artifact edits persist to the verified file and pass through scoped inputs", async t => {
+  const f = await fixture(t);
+  const captured = [];
+  f.owner.modelServices = {
+    async revision() { return "test-model"; },
+    async generate(input) { captured.push(input); return "审核完成"; },
+  };
+  const originalBytes = Buffer.from("\ufeff第一行\r\n原稿\r\n");
+  const writer = f.command("report", originalBytes.toString("utf8"));
+  const reviewer = {
+    id: "reviewer", kind: "agent",
+    config: { apiModelId: "registered-text", textOutput: true, textPrompt: "核对产物。" },
+    inputs: [{ producerNodeId: "report", artifactKey: "result" }],
+  };
+  const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true };
+  const run = await f.run([writer, reviewer], [], { nodeIds: ["report"] }, access);
+  const original = run.attempts.report.artifacts[0];
+  const open = await f.owner.readArtifactText(run.id, original.artifactId, access);
+  assert.equal(open.text, "第一行\r\n原稿\r\n");
+  const saved = await f.owner.saveArtifactText(run.id, original.artifactId, { ...open, text: "第一行\n人工改稿\n" }, access);
+  assert.notEqual(saved.revision, open.revision);
+  assert.equal(await fs.readFile(path.join(f.output, "report.txt"), "utf8"), "\ufeff第一行\r\n人工改稿\r\n");
+  assert.deepEqual(await f.owner.readArtifactText(run.id, original.artifactId, access), saved);
+  assert.deepEqual((await f.owner.read(run.id)).attempts.report.artifacts[0], original);
+  await assert.rejects(f.owner.saveArtifactText(run.id, original.artifactId, { ...open, text: "旧草稿" }, access), { status: 409 });
+  const download = await f.owner.artifactContent(run.id, original.artifactId, { headers: {} }, access);
+  const chunks = [];
+  for await (const chunk of download.frames) chunks.push(Buffer.from(chunk));
+  assert.equal(Buffer.concat(chunks).toString("utf8"), "\ufeff" + saved.text);
+
+  const next = await f.run([writer, reviewer], [], { nodeIds: ["reviewer"] }, access);
+  assert.equal(next.state, "succeeded");
+  assert.match(JSON.stringify(captured.at(-1)), /人工改稿/);
+
+  const history = query => f.owner.nodeTextVersions(f.project.id, f.canvas.id, { node: writer.id, ...query }, access);
+  const { versions } = await history();
+  const initial = versions.find(version => version.source === "generated");
+  assert.equal(initial.key, original.key);
+  assert.equal(initial.revision, open.revision);
+  assert.equal(versions.find(version => version.source === "edited").revision, saved.revision);
+  assert.equal((await history({ version: initial.id })).text, open.text);
+  const restored = await f.owner.saveArtifactText(run.id, original.artifactId, { ...saved, version: initial.id }, access);
+  assert.equal(restored.revision, open.revision);
+  assert.deepEqual(await fs.readFile(path.join(f.output, "report.txt")), originalBytes);
+  const { versions: afterRestore } = await history();
+  assert.equal(afterRestore.length, 3);
+  assert.equal(afterRestore.filter(version => version.source === "edited").length, 2);
+  const downstream = await f.run([writer, reviewer], [], { nodeIds: ["reviewer"], updatedFromNodeId: writer.id }, access);
+  assert.equal(downstream.state, "succeeded");
+  assert.match(JSON.stringify(captured.at(-1)), /原稿/);
+
+  await fs.writeFile(path.join(f.output, "report.txt"), "外部写入");
+  await assert.rejects(f.owner.readArtifactText(run.id, original.artifactId, access), { status: 409 });
+  await assert.rejects(f.owner.saveArtifactText(run.id, original.artifactId, { ...saved, text: "不可覆盖" }, access), { status: 409 });
+  assert.equal(await fs.readFile(path.join(f.output, "report.txt"), "utf8"), "外部写入");
+});
+test("historical text remains readable but cannot restore to a different filename with the same product key", async t => {
+  const f = await fixture(t);
+  const original = await f.run([f.command("writer", "旧报告")]);
+  const replacement = f.command("writer", "当前台词");
+  replacement.config.argv[1] = replacement.config.argv[1].replace("writer.txt", "script.txt");
+  replacement.requirements[0].path = "script.txt";
+  const active = await f.run([replacement]);
+  const artifact = active.attempts.writer.artifacts[0];
+  const access = { assert() {}, beforeMutation() {} };
+  const history = query => f.owner.nodeTextVersions(f.project.id, f.canvas.id, { node: "writer", ...query }, access);
+  const { versions } = await history();
+  const oldVersion = versions.find(version => version.revision === original.attempts.writer.artifacts[0].sha256);
+  const currentVersion = versions.find(version => version.revision === artifact.sha256);
+  assert.deepEqual([oldVersion.key, currentVersion.key], ["result", "result"]);
+  assert.deepEqual([oldVersion.file, currentVersion.file], ["writer.txt", "script.txt"]);
+  assert.equal((await history({ version: oldVersion.id })).text, "旧报告");
+  const current = await f.owner.readArtifactText(active.id, artifact.artifactId, access);
+  await assert.rejects(f.owner.saveArtifactText(active.id, artifact.artifactId, { ...current, version: oldVersion.id }, access),
+    { status: 409, message: "该文字版本属于另一项产物。" });
+  assert.equal(await fs.readFile(path.join(f.output, "script.txt"), "utf8"), "当前台词");
+  const edited = await f.owner.saveArtifactText(active.id, artifact.artifactId, { ...current, text: "手改台词" }, access);
+  const restored = await f.owner.saveArtifactText(active.id, artifact.artifactId, { ...edited, version: currentVersion.id }, access);
+  assert.deepEqual(restored, current);
+  assert.equal(await fs.readFile(path.join(f.output, "script.txt"), "utf8"), "当前台词");
+});
+test("an updated artifact runs its explicit downstreams together and honors external control evidence", async t => {
+  const f = await fixture(t);
+  const modelInputs = [];
+  f.owner.modelServices = {
+    async revision() { return "v1"; },
+    async generate(input) { modelInputs.push(input.input); return "已核查"; },
+  };
+  const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true };
+  const source = f.command("source", "当前稿");
+  const gate = f.command("gate", "检查通过");
+  const reader = { id: "reader", kind: "agent", config: { apiModelId: "model", textOutput: true, textPrompt: "核对" },
+    inputs: [{ producerNodeId: "source", artifactKey: "result" }] };
+  const cli = { id: "cli", kind: "command", config: { toolKey: "node", argv: ["-e",
+    "console.log(require('node:fs').readFileSync(process.argv[1], 'utf8'))", "{input:report}"] },
+    inputs: [{ producerNodeId: "source", artifactKey: "result", parameter: "report" }] };
+  const nodes = [source, gate, reader, cli];
+  const edges = [f.edge("gate", "reader")];
+  const prior = await f.run(nodes, edges, { nodeIds: ["source", "gate"] }, access);
+  const output = prior.attempts.source.artifacts[0];
+  assert.equal(prior.state, "succeeded");
+  const current = await f.owner.readArtifactText(prior.id, output.artifactId, access);
+  await f.owner.saveArtifactText(prior.id, output.artifactId, { ...current, text: "恢复的历史正文" }, access);
+  const options = { nodeIds: ["reader", "cli"], updatedFromNodeId: "source" };
+  const restored = await f.run(nodes, edges, options, access);
+  assert.equal(restored.state, "succeeded");
+  assert.deepEqual(Object.keys(restored.attempts).sort(), ["cli", "reader"]);
+  assert.equal(modelInputs[0].split("恢复的历史正文").length, 2);
+  assert.ok(!modelInputs[0].includes('"attemptId":'));
+  assert.equal((await f.owner.cliRunResults(restored.id)).results.cli.lines[0].text, "恢复的历史正文");
+  await assert.rejects(f.run(nodes, edges, { ...options, nodeIds: ["gate"] }, access), { status: 400 });
+
+  const invalidGate = f.command("gate", "检查已变更");
+  const withChangedGate = [source, invalidGate, reader, cli];
+  const blocked = await f.run(withChangedGate, edges, options, access);
+  assert.equal(blocked.attempts.reader.state, "blocked");
+  assert.match(blocked.attempts.reader.reason, /前置节点「gate」缺少有效运行结果/);
+  assert.equal(modelInputs.length, 1);
+  assert.equal(blocked.attempts.reader.startedAt, undefined);
+  assert.equal(blocked.attempts.gate, undefined);
+  assert.equal(blocked.attempts.cli.state, "succeeded");
+});
+test("a plain generated text result is an exact local file without an implicit linked artifact", async t => {
+  const f = await fixture(t);
+  const output = "第一行\n第二行\n";
+  f.owner.modelServices = {
+    async revision() { return "fixture-model"; },
+    async generate() { return output; },
+  };
+  const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true };
+  const node = { id: "text", kind: "agent", config: { apiModelId: "registered-text", textOutput: true, textPrompt: "输出正文" } };
+  const declared = { ...node, id: "declared", requirements: [{ key: "answer", root: "output", path: "answer.txt", required: true, freshness: "produced" }] };
+  const run = await f.run([node, declared], [], {}, access);
+  assert.equal(run.state, "succeeded");
+  const attempt = run.attempts.text;
+  assert.equal(attempt.textResultFile.bytes, Buffer.byteLength(output));
+  assert.deepEqual(attempt.artifacts, []);
+  const file = path.join(f.owner.root, "runs", run.id, "results", `${attempt.id}.txt`);
+  assert.equal(await fs.readFile(file, "utf8"), output);
+  assert.deepEqual({ ...(await f.owner.canvasActivity(f.project.id, f.canvas.id, access)).textResults }, {
+    text: { runId: run.id, attemptId: attempt.id },
+  });
+  const download = await f.owner.nodeResultContent(run.id, node.id, { headers: {} }, access);
+  const chunks = [];
+  for await (const chunk of download.frames) chunks.push(Buffer.from(chunk));
+  assert.equal(Buffer.concat(chunks).toString("utf8"), output);
+  await assert.rejects(f.owner.cliResultContent(run.id, node.id, { headers: {} }, access), { status: 404 });
+  assert.equal(run.attempts.declared.textResultFile, undefined);
+  assert.equal(run.attempts.declared.artifacts[0].key, "answer");
+  assert.equal(await fs.readFile(path.join(f.output, "answer.txt"), "utf8"), output);
+  const later = await f.run([node, declared], [], { nodeIds: [node.id] }, access);
+  assert.equal(later.state, "succeeded");
+  const history = query => f.owner.nodeTextVersions(f.project.id, f.canvas.id, { node: node.id, ...query }, access);
+  const { versions } = await history();
+  assert.equal(versions.length, 2);
+  assert.notEqual(versions[0].id, versions[1].id);
+  assert.equal(versions[0].revision, versions[1].revision);
+  assert.ok(versions.every(version => version.source === "generated" && !version.key));
+  assert.equal((await history({ version: versions[1].id })).text, output);
+});
+test("run history atomically retries a Windows sharing error before publishing the receipt", async t => {
+  const { owner } = await fixture(t);
+  const file = path.join(owner.root, "history", "test.json");
+  const rename = fs.rename;
+  let tries = 0;
+  t.mock.method(fs, "rename", async (source, destination) => {
+    if (destination === file && ++tries <= 2) {
+      const code = tries === 1 ? "EPERM" : "EBUSY";
+      throw Object.assign(new Error("fixture sharing failure"), { code });
+    }
+    return rename(source, destination);
+  });
+  await owner.atomic(file, { state: "succeeded" });
+  assert.equal(tries, 3);
+  assert.deepEqual(JSON.parse(await fs.readFile(file, "utf8")), { state: "succeeded" });
+  assert.deepEqual(await fs.readdir(path.dirname(file)), ["test.json"]);
+});
+test("CLI result previews recover bounded per-attempt output across scoped runs", async t => {
+  const f = await fixture(t);
+  const command = (id, script) => ({ id, kind: "command", config: { toolKey: "node", argv: ["-e", script] } });
+  const nodes = [
+    command("checks", 'for (let i = 0; i < 22; i++) console.log("检查 " + i)'),
+    command("quiet", "process.exit(0)"),
+    command("failed", 'console.error("缺少输入"); process.exit(3)'),
+    command("pending", 'console.log("还没运行")'),
+  ];
+  const first = await f.run(nodes, [], { nodeIds: ["checks", "quiet"] });
+  const second = await f.run(nodes, [], { nodeIds: ["failed"] });
+  const reader = new WorkbenchRuns(f.owner.runtime, f.projects, { jobs: new Map() }, () => {});
+  t.after(() => reader.close());
+  const activity = await reader.canvasActivity(f.project.id, f.canvas.id);
+  assert.deepEqual({ ...activity.cliResults }, {
+    checks: { runId: first.id, attemptId: first.attempts.checks.id },
+    quiet: { runId: first.id, attemptId: first.attempts.quiet.id },
+    failed: { runId: second.id, attemptId: second.attempts.failed.id },
+  });
+  assert.deepEqual(Object.keys(activity.artifacts), []);
+  const { results } = await reader.cliRunResults(first.id);
+  assert.deepEqual(Object.keys(results), ["checks", "quiet"]);
+  assert.equal(results.checks.lines.length, 18);
+  assert.deepEqual(results.checks.lines.at(-1), { stream: "stdout", text: "检查 21" });
+  assert.equal(results.checks.truncated, true);
+  assert.equal(results.quiet.exitCode, 0);
+  assert.equal(results.quiet.logAvailable, true);
+  assert.equal(results.quiet.fileAvailable, true);
+  assert.deepEqual(results.quiet.lines, []);
+  const local = await fs.readFile(path.join(f.owner.root, "runs", first.id, "results", `${first.attempts.quiet.id}.txt`), "utf8");
+  assert.match(local, /退出码：0[\s\S]*未输出内容/);
+  const download = await reader.cliResultContent(first.id, "quiet", { headers: {} });
+  const body = [];
+  for await (const chunk of download.frames) body.push(Buffer.from(chunk));
+  assert.equal(Buffer.concat(body).toString("utf8"), local);
+  await assert.rejects(reader.cliResultContent(first.id, "failed", { headers: {} }), { status: 404 });
+  const failure = (await reader.cliRunResults(second.id)).results.failed;
+  assert.deepEqual(failure.lines, [{ stream: "stderr", text: "缺少输入" }]);
+  assert.match(failure.error, /命令退出码：3/);
+  assert.equal(failure.state, "failed");
+});
+test("a CLI run with an unchanged optional file points to its own log, not the old file", async t => {
+  const f = await fixture(t);
+  const writer = f.command("report", "older verified report");
+  const first = await f.run([writer], [], { nodeIds: ["report"] });
+  const noNewFile = {
+    ...writer, config: { ...writer.config, argv: ["-e", 'console.log("检查结束，无新增内容")'] },
+    requirements: writer.requirements.map(requirement => ({ ...requirement, required: false })),
+  };
+  const second = await f.run([noNewFile], [], { nodeIds: ["report"] });
+  assert.equal(second.attempts.report.validation[0].passed, false);
+  const activity = await f.owner.canvasActivity(f.project.id, f.canvas.id);
+  assert.deepEqual(activity.cliResults.report, { runId: second.id, attemptId: second.attempts.report.id });
+  assert.deepEqual(activity.artifacts.report.map(artifact => artifact.runId), [first.id]);
+  assert.equal((await f.owner.cliRunResults(second.id)).results.report.lines[0].text, "检查结束，无新增内容");
+});
+test("declared existing audio can play ahead of older verified metadata", async t => {
+  const f = await fixture(t);
+  const voice = f.command("voice", "{}");
+  const run = await f.run([voice]);
+  const metadata = run.attempts.voice.artifacts[0];
+  const current = await f.projects.readCanvas(f.project.id, f.canvas.id);
+  const narration = { key: "narration", root: "output", path: "narration.wav", freshness: "produced", previewExistingAudio: true };
+  current.graph.nodes[0].requirements.unshift(narration);
+  await f.projects.saveCanvas(f.project.id, f.canvas.id, current);
+  const fallback = await f.owner.canvasActivity(f.project.id, f.canvas.id);
+  assert.deepEqual(fallback.artifacts.voice, [{ runId: run.id, artifactId: metadata.artifactId, key: "result", path: "voice.txt" }]);
+  await fs.writeFile(path.join(f.output, "narration.wav"), "RIFFfixtureWAVE");
+  const available = await f.owner.canvasActivity(f.project.id, f.canvas.id);
+  assert.deepEqual(available.artifacts.voice, [
+    { runId: run.id, existingNodeId: "voice", key: "narration", path: "narration.wav" },
+    ...fallback.artifacts.voice,
+  ]);
+  const audio = await f.owner.existingAudioContent(run.id, "voice", "narration", { headers: { range: "bytes=0-3" } });
+  assert.equal(audio.status, 206);
+  assert.equal(audio.headers["content-type"], "audio/wav");
+  const chunks = [];
+  for await (const chunk of audio.frames) chunks.push(Buffer.from(chunk));
+  assert.equal(Buffer.concat(chunks).toString("utf8"), "RIFF");
+  await assert.rejects(f.owner.existingAudioContent(run.id, "voice", "result", { headers: {} }), { status: 404 });
+  assert.deepEqual((await f.owner.read(run.id)).attempts.voice.artifacts, [metadata]);
+});
 test("shared CLI catalogue preserves the exact permitted variants and inference uses a clean workspace", async t => {
   const { owner } = await fixture(t);
   const providers = [{ id: "codex", models: [{ id: "gpt-shared" }, { id: "gpt-private" }], imageModels: [{ id: "default" }] }];
@@ -75,6 +407,46 @@ test("shared CLI catalogue preserves the exact permitted variants and inference 
   assert.deepEqual(await owner.generateCliText({ provider: "codex", model: "gpt-shared", input: "Reply once." }, access, signal), { text: "reply" });
   assert.equal(resolutions, 1);
   assert.deepEqual(await fs.readdir(owner.root), []);
+});
+test("published text CLI uses new model IDs in both the inference operation and canvas graph", async t => {
+  const f = await fixture(t);
+  const { owner } = f;
+  const id = "fixture-text-cli";
+  let model = "model-new-xhigh";
+  const calls = [];
+  owner.cli = { list: async () => ({ providers: [] }), resolve() { throw new Error("unexpected legacy lookup"); } };
+  owner.runtime.modelSharingAvailable = true;
+  owner.runtime.workbenchTextAdapters = {
+    has: provider => provider === id,
+    read: async () => ({ id, installed: true, ready: true, workbenchTextModel: 1, models: [{ id: model, label: "Model" }] }),
+    async list() { return [await this.read()]; },
+    async run(provider, selected, input, { execute }) {
+      calls.push({ provider, selected, input });
+      let text;
+      const receipt = await execute({ executable: process.execPath, argv: [], env: {}, stdin: input }, line => { text = JSON.parse(line).response; });
+      assert.equal(receipt.exitCode, 0);
+      return { text };
+    }
+  };
+  owner.runtime.launchWorkbenchProcess = ({ cwd }, output) => {
+    assert.match(path.basename(cwd), /^\.cli-inference-/);
+    output("stdout", '{"response":"fixture');
+    output("stdout", ' reply"}\n');
+    return { settled: Promise.resolve({ exitCode: 0 }), cancel: async () => {} };
+  };
+  const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true,
+    modelSharing: (kind, key) => kind === "llm" && key === `cli:${id}:${model}` };
+  assert.equal((await owner.listCli(false, access.modelSharing)).providers[0].models[0].id, model);
+  const body = { provider: id, model, input: "Literal text." };
+  assert.deepEqual(await owner.generateCliText(body, access), { text: "fixture reply" });
+  model = "model-future";
+  await assert.rejects(owner.generateCliText(body, access), { status: 403 });
+  const run = await f.run([{ id: "text", kind: "agent", config: {
+    cli: { provider: id, model }, textOutput: true, textPrompt: "Canvas text."
+  } }], [], {}, access);
+  assert.equal(run.state, "succeeded");
+  assert.equal(run.attempts.text.outputText, "fixture reply");
+  assert.deepEqual(calls.map(({ provider, selected }) => [provider, selected]), [[id, body.model], [id, model]]);
 });
 test("registered API text requires local model authority and uses only the selected ID and text", async t => {
   const f = await fixture(t);
@@ -208,6 +580,87 @@ test("resume reuses matching evidence and invalidates changed nodes and their de
   const changed=await f.run([f.command("a","changed"),f.command("b","changed too")],edges,{resumeRunId:resumed.id});
   assert.equal(changed.state,"succeeded");assert.equal(changed.attempts.b.reusedFromAttemptId,undefined);
 });
+test("single-node runs only execute the requested node and preserve prior prerequisite statuses", async t => {
+  const f = await fixture(t);
+  const written = (id, marker) => {
+    const output = JSON.stringify(path.join(f.output, id + ".txt"));
+    const node = f.command(id);
+    node.config.argv = ["-e", "require('node:fs').appendFileSync(" + output + "," + JSON.stringify(marker) + ")"];
+    return node;
+  };
+  const source = written("source", "a");
+  const middle = written("middle", "b");
+  middle.inputs = [{ producerNodeId: "source", artifactKey: "result" }];
+  const target = written("target", "c");
+  target.inputs = [{ producerNodeId: "middle", artifactKey: "result" }];
+  const nodes = [source, middle, target];
+  const edges = [f.edge("middle", "target")];
+  const blocked = await f.run(nodes, edges, { nodeId: "target" });
+  assert.deepEqual(Object.keys(blocked.attempts), ["target"]);
+  assert.equal(blocked.attempts.target.state, "blocked");
+  assert.match(blocked.attempts.target.reason, /前置节点「middle」/);
+  const first = await f.run(nodes, edges, { nodeId: "target", upstreamMode: "rerun" });
+  assert.equal(first.state, "succeeded");
+  source.layout = { x: 500, y: 200 };
+  const normal = await f.run(nodes, edges, { nodeId: "target" });
+  assert.equal(normal.state, "succeeded");
+  assert.deepEqual(Object.keys(normal.attempts), ["target"]);
+  assert.equal(normal.attempts.target.inputEvidence[0].attemptId, first.attempts.middle.id);
+  assert.equal(await fs.readFile(path.join(f.output, "target.txt"), "utf8"), "cc");
+  assert.equal(await fs.readFile(path.join(f.output, "source.txt"), "utf8"), "a");
+  assert.equal(await fs.readFile(path.join(f.output, "middle.txt"), "utf8"), "b");
+  const { activity } = await f.owner.canvasActivity(f.project.id, f.canvas.id);
+  assert.equal(activity.runId, normal.id);
+  assert.deepEqual({ ...activity.attemptStates }, { source: "succeeded", middle: "succeeded", target: "succeeded" });
+  assert.equal(activity.attemptTimes.middle.startedAt, first.attempts.middle.startedAt);
+  const exact = await f.run(nodes, edges, { nodeIds: ["target"], upstreamMode: "reuse" });
+  assert.deepEqual(Object.keys(exact.attempts), ["target"]);
+  const force = await f.run(nodes, edges, { nodeIds: ["target"], upstreamMode: "rerun" });
+  assert.equal(force.state, "succeeded");
+  assert.deepEqual(Object.keys(force.attempts).sort(), ["middle", "source", "target"]);
+  assert.equal(await fs.readFile(path.join(f.output, "source.txt"), "utf8"), "aa");
+  assert.equal(await fs.readFile(path.join(f.output, "middle.txt"), "utf8"), "bb");
+  await assert.rejects(f.start(nodes, edges, { nodeIds: ["source", "middle"], upstreamMode: "rerun" }), { status: 400 });
+});
+test("a stale prerequisite blocks a single-node run without starting predecessors", async t => {
+  const f = await fixture(t);
+  const material = path.join(f.output, "material.txt");
+  await fs.writeFile(material, "before");
+  const source = f.command("source");
+  const output = JSON.stringify(path.join(f.output, "source.txt"));
+  source.config.argv = ["-e", "const fs=require('node:fs');fs.appendFileSync(" + output + ",fs.readFileSync(" + JSON.stringify(material) + "));"];
+  source.inputs = [{ ref: { root: "materials", path: "material.txt" } }];
+  const target = { id:"target", kind:"command", config:{toolKey:"node", argv:["-e", "process.exit(0)"]} };
+  const nodes = [source, target], edges = [f.edge("source", "target", "completed")];
+  await f.run(nodes, edges, { nodeId: "target", upstreamMode: "rerun" });
+  await fs.writeFile(material, "after");
+  const changed = await f.run(nodes, edges, { nodeId: "target" });
+  assert.deepEqual(Object.keys(changed.attempts), ["target"]);
+  assert.equal(changed.attempts.target.state, "blocked");
+  assert.equal(await fs.readFile(path.join(f.output, "source.txt"), "utf8"), "before");
+  const next = await f.run(nodes, edges, { nodeId: "target", upstreamMode: "rerun" });
+  assert.equal(next.state, "succeeded");
+  assert.equal(await fs.readFile(path.join(f.output, "source.txt"), "utf8"), "beforeafter");
+});
+test("a failed earlier check never restarts the completed prerequisite chain for a single-node run", async t => {
+  const f = await fixture(t);
+  const command = (id, code = 0) => ({ id, kind:"command", config:{toolKey:"node", argv:["-e", `process.exit(${code})`]} });
+  const nodes = [command("check", 1), command("middle"), command("write")];
+  const edges = [f.edge("check", "middle", "completed"), f.edge("middle", "write")];
+  const original = await f.run(nodes, edges, { nodeId: "write", upstreamMode: "rerun" });
+  assert.equal(original.attempts.check.state, "failed");
+  assert.equal(original.attempts.middle.state, "succeeded");
+  const only = await f.run(nodes, edges, { nodeId: "write", upstreamMode: "reuse" });
+  assert.equal(only.state, "succeeded");
+  assert.deepEqual(Object.keys(only.attempts), ["write"]);
+  const afterFailure = await f.run(nodes, edges, { nodeId: "middle", upstreamMode: "reuse" });
+  assert.equal(afterFailure.state, "succeeded");
+  assert.deepEqual(Object.keys(afterFailure.attempts), ["middle"]);
+  const requiresSuccess = [f.edge("check", "middle"), edges[1]];
+  const afterSuccess = await f.run(nodes, requiresSuccess, { nodeId: "middle" });
+  assert.equal(afterSuccess.attempts.middle.state, "blocked");
+});
+
 test("double submission is idempotent and a waiting run retains its resource lease",async t=>{
   const f=await fixture(t),saved=await f.projects.saveCanvas(f.project.id,f.canvas.id,{...f.canvas,graph:{nodes:[{id:"human",kind:"human",config:{}}],edges:[],groups:[]}}),body={id:randomUUID(),revision:saved.revision};
   const first=await f.owner.start(f.project.id,f.canvas.id,body);await f.owner.flights.get(first.id);
@@ -216,6 +669,26 @@ test("double submission is idempotent and a waiting run retains its resource lea
   const before=await f.owner.read(first.id);assert.equal(before.state,"waiting_human");
   await f.owner.completeHuman(first.id,{nodeId:"human",attemptId:before.attempts.human.id,identity:"reviewer",evidence:{review:"approved"}});await f.owner.flights.get(first.id);
   assert.equal((await f.owner.read(first.id)).state,"succeeded");
+});
+test("an occupied canvas rejects a new submission before the preflight queue", { timeout: 5000 }, async t => {
+  const f = await fixture(t);
+  const previous = await f.run([f.command("report")]);
+  const accepted = await f.start([{ id: "approval", kind: "human", config: {} }]);
+  await f.owner.flights.get(accepted.id);
+  const queue = deferred();
+  f.owner.serial = queue.promise;
+  try {
+    const existing = await f.owner.start(f.project.id, f.canvas.id, { id: previous.id, revision: previous.canvasRevision });
+    assert.equal(existing.id, previous.id);
+    const id = randomUUID();
+    await assert.rejects(
+      f.owner.start(f.project.id, f.canvas.id, { id, revision: accepted.canvasRevision }),
+      error => error.status === 409 && /画布仍被原运行占用/.test(error.message)
+    );
+    await assert.rejects(f.owner.read(id), error => error.status === 404);
+  } finally {
+    queue.resolve();
+  }
 });
 test("restart preserves unknown execution locks instead of rerunning",async t=>{
   const f=await fixture(t),run=await f.run([{id:"agent",kind:"agent",config:{target:{provider:"test",sessionId:"original"}}}]);
@@ -1228,8 +1701,28 @@ test("model attachments preserve literal text and submit owned image bytes",asyn
   f.owner.modelServices={async revision(){return "r1";},async generateWithAttachments(payload){calls.push(payload);return "ok";}};
   const result=await f.run([{id:"text",kind:"agent",config:{textOutput:true,textPrompt:"说明",apiModelId:"model",
     attachments:[{key:"t",kind:"text",name:"a.txt",text:"参考正文 ${literal}"},{key:"i",kind:"image",name:"i.png",assetId}]}}],[],{}, {assert(){},beforeMutation(){},modelServicesAllowed:true});
-  assert.equal(result.state,"succeeded");assert.ok(calls[0].input.includes("参考正文 ${literal}"));
+  assert.equal(result.state,"succeeded");
+  assert.equal(calls[0].input, "说明\n\na.txt\n参考正文 ${literal}");
   assert.deepEqual(calls[0].parts,[{type:"image_url",image_url:{url:"data:image/png;base64,AQID"}}]);
+});
+
+test("registered API text preserves the configured task brief without private metadata", async t => {
+  const f = await fixture(t);
+  await fs.writeFile(path.join(f.output, "brief.md"), "执行任务书");
+  let input;
+  f.owner.modelServices = {
+    async revision() { return "model-revision"; },
+    async generate(request) { input = request.input; return "已完成"; },
+  };
+  const model = { id: "text", kind: "agent", config: {
+    apiModelId: "registered-text", textOutput: true, textPrompt: "按任务书生成",
+    briefRef: { root: "materials", path: "brief.md" },
+    context: { internal: "工作台内部字段" },
+  } };
+  const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true };
+  const run = await f.run([model], [], { nodeIds: ["text"] }, access);
+  assert.equal(run.state, "succeeded");
+  assert.equal(input, "执行任务书\n\n## 本次要求\n\n按任务书生成");
 });
 
 for (const provider of ["codex", "workbuddy"]) test(provider + " generates node text from parameters, literal attachments and an image on an unbound canvas", async t => {

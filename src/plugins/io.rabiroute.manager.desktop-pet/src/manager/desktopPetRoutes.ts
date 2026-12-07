@@ -1,5 +1,5 @@
 import { errorResponsePresentation } from "@rabiroute/host-api/shared/errorPresentation";
-import { readDesktopPetDialogue } from "./desktopPetDialogue.js";
+import { desktopPetDialogueSnapshot, saveDesktopPetDialogue } from "./desktopPetDialogue.js";
 import { appendDesktopPetTranscript } from "../desktopPetTranscript.js";
 import type { DesktopPetPrimaryDisplay } from "./desktopPetDisplay.js";
 import fs from "node:fs";
@@ -443,7 +443,18 @@ export class DesktopPetOwner {
     return { status: 200, body: { code: 0, data: { personaId: scope.roleId, binding } } };
   }
   async dialogue(scope: DesktopPetOwnerScope): Promise<ApiOperationResult> {
-    return { status: 200, body: { code: 0, data: { personaId: scope.roleId, dialogue: await readDesktopPetDialogue(scope.roleId, scope.roleDir) } } };
+    return { status: 200, headers: { "cache-control": "no-store" },
+      body: { code: 0, data: await desktopPetDialogueSnapshot(scope.roleId, scope.roleDir) } };
+  }
+  dialogueWrite(scope: DesktopPetOwnerScope, value: unknown): ApiOperationResult {
+    const data = saveDesktopPetDialogue(scope.roleId, scope.roleDir, value);
+    recordDataMutationAudit({
+      group: "config.desktop", event: "desktop_pet_dialogue_updated", owner: "desktop-pet", action: "write",
+      target: { type: "persona", id: scope.roleId },
+      dataSource: { kind: "file", id: "desktop-pet/dialogue.json" }, outcome: "committed"
+    });
+    this.context.publishEvent?.("desktop_settings_changed", { scope: "desktop-pet-dialogue", personaId: scope.roleId });
+    return { status: 200, body: { code: 0, data } };
   }
   private speechSettingsPath(scope: DesktopPetOwnerScope): string {
     return path.join(scope.roleDir, "desktop-pet", "speech-settings.json");

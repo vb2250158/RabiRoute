@@ -64,6 +64,22 @@ export type AgentAdapterPackageDescriptor = Readonly<{ type: string; capability:
   initializationModes?: Readonly<Partial<Record<"manager" | "gateway", AgentInitializationMode>>> }>;
 export function parseAgentAdapterPackageDescriptor(value: unknown): AgentAdapterPackageDescriptor;
 export type AgentAdapterInvocation = Readonly<{ signal?: AbortSignal; assertCurrent?(): void; snapshot?: Readonly<Record<string, unknown>>; [key: string]: unknown }>;
+/** An Agent Manager adapter declaring capabilities.workbenchTextModel: 1 owns these operations. */
+export type WorkbenchTextModelCatalog = Readonly<{
+  label: string; installUrl: string; installed: boolean; ready: boolean;
+  models: readonly Readonly<{ id: string; label: string }>[];
+  catalogState?: "refreshing" | "refresh-failed"; refreshError?: string;
+}>;
+export type WorkbenchTextModelProcess = Readonly<{
+  executable: string; argv: string[]; env: Readonly<NodeJS.ProcessEnv>; stdin: string;
+}>;
+export type WorkbenchTextModelInvocation = AgentAdapterInvocation & Readonly<{
+  execute(process: WorkbenchTextModelProcess, readLine: (line: string) => void): Promise<{ exitCode: number | null }>;
+}>;
+export type WorkbenchTextModelOperations = Readonly<{
+  "workbench.text.v1.catalog"(input: { refresh: boolean }, invocation?: AgentAdapterInvocation): Promise<WorkbenchTextModelCatalog>;
+  "workbench.text.v1.run"(input: { model: string; text: string }, invocation?: AgentAdapterInvocation): Promise<{ text: string }>;
+}>;
 export type AgentAdapterProvider = Readonly<{ type: string; capability: string; manifest: AgentAdapterDescriptor; sessionBinding: Readonly<Record<string, string>>; identity: PluginIdentity; serviceEndpoint?: unknown; deviceEndpoint?: unknown;
   acquire(snapshot: Readonly<Record<string, unknown>>): Readonly<{ snapshot: Readonly<Record<string, unknown>>;
     call<T = unknown>(operation: string, payload: unknown, invocation?: AgentAdapterInvocation): Promise<T>; release(): void }>;

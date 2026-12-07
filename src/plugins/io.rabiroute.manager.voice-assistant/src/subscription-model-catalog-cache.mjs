@@ -9,14 +9,15 @@ const providers = new Set(['workbuddy-http', 'chatgpt-plan', 'codex-subscription
 function publicRows(rows) {
   return rows.filter(row => row?.kind === 'llm' && row.configured === true && providers.has(row.provider) &&
     ['id', 'name', 'model', 'endpoint'].every(key => typeof row[key] === 'string'))
-    .map(({ id, name, model, provider, endpoint }) => ({
+    .map(({ id, name, model, provider, endpoint, modelLabel }) => ({
       id, name, model, provider, endpoint, kind: 'llm', configured: true, credentialMode: 'subscription',
+      ...(typeof modelLabel === 'string' && modelLabel ? { modelLabel } : {}),
     }));
 }
 
 /** Display data only. Generating text still resolves the model and authorization live. */
 export function createSubscriptionModelCatalogCache({ file, discover, canWrite, now = Date.now }) {
-  let snapshot, loading, refreshing;
+  let snapshot, loading, refreshing, accountNames;
   let retryAfter = 0;
 
   async function load() {
@@ -45,6 +46,8 @@ export function createSubscriptionModelCatalogCache({ file, discover, canWrite, 
   function refresh() {
     refreshing ??= discover().then(async rows => {
       const result = { checkedAt: now(), rows: publicRows(rows) };
+      accountNames = new Map(rows.filter(row => typeof row?.accountUsername === 'string' && row.accountUsername)
+        .map(row => [row.id, row.accountUsername]));
       snapshot = result;
       await persist(result).catch(() => {});
       return result.rows;
@@ -55,13 +58,21 @@ export function createSubscriptionModelCatalogCache({ file, discover, canWrite, 
     return refreshing;
   }
 
-  return async function list() {
+  return async function list({ includeAccountNames = false } = {}) {
     await (loading ??= load());
     const age = snapshot ? now() - snapshot.checkedAt : Infinity;
-    if (age >= 0 && age < retainMs) {
+    if (!(age >= 0 && age < retainMs)) {
+      await refresh();
+    } else if (includeAccountNames && !accountNames && now() >= retryAfter) {
+      // A disk snapshot can supply display names immediately, but never contains usernames.
+      await refresh().catch(() => {});
+    } else {
       if (age >= freshMs && now() >= retryAfter) void refresh().catch(() => {});
-      return snapshot.rows;
     }
-    return refresh();
+    if (!includeAccountNames || !accountNames?.size) return snapshot.rows;
+    return snapshot.rows.map(row => {
+      const accountUsername = accountNames.get(row.id);
+      return accountUsername ? { ...row, accountUsername } : row;
+    });
   };
 }

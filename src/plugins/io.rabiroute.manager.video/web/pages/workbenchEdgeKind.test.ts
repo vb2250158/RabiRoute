@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveEdgeKind, workflowArtifactKeys, type FlowNode } from "./workbenchEditor";
+import { resolveEdgeKind, workflowArtifactKeys, workflowArtifactPath, type FlowNode } from "./workbenchEditor";
 
 const node = (id: string, kind: string, extra: Partial<FlowNode> = {}): FlowNode =>
   ({ id, kind, config: {}, ...extra });
@@ -48,4 +48,24 @@ test("a source without declared artifacts never claims a material edge even when
   const source = node("empty", "command");
   const target = node("needs", "generate", { requirements: [{ key: "video", freshness: "produced" }] });
   assert.equal(resolveEdgeKind({ from: "empty", to: "needs", sourceNode: source, targetNode: target }), "step");
+});
+
+test("a local material card carries its file to a command node", () => {
+  const source = node("audio", "asset", {
+    config: { mediaKind: "audio", ref: { root: "materials", path: "voice.wav" } },
+  });
+  const target = node("mix", "command");
+  assert.deepEqual(workflowArtifactKeys(source), ["asset"]);
+  assert.equal(workflowArtifactPath(source, "asset"), "voice.wav");
+  assert.equal(resolveEdgeKind({ from: source.id, to: target.id, sourceNode: source, targetNode: target }), "input");
+  assert.deepEqual(workflowArtifactKeys({ ...source, config: { ...source.config, legacyCardId: "draft" } }), []);
+});
+
+test("file results stay material links when the receiving CLI also generates text", () => {
+  const source = node("draft", "agent", { config: { textOutput: true }, requirements: [{ key: "file" }] });
+  const target = node("review", "agent", { config: { textOutput: true, cli: { provider: "codex" } } });
+  const connection = { from: source.id, to: target.id, sourceNode: source, targetNode: target };
+  assert.equal(resolveEdgeKind(connection), "input");
+  assert.equal(resolveEdgeKind({ ...connection, targetNode: { ...target, config: { textOutput: true } } }), "input");
+  assert.equal(resolveEdgeKind({ ...connection, sourceNode: { ...source, requirements: [] } }), "content");
 });

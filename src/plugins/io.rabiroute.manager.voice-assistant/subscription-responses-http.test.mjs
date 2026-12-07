@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import test from 'node:test';
+import { subscriptionTokenUsername } from './src/subscription-oauth.mjs';
 import { readSubscriptionText } from './src/subscription-responses-http.mjs';
 
 const response = (...events) => Readable.from(events.map(event => `data: ${JSON.stringify(event)}\n\n`));
@@ -39,4 +40,10 @@ test('reads final response text and rejects unfinished or oversized streams', as
     { message: 'MODEL_SERVICE_LLM_INCOMPLETE' });
   await assert.rejects(readSubscriptionText(response(completed([message('a'.repeat(24_001))]))),
     { message: 'MODEL_SERVICE_LLM_OUTPUT_LIMIT' });
+});
+test('reads a full username from an older Codex grant profile', () => {
+  const claims = { 'https://api.openai.com/profile': { email: 'username+codex@example.test' } };
+  const token = 'header.' + Buffer.from(JSON.stringify(claims)).toString('base64url') + '.signature';
+  assert.equal(subscriptionTokenUsername(token), 'username+codex@example.test');
+  assert.equal(subscriptionTokenUsername('opaque-token'), undefined);
 });

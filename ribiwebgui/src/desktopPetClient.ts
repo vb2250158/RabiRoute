@@ -26,6 +26,19 @@ export type DesktopPetAnimation = {
   next?: string;
 };
 
+export type DesktopPetDialogue = {
+  openers: Record<string, string | string[]>;
+  fallbacks: Record<string, string | string[]>;
+  work?: Record<string, string | string[]>;
+  idle?: string[];
+};
+
+export type DesktopPetDialogueSnapshot = {
+  personaId: string;
+  dialogue: DesktopPetDialogue;
+  revision: string | null;
+};
+
 async function responseData<T>(response: Response): Promise<T> {
   const payload = await response.json() as { code?: number; data?: T; message?: string };
   if (!response.ok || payload.code !== 0 || payload.data === undefined) {
@@ -63,6 +76,17 @@ const desktopPetClient = {
       body: JSON.stringify({ tts })
     });
     return (await responseData<{ personaId: string; tts: boolean }>(response)).tts;
+  },
+
+  async dialogue(personaId: string, update?: { dialogue: DesktopPetDialogue; revision: string }): Promise<DesktopPetDialogueSnapshot> {
+    const response = await fetch(`/api/desktop-pet/roles/${encodeURIComponent(personaId)}/dialogue`, update ? {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(update)
+    } : { cache: "no-store" });
+    const snapshot = await responseData<DesktopPetDialogueSnapshot>(response);
+    if (snapshot.personaId !== personaId) throw new Error("返回的台词不属于当前角色。");
+    return snapshot;
   },
 
   async importFile(personaId: string, file: File, options: { packId: string; state: string; name: string }): Promise<DesktopPetPackSummary> {

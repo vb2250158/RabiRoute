@@ -110,6 +110,10 @@ class DesktopPetController(QObject):
         self._dialogue = DesktopPetDialogue()
         self._dialogue_task: QtAsyncTask | None = None
         self._dialogue_reload_pending = False
+        self._idle_line_timer = QTimer(self)
+        self._idle_line_timer.setSingleShot(True)
+        self._idle_line_timer.timeout.connect(self._show_idle_line)
+        self._last_idle_line = ""
         self._events = event_stream or DesktopPetEventStream(manager_url)
         self._assistant_presentation = AssistantPresentation(persona_id)
         self._events.voice_assistant_presentation.connect(self._assistant_changed)
@@ -144,8 +148,8 @@ class DesktopPetController(QObject):
             self._events.companion_changed.connect(self._companion_changed)
         self._events.companion_reaction.connect(self._companion_reaction)
         self._events.connection_changed.connect(self._event_connection_changed)
+        self._events.settings_changed.connect(self._desktop_settings_changed)
         if self._owns_events:
-            self._events.settings_changed.connect(self._desktop_settings_changed)
             self._events.start()
         self._agent_motion = DesktopPetAgentMotion(self, manager_url, self._events)
         self._pack: DesktopPetPack | None = None
@@ -269,7 +273,9 @@ class DesktopPetController(QObject):
         self._events.voice_assistant_presentation.disconnect(self._assistant_changed)
         self._events.role_panel_message.disconnect(self._role_panel_message)
         self._events.work_changed.disconnect(self._work_changed)
+        self._events.settings_changed.disconnect(self._desktop_settings_changed)
         self._work_timer.stop()
+        self._idle_line_timer.stop()
         self._panel_message_timer.stop()
         self._pending_panel_messages.clear()
         self._animation_retry_timer.stop()
@@ -664,7 +670,8 @@ class DesktopPetController(QObject):
         if not binding:
             self.window.set_work_bubble("")
             return 0
-        text, key, terminal, deadline = self._work.bubble(now, binding.work_bubble_progress, binding.work_bubble_result_seconds)
+        text, key, terminal, deadline = self._work.bubble(
+            now, binding.work_bubble_progress, binding.work_bubble_result_seconds, self._dialogue)
         if not (binding.work_bubbles_enabled and self._allows_work_feedback() and not self._sleeping() and now >= self._muted_until):
             text = ""
         self.window.set_work_bubble(text, terminal=terminal,
@@ -681,10 +688,10 @@ class DesktopPetController(QObject):
             if self._closed:
                 return
             if isinstance(result, DesktopPetWorkBindingMissing):
-                self.window.show_bubble("找不到原会话的角色绑定。打开消息连接器", open_work_settings=True)
+                self.window.show_bubble(self._dialogue.line("fallbacks", "workBindingMissing"), open_work_settings=True)
             elif isinstance(result, Exception):
                 _LOGGER.warning("Desktop pet could not open its work session", exc_info=result)
-                self.window.show_bubble("原会话暂时打不开，请稍后重试。")
+                self.window.show_bubble(self._dialogue.line("fallbacks", "workSessionUnavailable"))
 
         start_qt_task(lambda: self._client.open_work_session(key), finished)
 
@@ -694,7 +701,7 @@ class DesktopPetController(QObject):
         role_id = quote(self.persona_id, safe="")
         url = f"{self._client.manager_url.rstrip('/')}/#/roles/{role_id}/config?tab=messages"
         if not QDesktopServices.openUrl(QUrl(url)):
-            self.window.show_bubble("打开设置失败，请在 RabiRoute 的角色配置里选择「消息连接器」。")
+            self.window.show_bubble(self._dialogue.line("fallbacks", "workSettingsUnavailable"))
 
     def _work_changed(self, payload: object) -> None:
         if isinstance(payload, dict) and payload.get("roleId") == self.persona_id:
@@ -868,8 +875,29 @@ class DesktopPetController(QObject):
                 return
             if not self._closed and isinstance(result, DesktopPetDialogue):
                 self._dialogue = result
+                if self._work_phase:
+                    self._present_work_bubble()
+                if result.idle and not self._idle_line_timer.isActive():
+                    self._arm_idle_line()
+                elif not result.idle:
+                    self._idle_line_timer.stop()
 
         self._dialogue_task = start_qt_task(self._client.dialogue, completed, on_error=lambda error: error)
+
+    def _arm_idle_line(self) -> None:
+        if self._dialogue.idle and not self._closed:
+            self._idle_line_timer.start(self._random.randint(240_000, 360_000))
+
+    def _show_idle_line(self) -> None:
+        self._arm_idle_line()
+        binding = self._binding_snapshot
+        if (not self._dialogue.idle or not binding or not binding.bubble_enabled or not self.visible
+                or self._work_phase or self._companion_session or self._sleeping() or self._passive_action_blocked()
+                or time.monotonic() < self._muted_until or self.window.has_active_bubbles()):
+            return
+        available = [line for line in self._dialogue.idle if line != self._last_idle_line]
+        self._last_idle_line = self._random.choice(available or self._dialogue.idle)
+        self.window.show_bubble(self._last_idle_line)
 
     def _load_binding(self) -> None:
         if self._binding_task is not None:
@@ -1152,8 +1180,11 @@ class DesktopPetController(QObject):
         event_persona_id = str(event.get("personaId") or "")
         if event_persona_id and event_persona_id != self.persona_id:
             return
-        self._load_binding()
-        self._load_dialogue()
+        if event.get("scope") == "desktop-pet-dialogue":
+            self._load_dialogue()
+        elif self._owns_events:
+            self._load_binding()
+            self._load_dialogue()
 
     def _reconcile_fullscreen_visibility(self) -> None:
         self._fullscreen_timer.start(1500)
@@ -1397,7 +1428,7 @@ class DesktopPetController(QObject):
                 if self._closed:
                     return
                 if not isinstance(result, bool):
-                    self.window.show_bubble("默认语音播报未保存，请重新打开设置。")
+                    self._show_system_bubble("speechDefaultFailed")
                 loaded(_task, result)
 
             start_qt_task(lambda: self._client.utterance_speech_default(checked), saved)

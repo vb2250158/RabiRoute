@@ -20,7 +20,7 @@ function logOwner(run, nodeId, attempt, previousRuns) {
   while (attempt.reusedFromAttemptId) {
     if (seen.has(run.id)) return;
     seen.add(run.id);
-    const previous = previousRuns.get(run.resumedFromRunId);
+    const previous = previousRuns.get(attempt.reusedFromRunId ?? run.resumedFromRunId);
     const previousAttempt = previous?.attempts[nodeId];
     if (previousAttempt?.id !== attempt.reusedFromAttemptId) return;
     run = previous;

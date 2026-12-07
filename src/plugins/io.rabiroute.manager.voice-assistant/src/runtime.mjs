@@ -174,9 +174,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     assertWritable();
     const subscription=subscriptionServices.find(([prefix])=>id.startsWith(prefix))?.[1];
     if (subscription) {
-      const row=(await subscription.list()).find(service=>service.id===id);
+      const service=(await subscription.list()).find(service=>service.id===id);
       assertWritable();
-      if (!row) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+      if (!service) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+      const {modelLabel,accountUsername,...row}=service;
       return {row,subscription};
     }
     const row=modelServices.get(id,'llm');
@@ -954,13 +955,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     },
     async modelServices(view){
       assertCurrent();
-      if (view === 'subscriptions') return {view,services:await listSubscriptionModels(),providers:{}};
+      if (view === 'subscriptions') return {view,services:await cachedSubscriptionModels(),providers:{}};
       const {modelServices}=await connectionSettings();
       const providers=modelServices.definitions();
       providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');
       const services=listConfiguredModels(modelServices);
       if (view === 'configured') return {view,services,providers};
-      return {services:[...services,...await cachedSubscriptionModels()],providers};
+      return {services:[...services,...await cachedSubscriptionModels({includeAccountNames:view==='workbench'})],providers};
     },
     async sharedModelServices(kind, allowed) {
       assertCurrent();
@@ -1002,7 +1003,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async chatModelServiceRevision(id){return hash(JSON.stringify((await registeredChatModel(id)).row));},
     async generateModelServiceText({id,revision,input,parts=[],onPreview}, requestSignal, authorize=()=>{}){
       authorize();
-      if(!Array.isArray(parts)||parts.length>24||typeof input!=='string'||input.length>48000||(!input.trim()&&!parts.length))throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
+      // 2026-12-06：48000 字上限挡住早报的上下文包（任务书 + 全部原料 264 KB）。
+      // 1M 上下文时代的模型吃得下，瓶颈只是这个随手写的常量。放到 500000。
+      if(!Array.isArray(parts)||parts.length>24||typeof input!=='string'||input.length>500000||(!input.trim()&&!parts.length))throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
       let totalLength=0;
       for(const part of parts){
         const value=part?.type==='image_url' ? part.image_url?.url : part?.type==='video_url' ? part.video_url?.url : part?.type==='input_audio' && part.input_audio?.format==='wav' ? part.input_audio.data : undefined;
@@ -1044,7 +1047,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           const part=await reply.read();
           if(part.done)break;
           text+=part.value;
-          if(text.length>24000)throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
+          // 2026-12-06：24000 字输出上限挡住核验/审稿这类长文本产物（14 条 story × 2 份回执）。
+      if(text.length>200000)throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
           onPreview?.(text);
         }
         guard();

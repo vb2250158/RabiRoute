@@ -4,7 +4,20 @@ import test from "node:test";
 import { createSSRApp } from "vue";
 import { renderToString } from "vue/server-renderer";
 import { useVideoCanvas } from "./useVideoCanvas";
-import { canvasGraphThumbnail, connectWorkflowInput, rebaseWorkflowInputs, workflowInputLinks, workflowRunArtifacts, type FlowNode } from "./workbenchEditor";
+import { canvasGraphThumbnail, connectWorkflowInput, rebaseWorkflowInputs, workflowInputLinks, workflowRunArtifacts, workbenchRunDuration, type FlowNode } from "./workbenchEditor";
+
+test("node duration ticks while running and freezes at its own finish time", () => {
+  const startedAt = "2026-12-06T08:00:00.000Z";
+  const start = Date.parse(startedAt);
+  assert.equal(workbenchRunDuration({ startedAt }, true, start + 500), "0秒");
+  assert.equal(workbenchRunDuration({ startedAt }, true, start + 5100), "5秒");
+  const complete = { startedAt, finishedAt: "2026-12-06T08:01:03.100Z" };
+  assert.equal(workbenchRunDuration(complete, false, start + 120000), "1分03秒");
+  assert.equal(workbenchRunDuration(complete, false, start + 900000), "1分03秒");
+  assert.equal(workbenchRunDuration({ startedAt, finishedAt: "2026-12-06T08:00:00.342Z" }, false, 0), "342ms");
+  assert.equal(workbenchRunDuration({ startedAt }, false, start + 900000), undefined);
+  assert.equal(workbenchRunDuration(undefined, false, start), undefined);
+});
 
 test("validated files stay with the selected node and exact run", () => {
   const scope = { projectId: "project", canvasId: "canvas", runId: "run-2", nodeId: "review" };
@@ -16,7 +29,10 @@ test("validated files stay with the selected node and exact run", () => {
     }
   };
   assert.deepEqual(workflowRunArtifacts(run, scope), [{
-    id: "report", name: "警告（审稿前）.md", path: "reports/警告（审稿前）.md", href: "/api/video/v2/runs/run-2/artifacts?artifact=report"
+    id: "report", name: "警告（审稿前）.md", path: "reports/警告（审稿前）.md",
+    key: "warnings", sourceRunId: "run-2",
+    href: "/api/video/v2/runs/run-2/artifacts?artifact=report",
+    textRoute: "/v2/runs/run-2/artifact-text?artifact=report",
   }]);
   assert.deepEqual(workflowRunArtifacts(run, { ...scope, runId: "run-1" }), []);
   assert.deepEqual(workflowRunArtifacts(run, { ...scope, canvasId: "other" }), []);
