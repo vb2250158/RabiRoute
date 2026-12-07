@@ -56,6 +56,15 @@ function requiredString(value: unknown, field: string): string {
   return normalized;
 }
 
+function isNewerStableRelease(candidate: string, current: string): boolean {
+  const stableVersion = /^\d+\.\d+\.\d+$/;
+  if (!stableVersion.test(candidate) || !stableVersion.test(current)) return false;
+  const reference = current.split(".").map(Number);
+  const parts = candidate.split(".").map(Number);
+  const index = parts.findIndex((value, position) => value !== reference[position]);
+  return index >= 0 && parts[index]! > reference[index]!;
+}
+
 function manifestPayload(manifest: ReleaseManifestPayload): string {
   return JSON.stringify({
     version: manifest.version,
@@ -157,7 +166,7 @@ export class LanAgentReleaseStore {
   manifest(nodeId?: string): LanAgentReleaseManifest {
     const selected = nodeId ? this.selectedReleaseDigest(nodeId) : undefined;
     if (selected) return this.archivedRelease(selected).manifest;
-    return this.commonRelease()?.manifest ?? this.packagedManifest();
+    return this.effectiveCommonRelease(this.commonRelease())?.manifest ?? this.packagedManifest();
   }
 
   /** Resolve only imported, signed desktop resources. Does not change common or node selections. */
@@ -234,12 +243,7 @@ export class LanAgentReleaseStore {
     if (this.immutablePackage && !fs.existsSync(this.signingKeyPath)) readSigningKeys(this.signingKeyPath);
     const signingStampBefore=this.immutablePackage ? this.packagedSigningStamp() : undefined;
     const keys = readSigningKeys(this.signingKeyPath);
-    const packageJsonPath = path.join(this.agentRoot, "package.json");
-    if (!fs.existsSync(packageJsonPath)) {
-      throw new Error(`Rabi Agent package metadata is missing: ${packageJsonPath}`);
-    }
-    const packageJson = readJson(packageJsonPath);
-    const version = requiredString(packageJson.version, "Rabi Agent package version");
+    const version = this.packagedVersion();
     const files = collectReleaseAssetPaths(this.agentRoot, "", { pluginSourceRoot: this.pluginSourceRoot })
       .sort((left, right) => left.localeCompare(right))
       .map(assetPath => {
@@ -275,6 +279,14 @@ export class LanAgentReleaseStore {
     return manifest;
   }
 
+  private packagedVersion(): string {
+    const packageJsonPath = path.join(this.agentRoot, "package.json");
+    if (!fs.existsSync(packageJsonPath)) {
+      throw new Error(`Rabi Agent package metadata is missing: ${packageJsonPath}`);
+    }
+    return requiredString(readJson(packageJsonPath).version, "Rabi Agent package version");
+  }
+
   publication(nodeId?: string): Readonly<{ version: string; releaseDigest: string }> {
     const manifest = this.manifest(nodeId);
     return Object.freeze({ version: manifest.version, releaseDigest: lanAgentReleaseManifestDigest(manifest) });
@@ -294,7 +306,7 @@ export class LanAgentReleaseStore {
     // A signed snapshot URL remains stable across a later node assignment change.
     const selected = nodeId ? this.selectedReleaseDigest(nodeId) : undefined;
     const archived = snapshot ? this.archivedSnapshot(snapshot) : selected ? this.archivedRelease(selected) : undefined;
-    const common = archived ? undefined : this.commonRelease();
+    const common = archived ? undefined : this.effectiveCommonRelease(this.commonRelease());
     const manifest = archived?.manifest ?? common?.manifest ?? this.packagedManifest();
     if (version !== manifest.version) throw new Error(`Rabi Agent release version is not available: ${version}`);
     if (platform !== manifest.platform) throw new Error(`Rabi Agent release platform is not available: ${platform}`);
@@ -315,7 +327,7 @@ export class LanAgentReleaseStore {
     if (!releaseHash(expectedReleaseDigest)) throw new Error("A valid expected common release digest is required.");
     return withFileLockSync(path.join(this.archiveRoot(), "selection.lock"), () => {
       const previous = this.commonRelease();
-      const current = previous?.manifest ?? this.packagedManifest();
+      const current = this.effectiveCommonRelease(previous)?.manifest ?? this.packagedManifest();
       const currentDigest = lanAgentReleaseManifestDigest(current);
       if (currentDigest !== expectedReleaseDigest) throw new LanAgentReleaseSelectionConflictError();
       // Never replace a damaged selection to silently adopt another package.
@@ -392,6 +404,14 @@ export class LanAgentReleaseStore {
   }
 
   private archiveRoot(): string { return path.join(this.rootDir, "data", "lan-agent-releases"); }
+
+  private effectiveCommonRelease(record: CommonReleaseSelection | undefined): CommonReleaseSelection | undefined {
+    if (!record || !this.immutablePackage) return record;
+    const installedVersion = this.packagedSnapshot?.manifest.version ?? this.packagedVersion();
+    // Only a frozen Host installation can supersede a stale common publication.
+    return isNewerStableRelease(installedVersion, record.manifest.version) ? undefined : record;
+  }
+
   private commonRelease(): CommonReleaseSelection | undefined {
     let raw: Record<string, unknown>;
     try { raw = readJson(path.join(this.archiveRoot(), "common.json")); }

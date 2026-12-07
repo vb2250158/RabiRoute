@@ -25,6 +25,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 const configPath = process.argv[process.argv.indexOf("--config") + 1];
+if (!/^node-[a-f0-9-]{36}$/.test(process.env.RABI_NODE_ID || "")) throw new Error("New node ID is missing or invalid.");
 const dir = path.dirname(configPath);
 const entrypoint = fileURLToPath(import.meta.url);
 const release = JSON.parse(fs.readFileSync(path.join(path.dirname(entrypoint), "release-identity.json")));
@@ -72,7 +73,20 @@ setTimeout(() => {}, 5000);
   assert.ok(address && typeof address === "object");
   const managerUrl = "http://127.0.0.1:" + address.port;
   const invoke = (ticket: string) => {
-    const source = `import { connect } from ${JSON.stringify(installer.href)}; console.log(JSON.stringify(await connect(${JSON.stringify({ managerUrl, managerGuid: identity.guid, publicKeySha256, ticket })})))`;
+    const source = `import fs from "node:fs/promises";
+      import { connect } from ${JSON.stringify(installer.href)};
+      if (process.platform === "win32") {
+        const rename = fs.rename;
+        let blocked = false;
+        fs.rename = async (from, to) => {
+          if (!blocked && from.includes(".installing-")) {
+            blocked = true;
+            throw Object.assign(new Error("Fixture scanner briefly holds the staged folder"), { code: "EPERM" });
+          }
+          return rename(from, to);
+        };
+      }
+      console.log(JSON.stringify(await connect(${JSON.stringify({ managerUrl, managerGuid: identity.guid, publicKeySha256, ticket })})))`;
     return run(process.execPath, ["--input-type=module", "--eval", source],
       { env: { ...process.env, [configName]: root }, cwd: root, timeout: 15000 });
   };

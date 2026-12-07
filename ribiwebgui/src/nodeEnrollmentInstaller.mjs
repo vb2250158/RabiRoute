@@ -1,4 +1,4 @@
-import { createHash, createPublicKey, verify } from "node:crypto";
+import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -111,13 +111,17 @@ async function stageRelease(release, hash, configPath, request) {
       await fs.writeFile(filename, bytes, { flag: "wx", mode: 0o600 });
     }
     await fs.writeFile(path.join(staged, "release-identity.json"), JSON.stringify({ digest: hash, version: release.version }), { flag: "wx", mode: 0o600 });
-    try { await fs.rename(staged, target); }
-    catch (error) {
-      if (!["EEXIST", "ENOTEMPTY", "EPERM"].includes(error.code) || !await fs.lstat(target).catch(noFile)) throw error;
-      await check();
+    for (let attempt = 0; ; attempt++) {
+      try { await fs.rename(staged, target); break; }
+      catch (error) {
+        if (!["EEXIST", "ENOTEMPTY", "EPERM", "EBUSY", "EACCES"].includes(error.code)) throw error;
+        if (await fs.lstat(target).catch(noFile)) { await check(); break; }
+        if (process.platform !== "win32" || !["EPERM", "EBUSY", "EACCES"].includes(error.code) || attempt === 7) throw error;
+        await delay(150 * (attempt + 1));
+      }
     }
   } finally {
-    await fs.rm(staged, { recursive: true, force: true });
+    await fs.rm(staged, { recursive: true, force: true, maxRetries: 8, retryDelay: 120 });
   }
   return entrypoint;
 }
@@ -213,7 +217,8 @@ export async function connect({ managerUrl, managerGuid, publicKeySha256, ticket
       await run(process.execPath, [launcher, "--config", configPath, "--stop"], { windowsHide: true, timeout: 16000 });
     }
     Object.assign(env, { RABI_MANAGER_URL: origin, RABI_AGENT_MANAGER_GUID: managerGuid,
-      RABI_AGENT_RELEASE_PUBLIC_KEY_SHA256: publicKeySha256, RABI_AGENT_BOOTSTRAP_TICKET: ticket });
+      RABI_AGENT_RELEASE_PUBLIC_KEY_SHA256: publicKeySha256, RABI_AGENT_BOOTSTRAP_TICKET: ticket,
+      RABI_NODE_ID: `node-${randomUUID()}` });
     child = await start(entrypoint, ["--bootstrap"], env);
   }
 

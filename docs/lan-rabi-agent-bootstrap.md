@@ -102,9 +102,11 @@ Codex owner 不可用时失败，不使用 `codex app-server`。DSH API 或绑�
 
 维护者可以由本机可信发布 owner 调用 `LanAgentReleaseStore.importRelease(frozenAgentRoot)`，将已冻结并审查的目录复制为不可变签名快照；HTTP 不接受发布目录或任意代码。`assignRelease(nodeId, releaseDigest, expectedReleaseDigest)` 持久保存稳定节点的版本选择并校验当前摘要；`releaseDigest=null` 返回共同版本。候选使用原签名身份，导入失败或 CAS 冲突不改变节点选择。数据位于私有 state root 的 `data/lan-agent-releases/`，不修改原共同 Agent 根。
 
-共同版本也可由本机可信发布 owner 显式冻结：用当前共同版本所在的不可变包 `agentRoot` 构造 `LanAgentReleaseStore`，调用 `publishCommonRelease(expectedReleaseDigest)`。首次冻结前，从仍在发布该旧包的原 owner 读取当前摘要；之后推进共同版本时，用新不可变包构造 owner，并提交已读回的旧共同摘要。方法在共享选择锁内做 CAS，验证原签名身份、当前选择和新包全部资产，再原子保存 `data/lan-agent-releases/common.json` 中的完整 manifest、摘要和不可变包根。它保留原下载 URL、签名 payload 和摘要，不追加 `?release`，也不通知或重置节点。Manager 换包或重启不会推进这项记录。
+安装版 Manager 从不可变安装包和已保存的共同发布中选择较新的稳定节点版本，用于接入新电脑。源码运行沿用已保存的共同发布。节点专属版本选择继续优先。
 
-读取顺序为节点专属归档、显式共同版本、无共同记录时的原包默认行为。共同记录损坏、签名或摘要不符时失败关闭，不回退到新 Manager 包；资产读取逐文件检查大小与 SHA-256。发布时当前或候选资产缺失、校验失败、CAS 冲突或原子替换失败，均不提交新共同选择。HTTP 不接受共同发布的源码路径；没有新增环境变量、权限开关或功能白名单。
+本机可信发布 owner 可调用 `LanAgentReleaseStore.publishCommonRelease(expectedReleaseDigest)` 显式保存共同版本。先从该 owner 读取当前摘要，再用不可变的 `agentRoot` 提交。方法持锁比较摘要，验证签名以及原记录和候选文件，再原子保存 `data/lan-agent-releases/common.json`。更新 Manager 后会重新选择实际分发版本。
+
+共同记录损坏、签名或摘要不符时拒绝共同发布读取。下载逐项核对大小与 SHA-256。遇到文件校验失败、摘要变化或原子写入失败时保留原记录。
 
 被共同记录引用的旧不可变包，以及被节点选择引用的归档，是仍需保留的外部兼容资源，不是可随 Manager 升级清除的构建缓存。共同版本的唯一推进入口是上述本机 owner 方法；节点专属版本继续使用原 `assignRelease`。只有确认旧包或归档已无共同版本、节点选择引用，并完成原下载与升级事务后，才可清理；不要手改或删除选择记录来绕过失败。
 

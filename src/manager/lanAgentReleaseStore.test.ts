@@ -170,6 +170,33 @@ test("common publication CAS and candidate failures never replace the selected o
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test("an installed Host serves its newer signed node package while retaining explicit node assignments", () => {
+  const root = temporaryDirectory("rabi-installed-common-update-");
+  try {
+    const oldRoot = desktopFixture(root, "old-package", "0.2.12");
+    const nextRoot = desktopFixture(root, "new-package", "0.4.35");
+    const original = new LanAgentReleaseStore({ rootDir: root, agentRoot: oldRoot, immutablePackage: true });
+    const previous = original.publication();
+    original.publishCommonRelease(previous.releaseDigest);
+    const pinned = original.importRelease(oldRoot);
+    original.assignRelease("pinned-node", pinned.releaseDigest, previous.releaseDigest);
+    const saved = fs.readFileSync(path.join(root, "data/lan-agent-releases/common.json"));
+
+    const installed = new LanAgentReleaseStore({ rootDir: root, agentRoot: nextRoot, immutablePackage: true });
+    const manifest = installed.manifest();
+    assert.equal(manifest.version, "0.4.35");
+    assert.equal(verifyLanAgentReleaseManifest(manifest, original.manifest().publicKeySha256), true);
+    assert.equal(installed.manifest("new-node").version, manifest.version);
+    assert.equal(installed.readAsset(manifest.version, "node", "dist/native/RabiAgent.Computer.exe").toString(), "synthetic non-executable resource 0.4.35");
+    assert.equal(installed.publication("pinned-node").releaseDigest, pinned.releaseDigest);
+    assert.equal(installed.readAsset("0.2.12", "node", "dist/native/RabiAgent.Computer.exe", "pinned-node").toString(), "synthetic non-executable resource 0.2.12");
+    assert.deepEqual(fs.readFileSync(path.join(root, "data/lan-agent-releases/common.json")), saved);
+    assert.deepEqual(installed.publishCommonRelease(installed.publication().releaseDigest), installed.publication());
+    const rolledBack = new LanAgentReleaseStore({ rootDir: root, agentRoot: oldRoot, immutablePackage: true });
+    assert.equal(rolledBack.manifest().version, manifest.version);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("damaged common metadata fails closed without affecting a valid node archive", () => {
   const root = temporaryDirectory("rabi-common-publication-corrupt-");
   try {
