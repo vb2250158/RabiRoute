@@ -55,6 +55,7 @@ type GatewayDefinition = {
 type GatewayRuntime = {
   definition: GatewayDefinition;
   process?: unknown;
+  startedAt?: string | null;
   status?: Record<string, unknown>;
 };
 
