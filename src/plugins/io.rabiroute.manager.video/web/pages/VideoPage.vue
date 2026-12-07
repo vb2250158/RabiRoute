@@ -1260,6 +1260,7 @@ watch(() => nodeClockVisible.value && Object.entries(nodeRunStates.value ?? {}).
   isRunClockLive(state) && !!currentNodeActivity.value?.attemptTimes?.[id]?.startedAt), (running, _previous, onCleanup) => {
   if (!running) return;
   nodeRunClock.value = Date.now();
+  // event-driven-allow: local display clock; advances an elapsed-time label only, no business state.
   const timer = window.setInterval(() => { nodeRunClock.value = Date.now(); }, 1000);
   onCleanup(() => window.clearInterval(timer));
 }, { immediate: true });

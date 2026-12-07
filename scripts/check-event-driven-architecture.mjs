@@ -23,7 +23,8 @@ const runtimeRoots = [
 const protocolKeepaliveMarkers = [
   "event-driven-allow: SSE protocol keepalive",
   "event-driven-allow: transport heartbeat keepalive",
-  "event-driven-allow: known-offline connectivity callback safety check"
+  "event-driven-allow: known-offline connectivity callback safety check",
+  "event-driven-allow: local display clock"
 ];
 const sourceIntegrityException = {
   file: "src/manager/messageHistorySearchService.ts",
@@ -148,6 +149,16 @@ const controlledPollingExceptions = [
     file: "apps/rabilink-aiui/pages/home/index.ink",
     pattern: /DEVICE_BATTERY_REFRESH_MS = 60000[\s\S]*refreshBatteryStatus\(\)/,
     reason: "Rokid AIUI has no verified glasses-battery change event; fresh phone-side CXR state is refreshed only while visible at a 60-second minimum interval."
+  },
+  {
+    file: "src/plugins/io.rabiroute.manager.video/web/pages/VideoPage.vue",
+    pattern: /local display clock[\s\S]*window\.setInterval\(\(\) => \{ nodeRunClock\.value = Date\.now\(\); \}, 1000\)/,
+    reason: "The one-second timer advances only a local elapsed-time label while a node run is active; it queries no business state and stops when the run ends or the view is hidden."
+  },
+  {
+    file: "src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchNodeHistory.vue",
+    pattern: /local display clock[\s\S]*window\.setInterval\(\(\) => \{ now\.value = new Date\(\); \}, 30_000\)/,
+    reason: "The 30-second timer re-renders relative timestamps in a visible history list; it queries no business state and is cleared on unmount."
   }
 ];
 

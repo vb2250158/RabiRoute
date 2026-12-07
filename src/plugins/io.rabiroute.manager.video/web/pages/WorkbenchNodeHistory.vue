@@ -34,6 +34,7 @@ const versionsNewestFirst = computed(() => props.versions
   .sort((left, right) => right.time - left.time)
   .map(row => row.version));
 let clock: number | undefined;
+// event-driven-allow: local display clock; re-renders relative timestamps only, no business state.
 onMounted(() => { clock = window.setInterval(() => { now.value = new Date(); }, 30_000); });
 onBeforeUnmount(() => { if (clock !== undefined) window.clearInterval(clock); });
 </script>
