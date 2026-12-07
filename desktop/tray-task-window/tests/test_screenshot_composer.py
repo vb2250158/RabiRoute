@@ -465,7 +465,8 @@ class ScreenshotManagerClientTest(unittest.TestCase):
             },
         }
         error = HTTPError("http://localhost", 503, "Service Unavailable", {}, io.BytesIO(b'{}'))
-        with patch.object(c, "_post_json", side_effect=error) as send, patch.object(c, "_get_json", side_effect=[caller, receipt]):
+        with patch.object(c, "_prepare_screenshot_delivery", return_value=None), \
+                patch.object(c, "_post_json", side_effect=error) as send, patch.object(c, "_get_json", side_effect=[caller, receipt]):
             pending = c.send_screenshot_to_thread(target, "说明", (), "original")
         self.assertTrue(pending.queued)
         self.assertTrue(pending.uncertain)
@@ -489,11 +490,37 @@ class ScreenshotManagerClientTest(unittest.TestCase):
             self.assertEqual((body["agentTargetId"], body["threadId"], body["imagePaths"], body["deliveryId"]),
                              ("local:workbuddy", "full-id", list(images), "delivery-original"))
             self.assertFalse(body["createIfMissing"])
-        with patch.object(c, "_post_json", side_effect=TimeoutError("lost response")):
+        with patch.object(c, "_prepare_screenshot_delivery", return_value=None), \
+                patch.object(c, "_post_json", side_effect=TimeoutError("lost response")):
             self.assertTrue(c.send_screenshot_to_thread({"provider": "codex", "threadId": "id"}, "", images, "original").uncertain)
         rejection = HTTPError("http://localhost", 400, "uncertain owner acknowledgement", {}, io.BytesIO(b'{"uncertain":true,"message":"original receipt pending"}'))
         with patch.object(c, "_post_json", side_effect=rejection):
             self.assertTrue(c.send_screenshot_to_thread({"provider": "dsh", "threadId": "id"}, "", images, "original").uncertain)
+
+    def test_codex_delivery_waits_for_repair_and_submits_the_original_draft_once(self):
+        for method, action in (("create_screenshot_session", "create"), ("send_screenshot_to_thread", "send")):
+            with self.subTest(action=action):
+                c = self.client()
+                target = {"provider": "codex", "threadId": "exact-thread", "cwd": "C:/work"}
+                repaired = {"code": 0, "data": {"state": "connected"}}
+                delivered = {"code": 0, "ok": True, "thread": {"initialTurnStatus": "started"}}
+                with patch.object(c, "_post_json", side_effect=[repaired, delivered]) as post:
+                    result = getattr(c, method)(target, "说明", ("C:/capture.png",), "original")
+                self.assertTrue(result.ok)
+                self.assertEqual(post.call_count, 2)
+                self.assertEqual(post.call_args_list[0].args[0], "/api/agent-adapters/codex-desktop-repair/before-delivery")
+                draft = post.call_args_list[1].args[1]
+                self.assertEqual((draft["action"], draft["prompt"], draft["imagePaths"], draft["deliveryId"]),
+                                 (action, "说明", ["C:/capture.png"], "original"))
+
+    def test_a_lost_repair_response_neither_restarts_again_nor_submits_the_draft(self):
+        c = self.client()
+        with patch.object(c, "_post_json", side_effect=TimeoutError("lost repair response")) as post:
+            result = c.create_screenshot_session({"provider": "codex", "cwd": "C:/work"}, "说明", (), "original")
+        self.assertFalse(result.ok)
+        self.assertFalse(result.uncertain)  # Only the repair result is unknown.
+        self.assertIn("草稿尚未发送", result.message)
+        post.assert_called_once()
 
 
 if __name__ == "__main__":

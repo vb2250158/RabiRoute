@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 from .plugin_catalog import (
@@ -338,8 +338,29 @@ class ManagerClient:
             return list(dict.fromkeys(projects))
         return [str(path).strip() for path in payload.get("cwdOptions") or [] if str(path).strip()]
 
+    def _prepare_screenshot_delivery(self, provider: str) -> RolePanelSendResult | None:
+        if provider != "codex" or urlsplit(self.manager_url).hostname not in ("127.0.0.1", "::1", "localhost"):
+            return None
+        try:
+            result = self._post_json("/api/agent-adapters/codex-desktop-repair/before-delivery",
+                                     timeout_seconds=get_timeout_seconds("desktop.manager.operation", 120),
+                                     headers=self._generation_headers())
+            if result.get("code") == 0:
+                return None
+            reason = result.get("message") or "连接器未返回修复结果"
+        except HTTPError as error:
+            if error.code == 404:  # Older Managers and non-Windows hosts use ordinary delivery.
+                return None
+            reason = self._error_message(error)
+        except (OSError, ValueError) as error:
+            reason = f"尚未确认连接是否恢复。{error}"
+        return RolePanelSendResult(ok=False, message=f"Codex 直连修复未完成，草稿尚未发送。{reason}")
+
     def create_screenshot_session(self, target: dict[str, str], text: str, image_paths: tuple[str, ...], delivery_id: str) -> RolePanelSendResult:
         """Create a session in the chosen project with the draft as its first turn."""
+        repair_failure = self._prepare_screenshot_delivery(target["provider"])
+        if repair_failure is not None:
+            return repair_failure
         try:
             payload = self._post_json("/api/agent/threads", {"action": "create", "agentAdapter": target["provider"],
                 "agentTargetId": f"local:{target['provider']}", "title": target.get("title") or screenshot_session_title(delivery_id),
@@ -373,6 +394,9 @@ class ManagerClient:
             return RolePanelSendResult(ok=False, message=f"新建会话结果待核对（{delivery_id}）：{error}", uncertain=True)
 
     def send_screenshot_to_thread(self, target: dict[str, str], text: str, image_paths: tuple[str, ...], delivery_id: str) -> RolePanelSendResult:
+        repair_failure = self._prepare_screenshot_delivery(target["provider"])
+        if repair_failure is not None:
+            return repair_failure
         try:
             payload = self._post_json("/api/agent/threads", {"action": "send", "agentAdapter": target["provider"],
                 "agentTargetId": f"local:{target['provider']}", "threadId": target["threadId"], "cwd": target.get("cwd", ""),

@@ -38,3 +38,20 @@ test("dismissing an offer or changing the Desktop owner cannot restart another p
   await assert.rejects(approval.confirm({ id: accepted.id, install: true, restart: true }), /changed before activation/);
   assert.equal(activations, 0);
 });
+
+test("concurrent delivery clicks share one repair and a connected Desktop is not restarted", async () => {
+  let available = false;
+  let installs = 0;
+  let restarts = 0;
+  const approval = createDesktopRepairApproval({
+    currentTarget: async () => available ? undefined : target,
+    install: async () => { installs++; },
+    activate: async () => { restarts++; available = true; return "connected"; }
+  });
+  const pending = approval.repairForDelivery();
+  assert.equal(approval.repairForDelivery(), pending);
+  assert.equal(await pending, "connected");
+  assert.equal(await approval.repairForDelivery(), undefined);
+  assert.equal(installs, 1);
+  assert.equal(restarts, 1);
+});

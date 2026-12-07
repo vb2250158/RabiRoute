@@ -37,3 +37,14 @@ test("Codex repair requires loopback browser metadata and rejects forwarded traf
     assert.equal(localDesktopRepairRequest(request(ip, ip, { ...headers, "x-rabilink-tunnel-local": "1" }), false), false);
   }
 });
+
+test("automatic repair only accepts the current native loopback caller", () => {
+  const headers = { host: "127.0.0.1:3801", "x-rabiroute-expected-manager-instance-id": "current" };
+  assert.equal(localDesktopRepairRequest(request("127.0.0.1", "127.0.0.1", headers), true, "current"), true);
+  assert.equal(localDesktopRepairRequest(request("127.0.0.1", "127.0.0.1", headers), true, "previous"), false);
+  for (const extra of [{ origin: "http://127.0.0.1:3801" }, { "sec-fetch-site": "same-origin" }, { "x-rabilink-tunnel-local": "1" }]) {
+    assert.equal(localDesktopRepairRequest(request("127.0.0.1", "127.0.0.1", { ...headers, ...extra }), true, "current"), false);
+  }
+  const ip = "192.0.2.10";
+  assert.equal(localDesktopRepairRequest(request(ip, ip, { ...headers, host: ip + ":3801" }), true, "current"), false);
+});

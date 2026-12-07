@@ -6,13 +6,13 @@ import { installWindowsDesktopRepair } from "../windowsDesktopRepairInstall.js";
 import { closeConfirmedWindowsCodexDesktop, discoverWindowsCodexDesktopForRepair, openWindowsCodexDesktop,
   type WindowsCodexDesktopTarget } from "../windowsDesktopRepairLifecycle.js";
 import { connectRepairedCodexOwner } from "../windowsDesktopRepairOwnerConnection.js";
-import { activeDesktopRepairDirectory, desktopRepairStateDirectory, publishDesktopRepairRevision } from "../windowsDesktopRepairState.js";
+import { desktopRepairStateDirectory, publishDesktopRepairRevision } from "../windowsDesktopRepairState.js";
 
 const empty = { type: "object", additionalProperties: false } as const;
 const response = { mediaType: "application/json", schema: { type: "object", additionalProperties: true } } as const;
 const route = "/api/agent-adapters/codex-desktop-repair";
 
-export function localDesktopRepairRequest(request: ApiOperationInput["request"], mutation: boolean): boolean {
+export function localDesktopRepairRequest(request: ApiOperationInput["request"], mutation: boolean, trayManagerId?: string): boolean {
   const { headers, socket } = request;
   const normalize = (address?: string) => address?.toLowerCase().replace(/^\[|\]$/g, "").replace(/^::ffff:/, "");
   const loopback = (address?: string) => address === "127.0.0.1" || address === "::1";
@@ -30,6 +30,11 @@ export function localDesktopRepairRequest(request: ApiOperationInput["request"],
   const directLoopback = loopback(remote) && loopback(local) && (host === "localhost" || loopback(host));
   const directLocalIp = !loopback(remote) && remote === local && host === local;
   if (!directLoopback && !directLocalIp) return false;
+  if (trayManagerId !== undefined) {
+    return directLoopback && Boolean(trayManagerId) && headers.origin === undefined
+      && headers["sec-fetch-site"] === undefined
+      && headers["x-rabiroute-expected-manager-instance-id"] === trayManagerId;
+  }
   if (!mutation) return true;
 
   // Browsers omit Fetch Metadata on plain HTTP LAN origins. Still require
@@ -40,8 +45,9 @@ export function localDesktopRepairRequest(request: ApiOperationInput["request"],
 
 export function createCodexDesktopRepairOperations(options: {
   pluginDirectory: string;
-  originalReady: () => Promise<boolean>;
+  desktopReady: () => Promise<boolean>;
   readOnly: () => boolean;
+  managerInstanceId: () => string;
   signal: AbortSignal;
 }): ApiOperationDefinition[] {
   if (process.platform !== "win32") return [];
@@ -50,12 +56,7 @@ export function createCodexDesktopRepairOperations(options: {
   const approval = createDesktopRepairApproval({
     async currentTarget() {
       options.signal.throwIfAborted();
-      if (options.readOnly() || await options.originalReady()) return undefined;
-      const active = await activeDesktopRepairDirectory(stateDirectory);
-      if (active) {
-        const connection = await connectRepairedCodexOwner(active).catch(() => undefined);
-        if (connection) { connection.socket.close(); return undefined; }
-      }
+      if (options.readOnly() || await options.desktopReady()) return undefined;
       latestTarget = await discoverWindowsCodexDesktopForRepair();
       return latestTarget;
     },
@@ -93,7 +94,7 @@ export function createCodexDesktopRepairOperations(options: {
     }
   });
 
-  return (["GET", "POST"] as const).map(method => ({
+  const manual: ApiOperationDefinition[] = (["GET", "POST"] as const).map(method => ({
     contract: {
       operationId: `agent.providers.codex.desktop-repair.${method === "GET" ? "offer" : "confirm"}`,
       contractVersion: "1.0.0", method, pathTemplate: route, exposure: "internal", transport: "http",
@@ -124,4 +125,30 @@ export function createCodexDesktopRepairOperations(options: {
       }
     }
   }));
+  return [...manual, {
+    contract: {
+      operationId: "agent.providers.codex.desktop-repair.before-delivery", contractVersion: "1.0.0",
+      method: "POST", pathTemplate: route + "/before-delivery", exposure: "internal", transport: "http",
+      description: "Restore the local Windows Codex Desktop connection for an explicit tray delivery.",
+      request: { path: empty, query: empty, headers: { type: "object" }, deadlineMs: 115_000,
+        body: { kind: "json", maxBytes: 64, schema: empty } },
+      responses: { "200": response, "403": response, "409": response, "503": response },
+      effects: { mode: "installation-write", description: "May install the repair and restart the identified local Desktop before any delivery is sent." },
+      recovery: { strategy: "owner-read", description: "Read the current Desktop state after a lost response. Do not replay the restart." },
+      validators: []
+    },
+    async handler(input) {
+      if (!localDesktopRepairRequest(input.request, true, options.managerInstanceId())) {
+        return { status: 403, body: { code: -1, message: "Codex Desktop automatic repair requires the current local tray connection." } };
+      }
+      try {
+        input.signal?.throwIfAborted();
+        const result = await approval.repairForDelivery();
+        return { status: 200, body: { code: 0, data: result ?? null } };
+      } catch (error) {
+        const message = error instanceof Error ? error.message.split(/\r?\n/)[0] : "Codex Desktop repair could not be completed.";
+        return { status: 409, body: { code: -1, message } };
+      }
+    }
+  }];
 }
