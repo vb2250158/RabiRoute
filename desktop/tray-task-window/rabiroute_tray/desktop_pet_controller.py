@@ -950,6 +950,7 @@ class DesktopPetController(QObject):
         self._bubble_enabled = binding.bubble_enabled
         self.window.set_bubble_style(binding.bubble_style)
         self._fps_cap = binding.fps_cap
+        self.window.set_travel_speeds(binding.walk_speed_percent, binding.run_speed_percent)
         self.window.apply_presentation_settings(
             scale=binding.scale,
             display_height_px=binding.display_height_px,

@@ -84,7 +84,13 @@ class MobileLoginInstrumentation : Instrumentation() {
             check("消息，已选择" in descriptions)
             check("记录" !in descriptions)
             check("消息记录" in descriptions && "语音助手" in descriptions)
+            check(descriptions.indexOf("设备") >= 0 && descriptions.indexOf("设备") + 1 == descriptions.indexOf("消息记录"))
             check("全天记录" !in descriptions)
+        }
+        val toolbarDevices = openFromMessages("设备", "设备")
+        click(toolbarDevices, "返回")
+        await("returned to Messages from Devices") {
+            toolbarDevices.isDestroyed && messages.hasWindowFocus()
         }
         click(messages, "消息记录")
         await("message history opens from the Messages toolbar") {
@@ -115,7 +121,7 @@ class MobileLoginInstrumentation : Instrumentation() {
         }
 
         click(messages, "设置")
-        val devices = openFromMessages("记录设备", "记录设备")
+        val devices = openFromMessages("设备", "设备")
         click(devices, "返回")
         await("returned to settings from devices") {
             devices.isDestroyed && views(messages.window.decorView).any { it.isShown && it.contentDescription == "设置，已选择" }
@@ -324,7 +330,7 @@ class MobileLoginInstrumentation : Instrumentation() {
             verifyRecordingNavigation(restored)
             runOnMainSync { restored.finish() }
             result.putString("legacy", "PASS: expired token remained gated and valid token opened Messages with the original account and connection")
-            result.putString("recordingNavigation", "PASS: Messages toolbar opens history, All-day recording opens the timeline, and Settings opens devices")
+            result.putString("recordingNavigation", "PASS: Devices is left of history and opens directly from Messages and Settings")
             arguments.getString("expectedNickname")?.let { nickname ->
                 await("restored app closed") { restored.isDestroyed }
                 verifyChatScreens(nickname)

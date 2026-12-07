@@ -6,6 +6,8 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { createRoleConfigurationOperations } from "./roleConfigurationOperations.js";
+import { createDsBotAutomationRuleOwner } from "./dsBotAutomationRuleOperations.js";
+import { projectGatewayAutomationRules } from "@rabiroute/host-api/shared/gatewayConfigModel";
 import { ManagerPluginRouteRegistry } from "../../../../manager/managerPluginRouteRegistry.js";
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
 
@@ -39,14 +41,15 @@ async function fixture(t: test.TestContext, configuration: Record<string, unknow
     assert.ok(path.basename(root).startsWith("role-automation-http-"));
     await fs.rm(root, { recursive: true, force: true });
   });
-  const call = async (suffix = "", method = "GET", body?: unknown, key = randomUUID()) => {
-    const response = await fetch(base + "/api/roles/Example/automation-rules" + suffix, { method,
+  const request = async (suffix: string, method = "GET", body?: unknown, key: string = randomUUID()) => {
+    const response = await fetch(base + "/api/roles/Example" + suffix, { method,
       headers: { "content-type": "application/json", "idempotency-key": key },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: response.status, body: await response.json() as any };
   };
+  const call = (suffix = "", method = "GET", body?: unknown, key?: string) => request("/automation-rules" + suffix, method, body, key);
   const revision = async () => { const result = await call(); assert.equal(result.status, 200, JSON.stringify(result.body)); return result.body.data.revision as string; };
-  return { call, revision, file, root, failNext: () => { fail = true; }, readOnly: () => { readOnly = true; } };
+  return { call, request, revision, file, root, failNext: () => { fail = true; }, readOnly: () => { readOnly = true; } };
 }
 
 test("authenticated Agent lists, searches and reads the same message/schedule rules without a Route binding", async t => {
@@ -66,6 +69,31 @@ test("record-only screen rules persist without an Agent target", async t => {
   assert.equal(created.status, 201, JSON.stringify(created.body));
   const saved = await f.call("/" + created.body.data.rule.id);
   assert.deepEqual(saved.body.data.rule.action, action);
+});
+
+test("a Workbench rule is stored as a role schedule and excluded from gateway schedules", async t => {
+  const f = await fixture(t);
+  const action = { type: "run_workflow", projectId: randomUUID(), canvasId: randomUUID() };
+  const trigger = { type: "schedule", schedule: { id: "daily", type: "daily_time", timeOfDay: "09:00" } };
+  const created = await f.call("", "POST", { expectedRevision: await f.revision(), rule: { id: "workflow", trigger, action } });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.deepEqual((await f.call("/workflow")).body.data.rule.action, action);
+  const owner = createDsBotAutomationRuleOwner({ rolesRoot: () => f.root, identity: () => ({
+    applicationGenerationId: "fixture-generation", managerInstanceId: "fixture-manager"
+  }) });
+  t.after(() => owner.dispose());
+  const scheduled = await owner.readScheduleSnapshot();
+  assert.equal(scheduled.tasks.length, 1);
+  assert.deepEqual(scheduled.tasks[0]!.rule.action, action);
+  assert.deepEqual(projectGatewayAutomationRules([scheduled.tasks[0]!.rule]), []);
+  const wrongTrigger = await f.call("/workflow", "PATCH", { expectedRevision: await f.revision(), patch: { trigger: { type: "message" } } });
+  assert.equal(wrongTrigger.status, 400);
+  assert.equal(wrongTrigger.body.error, "AUTOMATION_WORKFLOW_INVALID");
+  const updated = { ...action, canvasId: randomUUID() };
+  const fromEditor = await f.request("/configuration", "PATCH", { expectedRevision: await f.revision(),
+    config: { automationRules: [{ id: "workflow", trigger, action: updated }, rule("first"), rule("last")] } });
+  assert.equal(fromEditor.status, 200, JSON.stringify(fromEditor.body));
+  assert.deepEqual((await f.call("/workflow")).body.data.rule.action, updated);
 });
 
 test("item create/patch/delete preserve neighbours and unrelated configuration; committed retries retain their original result", async t => {

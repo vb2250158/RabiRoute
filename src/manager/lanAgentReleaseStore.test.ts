@@ -183,6 +183,7 @@ test("an installed Host serves its newer signed node package while retaining exp
     const saved = fs.readFileSync(path.join(root, "data/lan-agent-releases/common.json"));
 
     const installed = new LanAgentReleaseStore({ rootDir: root, agentRoot: nextRoot, immutablePackage: true });
+    assert.equal(installed.commonVersion(), "0.4.35");
     const manifest = installed.manifest();
     assert.equal(manifest.version, "0.4.35");
     assert.equal(verifyLanAgentReleaseManifest(manifest, original.manifest().publicKeySha256), true);
@@ -193,6 +194,8 @@ test("an installed Host serves its newer signed node package while retaining exp
     assert.deepEqual(fs.readFileSync(path.join(root, "data/lan-agent-releases/common.json")), saved);
     assert.deepEqual(installed.publishCommonRelease(installed.publication().releaseDigest), installed.publication());
     const rolledBack = new LanAgentReleaseStore({ rootDir: root, agentRoot: oldRoot, immutablePackage: true });
+    assert.equal(rolledBack.packagedVersion(), "0.2.12");
+    assert.equal(rolledBack.commonVersion(), "0.4.35");
     assert.equal(rolledBack.manifest().version, manifest.version);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

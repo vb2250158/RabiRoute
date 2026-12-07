@@ -1035,7 +1035,8 @@ test("foreign same-name wearable task blocks uninstall without task or code muta
 });
 
 test("installer embeds component archives and trusted rules without flat overwrite or unfenced quit", () => {
-  assert.match(installer, /#include "components\.iss"/);
+  assert.match(installer, /^#include ComponentDefinitions\s*$/m);
+  assert.match(build, /\/DComponentDefinitions=\$componentDefinesPath/);
   assert.match(installer, /Source: "\.\.\\scripts\\windows-release-components\.json"; Flags: dontcopy/);
   assert.match(installer, /-ComponentArchiveJsonFile/);
   assert.doesNotMatch(installer, /SourceDir|recursesubdirs|InstallDelete|allow-unfenced-quit/);

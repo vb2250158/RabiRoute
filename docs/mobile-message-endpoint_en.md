@@ -12,6 +12,10 @@ The Rabi mobile device message endpoint is a new endpoint, separate from the Rok
 
 ## Initialized experience
 
+- When the network or local Codex Desktop disconnects, Rabi restores the connection, resumes messages known to be unsent, and updates each message from its original receipt. The chat shows the recovery progress and clears the notice when the Agent accepts the message. Tap the exclamation icon for help when you need to sign in again, approve a restart, or bind a conversation.
+- If the primary local DSH or Codex session is deleted or archived, the next delivery creates a session with the Route's configured name and saves the new binding. Messages already queued retain their original destination and receipt.
+- Messages sent from the phone show RabiLink, the original mobile conversation, and the sender in the Agent chat.
+
 - Before initialization, the app shows global RabiLink login, default Rabi PC, speech-model, and glasses authorization settings.
 - Daily startup opens the unified recording home. Messages lists an avatar at left, persona name and computer name · route name on the first line, and latest-message excerpt and date or time on the second. Separate routes for the same persona remain separate; Back preserves the list position.
 - Only actual enabled routes with an enabled `rabilink` message adapter are selectable. Health routes, disabled routes, and persona-only setup rows are excluded. Settings and details retain diagnostics and repair entries.

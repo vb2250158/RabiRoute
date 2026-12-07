@@ -13,6 +13,7 @@ export const AGENT_HOOK_CONDITIONS = [
   { value: "bound_plan", title: "必须绑定计划", description: "只有当前任务绑定了当前角色的计划时才投递。按任务 ID 核对绑定，不按任务名称猜测；未绑定计划的任务会跳过。此条件无需额外参数。" },
   { value: "include_sessions", title: "限定聊天会话", description: "只投递所选聊天会话的任务结果。可以多选，命中其中任意一个即可满足此条件；实际按会话 ID 匹配，改名不影响匹配。至少选择一个会话。" },
   { value: "exclude_sessions", title: "排除聊天会话", description: "所选聊天会话的任务结果不通过本规则投递，其他会话仍需满足本规则的其余条件。可以多选，实际按会话 ID 匹配；同一会话同时被限定和排除时，以排除为准。至少选择一个会话。" },
+  { value: "exclude_primary_agent", title: "排除主 Agent 会话", description: "跳过当前已启用路线绑定的主 Agent 会话。按 Agent 端、设备和会话 ID 核对，绑定变化后自动按新会话匹配。" },
   { value: "exclude_heartbeat", title: "排除心跳类型的任务", description: "跳过本轮回复为完整心跳控制消息的任务结果，包括 DONT_NOTIFY 和 NOTIFY，避免通过本规则发群或播报。同一任务的普通回复不受影响；正文中引用的心跳示例不会被误判。此条件无需额外参数，只作用于当前投递规则。" }
 ] as const;
 export const originalChatChannel = "original_chat";

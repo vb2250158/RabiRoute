@@ -145,7 +145,7 @@ import { CompanionFrameDelivery } from "./companionFrameDelivery.js";
 import { readCompanionObservationPolicy } from "./companionObservationInterval.js";
 import { bindDshSessionForSave } from "../shared/codexSessionBinding.js";
 import { routePrimaryDsBot } from "../shared/gatewayConfigModel.js";
-import type { AgentDsBotDestination } from "../shared/agentDeliveryTarget.js";
+import type { AgentDsBotDestination, AgentSessionDestination } from "../shared/agentDeliveryTarget.js";
 import { sameCodexWorkspace } from "../codexTaskIdentity.js";
 import { selectAgentThreadRouteId } from "./agentThreadRouteSelection.js";
 import type { MessageAdapterType } from "../adapters/messageAdapter.js";
@@ -189,7 +189,7 @@ import { readJsonlTail } from "./jsonlTail.js";
 
 
 import { assertOriginalChatRoute, bindOriginalChatTurn, bindPeerOriginalChatCompletion, originalChatPeerCompletion, readOriginalChat,
-  savePeerOriginalChatAdmission, type OriginalChat } from "../automation/originalChat.js";
+  savePeerOriginalChatAdmission, readRabiLinkMessageSource, type OriginalChat } from "../automation/originalChat.js";
 import { resolveAgentSendRoute } from "../agentSendRoute.js";
 import { AgentCompletionDeliveryService, completionTaskContextFromPlans, deliverCompletionToEndpoint, planCompletionDeliveryRules } from "./agentCompletionDelivery.js";
 import { renderHtmlShareThumbnail } from "../markdownImage.js";
@@ -569,7 +569,8 @@ import { GatewayStatusSnapshotService, readGatewayStatusInWorker } from "./gatew
 import { watchGatewayConnection } from "./gatewayConnectionEvents.js";
 import { createPersonaDirectoryOperation, createPersonaMessagingOperations } from "../plugins/io.rabiroute.manager.persona/src/manager/personaMessagingRoutes.js";
 import { loadPersonaMessageAuthority, type PersonaMessageAuthority } from "./personaMessageAuthority.js";
-import { handleRoleContextProjectionRequest } from "./roleContextProjection.js";
+import { handleRoleContextProjectionRequest, PRIMARY_AGENT_SESSION_PATH, ROLE_CONTEXT_CAPABILITY_HEADER,
+  ROLE_CONTEXT_GENERATION_HEADER, ROLE_CONTEXT_MANAGER_HEADER } from "./roleContextProjection.js";
 import { resolveInProcessRoots } from "../plugin-kernel/pluginExecutionSettings.js";
 
 import { hostOwnedSpeechMessageCommand } from "./speechMessageIngress.js";
@@ -898,6 +899,49 @@ function configuredAgentProviderTypes(definition: GatewayDefinition): AgentAdapt
 
 function primaryAgentSessionFields(definition: GatewayDefinition, agentAdapter: AgentAdapterType) {
   return peerRouteAgentSession(definition, agentAdapter) ?? configuredLocalAgentSessionFields(definition, agentAdapter);
+}
+
+const primarySessionRecoveries = new Map<string, Promise<AgentSessionDestination | undefined>>();
+
+function recoverConfiguredPrimarySession(routeId: string, authorize: () => void): Promise<AgentSessionDestination | undefined> {
+  const existing = primarySessionRecoveries.get(routeId);
+  if (existing) return existing;
+  const recovery = Promise.resolve().then(async () => {
+    authorize();
+    const definition = readConfig().gateways.find(item => item.id === routeId);
+    if (!definition?.enabled || definition.agentRoleDeviceId || routePrimaryDsBot(definition)) return undefined;
+    const target = resolvePrimaryAgentTarget(definition);
+    if (!target || target.binding || (target.provider !== "codex" && target.provider !== "dsh")) return undefined;
+    const agentAdapter = target.provider;
+    const fields = configuredLocalAgentSessionFields(definition, agentAdapter);
+    const sessionName = fields.sessionName?.trim();
+    const workspace = fields.workspace?.trim();
+    if (!sessionName || !workspace) return undefined;
+    const revision = routeCatalogVersion().routeConfigHash;
+    const request: AgentThreadRequest = {
+      action: "resolve", agentAdapter, agentTargetId: target.id,
+      title: sessionName, threadId: fields.sessionId, cwd: workspace, createIfMissing: true,
+      lookupMode: "state_db"
+    };
+    const result = await handleLocalAgentThreadRequest(request, {
+      ...agentThreadRequestOptions(request),
+      replaceMissingBinding: true,
+      ...(agentAdapter === "dsh" ? { dshBaseUrl: definition.dshBaseUrl, dshAgentPreset: definition.dshAgentPreset } : {})
+    });
+    if (result.statusCode >= 300 || result.data.resolution === "workspace-mismatch") {
+      throw new Error(String(result.data.message || "Primary Agent session could not be resolved."));
+    }
+    const sessionId = (result.data.thread as AgentThreadSummary | undefined)?.id;
+    if (!sessionId) throw new Error("Primary Agent did not return its session ID.");
+    authorize();
+    if (sessionId !== fields.sessionId) {
+      const replacement = { ...definition, ...(agentAdapter === "codex" ? { codexThreadId: sessionId } : { dshSessionId: sessionId }) };
+      await writeGatewayConfig(routeId, replacement, revision, `primary-session:${randomUUID()}`);
+    }
+    return { kind: "session" as const, agentAdapter, agentTargetId: target.id, sessionId, sessionName, workspace };
+  }).finally(() => primarySessionRecoveries.delete(routeId));
+  primarySessionRecoveries.set(routeId, recovery);
+  return recovery;
 }
 
 function describeRoutePrimaryAgent(definition: GatewayDefinition) {
@@ -2009,6 +2053,17 @@ function isAttributedHookSource(request: CodexHookContextRequest): boolean {
 const agentCompletionDelivery = new AgentCompletionDeliveryService({
   resolveOriginalChat: ({ roleId }, request) => readOriginalChat(originalChatRoot, request, roleId),
   resolveRemoteSource: request => completionHookPlanSource(request).sourceInstance,
+  isPrimaryAgentSession: source => {
+    for (const { definition } of runtimes.values()) {
+      if (definition.enabled === false) continue;
+      const target = resolvePrimaryAgentTarget(definition);
+      if (!target || target.provider !== (source.agentType ?? "codex") || Boolean(target.binding) !== Boolean(source.sourceInstance)) continue;
+      if (target.id === "local:dsh" && routePrimaryDsBot(definition)) continue;
+      const sessionId = primaryAgentSessionFields(definition, target.provider).sessionId?.trim();
+      if (sessionId && planBindingMatchesSource({ sessionId, agentType: target.provider, instanceBinding: target.binding }, source, true)) return true;
+    }
+    return false;
+  },
   hasBoundPlan: ({ roleId }, request) => {
     const source = completionHookPlanSource(request);
     return listPlans(roleDirForApi(roleId)).some(plan => planBindingMatchesSource(plan.taskBinding, source, true));
@@ -7848,7 +7903,7 @@ function metaPayload(): Record<string, unknown> {
     managerRuntime: managerRuntimeDiagnosticsSummary(),
     hostPrivilege: {
       state: process.env.RABIROUTE_HOST_ELEVATED === "1" ? "administrator" : process.env.RABIROUTE_HOST_ELEVATED === "0" ? "limited" : "unknown",
-      limitedCapabilities: process.env.RABIROUTE_HOST_ELEVATED === "0" ? ["home-assistant-vm", "home-assistant-core-recovery", "loopback-port-forwarding"] : []
+      limitedCapabilities: []
     },
     performance: performanceMonitoring.status(),
     operationalLog: managerOperationalLog.status(),
@@ -8348,6 +8403,11 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
   };
   const lanAgentRegistry: LanAgentRegistry = new LanAgentRegistry({
     listPeerComputers,
+    localComputerVersion: () => {
+      const selected = lanAgentReleaseStore.desktopResourceSelection();
+      return selected.digest ? selected.version : lanAgentReleaseStore.packagedVersion();
+    },
+    latestComputerVersion: () => lanAgentReleaseStore.commonVersion(),
     onComputerChanged: instanceId => publishManagerEvent("computer_control_changed",{instanceId}),
     onComputerSourceCleanupError: (instanceId,error) => managerOperationalLog.record("warn","computer_source_cleanup_unconfirmed",{target:{type:"computer",id:instanceId},error:managerOperationalError(error,packageRoot)}),
     executionSource: (request, body) => {
@@ -8485,6 +8545,9 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     peer: peerAgentBridge,
     service: createPublishedAgentServiceEndpointBridge(() => managerPluginKernel?.current()),
     device: createPublishedAgentDeviceEndpointBridge(() => managerPluginKernel?.current()),
+    recoverMobileChatOnly: true,
+    readMobileSource: (callerId, target, prompt, messageId) => readRabiLinkMessageSource(originalChatRoot, callerId,
+      { agentType: target.provider, sessionId: target.sessionId }, prompt, messageId),
     onCommitted: delivery => recordCommittedEndpointHistory(delivery, {
       roleForTask: roleForAgentDeliveryTask,
       roleDir: roleDirForApi,
@@ -8505,7 +8568,10 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     },
     localOptions: request => agentThreadRequestOptions(request) });
   const { recovery: endpointRecovery, stopSessionTitles } = agentEndpointDelivery;
-  // Preserve the original ledger; only explicit same-ID reconciliation initiates recovery.
+  if (!managerReadOnly) void endpointRecovery.start().catch(error => {
+    const log = managerOperationalLog.bind("agent.delivery.recovery", "warn");
+    log.record("mobile_chat_recovery_start_failed", error, value => ({ error: managerOperationalError(value, packageRoot) }));
+  });
   managerRuntimeOwner.register("lan_agent_registry", async () => {
     const recoveryStopped = endpointRecovery.stop();
     const titlesStopped = stopSessionTitles();
@@ -8671,6 +8737,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     }) }),
     Object.freeze({ capability: "host.message-endpoints@1", value: Object.freeze({
       manager: Object.freeze({
+        homeAssistantOsInstallScript: path.join(packageRoot, "scripts", "windows", "home-assistant", "Install-HomeAssistantOs.ps1"),
         roleDirectory: roleDirForApi,
         activity: allDayRecording.service.homeAssistantActivity,
         access: webguiLanRequestAllowed,
@@ -8918,7 +8985,9 @@ get instanceIdentityReset() { return instanceIdentityReset; } }) }),
       activate: (prepared: unknown, expectedRevision: number) => lanAgentRegistry.localComputer!.activateDesktopRelease(prepared, expectedRevision),
       discard: (prepared: unknown) => lanAgentRegistry.localComputer!.discardDesktopRelease(prepared)
     }) }),
-    Object.freeze({ capability: "host.manager.persona@2", value: Object.freeze({ ...managerFeatureHostPorts, get ManagerPluginRequestTracker() { return ManagerPluginRequestTracker; },
+    Object.freeze({ capability: "host.manager.persona@2", value: Object.freeze({ ...managerFeatureHostPorts,
+      bundledPackageOmissions: () => managerPluginSettings.bundledPackageOmissions(),
+      get ManagerPluginRequestTracker() { return ManagerPluginRequestTracker; },
 get rolesRoot() { return managerRolesRoot(); },
 set rolesRoot(value) { configRepository.rolesRoot = value; },
 get managerHostIdentity() { return managerHostIdentity; },
@@ -9231,6 +9300,7 @@ get publishManagerEvent() { return publishManagerEvent; },
 get readJsonBody() { return readJsonBody; },
 get rootDir() { return rootDir; } }) }),
     Object.freeze({ capability: "host.manager.agent-thread-control@2", value: Object.freeze({ ...managerFeatureHostPorts, get agentRequests() { return agentRequests; },
+subscribeDeliveryInstanceReady(listener: (instanceId: string) => void) { return lanAgentRegistry.onInstanceReady(listener); },
 recordScheduledEvent(roleId: string, id: string, time: number, text: string, rule?: { id: string; name?: string }) {
   if (rule) recordPersonaAutomationMessage(roleDirForApi(roleId), {
     adapter: "heartbeat", ruleId: rule.id, ruleName: rule.name, eventId: id,
@@ -9330,6 +9400,7 @@ get roleDirForApi() { return roleDirForApi; } }) }),
     profilePath: managerPluginProfilePath,
     settingsRoot: path.join(rootDir, "data", "plugins", "settings"),
     migrationsPath: path.join(packageRoot, "dist", "plugins", "profiles", "package-migrations.json"),
+    ...(!configuredPluginProfile ? { bundledComponentRoot: packageRoot } : {}),
     onSlowFs: detail => {
       if (!managerOperationalLog.isEnabled("filesystem", "warn")) return;
       const diagnostic = JSON.stringify(detail);
@@ -10027,6 +10098,36 @@ createManagerEventOperationDefinition
         },
         readJson: readJsonBody, receive: (roleId, category, message, authorize) => allDayRecording.service.receiveMessage(roleId, category, message, authorize), json: jsonResponse
       })) return;
+      if (request.method === "POST" && requestUrl.pathname === PRIMARY_AGENT_SESSION_PATH) {
+        response.setHeader("cache-control", "no-store");
+        if (!isLoopbackRemoteAddress(request.socket.remoteAddress) || managerReadOnly) {
+          jsonResponse(response, 403, { code: -1, message: "Primary Agent session recovery requires the local Manager." });
+          return;
+        }
+        const { routeId } = await readJsonBody<{ routeId?: string }>(request, 4096);
+        const authorized = () => {
+          if (typeof routeId !== "string" || !routeId ||
+              request.headers[ROLE_CONTEXT_GENERATION_HEADER] !== (managerHostIdentity?.applicationGenerationId ?? managerInstanceId) ||
+              request.headers[ROLE_CONTEXT_MANAGER_HEADER] !== managerInstanceId) return false;
+          const definition = runtimes.get(routeId)?.definition;
+          const capability = request.headers[ROLE_CONTEXT_CAPABILITY_HEADER];
+          return Boolean(definition?.enabled && !definition.agentRoleDeviceId && typeof capability === "string" &&
+            currentPersonaMessageAuthority().verify(routeId, roleIdForDefinition(definition), capability));
+        };
+        if (!routeId || !authorized()) {
+          jsonResponse(response, 403, { code: -1, message: "Route identity changed before Primary Agent session recovery." });
+          return;
+        }
+        try {
+          const destination = await recoverConfiguredPrimarySession(routeId, () => {
+            if (!authorized()) throw new Error("Route identity changed during Primary Agent session recovery.");
+          });
+          jsonResponse(response, 200, { code: 0, data: destination ?? null });
+        } catch (error) {
+          jsonResponse(response, 503, { code: -1, message: managerOperationalError(error, packageRoot) });
+        }
+        return;
+      }
       if (handleRoleContextProjectionRequest(request, requestUrl, response, {
         identity: {
           applicationGenerationId: managerHostIdentity?.applicationGenerationId ?? managerInstanceId,

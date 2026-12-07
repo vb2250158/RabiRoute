@@ -46,7 +46,6 @@ public class RokidProbeFullActivity extends Activity implements RokidProbeUi.Act
     private static final int REQUEST_ANDROID_RECOGNIZER_INTENT = 7103;
     private static final int REQUEST_PHONE_COMPANION_ASSOCIATION = 7104;
     private static final long NATIVE_VOICE_TIMEOUT_MS = 7000L;
-    private static final String GLASS_ASR_ASSET = "rabi-glass-debug.apk";
     private static final String PREFS_NAME = "rokid_probe";
     private static final String PREF_ROKID_TOKEN = "rokid_token";
     private static final String PREF_NATIVE_VOICE_ACCESS_KEY = "native_voice_access_key";
@@ -675,7 +674,7 @@ public class RokidProbeFullActivity extends Activity implements RokidProbeUi.Act
             return;
         }
         try {
-            File apk = copyGlassAsrAssetToCache();
+            File apk = RokidCxrController.copyBundledGlassApp(this);
             cxrController.installGlassAsrApp(apk.getAbsolutePath());
             recordResult(RokidGlassModule.CAP_GLASS_ASR, "requested", "已请求安装内置眼镜 APK，bytes=" + apk.length(), apk.getAbsolutePath(), "");
         } catch (Throwable error) {
@@ -1694,24 +1693,6 @@ public class RokidProbeFullActivity extends Activity implements RokidProbeUi.Act
             append("保存 WAV 失败：" + error.getClass().getSimpleName() + ": " + error.getMessage());
             return "";
         }
-    }
-
-    private File copyGlassAsrAssetToCache() throws Exception {
-        File dir = new File(getCacheDir(), "rokid");
-        if (!dir.exists() && !dir.mkdirs()) {
-            throw new IllegalStateException("cannot create " + dir.getAbsolutePath());
-        }
-        File apk = new File(dir, GLASS_ASR_ASSET);
-        try (InputStream input = getAssets().open(GLASS_ASR_ASSET);
-             FileOutputStream output = new FileOutputStream(apk)) {
-            byte[] buffer = new byte[64 * 1024];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                output.write(buffer, 0, read);
-            }
-        }
-        append("眼镜 APK 已复制到缓存：" + apk.getAbsolutePath() + " bytes=" + apk.length());
-        return apk;
     }
 
     private BluetoothDevice findBondedRokidGlassCandidate() {

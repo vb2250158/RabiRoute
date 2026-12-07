@@ -31,12 +31,6 @@
   "ownedSources": [
     "src/plugins/io.rabiroute.manager.xiaomi-home/src/xiaomiHomeEventDelivery.ts"
   ],
-  "resources": [
-    {
-      "source": "src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1",
-      "target": "resources/Install-HomeAssistantOs.ps1"
-    }
-  ],
   "workers": [
     {
       "source": "src/plugins/io.rabiroute.manager.xiaomi-home/src/integrations/xiaomiHome/vacuumVideoWorker.ts",

@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { DEFAULT_COMPUTER_SETTINGS } from "./computer-control-contract.mjs";
+import { packagedWindowsRecorder } from "./desktop-video-runtime.mjs";
 import { RecordingStorage, recordingMovieName, recordingIdPattern as idPattern, recordingIsTerminal as isTerminal } from "./screen-recording-storage.mjs";
 
 const exec = promisify(execFile);
@@ -17,6 +18,7 @@ const lossless = ["-an", "-c:v", "ffv1", "-level", "3", "-pix_fmt", "bgr0"];
 
 export function defaultRecorderExecutable() {
   if (process.env.RABI_AGENT_FFMPEG) return process.env.RABI_AGENT_FFMPEG;
+  if (process.platform === "win32" && process.arch === "x64" && existsSync(packagedWindowsRecorder)) return packagedWindowsRecorder;
   if (process.platform === "win32" && process.env.LOCALAPPDATA) {
     const winget = path.join(process.env.LOCALAPPDATA, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
     if (existsSync(winget)) return winget;

@@ -1,10 +1,11 @@
 import packageMetadata from '../package.json' with { type: 'json' };
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { ListToolsRequestSchema, CallToolRequestSchema, McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
+import { ListToolsRequestSchema, CallToolRequestSchema, ListResourcesRequestSchema, ReadResourceRequestSchema, McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { KnowledgePolicyError } from './knowledge-tools.mjs';
 import { compactManagerReceiptMedia } from '../../rabi-agent/lib/operation-result.mjs';
 import { OperationSdkError } from '../../rabi-agent/lib/operation-sdk.mjs';
+import { COMPUTER_HANDOFF_URI, COMPUTER_HANDOFF_MIME, computerHandoffTool, computerHandoffHtml } from './computer-handoff.mjs';
 
 const safeFailure = () => ({
   isError: true,
@@ -12,13 +13,21 @@ const safeFailure = () => ({
 });
 
 /** MCP is a protocol adapter, not an authorization or business-state owner. */
-export function createKnowledgeMcpServer({ tools } = {}) {
+export function createKnowledgeMcpServer({ tools, readHandoff } = {}) {
   if (typeof tools?.list !== 'function' || typeof tools?.call !== 'function') {
     throw new TypeError('A knowledge tools object is required.');
   }
-  const server = new Server({ name: 'rabiroute', version: packageMetadata.version }, { capabilities: { tools: {} }, instructions: 'Rabi exposes all public business and management operations. Start with rabi_categories or rabi_search, then rabi_describe for input sources and rabi_call using the same structured input as CLI. Categories are navigation. Keep the original request identity and inspect actual receipts for uncertain results.' });
+  const server = new Server({ name: 'rabiroute', version: packageMetadata.version }, { capabilities: { tools: {}, ...(readHandoff ? { resources: {} } : {}) }, instructions: 'Rabi exposes all public business and management operations. Start with rabi_categories or rabi_search, then rabi_describe for input sources and rabi_call using the same structured input as CLI. Categories are navigation. Keep the original request identity and inspect actual receipts for uncertain results.' });
+  if (readHandoff) {
+    const resource = { uri: COMPUTER_HANDOFF_URI, name: 'Rabi computer handoff', mimeType: COMPUTER_HANDOFF_MIME };
+    server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [resource] }));
+    server.setRequestHandler(ReadResourceRequestSchema, async ({ params }) => {
+      if (params.uri !== resource.uri) throw new McpError(ErrorCode.InvalidParams, 'Unknown Rabi resource.');
+      return { contents: [{ uri: resource.uri, mimeType: resource.mimeType, text: computerHandoffHtml }] };
+    });
+  }
   server.setRequestHandler(ListToolsRequestSchema, async () => {
-    try { return { tools: tools.list().map(({ name, description, inputSchema, readOnly }) => ({
+    try { return { tools: [...tools.list().map(({ name, description, inputSchema, readOnly }) => ({
       name,
       description: `${description || 'Access Rabi Manager knowledge under the configured role and write policy.'} Annotations describe behavior only; they do not grant permission.`,
       inputSchema,
@@ -29,13 +38,17 @@ export function createKnowledgeMcpServer({ tools } = {}) {
         idempotentHint: readOnly === true,
         openWorldHint: true
       }
-    })) }; } catch {
+    })), ...(readHandoff ? [computerHandoffTool] : [])] }; } catch {
       throw new McpError(ErrorCode.InternalError, 'Knowledge tool catalog is unavailable.');
     }
   });
   server.setRequestHandler(CallToolRequestSchema, async (request, context) => {
     const execute = async () => {
     try {
+      if (readHandoff && request.params.name === computerHandoffTool.name) {
+        const result = await readHandoff(request.params.arguments ?? {}, context.signal);
+        return { isError: !result.ok, structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
+      }
       // The contract owns operation validation and the user's configured policy.
       const receipt = await tools.call(request.params.name, request.params.arguments ?? {}, { signal: context.signal });
       if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return safeFailure();

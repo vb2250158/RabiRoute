@@ -42,9 +42,10 @@ async function createIdempotently<TThread extends CodexSessionThread>(
   title: string,
   cwd: string,
   dependencies: CodexSessionResolverDependencies<TThread>,
-  context: { reason: "missing" | "archived"; previousThread?: TThread }
+  context: { reason: "missing" | "archived"; previousThread?: TThread },
+  replacementForThreadId = context.previousThread?.id
 ): Promise<TThread> {
-  const key = creationKey(title, cwd, context.previousThread?.id);
+  const key = creationKey(title, cwd, replacementForThreadId);
   let creations = creationsByScope.get(dependencies.scope);
   if (!creations) {
     creations = new Map();
@@ -79,6 +80,7 @@ export async function resolveCodexSession<TThread extends CodexSessionThread>(
     title: string;
     cwd: string;
     createIfMissing: boolean;
+    replaceMissingBinding?: boolean;
   },
   dependencies: CodexSessionResolverDependencies<TThread>
 ): Promise<CodexSessionResolution<TThread>> {
@@ -101,6 +103,12 @@ export async function resolveCodexSession<TThread extends CodexSessionThread>(
           reason: "archived",
           previousThread: exact
         })
+      };
+    }
+    if (params.createIfMissing && params.replaceMissingBinding) {
+      return {
+        kind: "created",
+        thread: await createIdempotently(params.title, params.cwd, dependencies, { reason: "missing" }, threadId)
       };
     }
   }

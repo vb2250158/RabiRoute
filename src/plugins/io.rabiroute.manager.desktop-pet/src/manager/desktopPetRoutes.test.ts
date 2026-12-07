@@ -401,6 +401,7 @@ test("desktop pet API serves role-scoped catalog and image assets", async t => {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       personaId: "YeYu", enabled: true, packId: "yeyu-library-default", scale: 0.75, displayHeightPx: 256,
+      walkSpeedPercent: 180, runSpeedPercent: 175,
       randomIdleEnabled: false, idleAnimations: ["idle-reading", "idle-reading", "invalid/path"],
       clickAnimations: ["idle-reading"], workAnimations: { reviewing: ["thinking"], invalid: ["idle"] },
       bubbleStyle: { maxVisible: 3, displaySeconds: 12 }
@@ -413,6 +414,8 @@ test("desktop pet API serves role-scoped catalog and image assets", async t => {
   assert.equal(bindingPayload.data.binding.scale, 0.75);
   const saved = await (await fetch(`${baseUrl}/api/desktop-pet/roles/YeYu`)).json() as { data: { binding: DesktopPetBinding } };
   assert.equal(saved.data.binding.displayHeightPx, 256);
+  assert.equal(saved.data.binding.walkSpeedPercent, 180);
+  assert.equal(saved.data.binding.runSpeedPercent, 175);
   assert.equal(saved.data.binding.bubbleStyle.maxVisible, 3);
   assert.equal(saved.data.binding.bubbleStyle.displaySeconds, 12);
   assert.equal(saved.data.binding.randomIdleEnabled, false);

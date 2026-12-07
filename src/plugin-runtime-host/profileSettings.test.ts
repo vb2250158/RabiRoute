@@ -55,6 +55,24 @@ test("new plugin membership survives reload and malformed neighbors remain local
   assert.equal((await new PluginProfileSettings(f.owner.options).snapshot()).removedInstances[0]?.id, "plugin:new");
 });
 
+test("a component omitted by Setup keeps its settings for a later explicit install", async t => {
+  const f = await fixture(t);
+  const catalogRoot = path.join(f.root, "scripts");
+  const packageRoot = path.join(f.root, "dist", "plugins", "packages");
+  await fs.mkdir(catalogRoot);
+  await fs.mkdir(path.join(packageRoot, "io.test.b"), { recursive: true });
+  await fs.writeFile(path.join(catalogRoot, "windows-release-components.json"), JSON.stringify({
+    components: [{ required: false, manifestPrefixes: ["dist/plugins/packages/io.test.a/"] }]
+  }));
+  await f.owner.update("manager:a", { expectedRevision: (await f.owner.snapshot()).revision, config: { retained: true } });
+  const setup = new PluginProfileSettings({ ...f.owner.options, bundledComponentRoot: f.root });
+  const minimal = await setup.snapshot();
+  assert.deepEqual(minimal.profile.instances.map(instance => instance.id), ["manager:b"]);
+  assert.deepEqual(minimal.diagnostics, []);
+  const installed = await setup.install(parsePluginProfile(f.profile).instances[0]!, minimal.revision);
+  assert.deepEqual(installed.profile.instances.find(instance => instance.id === "manager:a")?.config, { retained: true });
+});
+
 test("install preserves a malformed or foreign target file while healthy neighbors remain editable", async t => {
   const f = await fixture(t);
   await fs.mkdir(f.settingsRoot, { recursive: true });

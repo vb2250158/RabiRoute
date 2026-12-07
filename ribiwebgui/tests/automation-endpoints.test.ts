@@ -55,7 +55,10 @@ test("creating a rule offers manual and template previews with an explicit Creat
   assert.doesNotMatch(workspace, /<v-menu|value="schedule"|定制任务/);
   assert.match(workspace, /@click="openAutomationCreation">.*新增定时任务/);
   assert.match(page, /v-model="automationCreationDialog"[\s\S]*通过模板创建[\s\S]*手动创建/);
-  assert.match(page, /<v-select\s+:model-value="selectedAutomationTemplateId \|\| activeAutomation.action.type"[\s\S]*@update:model-value="selectAutomationAction"/);
+  assert.match(page, /<v-autocomplete\s+:model-value="activeAutomation.action.type"[\s\S]*@update:model-value="selectAutomationAction"/);
+  assert.match(page, /:prepend-icon="item.raw.icon"/);
+  assert.match(page, /activeAutomation.action.type === 'deliver_agent'[\s\S]*任务模板（可选）[\s\S]*selectAutomationTaskTemplate/);
+  assert.match(page, /<AutomationWorkflowPicker\s+v-else-if="activeAutomation.action.type === 'run_workflow'"/);
   assert.doesNotMatch(page, /timerInputEnabled|enableTimerInput/);
   assert.match(page, /patchAutomationSchedule\(\{ skipWhenAgentBusy:/);
   assert.match(page, /@click="confirmAutomation"[^>]*>{{ t\(automationPreview \? '新建' : '确定'\) }}/);

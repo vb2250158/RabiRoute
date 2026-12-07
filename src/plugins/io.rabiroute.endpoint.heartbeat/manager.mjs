@@ -16,7 +16,7 @@ export const activate = definePlugin({ async activate(context) {
   }
   await ports.prepareModules(hostModules);
   const runtime = createImplementation(ports).createOwnedRuntime(ports);
-  const scheduler = runtime.createScheduler(source);
+  const scheduler = runtime.createScheduler(source, context.services.optional("manager.workbench.automation@1"));
   let retiring;
   let starting;
   let cancelStarting = () => {};

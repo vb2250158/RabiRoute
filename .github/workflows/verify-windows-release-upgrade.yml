@@ -75,7 +75,9 @@ jobs:
           $setup = "RabiRoute-$env:RELEASE_VERSION-windows-x64-setup.exe"
           $portable = "RabiRoute-$env:RELEASE_VERSION-windows-x64-portable.zip"
           $manifest = Get-Content -LiteralPath (Join-Path $assets 'SHA256SUMS.txt')
-          foreach ($name in @($setup, $portable, 'component-core.zip', 'component-desktop.zip', 'component-agent-codex.zip', 'component-agent-cli.zip')) {
+          $components = @($manifest | ForEach-Object { if ($_ -match '^[a-f0-9]{64}\s+\*?(component-[a-z0-9-]+\.zip)$') { $Matches[1] } })
+          if ('component-core.zip' -notin $components -or 'component-desktop.zip' -notin $components) { throw 'Release component list is incomplete.' }
+          foreach ($name in @($setup, $portable) + $components) {
               $hash = (Get-FileHash -LiteralPath (Join-Path $assets $name)).Hash
               if (@($manifest | Where-Object { $_ -match ('^' + $hash + '\s+\*?' + [regex]::Escape($name) + '$') }).Count -ne 1) {
                   throw "Release checksum mismatch for $name."
@@ -124,10 +126,11 @@ jobs:
               throw 'The matching stable release draft is required.'
           }
           $assets = Join-Path $env:RUNNER_TEMP 'release-assets'
-          $names = @("RabiRoute-$env:RELEASE_VERSION-windows-x64-setup.exe", "RabiRoute-$env:RELEASE_VERSION-windows-x64-portable.zip",
-              'component-core.zip', 'component-desktop.zip', 'component-agent-codex.zip', 'component-agent-cli.zip')
           $manifest = Join-Path $assets 'SHA256SUMS.txt'
           $checksums = Get-Content -LiteralPath $manifest
+          $components = @($checksums | ForEach-Object { if ($_ -match '^[a-f0-9]{64}\s+\*?(component-[a-z0-9-]+\.zip)$') { $Matches[1] } })
+          if ('component-core.zip' -notin $components -or 'component-desktop.zip' -notin $components) { throw 'Release component list is incomplete.' }
+          $names = @("RabiRoute-$env:RELEASE_VERSION-windows-x64-setup.exe", "RabiRoute-$env:RELEASE_VERSION-windows-x64-portable.zip") + $components
           $files = foreach ($name in $names) {
               $file = Join-Path $assets $name
               $hash = (Get-FileHash -LiteralPath $file).Hash

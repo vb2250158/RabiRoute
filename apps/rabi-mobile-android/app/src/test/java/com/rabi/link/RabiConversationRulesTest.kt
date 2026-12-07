@@ -31,6 +31,22 @@ class RabiConversationRulesTest {
         assertEquals("delivered", RabiConversationRules.chatDeliveryState("done", "delivered"))
     }
 
+    @Test fun actionableFailureCanBeReplacedByLateAcceptance() {
+        val state = RabiConversationRules.chatDeliveryState("pending", "desktop_unavailable")
+        assertEquals("desktop_unavailable", state)
+        assertTrue(RabiConversationRules.needsDeliveryAttention(state))
+        assertTrue(RabiConversationRules.deliveryHelp(state, "").contains("修复 Codex Desktop 直连"))
+        assertTrue(RabiConversationRules.canUpdateDeliveryState("host_received", state))
+        assertTrue(RabiConversationRules.canUpdateDeliveryState(state, "delivered"))
+        assertFalse(RabiConversationRules.canUpdateDeliveryState("delivered", state))
+        assertFalse(RabiConversationRules.needsDeliveryAttention("unconfirmed"))
+        assertEquals("confirming_delivery", RabiConversationRules.chatDeliveryState("pending", "delivery_unconfirmed"))
+        assertEquals("unconfirmed", RabiConversationRules.chatDeliveryState("done", "delivery_unconfirmed"))
+        assertFalse(RabiConversationRules.needsDeliveryAttention("confirming_delivery"))
+        assertFalse(RabiConversationRules.needsDeliveryAttention("waiting_connection"))
+        assertFalse(RabiConversationRules.needsDeliveryAttention("host_received"))
+    }
+
     @Test fun lastActivityUsesSavedAndLocalMessagesForTheSameRoleOnTheSamePc() {
         fun route(id: String, owner: String, source: String = "", saved: Long = 0L) = com.rabiroute.sdk.RabiRouteInfo(
             id = id, name = id, configName = "", routeName = id, enabled = true, running = true,

@@ -44,12 +44,9 @@ internal sealed class StartupPresentation : IAsyncDisposable
 
     internal static bool IsForegroundLaunch(string[] args) => args.Length == 0;
 
-    internal static Task<StartupPresentation?> TryStartAsync(string[] args)
+    internal static Task<StartupPresentation?> TryStartAsync(bool foregroundLaunch)
     {
-        if (!IsForegroundLaunch(args)) return Task.FromResult<StartupPresentation?>(null);
-        GetStartupInfo(out var launch);
-        if (IsExplicitlyHiddenLaunch(launch.Flags, launch.ShowWindow))
-            return Task.FromResult<StartupPresentation?>(null);
+        if (!foregroundLaunch) return Task.FromResult<StartupPresentation?>(null);
         StartupWindow? window = null;
         try
         {
@@ -64,6 +61,12 @@ internal sealed class StartupPresentation : IAsyncDisposable
             window?.Dispose();
             return Task.FromResult<StartupPresentation?>(null);
         }
+    }
+
+    internal static bool IsExplicitlyHiddenLaunch()
+    {
+        GetStartupInfo(out var launch);
+        return IsExplicitlyHiddenLaunch(launch.Flags, launch.ShowWindow);
     }
 
     internal static bool IsExplicitlyHiddenLaunch(uint flags, ushort showWindow) => (flags & 1) != 0 && showWindow == 0;

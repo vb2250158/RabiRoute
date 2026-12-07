@@ -46,7 +46,8 @@ test("performance retirement joins its collector after API and registration fail
 });
 
 test("persona operation retirement failure still joins and reports storage cleanup", async () => {
-  const entered = deferred(), release = deferred(), storageOperations: unknown[] = [];
+  const entered = deferred(), release = deferred();
+  const storageOperation = { contract: { operationId: "manager.personas.storage.counts.read" } };
   const operationError = new Error("controlled storage registration failure");
   const storageError = new Error("controlled storage stop failure");
   let settled = false;
@@ -54,9 +55,9 @@ test("persona operation retirement failure still joins and reports storage clean
     subscribeRoleAutomationCatalog: () => () => {},
     dsBotAutomationRuleOwner: { async dispose() {} },
     PersonaStorageOwner: class { async stop() { entered.resolve(); await release.promise; throw storageError; } },
-    createPersonaStorageOperations: () => storageOperations,
+    createPersonaStorageOperations: () => [storageOperation],
     managerPluginRoutes: { registerOperationsAsync: async (_instance: unknown, definitions: unknown) => ({ async dispose() {
-      if (definitions === storageOperations) throw operationError;
+      if (Array.isArray(definitions) && definitions.includes(storageOperation)) throw operationError;
     } }) }
   };
   const { module, ports } = await canonicalManagerPluginFixture("persona", host);

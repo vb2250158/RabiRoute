@@ -45,6 +45,8 @@ test("authenticated connect advertises current release content without creating 
 test("node aliases persist offline and survive connector reconnects without changing Agent identities", async () => {
   const statePath = temporaryStatePath();
   const registry = new LanAgentRegistry({ statePath });
+  const readyInstances: string[] = [];
+  const unsubscribe = registry.onInstanceReady(instanceId => readyInstances.push(instanceId));
   const server = http.createServer();
   registry.attach(server, { enabled: () => true, getToken: () => "fixture" });
   const port = await listen(server);
@@ -71,6 +73,7 @@ test("node aliases persist offline and survive connector reconnects without chan
     assert.equal(restored.listInstances()[1]?.lastSeenAt, lastSeenAt);
     restored.close();
     client = await connectNode(port, "fixture", "alpha", agents);
+    assert.deepEqual(readyInstances, ["alpha", "alpha"]);
     assert.equal(registry.listInstances()[1]?.name, "Build computer");
     assert.deepEqual(registry.listInstances()[1]?.agents.map(({ agentId, name, provider, enabled }) => ({ agentId, name, provider, enabled })), agents);
     assert.equal(registry.listInstances()[1]?.instanceId, "alpha");
@@ -78,6 +81,7 @@ test("node aliases persist offline and survive connector reconnects without chan
     assert.equal(registry.listInstances()[1]?.name, undefined);
     assert.equal(JSON.parse(fs.readFileSync(statePath, "utf8")).nodes[0].name, undefined);
   } finally {
+    unsubscribe();
     client?.socket.close(); registry.close(); await closeServer(server);
     fs.rmSync(path.dirname(statePath), { recursive: true, force: true });
   }

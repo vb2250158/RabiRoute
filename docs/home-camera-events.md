@@ -6,18 +6,15 @@
 
 ## 启动与权限
 
-Bootstrap 在调用 Host 核心前消费自身的 `--elevated-task` 标记；状态命令及其他参数保持原样，非法参数组合继续由核心拒绝。
-状态查询成功但返回 `stopped` 时仍执行首次启动授权；只有实际运行或启动中的 Host 才直接复用。
+在运行 RabiRoute 的电脑上添加小米家庭消息端时，选择本机 Home Assistant OS 并点击安装，Windows 才会请求首次管理员授权。已有本机 HAOS 可以通过「启动」完成同样的授权。Windows 宿主维护这套 HAOS 的专用启动任务，米家插件只调用宿主安装入口。授权只用于这套 HAOS 安装。外部 Home Assistant、已有 Docker 容器及普通 Host 启动沿用当前用户权限。
 
-Windows 稳定入口 `RabiRouteHost.exe` 按 `current.json` 定位本地 Host Core，再检查本安装、本用户的最高权限任务。首次缺少任务时请求一次 UAC；确认后创建 `RabiRoute.Host.Elevated.<安装与用户哈希>`，固定执行同一 Host 的 `--elevated-task`，支持用户登录触发和按需启动。已有可信任务直接按需启动，不重复 UAC。任务内已提权的 Host 不递归启动自己。状态查询、自检和控制命令不触发提权。
+授权后，HAOS 通过绑定 Windows 用户和安装目录的受保护任务自动启动和查询虚拟机。后台只使用已授权能力。没有启用的小米家庭消息端时，后台不会调用 HAOS 任务。用户可在部署页面查看安装、授权和服务就绪状态。
 
-任务绑定用户 SID、安装路径、固定动作、最高权限和交互登录；外来或被修改的同名任务不执行、不覆盖。拒绝 UAC 或任务服务不可用时，Host 降级继续运行，通过 `/meta.hostPrivilege`、HA 部署页面及本机 `data/runtime/privilege-status.json` 显示受限功能。自启设置同步任务的登录触发器，关闭自启不禁用按需启动。
-
-这是整个 Host 提权：Manager、插件和子进程继承管理员权限，既有已鉴权 Agent 接口的操作也处于该权限上下文。启用前应确认当前插件与远端连接可信；本变更不新增第二套接口权限。
+从旧版升级且还没有 HAOS 专用授权时，在本机部署面板点击一次「启动并检查」即可授权原有虚拟机，沿用原磁盘和配置。
 
 ## HA 托管与恢复
 
-`HomeAssistantDeployment` 复用 QQ 的 `NapcatSupervisorService` 生命周期：单实例启动、失败隔离、取消和释放。仅 `autoStart=true` 的本机部署参与自动恢复；不接管外部服务、不自动安装系统组件，也不在后台弹 UAC。安装包内 PowerShell 是插件管理的隐藏子进程，继承 Host 权限，支持取消，不另设 HA 常驻程序或独立恢复任务。Hyper-V 自身独立自启被关闭，启动归 Rabi 管理。
+`HomeAssistantDeployment` 复用 `NapcatSupervisorService` 管理单实例、等待和清理。已启用小米家庭消息端且设置 `autoStart=true` 时，Rabi 自动恢复本机 HAOS。Hyper-V 自身的独立自启保持关闭，外部 HA 由其宿主管理。
 
 部署配置 `home-assistant-deployment.json` 可设置 `healthCheckIntervalMs`（默认 30000）、`recoveryCooldownMs`（默认 300000）、`recoveryMaxAttempts`（默认 3，范围 1–10）。失败冷却从恢复尝试结束时计算。检查的是基础设施健康，不轮询设备状态或推导业务意图。HTTP 正向就绪证据重置连续恢复预算；失败到达预算后只继续观测，不再修改虚拟机。人工点击启动可重新尝试。断线、恢复、耗尽分别进入既有事件投递和审计入口；所属人格未绑定时不猜测接收人。
 
@@ -63,8 +60,8 @@ HAOS Core 仍依赖正常的 Supervisor 启动链。自动启动不重启运行�
 ## 安装后验收与旧任务清理
 
 1. 安排窗口切换到通过构建的候选；当前运行中的 Host 不由本次源码修改重启。
-2. 本人启动候选 Host 并确认首次 UAC；拒绝时核对普通功能继续工作及受限提示。
-3. 核对最高权限 Host 任务的 SID、固定路径、登录触发器、按需启动和进程实际权限；复测再次启动不重复 UAC。
+2. 分别验证未安装插件、只装插件、添加外部 HA 和本机 HAOS。仅本机 HAOS 的明确安装或启动请求可触发一次 Windows 授权。
+3. 核对 HAOS 任务的用户、安装目录、固定操作和受保护结果；复测 Host 普通权限启动、HAOS 自动恢复和旧登录任务降权迁移。
 4. 核对 HA Core、实时 IP、转发、事件订阅及一次有界故障恢复，确认异常／耗尽／恢复事件可见。
 5. 真实触发摄像头事件，核对同一 eventId 的人格事件记录、录像文件、artifact 摘要及播放结果。
 6. 上述验收通过后，由本人决定停用并删除旧 `RabiRoute.HomeAssistantOs.Recovery.<哈希>` 及其专属 ProgramData helper。先导出任务 XML、校验 Description、用户、动作与安装归属；不得删除 VM、VHDX、HA 配置、凭据或录像。未验收前保留旧文件，但不同时运行旧恢复任务与新恢复入口。

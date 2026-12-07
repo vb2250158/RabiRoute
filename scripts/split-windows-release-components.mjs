@@ -37,12 +37,60 @@ for (const component of definition.components) {
   if (!/^[a-z][a-z0-9-]*$/.test(component.id) || ids.has(component.id) || typeof component.required !== "boolean" || !Array.isArray(component.manifestPrefixes)) throw new Error("Invalid component definition.");
   ids.add(component.id);
   for (const prefix of component.manifestPrefixes) {
-    if (typeof prefix !== "string" || !/^[A-Za-z0-9@._-]+(?:\/[A-Za-z0-9@._-]+)*\/?$/.test(prefix) || prefix.split("/").some(part => part === "." || part === "..") || prefixes.some(other => matchesRule(other, prefix.toLowerCase()) || matchesRule(prefix.toLowerCase(), other))) throw new Error("Invalid or overlapping component prefix.");
-    prefixes.push(prefix.toLowerCase());
+    const syntax = typeof prefix === "string" && /^[A-Za-z0-9@._*-]+(?:\/[A-Za-z0-9@._*-]+)*\/?$/.test(prefix);
+    if (!syntax || prefix.split("/").some(part => part === "." || part === "..") ||
+        (prefix.includes("*") && !/^dist\/plugins\/packages\/[A-Za-z0-9._-]+\/\*\/[A-Za-z0-9@._/-]+$/.test(prefix))) {
+      throw new Error("Invalid component prefix.");
+    }
+    const normalized = prefix.toLowerCase();
+    for (const other of prefixes) {
+      const broad = matchesRule(normalized, other.prefix) ? other.component
+        : matchesRule(other.prefix, normalized) ? component : undefined;
+      const narrow = broad === component ? other.component : component;
+      if (broad && (normalized === other.prefix || narrow.required || (!broad.required && narrow.parent !== broad.id))) {
+        throw new Error(`Overlapping component prefix: ${prefix}.`);
+      }
+    }
+    prefixes.push({ prefix: normalized, component });
   }
 }
 const CORE = definition.components.find(component => component.id === "core");
 if (!CORE || !CORE.required || CORE.manifestPrefixes.length !== 0) throw new Error("Invalid core component definition.");
+const groups = new Map();
+for (const group of definition.groups ?? []) {
+  if (!/^[a-z][a-z0-9-]*$/.test(group.id) || ids.has(group.id) || groups.has(group.id)) throw new Error("Invalid component group.");
+  groups.set(group.id, group);
+}
+const byId = new Map(definition.components.map(component => [component.id, component]));
+function componentDependencies(component) {
+  return [...(byId.has(component.parent) ? [component.parent] : []), ...(component.requires ?? [])];
+}
+function installerPath(component, parents = new Set()) {
+  if (parents.has(component.id)) throw new Error(`Component parent cycle at ${component.id}.`);
+  if (component.parent && !byId.has(component.parent) && !groups.has(component.parent)) throw new Error(`Unknown component parent: ${component.parent}.`);
+  const parent = byId.get(component.parent) ?? groups.get(component.parent);
+  const name = component.id.replaceAll("-", "_");
+  return parent ? `${installerPath(parent, new Set([...parents, component.id]))}\\${name}` : name;
+}
+for (const component of definition.components) {
+  if (component.required && component.parent) throw new Error(`Required component has a parent: ${component.id}.`);
+  installerPath(component);
+}
+function dependenciesInOrder(component, visiting = new Set(), visited = new Set(), ordered = []) {
+  if (visiting.has(component.id)) throw new Error(`Component dependency cycle at ${component.id}.`);
+  if (visited.has(component.id)) return ordered;
+  visiting.add(component.id);
+  for (const id of componentDependencies(component)) {
+    const dependency = byId.get(id);
+    if (!dependency) throw new Error(`Unknown component dependency: ${id}.`);
+    dependenciesInOrder(dependency, visiting, visited, ordered);
+  }
+  visiting.delete(component.id);
+  visited.add(component.id);
+  ordered.push(component);
+  return ordered;
+}
+for (const component of definition.components) dependenciesInOrder(component);
 const COMPONENT_RULES = definition.components.filter(component => component.id !== "core")
   .map(component => ({ ...component, distributionPrefixes: component.manifestPrefixes.map(prefix => `versions/*/${prefix}`) }));
 CORE.distributionPrefixes = [];
@@ -101,18 +149,66 @@ function prefixToRegExp(prefix) {
   return new RegExp(`^${escaped}${prefix.endsWith("/") ? "" : "$"}`, "i");
 }
 
-const MATCHERS = [...COMPONENT_RULES, CORE].map((component) => ({
-  component,
-  patterns: component.distributionPrefixes.map(prefixToRegExp),
-}));
+const MATCHERS = COMPONENT_RULES.flatMap(component => component.distributionPrefixes.map(prefix => ({ component, prefix })))
+  .sort((a, b) => b.prefix.length - a.prefix.length)
+  .map(({ component, prefix }) => ({ component, pattern: prefixToRegExp(prefix) }));
 
 function assignComponent(relativePath) {
   for (const entry of MATCHERS) {
-    if (entry.patterns.some((pattern) => pattern.test(relativePath))) {
+    if (entry.pattern.test(relativePath)) {
       return entry.component.id;
     }
   }
   return CORE.id;
+}
+
+function writeInstallerIncludes(output, document) {
+  const available = new Map(document.components.map(component => [component.id, component]));
+  const entries = [], embedded = [], initialization = [];
+  const inno = value => `"${String(value).replaceAll('"', '""')}"`;
+  const pascal = value => `'${String(value).replaceAll("'", "''")}'`;
+  const entriesPath = path.join(output, "installer-component-entries.iss");
+  const filesPath = path.join(output, "installer-component-files.iss");
+  const initializationPath = path.join(output, "installer-component-init.iss");
+  const nodes = [...groups.values(), ...definition.components];
+  function appendChildren(parent) {
+    for (const node of nodes.filter(node => node.parent === parent)) {
+      const component = available.get(node.id);
+      const wizardPath = installerPath(node);
+      const flags = [];
+      if (component?.required) flags.push("fixed");
+      if (byId.has(node.parent)) flags.push("dontinheritcheck");
+      if (component && nodes.some(child => child.parent === node.id)) flags.push("checkablealone");
+      if (component && !component.required) flags.push("disablenouninstallwarning");
+      const description = component && !component.required
+        ? `${component.title}（${Math.ceil(component.sizeBytes / 1048576)} MB）` : node.title;
+      entries.push(`Name: ${inno(wizardPath)}; Description: ${inno(description)}`
+        + (component?.required ? "; Types: base custom" : "") + (flags.length ? `; Flags: ${flags.join(" ")}` : ""));
+      if (component?.required) {
+        embedded.push(`Source: ${inno(path.join(output, component.archive))}; DestName: ${inno(component.archive)}; Flags: dontcopy`);
+      }
+      appendChildren(node.id);
+    }
+  }
+  // Required archives first, then the visible groups and optional modules.
+  nodes.sort((a, b) => Number(Boolean(b.required)) - Number(Boolean(a.required)));
+  appendChildren(undefined);
+  for (const component of new Set(definition.components.flatMap(item => dependenciesInOrder(item)))) {
+    const artifact = available.get(component.id);
+    const dependencies = componentDependencies(component).map(id => installerPath(byId.get(id))).join(",");
+    const probe = component.manifestPrefixes.find(prefix => prefix.startsWith("dist/plugins/packages/")) ?? component.manifestPrefixes[0] ?? "";
+    initialization.push(`  AddComponent(${[component.id, installerPath(component), component.title, artifact.archive, artifact.sha256, dependencies, probe.replaceAll("/", "\\").replace(/\\$/, "")].map(pascal).join(", ")}, ${component.required ? "True" : "False"});`);
+  }
+  function write(file, lines) { fs.writeFileSync(file, `\uFEFF${lines.join("\r\n")}\r\n`, "utf8"); }
+  write(entriesPath, entries);
+  write(filesPath, embedded);
+  write(initializationPath, initialization);
+  write(path.join(output, "installer-components.iss"), [
+    `#define ReleaseTag ${inno(`v${document.packageVersion}`)}`,
+    `#define ComponentEntries ${inno(entriesPath)}`,
+    `#define ComponentFiles ${inno(filesPath)}`,
+    `#define ComponentInitialization ${inno(initializationPath)}`,
+  ]);
 }
 
 function sha256File(absolutePath) {
@@ -238,6 +334,7 @@ async function main() {
   };
   const documentPath = path.join(output, COMPONENTS_FILE);
   fs.writeFileSync(documentPath, `${JSON.stringify(document, null, 2)}\n`, "utf8");
+  writeInstallerIncludes(output, document);
   process.stdout.write(`[split-components] wrote ${documentPath}\n`);
   process.stdout.write(`${JSON.stringify(document)}\n`);
 }

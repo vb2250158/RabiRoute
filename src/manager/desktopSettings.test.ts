@@ -205,14 +205,22 @@ test("pet wandering settings survive storage, bound waiting and preserve explici
     const store = new DesktopSettingsStore(path.join(root, "settings.json"));
     store.write({ pets: { sample: { packId: "walk-pack", enabled: true, wanderEnabled: true,
       wanderToActiveWindow: true, wanderCorners: ["top-left", "top-left", "invalid"],
-      wanderWaitMinSeconds: 120, wanderWaitMaxSeconds: 10 } } });
+      wanderWaitMinSeconds: 120, wanderWaitMaxSeconds: 10, walkSpeedPercent: 180, runSpeedPercent: 175 } } });
     const binding = store.read().pets.sample!;
     assert.equal(binding.wanderEnabled, true);
     assert.equal(binding.wanderToActiveWindow, true);
     assert.deepEqual(binding.wanderCorners, ["top-left"]);
     assert.equal(binding.wanderWaitMaxSeconds, 120);
+    assert.equal(binding.walkSpeedPercent, 180);
+    assert.equal(binding.runSpeedPercent, 175);
     assert.deepEqual(normalizeDesktopSettings({ pets: { sample: { wanderCorners: [] } } }).pets.sample!.wanderCorners, []);
-    assert.equal(normalizeDesktopSettings({ pets: { sample: {} } }).pets.sample!.wanderEnabled, false);
+    const legacy = normalizeDesktopSettings({ pets: { sample: {} } }).pets.sample!;
+    assert.equal(legacy.wanderEnabled, false);
+    assert.equal(legacy.walkSpeedPercent, 100);
+    assert.equal(legacy.runSpeedPercent, 100);
+    const bounded = normalizeDesktopSettings({ pets: { sample: { walkSpeedPercent: 0, runSpeedPercent: 500 } } }).pets.sample!;
+    assert.equal(bounded.walkSpeedPercent, 25);
+    assert.equal(bounded.runSpeedPercent, 400);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

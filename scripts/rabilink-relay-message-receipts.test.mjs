@@ -134,6 +134,29 @@ test("portable devices persist idempotent delivered and played receipts for thei
     assert.equal(hostOnly.status, "done");
     assert.equal(hostOnly.chatDeliveryStatus, "host_received");
 
+    const retryable = await (await post("/api/rabilink/devices/input", { ...chat, clientMessageId: "mobile-status-3" })).json();
+    const retryPath = `/worker/tasks/${retryable.eventId}`;
+    const claimUrl = `${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-receipts&deviceGuid=guid-receipts&waitMs=0`;
+    const headers = { "x-rabilink-token": token };
+    assert.equal((await (await fetch(claimUrl, { headers })).json()).tasks[0].id, retryable.eventId);
+    const chatReceiptId = "agent-" + "a".repeat(64);
+    const deferred = { ...identity, chatDeliveryStatus: "desktop_unavailable", chatReceiptId };
+    assert.equal((await (await post(`${retryPath}/finish`, deferred)).json()).status, "waiting_for_receipt");
+    const readRetryable = async () => (await fetch(`${baseUrl}/rokid/rabilink/tasks/${retryable.eventId}`, { headers })).json();
+    const waiting = await readRetryable();
+    assert.equal(waiting.status, "pending");
+    assert.equal(waiting.chatDeliveryStatus, "delivery_unconfirmed");
+    assert.equal(waiting.chatReceiptId, undefined);
+    assert.equal((await post(`${retryPath}/finish`, { ...deferred, chatReceiptId: "agent-" + "b".repeat(64) })).status, 409);
+    // The receipt-specific lease is bounded and old workers cannot forward it again.
+    const staleWorker = await (await fetch(claimUrl.replace("waitMs=0", "waitMs=16500"), { headers })).json();
+    assert.deepEqual(staleWorker.tasks, []);
+    const reclaimed = (await (await fetch(claimUrl + "&chatReceiptRecovery=1", { headers })).json()).tasks[0];
+    assert.equal(reclaimed.id, retryable.eventId);
+    assert.equal(reclaimed.chatReceiptId, chatReceiptId);
+    assert.equal((await post(`${retryPath}/finish`, { ...identity, chatDeliveryStatus: "delivered" })).status, 200);
+    assert.equal((await readRetryable()).chatDeliveryStatus, "delivered");
+
     const ask = async (deliveryId) => {
       const result = await post("/worker/messages", {
         text: "Which version?", deliveryId, routeProfileId: "test-route",

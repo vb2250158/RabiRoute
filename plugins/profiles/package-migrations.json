@@ -88,9 +88,14 @@
         "0.1.42",
         "0.1.43",
         "0.1.44",
-        "1.0.0"
+        "1.0.0",
+        "0.1.45",
+        "0.1.46",
+        "0.1.47",
+        "0.1.48",
+        "0.1.49"
       ],
-      "toVersion": "0.1.45"
+      "toVersion": "0.1.50"
     },
     {
       "packageId": "io.rabiroute.agent.copilot-cli",
@@ -145,9 +150,10 @@
         "0.1.22",
         "0.1.23",
         "0.1.24",
-        "1.0.0"
+        "1.0.0",
+        "0.1.25"
       ],
-      "toVersion": "0.1.25"
+      "toVersion": "0.1.26"
     },
     {
       "packageId": "io.rabiroute.agent.grok-bot",
@@ -230,9 +236,10 @@
         "0.1.6",
         "0.1.7",
         "0.1.9",
-        "1.0.0"
+        "1.0.0",
+        "0.1.10"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.11"
     },
     {
       "packageId": "io.rabiroute.endpoint.napcat",
@@ -269,9 +276,11 @@
         "0.1.30",
         "0.1.31",
         "0.1.32",
-        "1.0.0"
+        "1.0.0",
+        "0.1.33",
+        "0.1.34"
       ],
-      "toVersion": "0.1.33"
+      "toVersion": "0.1.35"
     },
     {
       "packageId": "io.rabiroute.endpoint.rabilink",
@@ -288,9 +297,11 @@
         "0.1.10",
         "0.1.11",
         "0.1.12",
-        "1.0.0"
+        "1.0.0",
+        "0.1.13",
+        "0.1.14"
       ],
-      "toVersion": "0.1.13"
+      "toVersion": "0.1.15"
     },
     {
       "packageId": "io.rabiroute.endpoint.speech",
@@ -516,9 +527,12 @@
         "0.1.100",
         "0.1.101",
         "0.1.102",
-        "1.0.0"
+        "1.0.0",
+        "0.1.103",
+        "0.1.105",
+        "0.1.104"
       ],
-      "toVersion": "0.1.105"
+      "toVersion": "0.1.106"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -768,9 +782,11 @@
         "0.1.106",
         "0.1.107",
         "0.1.108",
-        "1.0.0"
+        "1.0.0",
+        "0.1.109",
+        "0.1.110"
       ],
-      "toVersion": "0.1.109"
+      "toVersion": "0.1.111"
     },
     {
       "packageId": "io.rabiroute.manager.plan-feedback-delivery",
@@ -795,9 +811,11 @@
         "0.1.7",
         "0.1.9",
         "1.0.0",
-        "2.0.0"
+        "2.0.0",
+        "0.1.10",
+        "0.1.11"
       ],
-      "toVersion": "0.1.10"
+      "toVersion": "0.1.12"
     },
     {
       "packageId": "io.rabiroute.manager.remote-agent",
@@ -1064,9 +1082,10 @@
         "0.2.138",
         "0.2.139",
         "1.0.0",
-        "0.2.140"
+        "0.2.140",
+        "0.2.141"
       ],
-      "toVersion": "0.2.141"
+      "toVersion": "0.2.142"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",
@@ -1098,9 +1117,10 @@
         "0.1.14",
         "0.1.15",
         "0.1.16",
-        "1.0.0"
+        "1.0.0",
+        "0.1.17"
       ],
-      "toVersion": "0.1.17"
+      "toVersion": "0.1.18"
     },
     {
       "packageId": "io.rabiroute.manager.yeyu-gamer",

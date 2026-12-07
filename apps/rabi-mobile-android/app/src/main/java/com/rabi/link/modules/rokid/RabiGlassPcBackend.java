@@ -1414,7 +1414,10 @@ public final class RabiGlassPcBackend {
                                  : "消息已提交");
                 listener.onDeliveryState(clientMessageId, routeProfileId, questionAnswer ? "submitted" : "sent", "");
             } catch (Throwable error) {
-                listener.onDeliveryState(liveId, routeProfileId, "failed", shortError(error));
+                boolean reconnecting = error instanceof java.io.IOException
+                        || error instanceof RelayHttpFailure && ((RelayHttpFailure) error).canRetry();
+                listener.onDeliveryState(liveId, routeProfileId, reconnecting ? "waiting_connection" : "failed",
+                        reconnecting ? "" : shortError(error));
                 listener.onError(shortError(error));
                 if (worker.isEmpty()) return;
                 unavailableWorkers.add(worker);
@@ -2056,8 +2059,19 @@ public final class RabiGlassPcBackend {
                 throw new IllegalStateException("endpoint changed during audio request; response deferred");
             responseEndpointGeneration.set(requestGeneration);
         }
-        if (status < 200 || status >= 300) throw new IllegalStateException("Relay HTTP " + status + ": " + new String(response, StandardCharsets.UTF_8));
+        if (status < 200 || status >= 300) throw new RelayHttpFailure(status, new String(response, StandardCharsets.UTF_8));
         return response;
+    }
+
+    private static final class RelayHttpFailure extends IllegalStateException {
+        private final int status;
+        RelayHttpFailure(int status, String response) {
+            super("Relay HTTP " + status + ": " + response);
+            this.status = status;
+        }
+        boolean canRetry() {
+            return status == 408 || status == 429 || status >= 500;
+        }
     }
 
     private static byte[] wavPcm(byte[] wav) { if (wav == null || wav.length < 44) throw new IllegalArgumentException("TTS response is not WAV"); ByteBuffer b = ByteBuffer.wrap(wav).order(ByteOrder.LITTLE_ENDIAN); int offset = 12; while (offset + 8 <= wav.length) { int id = b.getInt(offset), size = b.getInt(offset + 4), start = offset + 8; if (id == 0x61746164 && size >= 0 && start + size <= wav.length) { byte[] pcm = new byte[size]; System.arraycopy(wav, start, pcm, 0, size); return pcm; } offset = start + size + (size & 1); } throw new IllegalArgumentException("TTS WAV has no data chunk"); }

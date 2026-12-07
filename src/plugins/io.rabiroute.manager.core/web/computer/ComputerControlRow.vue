@@ -19,9 +19,10 @@ import ComputerControlCanvas from "./ComputerControlCanvas.vue";
 import ComputerControlFiles from "./ComputerControlFiles.vue";
 import ComputerControlActionForm from "./ComputerControlActionForm.vue";
 import RemoteTerminalDialog from "../../../../../ribiwebgui/src/components/RemoteTerminalDialog.vue";
+import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
 const { t } = useI18n();
-const props = defineProps<{ target: ComputerTarget; expanded: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents }>();
-const emit = defineEmits<{ toggle: [] }>();
+const props = defineProps<{ target: ComputerTarget; latestVersion?: string; settingsOpen: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents }>();
+const emit = defineEmits<{ "update:settingsOpen": [open: boolean] }>();
 const detailsVisited = ref(false);
 const observationOpen = ref(false);
 const observationVisited = ref(false);
@@ -90,7 +91,11 @@ const systemHint = computed(() => ({ platform: props.target.platform, name: prop
 const systemIcon = computed(() => deviceSystemIcon(systemHint.value));
 const systemLabel = computed(() => deviceSystemName(systemHint.value) || t("系统未提供"));
 const connected = computed(() => props.target.status === "online");
-const nodeVersion = computed(() => props.target.version?.trim());
+const remoteControlVersion = computed(() => typeof props.target.version === "string" ? props.target.version.trim() : undefined);
+const versionColor = computed(() => {
+  if (!remoteControlVersion.value || typeof props.latestVersion !== "string" || !props.latestVersion.trim()) return undefined;
+  return remoteControlVersion.value === props.latestVersion.trim() ? "success" : "warning";
+});
 const settings = computed(() => draft.value?.value ?? props.target.computerSettings ?? {});
 const enabled = computed(() => typeof settings.value.enabled === "boolean" ? settings.value.enabled : props.target.enabled !== false);
 const features = computed(() => (settings.value.features || {}) as Record<string, unknown>);
@@ -254,7 +259,7 @@ function invalidateObservation() { image.value=undefined;++observationRevision; 
 function refreshWork() { workLoaded=false;void loadWork(); }
 function invalidateWork() {
  workLoaded=false;++workSequence;workController?.abort();
- if(workScheduled)return;workScheduled=true;queueMicrotask(()=>{workScheduled=false;if(!disposed&&props.active&&props.expanded)void loadWork();});
+ if(workScheduled)return;workScheduled=true;queueMicrotask(()=>{workScheduled=false;if(!disposed&&props.active&&props.settingsOpen)void loadWork();});
 }
 function openTerminal() { terminal.value=true; }
 function endControl() { void run({ action:"control.end", controlSessionId:sessionId.value }); }
@@ -271,9 +276,9 @@ async function loadWork() {
    if(!disposed && revision === actionRevision && sequence === workSequence && !controller.signal.aborted){knownTracking.value=statuses.flatMap((value,index)=>value.status==="fulfilled"?[{trackingId:ids[index],...value.value}]:retained.filter(old=>old.trackingId===ids[index]));if(tracking.value?.trackingId){const current=knownTracking.value.find(value=>value.trackingId===tracking.value?.trackingId);if(current)tracking.value=current;}}
  }
 }
-watch([()=>props.expanded,()=>props.active,()=>props.target.id,()=>props.target.ownerDeviceId,()=>props.target.instanceId],([expanded,active])=>{
+watch([()=>props.settingsOpen,()=>props.active,()=>props.target.id,()=>props.target.ownerDeviceId,()=>props.target.instanceId],([open,active])=>{
  workUnsubscribe?.();workUnsubscribe=undefined;workLoaded=false;++workSequence;workController?.abort();
- if(expanded && active){
+ if(open && active){
   detailsVisited.value=true;
   if(!located.value)return;
   if(!draft.value)void loadSettings();
@@ -286,30 +291,31 @@ watch(() => props.target.id, () => { ++actionRevision;++observationRevision;for(
 onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readController?.abort(); ++workSequence;workController?.abort();workUnsubscribe?.();editor.dispose(); });
 </script>
 <template>
-  <article class="computer-row" :class="{ 'computer-row--paused': !enabled }" :data-computer-id="target.id">
-    <header class="computer-summary">
-      <button class="computer-expand" type="button" :aria-expanded="expanded" @click="emit('toggle')">
-        <v-icon :icon="expanded ? 'mdi-chevron-down' : 'mdi-chevron-right'" />
-        <v-icon class="computer-system" :icon="systemIcon" :title="systemLabel" />
-        <span class="computer-name">{{ target.name }}</span>
-      </button>
-      <div class="computer-tags">
+  <article class="device-control-card" :data-computer-id="target.id">
+    <header class="device-control-card__heading">
+      <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="20" /></span>
+      <h3 class="device-control-card__name">{{ target.name }}</h3>
+    </header>
+      <div class="device-control-card__tags">
         <v-chip size="x-small" variant="outlined">{{ target.kind === 'host' ? t('主机') : t('远端节点') }}</v-chip>
         <v-chip v-if="target.local" size="x-small" variant="tonal">{{ t('本机') }}</v-chip>
         <v-chip v-if="target.platform" size="x-small" variant="outlined" data-no-i18n>{{ systemLabel }}</v-chip>
         <v-chip size="x-small" :color="target.status === 'online' ? 'success' : target.status === 'unknown' ? 'warning' : 'default'" :variant="target.status === 'online' ? 'flat' : 'tonal'">{{ target.status === 'online' ? t('在线') : target.status === 'offline' ? t('离线') : t('状态未知') }}</v-chip>
-        <v-chip v-if="target.kind === 'node'" size="x-small" variant="tonal">
-          <span v-if="nodeVersion">{{ t(connected ? '节点版本' : '上次上报版本') }} <span data-no-i18n>{{ nodeVersion }}</span></span>
+        <v-chip size="x-small" variant="tonal" :color="versionColor" :title="versionColor ? `${t('最新远控版本')} ${latestVersion}` : undefined">
+          <span v-if="remoteControlVersion">{{ t(connected ? '远控版本' : '上次上报版本') }} <span data-no-i18n>{{ remoteControlVersion }}</span></span>
           <template v-else>{{ t('版本未上报') }}</template>
         </v-chip>
         <v-chip v-if="!enabled" size="x-small" color="warning" variant="tonal">{{ t('已停用') }}</v-chip>
       </div>
-      <span v-if="hasControlSession" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ controlSummary }}</span>
-      <span v-if="trackingRows.length" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ trackingSummary }}</span>
-      <v-btn v-if="!expanded && target.status === 'online' && located && available('input') && available('observation')" size="small" variant="tonal" :loading="remoteDesktopClosing" :disabled="!enabled || features.input === false || features.observation === false" @click.stop="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
+    <div v-if="hasControlSession || trackingRows.length || remoteDesktopIssue || (connected && located && available('input') && available('observation'))" class="device-control-card__actions">
+      <v-btn v-if="connected && located && available('input') && available('observation')" data-remote-control prepend-icon="mdi-remote-desktop" size="small" variant="tonal" :loading="remoteDesktopClosing" :disabled="!enabled || features.input === false || features.observation === false" @click="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
+      <span v-if="hasControlSession" class="current-work">{{ t('最近状态：') }}{{ controlSummary }}</span>
+      <span v-if="trackingRows.length" class="current-work">{{ t('最近状态：') }}{{ trackingSummary }}</span>
       <span v-if="remoteDesktopIssue" class="computer-note" role="status">{{ remoteDesktopIssue }}</span>
-    </header>
-    <div v-if="detailsVisited" v-show="expanded" class="computer-details">
+    </div>
+    <DeviceSettingsDialog :open="settingsOpen && active" :eager="detailsVisited" :name="target.name"
+      :icon="systemIcon" @update:open="emit('update:settingsOpen', $event)">
+    <div v-if="detailsVisited" class="computer-details">
       <p v-if="!located" class="computer-note">{{ t('尚未取得此主机的执行实例。刷新连接目录后可读取设置；此条目没有猜测的执行目标。') }}</p>
       <p v-if="!target.platform || target.ownerName" class="computer-note"><template v-if="!target.platform">{{ t('系统未提供') }}</template><template v-if="target.ownerName">{{ t(' · 所属主机：') }}{{ target.ownerName }}</template></p>
       <v-alert v-if="target.issue" type="warning" variant="tonal">{{ target.issue }}{{ t(' · 最近信息保留，未将读取失败标记为离线。') }}</v-alert>
@@ -379,7 +385,7 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
             <template v-else-if="feature.id === 'agentTasks'"><p class="computer-note">{{ t('任务绑定和执行程序继续使用原智能体配置。') }}</p><v-btn variant="tonal" :disabled="!located" :to="{path:'/rabilink',query:{tab:'agents',deviceId:target.ownerDeviceId || undefined,instanceId:target.instanceId}}">{{ t('前往此电脑的智能体任务配置') }}</v-btn></template>
             <template v-else-if="feature.id === 'observation'"><ComputerControlObservation :windows="windows" :displays="displays" :foreground-display-id="foregroundDisplayId" :layout-revision="displayLayoutRevision" :capabilities="target.capabilities" :disabled="!connected || !enabled || features.observation === false" :busy="!!busy" @source-change="invalidateObservation" @submit="run" />
               <ComputerRecordingPanel v-if="observationVisited && target.capabilities?.includes('screenRecording')" :client="client" :target="target"
-                :visible="active && expanded && observationOpen" :enabled="connected && enabled && features.observation !== false" />
+                :visible="active && settingsOpen && observationOpen" :enabled="connected && enabled && features.observation !== false" />
               <ComputerControlSchemaFields v-if="draft && settingSchema?.properties?.recording"
                 :schema="{...settingSchema, properties:{recording:settingSchema.properties.recording}}" :model-value="draft.value" :disabled="!enabled" @change="edit" /></template>
             <template v-else-if="feature.id === 'input'"><ComputerControlInput :session-id="controlling ? sessionId : ''" :request-id="inputRequestId" :disabled="!connected || !enabled || features.input === false || !available('input') || !controlling" :busy="!!busy" @submit="run" /></template>
@@ -418,16 +424,14 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       </details>
       <details v-if="receipt || lastRequest || control || knownLayers.length" class="computer-diagnostics"><summary>{{ t('操作结果与详情') }}</summary><pre>{{ JSON.stringify({request:lastRequest,result:receipt,control,layers:knownLayers,tracking:knownTracking,application:draft?.application},null,2) }}</pre></details>
     </div>
+    </DeviceSettingsDialog>
     <ComputerRemoteDesktop v-if="remoteDesktopOpen && active" :key="remoteDesktopRevision" :target="target" :client="client"
       :quality="desktopQuality" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++">
       <template #quality>
-        <template v-if="draft && recordingQualityFields?.maxWidth && recordingQualityFields?.fps">
+        <template v-if="draft && recordingQualityFields?.maxWidth">
           <v-autocomplete :model-value="draftQuality.maxWidth" :items="qualityChoices([640, 960, 1280, 1440, 1920, 2560, 3840], draftQuality.maxWidth)"
             :label="t('画面最大宽度 (px)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
             @update:model-value="value => value != null && edit(['recording', 'maxWidth'], value)" />
-          <v-autocomplete :model-value="draftQuality.fps" :items="qualityChoices([2, 4, 8, 10, 15, 24, 30, 60], draftQuality.fps)"
-            :label="t('截图和录屏帧率 (FPS)')" density="compact" variant="outlined" hide-details :disabled="!enabled"
-            @update:model-value="value => value != null && edit(['recording', 'fps'], value)" />
           <span class="computer-note" role="status">{{ saveStatus }}{{ draft.application?.state === 'unconfirmed' ? ` · ${t('设置已保存；执行应用或停止仍待确认。')}` : '' }}</span>
         </template>
         <v-btn v-else variant="text" size="small" :loading="loading" @click="loadSettings">{{ t('读取画质设置') }}</v-btn>
@@ -446,16 +450,8 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
 .computer-information dt { color: rgb(var(--v-theme-on-surface-variant)); }
 .computer-information dd { margin: 0; overflow-wrap: anywhere; }
 
-.computer-row { border-top: 1px solid var(--rr-border); min-width: 0; padding: 2px 0 8px; }
-.computer-row--paused .computer-details { opacity: .72; }
-.computer-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0 10px; }
-.computer-expand { display: flex; align-items: center; gap: 8px; min-width: 0; text-align: left; color: var(--rr-heading); font: inherit; font-weight: 600; background: none; border: 0; padding: 4px; cursor: pointer; border-radius: 8px; }
-.computer-expand span { overflow-wrap: anywhere; }
-.computer-expand:focus-visible { outline: 2px solid var(--rr-accent-strong); outline-offset: 3px; }
-.computer-name { font-size: 1.02rem; }
-.computer-system { color: var(--rr-muted); }
-.computer-tags, .work-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
-.computer-details { padding: 4px 12px 24px 32px; min-width: 0; display: grid; gap: 14px; }
+.work-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.computer-details { min-width: 0; display: grid; gap: 14px; }
 .computer-note { color: var(--rr-muted); font-size: .85rem; margin: 4px 0; line-height: 1.6; }
 .current-work { color: var(--rr-accent-strong); font-size: .85rem; }
 
@@ -492,9 +488,6 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
 .computer-preview figcaption { font-size: .8rem; color: var(--rr-muted); margin-top: 6px; }
 .computer-diagnostics pre { max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .75rem; }
 @media (max-width: 650px) {
-  .computer-details { padding-left: 0; padding-right: 0; }
-  .computer-tags { width: 100%; padding-left: 30px; }
-  .computer-summary { gap: 8px; }
   .computer-feature-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; }
   .computer-capability-card { padding-inline: 12px; }
 }

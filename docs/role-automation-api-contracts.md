@@ -42,6 +42,8 @@ Agent 与角色页面使用同一份规则。已鉴权连接可通过请求查�
 
 `timeOfDays` 支持一个或多个 `HH:mm` 或 `HH:mm:ss` 每日时间；存在时优先于旧字段 `timeOfDay`。保存规则不会推进已存定时配置版本。
 
+「运行工作流」使用 `trigger.type=schedule` 和 `action: { "type": "run_workflow", "projectId": "...", "canvasId": "..." }`。执行位置是角色所在的工作台，`sourceRouteIds` 留空。到点后运行画布最近一次保存的版本，可在工作台运行记录查看结果。
+
 省略 `rule.id` 时，后端根据角色和操作键生成稳定 ID。显式 ID 沿用原生去除首尾空白的行为，不能为空；已有 ID 返回 409。消息触发使用 `trigger.type=message`；脚本动作使用 `action.type=run_script` 和明确的 `scriptPath`。完整字段与 Agent 目标规则由活动合同及原生校验拥有。
 
 修改请求为 `{ "expectedRevision": "...", "patch": { "enabled": false } }`。省略字段保留原值，相同类型的 trigger/action 和定时设置可局部合并；切换类型时提供新类型必填字段。规则 ID 不允许通过 PATCH 改名。删除请求体为 `{ "expectedRevision": "..." }`；其他规则保留，已删除的默认规则不会重建。

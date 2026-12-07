@@ -8,17 +8,24 @@
 
 ## 默认工具
 
-默认展示 `rabi_categories`、`rabi_list`、`rabi_search`、`rabi_describe`、`rabi_call` 和 `rabi_session` 六个工具。先按分类或关键词取得短摘要，再查看单项 input，最后调用原 operation。长结果 schema 按 result/full 读取。
+两种传输均提供 `rabi_categories`、`rabi_list`、`rabi_search`、`rabi_describe`、`rabi_call` 和 `rabi_session` 六个通用工具。先按分类或关键词取得短摘要，再查看单项 input，最后调用原 operation。长结果 schema 按 result/full 读取。
 
 `rabi_call` 的 `operation` 是稳定业务接口 ID，`input` 与 CLI 输入 JSON 相同。`requestId/idempotencyKey` 标识本次请求，`expectedRevision` 携带原强 ETag。HTTP、二进制和文件返回原状态与回执，流式调用返回原 `sessionId`，使用 `rabi_session` 读取、发送或关闭。
 
-既有十个知识工具名称继续接受兼容调用，默认工具目录使用统一六动作。新增插件 operation 经当前目录发现，无需为每个业务接口新增 MCP 工具。
+既有十个知识工具名称继续接受兼容调用。新增插件 operation 经当前目录发现。
+
+## 对话中的电脑远控
+
+Agent 请用户看屏幕或手动操作时，先从电脑目录确认目标和所属主机，再调用 stdio 工具 `rabi_computer_handoff`。支持 MCP Apps 的宿主可以显示电脑名称、系统、在线状态和「远程控制」按钮。工具也提供 Markdown 链接。打开后 WebGUI 定位该电脑，从该页发起远控。
+
+其他 Agent 可调用 `manager.lan-agent.computer-handoff.read`，把返回的 `data.webPath` 拼到用户可访问的 Rabi WebGUI 源地址。设备状态以读取时间为准。远控沿用 WebGUI 的登录和设备权限。
 
 ## 配置
 
 在 MCP 宿主启动环境中配置。
 
 - `RABIROUTE_HOST_EXE` 可选。本机 Host 路径未设置时，入口使用标准安装位置和当前运行 Host 发现。
+- `RABI_MCP_WEBGUI_ORIGIN` 可选。浏览器使用另一入口时，填用户可访问的 WebGUI HTTP(S) 源地址。缺省使用本机 Host 发现的当前地址。
 - `RABI_MCP_ALLOWED_ROLES` 可选 JSON 字符串数组。未设置时支持全部角色，显式名单仅限制该配置范围。
 - `RABI_MCP_ALLOW_WRITES` 默认 `true`。显式 `false` 按当前 operation effects 关闭状态变更调用，并报告具体配置。
 - `RABI_MCP_MAX_SESSIONS` 默认 `16`，控制同时活跃的流和 WebSocket 会话数。

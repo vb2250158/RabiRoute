@@ -41,6 +41,8 @@
 
 已运行的 Windows Store Codex Desktop 缺少直连时，角色的消息连接器可以显示「修复 Codex Desktop 直连」。只有用户确认安装和重启后才应用补丁。重启会中断正在运行的轮次。RabiRoute 按 Windows 用户、安装包和启动时间核对原进程，等待退出后再启动桌面端。
 
+RabiRoute 确认桌面进程已启动，并验证补丁直连。启动或验证失败时，RabiRoute 通过 Windows 的应用入口恢复 Codex 窗口，并报告补丁失败。
+
 在运行 Codex Desktop 的电脑上，通过回环地址或该电脑自己的局域网 IP 打开 WebGUI，即可确认修复。补丁安装在当前 Windows 用户目录，使用当前用户权限。
 
 在本机托盘的截图窗口点击「投递」时，RabiRoute 自动检查 Codex 直连。需要修复时会安装补丁、重启 Codex Desktop 并验证连接，再提交原草稿和附件。重启会中断 Codex 的在途轮次。修复失败时，草稿保留在窗口中。

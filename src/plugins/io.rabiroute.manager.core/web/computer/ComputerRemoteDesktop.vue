@@ -9,7 +9,7 @@ import { ComputerControlRequestError, type ComputerControlClient } from "./compu
 import { computerRecordingQuality, type ComputerTarget } from "./computerControlPresentation";
 
 const { t } = useI18n();
-const props = defineProps<{ target: ComputerTarget; client: ComputerControlClient; quality?: { maxWidth: number; fps: number } }>();
+const props = defineProps<{ target: ComputerTarget; client: ComputerControlClient; quality?: { maxWidth: number } }>();
 const emit = defineEmits<{ close: [completion: Promise<boolean>]; reconnect: [] }>();
 const target = { ...props.target };
 const webSessionId = browserUuid();
@@ -24,18 +24,18 @@ const videoResolution = ref("");
 const videoLink = shallowRef<DesktopVideoLink>({ route: "未知" });
 let videoLinkTimer: ReturnType<typeof setTimeout> | undefined;
 let linkSample = 0;
-const streamRates = [5, 10, 15, 24, 30, 60];
+const frameRates = [5, 10, 15, 24, 30, 60];
 const streamKey = "rabi.remoteDesktop.streamFps." + JSON.stringify([target.ownerDeviceId || "", target.instanceId]);
-function savedStreamFps() {
-  try { const value = Number(localStorage.getItem(streamKey)); return streamRates.includes(value) ? value : 60; }
+function savedTargetFps() {
+  try { const value = Number(localStorage.getItem(streamKey)); return frameRates.includes(value) ? value : 60; }
   catch { return 60; }
 }
-const streamFps = ref(savedStreamFps());
-function setStreamFps(value: number) {
-  if (!streamRates.includes(value) || streamFps.value === value) return;
-  streamFps.value = value;
+const targetFps = ref(savedTargetFps());
+function setTargetFps(value: number) {
+  if (!frameRates.includes(value) || targetFps.value === value) return;
+  targetFps.value = value;
   try { localStorage.setItem(streamKey, String(value)); } catch { /* The active dialog keeps the preference. */ }
-  closeVideo();
+  if (receiver || mp4Receiver) closeVideo();
 }
 async function updateVideoLink(candidate: DesktopVideoReceiver | DesktopMp4Receiver) {
   clearTimeout(videoLinkTimer);
@@ -88,7 +88,6 @@ const bitrate = computed(() => {
   if (kbps === undefined) return "—";
   return kbps >= 1000 ? (kbps / 1000).toFixed(2) + " Mbps" : kbps.toFixed(1) + " Kbps";
 });
-const targetFps = computed(() => videoPlaying.value ? streamFps.value : (props.quality ?? computerRecordingQuality()).fps);
 const actualFps = computed(() => videoPlaying.value ? videoLink.value.presentedFps : frameStats.value?.fps);
 const frameTime = computed(() => videoLink.value.processingMs ?? videoLink.value.decodeMs);
 let lastStatsAt = 0;
@@ -96,7 +95,7 @@ const interactive = computed(() => phase.value === "connected" && !paused.value 
   && !!visibleFrame.value && (!visibleFrame.value.metadataOnly || videoPlaying.value));
 const fullscreen = ref(false);
 const recordingExit = ref(false);
-const keyboardLockIssue = ref(false);
+const keyboardCapture = ref<"idle" | "requesting" | "active" | "unavailable">("idle");
 type KeyboardLock = { lock(): Promise<void>; unlock(): void };
 let keyboardLock: { keyboard: KeyboardLock } | undefined;
 
@@ -250,7 +249,7 @@ function tryVideo() {
       videoPlaying.value = true;
       videoResolution.value = size;
       if (firstFrame) void updateVideoLink(candidate);
-    }, () => { if (candidate === receiver) retryVideo(); }, streamFps.value);
+    }, () => { if (candidate === receiver) retryVideo(); }, targetFps.value);
     receiver = candidate;
     return candidate;
   } catch { closeVideo(60_000); }
@@ -272,7 +271,7 @@ function tryPeerVideo(display: string, maxWidth: number) {
   videoLayout = previous.source.layoutRevision;
   const streamId = browserUuid();
   void candidate.play(signal => props.client.remoteDesktopVideo(target, webSessionId, {
-    streamId, controlSessionId, fps: streamFps.value, maxWidth, ...(display ? { displayId: display } : {})
+    streamId, controlSessionId, fps: targetFps.value, maxWidth, ...(display ? { displayId: display } : {})
   }, signal)).catch(() => { if (candidate === mp4Receiver) retryVideo(); });
   return true;
 }
@@ -331,7 +330,7 @@ async function refresh() {
     const { image, transportLabels } = await props.client.remoteDesktopFrame(target, webSessionId, { ...capture, maxWidth: quality.maxWidth,
       ...(receiver || mp4Receiver ? { controlSessionId: session.value } : {}),
       ...(previousHash ? { desktopPreviousFrameHash: previousHash } : {}),
-      ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: streamFps.value } } : {}),
+      ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: targetFps.value } } : {}),
       ...(metadataReceiver ? { desktopVideoMetadata: true } : {}) },
       AbortSignal.any([stop.signal, AbortSignal.timeout(negotiating ? 15000 : 7500)]));
     const received = performance.now();
@@ -383,7 +382,7 @@ async function refresh() {
     outageStartedAt = undefined;
     issue.value = "";
     phase.value = "connected";
-    const interval = metadataReceiver || videoPlaying.value ? 800 : 1000 / quality.fps;
+    const interval = metadataReceiver || videoPlaying.value ? 800 : 1000 / targetFps.value;
     timer = setTimeout(refresh, Math.max(document.hidden ? 1400 : 0, interval - (received - captureStarted)));
   } catch (error) {
     if (stop.signal.aborted) return;
@@ -792,22 +791,28 @@ function releaseKeyboardLock() {
   const request = keyboardLock;
   keyboardLock = undefined;
   request?.keyboard.unlock();
+  keyboardCapture.value = "idle";
+}
+
+function browserKeyboard() {
+  return (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
 }
 
 async function captureKeyboard() {
-  const keyboard = (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
-  keyboardLockIssue.value = false;
+  const keyboard = browserKeyboard();
   if (!keyboard?.lock) {
-    keyboardLockIssue.value = true;
+    keyboardCapture.value = "unavailable";
     return;
   }
   const request = { keyboard };
   keyboardLock = request;
+  keyboardCapture.value = "requesting";
   try {
     await keyboard.lock();
-    if (!keyboardLock) keyboard.unlock();
+    if (keyboardLock === request) keyboardCapture.value = "active";
+    else if (!keyboardLock) keyboard.unlock();
   } catch {
-    if (keyboardLock === request) keyboardLockIssue.value = true;
+    if (keyboardLock === request) keyboardCapture.value = "unavailable";
   }
 }
 watch(() => fullscreen.value && !stop.signal.aborted && !closing.value
@@ -820,13 +825,34 @@ function fullscreenChanged() {
   fullscreen.value = active;
 }
 
+async function enterFullscreen(element: HTMLElement, reportFailure: boolean) {
+  try {
+    await element.requestFullscreen();
+    if (closing.value || stop.signal.aborted || document.fullscreenElement !== element) return;
+    const focusTarget = interactive.value && desktop.value ? desktop.value : element;
+    focusTarget.focus({ preventScroll: true });
+  } catch (error) {
+    if (reportFailure) inputIssue.value = String(error);
+  }
+}
+
+// The viewport is teleported by the dialog after the user clicks Remote control.
+watch(viewport, element => {
+  if (element && navigator.userActivation?.isActive && browserKeyboard()?.lock && typeof element.requestFullscreen === "function") {
+    void enterFullscreen(element, false);
+  }
+}, { flush: "post", once: true });
+watch([interactive, desktop], ([ready, image]) => {
+  if (ready && image && fullscreen.value && document.activeElement === viewport.value) {
+    image.focus({ preventScroll: true });
+  }
+}, { flush: "post" });
+
 async function fullScreen() {
+  const element = viewport.value;
   try {
     if (fullscreen.value) await document.exitFullscreen();
-    else {
-      await viewport.value?.requestFullscreen();
-      if (interactive.value) desktop.value?.focus({ preventScroll: true });
-    }
+    else if (element) await enterFullscreen(element, true);
   } catch (error) { inputIssue.value = String(error); }
 }
 
@@ -863,7 +889,7 @@ onBeforeUnmount(() => {
 
 <template>
   <v-dialog :model-value="true" fullscreen persistent :retain-focus="false">
-    <section ref="viewport" class="remote-desktop">
+    <section ref="viewport" class="remote-desktop" tabindex="-1">
       <header class="remote-desktop-toolbar">
         <div class="remote-desktop-title">
           <v-icon icon="mdi-monitor" />
@@ -885,7 +911,7 @@ onBeforeUnmount(() => {
               <v-list-item title="Ctrl+Esc" @click="queue([{ type: 'key', keys: ['Ctrl', 'Esc'] }])" />
             </v-list>
           </v-menu>
-          <v-btn size="small" variant="text" @click="fullScreen">{{ fullscreen ? t('退出全屏') : t('切换全屏') }}</v-btn>
+          <v-btn size="small" variant="text" @click="fullScreen">{{ fullscreen ? t('退出全屏') : t('全屏接管快捷键') }}</v-btn>
           <v-btn size="small" variant="text" :aria-pressed="recordingExit" @click="recordingExit = !recordingExit"
             @keydown="recordExitShortcut" @blur="recordingExit = false">
             {{ recordingExit ? t('按下新的退出快捷键') : t('退出快捷键') + ' · ' + exitShortcutLabel }}
@@ -919,8 +945,8 @@ onBeforeUnmount(() => {
       </header>
       <v-alert v-if="issue || inputIssue" class="remote-desktop-alert" density="compact" type="warning" variant="tonal">{{ issue || inputIssue }}</v-alert>
       <div v-if="qualityOpen" class="remote-desktop-quality">
-        <v-autocomplete :model-value="streamFps" :items="streamRates" :label="t('视频目标帧率 (FPS)')" density="compact"
-          variant="outlined" hide-details @update:model-value="setStreamFps" />
+        <v-autocomplete :model-value="targetFps" :items="frameRates" :label="t('目标帧率 (FPS)')" density="compact"
+          variant="outlined" hide-details @update:model-value="setTargetFps" />
         <slot name="quality" />
       </div>
       <div v-if="pasteOpen" class="remote-desktop-paste">
@@ -943,7 +969,12 @@ onBeforeUnmount(() => {
       </div>
       <footer class="remote-desktop-footer" aria-live="polite">
         {{ paused ? t('键鼠已暂停') : focused ? t('键鼠已接入') : t('点击画面后使用键鼠') }}
-        <template v-if="fullscreen && keyboardLockIssue"> · {{ t('浏览器保留的快捷键可能无法发送') }}</template>
+        <template v-if="focused && !paused">
+          <template v-if="keyboardCapture === 'active'"> · {{ t('浏览器已接管快捷键') }}</template>
+          <template v-else-if="keyboardCapture === 'requesting'"> · {{ t('等待浏览器接管键盘') }}</template>
+          <template v-else-if="keyboardCapture === 'unavailable'"> · {{ t('浏览器保留的快捷键可能无法发送') }}</template>
+          <template v-else-if="!fullscreen"> · {{ t('全屏接管 Alt+Tab 等快捷键') }}</template>
+        </template>
       </footer>
     </section>
   </v-dialog>

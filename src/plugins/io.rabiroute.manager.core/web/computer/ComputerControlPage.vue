@@ -21,7 +21,7 @@ const route = useRoute(); const client = new ComputerControlClient(undefined, ma
 const controller = createComputerControlState(reactive); const state = controller.state;
 const query = ref(""); const kind = ref("all"); const status = ref("all");
 const section = ref<HTMLElement>();
-const expandedPhones = reactive(new Set<string>());
+const settingsKey = ref<string>();
 const androidDisplays = ref<AndroidDisplayDirectoryEntry[]>([]);
 let displayRead: AbortController | undefined;
 const queriedHosts = reactive(new Map<string, ComputerTarget>());
@@ -64,9 +64,9 @@ const kindItems = computed(() => [{ title: t('全部'), value: 'all' }, { title:
 const statusItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('在线'), value: 'online' }, { title: t('离线'), value: 'offline' }, { title: t('状态未知'), value: 'unknown' }]);
 const deviceLinkKey = computed(() => {
   if (props.phoneId) return JSON.stringify(["phone", props.phoneId]);
-  const { deviceId, instanceId } = route.query;
+  const { deviceId, instanceId, view } = route.query;
   const owner = typeof deviceId === "string" ? deviceId : undefined;
-  if (typeof instanceId === "string") return JSON.stringify(["computer", owner || "", instanceId]);
+  if (typeof instanceId === "string") return JSON.stringify(["computer", owner || "", instanceId, view === "remote"]);
   if (owner !== undefined) return JSON.stringify(["host", owner]);
 });
 const linkedDeviceId = computed(() => props.phoneId
@@ -89,18 +89,20 @@ watch([deviceLinkKey, linkedDeviceId, () => props.active], async ([key, id, acti
   // Directory updates can replace rows without changing the user's navigation target.
   openedDeviceLink = key;
   const isPhone = !!props.phoneId;
-  const expanded = isPhone ? expandedPhones : state.expanded;
   if (isPhone ? !phones.value.some(phone => phone.id === id) : !visibleIds.value.has(id)) clearFilters();
-  expanded.add(id);
-  if (!isPhone) {
-    const target = directoryRows.value.find(row => row.id === id);
-    if (target) void readUnresolvedHost(target);
-  }
+  const rowKey = `${isPhone ? 'phone' : 'computer'}:${id}`;
+  const target = isPhone ? undefined : directoryRows.value.find(row => row.id === id);
+  const remote = !isPhone && route.query.view === "remote";
+  if (remote) settingsKey.value = undefined;
+  else setSettings(rowKey, true, target);
   await nextTick();
-  if (props.active === false || deviceLinkKey.value !== key || !expanded.has(id)) return;
+  if (props.active === false || deviceLinkKey.value !== key || (!remote && settingsKey.value !== rowKey)) return;
   const attribute = isPhone ? "data-phone-id" : "data-computer-id";
-  section.value?.querySelector(`[${attribute}="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
+  const element = section.value?.querySelector(`[${attribute}="${CSS.escape(id)}"]`);
+  element?.scrollIntoView({ block: "nearest" });
+  if (remote) element?.querySelector<HTMLElement>("button[data-remote-control]:enabled")?.focus({ preventScroll: true });
 }, { immediate: true });
+watch(() => props.active, active => { if (active === false) settingsKey.value = undefined; });
 async function refresh() {
   emit("refresh");
   clearHostRequests();
@@ -125,20 +127,20 @@ async function readUnresolvedHost(target: ComputerTarget) {
   } catch { /* The aggregate read and the existing unresolved row remain available. */ }
   finally { if (hostRequests.get(owner) === request) hostRequests.delete(owner); }
 }
-function toggle(target: ComputerTarget) {
-  if (state.expanded.has(target.id)) state.expanded.delete(target.id);
-  else { state.expanded.add(target.id); void readUnresolvedHost(target); }
+function setSettings(key: string, open: boolean, target?: ComputerTarget) {
+  if (open) {
+    settingsKey.value = key;
+    if (target) void readUnresolvedHost(target);
+  } else if (settingsKey.value === key) {
+    settingsKey.value = undefined;
+  }
 }
-function togglePhone(id: string) { if (expandedPhones.has(id)) expandedPhones.delete(id); else expandedPhones.add(id); }
 onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort();clearHostRequests();events.dispose();controller.dispose();});
 </script>
 <template>
   <section ref="section" class="computer-page" aria-labelledby="computer-title">
     <header class="computer-heading">
-      <div class="computer-heading-copy">
-        <h2 id="computer-title">{{ t('设备列表') }}</h2>
-        <p>{{ t('本机、RabiPC 主机、远端节点与手机会一起展示。展开只读取设置，不开始操作。') }}</p>
-      </div>
+      <h2 id="computer-title">{{ t('设备列表') }}</h2>
       <v-btn prepend-icon="mdi-refresh" variant="text" :loading="state.loading" @click="refresh">{{ t('刷新状态') }}</v-btn>
     </header>
     <div v-if="totalDevices > 2" class="computer-filters">
@@ -155,22 +157,29 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
     <v-progress-linear v-if="props.phonesLoading" indeterminate :aria-label="t('正在读取已连接设备')" />
     <p v-if="!state.loading && !filteredCount" class="computer-empty">{{ t('没有匹配的设备。') }}</p>
     <p v-else-if="!state.loading && kind === 'phone' && !phones.length && !visibleDisplays.length" class="computer-empty">{{ t('暂无已连接的手机') }}</p>
-    <template v-for="row in deviceRows" :key="row.key">
-      <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :client="client" :events="events"
-        :expanded="state.expanded.has(row.target.id)" :active="props.active !== false && visibleIds.has(row.target.id)" @toggle="toggle(row.target)" />
-      <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :expanded="expandedPhones.has(row.phone.id)"
-        :adb-bridges="adbGroups.byPhone.get(row.phone.id)" @refresh-adb="refreshDisplays"
-        :active="props.active !== false" @toggle="togglePhone(row.phone.id)" />
-      <AndroidDisplayRow v-else :entry="row.entry" :active="props.active !== false" @refresh="refreshDisplays" />
-    </template>
+    <div class="device-grid">
+      <template v-for="row in deviceRows" :key="row.key">
+        <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :latest-version="state.latestVersion" :client="client" :events="events"
+          :settings-open="settingsKey === row.key" :active="props.active !== false && visibleIds.has(row.target.id)" @update:settings-open="setSettings(row.key, $event, row.target)" />
+        <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :settings-open="settingsKey === row.key"
+          :adb-bridges="adbGroups.byPhone.get(row.phone.id)" @refresh-adb="refreshDisplays"
+          :active="props.active !== false" @update:settings-open="setSettings(row.key, $event)" />
+        <AndroidDisplayRow v-else :entry="row.entry" :active="props.active !== false" @refresh="refreshDisplays" />
+      </template>
+    </div>
   </section>
 </template>
 <style scoped>
-.computer-page { min-width: 0; }
-.computer-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin: 0 0 18px; }
-.computer-heading-copy { min-width: min(320px, 100%); }
+.computer-page { min-width: 0; container: device-list / inline-size; }
+.device-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+@container device-list (max-width: 940px) {
+  .device-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container device-list (max-width: 600px) {
+  .device-grid { grid-template-columns: minmax(0, 1fr); }
+}
+.computer-heading { display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap; margin: 0 0 18px; }
 .computer-heading h2 { font-size: 1.15rem; margin: 0; }
-.computer-heading p { color: var(--rr-muted); font-size: .875rem; margin-top: 6px; max-width: 76ch; line-height: 1.6; }
 .computer-filters { display: grid; grid-template-columns: minmax(200px, 1fr) 160px 160px; gap: 12px; margin-bottom: 12px; }
 .computer-filter-count { display: flex; align-items: center; gap: 6px; color: var(--rr-muted); font-size: .82rem; margin: 0 0 14px; }
 .computer-empty { color: var(--rr-muted); font-size: .9rem; padding: 36px 12px; text-align: center; }
@@ -179,4 +188,44 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
   .computer-filters > :first-child { grid-column: 1 / -1; }
   .computer-heading { gap: 8px; }
 }
+</style>
+<style>
+.device-control-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+  min-height: 152px;
+  padding: 16px;
+  background: var(--rr-surface);
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-l);
+}
+.device-control-card__heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 38px;
+  padding-inline-end: 36px;
+}
+.device-control-card__icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  height: 38px;
+  border-radius: var(--rr-radius-m);
+  background: var(--rr-subtle);
+  color: var(--rr-accent-strong);
+}
+.device-control-card__name {
+  margin: 0;
+  color: var(--rr-heading);
+  font-size: 1.02rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.device-control-card__tags,
+.device-control-card__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.device-control-card__actions { margin-top: auto; }
 </style>

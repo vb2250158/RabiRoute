@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.video",
-  "version": "0.2.141",
+  "version": "0.2.142",
   "displayName": "工作台",
   "description": "管理项目、独立画布、媒体与流程任务",
   "icon": "mdi-movie-open",
@@ -16,7 +16,8 @@
     }
   },
   "provides": [
-    "manager.video@1"
+    "manager.video@1",
+    "manager.workbench.automation@1"
   ],
   "requires": [
     "manager.core@1",

@@ -6,16 +6,12 @@ internal static class Program
         inheritedAcceptance == "1" && !args.Contains("--acceptance", StringComparer.OrdinalIgnoreCase)
             ? args.Concat(new[] { "--acceptance" }).ToArray() : args;
 
-    internal static bool ShouldConsiderElevation(string[] args) =>
-        !args.Contains("--self-test", StringComparer.OrdinalIgnoreCase)
-        && !args.Contains("--command", StringComparer.OrdinalIgnoreCase)
-        && !args.Contains("--acceptance", StringComparer.OrdinalIgnoreCase);
-
     [STAThread]
     private static async Task<int> Main(string[] args)
     {
         args = EffectiveArguments(args, Environment.GetEnvironmentVariable("RABIROUTE_HOST_ACCEPTANCE"));
-        await using var startup = await StartupPresentation.TryStartAsync(args);
+        var foregroundLaunch = StartupPresentation.IsForegroundLaunch(args) && !StartupPresentation.IsExplicitlyHiddenLaunch();
+        await using var startup = await StartupPresentation.TryStartAsync(foregroundLaunch);
         try
         {
             if (ReadOnlyHostStatusProbe.IsStatusInvocation(args))
@@ -43,49 +39,22 @@ internal static class Program
                 elevation.SetAutostart(args[3] == "true");
                 return 0;
             }
-            if (ShouldConsiderElevation(args))
+            if (args.Contains("--register-elevated-host", StringComparer.OrdinalIgnoreCase)) return 77;
+            var elevated = WindowsHostElevationDriver.IsElevated;
+            if (args.Length == 1 && args[0] == "--elevated-task" && elevated)
             {
-                if (args.Length == 0 && (await ReadOnlyHostStatusProbe.QueryAsync()).IsRunning)
-                {
-                    var activationExitCode = await VersionHostCoreLoader.LoadAndRunAsync(release, args);
-                    if (startup is not null) await startup.WaitForHandoffAsync();
-                    return activationExitCode;
-                }
-                var elevated = false;
-                ElevationResult? elevationResult = null;
-                try
-                {
-                    using var elevation = new WindowsHostElevationDriver(Path.Combine(installRoot, "RabiRouteHost.exe"));
-                    if (args.Length == 2 && args[0] == "--register-elevated-host")
-                        return elevation.RegisterForCurrentOwner(args[1]) ? 0 : 77;
-                    elevated = elevation.IsElevated;
-                    elevationResult = HostElevation.Decide(elevation, args.Length == 1 && args[0] == "--elevated-task");
-                }
-                catch (Exception error) when (error is System.Runtime.InteropServices.COMException or System.ComponentModel.Win32Exception or UnauthorizedAccessException or InvalidOperationException)
-                {
-                    if (args.Contains("--register-elevated-host", StringComparer.Ordinal)) return 77;
-                }
-                if (elevationResult == ElevationResult.HandedOff)
-                {
-                    if (startup is not null)
-                    {
-                        startup.Present("正在连接 RabiRoute 宿主…", StartupStage.Connecting);
-                        await startup.WaitForHandoffAsync();
-                    }
-                    return 0;
-                }
-                Environment.SetEnvironmentVariable("RABIROUTE_HOST_ELEVATED", elevated ? "1" : "0");
-                try
-                {
-                    var directory = Path.Combine(release.StateRoot, "data", "runtime");
-                    Directory.CreateDirectory(directory);
-                    File.WriteAllText(Path.Combine(directory, "privilege-status.json"), System.Text.Json.JsonSerializer.Serialize(new {
-                        state = elevated ? "administrator" : "limited",
-                        message = elevated ? "Rabi Host 已以管理员权限运行。" : "管理员授权未完成：HA 虚拟机、Core 自动恢复及端口转发受限，其他功能继续运行。"
-                    }));
-                }
-                catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                using var legacyTask = new WindowsHostElevationDriver(Path.Combine(installRoot, "RabiRouteHost.exe"));
+                legacyTask.UseStandardLogonTask();
+                legacyTask.StartWithDesktopToken();
+                return 0;
             }
+            if (args.Length == 1 && args[0] == "--legacy-standard-start")
+            {
+                if (elevated) return 77;
+                args = [];
+            }
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--elevated-task"))
+                Environment.SetEnvironmentVariable("RABIROUTE_HOST_ELEVATED", elevated ? "1" : "0");
             startup?.Present("正在启动 RabiRoute 宿主…", StartupStage.Launching);
             var running = VersionHostCoreLoader.LoadAndRunAsync(release, args);
             startup?.ObserveHost();

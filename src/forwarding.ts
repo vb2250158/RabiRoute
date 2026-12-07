@@ -2,7 +2,7 @@ import path from "node:path";
 import { beginRoleWork, RoleLifecycleError } from "./roleLifecycle.js";
 import { getTimeoutMs } from "./shared/timeoutSettings.js";
 import { executeAgentDelivery } from "./automation/agentDelivery.js";
-import { deliverSessionOnce, type SessionDeliveryTurnOptions } from "./automation/sessionDelivery.js";
+import { deliverSessionOnce, pendingSessionReceiptId, resolvePrimarySessionOnce, sessionDeliveryWasNotStarted, type SessionDeliveryTurnOptions } from "./automation/sessionDelivery.js";
 import { resolveAgentDeliveryExecutor, type AgentSessionDestination, type AgentDsBotDestination } from "./shared/agentDeliveryTarget.js";
 import { getPlan } from "./roleKnowledge.js";
 import { createAgentAdapter } from "./agentAdapters/agentAdapter.js";
@@ -19,7 +19,7 @@ import {
 import { PERFORMANCE_OPERATIONS } from "./shared/performanceOperations.js";
 import { currentAgentAdapterGeneration, publishedAgentAdapterProviders } from "./runtime/agentAdapterProviders.js";
 import { config, rolePathsForRoute, runtimeLayout, type NotificationRule, type RouteProfile } from "./config.js";
-import { originalChatFromIngress, registerOriginalChat, type OriginalChat } from "./automation/originalChat.js";
+import { originalChatFromIngress, registerOriginalChat, registerRabiLinkMessageSource, type OriginalChat } from "./automation/originalChat.js";
 import { renderPeerRouteSourceContext } from "./shared/rabiMessage.js";
 import {
   appendAgentPacketToDir,
@@ -44,7 +44,7 @@ import {
 } from "./automation/personaAutomationRuntime.js";
 import { recordPersonaAutomationMessage, type AutomationMessage } from "./automation/personaAutomationHistory.js";
 import { buildAgentPacket } from "./routing/agentPacket.js";
-import { fetchRoleContextProjection } from "./manager/roleContextProjection.js";
+import { fetchPrimaryAgentSession, fetchRoleContextProjection } from "./manager/roleContextProjection.js";
 import { projectAllDayMessage } from "./manager/allDayMessageIngress.js";
 import { requiresExplicitEventRule, messageEventCategory } from "./shared/personaEventTypes.js";
 import { fetchRemotePersonaSnapshot, routeWithRemotePersonaConfig, type RemotePersonaSnapshot } from "./routing/remotePersonaClient.js";
@@ -120,6 +120,8 @@ export type ForwardAdapterOutcome = {
   adapter: AgentAdapterType;
   status: "delivered" | "failed";
   error?: string;
+  deliveryWasNotStarted?: boolean;
+  pendingReceiptId?: string;
 };
 
 export type ForwardRouteDeliveryResult = {
@@ -276,6 +278,32 @@ function managerBaseUrl(): string {
     throw new Error("GATEWAY_MANAGER_URL was not supplied by the owning RabiRoute Manager.");
   }
   return value.replace(/\/+$/, "");
+}
+
+async function recoverMobileCodexDesktop(signal: AbortSignal): Promise<void> {
+  const manager = new URL(managerBaseUrl());
+  if (manager.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(manager.hostname)) return;
+  try {
+    const meta = await fetch(new URL("/meta", manager), {
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]), redirect: "error"
+    });
+    if (!meta.ok) return;
+    const identity = await meta.json();
+    if (identity.health?.live !== true || !identity.applicationGenerationId || !identity.managerInstanceId) return;
+    // The repair owner continues once it has admitted the restart. Keep Relay's claim
+    // available for the original receipt while the Desktop process comes back.
+    const response = await fetch(new URL("/api/agent-adapters/codex-desktop-repair/before-delivery", manager), {
+      method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(8_000)]),
+      headers: { "content-type": "application/json",
+        "x-rabiroute-expected-application-generation-id": identity.applicationGenerationId,
+        "x-rabiroute-expected-manager-instance-id": identity.managerInstanceId },
+      body: JSON.stringify({ automatic: true })
+    });
+    await response.body?.cancel();
+  } catch {
+    // Check the original delivery on the same Manager. A lost repair response
+    // does not authorize another restart.
+  }
 }
 
 async function referencedAgentSendersForMessageGroup(
@@ -745,7 +773,7 @@ function primaryDsBotEnvelope(envelope: RabiDeliveryEnvelope, imagePaths: string
 async function deliverPacketToSession(
   routeId: string, ruleId: string, target: AgentSessionDestination | AgentDsBotDestination,
   envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false,
-  scheduledAt?: string
+  scheduledAt?: string, recoverySignal?: AbortSignal
 ): Promise<ForwardAdapterOutcome[]> {
   if (target.kind === "session" && !isRouteAgentTargetEnabled(config, target.agentTargetId)) throw new Error("The selected Agent is disabled for this route.");
   const configuredRemote = config.remoteAgentTargets.find(item => item.id === target.agentTargetId);
@@ -755,10 +783,18 @@ async function deliverPacketToSession(
   const remote = target.instanceBinding ?? (target.kind === "session" ? configuredRemote : undefined);
   const deliveryId = `automation-${createHash("sha256").update(JSON.stringify([routeId, ruleId, envelope.deliveryId ?? messageId, target])).digest("hex")}`;
   const statePath = path.join(config.dataDir, "automation-deliveries", `${deliveryId}.json`);
+  const originalChatDirectory = path.join(runtimeLayout.stateRoot, "data", "automation-original-chat");
+  const messageSource = envelope.messageSource;
+  if (!replay && !remote && ruleId === builtinRabiLinkChatRule.id && target.kind === "session"
+    && messageSource.type === "message_adapter" && messageSource.messageAdapter === "rabilink"
+    && /^rabilink-relay-chat-[a-f0-9]{64}$/.test(messageSource.messageId)) {
+    registerRabiLinkMessageSource(originalChatDirectory, deliveryId, messageSource,
+      { agentType: target.agentAdapter, sessionId: target.sessionId }, envelope.messageContent);
+  }
   const instance = remote ? { instanceId: remote.instanceId, agentId: remote.agentId,
     ...(remote.ownerDeviceId ? { ownerDeviceId: remote.ownerDeviceId } : {}) } : undefined;
   const originalBlock = target.kind === "session" && agentAdapterSupportsLifecycleHooks(target.agentAdapter)
-    ? registerOriginalChat(path.join(runtimeLayout.stateRoot, "data", "automation-original-chat"), deliveryId,
+    ? registerOriginalChat(originalChatDirectory, deliveryId,
       originalChat, { agentType: target.agentAdapter, sessionId: target.sessionId, instance }, replay || fs.existsSync(statePath))
     : undefined;
   const sourceDeviceId = instance?.ownerDeviceId && process.env.GATEWAY_MANAGER_DEVICE_ID;
@@ -769,7 +805,8 @@ async function deliverPacketToSession(
   await deliverSessionOnce(statePath, target, delivery, deliveryId,
     payload => remote && !originalBlock ? requestInstanceThread(remote, payload)
       : requestMessageAgentManager(managerBaseUrl(), instance ? { ...payload, instanceBinding: instance } : payload),
-    { remote: Boolean(remote), imagePaths, scheduledAt, ...turnOptions });
+    { remote: Boolean(remote), imagePaths, scheduledAt, recoverySignal,
+      recoverLocalDesktop: recoverySignal ? recoverMobileCodexDesktop : undefined, ...turnOptions });
   appendAdapterLogToDir("router", { event: "automation_agent_delivered", message: `Automation delivered to ${target.kind === "ds_bot" ? target.botId : target.sessionId}`,
     data: { routeId, ruleId, deliveryId, agentTargetId: target.agentTargetId, ...(target.kind === "ds_bot" ? { botScopeId: target.botScopeId, botId: target.botId } : { sessionId: target.sessionId }) } }, config.dataDir);
   return [{ routeId, ruleId, adapter: target.agentAdapter, status: "delivered" }];
@@ -1333,8 +1370,22 @@ async function forwardMessageToRouteInternal(
         packet.delivery = primaryDsBotEnvelope(packet.delivery, imagePaths, text);
       } else if (!original && executor === "primary" && isPlanAssistantAgentType(configuredPrimaryAgentAdapter())) {
         const { binding } = managedAgentExecution();
-        if (binding) selectedTarget = { kind: "session", agentTargetId: config.primaryAgentTarget,
-          agentAdapter: binding.agentAdapter, sessionId: binding.sessionId, sessionName: binding.sessionName, workspace: binding.workspace };
+        const configuredSession: AgentSessionDestination | undefined = binding ? { kind: "session", agentTargetId: config.primaryAgentTarget,
+          agentAdapter: binding.agentAdapter, sessionId: binding.sessionId, sessionName: binding.sessionName, workspace: binding.workspace } : undefined;
+        const primary = resolvePrimaryAgentTarget(config);
+        const resolved = primary && !primary.binding && projectionIdentity.capability
+          ? await resolvePrimarySessionOnce(path.join(config.dataDir, "automation-deliveries", "primary-sessions", `${deliveryId}.json`), async () => {
+              try {
+                return await fetchPrimaryAgentSession({ ...projectionIdentity, signal: options.signal }) ?? configuredSession;
+              } catch (error) {
+                options.signal?.throwIfAborted();
+                if (!configuredSession) throw error;
+                // Keep the configured identity available for the original reservation during an outage.
+                return configuredSession;
+              }
+            })
+          : configuredSession;
+        if (resolved) selectedTarget = resolved;
       }
       if (!original && executor === "plan_secretary") {
         const reply = "replyContext" in record ? record.replyContext as Record<string, unknown> | undefined : undefined;
@@ -1374,7 +1425,8 @@ async function forwardMessageToRouteInternal(
           turnOptions, !route.agentRoleDeviceId
             ? originalChatFromIngress({ ...JSON.parse(String(packet.templateValues.replyContextJson || "{}")), roleId: roleContext.roleId },
               "identityNamespace" in record ? record.identityNamespace : undefined)
-            : undefined, Boolean(original)),
+            : undefined, Boolean(original), undefined,
+          builtinChat && !replayPackets ? options.signal : undefined),
         plan_secretary: async () => { throw new Error("The original secretary target was not resolved; replay cannot choose a different secretary."); }
       });
       adapterOutcomes.push(...outcomes);
@@ -1385,7 +1437,8 @@ async function forwardMessageToRouteInternal(
       }
     } catch (error) {
       adapterOutcomes.push({ routeId: route.id, ruleId: rule.id, adapter: (rule.agentTarget?.kind === "session" || rule.agentTarget?.kind === "ds_bot") ? rule.agentTarget.agentAdapter : configuredPrimaryAgentAdapter() || "codex",
-        status: "failed", error: error instanceof Error ? error.message : String(error) });
+        status: "failed", error: error instanceof Error ? error.message : String(error),
+        ...(builtinChat && { deliveryWasNotStarted: sessionDeliveryWasNotStarted(error), pendingReceiptId: pendingSessionReceiptId(error) }) });
     }
   }
 

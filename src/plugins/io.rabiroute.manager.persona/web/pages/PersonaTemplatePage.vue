@@ -8,7 +8,9 @@ import { normalizeDailyScheduleTimes } from "@shared/dailyScheduleTimes";
 import type { CustomAutomationDeliveryTemplate } from "@shared/roleConfiguration";
 import SpeechParameterSlider from "../../../../../ribiwebgui/src/components/SpeechParameterSlider.vue";
 import AutomationAgentTarget from "../components/AutomationAgentTarget.vue";
-import { applyAutomationPatch, newAutomationDraft } from "../persona/roleEditorActions";
+import AutomationWorkflowPicker from "../components/AutomationWorkflowPicker.vue";
+import { hasWorkflowAutomationTarget } from "@shared/gatewayConfigModel";
+import { applyAutomationPatch, newAutomationAction, newAutomationDraft } from "../persona/roleEditorActions";
 import { DEFAULT_AUTOMATION_TEMPLATES, BLANK_AUTOMATION_TEMPLATE_ID, loadAutomationTemplates, loadAutomationTemplate, type AutomationTemplateChoice } from "../persona/automationTemplateClient";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { normalizeAgentDeliveryTarget } from "@shared/agentDeliveryTarget";
@@ -191,14 +193,17 @@ const automationTemplateChoices = computed(() => [
     .map(item => ({ value: `catalog:${item.id}`, title: t(item.title), subtitle: t(item.description) })),
   ...ownAutomationTemplates.value.map(item => ({ value: `custom:${item.id}`, title: item.title, subtitle: t("自定义模板") }))
 ]);
-const automationActionChoices = computed(() => [
-  { value: "deliver_agent", title: t("通知 Agent"), subtitle: "" },
-  ...(activeAutomation.value?.trigger.type === "message"
-    ? [{ value: "record_history", title: t("仅记录到角色记录"), subtitle: "" }]
-    : []),
-  { value: "run_script", title: t("运行脚本"), subtitle: "" },
-  ...automationTemplateChoices.value
-]);
+const automationActionTypes = {
+  deliver_agent: { title: "通知 Agent", icon: "mdi-bell-outline" },
+  record_history: { title: "仅记录到角色记录", icon: "mdi-notebook-outline" },
+  run_script: { title: "运行脚本", icon: "mdi-console" },
+  run_workflow: { title: "运行工作流", icon: "mdi-sitemap-outline" }
+} as const;
+const automationActionChoices = computed(() => {
+  const available = ["deliver_agent", "run_script",
+    activeAutomation.value?.trigger.type === "message" ? "record_history" : "run_workflow"] as const;
+  return available.map(value => ({ value, title: t(automationActionTypes[value].title), icon: automationActionTypes[value].icon }));
+});
 const isRemotePersona = computed(() => Boolean(gateway.value?.agentRoleDeviceId));
 const personaSecondaryNavItems = computed(() => buildWebNavigation(
   pluginCatalogStore.contributions.value,
@@ -338,7 +343,8 @@ const automationDailyTimeIncomplete = computed(() => {
     && normalizeDailyScheduleTimes({ timeOfDays: dailyAutomationTimes() }) === null;
 });
 const automationDraftIncomplete = computed(() =>
-  automationDeliveryIncomplete.value || automationDsBotIncomplete.value || automationDailyTimeIncomplete.value);
+  automationDeliveryIncomplete.value || automationDsBotIncomplete.value || automationDailyTimeIncomplete.value
+  || (activeAutomation.value?.action.type === "run_workflow" && !hasWorkflowAutomationTarget(activeAutomation.value.action)));
 const activeRule = computed(() => rules.value[activeRuleIndex.value] || null);
 const roleDirLabel = computed(() => runtime.value.roleInfo?.rolesDir || "./data/roles");
 const voiceProfilePath = computed(() => {
@@ -926,7 +932,7 @@ function refreshAutomationTemplates(cursor?: string): Promise<void> {
   });
 }
 
-function openAutomationActionMenu(open: boolean): void {
+function openAutomationTemplateMenu(open: boolean): void {
   if (open && !automationTemplateCatalogLoaded.value && !automationTemplateLoading.value) void refreshAutomationTemplates();
 }
 
@@ -979,7 +985,8 @@ function confirmAutomation(): void {
   } else {
     const original = automations.value.find(item => item.id === rule.id);
     if (!original) return;
-    store.updateAutomation(rule.id, rule.enabled === original.enabled ? { name: rule.name, trigger: rule.trigger, action: rule.action } : rule);
+    store.updateAutomation(rule.id, rule.enabled === original.enabled
+      ? { name: rule.name, trigger: rule.trigger, action: rule.action, sourceRouteIds: rule.sourceRouteIds } : rule);
   }
   selectedAutomationEndpoint.value = automationEndpoint(rule);
   automationDialog.value = false;
@@ -1002,18 +1009,19 @@ function templateDeliveryAction(
     target: action.target === undefined && current?.target ? current.target : normalizeAgentDeliveryTarget(action.target) };
 }
 
-async function selectAutomationAction(value: string | null): Promise<void> {
+function selectAutomationAction(value: PersonaAutomationRuleDefinition["action"]["type"] | null): void {
+  if (!value || activeAutomation.value?.action.type === value) return;
+  editingAutomationTemplateName.value = false;
+  automationTemplateRequest?.abort();
+  automationTemplateError.value = "";
+  selectedAutomationTemplateId.value = "";
+  setAutomationActionType(value);
+}
+
+async function selectAutomationTaskTemplate(value: string | null): Promise<void> {
   const rule = activeAutomation.value;
   if (!rule || !value) return;
   editingAutomationTemplateName.value = false;
-  if (value === "deliver_agent" || value === "run_script" || value === "record_history") {
-    automationTemplateRequest?.abort();
-    automationTemplateError.value = "";
-    selectedAutomationTemplateId.value = "";
-    setAutomationActionType(value);
-    return;
-  }
-
   const choice = automationTemplateChoice(value);
   if (!choice) return;
   const originalFields = JSON.stringify([rule.trigger, rule.action]);
@@ -1089,17 +1097,19 @@ function setAutomationTriggerType(type: "message" | "schedule"): void {
   patchAutomation({
     trigger: type === "schedule"
       ? { type: "schedule", schedule: defaultHeartbeatSchedule(gateway.value, "触发时间") }
-      : { type: "message", routeKinds: [], targetGroupId: "", allowedSpeakerNames: [], regex: "" }
+      : { type: "message", routeKinds: [], targetGroupId: "", allowedSpeakerNames: [], regex: "" },
+    ...((type === "message" && activeAutomation.value.action.type === "run_workflow")
+      || (type === "schedule" && activeAutomation.value.action.type === "record_history")
+      ? { action: newAutomationAction("deliver_agent") } : {})
   });
 
 }
 
-function setAutomationActionType(type: "deliver_agent" | "run_script" | "record_history"): void {
+function setAutomationActionType(type: PersonaAutomationRuleDefinition["action"]["type"]): void {
   if (!activeAutomation.value || activeAutomation.value.action.type === type) return;
   patchAutomation({
-    action: type === "record_history" ? { type } : type === "run_script"
-      ? { type: "run_script", scriptPath: "", arguments: [], timeoutSeconds: 300 }
-      : { type: "deliver_agent", target: { kind: "recipient", recipientId: "primary" }, message: "", template: "" }
+    action: newAutomationAction(type),
+    ...(type === "run_workflow" ? { sourceRouteIds: [] } : {})
   });
 }
 
@@ -1181,6 +1191,7 @@ function automationSourceSummary(rule: PersonaAutomationRuleDefinition): string 
 function automationActionSummary(rule: PersonaAutomationRuleDefinition): string {
   if (rule.action.type === "record_history") return t("仅记录到角色记录");
   if (rule.action.type === "run_script") return rule.action.scriptPath ? `运行 ${rule.action.scriptPath}` : "脚本路径未设置";
+  if (rule.action.type === "run_workflow") return t("运行所选工作台画布");
   if (rule.trigger.type === "schedule") return rule.action.message?.trim() || "通知内容未填写";
   return rule.action.template?.trim() ? rule.action.template.trim().replace(/\s+/g, " ").slice(0, 90) : "使用基础消息内容，不附加额外说明";
 }
@@ -1207,8 +1218,7 @@ function automationDiagnostics(rule: PersonaAutomationRuleDefinition): string[] 
 }
 
 function automationActionLabel(rule: PersonaAutomationRuleDefinition): string {
-  if (rule.action.type === "record_history") return t("仅记录到角色记录");
-  return rule.action.type === "run_script" ? "运行脚本" : "通知 Agent";
+  return t(automationActionTypes[rule.action.type].title);
 }
 
 function automationActionColor(rule: PersonaAutomationRuleDefinition): string {
@@ -1762,7 +1772,7 @@ onBeforeUnmount(() => {
 
         <v-window-item value="avatar">
           <div class="persona-tab-panel">
-            <PersonaDesktopPetPanel v-if="hasPersona" :key="store.sourceDeviceId + ':' + gateway.agentRoleId"
+            <PersonaDesktopPetPanel v-if="hasPersona && pluginCatalogStore.hasActivePlugin('io.rabiroute.manager.desktop-pet')" :key="store.sourceDeviceId + ':' + gateway.agentRoleId"
               :persona-id="gateway.agentRoleId || ''" :companion-session="petCompanionSession" />
           </div>
         </v-window-item>
@@ -1837,7 +1847,7 @@ onBeforeUnmount(() => {
                     :title="automationCardTooltip(rule)" @click="openAutomation(rule.id)">
                     <span class="automation-card-topline">
                       <strong data-no-i18n>{{ rule.name || rule.id }}</strong>
-                      <v-chip size="x-small" :color="automationActionColor(rule)" variant="tonal">{{ automationActionLabel(rule) }}</v-chip>
+                      <v-chip size="x-small" :prepend-icon="automationActionTypes[rule.action.type].icon" :color="automationActionColor(rule)" variant="tonal">{{ automationActionLabel(rule) }}</v-chip>
                     </span>
                     <span class="automation-card-bottomline">
                       <span class="automation-card-source">
@@ -1907,7 +1917,7 @@ onBeforeUnmount(() => {
             @click="beginAutomationPreview()">{{ t('手动创建') }}</v-btn>
         </v-card-text>
         <v-card-text v-else>
-          <v-select v-model="creationTemplateId" :items="automationTemplateChoices" :label="t('选择投递模板')"
+          <v-autocomplete v-model="creationTemplateId" :items="automationTemplateChoices" :label="t('选择投递模板')"
             :loading="automationTemplateLoading" density="compact" variant="outlined" hide-details>
             <template #item="{ props: itemProps, item }">
               <v-list-item v-bind="itemProps" :subtitle="item.raw.subtitle" />
@@ -1916,7 +1926,7 @@ onBeforeUnmount(() => {
               <v-btn variant="text" :disabled="automationTemplateLoading"
                 @click.stop="refreshAutomationTemplates(automationTemplateCursor || undefined)">{{ t('更多模板') }}</v-btn>
             </template>
-          </v-select>
+          </v-autocomplete>
           <v-alert v-if="automationTemplateError" type="warning" variant="tonal" density="compact" class="mt-2">{{ automationTemplateError }}</v-alert>
         </v-card-text>
         <v-card-actions>
@@ -2187,6 +2197,7 @@ onBeforeUnmount(() => {
                   <!-- 定时任务 (schedule) -->
                   <template v-else-if="selectedEndpoint === 'schedule'">
                     <v-select
+                      v-if="activeAutomation.action.type !== 'run_workflow'"
                       class="mt-2"
                       :model-value="activeAutomation.sourceRouteIds || []"
                       :items="automationSourceRouteOptions"
@@ -2299,29 +2310,44 @@ onBeforeUnmount(() => {
                     <strong>触发后做什么</strong>
 
                   </div>
-                  <v-select
-                    :model-value="selectedAutomationTemplateId || activeAutomation.action.type"
+                  <v-autocomplete
+                    :model-value="activeAutomation.action.type"
                     :items="automationActionChoices"
                     :label="t('类型')"
-                    :loading="automationTemplateLoading"
                     density="compact"
                     variant="outlined"
                     hide-details
-                    @update:menu="openAutomationActionMenu"
                     @update:model-value="selectAutomationAction"
                   >
                     <template #append-inner><AutomationParameterHelp text="选择这条规则触发后执行的动作。" /></template>
                     <template #item="{ props: itemProps, item }">
-                      <v-list-item v-bind="itemProps" :subtitle="item.raw.subtitle" />
+                      <v-list-item v-bind="itemProps" :prepend-icon="item.raw.icon" />
                     </template>
-                    <template v-if="automationTemplateCursor || automationTemplateError" #append-item>
-                      <v-btn v-if="automationTemplateError" variant="text" :disabled="automationTemplateLoading" @click.stop="refreshAutomationTemplates()">{{ t('重试') }}</v-btn>
-                      <v-btn v-else variant="text" :disabled="automationTemplateLoading" @click.stop="refreshAutomationTemplates(automationTemplateCursor || undefined)">{{ t('更多模板') }}</v-btn>
+                    <template #selection="{ item }">
+                      <v-icon :icon="item.raw.icon" size="18" class="mr-2" />{{ item.title }}
                     </template>
-                  </v-select>
-                  <v-alert v-if="automationTemplateError" type="warning" variant="tonal" density="compact" class="mt-2">{{ automationTemplateError }}</v-alert>
+                  </v-autocomplete>
 
                   <template v-if="activeAutomation.action.type === 'deliver_agent'">
+                    <v-autocomplete
+                      class="mt-4"
+                      :model-value="selectedAutomationTemplateId || null"
+                      :items="automationTemplateChoices"
+                      :label="t('任务模板（可选）')"
+                      :loading="automationTemplateLoading"
+                      density="compact" variant="outlined" hide-details
+                      @update:menu="openAutomationTemplateMenu"
+                      @update:model-value="selectAutomationTaskTemplate"
+                    >
+                      <template #item="{ props: itemProps, item }">
+                        <v-list-item v-bind="itemProps" :subtitle="item.raw.subtitle" />
+                      </template>
+                      <template v-if="automationTemplateCursor || automationTemplateError" #append-item>
+                        <v-btn v-if="automationTemplateError" variant="text" :disabled="automationTemplateLoading" @click.stop="refreshAutomationTemplates()">{{ t('重试') }}</v-btn>
+                        <v-btn v-else variant="text" :disabled="automationTemplateLoading" @click.stop="refreshAutomationTemplates(automationTemplateCursor || undefined)">{{ t('更多模板') }}</v-btn>
+                      </template>
+                    </v-autocomplete>
+                    <v-alert v-if="automationTemplateError" type="warning" variant="tonal" density="compact" class="mt-2">{{ automationTemplateError }}</v-alert>
                     <AutomationAgentTarget v-if="gateway" :gateway="gateway" :model-value="activeAutomation.action.target" :primary-routes="automationPrimaryRoutes"
                       :routes="linkedAutomationRoutes" :settings-location="automationConnectionsLocation" @open-settings="automationDialog = false"
                       @update:model-value="target => patchAutomationAction({ target })" />
@@ -2400,6 +2426,12 @@ onBeforeUnmount(() => {
                     </v-btn>
                   </template>
 
+                  <AutomationWorkflowPicker
+                    v-else-if="activeAutomation.action.type === 'run_workflow'"
+                    :project-id="activeAutomation.action.projectId"
+                    :canvas-id="activeAutomation.action.canvasId"
+                    @update:target="target => patchAutomationAction(target)"
+                  />
                   <template v-else-if="activeAutomation.action.type === 'run_script'">
                     <v-alert type="warning" variant="tonal" density="compact" class="mt-4 mb-4">
                       脚本只能来自当前人格的 <code>scripts/</code> 目录，支持 .cmd、.bat 和 .py。不会执行任意命令文本，也不会把 Manager 中的 token 和密码传给脚本。

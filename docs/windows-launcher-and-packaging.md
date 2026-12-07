@@ -6,9 +6,11 @@
 
 # Windows 桌面启动与完整打包
 
-Windows 启动新增一次 UAC 注册的最高权限 Host 任务、拒绝后的降级模式与登录自启同步。权限边界、HA 托管子进程、旧任务迁移和安装后验收见[摄像头与 HA 恢复](home-camera-events.md)。这些源码改动不自动升级当前稳定 Host，也不自动触发 UAC。
+Windows Host、源码切换和失败回滚使用当前用户的权限启动。小米家庭的本机 HAOS 授权由消息端初始化处理。安装插件、启动 Host 或打开设置页均可用普通权限完成。权限边界和回归步骤见[摄像头与 HA 恢复](home-camera-events.md)。
 
-新建的 Host 任务使用 Windows 任务优先级 `4`，使交互服务采用普通 CPU、I/O 和内存优先级。Windows 默认任务优先级 `7` 适合后台工作，磁盘或内存繁忙时可能延迟 Host 与子程序启动。现有任务的修正由 Windows 管理员在原任务上完成，保留其动作、账号和登录自启设置，修改后核对实际 Host、Manager 和托盘就绪情况。
+构建和打包使用普通权限，打包自检使用 `--self-test`。自动化安装验收使用 `RabiRouteHost.exe --command activate`，也适用于升级测试中的历史版本。源码切换复用已安装的 Bootstrap，旧版需要通过完整发行包更新后才采用新的后台启动行为。
+
+已有的最高权限 Host 登录任务在下一次执行时核对归属，改用普通权限登录启动，并通过当前桌面启动本次 Host。任务的登录开关、动作、账号和优先级仍由原任务负责。
 
 Host 在原任务归属核对通过后，发现登录自启值已经相同时直接返回，不重新注册计划任务，也不为同值更新要求管理员令牌。真正改变任务仍由原 Windows 权限边界处理；安装提交与快照恢复共用这一 owner。相邻原生回归：`dotnet run --project desktop/windows-bootstrap-autostart-tests/RabiRouteAutostartOwner.Tests.csproj -c Release`。这组使用受控 OS 适配器验证原 owner，不等同真实登录验收。
 
@@ -70,6 +72,10 @@ Windows 共用进程租约在创建前先建立独立 Job。受信 Node 启动�
 ## 安装、升级与恢复
 
 ### 安装包发布与使用端验收
+
+Windows Setup 的基础安装包含 Host、Manager、Web 前端、托盘和公共运行时。自定义安装可逐项选择 Agent 端和消息端。选装「角色」后，可独立选择其子模块「记忆」「计划」「桌面宠物」。安装器自动补齐所选模块的依赖，并校验各组件的 SHA-256。组件 ZIP 可放在 Setup 同一目录供离线安装。完整 portable ZIP 包含所有模块。
+
+升级时默认勾选当前安装中的模块。静默安装可用 `/COMPONENTS="core,desktop"` 指定基础安装，或加入例如 `agents\agent_codex,messages\endpoint_webhook,roles\role_plans` 的项目。角色是通用搜索与投递的可选筛选或上下文参数。只有目标本身属于角色时，调用才需要提供具体角色。
 
 接到用户安装或更新请求时，先按仓库根目录的[安装更新规范](../INSTALL.md)选择渠道和执行入口。
 
@@ -308,7 +314,7 @@ GitHub Actions 通过 `RABIROUTE_RELEASE_OUTPUT` 显式指定 Runner 本机输�
 发布包包含：
 
 - 单文件、自包含的 .NET 9 `RabiRouteHost.exe`；
-- `dist/` Manager、RibiWebGUI 与 42 个内置插件包；
+- `dist/` Manager、RibiWebGUI 与所选插件包。完整便携包包含全部插件。
 - 本机 Node.js runtime 与生产依赖；
 - `desktop-runtime/` 中作为纯表现子程序的 PySide6/Qt Desktop；
 - 默认配置和公开资源。

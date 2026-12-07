@@ -52,8 +52,8 @@ android {
         testInstrumentationRunner project.findProperty("mobileTestRunner") ?: "com.rabi.link.test.DirectVideoInstrumentation"
         // The thin-phone package must always be an installable upgrade over
         // the prior diagnostic build.  Keep the normal build metadata intact.
-        versionCode mobileSlim ? 98 : 17
-        versionName mobileSlim ? "0.3.95-dev" : "0.3.14"
+        versionCode mobileSlim ? 99 : 18
+        versionName mobileSlim ? "0.3.96-dev" : "0.3.15"
         buildConfigField "boolean", "MOBILE_SLIM", mobileSlim ? "true" : "false"
         buildConfigField "boolean", "ROKID_VIDEO", (!mobileSlim || rokidVideo) ? "true" : "false"
         buildConfigField "String", "BUILD_TIME", "\"${new Date().format("yyyy-MM-dd HH:mm:ss Z")}\""
@@ -100,7 +100,7 @@ android {
         }
         debug {
             assets.srcDir("$buildDir/generated/assets/glassVideo/debug")
-            if (!mobileSlim) assets.srcDir("$buildDir/generated/assets/glassApp/debug")
+            assets.srcDir("$buildDir/generated/assets/glassApp/debug")
         }
     }
 
@@ -163,7 +163,7 @@ tasks.register("copyGlassAppDebugApk", Copy) {
 }
 
 tasks.matching { it.name == "mergeDebugAssets" }.configureEach {
-    if (!mobileSlim) dependsOn("copyGlassAppDebugApk")
+    dependsOn("copyGlassAppDebugApk")
     dependsOn("copyGlassVideoDebugApk")
 }
 tasks.register("copyGlassVideoDebugApk", Copy) {

@@ -3,7 +3,7 @@ import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {VideoError} from './service.mjs';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const stableId=value=>{const hex=hash(value).slice(0,32);return hex.slice(0,8)+'-'+hex.slice(8,12)+'-4'+hex.slice(13,16)+'-a'+hex.slice(17,20)+'-'+hex.slice(20);};
+export const stableId=value=>{const hex=hash(value).slice(0,32);return hex.slice(0,8)+'-'+hex.slice(8,12)+'-4'+hex.slice(13,16)+'-a'+hex.slice(17,20)+'-'+hex.slice(20);};
 /** Scheduled and event callers use this same durable, idempotent entry; scheduling stays with the existing automation owner. */
 export async function triggerWorkbench(runs,projectId,templateId,body,access) {
  access?.beforeMutation();runs.projects.id(body?.id);

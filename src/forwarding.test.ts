@@ -555,7 +555,7 @@ test("the selected primary DSBot receives automation, role panel, voice and mobi
     assert.doesNotMatch(calls[0].prompt, /### 手机回传/);
     assert.equal(prompt.match(/### 手机回传/g)?.length, 1);
     assert.match(prompt, /rabiroute_agent_send/);
-    assert.match(prompt, /`routeId`：取消息路线 ID。`channel`：取消息端/);
+    assert.match(prompt, /`routeId`：取消息路线 ID。`channel`：`rabilink`/);
     assert.match(prompt, /`params.sourceMessageId`：取消息 ID。`params.targetDeviceIds`：只填发送者 ID/);
     const replyId = prompt.match(/- `deliveryId`：`(reply-automation-[a-f0-9]{64})`/)?.[1];
     const cursor = prompt.match(/- `conversationContext.lastReadMessageIndex`：`([^`]+)`/)?.[1];
@@ -563,7 +563,7 @@ test("the selected primary DSBot receives automation, role panel, voice and mobi
     assert.ok(cursor);
     const replySend = prepareAgentSendRequest({
       deliveryId: replyId, sender: { agentType: "primary_persona", sessionId: "bot-chat" },
-      routeId: prompt.match(/^- 消息路线 ID：(.+)$/m)?.[1], channel: prompt.match(/^- 消息端：(.+)$/m)?.[1],
+      routeId: prompt.match(/^- 消息路线 ID：(.+)$/m)?.[1], channel: prompt.match(/`channel`：`([^`]+)`/)?.[1],
       styleValidation: 1, conversationContext: { lastReadMessageIndex: cursor },
       params: { proactive: false, sourceMessageId: prompt.match(/^- 消息 ID：(.+)$/m)?.[1],
         targetDeviceIds: [prompt.match(/^- 发送者 ID：(.+)$/m)?.[1]], presentation: ["text"] },

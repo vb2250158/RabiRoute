@@ -188,7 +188,7 @@ export function rabiMessageSourceLines(source: RabiMessageSource, sentAt?: strin
       && source.conversationName === `RabiLink ${source.senderName}` ? source.senderName : source.conversationName;
     lines.push(
       compact ? undefined : "消息源类型：消息端",
-      `消息端：${source.messageAdapter === "grokBot" ? "GrokBot" : source.messageAdapter}`,
+      `消息端：${source.messageAdapter === "grokBot" ? "GrokBot" : source.messageAdapter === "rabilink" && !legacy ? "RabiLink" : source.messageAdapter}`,
       optionalLine("会话类型", compact && source.conversationType === source.messageAdapter ? undefined : source.conversationType),
       ...(legacy
         ? [optionalLine("会话名称", source.conversationName), optionalLine("会话 ID", source.conversationId)]

@@ -72,14 +72,12 @@ const copied = ref(false);
 const enrollmentOpen = ref(false);
 const issuingTicket = ref(false);
 const ticketExpiresAt = ref("");
-const managerUrl = ref(window.location.origin);
+const managerUrl = ref("");
 const addressOverride = ref("");
 const localLanUrl = ref("");
 const managerGuid = ref("");
 const connectionToken = ref("");
-const connectionAvailable = ref(false);
 const enrollmentError = ref("");
-const enrollmentReady = computed(() => connectionAvailable.value && connectionToken.value && releasePublicKeySha256.value && managerGuid.value);
 const namingInstance = ref<AgentInstance>();
 const nodeName = ref("");
 const savingName = ref(false);
@@ -117,12 +115,13 @@ async function saveName(): Promise<void> {
 
 
 async function copyInstallPrompt(): Promise<void> {
-  if (issuingTicket.value || !enrollmentReady.value) return;
+  if (loading.value || issuingTicket.value) return;
   const target = { deviceId: ownerDeviceId.value, managerGuid: managerGuid.value, publicKeySha256: releasePublicKeySha256.value };
   enrollmentError.value = "";
   copied.value = false;
   issuingTicket.value = true;
   try {
+    if (!target.managerGuid || !target.publicKeySha256) throw new Error("接入信息不完整，请刷新后重试。");
     const origin = enrollmentOrigin(addressOverride.value.trim() || managerUrl.value);
     const revision = document.documentElement.dataset.rabiWebRelease;
     const assetDirectory = /^[a-f0-9]{64}$/.test(revision || "") ? `/_rabiroute/web/${revision}/web/assets/` : "/assets/";
@@ -184,13 +183,13 @@ async function refresh(): Promise<void> {
   error.value = "";
   releasePublicKeySha256.value = "";
   managerGuid.value = "";
+  managerUrl.value = "";
   try {
     const access = await readJson(await fetch("/api/webgui-access", { cache: "no-store", signal: controller.signal }));
     if (controller.signal.aborted) return;
     const data = access.data as { enabled?: boolean; token?: string; listeningOnLan?: boolean; urls?: { url: string }[] };
-    localLanUrl.value = data.urls?.[0]?.url || "";
+    localLanUrl.value = data.enabled && data.listeningOnLan ? data.urls?.[0]?.url || "" : "";
     connectionToken.value = data.token || managerAccessToken();
-    connectionAvailable.value = !deviceId && data.enabled === true && data.listeningOnLan === true;
     const init = { cache: "no-store" as const, signal: controller.signal, headers: { "x-rabiroute-webgui-token": connectionToken.value } };
     const [catalog, nodeCatalog, directory, meta] = await Promise.allSettled([
       fetch(peerManagerPath(deviceId, "/api/lan-agent/instances"), init).then(readJson),
@@ -207,12 +206,10 @@ async function refresh(): Promise<void> {
     instances.value = (catalog.value.instances as AgentInstance[]).map(instance => ({ ...instance, ...(deviceId ? { ownerDeviceId: deviceId } : {}) }));
     if (meta.status === "fulfilled") {
       managerGuid.value = text(meta.value.rabiGuid);
-      const lan = meta.value.webguiLan;
-      connectionAvailable.value = deviceId ? lan?.enabled === true && lan?.listeningOnLan === true : connectionAvailable.value;
       const address = meta.value.lanDiscovery?.interfaces?.[0]?.address;
       if (address && meta.value.managerPort) managerUrl.value = `http://${address.includes(":") ? `[${address}]` : address}:${meta.value.managerPort}`;
-      else if (deviceId) connectionAvailable.value = false;
-    } else if (!deviceId && ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname) && data.urls?.[0]) managerUrl.value = new URL(data.urls[0].url).origin;
+      else if (!deviceId && localLanUrl.value) managerUrl.value = new URL(localLanUrl.value).origin;
+    }
     if (nodeCatalog.status === "rejected") { nodes.value = []; tasks.value = []; error.value = userFacingError(nodeCatalog.reason); return; }
     const body = nodeCatalog.value;
     nodes.value = Array.isArray(body.nodes) ? body.nodes as NodeStatus[] : [];
@@ -244,7 +241,7 @@ async function requestUpdate(node: NodeStatus): Promise<void> {
 }
 
 watch(ownerDeviceId, () => {
-  managerUrl.value = ""; managerGuid.value = ""; releaseVersion.value = ""; releasePublicKeySha256.value = ""; connectionAvailable.value = false;
+  managerUrl.value = ""; managerGuid.value = ""; releaseVersion.value = ""; releasePublicKeySha256.value = "";
   addressOverride.value = ""; copied.value = false; ticketExpiresAt.value = ""; enrollmentError.value = ""; enrollmentOpen.value = false;
   instances.value = []; nodes.value = []; tasks.value = [];
   namingInstance.value = undefined; addingInstanceId.value = "";
@@ -286,11 +283,9 @@ onBeforeUnmount(() => { refreshController?.abort(); });
       <v-card-title>接入节点</v-card-title>
       <v-card-text>
         <p class="mb-3">复制后，粘贴到目标电脑上的私密 Agent 聊天。接入程序会检查已有安装并确认上线。</p>
-        <v-btn prepend-icon="mdi-content-copy" color="primary" :loading="issuingTicket" :disabled="loading || issuingTicket || !enrollmentReady" @click="copyInstallPrompt">复制接入指令</v-btn>
+        <v-btn prepend-icon="mdi-content-copy" color="primary" :loading="issuingTicket" :disabled="loading || issuingTicket" @click="copyInstallPrompt">复制接入指令</v-btn>
         <v-alert v-if="copied" type="success" variant="tonal" density="compact" class="mt-3">已复制 · 有效至 {{ formatTime(ticketExpiresAt) }}</v-alert>
         <v-alert v-if="enrollmentError" type="error" variant="tonal" density="compact" class="mt-3">{{ enrollmentError }}</v-alert>
-        <p v-if="!loading && !connectionAvailable" class="text-caption mt-3">请在主机设置中开启局域网访问，然后重启 RabiRoute。</p>
-        <p v-else-if="!loading && !enrollmentReady" class="text-caption mt-3">接入信息暂不可用，请刷新节点管理。</p>
         <details class="mt-4">
           <summary class="text-caption">连接设置</summary>
           <v-text-field v-model="addressOverride" :placeholder="managerUrl" label="目标电脑可访问的 RabiRoute 地址" density="compact" hide-details class="mt-2" :disabled="issuingTicket" @update:model-value="copied = false; enrollmentError = ''" />

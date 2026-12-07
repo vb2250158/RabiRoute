@@ -10,6 +10,7 @@ import type { AgentThreadRemoteSource } from "../agentThreads.js";
 import type { PreparedEndpointDelivery } from "../agentRequests/endpointDelivery.js";
 import { agentDeliveryPromptHash } from "../agentRequests/state.js";
 import { deliveryIdFromPrompt, withoutLegacyTransportSuffix } from "../shared/deliveryIdentity.js";
+import { normalizeRabiMessageSource, type RabiMessageAdapterSource } from "../shared/rabiMessage.js";
 
 type ChatChannel = "napcat" | "qqbot" | "weixin" | "wecom" | "feishu";
 export type OriginalChat = {
@@ -132,6 +133,34 @@ function admissionPath(root: string, callerId: string): string {
 
 function controlBlock(nonce: string): string {
   return "[原聊天回传凭据]\n" + nonce;
+}
+
+type MobileSourceAdmission = {
+  target: Pick<NativeSession, "agentType" | "sessionId">;
+  promptHash: string;
+  source: RabiMessageAdapterSource;
+};
+
+/** Only an accepted Gateway input publishes the display provenance of a phone delivery. */
+export function registerRabiLinkMessageSource(root: string, callerId: string, source: RabiMessageAdapterSource,
+  target: MobileSourceAdmission["target"], prompt: string): void {
+  const entry = { target, promptHash: digest(prompt), source };
+  const saved = writeOnce(path.join(root, "mobile-sources", digest(callerId) + ".json"), entry);
+  if (JSON.stringify(saved) !== JSON.stringify(entry)) throw new Error("Original RabiLink message source changed.");
+}
+
+export function readRabiLinkMessageSource(root: string, callerId: string,
+  target: MobileSourceAdmission["target"], prompt: string, messageId: string): RabiMessageAdapterSource | undefined {
+  try {
+    const entry = read<MobileSourceAdmission>(path.join(root, "mobile-sources", digest(callerId) + ".json"));
+    if (!entry || entry.target?.agentType !== target.agentType || entry.target?.sessionId !== target.sessionId
+      || entry.promptHash !== digest(prompt)) return;
+    const source = normalizeRabiMessageSource(entry.source);
+    if (source.type === "message_adapter" && source.messageAdapter === "rabilink" && source.messageId === messageId) return source;
+  } catch {
+    // An unavailable display record cannot deny delivery or establish a source.
+  }
+  return undefined;
 }
 
 export function registerOriginalChat(root: string, callerId: string, chat: OriginalChat | undefined, target: NativeSession, replay = false): string | undefined {

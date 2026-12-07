@@ -8,15 +8,43 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- QQ group delivery rules can exclude progress and completion messages from sessions currently bound as primary Agents.
+
+- Windows Setup now lets users select Agent and message endpoints individually. Roles 0.1.110 offers independent Memory, Plans, and Desktop Pet submodules. The RabiLink message endpoint includes relay 0.1.11 and can run with Roles omitted.
+
+- Codex plugin 0.1.49 confirms that Desktop starts before verifying the repaired connection. If launch or verification fails, it restores the Codex window through the Windows app entry.
+
+- Agents can show the target computer name, connection status and remote-control link in the current chat. Rabi MCP provides an interactive card and the public API returns the same computer's WebGUI deep link.
+
+- Node management lets users copy setup commands directly. Ticket issuance and redemption use the existing credential checks.
+
+- Windows connector 0.4.36 includes FFmpeg in its signed update for H.264 remote desktop and recording. The setup prompt directs the target Agent to prepare dependencies, reuse the node identity, and verify the running release.
+
+- Remote desktop has one target frame rate under Picture quality for both streaming and screenshot fallback. Set the recording frame rate in device settings.
+
+- Mobile messages retain their verified RabiLink origin, conversation, and sender in Agent chats. Codex 0.1.48 also reads conversation status through the recovered Desktop connection so the mobile header can clear stale connection errors.
+
 - Core Management (io.rabiroute.manager.core) 0.1.103 shows the running version of remote nodes in Device list and the last reported version for offline nodes. A device link locates its row once. Refreshing status leaves the browsing position alone.
 
+- The device list shows the remote control version for both hosts and remote nodes. Matching the current host's general release turns the badge green. A different version appears yellow, and missing version information appears gray.
+
 - The Windows tray captures the desktop in the background and saves history only after confirming a copy, pin, or send. Reopen a screenshot to adjust its last confirmed region and annotations.
+
+- Codex plugin 0.1.47 and DSH plugin 0.1.25 recreate a deleted or archived local primary session using the configured name. After Codex Desktop restarts, Rabi reads the latest active turn in the original conversation. Phone delivery triggers local Codex recovery for eligible failures, and Manager resumes messages known to be unsent.
+
+- Codex plugin 0.1.48 reads conversation activity from the recovered Desktop connection so the chat header clears the outdated connection error.
+
+- Background recovery opens its own connection to the Agent adapter, so confirmed-unsent phone messages can still be delivered after the original send request ends.
 
 - Core Management (io.rabiroute.manager.core) 0.1.101 and Media Generation (io.rabiroute.manager.video) 0.2.102 update the model library. The main list shows saved API models and downloaded local models. Use **Add model** to configure an API connection or download a local model.
 
 - Core Management (io.rabiroute.manager.core) 0.1.100 reduces node setup to copy and paste. The setup program detects the OS, verifies the release, reuses the existing node, and confirms it is online. The address override is under Connection settings.
 
 - Codex plugin (io.rabiroute.agent.codex) 0.1.45 fixes a 403 that blocked automatic repair during local screenshot delivery by validating the Manager lifecycle IDs.
+
+- RabiLink endpoint 0.1.14 uses Relay to check the original receipt. Android updates the message and clears the notice when acceptance is confirmed. Tap the exclamation icon for instructions when a message requires action.
+
+- RabiLink Android 0.3.96-dev / 0.3.15 adds Devices to the left of Message history. The native glasses interface opens after connection, with first-time installation confirmed on the glasses. The slim phone APK includes Rabi Glass 0.2.2.
 
 - When the local screenshot composer cannot reach Codex Desktop, the tray and Codex plugin (io.rabiroute.agent.codex) 0.1.44 automatically install the repair, restart Desktop, verify the connection, and send the original draft and attachments.
 
@@ -237,6 +265,18 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
+
+## 0.15.175 - 2026-12-08
+
+- NapCat 0.1.35 validates the current gateway start time. Role message history refreshes the QQ directory when that gateway publishes a connection change.
+
+- Windows startup and installation preserve existing startup settings and package the desktop connector video runtime with matching tests.
+
+- Core Manager 0.1.106 adds the Agent chat computer entry, exact computer targeting, device settings, and video controls. Persona 0.1.111 adds separate desktop pet walking and running speeds and automation workflow selection.
+
+- Workbench 0.2.142 lets schedules run a saved canvas and reconcile that same run while retaining existing runs and artifacts.
+
+- Codex, DSH, message connectors, and Relay include the current session and connection recovery changes. Android updates recording and Rokid glasses connectivity, and the Xiaomi plugin covers Home Assistant OS installation and authorization.
 
 ## 0.15.174 - 2026-12-07
 

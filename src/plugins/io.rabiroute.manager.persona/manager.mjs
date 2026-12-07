@@ -1,16 +1,37 @@
 import { createImplementation, hostModules } from "./manager-runtime.mjs";
 import { definePlugin, ownPluginAcceptedWork } from "@rabiroute/plugin-sdk";
+import { access } from "node:fs/promises";
+
+async function hasLocalResource(relativePath) {
+    try {
+        await access(new URL(relativePath, import.meta.url));
+        return true;
+    } catch (error) {
+        if (error?.code === "ENOENT") return false;
+        throw error;
+    }
+}
+
 export const activate = definePlugin({
     async activate(context) {
         const shared = context.services.require("host.manager.persona@2");
         await shared.prepareModules(hostModules);
         const runtime = createImplementation(shared).createOwnedRuntime(shared);
-        const primitives = shared.module("roleKnowledge").planUpdatePrimitives;
-        const worker = await import("./worker/plan-update.mjs");
-        const preparation = worker.createPlanUpdatePreparation(primitives);
-        if (!primitives || !preparation || typeof preparation.prepare !== "function"
-            || typeof preparation.projectHistory !== "function" || typeof preparation.projectPlan !== "function") {
-            throw new Error("Persona plan-update executor dependencies are unavailable.");
+        const omitted = await shared.bundledPackageOmissions?.();
+        const [planResource, memoryResource] = await Promise.all([
+            hasLocalResource("./worker/plan-update.mjs"),
+            hasLocalResource("./features/memory.json")
+        ]);
+        const planEnabled = planResource && !omitted?.has("io.rabiroute.manager.plan-feedback-delivery");
+        const memoryEnabled = memoryResource && !omitted?.has("io.rabiroute.manager.memory-consolidation");
+        if (planEnabled) {
+            const primitives = shared.module("roleKnowledge").planUpdatePrimitives;
+            const worker = await import("./worker/plan-update.mjs");
+            const preparation = worker.createPlanUpdatePreparation(primitives);
+            if (!primitives || !preparation || typeof preparation.prepare !== "function"
+                || typeof preparation.projectHistory !== "function" || typeof preparation.projectPlan !== "function") {
+                throw new Error("Persona plan-update executor dependencies are unavailable.");
+            }
         }
         const planWork = ownPluginAcceptedWork(context, "Persona plan updates");
         const executorPin = Object.freeze({
@@ -22,6 +43,7 @@ export const activate = definePlugin({
         const executorEntryUrl = new URL("./worker/plan-update.mjs", import.meta.url).href;
         context.services.provide("manager.persona.plan-update@1", Object.freeze({
             acquirePlanUpdateExecutor() {
+                if (!planEnabled) throw Object.assign(new Error("Install the role Plan module to update plans."), { status: 503, code: "ROLE_PLAN_MODULE_UNAVAILABLE" });
                 const lease = planWork.acquire(executorPin);
                 return Object.freeze({
                     pin: executorPin,
@@ -214,8 +236,12 @@ export const activate = definePlugin({
                     "order": 20
                 }
             }
-        ])
+        ]) {
+            if (contribution.id === "open-plan-directory" && !planEnabled) continue;
+            if (contribution.id === "open-memory-directory" && !memoryEnabled) continue;
+            if (contribution.value.routeId === "route.knowledge" && !planEnabled && !memoryEnabled) continue;
             context.contributions.register(contribution);
+        }
         context.effects.add(async () => {
             const pendingEffects = [];
             const disposers = [];
@@ -264,7 +290,7 @@ export const activate = definePlugin({
             const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.personaResourceOperations, context.lifecycle.signal);
             return () => registration.dispose();
         }, "activate Manager persona resource operations");
-        ctx.effect(async () => {
+        if (planEnabled) ctx.effect(async () => {
             const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.personaPlanOperations, context.lifecycle.signal);
             return () => registration.dispose();
         }, "activate Manager persona plan operations");
@@ -284,14 +310,18 @@ export const activate = definePlugin({
             const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.personaAutomationTemplateOperations, context.lifecycle.signal);
             return () => registration.dispose();
         }, "activate Manager persona automation template operations");
-        ctx.effect(async () => {
+        if (planEnabled || memoryEnabled) ctx.effect(async () => {
             const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.personaKnowledgeOperations, context.lifecycle.signal);
             return () => registration.dispose();
         }, "activate Manager persona knowledge operations");
-        ctx.effect(async () => {
+        if (planEnabled || memoryEnabled) ctx.effect(async () => {
             const owner = new runtime.PersonaStorageOwner(runtime.personaStorageContext);
             let registration;
-            try { registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.createPersonaStorageOperations(owner), context.lifecycle.signal); }
+            try { registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.createPersonaStorageOperations(owner).filter(operation => {
+                const id = operation.contract.operationId.slice("manager.personas.storage.".length);
+                if (id.startsWith("counts.")) return true;
+                return id.startsWith("memory.") || id.startsWith("consolidation.") ? memoryEnabled : planEnabled;
+            }), context.lifecycle.signal); }
             catch (error) {
                 try { await owner.stop(); }
                 catch (cleanupError) { throw new AggregateError([error, cleanupError], "Manager persona storage preparation failed."); }

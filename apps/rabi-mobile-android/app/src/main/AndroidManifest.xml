@@ -110,6 +110,10 @@
             android:exported="false" />
 
         <activity
+            android:name=".modules.rokid.RokidGlassesActivity"
+            android:exported="false" />
+
+        <activity
             android:name=".modules.rokid.RokidProbeActivity"
             android:exported="true"
             android:launchMode="singleTop" />

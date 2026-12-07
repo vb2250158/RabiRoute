@@ -27,6 +27,7 @@ import {
   nestedTextFromData,
   patchRelayStatus,
   stringPayloadField,
+  type RabiLinkChatDeliveryStatus,
   type WebhookAdapterProfile,
   type WebhookPayload
 } from "@rabiroute/host-api/adapters/webhookAdapter";
@@ -79,8 +80,10 @@ const acceptedTasksKey = Symbol.for("rabi.rabilink.accepted-relay-tasks.v1");
 const relayGlobals = globalThis as unknown as Record<symbol, Set<string>>;
 const acceptedRelayTasks = relayGlobals[acceptedTasksKey] ??= new Set<string>();
 const acceptedChatStatusKey = Symbol.for("rabi.rabilink.accepted-chat-status.v1");
-const chatStatusGlobals = globalThis as unknown as Record<symbol, Map<string, "host_received" | "delivered">>;
+const chatStatusGlobals = globalThis as unknown as Record<symbol, Map<string, RabiLinkChatDeliveryStatus>>;
 const acceptedChatStatus = chatStatusGlobals[acceptedChatStatusKey] ??= new Map();
+const pendingReceiptGlobals = globalThis as unknown as Record<symbol, Map<string, string>>;
+const pendingChatReceipts = pendingReceiptGlobals[Symbol.for("rabi.rabilink.pending-chat-receipts.v1")] ??= new Map();
 const MAX_ACCEPTED_RELAY_TASKS = 2048;
 const RELAY_WRITE_ATTEMPTS = 4;
 const RELAY_WRITE_TIMEOUT_MS = 5000;
@@ -242,6 +245,7 @@ function rememberAcceptedRelayTask(taskKey: string): void {
     if (typeof oldest !== "string") break;
     acceptedRelayTasks.delete(oldest);
     acceptedChatStatus.delete(oldest);
+    pendingChatReceipts.delete(oldest);
   }
 }
 
@@ -342,6 +346,30 @@ async function finishRelayTask(taskId: string, body: Record<string, unknown>): P
     headers: relayHeaders(true),
     body: JSON.stringify({ ...body, ...relayWorkerIdentityPayload() })
   });
+}
+
+async function chatReceiptWasReceived(receiptId: string, signal: AbortSignal): Promise<boolean> {
+  const manager = process.env.GATEWAY_MANAGER_URL;
+  if (!manager || !/^agent-[a-f0-9]{64}$/.test(receiptId)) return false;
+  try {
+    const recordPath = `/api/agent/deliveries/${receiptId}`;
+    const request = { signal: AbortSignal.any([signal, AbortSignal.timeout(5_000)]), redirect: "error" as const };
+    const response = await fetch(new URL(recordPath, manager), request);
+    if (!response.ok) return false;
+    let { data } = await response.json();
+    if (data?.deliveryId === receiptId && data.state === "awaiting_confirmation") {
+      const reconciled = await fetch(new URL(`${recordPath}/reconcile`, manager), {
+        ...request, method: "POST", headers: { "content-type": "application/json" }, body: "{}"
+      });
+      if (!reconciled.ok) return false;
+      ({ data } = await reconciled.json());
+    }
+    return data?.deliveryId === receiptId && data.state === "received" &&
+      data.receipt?.deliveryId === receiptId && data.receipt.accepted === true;
+  } catch {
+    signal.throwIfAborted();
+    return false;
+  }
 }
 
 async function reportRelayHostReceived(taskId: string, signal: AbortSignal): Promise<void> {
@@ -597,6 +625,15 @@ function resolveQuestionAnswer(deliveryId: string, task: RelayTask): { target: A
 }
 
 async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: string, task: RelayTask, signal: AbortSignal): Promise<void> {
+  const pendingReceipt = relayTaskField(task, "chatReceiptId");
+  if (pendingReceipt) {
+    const delivered = await chatReceiptWasReceived(pendingReceipt, signal);
+    const id = relayTaskField(task, "id");
+    await finishRelayTask(id, delivered
+      ? { status: "done", chatDeliveryStatus: "delivered" }
+      : { status: "done", chatReceiptId: pendingReceipt, chatDeliveryStatus: relayTaskField(task, "chatDeliveryStatus") });
+    return;
+  }
   throwIfAborted(signal);
   const taskId = relayTaskId(task);
   if (!taskId) {
@@ -651,7 +688,8 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
       ? `rabilink-control:${clientMessageId || taskId}`
       : `rabilink-user:${clientMessageId || taskId}`;
     let acceptedRecord: VoiceTranscriptEventRecord | undefined;
-    let chatDeliveryStatus: "host_received" | "delivered" | undefined;
+    let chatDeliveryStatus: RabiLinkChatDeliveryStatus | undefined;
+    let pendingReceiptId: string | undefined;
     let hostReceipt: Promise<unknown> | undefined;
     if (!reviewRequested) {
       const payload = rabiLinkRelayPayloadFromTask(task, taskId);
@@ -666,11 +704,12 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
           webhookPath,
           payload,
           Buffer.byteLength(JSON.stringify(payload)),
-          { forward: !recordOnly, recordFirst: false, trustedSenderIdentity: true, builtinRabiLinkChat: mobileChat, rabiLinkAnswerTarget: questionAnswer?.target,
+          { forward: !recordOnly, recordFirst: false, trustedSenderIdentity: true, builtinRabiLinkChat: mobileChat, rabiLinkAnswerTarget: questionAnswer?.target, signal,
             ...(mobileChat && !questionAnswer && task.type === "rabilink.message" &&
               relayTaskField(task, "sourceDeviceKind") === "phone" && clientMessageId && !clientMessageId.startsWith("rabi-call-v1.") && {
-              onRabiLinkChatStatus: (status: "host_received" | "delivered") => {
+              onRabiLinkChatStatus: (status: RabiLinkChatDeliveryStatus, receiptId?: string) => {
                 chatDeliveryStatus = status;
+                pendingReceiptId = receiptId;
                 if (status === "host_received") {
                   hostReceipt = reportRelayHostReceived(taskId, signal).catch(() => undefined);
                 }
@@ -684,6 +723,7 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
           return;
         }
         if (chatDeliveryStatus !== "host_received") throw error;
+        chatDeliveryStatus = "delivery_unconfirmed";
         // The phone already owns an ingress receipt. Settle that same task without redoing delivery.
         appendAdapterLog(profile.type, {
           level: "warning",
@@ -724,6 +764,7 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
       attachments
     }, { splitAfterMs: conversationSplitAfterMs() });
     if (chatDeliveryStatus) acceptedChatStatus.set(taskKey, chatDeliveryStatus);
+    if (pendingReceiptId) pendingChatReceipts.set(taskKey, pendingReceiptId);
     rememberAcceptedRelayTask(taskKey);
     await hostReceipt;
     if (rabiLinkRelayTaskNeedsReviewWake(disposition)) {
@@ -749,7 +790,8 @@ async function handleRelayTask(profile: WebhookAdapterProfile, webhookPath: stri
     ok: true,
     status: "done",
     accepted: true,
-    ...(acceptedChatStatus.has(taskKey) && { chatDeliveryStatus: acceptedChatStatus.get(taskKey) })
+    ...(acceptedChatStatus.has(taskKey) && { chatDeliveryStatus: acceptedChatStatus.get(taskKey) }),
+    ...(pendingChatReceipts.has(taskKey) && { chatReceiptId: pendingChatReceipts.get(taskKey) })
   });
 }
 
@@ -760,7 +802,8 @@ async function claimRelayTask(signal: AbortSignal, scope?: RelayClaimScope): Pro
     deviceGuid: config.rabiLinkRelayDeviceGuid,
     deviceName: hostname(),
     waitMs: "0",
-    taskFormat: 'opaque-v1'
+    taskFormat: 'opaque-v1',
+    chatReceiptRecovery: "1"
   });
   const claim = async () => taskFromClaimResponse(await fetchRelayJson(`/worker/tasks?${params}`, {
     method: "GET", headers: relayHeaders(), signal

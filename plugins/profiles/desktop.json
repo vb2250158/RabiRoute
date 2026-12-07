@@ -8,7 +8,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.141",
+      "version": "0.2.142",
       "enabled": true,
       "config": {},
       "grants": [],
@@ -22,7 +22,7 @@
     {
       "id": "manager:core",
       "package": "io.rabiroute.manager.core",
-      "version": "0.1.105",
+      "version": "0.1.106",
       "enabled": true,
       "config": {},
       "grants": []
@@ -30,7 +30,7 @@
     {
       "id": "manager:persona",
       "package": "io.rabiroute.manager.persona",
-      "version": "0.1.109",
+      "version": "0.1.111",
       "enabled": true,
       "config": {},
       "grants": []
@@ -86,7 +86,7 @@
     {
       "id": "manager:rabilink-relay",
       "package": "io.rabiroute.manager.rabilink-relay",
-      "version": "0.1.10",
+      "version": "0.1.12",
       "enabled": true,
       "config": {},
       "grants": []
@@ -221,7 +221,7 @@
     {
       "id": "manager:xiaomi-home",
       "package": "io.rabiroute.manager.xiaomi-home",
-      "version": "0.1.17",
+      "version": "0.1.18",
       "enabled": true,
       "config": {
         "baseUrl": "http://127.0.0.1:8123",
@@ -241,7 +241,7 @@
     {
       "id": "endpoint:napcat",
       "package": "io.rabiroute.endpoint.napcat",
-      "version": "0.1.33",
+      "version": "0.1.35",
       "enabled": true,
       "config": {},
       "grants": []
@@ -249,7 +249,7 @@
     {
       "id": "endpoint:heartbeat",
       "package": "io.rabiroute.endpoint.heartbeat",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "enabled": true,
       "config": {},
       "grants": []
@@ -305,7 +305,7 @@
     {
       "id": "endpoint:rabilink",
       "package": "io.rabiroute.endpoint.rabilink",
-      "version": "0.1.13",
+      "version": "0.1.15",
       "enabled": true,
       "config": {},
       "grants": []
@@ -313,7 +313,7 @@
     {
       "id": "agent:codex",
       "package": "io.rabiroute.agent.codex",
-      "version": "0.1.45",
+      "version": "0.1.50",
       "enabled": true,
       "config": {},
       "grants": []
@@ -345,7 +345,7 @@
     {
       "id": "agent:dsh",
       "package": "io.rabiroute.agent.dsh",
-      "version": "0.1.25",
+      "version": "0.1.26",
       "enabled": true,
       "config": {},
       "grants": []

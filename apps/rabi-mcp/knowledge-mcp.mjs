@@ -4,6 +4,7 @@ import { createKnowledgeTools } from './lib/knowledge-tools.mjs';
 import { createOperationTools, readOperationSessionSettings } from './lib/operation-tools.mjs';
 import { startKnowledgeMcpStdio } from './lib/knowledge-mcp-server.mjs';
 import { startKnowledgeHttpServer } from './lib/knowledge-http-server.mjs';
+import { readComputerHandoff } from './lib/computer-handoff.mjs';
 
 // Configuration belongs to the launching MCP host, never to tool arguments.
 async function main() {
@@ -27,7 +28,9 @@ async function main() {
   const closeTools = async () => { try { await tools.close(); } finally { await client.close(); } };
   const transport = process.env.RABI_MCP_TRANSPORT || 'stdio';
   if (transport === 'stdio') {
-    const server = await startKnowledgeMcpStdio({ tools });
+    const server = await startKnowledgeMcpStdio({ tools, readHandoff: (args, signal) => readComputerHandoff(args, signal, {
+      client, endpointSession, webGuiOrigin: process.env.RABI_MCP_WEBGUI_ORIGIN
+    }) });
     const close = () => { closeTools().finally(() => server.close()).catch(() => { process.exitCode = 1; }); };
     process.once('SIGINT', close); process.once('SIGTERM', close); process.stdin.once('end', close);
   } else if (transport === 'http') {

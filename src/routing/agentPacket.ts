@@ -1185,7 +1185,7 @@ function mobileChatReplyControl(deliveryId: string, source: RabiMessageSource, r
     "### 手机回传",
     "用 `rabiroute_agent_send` 回复本条消息并读取回执。结果待确认时，按同一个 `deliveryId` 查询。",
     `- \`deliveryId\`：\`reply-${deliveryId}\``,
-    `- \`routeId\`：${request.routeId === source.routeId ? "取消息路线 ID" : `\`${request.routeId}\``}。\`channel\`：${request.channel === source.messageAdapter ? "取消息端" : "`rabilink`"}。`,
+    `- \`routeId\`：${request.routeId === source.routeId ? "取消息路线 ID" : `\`${request.routeId}\``}。\`channel\`：\`rabilink\`。`,
     `- \`params.sourceMessageId\`：${sourceMessageId === source.messageId ? "取消息 ID" : `\`${sourceMessageId}\``}。\`params.targetDeviceIds\`：只填${deviceId === source.senderId ? "发送者 ID" : ` \`${deviceId}\``}。`,
     "- `sender.agentType` 填 `primary_persona`，`sender.sessionId` 填当前 DS Bot 会话 ID。",
     '- `params.proactive` 填 `false`，`params.presentation` 填 `["text"]`。`payload.type` 填 `text`，`payload.text` 填回复正文。',

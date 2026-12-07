@@ -8,15 +8,23 @@ This describes the current source implementation. Installed adoption and tool lo
 
 ## Default tools
 
-The default catalog contains six tools: `rabi_categories`, `rabi_list`, `rabi_search`, `rabi_describe`, `rabi_call` and `rabi_session`. Start with category or keyword summaries, inspect a single input contract, then invoke the original operation. Read large result schemas through result/full views as needed.
+Both transports expose six general tools: `rabi_categories`, `rabi_list`, `rabi_search`, `rabi_describe`, `rabi_call` and `rabi_session`. Start with category or keyword summaries, inspect a single input contract, then invoke the original operation. Read large result schemas through result/full views as needed.
 
 `rabi_call.operation` is the stable business operation ID. Its `input` is the same JSON consumed by CLI. `requestId/idempotencyKey` identifies this request and `expectedRevision` carries the original strong ETag. HTTP, binary and file results retain status and receipts. Streaming calls return an original `sessionId` for subsequent reads, sends or closure through `rabi_session`.
 
-The ten existing knowledge tool names remain callable for compatibility. The visible catalog presents the shared six actions. New plugin operations become discoverable through the current catalog without adding a separate MCP tool per operation.
+The ten existing knowledge tool names remain callable for compatibility. New plugin operations become discoverable through the current catalog.
+
+## Computer handoff in chat
+
+When a user needs to inspect a screen or perform a manual step, identify the exact instance and owner in the computer directory, then call the stdio tool `rabi_computer_handoff`. MCP Apps hosts can show the computer name, operating system, connection status and a Remote control button. The tool also returns a Markdown link. WebGUI locates the computer so the user can start remote control there.
+
+Other agents can call `manager.lan-agent.computer-handoff.read` and resolve `data.webPath` against the Rabi WebGUI origin available to the user. The status reflects the time of the read. WebGUI applies its existing sign-in and device permissions.
 
 ## Configuration
 
 Configure these values in the MCP host's launch environment.
+
+Set `RABI_MCP_WEBGUI_ORIGIN` to a browser-accessible HTTP(S) origin when the browser uses a different WebGUI entry. By default the tool uses the active Manager origin discovered from the local Host.
 
 - `RABIROUTE_HOST_EXE` is optional. Discovery uses the standard installation and current running Host when omitted.
 - `RABI_MCP_ALLOWED_ROLES` is an optional JSON string array. Omission permits every role. An explicit list applies only to that configured scope.

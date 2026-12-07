@@ -6,6 +6,7 @@ import { VideoModels } from "./models.mjs";
 import { VideoAssets } from "./assets.mjs";
 import { VideoProjects } from "./projects.mjs";
 import { WorkbenchRuns } from "./workbenchRuns.mjs";
+import { createWorkbenchAutomation } from "./workbenchAutomation.mjs";
 import { RemoteVideoCompute } from "./remoteCompute.mjs";
 import { createVideoApiEvents, createVideoOperationsOwner } from "./apiOwner.mjs";
 
@@ -14,6 +15,8 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
   const events = createVideoApiEvents(catalog), registrations = [];
   let service, models, assets, computeAssets, runs, prepared = false, published = false, ready = false;
   let retiring = false, closeFlight, startup;
+  const assertReady = () => { if (!ready || retiring) throw new VideoError("视频服务正在准备或停止。", 503); };
+  const automation = createWorkbenchAutomation({ owner: () => runs, assertReady });
   const preparations = new Set();
   const assertPreparing = () => {
     signal.throwIfAborted();
@@ -53,6 +56,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
     if (failure) throw failure.reason;
   })();
   return Object.freeze({
+    automation,
     async prepare() {
       let stage = "native service snapshot";
       try {
@@ -70,7 +74,6 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
         stage = "model snapshot";
         models = new VideoModels(runtime, catalog, () => publish("video.models", {})); await prepare(() => models.initialize());
         stage = "executable contracts";
-        const assertReady = () => { if (!ready || retiring) throw new VideoError("视频服务正在准备或停止。", 503); };
         const nativeContext = { contracts: createVideoContracts(catalog), runtime, catalog, service, models, assets, computeAssets, projects, runs, events, readJsonBody: http.readJsonBody, assertReady };
         const definitions = host.createOperations({ ...nativeContext, owner: createVideoOperationsOwner(nativeContext) });
         await prepare(async () => { registrations.push(await api.registerOperationsAsync(definitions.operations, signal)); });

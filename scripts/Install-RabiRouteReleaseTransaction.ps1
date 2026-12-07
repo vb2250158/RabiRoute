@@ -238,20 +238,21 @@ function Read-Candidate([string]$Candidate, [string]$Expected) {
         $definitionPath = Join-Path $PSScriptRoot "windows-release-components.json"
         $definition = Get-Content -LiteralPath $definitionPath -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($definition.schemaVersion -ne 1 -or $componentState.schemaVersion -ne 1 -or [string]$componentState.releaseId -cne $Expected) { throw "Component definition or release identity is invalid." }
-        $trusted = @{}; $observed = @{}; $trustedPrefixes = [Collections.Generic.List[string]]::new()
+        $trusted = @{}; $observed = @{}; $trustedPrefixes = [Collections.Generic.List[object]]::new()
         foreach ($component in @($definition.components)) {
             $id = [string]$component.id
             if ($id -cnotmatch '^[a-z][a-z0-9-]*$' -or $trusted.ContainsKey($id) -or $component.required -isnot [bool] -or $component.manifestPrefixes -isnot [array]) { throw "Trusted component definition is invalid." }
             foreach ($prefix in @($component.manifestPrefixes)) {
-                if ($prefix -isnot [string] -or $prefix -cnotmatch '^[A-Za-z0-9@._-]+(/[A-Za-z0-9@._-]+)*/?$' -or $prefix.Split('/') -contains '.' -or $prefix.Split('/') -contains '..') { throw "Trusted component prefix is invalid." }
+                if ($prefix -isnot [string] -or $prefix -cnotmatch '^[A-Za-z0-9@._*-]+(/[A-Za-z0-9@._*-]+)*/?$' -or $prefix.Split('/') -contains '.' -or $prefix.Split('/') -contains '..' -or
+                    ($prefix.Contains('*') -and $prefix -cnotmatch '^dist/plugins/packages/[A-Za-z0-9._-]+/\*/[A-Za-z0-9@._/-]+$')) { throw "Trusted component prefix is invalid." }
                 foreach ($other in $trustedPrefixes) {
-                    if ([string]::Equals($prefix, $other, [StringComparison]::OrdinalIgnoreCase) -or
-                        ($other.EndsWith('/') -and $prefix.StartsWith($other, [StringComparison]::OrdinalIgnoreCase)) -or
-                        ($prefix.EndsWith('/') -and $other.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) {
+                    if ([string]::Equals($prefix, $other.prefix, [StringComparison]::OrdinalIgnoreCase) -or
+                        ($other.prefix.EndsWith('/') -and $prefix.StartsWith($other.prefix, [StringComparison]::OrdinalIgnoreCase) -and ($component.required -or (-not $other.required -and $component.parent -cne $other.id))) -or
+                        ($prefix.EndsWith('/') -and $other.prefix.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and ($other.required -or (-not $component.required -and $other.parent -cne $id)))) {
                         throw "Trusted component paths overlap."
                     }
                 }
-                $trustedPrefixes.Add($prefix)
+                $trustedPrefixes.Add(@{ prefix = $prefix; required = $component.required; id = $id; parent = $component.parent })
             }
             $trusted[$id] = $component
         }
@@ -277,14 +278,25 @@ function Read-Candidate([string]$Candidate, [string]$Expected) {
         if ($selected.Count -eq 0) { throw "Component selection contains no installed component." }
         foreach ($id in $trusted.Keys) {
             $component = $trusted[$id]
-            if ($selected.ContainsKey($id)) { continue }
+            if ($selected.ContainsKey($id)) {
+                $dependencies = @($component.requires | Where-Object { $_ })
+                if ($component.parent -and $trusted.ContainsKey([string]$component.parent)) { $dependencies += [string]$component.parent }
+                foreach ($dependency in $dependencies) {
+                    if (-not $selected.ContainsKey([string]$dependency)) { throw "Component $id requires $dependency." }
+                }
+                continue
+            }
             if ([bool]$component.required) { throw "Component $id is required and cannot be skipped." }
             foreach ($prefix in @($component.manifestPrefixes)) { $omittedPrefixes += [string]$prefix }
         }
     }
     function Test-ComponentOmitted([string]$Relative) {
         foreach ($prefix in $omittedPrefixes) {
-            if ([string]::Equals($Relative, $prefix, [StringComparison]::OrdinalIgnoreCase) -or
+            if ($prefix.Contains('*')) {
+                $pattern = '^' + [regex]::Escape($prefix).Replace('\*', '[^/]+')
+                if (-not $prefix.EndsWith('/')) { $pattern += '$' }
+                if ($Relative -match $pattern) { return $true }
+            } elseif ([string]::Equals($Relative, $prefix, [StringComparison]::OrdinalIgnoreCase) -or
                 ($prefix.EndsWith('/') -and $Relative.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) { return $true }
         }
         return $false

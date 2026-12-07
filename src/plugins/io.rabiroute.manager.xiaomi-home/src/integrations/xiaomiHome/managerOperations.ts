@@ -3,6 +3,7 @@ import { XiaomiHomeArtifactEvidenceError } from "./artifactStore.js";
 import { XiaomiHomeManagerApiError } from "./managerApi.js";
 import { createXiaomiHomeOperationsOwner, presentedXiaomiHomeError, type XiaomiHomeManagerRoutesContext } from "./managerRoutes.js";
 import type { XiaomiHomeRequestAuthority } from "./requestAuthority.js";
+import { hasAuthenticatedConnectionRequest } from "@rabiroute/host-api/manager/connectionRequestAccess";
 import type { ApiMethod, ApiOperationContract, ApiOperationDefinition, ApiOperationInput, ApiOperationResult, ApiHttpProxyDefinition, ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 
 const empty = { type: "object", additionalProperties: false };
@@ -13,6 +14,24 @@ const success = { type: "object", required: ["code"], additionalProperties: fals
 const failure = { type: "object", required: ["code", "error"], properties: { code: { const: -1 }, error: { type: "object", required: ["code", "message"], properties: { code: { type: "string" }, message: { type: "string" }, outcome: { type: "string" } }, additionalProperties: true } }, additionalProperties: true };
 type Options = { configuration?: boolean; lifecycle?: boolean; key?: boolean; query?: readonly string[]; family?: "cloud" | "remote"; status?: number; effect?: string };
 type Invocation = (input: ApiOperationInput, authority: XiaomiHomeRequestAuthority, key: string) => unknown | Promise<unknown>;
+
+export function isLocalHaosAuthorizationRequest(request: ApiOperationInput["request"]): boolean {
+  if (hasAuthenticatedConnectionRequest(request)) return false;
+  const { origin, host } = request.headers;
+  const peer = request.socket.remoteAddress?.replace(/^::ffff:/i, "");
+  if (peer !== "127.0.0.1" && peer !== "::1") return false;
+  const localHost = typeof host === "string" ? /^(?:localhost|127\.0\.0\.1|\[::1\])(?::([1-9]\d{0,4}))?$/i.exec(host) : null;
+  if (!localHost || Number(localHost[1] || 80) !== request.socket.localPort
+    || origin !== `http://${host?.toLowerCase()}` || request.headers["sec-fetch-site"] !== "same-origin") return false;
+  if (["x-rabilink-internal-hop", "x-rabilink-tunnel-local", "x-rabiroute-relay-proxy", "x-rabiroute-peer-proxy", "x-forwarded-for", "forwarded"]
+    .some(header => request.headers[header] !== undefined)) return false;
+  return true;
+}
+
+function interactiveHaosAuthorization(input: ApiOperationInput): boolean {
+  return (input.body as { interactiveAuthorization?: unknown } | null)?.interactiveAuthorization === true
+    && isLocalHaosAuthorizationRequest(input.request);
+}
 const root = "/api/agent/xiaomi-home";
 
 
@@ -126,8 +145,10 @@ export function createXiaomiHomeManagerOperations(context: XiaomiHomeManagerRout
   add("health.read", "GET", "/health", (_, authority) => runtime.health(authority), { configuration: true });
   add("deployment.read", "GET", "/deployment", (_, authority) => runtime.deployment.inspect(authority));
   add("deployment.save", "PUT", "/deployment", (input, authority) => runtime.deployment.save((input.body as any).config, (input.body as any).revision, authority), { lifecycle: true });
-  add("deployment.start", "POST", "/deployment/start", (input, authority) => runtime.deployment.ensureReady((input.body as any).revision, authority), { lifecycle: true });
-  add("deployment.install", "POST", "/deployment/install", (input, authority) => runtime.deployment.install((input.body as any).revision, authority), { lifecycle: true });
+  add("deployment.start", "POST", "/deployment/start", (input, authority) => runtime.deployment.ensureReady(
+    (input.body as any).revision, authority, interactiveHaosAuthorization(input)), { lifecycle: true });
+  add("deployment.install", "POST", "/deployment/install", (input, authority) => runtime.deployment.install(
+    (input.body as any).revision, authority, interactiveHaosAuthorization(input)), { lifecycle: true });
   add("auth.read", "GET", "/auth", (_, authority) => runtime.authorization(authority), { configuration: true });
   add("auth.connect", "POST", "/auth", (input, authority, key) => owner.authorize(input.body as any, key, authority), { configuration: true, lifecycle: true, key: true });
   add("auth.refresh", "POST", "/auth/refresh", (input, authority, key) => owner.refresh(input.body as any, key, authority), { configuration: true, lifecycle: true, key: true });

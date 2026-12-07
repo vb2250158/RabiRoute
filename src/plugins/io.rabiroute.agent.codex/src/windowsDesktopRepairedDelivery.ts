@@ -103,6 +103,14 @@ export async function deliverOnRepairedAppServer(rpc: Rpc, params: RepairedDeliv
         const activity = await dependencies.readActivity(params.rolloutPath || thread.path || "", { threadId, includeTurnId: true });
         turnId = activity.state === "active" ? activity.turnId : activeTurns?.get(threadId);
       }
+      if (!turnId) {
+        // After relaunch, a restored task can already have a live turn before
+        // this connection sees its first lifecycle event or rollout entry.
+        const latest = await rpc("thread/turns/list", { threadId, limit: 1, sortDirection: "desc" })
+          .catch(() => undefined) as { data?: Array<{ id?: string; status?: string }> } | undefined;
+        const newest = latest?.data?.[0];
+        if (newest?.status === "inProgress" && typeof newest.id === "string") turnId = newest.id;
+      }
       if (!turnId) throw new Error("Could not verify the active Codex Desktop turn.");
       await params.assertAuthorized?.();
       attempted = true;
@@ -231,6 +239,18 @@ export function createRepairedCodexDesktop({
 
   return {
     async ready() { return Boolean(await getLive().catch(() => undefined)); },
+    async readThreadActivity(threadId: string): Promise<"active" | "idle" | undefined> {
+      return run("read-activity", async rpc => {
+        const response = await rpc("thread/read", { threadId, includeTurns: false }) as {
+          thread?: { id?: string; status?: { type?: string } }
+        } | undefined;
+        if (response?.thread?.id !== threadId) return undefined;
+        const status = response.thread.status?.type;
+        if (status === "active") return "active";
+        if (status === "idle" || status === "notLoaded") return "idle";
+        return undefined;
+      }).catch(() => undefined);
+    },
     deliver(params: RepairedDelivery) {
       return run("deliver", (rpc, turns) => deliverOnRepairedAppServer(rpc, params, undefined, turns));
     },

@@ -4,8 +4,6 @@ export const englishCatalog: Record<string, string> = {
   "接入节点": "Connect a node",
   "复制接入指令": "Copy setup command",
   "复制后，粘贴到目标电脑上的私密 Agent 聊天。接入程序会检查已有安装并确认上线。": "Paste into a private Agent chat on the target computer. Setup checks the existing installation and confirms the node is online.",
-  "请在主机设置中开启局域网访问，然后重启 RabiRoute。": "Enable LAN access in the host settings, then restart RabiRoute.",
-  "接入信息暂不可用，请刷新节点管理。": "Setup details are unavailable. Refresh Node management.",
   "请填写目标电脑可访问的 RabiRoute 地址。": "Enter a RabiRoute address that the target computer can reach.",
   "接入信息不完整，请刷新后重试。": "Setup details are incomplete. Refresh and try again.",
   "发布包与市场索引不匹配": "Release does not match the index",

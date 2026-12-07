@@ -16,7 +16,8 @@ import { verifyLocalDeliveryImages } from "./localDeliveryImages.js";
 import { createAgentEndpointDelivery, type AgentEndpointDeliveryContext } from "../manager/agentEndpointDelivery.js";
 import { EndpointDeliveryNotSentError } from "./deliveryFailure.js";
 import { executeEndpointOnOwner } from "./ownerExecution.js";
-import type { AgentManagerOperationInvoker } from "../agentAdapters/managerInvocation.js";
+import { invokeScopedAgentManagerOperation, withAgentManagerInvocation, type AgentManagerOperationInvoker } from "../agentAdapters/managerInvocation.js";
+import { readRabiLinkMessageSource, registerRabiLinkMessageSource } from "../automation/originalChat.js";
 
 test("owner directory failure stays prepared and retries the same frozen request only after recovery", async t => {
   const f = fixture(), root = fs.mkdtempSync(path.join(os.tmpdir(), "endpoint-owner-cwd-"));
@@ -1272,6 +1273,79 @@ test("only positive no-frame proof restores a dispatch reservation to prepared f
     assert.equal(f.dispatched(), provenUnsent ? 1 : 0);
     assert.equal(store.getEndpointDelivery(original.deliveryId)?.state, provenUnsent ? "committed" : "dispatching");
   }
+});
+
+test("mobile recovery drains all prepared phone deliveries and leaves other reservations alone", async t => {
+  const f = fixture();
+  const source = { threadId: "", agentType: "agent", connection: {
+    kind: "connection" as const, managerInstanceId: "manager", transport: "local" as const, id: "gateway"
+  } };
+  const target = { ...party("b"), endpoint: { ...endpoint("b"), kind: "local" as const,
+    instanceId: undefined, nodeId: undefined, agentId: "local:dsh" } };
+  const backgroundInvoker: AgentManagerOperationInvoker = async <T>(_type: string, _operation: string, _payload: unknown, invocation?: import("@rabiroute/plugin-sdk").AgentAdapterInvocation) => {
+    invocation?.signal?.throwIfAborted();
+    return undefined as T;
+  };
+  const options: EndpointDeliveryOptions = { ...f.options, resolveSource: () => source, resolveTarget: () => target,
+    dispatch: (delivery, guard) => withAgentManagerInvocation({ invokeAgentOperation: backgroundInvoker }, async () => {
+      await invokeScopedAgentManagerOperation("dsh", "execute", {});
+      return f.options.dispatch(delivery, guard);
+    }) };
+  const offline = { ...options, dispatch: async () => { throw new EndpointDeliveryNotSentError("Desktop not ready"); } };
+  const requests = ["a", "b", "c"].map(hex => ({ ...f.request, responsePolicy: "none" as const,
+    deliveryId: "automation-" + hex.repeat(64), messageSource: { type: "message_adapter" as const,
+      messageAdapter: hex === "c" ? "napcat" : "rabilink", conversationType: "private", conversationId: "fixture",
+      messageId: "rabilink-relay-chat-" + hex.repeat(64), senderName: "fixture" } }));
+  const recovery = new EndpointDeliveryRecovery(options, { mobileChatOnly: true, minimumDelayMs: 10 });
+  t.after(() => recovery.stop());
+  await recovery.start();
+  for (const request of requests) {
+    const requestLifetime = new AbortController();
+    try {
+      const response = await withAgentManagerInvocation({ requestSignal: requestLifetime.signal }, () => executeEndpointAgentDelivery(request, offline));
+      assert.equal(response.statusCode, 503);
+    } finally {
+      requestLifetime.abort(new Error("Original HTTP request ended"));
+    }
+  }
+  for (let check = 0; check < 30 && f.dispatched() < 2; check++) await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(f.dispatched(), 2);
+  for (const entry of f.store.listEndpointDeliveryMetadata()) {
+    assert.equal(entry.state, entry.recoverMobileChat ? "committed" : "prepared");
+  }
+});
+
+test("a phone delivery renders the accepted Gateway source and a retry keeps the original receipt", async t => {
+  const f = fixture();
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabi-verified-mobile-source-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const target = { ...party("b"), endpoint: { ...endpoint("b"), kind: "local" as const,
+    instanceId: undefined, nodeId: undefined, agentId: "local:dsh" } };
+  const origin = { type: "message_adapter" as const, messageAdapter: "rabilink", conversationType: "private",
+    conversationName: "Mobile fixture", conversationId: "phone-session-123", senderName: "Fixture phone",
+    senderId: "phone-123", messageId: "rabilink-relay-chat-" + "a".repeat(64) };
+  const options: EndpointDeliveryOptions = { ...f.options, resolveTarget: () => target,
+    resolveSource: () => ({ threadId: "", agentType: "agent", connection: {
+      kind: "connection", managerInstanceId: "manager", transport: "local", id: "gateway"
+    } }),
+    readMobileSource: (key, destination, prompt, messageId) => readRabiLinkMessageSource(root, key,
+      { agentType: destination.provider, sessionId: destination.sessionId }, prompt, messageId) };
+  const request = { ...f.request, responsePolicy: "none" as const, prompt: "Original phone body",
+    deliveryId: "automation-" + "a".repeat(64), messageSource: { ...origin, senderName: "Unverified claim" } };
+  registerRabiLinkMessageSource(root, request.deliveryId, origin,
+    { agentType: target.endpoint.provider, sessionId: target.endpoint.sessionId }, request.prompt);
+  const accepted = await executeEndpointAgentDelivery(request, options);
+  assert.equal(accepted.statusCode, 200);
+  const original = f.store.listEndpointDeliveryMetadata()[0]!;
+  const promise = (await f.store.readEndpointDelivery(original.deliveryId))!.prompt;
+  assert.match(promise, /消息端：RabiLink/);
+  assert.match(promise, /会话：Mobile fixture \| phone-session-123/);
+  assert.match(promise, /发送者名称：Fixture phone/);
+  assert.doesNotMatch(promise, /未知|Unverified claim/);
+  assert.equal((await executeEndpointAgentDelivery(request, options)).statusCode, 200);
+  assert.equal(f.dispatched(), 1);
+  assert.equal(readRabiLinkMessageSource(root, request.deliveryId,
+    { agentType: target.endpoint.provider, sessionId: target.endpoint.sessionId }, "Different payload", origin.messageId), undefined);
 });
 
 test("receipt-only reconciliation cannot requeue an unknown attempt after an owner no-frame report", async t => {

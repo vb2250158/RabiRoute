@@ -86,7 +86,8 @@ function Test-SlimApkModelAssets {
     param(
         [string]$Apk,
         [string]$Root,
-        [bool]$ExpectMobileWake
+        [bool]$ExpectMobileWake,
+        [switch]$CheckAlignedSize
     )
 
     $wakeEntries = @{}
@@ -108,11 +109,18 @@ function Test-SlimApkModelAssets {
     $seen = @{}
     $compressedBytes = 0L
     $expandedBytes = 0L
+    $glassBytes = 0L
     $archive = [IO.Compression.ZipFile]::OpenRead($Apk)
     try {
         foreach ($entry in $archive.Entries) {
             $name = $entry.FullName
-            if ($name -cin $wakeEntryNames) {
+            if ($name -ceq 'assets/rabi-glass-debug.apk') {
+                if ($glassBytes -ne 0 -or $entry.CompressedLength -le 0 -or
+                    $entry.CompressedLength -gt 8MB -or $entry.Length -gt 20MB) {
+                    throw 'The bundled Rabi Glass APK is duplicated or exceeds its 8 MiB compressed or 20 MiB expanded limit.'
+                }
+                $glassBytes = $entry.CompressedLength
+            } elseif ($name -cin $wakeEntryNames) {
                 if ($seen.ContainsKey($name)) {
                     throw "The APK contains a duplicate keyword wake entry: $name"
                 }
@@ -144,15 +152,21 @@ function Test-SlimApkModelAssets {
             throw "APK keyword wake entry missing: $name. Build with both keyword wake inputs or use -WithoutMobileWake for a no-wake export."
         }
     }
-    $baseBytes = (Get-Item -LiteralPath $Apk).Length - $compressedBytes
-    if ($baseBytes -gt 70MB) {
-        throw "The slim package exceeds 70 MiB excluding the verified keyword wake payload ($baseBytes bytes)."
+    if ($glassBytes -eq 0) {
+        throw 'The slim package is missing the bundled Rabi Glass APK.'
+    }
+    if ($CheckAlignedSize) {
+        $baseBytes = (Get-Item -LiteralPath $Apk).Length - $compressedBytes - $glassBytes
+        if ($baseBytes -gt 70MB) {
+            throw "The slim package exceeds 70 MiB excluding the separately limited keyword wake and Rabi Glass payloads ($baseBytes bytes)."
+        }
     }
     [pscustomobject]@{
         enabled = $ExpectMobileWake
         entries = $seen.Count
         compressedBytes = $compressedBytes
         expandedBytes = $expandedBytes
+        bundledGlassCompressedBytes = $glassBytes
     }
 }
 
@@ -310,7 +324,7 @@ try {
         throw "The exported APK does not contain both v2 and v3 signatures."
     }
     Invoke-Checked $zipalign "-c" "-p" "4" $OutputPath
-    $mobileWake = Test-SlimApkModelAssets -Apk $OutputPath -Root $ProjectDir -ExpectMobileWake (-not $WithoutMobileWake)
+    $assets = Test-SlimApkModelAssets -Apk $OutputPath -Root $ProjectDir -ExpectMobileWake (-not $WithoutMobileWake) -CheckAlignedSize
 } finally {
     $env:JAVA_HOME = $previousJavaHome
     if (Test-Path -LiteralPath $alignedApk -PathType Leaf) {
@@ -327,7 +341,13 @@ $sha256 = (Get-FileHash -LiteralPath $OutputPath -Algorithm SHA256).Hash
     versionCode = [int]$versionCode
     abi = "arm64-v8a"
     modelAssets = if ($WithoutMobileWake) { 'absent' } else { 'keyword-wake-only' }
-    mobileWake = $mobileWake
+    mobileWake = @{
+        enabled = $assets.enabled
+        entries = $assets.entries
+        compressedBytes = $assets.compressedBytes
+        expandedBytes = $assets.expandedBytes
+    }
+    bundledGlassCompressedBytes = $assets.bundledGlassCompressedBytes
     optionalSdkIsolation = @{
         residentService = "passed"
         diagnosticsEntry = "passed"

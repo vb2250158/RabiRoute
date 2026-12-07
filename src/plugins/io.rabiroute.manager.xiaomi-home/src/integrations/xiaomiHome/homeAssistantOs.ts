@@ -5,6 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { isIP } from "node:net";
 import { xiaomiHomeInstallScriptPath } from "./pluginResources.js";
+import { XiaomiHomeManagerApiError } from "./managerApi.js";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import type { HomeAssistantInstallProgress, HomeAssistantOsDiagnostics } from "@rabiroute/host-api/shared/homeAssistantDeploymentContract";
@@ -26,7 +27,8 @@ export interface HomeAssistantOsDriver {
   readonly diagnostics?: HomeAssistantOsDiagnostics;
   inspect(authority?: XiaomiHomeRequestAuthority): Promise<HomeAssistantOsStatus>;
   subscribe?(changed: () => void): () => void;
-  run(operation: "Install" | "Start" | "Recover", autoStart: boolean, authority?: XiaomiHomeRequestAuthority, signal?: AbortSignal): Promise<HomeAssistantOsStatus>;
+  run(operation: "Install" | "Start" | "Recover", autoStart: boolean, authority?: XiaomiHomeRequestAuthority,
+    signal?: AbortSignal, interactiveAuthorization?: boolean): Promise<HomeAssistantOsStatus>;
   /** Observe an owned running VM without starting, stopping, or modifying it. */
   observe?(signal?: AbortSignal): Promise<NonNullable<HomeAssistantOsStatus["endpoint"]> | undefined>;
 }
@@ -160,16 +162,32 @@ export class WindowsHomeAssistantOs implements HomeAssistantOsDriver {
     return { ...status, installed: fs.existsSync(path.join(this.root, "image.json")) && fs.existsSync(path.join(this.root, "home-assistant.vhdx")) };
   }
 
-  async run(operation: "Install" | "Start" | "Recover", autoStart: boolean, authority?: XiaomiHomeRequestAuthority, signal?: AbortSignal): Promise<HomeAssistantOsStatus> {
+  async run(operation: "Install" | "Start" | "Recover", autoStart: boolean, authority?: XiaomiHomeRequestAuthority,
+    signal?: AbortSignal, interactiveAuthorization = false): Promise<HomeAssistantOsStatus> {
     authority?.assert();
     if (process.platform !== "win32") return this.inspect(authority);
-    if (this.root.startsWith("\\\\") || !fs.existsSync(this.script)) throw new Error("Home Assistant OS 安装器必须从本机安装包运行。");
+    if (this.root.startsWith("\\\\") || !this.script || !fs.existsSync(this.script)) throw new Error("Home Assistant OS 安装器需要支持此功能的本机 Windows 宿主。");
     const powershell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const identity = { operationId: randomUUID(), action: operation, startedAt: new Date().toISOString() };
     authority?.dispatch();
-    const status = await completeManagedHaOperation(() => execute(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", this.script,
-      "-Operation", operation, "-Root", this.root, "-AutoStart", autoStart ? "yes" : "no", "-OperationId", identity.operationId, "-OperationStartedAt", identity.startedAt],
-    { windowsHide: true, timeout: getTimeoutMs("backend.integrations.xiaomiHome.homeAssistantOs.run.execute.timeout", 30 * 60 * 1000), maxBuffer: 1024 * 1024, signal }), identity, signal);
+    const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", this.script,
+      "-Operation", operation, "-Root", this.root, "-AutoStart", autoStart ? "yes" : "no",
+      "-OperationId", identity.operationId, "-OperationStartedAt", identity.startedAt];
+    if (interactiveAuthorization && operation !== "Recover") args.push("-AllowInteractiveAuthorization");
+    const status = await completeManagedHaOperation(async () => {
+      try {
+        return await execute(powershell, args, { windowsHide: true,
+          timeout: getTimeoutMs("backend.integrations.xiaomiHome.homeAssistantOs.run.execute.timeout", 30 * 60 * 1000),
+          maxBuffer: 1024 * 1024, signal });
+      } catch (cause) {
+        const processError = cause as { stdout?: string; stderr?: string };
+        if (!signal?.aborted && [processError.stdout, processError.stderr].some(output => /\bhaos_authorization_required\b/.test(output ?? ""))) {
+          throw new XiaomiHomeManagerApiError(409, "haos_authorization_required",
+            "请在运行 RabiRoute 的 Windows 电脑上打开小米家庭设置，点击安装或启动并完成一次管理员授权。");
+        }
+        throw cause;
+      }
+    }, identity, signal);
     authority?.assert();
     return status;
   }
@@ -177,7 +195,7 @@ export class WindowsHomeAssistantOs implements HomeAssistantOsDriver {
   async observe(signal?: AbortSignal): Promise<NonNullable<HomeAssistantOsStatus["endpoint"]> | undefined> {
     this.observationDiagnostics = undefined;
     if (process.platform !== "win32") return undefined;
-    if (this.root.startsWith("\\\\") || !fs.existsSync(this.script)) throw new Error("Home Assistant OS 安装器必须从本机安装包运行。");
+    if (this.root.startsWith("\\\\") || !this.script || !fs.existsSync(this.script)) throw new Error("Home Assistant OS 安装器需要支持此功能的本机 Windows 宿主。");
     const powershell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
     const result = await execute(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", this.script,
       "-Operation", "Observe", "-Root", this.root, "-AutoStart", "no"],

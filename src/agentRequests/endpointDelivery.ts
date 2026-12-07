@@ -1,8 +1,9 @@
 import type { NativeOwnerDeliveryEvidence } from "./nativeOwnerDelivery.js";
 import { createHash, randomUUID } from "node:crypto";
+import { withoutAgentManagerInvocation } from "../agentAdapters/managerInvocation.js";
 import { endpointExecutionOptionsHash, normalizeEndpointExecutionOptions, type EndpointExecutionOptions } from "./executionOptions.js";
 import type { AgentThreadRequest, AgentThreadRequestResult } from "../agentThreads.js";
-import { RABI_MESSAGE_UNKNOWN, renderRabiDelivery, normalizeRabiMessageSource, type RabiMessageSource } from "../shared/rabiMessage.js";
+import { RABI_MESSAGE_UNKNOWN, renderRabiDelivery, normalizeRabiMessageSource, type RabiMessageSource, type RabiMessageAdapterSource } from "../shared/rabiMessage.js";
 import { renderAgentReplyParameters } from "./replyParameters.js";
 import { renderAgentResponseContent } from "./responseContent.js";
 import { agentDeliveryPromptHash, type AgentRequestStore, type AgentRequestParty, type AgentCommunicationPreparation } from "./store.js";
@@ -34,6 +35,7 @@ export type PreparedEndpointDelivery = {
   lastNoFrameProof?: EndpointDeliveryNoFrameProof;
   lastError?: { code?: string; message: string };
   blockedReason?: string;
+  recoverMobileChat?: true;
   /** Original caller key (when supplied) and semantic input proof; absent on legacy deliveries. */
   callerDeliveryId?: string;
   requestHash?: string;
@@ -54,6 +56,7 @@ export type EndpointDeliveryReceipt = {
 export type EndpointVerificationPhase = "prepare" | "dispatch" | "reconcile" | "finalize";
 
 export type EndpointDeliveryOptions = {
+  readMobileSource?: (callerId: string, target: AgentRequestEndpoint, prompt: string, messageId: string) => RabiMessageAdapterSource | undefined;
   store: AgentRequestStore;
   managerInstanceId: string;
   resolveSource: (request: AgentThreadRequest) => Promise<AgentRequestParty> | AgentRequestParty;
@@ -120,7 +123,8 @@ function notSentResult(delivery: PreparedEndpointDelivery, error: unknown): Agen
       status: "prepared", targetThreadId: delivery.target.sessionId, retryable },
     communication: { deliveryId: delivery.deliveryId, requestId: delivery.preparation.requestId,
       inReplyToRequestId: delivery.preparation.inReplyToRequestId, responsePolicy: delivery.preparation.responsePolicy },
-    error: { stage, message: error instanceof Error ? error.message : String(error), retryable }
+    error: { stage, code: "DELIVERY_NOT_SENT", commitState: "not_started",
+      message: error instanceof Error ? error.message : String(error), retryable }
   } };
 }
 
@@ -239,10 +243,11 @@ function resolvedMessageSource(request: AgentThreadRequest, source: AgentRequest
 }
 
 function renderEndpointPrompt(request: AgentThreadRequest, source: AgentRequestParty, preparation: AgentCommunicationPreparation,
-  executionOptions: EndpointExecutionOptions, sentAt?: string, replyParameters = renderAgentReplyParameters(preparation), legacySystemSource?: "legacy"): string {
+  executionOptions: EndpointExecutionOptions, verifiedMessageSource?: RabiMessageAdapterSource,
+  sentAt?: string, replyParameters = renderAgentReplyParameters(preparation), legacySystemSource?: "legacy"): string {
   const content = preparation.inReplyToRequestId ? renderAgentResponseContent(request.prompt || "", preparation.result || "", preparation.nextAction || "") : request.prompt;
   if (typeof content !== "string" || !content.trim() || content.length > 200_000) throw new Error("Endpoint delivery requires a non-empty bounded prompt.");
-  const messageSource = resolvedMessageSource(request, source, legacySystemSource ? undefined : preparation.deliveryId);
+  const messageSource = verifiedMessageSource ?? resolvedMessageSource(request, source, legacySystemSource ? undefined : preparation.deliveryId);
   return preparation.target.endpoint!.kind === "service" && preparation.target.endpoint!.provider === "grokBot" && executionOptions.grokBotDelivery
     ? content
     : renderRabiDelivery({ messageSource, messageContent: content, sentAt,
@@ -269,7 +274,7 @@ function matchesLegacyReply(request: AgentThreadRequest, delivery: PreparedEndpo
   if (!direct && (!sentAt || footerAt < 0)) return false;
   // Preserve the original machine-generated footer and timestamp, including historical template versions.
   let prompt = renderEndpointPrompt(request, preparation.source, { ...preparation, result: request.result, nextAction: request.nextAction },
-    delivery.executionOptions, sentAt, footerAt < 0 ? "" : frozen.slice(footerAt), "legacy");
+    delivery.executionOptions, undefined, sentAt, footerAt < 0 ? "" : frozen.slice(footerAt), "legacy");
   // Old frozen snapshots must still be compared byte-for-byte using their original envelope.
   if (frozen.startsWith("[消息源]\n") && prompt.startsWith("## 消息源\n")) {
     const boundary = prompt.indexOf("\n\n## 消息内容\n");
@@ -391,6 +396,12 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
     throw new Error('附件仅支持当前 Manager 上的本机 Agent。');
   }
   const sourceEndpoint = normalizeAgentDeliverySource(sourceAddress), targetEndpoint = target.endpoint;
+  const recoverMobileChat = sourceEndpoint.kind === "connection" && sourceEndpoint.transport === "local"
+    && targetEndpoint.kind === "local" && /^automation-[a-f0-9]{64}$/.test(callerDeliveryId ?? "")
+    && request.messageSource?.type === "message_adapter" && request.messageSource.messageAdapter === "rabilink"
+    && /^rabilink-relay-chat-[a-f0-9]{64}$/.test(request.messageSource.messageId ?? "");
+  const originalMobileSource = recoverMobileChat && request.messageSource?.type === "message_adapter"
+    ? options.readMobileSource?.(callerDeliveryId!, targetEndpoint, request.prompt ?? "", request.messageSource.messageId) : undefined;
   if (request.imagePaths?.length && (sourceEndpoint.kind !== "connection" || sourceEndpoint.transport !== "local"
     || targetEndpoint.kind !== "local" || request.agentTargetId !== `local:${targetEndpoint.provider}`)) {
     throw new Error("Local image attachments require an explicit local target and the local desktop caller; remote requests cannot read PC files.");
@@ -437,9 +448,10 @@ export async function executeEndpointAgentDelivery(request: AgentThreadRequest, 
     try {
       const attachmentBlock = webChatAttachments?.length ? await options.storeWebChatAttachments!(webChatAttachments) : undefined;
       const message = attachmentBlock ? { ...request, contextBlocks: [...(request.contextBlocks ?? []), attachmentBlock] } : request;
-      const prompt = renderEndpointPrompt(message, source, preparation, executionOptions);
+      const prompt = renderEndpointPrompt(message, source, preparation, executionOptions, originalMobileSource);
       delivery = { deliveryId: preparation.deliveryId, generation: randomUUID(), source: sourceEndpoint,
         target: targetEndpoint, prompt, promptHash: agentDeliveryPromptHash(prompt), executionOptions, executionOptionsHash, preparation, state: "prepared",
+        ...(recoverMobileChat && { recoverMobileChat: true as const }),
         ...(executionOptions.workbuddyDeliveryMode === "steer" ? { blockedReason: "WorkBuddy guidance requires a fresh explicit request." } : {}),
         requestHash, ...(callerDeliveryId === undefined ? {} : { callerDeliveryId }) };
       options.assertRequestCurrent?.();
@@ -567,7 +579,9 @@ export class EndpointDeliveryRecovery {
   private stopped = false;
   private readonly minimumDelayMs: number;
   private readonly maximumBatchSize: number;
-  constructor(private readonly options: EndpointDeliveryOptions, policy: { minimumDelayMs?: number; maximumBatchSize?: number } = {}) {
+  constructor(private readonly options: EndpointDeliveryOptions, private readonly policy: {
+    minimumDelayMs?: number; maximumBatchSize?: number; mobileChatOnly?: boolean
+  } = {}) {
     this.minimumDelayMs = Math.max(10, policy.minimumDelayMs ?? 1_000);
     this.maximumBatchSize = Math.max(1, Math.min(16, policy.maximumBatchSize ?? 16));
   }
@@ -595,7 +609,8 @@ export class EndpointDeliveryRecovery {
   }
   private retryablePrepared() {
     return this.options.store.listEndpointDeliveryMetadata().filter(delivery => delivery.state === "prepared"
-      && (delivery.target.kind === "local" || delivery.target.kind === "instance") && !delivery.blockedReason && !this.active.has(delivery.deliveryId));
+      && (delivery.target.kind === "local" || delivery.target.kind === "instance") && !delivery.blockedReason
+      && (!this.policy.mobileChatOnly || delivery.recoverMobileChat === true) && !this.active.has(delivery.deliveryId));
   }
   private schedule(): void {
     if (!this.started || this.stopped) return;
@@ -620,7 +635,9 @@ export class EndpointDeliveryRecovery {
     const existing = this.active.get(deliveryId);
     if (existing) return existing;
     // Publish the single flight before entering it, including synchronous stop/read failures.
-    const recovery = Promise.resolve().then(async () => {
+    // Store notifications and readiness events can run inside an HTTP request.
+    // The persisted delivery is the authority for this independent flight.
+    const recovery = withoutAgentManagerInvocation(() => Promise.resolve().then(async () => {
       if (this.executing >= this.maximumBatchSize) await new Promise<void>(resolve => this.waiters.push(resolve));
       else this.executing++;
       try {
@@ -656,7 +673,7 @@ export class EndpointDeliveryRecovery {
           if (!this.stopped && !this.active.has(deliveryId)) void this.recover(deliveryId).catch(() => {});
         });
       }
-    });
+    }));
     this.active.set(deliveryId, recovery);
     return recovery;
   }

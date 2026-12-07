@@ -58,9 +58,13 @@ Android 关键词监听在内存中保留开门前最近 950 毫秒，并容许�
 com.rabi.link
 ```
 
+## 设备与眼镜
+
+在「消息」列表顶部，点「消息记录」左侧的「设备」图标，再点「眼镜」。已授权的眼镜连接就绪后，会自动打开 Rabi 原生眼镜界面。首次使用时按提示授权，并在眼镜上确认安装。
+
 ## AIUI 角色设置
 
-全天记录 → 设备 → 眼镜 → 眼镜设置，可选择角色所在电脑、当前角色和预载 Skill。角色不改变连接权限；未绑定也能调用接口。设备配置只保存于连接登记的 PC，选择其他 PC 角色后，工具和聊天记录使用角色来源 PC。手机通过同一个通用 Manager 传输调用配置、接口与记录，复用局域网 → P2P → 中转连接；派发后不换线路重放。源码回归与 APK 构建已验证；安装、实际线路、路由自动唤醒及 Rokid 模型续推理仍需真机验收。详见[AIUI 实现与边界](../rabilink-aiui/docs/persona-agent.md)及[通用接口传输](../rabilink-aiui/docs/generic-api-transport.md)。
+打开「设备」页眼镜卡片右上角的菜单，进入「AIUI 设置」，可选择角色所在电脑、当前角色和预载 Skill。角色不改变连接权限；未绑定也能调用接口。设备配置只保存于连接登记的 PC，选择其他 PC 角色后，工具和聊天记录使用角色来源 PC。手机通过同一个通用 Manager 传输调用配置、接口与记录，复用局域网 → P2P → 中转连接；派发后不换线路重放。源码回归与 APK 构建已验证；安装、实际线路、路由自动唤醒及 Rokid 模型续推理仍需真机验收。详见[AIUI 实现与边界](../rabilink-aiui/docs/persona-agent.md)及[通用接口传输](../rabilink-aiui/docs/generic-api-transport.md)。
 
 手机通用 Manager 连接使用 PC 的统一 `bootstrap-application` 合同，`manager`、`speech` 和 `resources` 都签名同一个 `rabi-application-bootstrap-v1` 域。首次连接不需要已有 Manager 授权缓存；未知接口仍经同一连接传输，不增加逐接口授权。签名回归直接调用真实 PC Tunnel Runtime，校验源身份和过期请求；线路与设备接收仍需真机验收。
 
@@ -485,7 +489,7 @@ cd <repo>\apps\rabi-mobile-android
 app\build\outputs\apk\debug\RabiLink-Android-<versionName>-verified.apk
 ```
 
-脚本先运行 JVM 单元测试并构建 APK，再检查 `arm64-v8a`、zipalign、Android v2 + v3 签名、常驻服务和可选 Rokid SDK 的 DEX 隔离。它逐个核对七条唤醒资源，并拦截额外模型资源。扣除已核验的唤醒资源后，包体上限为 70 MiB。唤醒资源上限为压缩 16 MiB、解压 30 MiB。JSON 回执包含版本、资源检查、签名、文件大小、SHA-256 和输出路径。完整语音识别和合成由所选电脑提供。
+脚本先运行 JVM 单元测试并构建 APK，再检查 `arm64-v8a`、zipalign、Android v2 + v3 签名、常驻服务和可选 Rokid SDK 的 DEX 隔离。它逐个核对七条唤醒资源，并拦截额外模型资源。成品 APK 的基础包体上限为 70 MiB。唤醒资源单独计算，上限为压缩 16 MiB、解压 30 MiB。随包眼镜 APK 的上限为压缩 8 MiB、解压 20 MiB。JSON 回执包含版本、资源检查、签名、文件大小、SHA-256 和输出路径。完整语音识别和合成由所选电脑提供。
 
 ## ADB 读取真实心率
 

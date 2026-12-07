@@ -122,6 +122,7 @@ $requiredPortableRuntimeFiles = @(
     "apps/rabi-mcp/lib/manager-discovery.mjs",
     "apps/rabi-mcp/lib/endpoint-session.mjs",
     "apps/rabi-mcp/lib/knowledge-mcp-server.mjs",
+    "apps/rabi-mcp/lib/computer-handoff.mjs",
     "apps/rabi-mcp/lib/knowledge-http-server.mjs",
     "src/plugins/xiaoai-rabiroute/bridge-endpoint.mjs",
     # MCP knowledge tools reuse these canonical contracts independently of Relay.
@@ -136,6 +137,8 @@ $requiredPortableRuntimeFiles = @(
     "packages/rabilink-agent-contract/persona.mjs",
     "apps/rabi-mcp/lib/knowledge-tools.mjs",
     "apps/rabi-mcp/lib/knowledge-receipt.mjs",
+    "scripts/windows/home-assistant/Install-HomeAssistantOs.ps1",
+    "scripts/windows/home-assistant/HomeAssistantOsAuthorization.ps1",
     "scripts/lib/release-tracked-manifest.ps1",
     "scripts/lib/copy-installed-host.ps1",
     "scripts/lib/copy-agent-native-assets.ps1",
@@ -495,6 +498,9 @@ foreach ($relative in @("apps\rabi-agent\runtime", "apps\rabi-agent\dist\agent-h
     }
 }
 
+. (Join-Path $scriptDir 'lib/build-agent-video-runtime.ps1')
+Build-AgentVideoRuntime -Destination (Join-Path $payload 'apps/rabi-agent/runtime/desktop-video/win-x64')
+
 if ($IncludeSpeech) {
     $speechHostDestination = Join-Path $payload $speechHostRelative
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $speechHostDestination) | Out-Null
@@ -700,21 +706,8 @@ $componentOutput = Join-Path $OutputRoot "components"
 Write-Step "Splitting the distribution into installer components"
 & node.exe (Join-Path $scriptDir "split-windows-release-components.mjs") --distribution $distribution --output $componentOutput | Where-Object { $_ -notmatch '^\{' } | ForEach-Object { Write-Host $_ }
 if ($LASTEXITCODE -ne 0) { throw "Component split failed." }
-$componentsDocument = Get-Content -LiteralPath (Join-Path $componentOutput "components.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-$componentDefineNames = @{ "core" = "Core"; "desktop" = "Desktop"; "agent-codex" = "AgentCodex"; "agent-cli" = "AgentCli" }
-$componentDefines = @("#define ReleaseTag `"v$Version`"")
-foreach ($component in $componentsDocument.components) {
-    $id = [string]$component.id
-    if (-not $componentDefineNames.ContainsKey($id)) { throw "Installer has no define name for component: $id" }
-    $defineName = $componentDefineNames[$id]
-    $archivePath = Join-Path $componentOutput ([string]$component.archive)
-    $componentDefines += "#define ${defineName}Archive `"$archivePath`""
-    $componentDefines += "#define ${defineName}Sha256 `"$([string]$component.sha256)`""
-    $componentDefines += "#define ${defineName}Size $([long]$component.sizeBytes)"
-    $componentDefines += "#define ${defineName}Mb $([math]::Ceiling([long]$component.sizeBytes / 1MB))"
-}
-$componentDefinesPath = Join-Path $repo "installer\components.iss"
-[System.IO.File]::WriteAllLines($componentDefinesPath, [string[]]$componentDefines, [System.Text.UTF8Encoding]::new($false))
+$componentDefinesPath = Join-Path $componentOutput "installer-components.iss"
+
 Write-Step "Creating $portableName"
 New-PortableArchive -SourceRoot $distribution -DestinationPath $portablePath
 Write-Step "Verifying the portable archive round-trip"
@@ -726,7 +719,7 @@ if (-not $SkipInstaller) {
     if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) was not found." }
     $installerBase = "RabiRoute-$Version-windows-x64-setup"
     Write-Step "Compiling $installerBase.exe"
-    & $iscc "/DAppVersion=$Version" "/DPortableZip=$portablePath" "/DReleaseId=$([string]$releaseManifest.releaseId)" "/DOutputDir=$OutputRoot" "/DOutputBaseFilename=$installerBase" (Join-Path $repo "installer\RabiRoute.iss")
+    & $iscc "/DAppVersion=$Version" "/DComponentDefinitions=$componentDefinesPath" "/DReleaseId=$([string]$releaseManifest.releaseId)" "/DOutputDir=$OutputRoot" "/DOutputBaseFilename=$installerBase" (Join-Path $repo "installer\RabiRoute.iss")
     if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed." }
     $installerPath = Join-Path $OutputRoot "$installerBase.exe"
     if (-not (Test-Path -LiteralPath $installerPath)) { throw "Installer output was not found: $installerPath" }

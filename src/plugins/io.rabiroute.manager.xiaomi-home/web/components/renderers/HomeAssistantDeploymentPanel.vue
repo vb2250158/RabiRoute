@@ -40,6 +40,8 @@ const downloadSize = computed(() => {
 const installationLabel = computed(() => ({ installed: "已安装", not_found: "未找到安装", unknown: "安装状态未知", external: "外部服务" })[snapshot.value?.installation || "unknown"]);
 const dirty = computed(() => !snapshot.value || mode.value !== snapshot.value.config.mode || containerName.value.trim() !== snapshot.value.config.containerName || (mode.value !== "external" && autoStart.value !== snapshot.value.config.autoStart));
 const showDeploymentOptions = computed(() => !props.guidedSetup || showAdvanced.value);
+const canRequestLocalAuthorization = () => mode.value === "haos" &&
+  ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
 
 async function refresh() {
   busy.value = true;
@@ -58,11 +60,11 @@ async function save() {
   } catch (cause) { error.value = userFacingError(cause); }
   finally { busy.value = false; }
 }
-async function start() {
+async function start(interactive = false) {
   if (!snapshot.value || dirty.value) return;
   busy.value = true;
   try {
-    snapshot.value = await client.start(snapshot.value.revision);
+    snapshot.value = await client.start(snapshot.value.revision, interactive && canRequestLocalAuthorization());
     error.value = "";
   } catch (cause) { error.value = userFacingError(cause); }
   finally { busy.value = false; }
@@ -73,7 +75,7 @@ async function install() {
   installing.value = true;
   try {
     if (dirty.value) snapshot.value = await client.save({ ...snapshot.value.config, mode: mode.value, containerName: containerName.value.trim(), autoStart: autoStart.value }, snapshot.value.revision);
-    snapshot.value = await client.install(snapshot.value.revision);
+    snapshot.value = await client.install(snapshot.value.revision, canRequestLocalAuthorization());
     error.value = "";
   } catch (cause) { error.value = userFacingError(cause); }
   finally { installing.value = false; busy.value = false; }
@@ -120,7 +122,6 @@ onUnmounted(() => { unmounted = true; events?.close(); });
       <div v-if="downloadSize" class="section-note"><span>{{ downloadSize }}</span> <span>（当前下载阶段）</span></div>
     </div>
     <v-alert v-else-if="snapshot && mode === snapshot.config.mode" :type="snapshot.state === 'ready' ? 'success' : snapshot.state === 'error' ? 'error' : 'info'" density="compact" variant="tonal">{{ snapshot.message }}</v-alert>
-    <v-alert v-if="snapshot?.privilege === 'limited'" type="warning" density="compact" variant="tonal">Rabi 未获得管理员权限，HA 虚拟机、Core 自动恢复及端口转发受限。其他功能继续运行。</v-alert>
     <v-alert v-if="snapshot?.recoveryExhausted" type="error" density="compact" variant="tonal">自动恢复次数已耗尽。请检查虚拟机与 Core，处理后点击启动。</v-alert>
     <dl v-if="showDeploymentOptions && snapshot && mode === snapshot.config.mode && (snapshot.installation === 'installed' || mode === 'haos')" class="deployment-paths">
       <dt>{{ mode === 'haos' ? '虚拟机安装目录' : '安装目录（Docker 引擎内）' }}</dt><dd>{{ snapshot.installationPath }}</dd>
@@ -132,7 +133,7 @@ onUnmounted(() => { unmounted = true; events?.close(); });
       <v-btn v-if="showDeploymentOptions" variant="tonal" :disabled="busy || operationActive || !dirty" @click="save">保存启动配置</v-btn>
       <v-btn v-if="showDeploymentOptions" variant="text" :disabled="busy || operationActive" @click="refresh">重新检测</v-btn>
       <v-btn v-if="mode === 'haos' && (showDeploymentOptions || snapshot?.installation !== 'installed')" color="primary" :loading="installing" :disabled="busy || operationActive || !snapshot || snapshot.canInstall === false" @click="install">{{ snapshot?.state === 'reboot_required' ? '重启后继续安装' : '安装 Home Assistant OS' }}</v-btn>
-      <v-btn v-if="mode !== 'external' && (showDeploymentOptions || (snapshot?.installation === 'installed' && snapshot.state !== 'ready' && snapshot.state !== 'starting'))" color="primary" :loading="busy && !installing" :disabled="busy || operationActive || dirty || !snapshot?.canStart" @click="start">启动并检查</v-btn>
+      <v-btn v-if="mode !== 'external' && (showDeploymentOptions || (snapshot?.installation === 'installed' && snapshot.state !== 'ready'))" color="primary" :loading="busy && !installing" :disabled="busy || operationActive || dirty || !snapshot?.canStart" @click="start(true)">启动并检查</v-btn>
       <v-btn v-if="showDeploymentOptions" href="https://www.home-assistant.io/installation/windows" target="_blank" rel="noopener noreferrer" variant="text">查看安装文档</v-btn>
       <v-btn v-if="guidedSetup" variant="text" :aria-expanded="showAdvanced" @click="showAdvanced = !showAdvanced">{{ showAdvanced ? '收起高级部署选项' : '高级部署选项' }}</v-btn>
     </div>

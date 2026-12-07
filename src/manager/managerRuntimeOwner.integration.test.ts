@@ -97,7 +97,7 @@ test("Runtime owner integration retains the storage CAS application boundary", (
   assert.match(personaRuntime, /personaStorageContext: Object\.freeze\(ports\.createPersonaStorageOperationsContext\(\)\)/);
   const persona = fs.readFileSync(path.join(root, "src/plugins/io.rabiroute.manager.persona/manager.mjs"), "utf8");
   assert.match(persona, /new runtime\.PersonaStorageOwner\(runtime\.personaStorageContext\)/);
-  assert.match(persona, /await runtime\.managerPluginRoutes\.registerOperationsAsync\(context\.identity\.instanceId, runtime\.createPersonaStorageOperations\(owner\), context\.lifecycle\.signal\)/);
+  assert.match(persona, /await runtime\.managerPluginRoutes\.registerOperationsAsync\(context\.identity\.instanceId, runtime\.createPersonaStorageOperations\(owner\)\.filter\(operation => \{[\s\S]*?\}\), context\.lifecycle\.signal\)/);
   assert.match(persona, /try \{ await registration\.dispose\(\); \} catch \(error\) \{ failures\.push\(error\); \}\s*try \{ await owner\.stop\(\); \} catch \(error\) \{ failures\.push\(error\); \}/);
   assert.match(control, /ensurePlanSecretaryBindingForEvent\(currentRoleStorageApplication\(\)/);
   assert.match(control, /replacePlanTaskBindingForDelivery\(currentRoleStorageApplication\(\)/);

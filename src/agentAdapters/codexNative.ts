@@ -9,7 +9,7 @@ export const notifyCodexWhenIdle = agentNativeFunction<CodexNativeOperations["no
 
 /** Keep original in-process callbacks and the creation scope on the installed Codex owner. */
 export function resolveCodexSession<TThread extends CodexSessionThread>(
-  params: { threadId?: string; title: string; cwd: string; createIfMissing: boolean },
+  params: { threadId?: string; title: string; cwd: string; createIfMissing: boolean; replaceMissingBinding?: boolean },
   dependencies: CodexSessionResolverDependencies<TThread>
 ): Promise<CodexSessionResolution<TThread>> {
   return invokeScopedAgentManagerOperation("codex", "native.resolveCodexSession", {}, { nativeArgs: [params, dependencies] });

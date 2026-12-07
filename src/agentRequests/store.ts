@@ -335,7 +335,7 @@ export class AgentRequestStore {
       deliveryId: value.deliveryId, callerDeliveryId: value.callerDeliveryId, state: value.state,
       source: value.source, target: value.target, receipt: value.receipt, createdAt: value.createdAt, updatedAt: value.updatedAt,
       lastAttemptAt: value.lastAttemptAt, nextAttemptAt: value.nextAttemptAt, attemptCount: value.attemptCount,
-      lastError: value.lastError, blockedReason: value.blockedReason
+      lastError: value.lastError, blockedReason: value.blockedReason, recoverMobileChat: value.recoverMobileChat
     }));
   }
   listUnavailableEndpointDeliveryIds(): string[] { this.assertLoaded(); return [...this.unavailableDeliveryIds]; }

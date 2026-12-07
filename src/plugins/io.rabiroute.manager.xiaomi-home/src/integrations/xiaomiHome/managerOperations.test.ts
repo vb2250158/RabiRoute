@@ -5,7 +5,7 @@ import path from "node:path";
 import http from "node:http";
 import { createHash } from "node:crypto";
 import test from "node:test";
-import { createXiaomiHomeManagerOperations } from "./managerOperations.js";
+import { createXiaomiHomeManagerOperations, isLocalHaosAuthorizationRequest } from "./managerOperations.js";
 import { XiaomiHomeArtifactStore } from "./artifactStore.js";
 import { XiaomiHomeRuntimeController, XiaomiHomeSettingsStore } from "./settingsRuntime.js";
 import { HomeAssistantDeployment } from "./homeAssistantDeployment.js";
@@ -20,6 +20,24 @@ const fence = { applicationGenerationId: "xiaomi-fixture-generation", managerIns
 const lifecycle = { "x-rabiroute-expected-application-generation-id": fence.applicationGenerationId, "x-rabiroute-expected-manager-instance-id": fence.managerInstanceId };
 const bind = (server: http.Server) => new Promise<string>(resolve => server.listen(0, "127.0.0.1", () => resolve("http://127.0.0.1:" + (server.address() as import("node:net").AddressInfo).port)));
 const stop = async (server: http.Server) => { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); };
+
+test("HAOS first authorization accepts a direct local WebGUI action and excludes remote transports", () => {
+  const request = (headers: Record<string, string> = {}, remoteAddress = "::ffff:127.0.0.1") => ({
+    socket: { remoteAddress, localPort: 39222 },
+    headers: { host: "localhost:39222", origin: "http://localhost:39222", "sec-fetch-site": "same-origin", ...headers }
+  }) as unknown as http.IncomingMessage;
+  assert.equal(isLocalHaosAuthorizationRequest(request()), true);
+  const rejectedHeaders: Record<string, string>[] = [
+    { origin: "https://outside.invalid" }, { host: "localhost:39223" },
+    { "sec-fetch-site": "cross-site" }, { origin: "" }, { "x-rabiroute-relay-proxy": "1" },
+    { "x-rabilink-tunnel-local": "fixture" }, { forwarded: "for=192.0.2.10" }
+  ];
+  for (const headers of rejectedHeaders) assert.equal(isLocalHaosAuthorizationRequest(request(headers)), false);
+  assert.equal(isLocalHaosAuthorizationRequest(request({}, "192.0.2.10")), false);
+  const remoteConnection = request();
+  markAuthenticatedConnectionRequest(remoteConnection);
+  assert.equal(isLocalHaosAuthorizationRequest(remoteConnection), false);
+});
 
 async function fixture(t: test.TestContext) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "xiaomi-contract-http-"));

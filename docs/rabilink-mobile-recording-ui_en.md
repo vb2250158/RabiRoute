@@ -2,7 +2,7 @@
 
 ## Separate live recording and history (0.3.72-dev / 75)
 
-The fixed toolbar keeps capture status, the start/pause switch and overflow actions visible. Overflow retains recording devices, capture settings, transcription settings and storage management. The live pane shows actual input for the selected mode and has no playback seek bar. The timer represents the current enabled window, not recorded-media coverage.
+The fixed toolbar keeps capture status, the start/pause switch and overflow actions visible. Overflow includes Devices, capture settings, transcription settings and storage management. The live pane shows actual input for the selected mode and has no playback seek bar. The timer represents the current enabled window, not recorded-media coverage.
 
 Dragging the records list folds the live pane continuously and gives history its space. At today's newest local record, pulling farther down expands the live pane and releasing returns to live. Pulling within older records, another date or PC archives does not trigger this transition. The Return to live button remains available. Tapping a row opens details; the separate audio/video play action starts replay. Location details show the available address, timestamp, coordinates, accuracy and provider, without invented activities or a demonstration map.
 
@@ -57,7 +57,7 @@ The app opens the conversation list. Select Message history next to Voice Assist
 
 All-day recording opens the selected persona's timeline. It uses the same message channel, persona message and screen capture APIs as the PC. Drag, pinch to zoom, choose a date or select an event to review it. Back returns to Message history.
 
-Use On-device capture on the timeline to start, pause or review phone capture. Capture notifications also open this page. Settings → Recording devices opens the device list. The app resumes capture according to the saved recording switch. Existing recordings keep their original processing policy.
+Use On-device capture on the timeline to start, pause or review phone capture. Capture notifications also open this page. Devices in the Messages toolbar and in Settings opens the device list directly. The app resumes capture according to the saved recording switch. Existing recordings keep their original processing policy.
 
 ## Storage, transcription and replay
 

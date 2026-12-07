@@ -289,7 +289,14 @@ export type PersonaAutomationActionDefinition =
     arguments?: string[];
     timeoutSeconds?: number;
   }
+  | { type: "run_workflow"; projectId: string; canvasId: string }
   | { type: "record_history" };
+
+export function hasWorkflowAutomationTarget(action: Extract<PersonaAutomationActionDefinition, { type: "run_workflow" }>): boolean {
+  const id = /^[a-f0-9-]{36}$/;
+  return typeof action.projectId === "string" && id.test(action.projectId)
+    && typeof action.canvasId === "string" && id.test(action.canvasId);
+}
 
 export type PersonaAutomationRuleDefinition = {
   id: string;
@@ -872,6 +879,14 @@ function normalizeAutomationAction(value: unknown): PersonaAutomationActionDefin
     ...extensions
   } = raw;
   if (raw.type === "record_history") return { ...extensions, type: "record_history" };
+  if (raw.type === "run_workflow") {
+    const { projectId, canvasId, ...metadata } = extensions;
+    return {
+      ...metadata, type: "run_workflow",
+      projectId: typeof projectId === "string" ? projectId.trim() : "",
+      canvasId: typeof canvasId === "string" ? canvasId.trim() : ""
+    };
+  }
   if (raw.type === "run_script") {
     return {
       ...extensions,
@@ -936,12 +951,12 @@ function personaAutomationRuleExtensions(raw: Partial<PersonaAutomationRuleDefin
   return extensions;
 }
 
-/** The Manager role scheduler owns scheduled DS Bot deliveries. */
+/** The Manager role scheduler owns Workbench runs and scheduled DSBot deliveries. */
 export function projectGatewayAutomationRules(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   return value.filter((item: unknown) => {
     const rule = item && typeof item === "object" ? item as Partial<PersonaAutomationRuleDefinition> : undefined;
-    return !(rule?.trigger?.type === "schedule"
+    return rule?.action?.type !== "run_workflow" && !(rule?.trigger?.type === "schedule"
       && rule.action?.type === "deliver_agent"
       && rule.action.target?.kind === "ds_bot");
   });

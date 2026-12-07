@@ -1,8 +1,10 @@
 import { getTimeoutMs } from "../shared/timeoutSettings.js";
 import type http from "node:http";
 import type { RoleKnowledgeSnapshot } from "../roleKnowledge.js";
+import type { AgentSessionDestination } from "../shared/agentDeliveryTarget.js";
 
 export const ROLE_CONTEXT_PROJECTION_PATH = "/api/internal/role-context/resolve";
+export const PRIMARY_AGENT_SESSION_PATH = "/api/internal/primary-agent/session";
 export const ROLE_CONTEXT_ROUTE_HEADER = "x-rabiroute-route-id";
 export const ROLE_CONTEXT_CAPABILITY_HEADER = "x-rabiroute-persona-messaging-capability";
 export const ROLE_CONTEXT_GENERATION_HEADER = "x-rabiroute-expected-application-generation-id";
@@ -125,6 +127,27 @@ function managerProjectionUrl(baseUrl: string): string {
     throw new RoleContextProjectionError("Role context Manager URL must be an unauthenticated loopback HTTP origin.", 400, "INVALID_MANAGER_URL");
   }
   return new URL(ROLE_CONTEXT_PROJECTION_PATH, `${url.origin}/`).toString();
+}
+
+/** Resolve the configured primary session before reserving a fresh delivery. */
+export async function fetchPrimaryAgentSession(
+  input: Omit<FetchRoleContextProjectionInput, keyof RoleContextProjectionRequest> & { routeId: string }
+): Promise<AgentSessionDestination | undefined> {
+  const response = await (input.fetchImpl ?? fetch)(new URL(PRIMARY_AGENT_SESSION_PATH, managerProjectionUrl(input.managerBaseUrl)), {
+    method: "POST",
+    redirect: "error",
+    signal: AbortSignal.any([...(input.signal ? [input.signal] : []), AbortSignal.timeout(input.timeoutMs ?? 30_000)]),
+    headers: {
+      "content-type": "application/json",
+      [ROLE_CONTEXT_CAPABILITY_HEADER]: input.capability,
+      [ROLE_CONTEXT_GENERATION_HEADER]: input.applicationGenerationId,
+      [ROLE_CONTEXT_MANAGER_HEADER]: input.managerInstanceId
+    },
+    body: JSON.stringify({ routeId: input.routeId })
+  });
+  if (!response.ok) throw new Error(`Primary Agent session resolution returned HTTP ${response.status}.`);
+  const { data } = await response.json() as { data: AgentSessionDestination | null };
+  return data ?? undefined;
 }
 
 export async function fetchRoleContextProjection(input: FetchRoleContextProjectionInput): Promise<RoleKnowledgeSnapshot> {

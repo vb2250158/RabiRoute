@@ -341,6 +341,9 @@ function recordFromPayload(payload: WebhookPayload, profile: WebhookAdapterProfi
   };
 }
 
+export type RabiLinkChatDeliveryStatus = "host_received" | "delivered" | "desktop_unavailable"
+  | "agent_unavailable" | "route_unavailable" | "delivery_unconfirmed";
+
 export async function acceptWebhookPayload(
   profile: WebhookAdapterProfile,
   webhookPath: string,
@@ -348,7 +351,8 @@ export async function acceptWebhookPayload(
   bodyBytes: number,
   options: { forward?: boolean; recordFirst?: boolean; trustedSenderIdentity?: boolean; trustedVoiceIdentity?: boolean;
     builtinRabiLinkChat?: boolean; rabiLinkAnswerTarget?: import("../shared/agentDeliveryTarget.js").AgentSessionDestination;
-    onRabiLinkChatStatus?: (status: "host_received" | "delivered") => Promise<void> | void } = {}
+    signal?: AbortSignal;
+    onRabiLinkChatStatus?: (status: RabiLinkChatDeliveryStatus, pendingReceiptId?: string) => Promise<void> | void } = {}
 ): Promise<VoiceTranscriptEventRecord> {
   const eventType = payload.type ?? "voice_transcript";
   appendAdapterLog(profile.type, {
@@ -409,10 +413,14 @@ export async function acceptWebhookPayload(
     if (options.builtinRabiLinkChat && options.onRabiLinkChatStatus) {
       await options.onRabiLinkChatStatus("host_received");
       let delivered = false;
-      await forwardMessageAndWait(profile.routeKind, record, templateValues, {
-        builtinRabiLinkChat: true, onRabiLinkChatDelivered: () => { delivered = true; }
+      const result = await forwardMessageAndWait(profile.routeKind, record, templateValues, {
+        builtinRabiLinkChat: true, signal: options.signal, onRabiLinkChatDelivered: () => { delivered = true; }
       });
-      if (delivered) await options.onRabiLinkChatStatus("delivered");
+      const unavailable = result.adapterOutcomes.find(outcome => outcome.deliveryWasNotStarted);
+      await options.onRabiLinkChatStatus(delivered ? "delivered"
+        : unavailable ? unavailable.adapter === "codex" ? "desktop_unavailable" : "agent_unavailable"
+        : result.sentPacketCount === 0 ? "route_unavailable"
+        : "delivery_unconfirmed", delivered ? undefined : result.adapterOutcomes.find(outcome => outcome.pendingReceiptId)?.pendingReceiptId);
     } else if (options.rabiLinkAnswerTarget) {
       const result = await forwardMessageAndWait(profile.routeKind, record, templateValues,
         { builtinRabiLinkChat: true, rabiLinkAnswerTarget: options.rabiLinkAnswerTarget });

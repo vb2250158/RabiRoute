@@ -9,6 +9,35 @@ import type { HomeAssistantOsStatus } from "./homeAssistantOs.js";
 
 const verifiedEndpoint = { address: "192.0.2.1", port: 80 as const, vmId: "a0000000-0000-0000-0000-000000000001", legacyBindingVerified: false };
 
+test("install is explicitly user-driven before a route exists and recovery waits for an enabled endpoint", async t => {
+  const f = fixture(t);
+  let enabled = false;
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const operations: Array<[string, boolean]> = [];
+  const owner = new HomeAssistantDeployment(f.root, () => "http://127.0.0.1:8123", f.io, {
+    inspect: async () => ({ state: "installed", message: "fixture" }),
+    run: async (operation, _autoStart, _authority, _signal, interactive) => {
+      operations.push([operation, interactive === true]);
+      return { state: "installed", message: "fixture" };
+    }
+  }, () => enabled);
+  try {
+    const saved = await owner.save({ mode: "haos", containerName: "homeassistant", autoStart: true }, (await owner.inspect()).revision);
+    await owner.recover();
+    assert.deepEqual(operations, []);
+    await owner.install(saved.revision, undefined, true);
+    assert.deepEqual(operations, [["Install", true]]);
+    enabled = true;
+    await owner.recover();
+    assert.deepEqual(operations, [["Install", true], ["Start", false]]);
+    now += 300001;
+    enabled = false;
+    await owner.recover();
+    assert.deepEqual(operations, [["Install", true], ["Start", false]]);
+  } finally { await owner.stop(); }
+});
+
 test("memory waits preserve the startup budget and automatically resume after resources return", async t => {
   const f = fixture(t); let now = Date.now(); t.mock.method(Date, "now", () => now);
   let available = false; let calls = 0;

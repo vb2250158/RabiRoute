@@ -62,7 +62,7 @@ class DesktopFeatureProfileTest(unittest.TestCase):
         refs = []
 
         class Manager(QObject):
-            def __init__(self, *args):
+            def __init__(self, *args, companion_manager=None):
                 super().__init__()
                 refs.append(weakref.ref(self))
 

@@ -104,7 +104,8 @@ export class HomeAssistantDeployment {
   private managedVmId?: string;
   private healthState?: "unavailable" | "ready" | "exhausted";
 
-  constructor(runtimeDir: string, private readonly baseUrl: () => string, private readonly io = driver, os?: HomeAssistantOsDriver) {
+  constructor(runtimeDir: string, private readonly baseUrl: () => string, private readonly io = driver,
+    os?: HomeAssistantOsDriver, private readonly hasEnabledEndpoint = () => true) {
     this.file = path.join(runtimeDir, "home-assistant-deployment.json");
     this.os = os ?? new WindowsHomeAssistantOs(runtimeDir);
   }
@@ -222,7 +223,7 @@ export class HomeAssistantDeployment {
     }
   }
 
-  ensureReady(revision: string, authority?: XiaomiHomeRequestAuthority): Promise<HomeAssistantDeploymentSnapshot> {
+  ensureReady(revision: string, authority?: XiaomiHomeRequestAuthority, interactiveAuthorization = false): Promise<HomeAssistantDeploymentSnapshot> {
     return this.operations.run("deployment", async () => {
       authority?.assert();
       this.requireRevision(revision);
@@ -232,7 +233,7 @@ export class HomeAssistantDeployment {
       this.waitingMessage = "";
       this.nextRecoveryAt = 0;
       if (this.read().config.mode === "haos") {
-        return this.runOs("Start", authority);
+        return this.runOs("Start", authority, undefined, undefined, interactiveAuthorization);
       }
       let before = await this.inspect(authority);
       if (before.installation === "unknown" && before.canStart && process.platform === "win32") {
@@ -272,13 +273,13 @@ export class HomeAssistantDeployment {
     });
   }
 
-  install(revision: string, authority?: XiaomiHomeRequestAuthority): Promise<HomeAssistantDeploymentSnapshot> {
+  install(revision: string, authority?: XiaomiHomeRequestAuthority, interactiveAuthorization = false): Promise<HomeAssistantDeploymentSnapshot> {
     return this.operations.run("deployment", async () => {
       authority?.assert();
       this.requireRevision(revision);
       if (this.stopped) invalid("米家模块正在停止，请刷新页面。");
       if (this.read().config.mode !== "haos") invalid("请选择 Home Assistant OS（Hyper-V）后安装。");
-      return this.runOs("Install", authority);
+      return this.runOs("Install", authority, undefined, undefined, interactiveAuthorization);
     });
   }
 
@@ -405,7 +406,8 @@ export class HomeAssistantDeployment {
     return () => { this.changes.off("config", listener); };
   }
 
-  private async runOs(operation: "Install" | "Start" | "Recover", authority?: XiaomiHomeRequestAuthority, signal?: AbortSignal, completed?: (result: HomeAssistantOsStatus) => void): Promise<HomeAssistantDeploymentSnapshot> {
+  private async runOs(operation: "Install" | "Start" | "Recover", authority?: XiaomiHomeRequestAuthority,
+    signal?: AbortSignal, completed?: (result: HomeAssistantOsStatus) => void, interactiveAuthorization = false): Promise<HomeAssistantDeploymentSnapshot> {
     this.installing = true;
     this.failure = "";
     this.waitingMessage = "";
@@ -414,7 +416,8 @@ export class HomeAssistantDeployment {
       const revision = this.read().revision;
       await this.prepareTransport();
       this.clearManagedTarget();
-      const result = await this.checked(() => this.os.run(operation, this.read().config.autoStart, authority, signal), authority, true);
+      if (signal && !this.hasEnabledEndpoint()) return this.inspect(authority);
+      const result = await this.checked(() => this.os.run(operation, this.read().config.autoStart, authority, signal, interactiveAuthorization), authority, true);
       let endpointReady = false;
       if (!this.stopped && !signal?.aborted && this.read().revision === revision) {
         this.waitingMessage = result.deferred ? result.message : "";
@@ -440,6 +443,11 @@ export class HomeAssistantDeployment {
     } catch (error) {
       authority?.assert();
       rethrowXiaomiHomeAuthorityError(error);
+      if (error instanceof XiaomiHomeManagerApiError && error.code === "haos_authorization_required") {
+        this.failure = error.message;
+        this.audit(operation.toLowerCase(), "failed");
+        throw error;
+      }
       this.failure = this.stopped ? "恢复等待已取消。" : "Home Assistant 操作未确认，请查看本机安装日志。已有虚拟机和磁盘已保留。";
       this.audit(operation.toLowerCase(), "failed");
     } finally {
@@ -469,7 +477,8 @@ export class HomeAssistantDeployment {
     if (this.stopped) return Promise.resolve();
     if (this.recovery) return this.recovery;
     const saved = this.read();
-    if (!saved.config.autoStart || saved.config.mode === "external") return Promise.resolve();
+    if (!saved.config.autoStart || saved.config.mode === "external"
+      || (saved.config.mode === "haos" && !this.hasEnabledEndpoint())) return Promise.resolve();
     const controller = new AbortController();
     this.recoveryController = controller;
     this.recovery = (async () => {
@@ -504,7 +513,7 @@ export class HomeAssistantDeployment {
             let observedHealthy = false;
             try {
               await this.operations.run("deployment", async () => {
-                if (this.stopped || controller.signal.aborted) return;
+                if (this.stopped || controller.signal.aborted || !this.hasEnabledEndpoint()) return;
                 this.requireRevision(saved.revision);
                 const discovered = await this.os.observe!(controller.signal);
                 if (!discovered || this.stopped || controller.signal.aborted || this.read().revision !== saved.revision) return;
@@ -547,7 +556,7 @@ export class HomeAssistantDeployment {
           if (status.state !== "installed" && status.installed !== true) return;
           const completedOperation: { result?: HomeAssistantOsStatus } = {};
           await this.operations.run("deployment", async () => {
-            if (this.stopped) return;
+            if (this.stopped || controller.signal.aborted || !this.hasEnabledEndpoint()) return;
             this.requireRevision(saved.revision);
             // Start observes an already-running VM. Automatic recovery never
             // invokes the explicit native Recover/Stop-VM compatibility path.
@@ -578,7 +587,11 @@ export class HomeAssistantDeployment {
           this.failure ||= "Home Assistant Core 尚未就绪，请检查虚拟机内服务。";
           if (this.recoveryAttempts >= (saved.config.recoveryMaxAttempts ?? 3)) this.healthChanged("exhausted");
         }
-      } catch {
+      } catch (error) {
+        if (error instanceof XiaomiHomeManagerApiError && error.code === "haos_authorization_required") {
+          if (attempted) this.recoveryAttempts--;
+          return;
+        }
         this.failure = "自动恢复失败，请检查部署状态后重试。";
         this.audit("recover", "failed");
         if (!this.stopped && this.recoveryAttempts >= (saved.config.recoveryMaxAttempts ?? 3)) this.healthChanged("exhausted");

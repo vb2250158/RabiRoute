@@ -5,9 +5,10 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createKnowledgeMcpServer } from '../lib/knowledge-mcp-server.mjs';
 import { createKnowledgeTools } from '../lib/knowledge-tools.mjs';
+import { readComputerHandoff } from '../lib/computer-handoff.mjs';
 
-async function connect(t, tools) {
-  const server = createKnowledgeMcpServer({ tools });
+async function connect(t, tools, readHandoff) {
+  const server = createKnowledgeMcpServer({ tools, readHandoff });
   const client = new Client({ name: 'knowledge-test', version: '1.0.0' });
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   t.after(async () => { await client.close(); await server.close(); });
@@ -15,6 +16,39 @@ async function connect(t, tools) {
   await client.connect(clientTransport);
   return client;
 }
+
+test('official SDK exposes the handoff resource and a verified exact link', async t => {
+  const endpoint = { managerUrl: 'http://127.0.0.1:12345', meta: { applicationGenerationId: 'app', managerInstanceId: 'manager' } };
+  const card = { kind: 'rabi.computer-handoff.v1', instanceId: 'fixture', name: 'Workstation', status: 'online',
+    webPath: '/#/device-link?instanceId=fixture&view=remote' };
+  let calls = 0;
+  const readHandoff = (args, signal) => readComputerHandoff(args, signal, {
+    endpointSession: { ensure: async () => endpoint },
+    client: { operations: { call: async (id, input) => {
+      calls++;
+      assert.equal(id, 'manager.lan-agent.computer-handoff.read');
+      return { ok: true, data: { data: { ...card, instanceId: input.query.ownerDeviceId ? 'different' : card.instanceId } } };
+    } } }
+  });
+  const client = await connect(t, { list: () => [], call: async () => {} }, readHandoff);
+  const tool = (await client.listTools()).tools[0];
+  assert.equal(tool.name, 'rabi_computer_handoff');
+  assert.equal(tool.annotations.readOnlyHint, true);
+  const uri = tool._meta.ui.resourceUri;
+  const resource = (await client.readResource({ uri })).contents[0];
+  assert.equal(resource.mimeType, 'text/html;profile=mcp-app');
+  assert.match(resource.text, /ui\/open-link/);
+  const reply = await client.callTool({ name: tool.name, arguments: { instanceId: 'fixture' } });
+  assert.equal(reply.isError, false);
+  assert.equal(reply.structuredContent.card.url, endpoint.managerUrl + card.webPath);
+  assert.ok(reply.structuredContent.markdown.includes(reply.structuredContent.card.url));
+  const wrong = await client.callTool({ name: tool.name, arguments: { instanceId: 'fixture', ownerDeviceId: 'other' } });
+  assert.equal(wrong.isError, true);
+  assert.equal(wrong.structuredContent.card, undefined);
+  const arbitrary = await client.callTool({ name: tool.name, arguments: { instanceId: 'fixture', url: 'https://example.invalid' } });
+  assert.equal(arbitrary.isError, true);
+  assert.equal(calls, 2);
+});
 
 const definition = { name: 'example_read', inputSchema: { type: 'object', properties: {}, additionalProperties: false }, readOnly: true };
 

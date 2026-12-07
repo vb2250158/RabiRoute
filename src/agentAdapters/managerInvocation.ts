@@ -20,6 +20,11 @@ type RequestScope = {
 };
 const scope = new AsyncLocalStorage<RequestScope>();
 
+/** Background work obtains its own provider lease and authorization. */
+export function withoutAgentManagerInvocation<T>(operation: () => T): T {
+  return scope.exit(operation);
+}
+
 /** Capture one native generation; leases cover the original host request, including its ledger tail. */
 export function withAgentManagerInvocation<T>(context: InvocationContext, operation: () => T): T {
   const parent = scope.getStore();

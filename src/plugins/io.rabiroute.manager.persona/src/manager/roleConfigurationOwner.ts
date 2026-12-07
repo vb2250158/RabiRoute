@@ -10,7 +10,7 @@ import { readPersonaLastActiveAt } from "@rabiroute/host-api/personaChatHistory"
 import { sanitizeRoleId } from "@rabiroute/host-api/shared/routeIdentity";
 import { roleFolderPath } from "@rabiroute/host-api/shared/routePaths";
 import { ROLE_CONFIGURATION_KEYS, roleConfigurationOf, type RoleConfiguration, type RoleConfigurationRoute } from "@rabiroute/host-api/shared/roleConfiguration";
-import { ensureDefaultPersonaAutomations, normalizeDailyScheduleTimes, routePrimaryDsBot, type GatewayDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
+import { ensureDefaultPersonaAutomations, hasWorkflowAutomationTarget, normalizeDailyScheduleTimes, routePrimaryDsBot, type GatewayDefinition, type PersonaAutomationRuleDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
 import { normalizeAgentDeliveryTarget, normalizeAgentRecipients, validateAgentDeliveryTarget } from "@rabiroute/host-api/shared/agentDeliveryTarget";
 import { recordDataMutationAudit } from "@rabiroute/host-api/observability/dataMutationAudit";
 import {
@@ -291,7 +291,7 @@ async function command(context: Context, roleId: string, action: string, body: C
             const key = JSON.stringify(rule), count = unchanged.get(key) ?? 0;
             if (count) { unchanged.set(key, count - 1); return rule; }
             if (!rule || typeof rule !== "object" || typeof rule.id !== "string" || !rule.id.trim()
-              || !rule.action || !["deliver_agent", "run_script"].includes(rule.action.type)
+              || !rule.action || !["deliver_agent", "run_script", "run_workflow"].includes(rule.action.type)
               || !rule.trigger || !["message", "schedule"].includes(rule.trigger.type)) throw new RoleLifecycleError("ROLE_CONFIG_INVALID", "新增或修改的自动化规则需要有效 ID、trigger 和 action。", 400);
             if (rule.trigger.type === "schedule" && rule.trigger.schedule?.type === "daily_time" && Object.hasOwn(rule.trigger.schedule, "timeOfDays") && normalizeDailyScheduleTimes(rule.trigger.schedule) === null)
               throw new RoleLifecycleError("ROLE_DAILY_TIMES_INVALID", "自动化的每日时间需要至少一个有效时间点（HH:mm 或 HH:mm:ss）。", 400);
@@ -299,10 +299,12 @@ async function command(context: Context, roleId: string, action: string, body: C
               if (!rule.action.target) throw new RoleLifecycleError("ROLE_TARGET_REQUIRED", "消息动作需要明确的 Agent 目标。", 400);
               validateAgentDeliveryTarget(normalizeAgentDeliveryTarget(rule.action.target));
             }
+            validateWorkflowAutomation(rule);
             return ensureDefaultPersonaAutomations([rule])[0];
           });
         } else if (action === "config" && fragment.automationRules && !transformConfig) {
           for (const [index, rule] of fragment.automationRules.entries()) {
+            validateWorkflowAutomation(rule);
             if (rule.trigger?.type === "schedule" && rule.trigger.schedule?.type === "daily_time"
               && Object.hasOwn(rule.trigger.schedule, "timeOfDays")
               && normalizeDailyScheduleTimes(rule.trigger.schedule) === null) {
@@ -347,6 +349,13 @@ async function command(context: Context, roleId: string, action: string, body: C
 }
 
 /** Functional owner: native CAS/receipts/lifecycle are shared by all HTTP consumers. */
+export function validateWorkflowAutomation(rule: PersonaAutomationRuleDefinition): void {
+  if (rule?.action?.type !== "run_workflow") return;
+  if (rule.trigger?.type !== "schedule" || rule.sourceRouteIds?.length || !hasWorkflowAutomationTarget(rule.action)) {
+    throw new RoleLifecycleError("AUTOMATION_WORKFLOW_INVALID", "运行工作流需要定时触发、工作台项目和画布，由角色所在工作台执行。", 400);
+  }
+}
+
 export function createRoleConfigurationOwner(source: RoleConfigurationContext) {
   return { prepare(request: http.IncomingMessage, signal?: AbortSignal) {
     let admission!: () => void;
@@ -407,7 +416,7 @@ export function createRoleConfigurationOwner(source: RoleConfigurationContext) {
         if (rules !== undefined) {
           if (!Array.isArray(rules)) throw new RoleLifecycleError("ROLE_CONFIG_INVALID", "automationRules 必须是数组。", 400);
           for (const rule of rules) {
-            if (!rule || typeof rule !== "object" || typeof rule.id !== "string" || !rule.id.trim() || !rule.trigger || !["message", "schedule"].includes(rule.trigger.type) || !rule.action || !["deliver_agent", "run_script"].includes(rule.action.type))
+            if (!rule || typeof rule !== "object" || typeof rule.id !== "string" || !rule.id.trim() || !rule.trigger || !["message", "schedule"].includes(rule.trigger.type) || !rule.action || !["deliver_agent", "run_script", "run_workflow"].includes(rule.action.type))
               throw new RoleLifecycleError("ROLE_CONFIG_INVALID", "自动化规则需要有效 ID、trigger 和 action。", 400);
             if (rule.trigger.type === "schedule" && rule.trigger.schedule?.type === "daily_time" && Object.hasOwn(rule.trigger.schedule, "timeOfDays") && normalizeDailyScheduleTimes(rule.trigger.schedule) === null)
               throw new RoleLifecycleError("ROLE_DAILY_TIMES_INVALID", "自动化的每日时间需要至少一个有效时间点（HH:mm 或 HH:mm:ss）。", 400);
@@ -415,6 +424,7 @@ export function createRoleConfigurationOwner(source: RoleConfigurationContext) {
               if (!rule.action.target) throw new RoleLifecycleError("ROLE_TARGET_REQUIRED", "消息动作需要明确的 Agent 目标。", 400);
               validateAgentDeliveryTarget(normalizeAgentDeliveryTarget(rule.action.target));
             }
+            validateWorkflowAutomation(rule);
           }
         }
         const config = { ...supplied, automationRules: ensureDefaultPersonaAutomations(rules ?? []), automationScheduleSchemaVersion: 1 };

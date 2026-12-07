@@ -12,8 +12,6 @@ Check(RabiRoute.WindowsBootstrap.Program.EffectiveArguments(new[] { "--command",
     "acceptance child status commands retain the isolated Host namespace");
 Check(!RabiRoute.WindowsBootstrap.Program.EffectiveArguments(new[] { "--command", "status" }, null).Contains("--acceptance"),
     "normal Host commands do not enter an acceptance namespace");
-Check(!RabiRoute.WindowsBootstrap.Program.ShouldConsiderElevation(new[] { "--acceptance" }), "acceptance startup does not register or launch an elevated Host task");
-Check(RabiRoute.WindowsBootstrap.Program.ShouldConsiderElevation(Array.Empty<string>()), "normal foreground startup retains its elevation workflow");
 Check(ReadOnlyHostStatusProbe.IsStatusInvocation(new[] { "--command", "status", "--json" }), "status remains a read-only Host query");
 Check(!ReadOnlyHostStatusProbe.IsStatusInvocation(new[] { "--command", "restart", "--json" }), "restart uses the selected Core lifecycle owner");
 Check(!ReadOnlyHostStatusProbe.IsStatusInvocation(new[] { "--command", "status", "--allow-unfenced-quit" }), "status does not absorb lifecycle flags");

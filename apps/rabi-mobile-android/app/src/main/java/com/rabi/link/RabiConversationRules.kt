@@ -10,9 +10,12 @@ object RabiConversationRules {
 
     fun deliveryStateLabel(state: String): String = when (state) {
         "queued", "sending" -> "发送中"
+        "waiting_connection" -> "等待连接恢复"
         "host_received" -> "主机已接收"
+        "confirming_delivery" -> "正在核对送达"
         "delivered" -> "已送达"
         "sent", "unconfirmed" -> "送达待确认"
+        "desktop_unavailable", "agent_unavailable", "route_unavailable" -> "需要处理"
         "submitted" -> "回答已提交"
         "failed" -> "发送失败"
         else -> ""
@@ -25,17 +28,33 @@ object RabiConversationRules {
     @JvmStatic
     fun chatDeliveryState(taskStatus: String, receipt: String): String = when {
         receipt == "delivered" -> "delivered"
+        receipt in interventionReceipts -> receipt
+        receipt == "delivery_unconfirmed" -> if (isTerminalChatTask(taskStatus)) "unconfirmed" else "confirming_delivery"
         taskStatus == "failed" && receipt != "host_received" -> "failed"
         isTerminalChatTask(taskStatus) -> "unconfirmed"
         receipt == "host_received" -> "host_received"
         else -> ""
     }
 
+    private val interventionReceipts = setOf("desktop_unavailable", "agent_unavailable", "route_unavailable")
+    fun needsDeliveryAttention(state: String): Boolean =
+        state == "failed" || state in interventionReceipts
+
+    fun deliveryHelp(state: String, localFailure: String): String = when (state) {
+        "desktop_unavailable" -> "Codex Desktop 暂时无法接收。Rabi 会核对原回执，并在连接恢复后继续投递仍在队列中的消息。如果目标电脑上的 RabiRoute 请求授权重启，请在电脑上确认「修复 Codex Desktop 直连」。"
+        "agent_unavailable" -> "Agent 暂时无法接收。Rabi 会在连接恢复后继续处理仍在队列中的原消息。如果 Agent 要求重新登录，请在目标电脑完成登录。"
+        "route_unavailable" -> "这条路线没有可用的接收会话。请在 RabiRoute 为当前路线绑定会话。此消息保留在聊天记录中。"
+        "unconfirmed" -> "Rabi 未能核实这条消息是否送达。原消息已保留，等待可以核对的接收回执。"
+        else -> localFailure.ifBlank { "消息暂时未能提交。Rabi 会在连接恢复后继续处理队列中的原消息。如果登录已失效，请在连接设置重新登录。" }
+    }
+
     @JvmStatic
     fun canUpdateDeliveryState(current: String, next: String): Boolean = when (current) {
         "delivered" -> next == "delivered"
-        "host_received" -> next == "host_received" || next == "unconfirmed" || next == "delivered"
-        "unconfirmed" -> next == "unconfirmed" || next == "delivered"
+        "host_received", "confirming_delivery" -> next == "host_received" || next == "confirming_delivery" ||
+            next == "unconfirmed" || next == "delivered" || next in interventionReceipts
+        "unconfirmed" -> next == "unconfirmed" || next == "confirming_delivery" || next == "delivered" || next in interventionReceipts
+        in interventionReceipts -> next == current || next == "delivered" || next == "unconfirmed"
         else -> true
     }
 

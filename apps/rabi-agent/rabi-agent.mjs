@@ -10,6 +10,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { installReleaseDependencies, ensureNativeTerminalDependencies } from "./lib/release-dependencies.mjs";
+import { prepareDesktopVideoRuntime } from "./lib/desktop-video-runtime.mjs";
 import { fileURLToPath } from "node:url";
 import { runManagerCommand } from "./lib/manager-cli.mjs";
 import { createManagerClient, createManagerTransport } from "./lib/manager-client.mjs";
@@ -1913,6 +1914,7 @@ async function main() {
     return;
   }
   await ensureNativeTerminalDependencies(fileURLToPath(import.meta.url), { timeoutOverrides: loadedConfig.timeoutOverridesCache });
+  if (process.platform === "win32" && process.arch === "x64") await prepareDesktopVideoRuntime();
   const runtime = new RabiAgentRuntime(loadedConfig, CONFIG_PATH);
   if (UPDATE_CANDIDATE) {
     if (!process.send || !process.connected) throw new Error("Update candidate requires the parent IPC handoff.");

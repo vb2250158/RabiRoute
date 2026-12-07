@@ -104,6 +104,9 @@ export type DesktopPetBinding = {
   workBubbleOpenSession: boolean;
   workAnimations: DesktopPetWorkAnimations;
   autoSleepEnabled: boolean;
+  // Unconfigured and legacy bindings can omit these. The settings store normalizes both to 100%.
+  walkSpeedPercent?: number;
+  runSpeedPercent?: number;
   wanderEnabled: boolean;
   wanderToActiveWindow: boolean;
   wanderCorners: DesktopPetCorner[];
@@ -288,6 +291,8 @@ export function normalizeDesktopPetBinding(value: unknown): DesktopPetBinding {
     workBubbleOpenSession: row.workBubbleOpenSession !== false,
     workAnimations,
     autoSleepEnabled: row.autoSleepEnabled !== false,
+    walkSpeedPercent: boundedNumber(row.walkSpeedPercent, 100, 25, 400),
+    runSpeedPercent: boundedNumber(row.runSpeedPercent, 100, 25, 400),
     wanderEnabled: row.wanderEnabled === true,
     wanderToActiveWindow: row.wanderToActiveWindow === true,
     wanderCorners: Array.isArray(row.wanderCorners)

@@ -13,7 +13,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.rabi.link.*
 import com.rabi.link.modules.rokid.RabiLiveRecordingController
-import com.rabi.link.modules.rokid.RokidProbeActivity
+import com.rabi.link.modules.rokid.RokidGlassesActivity
 import com.rabi.link.modules.wearable.WearableHealthSettingsActivity
 import java.text.SimpleDateFormat
 import java.util.*
@@ -109,7 +109,7 @@ class RabiRecordingHubActivity : Activity() {
         val frame = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(RabiMobileUi.background) }
         val header = LinearLayout(this).apply { gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(2), dp(8), dp(2)) }
         header.addView(RabiMobileUi.iconAction(this, R.drawable.ic_ui_back, "返回", action = ::onBackPressed), LinearLayout.LayoutParams(dp(48), dp(48)))
-        val heading = if (page == "devices") "记录设备" else "本机采集"
+        val heading = if (page == "devices") "设备" else "本机采集"
         header.addView(RabiMobileUi.title(this, heading, 22f), LinearLayout.LayoutParams(0, -2, 1f))
         header.setBackgroundColor(RabiMobileUi.background)
         header.minimumHeight = dp(56)
@@ -142,10 +142,10 @@ class RabiRecordingHubActivity : Activity() {
             val more = RabiMobileUi.iconAction(this,R.drawable.ic_ui_more,"记录更多操作") {}
             more.setOnClickListener {
                 PopupMenu(this,more).apply {
-                    menu.add("记录设备"); menu.add("采集设置"); menu.add("转写设置"); menu.add("存储管理")
+                    menu.add("设备"); menu.add("采集设置"); menu.add("转写设置"); menu.add("存储管理")
                     setOnMenuItemClickListener { item ->
                         when(item.title.toString()) {
-                            "记录设备" -> { page = "devices"; render() }
+                            "设备" -> { page = "devices"; render() }
                             "采集设置" -> showEventSplitSettings()
                             "转写设置" -> AsrSettingsDialog.show(this@RabiRecordingHubActivity)
                             "存储管理" -> RecordingStorageDialog.show(this@RabiRecordingHubActivity)
@@ -167,7 +167,7 @@ class RabiRecordingHubActivity : Activity() {
             firstRow.addView(RabiMobileUi.labeledAction(this,R.drawable.ic_ui_add,"添加设备") {
                 AlertDialog.Builder(this).setTitle("添加设备").setItems(arrayOf("眼镜","手表 / 手环")) { _, index ->
                     when(index) {
-                        0 -> if(settings().running) toast("请先关闭记录开关，再连接眼镜") else startActivity(Intent(this,RokidProbeActivity::class.java))
+                        0 -> openGlasses()
                         1 -> startActivity(Intent(this,WearableHealthSettingsActivity::class.java))
                     }
                 }.show()
@@ -380,14 +380,20 @@ class RabiRecordingHubActivity : Activity() {
         val authorized = !getSharedPreferences("rokid_probe",MODE_PRIVATE).getString("rokid_token", "").isNullOrBlank()
         val audioSource = if(value.running) data.getString("actualAudioSource", "") else ""
         val healthAt = data.getLong("healthLastReceivedAt",0)
-        fun card(kind: String, title: String, subtitle: String, open: () -> Unit): View = LinearLayout(this).apply {
+        fun card(kind: String, title: String, subtitle: String, more: (() -> Unit)? = null, open: () -> Unit): View = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(dp(16),dp(16),dp(16),dp(14))
             background = RabiMobileUi.panel(this@RabiRecordingHubActivity,RabiMobileUi.surface,RabiMobileUi.surface,22)
             isClickable = true; isFocusable = true; contentDescription = "$title，$subtitle，打开管理"
             setOnClickListener { open() }
             val top = LinearLayout(this@RabiRecordingHubActivity).apply { gravity = android.view.Gravity.CENTER_VERTICAL }
             top.addView(DeviceGlyphView(this@RabiRecordingHubActivity,kind),LinearLayout.LayoutParams(dp(40),dp(40)))
-            top.addView(label("›",24f).apply { gravity = android.view.Gravity.END; setTextColor(RabiMobileUi.muted) },LinearLayout.LayoutParams(0,-2,1f))
+            if (more == null) {
+                top.addView(label("›",24f).apply { gravity = android.view.Gravity.END; setTextColor(RabiMobileUi.muted) },LinearLayout.LayoutParams(0,-2,1f))
+            } else {
+                top.addView(View(this@RabiRecordingHubActivity), LinearLayout.LayoutParams(0, 1, 1f))
+                top.addView(RabiMobileUi.iconAction(this@RabiRecordingHubActivity, R.drawable.ic_ui_more, "眼镜设置", action = more),
+                    LinearLayout.LayoutParams(dp(48), dp(48)))
+            }
             addView(top)
             addView(View(this@RabiRecordingHubActivity),LinearLayout.LayoutParams(1,0,1f))
             addView(label(title,17f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0,0,0,dp(3)) })
@@ -399,14 +405,8 @@ class RabiRecordingHubActivity : Activity() {
                     .setPositiveButton("位置记录") { _, _ -> startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java)) }
                     .setNegativeButton("完成",null).show()
             },
-            card("glasses","眼镜",when { audioSource == "glasses" -> "正在收音"; RabiConversationService.currentVideo()?.receiving == true -> "正在接收画面"; authorized -> "已授权 · 暂无音视频"; else -> "待连接" }) {
-                AlertDialog.Builder(this).setTitle("眼镜").setItems(if(RabiConversationService.currentVideo() != null) arrayOf("眼镜设置","连接与授权","视频开播步骤") else arrayOf("眼镜设置","连接与授权")) { _, index ->
-                    if(index == 0) com.rabi.link.AiuiGlassesSettingsDialog.show(this)
-                    else if(index == 2) showStreamGuide()
-                    else if(settings().running) toast("请先关闭顶部记录开关，再管理眼镜连接")
-                    else startActivity(Intent(this,RokidProbeActivity::class.java))
-                }.show()
-            },
+            card("glasses","眼镜",when { audioSource == "glasses" -> "正在收音"; RabiConversationService.currentVideo()?.receiving == true -> "正在接收画面"; authorized -> "已授权 · 点击连接"; else -> "待连接" },
+                more = ::showGlassesSettings, open = ::openGlasses),
             card("watch","手表 / 手环",if(healthAt > 0) "最近同步 ${date(healthAt)}" else "尚未收到健康数据") { startActivity(Intent(this,WearableHealthSettingsActivity::class.java)) }
 
         )
@@ -419,6 +419,21 @@ class RabiRecordingHubActivity : Activity() {
             },LinearLayout.LayoutParams(-1,-2).apply { bottomMargin = dp(10) })
         }
     }
+    private fun openGlasses() {
+        if (settings().running) {
+            toast("请先暂停本机采集，再连接眼镜")
+            return
+        }
+        startActivity(Intent(this, RokidGlassesActivity::class.java))
+    }
+
+    private fun showGlassesSettings() {
+        val items = if (RabiConversationService.currentVideo() != null) arrayOf("AIUI 设置", "视频开播步骤") else arrayOf("AIUI 设置")
+        AlertDialog.Builder(this).setTitle("眼镜设置").setItems(items) { _, index ->
+            if (index == 0) com.rabi.link.AiuiGlassesSettingsDialog.show(this) else showStreamGuide()
+        }.show()
+    }
+
     private fun helpIcon(action: () -> Unit) = ImageButton(this).apply {
         setImageResource(R.drawable.ic_recording_help)
         imageTintList = android.content.res.ColorStateList.valueOf(RabiMobileUi.muted)

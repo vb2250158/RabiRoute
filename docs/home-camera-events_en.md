@@ -6,18 +6,15 @@ Status: source implementation and fixture verification. Real UAC, elevated logon
 
 ## Startup and privilege
 
-Bootstrap consumes its own `--elevated-task` marker before invoking Host Core. Control commands and other arguments are preserved, and unsupported combinations remain rejected by Core.
-A successful status query that reports `stopped` still enters first-start elevation. Only a running or starting Host is reused directly.
+To set up a Xiaomi Home endpoint, open WebGUI on the Windows computer running RabiRoute, select local Home Assistant OS and click Install. Windows requests initial administrator approval there. Click Start to authorize an existing local HAOS deployment. The grant covers that HAOS installation. External Home Assistant, existing Docker containers and ordinary Host startup use the current user's permissions.
 
-The stable Windows `RabiRouteHost.exe` resolves local Host Core through `current.json` and checks the highest-privilege task scoped to this installation and user. A missing task requests UAC once. Approval registers `RabiRoute.Host.Elevated.<installation-and-user-hash>` with a fixed `--elevated-task` Host action, interactive user-logon and on-demand startup. A verified existing task is reused without another UAC prompt. An elevated task-launched Host does not recursively launch itself. Status, self-test and control commands do not request elevation.
+After enrollment, a protected task bound to the Windows user and installation starts and observes the HAOS VM. Background recovery uses the existing grant. Without an enabled Xiaomi Home endpoint, background recovery skips the HAOS task. The deployment panel shows installation, authorization and service readiness.
 
-Task checks include user SID, installation path, fixed action, highest privilege and interactive logon. Foreign or modified tasks are neither run nor overwritten. Refusal or unavailable task services leaves Host running with limited privileges, reported through `/meta.hostPrivilege`, the HA deployment panel and local `data/runtime/privilege-status.json`. The autostart setting controls the logon trigger without disabling on-demand startup.
-
-Elevation applies to the entire Host: Manager, plugins and children inherit administrator privileges, including existing authenticated Agent operations. Review trusted plugins and remote connections before enabling it. This change does not introduce a second API authorization model.
+After upgrading from a release without a scoped HAOS grant, click Start and Check once in local WebGUI. The existing VM, disk and configuration are retained.
 
 ## Managed HA recovery
 
-`HomeAssistantDeployment` reuses QQ's `NapcatSupervisorService` lifecycle for single activation, isolated failure, cancellation and disposal. Only local deployments with `autoStart=true` are recovered. External services are not taken over, missing system components are not installed automatically, and background recovery never prompts for UAC. Bundled PowerShell runs as the plugin's hidden, cancellable child with inherited Host privileges, not as another resident application or independent HA task. Independent Hyper-V autostart is disabled; Rabi owns startup.
+`HomeAssistantDeployment` reuses `NapcatSupervisorService` for single activation, waiting and cleanup. Rabi recovers local HAOS when a Xiaomi Home endpoint is enabled and `autoStart=true`. The VM's independent Hyper-V autostart remains disabled. The external HA host owns its own startup.
 
 `home-assistant-deployment.json` supports `healthCheckIntervalMs` (default 30000), `recoveryCooldownMs` (default 300000) and `recoveryMaxAttempts` (default 3, range 1–10). Cooldown after a failed recovery starts when that attempt ends. These are infrastructure-health checks, not device/business polling. Positive HTTP readiness resets the consecutive recovery budget. Exhaustion leaves observations active but stops VM mutations. Manual Start resets the budget. Unavailable, recovered and exhausted transitions use existing event delivery and audit ports; an unbound persona is never guessed.
 
@@ -63,8 +60,8 @@ Open **Role configuration → Message connectors → Xiaomi Home → Settings**.
 ## Installed acceptance and legacy cleanup
 
 1. Schedule activation of a successfully built candidate; source editing does not restart the running Host.
-2. Personally confirm the first UAC prompt. Test refusal and visible limited-mode behavior separately.
-3. Verify task SID, fixed executable, logon trigger, on-demand start and actual process privileges. A second start must not repeat UAC.
+2. Verify a Host with no plugin, an installed plugin with no endpoint, an external HA endpoint and a local HAOS endpoint. Only an explicit local HAOS install or start can request initial Windows approval.
+3. Confirm the HAOS task's user, installation directory, fixed operations and protected results. Verify standard Host startup, automatic HAOS recovery and migration of the legacy Host logon task.
 4. Verify Core, live IP, forwarding, event subscription and one bounded failure/recovery, including unavailable/exhausted/recovered reporting.
 5. Trigger a real camera event and verify its persona event record, matching eventId clip, artifact digest and playback.
 6. Only after acceptance, decide whether to disable/remove the legacy `RabiRoute.HomeAssistantOs.Recovery.<hash>` task and its dedicated ProgramData helper. Export task XML and verify Description, user, action and installation ownership first. Never remove VM, VHDX, HA configuration, credentials or recordings. Preserve old files before acceptance, but do not run old and new recovery owners concurrently.

@@ -21,6 +21,7 @@ test("the same short instruction downloads and verifies the installer for all ta
   const prompt = buildLanAgentBootstrapPrompt(input);
   assert.ok(prompt.length < 1200);
   assert.match(prompt, /node --input-type=module -/);
+  assert.match(prompt, /自动启动并确认上线/);
   assert.match(prompt, /redirect: "error"/);
   assert.ok(prompt.indexOf(installerSha256) < prompt.indexOf("await import"));
   assert.match(prompt, /"managerUrl":"http:\/\/192\.0\.2\.20:1234"/);
@@ -40,7 +41,7 @@ test("enrollment rejects unusable addresses and missing trust information", () =
 function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>) {
   const source = fs.readFileSync(new URL("../src/pages/LanAgentsPage.vue", import.meta.url), "utf8");
   const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)![1].replace(/^import .*;\r?\n/gm, "");
-  const code = ts.transpileModule(script + "\nreturn { copyInstallPrompt, connectionToken, connectionAvailable, releasePublicKeySha256, managerGuid, managerUrl, addressOverride, copied, issuingTicket, enrollmentError };",
+  const code = ts.transpileModule(script + "\nreturn { copyInstallPrompt, connectionToken, releasePublicKeySha256, managerGuid, managerUrl, addressOverride, copied, issuingTicket, enrollmentError };",
     { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
   const state = vm.runInNewContext(`(function() { ${code} })()`, {
     computed: (read: () => unknown) => ({ get value() { return read(); } }),
@@ -52,7 +53,6 @@ function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>
     copyTextToClipboard: clipboard, fetch: (url: URL | string, init: RequestInit) => String(url).endsWith("/assets/node-enrollment.json")
       ? Promise.resolve(new Response(JSON.stringify({ asset, sha256: installerSha256 }))) : fetcher(url, init)
   });
-  state.connectionAvailable.value = true;
   state.connectionToken.value = "fixture-admin-secret";
   state.releasePublicKeySha256.value = publicKeySha256;
   state.managerGuid.value = input.managerGuid;
@@ -82,6 +82,22 @@ test("copying uses the chosen reachable address, without passing the browser cre
   assert.ok(copied.includes(input.token));
   assert.doesNotMatch(copied, /fixture-admin-secret/);
   assert.equal(state.copied.value, true);
+});
+
+test("copy defers authorization to the ticket endpoint and shows its error", async () => {
+  let requests = 0;
+  let clipboardWrites = 0;
+  const state = page(async (url, init) => {
+    requests++;
+    assert.equal(url, "/api/lan-agent/enrollments");
+    assert.equal((init?.headers as Record<string, string>)["x-rabiroute-webgui-token"], "");
+    return new Response(JSON.stringify({ code: -1, message: "Verified connection required." }), { status: 401 });
+  }, async () => { clipboardWrites++; });
+  state.connectionToken.value = "";
+  await state.copyInstallPrompt();
+  assert.equal(requests, 1);
+  assert.equal(clipboardWrites, 0);
+  assert.match(state.enrollmentError.value, /Verified connection required/);
 });
 
 test("copy guards concurrent clicks and reports clipboard failure inside the dialog", async () => {

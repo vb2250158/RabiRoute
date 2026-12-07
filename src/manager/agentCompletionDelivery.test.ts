@@ -93,6 +93,33 @@ test("heartbeat exclusion waits for a normal Stop, discards silent and notifying
   assert.deepEqual(sent, ["update-ordinary"]);
 });
 
+test("primary Agent exclusion follows rebinding for progress and completion without changing other rules", async () => {
+  const rule = { ...owner.rule, events: ["task_progress", "task_completed"],
+    conditions: [{ type: "exclude_primary_agent" }, { type: "exclude_heartbeat" }] };
+  const other = { ...rule, id: "other", conditions: [],
+    destination: { ...rule.destination, params: { ...rule.destination.params, targetId: "98765" } } };
+  let primarySession = event.sessionId;
+  const sent: Array<[string, string]> = [];
+  const service = new AgentCompletionDeliveryService({
+    rules: () => [{ ...owner, rule }, { ...owner, rule: other }],
+    isPrimaryAgentSession: request => !request.sourceInstance && request.sessionId === primarySession,
+    deliver: async ({ rule }, request) => { sent.push([rule.id, request.lastAssistantMessage!]); }
+  });
+  const stop = { ...event, agentType: "dsh", turnId: "1" };
+  await service.handle(stop);
+  assert.deepEqual(sent.splice(0), [["other", "Done"]]);
+
+  const next = { ...stop, sessionId: "new-primary" };
+  await service.handle({ ...next, eventName: "AssistantProgress", messageId: "m", lastAssistantMessage: "Progress" });
+  primarySession = next.sessionId;
+  await service.handle(next);
+  assert.deepEqual(sent.splice(0), [["other", "Progress"], ["other", "Done"]]);
+
+  await service.handle({ ...stop, turnId: "2" });
+  await service.handle({ ...next, sourceInstance: { instanceId: "other-device" } });
+  assert.deepEqual(sent, [["rule", "Done"], ["other", "Done"], ["rule", "Done"], ["other", "Done"]]);
+});
+
 test("plan completion discovery and pending sends separate same-ID local and remote owners", async () => {
   const base = { agentType: "codex" as const, sessionId: event.sessionId };
   const plans = [{ id: "local", title: "Local", taskBinding: base, messageChannels: [owner.rule.destination] },

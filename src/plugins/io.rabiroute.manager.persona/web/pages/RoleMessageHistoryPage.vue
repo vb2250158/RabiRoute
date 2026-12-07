@@ -13,6 +13,7 @@ const version = ref(0);
 const messageVersion = ref(0);
 const catalogVersion = ref(0);
 const captureVersion = ref(0);
+const gatewayConnectionChange = ref<{ gatewayId: string }>();
 const indexResult = ref<{ day: string; failed: boolean }>();
 let events: EventSource | undefined;
 let connected = false;
@@ -38,6 +39,12 @@ onMounted(() => {
       routeConfigHash = hash;
       catalogVersion.value += 1;
     } catch { /* Keep the current catalog for malformed events. */ }
+  });
+  events.addEventListener("gateway_connection_changed", raw => {
+    try {
+      const { gatewayId } = JSON.parse((raw as MessageEvent).data);
+      if (typeof gatewayId === "string" && gatewayId) gatewayConnectionChange.value = { gatewayId };
+    } catch { /* Keep the current directory for malformed events. */ }
   });
   events.addEventListener("message_endpoint_history_changed", raw => {
     try {
@@ -65,7 +72,8 @@ onBeforeUnmount(() => { events?.close(); });
 
 <template>
   <div class="page-shell">
-    <PersonaMessageHistory v-if="roleId" :key="roleId" :role-id="roleId" :version="version" :message-version="messageVersion" :catalog-version="catalogVersion" :capture-version="captureVersion" :index-result="indexResult" />
+    <PersonaMessageHistory v-if="roleId" :key="roleId" :role-id="roleId" :version="version" :message-version="messageVersion"
+      :catalog-version="catalogVersion" :capture-version="captureVersion" :gateway-connection-change="gatewayConnectionChange" :index-result="indexResult" />
     <v-alert v-else type="info" variant="tonal">{{ t('请选择或新建角色。') }}</v-alert>
   </div>
 </template>

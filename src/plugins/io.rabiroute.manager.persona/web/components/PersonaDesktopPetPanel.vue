@@ -461,6 +461,15 @@ onBeforeUnmount(() => {
               </div>
             </template>
             <template v-else-if="rule.id === 'movement'">
+              <template v-if="'walkSpeedPercent' in binding && 'runSpeedPercent' in binding">
+                <div class="pet-wait-grid">
+                  <v-number-input v-model="binding.walkSpeedPercent" label="走路速度（%）" :min="25" :max="400" :step="5"
+                    density="compact" hide-details :disabled="!binding.enabled || !selectedPack.states.move" />
+                  <v-number-input v-model="binding.runSpeedPercent" label="奔跑速度（%）" :min="25" :max="400" :step="5"
+                    density="compact" hide-details :disabled="!binding.enabled || !selectedPack.states.run" />
+                </div>
+                <p class="section-note">100% 使用动作包的原始配速。调整速度只改变桌面上的位移，动画帧率保持原设置。</p>
+              </template>
               <div class="pet-rule-heading">
                 <h4>桌宠闲逛</h4>
                 <v-switch v-model="binding.wanderEnabled" label="允许闲逛" color="secondary" density="compact" hide-details :disabled="!binding.enabled" />

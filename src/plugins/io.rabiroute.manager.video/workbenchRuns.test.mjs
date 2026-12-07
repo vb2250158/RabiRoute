@@ -9,6 +9,8 @@ import { validateHeaderValue } from "node:http";
 import { VideoProjects } from "./projects.mjs";
 import { WorkbenchRuns } from "./workbenchRuns.mjs";
 import { scopedDependencies } from "./workbenchScheduler.mjs";
+import { createWorkbenchAutomation } from "./workbenchAutomation.mjs";
+import { createRoleAutomationScheduler } from "../io.rabiroute.endpoint.heartbeat/src/manager/roleAutomationScheduler.ts";
 
 async function fixture(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-run-"));t.after(()=>fs.rm(root,{recursive:true,force:true}));
@@ -372,6 +374,49 @@ test("declared existing audio can play ahead of older verified metadata", async 
   assert.equal(Buffer.concat(chunks).toString("utf8"), "RIFF");
   await assert.rejects(f.owner.existingAudioContent(run.id, "voice", "result", { headers: {} }), { status: 404 });
   assert.deepEqual((await f.owner.read(run.id)).attempts.voice.artifacts, [metadata]);
+});
+test("a role schedule runs the saved Workbench canvas and reconciles the same run", async t => {
+  const { canvas, command, owner, output, project, projects } = await fixture(t);
+  const target = { type: "run_workflow", projectId: project.id, canvasId: canvas.id };
+  await projects.saveCanvas(project.id, canvas.id, {
+    ...canvas, graph: { nodes: [command("automated")], edges: [], groups: [] }
+  });
+  const workbench = createWorkbenchAutomation({ owner: () => owner, assertReady() {} });
+  const task = { sourceRoleId: "Example", rawRuleId: "once", storageOwner: "local", rule: {
+    id: "once", trigger: { type: "schedule", schedule: { id: "once", type: "once_at", onceAt: "2026-11-11T10:00:01" } }, action: target
+  } };
+  let now = new Date("2026-11-11T10:00:00"), fire;
+  const accepted = deferred();
+  const scheduler = createRoleAutomationScheduler({
+    source: {
+      async readScheduleSnapshot() { return { revision: "1", tasks: [task], warnings: [] }; },
+      subscribeChanged() { return () => {}; },
+      async acquireTaskLease() { return { assertCurrent() {}, async release() {} }; }
+    },
+    now: () => now, setTimer(callback) { fire = callback; return {}; }, clearTimer() {},
+    claim: () => true, readPending: async () => [],
+    finish(runId, status, metadata) { if (status === "accepted") accepted.resolve({ runId, metadata }); },
+    diagnostic(event, detail) { assert.fail(JSON.stringify({ event, detail })); },
+    reconcile: (task, id, guard) => workbench.reconcile(task.rule.action, id, guard),
+    deliver: (task, id, guard) => workbench.start(task.rule.action, id, guard)
+  });
+  t.after(() => scheduler.stop());
+  await scheduler.start();
+  now = new Date("2026-11-11T10:00:01");
+  fire();
+  const { runId, metadata } = await Promise.race([accepted.promise, new Promise((_, reject) => {
+    const timeout = setTimeout(() => reject(new Error("No scheduled Workbench receipt")), 10_000);
+    timeout.unref();
+  })]);
+  const workflowRunId = metadata.workflowRunId;
+  await owner.flights.get(workflowRunId);
+  assert.equal((await owner.read(workflowRunId)).state, "succeeded");
+  assert.equal(await fs.readFile(path.join(output, "automated.txt"), "utf8"), "automated");
+  assert.equal((await workbench.reconcile(target, runId, () => {})).data.workflowRunId, workflowRunId);
+  assert.equal((await workbench.start(target, runId, () => {})).data.workflowRunId, workflowRunId);
+  const missing = await workbench.start({ ...target, canvasId: randomUUID() }, "missing", () => {});
+  assert.equal(missing.data.workflowStatus, "rejected");
+  assert.equal(missing.statusCode, 404);
 });
 test("shared CLI catalogue preserves the exact permitted variants and inference uses a clean workspace", async t => {
   const { owner } = await fixture(t);

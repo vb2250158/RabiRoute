@@ -1,17 +1,19 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
 import { requestDeviceScreenOperation, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import AndroidAdbPanel from "./AndroidAdbPanel.vue";
 import RabiPhoneScreenControl from "./RabiPhoneScreenControl.vue";
+import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
 
 const props = defineProps<{ entry: AndroidDisplayDirectoryEntry; active?: boolean }>();
 const emit = defineEmits<{ refresh: [] }>();
 const { t } = useI18n();
-const expanded = ref(false);
-const adbExpanded = ref(false);
+const settingsOpen = ref(false);
+const hasAdb = computed(() => props.entry.capabilities.includes("adb.status"));
+const hasDisplay = computed(() => !!props.entry.target.surfaceId || props.entry.capabilities.includes("display.open"));
 const adbMounted = ref(false);
 const busy = ref(false);
 const message = ref("");
@@ -19,9 +21,11 @@ let requestController: AbortController | undefined;
 let openId: string | undefined;
 onBeforeUnmount(() => requestController?.abort());
 
-function toggleAdb() {
-  adbMounted.value = true;
-  adbExpanded.value = !adbExpanded.value;
+watch(() => props.active, active => { if (active === false) settingsOpen.value = false; });
+
+function setSettings(open: boolean) {
+  settingsOpen.value = open;
+  if (open && hasAdb.value) adbMounted.value = true;
 }
 
 async function action() {
@@ -49,33 +53,33 @@ async function action() {
 </script>
 
 <template>
-  <article class="android-display">
-    <div class="display-header">
-      <v-icon icon="mdi-android" size="18" />
-      <strong>{{ entry.name }}</strong>
-      <v-chip v-if="entry.target.surfaceId || entry.capabilities.includes('display.open')" size="x-small" variant="outlined">{{ t('Android 独立屏') }}</v-chip>
+  <article class="device-control-card">
+    <header class="device-control-card__heading">
+      <span class="device-control-card__icon"><v-icon icon="mdi-android" size="20" /></span>
+      <h3 class="device-control-card__name">{{ entry.name }}</h3>
+    </header>
+    <div class="device-control-card__tags">
+      <v-chip v-if="hasDisplay" size="x-small" variant="outlined">{{ t('Android 独立屏') }}</v-chip>
+      <v-chip v-if="hasAdb" size="x-small" variant="outlined">{{ t('ADB 调试') }}</v-chip>
       <v-chip size="x-small" :color="entry.online ? 'success' : 'default'" :variant="entry.online ? 'flat' : 'tonal'">{{ t(entry.online ? '在线' : '离线') }}</v-chip>
-      <div class="display-actions">
-        <v-btn v-if="entry.target.surfaceId" size="small" variant="text" :aria-expanded="expanded" @click="expanded = !expanded">
-          {{ t(expanded ? '收起' : '展开') }}
-        </v-btn>
-        <v-btn v-if="entry.capabilities.includes('adb.status')" size="small" variant="tonal" prepend-icon="mdi-android-debug-bridge"
-          :aria-expanded="adbExpanded" @click="toggleAdb">{{ t('ADB 调试') }}</v-btn>
-        <v-btn v-if="entry.target.surfaceId || entry.capabilities.includes('display.open')" size="small" variant="tonal" :loading="busy" :disabled="!entry.online" @click="action">
-          {{ t(entry.target.surfaceId ? '关闭独立屏' : '开启独立屏') }}
-        </v-btn>
-      </div>
+    </div>
+    <div v-if="hasDisplay" class="device-control-card__actions">
+      <v-btn size="small" variant="tonal" :loading="busy" :disabled="!entry.online" @click="action">
+        {{ t(entry.target.surfaceId ? '关闭独立屏' : '开启独立屏') }}
+      </v-btn>
     </div>
     <p v-if="message" role="status" class="display-message">{{ t(message) }}</p>
-    <AndroidAdbPanel v-if="adbMounted && entry.capabilities.includes('adb.status')" v-show="active !== false && adbExpanded" :entry="entry" />
-    <RabiPhoneScreenControl v-if="active !== false && expanded && entry.target.surfaceId && entry.online" :display="entry.target" />
+    <DeviceSettingsDialog v-if="hasAdb || entry.target.surfaceId" :open="active !== false && settingsOpen" :eager="adbMounted"
+      :name="entry.name" icon="mdi-android" @update:open="setSettings">
+      <div class="display-details">
+        <AndroidAdbPanel v-if="adbMounted && hasAdb" :entry="entry" />
+        <RabiPhoneScreenControl v-if="active !== false && settingsOpen && entry.target.surfaceId && entry.online" :display="entry.target" />
+      </div>
+    </DeviceSettingsDialog>
   </article>
 </template>
 
 <style scoped>
-.android-display { display: grid; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--rr-border); min-width: 0; }
-.display-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.display-header strong { flex: 1 1 160px; overflow-wrap: anywhere; font-size: 1.02rem; color: var(--rr-heading); }
-.display-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }
+.display-details { display: grid; gap: 16px; }
 .display-message { color: var(--rr-muted); font-size: .85rem; }
 </style>

@@ -26,13 +26,13 @@ function fixture(t:import("node:test").TestContext, blockedCapture=false) {
  let resolveCapture!:(value:Record<string,unknown>)=>void;const captured=new Promise<Record<string,unknown>>(yes=>resolveCapture=yes);let settings=structuredClone(DEFAULT_COMPUTER_SETTINGS);
  const client={settings:async()=>({settings:structuredClone(settings),etag:'"v1"',schema:computerSettingsSchema}),saveSettings:async(_target:unknown,patch:Record<string,unknown>)=>{saves.push(patch);settings={...settings,...patch,features:{...settings.features,...patch.features as object}};return {settings:structuredClone(settings),etag:'"v2"',schema:computerSettingsSchema};},action:async(_target:unknown,body:Record<string,unknown>)=>{calls.push(body);if(body.action==="screen.capture"&&blockedCapture)return captured;if(body.action==="control.begin")return {state:"active",controlSessionId:"same-control",source:{label:"手动控制"}};if(body.action==="input.execute")throw new Error("uncertain connection");return {state:"absent"};}};
  const eventListeners=new Set<()=>void>();
- const props=vue.reactive({events:{subscribe:(_target:unknown,callback:()=>void)=>{eventListeners.add(callback);return ()=>eventListeners.delete(callback);}},target:{id:"stable",instanceId:"local",name:"电脑",kind:"host",local:true,status:"online",capabilities:["files","windows","screenshots","input","annotation","tracking"],terminalShells:["cmd"]},expanded:false,active:true,client});
+ const props=vue.reactive({latestVersion:undefined as string | undefined,events:{subscribe:(_target:unknown,callback:()=>void)=>{eventListeners.add(callback);return ()=>eventListeners.delete(callback);}},target:{id:"stable",instanceId:"local",name:"电脑",kind:"host",local:true,status:"online",capabilities:["files","windows","screenshots","input","annotation","tracking"],terminalShells:["cmd"]},settingsOpen:false,active:true,client});
  const code=transformSync(compileScript(parse(fs.readFileSync(component,"utf8")).descriptor,{id:"computer-row"}).content,{loader:"ts",format:"cjs"}).code;const module={exports:{} as any};
- vm.runInNewContext(code,{module,exports:module.exports,structuredClone,AbortController,queueMicrotask,Set,Map,Date,console,require(name:string){if(name==="vue")return {...vue,onBeforeUnmount:(fn:()=>void)=>cleanup.push(fn)};if(name.endsWith("/i18n/index"))return i18n;if(name==="@shared/agentInteractiveProtocol")return {COMPUTER_ACTIONS,computerActionDefinition,isComputerReadOnlyAction};if(name==="./computerControlState")return state;if(name==="./computerControlPresentation")return presentation;if(name.endsWith("browserUuid"))return {browserUuid:()=>"fixture-request"};if(name.endsWith("managerApi"))return {managerAccessToken:()=>"fixture-token"};if(name.endsWith("userFacingError"))return {userFacingError:(error:Error)=>error.message};if(name.endsWith(".vue"))return {__esModule:true,default:vue.defineComponent({props:{disabled:Boolean},setup(props:any){return ()=>vue.h("div",{"data-computer-component":name.split("/").pop(),"data-disabled":String(props.disabled)});}})};return require(name);}});
+ vm.runInNewContext(code,{module,exports:module.exports,structuredClone,AbortController,queueMicrotask,Set,Map,Date,console,require(name:string){if(name==="vue")return {...vue,onBeforeUnmount:(fn:()=>void)=>cleanup.push(fn)};if(name.endsWith("/i18n/index"))return i18n;if(name==="@shared/agentInteractiveProtocol")return {COMPUTER_ACTIONS,computerActionDefinition,isComputerReadOnlyAction};if(name==="./computerControlState")return state;if(name==="./computerControlPresentation")return presentation;if(name.endsWith("browserUuid"))return {browserUuid:()=>"fixture-request"};if(name.endsWith("managerApi"))return {managerAccessToken:()=>"fixture-token"};if(name.endsWith("userFacingError"))return {userFacingError:(error:Error)=>error.message};if(name==="./DeviceSettingsDialog.vue")return {__esModule:true,default:vue.defineComponent({props:{open:Boolean},setup(props,{slots}){return ()=>props.open?slots.default?.():null;}})};if(name.endsWith(".vue"))return {__esModule:true,default:vue.defineComponent({props:{disabled:Boolean},setup(props:any){return ()=>vue.h("div",{"data-computer-component":name.split("/").pop(),"data-disabled":String(props.disabled)});}})};return require(name);}});
  const scope=vue.effectScope();const model=scope.run(()=>module.exports.default.setup(props,{expose(){},emit(){}}));const dispose=()=>{for(const fn of cleanup)fn();scope.stop();};t.after(dispose);const flush=async()=>{await vue.nextTick();await new Promise(yes=>setImmediate(yes));};return {props,model,calls,saves,resolveCapture,flush,dispose,notify:()=>eventListeners.forEach(callback=>callback()),eventListeners,vue};
 }
-test("expansion restores only settings and original read-only work; collapse does not launch or stop work",async t=>{
- const f=fixture(t);assert.equal(f.calls.length,0);f.props.expanded=true;await f.flush();assert.deepEqual(f.calls.map(call=>call.action),["control.status","annotation.status"]);f.props.expanded=false;await f.flush();assert.equal(f.calls.length,2);assert.equal(f.saves.length,0);
+test("opening settings reads original work; closing does not launch or stop work",async t=>{
+ const f=fixture(t);assert.equal(f.calls.length,0);f.props.settingsOpen=true;await f.flush();assert.deepEqual(f.calls.map(call=>call.action),["control.status","annotation.status"]);f.props.settingsOpen=false;await f.flush();assert.equal(f.calls.length,2);assert.equal(f.saves.length,0);
 });
 test("manual begin is explicit; unknown input preserves original request ID for status and never repeats input",async t=>{
  const f=fixture(t);await f.model.run({action:"control.begin",captureAfter:false});assert.equal(f.model.sessionId.value,"same-control");await f.model.run({action:"input.execute",actions:[{type:"text",text:"fixture"}]});const id=f.model.inputRequestId.value;assert.equal(id,"fixture-request");await f.model.run({action:"input.status",requestId:id});assert.equal(f.calls.filter(call=>call.action==="input.execute").length,1);assert.equal(f.calls.at(-1)?.requestId,id);assert.equal(f.calls.at(-1)?.action,"input.status");
@@ -40,7 +40,7 @@ test("manual begin is explicit; unknown input preserves original request ID for 
 test("window and controller switches are independent of foreground input and visible under their target groups",async t=>{
  const f=fixture(t);
  f.props.target.capabilities.push("windowActivation","backgroundCapture","backgroundInput","gamepad");
- f.props.expanded=true;await f.flush();
+ f.props.settingsOpen=true;await f.flush();
  assert.equal(f.model.features.value.windowActivation,true);
  assert.equal(f.model.features.value.backgroundCapture,true);
  assert.equal(f.model.features.value.backgroundInput,true);
@@ -56,7 +56,7 @@ test("window and controller switches are independent of foreground input and vis
  assert.equal(f.calls.at(-1)?.requestId,"fixture-request");
 });
 test("turning observation off clears the displayed frame and drops an old capture without altering input receipt",async t=>{
- const f=fixture(t,true);f.props.expanded=true;await f.flush();const capturing=f.model.run({action:"screen.capture"});f.model.edit(["features","observation"],false);await f.flush();f.resolveCapture({mimeType:"image/png",data:"fixture",width:10,height:10});await capturing;assert.equal(f.model.image.value,undefined);assert.equal(f.model.busy.value,"");assert.deepEqual(f.saves,[{features:{observation:false}}]);
+ const f=fixture(t,true);f.props.settingsOpen=true;await f.flush();const capturing=f.model.run({action:"screen.capture"});f.model.edit(["features","observation"],false);await f.flush();f.resolveCapture({mimeType:"image/png",data:"fixture",width:10,height:10});await capturing;assert.equal(f.model.image.value,undefined);assert.equal(f.model.busy.value,"");assert.deepEqual(f.saves,[{features:{observation:false}}]);
 });
 test("dispose ignores late picture and preserves accepted work at target",async t=>{
  const f=fixture(t,true);const capture=f.model.run({action:"screen.capture"});f.dispose();f.resolveCapture({mimeType:"image/png",data:"fixture"});await capture;assert.equal(f.model.image.value,undefined);assert.deepEqual(f.calls.map(call=>call.action),["screen.capture"]);
@@ -66,7 +66,7 @@ test("tracking stop, annotation clear and input exit retain independent original
 });
 test("device status names observation and input sessions with a stop button for the original input", async t => {
  const f = fixture(t);
- f.props.expanded = true;
+ f.props.settingsOpen = true;
  await f.flush();
  f.model.control.value = { state: "absent", activity: { phase: "prepared", observerLabel: "观察会话", activities: [
   { id: "background-batch", label: "输入会话", mode: "background", phase: "operating", windowTitle: "目标窗口", canStop: true },
@@ -83,7 +83,7 @@ test("device status names observation and input sessions with a stop button for 
 test("a background-only target reads live activity without foreground control", async t => {
  const f = fixture(t);
  f.props.target.capabilities = ["backgroundInput", "backgroundCapture", "windowClientPreview"];
- f.props.expanded = true;
+ f.props.settingsOpen = true;
  await f.flush();
  assert.deepEqual(f.calls.map(call => call.action), ["control.status"]);
  f.notify();
@@ -113,18 +113,22 @@ test("device rows share a newest-first order and keep ties and missing dates sta
  assert.equal(rows[0]?.id, "display");
 });
 
-test("collapsed remote node rows distinguish running, last reported and missing versions", async t => {
+test("collapsed computer rows use the same release comparison for hosts and nodes", async t => {
  const f = fixture(t);
- const host = f.props.target;
- assert.doesNotMatch(await renderRow(f), /节点版本|上次上报版本|版本未上报/);
- const node = { ...host, kind: "node", local: false, version: "0.4.35" };
- f.props.target = node;
- assert.match(await renderRow(f), /节点版本.*0\.4\.35/);
- f.props.target = { ...node, status: "offline" };
- assert.match(await renderRow(f), /上次上报版本.*0\.4\.35/);
- const unreported = { ...node, version: "" };
- f.props.target = unreported;
- assert.match(await renderRow(f), /版本未上报/);
+ const computer = f.props.target;
+ f.props.latestVersion = "0.4.35";
+ for (const kind of ["host", "node"]) {
+  const target = { ...computer, kind, local: kind === "host", version: "0.4.35" };
+  f.props.target = target;
+  assert.match(await renderRow(f), /color="success" title="最新远控版本 0\.4\.35"[^>]*><span>远控版本.*0\.4\.35/);
+  f.props.target = { ...target, status: "offline", version: "0.4.29" };
+  assert.match(await renderRow(f), /color="warning" title="最新远控版本 0\.4\.35"[^>]*><span>上次上报版本.*0\.4\.29/);
+  f.props.target = { ...target, version: "" };
+  assert.match(await renderRow(f), />版本未上报</);
+ }
+ f.props.latestVersion = undefined;
+ f.props.target = { ...computer, version: "0.4.35" };
+ assert.match(await renderRow(f), /<div size="x-small" variant="tonal"><span>远控版本.*0\.4\.35/);
  assert.equal(f.calls.length, 0);
 });
 
@@ -138,8 +142,9 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  let clock = 300;
  let videoClosed = 0;
  const preferences = new Map<string, string>();
- const fullscreenDocument = { hidden: false, fullscreenElement: undefined as unknown,
+ const fullscreenDocument = { hidden: false, fullscreenElement: undefined as unknown, activeElement: undefined as unknown,
    async exitFullscreen() { this.fullscreenElement = undefined; } };
+ const userActivation = { isActive: false };
  let completeKeyboardLock!: () => void;
  let unlocks = 0;
  class VideoFixture {
@@ -158,7 +163,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    module, exports: module.exports, AbortController, AbortSignal, Date, performance: { now: () => clock },
    document: fullscreenDocument,
    localStorage: { getItem: (key: string) => preferences.get(key), setItem: preferences.set.bind(preferences) },
-   navigator: { keyboard: { lock: () => new Promise<void>(resolve => { completeKeyboardLock = resolve; }), unlock: () => unlocks++ } },
+   navigator: { userActivation, keyboard: { lock: () => new Promise<void>(resolve => { completeKeyboardLock = resolve; }), unlock: () => unlocks++ } },
    RTCPeerConnection: class {}, ResizeObserver: class { observe() {} disconnect() {} },
    setTimeout: (fn: () => void, wait: number) => { if (wait === 600) holdCallbacks.push(fn); return waits.push(wait); }, clearTimeout: () => {},
    require(name: string) {
@@ -194,7 +199,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  });
  const target = { id: "test-node", instanceId: "test-node", kind: "node", local: false, status: "online" };
  let confirmation: Promise<boolean> | undefined;
- const remote = module.exports.default.setup({ target, client, quality: { maxWidth: 960, fps: 4 } }, {
+ const remote = module.exports.default.setup({ target, client, quality: { maxWidth: 960 } }, {
    expose() {}, emit(event: string, completion: Promise<boolean>) { if (event === "close") confirmation = completion; }
  });
  await remote.refresh();
@@ -204,7 +209,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await remote.refresh();
  assert.equal(remote.captureTransportLabel.value, "Relay 中转 + Agent WebSocket");
  assert.deepEqual(captures, [["virtual", undefined, 960], ["display", "second-display", 960]]);
- assert.deepEqual(waits, [210, 210]);
+ assert.deepEqual(waits, [0, 0]);
  assert.equal(remote.frameStats.value.latencyMs, 40);
  remote.updateFrameStats(1340, 1380, 8);
  assert.equal(remote.frameStats.value.fps, 1);
@@ -275,7 +280,8 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const key = (code: string, name: string, flags = {}) => ({
    code, key: name, getModifierState: () => false, preventDefault() {}, stopPropagation() {}, ...flags,
  });
- for (const event of [key("AltLeft", "Alt", {altKey: true}), key("KeyD", "d", {altKey: true}), key("F8", "F8")]) {
+ for (const event of [key("AltLeft", "Alt", {altKey: true}), key("Tab", "Tab", {altKey: true}),
+   key("KeyD", "d", {altKey: true}), key("F8", "F8")]) {
    keyboard.exitKeyDown({ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...event});
    keyboard.keyDown(event);
    if (event.code !== "AltLeft") keyboard.keyUp(event);
@@ -283,7 +289,8 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  keyboard.keyUp(key("AltLeft", "Alt"));
  await new Promise(resolve => setImmediate(resolve));
  assert.deepEqual(keyboardCommands.flatMap(cmd => cmd.actions ?? []).map(action => [action.type, ...action.keys]), [
-   ["keyDown", "Alt"], ["keyDown", "D"], ["keyUp", "D"], ["keyDown", "F8"], ["keyUp", "F8"], ["keyUp", "Alt"],
+   ["keyDown", "Alt"], ["keyDown", "Tab"], ["keyUp", "Tab"], ["keyDown", "D"], ["keyUp", "D"],
+   ["keyDown", "F8"], ["keyUp", "F8"], ["keyUp", "Alt"],
  ]);
  const defaultExit = key("Enter", "Enter", {ctrlKey: true, altKey: true, shiftKey: false, metaKey: false});
  keyboard.exitKeyDown({...defaultExit, shiftKey: true});
@@ -297,6 +304,33 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  completeKeyboardLock();
  await new Promise(resolve => setImmediate(resolve));
  assert.equal(unlocks, 2);
+
+ const opening = openKeyboard();
+ userActivation.isActive = true;
+ opening.viewport.value = {
+   async requestFullscreen() { fullscreenDocument.fullscreenElement = this; opening.fullscreenChanged(); },
+   focus() { fullscreenDocument.activeElement = this; },
+ };
+ await new Promise(resolve => setImmediate(resolve));
+ userActivation.isActive = false;
+ assert.equal(fullscreenDocument.fullscreenElement, opening.viewport.value);
+ assert.equal(fullscreenDocument.activeElement, opening.viewport.value);
+ assert.equal(opening.keyboardCapture.value, "idle");
+ opening.desktop.value = {
+   focus() { fullscreenDocument.activeElement = this; opening.focused.value = true; },
+ };
+ opening.visibleFrame.value = {source: {}, width: 10, height: 10};
+ opening.phase.value = "connected";
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(fullscreenDocument.activeElement, opening.desktop.value);
+ assert.equal(opening.keyboardCapture.value, "requesting");
+ completeKeyboardLock();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(opening.keyboardCapture.value, "active");
+ await opening.fullScreen();
+ opening.fullscreenChanged();
+ assert.equal(opening.keyboardCapture.value, "idle");
+ assert.equal(unlocks, 3);
 
  const settings = openKeyboard();
  settings.recordingExit.value = true;
@@ -428,7 +462,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(stream.resolution.value, "640 × 360");
  replies[2]!({route:"P2P 直连",rttMs:500}); await closedSample;
  assert.equal(stream.videoLink.value.route, "未知");
- stream.setStreamFps(24);
+ stream.setTargetFps(24);
  await stream.refresh();
  assert.deepEqual(mediaRequests.at(-1)?.desktopVideoOffer, {sdp:"fixture-offer",fps:24});
  stream.receiver.disconnect();
@@ -436,6 +470,8 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  clock += 500;
  await stream.refresh();
  assert.equal(mediaRequests.at(-1)?.desktopVideoOffer, undefined);
+ assert.equal(stream.targetFps.value, 24);
+ assert.equal(waits.at(-1), 1000 / 24);
  clock += 300;
  await stream.refresh();
  assert.deepEqual(mediaRequests.at(-1)?.desktopVideoOffer, {sdp:"fixture-offer",fps:24});
@@ -453,6 +489,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(mediaRequests.at(-1)?.desktopVideoMetadata, undefined);
 
  const legacyViewer = module.exports.default.setup(streamProps, {expose(){}, emit(){}});
+ assert.equal(legacyViewer.targetFps.value, 24);
  legacyViewer.session.value = "older-control";
  legacyViewer.video.value = stream.video.value;
  rejectsVideoOffer = true;
@@ -579,16 +616,16 @@ test("Android display UI opens only on request, retries the original ID and clos
  assert.deepEqual(refresh, ["refresh", "refresh"]);
 });
 test("a computer row shows the icon for the system it actually reports",async t=>{const f=fixture(t);f.props.target.platform="win32-x64";let html=await renderRow(f);assert.ok(html.includes("mdi-microsoft-windows"),html);f.props.target.platform="darwin-arm64";html=await renderRow(f);assert.ok(html.includes("mdi-apple"),html);f.props.target.platform="linux-x64";html=await renderRow(f);assert.ok(html.includes("mdi-linux"),html);f.props.target.platform=undefined;html=await renderRow(f);assert.ok(html.includes("mdi-monitor"),html);});
-test("a collapsed phone row keeps its system icon and phone tag with no second list heading",async t=>{
+test("a phone card keeps its system icon and phone tag with settings closed",async t=>{
  const component=new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/RabiPhoneControlRow.vue",import.meta.url);const require=createRequire(component);const vue=require("vue");const source=fs.readFileSync(component,"utf8");const descriptor=parse(source).descriptor;const cleanup:Array<()=>void>=[];
  const script=compileScript(descriptor,{id:"merged-phone-row"});const template=compileTemplate({source:descriptor.template!.content,filename:component.pathname,id:"merged-phone-row",compilerOptions:{bindingMetadata:script.bindings}});assert.deepEqual(template.errors,[]);
  const code=transformSync(script.content,{loader:"ts",format:"cjs"}).code;const module={exports:{} as any};
  vm.runInNewContext(code,{module,exports:module.exports,structuredClone,AbortController,Set,Map,Date,console,require:(name:string)=>{if(name==="vue")return {...vue,onBeforeUnmount:(fn:()=>void)=>cleanup.push(fn)};if(name.endsWith("/i18n/index"))return i18n;if(name.endsWith("rabiLinkHomeClient"))return {requestPhoneFileOperation:async()=>({enabled:true,permissionGranted:true})};if(name.endsWith(".vue"))return {__esModule:true,default:vue.defineComponent({props:{device:Object,title:String},setup(){return ()=>vue.h("div",{"data-component":"RabiPhoneFilesDialog"});}})};return require(name);}});
- const props=vue.reactive({phone:{id:"phone-1",guid:"guid-1",name:"我的手机",online:true,capabilities:["phone-file-control-v1"],displayName:"我的手机"},expanded:false});
+ const props=vue.reactive({phone:{id:"phone-1",guid:"guid-1",name:"我的手机",online:true,capabilities:["phone-file-control-v1"],displayName:"我的手机"},settingsOpen:false});
  const scope=vue.effectScope();const model=scope.run(()=>module.exports.default.setup(props,{expose(){},emit(){}}));t.after(()=>{for(const fn of cleanup)fn();scope.stop();});await vue.nextTick();
  const renderCode=transformSync(template.code,{loader:"ts",format:"cjs"}).code;const renderModule={exports:{} as any};
  vm.runInNewContext(renderCode,{module:renderModule,exports:renderModule.exports,require:(name:string)=>name==="vue"?vue:require(name)});
- const app=vue.createSSRApp({props:["phone","expanded"],setup:()=>model,render:renderModule.exports.render},props);
+ const app=vue.createSSRApp({props:["phone","settingsOpen"],setup:()=>model,render:renderModule.exports.render},props);
  for(const name of new Set(source.match(/<v-[a-z-]+/g)?.map(value=>value.slice(1))||[]))app.component(name,{inheritAttrs:false,setup(_p:unknown,{slots,attrs}:any){return ()=>vue.h("div",attrs,slots.default?.());}});app.config.warnHandler=()=>{};
  const html=await renderToString(app);assert.ok(html.includes("我的手机"),html);assert.ok(html.includes("mdi-android"),html);assert.ok(html.includes("手机"),html);assert.equal(html.includes("刷新状态"),false);
 });
@@ -618,24 +655,24 @@ test("explicit input exit is not blocked behind a slow screenshot",async t=>{con
 
 test("leaving the active tab invalidates an in-flight frame before returning",async t=>{const f=fixture(t,true);const capture=f.model.run({action:"screen.capture"});f.props.active=false;await f.flush();f.resolveCapture({mimeType:"image/png",data:"old"});await capture;f.props.active=true;await f.flush();assert.equal(f.model.image.value,undefined);});
 
-test("collapsing a row invalidates an old screenshot before re-expansion",async t=>{const f=fixture(t,true);f.props.expanded=true;await f.flush();const capture=f.model.run({action:"screen.capture"});f.props.expanded=false;await f.flush();f.resolveCapture({mimeType:"image/png",data:"old"});await capture;f.props.expanded=true;await f.flush();assert.equal(f.model.image.value,undefined);});
+test("closing settings invalidates an old screenshot before reopening",async t=>{const f=fixture(t,true);f.props.settingsOpen=true;await f.flush();const capture=f.model.run({action:"screen.capture"});f.props.settingsOpen=false;await f.flush();f.resolveCapture({mimeType:"image/png",data:"old"});await capture;f.props.settingsOpen=true;await f.flush();assert.equal(f.model.image.value,undefined);});
 
 test("computer English interface translates actual SFC labels and every shared setting title",t=>{i18n.setLocale("en");t.after(()=>i18n.setLocale("zh-CN"));const f=fixture(t);assert.equal(f.model.t("电脑控制"),"Computer control");for(const key of ["电脑控制","开始手动控制","退出控制","停止跟踪","清除标注","观察来源","本次输入","在电脑显示静态标注","控制体验、标注与资源参数"]) {assert.ok(coreTranslations.en[key as keyof typeof coreTranslations.en] || englishCatalog[key],key);assert.ok(coreTranslations.ja[key as keyof typeof coreTranslations.ja] || japaneseCatalog[key],key);}function walk(value:unknown){if(!value||typeof value!=="object")return;for(const [key,child]of Object.entries(value)){if(["title","description"].includes(key)&&typeof child==="string"&&/[\u4e00-\u9fff]/.test(child))assert.notEqual(i18n.translateText(child,"en"),child,child);else walk(child);}}walk(computerSettingsSchema);});
 
-test("live invalidation is coalesced, metadata-only, and detached on collapse",async t=>{const f=fixture(t);f.props.expanded=true;await f.flush();assert.equal(f.eventListeners.size,1);const before=f.calls.length;f.notify();f.notify();await f.flush();assert.equal(f.calls.length-before,2);assert.ok(f.calls.every(value=>["control.status","annotation.status"].includes(String(value.action))));f.props.expanded=false;await f.flush();assert.equal(f.eventListeners.size,0);const after=f.calls.length;f.notify();await f.flush();assert.equal(f.calls.length,after);});
+test("live invalidation is coalesced, metadata-only, and detached when settings close",async t=>{const f=fixture(t);f.props.settingsOpen=true;await f.flush();assert.equal(f.eventListeners.size,1);const before=f.calls.length;f.notify();f.notify();await f.flush();assert.equal(f.calls.length-before,2);assert.ok(f.calls.every(value=>["control.status","annotation.status"].includes(String(value.action))));f.props.settingsOpen=false;await f.flush();assert.equal(f.eventListeners.size,0);const after=f.calls.length;f.notify();await f.flush();assert.equal(f.calls.length,after);});
 test("absent original control never appears active merely because its ID remains",async t=>{const f=fixture(t);f.model.control.value={controlSessionId:"original",state:"absent"};assert.equal(f.model.controlling.value,false);});
 
-test("new live status read wins over an older in-flight control snapshot",async t=>{const f=fixture(t);let controlReads=0;let old!:(value:Record<string,unknown>)=>void;f.props.client.action=async(_target:unknown,body:Record<string,unknown>)=>{f.calls.push(body);if(body.action==="control.status"){controlReads++;if(controlReads===1)return new Promise(resolve=>old=resolve);return {state:"ended",controlSessionId:"same"};}return {layers:[]};};f.props.expanded=true;await f.flush();f.notify();await f.flush();assert.equal(f.model.control.value.state,"ended");old({state:"active",controlSessionId:"same"});await f.flush();assert.equal(f.model.control.value.state,"ended");assert.equal(controlReads,2);});
+test("new live status read wins over an older in-flight control snapshot",async t=>{const f=fixture(t);let controlReads=0;let old!:(value:Record<string,unknown>)=>void;f.props.client.action=async(_target:unknown,body:Record<string,unknown>)=>{f.calls.push(body);if(body.action==="control.status"){controlReads++;if(controlReads===1)return new Promise(resolve=>old=resolve);return {state:"ended",controlSessionId:"same"};}return {layers:[]};};f.props.settingsOpen=true;await f.flush();f.notify();await f.flush();assert.equal(f.model.control.value.state,"ended");old({state:"active",controlSessionId:"same"});await f.flush();assert.equal(f.model.control.value.state,"ended");assert.equal(controlReads,2);});
 
-test("live annotation invalidation queries only known tracking IDs and updates the original summary",async t=>{const f=fixture(t);f.model.tracking.value={trackingId:"original",state:"tracking"};f.props.client.action=async(_target:unknown,body:Record<string,unknown>)=>{f.calls.push(body);return body.action==="annotation.status"?{layers:[]}:body.action==="annotation.track.status"?{trackingId:body.trackingId,state:"stopped"}:{state:"absent"};};f.props.expanded=true;await f.flush();assert.equal(f.model.tracking.value.state,"stopped");assert.equal(f.model.trackingActive.value,false);assert.deepEqual(f.calls.filter(call=>call.action==="annotation.track.status").map(call=>call.trackingId),["original"]);});
+test("live annotation invalidation queries only known tracking IDs and updates the original summary",async t=>{const f=fixture(t);f.model.tracking.value={trackingId:"original",state:"tracking"};f.props.client.action=async(_target:unknown,body:Record<string,unknown>)=>{f.calls.push(body);return body.action==="annotation.status"?{layers:[]}:body.action==="annotation.track.status"?{trackingId:body.trackingId,state:"stopped"}:{state:"absent"};};f.props.settingsOpen=true;await f.flush();assert.equal(f.model.tracking.value.state,"stopped");assert.equal(f.model.trackingActive.value,false);assert.deepEqual(f.calls.filter(call=>call.action==="annotation.track.status").map(call=>call.trackingId),["original"]);});
 
-async function renderRow(f:ReturnType<typeof fixture>) {const component=new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlRow.vue",import.meta.url);const require=createRequire(component);const source=fs.readFileSync(component,"utf8");const descriptor=parse(source).descriptor;const script=compileScript(descriptor,{id:"legacy-computer-render"});const template=compileTemplate({source:descriptor.template!.content,filename:component.pathname,id:"legacy-computer-render",compilerOptions:{bindingMetadata:script.bindings}});assert.deepEqual(template.errors,[]);const code=transformSync(template.code,{loader:"ts",format:"cjs"}).code;const module={exports:{} as any};vm.runInNewContext(code,{module,exports:module.exports,require:(name:string)=>name==="vue"?f.vue:require(name)});const app=f.vue.createSSRApp({props:["target","client","expanded","active","events"],setup:()=>f.model,render:module.exports.render},f.props);for(const name of new Set(source.match(/<v-[a-z-]+/g)?.map(value=>value.slice(1)) || []))app.component(name,{inheritAttrs:false,setup(_props:unknown,{slots,attrs}:any){return ()=>f.vue.h("div",attrs,slots.default?.());}});app.config.warnHandler=()=>{};return renderToString(app);}
-test("old host settings404 preserves rendered files and terminal entry through actual SFC and fake HTTP",async t=>{const f=fixture(t);const urls:string[]=[];const request=async(url:RequestInfo|URL,init?:RequestInit)=>{urls.push(String(url));if(String(url).endsWith("/computer-settings"))return Response.json({code:-1,message:"HTTP 404: settings are not provided by this version"},{status:404});if(String(url).endsWith("/computer")){const body=JSON.parse(String(init?.body));assert.equal(body.action,"file.stat");return Response.json({code:0,data:{path:"D:/fixture",size:3,version:"v1",chunkBytes:65536}});}if(String(url).endsWith("/terminals"))return Response.json({code:0,data:{shells:["cmd"],sessions:[]}});throw new Error("Unexpected old-host request "+url);};Object.assign(f.props.target,{ownerDeviceId:"older-host",capabilities:["files","windows","screenshots"],terminalShells:["cmd"]});f.props.client=new ComputerControlClient(request as typeof fetch);f.props.expanded=true;await f.flush();assert.equal(f.model.draft.value,undefined);assert.match(f.model.settingsError.value,/404/);assert.equal(f.model.available("files"),true);assert.equal(f.model.available("terminal"),true);assert.equal(f.model.available("input"),false);assert.equal(f.model.available("annotation"),false);const html=await renderRow(f);assert.ok(html.includes('data-computer-component="ComputerControlFiles.vue"'));assert.ok(html.includes("打开终端"));assert.equal(html.includes("控制体验、标注与资源参数"),false);assert.equal(html.includes("保存设置"),false);await f.model.run({action:"file.stat",path:"D:/fixture"});assert.equal(f.model.receipt.value.version,"v1");f.model.openTerminal();assert.equal(f.model.terminal.value,true);const terminal=new RemoteTerminalClient("local","",request as typeof fetch,"older-host");assert.deepEqual((await terminal.request<{shells:string[]}>()).shells,["cmd"]);assert.equal(urls.filter(url=>url.endsWith("/computer-settings")).length,1);assert.equal(urls.some(url=>url.endsWith("/computer")&&url.includes("control.status")),false);});
-test("missing new settings retains explicit old enabled=false and never invents support",async t=>{const f=fixture(t);Object.assign(f.props.target,{enabled:false,capabilities:undefined});f.props.client.settings=async()=>{throw new Error("settings404");};f.props.expanded=true;await f.flush();assert.equal(f.model.enabled.value,false);assert.equal(f.model.available("input"),false);assert.equal(f.model.available("annotation"),false);assert.equal(f.saves.length,0);});
+async function renderRow(f:ReturnType<typeof fixture>) {const component=new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlRow.vue",import.meta.url);const require=createRequire(component);const source=fs.readFileSync(component,"utf8");const descriptor=parse(source).descriptor;const script=compileScript(descriptor,{id:"legacy-computer-render"});const template=compileTemplate({source:descriptor.template!.content,filename:component.pathname,id:"legacy-computer-render",compilerOptions:{bindingMetadata:script.bindings}});assert.deepEqual(template.errors,[]);const code=transformSync(template.code,{loader:"ts",format:"cjs"}).code;const module={exports:{} as any};vm.runInNewContext(code,{module,exports:module.exports,require:(name:string)=>name==="vue"?f.vue:require(name)});const app=f.vue.createSSRApp({props:["target","latestVersion","client","settingsOpen","active","events"],setup:()=>f.model,render:module.exports.render},f.props);for(const name of new Set(source.match(/<v-[a-z-]+/g)?.map(value=>value.slice(1)) || []))app.component(name,{inheritAttrs:false,setup(_props:unknown,{slots,attrs}:any){return ()=>f.vue.h("div",attrs,slots.default?.());}});app.config.warnHandler=()=>{};return renderToString(app);}
+test("old host settings404 preserves rendered files and terminal entry through actual SFC and fake HTTP",async t=>{const f=fixture(t);const urls:string[]=[];const request=async(url:RequestInfo|URL,init?:RequestInit)=>{urls.push(String(url));if(String(url).endsWith("/computer-settings"))return Response.json({code:-1,message:"HTTP 404: settings are not provided by this version"},{status:404});if(String(url).endsWith("/computer")){const body=JSON.parse(String(init?.body));assert.equal(body.action,"file.stat");return Response.json({code:0,data:{path:"D:/fixture",size:3,version:"v1",chunkBytes:65536}});}if(String(url).endsWith("/terminals"))return Response.json({code:0,data:{shells:["cmd"],sessions:[]}});throw new Error("Unexpected old-host request "+url);};Object.assign(f.props.target,{ownerDeviceId:"older-host",capabilities:["files","windows","screenshots"],terminalShells:["cmd"]});f.props.client=new ComputerControlClient(request as typeof fetch);f.props.settingsOpen=true;await f.flush();assert.equal(f.model.draft.value,undefined);assert.match(f.model.settingsError.value,/404/);assert.equal(f.model.available("files"),true);assert.equal(f.model.available("terminal"),true);assert.equal(f.model.available("input"),false);assert.equal(f.model.available("annotation"),false);const html=await renderRow(f);assert.ok(html.includes('data-computer-component="ComputerControlFiles.vue"'));assert.ok(html.includes("打开终端"));assert.equal(html.includes("控制体验、标注与资源参数"),false);assert.equal(html.includes("保存设置"),false);await f.model.run({action:"file.stat",path:"D:/fixture"});assert.equal(f.model.receipt.value.version,"v1");f.model.openTerminal();assert.equal(f.model.terminal.value,true);const terminal=new RemoteTerminalClient("local","",request as typeof fetch,"older-host");assert.deepEqual((await terminal.request<{shells:string[]}>()).shells,["cmd"]);assert.equal(urls.filter(url=>url.endsWith("/computer-settings")).length,1);assert.equal(urls.some(url=>url.endsWith("/computer")&&url.includes("control.status")),false);});
+test("missing new settings retains explicit old enabled=false and never invents support",async t=>{const f=fixture(t);Object.assign(f.props.target,{enabled:false,capabilities:undefined});f.props.client.settings=async()=>{throw new Error("settings404");};f.props.settingsOpen=true;await f.flush();assert.equal(f.model.enabled.value,false);assert.equal(f.model.available("input"),false);assert.equal(f.model.available("annotation"),false);assert.equal(f.saves.length,0);});
 
 test("uncertain control is not active input but retains original end and status recovery", async t => {
   const f = fixture(t);
-  f.props.expanded = true;
+  f.props.settingsOpen = true;
   await f.flush();
   f.model.control.value = { controlSessionId: "original", state: "uncertain" };
   assert.equal(f.model.controlling.value, false);
@@ -654,7 +691,7 @@ test("paused and failed tracking render their real state with the original stop 
 
 test("starting, ending and unknown original sessions remain recoverable without enabling input", async t => {
   const f = fixture(t);
-  f.props.expanded = true;
+  f.props.settingsOpen = true;
   await f.flush();
   for (const [state, label] of [["starting", "正在进入控制"], ["ending", "正在退出控制"], ["future-pending-state", "控制状态待确认"]]) {
     f.model.control.value = { controlSessionId: "original-pending", state };
@@ -687,7 +724,7 @@ test("mismatching settings readback retains submitted draft and accepted receipt
       { headers: { etag: '"v3"' } });
   });
   await f.model.loadSettings();
-  f.props.expanded = true;
+  f.props.settingsOpen = true;
   await f.flush();
   f.model.edit(["enabled"], false);
   await f.flush();

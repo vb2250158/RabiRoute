@@ -1,13 +1,13 @@
 import { writeField, stableComputerRows, type ComputerTarget } from "./computerControlPresentation";
 export type ComputerSettingsSnapshot = { settings: Record<string, unknown>; etag: string; schema: Record<string, unknown>; [key: string]: unknown };
 export type ComputerDraft = { saved: ComputerSettingsSnapshot; value: Record<string, unknown>; changes: Map<string, unknown>; saving: boolean; error: string; conflict: boolean; revision: number; readbackUnconfirmed?:boolean; application?:{revision:string;state:string;issue?:string;readbackIssue?:string} };
-export type ComputerDirectorySnapshot = {computers:ComputerTarget[];sourceErrors?:Array<{ownerDeviceId:string;message:string}>};
+export type ComputerDirectorySnapshot = {computers:ComputerTarget[];latestVersion?:string;sourceErrors?:Array<{ownerDeviceId:string;message:string}>};
 type ComputerDirectoryRead = (signal: AbortSignal) => Promise<ComputerTarget[] | ComputerDirectorySnapshot>;
-export type ComputerControlViewState = { rows: ComputerTarget[]; loading: boolean; error: string; expanded: Set<string>; drafts: Map<string, ComputerDraft> };
+export type ComputerControlViewState = { rows: ComputerTarget[]; latestVersion?: string; loading: boolean; error: string; drafts: Map<string, ComputerDraft> };
 /** One ephemeral draft per stable computer. Refreshes never replace dirty fields. */
 export function createComputerControlState(observe: (value: ComputerControlViewState) => ComputerControlViewState = value => value) {
   let disposed = false; let readSequence = 0; let controller: AbortController | undefined;
-  const state = observe({ rows: [] as ComputerTarget[], loading: false, error: "", expanded: new Set<string>(), drafts: new Map<string, ComputerDraft>() });
+  const state = observe({ rows: [] as ComputerTarget[], loading: false, error: "", drafts: new Map<string, ComputerDraft>() });
   return { state,
     async refresh(load: ComputerDirectoryRead, loadLocal?: ComputerDirectoryRead) {
       const sequence = ++readSequence; controller?.abort(); controller = new AbortController(); state.loading = true; state.error = "";
@@ -19,17 +19,19 @@ export function createComputerControlState(observe: (value: ComputerControlViewS
         void loadLocal(signal).then(result => {
           if (disposed || sequence !== readSequence || fullApplied) return;
           state.rows = Array.isArray(result) ? result : result.computers;
+          state.latestVersion = Array.isArray(result) ? undefined : result.latestVersion;
           previewApplied = true;
         }).catch(() => { /* The full directory read owns error reporting. */ });
       }
       try { const result = await load(signal); if (!disposed && sequence === readSequence) {
         fullApplied = true;
-        const directory = Array.isArray(result) ? {computers:result,sourceErrors:[]} : result; const fresh = new Map(directory.computers.map(row=>[row.id,row]));
+        const directory: ComputerDirectorySnapshot = Array.isArray(result) ? { computers: result } : result; const fresh = new Map(directory.computers.map(row=>[row.id,row]));
+        state.latestVersion = directory.latestVersion;
         const errors = new Map((directory.sourceErrors || []).map(value=>[value.ownerDeviceId,value.message]));
         for (const previous of state.rows) if (!fresh.has(previous.id) && errors.has(previous.ownerDeviceId || "")) fresh.set(previous.id,{...previous,status:"unknown",issue:errors.get(previous.ownerDeviceId || "")});
         state.rows = stableComputerRows(state.rows,[...fresh.values()]);
       } }
-      catch (error) { if (!disposed && sequence === readSequence) { state.error = error instanceof Error ? error.message : String(error); if (!previewApplied) state.rows = state.rows.map(row=>({...row,status:"unknown",issue:state.error})); } }
+      catch (error) { if (!disposed && sequence === readSequence) { state.error = error instanceof Error ? error.message : String(error); if (!previewApplied) { state.latestVersion = undefined; state.rows = state.rows.map(row=>({...row,status:"unknown",issue:state.error})); } } }
       finally { if (!disposed && sequence === readSequence) state.loading = false; }
     },
     acceptSettings(id: string, snapshot: ComputerSettingsSnapshot) {

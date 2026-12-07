@@ -71,7 +71,7 @@ The managed deployment remembers the last local port that passed readiness check
 
 The preset directory must be on a fixed local disk without reparse points. Download requires at least 40 GiB of free space and accepts only an official GitHub stable release VHDX ZIP with SHA256. Existing disks and foreign VMs are never overwritten. A dedicated mutex prevents concurrent creation. Windows is never rebooted automatically and no LAN firewall rule is added. Manager verifies HTTP readiness separately from installation. The user completes onboarding, the Home Assistant account and Xiaomi authorization.
 
-HA runs as the existing plugin's managed hidden child, without registering a separate HA recovery task. See [camera events and HA recovery](../../../../docs/home-camera-events_en.md) for elevated Rabi startup, limited mode, bounded supervision, Core recovery and persona clip storage. Legacy HA tasks and ProgramData helpers are removed only after personally approved migration acceptance; source editing does not delete them.
+Windows asks for initial authorization when installing or starting local HAOS. Xiaomi Home then uses that grant to recover the enabled endpoint automatically. Host startup, plugin installation, external HA and existing Docker containers use the current user's permissions. [Camera events and HA recovery](../../../../docs/home-camera-events_en.md)
 
 ## All-device queries and control
 

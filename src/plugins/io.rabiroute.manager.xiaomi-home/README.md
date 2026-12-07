@@ -71,7 +71,7 @@ Home Assistant 连接成功后即可控制设备，不再提供额外设备控�
 
 预设路径必须在本机固定磁盘且不经过 reparse point。下载需要至少 40 GiB 空间；只接受官方 GitHub 稳定 release 的 VHDX ZIP 与 SHA256。已有磁盘和同名其他程序创建的虚拟机不覆盖。安装器使用独立互斥锁防止重复创建，不自动重启 Windows，不创建 LAN 防火墙放行规则。安装状态不等于服务就绪；Manager 另行检查 Home Assistant HTTP 响应。首次初始化、Home Assistant 账号和小米授权仍由用户完成。
 
-HA 由现有插件托管的隐藏子进程检查与恢复，不再注册独立的 HA 恢复计划任务。Rabi 的管理员启动、降级提示、有界保活、Core 恢复和摄像头落盘见[摄像头与 HA 恢复](../../../../docs/home-camera-events.md)。旧 HA 恢复任务与 ProgramData 文件只在人工确认迁移验收后清理，源码不会自动删除。
+本机 HAOS 首次安装或启动时由 Windows 确认授权。之后小米家庭使用同一授权自动恢复已启用的消息端。Host 启动、安装插件、外部 HA 和已有 Docker 容器使用当前用户权限。[摄像头与 HA 恢复](../../../../docs/home-camera-events.md)
 
 ## 全部设备查询与控制
 

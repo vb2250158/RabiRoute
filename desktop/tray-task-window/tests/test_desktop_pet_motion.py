@@ -8,7 +8,7 @@ from unittest.mock import patch
 from dataclasses import replace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-from PySide6.QtCore import QPoint
+from PySide6.QtCore import QPoint, QThreadPool
 from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication
@@ -26,6 +26,13 @@ class DesktopPetMotionTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    @classmethod
+    def tearDownClass(cls):
+        # Drain queued fixture work before QApplication destroys its signal objects.
+        if not QThreadPool.globalInstance().waitForDone(10_000):
+            raise AssertionError('Desktop pet fixture left background tasks running')
+        cls.app.processEvents()
 
     def test_binding_keeps_nested_wander_choices_and_wait_interval(self):
         binding = parse_desktop_pet_binding({"wanderEnabled": True, "wanderToActiveWindow": True,
@@ -63,7 +70,8 @@ class DesktopPetMotionTest(unittest.TestCase):
 
     def test_wander_waits_then_reads_foreground_and_respects_pause_conditions(self):
         with (patch.object(DesktopPetEventStream, "start"), patch.object(DesktopPetEventStream, "stop"),
-              patch.object(DesktopPetController, "_load_binding"), patch.object(DesktopPetController, "_load_catalog")):
+              patch.object(DesktopPetController, "_load_binding"), patch.object(DesktopPetController, "_load_catalog"),
+              patch.object(DesktopPetController, "_load_dialogue"), patch.object(DesktopPetController, "_load_frames", side_effect=OSError("fixture has no frame server"))):
             controller = DesktopPetController("http://127.0.0.1:1", "sample", lambda _: None)
             try:
                 controller._pack = DesktopPetPack("sample", "Sample", "sample", 512, 512, 0.5, {
@@ -106,6 +114,8 @@ class DesktopPetMotionTest(unittest.TestCase):
                         travel.assert_not_called()
             finally:
                 controller.close()
+                self.assertTrue(QThreadPool.globalInstance().waitForDone(10_000))
+                self.app.processEvents()
 
     def test_walk_moves_between_frames_then_finishes_without_writing_placement(self):
         window = DesktopPetWindow()
@@ -205,6 +215,33 @@ class DesktopPetMotionTest(unittest.TestCase):
                                               locked=False, bubble_enabled=True, fps_cap=15)
             self.assertAlmostEqual(window._gait.cycle_distance, reference * window.width() / 256)
         window.close()
+
+    def test_independent_speed_settings_keep_animation_cadence_and_active_progress(self):
+        binding = parse_desktop_pet_binding({"walkSpeedPercent": 180, "runSpeedPercent": 175})
+        window = DesktopPetWindow()
+        play_walk(window)
+        window.show()
+        window.move(100, 100)
+        try:
+            self.assertTrue(window.travel_to(QPoint(400, 100), "move"))
+            walk = window._walk_speed
+            interval = window._frame_interval(window._active_animation.state.fps)
+            advance_walk(window)
+            position = window.pos()
+            window.set_travel_speeds(binding.walk_speed_percent, binding.run_speed_percent)
+            self.assertEqual(window.pos(), position)
+            self.assertAlmostEqual(window._walk_speed, walk * 1.8)
+            self.assertEqual(window._frame_interval(window._active_animation.state.fps), interval)
+            window._sync_pixel_size()
+            self.assertAlmostEqual(window._walk_speed, walk * 1.8)
+            window.cancel_travel()
+            play_run(window)
+            self.assertTrue(window.travel_to(QPoint(400, 100), "run"))
+            run = window._walk_speed
+            window.set_travel_speeds(100, 100)
+            self.assertAlmostEqual(run, window._walk_speed * 1.75)
+        finally:
+            window.close()
 
     def test_soles_follow_occupied_pixels_instead_of_canvas_midpoint(self):
         pixmap = QPixmap(256, 256)

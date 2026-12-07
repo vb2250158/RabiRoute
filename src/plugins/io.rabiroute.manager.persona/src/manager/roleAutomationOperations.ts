@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { createRoleConfigurationOwner, type RoleConfigurationContext } from "./roleConfigurationOwner.js";
+import { createRoleConfigurationOwner, validateWorkflowAutomation, type RoleConfigurationContext } from "./roleConfigurationOwner.js";
 import { RoleLifecycleError } from "@rabiroute/host-api/roleLifecycle";
 import { ReadSettingsError } from "@rabiroute/host-api/shared/readSettingsError";
 import {
@@ -25,7 +25,8 @@ const ruleFields = {
     }, additionalProperties: false }
   }, additionalProperties: false },
   action: { type: "object", properties: {
-    type: { enum: ["deliver_agent", "run_script", "record_history"] }, target: object,
+    type: { enum: ["deliver_agent", "run_script", "record_history", "run_workflow"] }, target: object,
+    projectId: text, canvasId: text,
     recentMessageLimit: { type: "integer", minimum: 0 }, message: text, template: text,
     scriptPath: text, arguments: stringList, timeoutSeconds: { type: "number", minimum: 5, maximum: 3600 }
   }, additionalProperties: false }
@@ -40,7 +41,7 @@ function rulesOf(config: RoleConfiguration): PersonaAutomationRuleDefinition[] {
   if (Array.isArray(config.automationRules)) for (const rule of config.automationRules) {
     if (!rule || typeof rule !== "object" || typeof rule.id !== "string" || !rule.id.trim()
       || !rule.trigger || !["message", "schedule"].includes(rule.trigger.type)
-      || !rule.action || !["deliver_agent", "run_script", "record_history"].includes(rule.action.type)) {
+      || !rule.action || !["deliver_agent", "run_script", "record_history", "run_workflow"].includes(rule.action.type)) {
       throw new RoleLifecycleError("AUTOMATION_STORED_RULE_INVALID", "现有自动化规则损坏，请通过角色配置 PATCH 修正；本次未修改规则。", 400);
     }
   }
@@ -48,8 +49,11 @@ function rulesOf(config: RoleConfiguration): PersonaAutomationRuleDefinition[] {
     const rules = config.automationRules === undefined && config.notificationRules !== undefined
       ? personaAutomationRulesFromNotificationRules(config.notificationRules)
       : ensureDefaultPersonaAutomations(config.automationRules);
-    return rules.map(rule => rule.action.type === "deliver_agent"
-      ? { ...rule, action: { ...rule.action, target: normalizeAgentDeliveryTarget(rule.action.target) } } : rule);
+    return rules.map(rule => {
+      validateWorkflowAutomation(rule);
+      return rule.action.type === "deliver_agent"
+        ? { ...rule, action: { ...rule.action, target: normalizeAgentDeliveryTarget(rule.action.target) } } : rule;
+    });
   } catch {
     throw new RoleLifecycleError("AUTOMATION_STORED_RULE_INVALID", "现有自动化规则损坏，请通过角色配置 PATCH 修正；本次未修改规则。", 400);
   }
@@ -89,7 +93,7 @@ function mergeRule(current: PersonaAutomationRuleDefinition, patch: RulePatch): 
 function validateRule(rule: PersonaAutomationRuleDefinition): void {
   if (!rule.id.trim()) throw new RoleLifecycleError("AUTOMATION_ID_INVALID", "自动化 ID 不能为空。", 400);
   if (!rule.trigger || !["message", "schedule"].includes(rule.trigger.type)
-    || !rule.action || !["deliver_agent", "run_script", "record_history"].includes(rule.action.type)) {
+    || !rule.action || !["deliver_agent", "run_script", "record_history", "run_workflow"].includes(rule.action.type)) {
     throw new RoleLifecycleError("AUTOMATION_RULE_INVALID", "请提供有效的触发条件和规则动作。", 400);
   }
   if (rule.trigger.type === "message" && rule.trigger.regex) {
@@ -117,7 +121,9 @@ function validateRule(rule: PersonaAutomationRuleDefinition): void {
   if (rule.action.type === "run_script" && !rule.action.scriptPath?.trim()) {
     throw new RoleLifecycleError("AUTOMATION_SCRIPT_REQUIRED", "脚本动作需要明确的脚本路径。", 400);
   }
+  validateWorkflowAutomation(rule);
 }
+
 
 function failure(error: unknown, bound?: Bound): ApiOperationResult {
   const mutationOutcome = bound?.mutationOutcome() ?? "not_started";
@@ -206,7 +212,7 @@ export function createRoleAutomationOperations(context: RoleConfigurationContext
     };
     return { contract: {
       operationId: `manager.roles.automations.${action}`, contractVersion: "1.0.0", method, pathTemplate, exposure: "public", transport: "http",
-      description: "Query or change one role automation rule through the original configuration owner; message and schedule triggers, Agent and script actions use the same saved rules as the role editor.",
+      description: "Query or change one role automation rule through the original configuration owner. Use a schedule trigger for Workbench workflow actions.",
       request: {
         path: { type: "object", required: ["roleId", ...(item ? ["ruleId"] : [])], additionalProperties: false, properties: {
           roleId: { type: "string", pattern: "^[\\p{L}\\p{N}_-]+$", minLength: 1 }, ...(item ? { ruleId: { type: "string", minLength: 1 } } : {})

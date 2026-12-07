@@ -10,6 +10,12 @@ import com.rokid.cxr.link.callbacks.IGlassAppCbk;
 import com.rokid.cxr.link.utils.CxrDefs;
 import com.rokid.cxr.link.utils.GlassInfo;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 
 public final class RokidCxrController {
     static final String GLASS_ASR_PACKAGE = "com.rabi.link.glass";
@@ -29,6 +35,9 @@ public final class RokidCxrController {
         void onPhoto(byte[] data);
 
         void onGlassAppResult(String status, String summary, String error);
+        default void onGlassAppInstallationChecked(boolean installed) {}
+        default void onGlassAppInstallationFinished(boolean success) {}
+        default void onGlassAppOpened(boolean success) {}
 
         void onNativeVoiceProtocol(String payload, String channel, String clientId);
 
@@ -178,6 +187,22 @@ public final class RokidCxrController {
         cxrLink.appUploadAndInstall(apkPath, glassAppCallback());
     }
 
+    static File copyBundledGlassApp(Context context) throws IOException {
+        String asset = "rabi-glass-debug.apk";
+        File apk = new File(context.getCacheDir(), asset);
+        File staging = File.createTempFile("rabi-glass-", ".apk", context.getCacheDir());
+        try {
+            try (InputStream input = context.getAssets().open(asset);
+                 FileOutputStream output = new FileOutputStream(staging)) {
+                input.transferTo(output);
+            }
+            Files.move(staging.toPath(), apk.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            return apk;
+        } finally {
+            Files.deleteIfExists(staging.toPath());
+        }
+    }
+
     public void startGlassAsrApp() {
         closeCustomViewBeforeGlassAppStart();
         log("appStart entry=" + GLASS_ASR_ENTRY);
@@ -310,6 +335,7 @@ public final class RokidCxrController {
             @Override
             public void onInstallAppResult(boolean success) {
                 glassAppResult(success ? "ok" : "failed", "onInstallAppResult=" + success, "");
+                listener.onGlassAppInstallationFinished(success);
             }
 
             @Override
@@ -320,6 +346,7 @@ public final class RokidCxrController {
             @Override
             public void onOpenAppResult(boolean success) {
                 glassAppResult(success ? "started" : "failed", "onOpenAppResult=" + success, "");
+                listener.onGlassAppOpened(success);
             }
 
             @Override
@@ -330,11 +357,13 @@ public final class RokidCxrController {
             @Override
             public void onGlassAppResume(boolean resumed) {
                 glassAppResult(resumed ? "started" : "ok", "onGlassAppResume=" + resumed, "");
+                if (resumed) listener.onGlassAppOpened(true);
             }
 
             @Override
             public void onQueryAppResult(boolean installed) {
                 glassAppResult(installed ? "ok" : "partial", "onQueryAppResult installed=" + installed, installed ? "" : "眼镜端应用尚未安装");
+                listener.onGlassAppInstallationChecked(installed);
             }
         };
     }

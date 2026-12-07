@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveAndDeliverCodexSession } from "./codexSessionResolver.js";
+import { resolveAndDeliverCodexSession, resolveCodexSession } from "./codexSessionResolver.js";
 
 test("an exact task id remains authoritative when a turn uses another configured workspace", async () => {
   const existing = {
@@ -123,6 +123,28 @@ test("explicitly clearing the id before changing the Rabi name rebinds by the ne
 
   assert.equal(result.kind, "name");
   assert.deepEqual(delivered, [renamedTarget.id]);
+});
+
+test("a deleted primary Codex binding creates a new task and propagates owner read failures", async () => {
+  const title = "Configured primary";
+  const cwd = process.cwd();
+  const threadId = "019f0000-0000-7000-8000-000000000040";
+  const created = { id: "019f0000-0000-7000-8000-000000000041", title, cwd };
+  const params = { threadId, title, cwd, createIfMissing: true, replaceMissingBinding: true };
+  let creates = 0;
+  const dependencies = {
+    scope: {},
+    read: async () => null,
+    list: async () => { throw new Error("Do not select a same-name task for a deleted binding."); },
+    create: async () => { creates++; return created; }
+  };
+  const results = await Promise.all([resolveCodexSession(params, dependencies), resolveCodexSession(params, dependencies)]);
+  assert.deepEqual(results, [{ kind: "created", thread: created }, { kind: "created", thread: created }]);
+  assert.equal(creates, 1);
+  await assert.rejects(resolveCodexSession(params, {
+    ...dependencies, read: async () => { throw new Error("Owner offline"); }
+  }), /Owner offline/);
+  assert.equal(creates, 1);
 });
 
 test("an archived saved binding creates a new task even when an active same-name task exists", async () => {

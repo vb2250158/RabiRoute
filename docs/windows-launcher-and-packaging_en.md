@@ -6,9 +6,11 @@ English | <a href="./windows-launcher-and-packaging.md">简体中文</a>
 
 # Windows Desktop Launch and Packaging
 
-Windows startup adds a highest-privilege Host task registered through one UAC approval, limited-mode fallback and synchronized logon autostart. See [camera events and HA recovery](home-camera-events_en.md) for privilege scope, managed HA children, legacy-task migration and installed acceptance. Source editing does not upgrade the stable Host or trigger UAC.
+Windows Host, Developer activation and rollback launch with the current user's permissions. Xiaomi Home requests authorization for local HAOS during endpoint setup. Plugin installation, Host startup and opening settings all work with standard permissions. See [camera events and HA recovery](home-camera-events_en.md) for the privilege boundary and verification steps.
 
-New Host tasks use Windows task priority `4`, giving the interactive service normal CPU, I/O and memory priority. The Windows default task priority `7` suits background work and can delay Host and child startup when disk or memory is busy. An administrator repairs an existing task in place, preserving its action, account and logon-autostart setting, then verifies that the actual Host, Manager and tray become ready.
+Build and packaging run with standard permissions, and packaging uses `--self-test` for its smoke check. Automated setup verification uses `RabiRouteHost.exe --command activate`, which also applies to the historical release used in upgrade tests. Developer activation reuses the installed bootstrap. Update older bootstraps through the full Windows release to adopt the new background-start behavior.
+
+The next invocation of an existing highest-privilege Host logon task verifies ownership, changes the task to standard privileges and starts the current Host through the desktop. The task retains its logon setting, action, account and priority.
 
 After the existing task-ownership check, Host returns immediately when logon autostart already has the requested value. It does not re-register the task or require an elevated token for an unchanged value. Actual changes retain the original Windows permission boundary; install commit and snapshot restore use the same owner. Adjacent native regression: `dotnet run --project desktop/windows-bootstrap-autostart-tests/RabiRouteAutostartOwner.Tests.csproj -c Release`. These checks use a controlled OS adapter for the original owner and do not prove actual logon behavior.
 
@@ -70,6 +72,10 @@ Manifest mode rejects duplicates, path escapes, private data/environment paths, 
 ## Installation, upgrades, and recovery
 
 ### Release and acceptance criteria for installation and updates
+
+The Windows Setup base installation includes Host, Manager, the Web UI, the tray, and their shared runtime. In Custom installation, select each Agent and message endpoint individually. The Roles module lets you select Memory, Plans, and Desktop Pet independently. Setup includes the dependencies of each selection and verifies every component archive against SHA-256. Place the component ZIPs next to Setup for an offline installation. The full portable ZIP includes all modules.
+
+Setup preselects the modules present in the current installation during an upgrade. For a silent base installation, pass `/COMPONENTS="core,desktop"`. Additional selections use names such as `agents\agent_codex,messages\endpoint_webhook,roles\role_plans`. Role is optional as a filter or context for general search and delivery. Targets inside a role require that role's identity.
 
 For a user installation or update, start with the [install and update guide](../INSTALL_en.md) to select the channel and entry point.
 
@@ -308,7 +314,7 @@ GitHub Actions explicitly sets a local Runner output directory through `RABIROUT
 The release contains:
 
 - a self-contained, single-file .NET 9 `RabiRouteHost.exe`;
-- the `dist/` Manager, RibiWebGUI, and 42 built-in plugin packages;
+- the `dist/` Manager, RibiWebGUI, and selected plugin packages. The full portable archive includes every plugin.
 - a local Node.js runtime and production dependencies;
 - the presentation-only PySide6/Qt Desktop under `desktop-runtime/`;
 - default configuration and public assets.

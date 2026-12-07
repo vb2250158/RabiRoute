@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
 import { createDesktopRepairApproval } from "../windowsDesktopRepairApproval.js";
 import { installWindowsDesktopRepair } from "../windowsDesktopRepairInstall.js";
-import { closeConfirmedWindowsCodexDesktop, discoverWindowsCodexDesktopForRepair, openWindowsCodexDesktop,
+import { closeConfirmedWindowsCodexDesktop, discoverWindowsCodexDesktopForRepair, openCodexRepairThroughExplorer, recoverWindowsCodexDesktop,
   type WindowsCodexDesktopTarget } from "../windowsDesktopRepairLifecycle.js";
 import { connectRepairedCodexOwner } from "../windowsDesktopRepairOwnerConnection.js";
 import { desktopRepairStateDirectory, publishDesktopRepairRevision } from "../windowsDesktopRepairState.js";
@@ -88,23 +88,29 @@ export function createCodexDesktopRepairOperations(options: {
       if (options.readOnly()) throw new Error("This RabiRoute installation is read-only.");
       const launchId = randomUUID();
       await closeConfirmedWindowsCodexDesktop(original);
-      try { await openWindowsCodexDesktop(original, { launcher: installation.launcher, launchId }); }
-      catch (error) {
-        await openWindowsCodexDesktop(original).catch(() => {});
-        throw error;
-      }
-      const deadline = Date.now() + 40_000;
-      do {
-        const connection = await connectRepairedCodexOwner(installation.directory, launchId).catch(() => undefined);
-        if (connection) {
-          connection.socket.close();
-          if (connection.owner.desktop.package !== original.packageId) break;
-          await publishDesktopRepairRevision(stateDirectory, installation.revision);
-          return { state: "connected", revision: installation.revision };
+      try {
+        await openCodexRepairThroughExplorer(original.desktop, { launcher: installation.launcher, launchId });
+        const deadline = Date.now() + 40_000;
+        do {
+          const connection = await connectRepairedCodexOwner(installation.directory, launchId).catch(() => undefined);
+          if (connection) {
+            connection.socket.close();
+            if (connection.owner.desktop.package !== original.packageId) break;
+            await publishDesktopRepairRevision(stateDirectory, installation.revision);
+            return { state: "connected", revision: installation.revision };
+          }
+          await delay(500);
+        } while (Date.now() < deadline);
+        throw new Error("The repaired Codex Desktop connection did not verify.");
+      } catch (error) {
+        const reason = error instanceof Error ? error.message.split(/\r?\n/)[0] : "Unknown startup error.";
+        try {
+          await recoverWindowsCodexDesktop();
+        } catch (recoveryError) {
+          throw new Error(`Codex Desktop repair failed. ${reason} Windows could not confirm that the window reopened.`, { cause: recoveryError });
         }
-        await delay(500);
-      } while (Date.now() < deadline);
-      throw new Error("Codex Desktop restarted, but the repaired connection did not verify.");
+        throw new Error(`Codex Desktop reopened. The repair did not complete. ${reason}`, { cause: error });
+      }
     }
   });
 
@@ -139,13 +145,16 @@ export function createCodexDesktopRepairOperations(options: {
       }
     }
   }));
+  let lastAutomaticRepairAt: number | undefined;
   return [...manual, {
     contract: {
       operationId: "agent.providers.codex.desktop-repair.before-delivery", contractVersion: "1.0.0",
       method: "POST", pathTemplate: route + "/before-delivery", exposure: "internal", transport: "http",
-      description: "Restore the local Windows Codex Desktop connection for an explicit tray delivery.",
+      description: "Restore the local Windows Codex Desktop connection for tray delivery or a pending local mobile delivery.",
       request: { path: empty, query: empty, headers: { type: "object" }, deadlineMs: 115_000,
-        body: { kind: "json", maxBytes: 64, schema: empty } },
+        body: { kind: "json", maxBytes: 64, schema: {
+          type: "object", additionalProperties: false, properties: { automatic: { type: "boolean" } }
+        } } },
       responses: { "200": response, "403": response, "409": response, "503": response },
       effects: { mode: "installation-write", description: "May install the repair and restart the identified local Desktop before any delivery is sent." },
       recovery: { strategy: "owner-read", description: "Read the current Desktop state after a lost response. Do not replay the restart." },
@@ -161,6 +170,13 @@ export function createCodexDesktopRepairOperations(options: {
           return { status: 409, body: { code: -1, message: "The tray no longer matches the active RabiRoute Manager generation." } };
         }
         input.signal?.throwIfAborted();
+        if ((input.body as { automatic?: boolean } | undefined)?.automatic === true) {
+          const now = Date.now();
+          if (lastAutomaticRepairAt !== undefined && now - lastAutomaticRepairAt < 120_000) {
+            return { status: 200, body: { code: 0, data: { state: "waiting_for_recovery" } } };
+          }
+          lastAutomaticRepairAt = now;
+        }
         const result = await approval.repairForDelivery();
         return { status: 200, body: { code: 0, data: result ?? null } };
       } catch (error) {

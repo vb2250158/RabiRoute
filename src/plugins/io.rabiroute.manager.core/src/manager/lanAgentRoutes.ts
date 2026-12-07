@@ -6,7 +6,7 @@ import type { LanAgentReleaseStore } from "@rabiroute/host-api/manager/lanAgentR
 import type { InstanceAgent } from "@rabiroute/host-api/shared/agentInstance";
 import type { LanAgentAuthority } from "@rabiroute/host-api/manager/lanAgentAuthority";
 import type { AgentResourceCatalog } from "./agentResourceCatalog.js";
-import type { ApiOperationContract, ApiOperationDefinition, ApiOperationInput, ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
+import type { ApiOperationContract, ApiOperationDefinition, ApiOperationInput, ApiOperationResult, ApiSchema } from "@rabiroute/host-api/manager/apiOperationContract";
 import { assertTrustedLanAgentPrincipal } from "@rabiroute/host-api/manager/lanAgentRequestAccess";
 import { hasAuthenticatedConnectionRequest } from "@rabiroute/host-api/manager/connectionRequestAccess";
 import { LanAgentReleaseSelectionConflictError } from "@rabiroute/host-api/manager/lanAgentReleaseStore";
@@ -58,6 +58,7 @@ function computerSettingsContract(context:LanAgentRoutesContext,route:Management
   };
 }
 type ComputerSettingsResetRoute = Readonly<{key:"computer-settings.reset";method:"POST";pathTemplate:string}>;
+const computerHandoffRoute = { key: "computer-handoff.read", method: "GET", pathTemplate: "/api/computers/:instanceId/handoff" } as const;
 
 
 const managementPurposes: Record<string, [string, string[]]> = {
@@ -104,6 +105,30 @@ export function createLanAgentManagementOperations(context: LanAgentRoutesContex
       category: {id:"devices",title:"设备与电脑"}, keywords:["电脑","电脑控制","computer","computer control","settings"],
       ...(route.key !== "computers.list" ? { inputSources:[{field:"path.instanceId",operationId:"manager.lan-agent.instances.list",resultPath:"/instances",valuePath:"/instanceId"}] } : {})
     } } : {}), handler: input => run(context, route, input) }));
+  const computerList = operations.find(operation => operation.contract.operationId === "manager.lan-agent.computers.list")!.contract;
+  const text = { type: "string" };
+  const id = { ...text, minLength: 1, maxLength: 256, pattern: "\\S" };
+  const object = (properties: Record<string, ApiSchema>, required: string[] = []): ApiSchema =>
+    ({ type: "object", properties, required, additionalProperties: false });
+  operations.push({
+    contract: {
+      ...computerList, operationId: "manager.lan-agent.computer-handoff.read", pathTemplate: computerHandoffRoute.pathTemplate,
+      description: "Read the exact computer's display information and a relative link to the WebGUI remote control entry.",
+      request: { ...computerList.request, path: object({ instanceId: id }, ["instanceId"]), query: object({ ownerDeviceId: id }) },
+      responses: { ...computerList.responses, "200": { mediaType: "application/json", schema: object({ code: { const: 0 },
+        data: object({ kind: { const: "rabi.computer-handoff.v1" }, instanceId: text, ownerDeviceId: text,
+          name: text, platform: text, status: { enum: ["online", "offline", "unknown"] }, webPath: text },
+        ["kind", "instanceId", "name", "status", "webPath"]) }, ["code", "data"]) } }
+    },
+    discovery: {
+      title: "生成对话中的电脑远控入口", category: { id: "devices", title: "设备与电脑" },
+      keywords: ["电脑", "远程控制", "对话卡片", "computer handoff", "remote desktop"],
+      summary: "用电脑列表中同一条记录的 instanceId 和可选 ownerDeviceId 读取名称、状态及相对 WebGUI 链接。",
+      relatedOperations: ["manager.lan-agent.computers.list"],
+      inputSources: [{ field: "path.instanceId", operationId: "manager.lan-agent.computers.list", resultPath: "/data/computers", valuePath: "/instanceId" }]
+    },
+    handler: input => run(context, computerHandoffRoute, input)
+  });
   const readRoute=LAN_AGENT_MANAGEMENT_ROUTES.find(route=>route.key==="computer-settings.read")!;
   const resetRoute:ComputerSettingsResetRoute={key:"computer-settings.reset",method:"POST",pathTemplate:readRoute.pathTemplate+"/reset"};
   const readContract=computerSettingsContract(context,readRoute);
@@ -117,7 +142,7 @@ export function createLanAgentManagementOperations(context: LanAgentRoutesContex
   return operations;
 }
 
-async function run(context: LanAgentRoutesContext, route: ManagementRoute | ComputerSettingsResetRoute, input: ApiOperationInput): Promise<ApiOperationResult> {
+async function run(context: LanAgentRoutesContext, route: ManagementRoute | ComputerSettingsResetRoute | typeof computerHandoffRoute, input: ApiOperationInput): Promise<ApiOperationResult> {
   const headers = { "cache-control": "no-store" };
   const output = (status: number, body: unknown): ApiOperationResult => ({ status, headers, body });
   const unauthorized = (management = false): ApiOperationResult => ({ ...output(401, { code: -1,
@@ -157,12 +182,35 @@ async function run(context: LanAgentRoutesContext, route: ManagementRoute | Comp
         guard(); return output(201, { code: 0, data });
       }
       case "instances.list": {
-        const instances = context.registry.listInstances(context.localAgents?.());
+        const instances = context.registry.listInstances(context.localAgents?.(), true);
         guard(); return output(200, { code: 0, instances, credentialDiagnostics: context.authority?.getSnapshot().diagnostics ?? [] });
       }
       case "computers.list": {
         const data = await context.registry.listComputers(input.query.scope === "local" ? "local" : "all");
         guard(); return output(200, {code:0,data});
+      }
+      case "computer-handoff.read": {
+        const instanceId = input.path.instanceId!;
+        const ownerDeviceId = typeof input.query.ownerDeviceId === "string" ? input.query.ownerDeviceId : "";
+        const directory = await context.registry.listComputers(ownerDeviceId ? "all" : "local");
+        guard();
+        const matches = directory.computers.filter(row => row.instanceId === instanceId && (row.ownerDeviceId || "") === ownerDeviceId);
+        if (matches.length > 1) return output(409, { code: -1, message: "The computer identity is ambiguous." });
+        if (!matches.length) {
+          const unavailable = directory.sourceErrors.some(issue => issue.ownerDeviceId === ownerDeviceId || issue.ownerDeviceId === "peers");
+          return output(unavailable ? 503 : 404, { code: -1,
+            message: unavailable ? "The computer directory could not verify this target." : "The specified computer is unavailable in the directory." });
+        }
+        const row = matches[0]!;
+        const name = [row.name, row.hostname, instanceId].find(value => typeof value === "string" && value.trim());
+        const query = new URLSearchParams({ instanceId, view: "remote" });
+        if (ownerDeviceId) query.set("deviceId", ownerDeviceId);
+        return output(200, { code: 0, data: {
+          kind: "rabi.computer-handoff.v1", instanceId, ...(ownerDeviceId ? { ownerDeviceId } : {}), name,
+          ...(typeof row.platform === "string" ? { platform: row.platform } : {}),
+          status: row.status === "online" || row.status === "offline" ? row.status : "unknown",
+          webPath: `/#/device-link?${query}`
+        } });
       }
       case "computer-settings.read":
       case "computer-settings.reset":

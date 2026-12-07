@@ -10,6 +10,23 @@ const activeEvidence = (turnId: string) => ({
   readActivity: async () => ({ state: "active" as const, observedAtMs: 1, turnId })
 });
 
+test("a relaunched Desktop finds the newest live turn before rollout catches up", async () => {
+  const calls: string[] = [];
+  const reply = await deliverOnRepairedAppServer(async (method, params) => {
+    calls.push(method);
+    if (method === "thread/read") return { thread: { id: input.threadId, status: { type: "active" } } };
+    if (method === "thread/turns/list") {
+      assert.deepEqual(params, { threadId: input.threadId, limit: 1, sortDirection: "desc" });
+      return { data: [{ id: "live-turn", status: "inProgress" }] };
+    }
+    assert.equal(method, "turn/steer");
+    assert.equal((params as { expectedTurnId: string }).expectedTurnId, "live-turn");
+    return { turnId: "live-turn" };
+  }, input, { readActivity: async () => ({ state: "inactive", observedAtMs: 1 }) });
+  assert.equal(reply.action, "steered");
+  assert.deepEqual(calls, ["thread/read", "thread/turns/list", "turn/steer"]);
+});
+
 test("the verified Desktop owner creates the task and sends the first screenshot to that exact ID", async () => {
   const commands: string[] = [];
   const stages: string[] = [];
@@ -178,9 +195,11 @@ test("the verified socket survives readiness and delivery until the repair owner
   });
   t.after(() => desktop.dispose());
   assert.deepEqual(await Promise.all([desktop.ready(), desktop.ready()]), [true, true]);
+  assert.equal(await desktop.readThreadActivity(input.threadId), "idle");
+  assert.equal(await desktop.readThreadActivity("another-thread"), undefined);
   assert.equal((await desktop.deliver(input))?.action, "started");
   assert.equal(connects, 1);
-  assert.deepEqual(methods, ["initialize", "initialized", "thread/read", "turn/start"]);
+  assert.deepEqual(methods, ["initialize", "initialized", "thread/read", "thread/read", "thread/read", "turn/start"]);
   generation += 1;
   assert.equal(await desktop.ready(), true);
   assert.equal(connects, 2);

@@ -1,7 +1,10 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { mkdtemp, readFile, rmdir, unlink } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import type { DesktopRepairTarget } from "./windowsDesktopRepairApproval.js";
 
@@ -92,7 +95,7 @@ try {
   $result = [Rabi.CodexDesktopRestart]::RmRegisterResources($handle, 0, $null, 1, [Rabi.CodexDesktopRestart+ProcessIdentity[]]@($identity), 0, $null)
   if ($result -ne 0) { throw ('Windows could not register the confirmed Codex process: ' + $result) }
   $result = [Rabi.CodexDesktopRestart]::RmShutdown($handle, 0, [IntPtr]::Zero)
-  if ($result -ne 0 -or !$proc.WaitForExit(10000)) { throw ('Codex Desktop did not exit gracefully: ' + $result) }
+  if (!$proc.WaitForExit(10000)) { throw ('Codex Desktop did not exit gracefully: ' + $result) }
   [Console]::Write('exited')
 } finally { [void][Rabi.CodexDesktopRestart]::RmEndSession($handle) }
 `;
@@ -105,7 +108,7 @@ export async function closeConfirmedWindowsCodexDesktop(target: WindowsCodexDesk
   if (stdout.trim() !== "exited") throw new Error("Windows did not confirm the original Codex Desktop exited.");
 }
 
-const openThroughExplorer = String.raw`
+const verifyExplorer = String.raw`
 $ErrorActionPreference = 'Stop'
 $windows = (New-Object -ComObject Shell.Application).Windows()
 $desktopWindow = 0
@@ -125,6 +128,9 @@ if (!$shellProcess -or $session -eq 0 -or $shellProcess.SessionId -ne $session -
 }
 $owner = Invoke-CimMethod -InputObject $shellProcess -MethodName GetOwnerSid
 if ($owner.ReturnValue -ne 0 -or $owner.Sid -ne $sid) { throw 'The Windows desktop shell belongs to another user.' }
+`;
+
+const openThroughExplorer = verifyExplorer + String.raw`
 $desktop.Document.Application.ShellExecute(
   (Join-Path $PSHOME 'powershell.exe'),
   ('-NoProfile -NonInteractive -EncodedCommand ' + $env:RABI_CODEX_SHELL_LAUNCH),
@@ -134,33 +140,77 @@ $desktop.Document.Application.ShellExecute(
 `;
 
 /** Start the repaired app from the user's own shell, so it keeps the process-only launcher settings. */
-export async function openCodexRepairThroughExplorer(desktop: string, repair: { launcher: string; launchId: string }): Promise<void> {
-  const payload = Buffer.from(JSON.stringify({ desktop, ...repair })).toString("base64");
+export async function openCodexRepairThroughExplorer(desktop: string, repair: { launcher: string; launchId: string }): Promise<number> {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "rabi-codex-start-"));
+  const receipt = path.join(directory, "result.json");
+  const staged = path.join(directory, "result.tmp");
+  const deadline = Date.now() + 30_000;
+  const payload = Buffer.from(JSON.stringify({ desktop, ...repair, receipt, staged, deadline })).toString("base64");
   const script = `
 $ErrorActionPreference = 'Stop'
 $launch = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${payload}')) | ConvertFrom-Json
-$env:CODEX_CLI_PATH = $launch.launcher
-$env:RABI_CODEX_REPAIR_LAUNCH_ID = $launch.launchId
-$start = [Diagnostics.ProcessStartInfo]::new($launch.desktop)
-$start.WorkingDirectory = Split-Path -Parent $launch.desktop
-$start.UseShellExecute = $false
-[void][Diagnostics.Process]::Start($start)
+if ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() -ge $launch.deadline -or
+    ![IO.Directory]::Exists([IO.Path]::GetDirectoryName($launch.receipt))) { return }
+try {
+  $env:CODEX_CLI_PATH = $launch.launcher
+  $env:RABI_CODEX_REPAIR_LAUNCH_ID = $launch.launchId
+  $start = [Diagnostics.ProcessStartInfo]::new($launch.desktop)
+  $start.WorkingDirectory = Split-Path -Parent $launch.desktop
+  $start.UseShellExecute = $false
+  $child = [Diagnostics.Process]::Start($start)
+  $result = @{processId=$child.Id}
+} catch {
+  $result = @{error=$_.Exception.GetBaseException().Message}
+}
+[IO.File]::WriteAllText($launch.staged, ($result | ConvertTo-Json -Compress))
+[IO.File]::Move($launch.staged, $launch.receipt)
 `;
   const encoded = Buffer.from(script, "utf16le").toString("base64");
-  const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", openThroughExplorer], {
-    env: { ...process.env, RABI_CODEX_SHELL_LAUNCH: encoded }, timeout: 10_000, windowsHide: true
-  });
-  if (stdout.trim() !== "dispatched") throw new Error("The Windows desktop shell did not accept the launch.");
+  try {
+    const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", openThroughExplorer], {
+      env: { ...process.env, RABI_CODEX_SHELL_LAUNCH: encoded }, timeout: 22_000, windowsHide: true
+    });
+    if (stdout.trim() !== "dispatched") throw new Error("The Windows desktop shell did not accept the launch.");
+    do {
+      const result = await readFile(receipt, "utf8").catch(error => {
+        if (error.code !== "ENOENT") throw error;
+      });
+      if (result) {
+        const { processId, error } = JSON.parse(result) as { processId?: number; error?: string };
+        if (!processId) throw new Error(`Could not start Codex Desktop from Explorer: ${error ?? "No process was created."}`);
+        return processId;
+      }
+      await delay(200);
+    } while (Date.now() < deadline);
+    throw new Error("Explorer did not confirm that Codex Desktop started.");
+  } finally {
+    for (const file of [receipt, staged]) {
+      await unlink(file).catch(error => { if (error.code !== "ENOENT") throw error; });
+    }
+    await rmdir(directory);
+  }
 }
 
-export async function openWindowsCodexDesktop(target: WindowsCodexDesktopTarget, repair?: { launcher: string; launchId: string }): Promise<void> {
-  if (repair) return openCodexRepairThroughExplorer(target.desktop, repair);
-  const env = { ...process.env };
-  delete env.CODEX_CLI_PATH;
-  delete env.RABI_CODEX_REPAIR_LAUNCH_ID;
-  const child = spawn(target.desktop, [], { env, cwd: path.dirname(target.desktop), detached: true, stdio: "ignore" });
-  return new Promise((resolve, reject) => {
-    child.once("error", reject);
-    child.once("spawn", () => { child.unref(); resolve(); });
+const recoverThroughExplorer = verifyExplorer + String.raw`
+$package = Get-AppxPackage -Name OpenAI.Codex | Where-Object { $_.PackageFamilyName -eq 'OpenAI.Codex_2p2nqsd0c76g0' -and $_.SignatureKind -eq 'Store' } | Select-Object -First 1
+if (!$package) { throw 'The Store installation of Codex Desktop is unavailable.' }
+$desktop.Document.Application.ShellExecute(('shell:AppsFolder\' + $package.PackageFamilyName + '!App'), '', '', 'open', 1)
+$app = Join-Path $package.InstallLocation 'app'
+$until = [DateTime]::UtcNow.AddSeconds(8)
+do {
+  $visible = Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object {
+    $_.SessionId -eq $session -and $_.MainWindowHandle -ne 0 -and $_.Path -in (Join-Path $app 'ChatGPT.exe'),(Join-Path $app 'Codex.exe')
+  } | Select-Object -First 1
+  if ($visible) { [Console]::Write('opened'); return }
+  Start-Sleep -Milliseconds 250
+} while ([DateTime]::UtcNow -lt $until)
+throw 'Windows did not confirm that the Codex Desktop window reopened.'
+`;
+
+/** Use the normal Store activation to bring back the existing window or open a new one. */
+export async function recoverWindowsCodexDesktop(): Promise<void> {
+  const { stdout } = await run(shell, ["-NoProfile", "-NonInteractive", "-Command", recoverThroughExplorer], {
+    timeout: 18_000, windowsHide: true
   });
+  if (stdout.trim() !== "opened") throw new Error("Windows did not confirm that the Codex Desktop window reopened.");
 }

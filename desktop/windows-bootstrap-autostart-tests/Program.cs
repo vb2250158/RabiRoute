@@ -14,6 +14,23 @@ internal static class Program {
   Case("foreign samefalse is rejected before no-op",true,false,false,false,true,true,0);
   Case("foreign privileged samefalse remains rejected",true,false,false,true,true,true,0);
   Case("missing retains original no-op",false,false,true,false,false,false,0);
+  Fixture.Reset(Path.Combine(Path.GetTempPath(),"RabiRoute-owner-synthetic","RabiRouteHost.exe"),true,true,true,false);
+  using(var owner=new WindowsHostElevationDriver(Fixture.Executable)) {
+    checks++;
+    owner.UseStandardLogonTask();
+    owner.UseStandardLogonTask();
+    if(owner.InspectTask()!=ElevatedTaskState.Standard || Fixture.Writes!=1 || !Fixture.Trigger.Enabled) {
+      failed++;
+      Console.WriteLine("FAIL legacy migration must preserve logon intent and apply only once");
+    }
+    checks++;
+    Fixture.Elevated=false;
+    owner.SetAutostart(false);
+    if(Fixture.Writes!=2 || Fixture.Trigger.Enabled) {
+      failed++;
+      Console.WriteLine("FAIL standard task should permit the existing autostart update");
+    }
+  }
   Console.WriteLine($"checks={checks} failed={failed}; exact linked owner, test-only OS boundary; no real tasks touched");return failed==0?0:1;
  }
 }

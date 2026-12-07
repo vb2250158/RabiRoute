@@ -25,6 +25,10 @@ export type XiaomiHomeGatewayExecution = Readonly<{
   appendLog: (gatewayId: string, message: string) => void;
 }>;
 
+function isEnabledXiaomiHomeRoute(definition: GatewayDefinition): boolean {
+  return definition.enabled !== false && gatewayAdapterTypes(definition).includes("xiaomiHome");
+}
+
 export function parseXiaomiHomeEventCliDelivery(stdout: string): XiaomiHomeGatewayDeliveryResult | null {
   const line = stdout.split(/\r?\n/).reverse().find(item => item.startsWith(SYSTEM_EVENT_RESULT_PREFIX));
   if (!line) return null;
@@ -137,9 +141,8 @@ export function createXiaomiHomeGatewayDelivery(execution: XiaomiHomeGatewayExec
     assertActive();
     access?.assert();
     const roleId = sanitizeRoleId(context.agentRoleId);
-    const candidates = roleId ? execution.routeSnapshots().filter(({ definition }) => definition.enabled !== false
-      && (sanitizeRoleId(definition.agentRoleId) || routeRuntimeParts(definition.id).roleId) === roleId
-      && gatewayAdapterTypes(definition).includes("xiaomiHome")) : [];
+    const candidates = roleId ? execution.routeSnapshots().filter(({ definition }) => isEnabledXiaomiHomeRoute(definition)
+      && (sanitizeRoleId(definition.agentRoleId) || routeRuntimeParts(definition.id).roleId) === roleId) : [];
     if (!candidates.length) return [{ status: "missed", matchedRuleCount: 0, sentPacketCount: 0, reason: "no_matching_xiaomi_home_gateway" }];
     const deliveries = candidates.map(({ definition }) => {
       access?.dispatch();
@@ -153,6 +156,7 @@ export function createXiaomiHomeGatewayDelivery(execution: XiaomiHomeGatewayExec
   }
 
   return Object.freeze({
+    hasEnabledEndpoint: () => execution.routeSnapshots().some(({ definition }) => isEnabledXiaomiHomeRoute(definition)),
     deliverEvent(event: XiaomiHomeEvent, context: XiaomiHomeEventDeliveryContext, access?: XiaomiHomeRequestAuthority) {
       const work = deliver(event, context, access);
       pending.add(work);

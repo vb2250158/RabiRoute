@@ -11,28 +11,25 @@ import com.rabi.link.recording.RabiRecordingHubActivity
 /** Exercise actual touch dispatch and asynchronous storage scanning on a device. */
 class StorageUiInstrumentation : Instrumentation() {
     override fun onCreate(arguments: Bundle) { super.onCreate(arguments); start() }
+
+    private fun awaitStorageButton(): android.view.accessibility.AccessibilityNodeInfo {
+        val deadline = SystemClock.uptimeMillis() + 15_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("存储管理")
+                ?.firstOrNull { it.text?.toString() == "存储管理" }?.let { return it }
+            SystemClock.sleep(100)
+        }
+        error("Devices did not show storage management")
+    }
+
     override fun onStart() {
         val result = Bundle(); var code = Activity.RESULT_OK
         try {
             val monitor = addMonitor(RabiRecordingHubActivity::class.java.name,null,false)
-            targetContext.startActivity(Intent(targetContext,RabiRecordingHubActivity::class.java).putExtra("page","records").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            targetContext.startActivity(Intent(targetContext,RabiRecordingHubActivity::class.java).putExtra("page","devices").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
             check(monitor.waitForActivityWithTimeout(10000) != null)
             removeMonitor(monitor); waitForIdleSync()
-            val preview=uiAutomation.rootInActiveWindow
-            fun reveal(n: android.view.accessibility.AccessibilityNodeInfo): Boolean {
-                if(n.contentDescription?.toString()=="显示或隐藏记录控制") return n.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
-                for(i in 0 until n.childCount) n.getChild(i)?.let { if(reveal(it)) return true }
-                return false
-            }
-            fun devices(n: android.view.accessibility.AccessibilityNodeInfo): android.view.accessibility.AccessibilityNodeInfo? {
-                if(n.contentDescription?.toString()=="记录设备") return n
-                for(i in 0 until n.childCount) n.getChild(i)?.let { child -> devices(child)?.let { return it } }
-                return null
-            }
-            if(devices(preview)==null) { check(reveal(preview)); waitForIdleSync() }
-            checkNotNull(devices(uiAutomation.rootInActiveWindow)).performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
-            waitForIdleSync()
-            val button = uiAutomation.rootInActiveWindow.findAccessibilityNodeInfosByText("存储管理").first { it.text?.toString() == "存储管理" }
+            val button = awaitStorageButton()
             val bounds = android.graphics.Rect(); button.getBoundsInScreen(bounds)
             val now = SystemClock.uptimeMillis()
             sendPointerSync(MotionEvent.obtain(now,now,MotionEvent.ACTION_DOWN,bounds.exactCenterX(),bounds.exactCenterY(),0))

@@ -586,6 +586,8 @@ export function createCodexRuntime(options: { desktopBridgeOptions?: CodexDeskto
 
 
   async function codexDesktopThreadRuntimeStatus(thread: CodexDesktopThread): Promise<CodexThreadRuntimeStatus> {
+    const repairedStatus = await repairedDesktop.readThreadActivity(thread.id);
+    if (repairedStatus) return repairedStatus;
     const desktopReady = await desktopBridge.isReady();
     return classifyCodexDesktopThread(thread, desktopReady);
   }

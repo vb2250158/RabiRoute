@@ -299,6 +299,7 @@ type DshSessionListItem = {
   origin?: string;
   cwd?: string;
   agentPreset?: string;
+  archived?: boolean;
   projections?: { values?: { title?: string; agentPreset?: string; modelSelection?: { next: DshModelSelection | null; lastUsed: DshModelSelection | null } } };
 };
 
@@ -308,7 +309,7 @@ export type DshSessionSummary = {
   updatedAt?: string;
   warnings?: string[];
   cwd?: string;
-  archived: false;
+  archived: boolean;
   active: boolean;
   status: { type: "active" | "idle" };
   source: "DSH session (apiproxy)";
@@ -364,7 +365,7 @@ function dshSessionSummary(item: DshSessionListItem): DshSessionSummary | null {
     ...(updatedAt ? { updatedAt } : {}),
     ...(warnings.length ? { warnings } : {}),
     cwd,
-    archived: false,
+    archived: item.archived === true,
     active,
     status: { type: active ? "active" : "idle" },
     source: "DSH session (apiproxy)"
@@ -553,12 +554,13 @@ async function createDshSessionIdempotently(params: {
   cwd: string;
   baseUrl: string;
   agentPreset?: string;
-}): Promise<DshSessionSummary> {
+}, replacementForSessionId = ""): Promise<DshSessionSummary> {
   const key = JSON.stringify([
     normalizedDshBaseUrl(params.baseUrl),
     canonicalDshWorkspace(params.cwd),
     params.title.trim(),
-    params.agentPreset?.trim() || ""
+    params.agentPreset?.trim() || "",
+    replacementForSessionId
   ]);
   const existing = dshCreations.get(key);
   if (existing && (existing.settledAt === undefined || Date.now() - existing.settledAt <= recentDshCreationTtlMs)) {
@@ -579,6 +581,7 @@ export async function resolveDshSession(params: {
   title: string;
   cwd: string;
   createIfMissing: boolean;
+  replaceMissingBinding?: boolean;
   baseUrl?: string;
   agentPreset?: string;
 }): Promise<DshSessionResolution> {
@@ -591,17 +594,24 @@ export async function resolveDshSession(params: {
   if (isDshSessionId(sessionId)) {
     const row = await findDshSessionRow(baseUrl, sessionId);
     const exact = row && dshSessionSummary(row);
-    if (exact) {
+    if (exact && !exact.archived) {
       if (!exact.cwd || !sameDshWorkspace(exact.cwd, cwd)) {
         return { kind: "workspace-mismatch", thread: exact };
       }
       await ensureDshSessionPreset(baseUrl, exact, params.agentPreset);
       return { kind: "id", thread: exact };
     }
+    if (exact?.archived || params.replaceMissingBinding) {
+      if (!params.createIfMissing) return { kind: "missing" };
+      return {
+        kind: "created",
+        thread: await createDshSessionIdempotently({ title, cwd, baseUrl, agentPreset: params.agentPreset }, sessionId)
+      };
+    }
   }
   const rows = await readDshSessionCatalog(baseUrl);
   const matches = rows
-    .filter((item) => item.title === title)
+    .filter((item) => !item.archived && item.title === title)
     .filter((item) => item.cwd && sameDshWorkspace(item.cwd, cwd));
   if (matches.length > 1) {
     const latest = uniquelyLatestDshSession(matches);

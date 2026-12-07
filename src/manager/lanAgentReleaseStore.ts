@@ -279,12 +279,16 @@ export class LanAgentReleaseStore {
     return manifest;
   }
 
-  private packagedVersion(): string {
+  packagedVersion(): string {
     const packageJsonPath = path.join(this.agentRoot, "package.json");
     if (!fs.existsSync(packageJsonPath)) {
       throw new Error(`Rabi Agent package metadata is missing: ${packageJsonPath}`);
     }
     return requiredString(readJson(packageJsonPath).version, "Rabi Agent package version");
+  }
+
+  commonVersion(): string {
+    return this.effectiveCommonRelease(this.commonRelease())?.manifest.version ?? this.packagedVersion();
   }
 
   publication(nodeId?: string): Readonly<{ version: string; releaseDigest: string }> {

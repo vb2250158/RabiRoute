@@ -24,20 +24,49 @@ test("the local computer directory returns without querying peer Managers", { ti
   let peerReads = 0;
   const f = await fixture(t, async () => {
     peerReads++;
-    return { computers: [{ id: "remote-host", instanceId: "remote-instance", kind: "host" }], sourceErrors: [] };
+    return { computers: [{ id: "remote-host", instanceId: "remote-instance", kind: "host", version: "0.4.31" }], sourceErrors: [] };
   });
   const read = async (query: string) => {
     const response = await fetch(f.base + "/api/computers" + query, { headers: { authorization: "Bearer fixture-link" } });
     assert.equal(response.status, 200);
-    return (await response.json()).data.computers as Array<{ id: string; instanceId: string }>;
+    return (await response.json()).data as { latestVersion?: string; computers: Array<{ id: string; instanceId: string; version?: string }> };
   };
   const local = await read("?scope=local");
-  assert.ok(local.some(item => item.instanceId === "historical-node"));
-  assert.ok(local.some(item => item.instanceId === f.nodes.localInstanceId));
+  assert.equal(local.latestVersion, "0.4.35");
+  assert.ok(local.computers.some(item => item.instanceId === "historical-node" && item.version === undefined));
+  assert.equal(local.computers.find(item => item.instanceId === f.nodes.localInstanceId)?.version, "0.4.34");
   assert.equal(peerReads, 0);
   const all = await read("");
   assert.equal(peerReads, 1);
-  assert.deepEqual(all.map(item => item.id), [...local.map(item => item.id), "remote-host"]);
+  assert.equal(all.latestVersion, local.latestVersion);
+  assert.deepEqual(all.computers.map(item => item.id), [...local.computers.map(item => item.id), "remote-host"]);
+  assert.equal(all.computers.at(-1)?.version, "0.4.31");
+  const instances = JSON.parse(String((await f.invoke("instances.list")).body)).instances;
+  assert.equal(instances.find((item: { local: boolean }) => item.local)?.version, "0.4.34");
+});
+
+test("computer handoff returns one exact target under the existing directory authorization", { timeout: 10000 }, async t => {
+  const instanceId = "worker #1";
+  const ownerDeviceId = "remote-owner";
+  const f = await fixture(t, async () => ({
+    computers: [
+      { id: "target", instanceId, ownerDeviceId, name: "Fixture workstation", platform: "win32", status: "online" },
+      { id: "other", instanceId, ownerDeviceId: "other-owner", name: "Different workstation", status: "offline" }
+    ],
+    sourceErrors: [{ ownerDeviceId: "unavailable-owner", message: "Fixture directory failure." }]
+  }));
+  const path = "/api/computers/" + encodeURIComponent(instanceId) + "/handoff";
+  const headers = { authorization: "Bearer fixture-link" };
+  assert.equal((await fetch(f.base + path + "?ownerDeviceId=" + ownerDeviceId)).status, 401);
+  const response = await fetch(f.base + path + "?ownerDeviceId=" + ownerDeviceId, { headers });
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).data, {
+    kind: "rabi.computer-handoff.v1", name: "Fixture workstation", platform: "win32", status: "online", instanceId, ownerDeviceId,
+    webPath: "/#/device-link?instanceId=worker+%231&view=remote&deviceId=remote-owner"
+  });
+  assert.equal((await fetch(f.base + path, { headers })).status, 404);
+  assert.equal((await fetch(f.base + path + "?ownerDeviceId=unavailable-owner", { headers })).status, 503);
+  assert.equal(f.calls.length, 0);
 });
 
 test("existing targeted update selects one signed release with CAS and leaves other nodes on the common release", { timeout: 15000 }, async t => {
@@ -100,7 +129,9 @@ async function fixture(t: import("node:test").TestContext, listPeerComputers?: N
   await fs.writeFile(path.join(root, "nodes.json"), JSON.stringify({ schemaVersion: 2,
     nodes: [{ nodeId: "historical-node", connected: false, historicalExtension: "retained" }],
     tasks: [{ taskId: "historical-task", nodeId: "historical-node", status: "completed", createdAt: "2020-01-01T00:00:00.000Z", updatedAt: "2020-01-01T00:00:00.000Z" }] }));
-  const nodes: LanAgentRegistry = new LanAgentRegistry({ statePath: path.join(root, "nodes.json"), listPeerComputers, authenticateNode: token => authority.authenticate(token), nodeEnabled:id=>authority.isNodeEnabled(id), computerSettings:id=>id===nodes.localInstanceId?{settings:normalizeComputerSettings(),revision:'"fixture"'}:authority.getComputerSettings(id),patchComputerSettings:(id,patch,revision)=>authority.patchComputerSettings(id,patch,revision) });
+  const nodes: LanAgentRegistry = new LanAgentRegistry({ statePath: path.join(root, "nodes.json"), listPeerComputers,
+    localComputerVersion: () => "0.4.34", latestComputerVersion: () => "0.4.35",
+    authenticateNode: token => authority.authenticate(token), nodeEnabled:id=>authority.isNodeEnabled(id), computerSettings:id=>id===nodes.localInstanceId?{settings:normalizeComputerSettings(),revision:'"fixture"'}:authority.getComputerSettings(id),patchComputerSettings:(id,patch,revision)=>authority.patchComputerSettings(id,patch,revision) });
   const agentRoot = path.join(root, "release"); await fs.mkdir(agentRoot);
   await fs.writeFile(path.join(agentRoot, "package.json"), JSON.stringify({ version: "fixture-release" }));
   await fs.writeFile(path.join(agentRoot, "rabi-agent.mjs"), "export const fixture = true;\n");
@@ -167,7 +198,7 @@ test('remote lookup transport failure is distinct from invalid adapter parameter
 
 test("management discovery contains all registered routes, optional ignored bodies and no issued secrets", { timeout: 15000 }, async t => {
   const f = await fixture(t);
-  assert.deepEqual(f.api.catalogSnapshot().operations.filter(row => row.contract.operationId.startsWith("manager.lan-agent.")).map(row => row.contract.operationId).sort(), [...LAN_AGENT_MANAGEMENT_ROUTES.map(route => `manager.lan-agent.${route.key}`), "manager.lan-agent.computer-settings.reset"].sort());
+  assert.deepEqual(f.api.catalogSnapshot().operations.filter(row => row.contract.operationId.startsWith("manager.lan-agent.")).map(row => row.contract.operationId).sort(), [...LAN_AGENT_MANAGEMENT_ROUTES.map(route => `manager.lan-agent.${route.key}`), "manager.lan-agent.computer-settings.reset", "manager.lan-agent.computer-handoff.read"].sort());
   const response = await fetch(f.base + "/api/agent/openapi", { headers: f.auth });
   const spec = await response.json() as any;
   assert.equal(spec.paths["/api/lan-agent/enrollments"].post.requestBody.required, false);

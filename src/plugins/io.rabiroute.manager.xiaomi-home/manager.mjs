@@ -6,12 +6,12 @@ export const activate = definePlugin({
   async activate(context) {
     const host = context.services.require("host.message-endpoints@1");
     await host.prepareModules(hostModules);
+    const manager = host.manager;
     const implementation = createImplementation(host);
     implementation.configureXiaomiHomePluginResources({
-      homeAssistantInstallScript: fileURLToPath(new URL("./resources/Install-HomeAssistantOs.ps1", import.meta.url)),
+      homeAssistantInstallScript: manager.homeAssistantOsInstallScript,
       vacuumVideoWorker: fileURLToPath(new URL("./workers/vacuumVideoWorker.mjs", import.meta.url))
     });
-    const manager = host.manager;
     let searchSnapshot;
     context.services.provide("manager.xiaomi-home@1", Object.freeze({ instanceId: context.identity.instanceId,
       readSearchSnapshot(request, signal) {
@@ -137,6 +137,7 @@ export const activate = definePlugin({
           readOnly: manager.readOnly === true,
           roleDirectory: manager.roleDirectory,
           deliverEvent: eventDelivery.deliverEvent,
+          hasEnabledEndpoint: eventDelivery.hasEnabledEndpoint,
           activity: manager.activity
         });
         activationStage = "executable contracts";

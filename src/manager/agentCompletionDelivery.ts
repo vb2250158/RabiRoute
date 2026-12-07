@@ -316,6 +316,7 @@ export class AgentCompletionDeliveryService {
     readLocalCodexTask?(sessionId: string): Promise<{ cwd: string } | null | undefined>;
     readRemoteTask?(request: CodexHookContextRequest): Promise<{ cwd: string } | null | undefined>;
     resolveRemoteSource?(request: CodexHookContextRequest): PlanBindingSource["sourceInstance"];
+    isPrimaryAgentSession?(source: PlanBindingSource): boolean;
     hasBoundPlan?(owner: CompletionRuleOwner, request: CodexHookContextRequest): boolean;
     resolveOriginalChat?(owner: CompletionRuleOwner, request: CodexHookContextRequest): OriginalChat | undefined;
     taskContext?(owner: CompletionRuleOwner, request: CodexHookContextRequest): CompletionTaskContext | Promise<CompletionTaskContext>;
@@ -323,10 +324,17 @@ export class AgentCompletionDeliveryService {
       assertRuleCurrent: () => void): Promise<void>;
   }) {}
 
+  private acceptsPrimaryAgentSession(rule: AgentCompletionDeliveryRule, source: PlanBindingSource): boolean {
+    return !rule.conditions.some(condition => condition.type === "exclude_primary_agent")
+      || !this.options.isPrimaryAgentSession?.(source);
+  }
+
   private observesProgress(request: CodexHookContextRequest, roleIds?: readonly string[]): boolean {
+    const sourceInstance = this.options.resolveRemoteSource?.(request) ?? request.sourceInstance;
+    const source = { ...request, sourceInstance };
     return this.options.rules({ ...request, eventName: "AssistantProgress" }, roleIds)
-      .some(({ rule }) => rule.enabled && agentHookDeviceMatches(rule.sourceDevice, this.options.resolveRemoteSource?.(request) ?? request.sourceInstance)
-        && agentHookRuleEvents(rule).includes("task_progress"));
+      .some(({ rule }) => rule.enabled && agentHookDeviceMatches(rule.sourceDevice, sourceInstance)
+        && agentHookRuleEvents(rule).includes("task_progress") && this.acceptsPrimaryAgentSession(rule, source));
   }
 
   beginCodexProgress(request: CodexHookContextRequest): boolean {
@@ -355,9 +363,11 @@ export class AgentCompletionDeliveryService {
     if (pending) return pending;
     const matches = (currentRequest: CodexHookContextRequest, eventType: string) => {
       const deviceSource = this.options.resolveRemoteSource?.(currentRequest) ?? currentRequest.sourceInstance;
+      const hookSource = { ...currentRequest, sourceInstance: deviceSource };
       return this.options.rules(currentRequest, roleIds).filter(({ rule }) => rule.enabled && agentHookRuleEvents(rule).includes(eventType)
         && agentHookDeviceMatches(rule.sourceDevice, deviceSource)
-        && (!originalOnly || rule.destination.channel === originalChatChannel));
+        && (!originalOnly || rule.destination.channel === originalChatChannel)
+        && this.acceptsPrimaryAgentSession(rule, hookSource));
     };
     const currentRule = (owner: CompletionRuleOwner, currentRequest: CodexHookContextRequest, eventType: string) =>
       matches(currentRequest, eventType).some(candidate => candidate.roleId === owner.roleId && JSON.stringify(candidate.rule) === JSON.stringify(owner.rule));

@@ -95,6 +95,7 @@ test("Windows release explicitly includes required discovery and Agent transport
       "apps/rabi-mcp/lib/manager-discovery.mjs",
       "apps/rabi-mcp/lib/endpoint-session.mjs",
       "apps/rabi-mcp/lib/knowledge-mcp-server.mjs",
+      "apps/rabi-mcp/lib/computer-handoff.mjs",
       "apps/rabi-mcp/lib/knowledge-http-server.mjs",
       "src/plugins/xiaoai-rabiroute/bridge-endpoint.mjs",
       "packages/rabi-knowledge-contract/schema.mjs",

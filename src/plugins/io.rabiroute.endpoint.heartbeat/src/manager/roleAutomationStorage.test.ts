@@ -32,6 +32,8 @@ test("old-root schedule cannot acquire a new-root work lease or claim its delive
     setTimer(callback) { timers.push(callback); observeRefreshedTimer?.(callback); return {} as NodeJS.Timeout; }, clearTimer() {},
     diagnostic(event) { if (event === "role_automation_delivery_failed") rejectOldTask(); },
     claim() { claims++; return true; }, finish() {},
+    async readPending() { return []; },
+    async reconcile() { return { statusCode: 200, data: { dsBot: { state: "not_found" } } }; },
     async deliver(task) { if (task.rule.action.type === "deliver_agent") bodies.push(task.rule.action.message || ""); observeDelivery(); return { statusCode: 200, data: { dsBot: { state: "accepted" } } }; }
   });
   try {
@@ -51,6 +53,7 @@ test("old-root schedule cannot acquire a new-root work lease or claim its delive
     const currentSnapshot = await source.readScheduleSnapshot();
     assert.notEqual(currentSnapshot.revision, originalSnapshot.revision, "identical rule content under a new root must refresh timers");
     assert.notEqual(currentSnapshot.tasks[0]!.storageOwner, originalSnapshot.tasks[0]!.storageOwner);
+    assert.notEqual(currentSnapshot.tasks[0]!.recoveryScope, originalSnapshot.tasks[0]!.recoveryScope);
     assert.ok(timers.length > previousTimers);
     now = new Date("2026-11-11T10:00:02Z"); runRefreshedTimer();
     await deliveryObserved;

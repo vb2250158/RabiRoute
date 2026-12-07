@@ -3,7 +3,11 @@
     [Parameter(Mandatory = $true)][string]$Root,
     [ValidateSet('yes', 'no')][string]$AutoStart = 'no',
     [string]$OperationId = '',
-    [string]$OperationStartedAt = ''
+    [string]$OperationStartedAt = '',
+    [switch]$AllowInteractiveAuthorization,
+    [switch]$BrokerWorker,
+    [string]$BrokerEnrollmentSid = '',
+    [string]$BrokerVmId = ''
 )
 
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -13,22 +17,26 @@ $ProgressPreference = 'SilentlyContinue'
 if (-not $OperationId) { $OperationId = [guid]::NewGuid().ToString('D') }
 if ($OperationId -notmatch '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$') { throw 'Invalid operation identity.' }
 if (-not $OperationStartedAt) { $OperationStartedAt = [DateTime]::UtcNow.ToString('o') }
+if ($OperationStartedAt -cnotmatch '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3,7}Z$') { throw 'Invalid operation start time.' }
 $operationStarted = [DateTimeOffset]::Parse($OperationStartedAt).UtcDateTime
 if ([Math]::Abs(([DateTime]::UtcNow - $operationStarted).TotalMinutes) -gt 5) { throw 'Operation identity is stale.' }
 $script:operationResultEmitted = $false
 $script:ownedVmVerified = $false
 $Root = [IO.Path]::GetFullPath($Root)
 if ($Root.StartsWith('\\') -or $Root.Contains('"')) { throw 'Installation requires a local directory.' }
+$Root = $Root.TrimEnd('\')
+if ($Root -match '^[a-zA-Z]:$') { throw 'Installation requires a directory below the drive root.' }
 $drive = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$([IO.Path]::GetPathRoot($Root).TrimEnd('\'))'"
 if (-not $drive -or $drive.DriveType -ne 3) { throw 'Installation requires a fixed local disk.' }
 for ($parent = $Root; $parent; $parent = [IO.Path]::GetDirectoryName($parent)) {
     if ((Test-Path -LiteralPath $parent) -and ((Get-Item -LiteralPath $parent -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Installation paths cannot contain reparse points.' }
 }
-if ($Operation -eq 'Observe') {
+if ($Operation -eq 'Observe' -and -not $BrokerWorker) {
     if (-not (Test-Path -LiteralPath $Root -PathType Container)) { Write-Output 'RABIROUTE_HA_OBSERVATION:{"ready":false}'; return }
-} else { New-Item -ItemType Directory -Path $Root -Force | Out-Null }
+}
 $statusPath = Join-Path $Root 'status.json'
 function Write-Status([string]$State, [string]$Message, [string]$Version = '', [string]$Phase = '', [long]$CompletedBytes = 0, [long]$TotalBytes = 0) {
+    if ($BrokerVmId) { return }
     $value = @{ state = $State; message = $Message; version = $Version; root = $Root; updatedAt = [DateTime]::UtcNow.ToString('o') }
     if ($OperationId) { $value.operationId = $OperationId; $value.operationStartedAt = $OperationStartedAt }
     if ($Phase) {
@@ -139,7 +147,7 @@ function Get-OwnedReadyEndpoint {
     $receipt = Join-Path $Root 'image.json'
     if (-not (Test-Path -LiteralPath $receipt -PathType Leaf) -or ((Get-Item -LiteralPath $receipt -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Managed HA installation receipt is missing or invalid.' }
     $attached = @(Get-VMHardDiskDrive -VM $vm)
-    if ($vm.Notes -ne ('RabiRoute Home Assistant OS: ' + $Root) -or $attached.Count -ne 1 -or -not (Test-InstallationDisk $attached[0].Path $disk $true)) {
+    if (($BrokerVmId -and [string]$vm.Id -ne $BrokerVmId) -or $vm.Notes -ne ('RabiRoute Home Assistant OS: ' + $Root) -or $attached.Count -ne 1 -or -not (Test-InstallationDisk $attached[0].Path $disk $true)) {
         throw 'A VM with this name is not owned by this installation.'
     }
     $diagnostics.vmState = [string]$vm.State
@@ -251,10 +259,41 @@ function Restore-HomeAssistantCore($Vm, [bool]$AllowRestart) {
     return $address
 }
 
-$administrator = [Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $administrator) {
-    throw 'Administrator approval is required at Rabi Host startup. HA automatic recovery and port forwarding are unavailable in limited mode.'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$administrator = [Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+$ownerSid = $identity.User.Value
+$haEntryScript = $PSCommandPath
+$brokerFile = Join-Path $PSScriptRoot 'HomeAssistantOsAuthorization.ps1'
+. $brokerFile
+if ($BrokerWorker) {
+    if (-not $administrator) { throw 'An HAOS task must run under its enrolled Windows identity.' }
+    Invoke-HaBrokerWorker
+    return
 }
+if ($BrokerEnrollmentSid) {
+    if (-not $administrator -or $BrokerEnrollmentSid -cne $ownerSid) { exit 77 }
+    Invoke-HaBrokerEnrollment
+    return
+}
+if ($BrokerVmId -and (-not $administrator -or $Operation -notin @('Start', 'Observe') -or $BrokerVmId -notmatch '^[0-9a-f-]{36}$')) {
+    throw 'Invalid HAOS broker invocation.'
+}
+if (-not $administrator) {
+    if ($Operation -in @('Start', 'Observe') -and (Test-HaBroker)) {
+        Invoke-HaBrokerRequest
+        return
+    }
+    if ($AllowInteractiveAuthorization -and $Operation -in @('Install', 'Start')) {
+        Request-HaBrokerEnrollment
+        return
+    }
+    throw 'haos_authorization_required: initialize local Home Assistant OS in the local WebGUI.'
+}
+if ($AllowInteractiveAuthorization -and $Operation -in @('Install', 'Start') -and -not $BrokerVmId) {
+    Invoke-HaBrokerEnrollment
+    return
+}
+if ($Operation -ne 'Observe' -and -not $BrokerVmId) { New-Item -ItemType Directory -Path $Root -Force | Out-Null }
 
 $mutex = [Threading.Mutex]::new($false, 'Global\RabiRoute.HomeAssistantOs.Install')
 $locked = $false
@@ -264,7 +303,7 @@ try {
         if ($Operation -eq 'Observe') { Write-Output 'RABIROUTE_HA_OBSERVATION:{"ready":false}' }
         return
     }
-    if ($Operation -ne 'Observe') {
+    if ($Operation -ne 'Observe' -and -not $BrokerVmId) {
         foreach ($item in Get-ChildItem -LiteralPath $Root -Force -Recurse) {
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Installation files cannot contain reparse points.' }
         }
@@ -295,9 +334,12 @@ try {
     $owner = 'RabiRoute Home Assistant OS: ' + $Root
     $disk = Join-Path $Root 'home-assistant.vhdx'
     $vm = Get-VM -Name $vmName -ErrorAction SilentlyContinue
+    if ($BrokerVmId -and (-not $vm -or [string]$vm.Id -ne $BrokerVmId)) {
+        throw 'The enrolled HAOS VM no longer matches this installation.'
+    }
     if ($vm) {
         $attachedDisks = @(Get-VMHardDiskDrive -VM $vm)
-        if ($vm.Notes -ne $owner -or $attachedDisks.Count -ne 1 -or -not (Test-InstallationDisk $attachedDisks[0].Path $disk)) {
+        if ($vm.Notes -ne $owner -or $attachedDisks.Count -ne 1 -or -not (Test-InstallationDisk $attachedDisks[0].Path $disk ([bool]$BrokerVmId))) {
             throw 'A VM with this name already exists and is not owned by this installation. It was not changed.'
         }
     }

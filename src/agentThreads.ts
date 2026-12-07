@@ -215,6 +215,8 @@ export type AgentThreadRemoteSource = {
 export type AgentThreadRequestOptions = {
   invokeAgentOperation?: AgentManagerOperationInvoker;
   getProviders?: () => readonly import("@rabiroute/plugin-sdk").AgentAdapterProvider[];
+  /** Trusted Manager recovery of a configured primary session, scoped to its existing owner ID. */
+  replaceMissingBinding?: boolean;
   /** Trusted SDK metadata creation context; never sourced from the request body. */
   creationIntent?: { key: string; hash: string };
   creationRootDir?: string;
@@ -1154,6 +1156,7 @@ async function executeAgentThreadRequest(
         title,
         cwd: requestedWorkspace,
         createIfMissing: request.createIfMissing !== false,
+        replaceMissingBinding: options.replaceMissingBinding,
         baseUrl: await dshBaseUrlFor(options),
         agentPreset: options.dshAgentPreset
       });
@@ -1187,7 +1190,8 @@ async function executeAgentThreadRequest(
         threadId: rawThreadId,
         title,
         cwd: requestedWorkspace,
-        createIfMissing: request.createIfMissing !== false
+        createIfMissing: request.createIfMissing !== false,
+        replaceMissingBinding: options.replaceMissingBinding
       }, {
         scope: driver,
         read: async (threadId) => {

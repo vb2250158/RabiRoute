@@ -5,6 +5,15 @@ import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 type AutomationTriggerType = PersonaAutomationRuleDefinition["trigger"]["type"];
 type AutomationActionType = PersonaAutomationRuleDefinition["action"]["type"];
 
+export function newAutomationAction(type: AutomationActionType): PersonaAutomationRuleDefinition["action"] {
+  switch (type) {
+    case "run_script": return { type, scriptPath: "", arguments: [], timeoutSeconds: 300 };
+    case "run_workflow": return { type, projectId: "", canvasId: "" };
+    case "record_history": return { type };
+    case "deliver_agent": return { type, target: { kind: "recipient", recipientId: "primary" }, message: "", template: "" };
+  }
+}
+
 export function newAutomationDraft(gateway: GatewayDefinition, triggerType: AutomationTriggerType, actionType: AutomationActionType): PersonaAutomationRuleDefinition {
   return {
     id: `automation-${browserUuid()}`,
@@ -13,9 +22,7 @@ export function newAutomationDraft(gateway: GatewayDefinition, triggerType: Auto
     trigger: triggerType === "schedule"
       ? { type: "schedule", schedule: defaultHeartbeatSchedule(gateway, "触发时间") }
       : { type: "message", routeKinds: [], targetGroupId: "", allowedSpeakerNames: [], regex: "" },
-    action: actionType === "run_script"
-      ? { type: "run_script", scriptPath: "", arguments: [], timeoutSeconds: 300 }
-      : { type: "deliver_agent", target: { kind: "recipient", recipientId: "primary" }, message: "", template: "" }
+    action: newAutomationAction(actionType)
   };
 }
 

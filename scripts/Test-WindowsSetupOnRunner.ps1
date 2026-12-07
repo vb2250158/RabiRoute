@@ -19,7 +19,8 @@ function Confirm-InstalledRuntime([version]$Expected) {
         throw "Setup did not install the expected release $Expected"
     }
     $hostExe = Join-Path $root 'RabiRouteHost.exe'
-    Start-Process $hostExe -WorkingDirectory $root -WindowStyle Hidden
+    # The historical portable baseline may use a bootstrap that prompts on hidden plain startup.
+    Start-Process $hostExe -ArgumentList '--command', 'activate' -WorkingDirectory $root -WindowStyle Hidden
     $deadline = [datetime]::UtcNow.AddMinutes(3)
     do {
         try {
@@ -61,11 +62,29 @@ if ($Scenario -eq 'upgrade') {
 }
 $setup = Join-Path $Assets "RabiRoute-$Version-windows-x64-setup.exe"
 $log = Join-Path $env:RUNNER_TEMP "setup-$Version.log"
-$arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}" /COMPONENTS="core,desktop,agentcodex,agentcli" /LOG="{1}"' -f $root, $log
+$modular = Test-Path -LiteralPath (Join-Path $Assets 'component-role-plans.zip') -PathType Leaf
+$selection = 'core,desktop'
+if (-not $modular) { $selection += ',agentcodex,agentcli' }
+elseif ($Scenario -eq 'upgrade') { $selection += ',agents\agent_codex,messages\endpoint_webhook,roles\role_plans' }
+$arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}" /COMPONENTS="{2}" /LOG="{1}"' -f $root, $log, $selection
 $process = Start-Process $setup -ArgumentList $arguments -PassThru
 if (-not $process.WaitForExit(900000)) { throw "Setup timed out. See $log" }
 if ($process.ExitCode) { throw "Setup failed with code $($process.ExitCode). See $log" }
 $generation = Confirm-InstalledRuntime $Version
+if ($modular) {
+    $pointer = Get-Content (Join-Path $root 'current.json') -Raw | ConvertFrom-Json
+    $packageRoot = Join-Path (Join-Path $root $pointer.versionPath) 'dist/plugins/packages'
+    $optional = (Get-Content (Join-Path $PSScriptRoot 'windows-release-components.json') -Raw -Encoding UTF8 | ConvertFrom-Json).components |
+      Where-Object { -not $_.required }
+    $expected = if ($Scenario -eq 'upgrade') { @('agent-codex','endpoint-webhook','roles','role-plans') } else { @() }
+    foreach ($component in $optional) {
+        foreach ($prefix in $component.manifestPrefixes) {
+            if ($prefix -notmatch '^dist/plugins/packages/([^/]+)/$') { continue }
+            $present = Test-Path -LiteralPath (Join-Path $packageRoot $Matches[1]) -PathType Container
+            if ($present -ne ($component.id -in $expected)) { throw "Unexpected installation state for $($component.id)." }
+        }
+    }
+}
 if ($Scenario -eq 'upgrade' -and ($generation -eq $previousGeneration -or (Get-Content -LiteralPath $marker -Raw) -ne $value)) {
     throw 'Upgrade did not adopt the new generation or retain existing data.'
 }

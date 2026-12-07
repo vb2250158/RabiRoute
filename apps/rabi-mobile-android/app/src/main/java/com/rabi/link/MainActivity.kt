@@ -749,6 +749,9 @@ class MainActivity : Activity() {
                     setOnClickListener { chooseAccountStatus() }
                 }.also { addView(it) }
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(RabiMobileUi.iconAction(this@MainActivity, R.drawable.ic_ui_devices, "设备") {
+                openRecordingPage("devices")
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
             addView(RabiMobileUi.iconAction(this@MainActivity, R.drawable.ic_ui_record_list, "消息记录") {
                 showPcHistory(openList = true)
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
@@ -1378,27 +1381,28 @@ class MainActivity : Activity() {
                 bubble.isClickable = true; bubble.contentDescription = "打开附件 ${message.fileName}"
                 bubble.setOnClickListener { openAttachment(message) }
             }
-            group.addView(bubble, LinearLayout.LayoutParams(if (question) -1 else -2, -2))
-            val failed = mine && message.deliveryState == "failed"
+            val needsAttention = mine && RabiConversationRules.needsDeliveryAttention(message.deliveryState)
+            if (needsAttention) {
+                group.addView(row().apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    addView(RabiMobileUi.iconAction(
+                        this@MainActivity, R.drawable.ic_ui_error, "查看这条消息的送达问题"
+                    ) { showMessageDeliveryHelp(message) }.apply {
+                        setColorFilter(RabiMobileUi.error)
+                    }, LinearLayout.LayoutParams(dp(48), dp(48)))
+                    addView(bubble, LinearLayout.LayoutParams(-2, -2))
+                }, LinearLayout.LayoutParams(-2, -2))
+            } else {
+                group.addView(bubble, LinearLayout.LayoutParams(if (question) -1 else -2, -2))
+            }
             val footer = listOf(item.footerTime, if (mine) deliveryLabel(message) else "")
                 .filter(String::isNotEmpty).joinToString(" · ")
             if (footer.isNotEmpty()) group.addView(TextView(this).apply {
                 text = footer; textSize = 11f
-                setTextColor(if (failed) RabiMobileUi.error else RabiMobileUi.muted)
+                setTextColor(if (needsAttention) RabiMobileUi.error else RabiMobileUi.muted)
                 gravity = if (mine) Gravity.END else Gravity.START
                 setPadding(dp(4), dp(3), dp(4), 0)
             })
-            if (failed) group.addView(row().apply {
-                addView(RabiMobileUi.compactAction(this@MainActivity,"重试") {
-                    runCatching { RabiConversationService.retryMessage(this@MainActivity,message.clientMessageId,message.routeProfileId) }
-                        .onSuccess { toast("正在重试这条消息") }.onFailure { toast("重试未启动，请稍后再试") }
-                })
-                addView(RabiMobileUi.compactAction(this@MainActivity,"查看原因") {
-                    android.app.AlertDialog.Builder(this@MainActivity).setTitle("消息未能发送")
-                        .setMessage(message.failure.ifBlank { "请检查手机网络、电脑连接和该会话是否可用。" })
-                        .setPositiveButton("连接设置") { _, _ -> showSettings() }.setNegativeButton("关闭",null).show()
-                })
-            }, LinearLayout.LayoutParams(-2, -2))
             val avatar = if (!item.joinsPrevious) avatarUi.avatar(if (mine) "我" else routeTitle(activeRouteId), 34).also {
                 if (mine) {
                     outgoingAvatars.add(it)
@@ -1897,6 +1901,22 @@ class MainActivity : Activity() {
     private fun deliveryLabel(message: RabiChatStore.Message): String =
         RabiConversationRules.deliveryStateLabel(message.deliveryState)
 
+    private fun showMessageDeliveryHelp(message: RabiChatStore.Message) {
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(deliveryLabel(message))
+            .setMessage(RabiConversationRules.deliveryHelp(message.deliveryState, message.failure))
+            .setNegativeButton("关闭", null)
+        if (message.deliveryState == "failed") {
+            dialog.setPositiveButton("连接设置") { _, _ -> showSettings() }
+            dialog.setNeutralButton("检查并重试") { _, _ ->
+                runCatching { RabiConversationService.retryMessage(this, message.clientMessageId, message.routeProfileId) }
+                    .onSuccess { toast("正在检查这条消息") }
+                    .onFailure { toast("重试未启动，请稍后再试") }
+            }
+        }
+        dialog.show()
+    }
+
     private fun formatMessageDay(createdAt: Long): String = if (createdAt <= 0) "" else SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(createdAt))
     private fun formatMessageTime(createdAt: Long): String = if (createdAt <= 0) "" else SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(createdAt))
     private fun formatListTime(createdAt: Long): String {
@@ -1960,7 +1980,7 @@ class MainActivity : Activity() {
         showGuidance(RabiSetupGuidance("正在检查连接…", "", ""))
         val entries = listOf(
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_palette, "皮肤与外观", grouped = true) { RabiAppearanceActivity.open(this) },
-            RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "记录设备", grouped = true) { openRecordingPage("devices") },
+            RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "设备", grouped = true) { openRecordingPage("devices") },
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "位置记录", grouped = true) { startActivity(Intent(this, com.rabi.link.location.LocationSettingsActivity::class.java)) },
             RabiMobileUi.actionRow(this, R.drawable.ic_ui_devices, "共享手机屏幕", grouped = true) { startActivity(Intent(this, com.rabi.link.phonecontrol.PhoneScreenShareActivity::class.java)) },
             RabiMobileUi.settingsGroup(this, R.drawable.ic_ui_account, "连接与电脑", serverCard(), grouped = true),

@@ -113,6 +113,8 @@ The Rokid/Lingzhu endpoints `/rokid/rabilink/input` and `/api/rabilink/devices/i
 
 Android persona text chats read the original `eventId` at `GET /rokid/rabilink/tasks/{eventId}`. Relay admission leaves the message in Sending. The PC reports `host_received` after recording the message, and `delivered` requires acceptance by the configured Primary Agent. The optional `chatDeliveryStatus` carries this evidence. While Relay retains the task, retrying the same payload from the same phone and destination with the original `clientMessageId` returns its existing task.
 
+The PC can report `desktop_unavailable`, `agent_unavailable`, `route_unavailable`, or `delivery_unconfirmed` on the original task. When the Manager has stored the original receipt, workers that claim with `chatReceiptRecovery=1` can check it until the task expires. Relay retains the opaque receipt ID and returns it only to a compatible worker claiming that task. The phone shows Delivered once the Agent's acceptance is confirmed.
+
 Mobile chat is built in. Configure the Primary Agent for an enabled Route in Message Connectors, then select that Route on the phone and send a text message. The PC delivers it to the Primary Agent and uses the existing mobile reply channel. The RabiLink endpoint card configures the standalone callback and all-day recording.
 
 PCs use `taskFormat=opaque-route-v1` to claim tasks for a specific Route. The task envelope remains `opaque-v1`. The Relay matches mobile chat by the selected PC and Route ID and preserves the raw body. Update the Relay first, then the PC. The existing mobile send interface continues to work.

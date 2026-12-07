@@ -3,6 +3,7 @@ import path from "node:path";
 import { beginRoleWork } from "../roleLifecycle.js";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { config, rolePathsForRoute, type NotificationRule, type RouteProfile } from "../config.js";
 import type { PersonaAutomationActionDefinition, PersonaAutomationRuleDefinition } from "../shared/gatewayConfigModel.js";
 import { notificationRuleMatches } from "../routing/routeDecision.js";
@@ -12,7 +13,7 @@ import { recordPersonaAutomationMessage, type AutomationMessage } from "./person
 
 export type ScheduledAutomationTask = {
   route: RouteProfile;
-  rule: PersonaAutomationRuleDefinition & { trigger: { type: "schedule" }; action: Exclude<PersonaAutomationActionDefinition, { type: "record_history" }> };
+  rule: PersonaAutomationRuleDefinition & { trigger: { type: "schedule" }; action: Extract<PersonaAutomationActionDefinition, { type: "deliver_agent" | "run_script" }> };
 };
 
 export type ScriptAutomationTask = {
@@ -103,13 +104,48 @@ export function automationRunId(
 
 export function claimAutomationRun(runId: string, metadata: Record<string, unknown> = {}): boolean {
   if (claimedRunIds.has(runId)) return false;
-  claimedRunIds.add(runId);
   appendClaim({ time: new Date().toISOString(), runId, status: "started", ...metadata });
+  claimedRunIds.add(runId);
   return true;
 }
 
 export function finishAutomationRun(runId: string, status: string, metadata: Record<string, unknown> = {}): void {
   appendClaim({ time: new Date().toISOString(), runId, status, ...metadata });
+}
+
+export type RecoverableRoleAutomationRun = {
+  runId: string;
+  sourceRoleId: string;
+  automationRuleId: string;
+  scheduledAt: string;
+  deliveryFingerprint: string;
+  phase: "waiting_channel" | "dispatching";
+};
+
+/** Rebuild only the pending index from the execution ledger when the scheduler starts. */
+export async function readRecoverableRoleAutomationRuns(): Promise<RecoverableRoleAutomationRun[]> {
+  const pending = new Map<string, RecoverableRoleAutomationRun>();
+  try {
+    const input = fs.createReadStream(ledgerPath, { encoding: "utf8" });
+    for await (const line of createInterface({ input, crlfDelay: Infinity })) {
+      let row: Partial<RecoverableRoleAutomationRun> & { status?: unknown };
+      try { row = JSON.parse(line); } catch { continue; }
+      if (!row || typeof row.runId !== "string" || !row.runId.startsWith("role-automation:")) continue;
+      const { runId, sourceRoleId, automationRuleId, scheduledAt, deliveryFingerprint } = row;
+      const phase = row.status === "started" ? "waiting_channel" : row.status;
+      if ((phase === "waiting_channel" || phase === "dispatching") &&
+          typeof sourceRoleId === "string" && typeof automationRuleId === "string" &&
+          typeof scheduledAt === "string" && Number.isFinite(Date.parse(scheduledAt)) &&
+          typeof deliveryFingerprint === "string") {
+        pending.set(runId, { runId, sourceRoleId, automationRuleId, scheduledAt, deliveryFingerprint, phase });
+      } else {
+        pending.delete(runId);
+      }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return [...pending.values()];
 }
 
 export function collectScheduledAutomationTasks(routes: RouteProfile[]): ScheduledAutomationTask[] {
@@ -120,7 +156,8 @@ export function collectScheduledAutomationTasks(routes: RouteProfile[]): Schedul
       // Explicit DSBot destinations belong to the Manager's independent role scheduler.
       if (rule.action.type === "deliver_agent" && rule.action.target?.kind === "ds_bot") continue;
       if (rule.sourceRouteIds?.length && !rule.sourceRouteIds.includes(process.env.GATEWAY_ID || route.id)) continue;
-      if (rule.enabled === false || rule.trigger.type !== "schedule" || rule.trigger.schedule.enabled === false || rule.action.type === "record_history") continue;
+      if (rule.enabled === false || rule.trigger.type !== "schedule" || rule.trigger.schedule.enabled === false
+        || rule.action.type === "record_history" || rule.action.type === "run_workflow") continue;
       tasks.push({ route, rule: rule as ScheduledAutomationTask["rule"] });
     }
   }

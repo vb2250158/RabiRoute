@@ -142,6 +142,11 @@ const accountLogStreams = new Map();
 recoverInterruptedFileReplacement(runtimeStatePath);
 recoverInterruptedFileReplacement(outboxCursorStatePath);
 loadRelayRuntimeState();
+for (const task of tasks.values()) {
+  if (task.status === "leased" && task.chatReceiptId && task.expiresAt > Date.now()) {
+    scheduleLeaseAvailability("task_available", task.appId, task.targetDeviceId, task.leaseUntil, { taskId: task.id });
+  }
+}
 ensureOutboxCursorState();
 
 function recoverInterruptedFileReplacement(targetPath) {
@@ -2379,7 +2384,7 @@ function cleanupTasks() {
   const now = Date.now();
   let changed = false;
   for (const [id, task] of tasks.entries()) {
-    if (task.status !== "done" && task.status !== "failed" && task.expiresAt <= now) {
+    if (!isTerminalTask(task) && task.expiresAt <= now) {
       task.status = "expired";
       task.updatedAt = now;
       task.error = "Task expired before RabiLink worker returned a result.";
@@ -2397,7 +2402,7 @@ function cleanupTasks() {
         error: task.error
       });
     }
-    if ((task.status === "done" || task.status === "failed" || task.status === "expired") && task.updatedAt + taskTtlMs <= now) {
+    if (isTerminalTask(task) && task.updatedAt + taskTtlMs <= now) {
       tasks.delete(id);
       changed = true;
     }
@@ -2439,7 +2444,7 @@ function matchesWorkerTaskRoute(task, scope) {
   return !routeId || scope.legacyRouteIds.has(routeId);
 }
 
-function claimTasks(limit, deviceId, appId = "", deviceGuid = "", scope) {
+function claimTasks(limit, deviceId, appId = "", deviceGuid = "", scope, chatReceiptRecovery = false) {
   cleanupTasks();
   const now = Date.now();
   const result = [];
@@ -2448,6 +2453,7 @@ function claimTasks(limit, deviceId, appId = "", deviceGuid = "", scope) {
     if (result.length >= limit) break;
     if (!canWorkerClaimTask(task, appId, deviceId, deviceGuid)) continue;
     if (!matchesWorkerTaskRoute(task, scope)) continue;
+    if (task.chatReceiptId && !chatReceiptRecovery) continue;
     if (task.status === "leased" && task.leaseUntil <= now) {
       task.status = "queued";
       task.leaseUntil = 0;
@@ -2459,7 +2465,9 @@ function claimTasks(limit, deviceId, appId = "", deviceGuid = "", scope) {
     task.leaseUntil = now + leaseMs;
     task.attempts += 1;
     task.source = { ...task.source, leasedBy: deviceId || "" };
-    result.push(taskForResponse(task));
+    result.push({ ...taskForResponse(task), ...(task.chatReceiptId && {
+      chatReceiptId: task.chatReceiptId, chatDeliveryStatus: task.chatDeliveryStatus
+    }) });
     scheduleLeaseAvailability("task_available", task.appId, task.targetDeviceId, task.leaseUntil, { taskId: task.id });
     changed = true;
     writeEvent("task_leased", taskForResponse(task));
@@ -2900,7 +2908,7 @@ function waitForTask(task, timeoutMs) {
 
 function rokidResponse(task) {
   const chat = isTrackedMobileChat(task.raw, task.ingressPath) && task.chatDeliveryStatus
-    ? { chatDeliveryStatus: task.chatDeliveryStatus } : {};
+    ? { chatDeliveryStatus: task.chatReceiptId && !isTerminalTask(task) ? "delivery_unconfirmed" : task.chatDeliveryStatus } : {};
   if (task.status === "done") {
     const text = task.replyText || "目标 RabiPC 已完成处理。";
     return {
@@ -3623,7 +3631,7 @@ async function handleWorkerTasks(req, url, res, body) {
     "task_available",
     { appId, deviceId, deviceGuid },
     waitMs,
-    () => claimTasks(limit, deviceId, appId, deviceGuid, scope)
+    () => claimTasks(limit, deviceId, appId, deviceGuid, scope, url.searchParams.get("chatReceiptRecovery") === "1")
   );
   if (res.writableEnded || res.destroyed) return;
   sendJson(res, 200, {
@@ -3832,18 +3840,39 @@ function handleTaskFinish(req, url, res, body) {
     });
   }
   const finalText = extractText(body);
+  const trackedChat = isTrackedMobileChat(task.raw, task.ingressPath);
+  if (trackedChat && task.attempts > 0 && task.status === "leased" &&
+      ["desktop_unavailable", "agent_unavailable", "delivery_unconfirmed"].includes(body.chatDeliveryStatus) &&
+      typeof body.chatReceiptId === "string" && /^agent-[a-f0-9]{64}$/.test(body.chatReceiptId)) {
+    if (task.chatReceiptId && task.chatReceiptId !== body.chatReceiptId) {
+      return sendJson(res, 409, { code: -1, ok: false, message: "Original delivery receipt does not match." });
+    }
+    const previous = { ...task };
+    task.chatReceiptId = body.chatReceiptId;
+    task.chatDeliveryStatus = body.chatDeliveryStatus;
+    // The Manager already owns admission. Give receipt-only recovery the same
+    // retention as replies, including recovery after a prolonged interruption.
+    task.expiresAt = Math.max(task.expiresAt, task.createdAt + outboxTtlMs);
+    const receiptCheckDelay = Math.min(120_000, 15_000 * 2 ** Math.min(task.attempts - 1, 3));
+    task.leaseUntil = Math.min(task.expiresAt, Date.now() + receiptCheckDelay);
+    try { saveRelayRuntimeState({ requireWrite: true }); }
+    catch (error) { tasks.set(task.id, previous); throw error; }
+    scheduleLeaseAvailability("task_available", task.appId, task.targetDeviceId, task.leaseUntil, { taskId });
+    return sendJson(res, 200, { code: 0, ok: true, status: "waiting_for_receipt" });
+  }
   const appended = finalText
     ? appendTaskMessages(taskId, { text: finalText, final: true, raw: body }, { finish: true, final: true })
     : { task, messages: [] };
   const previous = { ...task };
-  const trackedChat = isTrackedMobileChat(task.raw, task.ingressPath);
   task.status = body?.ok === false || body?.status === "failed" ? "failed" : "done";
   task.updatedAt = Date.now();
   task.leaseUntil = 0;
   task.error = task.status === "failed" ? stringValue(body?.error || body?.reason || "RabiLink worker reported failure.") : "";
   if (trackedChat && task.status === "done" && task.attempts > 0 &&
-      (body.chatDeliveryStatus === "host_received" || body.chatDeliveryStatus === "delivered")) {
+      ["host_received", "delivered", "desktop_unavailable", "agent_unavailable", "route_unavailable", "delivery_unconfirmed"]
+        .includes(body.chatDeliveryStatus)) {
     task.chatDeliveryStatus = body.chatDeliveryStatus;
+    if (body.chatDeliveryStatus === "delivered") delete task.chatReceiptId;
   }
   try { saveRelayRuntimeState({ requireWrite: trackedChat }); }
   catch (error) { tasks.set(task.id, previous); throw error; }

@@ -45,6 +45,8 @@ Required cold-start checks:
 
 When the running Windows Store edition of Codex Desktop lacks a direct connection, the role's Message Connectors page can offer Repair Codex Desktop connection. The user confirms installation and restart. Restarting interrupts active turns. RabiRoute checks the Windows user, Store package, and start time of the original process before requesting its exit and reopening Desktop.
 
+RabiRoute confirms that the Desktop process starts and verifies the repaired connection. If launch or verification fails, RabiRoute uses the normal Windows app entry to restore the Codex window and reports that the repair failed.
+
 On the computer running Codex Desktop, open the WebGUI through a loopback address or that computer's LAN IP to confirm the repair. The repair uses the current Windows user's permissions and installs into that user's directory.
 
 When you click Send in the local tray's screenshot composer, RabiRoute checks the Codex connection. If repair is needed, it installs the patch, restarts Codex Desktop, verifies the connection, and submits the same draft and attachments. Restarting interrupts active Codex turns. If repair fails, the composer keeps the draft.

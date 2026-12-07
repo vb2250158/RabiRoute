@@ -42,6 +42,8 @@ Create request body:
 
 `timeOfDays` accepts one or more daily times in `HH:mm` or `HH:mm:ss` form and takes precedence over legacy `timeOfDay` when present. Saving a rule does not advance the stored schedule schema version.
 
+Run workflow uses `trigger.type=schedule` and `action: { "type": "run_workflow", "projectId": "...", "canvasId": "..." }`. Leave `sourceRouteIds` empty. The role's Workbench runs the latest saved canvas version at the scheduled time and records the result in its run history.
+
 Omitting `rule.id` derives a stable ID from the role and operation key. Explicit IDs use the native trimming behavior and must not be empty. An existing ID returns 409. Message triggers use `trigger.type=message`; script actions use `action.type=run_script` and an explicit `scriptPath`. The active contract and native owner define supported fields and Agent target rules.
 
 Patch with `{ "expectedRevision": "...", "patch": { "enabled": false } }`. Omitted fields are retained; same-type trigger/action objects and schedules support partial merges. Type changes require the new type's mandatory fields. PATCH cannot rename an ID. DELETE takes `{ "expectedRevision": "..." }`, retains other rules and does not recreate deleted defaults.

@@ -59,6 +59,7 @@ export type AgentEndpointDeliveryContext = {
   config: RabiGlobalConfigStore;
   receiptDirectory: string;
   onCommitted?: EndpointDeliveryOptions["onCommitted"];
+  readMobileSource?: EndpointDeliveryOptions["readMobileSource"];
   readLocal: (provider: AgentAdapterType, sessionId: string, options: AgentThreadRequestOptions) => Promise<AgentThreadSummary>;
   readLocalSource?: AgentEndpointDeliveryContext["readLocal"];
   localOptions: (request: AgentThreadRequest) => AgentThreadRequestOptions;
@@ -66,6 +67,7 @@ export type AgentEndpointDeliveryContext = {
   service?: AgentServiceEndpointBridge;
   peer?: PeerAgentEndpointBridge;
   sessionTitles?: LocalAgentSessionTitles;
+  recoverMobileChatOnly?: boolean;
 };
 const digest = (parts: unknown[]) => createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 
@@ -258,6 +260,7 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
     };
     const deliveryOptions: EndpointDeliveryOptions = { store: context.store, managerInstanceId, callerExecutionOptions: originalCallerExecutionOptions,
       assertRequestCurrent: requestAuthority,
+      readMobileSource: context.readMobileSource,
       storeWebChatAttachments: attachments => storeWebChatAttachments(path.join(path.dirname(context.receiptDirectory), 'webchat-attachments'), attachments, requestAuthority),
       authorize: (endpoint, role) => { assertRequest(); authorize(endpoint, role); },
       refreshEndpoints: async (identities, phase) => {
@@ -411,7 +414,7 @@ export function createAgentEndpointDelivery(context: AgentEndpointDeliveryContex
     deliveryOptions.resolveSource = async request => withLedgerAddress(await resolveSource(request), request);
     return deliveryOptions;
   }
-  const recovery = new EndpointDeliveryRecovery(options());
+  const recovery = new EndpointDeliveryRecovery(options(), { mobileChatOnly: context.recoverMobileChatOnly });
   return { options, authorize, refreshEndpoints, recovery, remoteEndpoint, stopSessionTitles: () => sessionTitles.stop(),
     reconcileRecord: (deliveryId: string, assertCurrent: () => void) =>
       reconcileEndpointDelivery(deliveryId, options(undefined, assertCurrent), { receiptOnly: true }) };

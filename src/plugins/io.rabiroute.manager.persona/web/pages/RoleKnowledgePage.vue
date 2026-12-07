@@ -53,6 +53,7 @@ import { approvalPanelExpanded, approvalQuestionSignature, matchingApprovalFeedb
 import { planFeedbackMutationLedger } from "../../../../../ribiwebgui/src/planFeedbackMutationLedger";
 import { formatPlanDirectorySortLabel, formatPlanDirectorySortLabelTitle, formatPlanVideoDuration, planCardStyle, planDescriptionForDisplay, planDirectorySortPalette, planStatusDescriptionForDisplay, planStatusLabelForDisplay, planStatusStyle, plansForKnowledgeView, planTitleForDirectory } from "../../../../../ribiwebgui/src/planPresentationStyles";
 import type { PlanKnowledgeView, PlanListSortMode } from "../../../../../ribiwebgui/src/planPresentationStyles";
+import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import type { PlanAttachmentPresentation } from "@shared/planAttachmentContract";
@@ -130,6 +131,14 @@ const knowledgeCountsLoading = ref(false);
 const planDetailErrors = reactive<Record<string, string>>({});
 const memoryError = ref("");
 const activeView = ref<PlanKnowledgeView>("plans");
+const planModule = computed(() => pluginCatalogStore.status.value !== "ready"
+  || pluginCatalogStore.hasActivePlugin("io.rabiroute.manager.plan-feedback-delivery"));
+const memoryModule = computed(() => pluginCatalogStore.status.value !== "ready"
+  || pluginCatalogStore.hasActivePlugin("io.rabiroute.manager.memory-consolidation"));
+watch([planModule, memoryModule], ([plans, memory]) => {
+  if (!plans && activeView.value === "plans" && memory) activeView.value = "recent_memory";
+  if (!memory && ["recent_memory", "consolidated_memory"].includes(activeView.value) && plans) activeView.value = "plans";
+}, { immediate: true });
 const query = ref<string | null>("");
 const expandedPlans = reactive<Record<string, boolean>>({});
 const planWorkHistoryExpanded = reactive<Record<string, boolean>>({});
@@ -445,7 +454,7 @@ const hasMoreRenderedPlans = computed(() => hasMoreKnowledgeAfterWindow(
 const hasMoreRenderedPlansBefore = computed(() => hasMoreKnowledgeBeforeWindow(planRenderStart.value));
 const hasMoreMemory = computed(() => Boolean(memoryNextCursor.value));
 const hasMoreRenderedMemory = computed(() => renderedMemoryForView.value.length < visibleMemoryForView.value.length);
-const showsPlanList = computed(() => ["plans", "archived"].includes(activeView.value));
+const showsPlanList = computed(() => planModule.value && ["plans", "archived"].includes(activeView.value));
 const hasPlanDirectory = computed(() => Boolean(roleId.value && !focusedPlanId.value && showsPlanList.value && (visiblePlansForView.value.length || planListStatusOptions.value.length)));
 const {
   layout: directoryLayout,
@@ -461,7 +470,7 @@ const {
   finish: finishDirectoryResize,
   keydown: directoryResizeKeydown
 } = usePlanDirectoryResize(hasPlanDirectory);
-const showsMemoryList = computed(() => ["recent_memory", "consolidated_memory", "archived"].includes(activeView.value));
+const showsMemoryList = computed(() => memoryModule.value && ["recent_memory", "consolidated_memory", "archived"].includes(activeView.value));
 const totalMemoryForView = computed(() => activeView.value === "consolidated_memory"
   ? memoryPageCounts.value.consolidated
   : activeView.value === "archived"
@@ -1491,7 +1500,7 @@ async function refreshKnowledge(): Promise<void> {
   resetPlanMediaLoadStates();
   resetPlanDetailHydration();
   if (focusedPlanId.value) {
-    await refreshFocusedPlan(selectedRoleId, currentRequest);
+    if (planModule.value) await refreshFocusedPlan(selectedRoleId, currentRequest);
     return;
   }
   void refreshKnowledgeCounts();
@@ -2893,6 +2902,9 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
 
 <template>
   <div class="page-shell knowledge-page">
+    <v-alert v-if="focusedPlanId && !planModule" type="info" variant="tonal">
+      {{ isEnglish ? 'Install the Plans module to open this plan.' : '安装计划模块后即可查看这条计划。' }}
+    </v-alert>
     <PlanTaskBindingDialog
       v-if="planBindingDraft"
       :role-id="roleId" :plan="planBindingDraft" :client="scopedRoleKnowledge()"
@@ -2907,14 +2919,14 @@ async function sendPlanFeedback(plan: RolePlan, kind: "guidance" | "approval_sug
         class="knowledge-tabs"
         :aria-label="t('计划与记忆')"
       >
-        <v-tab value="plans" prepend-icon="mdi-clipboard-play-outline"><span>{{ t("当前计划") }}</span><b>{{ knowledgeCountsReady || planListReady ? planPageCounts.plans : '—' }}</b></v-tab>
-        <v-tab value="recent_memory" prepend-icon="mdi-memory"><span>{{ t("近期记忆") }}</span><b>{{ knowledgeCountsReady ? memoryPageCounts.recent : '—' }}</b></v-tab>
-        <v-tab value="consolidated_memory" prepend-icon="mdi-bookshelf"><span>{{ t("沉淀记忆") }}</span><b>{{ knowledgeCountsReady ? memoryPageCounts.consolidated : '—' }}</b></v-tab>
-        <v-tab value="archived" prepend-icon="mdi-archive-outline"><span>{{ isEnglish ? "Archived" : "已归档" }}</span><b>{{ knowledgeCountsReady ? planPageCounts.archived + memoryPageCounts.archived : '—' }}</b></v-tab>
+        <v-tab v-if="planModule" value="plans" prepend-icon="mdi-clipboard-play-outline"><span>{{ t("当前计划") }}</span><b>{{ knowledgeCountsReady || planListReady ? planPageCounts.plans : '—' }}</b></v-tab>
+        <v-tab v-if="memoryModule" value="recent_memory" prepend-icon="mdi-memory"><span>{{ t("近期记忆") }}</span><b>{{ knowledgeCountsReady ? memoryPageCounts.recent : '—' }}</b></v-tab>
+        <v-tab v-if="memoryModule" value="consolidated_memory" prepend-icon="mdi-bookshelf"><span>{{ t("沉淀记忆") }}</span><b>{{ knowledgeCountsReady ? memoryPageCounts.consolidated : '—' }}</b></v-tab>
+        <v-tab value="archived" prepend-icon="mdi-archive-outline"><span>{{ isEnglish ? "Archived" : "已归档" }}</span><b>{{ knowledgeCountsReady ? (planModule ? planPageCounts.archived : 0) + (memoryModule ? memoryPageCounts.archived : 0) : '—' }}</b></v-tab>
       </v-tabs>
       <div class="knowledge-page-actions">
         <v-btn variant="text" prepend-icon="mdi-account-group-outline" :disabled="!roleId" @click="identityOpen = true">{{ t('身份关系') }}</v-btn>
-        <v-switch class="feedback-focus-switch" :disabled="!roleId" :model-value="feedbackFocusOpen" :label="t('专注')" color="primary" density="compact" hide-details inset @update:model-value="$event ? openFeedbackFocus() : feedbackFocusOpen = false" />
+        <v-switch v-if="planModule" class="feedback-focus-switch" :disabled="!roleId" :model-value="feedbackFocusOpen" :label="t('专注')" color="primary" density="compact" hide-details inset @update:model-value="$event ? openFeedbackFocus() : feedbackFocusOpen = false" />
         <v-text-field
           v-if="!focusedPlanId"
           v-model="query"

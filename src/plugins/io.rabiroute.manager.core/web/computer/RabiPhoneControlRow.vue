@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { requestPhoneFileOperation, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
+import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
 import RabiPhoneFilesDialog from "../components/RabiPhoneFilesDialog.vue";
 import RabiPhoneLocationControl from "./RabiPhoneLocationControl.vue";
 import RabiPhoneRemoteControl from "./RabiPhoneRemoteControl.vue";
@@ -10,8 +11,8 @@ import RabiPhoneScreenControl from "./RabiPhoneScreenControl.vue";
 import { deviceSystemIcon, deviceSystemName } from "./deviceSystem";
 import type { PhoneDevice } from "./phoneDevice";
 
-const props = defineProps<{ phone: PhoneDevice; expanded: boolean; active: boolean; adbBridges?: AndroidDisplayDirectoryEntry[] }>();
-const emit = defineEmits<{ toggle: []; refreshAdb: [] }>();
+const props = defineProps<{ phone: PhoneDevice; settingsOpen: boolean; active: boolean; adbBridges?: AndroidDisplayDirectoryEntry[] }>();
+const emit = defineEmits<{ "update:settingsOpen": [open: boolean]; refreshAdb: [] }>();
 const { t } = useI18n();
 const status = ref<{ enabled: boolean; permissionGranted: boolean }>();
 const busy = ref(false);
@@ -27,7 +28,7 @@ const systemHint = computed(() => ({
 const systemIcon = computed(() => deviceSystemIcon(systemHint.value));
 const systemLabel = computed(() => deviceSystemName(systemHint.value) || t("系统未提供"));
 const supportsFiles = () => props.phone.capabilities.includes("phone-file-control-v1");
-const detailsVisible = computed(() => props.active && props.expanded);
+const detailsVisible = computed(() => props.active && props.settingsOpen);
 let fileStatusRequest: AbortController | undefined;
 onBeforeUnmount(() => fileStatusRequest?.abort());
 
@@ -68,26 +69,27 @@ watch(() => {
 </script>
 
 <template>
-  <article class="phone-row" :data-phone-id="phone.id">
-    <header class="phone-summary">
-      <button type="button" class="phone-expand" :aria-expanded="expanded" @click="emit('toggle')">
-        <v-icon :icon="expanded ? 'mdi-chevron-down' : 'mdi-chevron-right'" />
-        <v-icon class="phone-system" :icon="systemIcon" :title="systemLabel" />
-        <span class="phone-name">{{ phone.displayName }}</span>
-      </button>
-      <div class="phone-tags">
+  <article class="device-control-card" :data-phone-id="phone.id">
+    <header class="device-control-card__heading">
+      <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="20" /></span>
+      <h3 class="device-control-card__name">{{ phone.displayName }}</h3>
+    </header>
+      <div class="device-control-card__tags">
         <v-chip size="x-small" variant="outlined">{{ t('手机') }}</v-chip>
         <v-chip size="x-small" :color="phone.online ? 'success' : 'default'" :variant="phone.online ? 'flat' : 'tonal'">{{ t(phone.online ? '在线' : '离线') }}</v-chip>
         <v-chip v-if="adbBridges?.length" size="x-small" :color="adbBridges.some(bridge => bridge.online) ? 'success' : 'default'" variant="tonal">
           ADB · {{ t(adbBridges.some(bridge => bridge.online) ? '在线' : '离线') }}
         </v-chip>
       </div>
-      <v-btn v-if="phone.online && supportsScreen" size="small" variant="tonal"
+    <div v-if="phone.online && supportsScreen" class="device-control-card__actions">
+      <v-btn prepend-icon="mdi-remote-desktop" size="small" variant="tonal"
         @click="showRemoteControl = true">{{ t('远程控制') }}</v-btn>
-      <v-btn v-if="expanded && phone.online && supportsFiles()" size="small" variant="text" prepend-icon="mdi-refresh"
-        :loading="busy" @click="updateStatus()">{{ t('刷新状态') }}</v-btn>
-    </header>
+    </div>
+    <DeviceSettingsDialog :open="detailsVisible" :eager="!!adbBridges?.length" :name="phone.displayName" :icon="systemIcon"
+      @update:open="emit('update:settingsOpen', $event)">
     <div v-if="detailsVisible" class="phone-details">
+      <v-btn v-if="phone.online && supportsFiles()" class="phone-refresh" size="small" variant="text" prepend-icon="mdi-refresh"
+        :loading="busy" @click="updateStatus()">{{ t('刷新状态') }}</v-btn>
       <p v-if="!phone.online" class="phone-note">{{ t('手机当前离线。') }}</p>
       <p v-else-if="!supportsFiles()" class="phone-note">{{ t('更新手机端后即可使用文件操作。') }}</p>
       <v-alert v-else-if="error" type="error" variant="tonal">{{ t('无法确认手机文件操作状态，请刷新。') }}</v-alert>
@@ -118,31 +120,24 @@ watch(() => {
       <RabiPhoneScreenControl v-if="!showRemoteControl && phone.online && supportsScreen"
         :key="`screen:${phone.id}:${phone.guid}`" :phone="phone" />
     </div>
-    <div v-if="adbBridges?.length" v-show="expanded" class="phone-adb">
+    <div v-if="adbBridges?.length" class="phone-adb">
       <AndroidDisplayRow v-for="entry in adbBridges" :key="JSON.stringify([entry.target.ownerDeviceId, entry.target.bridgeId])"
-        :entry="entry" :active="expanded" @refresh="emit('refreshAdb')" />
+        :entry="entry" :active="detailsVisible" @refresh="emit('refreshAdb')" />
     </div>
+    </DeviceSettingsDialog>
     <RabiPhoneFilesDialog v-if="showFiles" :device="phone" :title="phone.displayName" @close="showFiles = false" />
     <RabiPhoneRemoteControl v-if="showRemoteControl && props.active" :phone="phone" @close="showRemoteControl = false" />
   </article>
 </template>
 
 <style scoped>
-.phone-row { border-top: 1px solid var(--rr-border); min-width: 0; padding: 2px 0 8px; }
-.phone-summary { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 0 10px; }
-.phone-expand { display: flex; align-items: center; gap: 8px; min-width: 0; text-align: left; color: var(--rr-heading); font: inherit; font-weight: 600; background: none; border: 0; padding: 4px; cursor: pointer; border-radius: 8px; }
-.phone-expand span { overflow-wrap: anywhere; }
-.phone-expand:focus-visible { outline: 2px solid var(--rr-accent-strong); outline-offset: 3px; }
-.phone-name { font-size: 1.02rem; }
-.phone-system { color: var(--rr-muted); }
-.phone-tags { display: flex; gap: 8px; flex-wrap: wrap; }
-.phone-details { padding: 4px 12px 24px 32px; min-width: 0; display: grid; gap: 14px; }
-.phone-adb { padding-inline: 16px 0; min-width: 0; }
+.phone-details, .phone-adb { min-width: 0; display: grid; gap: 14px; }
+.phone-details + .phone-adb { margin-top: 14px; }
+.phone-refresh { justify-self: end; }
 .phone-note { color: var(--rr-muted); font-size: .85rem; margin: 4px 0; line-height: 1.6; }
 .phone-card { border: 1px solid var(--rr-border-soft); border-radius: 12px; background: var(--rr-surface); padding: 12px 16px; display: grid; gap: 8px; }
 .phone-card-head { display: flex; align-items: center; gap: 8px; }
 .phone-card-head strong { font-size: .95rem; font-weight: 600; }
 .phone-file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .phone-file-description { flex: 1 1 210px; display: grid; gap: 4px; min-width: 0; }
-@media (max-width: 650px) { .phone-details { padding-left: 0; padding-right: 0; } .phone-tags { width: 100%; padding-left: 30px; } }
 </style>

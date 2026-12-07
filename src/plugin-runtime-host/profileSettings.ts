@@ -24,7 +24,33 @@ export class PluginSettingsConflict extends Error {
 
 /** User settings overlay immutable package defaults; each instance owns its file. */
 export class PluginProfileSettings {
-  constructor(readonly options: Readonly<{ profilePath: string; settingsRoot: string; migrationsPath?: string; onSlowFs?: SlowFsReporter }>) {}
+  private omittedBundledPackages?: Promise<ReadonlySet<string>>;
+
+  constructor(readonly options: Readonly<{ profilePath: string; settingsRoot: string; migrationsPath?: string;
+    bundledComponentRoot?: string; onSlowFs?: SlowFsReporter }>) {}
+
+  bundledPackageOmissions(): Promise<ReadonlySet<string>> {
+    if (!this.options.bundledComponentRoot) return Promise.resolve(new Set());
+    return this.omittedBundledPackages ??= this.readBundledPackageOmissions(this.options.bundledComponentRoot);
+  }
+
+  private async readBundledPackageOmissions(root: string): Promise<ReadonlySet<string>> {
+    let source: string;
+    try { source = await fs.readFile(path.join(root, "scripts", "windows-release-components.json"), "utf8"); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+      throw error;
+    }
+    const catalog = JSON.parse(source) as { components: Array<{ required: boolean; manifestPrefixes: string[] }> };
+    const optionalPackages = catalog.components.filter(component => !component.required).flatMap(component =>
+      component.manifestPrefixes.flatMap(prefix => {
+        const match = /^dist\/plugins\/packages\/([a-z0-9._-]+)\/$/.exec(prefix);
+        return match ? [match[1]!] : [];
+      }));
+    if (!optionalPackages.length) return new Set();
+    const shipped = new Set(await fs.readdir(path.join(root, "dist", "plugins", "packages")));
+    return new Set(optionalPackages.filter(id => !shipped.has(id)));
+  }
 
   private settingsPath(instanceId: string): string {
     return path.join(this.options.settingsRoot, createHash("sha256").update(instanceId).digest("hex") + ".json");
@@ -46,12 +72,14 @@ export class PluginProfileSettings {
       ?? path.join(applicationRuntimeLayout().packageRoot, "dist", "plugins", "profiles", "package-migrations.json");
     const diagnostics: Array<PluginProfileSettingsSnapshot["diagnostics"][number]> = [];
     const hash = createHash("sha256").update(JSON.stringify(base));
-    const definitions = new Map(base.instances.map(instance => [instance.id, instance]));
+    const omittedPackages = await this.bundledPackageOmissions();
+    const definitions = new Map(base.instances.filter(instance => !omittedPackages.has(instance.package)).map(instance => [instance.id, instance]));
     const extraFiles = new Map<string, string>();
     let filenames: string[] = [];
     try { filenames = await traceFsAwait(trace, "settings.readdir", fs.readdir(this.options.settingsRoot)); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-    const baseNames = new Set(base.instances.map(instance => path.basename(this.settingsPath(instance.id))));
+    const baseNames = new Set([...definitions.values()].map(instance => path.basename(this.settingsPath(instance.id))));
+    const omittedIds = new Set(base.instances.filter(instance => omittedPackages.has(instance.package)).map(instance => instance.id));
     for (const filename of filenames.sort()) {
       if (!/^[a-f0-9]{64}\.json$/.test(filename) || baseNames.has(filename)) continue;
       let raw: string | undefined;
@@ -60,6 +88,7 @@ export class PluginProfileSettings {
         const saved = JSON.parse(raw);
         if (typeof saved?.instanceId !== "string" || path.basename(this.settingsPath(saved.instanceId)) !== filename) throw new Error("Plugin settings file identity does not match its name.");
         const definition = this.readDefinition(saved.definition, saved.instanceId);
+        if (!definition && omittedIds.has(saved.instanceId)) continue;
         if (!definition) throw new Error("Installed plugin settings have no instance definition.");
         definitions.set(definition.id, definition);
         extraFiles.set(definition.id, raw);

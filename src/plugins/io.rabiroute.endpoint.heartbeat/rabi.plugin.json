@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.endpoint.heartbeat",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "entries": {
     "manager": {
       "execution": "in_process",
@@ -20,7 +20,8 @@
   ],
   "optional": [
     "manager.persona.automation-source@1",
-    "host.manager.agent-thread-control@2"
+    "host.manager.agent-thread-control@2",
+    "manager.workbench.automation@1"
   ],
   "permissions": [],
   "displayName": "自动化调度",

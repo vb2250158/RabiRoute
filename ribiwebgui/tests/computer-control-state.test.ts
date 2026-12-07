@@ -54,9 +54,9 @@ test("old directory success or error never replaces a later refresh",async()=>{
  const first=editor.refresh(()=>old.promise); const second=editor.refresh(()=>latest.promise); latest.resolve([row("new")]);await second;old.reject(new Error("old"));await first;
  assert.equal(editor.state.rows[0]?.id,"new"); assert.equal(editor.state.error,"");
 });
-test("refresh failure retains previous information and expanded rows",async()=>{
- const editor=createComputerControlState();await editor.refresh(async()=>[row("a")]); editor.state.expanded.add("a");
- await editor.refresh(async()=>{throw new Error("source failed");});assert.equal(editor.state.rows[0]?.status,"unknown");assert.equal(editor.state.expanded.has("a"),true);assert.equal(editor.state.error,"source failed");
+test("refresh failure retains previous device information",async()=>{
+ const editor=createComputerControlState();await editor.refresh(async()=>[row("a")]);
+ await editor.refresh(async()=>{throw new Error("source failed");});assert.equal(editor.state.rows[0]?.status,"unknown");assert.equal(editor.state.error,"source failed");
 });
 test("first refresh shows local computers while the full directory is still pending", async () => {
  const editor = createComputerControlState();
@@ -67,10 +67,8 @@ test("first refresh shows local computers while the full directory is still pend
  await local.promise;
  assert.equal(editor.state.loading, true);
  assert.deepEqual(editor.state.rows.map(item => item.id), ["local"]);
- editor.state.expanded.add("local");
  full.resolve([row("local"), row("remote")]);
  await loading;
- assert.equal(editor.state.expanded.has("local"), true);
  assert.deepEqual(editor.state.rows.map(item => item.id), ["local", "remote"]);
  assert.equal(editor.state.loading, false);
 });

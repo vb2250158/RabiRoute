@@ -14,6 +14,8 @@ For regular movement toward the active window, enable wandering and active-windo
 
 Discover the current Manager through Host and verify generation/instance at `/meta`, as described in [the Agent interfaces](rabi-agent-interfaces_en.md).
 
+Under **Persona configuration → Virtual Avatar → Animation Settings → Movement and Teleport**, set walking and running speeds independently (25%–400%, default 100%). The multipliers apply to wandering and Agent-triggered movement. The animation keeps its existing frame rate.
+
 For the primary screen center or lower-right edge, call `manager.desktop-pet.display.primary.read` (`GET /api/desktop-pet/roles/:roleId/display/primary`) for the same persona. Use `center` or `bottomRight` as the `x` and `y` of a `target.kind=position` request. The coordinates already use logical pixels from the Windows session that runs the pet. The renderer clamps the lower-right position to the work area. Leave the pet in place if the read fails.
 
 `POST /api/desktop-pet/roles/:roleId/motion`, with `Content-Type: application/json` and `Idempotency-Key` equal to `requestId`:

@@ -151,6 +151,7 @@ class DesktopPetWindow(QWidget):
         self._walk_last_tick = 0.0
         self._walk_frame_elapsed = 0.0
         self._walk_speed = 0.0
+        self._travel_speed_percent = {"move": 100.0, "run": 100.0}
         self._gait: WalkingGait | None = None
         self._prepared_gaits: dict[PreparedFrameKey, WalkingGait | None] = {}
         self._prepared_gif_delays: dict[PreparedFrameKey, tuple[int, ...]] = {}
@@ -252,6 +253,19 @@ class DesktopPetWindow(QWidget):
         return (self._active_pack is pack and self._active_animation is not None
                 and self._active_animation.state.name == state_name)
 
+    def set_travel_speeds(self, walk_percent: float, run_percent: float) -> None:
+        self._travel_speed_percent.update(move=walk_percent, run=run_percent)
+        self._update_travel_speed()
+
+    def _update_travel_speed(self) -> None:
+        percent = self._travel_speed_percent.get(self._travel_kind)
+        if percent is None or self._gait is None or not self._png_frames or not self._active_animation:
+            return
+        cycle_ms = (sum(max(round(1000 / self._fps_cap), delay) for delay in self._png_frame_delays)
+                    if self._png_frame_delays
+                    else len(self._png_frames) * self._frame_interval(self._active_animation.state.fps))
+        self._walk_speed = self._gait.cycle_distance * 1000 / cycle_ms * (percent / 100)
+
     def travel_to(self, target: QPoint, kind: str) -> bool:
         if kind not in {"move", "run", "teleport"}:
             return False
@@ -283,9 +297,7 @@ class DesktopPetWindow(QWidget):
                 return False
             desired_left = target.x() < self.x() if abs(target.x() - self.x()) >= 8 else self._facing_left
             self._facing_left = desired_left
-            cycle_ms = (sum(max(round(1000 / self._fps_cap), delay) for delay in self._png_frame_delays)
-                        if self._png_frame_delays else len(self._png_frames) * self._frame_interval(self._active_animation.state.fps))
-            self._walk_speed = self._gait.cycle_distance * 1000 / cycle_ms
+            self._update_travel_speed()
             self._travel_duration = distance / self._walk_speed
             self._walk_last_tick = time.monotonic()
             self._walk_frame_elapsed = 0.0
@@ -1433,10 +1445,7 @@ class DesktopPetWindow(QWidget):
             gait = self._prepared_gaits.get(key)
             ratio = max(.1, self.devicePixelRatioF())
             self._gait = gait.scaled(1 / ratio, 1 / ratio) if gait else None
-            if self._gait and self.travelling:
-                cycle_ms = (sum(max(round(1000 / self._fps_cap), delay) for delay in self._png_frame_delays)
-                            if self._png_frame_delays else len(self._png_frames) * self._frame_interval(self._active_animation.state.fps))
-                self._walk_speed = self._gait.cycle_distance * 1000 / cycle_ms
+            self._update_travel_speed()
         self._display_png_frame()
 
     def event(self, event) -> bool:

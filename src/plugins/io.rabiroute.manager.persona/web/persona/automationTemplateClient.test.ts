@@ -13,7 +13,7 @@ import type { GatewayDefinition, PersonaAutomationRuleDefinition } from "../../.
 
 const names = [
   "openAutomationCreation", "beginAutomationPreview", "previewFromTemplate", "confirmAutomation",
-  "automationTemplateChoice", "templateDeliveryAction", "patchAutomation", "withAutomationTemplateRequest", "selectAutomationAction",
+  "automationTemplateChoice", "templateDeliveryAction", "patchAutomation", "withAutomationTemplateRequest", "selectAutomationTaskTemplate",
   "saveCustomAutomationTemplate", "removeCustomAutomationTemplate"
 ];
 const filename = new URL("../pages/PersonaTemplatePage.vue", import.meta.url);
@@ -136,7 +136,7 @@ test("custom template save, reuse, update and delete preserve independent rule t
   const createdId = ui.activeAutomation.value!.id;
   ui.confirmAutomation();
   ui.openAutomation(createdId);
-  await ui.selectAutomationAction("custom:test-id");
+  await ui.selectAutomationTaskTemplate("custom:test-id");
   assert.equal(ui.activeAutomation.value!.action.message, "Original");
   assert.deepEqual(ui.activeAutomation.value!.action.target, { kind: "recipient", recipientId: "primary" });
   ui.patchAutomation({ action: { ...ui.activeAutomation.value!.action, message: "New text" } });
@@ -158,7 +158,7 @@ test("a late plugin body cannot overwrite a changed draft or a replacement rule"
       await waiting;
       return { ...preset, action };
     } });
-    const pending = ui.selectAutomationAction("catalog:" + preset.id);
+    const pending = ui.selectAutomationTaskTemplate("catalog:" + preset.id);
     if (change === "rule") {
       ui.openAutomationCreation();
       ui.beginAutomationPreview();
@@ -177,7 +177,7 @@ test("malformed plugin targets leave the draft and trigger intact", async () => 
     action: { type: "deliver_agent", message: "Bad target", target: "bad-native-target" } };
   const ui = editor({ automationTemplates: ref([preset]) });
   const before = JSON.stringify(ui.draft.value.automationRules);
-  await ui.selectAutomationAction("catalog:" + preset.id);
+  await ui.selectAutomationTaskTemplate("catalog:" + preset.id);
   assert.equal(JSON.stringify(ui.draft.value.automationRules), before);
   assert.match(ui.automationTemplateError.value, /Invalid Agent delivery target/);
 });

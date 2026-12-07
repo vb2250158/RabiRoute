@@ -383,6 +383,11 @@ export class LanAgentRegistry {
     this.deliveryEvents.on("change", listener);
     return () => this.deliveryEvents.off("change", listener);
   }
+
+  onInstanceReady(listener: (instanceId: string) => void): () => void {
+    this.deliveryEvents.on("instanceReady", listener);
+    return () => this.deliveryEvents.off("instanceReady", listener);
+  }
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: LAN_AGENT_WEBSOCKET_LIMITS.maxMessageBytes });
   private protocolGuards = new WeakMap<WebSocket, Pick<ApiUpgradeInput, "validateIncoming" | "validateOutgoing" | "signal">>();
   private upgradeInputs = new WeakMap<http.IncomingMessage, ApiUpgradeInput>();
@@ -413,6 +418,8 @@ export class LanAgentRegistry {
     observationLabel?: (request: http.IncomingMessage, agent?: { agentType: string; taskId: string }) => Promise<string | undefined>;
     agentIcon?: (agentType: string) => Promise<string | undefined>;
     listPeerComputers?: () => Promise<{ computers: Record<string, unknown>[]; sourceErrors: Array<{ ownerDeviceId: string; message: string }> }>;
+    localComputerVersion?: () => string;
+    latestComputerVersion?: () => string;
     currentRelease?: (nodeId: string) => Readonly<{ version: string; releaseDigest: string }>;
     createLocalComputer?: (instanceId: string, emit: (event: Record<string, unknown>) => void) => ManagerLocalComputer;
   }) {
@@ -529,8 +536,13 @@ export class LanAgentRegistry {
     catch { return { computerSettingsIssue: "This computer's settings could not be read; other computers remain available." }; }
   }
 
-  listInstances(localAgents: InstanceAgent[] = []): AgentInstance[] {
+  listInstances(localAgents: InstanceAgent[] = [], includeLocalVersion = false): AgentInstance[] {
+    let version: string | undefined;
+    if (includeLocalVersion) {
+      try { version = this.options.localComputerVersion?.(); } catch { /* A missing local version leaves the directory readable. */ }
+    }
     return [{ instanceId: this.localInstanceId, local: true, connected: true, agents: localAgents, hostname: hostname(), platform: process.platform, ...this.computerSettingsProjection(this.localInstanceId),
+      ...(version ? { version } : {}),
       terminalShells: this.localComputer?.terminalShells, computerCapabilities: this.localComputer?.computerCapabilities, computerSettingsDefinitionVersions: [1] }, ...this.listNodes().map(node => ({
       instanceId: node.nodeId, name: node.name, hostname: node.hostname, local: false, ...this.computerSettingsProjection(node.nodeId), address: node.remoteAddress, connected: node.connected, version: node.version,
       lastSeenAt: node.lastSeenAt,
@@ -648,11 +660,14 @@ export class LanAgentRegistry {
     catch { return { ...result, execution: "unconfirmed" }; }
   }
 
-  async listComputers(scope: "all" | "local" = "all"): Promise<{ computers: Record<string, unknown>[]; sourceErrors: Array<{ ownerDeviceId: string; message: string }> }> {
+  async listComputers(scope: "all" | "local" = "all"): Promise<{ computers: Record<string, unknown>[]; sourceErrors: Array<{ ownerDeviceId: string; message: string }>; latestVersion?: string }> {
     const sourceErrors: Array<{ ownerDeviceId: string; message: string }> = [];
-    const local = this.listInstances().map(instance => ({ ...instance, id: instance.local ? instance.instanceId : `${this.localInstanceId}/${instance.instanceId}`,
+    let latestVersion: string | undefined;
+    try { latestVersion = this.options.latestComputerVersion?.(); } catch { /* Unknown publication leaves versions visible without a comparison. */ }
+    const release = latestVersion ? { latestVersion } : {};
+    const local = this.listInstances([], true).map(instance => ({ ...instance, id: instance.local ? instance.instanceId : `${this.localInstanceId}/${instance.instanceId}`,
       kind: instance.local ? "host" : "node", status: instance.connected ? "online" : "offline", capabilities: instance.computerCapabilities ?? [] }));
-    if (scope === "local") return { computers: local, sourceErrors };
+    if (scope === "local") return { computers: local, sourceErrors, ...release };
     let peers: Awaited<ReturnType<NonNullable<typeof this.options.listPeerComputers>>> = { computers: [], sourceErrors: [] };
     try { peers = await this.options.listPeerComputers?.() ?? peers; }
     catch { sourceErrors.push({ ownerDeviceId: "peers", message: "Peer computer directory is unavailable; local computers remain readable." }); }
@@ -664,7 +679,7 @@ export class LanAgentRegistry {
       }
       if (typeof row.id === "string" && !byId.has(row.id)) byId.set(row.id, row);
     }
-    return { computers: [...byId.values()], sourceErrors: [...sourceErrors, ...peers.sourceErrors] };
+    return { computers: [...byId.values()], sourceErrors: [...sourceErrors, ...peers.sourceErrors], ...release };
   }
 
   async stopLocalComputer(): Promise<void> {
@@ -1038,6 +1053,7 @@ export class LanAgentRegistry {
       try { release = this.options.currentRelease?.(hello.nodeId); } catch { /* Keep the connection available if release publication is unavailable. */ }
       this.send(connection.socket, { type: "connected", nodeId: hello.nodeId, managerTime: nowIso(), ...(release ? { release } : {}) });
       this.scheduleConnectionProbe(connection);
+      this.deliveryEvents.emit("instanceReady", hello.nodeId);
       this.deliveryEvents.emit("change");
       return;
     }

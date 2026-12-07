@@ -4,18 +4,18 @@ import { createHash } from "node:crypto";
 import { beginRoleWork, checkedRoleDirectory, readRoleMetadata } from "@rabiroute/host-api/roleLifecycle";
 import { sanitizeRoleId } from "@rabiroute/host-api/shared/routeIdentity";
 import { ApiContractError, type ApiOperationDefinition } from "@rabiroute/host-api/manager/apiOperationContract";
-import { normalizePersonaAutomationRules, type PersonaAutomationRuleDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
+import { hasWorkflowAutomationTarget, normalizePersonaAutomationRules, type PersonaAutomationRuleDefinition } from "@rabiroute/host-api/shared/gatewayConfigModel";
 import { validateAgentDeliveryTarget, normalizeDsBotConnectionOrigin, normalizeAgentDeliveryTarget } from "@rabiroute/host-api/shared/agentDeliveryTarget";
 import { normalizeAgentInstanceBinding } from "@rabiroute/host-api/shared/agentInstance";
 
 type Rule = Record<string, unknown>;
-type Entry = { id: string; sourceRoleId: string; rawRuleId: string; rule: Rule };
+type Entry = { id: string; sourceRoleId: string; rawRuleId: string; recoveryScope: string; rule: Rule };
 type Snapshot = { items: Entry[]; warnings: { roleId: string; code: string }[]; revision: string; refreshedAt: string; storageOwner: string };
 export type DsBotAutomationRuleContext = {
   rolesRoot(): string;
   identity(): { applicationGenerationId: string; managerInstanceId: string };
 };
-export type RoleAutomationScheduleTask = { sourceRoleId: string; rawRuleId: string; storageOwner: string; rule: PersonaAutomationRuleDefinition & { trigger: { type: "schedule" } } };
+export type RoleAutomationScheduleTask = { sourceRoleId: string; rawRuleId: string; storageOwner: string; recoveryScope: string; rule: PersonaAutomationRuleDefinition & { trigger: { type: "schedule" } } };
 
 /** Rebuildable role configuration index; it never dispatches or authorizes work. */
 export function createDsBotAutomationRuleOwner(context: DsBotAutomationRuleContext) {
@@ -52,15 +52,20 @@ export function createDsBotAutomationRuleOwner(context: DsBotAutomationRuleConte
             if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("invalid configuration");
             const rules = (value as { automationRules?: unknown }).automationRules;
             if (rules !== undefined && !Array.isArray(rules)) throw new Error("invalid rules");
+            const { birthtimeMs, ino } = await fs.stat(directory);
+            const recoveryScope = createHash("sha256").update(JSON.stringify([directory, birthtimeMs, ino])).digest("hex");
             for (const candidate of Array.isArray(rules) ? rules : []) {
               if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) { warnings.push({ roleId, code: "AUTOMATION_RULE_INVALID" }); continue; }
               const rule = candidate as Rule;
               const action = rule.action as { type?: unknown; target?: { kind?: unknown } } | undefined;
-              if (action?.type !== "deliver_agent" || action.target?.kind !== "ds_bot") continue;
+              const isDsBot = action?.type === "deliver_agent" && action.target?.kind === "ds_bot";
+              if (!isDsBot && !(action?.type === "run_workflow" && (rule.trigger as { type?: string } | undefined)?.type === "schedule")) continue;
               if (typeof rule.id !== "string" || !rule.id) { warnings.push({ roleId, code: "AUTOMATION_RULE_ID_INVALID" }); continue; }
-              try { validateAgentDeliveryTarget(normalizeAgentDeliveryTarget(action.target)); }
-              catch { warnings.push({ roleId, code: "AUTOMATION_DESTINATION_INVALID" }); }
-              items.push({ id: Buffer.from(JSON.stringify([roleId, rule.id])).toString("base64url"), sourceRoleId: roleId, rawRuleId: rule.id, rule });
+              if (isDsBot) {
+                try { validateAgentDeliveryTarget(normalizeAgentDeliveryTarget(action.target)); }
+                catch { warnings.push({ roleId, code: "AUTOMATION_DESTINATION_INVALID" }); }
+              }
+              items.push({ id: Buffer.from(JSON.stringify([roleId, rule.id])).toString("base64url"), sourceRoleId: roleId, rawRuleId: rule.id, recoveryScope, rule });
             }
           }
         } catch { warnings.push({ roleId, code: "ROLE_CONFIGURATION_UNAVAILABLE" }); }
@@ -105,9 +110,12 @@ export function createDsBotAutomationRuleOwner(context: DsBotAutomationRuleConte
           const rule = normalizePersonaAutomationRules([entry.rule])[0]!;
           if (!rule.enabled || rule.trigger.type !== "schedule" || rule.trigger.schedule.enabled === false) continue;
           if (rule.sourceRouteIds?.length) { warnings.push({ roleId: entry.sourceRoleId, code: "ROLE_AUTOMATION_ROUTE_CONSTRAINT" }); continue; }
-          if (rule.action.type !== "deliver_agent" || rule.action.target?.kind !== "ds_bot") continue;
-          validateAgentDeliveryTarget(rule.action.target);
-          tasks.push({ sourceRoleId: entry.sourceRoleId, rawRuleId: entry.rawRuleId, storageOwner: source.storageOwner, rule: rule as RoleAutomationScheduleTask["rule"] });
+          if (rule.action.type === "run_workflow") {
+            if (!hasWorkflowAutomationTarget(rule.action)) throw new Error("Invalid workflow target.");
+          } else if (rule.action.type === "deliver_agent" && rule.action.target?.kind === "ds_bot") {
+            validateAgentDeliveryTarget(rule.action.target);
+          } else continue;
+          tasks.push({ sourceRoleId: entry.sourceRoleId, rawRuleId: entry.rawRuleId, storageOwner: source.storageOwner, recoveryScope: entry.recoveryScope, rule: rule as RoleAutomationScheduleTask["rule"] });
         } catch { warnings.push({ roleId: entry.sourceRoleId, code: "AUTOMATION_SCHEDULE_INVALID" }); }
       }
       return { revision: source.revision, refreshedAt: source.refreshedAt, tasks, warnings };
@@ -161,7 +169,9 @@ export function createDsBotAutomationRuleOperations(owner: ReturnType<typeof cre
     } catch { throw new ApiContractError(400, "DS_BOT_RULE_CONNECTION_INVALID", "dshBaseUrl", operationId); }
     const selection = [input.query.botScopeId, input.query.botId, input.query.agentTargetId ?? "", connection];
     const matches = snapshot.items.filter(item => {
-      const target = (item.rule.action as { target: Record<string, unknown> }).target;
+      const action = item.rule.action as { type: string; target?: Record<string, unknown> };
+      if (action.type !== "deliver_agent" || !action.target) return false;
+      const { target } = action;
       if (!(target.agentAdapter === "dsh" && target.botScopeId === selection[0] && target.botId === selection[1]
         && (!selection[2] || target.agentTargetId === selection[2]))) return false;
       if (!connection) return true;
@@ -180,7 +190,8 @@ export function createDsBotAutomationRuleOperations(owner: ReturnType<typeof cre
     }
     const end = Math.min(offset + Number(input.query.limit ?? 25), matches.length);
     return { status: 200, headers: { "cache-control": "no-cache" }, body: { code: 0, data: {
-      schemaVersion: "1", revision: snapshot.revision, refreshedAt: snapshot.refreshedAt, maxCacheAgeMs: 30_000, botScopeId: selection[0], botId: selection[1], items: matches.slice(offset, end), total: matches.length, warnings: snapshot.warnings,
+      schemaVersion: "1", revision: snapshot.revision, refreshedAt: snapshot.refreshedAt, maxCacheAgeMs: 30_000, botScopeId: selection[0], botId: selection[1],
+      items: matches.slice(offset, end).map(({ recoveryScope: _recoveryScope, ...item }) => item), total: matches.length, warnings: snapshot.warnings,
       nextCursor: end < matches.length ? Buffer.from(JSON.stringify({ revision: snapshot.revision, selection, offset: end })).toString("base64url") : null
     } } };
   } }];

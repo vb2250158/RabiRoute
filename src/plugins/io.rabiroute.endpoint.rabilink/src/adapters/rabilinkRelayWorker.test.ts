@@ -266,7 +266,7 @@ test("retiring a Relay worker waits for an accepted task's original finish reque
   }
 });
 
-test("a phone chat whose persona context fails still finishes with only the host receipt", async t => {
+test("a phone chat whose persona context fails settles as unconfirmed", async t => {
   configureRelay(t, true);
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "rabilink-phone-receipt-"));
   const originalConfig = { dataDir: config.dataDir, memoryDataDir: config.memoryDataDir, routeProfiles: config.routeProfiles };
@@ -326,7 +326,57 @@ test("a phone chat whose persona context fails still finishes with only the host
       "/worker/tasks/failed-persona-projection/finish"
     ], drainError);
     assert.equal(completion?.status, "done");
-    assert.equal(completion?.chatDeliveryStatus, "host_received");
+    assert.equal(completion?.chatDeliveryStatus, "delivery_unconfirmed");
+  } finally {
+    await lease.release();
+  }
+});
+
+test("a reclaimed phone chat reconciles only the original uncertain receipt", async t => {
+  configureRelay(t, true);
+  const oldManager = process.env.GATEWAY_MANAGER_URL;
+  process.env.GATEWAY_MANAGER_URL = "http://127.0.0.1:12345";
+  t.after(() => {
+    if (oldManager === undefined) delete process.env.GATEWAY_MANAGER_URL;
+    else process.env.GATEWAY_MANAGER_URL = oldManager;
+  });
+  const receiptId = "agent-" + "a".repeat(64);
+  const taskId = "fixture-reclaimed-phone-chat";
+  let onEvent!: (eventType: string) => void;
+  let claims = 0;
+  let reconciliations = 0;
+  let completion: Record<string, unknown> | undefined;
+  const restore = setRabiLinkRelayWorkerTestOverrides({
+    consumeEvents: async (signal, callback) => { onEvent = callback; await waitForAbort(signal); },
+    claimTask: async () => claims++ === 0 ? { id: taskId, chatReceiptId: receiptId, chatDeliveryStatus: "desktop_unavailable" } : null,
+    patchStatus: () => undefined,
+    appendLog: () => undefined,
+    startReviewer: () => undefined
+  });
+  t.after(restore);
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const pathname = new URL(String(input)).pathname;
+    if (pathname === `/api/agent/deliveries/${receiptId}`) {
+      assert.equal(init?.method, undefined);
+      return Response.json({ data: { deliveryId: receiptId, state: "awaiting_confirmation" } });
+    }
+    if (pathname === `/api/agent/deliveries/${receiptId}/reconcile`) {
+      assert.equal(init?.method, "POST");
+      assert.equal(init.body, "{}");
+      reconciliations++;
+      return Response.json({ data: { deliveryId: receiptId, state: "received", receipt: { deliveryId: receiptId, accepted: true } } });
+    }
+    assert.equal(pathname, `/worker/tasks/${taskId}/finish`);
+    completion = JSON.parse(String(init?.body));
+    return Response.json({});
+  });
+  const lease = await acquireRabiLinkRelayWorker(relayProfile, "/rabilink");
+  try {
+    onEvent("ready");
+    await waitFor(() => completion !== undefined);
+    assert.equal(completion?.chatDeliveryStatus, "delivered");
+    assert.equal(completion?.chatReceiptId, undefined);
+    assert.equal(reconciliations, 1);
   } finally {
     await lease.release();
   }

@@ -24,37 +24,44 @@ test("independent role schedules use original local, instance and peer thread ro
   await fs.writeFile(path.join(directory, "personaConfig.json"), JSON.stringify({ automationRules: [
     rule("local", target), rule("remote", nativeTarget({ agentTargetId: "remote:remote:dsh-owner", instanceBinding: binding, dshBaseUrl: undefined })),
     rule("peer", nativeTarget({ agentTargetId: "peer:peer-owner:peer-instance:dsh-owner", instanceBinding: peerBinding, dshBaseUrl: undefined })),
-    rule("offline", nativeTarget({ agentTargetId: "remote:offline:dsh-owner", instanceBinding: { instanceId: "offline", agentId: "dsh-owner" }, dshBaseUrl: undefined }))
+    rule("offline", nativeTarget({ agentTargetId: "remote:offline:dsh-owner", instanceBinding: { instanceId: "offline", agentId: "dsh-owner" }, dshBaseUrl: undefined })),
+    rule("restart", nativeTarget({ agentTargetId: "remote:restart:dsh-owner", instanceBinding: { instanceId: "restart", agentId: "dsh-owner" }, dshBaseUrl: undefined }))
   ] }));
-  const source = createDsBotAutomationRuleOwner({ rolesRoot: () => roles, identity: () => ({ applicationGenerationId: "fixture", managerInstanceId: "fixture" }) });
-  const calls = [], diagnostics = [];
-  let complete;
-  const delivered = new Promise(resolve => { complete = resolve; });
-  let completeOffline;
-  const offlineFinished = new Promise(resolve => { completeOffline = resolve; });
+  let generation = "fixture";
+  const source = createDsBotAutomationRuleOwner({ rolesRoot: () => roles, identity: () => ({ applicationGenerationId: generation, managerInstanceId: generation }) });
+  const calls = [], diagnostics = [], online = new Set(["remote"]);
+  const signals = new Map();
+  const wait = (id, run) => Promise.race([new Promise(resolve => { signals.set(id, resolve); run?.(); }),
+    new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error(`Timed out waiting for ${id}`)), 5000); timer.unref(); })]);
+  let notifyReady;
   const receipt = request => ({ statusCode: 200, data: { dsBot: { state: "accepted", botScopeId: "scope", botId: "bot", deliveryId: request.deliveryId } } });
   const record = (kind, request) => {
     assert.match(request.dsBot.scheduledAt, /^\d{4}-\d{2}-\d{2}T.*Z$/);
     assert.equal(new Date(request.dsBot.scheduledAt).toISOString(), request.dsBot.scheduledAt);
     assert.equal(request.agentAdapter, "dsh"); assert.equal(request.threadId, undefined); assert.equal(request.messageSource, undefined);
     assert.match(request.prompt, /Business\n\n\[用户模板补充\]\nFor Standalone; \{routeName\}/);
-    calls.push({ kind, request }); if (calls.length >= 3) complete();
+    calls.push({ kind, request });
+    if (calls.length === 3) signals.get("initial")?.();
+    signals.get(kind)?.();
   };
+  const absent = { statusCode: 200, data: { dsBot: { state: "not_found" } } };
   const transport = {
-    instances: () => [{ instanceId: "remote", local: false, connected: true, agents: [] }],
-    async manage(id, request) { assert.equal(id, "remote"); record("remote", request); return receipt(request); },
-    async peer(owner, request) { assert.deepEqual(owner, peerBinding); record("peer", request); return receipt(request); }
+    instances: () => [...online].map(instanceId => ({ instanceId, local: false, connected: true, agents: [] })),
+    async manage(id, request) { if (request.action === "ds_bot_reconcile") return absent; record(id, request); return receipt(request); },
+    async peer(owner, request) { assert.deepEqual(owner, peerBinding); if (request.action === "ds_bot_reconcile") return absent; record("peer", request); return receipt(request); }
   };
   const ports = {
+    subscribeDeliveryInstanceReady(listener) { notifyReady = listener; return () => { notifyReady = undefined; }; },
     managerOperationalLog: { record(_level, event, detail) {
       diagnostics.push({ event, detail });
-      if (event === "role_automation_delivery_failed" && detail.automationRuleId === "offline") completeOffline();
+      if (event === "role_automation_delivery_failed") signals.get(`offline:${detail.automationRuleId}`)?.();
     } },
     agentThreadRequestOptions(request, extra) { return { allowedWorkspaces: [], dshBaseUrl: request.dshBaseUrl, ...extra,
       async invokeAgentOperation(provider, operation, payload) {
         assert.equal(provider, "dsh"); assert.equal(operation, "ds-bot.request"); assert.equal(payload.baseUrl, target.dshBaseUrl);
         return executeDsBotRequestOnOwner(payload.request, { baseUrl: payload.baseUrl, request: async (_endpoint, body) => {
           assert.equal(body.scheduledAt, payload.request.dsBot.scheduledAt);
+          if (_endpoint === "rabi-automation-reconcile") return { schemaVersion: 1, state: "not_found", ...body };
           record("local", payload.request); return { schemaVersion: 1, state: "accepted", ...body, sessionId: "native-session", requestId: body.deliveryId };
         } });
       } }; },
@@ -62,13 +69,23 @@ test("independent role schedules use original local, instance and peer thread ro
   };
   const scheduler = createOwnedRuntime(ports).createScheduler(source);
   t.after(async () => { await scheduler.stop(); await source.dispose(); });
-  await scheduler.start();
-  await Promise.race([Promise.all([delivered, offlineFinished]), new Promise((_, reject) => { const timer = setTimeout(() => reject(new Error("Native routes did not finish their schedules.")), 5000); timer.unref(); })]);
+  await Promise.all([wait("initial"), wait("offline:offline"), wait("offline:restart"), scheduler.start()]);
+  await wait("offline", () => { online.add("offline"); notifyReady("offline"); notifyReady("offline"); });
   await scheduler.stop();
-  assert.deepEqual(new Set(calls.map(call => call.kind)), new Set(["local", "remote", "peer"]));
+  assert.equal(notifyReady, undefined);
+  generation = "replacement";
+  const replacement = createOwnedRuntime(ports).createScheduler(source);
+  t.after(() => replacement.stop());
+  online.add("restart");
+  await Promise.all([wait("restart"), replacement.start()]);
+  await replacement.stop();
+  assert.deepEqual(calls.map(call => call.kind).sort(), ["local", "offline", "peer", "remote", "restart"]);
   assert.ok(diagnostics.some(item => item.event === "role_automation_delivery_failed" && item.detail.automationRuleId === "offline"));
   const ledger = (await fs.readFile(path.join(root, "ledger", "automation-executions.jsonl"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
   for (const call of calls) assert.ok(ledger.some(item => item.runId === call.request.deliveryId && item.scheduledAt === call.request.dsBot.scheduledAt));
-  assert.equal(ledger.filter(item => item.status === "accepted").length, 3);
-  assert.equal(ledger.filter(item => item.status === "failed").length, 1, JSON.stringify({ diagnostics, ledger }));
+  assert.equal(ledger.filter(item => item.status === "accepted").length, 5);
+  for (const kind of ["offline", "restart"]) {
+    const claim = ledger.find(item => item.automationRuleId === kind && item.status === "started");
+    assert.equal(calls.find(call => call.kind === kind).request.deliveryId, claim.runId);
+  }
 });

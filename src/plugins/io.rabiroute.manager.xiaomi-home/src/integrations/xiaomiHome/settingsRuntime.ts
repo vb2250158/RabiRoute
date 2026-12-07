@@ -43,6 +43,7 @@ type RuntimeDependencies = Readonly<{
   readOnly?: boolean;
   roleDirectory?: (roleId: string) => string;
   activity?: HomeAssistantActivityPort;
+  hasEnabledEndpoint?: () => boolean;
   env?: NodeJS.ProcessEnv;
   fetchImpl?: typeof fetch;
   deliverEvent: (event: XiaomiHomeEvent, context: XiaomiHomeEventDeliveryContext) => Promise<unknown>;
@@ -202,7 +203,8 @@ export class XiaomiHomeRuntimeController {
     this.vacuumCloud = new XiaomiVacuumCloud(artifacts.runtimeDir, dependencies.fetchImpl);
     this.credentialStore = credentialStore;
     this.snapshotValue = store.read();
-    this.deployment = new HomeAssistantDeployment(artifacts.runtimeDir, () => this.snapshotValue.settings.baseUrl);
+    this.deployment = new HomeAssistantDeployment(artifacts.runtimeDir, () => this.snapshotValue.settings.baseUrl,
+      undefined, undefined, dependencies.hasEnabledEndpoint);
     const runtime = this.createRuntime(this.snapshotValue.settings);
     this.clientValue = runtime.client;
     this.accessValue = runtime.access;

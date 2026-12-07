@@ -3,11 +3,21 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { deliverSessionOnce, sendAutomationSession } from "./sessionDelivery.js";
+import { deliverSessionOnce, pendingSessionReceiptId, resolvePrimarySessionOnce, sendAutomationSession } from "./sessionDelivery.js";
 import type { AgentSessionDestination, AgentDsBotDestination } from "../shared/agentDeliveryTarget.js";
 const target: AgentSessionDestination = { kind: "session", agentAdapter: "codex", agentTargetId: "local:codex", sessionId: "task-one", sessionName: "Same name", workspace: "/workspace" };
 const envelope = { messageSource: { type: "system" as const, eventType: "test", eventName: "Test", eventId: "event" }, messageContent: "message" };
 const receipt = (id: string) => ({ delivery: { status: "delivered", deliveryId: id, targetThreadId: target.sessionId } });
+
+test("a reclaimed primary message keeps the first reserved destination after the configuration changes", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "primary-session-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const state = path.join(root, "primary.json");
+  assert.deepEqual(await resolvePrimarySessionOnce(state, async () => target), target);
+  assert.deepEqual(await resolvePrimarySessionOnce(state, async () => {
+    throw new Error("An existing message must not resolve a replacement.");
+  }), target);
+});
 
 test("concurrent and repeated delivery uses one send and persists its receipt", async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "session-delivery-"));
@@ -29,6 +39,48 @@ test("a lost receipt is recovered on retry without resending", async t => {
     calls.push(payload.action); return { threadId: target.sessionId, delivery: { deliveryId: "delivery-one", state: "accepted" } };
   });
   assert.deepEqual(calls, ["send", "reconcile_delivery", "read"]);
+});
+
+test("phone delivery retries a proven pre-dispatch failure with the same key and target", async () => {
+  const sends: Record<string, unknown>[] = [];
+  const id = "agent-" + "b".repeat(64);
+  let repairs = 0;
+  await sendAutomationSession(target, envelope, "original-message", async payload => {
+    sends.push(payload);
+    if (sends.length === 1) throw Object.assign(new Error("Desktop starting"), { response: {
+      threadId: target.sessionId, delivery: { status: "prepared", retryable: true, targetThreadId: target.sessionId, deliveryId: id },
+      communication: { deliveryId: id },
+      error: { commitState: "not_started" }
+    } });
+    return receipt("original-message");
+  }, { recoverySignal: new AbortController().signal, recoverLocalDesktop: async () => { repairs++; } });
+  assert.equal(repairs, 1);
+  assert.equal(sends.length, 2);
+  assert.deepEqual(sends[1], sends[0]);
+});
+
+test("phone delivery reconciles an ambiguous failure without another send", async () => {
+  const actions: unknown[] = [];
+  await assert.rejects(sendAutomationSession(target, envelope, "original-message", async payload => {
+    actions.push(payload.action);
+    throw new Error("connection closed after dispatch");
+  }, { recoverySignal: new AbortController().signal }), /connection closed/);
+  assert.deepEqual(actions, ["send", "reconcile_delivery"]);
+});
+
+test("an accepted transport with an uncertain result exposes only its exact receipt for late confirmation", async () => {
+  const id = "agent-" + "c".repeat(64);
+  const result = { threadId: target.sessionId, delivery: { status: "unconfirmed", deliveryId: id, targetThreadId: target.sessionId },
+    communication: { deliveryId: id } };
+  const actions: unknown[] = [];
+  await assert.rejects(sendAutomationSession(target, envelope, "original-message", async payload => {
+    actions.push(payload.action);
+    if (payload.action === "send") return result;
+    assert.equal(payload.deliveryId, id);
+    throw new Error("Not yet confirmed");
+  }, { recoverySignal: new AbortController().signal }), error => pendingSessionReceiptId(error) === id);
+  assert.deepEqual(actions, ["send", "reconcile_delivery"]);
+  assert.equal(pendingSessionReceiptId({ response: { ...result, threadId: "different" } }), undefined);
 });
 
 test("remote calls omit local target identity and wrong-session receipts fail", async () => {

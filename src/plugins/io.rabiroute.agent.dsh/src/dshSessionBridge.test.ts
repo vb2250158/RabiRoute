@@ -17,7 +17,7 @@ import {
 
 type RpcRequest = { type: string; rpcId: string; method: string; payload: { args: Record<string, any> } };
 type SessionRow = {
-  sessionId: string; updatedAt: number; running: boolean; cwd?: string;
+  sessionId: string; updatedAt: number; running: boolean; cwd?: string; archived?: boolean;
   projections?: { values?: { title?: string; agentPreset?: string; modelSelection?: { next: DshModelSelection | null; lastUsed: DshModelSelection | null } } };
 };
 const fixtureBaseUrl = "http://127.0.0.1:3080";
@@ -241,6 +241,30 @@ test("current model catalog is no-argument session/modelCatalog with reasoning a
     assert.deepEqual(await listDshModels(fixtureBaseUrl), normalizeDshModelCatalogForTest(catalog));
     assert.deepEqual((await listDshModels(fixtureBaseUrl)).models[0], { provider: "example-provider", providerName: "Example", id: "reasoner", name: "Reasoner", defaultReasoningEffort: "high", reasoningEfforts: [{ id: "high" }] });
     assert.deepEqual((await listDshModels(fixtureBaseUrl)).warnings, ["Offline：not connected"]);
+  } finally { stub.restore(); }
+});
+
+test("an archived or deleted primary binding creates a distinct DSH session with its configured name", async () => {
+  const old = { ...row(1, "Old title"), archived: true };
+  const stub = installDshRpcStub([old, row(2, "Configured primary")]);
+  try {
+    const options = { title: "Configured primary", cwd: old.cwd!, createIfMissing: true, replaceMissingBinding: true, baseUrl: fixtureBaseUrl };
+    const results = await Promise.all([
+      resolveDshSession({ ...options, sessionId: old.sessionId }),
+      resolveDshSession({ ...options, sessionId: old.sessionId })
+    ]);
+    const [archived, concurrent] = results;
+    assert.equal(archived.kind, "created");
+    assert.deepEqual(concurrent, archived);
+    if (archived.kind !== "created") assert.fail("Expected archived-session replacement");
+    assert.equal(archived.thread.title, options.title);
+    assert.notEqual(archived.thread.id, id(2));
+    const deleted = await resolveDshSession({ ...options, sessionId: id(900) });
+    assert.equal(deleted.kind, "created");
+    if (deleted.kind !== "created") assert.fail("Expected deleted-session replacement");
+    assert.equal(deleted.thread.title, options.title);
+    assert.notEqual(deleted.thread.id, archived.thread.id);
+    assert.equal(stub.requests.filter(request => request.method === "session/create").length, 2);
   } finally { stub.restore(); }
 });
 

@@ -95,6 +95,8 @@ class DesktopPetBinding:
     system_bubbles_enabled: bool = True
     bubble_style: dict[str, object] = field(default_factory=dict)
     fps_cap: int = 15
+    walk_speed_percent: float = 100.0
+    run_speed_percent: float = 100.0
     wander_enabled: bool = False
     wander_to_active_window: bool = False
     wander_corners: tuple[str, ...] = ("bottom-right", "bottom-left")
@@ -161,6 +163,8 @@ def parse_desktop_pet_binding(value: object) -> DesktopPetBinding:
         system_bubbles_enabled=row.get("systemBubblesEnabled") is not False,
         bubble_style=dict(row["bubbleStyle"]) if isinstance(row.get("bubbleStyle"), dict) else {},
         fps_cap=int(_bounded_number(row.get("fpsCap"), 15, 6, 24)),
+        walk_speed_percent=_bounded_number(row.get("walkSpeedPercent"), 100, 25, 400),
+        run_speed_percent=_bounded_number(row.get("runSpeedPercent"), 100, 25, 400),
         wander_enabled=row.get("wanderEnabled") is True,
         wander_to_active_window=row.get("wanderToActiveWindow") is True,
         wander_corners=tuple(corner for corner in ("bottom-right", "bottom-left", "top-right", "top-left")

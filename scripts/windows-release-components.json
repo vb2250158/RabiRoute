@@ -3,16 +3,16 @@
   "components": [
     {
       "id": "core",
-      "title": "核心运行时",
-      "description": "Node 运行时、Host、后端、插件与文档。安装必需。",
+      "title": "核心运行时（必需）",
+      "description": "Host、Web 前端、Manager 后端与公共运行时。",
       "required": true,
       "default": true,
       "manifestPrefixes": []
     },
     {
       "id": "desktop",
-      "title": "桌面组件（托盘、桌宠、字幕窗口）",
-      "description": "Qt 桌面运行时。Host 启动后要等待托盘就绪，因此该组件必需。",
+      "title": "托盘运行时（必需）",
+      "description": "Windows 托盘及其 Qt 运行时。",
       "required": true,
       "default": true,
       "manifestPrefixes": [
@@ -21,17 +21,128 @@
     },
     {
       "id": "agent-codex",
-      "title": "Codex Agent（OpenAI Codex CLI）",
-      "description": "内置 Codex CLI 原生二进制。不装则 Codex 适配器无法创建新任务，其他功能不受影响。",
+      "title": "Codex",
+      "description": "Codex",
       "required": false,
-      "default": true,
+      "default": false,
+      "parent": "agents",
       "manifestPrefixes": [
-        "node_modules/@openai/"
+        "node_modules/@openai/",
+        "dist/plugins/packages/io.rabiroute.agent.codex/",
+        "src/plugins/io.rabiroute.agent.codex/"
+      ]
+    },
+    {
+      "id": "agent-dsh",
+      "title": "DSH",
+      "description": "DSH",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.dsh/",
+        "src/plugins/io.rabiroute.agent.dsh/"
+      ]
+    },
+    {
+      "id": "agent-workbuddy",
+      "title": "WorkBuddy",
+      "description": "WorkBuddy",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.workbuddy/",
+        "src/plugins/io.rabiroute.agent.workbuddy/"
+      ]
+    },
+    {
+      "id": "agent-copilot-cli",
+      "title": "Copilot CLI",
+      "description": "Copilot CLI",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.copilot-cli/",
+        "src/plugins/io.rabiroute.agent.copilot-cli/"
+      ]
+    },
+    {
+      "id": "agent-antigravity",
+      "title": "Antigravity",
+      "description": "Antigravity",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.antigravity/",
+        "src/plugins/io.rabiroute.agent.antigravity/"
+      ]
+    },
+    {
+      "id": "agent-antigravity-cli",
+      "title": "Antigravity CLI",
+      "description": "Antigravity CLI",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.antigravity-cli/",
+        "src/plugins/io.rabiroute.agent.antigravity-cli/"
+      ]
+    },
+    {
+      "id": "agent-astrbot",
+      "title": "AstrBot",
+      "description": "AstrBot",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.astrbot/",
+        "src/plugins/io.rabiroute.agent.astrbot/"
+      ]
+    },
+    {
+      "id": "agent-grok-bot",
+      "title": "Grok Bot",
+      "description": "Grok Bot",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.grok-bot/",
+        "src/plugins/io.rabiroute.agent.grok-bot/"
+      ]
+    },
+    {
+      "id": "agent-marvis",
+      "title": "Marvis",
+      "description": "Marvis",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.marvis/",
+        "src/plugins/io.rabiroute.agent.marvis/"
+      ]
+    },
+    {
+      "id": "agent-device-agent",
+      "title": "Device Agent",
+      "description": "Device Agent",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.device-agent/",
+        "src/plugins/io.rabiroute.agent.device-agent/"
       ]
     },
     {
       "id": "agent-cli",
-      "title": "独立 Agent CLI",
+      "title": "独立 Rabi Agent CLI",
       "description": "独立 Agent 与 CLI 入口、运行配置、集成钩子和独立托盘资源。Host 共用库随核心安装。",
       "required": false,
       "default": false,
@@ -46,6 +157,310 @@
         "apps/rabi-agent/desktop/rabi-agent.ico",
         "apps/rabi-agent/test/"
       ]
+    },
+    {
+      "id": "endpoint-napcat",
+      "title": "NapCat",
+      "description": "NapCat",
+      "required": false,
+      "default": false,
+      "parent": "messages",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.endpoint.napcat/",
+        "src/plugins/io.rabiroute.endpoint.napcat/"
+      ]
+    },
+    {
+      "id": "endpoint-qqbot",
+      "title": "QQ Bot",
+      "description": "QQ Bot",
+      "required": false,
+      "default": false,
+      "parent": "messages",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.endpoint.qqbot/",
+        "src/plugins/io.rabiroute.endpoint.qqbot/"
+      ]
+    },
+    {
+      "id": "endpoint-feishu",
+      "title": "飞书",
+      "description": "飞书",
+      "required": false,
+      "default": false,
+      "parent": "messages",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.endpoint.feishu/",
+        "src/plugins/io.rabiroute.endpoint.feishu/"
+      ]
+    },
+    {
+      "id": "endpoint-wecom",
+      "title": "企业微信",
+      "description": "企业微信",
+      "required": false,
+      "default": false,
+      "parent": "messages",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.endpoint.wecom/",
+        "src/plugins/io.rabiroute.endpoint.wecom/"
+      ]
+    },
+    {
+      "id": "endpoint-weixin",
+      "title": "微信",
+      "description": "微信",
+      "required": false,
+      "default": false,
+      "parent": "messages",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.endpoint.weixin/",
+        "src/plugins/io.rabiroute.endpoint.weixin/"
+      ]
+    },
+    {
+      "id": "endpoint-webhook",
+      "title": "Webhook",
+      "description": "Webhook",
+      "required": false,
+      "default": false,
+      "parent": "messages",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.endpoint.webhook/",
+        "src/plugins/io.rabiroute.endpoint.webhook/"
+      ]
+    },
+    {
+      "id": "endpoint-rabilink",
+      "title": "RabiLink",
+      "description": "RabiLink",
+      "required": false,
+      "default": false,
+      "parent": "messages",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.endpoint.rabilink/",
+        "src/plugins/io.rabiroute.endpoint.rabilink/",
+        "dist/plugins/packages/io.rabiroute.manager.rabilink-relay/",
+        "src/plugins/io.rabiroute.manager.rabilink-relay/"
+      ]
+    },
+    {
+      "id": "endpoint-speech",
+      "title": "语音",
+      "description": "语音",
+      "required": false,
+      "default": false,
+      "parent": "messages",
+      "manifestPrefixes": [
+        "src/plugins/rabi-speech/",
+        "dist/plugins/packages/io.rabiroute.endpoint.speech/",
+        "src/plugins/io.rabiroute.endpoint.speech/",
+        "dist/plugins/packages/io.rabiroute.manager.speech/",
+        "src/plugins/io.rabiroute.manager.speech/"
+      ]
+    },
+    {
+      "id": "endpoint-heartbeat",
+      "title": "心跳",
+      "description": "心跳",
+      "required": false,
+      "default": false,
+      "parent": "messages",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.endpoint.heartbeat/",
+        "src/plugins/io.rabiroute.endpoint.heartbeat/"
+      ]
+    },
+    {
+      "id": "roles",
+      "title": "角色",
+      "description": "角色",
+      "required": false,
+      "default": false,
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.persona/",
+        "src/plugins/io.rabiroute.manager.persona/"
+      ]
+    },
+    {
+      "id": "role-memory",
+      "title": "记忆",
+      "description": "记忆",
+      "required": false,
+      "default": false,
+      "parent": "roles",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.memory-consolidation/",
+        "src/plugins/io.rabiroute.manager.memory-consolidation/",
+        "dist/plugins/packages/io.rabiroute.manager.persona/*/features/memory.json",
+        "src/plugins/io.rabiroute.manager.persona/features/memory.json"
+      ]
+    },
+    {
+      "id": "role-plans",
+      "title": "计划",
+      "description": "计划",
+      "required": false,
+      "default": false,
+      "parent": "roles",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.plan-feedback-delivery/",
+        "src/plugins/io.rabiroute.manager.plan-feedback-delivery/",
+        "dist/plugins/packages/io.rabiroute.manager.persona/*/worker/",
+        "src/plugins/io.rabiroute.manager.persona/worker/"
+      ]
+    },
+    {
+      "id": "role-desktop-pet",
+      "title": "桌面宠物",
+      "description": "桌面宠物",
+      "required": false,
+      "default": false,
+      "parent": "roles",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.desktop-pet/",
+        "src/plugins/io.rabiroute.manager.desktop-pet/",
+        "desktop-runtime/rabiroute_tray/desktop-host.profile.json",
+        "desktop-runtime/rabiroute_tray/desktop_pet_agent_motion.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_assistant.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_bubble.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_bubble_settings.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_client.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_companion_notice.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_controller.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_dialogue.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_drag.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_feature.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_frames.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_fullscreen.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_gait.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_idle.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_manager.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_physics.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_speech.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_window.py",
+        "desktop-runtime/rabiroute_tray/desktop_pet_work.py"
+      ]
+    },
+    {
+      "id": "bilibili-history",
+      "title": "B 站历史记录",
+      "description": "B 站历史记录",
+      "required": false,
+      "default": false,
+      "requires": [
+        "roles"
+      ],
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.bilibili-history/",
+        "src/plugins/io.rabiroute.manager.bilibili-history/"
+      ]
+    },
+    {
+      "id": "html-shares",
+      "title": "RabiLink 网页分享",
+      "description": "通过 RabiLink 分享网页",
+      "required": false,
+      "default": false,
+      "requires": [
+        "endpoint-rabilink"
+      ],
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.html-shares/",
+        "src/plugins/io.rabiroute.manager.html-shares/"
+      ]
+    },
+    {
+      "id": "voice-assistant",
+      "title": "语音助手",
+      "description": "语音助手",
+      "required": false,
+      "default": false,
+      "requires": [
+        "roles",
+        "endpoint-speech"
+      ],
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.voice-assistant/",
+        "src/plugins/io.rabiroute.manager.voice-assistant/"
+      ]
+    },
+    {
+      "id": "performance",
+      "title": "性能面板",
+      "description": "性能面板",
+      "required": false,
+      "default": false,
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.performance/",
+        "src/plugins/io.rabiroute.manager.performance/"
+      ]
+    },
+    {
+      "id": "video",
+      "title": "视频工作台",
+      "description": "视频工作台",
+      "required": false,
+      "default": false,
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.video/",
+        "src/plugins/io.rabiroute.manager.video/"
+      ]
+    },
+    {
+      "id": "wearable-companion",
+      "title": "穿戴设备伴侣",
+      "description": "穿戴设备伴侣",
+      "required": false,
+      "default": false,
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.wearable-companion/",
+        "src/plugins/io.rabiroute.manager.wearable-companion/"
+      ]
+    },
+    {
+      "id": "xiaomi-home",
+      "title": "小米家居",
+      "description": "小米家居",
+      "required": false,
+      "default": false,
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.xiaomi-home/",
+        "src/plugins/io.rabiroute.manager.xiaomi-home/",
+        "scripts/windows/home-assistant/"
+      ]
+    },
+    {
+      "id": "yeyu-gamer",
+      "title": "夜雨游戏",
+      "description": "夜雨游戏",
+      "required": false,
+      "default": false,
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.yeyu-gamer/",
+        "src/plugins/io.rabiroute.manager.yeyu-gamer/"
+      ]
+    },
+    {
+      "id": "message-processing-automation",
+      "title": "消息自动处理",
+      "description": "消息自动处理",
+      "required": false,
+      "default": false,
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.manager.message-processing-automation/",
+        "src/plugins/io.rabiroute.manager.message-processing-automation/"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "id": "agents",
+      "title": "Agent 端"
+    },
+    {
+      "id": "messages",
+      "title": "消息端"
     }
   ]
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import http from "node:http";
 import { promisify } from "node:util";
 import fs from "node:fs";
@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 test("HA OS discovery selects a responding 80 or 8123 endpoint and ignores unready addresses", { skip: process.platform !== "win32" }, () => {
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   const script = `
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile('${source.replaceAll("'", "''")}',[ref]$tokens,[ref]$errors)
@@ -30,7 +30,7 @@ test("read-only observation verifies VM ownership and never starts or mutates th
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.writeFileSync(path.join(root, "image.json"), "{}", "utf8");
   fs.writeFileSync(path.join(root, "status.json"), "unchanged", "utf8");
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   const literal = value => `'${value.replaceAll("'", "''")}'`;
   const script = `
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
@@ -76,7 +76,7 @@ if(-not $rejected){throw 'A VM query failure was mislabeled as vm_not_found'}
 });
 
 test("read-only VM ownership rejects a reparse-point disk in its chain", { skip: process.platform !== "win32" }, () => {
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   const literal = value => `'${value.replaceAll("'", "''")}'`;
   const script = `
 $tokens=$null; $errors=$null
@@ -100,7 +100,7 @@ test("HA readiness requires an HA response and never follows redirects", { skip:
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   const script = `
 $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile('${source.replaceAll("'", "''")}',[ref]$tokens,[ref]$errors)
@@ -117,7 +117,7 @@ if(Test-HomeAssistantCore '127.0.0.1' ${server.address().port}) { 'ready' } else
 test("legacy credential migration preserves historical VM ownership after DHCP and requires the exact old mapping", { skip: process.platform !== "win32" }, t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "haos-legacy-binding-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   fs.writeFileSync(path.join(root, "loopback-proxy.json"), JSON.stringify({ address: "192.0.2.1", port: 80, vmId: "test-vm" }));
   const script = `
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
@@ -168,7 +168,7 @@ test("DHCP legacy proof follows the current owned Core and never probes the recy
   const status = JSON.stringify({ endpoint: { vmId: "foreign", address: "192.0.2.99", port: 80, legacyBindingVerified: true } });
   fs.writeFileSync(path.join(root, "status.json"), status);
   fs.writeFileSync(path.join(root, "loopback-proxy.json"), JSON.stringify({ address: "192.0.2.1", port: 80, vmId }));
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   const literal = value => `'${value.replaceAll("'", "''")}'`;
   const script = `
 $ErrorActionPreference='Stop';$tokens=$null;$errors=$null
@@ -206,7 +206,7 @@ if(-not $rejected -or $script:networkReads -ne $before){throw 'Foreign notes rea
 });
 
 test("Core recovery uses one graceful owned-VM restart and refuses a failed shutdown", { skip: process.platform !== "win32" }, () => {
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   const script = `
 $ErrorActionPreference='Stop'; $tokens=$null; $errors=$null
 $ast=[System.Management.Automation.Language.Parser]::ParseFile('${source.replaceAll("'", "''")}',[ref]$tokens,[ref]$errors)
@@ -240,7 +240,7 @@ if(-not $rejected -or $script:starts -ne 1){throw 'Failed shutdown was treated a
 });
 
 test("HA startup memory admission defers without starting and handles only the current Start-VM resource race", { skip: process.platform !== "win32" }, () => {
-  const source=fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1",import.meta.url));
+  const source=fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1",import.meta.url));
   const script=`
 $ErrorActionPreference='Stop';$t=$null;$e=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile('${source.replaceAll("'","''")}',[ref]$t,[ref]$e)
@@ -269,7 +269,7 @@ if(-not $ready.started -or $script:starts -ne 3){throw 'Resources returning did 
 
 test("the actual automatic Start branch only observes a running VM and emits one current result", {skip:process.platform!=="win32"}, t=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),"haos-start-observe-"));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
-  const source=fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1",import.meta.url));
+  const source=fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1",import.meta.url));
   const script=`
 $ErrorActionPreference='Stop';$t=$null;$e=$null
 $ast=[Management.Automation.Language.Parser]::ParseFile('${source.replaceAll("'","''")}',[ref]$t,[ref]$e)
@@ -298,14 +298,69 @@ test("unapproved background recovery fails without changing status or requesting
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const status = JSON.stringify({ state: "installed", message: "test-only-existing-state" });
   fs.writeFileSync(path.join(root, "status.json"), status);
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
-  await assert.rejects(promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", source,
-    "-Operation", "Recover", "-Root", root, "-AutoStart", "yes"], { windowsHide: true, timeout: 15000, cwd: process.env.SystemRoot }), /Administrator approval is required at Rabi Host startup/);
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
+  for (const operation of ["Start", "Observe", "Recover", "Install"]) {
+    await assert.rejects(promisify(execFile)("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", source,
+      "-Operation", operation, "-Root", root, "-AutoStart", "yes"], { windowsHide: true, timeout: 15000, cwd: process.env.SystemRoot }), /haos_authorization_required/);
+  }
   assert.equal(fs.readFileSync(path.join(root, "status.json"), "utf8"), status);
 });
 
+test("scoped task claims its original request and only dispatches a pinned VM start or observation", { skip: process.platform !== "win32" }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "haos-task-fixture-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/HomeAssistantOsAuthorization.ps1", import.meta.url));
+  const script = `
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+trap { [Console]::Error.WriteLine($_.ToString() + [Environment]::NewLine + $_.ScriptStackTrace); exit 1 }
+$Root='${root.replaceAll("'", "''")}'
+$ownerSid='S-1-5-21-1-2-3-1000'
+. '${source.replaceAll("'", "''")}'
+$haGrantDir=$Root
+$haScript=Join-Path $Root 'fixture-entry.ps1'
+$haEntryScript=$haScript
+$vm='aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
+function Read-HaGrant { return @{vmId=$vm} }
+function Write-HaNewFile([string]$File,[byte[]]$Bytes,[switch]$Protected) {
+    if (-not $Protected) { throw 'Worker claim was not protected' }
+    $handle=[IO.File]::Open($File,'CreateNew')
+    $handle.Dispose()
+}
+function Invoke-HaProtectedChild($Action,$Id,$Stamp,$VmId) {
+    if ($VmId -cne $vm -or $Action -cnotin @('Start','Observe')) { throw 'Unpinned dispatch' }
+    $script:dispatched++
+    return @{action=$Action;operationId=$Id;startedAt=$Stamp;vmId=$VmId}
+}
+function Write-HaProtectedJson($File,$Value) {
+    [IO.File]::WriteAllText($File,($Value | ConvertTo-Json))
+}
+$script:dispatched=0
+foreach($action in @('Install','Recover','Start','Observe')) {
+    $id=[guid]::NewGuid().ToString('D')
+    $request=@{schemaVersion=1;action=$action;operationId=$id;startedAt=[DateTime]::UtcNow.ToString('o')}
+    [IO.File]::WriteAllText($haRequest,($request | ConvertTo-Json))
+    if($action -in @('Install','Recover')) {
+        try { Invoke-HaBrokerWorker; throw 'Unexpected acceptance' }
+        catch { if ($_.Exception.Message -notlike '*invalid HAOS request*') { throw } }
+    } else {
+        Invoke-HaBrokerWorker
+        $receipt=Get-Content -LiteralPath (Get-HaResponsePath $id) -Raw | ConvertFrom-Json
+        if($receipt.operationId -cne $id -or $receipt.action -cne $action -or $receipt.vmId -cne $vm) { throw 'Wrong receipt' }
+        try { Invoke-HaBrokerWorker; throw 'Unexpected replay' }
+        catch { if ($_.Exception.Message -eq 'Unexpected replay') { throw } }
+    }
+}
+if($script:dispatched -ne 2) { throw "Unexpected dispatch count $script:dispatched" }
+exit 0
+`;
+  const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
+    { windowsHide: true, timeout: 20000, encoding: "utf8" });
+  assert.equal(result.status, 0, result.error?.message || result.stderr);
+});
+
 test("HA OS ownership accepts its checkpoint chain and rejects foreign or cyclic disks", { skip: process.platform !== "win32" }, () => {
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   const script = `
 $ErrorActionPreference = 'Stop'
 $tokens=$null; $errors=$null
@@ -330,7 +385,7 @@ test("Windows PowerShell can atomically replace HA OS progress more than once", 
     assert.equal(path.dirname(root), fs.realpathSync(os.tmpdir()));
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   const literal = value => `'${value.replaceAll("'", "''")}'`;
   const script = `
 $ErrorActionPreference = 'Stop'
@@ -365,7 +420,7 @@ test("HA OS download reports actual bytes and rejects truncated responses", { sk
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   t.after(() => server.close());
-  const source = fileURLToPath(new URL("../src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1", import.meta.url));
+  const source = fileURLToPath(new URL("../scripts/windows/home-assistant/Install-HomeAssistantOs.ps1", import.meta.url));
   const literal = value => `'${value.replaceAll("'", "''")}'`;
   const script = `
 $ErrorActionPreference='Stop'

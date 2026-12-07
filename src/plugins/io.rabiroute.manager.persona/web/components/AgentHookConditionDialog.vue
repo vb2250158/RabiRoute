@@ -42,9 +42,9 @@ function save() {
     <v-card>
       <v-card-title :id="titleId">{{ condition ? '编辑条件' : '添加条件' }}</v-card-title>
       <v-card-text class="condition-dialog-content">
-        <v-select :model-value="draft.type" :items="types" label="条件类型" hide-details @update:model-value="changeType($event || '')" >
+        <v-autocomplete :model-value="draft.type" :items="types" label="条件类型" hide-details @update:model-value="changeType($event || '')" >
           <template #append-inner><AutomationParameterHelp text="选择一项限制。多项限制需要同时满足。" /></template>
-        </v-select>
+        </v-autocomplete>
         <div v-if="description" class="condition-explanation" role="note">
           <div class="font-weight-bold mb-2">条件说明</div>
           <p>{{ description }}</p>
