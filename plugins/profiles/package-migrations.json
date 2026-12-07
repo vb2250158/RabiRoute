@@ -518,7 +518,7 @@
         "0.1.102",
         "1.0.0"
       ],
-      "toVersion": "0.1.103"
+      "toVersion": "0.1.105"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
