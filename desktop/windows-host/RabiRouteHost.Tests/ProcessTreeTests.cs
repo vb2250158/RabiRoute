@@ -94,7 +94,7 @@ internal static class ProcessTreeTests
                 // Cleanup is restricted to this fixture's recorded process IDs.
                 foreach (var pid in descendants)
                     if (Running(pid)) { using var process = Process.GetProcessById((int)pid); process.Kill(); await process.WaitForExitAsync(); }
-                Directory.Delete(directory, true);
+                await DeleteDirectoryAsync(directory);
             }
         }
     }
@@ -125,7 +125,21 @@ internal static class ProcessTreeTests
             application.Terminate();
             await application.WaitForEmptyAsync(new[] { manager }, CancellationToken.None);
         }
-        finally { Directory.Delete(directory, true); }
+        finally { await DeleteDirectoryAsync(directory); }
+    }
+
+    // Windows can keep a short-lived handle on a killed process's working directory.
+    // Retry only this fixture-owned path, with a bounded deadline, after all owned
+    // processes have exited; never broaden cleanup or suppress a real failure.
+    private static async Task DeleteDirectoryAsync(string directory)
+    {
+        if (!Directory.Exists(directory)) return;
+        var deadline = Stopwatch.StartNew();
+        while (true)
+        {
+            try { Directory.Delete(directory, true); return; }
+            catch (IOException) when (deadline.Elapsed < TimeSpan.FromSeconds(5)) { await Task.Delay(50); }
+        }
     }
 
     private static ProcessStartInfo StartInfo(params string[] args)
