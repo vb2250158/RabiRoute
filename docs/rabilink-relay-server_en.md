@@ -30,7 +30,7 @@ For a direct launch without `PORT` or `RABILINK_RELAY_PORT`, the OS assigns an a
 
 RuntimeOnly also updates the original service launchers. For a previously managed Caddy task it migrates only the known Relay route blocks into `Caddyfile.template`, preserving public addresses and custom routes; unrecognized legacy upstreams stop migration before replacement. The managed template disables the unneeded Caddy admin listener. `logs/relay-endpoint.json` is a revocable runtime discovery hint, never authority without current process and socket identity checks. A legacy child left running fences replacement.
 
-Read `/health`, then register an account and create an application at HTTPS `/manage`. Copy the PC enrollment prompt from the console; a private Agent on the target PC uses a short-lived single-use code to configure its connection. See [PC enrollment](rabilink-pc-pairing_en.md). Keep credentials out of public logs, examples and screenshots.
+Read `/health`, then sign in or register at HTTPS `/manage`. Once signed in, you can see your account's app and computer counts and create an application. Copy the PC enrollment prompt from the console; a private Agent on the target PC uses a short-lived single-use code to configure its connection. See [PC enrollment](rabilink-pc-pairing_en.md). Keep credentials out of public logs, examples and screenshots.
 
 Each PC needs an independent deviceId and GUID. Disabling its server connection stops transport without deleting credentials or routes. Bounded `rabi-pc-version-<version>` advertisements provide display metadata, not integrity proof or permissions. Public API access follows the actual target PC's remoteAgent and connection-authentication contracts.
 

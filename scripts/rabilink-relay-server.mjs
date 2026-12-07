@@ -4109,10 +4109,9 @@ function adminPageHtml(integrationMode = false) {
     <div id="alert" class="alert hidden"></div>
     <div id="notice" class="notice hidden"></div>
     <div class="status">
-      <span id="setupPill" class="pill warn">等待初始化</span>
       <span id="accountPill" class="pill">未登录</span>
-      <span id="countPill" class="pill">0 个应用</span>
-      <span id="workerCountPill" class="pill">0 台 PC Rabi</span>
+      <span id="countPill" class="pill hidden"></span>
+      <span id="workerCountPill" class="pill hidden"></span>
     </div>
 
     <section class="grid">
@@ -4120,8 +4119,8 @@ function adminPageHtml(integrationMode = false) {
         <div id="loginCard" class="card">
           <div class="title-row">
             <div>
-              <div id="authTitle" class="title">登录</div>
-              <div id="authNote" class="note">使用服务器账号进入 RabiLink服务器控制台。</div>
+              <div class="title">登录或注册</div>
+              <div class="note">已有账号请选择「登录」。新用户请选择「注册账号」。</div>
             </div>
           </div>
           <div class="form">
@@ -4227,7 +4226,7 @@ function adminPageHtml(integrationMode = false) {
     const integrationMode = ${integrationMode};
     const credentialStorageKey = "rabilinkManageCredentials";
     const legacyCredentialStorageKey = "rabilinkAdminCredentials";
-    const state = { account: null, apps: [], selectedAppId: "", creatingApp: false, workers: [], logs: [], deviceLogs: [], deviceLogFacets: {}, revealed: {}, credentials: loadCredentials(), setupRequired: false };
+    const state = { account: null, apps: [], selectedAppId: "", creatingApp: false, workers: [], logs: [], deviceLogs: [], deviceLogFacets: {}, revealed: {}, credentials: loadCredentials() };
     let logStream = null;
     let logStreamAccountId = "";
     const el = (id) => document.getElementById(id);
@@ -4328,7 +4327,6 @@ function adminPageHtml(integrationMode = false) {
         state.apps = body.apps || [];
         state.workers = body.workers || [];
         state.logs = body.logs || [];
-        state.setupRequired = Boolean(body.setupRequired);
         if (!state.apps.some((app) => app.id === state.selectedAppId)) {
           state.selectedAppId = state.apps[0]?.id || "";
           resetDeviceLogFilters();
@@ -4349,7 +4347,6 @@ function adminPageHtml(integrationMode = false) {
         state.logs = [];
         state.deviceLogs = [];
         state.deviceLogFacets = {};
-        state.setupRequired = !state.credentials;
         closeLogStream();
         if (state.credentials) flash("alert", error.message);
       }
@@ -4372,7 +4369,7 @@ function adminPageHtml(integrationMode = false) {
         setConsolePath(username, false);
         await load();
       } catch (error) {
-        flash("alert", error.message);
+        flash("alert", "登录失败。" + error.message);
       } finally {
         setBusy(el("loginButton"), false);
       }
@@ -4394,7 +4391,7 @@ function adminPageHtml(integrationMode = false) {
         setConsolePath(username, false);
         await load();
       } catch (error) {
-        flash("alert", error.message);
+        flash("alert", "注册失败。" + error.message);
       } finally {
         setBusy(el("registerButton"), false);
       }
@@ -4861,7 +4858,7 @@ function adminPageHtml(integrationMode = false) {
       const loggedIn = Boolean(state.account);
       const selectedApp = state.apps.find((item) => item.id === state.selectedAppId);
       const showDetails = loggedIn && Boolean(selectedApp) && !state.creatingApp;
-      el("loginCard").classList.toggle("hidden", loggedIn && !state.setupRequired);
+      el("loginCard").classList.toggle("hidden", loggedIn);
       el("appsCard").classList.toggle("hidden", !loggedIn);
       el("appView").classList.toggle("hidden", !loggedIn);
       el("appCard").classList.toggle("hidden", !loggedIn || (!state.creatingApp && Boolean(selectedApp)));
@@ -4869,14 +4866,11 @@ function adminPageHtml(integrationMode = false) {
       el('deviceLogsCard').classList.toggle('hidden', !showDetails || !(selectedApp?.deviceBindings || []).length);
       el("cancelCreateAppButton").classList.toggle("hidden", !selectedApp);
       el("logoutButton").classList.toggle("hidden", !loggedIn);
-      el("setupPill").textContent = state.setupRequired ? "首次初始化" : "已初始化";
-      el("setupPill").classList.toggle("warn", state.setupRequired);
       el("accountPill").textContent = state.account ? "账号：" + state.account.username : "未登录";
+      el("countPill").classList.toggle("hidden", !loggedIn);
+      el("workerCountPill").classList.toggle("hidden", !loggedIn);
       el("countPill").textContent = state.apps.length + " 个应用";
       el("workerCountPill").textContent = state.workers.length + " 台 PC Rabi";
-      el("authTitle").textContent = state.setupRequired ? "首次注册" : "登录";
-      el("authNote").textContent = state.setupRequired ? "创建服务器上的第一个管理账号。" : "每个浏览器只保留一个当前登录账号，用于进入 RabiLink服务器控制台。";
-      el("registerButton").textContent = state.setupRequired ? "创建第一个账号" : "新增账号";
       renderAppNavigation();
       renderWorkers();
       renderLogs();

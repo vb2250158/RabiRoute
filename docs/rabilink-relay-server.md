@@ -30,7 +30,7 @@ node scripts/rabilink-relay-server.mjs
 
 RuntimeOnly 同时更新原有服务启动器；已有受管 Caddy 任务时，仅迁移已知 Relay 路由到 `Caddyfile.template`，保留公开地址与自定义路由；无法识别的旧上游会在代码替换前停止迁移。受管模板关闭不需要的 Caddy 管理监听。`logs/relay-endpoint.json` 是可撤销的运行发现提示，必须结合当前进程与套接字身份核实。残留旧子进程会阻止新实例启动。
 
-先读取 `/health`，再通过 HTTPS `/manage` 注册账号、创建应用。在控制台复制电脑接入提示词，由目标 PC 的私密 Agent 使用短期一次性接入码配置连接；见[电脑接入](rabilink-pc-pairing.md)。凭据不得出现在公开日志、示例或截图中。
+先读取 `/health`，再通过 HTTPS `/manage` 登录或注册账号。登录后可查看当前账号的应用和电脑数量，并创建应用。在控制台复制电脑接入提示词，由目标 PC 的私密 Agent 使用短期一次性接入码配置连接；见[电脑接入](rabilink-pc-pairing.md)。凭据不得出现在公开日志、示例或截图中。
 
 同应用 PC 必须各有独立 `deviceId` 和 GUID。关闭 PC“连接服务器”停止连接，不删除本机凭据或路由。能力广告可透传有界 `rabi-pc-version-<版本>`，版本用于展示，不证明完整性或授予权限。公共 API 的访问条件由实际目标 PC 的 remoteAgent 和连接鉴权合同决定。
 

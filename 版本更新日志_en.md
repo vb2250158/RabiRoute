@@ -238,6 +238,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.174 - 2026-12-07
+
+- Core Manager (io.rabiroute.manager.core) 0.1.105 shows each route's message inputs and handling Agent on role cards, with labels for paused inputs, paused delivery, and disabled routes.
+- The Relay console always offers sign-in and registration while signed out. After sign-in, it shows the current account's app and computer counts.
+
 ## 0.15.173 - 2026-12-07
 - Video Manager 0.2.141 keeps the lock until the original command exits when lease persistence fails, and validates generation, lease, and timestamp evidence before retirement.
 
