@@ -930,6 +930,39 @@ test("cancellation waits for real command exit and keeps the durable result",asy
   const stopped=await f.owner.cancel(run.id);await f.owner.flights.get(run.id);
   assert.equal(stopped.state,"cancelled");assert.equal((await f.owner.read(run.id)).state,"cancelled");
 });
+test("a command lease save failure waits for its original process before allowing another writer", async t => {
+  const f = await fixture(t);
+  const abortRequested = deferred(), exited = deferred(), failureSeen = deferred();
+  let saveFailed = false;
+  f.owner.runtime.launchWorkbenchProcess = () => ({ id: randomUUID(), settled: exited.promise,
+    cancel: async () => { abortRequested.resolve(true); await exited.promise; } });
+  const persist = f.owner.persist.bind(f.owner);
+  f.owner.persist = async run => {
+    if (!saveFailed && run.attempts.long?.leaseId) {
+      saveFailed = true;
+      failureSeen.resolve();
+      throw new Error("fixture disk failure after launch");
+    }
+    return persist(run);
+  };
+  const node = { ...f.command("long"), resourceKey: "production" };
+  const run = await f.start([node]);
+  try {
+    await failureSeen.promise;
+    const terminatedBeforeUnlock = await Promise.race([f.owner.flights.get(run.id).then(() => false), abortRequested.promise]);
+    assert.equal(terminatedBeforeUnlock, true, "the writer must stay locked until the original process exits");
+    assert.ok((await fs.readdir(path.join(f.owner.root, "locks"))).length > 0);
+    await assert.rejects(f.owner.start(f.project.id, f.canvas.id, { id: randomUUID(), revision: run.canvasRevision }), error => error.status === 409);
+  } finally {
+    exited.resolve({ exitCode: null, terminated: true });
+    await f.owner.flights.get(run.id);
+  }
+  const result = await f.owner.read(run.id);
+  assert.equal(result.attempts.long.state, "failed");
+  assert.match(result.attempts.long.reason, /fixture disk failure after launch/);
+  assert.deepEqual(await fs.readdir(path.join(f.owner.root, "locks")), []);
+});
+
 test("recovery retains the original command lock until the host proves its exact older job empty", async t => {
   const f = await fixture(t);
   const launched = deferred();
@@ -963,7 +996,13 @@ test("recovery retains the original command lock until the host proves its exact
   }), error => error.status === 409);
   assert.equal((await recovered.refresh(run.id)).state, "cancelling");
   const query = { generation: run.generation, machineId: run.machineId, attemptId: attempt.id, leaseId, startedAt: attempt.startedAt };
+  // A live registry observation also needs to match the original generation and lease.
+  current.queryWorkbenchProcess = () => ({ state: "exited", leaseId });
+  assert.equal((await recovered.refresh(run.id)).state, "cancelling");
+  current.queryWorkbenchProcess = () => ({ state: "unknown" });
   const evidence = { kind: "host_generation_job_empty", ...query, hostOperationId: "old-host-operation", stoppedAt: new Date().toISOString() };
+  current.queryWorkbenchProcessRetirement = async () => ({ ...evidence, stoppedAt: "9999-12-31T00:00:00Z" });
+  assert.equal((await recovered.refresh(run.id)).state, "cancelling");
   current.queryWorkbenchProcessRetirement = async input => {
     assert.deepEqual(input, query);
     return { ...evidence, leaseId: "another-lease" };

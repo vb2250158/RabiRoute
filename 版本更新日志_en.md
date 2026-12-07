@@ -239,6 +239,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
 ## 0.15.173 - 2026-12-07
+- Video Manager 0.2.141 keeps the lock until the original command exits when lease persistence fails, and validates generation, lease, and timestamp evidence before retirement.
 
 - RabiRoute 0.15.173 adds shared CLI text model discovery, Workbench run history, cached subscription models, and configurable desktop pet dialogue.
 - The Workbench (io.rabiroute.manager.video) 0.2.139 text model picker displays standard models by name on one line. Subscription models show the full account username on a second line, supplied by Voice Assistant (io.rabiroute.manager.voice-assistant) 1.1.74.

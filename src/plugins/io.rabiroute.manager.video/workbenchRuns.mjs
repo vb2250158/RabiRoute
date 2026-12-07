@@ -1124,7 +1124,18 @@ export class WorkbenchRuns {
         ...await resolveCommandInputArgs(args, node, run, attempt),
       ];
       const handle = this.runtime.launchWorkbenchProcess({ attemptId: attempt.id, executable: tool.executable, argv, cwd: cli?.cwd ?? run.binding.roots.runtime, env, timeoutMs, ...(cli && { stdin: cli.prompt }) }, output);
-      this.processes.set(attempt.id, handle); attempt.leaseId = handle.id; await this.persist(run);
+      this.processes.set(attempt.id, handle);
+      attempt.leaseId = handle.id;
+      try {
+        await this.persist(run);
+      } catch (error) {
+        // The process has already started. Keep the resource owned until the
+        // original handle proves exit, even if saving its lease failed.
+        void Promise.resolve().then(() => handle.cancel()).catch(() => {});
+        try { await handle.settled; }
+        catch (cause) { throw Object.assign(new Error("命令租约保存失败，原进程停止未确认。", { cause }), { uncertain: true }); }
+        throw error;
+      }
       const receipt = await handle.settled;delete attempt.uncertain;for (const [stream, text] of buffers) if (text) output(stream, "\n"); await logQueue;
       if(receipt.outputError)throw new Error("命令输出未能持久化。");
       if(receipt.inputError)throw new Error("CLI 任务书未完整送入进程。");
@@ -1645,8 +1656,11 @@ export class WorkbenchRuns {
   }
 
   async reconcileCancelledProcess(run, node, attempt) {
-    const processState = this.runtime.queryWorkbenchProcess?.(attempt.id)?.state;
-    if (processState === "exited") return true;
+    const observation = this.runtime.queryWorkbenchProcess?.(attempt.id);
+    if (observation?.state === "exited" && run.generation === this.runtime.generation && run.machineId === this.runtime.machineId) {
+      return Boolean(attempt.leaseId && observation.leaseId === attempt.leaseId);
+    }
+    const processState = observation?.state;
     if (processState === "running" || node.kind !== "command" || !attempt.leaseId || !attempt.startedAt
       || !run.generation || run.generation === this.runtime.generation || run.machineId !== this.runtime.machineId) return false;
     const identity = { generation: run.generation, machineId: run.machineId, attemptId: attempt.id,
@@ -1654,7 +1668,8 @@ export class WorkbenchRuns {
     const evidence = await this.runtime.queryWorkbenchProcessRetirement?.(identity);
     if (evidence?.kind !== "host_generation_job_empty" || !evidence.hostOperationId
       || Object.keys(identity).some(key => evidence[key] !== identity[key])
-      || !(Date.parse(evidence.stoppedAt) >= Date.parse(identity.startedAt))) return false;
+      || !(Date.parse(evidence.stoppedAt) >= Date.parse(identity.startedAt))
+        || Date.parse(evidence.stoppedAt) > Date.now()) return false;
     attempt.cancellationEvidence = evidence;
     return true;
   }
