@@ -511,9 +511,10 @@
         "0.1.96",
         "0.1.97",
         "0.1.98",
-        "0.1.99"
+        "0.1.99",
+        "0.1.100"
       ],
-      "toVersion": "0.1.100"
+      "toVersion": "0.1.101"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -1011,9 +1012,10 @@
         "0.2.97",
         "0.2.98",
         "0.2.99",
-        "0.2.100"
+        "0.2.100",
+        "0.2.101"
       ],
-      "toVersion": "0.2.101"
+      "toVersion": "0.2.102"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

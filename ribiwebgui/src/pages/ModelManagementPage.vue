@@ -13,6 +13,7 @@ import { managerEventSource } from "../managerApi";
 import { useI18n } from "../i18n/index";
 import ModelLibraryTable from "../components/ModelLibraryTable.vue";
 import ApiModelServices from "../components/ApiModelServices.vue";
+import AddModelDialog from "../components/AddModelDialog.vue";
 import LocalCliCatalog from "../components/LocalCliCatalog.vue";
 import AntigravityCliCatalog from "../components/AntigravityCliCatalog.vue";
 import { antigravityCliProviderId, readPeerAntigravityCliProvider } from "../antigravityCliModelService";
@@ -56,6 +57,8 @@ const snapshot = ref<SpeechModelManagementSnapshot>();
 const loading = ref(false);
 const actionError = ref("");
 const search = ref("");
+const addOpen = ref(false);
+const startingModel = ref(false);
 const directorySettings = ref<SpeechModelDirectorySettings>();
 const directoryDraft = ref("");
 const directoryLoading = ref(false);
@@ -94,7 +97,8 @@ const copy = computed(() => isEnglish.value ? {
   isolatedRuntime: "Requires an isolated environment",
   downloading: "Downloading",
   download: "Download model",
-  prepareFirst: "Install the speech environment first",
+  downloads: "Download local models",
+  noDownloads: "No models left to download in this category.",
   empty: "No models match the current filters.",
   source: "Official source",
   boundaryTitle: "Downloaded does not mean ready to run",
@@ -132,7 +136,8 @@ const copy = computed(() => isEnglish.value ? {
   isolatedRuntime: "需独立环境",
   downloading: "正在下载",
   download: "下载模型",
-  prepareFirst: "请先安装语音运行环境",
+  downloads: "下载本地模型",
+  noDownloads: "此分类没有可下载的新模型。",
   empty: "没有符合当前筛选条件的模型。",
   source: "官方来源",
   boundaryTitle: "权重下载完成，不等于模型已经可以运行",
@@ -149,6 +154,15 @@ const settingsLabel = computed(() => isEnglish.value ? "Model service settings" 
 
 const models = computed(() => (snapshot.value?.models ?? []).filter(model => model.capability === capability.value));
 const deviceId = computed(() => typeof route.query.deviceId === "string" ? route.query.deviceId : "");
+watch([deviceId, capability, callsOpen, settings], () => { addOpen.value = false; });
+watch(() => route.query.section, section => {
+  if (section === "local-cli" && capability.value === "llm" && !deviceId.value && !settings.value) addOpen.value = true;
+}, { immediate: true, flush: "post" });
+watch(addOpen, open => {
+  if (!open && route.query.section === "local-cli") {
+    void router.replace({ query: { ...route.query, section: undefined } });
+  }
+});
 const remoteSpeech = ref<Awaited<ReturnType<typeof speechControlClient.models>>["models"]>([]);
 const remoteCliProviders = ref<LocalCliProvider[]>([]);
 const remoteCatalogErrors = ref<string[]>([]);
@@ -188,10 +202,8 @@ watch(() => [deviceId.value, capability.value, callsOpen.value] as const, async 
     if (!controller.signal.aborted) remoteCatalogLoading.value = false;
   }
 }, { immediate: true });
-const remoteCliRows = computed<CliModelLibraryRow[]>(() => {
-  const query = (search.value ?? "").trim().toLocaleLowerCase();
-  return remoteCliProviders.value.flatMap(provider => provider.models
-    .filter(model => [provider.label, model.id, model.label].some(text => text.toLocaleLowerCase().includes(query)))
+const remoteCliRows = computed<CliModelLibraryRow[]>(() =>
+  remoteCliProviders.value.flatMap(provider => provider.models
     .map(model => ({
       id: `cli:${provider.id}:${model.id}`, name: model.label, modelId: model.id,
       size: "—", runtime: provider.label, runtimeIcon: "mdi-console", sourceUrl: provider.installUrl,
@@ -201,22 +213,24 @@ const remoteCliRows = computed<CliModelLibraryRow[]>(() => {
         label: isEnglish.value ? "Text dialogue" : "文字对话",
         description: isEnglish.value ? "Model listed by the selected computer." : "由所选电脑提供的模型。"
       }]
-    })));
-});
-const speechRows = computed<(ModelLibraryRow & { model?: SpeechManagedModel })[]>(() => {
+    }))));
+const localSpeechRows = computed(() => models.value.map(model => {
+  const abilities = speechLibraryAbilities(model, capabilityLabel(model.capability), capabilityIcon(model.capability), isEnglish.value);
+  return { model, id: model.alias, name: model.name, family: model.family, size: sizeLabel(model), runtime: runtimeLabel(model),
+    runtimeIcon: model.runtime === "core" ? "mdi-layers-outline" : "mdi-call-split", sourceUrl: model.sourceUrl, abilities, error: model.lastError };
+}));
+const speechDownloads = computed(() => localSpeechRows.value.filter(({ model }) => !model.downloaded));
+const speechRows = computed<ModelLibraryRow[]>(() => {
   const query = (search.value ?? "").trim().toLocaleLowerCase();
-  if (deviceId.value) return remoteSpeech.value.filter(model => model.capability === capability.value &&
+  if (deviceId.value) return remoteSpeech.value.filter(model => model.installed && model.capability === capability.value &&
     [model.name, model.id].some(text => text.toLocaleLowerCase().includes(query)))
     .map(model => ({ id: model.id, name: model.name,
       size: "—", runtime: isEnglish.value ? "Connected device" : "已连接设备", runtimeIcon: "mdi-laptop", abilities: [] }));
-  return models.value.flatMap(model => {
-    const abilities = speechLibraryAbilities(model, capabilityLabel(model.capability), capabilityIcon(model.capability), isEnglish.value);
-    if (query && ![model.name, model.family, model.alias, model.purposeZh, model.purposeEn, ...abilities.map(item => item.label)]
-      .some(value => value.toLocaleLowerCase().includes(query))) return [];
-    return [{ model, id: model.alias, name: model.name, family: model.family, size: sizeLabel(model), runtime: runtimeLabel(model),
-      runtimeIcon: model.runtime === "core" ? "mdi-layers-outline" : "mdi-call-split", sourceUrl: model.sourceUrl, abilities, error: model.lastError }];
-  });
+  return localSpeechRows.value.filter(({ model, abilities }) => model.downloaded &&
+    [model.name, model.family, model.alias, model.purposeZh, model.purposeEn, ...abilities.map(item => item.label)]
+      .some(value => value.toLocaleLowerCase().includes(query)));
 });
+const downloadLabels = computed(() => ({ ...copy.value, modelLibrary: copy.value.downloads, empty: copy.value.noDownloads }));
 const activeJob = computed(() => snapshot.value?.activeJob);
 const displayedJob = computed(() => activeJob.value ?? snapshot.value?.lastJob);
 const runtimeBusy = computed(() => activeJob.value?.kind === "runtime");
@@ -318,6 +332,7 @@ function modelActionDisabled(model: SpeechManagedModel): boolean {
   return !snapshot.value?.platformSupported
     || !snapshot.value?.dependenciesInstalled
     || Boolean(activeJob.value)
+    || startingModel.value
     || model.status === "downloading";
 }
 
@@ -345,11 +360,15 @@ async function installRuntime(): Promise<void> {
 }
 
 async function installModel(model: SpeechManagedModel): Promise<void> {
+  if (modelActionDisabled(model)) return;
+  startingModel.value = true;
   actionError.value = "";
   try {
     snapshot.value = await speechModelManagementClient.installModel(model.alias);
   } catch (error) {
     actionError.value = userFacingError(error);
+  } finally {
+    startingModel.value = false;
   }
 }
 
@@ -374,7 +393,7 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
 
 <template>
   <div class="page-shell model-management-page">
-    <v-alert v-if="actionError && !callsOpen" type="error" variant="tonal" closable @click:close="actionError = ''">
+    <v-alert v-if="actionError && !callsOpen && !addOpen" type="error" variant="tonal" closable @click:close="actionError = ''">
       {{ actionError }}
     </v-alert>
 
@@ -515,37 +534,54 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
           />
           <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
         </template>
-        <template #default="{ apiRows, apiLoading, editApiModel }">
+        <template #add-model="{ addApi, canAddApi }">
+          <v-btn v-if="!deviceId || mediaKind || capability === 'llm'" variant="tonal" color="primary" prepend-icon="mdi-plus"
+            :disabled="capability === 'search' && !canAddApi" @click="capability === 'search' ? addApi() : addOpen = true">
+            {{ deviceId && capability === 'llm' ? (isEnglish ? "CLI models" : "CLI 模型") : (isEnglish ? "Add model" : "添加模型") }}
+          </v-btn>
+        </template>
+        <template #default="{ apiRows, apiLoading, editApiModel, addApi, canAddApi }">
           <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
-          <WorkbenchModels v-if="mediaKind" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''"
-            :api-rows="apiRows" :api-loading="apiLoading" @api-details="editApiModel" />
-          <AntigravityCliCatalog v-else-if="capability === 'llm' && !deviceId" :search="search ?? ''">
-            <template #default="{ rows: antigravityRows, loading: antigravityLoading, details: antigravityDetails }">
-              <LocalCliCatalog :focus-on-open="route.query.section === 'local-cli'" :search="search ?? ''">
-                <template #default="{ rows, loading: cliLoading, details }">
-                  <ModelLibraryTable :rows="[]" :cli-rows="[...rows.filter(row => row.id !== antigravityCliProviderId), ...antigravityRows]" :api-rows="apiRows" :labels="copy"
-                    :loading="apiLoading || cliLoading || antigravityLoading" usage-kind="llm" @api-details="editApiModel"
-                    @cli-details="(id, modelId) => id === antigravityCliProviderId ? antigravityDetails(modelId) : details(id, modelId)" />
-                </template>
-              </LocalCliCatalog>
-            </template>
-          </AntigravityCliCatalog>
-          <ModelLibraryTable v-else :rows="isSpeechCategory ? speechRows : []" :cli-rows="capability === 'llm' ? remoteCliRows : []" :api-rows="apiRows" :labels="copy"
+          <WorkbenchModels v-if="mediaKind" v-model:add-open="addOpen" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''"
+            :api-rows="apiRows" :api-loading="apiLoading" :can-add-api="canAddApi" @api-details="editApiModel" @add-api="addOpen = false; addApi()" />
+          <ModelLibraryTable v-else :rows="isSpeechCategory ? speechRows : []" :api-rows="apiRows" :labels="copy"
             :loading="apiLoading || remoteCatalogLoading || (isSpeechCategory && !deviceId && loading)" :usage-kind="capability" :device-id="deviceId"
-            @api-details="editApiModel">
-            <template #action="{ row: { model } }">
-              <v-tooltip v-if="model && !model.downloaded" :text="!snapshot?.dependenciesInstalled ? copy.prepareFirst : ''" location="top">
-                <template #activator="{ props }">
-                  <span v-bind="props">
-                    <v-btn color="primary" variant="tonal" size="small" prepend-icon="mdi-download"
-                      :loading="model.status === 'downloading'" :disabled="modelActionDisabled(model)" @click="installModel(model)">
-                      {{ model.status === 'downloading' ? copy.downloading : copy.download }}
-                    </v-btn>
-                  </span>
+            @api-details="editApiModel" />
+          <AddModelDialog v-if="!mediaKind" v-model="addOpen" :show-api="!deviceId" :can-add-api="canAddApi"
+            @add-api="addOpen = false; addApi()">
+            <template v-if="isSpeechCategory && !deviceId">
+              <h3>{{ copy.downloads }}</h3>
+              <v-alert v-if="actionError" type="error" variant="tonal" density="compact">{{ actionError }}</v-alert>
+              <v-progress-linear v-if="loading && !snapshot" indeterminate />
+              <div v-if="snapshot?.platformSupported && !snapshot.dependenciesInstalled">
+                <v-btn variant="text" prepend-icon="mdi-tools" @click="openSettings(true)">{{ copy.installRuntime }}</v-btn>
+              </div>
+              <ModelLibraryTable :rows="speechDownloads" :labels="downloadLabels" :loading="loading || Boolean(actionError)">
+                <template #action="{ row: { model } }">
+                  <v-btn color="primary" variant="tonal" size="small" prepend-icon="mdi-download"
+                    :loading="model.status === 'downloading'" :disabled="modelActionDisabled(model)" @click="installModel(model)">
+                    {{ model.status === 'downloading' ? copy.downloading : copy.download }}
+                  </v-btn>
                 </template>
-              </v-tooltip>
+              </ModelLibraryTable>
             </template>
-          </ModelLibraryTable>
+            <template v-if="capability === 'llm'">
+              <h3>{{ isEnglish ? "CLI models" : "CLI 模型" }}</h3>
+              <AntigravityCliCatalog v-if="!deviceId" search="">
+                <template #default="{ rows: antigravityRows, loading: antigravityLoading, details: antigravityDetails }">
+                  <LocalCliCatalog :focus-on-open="route.query.section === 'local-cli'" search="">
+                    <template #default="{ rows, loading: cliLoading, details }">
+                      <ModelLibraryTable :rows="[]" :cli-rows="[...rows.filter(row => row.id !== antigravityCliProviderId), ...antigravityRows]"
+                        :labels="copy" :loading="cliLoading || antigravityLoading" usage-kind="llm"
+                        @cli-details="(id, modelId) => id === antigravityCliProviderId ? antigravityDetails(modelId) : details(id, modelId)" />
+                    </template>
+                  </LocalCliCatalog>
+                </template>
+              </AntigravityCliCatalog>
+              <ModelLibraryTable v-else :rows="[]" :cli-rows="remoteCliRows" :labels="copy"
+                :loading="remoteCatalogLoading" usage-kind="llm" :device-id="deviceId" />
+            </template>
+          </AddModelDialog>
         </template>
       </ApiModelServices>
     </section>

@@ -23,7 +23,7 @@ First and last images may differ from the output dimensions and from each other.
 
 ## Use AutoDL cloud workflows
 
-In **Model Services → Model Library**, add an API model, select AutoDL ComfyUI and a workflow, enter a ComfyUI-group token in the password field, and save. Select one of the 27 video workflows in Media Workbench, or use IndexTTS2 on the Speech page. No local CUDA installation is required and existing local models are unchanged.
+In **Model Services → Model Library**, choose **Add model → Add API model**, select AutoDL ComfyUI and a workflow, enter a ComfyUI-group token in the password field, and save. Select one of the 27 video workflows in Media Workbench, or use IndexTTS2 on the Speech page. No local CUDA installation is required and existing local models are unchanged.
 
 Fill in the required fields for the saved workflow. Use reference media URLs that AutoDL can access and that you agree to share with the provider; local paths are not uploaded automatically. Generation may incur charges. If a submission is unconfirmed, check the original task with AutoDL before starting another one. Provider result links expire after 24 hours.
 
@@ -53,7 +53,7 @@ Startup, stop, cancellation and pre-submission checks remain request-bound. Acce
 
 ## Local installation
 
-Models and inference dependencies are installed separately. Use the gear in **Model Services** to configure the directory and install the runtime. Then return to **Image generation** or **Video generation** in the library to download a model. An NVIDIA CUDA GPU is required. The library displays the current catalog and file sizes. Models share files where possible. New downloads verify official SHA-256 hashes and file sizes. Existing files are checked for size and safetensors headers. Failed downloads retain unique temporary files, and retries download the missing models again.
+Models and inference dependencies are installed separately. Use the gear in **Model Services** to configure the directory and install the runtime. Then return to **Image generation** or **Video generation** in the library and choose **Add model** to download a model. An NVIDIA CUDA GPU is required. The download window lists the available models and their file sizes. Models share files where possible. New downloads verify official SHA-256 hashes and file sizes. Existing files are checked for size and safetensors headers. Failed downloads retain unique temporary files, and retries download the missing models again.
 
 Configure one model root. The catalog maps H3 to `video/minimax-h3` and Z-Image to `image/comfyui` beneath it. Existing TTS/ASR configuration remains untouched. An empty setting retains `components/video/ComfyUI/models`. Old settings without a layout retain flat paths; saving the root in the page explicitly migrates to categorized paths without moving files.
 

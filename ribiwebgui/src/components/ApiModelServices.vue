@@ -17,7 +17,9 @@ import { apiModelLibraryRows, type ApiModelLibraryRow } from "./modelLibraryPres
 const props = defineProps<{ kind: string; search: string; deviceId: string }>();
 defineSlots<{
   toolbar?(): unknown;
-  default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string, modelId?: string) => void }): unknown;
+  default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string, modelId?: string) => void;
+    canAddApi: boolean; addApi: () => void }): unknown;
+  "add-model"(props: { canAddApi: boolean; addApi: () => void }): unknown;
 }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
@@ -58,6 +60,11 @@ const hasKey = computed(() => Boolean(original.value?.configured && original.val
 const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
 const usesKey = computed(() => Boolean(provider.value && (!provider.value.credentialMode || isAutoDl.value)));
 const generic = computed(() => providers.value.some(item => item.id === "http-api"));
+const canAddApi = computed(() => !props.deviceId && providers.value.length > 0 && !saving.value);
+
+function addApi() {
+  if (canAddApi.value) edit();
+}
 
 function providerLabel(id: string) { return providers.value.find(item => item.id === id)?.label || id; }
 function serviceError(cause: unknown) {
@@ -220,15 +227,14 @@ onBeforeUnmount(() => controller.abort());
   <div class="model-library-content">
     <div class="model-library-toolbar">
       <slot name="toolbar" />
-      <v-btn v-if="!deviceId" variant="tonal" color="primary" prepend-icon="mdi-plus" :disabled="!providers.length || saving" @click="edit()">
-        {{ kind === 'search' ? label('添加搜索服务', 'Add search service') : label('添加 API 模型', 'Add API model') }}
-      </v-btn>
+      <slot name="add-model" :can-add-api="canAddApi" :add-api="addApi" />
     </div>
     <v-progress-linear v-if="loading || (showSubscriptions && subscriptionLoading)" indeterminate />
     <v-alert v-if="error || (showSubscriptions && subscriptionError)" type="error" variant="tonal" density="compact">
       {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
-    <slot :api-rows="rows" :api-loading="loading || (showSubscriptions && subscriptionLoading && !rows.length)" :edit-api-model="editApiModel" />
+    <slot :api-rows="rows" :api-loading="loading || (showSubscriptions && subscriptionLoading && !rows.length)" :edit-api-model="editApiModel"
+      :can-add-api="canAddApi" :add-api="addApi" />
     <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable
       :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) catalogDetail = undefined }">
       <v-card v-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">

@@ -10,10 +10,10 @@ This guide covers local models only. Paid speech APIs are archived. Installation
 
 ## On-demand downloads from Model Management
 
-Open **Model Services → Speech Models** from the RibiWebGUI sidebar. The legacy `/#/models` address also opens this tab. The page uses a compact environment bar above search and the model table. The only categories are TTS, ASR, and speaker recognition, with TTS selected by default and search scoped to the selected category. A task row appears only when a job exists, and detailed guidance is collapsed by default.
+Open **Model Services** from the RibiWebGUI sidebar and select **Text to speech**, **Speech recognition**, or **Speaker recognition**. The library shows downloaded local models and saved API models in the selected category. The legacy `/#/models` address also opens the library.
 
-1. Select **Install speech environment** the first time. This prepares plugin-private dependencies and the Windows speech host without downloading weights.
-2. Select **Download model** in the model table. Manager runs only one install or download job at a time, and the page receives state changes through events instead of periodic queries.
+1. Open the gear settings and select **Install speech environment** on first use. This prepares the plugin dependencies and Windows speech host.
+2. Return to the library and choose **Add model**. Under **Download local models**, find the model you want and select **Download model**. The model appears in the main list when the download completes. Manager runs one installation or download at a time and sends status updates to the page.
 3. Model file status and runtime requirements are separate. **Needs isolated runtime** describes a requirement, not a detected missing environment; actual inference still requires the checks described below.
 
 The installed page always invokes the current version's installation scripts and stores core dependencies in `plugin-adapters/rabi-speech/.deps` under the installation state directory. The current version supplies the Windows host, which is copied to its stable executable path at startup. Dependency status requires the core API, capture, and playback module files, rather than an empty directory. Complete dependencies from earlier version-local installations remain a compatibility fallback for startup and downloads; after migration, only the stable directory is used. This fallback serves existing unmigrated installations and can be removed once those installations have migrated. A missing Windows build tool is probed through a quiet exit code before installation, so PowerShell stderr handling does not abort the installer early.

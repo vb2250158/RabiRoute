@@ -47,12 +47,24 @@ test("catalog defaults to TTS and scopes search to the selected capability", () 
 
   assert.match(source, /tab === "asr".*\? tab : "tts"/);
   assert.match(source, /const models = computed\(\(\) => \(snapshot\.value\?\.models \?\? \[\]\)\.filter\(model => model\.capability === capability\.value\)\);/);
-  assert.match(source, /return models\.value\.flatMap\(model =>/);
+  assert.match(source, /return localSpeechRows\.value\.filter\(\(\{ model, abilities \}\) => model\.downloaded/);
   assert.doesNotMatch(source, /"all"|copy\.value\.all|all: "全部"/);
   const categories = fs.readFileSync(new URL("../src/components/modelLibraryCategories.ts", import.meta.url), "utf8");
   assert.match(source, /capabilityItems = computed\(\(\) => modelLibraryCategories\.map/);
   assert.match(categories, /modelLibraryCategories = rabiLinkModelCategories\.map/);
   assert.deepEqual(rabiLinkModelCategories, ["llm", "tts", "asr", "speaker", "image", "video", "search"]);
+});
+
+test("the main library shows saved API models and completed downloads", () => {
+  const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
+  const media = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchModelService.vue", import.meta.url), "utf8");
+  assert.match(source, /remoteSpeech\.value\.filter\(model => model\.installed/);
+  assert.match(source, /"Add model" : "添加模型"/);
+  assert.match(source, /<ModelLibraryTable v-else :rows="isSpeechCategory \? speechRows : \[\]" :api-rows="apiRows"/);
+  assert.match(source, /<AddModelDialog[\s\S]+<ModelLibraryTable :rows="speechDownloads"/);
+  assert.match(media, /return libraryRows\.value\.filter\(row => row\.model\.installed/);
+  assert.match(media, /<ModelLibraryTable :rows="downloadedRows" :api-rows="apiRows"/);
+  assert.match(media, /<AddModelDialog[\s\S]+<ModelLibraryTable :rows="downloadRows"/);
 });
 
 test("directory editing is collapsed, local-only and saved through the Manager", () => {
@@ -77,7 +89,7 @@ test("compact controls retain accessible names, selection and theme tokens", () 
   assert.match(source, /summary:focus-visible/);
   assert.match(source, /prefers-reduced-motion: reduce/);
   assert.match(source, /\.capability-filter \{ flex-wrap: wrap; \}/);
-  assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b|color: white|linear-gradient/);
+  assert.doesNotMatch(source.split("<style scoped>")[1] ?? "", /#[0-9a-fA-F]{3,8}\b|color: white|linear-gradient/);
 });
 
 test("call history has a deep link and loads separately from the catalog", () => {

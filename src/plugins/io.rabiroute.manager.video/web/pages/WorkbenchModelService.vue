@@ -8,13 +8,15 @@ import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { cachedLocalCliProviders, localCliImageOptions, readLocalCliProviders, readPeerCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { createMediaServiceClient, MediaServiceChangedError } from "./mediaServiceClient";
 import ModelLibraryTable from "../../../../../ribiwebgui/src/components/ModelLibraryTable.vue";
+import AddModelDialog from "../../../../../ribiwebgui/src/components/AddModelDialog.vue";
 import { mediaLibraryAbilities, mediaLibrarySource, type ApiModelLibraryRow, type CliModelLibraryRow, type MediaModelCatalogEntry, type MediaWorkflow, type ModelLibraryLabels } from "../../../../../ribiwebgui/src/components/modelLibraryPresentation";
 
 const serviceDeviceId = ref("");
 const route = useRoute();
 const router = useRouter();
-const props = withDefaults(defineProps<{ kind?: "image" | "video"; settings?: boolean; search?: string; english: boolean; labels: ModelLibraryLabels & { download: string }; apiRows?: readonly ApiModelLibraryRow[]; apiLoading?: boolean }>(), { search: "" });
-const emit = defineEmits<{ apiDetails: [id: string] }>();
+const props = withDefaults(defineProps<{ kind?: "image" | "video"; settings?: boolean; search?: string; english: boolean; labels: ModelLibraryLabels & { download: string; downloads: string; noDownloads: string }; apiRows?: readonly ApiModelLibraryRow[]; apiLoading?: boolean; canAddApi?: boolean }>(), { search: "" });
+const addOpen = defineModel<boolean>("addOpen", { default: false });
+const emit = defineEmits<{ apiDetails: [id: string, modelId?: string]; addApi: [] }>();
 const client = createMediaServiceClient(() => serviceDeviceId.value);
 const request = client.request;
 const busy = ref(false);
@@ -23,9 +25,7 @@ const snapshot = ref<{ online: boolean; computeError?: string; models: MediaMode
 const cliProviders = ref(cachedLocalCliProviders() ?? []);
 const cliRows = computed<CliModelLibraryRow[]>(() => {
   if (props.kind !== "image") return [];
-  const query = props.search.trim().toLocaleLowerCase();
   return localCliImageOptions(cliProviders.value)
-    .filter(model => [model.label, model.id, model.provider].some(value => value.toLocaleLowerCase().includes(query)))
     .map(model => ({
       id: model.id, name: model.label,
       modelId: model.modelId === "default" ? (props.english ? "CLI default" : "CLI 默认") : model.modelId,
@@ -53,16 +53,21 @@ const modelDirectory = ref("");
 const installing = computed(() => management.value?.job?.state === "running");
 const libraryRows = computed(() => {
   const catalog = new Map(snapshot.value?.models.map(model => [model.id, model]));
-  const query = props.search.trim().toLocaleLowerCase();
   return (management.value?.models ?? []).flatMap(model => {
     const entry = catalog.get(model.id);
     if (!entry || (entry.mode === "image" ? "image" : "video") !== props.kind) return [];
     const abilities = mediaLibraryAbilities(entry, model.workflows ?? [], model.files, props.english);
-    if (query && ![model.label, model.id, ...abilities.map(item => item.label)].some(value => value.toLocaleLowerCase().includes(query))) return [];
     return [{ model, id: model.id, name: model.label, abilities, size: `≈ ${sizeLabel(model.bytes)}`,
       runtime: "ComfyUI · CUDA", runtimeIcon: "mdi-chip", sourceUrl: mediaLibrarySource(entry) }];
   });
 });
+const downloadedRows = computed(() => {
+  const query = props.search.trim().toLocaleLowerCase();
+  return libraryRows.value.filter(row => row.model.installed &&
+    [row.name, row.id, ...row.abilities.map(item => item.label)].some(value => value.toLocaleLowerCase().includes(query)));
+});
+const downloadRows = computed(() => libraryRows.value.filter(row => !row.model.installed));
+const downloadLabels = computed(() => ({ ...props.labels, modelLibrary: props.labels.downloads, empty: props.labels.noDownloads }));
 const requestedDevice = computed(() => typeof route.query.deviceId === "string" ? route.query.deviceId : "");
 function selectDevice(deviceId: string) {
   void router.replace({ query: { ...route.query, deviceId: deviceId || undefined } });
@@ -180,14 +185,30 @@ onBeforeUnmount(() => { client.invalidate(); cliRequest?.abort(); events?.close(
     <v-progress-linear v-if="busy && !snapshot" indeterminate />
     <template v-if="!settings">
       <p v-if="serviceDeviceId" class="section-note mb-2">当前安装目标为远端电脑，可在齿轮设置里查看。</p>
-      <ModelLibraryTable :rows="libraryRows" :cli-rows="cliRows" :api-rows="apiRows" :usage-kind="kind" :device-id="serviceDeviceId"
-        :labels="labels" :loading="apiLoading || busy || Boolean(error || snapshot?.computeError)" @api-details="emit('apiDetails', $event)">
-        <template #action="{ row: { model } }">
-          <v-btn v-if="!model.installed" color="primary" variant="tonal" size="small" prepend-icon="mdi-download"
-            :disabled="busy || installing || !snapshot || snapshot.online || Boolean(snapshot.computeError)"
-            @click="action(() => install(`/models/${model.id}/download`))">{{ labels.download }}</v-btn>
+      <ModelLibraryTable :rows="downloadedRows" :api-rows="apiRows" :usage-kind="kind" :device-id="serviceDeviceId"
+        :labels="labels" :loading="apiLoading || busy || Boolean(error || snapshot?.computeError)"
+        @api-details="(id, modelId) => emit('apiDetails', id, modelId)" />
+      <AddModelDialog v-model="addOpen" :show-api="!serviceDeviceId" :can-add-api="Boolean(canAddApi)" @add-api="emit('addApi')">
+        <h3>{{ labels.downloads }}</h3>
+        <v-alert v-if="error || snapshot?.computeError" type="error" variant="tonal" density="compact">
+          {{ error || snapshot?.computeError }}
+        </v-alert>
+        <v-progress-linear v-if="busy && !management" indeterminate />
+        <v-alert v-if="snapshot?.online" type="info" variant="tonal" density="compact">
+          {{ english ? "Stop the generation service in settings to download models." : "请先在设置中停止生成服务，再下载模型。" }}
+        </v-alert>
+        <ModelLibraryTable :rows="downloadRows" :labels="downloadLabels" :loading="busy || Boolean(error || snapshot?.computeError)">
+          <template #action="{ row: { model } }">
+            <v-btn color="primary" variant="tonal" size="small" prepend-icon="mdi-download"
+              :disabled="busy || installing || !snapshot || snapshot.online || Boolean(snapshot.computeError)"
+              @click="action(() => install(`/models/${model.id}/download`))">{{ labels.download }}</v-btn>
+          </template>
+        </ModelLibraryTable>
+        <template v-if="cliRows.length">
+          <h3>{{ english ? "CLI models" : "CLI 模型" }}</h3>
+          <ModelLibraryTable :rows="[]" :cli-rows="cliRows" :labels="labels" :usage-kind="kind" :device-id="serviceDeviceId" />
         </template>
-      </ModelLibraryTable>
+      </AddModelDialog>
     </template>
     <template v-else>
     <div v-if="snapshot && !snapshot.computeError" class="model-service-heading mb-4">
