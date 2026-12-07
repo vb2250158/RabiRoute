@@ -31,7 +31,7 @@ test("registered chat rows use their model service ID and never retain another e
   const originalFetch = globalThis.fetch;
   const row = { id: "registered", kind: "llm", provider: "compatible", name: "团队模型", model: "team-model", configured: true };
   globalThis.fetch = async (url) => {
-    assert.equal(url, "/api/model-services/api-models");
+    assert.equal(url, "/api/model-services/api-models?view=workbench");
     return Response.json({ code: 0, data: {
       providers: { llm: [null, { id: "compatible", label: "兼容 API" }] },
       services: [null, row, { ...row, id: "unconfigured", configured: false }, { ...row, id: "voice", kind: "tts" }],
