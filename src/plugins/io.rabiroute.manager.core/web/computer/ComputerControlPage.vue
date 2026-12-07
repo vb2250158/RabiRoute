@@ -62,6 +62,17 @@ const filteredCount = computed(() => visibleIds.value.size + phones.value.length
 const filtering = computed(() => !!query.value.trim() || kind.value !== "all" || status.value !== "all");
 const kindItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('电脑'), value: 'computer' }, { title: t('手机'), value: 'phone' }]);
 const statusItems = computed(() => [{ title: t('全部'), value: 'all' }, { title: t('在线'), value: 'online' }, { title: t('离线'), value: 'offline' }, { title: t('状态未知'), value: 'unknown' }]);
+const deviceLinkKey = computed(() => {
+  if (props.phoneId) return JSON.stringify(["phone", props.phoneId]);
+  const { deviceId, instanceId } = route.query;
+  const owner = typeof deviceId === "string" ? deviceId : undefined;
+  if (typeof instanceId === "string") return JSON.stringify(["computer", owner || "", instanceId]);
+  if (owner !== undefined) return JSON.stringify(["host", owner]);
+});
+const linkedDeviceId = computed(() => props.phoneId
+  ? props.phones?.find(phone => phone.id === props.phoneId)?.id
+  : computerDeepLink(route.query, directoryRows.value));
+let openedDeviceLink: string | undefined;
 function clearFilters() { query.value = ""; kind.value = "all"; status.value = "all"; }
 async function refreshDisplays() {
   displayRead?.abort();
@@ -72,32 +83,24 @@ async function refreshDisplays() {
     if (!current.signal.aborted) androidDisplays.value = rows;
   } catch { /* The existing computer and phone directories remain usable. */ }
 }
-function openLinkedComputer() {
-  if (props.active === false) return;
-  const id = computerDeepLink(route.query, directoryRows.value);
-  if (!id) return;
-  if (!visibleIds.value.has(id)) {
-    query.value = "";
-    kind.value = "all";
-    status.value = "all";
+watch([deviceLinkKey, linkedDeviceId, () => props.active], async ([key, id, active], [previousKey]) => {
+  if (key !== previousKey) openedDeviceLink = undefined;
+  if (!key || !id || active === false || openedDeviceLink === key) return;
+  // Directory updates can replace rows without changing the user's navigation target.
+  openedDeviceLink = key;
+  const isPhone = !!props.phoneId;
+  const expanded = isPhone ? expandedPhones : state.expanded;
+  if (isPhone ? !phones.value.some(phone => phone.id === id) : !visibleIds.value.has(id)) clearFilters();
+  expanded.add(id);
+  if (!isPhone) {
+    const target = directoryRows.value.find(row => row.id === id);
+    if (target) void readUnresolvedHost(target);
   }
-  state.expanded.add(id);
-  const target = directoryRows.value.find(row => row.id === id);
-  if (target) void readUnresolvedHost(target);
-  void nextTick(() => {
-    if (props.active === false || computerDeepLink(route.query, directoryRows.value) !== id) return;
-    section.value?.querySelector(`[data-computer-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
-  });
-}
-async function openLinkedPhone() {
-  const id = props.phoneId;
-  if (!id || props.active === false || !(props.phones ?? []).some(phone => phone.id === id)) return;
-  if (!showPhones.value) kind.value = "all";
-  expandedPhones.add(id);
   await nextTick();
-  if (props.phoneId !== id) return;
-  section.value?.querySelector(`[data-phone-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
-}
+  if (props.active === false || deviceLinkKey.value !== key || !expanded.has(id)) return;
+  const attribute = isPhone ? "data-phone-id" : "data-computer-id";
+  section.value?.querySelector(`[${attribute}="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
+}, { immediate: true });
 async function refresh() {
   emit("refresh");
   clearHostRequests();
@@ -105,10 +108,7 @@ async function refresh() {
     controller.refresh(signal => client.list(signal), signal => client.list(signal, "local")),
     refreshDisplays()
   ]);
-  openLinkedComputer();
 }
-watch([() => props.active, () => route.query, () => props.hosts], openLinkedComputer);
-watch([() => props.active, () => props.phoneId, () => props.phones], () => { void openLinkedPhone(); });
 function clearHostRequests() {
   for (const request of hostRequests.values()) request.abort();
   hostRequests.clear();

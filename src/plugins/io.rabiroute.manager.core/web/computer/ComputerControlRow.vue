@@ -90,6 +90,7 @@ const systemHint = computed(() => ({ platform: props.target.platform, name: prop
 const systemIcon = computed(() => deviceSystemIcon(systemHint.value));
 const systemLabel = computed(() => deviceSystemName(systemHint.value) || t("系统未提供"));
 const connected = computed(() => props.target.status === "online");
+const nodeVersion = computed(() => props.target.version?.trim());
 const settings = computed(() => draft.value?.value ?? props.target.computerSettings ?? {});
 const enabled = computed(() => typeof settings.value.enabled === "boolean" ? settings.value.enabled : props.target.enabled !== false);
 const features = computed(() => (settings.value.features || {}) as Record<string, unknown>);
@@ -297,6 +298,10 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
         <v-chip v-if="target.local" size="x-small" variant="tonal">{{ t('本机') }}</v-chip>
         <v-chip v-if="target.platform" size="x-small" variant="outlined" data-no-i18n>{{ systemLabel }}</v-chip>
         <v-chip size="x-small" :color="target.status === 'online' ? 'success' : target.status === 'unknown' ? 'warning' : 'default'" :variant="target.status === 'online' ? 'flat' : 'tonal'">{{ target.status === 'online' ? t('在线') : target.status === 'offline' ? t('离线') : t('状态未知') }}</v-chip>
+        <v-chip v-if="target.kind === 'node'" size="x-small" variant="tonal">
+          <span v-if="nodeVersion">{{ t(connected ? '节点版本' : '上次上报版本') }} <span data-no-i18n>{{ nodeVersion }}</span></span>
+          <template v-else>{{ t('版本未上报') }}</template>
+        </v-chip>
         <v-chip v-if="!enabled" size="x-small" color="warning" variant="tonal">{{ t('已停用') }}</v-chip>
       </div>
       <span v-if="hasControlSession" class="current-work"><template v-if="!expanded || !active">{{ t('最近状态：') }}</template>{{ controlSummary }}</span>

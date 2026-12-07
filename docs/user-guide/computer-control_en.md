@@ -14,6 +14,8 @@ RabiLink Home displays authorized devices as cards, three per row on wide screen
 
 Open **Connected services → Device control → Device list**. The local PC, connected RabiPC hosts, lightweight computer nodes and connected phones share one list; the leading icon reports Windows, Mac, Linux, Android or iOS, while a device without a reported system keeps a generic computer or phone icon. Expanding a row reads settings and work status only. Failed reads retain recent information and show unknown status separately from offline devices.
 
+Remote node rows show the running version. When a node is offline or its status is unknown, the row shows the last reported version. If no version was reported, the row says **Version not reported**. Opening a device link locates its row once. Later refreshes preserve the current browsing position and expanded rows.
+
 The complete feature ships with 0.13.0 and updated Windows executors. Older nodes retain their declared capabilities; being online does not prove an update. Use actual capabilities, rather than names, IP addresses or an empty terminal-session list.
 
 Devices are sorted by last activity, newest first. Devices without an activity timestamp appear at the end.

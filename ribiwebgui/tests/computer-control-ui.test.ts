@@ -113,6 +113,21 @@ test("device rows share a newest-first order and keep ties and missing dates sta
  assert.equal(rows[0]?.id, "display");
 });
 
+test("collapsed remote node rows distinguish running, last reported and missing versions", async t => {
+ const f = fixture(t);
+ const host = f.props.target;
+ assert.doesNotMatch(await renderRow(f), /节点版本|上次上报版本|版本未上报/);
+ const node = { ...host, kind: "node", local: false, version: "0.4.35" };
+ f.props.target = node;
+ assert.match(await renderRow(f), /节点版本.*0\.4\.35/);
+ f.props.target = { ...node, status: "offline" };
+ assert.match(await renderRow(f), /上次上报版本.*0\.4\.35/);
+ const unreported = { ...node, version: "" };
+ f.props.target = unreported;
+ assert.match(await renderRow(f), /版本未上报/);
+ assert.equal(f.calls.length, 0);
+});
+
 test("remote desktop uses saved quality and closes immediately while confirming the original session", async () => {
  const file = new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerRemoteDesktop.vue", import.meta.url);
  const require = createRequire(file);

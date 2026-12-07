@@ -5,7 +5,7 @@ export function cloneComputerValue<T>(value:T):T { return value === undefined ? 
 export type ComputerTarget = {
   id: string; instanceId: string; ownerDeviceId?: string; name: string; address?: string;
   kind: "host" | "node"; local: boolean; status: "online" | "offline" | "unknown";
-  lastSeenAt?: string;
+  lastSeenAt?: string; version?: string;
   enabled?:boolean; computerSettings?:Record<string,unknown>; platform?: string; ownerName?: string; capabilities?: string[]; terminalShells?: string[]; issue?: string;
 };
 export type RegisteredComputerHost = {

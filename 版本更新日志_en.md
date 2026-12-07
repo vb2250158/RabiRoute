@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Management (io.rabiroute.manager.core) 0.1.103 shows the running version of remote nodes in Device list and the last reported version for offline nodes. A device link locates its row once. Refreshing status leaves the browsing position alone.
+
 - The Windows tray captures the desktop in the background and saves history only after confirming a copy, pin, or send. Reopen a screenshot to adjust its last confirmed region and annotations.
 
 - Core Management (io.rabiroute.manager.core) 0.1.101 and Media Generation (io.rabiroute.manager.video) 0.2.102 update the model library. The main list shows saved API models and downloaded local models. Use **Add model** to configure an API connection or download a local model.
