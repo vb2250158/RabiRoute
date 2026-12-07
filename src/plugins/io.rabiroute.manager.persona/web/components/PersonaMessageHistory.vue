@@ -16,7 +16,8 @@ import PersonaAgentSessions from './PersonaAgentSessions.vue';
 import PersonaSearchTestDialog from './PersonaSearchTestDialog.vue';
 import PersonaRoleTimeline from './PersonaRoleTimeline.vue';
 
-const props = defineProps<{ roleId: string; version: number; messageVersion: number; catalogVersion: number; captureVersion: number; indexResult?: { day: string; failed: boolean } }>();
+const props = defineProps<{ roleId: string; version: number; messageVersion: number; catalogVersion: number; captureVersion: number;
+  gatewayConnectionChange?: { gatewayId: string }; indexResult?: { day: string; failed: boolean } }>();
 const { fetch, deviceId } = usePersonaService(), { t } = useI18n();
 const route = useRoute(), router = useRouter();
 const recordingOpen = computed(() => route.query.tab === 'all-day-recording');
@@ -156,7 +157,9 @@ onBeforeUnmount(() => { request?.abort(); });
       <div v-if="visited.has(channel.id)" v-show="!recordingOpen && selected === channel.id" class="history-channel-panel" :data-history-channel="channel.id" role="tabpanel" :aria-label="t(channel.label)">
         <PersonaAgentSessions v-if="channel.agentSessions" :role-id="roleId" :active="!recordingOpen && selected === channel.id" />
         <PersonaTaskHistory v-else-if="channel.category" :role-id="roleId" :version="version" :active="!recordingOpen && selected === channel.id" :category="channel.category" />
-        <NapcatConversationHistory v-else-if="channel.adapter==='napcat'" :role-id="roleId" :version="catalogVersion" :active="!recordingOpen && selected === channel.id" :routes="catalog.qqRoutes??[]" :message-version="messageVersion" />
+        <NapcatConversationHistory v-else-if="channel.adapter==='napcat'" :role-id="roleId" :version="catalogVersion"
+          :active="!recordingOpen && selected === channel.id" :routes="catalog.qqRoutes??[]" :message-version="messageVersion"
+          :gateway-connection-change="gatewayConnectionChange" />
         <EndpointConversationHistory v-else-if="channel.adapter" :role-id="roleId" :adapter="channel.adapter" :title="channel.label" :version="catalogVersion" :message-version="messageVersion" :active="!recordingOpen && selected === channel.id" />
       </div>
     </template>

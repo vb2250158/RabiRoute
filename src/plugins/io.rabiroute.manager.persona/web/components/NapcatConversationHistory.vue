@@ -17,7 +17,8 @@ import {qqNavigationRead} from '../../../../../ribiwebgui/src/qqPreviewQueue';
 import { routeScopedAdaptersPath } from '../../../../../ribiwebgui/src/routeScopedNavigation';
 import { mergeQqConversations, qqConversationIdentity, qqConfiguredRoute, qqMessagePreview,qqPartsPreview,qqDisplayParts,type QqHistoryRecord } from '../../../../../ribiwebgui/src/qqMessagePresentation';
 
-const props = defineProps<{roleId:string;version:number;messageVersion?:number;active:boolean;routes:HistoryQqRoute[]}>();
+const props = defineProps<{roleId:string;version:number;messageVersion?:number;active:boolean;routes:HistoryQqRoute[];
+  gatewayConnectionChange?: { gatewayId: string }}>();
 const {fetch,deviceId} = usePersonaService(), {t,locale} = useI18n();
 const display = useDisplay();
 const narrow = computed(()=>display.width.value<=760);
@@ -35,6 +36,7 @@ const detailOpen = ref(false);
 let detailPosition:{key:string;y:number}|undefined, restorePosition:AbortController|undefined;
 let request:AbortController|undefined, memberRequest:AbortController|undefined, directoryRequest:AbortController|undefined;
 let pendingRefresh=false;
+let pendingDirectoryRefresh = false;
 const selected = computed(()=>conversations.value.find(item=>item.conversationKey===selectedKey.value));
 const senderNames = computed(()=>Object.fromEntries(members.value.map(member=>[member.id,member.name]).concat(selected.value?.kind==='private'?[[selected.value.target,nameFor(selected.value)]]:[])));
 const senderAvatars=computed(()=>{
@@ -81,7 +83,11 @@ async function isQqSignedOut(route:HistoryQqRoute, signal:AbortSignal):Promise<b
   } catch { return false; }
 }
 async function loadContacts() {
-  if(directoryRequest&&!directoryRequest.signal.aborted)return;
+  if (directoryRequest && !directoryRequest.signal.aborted) {
+    pendingDirectoryRefresh = true;
+    return;
+  }
+  pendingDirectoryRefresh = false;
   const controller=new AbortController();directoryRequest=controller;
   const collected=new Map(contacts.value);let failed=false;const warnings=new Set<string>(),failures:string[]=[];
   const signedOut:HistoryQqRoute[]=[];
@@ -153,7 +159,12 @@ async function loadContacts() {
   }
   } catch(cause) {
     if(!controller.signal.aborted&&directoryRequest===controller){directoryWarning.value=t('部分 QQ 连接暂时无法更新，已有会话仍可查看。');directoryDetail.value=userFacingError(cause);}
-  } finally { if(directoryRequest===controller)directoryRequest=undefined; }
+  } finally {
+    if (directoryRequest === controller) {
+      directoryRequest = undefined;
+      if (pendingDirectoryRefresh && props.active && !controller.signal.aborted) void loadContacts();
+    }
+  }
 }
 async function load(older=false) {
   if(request){if(!older)pendingRefresh=true;return;}
@@ -210,10 +221,8 @@ watch([()=>selected.value?qqConversationIdentity(selected.value):'',ownQqId,()=>
   void loadMembers();
 });
 watch(()=>props.routes,()=>{directoryRequest?.abort();directoryRequest=undefined;signedOutRoutes.value=[];if(props.active){void loadContacts();void loadMembers();}});
-watch([()=>props.active,()=>signedOutRoutes.value.length>0],([active,signedOut],_,cleanup)=>{
-  if(!active||!signedOut)return;
-  const timer=window.setInterval(()=>void loadContacts(),15000);
-  cleanup(()=>window.clearInterval(timer));
+watch(() => props.gatewayConnectionChange, change => {
+  if (props.active && change && props.routes.some(route => route.routeId === change.gatewayId)) void loadContacts();
 });
 watch(()=>props.active,active=>{if(active){pendingRefresh=false;void load();void loadContacts();}else{restorePosition?.abort();request?.abort();memberRequest?.abort();directoryRequest?.abort();}},{immediate:true});
 watch(()=>props.version,()=>{if(props.active)void load();});

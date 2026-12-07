@@ -2516,7 +2516,7 @@ export async function testNapcatHealth(ctx: NapcatManagerContext, request: Napca
   const status = boundRuntime?.status as Record<string, any> | undefined;
   const snapshot = status?.gatewayStatusSnapshot;
   const gatewayProcess = boundRuntime?.process as { pid?: number; killed?: boolean; exitCode?: number | null } | undefined;
-  const startedAt = Date.parse(boundRuntime?.startedAt || status?.startedAt || "");
+  const startedAt = typeof status?.startedAt === "string" ? Date.parse(status.startedAt) : NaN;
   const refreshedAt = Date.parse(snapshot?.refreshedAt || "");
   const updatedAt = status?.updatedAt === undefined ? refreshedAt : Date.parse(status.updatedAt);
   // UI may retain old data after read failure; only fresh evidence from this process proves WS health.
