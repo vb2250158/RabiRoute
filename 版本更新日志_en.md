@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The Windows tray captures the desktop in the background and saves history only after confirming a copy, pin, or send. Reopen a screenshot to adjust its last confirmed region and annotations.
+
 - Core Management (io.rabiroute.manager.core) 0.1.101 and Media Generation (io.rabiroute.manager.video) 0.2.102 update the model library. The main list shows saved API models and downloaded local models. Use **Add model** to configure an API connection or download a local model.
 
 - Core Management (io.rabiroute.manager.core) 0.1.100 reduces node setup to copy and paste. The setup program detects the OS, verifies the release, reuses the existing node, and confirms it is online. The address override is under Connection settings.

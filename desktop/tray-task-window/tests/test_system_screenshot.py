@@ -77,6 +77,12 @@ class SystemScreenshotTest(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
 
+    def _wait_for(self, condition, timeout_ms: int = 1000) -> bool:
+        deadline = time.monotonic() + timeout_ms / 1000
+        while not condition() and time.monotonic() < deadline:
+            QTest.qWait(10)
+        return bool(condition())
+
     def test_plugin_hotkey_id_capacity_fails_closed(self) -> None:
         self.assertEqual(_next_plugin_hotkey_id(set(range(0x5300, 0x53FF))), 0x53FF)
         self.assertIsNone(_next_plugin_hotkey_id(set(range(0x5300, 0x5400))))
@@ -194,10 +200,11 @@ class SystemScreenshotTest(unittest.TestCase):
             time.sleep(0.002)
             current = save_screenshot_image(root, image)
 
-            history = screenshot_history(current)
+            history = screenshot_history(current.parent)
 
-            self.assertEqual(history.current, current)
-            self.assertEqual(history.move(1).current, previous)
+            self.assertIsNone(history.current)
+            self.assertEqual(history.move(1).current, current)
+            self.assertEqual(history.move(2).current, previous)
 
     def test_overlay_copies_the_selected_area(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -349,58 +356,30 @@ class SystemScreenshotTest(unittest.TestCase):
                     self.assertEqual(len(sent), 1)
                     self.assertEqual(sent[0].size(), QSize(30, 20))
 
-    def test_selection_action_waits_for_the_capture_file_then_crops(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            image = QImage(100, 60, QImage.Format.Format_ARGB32)
-            image.fill(Qt.GlobalColor.blue)
-            overlay = ScreenshotCaptureOverlay(ScreenshotHistory(()), QRect(0, 0, 100, 60))
-            overlay._selection = QRect(10, 8, 30, 20)
-            emitted: list[QImage] = []
-            overlay.copy_requested.connect(emitted.append)
-
-            overlay._copy()
-            self.assertEqual(emitted, [])
-            self.assertEqual(overlay._pending_action, "copy")
-
-            overlay.set_capture_image(image)
-            capture = save_screenshot_image(root, image, "capture")
-            overlay.complete_capture(screenshot_history(capture), capture)
-
-            self.assertEqual(len(emitted), 1)
-            self.assertEqual(emitted[0].size(), QSize(30, 20))
-            self.assertEqual(list((root / ".rabiroute-message-images").glob("capture-*.png")), [])
-            self.assertEqual(len(list((root / ".rabiroute-message-images").glob("screenshot-*.png"))), 1)
-            overlay.close()
-
-    def test_capture_freezes_pixels_before_overlay_and_background_work(self) -> None:
-        controller = SystemScreenshotController(
-            None,  # type: ignore[arg-type]
-            Path(tempfile.gettempdir()),
-            lambda: [],
-            lambda _title, _message, _is_error: None,
-        )
-        controller._settings = ScreenshotSettings(enabled=True)
-        image = QImage(200, 100, QImage.Format.Format_ARGB32)
+    def test_capture_starts_without_encoding_or_listing_history(self) -> None:
+        image = QImage(200, 100, QImage.Format.Format_RGB888)
         image.fill(Qt.GlobalColor.blue)
-
-        def capture() -> QImage:
-            self.assertIsNone(controller._capture_overlay)
-            start_task.assert_not_called()
-            return image
-
         with (
-            patch("rabiroute_tray.system_screenshot.start_qt_task", return_value=None) as start_task,
-            patch("rabiroute_tray.system_screenshot.capture_desktop_image", side_effect=capture) as grab,
+            tempfile.TemporaryDirectory() as directory,
+            patch("rabiroute_tray.system_screenshot.capture_desktop_image", return_value=image) as grab,
+            patch("rabiroute_tray.system_screenshot.screenshot_history") as history,
+            patch("rabiroute_tray.system_screenshot.save_screenshot_image") as save,
         ):
-            controller._capture_requested()
-            self.assertEqual(controller._capture_overlay._image.pixelColor(0, 0), QColor(Qt.GlobalColor.blue))
-            controller._capture_requested()
+            controller = SystemScreenshotController(None, Path(directory), lambda: [], lambda *_: None)
+            controller._settings = ScreenshotSettings(enabled=True)
+            self.addCleanup(controller.stop)
+            controller.request_capture()
+            controller.request_capture()
+            self.assertTrue(self._wait_for(lambda: controller._capture_overlay is not None, 1000))
+            overlay = controller._capture_overlay
+            self.assertEqual(overlay._image.pixelColor(0, 0), QColor(Qt.GlobalColor.blue))
             grab.assert_called_once()
-
-        self.assertIsNotNone(controller._capture_overlay)
-        self.assertEqual(start_task.call_count, 2)
-        controller.stop()
+            overlay._set_selection(QRect(10, 8, 30, 20))
+            overlay._complete_selection()
+            history.assert_not_called()
+            save.assert_not_called()
+            overlay.close()
+            self.assertFalse(list(Path(directory).iterdir()))
 
     def test_capture_failure_leaves_no_overlay_and_can_retry(self) -> None:
         notifications = []
@@ -411,28 +390,22 @@ class SystemScreenshotTest(unittest.TestCase):
         controller._settings = ScreenshotSettings(enabled=True)
         image = QImage(200, 100, QImage.Format.Format_ARGB32)
         image.fill(Qt.GlobalColor.blue)
-        with (
-            patch("rabiroute_tray.system_screenshot.start_qt_task", return_value=None) as start_task,
-            patch("rabiroute_tray.system_screenshot.capture_desktop_image", side_effect=[RuntimeError("capture unavailable"), image]),
+        with patch(
+            "rabiroute_tray.system_screenshot.capture_desktop_image",
+            side_effect=[RuntimeError("capture unavailable"), image],
         ):
-            controller._capture_requested()
+            controller.request_capture()
+            self.assertTrue(self._wait_for(lambda: bool(notifications), 1000))
             self.assertIsNone(controller._capture_overlay)
-            start_task.assert_not_called()
             self.assertIn("capture unavailable", notifications[0][1])
-            controller._capture_requested()
-            self.assertIsNotNone(controller._capture_overlay)
+            controller.request_capture()
+            self.assertTrue(self._wait_for(lambda: controller._capture_overlay is not None, 1000))
         controller.stop()
 
     def test_captured_virtual_desktop_uses_one_native_canvas_in_one_overlay(self) -> None:
         controller = SystemScreenshotController(
-            None,  # type: ignore[arg-type]
-            Path(tempfile.gettempdir()),
-            lambda: [],
-            lambda _title, _message, _is_error: None,
+            None, Path(tempfile.gettempdir()), lambda: [], lambda *_: None,
         )
-        controller._settings = ScreenshotSettings(enabled=True)
-        overlay = ScreenshotCaptureOverlay(ScreenshotHistory(()), QRect(0, 0, 200, 100))
-        controller._capture_overlay = overlay
         image = QImage(250, 150, QImage.Format.Format_ARGB32)
         image.fill(Qt.GlobalColor.blue)
         screens = (
@@ -440,18 +413,13 @@ class SystemScreenshotTest(unittest.TestCase):
             _FakeScreen(QRect(100, 0, 100, 100), 1.5, "Right"),
         )
 
-        with (
-            patch("rabiroute_tray.system_screenshot.QApplication.screens", return_value=list(screens)),
-            patch("rabiroute_tray.system_screenshot.windows_virtual_screen_origin", return_value=QPoint(0, 0)),
-            patch("rabiroute_tray.system_screenshot.start_qt_task", return_value=None),
-        ):
-            controller._capture_image_ready(overlay, image)
+        with patch("rabiroute_tray.system_screenshot.QApplication.screens", return_value=list(screens)):
+            controller._open_capture_overlay(None, (image, QPoint()))
 
+        overlay = controller._capture_overlay
         self.assertEqual(overlay.geometry(), QRect(0, 0, 200, 100))
         self.assertIsNotNone(overlay.capture_layout)
-        assert overlay.capture_layout is not None
         self.assertEqual(overlay.capture_layout.segments, ())
-        self.assertEqual(overlay.capture_layout.native_geometry, QRect(0, 0, 250, 150))
         self.assertEqual(overlay._source_rect(QRect(110, 10, 20, 20)), QRect(138, 15, 24, 30))
         controller.stop()
 
@@ -1162,47 +1130,47 @@ class SystemScreenshotTest(unittest.TestCase):
             self.assertEqual(overlay._selection, QRect(40, 28, 30, 20))
             overlay.close()
 
-    def test_canceled_capture_is_not_kept_in_history(self) -> None:
+    def test_confirm_copies_immediately_and_saves_editable_history_in_background(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            image = QImage(100, 60, QImage.Format.Format_ARGB32)
+            image = QImage(100, 60, QImage.Format.Format_RGB888)
             image.fill(Qt.GlobalColor.blue)
-            transient = save_screenshot_image(root, image, "capture")
-            overlay = ScreenshotCaptureOverlay(
-                ScreenshotHistory((transient,)),
-                QRect(0, 0, 100, 60),
-                transient_paths=(transient,),
-            )
-
-            overlay.close()
-
-            self.assertFalse(transient.exists())
-            self.assertEqual(list((root / ".rabiroute-message-images").glob("screenshot-*.png")), [])
-
-    def test_confirmed_capture_promotes_the_current_image_into_history(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            image = QImage(100, 60, QImage.Format.Format_ARGB32)
-            image.fill(Qt.GlobalColor.blue)
-            transient = save_screenshot_image(root, image, "capture")
-            region_store = ScreenshotRegionStore(root)
-            overlay = ScreenshotCaptureOverlay(
-                ScreenshotHistory((transient,)),
-                QRect(0, 0, 100, 60),
-                region_store,
-                (transient,),
-            )
-            overlay._selection = QRect(10, 8, 30, 20)
+            controller = SystemScreenshotController(None, root, lambda: [], lambda *_: None)
+            overlay = ScreenshotCaptureOverlay(ScreenshotHistory(()), QRect(0, 0, 100, 60))
+            selection = QRect(10, 8, 30, 20)
+            layout = ScreenCaptureLayout(overlay.geometry(), image.size(), ())
+            overlay.set_capture_image(image, layout)
+            overlay._selection = selection
+            annotation = ScreenshotAnnotation(ScreenshotAnnotationTool.RECTANGLE, QPoint(14, 12), QPoint(22, 19))
+            overlay._annotations.append(annotation)
+            overlay.archive_requested.connect(controller._archive_capture)
             copied: list[QImage] = []
             overlay.copy_requested.connect(copied.append)
 
             overlay._copy()
 
-            saved = list((root / ".rabiroute-message-images").glob("screenshot-*.png"))
+            history_dir = root / ".rabiroute-message-images"
             self.assertEqual(len(copied), 1)
-            self.assertFalse(transient.exists())
-            self.assertEqual(len(saved), 1)
-            self.assertEqual(region_store.get(saved[0]), QRect(10, 8, 30, 20))
+            self.assertEqual(copied[0].size(), selection.size())
+            self.assertNotEqual(copied[0].pixelColor(4, 4), QColor(Qt.GlobalColor.blue))
+            self.assertFalse(list(history_dir.glob("screenshot-*.png")))
+            self.assertTrue(self._wait_for(lambda: bool(list(history_dir.glob("screenshot-*.png"))), 1000))
+            self.assertFalse(list(history_dir.glob("capture-*.png")))
+
+            reopened = ScreenshotCaptureOverlay(
+                ScreenshotHistory(()), QRect(0, 0, 100, 60),
+                ScreenshotRegionStore(root), history_provider=lambda: screenshot_history(history_dir),
+            )
+            reopened.set_capture_image(image)
+            QTest.keyClick(reopened, Qt.Key.Key_Comma, Qt.KeyboardModifier.ShiftModifier)
+            self.assertEqual(reopened._selection, selection)
+            self.assertEqual(reopened._annotations, [annotation])
+            self.assertEqual(reopened.capture_layout, layout)
+            QTest.keyClick(reopened, Qt.Key.Key_Period, Qt.KeyboardModifier.ShiftModifier)
+            self.assertIsNone(reopened._history.current)
+            self.assertTrue(reopened._selection.isEmpty())
+            reopened.close()
+            controller.stop()
 
     def test_overlay_shortcuts_select_full_screen_and_switch_history(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1257,29 +1225,11 @@ class SystemScreenshotTest(unittest.TestCase):
             )
             store = ScreenshotRegionStore(root)
 
-            store.remember_layout(path, layout)
+            store.remember(path, image.rect(), layout)
 
             restored = store.get_layout(path)
             self.assertIsNotNone(restored)
             self.assertEqual(restored, layout)
-
-    def test_region_history_moves_the_capture_layout_when_a_capture_is_committed(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            previous = root / "capture-screen.png"
-            next_path = root / "screenshot-screen.png"
-            layout = ScreenCaptureLayout(
-                QRect(0, 0, 300, 100),
-                QSize(400, 100),
-                (ScreenCaptureSegment(QRect(100, 0, 200, 100), QRect(100, 0, 300, 100)),),
-            )
-            store = ScreenshotRegionStore(root)
-            store.remember_layout(previous, layout)
-
-            store.rename_image(previous, next_path)
-
-            self.assertIsNone(store.get_layout(previous))
-            self.assertEqual(store.get_layout(next_path), layout)
 
     def test_pin_uses_the_selected_screen_position(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -1669,6 +1619,7 @@ class SystemScreenshotTest(unittest.TestCase):
 
             draft._capture.click()
             self.assertFalse(draft.isVisible())
+            self.assertTrue(self._wait_for(lambda: controller._capture_overlay is not None, 1000))
             QTest.keyClick(controller._capture_overlay, Qt.Key.Key_Escape)
             for _ in range(100):
                 if draft.isVisible():
@@ -1678,6 +1629,7 @@ class SystemScreenshotTest(unittest.TestCase):
             self.assertEqual(draft.image_paths, (first,))
 
             draft._capture.click()
+            self.assertTrue(self._wait_for(lambda: controller._capture_overlay is not None, 1000))
             overlay = controller._capture_overlay
             overlay._set_selection(overlay.rect())
             QTest.keyClick(overlay, Qt.Key.Key_Return)

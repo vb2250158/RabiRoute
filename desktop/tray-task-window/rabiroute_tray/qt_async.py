@@ -68,13 +68,14 @@ def start_qt_task(
     *,
     on_error: Callable[[Exception], Any] | None = None,
     started_callback: Callable[[QtAsyncTask], None] | None = None,
+    pool: QThreadPool | None = None,
 ) -> QtAsyncTask:
     task = QtAsyncTask(operation, on_error)
     task.signals.bind(task, completed_callback)
     if started_callback is not None:
         started_callback(task)
     _ACTIVE_QT_TASKS.add(task)
-    QThreadPool.globalInstance().start(task)
+    (pool if pool is not None else QThreadPool.globalInstance()).start(task)
     return task
 
 

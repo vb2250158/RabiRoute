@@ -6,6 +6,7 @@ import ctypes
 import json
 import math
 import os
+import stat
 import sys
 import uuid
 import threading
@@ -18,8 +19,8 @@ from typing import Any, Callable
 
 from .desktop_capture import capture_desktop_pixels
 from .desktop_adapter import project_app_icon
-from PySide6.QtCore import QEvent, QFileSystemWatcher, QObject, QPoint, QRect, QRectF, QSize, QTimer, Qt, Signal, Slot
-from PySide6.QtGui import QAction, QColor, QContextMenuEvent, QCursor, QFont, QFontMetrics, QBrush, QIcon, QImage, QKeyEvent, QMouseEvent, QPainter, QPalette, QPen, QPixmap, QWheelEvent, QKeySequence, QShortcut
+from PySide6.QtCore import QEvent, QFileSystemWatcher, QObject, QPoint, QRect, QRectF, QSize, QThreadPool, QTimer, Qt, Signal, Slot
+from PySide6.QtGui import QAction, QColor, QContextMenuEvent, QCursor, QFont, QFontMetrics, QBrush, QIcon, QImage, QKeyEvent, QMouseEvent, QPainter, QPalette, QPen, QPixmap, QRegion, QWheelEvent, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -171,6 +172,33 @@ class ScreenshotAnnotation:
     stroke_width: int = _ANNOTATION_DEFAULT_STROKE_WIDTH
     text: str = ""
     font_size: int = _ANNOTATION_DEFAULT_FONT_SIZE
+
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            "tool": self.tool.value,
+            "start": [self.start.x(), self.start.y()],
+            "end": [self.end.x(), self.end.y()],
+            "color": self.color,
+            "strokeWidth": self.stroke_width,
+            "text": self.text,
+            "fontSize": self.font_size,
+        }
+
+    @classmethod
+    def from_payload(cls, value: object) -> ScreenshotAnnotation | None:
+        if not isinstance(value, dict):
+            return None
+        try:
+            return cls(
+                ScreenshotAnnotationTool(value["tool"]),
+                QPoint(*value["start"]), QPoint(*value["end"]),
+                str(value["color"]), int(value["strokeWidth"]),
+                str(value["text"]), int(value["fontSize"]),
+            )
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+
+
 _PLUGIN_HOTKEY_ID_RANGE = range(0x5300, 0x5400)
 
 
@@ -293,7 +321,8 @@ def screenshot_window_candidate_at(
 
 @dataclass(frozen=True)
 class ScreenshotHistory:
-    paths: tuple[Path, ...]
+    # A None entry represents the current, unsaved desktop frame.
+    paths: tuple[Path | None, ...]
     index: int = 0
 
     @property
@@ -503,43 +532,22 @@ class ScreenshotRegionStore:
             return ScreenCaptureLayout.from_payload(entry.get("layout"))
         return None
 
-    def remember_layout(self, image_path: Path, layout: ScreenCaptureLayout) -> None:
-        if not image_path.name or layout.image_size.isEmpty():
-            return
-        payload = _read_json_object(self._path)
-        entries = payload.get("regions")
-        records = [entry for entry in entries if isinstance(entry, dict) and entry.get("image") != image_path.name] if isinstance(entries, list) else []
-        existing = next((entry for entry in entries if isinstance(entry, dict) and entry.get("image") == image_path.name), None) if isinstance(entries, list) else None
-        record = dict(existing) if isinstance(existing, dict) else {"image": image_path.name}
-        record["layout"] = layout.to_payload()
-        records.insert(0, record)
-        _write_json_object(self._path, {"version": 1, "regions": records[:_HISTORY_LIMIT]})
+    def get_annotations(self, image_path: Path) -> list[ScreenshotAnnotation]:
+        entries = _read_json_object(self._path).get("regions")
+        if isinstance(entries, list):
+            for entry in entries:
+                if not isinstance(entry, dict) or entry.get("image") != image_path.name:
+                    continue
+                marks = entry.get("annotations")
+                if isinstance(marks, list):
+                    return [mark for value in marks if (mark := ScreenshotAnnotation.from_payload(value)) is not None]
+                break
+        return []
 
-    def rename_image(self, previous_path: Path, next_path: Path) -> None:
-        if not previous_path.name or not next_path.name or previous_path.name == next_path.name:
-            return
-        payload = _read_json_object(self._path)
-        entries = payload.get("regions")
-        if not isinstance(entries, list):
-            return
-        records: list[dict[str, Any]] = []
-        moved: dict[str, Any] | None = None
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            image_name = entry.get("image")
-            if image_name == previous_path.name:
-                moved = dict(entry)
-                moved["image"] = next_path.name
-                continue
-            if image_name == next_path.name:
-                continue
-            records.append(entry)
-        if moved is not None:
-            records.insert(0, moved)
-            _write_json_object(self._path, {"version": 1, "regions": records[:_HISTORY_LIMIT]})
-
-    def remember(self, image_path: Path, source_rect: QRect) -> None:
+    def remember(
+        self, image_path: Path, source_rect: QRect, layout: ScreenCaptureLayout | None = None,
+        annotations: tuple[ScreenshotAnnotation, ...] = (),
+    ) -> None:
         if source_rect.isEmpty() or not image_path.name:
             return
         payload = _read_json_object(self._path)
@@ -553,8 +561,12 @@ class ScreenshotRegionStore:
             "width": source_rect.width(),
             "height": source_rect.height(),
         }
-        if isinstance(existing, dict) and isinstance(existing.get("layout"), dict):
+        if layout is not None:
+            record["layout"] = layout.to_payload()
+        elif isinstance(existing, dict) and isinstance(existing.get("layout"), dict):
             record["layout"] = existing["layout"]
+        if annotations:
+            record["annotations"] = [mark.to_payload() for mark in annotations]
         records.insert(0, record)
         _write_json_object(self._path, {"version": 1, "regions": records[:_HISTORY_LIMIT]})
 
@@ -689,16 +701,18 @@ def screenshot_directory(project_root: Path) -> Path:
     return project_root / ".rabiroute-message-images"
 
 
-def screenshot_history(image_path: Path) -> ScreenshotHistory:
-    directory = image_path.parent
-    candidates = [
-        path
-        for pattern in ("screenshot-*.png", "screen-*.png")
-        for path in directory.glob(pattern)
-        if path.is_file()
-    ]
-    candidates.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
-    ordered = [image_path, *(path for path in candidates if path != image_path)]
+def screenshot_history(directory: Path) -> ScreenshotHistory:
+    candidates: list[tuple[int, Path]] = []
+    for pattern in ("screenshot-*.png", "screen-*.png"):
+        for path in directory.glob(pattern):
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                candidates.append((info.st_mtime_ns, path))
+    candidates.sort(key=lambda entry: entry[0], reverse=True)
+    ordered = [None, *(path for _, path in candidates)]
     return ScreenshotHistory(tuple(ordered[:_HISTORY_LIMIT]))
 
 
@@ -833,9 +847,11 @@ def capture_desktop_image_async() -> QImage:
     if sys.platform != "win32":
         raise RuntimeError("系统截图仅支持 Windows。")
     captured = capture_desktop_pixels()
-    if captured.mode != "RGBA":
-        captured = captured.convert("RGBA")
-    image = QImage(captured.tobytes(), captured.width, captured.height, QImage.Format.Format_RGBA8888).copy()
+    if captured.mode != "RGB":
+        captured = captured.convert("RGB")
+    image = QImage(
+        captured.tobytes(), captured.width, captured.height, captured.width * 3, QImage.Format.Format_RGB888,
+    ).copy()
     if image.isNull():
         raise RuntimeError("截图像素不可用。")
     return image
@@ -939,6 +955,7 @@ class ScreenshotColorPreviewWindow(QFrame):
 
 
 class ScreenshotCaptureOverlay(QWidget):
+    archive_requested = Signal(QImage, object, QRect, object)
     copy_requested = Signal(QImage)
     pin_requested = Signal(QImage, QRect)
     send_requested = Signal(QImage)
@@ -949,25 +966,23 @@ class ScreenshotCaptureOverlay(QWidget):
         history: ScreenshotHistory,
         virtual_geometry: QRect | None = None,
         region_store: ScreenshotRegionStore | None = None,
-        transient_paths: tuple[Path, ...] = (),
         auto_copy_on_confirm: bool = True,
         capture_layout: ScreenCaptureLayout | None = None,
         pin_shortcut: str = DEFAULT_CLIPBOARD_PIN_SHORTCUT,
         append_to_draft: bool = False,
+        history_provider: Callable[[], ScreenshotHistory] | None = None,
     ) -> None:
         super().__init__()
         self._history = history
         self._region_store = region_store
-        self._transient_paths = set(transient_paths)
+        self._history_provider = history_provider
+        self._live_capture: tuple[QImage, ScreenCaptureLayout | None] | None = None
         self._auto_copy_on_confirm = auto_copy_on_confirm
         self._append_to_draft = append_to_draft
         self._capture_layout = capture_layout
         self._pin_shortcut = pin_shortcut or DEFAULT_CLIPBOARD_PIN_SHORTCUT
         self._image = QImage()
         self._capture_pixmap = QPixmap()
-        self._dimmed_capture_pixmap = QPixmap()
-        self._capture_ready = bool(history.paths)
-        self._pending_action: str | None = None
         self._selection = QRect()
         self._drag_start: QPoint | None = None
         self._selection_move_offset: QPoint | None = None
@@ -1729,26 +1744,27 @@ class ScreenshotCaptureOverlay(QWidget):
             self.update()
             return
         index = max(0, min(index, len(self._history.paths) - 1))
-        self._clear_annotations()
         path = self._history.paths[index]
-        image = QImage(str(path))
-        if image.isNull():
-            self._history = ScreenshotHistory(tuple(item for item in self._history.paths if item != path), 0)
-            self._show_history(0)
-            return
+        source_rect = None
+        if path is None:
+            if self._live_capture is None:
+                return
+            image, layout = self._live_capture
+        else:
+            image = QImage(str(path))
+            if image.isNull():
+                self._history = ScreenshotHistory(tuple(item for item in self._history.paths if item != path))
+                self._show_history(index)
+                return
+            layout = self._region_store.get_layout(path) if self._region_store is not None else None
+            source_rect = self._region_store.get(path) if self._region_store is not None else None
+        self._clear_annotations()
+        if path is not None and self._region_store is not None:
+            self._annotations = self._region_store.get_annotations(path)
         self._history = ScreenshotHistory(self._history.paths, index)
         self._image = image
-        stored_layout = self._region_store.get_layout(path) if self._region_store is not None else None
-        self._capture_layout = stored_layout if stored_layout is not None and stored_layout.image_size == image.size() else None
-        if self._capture_layout is not None:
-            # New captures keep their original monitor geometry.  Historical
-            # single-monitor images therefore reopen on that monitor instead
-            # of being stretched across whichever overlay was already open.
-            self.set_capture_layout(self._capture_layout)
-        self._invalidate_render_cache()
-        self._capture_ready = True
-        source_rect = self._region_store.get(path) if self._region_store is not None else None
-        self._selection = self._selection_from_source(source_rect) if source_rect is not None else QRect()
+        self.set_capture_layout(layout)
+        self._set_selection(self._selection_from_source(source_rect) if source_rect is not None else QRect())
         self._toolbar.hide()
         self._text_properties_bar.hide()
         self._history_label.setText(f"{index + 1} / {len(self._history.paths)}    < 上一张    > 下一张")
@@ -1757,16 +1773,24 @@ class ScreenshotCaptureOverlay(QWidget):
             self._position_toolbar()
         self.update()
 
-    def set_capture_image(self, image: QImage) -> None:
+    def _browse_history(self, offset: int) -> None:
+        if offset > 0 and self._history.current is None and self._history_provider is not None:
+            self._live_capture = (self._image, self._capture_layout)
+            self._history = self._history_provider()
+        index = self._history.move(offset).index
+        if index != self._history.index:
+            self._show_history(index)
+
+    def set_capture_image(self, image: QImage, layout: ScreenCaptureLayout | None = None) -> None:
         if image.isNull():
             return
         self._image = image
-        if self._capture_layout is not None and self._capture_layout.image_size != image.size():
-            self._capture_layout = None
-        self._invalidate_render_cache()
+        self.set_capture_layout(layout or self._capture_layout)
+        self._live_capture = (image, self._capture_layout)
+        self._history = ScreenshotHistory((None,))
         self._clear_annotations()
         self._update_color_preview()
-        self._history_label.setText("正在保存截图…")
+        self._history_label.setText("< 上一张    > 下一张")
         self._history_label.adjustSize()
         self.update()
 
@@ -1796,34 +1820,8 @@ class ScreenshotCaptureOverlay(QWidget):
         self._invalidate_render_cache()
         self.update()
 
-    def complete_capture(self, history: ScreenshotHistory, transient_path: Path) -> None:
-        if not history.paths:
-            return
-        self._history = history
-        self._transient_paths.add(transient_path)
-        self._capture_ready = True
-        self._history_label.setText(f"{history.index + 1} / {len(history.paths)}    < 上一张    > 下一张")
-        self._history_label.adjustSize()
-        if self._selection.isEmpty():
-            source_rect = self._region_store.get(history.current) if history.current is not None and self._region_store is not None else None
-            self._selection = self._selection_from_source(source_rect) if source_rect is not None else QRect()
-            if not self._selection.isEmpty():
-                self._position_toolbar()
-        pending_action = self._pending_action
-        self._pending_action = None
-        self.update()
-        if pending_action is not None:
-            self._execute_selection_action(pending_action)
-
-    def capture_failed(self) -> None:
-        self._pending_action = None
-        self._history_label.setText("截图失败")
-        self._history_label.adjustSize()
-        self.update()
-
     def _invalidate_render_cache(self) -> None:
         self._capture_pixmap = QPixmap()
-        self._dimmed_capture_pixmap = QPixmap()
 
     def _ensure_render_cache(self) -> None:
         if self._image.isNull() or self.size().isEmpty():
@@ -1831,11 +1829,11 @@ class ScreenshotCaptureOverlay(QWidget):
             return
         ratio = self.devicePixelRatioF()
         pixel_size = QSize(round(self.width() * ratio), round(self.height() * ratio))
-        if self._capture_pixmap.size() == pixel_size and self._capture_pixmap.devicePixelRatio() == ratio and not self._dimmed_capture_pixmap.isNull():
+        if self._capture_pixmap.size() == pixel_size and self._capture_pixmap.devicePixelRatio() == ratio:
             return
         # Cache physical pixels. A logical-size cache discards desktop detail
         # before Qt scales it back up on displays above 100%.
-        if self._capture_layout is not None:
+        if self._capture_layout is not None and self._capture_layout.segments:
             scaled = QImage(pixel_size, QImage.Format.Format_ARGB32)
             scaled.setDevicePixelRatio(ratio)
             scaled.fill(Qt.GlobalColor.transparent)
@@ -1852,13 +1850,6 @@ class ScreenshotCaptureOverlay(QWidget):
             )
             scaled.setDevicePixelRatio(ratio)
         self._capture_pixmap = QPixmap.fromImage(scaled)
-        dimmed = scaled.copy()
-        painter = QPainter(dimmed)
-        try:
-            painter.fillRect(self.rect(), QColor(15, 23, 42, 132))
-        finally:
-            painter.end()
-        self._dimmed_capture_pixmap = QPixmap.fromImage(dimmed)
 
     def _draw_capture_pixmap(self, painter: QPainter, pixmap: QPixmap, target: QRect) -> None:
         # QPainter's pixmap source rectangle is in physical pixel coordinates.
@@ -1874,6 +1865,8 @@ class ScreenshotCaptureOverlay(QWidget):
         image = self._image.copy(source)
         if image.isNull() or not self._annotations:
             return image
+        if image.format() == QImage.Format.Format_RGB888:
+            image = image.convertToFormat(QImage.Format.Format_RGB32)
         painter = QPainter(image)
         try:
             for annotation in self._annotations:
@@ -1953,32 +1946,17 @@ class ScreenshotCaptureOverlay(QWidget):
         self._position_toolbar()
         self.update(self._selection_paint_bounds(self._selection))
 
-    def _commit_current_capture(self) -> Path | None:
+    def _remember_selection(self) -> None:
+        source_rect = self._source_rect(self._selection)
         current = self._history.current
-        if current is None or current not in self._transient_paths:
-            return current
-        target = current.with_name(f"screenshot-{current.name.removeprefix('capture-')}")
-        try:
-            current.replace(target)
-        except OSError:
-            return None
-        if self._region_store is not None:
+        annotations = tuple(self._annotations)
+        if current is None:
+            self.archive_requested.emit(self._image, self._capture_layout, source_rect, annotations)
+        elif self._region_store is not None:
             try:
-                self._region_store.rename_image(current, target)
+                self._region_store.remember(current, source_rect, annotations=annotations)
             except OSError:
                 pass
-        self._history = ScreenshotHistory(tuple(target if path == current else path for path in self._history.paths), self._history.index)
-        self._transient_paths.discard(current)
-        return target
-
-    def _remember_selection(self) -> None:
-        current = self._commit_current_capture()
-        if current is None or self._region_store is None:
-            return
-        try:
-            self._region_store.remember(current, self._source_rect(self._selection))
-        except OSError:
-            pass
 
     def set_window_candidates(self, candidates: tuple[ScreenshotWindowCandidate, ...]) -> None:
         self._window_candidates = candidates
@@ -2154,15 +2132,11 @@ class ScreenshotCaptureOverlay(QWidget):
         return True
 
     def _run_selection_action(self, action: str) -> bool:
+        if self._image.isNull():
+            return False
         self._commit_text_annotation()
         if self._selection.isEmpty() and not self._focus_hovered_window_candidate():
             return False
-        if not self._capture_ready:
-            self._pending_action = action
-            self._history_label.setText("正在准备截图，完成后继续…")
-            self._history_label.adjustSize()
-            self.update()
-            return True
         self._execute_selection_action(action)
         return True
 
@@ -2193,17 +2167,19 @@ class ScreenshotCaptureOverlay(QWidget):
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
             self._ensure_render_cache()
             if not self._capture_pixmap.isNull():
-                background = self._dimmed_capture_pixmap if not self._selection.isEmpty() else self._capture_pixmap
-                self._draw_capture_pixmap(painter, background, dirty)
+                self._draw_capture_pixmap(painter, self._capture_pixmap, dirty)
             elif not self._image.isNull():
                 painter.drawImage(self.rect(), self._image)
+            candidate_rect = QRect()
+            if self._selection.isEmpty() and self._hover_window_candidate is not None:
+                candidate_rect = self._selection_from_window_candidate(self._hover_window_candidate)
+            highlight = self._selection if not self._selection.isEmpty() else candidate_rect
+            if not highlight.isEmpty() and not self._image.isNull():
+                painter.save()
+                painter.setClipRegion(QRegion(dirty).subtracted(QRegion(highlight)))
+                painter.fillRect(dirty, QColor(15, 23, 42, 132))
+                painter.restore()
             if not self._selection.isEmpty():
-                selection_rect = self._selection.intersected(dirty)
-                if not selection_rect.isEmpty():
-                    if not self._capture_pixmap.isNull():
-                        self._draw_capture_pixmap(painter, self._capture_pixmap, selection_rect)
-                    elif not self._image.isNull():
-                        painter.drawImage(selection_rect, self._image, self._source_rect(selection_rect))
                 self._paint_annotations(painter)
                 painter.setPen(QPen(QColor(_screenshot_theme_colors()["selection"]), 2, Qt.PenStyle.DashLine))
                 painter.drawRect(self._selection.adjusted(0, 0, -1, -1))
@@ -2214,27 +2190,17 @@ class ScreenshotCaptureOverlay(QWidget):
                 painter.drawRoundedRect(label_rect, 4, 4)
                 painter.setPen(QColor("white"))
                 painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, label)
-            elif self._hover_window_candidate is not None:
-                candidate_rect = self._selection_from_window_candidate(self._hover_window_candidate)
-                if not candidate_rect.isEmpty():
-                    if not self._capture_pixmap.isNull():
-                        self._draw_capture_pixmap(painter, self._dimmed_capture_pixmap, dirty)
-                        candidate_dirty = candidate_rect.intersected(dirty)
-                        if not candidate_dirty.isEmpty():
-                            self._draw_capture_pixmap(painter, self._capture_pixmap, candidate_dirty)
-                    elif not self._image.isNull():
-                        painter.fillRect(self.rect(), QColor(15, 23, 42, 132))
-                        self._draw_image(painter, candidate_rect)
-                    painter.setPen(QPen(QColor(_screenshot_theme_colors()["selection"]), 2, Qt.PenStyle.DashLine))
-                    painter.drawRect(candidate_rect.adjusted(0, 0, -1, -1))
-                    label = f"窗口 {candidate_rect.width()} × {candidate_rect.height()} · 回车复制 / {self._pin_shortcut} 贴图 / F2 发送"
-                    metrics = painter.fontMetrics()
-                    label_rect = QRect(candidate_rect.left(), max(0, candidate_rect.top() - metrics.height() - 9), metrics.horizontalAdvance(label) + 14, metrics.height() + 7)
-                    painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QColor(13, 148, 136, 230))
-                    painter.drawRoundedRect(label_rect, 4, 4)
-                    painter.setPen(QColor("white"))
-                    painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, label)
+            elif not candidate_rect.isEmpty():
+                painter.setPen(QPen(QColor(_screenshot_theme_colors()["selection"]), 2, Qt.PenStyle.DashLine))
+                painter.drawRect(candidate_rect.adjusted(0, 0, -1, -1))
+                label = f"窗口 {candidate_rect.width()} × {candidate_rect.height()} · 回车复制 / {self._pin_shortcut} 贴图 / F2 发送"
+                metrics = painter.fontMetrics()
+                label_rect = QRect(candidate_rect.left(), max(0, candidate_rect.top() - metrics.height() - 9), metrics.horizontalAdvance(label) + 14, metrics.height() + 7)
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor(13, 148, 136, 230))
+                painter.drawRoundedRect(label_rect, 4, 4)
+                painter.setPen(QColor("white"))
+                painter.drawText(label_rect, Qt.AlignmentFlag.AlignCenter, label)
         finally:
             painter.end()
 
@@ -2269,12 +2235,6 @@ class ScreenshotCaptureOverlay(QWidget):
             max(1, round(source.width() * self.width() / self._image.width())),
             max(1, round(source.height() * self.height() / self._image.height())),
         ).intersected(self.rect())
-
-    def _draw_image(self, painter: QPainter, target: QRect) -> None:
-        if self._capture_layout is not None:
-            self._capture_layout.draw(painter, self._image, target)
-            return
-        painter.drawImage(target, self._image, self._source_rect(target))
 
     def eventFilter(self, watched: QObject, event) -> bool:
         if watched is self._text_editor and event.type() == QEvent.Type.KeyPress and isinstance(event, QKeyEvent):
@@ -2503,12 +2463,6 @@ class ScreenshotCaptureOverlay(QWidget):
         self._cancel_text_annotation()
         self._color_tip.close()
         self._color_tip.deleteLater()
-        for path in tuple(self._transient_paths):
-            try:
-                path.unlink(missing_ok=True)
-            except OSError:
-                pass
-        self._transient_paths.clear()
         event.accept()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -2554,10 +2508,10 @@ class ScreenshotCaptureOverlay(QWidget):
             self._send()
             return
         if event.key() == Qt.Key.Key_Comma or event.text() == "<":
-            self._show_history(self._history.move(1).index)
+            self._browse_history(1)
             return
         if event.key() == Qt.Key.Key_Period or event.text() == ">":
-            self._show_history(self._history.move(-1).index)
+            self._browse_history(-1)
             return
         super().keyPressEvent(event)
 
@@ -2734,7 +2688,9 @@ class SystemScreenshotController(QObject):
         }
         self._settings_task: QtAsyncTask | None = None
         self._window_candidates_task: QtAsyncTask | None = None
-        self._capture_save_task: QtAsyncTask | None = None
+        self._capture_task: QtAsyncTask | None = None
+        self._capture_pool = QThreadPool(self)
+        self._capture_pool.setMaxThreadCount(1)
         self._send_task: QtAsyncTask | None = None
         self._composer: ScreenshotComposer | None = None
         self._capture_overlay: ScreenshotCaptureOverlay | None = None
@@ -2838,6 +2794,7 @@ class SystemScreenshotController(QObject):
 
     def stop(self) -> None:
         self._started = False
+        self._capture_task = None
         for hotkey_instance in set(self._plugin_hotkey_instances.values()) | set(self._reserved_hotkeys.values()):
             hotkey_instance.stop()
         self._plugin_hotkey_instances.clear()
@@ -2933,38 +2890,67 @@ class SystemScreenshotController(QObject):
 
     @Slot()
     def _capture_requested(self) -> None:
-        if not self._settings.enabled or self._capture_overlay is not None:
+        if not self._settings.enabled or self._capture_overlay is not None or self._capture_task is not None:
             return
         draft = self._composer
         if draft is not None:
             if not draft.can_add_attachment:
                 return
             draft.hide()
-        # Freeze pixels before constructing widgets or waiting for the shared
-        # worker pool. Encoding and window discovery can finish afterwards.
-        try:
-            image = capture_desktop_image()
-            if image.isNull():
-                raise RuntimeError("截图像素不可用。")
-        except Exception as error:
+        if sys.platform == "win32":
+            # Keep native pixel capture off the GUI thread and out of the shared
+            # queue used by PNG encoding and other tray services.
+            self._capture_task = start_qt_task(
+                lambda: (capture_desktop_image(), windows_virtual_screen_origin()),
+                lambda task, result: self._capture_finished(task, draft, result),
+                pool=self._capture_pool,
+            )
+        else:
+            # QScreen.grabWindow uses Qt GUI resources.
+            try:
+                result = (capture_desktop_image(), QPoint())
+            except Exception as error:
+                result = error
+            self._open_capture_overlay(draft, result)
+
+    def _capture_finished(self, task: QtAsyncTask, draft: ScreenshotComposer | None, result: object) -> None:
+        if self._capture_task is task:
+            self._capture_task = None
+            self._open_capture_overlay(draft, result)
+
+    def _open_capture_overlay(self, draft: ScreenshotComposer | None, result: object) -> None:
+        if not isinstance(result, tuple) or result[0].isNull():
             if draft is not None:
                 self._show_composer(draft)
-            self._notify("系统截图", f"截图失败：{error}", True)
+            message = str(result) if isinstance(result, Exception) else "截图像素不可用。"
+            self._notify("系统截图", f"截图失败：{message}", True)
             return
+        image, origin = result
         overlay = ScreenshotCaptureOverlay(
             ScreenshotHistory(()),
             region_store=self._region_store,
             auto_copy_on_confirm=self._settings.auto_copy,
             pin_shortcut=self._settings.clipboard_shortcut,
             append_to_draft=draft is not None,
+            history_provider=lambda: screenshot_history(screenshot_directory(self._project_root)),
         )
+        native_geometry = QRect(origin, image.size()) if sys.platform == "win32" else None
+        layout = ScreenCaptureLayout(QRect(overlay.geometry()), image.size(), (), native_geometry)
+        try:
+            overlay.set_capture_image(image, layout)
+        except RuntimeError as error:
+            overlay.close()
+            if draft is not None:
+                self._show_composer(draft)
+            self._notify("系统截图", str(error), True)
+            return
         self._capture_overlay = overlay
+        overlay.archive_requested.connect(self._archive_capture)
         overlay.copy_requested.connect(self._copy_capture_image)
         overlay.pin_requested.connect(self._pin_image)
         overlay.send_requested.connect(self._send_capture_image)
         overlay.color_copy_requested.connect(self._copy_color_text)
         overlay.destroyed.connect(lambda *_: self._clear_capture_overlay(overlay))
-        self._capture_image_ready(overlay, image)
         overlay.show()
         overlay.raise_()
         overlay.activateWindow()
@@ -2983,49 +2969,33 @@ class SystemScreenshotController(QObject):
         if self._capture_overlay is overlay and isinstance(result, tuple):
             overlay.set_window_candidates(tuple(item for item in result if isinstance(item, ScreenshotWindowCandidate)))
 
-    def _capture_image_ready(self, overlay: ScreenshotCaptureOverlay, result: object) -> None:
-        if not isinstance(result, QImage) or result.isNull():
-            if self._capture_overlay is overlay:
-                overlay.capture_failed()
-                self._notify("系统截图", f"截图失败：{result}", True)
-            return
-        if self._capture_overlay is not overlay:
-            return
-        native_geometry = QRect(windows_virtual_screen_origin(), result.size())
-        layout = ScreenCaptureLayout(QRect(overlay.geometry()), result.size(), (), native_geometry)
-        overlay.set_capture_image(result)
-        try:
-            overlay.set_capture_layout(layout)
-        except RuntimeError as error:
-            overlay.capture_failed()
-            self._notify("系统截图", str(error), True)
-            return
-        self._capture_save_task = start_qt_task(
-            lambda: save_screenshot_image(self._project_root, result, "capture"),
-            lambda save_task, saved: self._capture_image_saved(save_task, overlay, saved),
-            on_error=lambda error: error,
+    @Slot(QImage, object, QRect, object)
+    def _archive_capture(
+        self, image: QImage, layout: ScreenCaptureLayout | None, source_rect: QRect,
+        annotations: tuple[ScreenshotAnnotation, ...],
+    ) -> None:
+        start_qt_task(
+            lambda: save_screenshot_image(self._project_root, image, "capture"),
+            lambda _task, saved: self._publish_capture_history(saved, layout, source_rect, annotations),
         )
 
-    def _capture_image_saved(self, task: QtAsyncTask, overlay: ScreenshotCaptureOverlay, result: object) -> None:
-        if self._capture_save_task is task:
-            self._capture_save_task = None
+    def _publish_capture_history(
+        self, result: object, layout: ScreenCaptureLayout | None, source_rect: QRect,
+        annotations: tuple[ScreenshotAnnotation, ...],
+    ) -> None:
         if not isinstance(result, Path):
-            if self._capture_overlay is overlay:
-                overlay.capture_failed()
-                self._notify("系统截图", f"截图保存失败：{result}", True)
+            self._notify("系统截图", f"截图历史保存失败：{result}", True)
             return
-        if self._capture_overlay is not overlay:
+        target = result.with_name(f"screenshot-{result.name.removeprefix('capture-')}")
+        try:
+            self._region_store.remember(target, source_rect, layout, annotations)
+            result.replace(target)
+        except OSError as error:
+            self._notify("系统截图", f"截图历史保存失败：{error}", True)
             try:
                 result.unlink(missing_ok=True)
             except OSError:
                 pass
-            return
-        if overlay.capture_layout is not None:
-            try:
-                self._region_store.remember_layout(result, overlay.capture_layout)
-            except OSError:
-                pass
-        overlay.complete_capture(screenshot_history(result), result)
 
     @Slot()
     def _pin_requested(self) -> None:
