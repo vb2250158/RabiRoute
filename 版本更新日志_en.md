@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Management (io.rabiroute.manager.core) 0.1.99 forwards shortcuts such as Alt+D in full-screen browsers that support Keyboard Lock. Press Ctrl+Alt+Enter to disconnect immediately, or change the shortcut in the remote desktop toolbar.
+
 - Core Management (io.rabiroute.manager.core) 0.1.98 groups AutoDL workflows under one provider. Search by capability and inspect each workflow’s reference inputs and settings. The Size / Quota column shows local model sizes and links to the AutoDL balance page.
 
 - When desktop pets switch actions, the new action plays immediately. The previous action's last frame fades out as a translucent overlay, so the transition is visible where the poses overlap.

@@ -55,7 +55,6 @@ let videoLayout: unknown;
 let videoMetadataSupported = false;
 let videoMetadataDisabled = false;
 let conditionalCaptureDisabled = false;
-const panel = ref<HTMLElement>();
 const phase = ref<"connecting" | "connected" | "reconnecting" | "ended" | "interrupted">("connecting");
 const issue = ref("");
 const inputIssue = ref("");
@@ -95,6 +94,56 @@ const frameTime = computed(() => videoLink.value.processingMs ?? videoLink.value
 let lastStatsAt = 0;
 const interactive = computed(() => phase.value === "connected" && !paused.value && !closing.value
   && !!visibleFrame.value && (!visibleFrame.value.metadataOnly || videoPlaying.value));
+const fullscreen = ref(false);
+const recordingExit = ref(false);
+const keyboardLockIssue = ref(false);
+type KeyboardLock = { lock(): Promise<void>; unlock(): void };
+let keyboardLock: { keyboard: KeyboardLock } | undefined;
+
+type ExitShortcut = Pick<KeyboardEvent, "code" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">;
+const defaultExitShortcut: ExitShortcut = { code: "Enter", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false };
+const exitShortcutStorageKey = "rabi.remoteDesktop.exitShortcut";
+function usableShortcutCode(code: unknown): code is string {
+  return typeof code === "string" && /^[A-Za-z][A-Za-z0-9]+$/.test(code)
+    && !/^(?:Unidentified|(?:Control|Alt|Shift|Meta)(?:Left|Right))$/.test(code);
+}
+function savedExitShortcut(): ExitShortcut {
+  try {
+    const saved = JSON.parse(localStorage.getItem(exitShortcutStorageKey) ?? "null");
+    if (usableShortcutCode(saved?.code) && typeof saved.ctrlKey === "boolean" && typeof saved.altKey === "boolean"
+      && typeof saved.shiftKey === "boolean" && typeof saved.metaKey === "boolean") return saved;
+  } catch { /* The default works without browser storage. */ }
+  return defaultExitShortcut;
+}
+const exitShortcut = ref(savedExitShortcut());
+const exitShortcutLabel = computed(() => {
+  const { ctrlKey, altKey, shiftKey, metaKey, code } = exitShortcut.value;
+  return [ctrlKey && "Ctrl", altKey && "Alt", shiftKey && "Shift", metaKey && "Meta",
+    code.replace(/^(?:Key|Digit)(?=[A-Z0-9]$)/, "")].filter(Boolean).join("+");
+});
+function setExitShortcut(shortcut: ExitShortcut) {
+  exitShortcut.value = shortcut;
+  recordingExit.value = false;
+  try { localStorage.setItem(exitShortcutStorageKey, JSON.stringify(shortcut)); } catch { /* Keep it for this connection. */ }
+}
+function recordExitShortcut(event: KeyboardEvent) {
+  if (!recordingExit.value) return;
+  event.preventDefault();
+  const { code, ctrlKey, altKey, shiftKey, metaKey } = event;
+  if (!event.repeat && !event.isComposing && !event.getModifierState("AltGraph") && usableShortcutCode(code)) {
+    setExitShortcut({ code, ctrlKey, altKey, shiftKey, metaKey });
+  }
+}
+function exitKeyDown(event: KeyboardEvent) {
+  if (closing.value || recordingExit.value || event.isComposing || event.getModifierState("AltGraph")) return;
+  const { code, ctrlKey, altKey, shiftKey, metaKey } = exitShortcut.value;
+  if (event.code !== code || event.ctrlKey !== ctrlKey || event.altKey !== altKey
+    || event.shiftKey !== shiftKey || event.metaKey !== metaKey) return;
+  if (!focused.value && !ctrlKey && !altKey && !metaKey && !/^F\d+$/.test(code)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (!event.repeat) void close();
+}
 const statusLabel = computed(() => t({
   connecting: "正在连接远程桌面",
   connected: "已连接",
@@ -461,6 +510,8 @@ function releaseControl(id: string) {
 
 function endSession() {
   if (release) return release;
+  releaseKeyboardLock();
+  if (viewport.value && document.fullscreenElement === viewport.value) void document.exitFullscreen().catch(() => {});
   stop.abort();
   closeVideo();
   clearTimeout(timer);
@@ -468,6 +519,7 @@ function endSession() {
   resetFrameStats();
   pasteOpen.value = false;
   qualityOpen.value = false;
+  recordingExit.value = false;
   pasteText.value = "";
   release = (async () => {
     let id = session.value;
@@ -690,17 +742,12 @@ const physicalKeys: Record<string, string> = {
 };
 function keyDown(event: KeyboardEvent) {
   if (!interactive.value || event.isComposing) return;
-  if (event.key === "F8") {
-    event.preventDefault();
-    panel.value?.focus();
-    return;
-  }
   const modifiers = [event.ctrlKey && "Ctrl", event.altKey && "Alt", event.shiftKey && "Shift", event.metaKey && "Win"].filter(Boolean);
   const shortcut = event.ctrlKey || event.altKey || event.metaKey;
   const named = namedKeys[event.key] ?? (/^F(?:[1-9]|1\d|2[0-4])$/.test(event.key) ? event.key : "");
+  const physical = physicalKeys[event.code] ?? (/^(?:Key[A-Z]|Digit[0-9])$/.test(event.code) ? event.code.at(-1) : "");
   if (liveInput.value) {
-    const name = named || physicalKeys[event.code] || physicalKeys[event.key]
-      || (/^(?:Key[A-Z]|Digit[0-9])$/.test(event.code) ? event.code.at(-1) : "");
+    const name = named || physical || physicalKeys[event.key];
     if (!name) return;
     event.preventDefault();
     if (heldKeys.has(event.code)) return;
@@ -710,9 +757,10 @@ function keyDown(event: KeyboardEvent) {
     updateHoldTimer();
     return;
   }
-  if (named || shortcut && /^(?:Key[A-Z]|Digit[0-9])$/.test(event.code) || shortcut && event.key === " ") {
+  const shortcutKey = shortcut && !["Ctrl", "Alt", "Shift", "Win"].includes(physical ?? "") ? physical : "";
+  if (named || shortcutKey) {
     event.preventDefault();
-    queue([{ type: "key", keys: [...modifiers, named || (event.key === " " ? "Space" : event.code.at(-1))] }]);
+    queue([{ type: "key", keys: [...modifiers, named || shortcutKey] }]);
   } else if (!shortcut && Array.from(event.key).length === 1) {
     event.preventDefault();
     queue([{ type: "text", text: event.key }]);
@@ -740,10 +788,46 @@ function paste() {
   desktop.value?.focus();
 }
 
-function fullScreen() {
-  const element = viewport.value;
-  const result = document.fullscreenElement ? document.exitFullscreen() : element?.requestFullscreen?.();
-  void result?.catch(error => { inputIssue.value = String(error); });
+function releaseKeyboardLock() {
+  const request = keyboardLock;
+  keyboardLock = undefined;
+  request?.keyboard.unlock();
+}
+
+async function captureKeyboard() {
+  const keyboard = (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard;
+  keyboardLockIssue.value = false;
+  if (!keyboard?.lock) {
+    keyboardLockIssue.value = true;
+    return;
+  }
+  const request = { keyboard };
+  keyboardLock = request;
+  try {
+    await keyboard.lock();
+    if (!keyboardLock) keyboard.unlock();
+  } catch {
+    if (keyboardLock === request) keyboardLockIssue.value = true;
+  }
+}
+watch(() => fullscreen.value && !stop.signal.aborted && !closing.value
+    && (interactive.value && focused.value || recordingExit.value),
+  capture => { if (capture) void captureKeyboard(); else releaseKeyboardLock(); }, { flush: "sync" });
+
+function fullscreenChanged() {
+  const active = !!viewport.value && document.fullscreenElement === viewport.value;
+  if (fullscreen.value && !active) discardInput();
+  fullscreen.value = active;
+}
+
+async function fullScreen() {
+  try {
+    if (fullscreen.value) await document.exitFullscreen();
+    else {
+      await viewport.value?.requestFullscreen();
+      if (interactive.value) desktop.value?.focus({ preventScroll: true });
+    }
+  } catch (error) { inputIssue.value = String(error); }
 }
 
 function pauseInput() {
@@ -762,13 +846,17 @@ function visibilityChanged() {
 onMounted(() => {
   window.addEventListener("pagehide", pageHide);
   window.addEventListener("blur", discardInput);
+  window.addEventListener("keydown", exitKeyDown, true);
   document.addEventListener("visibilitychange", visibilityChanged);
+  document.addEventListener("fullscreenchange", fullscreenChanged);
   void connect();
 });
 onBeforeUnmount(() => {
   window.removeEventListener("pagehide", pageHide);
   window.removeEventListener("blur", discardInput);
+  window.removeEventListener("keydown", exitKeyDown, true);
   document.removeEventListener("visibilitychange", visibilityChanged);
+  document.removeEventListener("fullscreenchange", fullscreenChanged);
   void endSession();
 });
 </script>
@@ -776,7 +864,7 @@ onBeforeUnmount(() => {
 <template>
   <v-dialog :model-value="true" fullscreen persistent :retain-focus="false">
     <section ref="viewport" class="remote-desktop">
-      <header ref="panel" tabindex="-1" class="remote-desktop-toolbar">
+      <header class="remote-desktop-toolbar">
         <div class="remote-desktop-title">
           <v-icon icon="mdi-monitor" />
           <div><strong>{{ target.name }}</strong><div role="status">{{ statusLabel }}</div></div>
@@ -787,7 +875,7 @@ onBeforeUnmount(() => {
             @update:model-value="selectDisplay" />
           <v-btn size="small" variant="text" :disabled="phase !== 'connected'" @click="pauseInput">{{ paused ? t('恢复键鼠') : t('暂停键鼠') }}</v-btn>
           <v-btn size="small" variant="text" :disabled="!interactive" @click="pasteOpen = !pasteOpen">{{ t('输入文字') }}</v-btn>
-          <v-menu>
+          <v-menu :attach="viewport">
             <template #activator="{ props: menu }">
               <v-btn v-bind="menu" size="small" variant="text" :disabled="!interactive">{{ t('发送快捷键') }}</v-btn>
             </template>
@@ -797,7 +885,13 @@ onBeforeUnmount(() => {
               <v-list-item title="Ctrl+Esc" @click="queue([{ type: 'key', keys: ['Ctrl', 'Esc'] }])" />
             </v-list>
           </v-menu>
-          <v-btn size="small" variant="text" @click="fullScreen">{{ t('切换全屏') }}</v-btn>
+          <v-btn size="small" variant="text" @click="fullScreen">{{ fullscreen ? t('退出全屏') : t('切换全屏') }}</v-btn>
+          <v-btn size="small" variant="text" :aria-pressed="recordingExit" @click="recordingExit = !recordingExit"
+            @keydown="recordExitShortcut" @blur="recordingExit = false">
+            {{ recordingExit ? t('按下新的退出快捷键') : t('退出快捷键') + ' · ' + exitShortcutLabel }}
+          </v-btn>
+          <v-btn v-if="exitShortcutLabel !== 'Ctrl+Alt+Enter'" size="small" variant="text"
+            @click="setExitShortcut(defaultExitShortcut)">{{ t('重置退出快捷键') }}</v-btn>
           <v-btn v-if="$slots.quality" size="small" variant="text" :aria-expanded="qualityOpen" @click="qualityOpen = !qualityOpen">{{ t('画质设置') }}</v-btn>
           <v-btn v-if="phase === 'ended' || phase === 'interrupted'" size="small" color="primary" variant="tonal" :loading="closing" @click="close(true)">{{ t('重新连接') }}</v-btn>
           <v-btn size="small" color="error" variant="tonal" :loading="closing" @click="close()">{{ t('断开连接') }}</v-btn>
@@ -848,7 +942,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <footer class="remote-desktop-footer" aria-live="polite">
-        {{ paused ? t('键鼠已暂停') : focused ? t('键鼠已接入 · F8 返回工具栏') : t('点击画面后使用键鼠') }}
+        {{ paused ? t('键鼠已暂停') : focused ? t('键鼠已接入') : t('点击画面后使用键鼠') }}
+        <template v-if="fullscreen && keyboardLockIssue"> · {{ t('浏览器保留的快捷键可能无法发送') }}</template>
       </footer>
     </section>
   </v-dialog>

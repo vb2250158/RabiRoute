@@ -41,6 +41,10 @@ Settings save to the target's existing configuration owner. The UI distinguishes
 
 Select **Remote control** next to an online computer. The view refreshes automatically and fits the window. Click the desktop to focus its keyboard and mouse. Select **Pause input** to keep watching while using your own computer.
 
+Select **Toggle full screen** and allow keyboard capture to send browser shortcuts such as Alt+D to the remote computer. The operating system still handles its reserved keys locally. The **Send shortcut** menu can send the combinations it lists.
+
+Press Ctrl+Alt+Enter to disconnect immediately. To change it, select **Disconnect shortcut** in the toolbar and press a new key or combination. This browser remembers your choice. Select **Reset disconnect shortcut** to restore the default.
+
 Open **Picture quality** to set the maximum image width. WebRTC video requests 60 FPS by default. The browser remembers the streaming frame rate for each device. Screenshot refresh and new recordings use the device’s separate target rate. The target computer encodes recordings, and an explicit Agent `fps` applies to that recording.
 
 Windows nodes return a screenshot first, then try to stream H.264 video. The video toolbar shows presented and target frame rates, the media connection, and its network round-trip time (RTT). Capture, encoding and browser playout add to the time before an action appears on screen. A direct connection to the device’s registered LAN address is identified as such. A selected relay is shown as a server relay. If video stops, screenshots resume and latency measures the time from requesting a screenshot to receiving its PNG.

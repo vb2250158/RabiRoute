@@ -122,6 +122,11 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const holdCallbacks: Array<() => void> = [];
  let clock = 300;
  let videoClosed = 0;
+ const preferences = new Map<string, string>();
+ const fullscreenDocument = { hidden: false, fullscreenElement: undefined as unknown,
+   async exitFullscreen() { this.fullscreenElement = undefined; } };
+ let completeKeyboardLock!: () => void;
+ let unlocks = 0;
  class VideoFixture {
    lastFrameAt = 0;
    constructor(_player: unknown, private presented: (size: string) => void, readonly disconnect: () => void) {}
@@ -135,7 +140,10 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    close() { videoClosed++; }
  }
  vm.runInNewContext(transformSync(script.content, { loader: "ts", format: "cjs" }).code, {
-   module, exports: module.exports, AbortController, AbortSignal, Date, performance: { now: () => clock }, document: { hidden: false },
+   module, exports: module.exports, AbortController, AbortSignal, Date, performance: { now: () => clock },
+   document: fullscreenDocument,
+   localStorage: { getItem: (key: string) => preferences.get(key), setItem: preferences.set.bind(preferences) },
+   navigator: { keyboard: { lock: () => new Promise<void>(resolve => { completeKeyboardLock = resolve; }), unlock: () => unlocks++ } },
    RTCPeerConnection: class {}, ResizeObserver: class { observe() {} disconnect() {} },
    setTimeout: (fn: () => void, wait: number) => { if (wait === 600) holdCallbacks.push(fn); return waits.push(wait); }, clearTimeout: () => {},
    require(name: string) {
@@ -230,6 +238,63 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(legacy.phase.value, "connected");
  assert.equal(legacy.captureTransportLabel.value, "未知");
  assert.equal(legacyCalls.filter(action => action === "control.end").length, 1);
+
+ const keyboardCommands: any[] = [];
+ let keyboardClosed = 0;
+ const keyboardClient = { async remoteDesktop(_target: unknown, _token: string, command: any) {
+   keyboardCommands.push(command);
+   return { state: command.action === "control.end" ? "ended" : "injected" };
+ } };
+ const openKeyboard = () => module.exports.default.setup({target, client: keyboardClient},
+   {expose() {}, emit(event: string) { if (event === "close") keyboardClosed++; }});
+ const keyboard = openKeyboard();
+ keyboard.phase.value = "connected";
+ keyboard.liveInput.value = true;
+ keyboard.session.value = "keyboard-session";
+ keyboard.visibleFrame.value = {source: {}, width: 10, height: 10};
+ keyboard.focused.value = true;
+ keyboard.viewport.value = {};
+ fullscreenDocument.fullscreenElement = keyboard.viewport.value;
+ keyboard.fullscreenChanged();
+ assert.equal(typeof completeKeyboardLock, "function");
+ const key = (code: string, name: string, flags = {}) => ({
+   code, key: name, getModifierState: () => false, preventDefault() {}, stopPropagation() {}, ...flags,
+ });
+ for (const event of [key("AltLeft", "Alt", {altKey: true}), key("KeyD", "d", {altKey: true}), key("F8", "F8")]) {
+   keyboard.exitKeyDown({ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...event});
+   keyboard.keyDown(event);
+   if (event.code !== "AltLeft") keyboard.keyUp(event);
+ }
+ keyboard.keyUp(key("AltLeft", "Alt"));
+ await new Promise(resolve => setImmediate(resolve));
+ assert.deepEqual(keyboardCommands.flatMap(cmd => cmd.actions ?? []).map(action => [action.type, ...action.keys]), [
+   ["keyDown", "Alt"], ["keyDown", "D"], ["keyUp", "D"], ["keyDown", "F8"], ["keyUp", "F8"], ["keyUp", "Alt"],
+ ]);
+ const defaultExit = key("Enter", "Enter", {ctrlKey: true, altKey: true, shiftKey: false, metaKey: false});
+ keyboard.exitKeyDown({...defaultExit, shiftKey: true});
+ assert.equal(keyboardClosed, 0);
+ keyboard.exitKeyDown(defaultExit);
+ assert.equal(keyboardClosed, 1);
+ assert.equal(keyboardCommands.at(-1).action, "control.end");
+ assert.equal(keyboardCommands.at(-1).controlSessionId, "keyboard-session");
+ assert.equal(fullscreenDocument.fullscreenElement, undefined);
+ assert.equal(unlocks, 1);
+ completeKeyboardLock();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(unlocks, 2);
+
+ const settings = openKeyboard();
+ settings.recordingExit.value = true;
+ const customExit = key("F10", "F10", {ctrlKey: false, altKey: false, shiftKey: true, metaKey: false});
+ settings.exitKeyDown(customExit);
+ settings.recordExitShortcut(customExit);
+ assert.equal(settings.exitShortcutLabel.value, "Shift+F10");
+ const reopened = openKeyboard();
+ assert.equal(reopened.exitShortcutLabel.value, "Shift+F10");
+ reopened.exitKeyDown(defaultExit);
+ assert.equal(keyboardClosed, 1);
+ reopened.exitKeyDown(customExit);
+ assert.equal(keyboardClosed, 2);
 
  // Hold the first receipt while the user finishes a burst of short clicks.
  const delivered: {type: string; x?: number; y?: number}[][] = [];
