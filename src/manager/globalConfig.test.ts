@@ -64,7 +64,6 @@ test("LAN request admission fences global disable-enable and unavailable reloads
 test("RabiLink Relay uses an explicit global enabled switch", () => {
   const store = new RabiGlobalConfigStore(tempRoot());
   assert.equal(store.read().rabiLinkRelay.enabled, false);
-  assert.deepEqual(store.read().webguiLan, { enabled: false, accessToken: "" });
   assert.deepEqual(store.read().performance, {
     enabled: false,
     sampleIntervalMs: 5000,
@@ -89,6 +88,28 @@ test("RabiLink Relay uses an explicit global enabled switch", () => {
 
   const enabled = store.patch({ rabiLinkRelay: { enabled: true } });
   assert.equal(enabled.rabiLinkRelay.enabled, true);
+});
+
+test("LAN access starts enabled with a persistent per-installation token", t => {
+  const root = tempRoot();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const store = new RabiGlobalConfigStore(root);
+  const initial = store.read().webguiLan;
+  assert.equal(initial.enabled, true);
+  assert.equal(Buffer.from(initial.accessToken, "base64url").length, 32);
+  assert.deepEqual(new RabiGlobalConfigStore(root).read().webguiLan, initial);
+
+  store.patch({ webguiLan: { enabled: false } });
+  assert.deepEqual(new RabiGlobalConfigStore(root).read().webguiLan, { ...initial, enabled: false });
+
+  const legacy = JSON.parse(fs.readFileSync(store.configPath, "utf8"));
+  delete legacy.webguiLan;
+  fs.writeFileSync(store.configPath, JSON.stringify(legacy));
+  const migrated = new RabiGlobalConfigStore(root).read().webguiLan;
+  assert.equal(migrated.enabled, true);
+  assert.equal(Buffer.from(migrated.accessToken, "base64url").length, 32);
+  assert.notEqual(migrated.accessToken, initial.accessToken);
+  assert.deepEqual(new RabiGlobalConfigStore(root).read().webguiLan, migrated);
 });
 
 test("model services default on and persist independent scope updates", t => {

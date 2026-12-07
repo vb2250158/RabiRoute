@@ -47,8 +47,12 @@ test("account operations accept the current direct WebGUI authorization and reje
   assert.equal(isWebguiLanAccountRequestAuthorized(req, url, config), true);
 });
 
-test("LAN WebGUI access defaults closed and normalizes persisted input", () => {
-  assert.deepEqual(normalizeWebguiLanAccessConfig(undefined), { enabled: false, accessToken: "" });
+test("LAN WebGUI access defaults to enabled with a generated key and respects an explicit disable", () => {
+  const defaults = normalizeWebguiLanAccessConfig(undefined);
+  assert.equal(defaults.enabled, true);
+  assert.equal(Buffer.from(defaults.accessToken, "base64url").length, 32);
+  assert.notEqual(normalizeWebguiLanAccessConfig({ enabled: true }).accessToken, defaults.accessToken);
+  assert.deepEqual(normalizeWebguiLanAccessConfig({ enabled: false }), { enabled: false, accessToken: "" });
   assert.deepEqual(normalizeWebguiLanAccessConfig({ enabled: true, accessToken: "  secret  " }), {
     enabled: true,
     accessToken: "secret"

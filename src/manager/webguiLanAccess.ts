@@ -10,20 +10,16 @@ export type WebguiLanAccessConfig = {
 };
 
 export function defaultWebguiLanAccessConfig(): WebguiLanAccessConfig {
-  return {
-    enabled: false,
-    accessToken: ""
-  };
+  return normalizeWebguiLanAccessConfig(undefined);
 }
 
 export function normalizeWebguiLanAccessConfig(raw: unknown): WebguiLanAccessConfig {
   const source = raw && typeof raw === "object" && !Array.isArray(raw)
     ? raw as Partial<WebguiLanAccessConfig>
     : {};
-  return {
-    enabled: source.enabled === true,
-    accessToken: typeof source.accessToken === "string" ? source.accessToken.trim() : ""
-  };
+  const enabled = source.enabled === undefined || source.enabled === true;
+  const accessToken = typeof source.accessToken === "string" ? source.accessToken.trim() : "";
+  return { enabled, accessToken: accessToken || (enabled ? generateWebguiAccessToken() : "") };
 }
 
 export function generateWebguiAccessToken(): string {
