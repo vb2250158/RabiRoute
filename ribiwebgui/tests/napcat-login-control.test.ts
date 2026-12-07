@@ -4,9 +4,11 @@ import fs from "node:fs";
 import test from "node:test";
 import ts from "typescript";
 import { translateText, setLocale } from "../src/i18n/index";
+import { NapcatState } from "../../src/shared/napcatStateContract";
 
 const pageSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.endpoint.napcat/web/messageEndpoints/NapcatEndpointCard.vue", import.meta.url), "utf8");
 const quickSetupSource = fs.readFileSync(new URL("../src/components/QuickSetupDialog.vue", import.meta.url), "utf8");
+const historySource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.persona/web/components/NapcatConversationHistory.vue", import.meta.url), "utf8");
 
 const disposePluginTranslations = await registerSourcePluginTranslations();
 test.after(disposePluginTranslations);
@@ -26,6 +28,8 @@ test("NapCat login copy switches languages without changing account identities o
     ["QQ 10000 已离线，请重新登录。", "QQ 10000 is offline. Sign in again."],
     ["扫码登录", "QR sign-in"],
     ["账号密码", "Account and password"],
+    ["QQ 未登录", "QQ is signed out"],
+    ["去登录", "Sign in"],
     ["当前账号：QQ 10000 示例昵称", "Current account: QQ 10000 示例昵称"],
     ["此 Route 绑定 QQ 10000，但 OneBot HTTP 返回 QQ 20000 / 示例昵称；请检查此实例的 HTTP 地址。", "This Route is bound to QQ 10000, but OneBot HTTP returned QQ 20000 / 示例昵称. Check this instance's HTTP URL."],
     ["NapCat 管理服务未响应（http://127.0.0.1:6099/webui）；请启动此实例后刷新登录状态。", "NapCat management did not respond (http://127.0.0.1:6099/webui). Start this instance and refresh sign-in status."]
@@ -36,6 +40,30 @@ test("NapCat login copy switches languages without changing account identities o
     setLocale("zh-CN");
     for (const [source] of cases) assert.equal(translateText(source), source);
   } finally { setLocale("zh-CN"); }
+});
+
+test("QQ history offers sign-in only after the bound instance reports a signed-out state", async () => {
+  const source = historySource.match(/async function isQqSignedOut\([\s\S]*?\n\}/)?.[0];
+  assert.ok(source);
+  const createCheck = new Function("fetch", "NapcatState", `${ts.transpile(source, { target: ts.ScriptTarget.ES2022 })}; return isQqSignedOut;`);
+  const route = { routeId: "fixture-route", instanceId: "fixture-qq" };
+  const signal = new AbortController().signal;
+  for (const [status, state, expected] of [
+    [200, NapcatState.QuickLoginAvailable, true],
+    [200, NapcatState.Offline, true],
+    [200, NapcatState.QrLoginRequired, true],
+    [200, NapcatState.OnebotNotReady, false],
+    [200, NapcatState.Unreachable, false],
+    [503, NapcatState.Offline, false]
+  ] as const) {
+    const check = createCheck((url: string, options: RequestInit) => {
+      assert.equal(url, "/api/message/napcat-health");
+      assert.equal(options.signal, signal);
+      assert.deepEqual(JSON.parse(String(options.body)), { gatewayId: route.routeId, instanceId: route.instanceId, inspectProcesses: false });
+      return Response.json({ state }, { status });
+    }, NapcatState);
+    assert.equal(await check(route, signal), expected, state);
+  }
 });
 
 test("NapCat login stays inside the Route card and exposes the three supported login modes", () => {

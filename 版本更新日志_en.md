@@ -10,6 +10,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - When the local screenshot composer cannot reach Codex Desktop, the tray and Codex plugin (io.rabiroute.agent.codex) 0.1.44 automatically install the repair, restart Desktop, verify the connection, and send the original draft and attachments.
 
+- NapCat (io.rabiroute.endpoint.napcat) 0.1.33 checks the bound account for a saved quick sign-in when QQ disconnects and verifies the message connection against the current Gateway listener.
+- Persona (io.rabiroute.manager.persona) 0.1.108 shows the confirmed “QQ is signed out” state in message history.
+- Message Connections (io.rabiroute.manager.message-adapter-control) 0.1.33 opens the matching route’s sign-in panel from the notice.
+
 - Core Management (io.rabiroute.manager.core) 0.1.99 forwards shortcuts such as Alt+D in full-screen browsers that support Keyboard Lock. Press Ctrl+Alt+Enter to disconnect immediately, or change the shortcut in the remote desktop toolbar.
 
 - Core Management (io.rabiroute.manager.core) 0.1.98 groups AutoDL workflows under one provider. Search by capability and inspect each workflow’s reference inputs and settings. The Size / Quota column shows local model sizes and links to the AutoDL balance page.

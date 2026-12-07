@@ -242,6 +242,7 @@ function napcatManagerCtx(beforeLaunch?: () => void) {
     normalizeNapCatInstances: sharedNormalizeNapCatInstances,
     appendLog,
     checkHttpEndpoint,
+    readBoundWsListener: wsEndpoints.read,
     runBindingOperation: async <T>(request: ManagedNapcatLaunchRequest, operation: () => Promise<T>) => {
       const key = JSON.stringify([request.gatewayId, request.instanceId]);
       const nested = bindingScope.getStore() === key;

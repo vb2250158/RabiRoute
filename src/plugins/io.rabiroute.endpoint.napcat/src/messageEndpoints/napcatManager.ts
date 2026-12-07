@@ -6,6 +6,7 @@ import path from "node:path";
 import { createHash, randomBytes } from "node:crypto";
 import { execFile, execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
+import type { GatewayListenerDescriptor } from "@rabiroute/plugin-sdk";
 import QRCode from "qrcode";
 import { NapcatState, NapcatLifecycleError, type NapcatLoginInfo, type NapcatHealthSnapshot, type NapcatLoginPanelData } from "@rabiroute/host-api/shared/napcatStateContract";
 import { KeyedAsyncLock } from "@rabiroute/host-api/shared/keyedAsyncLock";
@@ -91,6 +92,7 @@ export type NapcatManagerContext = {
   checkHttpEndpoint(url: string, timeoutMs?: number): Promise<boolean>;
   launchNapcatProcess?(plan: NapcatLaunchPlan, visible: boolean, request: NapcatLaunchRequest): ChildProcess | void | Promise<ChildProcess | void>;
   assertWsEndpointCurrent?(): void;
+  readBoundWsListener?(gatewayId: string, instanceId: string): GatewayListenerDescriptor | undefined;
   recoverExternalPorts?(request: NapcatLaunchRequest, instance: NapCatInstanceDefinition, plan: NapcatLaunchPlan,
     launch: (instance: NapCatInstanceDefinition) => Promise<Record<string, unknown>>): Promise<Record<string, unknown> | undefined>;
   runBindingOperation?<T>(request: NapcatLaunchRequest, operation: () => Promise<T>): Promise<T>;
@@ -1329,7 +1331,8 @@ async function readNapcatWebuiLoginInfo(
   if (!session) return null;
   const infoResp = await session.request("/api/QQLogin/GetQQLoginInfo");
   const infoBody = await infoResp.json().catch(() => ({})) as NapcatWebuiResponse<{ uin?: string | number; nick?: string; online?: boolean }>;
-  if (infoResp.ok && infoBody.code === 0 && infoBody.data?.uin) {
+  // GetQQLoginInfo can retain the last account after a disconnect.
+  if (infoResp.ok && infoBody.code === 0 && infoBody.data?.uin && infoBody.data.online !== false) {
     return {
       userId: infoBody.data.uin,
       nickname: infoBody.data.nick,
@@ -1400,6 +1403,9 @@ async function readNapcatWebuiLoginInfo(
       status: NapcatState.ManualLogin,
       message: loginError
     };
+  }
+  if (infoResp.ok && infoBody.code === 0 && infoBody.data?.online === false) {
+    return { online: false, source: "webui", status: NapcatState.Offline };
   }
   return null;
 }
@@ -2510,7 +2516,7 @@ export async function testNapcatHealth(ctx: NapcatManagerContext, request: Napca
   const status = boundRuntime?.status as Record<string, any> | undefined;
   const snapshot = status?.gatewayStatusSnapshot;
   const gatewayProcess = boundRuntime?.process as { pid?: number; killed?: boolean; exitCode?: number | null } | undefined;
-  const startedAt = Date.parse((boundRuntime as (GatewayRuntime & { startedAt?: string | null }) | undefined)?.startedAt || "");
+  const startedAt = Date.parse(boundRuntime?.startedAt || status?.startedAt || "");
   const refreshedAt = Date.parse(snapshot?.refreshedAt || "");
   const updatedAt = status?.updatedAt === undefined ? refreshedAt : Date.parse(status.updatedAt);
   // UI may retain old data after read failure; only fresh evidence from this process proves WS health.
@@ -2522,7 +2528,12 @@ export async function testNapcatHealth(ctx: NapcatManagerContext, request: Napca
     && status?.pid === gatewayProcess?.pid && gatewayProcess?.killed !== true && gatewayProcess?.exitCode == null;
   // Never borrow another instance's connection or a stopped Gateway's connection.
   const wsStatus = request.instanceId ? status?.napcatInstances?.[request.instanceId] : status?.napcat;
-  const wsConnected = Boolean(snapshotReady && currentOwner && wsStatus?.connected === true);
+  const listener = request.gatewayId && request.instanceId && ctx.readBoundWsListener?.(request.gatewayId, request.instanceId);
+  const matchingListener = Boolean(listener && status?.pid === listener.pid
+    && status.gatewayGenerationId === listener.gatewayGenerationId
+    && wsStatus?.gatewayGenerationId === listener.gatewayGenerationId
+    && wsStatus.listenerLeaseId === listener.leaseId);
+  const wsConnected = Boolean(snapshotReady && (ctx.readBoundWsListener ? matchingListener : currentOwner) && wsStatus?.connected === true);
   const transportReady = httpOnline && (request.requireWsConnection !== true || wsConnected);
   let webuiLoginInfo: NapcatLoginInfo | null = null;
   let loginInfoReadState: "skipped" | "unknown" | "read-failed" | "observed" = "skipped";
@@ -2605,7 +2616,9 @@ export async function testNapcatHealth(ctx: NapcatManagerContext, request: Napca
     ? NapcatState.AccountMismatch
     : transportReady
     ? NapcatState.Ready
-    : http.ok && onebotStatus?.online === false
+    : webuiLoginInfo?.status === NapcatState.QuickLoginAvailable && !httpOnline
+      ? NapcatState.QuickLoginAvailable
+    : (http.ok && onebotStatus?.online === false) || webuiLoginInfo?.status === NapcatState.Offline
       ? NapcatState.Offline
     : httpOnline || webuiLoggedIn || (webuiReachable && (!shouldReadWebuiLoginInfo || loginObservationUnknown))
       ? NapcatState.OnebotNotReady
@@ -2613,9 +2626,7 @@ export async function testNapcatHealth(ctx: NapcatManagerContext, request: Napca
       ? NapcatState.QrLoginRequired
       : webuiLoginInfo?.status === NapcatState.LoginConflict
         ? NapcatState.LoginConflict
-        : webuiLoginInfo?.status === NapcatState.QuickLoginAvailable
-          ? NapcatState.QuickLoginAvailable
-          : webuiAccountMismatch
+        : webuiAccountMismatch
             ? NapcatState.AccountMismatch
             : webuiLoginInfo?.status === NapcatState.ManualLogin
               ? NapcatState.ManualLogin

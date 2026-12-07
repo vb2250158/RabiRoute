@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useDisplay } from 'vuetify';
 import type { HistoryQqRoute, QqConversation, QqDirectoryContact, QqGroupMember } from '@shared/qqConversationHistory';
+import { NapcatState, type NapcatHealthSnapshot } from '@shared/napcatStateContract';
 import { usePersonaService } from '../persona/personaServiceClient';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { userFacingError } from '../../../../../ribiwebgui/src/userFacingError';
@@ -13,15 +14,17 @@ import HistoryConversationLayout from './HistoryConversationLayout.vue';
 import { qqConversationTime } from '../../../../../ribiwebgui/src/qqChatLayout';
 import { waitForChatHistoryFrame } from '../../../../../ribiwebgui/src/personaChatHistoryLayout';
 import {qqNavigationRead} from '../../../../../ribiwebgui/src/qqPreviewQueue';
+import { routeScopedAdaptersPath } from '../../../../../ribiwebgui/src/routeScopedNavigation';
 import { mergeQqConversations, qqConversationIdentity, qqConfiguredRoute, qqMessagePreview,qqPartsPreview,qqDisplayParts,type QqHistoryRecord } from '../../../../../ribiwebgui/src/qqMessagePresentation';
 
 const props = defineProps<{roleId:string;version:number;messageVersion?:number;active:boolean;routes:HistoryQqRoute[]}>();
-const {fetch} = usePersonaService(), {t,locale} = useI18n();
+const {fetch,deviceId} = usePersonaService(), {t,locale} = useI18n();
 const display = useDisplay();
 const narrow = computed(()=>display.width.value<=760);
 const conversations = ref<QqConversation[]>([]), selectedKey = ref('');
 const directoryConversations = ref<QqConversation[]>([]);
 const search = ref(''), cursor = ref<string|null>(null), loading = ref(false), error = ref(''), directoryWarning = ref(''), directoryDetail = ref('');
+const signedOutRoutes = ref<HistoryQqRoute[]>([]);
 const contacts = ref(new Map<string,QqDirectoryContact>()), members = ref<QqGroupMember[]>([]), membersLoading = ref(false), memberError = ref('');
 const membersOpen=ref(false);
 const accountIds=ref(new Map<string,string>());
@@ -63,19 +66,46 @@ async function json(url:string,signal:AbortSignal) {
   if(!response.ok||result.code!==0)throw new Error(result.message||result.errorCode||t('消息记录读取失败'));
   return result.data;
 }
+async function isQqSignedOut(route:HistoryQqRoute, signal:AbortSignal):Promise<boolean> {
+  if(!route.instanceId) return false;
+  try {
+    const response=await fetch('/api/message/napcat-health',{
+      method:'POST', signal, headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({gatewayId:route.routeId,instanceId:route.instanceId,inspectProcesses:false})
+    });
+    if(!response.ok) return false;
+    const health: NapcatHealthSnapshot=await response.json();
+    const state=health.loginState ?? health.state;
+    return state===NapcatState.Offline || state===NapcatState.LoginRequired || state===NapcatState.QuickLoginAvailable
+      || state===NapcatState.QrLoginRequired || state===NapcatState.QuickLoginInvalid || state===NapcatState.ManualLogin;
+  } catch { return false; }
+}
 async function loadContacts() {
   if(directoryRequest&&!directoryRequest.signal.aborted)return;
   const controller=new AbortController();directoryRequest=controller;
   const collected=new Map(contacts.value);let failed=false;const warnings=new Set<string>(),failures:string[]=[];
+  const signedOut:HistoryQqRoute[]=[];
   const accounts=new Map(accountIds.value),available=new Set<string>();
   try {
   // Keep account reads bounded while allowing an unavailable account to fail locally.
   for(let start=0;start<props.routes.length;start+=2) {
     const batch=props.routes.slice(start,start+2);
-    const results=await Promise.allSettled(batch.map(route=>json(`/api/agent/qq/contacts?${new URLSearchParams({routeId:route.routeId})}`,controller.signal)));
+    const results=await Promise.allSettled(batch.map(async route=>{
+      try {
+        const directory=await json(`/api/agent/qq/contacts?${new URLSearchParams({routeId:route.routeId})}`,controller.signal);
+        const directoryUnavailable=directory.warnings?.includes('QQ_GROUP_LIST_UNAVAILABLE')
+          && directory.warnings?.includes('QQ_FRIEND_LIST_UNAVAILABLE');
+        if(directory.account?.userId && !directoryUnavailable) return directory;
+        if(!await isQqSignedOut(route,controller.signal)) return directory;
+      } catch(cause) {
+        if(!await isQqSignedOut(route,controller.signal)) throw cause;
+      }
+      return null;
+    }));
     if(controller.signal.aborted)return;
     for(const [index,result] of results.entries()) {
       if(result.status==='rejected'){failed=true;failures.push(userFacingError(result.reason));continue;}
+      if(!result.value){signedOut.push(batch[index]!);continue;}
       try {
       // Refresh successful directories while retaining already-read names for an offline directory.
       const route=batch[index]!,instance=result.value.instanceId;
@@ -106,7 +136,7 @@ async function loadContacts() {
     }
   }
   if(!controller.signal.aborted&&directoryRequest===controller){
-    contacts.value=collected;accountIds.value=accounts;availableAccounts.value=available;
+    contacts.value=collected;accountIds.value=accounts;availableAccounts.value=available;signedOutRoutes.value=signedOut;
     directoryWarning.value=!failed?'':failures.length?t('部分 QQ 连接暂时无法更新，已有会话仍可查看。')
       :[...warnings].every(warning=>warning==='QQ_RECENT_CONTACT_UNAVAILABLE')?t('近期会话摘要暂未更新，群与好友仍可浏览。'):t('部分 QQ 资料暂未更新，已有会话仍可查看。');
     const labels:Record<string,string>={QQ_GROUP_LIST_UNAVAILABLE:t('群资料暂时不可用'),QQ_FRIEND_LIST_UNAVAILABLE:t('好友资料暂时不可用'),QQ_LOGIN_INFO_UNAVAILABLE:t('QQ 账号状态暂时无法更新。'),QQ_RECENT_CONTACT_UNAVAILABLE:t('近期会话摘要暂时不可用')};
@@ -179,7 +209,12 @@ watch([()=>selected.value?qqConversationIdentity(selected.value):'',ownQqId,()=>
   if(!active||identity!==previousIdentity||account!==previousAccount)membersOpen.value=false;
   void loadMembers();
 });
-watch(()=>props.routes,()=>{directoryRequest?.abort();directoryRequest=undefined;if(props.active){void loadContacts();void loadMembers();}});
+watch(()=>props.routes,()=>{directoryRequest?.abort();directoryRequest=undefined;signedOutRoutes.value=[];if(props.active){void loadContacts();void loadMembers();}});
+watch([()=>props.active,()=>signedOutRoutes.value.length>0],([active,signedOut],_,cleanup)=>{
+  if(!active||!signedOut)return;
+  const timer=window.setInterval(()=>void loadContacts(),15000);
+  cleanup(()=>window.clearInterval(timer));
+});
 watch(()=>props.active,active=>{if(active){pendingRefresh=false;void load();void loadContacts();}else{restorePosition?.abort();request?.abort();memberRequest?.abort();directoryRequest?.abort();}},{immediate:true});
 watch(()=>props.version,()=>{if(props.active)void load();});
 watch(()=>props.messageVersion,()=>{if(props.active)void load();});
@@ -191,6 +226,9 @@ onBeforeUnmount(()=>{restorePosition?.abort();request?.abort();memberRequest?.ab
     <template #list-actions><v-btn icon="mdi-refresh" size="small" variant="text" :aria-label="t('刷新会话')" @click="load();loadContacts()" /></template>
     <template #list-notice>
       <QqReadNotice v-if="error" summary="会话暂时无法更新，已有记录仍可查看。" :detail="error" @retry="load()" />
+      <QqReadNotice v-for="route in signedOutRoutes" :key="route.routeId" summary="QQ 未登录"
+        :detail="routes.length>1?route.name:undefined" :retryable="false"
+        :action="deviceId?undefined:{label:'去登录',to:{path:routeScopedAdaptersPath(route.routeId),query:{qqLogin:route.instanceId}}}" />
       <QqReadNotice v-if="directoryWarning" :summary="directoryWarning" :detail="directoryDetail" @retry="loadContacts();loadMembers()" />
     </template>
     <template #list>

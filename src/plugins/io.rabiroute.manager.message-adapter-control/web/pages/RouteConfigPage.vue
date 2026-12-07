@@ -1528,6 +1528,20 @@ watch(() => gateway.value?.id, () => {
   };
 }, { immediate: true });
 
+watch([() => route.params.id, () => route.query.qqLogin, gateway, endpointCards], ([routeKey, instanceId, target, cards]) => {
+  if (props.embedded || !target || typeof instanceId !== "string"
+    || (routeKey !== target.id && routeKey !== target.configName)
+    || !target.napcatInstances?.some(instance => instance.id === instanceId && instance.enabled !== false)
+    || !cards.some(card => card.type === "napcat" && card.available)
+    || target.enabled === false || isAdapterDisabled(target, "napcat")) return;
+  closeEndpoint(false);
+  openEndpointType.value = "napcat";
+  endpointLoginRequested.value = true;
+  const query = { ...route.query };
+  delete query.qqLogin;
+  void router.replace({ query });
+}, { immediate: true, flush: "post" });
+
 </script>
 <template>
   <div v-if="primaryOnly && gateway" class="primary-agent-profile">

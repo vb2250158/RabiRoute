@@ -1150,12 +1150,17 @@ test("guardian repairs logged-in QQ transport through ensure-ready and never log
   fs.writeFileSync(path.join(configDir, "webui.json"), JSON.stringify({ port, token: "mock-only" }));
   const instance = { id: "bot", botUserId: "10000", gatewayPort: 8789, workingDir: root,
     httpUrl: `http://127.0.0.1:${port}`, webuiUrl: `http://127.0.0.1:${port}/webui`, webuiToken: "mock-only" };
+  let leaseId = "current";
   const ctx = { rootDir: root,
     getRuntimes: () => [{ definition: { id: "route", gatewayPort: 8789, napcatInstances: [instance] },
-      process: { pid: 4242, killed: false, exitCode: null }, startedAt: "2026-01-01T00:00:00.000Z",
-      status: { pid: 4242, updatedAt: "2026-01-01T00:01:00.000Z",
+      status: { pid: 4242, startedAt: "2026-01-01T00:00:00.000Z", updatedAt: "2026-01-01T00:01:00.000Z",
+        gatewayGenerationId: "gateway",
         gatewayStatusSnapshot: { state: "ready", fresh: true, refreshedAt: "2026-01-01T00:01:00.000Z" },
-        napcatInstances: { bot: { connected: wsConnected }, other: { connected: true } } } }],
+        napcatInstances: { bot: { connected: wsConnected, gatewayGenerationId: "gateway", listenerLeaseId: leaseId }, other: { connected: true } } } }],
+    readBoundWsListener: (gatewayId: string, instanceId: string) => ({
+      gatewayId, gatewayGenerationId: "gateway", pid: 4242, listenerId: instanceId, leaseId: "current",
+      protocol: "onebot-v11-reverse-websocket", address: { protocol: "http" as const, port: 8789 }, assertCurrent() {}
+    }),
     normalizeNapCatInstances: () => [instance], appendLog: () => {}, checkHttpEndpoint: async () => true,
     launchNapcatProcess: () => { throw new Error("must not launch a logged-in process"); },
     stopOwnedInstanceForRestart: async () => { throw new Error("must not kill a process"); } };
@@ -1182,6 +1187,9 @@ test("guardian repairs logged-in QQ transport through ensure-ready and never log
     assert.equal(disconnected.state, NapcatState.OnebotNotReady);
     wsConnected = true;
     assert.equal((await observeNapcatGuardianInstance(ctx, request)).healthy, true);
+    leaseId = "retired";
+    assert.equal((await observeNapcatGuardianInstance(ctx, request)).healthy, false);
+    leaseId = "current";
     httpReady = false;
     const configFile = path.join(configDir, "webui.json");
     fs.writeFileSync(configFile, JSON.stringify({ port, disableWebUI: true }));
@@ -1203,28 +1211,32 @@ test("guardian repairs logged-in QQ transport through ensure-ready and never log
 
 test("transient login query failure is unknown, never evidence for a human login stop", async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-guardian-login-unknown-"));
-  let mode: "failure" | "empty" | "failed-response" | "quick" | "logged-in" | "qr" | "conflict" | "mismatch" = "failure";
+  let mode: "failure" | "empty" | "failed-response" | "quick" | "offline-quick" | "logged-in" | "qr" | "conflict" | "mismatch" = "failure";
   const actions: string[] = [];
   const server = http.createServer(async (request, response) => {
     for await (const _chunk of request) { /* drain mock request */ }
     const url = String(request.url);
     response.setHeader("content-type", "application/json");
     let body: unknown = { code: 0, data: {} };
-    if (url === "/get_status" || url === "/get_login_info") {
+    if (mode === "offline-quick" && url === "/get_status") {
+      body = { status: "ok", retcode: 0, data: { online: false, good: false } };
+    } else if (mode === "offline-quick" && url === "/get_login_info") {
+      body = { status: "ok", retcode: 0, data: { user_id: 10000 } };
+    } else if (url === "/get_status" || url === "/get_login_info") {
       response.statusCode = 503;
       body = { status: "failed", retcode: 1400 };
     } else if (url === "/api/auth/login") {
       body = { code: 0, data: { Credential: "mock-only" } };
     } else if (url === "/api/QQLogin/GetQQLoginInfo") {
       if (mode === "failure") { request.socket.destroy(); return; }
-      if (mode === "logged-in" || mode === "mismatch") {
-        body = { code: 0, data: { uin: mode === "mismatch" ? "20000" : "10000", online: true } };
+      if (mode === "logged-in" || mode === "mismatch" || mode === "offline-quick") {
+        body = { code: 0, data: { uin: mode === "mismatch" ? "20000" : "10000", online: mode !== "offline-quick" } };
       }
     } else if (url === "/api/QQLogin/CheckLoginStatus") {
       body = mode === "failed-response" ? { code: 1, data: { isLogin: false, loginError: "请扫码登录" } }
         : { code: 0, data: { isLogin: false, loginError: mode === "qr" ? "请扫码登录" : mode === "conflict" ? "当前账号(10000)已登录" : "" } };
     } else if (url === "/api/QQLogin/GetQuickLoginListNew") {
-      body = mode === "empty" || mode === "failed-response" ? { code: 1 } : { code: 0, data: mode === "quick" || mode === "qr" ? [{ uin: "10000", isQuickLogin: true }] : [] };
+      body = mode === "empty" || mode === "failed-response" ? { code: 1 } : { code: 0, data: mode === "quick" || mode === "offline-quick" || mode === "qr" ? [{ uin: "10000", isQuickLogin: true }] : [] };
     } else { actions.push(url); body = { code: 1 }; }
     response.end(JSON.stringify(body));
   });
@@ -1254,6 +1266,10 @@ test("transient login query failure is unknown, never evidence for a human login
     }
     mode = "quick";
     assert.equal((await observeNapcatGuardianInstance(ctx, request)).state, NapcatState.QuickLoginAvailable);
+    mode = "offline-quick";
+    assert.equal((await observeNapcatGuardianInstance(ctx, request)).state, NapcatState.QuickLoginAvailable);
+    await relaunchNapcatGuardianInstance(ctx, request);
+    assert.deepEqual(actions.splice(0), ["/api/QQLogin/SetQuickLogin"]);
     mode = "logged-in";
     const loggedIn = await observeNapcatGuardianInstance(ctx, request);
     assert.equal(loggedIn.state, NapcatState.OnebotNotReady);

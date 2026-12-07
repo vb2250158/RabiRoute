@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
-defineProps<{summary:string;detail?:string}>();
+import type { RouteLocationRaw } from 'vue-router';
+withDefaults(defineProps<{summary:string;detail?:string;action?:{label:string;to:RouteLocationRaw};retryable?:boolean}>(), {retryable:true});
 defineEmits<{retry:[]}>();
 const {t}=useI18n();
 </script>
 <template>
   <div class="qq-read-notice" role="status">
-    <div class="qq-read-notice-line"><v-icon icon="mdi-information-outline" size="16" /><span>{{ t(summary) }}</span><v-btn icon="mdi-refresh" size="x-small" variant="text" :aria-label="t('重试')" @click="$emit('retry')" /></div>
+    <div class="qq-read-notice-line"><v-icon icon="mdi-information-outline" size="16" /><span>{{ t(summary) }}</span><v-btn v-if="action" :to="action.to" size="x-small" variant="text">{{ t(action.label) }}</v-btn><v-btn v-else-if="retryable" icon="mdi-refresh" size="x-small" variant="text" :aria-label="t('重试')" @click="$emit('retry')" /></div>
     <details v-if="detail" class="qq-read-notice-detail"><summary>{{ t('详细信息') }}</summary><div data-no-i18n>{{ detail.trim() }}</div></details>
   </div>
 </template>
