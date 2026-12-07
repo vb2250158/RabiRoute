@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Management (io.rabiroute.manager.core) 0.1.100 reduces node setup to copy and paste. The setup program detects the OS, verifies the release, reuses the existing node, and confirms it is online. The address override is under Connection settings.
+
 - Codex plugin (io.rabiroute.agent.codex) 0.1.45 fixes a 403 that blocked automatic repair during local screenshot delivery by validating the Manager lifecycle IDs.
 
 - When the local screenshot composer cannot reach Codex Desktop, the tray and Codex plugin (io.rabiroute.agent.codex) 0.1.44 automatically install the repair, restart Desktop, verify the connection, and send the original draft and attachments.

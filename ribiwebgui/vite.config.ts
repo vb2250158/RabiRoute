@@ -1,6 +1,8 @@
 import { fileURLToPath, URL } from "node:url";
 import vue from "@vitejs/plugin-vue";
 import path from "node:path";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import { webRuntimeVitePlugin } from "../scripts/lib/plugin-web-runtime.mjs";
 import { discoverManagerBaseUrl } from "../scripts/lib/discover-manager-url.mjs";
@@ -27,7 +29,18 @@ export default defineConfig(({ command }) => {
 
   return {
     root,
-    plugins: [vue(), webRuntimeVitePlugin(path.resolve(root, ".."))],
+    plugins: [vue(), webRuntimeVitePlugin(path.resolve(root, "..")), {
+      name: "rabi-node-enrollment-installer",
+      generateBundle() {
+        const filename = path.join(root, "src/nodeEnrollmentInstaller.mjs");
+        this.addWatchFile(filename);
+        const source = readFileSync(filename);
+        const sha256 = createHash("sha256").update(source).digest("hex");
+        const asset = `node-enrollment-${sha256}.mjs`;
+        this.emitFile({ type: "asset", fileName: `assets/${asset}`, source });
+        this.emitFile({ type: "asset", fileName: "assets/node-enrollment.json", source: JSON.stringify({ asset, sha256 }) });
+      }
+    }],
     resolve: {
       alias: {
         "@": fileURLToPath(new URL("./src", import.meta.url)),

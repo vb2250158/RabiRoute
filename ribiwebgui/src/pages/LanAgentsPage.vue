@@ -8,7 +8,7 @@ import { routeScopedAdaptersPath } from "../routeScopedNavigation";
 import { copyTextToClipboard } from "../clipboard";
 import { managerAccessToken } from "../managerApi";
 import { peerManagerPath } from "../peerManagerTarget";
-import { buildLanAgentBootstrapPrompt, lanAgentBootstrapPlatforms, type LanAgentBootstrapPlatform } from "../lanAgentBootstrap";
+import { buildLanAgentBootstrapPrompt, enrollmentOrigin } from "../lanAgentBootstrap";
 import { useGatewayStore } from "../stores/gatewayStore";
 import { useI18n } from "../i18n/index";
 import { lanAgentTaskMessage, lanAgentTaskStatus, recentTaskCopy } from "../i18n/lanAgentTasks";
@@ -72,11 +72,14 @@ const copied = ref(false);
 const enrollmentOpen = ref(false);
 const issuingTicket = ref(false);
 const ticketExpiresAt = ref("");
-const targetPlatform = ref<LanAgentBootstrapPlatform>();
 const managerUrl = ref(window.location.origin);
+const addressOverride = ref("");
+const localLanUrl = ref("");
 const managerGuid = ref("");
 const connectionToken = ref("");
 const connectionAvailable = ref(false);
+const enrollmentError = ref("");
+const enrollmentReady = computed(() => connectionAvailable.value && connectionToken.value && releasePublicKeySha256.value && managerGuid.value);
 const namingInstance = ref<AgentInstance>();
 const nodeName = ref("");
 const savingName = ref(false);
@@ -114,25 +117,41 @@ async function saveName(): Promise<void> {
 
 
 async function copyInstallPrompt(): Promise<void> {
-  if (issuingTicket.value) return;
-  if (!targetPlatform.value) { error.value = "请先选择目标电脑系统。"; return; }
-  const platform = targetPlatform.value;
-  const target = { deviceId: ownerDeviceId.value, managerUrl: managerUrl.value, managerGuid: managerGuid.value, publicKeySha256: releasePublicKeySha256.value };
-  error.value = "";
+  if (issuingTicket.value || !enrollmentReady.value) return;
+  const target = { deviceId: ownerDeviceId.value, managerGuid: managerGuid.value, publicKeySha256: releasePublicKeySha256.value };
+  enrollmentError.value = "";
   copied.value = false;
   issuingTicket.value = true;
   try {
+    const origin = enrollmentOrigin(addressOverride.value.trim() || managerUrl.value);
+    const revision = document.documentElement.dataset.rabiWebRelease;
+    const assetDirectory = /^[a-f0-9]{64}$/.test(revision || "") ? `/_rabiroute/web/${revision}/web/assets/` : "/assets/";
+    const descriptorUrl = new URL(assetDirectory + "node-enrollment.json", window.location.href);
+    const descriptor = await fetch(descriptorUrl, { cache: "no-store", redirect: "error" });
+    if (!descriptor.ok) throw new Error("接入程序暂不可用，请刷新页面后重试。");
+    const { asset, sha256: installerSha256 } = await descriptor.json();
+    if (!/^[a-f0-9]{64}$/.test(installerSha256) || asset !== `node-enrollment-${installerSha256}.mjs`) {
+      throw new Error("接入程序暂不可用，请刷新页面后重试。");
+    }
+    const installerUrl = new URL(asset, descriptorUrl);
+    try { enrollmentOrigin(installerUrl.href); }
+    catch {
+      const publicOrigin = enrollmentOrigin(target.deviceId ? localLanUrl.value : origin);
+      installerUrl.host = new URL(publicOrigin).host;
+      installerUrl.protocol = new URL(publicOrigin).protocol;
+    }
     const body = await readJson(await fetch(peerManagerPath(target.deviceId, "/api/lan-agent/enrollments"), {
       method: "POST", headers: { "x-rabiroute-webgui-token": connectionToken.value }
     }));
     const data = body.data as { ticket?: string; expiresAt?: number };
-    if (target.deviceId !== ownerDeviceId.value) return;
+    if (target.deviceId !== ownerDeviceId.value || target.managerGuid !== managerGuid.value) return;
     if (!data?.ticket || !Number.isFinite(data.expiresAt) || data.expiresAt! <= Date.now()) throw new Error("未取得有效的一次性接入票据，请刷新后重试。");
     ticketExpiresAt.value = new Date(data.expiresAt!).toISOString();
-    await copyTextToClipboard(buildLanAgentBootstrapPrompt({ managerUrl: target.managerUrl, managerGuid: target.managerGuid, token: data.ticket, expiresAt: ticketExpiresAt.value, publicKeySha256: target.publicKeySha256, platform }));
+    await copyTextToClipboard(buildLanAgentBootstrapPrompt({ managerUrl: origin, managerGuid: target.managerGuid, token: data.ticket,
+      publicKeySha256: target.publicKeySha256, installerUrl: installerUrl.href, installerSha256 }));
     copied.value = true;
   } catch (reason) {
-    error.value = userFacingError(reason);
+    enrollmentError.value = userFacingError(reason);
   } finally {
     issuingTicket.value = false;
   }
@@ -169,6 +188,7 @@ async function refresh(): Promise<void> {
     const access = await readJson(await fetch("/api/webgui-access", { cache: "no-store", signal: controller.signal }));
     if (controller.signal.aborted) return;
     const data = access.data as { enabled?: boolean; token?: string; listeningOnLan?: boolean; urls?: { url: string }[] };
+    localLanUrl.value = data.urls?.[0]?.url || "";
     connectionToken.value = data.token || managerAccessToken();
     connectionAvailable.value = !deviceId && data.enabled === true && data.listeningOnLan === true;
     const init = { cache: "no-store" as const, signal: controller.signal, headers: { "x-rabiroute-webgui-token": connectionToken.value } };
@@ -225,7 +245,7 @@ async function requestUpdate(node: NodeStatus): Promise<void> {
 
 watch(ownerDeviceId, () => {
   managerUrl.value = ""; managerGuid.value = ""; releaseVersion.value = ""; releasePublicKeySha256.value = ""; connectionAvailable.value = false;
-  copied.value = false; ticketExpiresAt.value = ""; enrollmentOpen.value = false;
+  addressOverride.value = ""; copied.value = false; ticketExpiresAt.value = ""; enrollmentError.value = ""; enrollmentOpen.value = false;
   instances.value = []; nodes.value = []; tasks.value = [];
   namingInstance.value = undefined; addingInstanceId.value = "";
   void refresh();
@@ -261,22 +281,20 @@ onBeforeUnmount(() => { refreshController?.abort(); });
         <v-card-actions><v-spacer /><v-btn :disabled="savingName" @click="namingInstance = undefined">取消</v-btn><v-btn color="primary" :loading="savingName" @click="saveName">保存名称</v-btn></v-card-actions>
       </v-card>
     </v-dialog>
-    <v-dialog v-model="enrollmentOpen" max-width="760">
+    <v-dialog v-model="enrollmentOpen" max-width="480">
     <v-card>
       <v-card-title>接入节点</v-card-title>
       <v-card-text>
-        <ol class="pl-5 mb-3">
-          <li>选择目标电脑系统，复制对应的接入提示词。</li>
-          <li>粘贴给目标电脑上的智能体，先检查已有安装，再接入、恢复或升级。</li>
-          <li>电脑上线后可直接使用电脑接口；每次调用明确指定 Agent 类型和完整会话 ID。</li>
-        </ol>
-        <v-text-field v-model="managerUrl" label="目标电脑可访问的 RabiRoute 地址" hint="使用本机 RabiRoute 的局域网地址" density="compact" persistent-hint class="mb-2" />
-        <v-select v-model="targetPlatform" :items="lanAgentBootstrapPlatforms" label="目标电脑系统" placeholder="请选择 Windows、Mac 或 Linux" item-title="title" item-value="value" :disabled="issuingTicket" density="compact" @update:model-value="copied = false" />
-        <p class="text-caption mb-3">已有安装保留节点、凭据、任务和工作目录；验证新版运行后清理旧程序与重复启动项。首次接入只安装电脑客户端，无需登记或绑定智能体。</p>
-        <v-btn prepend-icon="mdi-content-copy" color="primary" :loading="issuingTicket" :disabled="loading || issuingTicket || !targetPlatform || !connectionAvailable || !connectionToken || !releasePublicKeySha256" @click="copyInstallPrompt">复制接入提示词</v-btn>
-        <p v-if="!connectionAvailable" class="text-caption mt-2">接入其他电脑前，请在设置中开启局域网访问，然后重启 RabiRoute。</p>
-        <p class="text-caption mt-2">提示词含一次性票据，30 分钟内有效，成功兑换后立即失效。只粘贴到目标电脑的私密智能体任务中，无需手填管理密钥。</p>
-        <v-alert v-if="copied" type="success" variant="tonal" density="compact" class="mt-2">已复制完整提示词（含 30 分钟一次性票据），有效期至 {{ formatTime(ticketExpiresAt) }}。请粘贴给目标电脑上的智能体，成功兑换后票据立即失效。</v-alert>
+        <p class="mb-3">复制后，粘贴到目标电脑上的私密 Agent 聊天。接入程序会检查已有安装并确认上线。</p>
+        <v-btn prepend-icon="mdi-content-copy" color="primary" :loading="issuingTicket" :disabled="loading || issuingTicket || !enrollmentReady" @click="copyInstallPrompt">复制接入指令</v-btn>
+        <v-alert v-if="copied" type="success" variant="tonal" density="compact" class="mt-3">已复制 · 有效至 {{ formatTime(ticketExpiresAt) }}</v-alert>
+        <v-alert v-if="enrollmentError" type="error" variant="tonal" density="compact" class="mt-3">{{ enrollmentError }}</v-alert>
+        <p v-if="!loading && !connectionAvailable" class="text-caption mt-3">请在主机设置中开启局域网访问，然后重启 RabiRoute。</p>
+        <p v-else-if="!loading && !enrollmentReady" class="text-caption mt-3">接入信息暂不可用，请刷新节点管理。</p>
+        <details class="mt-4">
+          <summary class="text-caption">连接设置</summary>
+          <v-text-field v-model="addressOverride" :placeholder="managerUrl" label="目标电脑可访问的 RabiRoute 地址" density="compact" hide-details class="mt-2" :disabled="issuingTicket" @update:model-value="copied = false; enrollmentError = ''" />
+        </details>
       </v-card-text>
       <v-card-actions><v-spacer /><v-btn @click="enrollmentOpen = false">关闭</v-btn></v-card-actions>
     </v-card>

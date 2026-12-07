@@ -2,6 +2,13 @@ import { japaneseCatalog as baseJapaneseCatalog } from "./japaneseCatalog";
 import { pluginTranslation } from "./translationRegistry";
 export const japaneseCatalog: Record<string, string> = {
   ...baseJapaneseCatalog,
+  "接入节点": "ノードを接続",
+  "复制接入指令": "セットアップコマンドをコピー",
+  "复制后，粘贴到目标电脑上的私密 Agent 聊天。接入程序会检查已有安装并确认上线。": "接続先の PC で非公開の Agent チャットに貼り付けてください。セットアップが既存のインストールと接続状態を確認します。",
+  "请在主机设置中开启局域网访问，然后重启 RabiRoute。": "ホスト設定で LAN アクセスを有効にしてから、RabiRoute を再起動してください。",
+  "接入信息暂不可用，请刷新节点管理。": "セットアップ情報を取得できません。ノード管理を更新してください。",
+  "请填写目标电脑可访问的 RabiRoute 地址。": "接続先の PC からアクセスできる RabiRoute のアドレスを入力してください。",
+  "接入信息不完整，请刷新后重试。": "セットアップ情報が不足しています。更新してから再試行してください。",
   "插件包已下载并导入，可在下方安装。": "プラグインパッケージをダウンロードしてインポートしました。下からインストールできます。",
   "从 URL 安装": "URL からインストール",
   "从 URL 安装插件": "URL からプラグインをインストール",
