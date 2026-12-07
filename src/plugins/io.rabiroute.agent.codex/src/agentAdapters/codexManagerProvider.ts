@@ -86,8 +86,7 @@ export function createManager(options: AgentManagerImplementationOptions, descri
     }, invoke), ...createCodexNativeOperations({ readActivity: runtime.readCodexSessionActivity }), createCodexDesktopActivityOperation(runtime.readActiveCodexDesktopSessions),
     createCodexQuotaOperation(requestSignal => runtime.readCodexQuota(options.host.rootDir, requestSignal), signal),
     ...createCodexDesktopRepairOperations({ pluginDirectory: path.dirname(path.dirname(options.scannerEntry)),
-      desktopReady: () => runtime.isCodexDesktopReady(), readOnly: () => options.host.readOnly(),
-      managerInstanceId: () => options.host.managerInstanceId(), signal })],
+      desktopReady: () => runtime.isCodexDesktopReady(), readOnly: () => options.host.readOnly(), signal })],
     start() {
       if (!options.host.readOnly()) runtime.primeCodexDesktopRepair();
       unsubscribe ??= subscribeCodexDesktopDelivery(event => {

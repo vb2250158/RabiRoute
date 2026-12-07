@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Codex plugin (io.rabiroute.agent.codex) 0.1.45 fixes a 403 that blocked automatic repair during local screenshot delivery by validating the Manager lifecycle IDs.
+
 - When the local screenshot composer cannot reach Codex Desktop, the tray and Codex plugin (io.rabiroute.agent.codex) 0.1.44 automatically install the repair, restart Desktop, verify the connection, and send the original draft and attachments.
 
 - NapCat (io.rabiroute.endpoint.napcat) 0.1.33 checks the bound account for a saved quick sign-in when QQ disconnects and verifies the message connection against the current Gateway listener.

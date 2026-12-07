@@ -12,7 +12,7 @@ const empty = { type: "object", additionalProperties: false } as const;
 const response = { mediaType: "application/json", schema: { type: "object", additionalProperties: true } } as const;
 const route = "/api/agent-adapters/codex-desktop-repair";
 
-export function localDesktopRepairRequest(request: ApiOperationInput["request"], mutation: boolean, trayManagerId?: string): boolean {
+export function localDesktopRepairRequest(request: ApiOperationInput["request"], mode: "read" | "browser" | "tray"): boolean {
   const { headers, socket } = request;
   const normalize = (address?: string) => address?.toLowerCase().replace(/^\[|\]$/g, "").replace(/^::ffff:/, "");
   const loopback = (address?: string) => address === "127.0.0.1" || address === "::1";
@@ -30,12 +30,10 @@ export function localDesktopRepairRequest(request: ApiOperationInput["request"],
   const directLoopback = loopback(remote) && loopback(local) && (host === "localhost" || loopback(host));
   const directLocalIp = !loopback(remote) && remote === local && host === local;
   if (!directLoopback && !directLocalIp) return false;
-  if (trayManagerId !== undefined) {
-    return directLoopback && Boolean(trayManagerId) && headers.origin === undefined
-      && headers["sec-fetch-site"] === undefined
-      && headers["x-rabiroute-expected-manager-instance-id"] === trayManagerId;
+  if (mode === "tray") {
+    return directLoopback && headers.origin === undefined && headers["sec-fetch-site"] === undefined;
   }
-  if (!mutation) return true;
+  if (mode === "read") return true;
 
   // Browsers omit Fetch Metadata on plain HTTP LAN origins. Still require
   // the exact same Origin and the bound local socket for the write.
@@ -43,11 +41,27 @@ export function localDesktopRepairRequest(request: ApiOperationInput["request"],
   return headers.origin === url.origin && (site === "same-origin" || (directLocalIp && site === undefined));
 }
 
+async function currentTrayManager(input: ApiOperationInput): Promise<boolean> {
+  const { headers, socket } = input.request;
+  const expectedGeneration = headers["x-rabiroute-expected-application-generation-id"];
+  const expectedManager = headers["x-rabiroute-expected-manager-instance-id"];
+  if (typeof expectedGeneration !== "string" || !expectedGeneration
+    || typeof expectedManager !== "string" || !expectedManager) return false;
+  // Read the lifecycle identity from the listener that received this request.
+  // The Agent host's managerInstanceId identifies the device's delivery authority.
+  const address = socket.localAddress === "::1" ? "[::1]" : "127.0.0.1";
+  const budget = AbortSignal.timeout(5_000);
+  const signal = input.signal ? AbortSignal.any([budget, input.signal]) : budget;
+  const response = await fetch(`http://${address}:${socket.localPort}/meta`, { signal, redirect: "error" });
+  if (!response.ok) throw new Error("The local Manager lifecycle identity is unavailable.");
+  const identity = await response.json() as { applicationGenerationId?: string; managerInstanceId?: string };
+  return identity.applicationGenerationId === expectedGeneration && identity.managerInstanceId === expectedManager;
+}
+
 export function createCodexDesktopRepairOperations(options: {
   pluginDirectory: string;
   desktopReady: () => Promise<boolean>;
   readOnly: () => boolean;
-  managerInstanceId: () => string;
   signal: AbortSignal;
 }): ApiOperationDefinition[] {
   if (process.platform !== "win32") return [];
@@ -110,7 +124,7 @@ export function createCodexDesktopRepairOperations(options: {
       validators: []
     },
     async handler(input) {
-      if (!localDesktopRepairRequest(input.request, method === "POST")) return { status: 403, body: { code: -1, message: "Open the local RabiRoute WebGUI to manage Codex Desktop repair." } };
+      if (!localDesktopRepairRequest(input.request, method === "POST" ? "browser" : "read")) return { status: 403, body: { code: -1, message: "Open the local RabiRoute WebGUI to manage Codex Desktop repair." } };
       try {
         input.signal?.throwIfAborted();
         if (method === "GET") {
@@ -138,10 +152,14 @@ export function createCodexDesktopRepairOperations(options: {
       validators: []
     },
     async handler(input) {
-      if (!localDesktopRepairRequest(input.request, true, options.managerInstanceId())) {
+      if (!localDesktopRepairRequest(input.request, "tray")) {
         return { status: 403, body: { code: -1, message: "Codex Desktop automatic repair requires the current local tray connection." } };
       }
       try {
+        input.signal?.throwIfAborted();
+        if (!await currentTrayManager(input)) {
+          return { status: 409, body: { code: -1, message: "The tray no longer matches the active RabiRoute Manager generation." } };
+        }
         input.signal?.throwIfAborted();
         const result = await approval.repairForDelivery();
         return { status: 200, body: { code: 0, data: result ?? null } };
