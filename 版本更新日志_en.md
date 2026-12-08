@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- The plugin list keeps its last loaded entries visible during a background refresh and explains refresh failures.
+
 - Message Connector 0.1.34 shows recent connection status when refreshing or reopening in the same tab, then updates it after the live check.
 
 - Workbench 0.2.155 lets a generation node generate images from a list, track results, retry individual items, and release downstream nodes after a specified prefix succeeds. A validator can send its actual error back to the draft node for a bounded number of repair rounds.

@@ -8,11 +8,14 @@ import { browserUuid } from "../browserUuid";
 import { readMarketIndex, marketRows, type MarketPackage } from "../pluginMarket";
 import { pluginCatalogStore } from "../pluginCatalogStore";
 import { refreshWebPluginCatalog } from "../pluginModuleBootstrap";
+import { previewAccessDenied, readPreview, writePreview } from "../readPreviewCache";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
-const plugins = ref<readonly ManagedPlugin[]>([]);
+const pluginPreviewKey = ["installed-plugins"];
+const pluginPreview = readPreview<readonly ManagedPlugin[]>(pluginPreviewKey);
+const plugins = ref<readonly ManagedPlugin[]>(pluginPreview ?? []);
 const packages = ref<readonly AvailablePluginPackage[]>([]);
 const removedInstances = ref<readonly RemovedPluginInstance[]>([]);
 const versionChoice = ref("");
@@ -44,6 +47,7 @@ const query = ref("");
 const status = ref("all");
 const loading = ref(false);
 const loaded = ref(false);
+const hasPluginList = ref(pluginPreview !== undefined);
 const error = ref("");
 const revision = ref("");
 const saving = ref(new Set<string>());
@@ -97,11 +101,21 @@ async function refresh(): Promise<void> {
     if (!live || sequence !== readSequence) return;
     acceptCatalog(catalog);
   } catch (cause) {
-    if (live && sequence === readSequence && !controller.signal.aborted) error.value = userFacingError(cause);
+    if (live && sequence === readSequence && !controller.signal.aborted) {
+      if (previewAccessDenied((cause as { status?: number })?.status)) {
+        plugins.value = [];
+        packages.value = [];
+        removedInstances.value = [];
+        loaded.value = false;
+        hasPluginList.value = false;
+        writePreview(pluginPreviewKey, undefined);
+      }
+      error.value = userFacingError(cause);
+    }
   } finally { loading.value = false; if (refreshQueued && live) { refreshQueued = false; void refresh(); } }
 }
 async function togglePlugin(plugin: ManagedPlugin, change: boolean | { version: string }): Promise<void> {
-  if (saving.value.has(plugin.instanceId) || !plugin.installed) return;
+  if (!loaded.value || saving.value.has(plugin.instanceId) || !plugin.installed) return;
   saving.value = new Set([...saving.value, plugin.instanceId]);
   delete rowErrors.value[plugin.instanceId];
   // A profile has one revision. Queue this page's writes so independent rows can
@@ -138,6 +152,9 @@ async function togglePlugin(plugin: ManagedPlugin, change: boolean | { version: 
 function packageKey(plugin: Pick<AvailablePluginPackage, "pluginId" | "version">): string { return `${plugin.pluginId}@${plugin.version}`; }
 function acceptCatalog(catalog: Awaited<ReturnType<typeof readPluginManagementCatalog>>): void {
   ++readSequence; plugins.value = catalog.plugins; removedInstances.value = catalog.removedInstances; revision.value = catalog.revision; loaded.value = true;
+  hasPluginList.value = true;
+  writePreview(pluginPreviewKey, catalog.plugins.map(({ instanceId, pluginId, enabled, installed, status, manifest, runningVersion, missingCapabilities }) =>
+    ({ instanceId, pluginId, enabled, installed, status, manifest, runningVersion, missingCapabilities })));
 }
 async function selectVersion(plugin: ManagedPlugin): Promise<void> {
   const version = versionChoice.value;
@@ -198,6 +215,7 @@ async function installPackage(plugin: AvailablePluginPackage, originalInstanceId
   await saveQueue;
 }
 async function uninstallPlugin(plugin: ManagedPlugin): Promise<void> {
+  if (!loaded.value) return;
   if (saving.value.has(plugin.instanceId) || !plugin.installed) return;
   saving.value = new Set([...saving.value, plugin.instanceId]); delete rowErrors.value[plugin.instanceId]; packageNotice.value = "";
   saveQueue = saveQueue.then(async () => {
@@ -250,7 +268,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
     </header>
 
     <v-alert v-if="error" type="error" variant="tonal" class="mb-5" role="alert">{{ error }}</v-alert>
-    <v-progress-linear v-if="loading && !loaded" indeterminate color="primary" :aria-label="t('正在读取插件')" />
+    <v-progress-linear v-if="loading && !hasPluginList" indeterminate color="primary" :aria-label="t('正在读取插件')" />
 
     <template v-if="selected">
       <section class="plugin-detail-header">
@@ -260,14 +278,14 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
           <code class="plugin-identifier">{{ selected.pluginId }}</code>
           <p v-if="selected.manifest.description" class="page-subtitle">{{ t(selected.manifest.description) }}</p>
         </div>
-        <div class="plugin-row-state"><v-chip :color="statusColor(selected)" size="small" variant="tonal">{{ statusLabel(selected) }}</v-chip><v-switch :model-value="selected.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(selected)}`" color="primary" hide-details density="compact" :loading="saving.has(selected.instanceId)" :disabled="saving.has(selected.instanceId)" @update:model-value="togglePlugin(selected, $event === true)" /></div>
+        <div class="plugin-row-state"><v-chip :color="statusColor(selected)" size="small" variant="tonal">{{ statusLabel(selected) }}</v-chip><v-switch :model-value="selected.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(selected)}`" color="primary" hide-details density="compact" :loading="saving.has(selected.instanceId)" :disabled="!loaded || saving.has(selected.instanceId)" @update:model-value="togglePlugin(selected, $event === true)" /></div>
       </section>
       <v-alert v-if="rowErrors[selected.instanceId]" type="error" variant="tonal" class="mb-5">{{ rowErrors[selected.instanceId] }}</v-alert>
       <v-alert v-if="selected.error" :type="selected.status === 'active' ? 'warning' : 'error'" variant="tonal" class="mb-5"><pre class="plugin-error">{{ errorText(selected.error) }}</pre></v-alert>
       <v-alert v-if="selected.missingCapabilities.length" type="warning" variant="tonal" class="mb-5">
         {{ t("缺少依赖") }}: {{ selected.missingCapabilities.join(", ") }}
       </v-alert>
-      <section class="plugin-detail-section">
+      <section v-if="loaded" class="plugin-detail-section">
         <form v-if="selected.installed && otherVersions.length" class="plugin-import" @submit.prevent="selectVersion(selected)">
           <v-autocomplete v-model="versionChoice" :items="otherVersions" :label="t('已导入版本')" variant="outlined" density="compact" hide-details />
           <v-btn type="submit" variant="tonal" :loading="saving.has(selected.instanceId)" :disabled="!versionChoice || saving.has(selected.instanceId)">{{ t("切换版本") }}</v-btn>
@@ -296,7 +314,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
       </section>
     </template>
 
-    <template v-else-if="loaded && tab === 'installed'">
+    <template v-else-if="hasPluginList && tab === 'installed'">
       <div class="plugin-list-heading"><strong>{{ t("已安装") }} <b>{{ plugins.length }}</b></strong><span class="running-count">{{ t("运行中") }} {{ activeCount }}</span></div>
       <ul class="plugin-list">
         <li v-for="plugin in visiblePlugins" :key="plugin.instanceId" class="plugin-list-row">
@@ -305,7 +323,7 @@ onBeforeUnmount(() => { live = false; controller?.abort(); });
               <span class="plugin-icon"><v-icon :icon="plugin.manifest.icon || 'mdi-puzzle-outline'" size="22" /></span>
               <strong class="plugin-name">{{ t(pluginDisplayName(plugin)) }}</strong>
             </button>
-            <v-switch :model-value="plugin.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(plugin)}`" color="success" hide-details density="compact" :loading="saving.has(plugin.instanceId)" :disabled="saving.has(plugin.instanceId) || !plugin.installed" @update:model-value="togglePlugin(plugin, $event === true)" />
+            <v-switch :model-value="plugin.enabled" :aria-label="`${t('启用插件')} ${pluginDisplayName(plugin)}`" color="success" hide-details density="compact" :loading="saving.has(plugin.instanceId)" :disabled="!loaded || saving.has(plugin.instanceId) || !plugin.installed" @update:model-value="togglePlugin(plugin, $event === true)" />
           </div>
           <p class="card-description" :title="t(plugin.manifest.description || '')">{{ t(plugin.manifest.description || "") }}</p>
           <div class="card-footer">

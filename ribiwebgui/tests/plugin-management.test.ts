@@ -88,11 +88,11 @@ test("toggle uses the original instance ID and profile revision without replacin
   } finally { globalThis.fetch = original; }
 });
 
-function pageFixture() {
+function pageFixture(previews = new Map<string, unknown>()) {
   const source = fs.readFileSync(new URL("../src/pages/PluginsPage.vue", import.meta.url), "utf8");
   const script = source.match(/<script setup lang="ts">([\s\S]*?)<\/script>/)![1].replace(/^import .*;\r?\n/gm, "");
   const code = ts.transpileModule(script + "\nreturn { refresh, togglePlugin, selectPlugin, selectVersion, versionChoice, removedInstances, plugins, selected, query, visiblePlugins, error, loading, saving, rowErrors, installPackage, uninstallPlugin, packages, packageError, packageNotice, installing };", { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
-  let fail = false, fetches = 0, unmount = () => {}, enabled = true, revision = "revision-1", catalogRefreshes = 0;
+  let fail = false, denied = false, fetches = 0, unmount = () => {}, enabled = true, revision = "revision-1", catalogRefreshes = 0;
   const updates: Array<{ instanceId: string; expectedRevision: string; value: boolean | { version: string } }> = [];
   let configuredVersion: string | undefined;
   const route = { query: {} as Record<string, string> };
@@ -113,6 +113,13 @@ function pageFixture() {
     useRouter: () => ({ push: (to: { query: Record<string, string> }) => { route.query = to.query; } }),
     onMounted: () => {}, onBeforeUnmount: (callback: () => void) => { unmount = callback; },
     AbortController, filterManagedPlugins, pluginDisplayName, userFacingError: String,
+    readPreview: (parts: string[]) => previews.get(JSON.stringify(parts)),
+    writePreview: (parts: string[], value: unknown) => {
+      const key = JSON.stringify(parts);
+      if (value === undefined) previews.delete(key);
+      else previews.set(key, value);
+    },
+    previewAccessDenied: (status: number) => status === 401 || status === 403 || status === 404,
     readAvailablePluginPackages: async () => [], importPluginPackage: async (directory: string) => { lifecycle.imports.push(directory); return []; },
     installManagedPlugin: async (pack: { pluginId: string; version: string }, expected: string, instanceId: string) => {
       lifecycle.installs.push({ pluginId: pack.pluginId, instanceId, revision: expected });
@@ -127,7 +134,12 @@ function pageFixture() {
       lifecycle.created = lifecycle.pendingStop ? lifecycle.created.map(row => row.instanceId === instanceId ? { ...row, installed: false, enabled: false, status: "stopping" } : row) : lifecycle.created.filter(row => row.instanceId !== instanceId);
       revision = "revision-removed"; return nativeSnapshot();
     },
-    readPluginManagementCatalog: async () => { fetches++; if (fail) throw new Error("Refresh failed"); return nativeSnapshot(); },
+    readPluginManagementCatalog: async () => {
+      fetches++;
+      if (denied) throw Object.assign(new Error("Access denied"), { status: 403 });
+      if (fail) throw new Error("Refresh failed");
+      return nativeSnapshot();
+    },
     updateManagedPlugin: async (instanceId: string, expectedRevision: string, value: boolean | { version: string }) => {
       updates.push({ instanceId, expectedRevision, value }); if (fail) throw new Error("Toggle failed");
       if (typeof value === "boolean") enabled = value;
@@ -136,8 +148,26 @@ function pageFixture() {
       return nativeSnapshot();
     }, pluginCatalogStore: { contributions: { value: [] } }, refreshWebPluginCatalog: async () => { catalogRefreshes++; }
   });
-  return { state, route, updates, lifecycle, fail: () => { fail = true; }, fetches: () => fetches, catalogRefreshes: () => catalogRefreshes, unmount: () => unmount() };
+  return { state, route, updates, lifecycle, fail: () => { fail = true; }, deny: () => { denied = true; }, fetches: () => fetches, catalogRefreshes: () => catalogRefreshes, unmount: () => unmount() };
 }
+
+test("reopening shows the cached catalog before the live refresh and clears it if access is denied", async () => {
+  const previews = new Map<string, unknown>();
+  const first = pageFixture(previews);
+  await first.state.refresh();
+  first.unmount();
+
+  const reopened = pageFixture(previews);
+  const row = reopened.state.plugins.value[0];
+  assert.equal(row.instanceId, "speech");
+  assert.equal(reopened.fetches(), 0);
+  await reopened.state.togglePlugin(row, false);
+  assert.equal(reopened.updates.length, 0);
+  reopened.deny();
+  await reopened.state.refresh();
+  assert.equal(reopened.state.plugins.value.length, 0);
+  assert.equal(previews.size, 0);
+});
 
 test("plugin list opens stable instance details and preserves useful results after a failed refresh", async () => {
   const f = pageFixture();

@@ -74,7 +74,9 @@ async function request(path: string, init: RequestInit = {}): Promise<unknown> {
   const signal = init.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
   const response = await fetch(path, { ...init, signal, headers: { accept: "application/json", ...init.headers } });
   const body: unknown = await response.json();
-  if (!response.ok) throw new Error(record(body) && typeof body.message === "string" ? body.message : `HTTP ${response.status}`);
+  if (!response.ok) {
+    throw Object.assign(new Error(record(body) && typeof body.message === "string" ? body.message : `HTTP ${response.status}`), { status: response.status });
+  }
   return body;
 }
 
