@@ -69,8 +69,8 @@ async function fixture(t, { readOnly = false, omitCapability, activationTimeoutM
   return { kernel, candidate, root, stateRoot, componentRoot, component, settings, owners, stops, events, seed, routes, releases,
     nextPublication: () => new Promise(resolve => publications.push(resolve)),
     send: () => fetch(url).then(async response => ({ status: response.status, body: await response.json() })),
-    sendPath: (pathname, method) => fetch(new URL(pathname, url), { method,
-      ...(["POST", "PATCH", "PUT"].includes(method) ? { headers: { "content-type": "application/json" }, body: "{}" } : {}) }) };
+    sendPath: (pathname, method, body = {}) => fetch(new URL(pathname, url), { method,
+      ...(["POST", "PATCH", "PUT"].includes(method) ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) }) };
 }
 
 test("async Video route preparation failure closes its candidate without publishing or recovering jobs", async t => {
@@ -190,7 +190,14 @@ test("replacement waits for the old native job and reloads its final receipt and
   assert.equal(contracts.filter(row=>!row.contract.operationId.startsWith("manager.video.workbench.")).length,35);
   for (const { contract } of contracts) {
     const pathname = contract.method === "*" ? "/api/video/models-native-extension" : contract.pathTemplate.replace(/:[A-Za-z][A-Za-z0-9]*/g, local.job.id);
-    const response = await f.sendPath(pathname, contract.method === "*" ? "PROPFIND" : contract.method);
+    const fixtures = { artifact: local.job.id, node: "fixture-node", provider: "fixture", model: "fixture", input: "fixture", base: {}, edited: {}, text: "fixture", revision: "a".repeat(64) };
+    const sample = schema => Object.fromEntries((schema?.required ?? []).map(key => {
+      assert.ok(Object.hasOwn(fixtures, key), `Missing fixture for ${contract.operationId}: ${key}`);
+      return [key, fixtures[key]];
+    }));
+    const query = new URLSearchParams(sample(contract.request.query));
+    const response = await f.sendPath(query.size ? `${pathname}?${query}` : pathname,
+      contract.method === "*" ? "PROPFIND" : contract.method, sample(contract.request.body?.schema));
     assert.equal(response.status, 503, `${contract.method} ${contract.pathTemplate}`);
     await response.arrayBuffer();
   }

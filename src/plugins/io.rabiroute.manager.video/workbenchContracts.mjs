@@ -50,6 +50,14 @@ export const workbenchResponses = Object.freeze({
   "workbench.run-create": run,
   "workbench.runs-list": object({ runs: array(object({ id: string, projectId: string, canvasId: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string })), nextCursor: cursor, recordIssues: issues }),
   "workbench.run-read": run,
+  "workbench.run-progress": object({
+    runId: string, projectId: string, canvasId: string, canvasRevision: integer, state: { enum: Object.keys(definition.runStates) },
+    terminal: { type: "boolean" }, updatedAt: string, totalNodes: integer, finishedNodes: integer, remainingNodes: integer,
+    nodeStateCounts: { type: "object", additionalProperties: integer },
+    runningNodes: array(object({ nodeId: string, title: string, startedAt: string })),
+    runningGroups: array(object({ groupId: string, name: string, runningNodeIds: array(string) })),
+    waitingNodes: array(object({ nodeId: string, title: string, state: { enum: Object.keys(definition.nodeStates) } })),
+  }),
   "workbench.canvas-activity": object({
     activity: { anyOf: [{ type: "null" }, object({ runId: string, attemptStates: { type: "object", additionalProperties: string },
       attemptTimes: { type: "object", additionalProperties: object({ startedAt: string, finishedAt: string }) },

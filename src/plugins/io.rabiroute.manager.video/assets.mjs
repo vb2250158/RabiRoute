@@ -30,7 +30,7 @@ export class VideoAssets {
     return record;
   }
   async file(id, access) { const record = await this.read(id, access); return { record, file: await safeTarget(this.root, `${id}.${assetTypes[record.kind].extension}`, access) }; }
-  async upload(request, kind, access, inspect) {
+  async upload(request, kind, access, inspect, externalModelKeyId) {
     const fs = checkedFs(access); access?.assert();
     const type = Object.hasOwn(assetTypes, kind) ? assetTypes[kind] : undefined;
     if (!type) throw new VideoError("不支持的参考素材类型。");
@@ -56,7 +56,9 @@ export class VideoAssets {
       catch (error) { access?.assert(); if (inspect && error instanceof VideoError) throw error; throw new VideoError("素材无法解码或超出限制，请检查格式、尺寸、帧率和时长。", 422); }
       if (this.closed) throw new VideoError("素材服务正在关闭。", 503);
       const record = { id, kind, size, ...metadata };
-      await fs.writeFile(await safeTarget(this.root, `${id}.json`, access), JSON.stringify(record), { flag: "wx" });
+      await fs.writeFile(await safeTarget(this.root, `${id}.json`, access), JSON.stringify({
+        ...record, ...(externalModelKeyId ? { externalModelKeyId } : {})
+      }), { flag: "wx" });
       return record;
     } catch (error) {
       // Failed inspection has no asset record; discard only the file created by this upload.

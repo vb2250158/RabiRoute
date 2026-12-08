@@ -2,6 +2,7 @@ import { computerCaptureFields, normalizeComputerCaptureSpec } from "./interacti
 import { isComputerSourceReference } from "./computer-image-view.mjs";
 import {BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION as bootstrapDefinition} from "./computer-control-contract.mjs";
 import { startDesktopVideo, startDesktopMp4, validDesktopOffer } from "./desktop-video.mjs";
+import { bindDesktopInputChannel } from "./desktop-input-channel.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -342,7 +343,10 @@ export class ComputerControlService {
       item.state = "active";
       if (webDesktop) {
         this.renewWebDesktop(item);
-        if (item.presentation?.webLiveInput === true) item.webLiveInput = true;
+        if (item.presentation?.webLiveInput === true) {
+          item.webLiveInput = true;
+          if (typeof context.desktopInputGuard === "function") item.webInputChannel = true;
+        }
       }
       const resolved = this.agentPresentations.get(item.agentPresentationId)?.value;
       if (resolved) item.source.label = resolved.label;
@@ -480,7 +484,20 @@ export class ComputerControlService {
           if (displays.layoutRevision !== source.layoutRevision) throw new Error("Desktop layout changed.");
           const single = displays.displays?.length === 1 && displays.displays[0].nativeBounds;
           const singleDisplay = !!single && ["x", "y", "width", "height"].every(field => single[field] === rawBounds[field]);
-          const answer = await this.startVideo(desktopVideoOffer, { bounds: rawBounds, width, height, singleDisplay }, abort.signal);
+          let inputChannelBound = false;
+          const inputGuard = () => {
+            context.guard?.();
+            context.desktopInputGuard?.();
+            abort.signal.throwIfAborted();
+            if (this.desktopVideo?.abort !== abort || this.session !== owner) {
+              throw fault("COMPUTER_SOURCE_CLOSED", "The original desktop input stream has ended.");
+            }
+          };
+          const answer = await this.startVideo(desktopVideoOffer, { bounds: rawBounds, width, height, singleDisplay }, abort.signal, undefined, channel => {
+            if (!owner.webInputChannel || inputChannelBound) { channel.close(); return; }
+            inputChannelBound = bindDesktopInputChannel(channel, owner.controlSessionId, abort.signal,
+              command => this.execute(command, { ...context, guard: inputGuard, signal: abort.signal, desktopInputPeer: true }));
+          });
           this.check(action, context);
           this.ownedSession(owner.controlSessionId, context);
           abort.signal.throwIfAborted();
@@ -596,8 +613,9 @@ export class ComputerControlService {
     this.check("screen.wait", context);
     return result;
   }
-  async captureAfterChange(result, observation, context) {
-    if (!["injected", "completed"].includes(result.state) || result.controlCleanup?.state !== "ended") {
+  async captureAfterChange(result, observation, context, sharedWithBrowser) {
+    const inputReleased = result.controlCleanup?.state === "ended" || (sharedWithBrowser && result.releaseState === "released");
+    if (!["injected", "completed"].includes(result.state) || !inputReleased) {
       return { ...result, capture: { state: "unavailable", reason: "input-or-cleanup-incomplete" } };
     }
     try {
@@ -699,7 +717,7 @@ export class ComputerControlService {
       context.signal?.throwIfAborted(); context.guard?.();
     }
     const initialLayerVersion = this.layers.get(input.layerId)?.version ?? 0;
-    if (["screen.capture", "control.status", "input.execute"].includes(input.action) && context.sourceId?.startsWith("webgui:")
+    if (!context.desktopInputPeer && ["screen.capture", "control.status", "input.execute"].includes(input.action) && context.sourceId?.startsWith("webgui:")
       && this.session?.state === "active" && this.session.source.id === context.sourceId) this.renewWebDesktop(this.session);
     if (input.action === "displays.list") return this.native.request("displays.list", { instanceId: this.target(context) });
     if (input.action === "control.status") return this.controlStatus(input.controlSessionId);
@@ -803,7 +821,7 @@ export class ComputerControlService {
             ? this.injectInput(input, context, entry, session) : this.performInput(input, context, entry));
         });
         this.inputQueue = queued.catch(() => {});
-        return observation ? queued.then(result => this.captureAfterChange(result, observation, context)) : queued;
+        return observation ? queued.then(result => this.captureAfterChange(result, observation, context, Boolean(entry.sharedControlSessionId))) : queued;
       }
       if (input.action === "annotation.show") {
         const previous = this.layers.get(input.layerId);

@@ -12,6 +12,7 @@ import type {
 import { managerEventSource } from "../managerApi";
 import { useI18n } from "../i18n/index";
 import ModelLibraryTable from "../components/ModelLibraryTable.vue";
+import ModelApiManagement from "../components/ModelApiManagement.vue";
 import ApiModelServices from "../components/ApiModelServices.vue";
 import AddModelDialog from "../components/AddModelDialog.vue";
 import LocalCliCatalog from "../components/LocalCliCatalog.vue";
@@ -32,6 +33,12 @@ const { isEnglish, t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const settings = computed(() => route.query.settings === "1");
+const apiManagement = computed(() => !settings.value && route.query.view === "api");
+const apiManagementLabel = computed(() => isEnglish.value ? "API management" : "API 管理");
+function selectView(view: unknown) {
+  if (view !== "api" && view !== "library") return;
+  void router.replace({ query: { ...route.query, view: view === "api" ? "api" : undefined } });
+}
 const callsOpen = computed(() => !settings.value && route.query.tab === "calls");
 const speechDiagnosticsOpen = computed(() => route.query.section === "speech-diagnostics");
 function setSpeechDiagnostics(open: boolean) {
@@ -154,7 +161,7 @@ const settingsLabel = computed(() => isEnglish.value ? "Model service settings" 
 
 const models = computed(() => (snapshot.value?.models ?? []).filter(model => model.capability === capability.value));
 const deviceId = computed(() => typeof route.query.deviceId === "string" ? route.query.deviceId : "");
-watch([deviceId, capability, callsOpen, settings], () => { addOpen.value = false; });
+watch([deviceId, capability, callsOpen, settings, apiManagement], () => { addOpen.value = false; });
 watch(() => route.query.section, section => {
   if (section === "local-cli" && capability.value === "llm" && !deviceId.value && !settings.value) addOpen.value = true;
 }, { immediate: true, flush: "post" });
@@ -379,7 +386,7 @@ function connectEvents(): void {
 }
 
 watch(settings, enabled => { if (enabled) void loadDirectorySettings(); }, { immediate: true });
-watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].includes(capability.value)), (needsSpeech, _previous, cleanup) => {
+watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts", "asr", "speaker"].includes(capability.value)), (needsSpeech, _previous, cleanup) => {
   if (!needsSpeech) return;
   void loadSnapshot();
   connectEvents();
@@ -393,7 +400,15 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
 
 <template>
   <div class="page-shell model-management-page">
-    <v-alert v-if="actionError && !callsOpen && !addOpen" type="error" variant="tonal" closable @click:close="actionError = ''">
+    <v-tabs v-if="!settings" :model-value="apiManagement ? 'api' : 'library'" color="primary" show-arrows
+      :aria-label="isEnglish ? 'Model services' : '模型服务'" @update:model-value="selectView">
+      <v-tab value="library" aria-controls="model-library-panel">{{ copy.modelLibrary }}</v-tab>
+      <v-tab value="api" aria-controls="model-api-panel">{{ apiManagementLabel }}</v-tab>
+    </v-tabs>
+    <ModelApiManagement v-if="apiManagement" id="model-api-panel" role="tabpanel" :aria-label="apiManagementLabel"
+      :device-id="deviceId" @changed="selectModelDevice" />
+
+    <v-alert v-if="!apiManagement && actionError && !callsOpen && !addOpen" type="error" variant="tonal" closable @click:close="actionError = ''">
       {{ actionError }}
     </v-alert>
 
@@ -440,7 +455,7 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
     </section>
 
     </template>
-    <section v-if="displayedJob && (settings || (!callsOpen && !mediaKind && activeJob?.kind === 'model'))" class="job-row" role="status" aria-live="polite" aria-atomic="true">
+    <section v-if="!apiManagement && displayedJob && (settings || (!callsOpen && !mediaKind && activeJob?.kind === 'model'))" class="job-row" role="status" aria-live="polite" aria-atomic="true">
       <span>{{ activeJob ? copy.currentTask : copy.lastTask }}</span>
       <v-chip size="small" :color="jobPresentation(displayedJob).color" variant="tonal" :prepend-icon="jobPresentation(displayedJob).icon">
         {{ jobPresentation(displayedJob).label }}
@@ -481,13 +496,7 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
     </details>
     </template>
 
-    <section v-if="!settings" class="library-section">
-      <div class="library-header">
-        <div>
-          <h2>{{ copy.modelLibrary }}</h2>
-        </div>
-      </div>
-
+    <section v-if="!settings && !apiManagement" id="model-library-panel" class="library-section" role="tabpanel" :aria-label="copy.modelLibrary">
       <div class="library-navigation" role="group" :aria-label="copy.modelLibrary">
         <div class="capability-filter">
           <v-btn
@@ -627,7 +636,6 @@ watch(() => settings.value || (!callsOpen.value && ["tts", "asr", "speaker"].inc
 .directory-form :deep(.v-input) { flex: 1 1 280px; min-width: 0; }
 .library-section { display: grid; min-width: 0; gap: 12px; }
 .settings-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
-.library-header h2 { margin: 0; color: var(--model-ink); font-size: 20px; }
 .model-search { flex: 1 1 200px; min-width: 120px; max-width: 390px; margin-inline-end: auto; }
 .library-navigation { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-input); }
 .capability-filter { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; overflow-x: auto; }

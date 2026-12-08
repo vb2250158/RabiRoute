@@ -82,6 +82,8 @@
 
 ## API
 
+通过局域网或广域网给外部客户端提供视频模型时，在「模型服务 → API 管理」发放 Key 并查看地址。见[对外提供模型 API](model-service-api.md)。
+
 ### 多模态参考
 
 Ref2VA 按需安装，复用文本编码器与视频 VAE，额外需要约 20.1 GiB 的 Ref2VA 和音频 VAE 权重。未下载 Ref2VA 不影响已安装的 FL2VA。两个新增文件为 `diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors` 和 `vae/minimax_h3_audio_vae_fp32.safetensors`。

@@ -585,6 +585,8 @@ import {
 
 
 import { localModelSettingsRequestAllowed } from "./speechModelSettingsAccess.js";
+import { externalModelPrefix, externalModelRoute } from "../../packages/rabi-api-contract/request.mjs";
+import { createExternalModelKeys } from "./externalModelKeys.js";
 import { stickySpeechAuthority } from "../shared/speechRequestAuthority.js";
 import {
   parseSpeechProcessResult,
@@ -7787,6 +7789,26 @@ function publicWebguiLanAccessPayload(request: http.IncomingMessage): Record<str
   };
 }
 
+const externalModelKeys = createExternalModelKeys(() => path.join(rootDir, "data", "video", "external-api-keys.json"));
+
+function externalModelEndpoints() {
+  const urls: Array<{ kind: "lan" | "relay"; label: string; url: string }> = [];
+  if (rabiGlobalConfig.read().webguiLan.enabled && managerListensOnLan(managerHost)) {
+    for (const { name, address } of localIpv4AddressEntries()) {
+      if (!["::", "0.0.0.0", address].includes(managerHost)) continue;
+      urls.push({ kind: "lan", label: name, url: `http://${address}:${managerPort}${externalModelPrefix}` });
+    }
+  }
+  const config = rabiGlobalConfig.read();
+  const relay = rabiLinkHostAccount.relay();
+  if (relay?.url.startsWith("https://") && config.rabiGuid && rabiLinkAccountRuntime.status().state === "online") {
+    const base = new URL(relay.url);
+    const url = `${base.origin}${base.pathname.replace(/\/+$/, "")}/api/rabilink/model-api/${encodeURIComponent(config.rabiGuid)}`;
+    urls.push({ kind: "relay", label: base.hostname, url });
+  }
+  return [...new Map(urls.map(item => [item.url, item])).values()];
+}
+
 const managerClientTransportIdentity = createManagerTransportIdentity(() => ({
   applicationGenerationId: managerHostIdentity?.applicationGenerationId ?? managerInstanceId,
   managerInstanceId,
@@ -8871,6 +8893,7 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     Object.freeze({ capability: "host.manager.voice-assistant@1", value: voiceAssistantHostPort }),
     Object.freeze({ capability: "host.manager.voice-assistant@2", value: voiceAssistantHostPort }),
     Object.freeze({ capability: "host.manager.video@2", value: Object.freeze({ ...managerFeatureHostPorts, get rootDir() { return rootDir; },
+externalModelApi: Object.freeze({ keys: externalModelKeys, endpoints: externalModelEndpoints, prefix: externalModelPrefix }),
 modelSharingForRequest,
 sharedVideoModelAllowed: (request: http.IncomingMessage, id: string, mode?: string) =>
   modelSharingForRequest(request)?.(mode === "image" || id.startsWith("cli:") ? "image" : "video", id) ?? true,
@@ -10019,6 +10042,21 @@ createManagerEventOperationDefinition
       const incomingScope = incomingRabiLink ? rabiLinkRequestScope(request, incomingGeneration) : undefined;
       if (incomingRabiLink && !incomingScope) {
         jsonResponse(response, 403, { code: -1, error: "INTERNAL_TRANSPORT_AUTHORITY_INVALID" });
+        return;
+      }
+      if (externalModelRoute(method, pathname)) {
+        if (!incomingScope && !isLoopbackRemoteAddress(request.socket.remoteAddress)
+          && !rabiGlobalConfig.read().webguiLan.enabled) {
+          jsonResponse(response, 403, { error: "MODEL_API_LAN_DISABLED" });
+          return;
+        }
+        if (managerReadOnly && method === "POST") {
+          jsonResponse(response, 423, { error: "MODEL_API_READ_ONLY" });
+          return;
+        }
+        if (!managerPluginRoutes.handle(request, requestUrl, response)) {
+          jsonResponse(response, 503, { error: "MODEL_API_UNAVAILABLE" });
+        }
         return;
       }
       if (incomingScope) {

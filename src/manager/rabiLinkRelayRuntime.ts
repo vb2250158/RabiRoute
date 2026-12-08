@@ -1,6 +1,7 @@
 import { getTimeoutMs } from "../shared/timeoutSettings.js";
 import { COMPUTER_WEBGUI_HEADER } from "../shared/peerTunnelContract.js";
-import { apiRequestHeaderAllowed, apiRequestTimingPolicy } from '../../packages/rabi-api-contract/request.mjs';
+import { apiRequestHeaderAllowed, apiRequestTimingPolicy, externalModelAuthorization, externalModelRelayCapability,
+  externalModelRelayMaxBytes, externalModelRoute } from '../../packages/rabi-api-contract/request.mjs';
 import { createHash } from 'node:crypto';
 import { issueInternalManagerHopHeaders } from '../shared/internalManagerHop.js';
 import { APPLICATION_ACCESS_CAPABILITY, REVERSE_LAN_CAPABILITY } from '../peerTunnel/runtime.js';
@@ -13,6 +14,7 @@ type RelayProxyRequest = {
   singleAttempt?: boolean;
   nonReplayable?: boolean;
   publicApiTransport?: boolean;
+  externalModelAuthorization?: string;
   connectionIdentity?: { appId?: string; deviceId?: string; authenticatedAt?: number };
   expectedWorkerFencing?: boolean;
   id?: string;
@@ -444,7 +446,7 @@ async function probeSpeechAdvertisement(config: RabiLinkRelayRuntimeConfig, sign
 function workerCapabilities(config: RabiLinkRelayRuntimeConfig): string {
   const speech = asrAdvertisements.get(config);
   const offersAsr = providesRabiLinkModel(config, "asr");
-  return ["wearable-observation-policy-v1", "webgui", "video-direct", "peer-rpc-v1", "peer-tunnel-v1", APPLICATION_ACCESS_CAPABILITY, REVERSE_LAN_CAPABILITY, PERSONA_REFERENCE_CAPABILITY, rabiPcVersionAdvertisement(config.rabiPcVersion), (speech?.speechAvailable || speech?.canStart) && rabiLinkSpeechCatalogScope(config).length ? "speech" : "", speech?.available && offersAsr ? "asr" : "", config.accountTunnel ? "host-account-tunnel-v1" : ""]
+  return ["wearable-observation-policy-v1", "webgui", "video-direct", "peer-rpc-v1", "peer-tunnel-v1", APPLICATION_ACCESS_CAPABILITY, REVERSE_LAN_CAPABILITY, PERSONA_REFERENCE_CAPABILITY, config.accountTunnel && config.applicationGenerationId ? externalModelRelayCapability : "", rabiPcVersionAdvertisement(config.rabiPcVersion), (speech?.speechAvailable || speech?.canStart) && rabiLinkSpeechCatalogScope(config).length ? "speech" : "", speech?.available && offersAsr ? "asr" : "", config.accountTunnel ? "host-account-tunnel-v1" : ""]
     .filter(Boolean)
     .join(",");
 }
@@ -555,6 +557,9 @@ async function proxyWebguiRequest(
   try {
     const method = stringValue(request.method).toUpperCase() || "GET";
     const localPath = stringValue(request.path) || "/";
+    const modelAuthorization = stringValue(request.externalModelAuthorization);
+    if (modelAuthorization && (!config.accountTunnel || !config.applicationGenerationId || !externalModelAuthorization.test(modelAuthorization)
+      || !externalModelRoute(method, new URL(safeLocalUrl(config, localPath)).pathname))) throw new Error("MODEL_API_RELAY_REQUEST_INVALID");
     const headers: Record<string, string> = {};
     for (const [key, value] of Object.entries(request.headers || {})) {
       const lower = key.toLowerCase();
@@ -568,7 +573,8 @@ async function proxyWebguiRequest(
       && typeof identity.deviceId === 'string'
       && (identity.deviceId === '$application' || /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(identity.deviceId));
     if (request.publicApiTransport === true && (!hasIdentity || !config.applicationGenerationId)) throw new Error('RELAY_CONNECTION_IDENTITY_INVALID');
-    if (request.publicApiTransport !== true) headers[COMPUTER_WEBGUI_HEADER] = "1";
+    if (modelAuthorization) headers.authorization = modelAuthorization;
+    else if (request.publicApiTransport !== true) headers[COMPUTER_WEBGUI_HEADER] = "1";
     const sourceDeviceId = request.publicApiTransport === true ? identity!.deviceId! : '$application';
     const scope = createHash('sha256').update(config.url.replace(/\/+$/, '') + '\n' + config.token).digest('hex');
     if (isWebguiEventStreamProxy(localPath, headers)) {
@@ -583,7 +589,8 @@ async function proxyWebguiRequest(
       localUrl = forwardUrl.toString();
     }
     const forwardTarget = forwardUrl.pathname + forwardUrl.search;
-    const requestAttempts = timing ? 1 : method === "GET" || method === "HEAD" ? options.localRequestAttempts : 1;
+    const requestAttempts = timing || modelAuthorization ? 1 : method === "GET" || method === "HEAD" ? options.localRequestAttempts : 1;
+    const modelSignal = modelAuthorization ? AbortSignal.any([signal, AbortSignal.timeout(24_000)]) : undefined;
     let response: Response | null = null;
     let lastError: unknown;
     for (let attempt = 1; attempt <= requestAttempts; attempt += 1) {
@@ -599,10 +606,11 @@ async function proxyWebguiRequest(
           method,
           headers: attemptHeaders,
           body: method === "GET" || method === "HEAD" ? undefined : requestBody,
-          signal: readingSignal
+          signal: modelSignal ?? readingSignal,
+          ...(modelAuthorization ? { redirect: "error" as const } : {})
         };
         // The scoped signal remains attached while reading the response body.
-        response = timing ? await fetch(localUrl, init) : await localFetchWithTimeout(localUrl, init, options.localRequestTimeoutMs, "Rabi WebGUI");
+        response = timing || modelSignal ? await fetch(localUrl, init) : await localFetchWithTimeout(localUrl, init, options.localRequestTimeoutMs, "Rabi WebGUI");
         break;
       } catch (error) {
         lastError = error;
@@ -622,6 +630,29 @@ async function proxyWebguiRequest(
         // The stream may already have closed while the protocol mismatch was detected.
       }
       throw new Error("SSE event streams must use the Relay event channel instead of the finite WebGUI response proxy.");
+    }
+    if (modelAuthorization && response.body) {
+      const reader = response.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      try {
+        if (Number(response.headers.get("content-length")) > externalModelRelayMaxBytes) size = externalModelRelayMaxBytes + 1;
+        while (size <= externalModelRelayMaxBytes) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          size += chunk.value.byteLength;
+          if (size <= externalModelRelayMaxBytes) chunks.push(chunk.value);
+        }
+        if (size > externalModelRelayMaxBytes) {
+          const body = { error: "MODEL_API_RELAY_RESPONSE_TOO_LARGE", maxBytes: externalModelRelayMaxBytes };
+          await finishWebguiRequest(config, requestId, { ok: true, statusCode: 413, headers: { "content-type": "application/json" },
+            bodyBase64: Buffer.from(JSON.stringify(body)).toString("base64") }, options, signal);
+          return;
+        }
+        await finishWebguiRequest(config, requestId, { ok: true, statusCode: response.status, headers: Object.fromEntries(response.headers),
+          bodyBase64: Buffer.concat(chunks, size).toString("base64") }, options, signal);
+        return;
+      } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
     }
     const rawBody = Buffer.from(await response.arrayBuffer());
     if (signal.aborted) return;

@@ -31,7 +31,8 @@ const developerMaintenanceFiles = Object.freeze([
   'scripts/lib/rabilink-relay-runtime-paths.json',
   'scripts/Invoke-RabiRouteDeveloperApply.ps1',
   'scripts/Publish-RabiRouteDeveloperCandidate.ps1',
-  'src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1'
+  'scripts/windows/home-assistant/Install-HomeAssistantOs.ps1',
+  'scripts/windows/home-assistant/HomeAssistantOsAuthorization.ps1'
 ]);
 
 function readRelayRuntimeFiles(root) {

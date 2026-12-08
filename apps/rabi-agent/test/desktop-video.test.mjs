@@ -5,10 +5,13 @@ import { ComputerControlService } from "../lib/computer-control-service.mjs";
 
 const bounds = { x: 0, y: 0, width: 1920, height: 1080 };
 const offer = { sdp: "v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\na=rtpmap:96 H264/90000\r\n", fps: 60 };
-test("only one recvonly video section is accepted", () => {
+test("desktop offers accept receive-only H.264 and at most one ordered SCTP media section", () => {
   assert.ok(validDesktopOffer(offer));
+  const input = "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=sctp-port:5000\r\n";
+  assert.ok(validDesktopOffer({ ...offer, sdp: offer.sdp + input }));
   for (const invalid of [{ ...offer, fps: 100 }, { ...offer, sdp: offer.sdp + "m=audio 9 RTP/AVP 96\r\n" },
-    { ...offer, sdp: offer.sdp.replace("recvonly", "sendrecv") }]) assert.ok(!validDesktopOffer(invalid));
+    { ...offer, sdp: offer.sdp.replace("recvonly", "sendrecv") + input + "a=recvonly\r\n" },
+    { ...offer, sdp: offer.sdp + input + input }]) assert.ok(!validDesktopOffer(invalid));
 });
 test("multi-display capture encodes exactly the selected source rectangle", () => {
   const commands = desktopEncoderCommands({ bounds: { ...bounds, x: -1920 }, width: 1024, height: 576, fps: 60, singleDisplay: false, port: 30000 });
@@ -33,6 +36,15 @@ test("multi-display capture encodes exactly the selected source rectangle", () =
   assert.ok(single[1].some(arg=>arg.includes("mpdecimate=hi=0:lo=0:frac=0:max=29")));
   assert.equal(single[1][single[1].indexOf("-fps_mode") + 1], "passthrough");
   assert.ok(!single[2].includes("-fps_mode"), "fall back to the original encoder on unsupported FFmpeg builds");
+});
+
+test("single-display resizing stays on D3D11 first with the CPU fallback preserved", () => {
+  const resized = desktopEncoderCommands({ bounds, width: 1280, height: 720, fps: 60, singleDisplay: true, port: 30000 });
+  assert.ok(resized[0].includes("h264_nvenc"));
+  assert.ok(resized[0].includes("scale_d3d11=width=1280:height=720:format=nv12"));
+  assert.ok(!resized[0].some(arg => arg.includes("hwdownload")));
+  assert.equal(resized[0][resized[0].indexOf("-delay") + 1], "0");
+  assert.ok(resized[1].some(arg => arg.startsWith("hwdownload,format=bgra,")));
 });
 function pacerFixture() {
   let tick = 0, timer;

@@ -42,7 +42,7 @@ Create request body:
 
 `timeOfDays` accepts one or more daily times in `HH:mm` or `HH:mm:ss` form and takes precedence over legacy `timeOfDay` when present. Saving a rule does not advance the stored schedule schema version.
 
-Run workflow uses `trigger.type=schedule` and `action: { "type": "run_workflow", "projectId": "...", "canvasId": "..." }`. Leave `sourceRouteIds` empty. The role's Workbench runs the latest saved canvas version at the scheduled time and records the result in its run history.
+Run workflow uses `trigger.type=schedule` and `action: { "type": "run_workflow", "projectId": "...", "canvasId": "..." }`. Leave `sourceRouteIds` empty. The role's Workbench runs the latest saved canvas version at the scheduled time. Use `workflowRunId` from the result to [query canvas progress](workbench-canvas_en.md#run-a-canvas-and-check-progress-via-api).
 
 Omitting `rule.id` derives a stable ID from the role and operation key. Explicit IDs use the native trimming behavior and must not be empty. An existing ID returns 409. Message triggers use `trigger.type=message`; script actions use `action.type=run_script` and an explicit `scriptPath`. The active contract and native owner define supported fields and Agent target rules.
 

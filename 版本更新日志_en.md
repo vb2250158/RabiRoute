@@ -8,6 +8,16 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench exposes canvas progress by run ID. Agents, automations, and external programs can read remaining node counts, running nodes and groups, and nodes waiting for input.
+
+- Rabi Agent 0.4.39 fixes an intermittent black rectangle where the Windows remote-control bar appears in the captured desktop. The bar remains visible on the controlled PC, where the local user can end the session.
+
+- Core Manager 0.1.111 and video plugin 0.2.144 add an API management tab under Model services. Issue and revoke keys for MiniMax H3 and AutoDL video models, set their validity in days, and view LAN and RabiLink relay addresses. External clients can upload references, submit jobs, and download videos directly.
+
+- Core Manager (io.rabiroute.manager.core) 0.1.110 sends keyboard and pointer input over the existing WebRTC desktop session on supported Agent nodes after confirming a round trip on the input channel. Agent 0.4.38 adds a GPU-resident D3D11 scaling candidate for single-display NVENC on Windows and retains the previous encoder fallbacks.
+
+- Rabi Agent 0.4.38 reads recording cache receipts and file sizes in parallel before starting a recording. An Agent sharing browser control can now wait for a screen change and capture it once its batch has released input.
+
 - Core Manager (io.rabiroute.manager.core) 0.1.108 batches mouse-down with the first drag movement and the queued final position with mouse-up. If the final batch fails, the client still attempts mouse-up separately.
 
 - Core Manager (io.rabiroute.manager.core) 0.1.107 reduces remote desktop playback buffering, sends the first pointer movement immediately, coalesces pending pointer positions, and shortens the wait before sending a mouse press.
@@ -274,9 +284,29 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
-## 0.15.177 - 2026-12-08
+## 0.15.181 - 2026-12-08
+
+- Core 0.1.111 and Video 0.2.144 add model API key management with day-based expiry and revocation. Older nodes retain H.264 and HTTP input compatibility.
+- Workbench combines template triggers and run recovery with read-only progress for running nodes, groups, and pending steps.
+
+## 0.15.180 - 2026-12-08
+
+- Windows developer candidates include the Home Assistant install and authorization scripts from their Host directory. Build tests verify the current component includes and startup recovery behavior.
+
+## 0.15.179 - 2026-12-08
+
+- Custom upgrades always show the installation directory page, then ask for confirmation before replacing RabiRoute program files in an existing folder.
+
+## 0.15.178 - 2026-12-08
 
 - Windows Setup offers Recommended and Custom installation. Custom lets users choose the location and modules, with confirmation for an existing folder. Setup preserves sign-in settings on upgrade, includes module dependencies, retries component acquisition, and records diagnostic details in its log.
+
+## 0.15.177 - 2026-12-08
+
+- Workbench 0.2.143 can trigger an edition from a specified template revision, apply per-run variable overrides, and recover the receipt from the original durable run.
+- Resources with unconfirmed prior execution refuse new runs. Unreadable history entries no longer block valid entries or legacy text pagination.
+- Independent review checks separation across multiple native Agent sessions before execution.
+- Configured AutoDL workflows can be submitted based on their own parameters, without requiring the local prompt field.
 
 ## 0.15.176 - 2026-12-08
 

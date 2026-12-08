@@ -1,0 +1,35 @@
+[English](model-service-api_en.md) | 简体中文
+
+# 对外提供模型 API
+
+在「模型服务 → API 管理」选择运行模型的电脑。页面列出该电脑当前的局域网地址和已连接的 RabiLink HTTPS 中转地址。同一电脑发出的 API Key 可用于其所有地址。局域网地址沿用该电脑的局域网访问设置。广域网地址要求模型电脑登录 RabiLink 账号，并与中转服务保持连接。
+
+添加 API Key 时填写名称、选择可调用的视频模型并填写有效天数。默认 30 天，可选 90 天、长期有效或自填天数。天数从保存时开始计算。新密钥仅在创建时显示一次。删除密钥后，持有者无法继续调用接口或读取此前结果，已受理的任务继续执行。API Key 只用于模型接口。
+
+## 从其他电脑调用
+
+把 `BASE_URL` 换成页面列出的完整访问地址，`API_KEY` 换成创建时复制的密钥。调用方可以直接使用 HTTP 客户端。
+
+```sh
+curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
+```
+
+| 请求 | 用途 |
+| --- | --- |
+| `GET /models` | 列出此 Key 授权的 MiniMax H3 模型和已配置的 AutoDL 视频工作流。用返回的 `id` 调用，`ready` 表示模型已具备运行条件。 |
+| `POST /assets?kind=image` | 上传参考素材。请求正文直接放 PNG、MP4 或 WAV，`kind` 对应 `image`、`video` 或 `audio`。返回的 `id` 可用于同一 Key 的本地多模态任务。 |
+| `POST /videos` | 提交视频任务。请求头带上唯一的 `Idempotency-Key`。同一 Key 重试同一任务时，沿用原幂等键和原参数。 |
+| `GET /videos/{id}` | 查询原任务。任务成功时返回相对于 `BASE_URL/` 的 `content` 路径。 |
+| `GET /videos/{id}/content` | 下载 MP4。支持 `Range`。中转上传和单段下载默认最多 40 MiB，大视频可分段下载。 |
+
+本地视频示例使用 MiniMax H3 文生视频。首尾帧可使用 `firstFrame` 和 `lastFrame` 传入 Base64 编码的 PNG。选择多模态参考模型时，用 `references` 传入上传返回的素材 ID。
+
+```sh
+curl -X POST "BASE_URL/videos" \
+  -H "Authorization: Bearer API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: video-example-001" \
+  -d '{"model":"minimax-h3-fl2va","prompt":"A slow pan across a quiet lake"}'
+```
+
+调用 AutoDL 时，使用 `GET /models` 返回的模型 `id` 和工作流 `workflows`，提交 `model`、`workflowId` 和该工作流需要的 `parameters`。调用复用模型主机配置的 AutoDL 账户及额度。工作流参数见 [AutoDL 工作流目录](../packages/autodl-workflows/README.md)。

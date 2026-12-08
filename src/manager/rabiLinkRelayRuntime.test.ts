@@ -4,6 +4,7 @@ import test from "node:test";
 import { RabiLinkRelayRuntime } from "./rabiLinkRelayRuntime.js";
 import { createHash } from 'node:crypto';
 import { validateInternalManagerHop } from '../shared/internalManagerHop.js';
+import { COMPUTER_WEBGUI_HEADER } from '../shared/peerTunnelContract.js';
 
 for (const behavior of ['success', 'disconnect', 'body-stall'] as const) {
   test(`message history uses one remaining deadline through ${behavior} and preserves authenticated identity`, async t => {
@@ -263,6 +264,60 @@ test("Relay issues a fresh authenticated main-process hop for each HTTP retry an
   assert.equal(proofs.length, 2);
   assert.equal(proofs.every(value => value?.kind === 'relay' && value.deviceId === 'eye' && value.target === '/api/future?q=%E6%B5%8B%E8%AF%95'), true);
   assert.notEqual(proofs[0]!.nonce, proofs[1]!.nonce);
+});
+
+test("account Relay forwards an external model key only to inference over a signed hop", async t => {
+  const authorization = "Bearer rrm_" + "a".repeat(32) + "." + "b".repeat(64);
+  const modelPath = "/api/model-inference/v1/models";
+  const forwarded: Array<{ url: string | undefined; headers: http.IncomingHttpHeaders; signed: boolean }> = [];
+  const finished = new Map<string, { statusCode: number; bodyBase64: string }>();
+  let claimed = false, scope = "";
+  const local = http.createServer((req, res) => {
+    if (req.url === modelPath || req.url === "/api/model-services/api-management") {
+      forwarded.push({ url: req.url, headers: req.headers, signed: Boolean(validateInternalManagerHop(req, { generation: "model-generation", scope })) });
+    }
+    res.writeHead(200, { "content-type": "application/json" }).end('{"models":[]}');
+  });
+  const localPort = await listen(local); t.after(() => close(local));
+  const relay = http.createServer((req, res) => {
+    const url = new URL(req.url || "/", "http://fixture");
+    if (url.pathname === "/api/rabilink/events") { openRelayEvents(res); return; }
+    if (url.pathname === "/worker/webgui-requests") {
+      const requests = claimed ? [] : [modelPath, "/api/model-services/api-management"].map((path, id) => ({
+        id: String(id), path, method: "GET", externalModelAuthorization: authorization, headers: { cookie: "ignored" }
+      }));
+      claimed = true;
+      res.end(JSON.stringify({ ok: true, requests }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname.endsWith("/response")) {
+      const parts: Buffer[] = [];
+      req.on("data", part => parts.push(part));
+      req.on("end", () => {
+        finished.set(url.pathname.split("/").at(-2)!, JSON.parse(Buffer.concat(parts).toString("utf8")));
+        res.end('{"ok":true}');
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  const relayPort = await listen(relay); t.after(() => close(relay));
+  const relayUrl = `http://127.0.0.1:${relayPort}`;
+  const token = "synthetic-model-host-token";
+  scope = createHash("sha256").update(relayUrl + "\n" + token).digest("hex");
+  const runtime = new RabiLinkRelayRuntime(); t.after(() => runtime.stop());
+  await runtime.sync({ enabled: true, url: relayUrl, token, deviceId: "model-host", deviceGuid: "fixture-guid", deviceName: "Model host",
+    claimWaitMs: 60000, accountTunnel: true, applicationGenerationId: "model-generation",
+    localWebguiUrl: `http://127.0.0.1:${localPort}`, localSpeechUrl: "" });
+  await waitForRelayRuntime(runtime, "external model API", () => finished.size === 2, () => ({ completed: finished.size }));
+  assert.equal(forwarded.length, 1);
+  assert.equal(forwarded[0].url, modelPath);
+  assert.equal(forwarded[0].headers.authorization, authorization);
+  assert.equal(forwarded[0].headers.cookie, undefined);
+  assert.equal(forwarded[0].headers[COMPUTER_WEBGUI_HEADER], undefined);
+  assert.equal(forwarded[0].signed, true);
+  assert.equal(finished.get("0")?.statusCode, 200);
+  assert.equal(finished.get("1")?.statusCode, 502);
 });
 
 test("Relay rejects retired persona synchronization paths before local fetch", async (t) => {

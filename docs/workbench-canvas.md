@@ -172,7 +172,19 @@ requirements 声明 key、root、相对 path、type=file、required、minCount �
 
 定时与事件调用复用同一 `POST /api/video/v2/projects/:projectId/canvases/:canvasId/trigger`：正文为稳定 id、香港时区计算的 date 及可选 label。按模板和日期生成独立画布；同一触发请求重试返回原 run。结果未知时，先用 `GET .../canvases/:canvasId/triggers/:id` 查询原回执，不更换身份重发。自动化仍由现有定时系统持有，工作台不另开第二个调度器。
 
+### 通过 API 执行并查询进度
+
+1. 用 `GET /api/video/v2/projects/{projectId}/canvases/{canvasId}` 读取已保存画布的 `revision`。
+2. 用 `POST /api/video/v2/projects/{projectId}/canvases/{canvasId}/runs` 提交 `{"id":"<调用方生成的 UUID>","revision":12}`。HTTP `202` 返回的 `id` 是执行 ID。可传非空 `nodeIds` 选择节点。无依赖且资源不冲突的就绪节点自动并行。同一画布的另一条执行受原执行锁约束。
+3. 用 `GET /api/video/v2/runs/{runId}/progress` 查询。启动响应丢失时，先查原 UUID，再按原请求重试。自动化返回的 `workflowRunId` 同样可用。MCP 或 CLI 可发现 `manager.video.workbench.run-create` 和 `manager.video.workbench.run-progress`。进度操作的路径参数叫 `mediaId`，值填执行 ID。
+
+`totalNodes` 按本次执行包含的节点计数。`finishedNodes` 包含失败和跳过等已结束的节点。`remainingNodes` 包含仍在运行和等待的节点。`nodeStateCounts` 按实际状态计数，省略的状态计为零。
+
+`runningNodes` 列出正在运行的节点。`runningGroups` 列出本次画布快照中包含运行节点的分组，并给出组内的 `runningNodeIds`。人工、审批和 Agent 等待见 `waitingNodes`。轮询使用 `terminal` 判断是否结束，并用 `state` 区分成功、失败和需恢复的执行。完整记录可用 `GET /api/video/v2/runs/{runId}` 读取。
+
 验收采集段可传 untilSourceNodeId，执行到该源节点及其完整前置闭包，不运行后续制作/发布。普通 run 创建可传 untilNodeId，含义相同。模板更新不会改写已生成的历史画布；旧早报自动化切换前需完成执行权移交。
+
+需要按精确模板版本创建新期次时，传 `expectedSourceRevision`（非负整数，取来源画布读回的 `revision`，不是项目或期次副本版本）。工作台在来源画布锁内核对版本；版本不匹配或已有不能证明归属的期次副本时返回 409，不接受新的运行。同一模板和日期通过版本锁定生成期次后，新的触发 ID（包括不指定版本的触发）不会接管该副本；查询原触发请使用原 ID。该选项不锁定独立材料，不代替执行权移交。已接受的触发按原回执读回，不比较现在的模板版本。如果原回执为 `prepared`，只有能按原意图验证已落盘的原运行时，才补回执；未能验证时保留原状态，由工作台拥有者核对。不自动重放，不更换触发 ID。
 
 ## 当前验收范围
 

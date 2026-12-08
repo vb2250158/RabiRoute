@@ -8,3 +8,8 @@ export declare function apiRequestTimingPolicy(request: { method?: string; path?
   budgetMs: number; budgetParameterValid: boolean; maxAttempts: 1; pathTemplate: '/api/roles/:roleId/message-endpoint-history';
 } | undefined;
 export declare function apiRequestDiagnosticPath(request: { method?: string; path?: string }): string;
+export declare const externalModelPrefix: string;
+export declare const externalModelRelayCapability: string;
+export declare const externalModelRelayMaxBytes: number;
+export declare const externalModelAuthorization: RegExp;
+export declare function externalModelRoute(method: string, pathname: string): boolean;

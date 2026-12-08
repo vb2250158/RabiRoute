@@ -133,7 +133,19 @@ Trusted root bindings may expand date variables, while argv and briefs use `{roo
 
 Existing schedulers and event callers share `POST /api/video/v2/projects/:projectId/canvases/:canvasId/trigger`, with a stable id, a Hong Kong edition date and optional label. Each template/date creates its own canvas; retrying the same request returns the original run. Query uncertain results through `GET .../canvases/:canvasId/triggers/:id` instead of changing the request identity. The existing automation system retains scheduling ownership.
 
+### Run a canvas and check progress via API
+
+1. Read the saved canvas `revision` with `GET /api/video/v2/projects/{projectId}/canvases/{canvasId}`.
+2. Send `{"id":"<caller-generated UUID>","revision":12}` to `POST /api/video/v2/projects/{projectId}/canvases/{canvasId}/runs`. HTTP `202` returns the run ID as `id`. Pass a nonempty `nodeIds` array to scope the run. Ready nodes with independent dependencies and resources run in parallel. The canvas lock protects each canvas from overlapping runs.
+3. Poll `GET /api/video/v2/runs/{runId}/progress`. If the start response is lost, check the original UUID before retrying the same request. Automation's `workflowRunId` also works here. MCP and CLI expose `manager.video.workbench.run-create` and `manager.video.workbench.run-progress`. Pass the run ID as the progress operation's `mediaId` path parameter.
+
+`totalNodes` counts nodes included in this run. `finishedNodes` includes failures and skips. `remainingNodes` includes nodes that are still running or waiting. `nodeStateCounts` counts nodes by their actual state. An omitted state has a count of zero.
+
+`runningNodes` lists the nodes running now. `runningGroups` lists groups in the run's canvas snapshot that contain running nodes and includes each group's `runningNodeIds`. `waitingNodes` shows human, approval, and agent waits. Use `terminal` to check whether polling can stop and `state` to distinguish success, failure, and interruptions that need recovery. Read the full record at `GET /api/video/v2/runs/{runId}`.
+
 Use untilSourceNodeId on a trigger, or untilNodeId on run creation, to execute the selected boundary and its complete dependency closure without later production/publication. Template edits leave existing editions unchanged. Production scheduler cutover requires explicit execution ownership handover.
+
+To create a new edition from an exact template revision, pass `expectedSourceRevision` (the source canvas's nonnegative integer `revision`, not the project or edition revision). Workbench checks it under the source canvas lock. A revision mismatch or an existing edition whose provenance cannot be verified returns 409 without starting a new run. After a revision-pinned trigger creates an edition for a template and date, a new trigger ID cannot adopt that copy, even without a revision pin. Use the original trigger ID to retrieve its receipt. This option does not pin independent material files or transfer execution ownership. An accepted trigger returns its original receipt without comparing the current template revision. If the trigger is `prepared`, Workbench completes the receipt only when it can verify the original durable run against the original intent. Otherwise, it preserves the record for the Workbench owner to reconcile. Do not replay automatically or substitute a new trigger ID.
 
 ## Acceptance scope
 

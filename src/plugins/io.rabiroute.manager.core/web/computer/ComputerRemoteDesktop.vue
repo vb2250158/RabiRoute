@@ -66,6 +66,7 @@ const qualityOpen = ref(false);
 const closing = ref(false);
 const session = ref("");
 const liveInput = ref(false);
+let enableInputChannel = false;
 const displays = ref<{ title: string; value: string }[]>([]);
 const displayId = ref("");
 type Source = Record<string, unknown>;
@@ -250,7 +251,7 @@ function tryVideo() {
       videoPlaying.value = true;
       videoResolution.value = size;
       if (firstFrame) void updateVideoLink(candidate);
-    }, () => { if (candidate === receiver) retryVideo(); });
+    }, () => { if (candidate === receiver) retryVideo(); }, enableInputChannel);
     receiver = candidate;
     return candidate;
   } catch { closeVideo(60_000); }
@@ -430,6 +431,7 @@ async function connect() {
     if (result.webLiveInput === true) {
       session.value = result.controlSessionId;
       liveInput.value = true;
+      enableInputChannel = result.webInputChannel === true;
     } else {
       // An older executor has one foreground owner. Keep the picture open and take that owner only per batch.
       if (!await releaseControl(result.controlSessionId)) throw new Error(t("远端退出状态待确认"));
@@ -606,8 +608,18 @@ async function send() {
       const command = liveInput.value
         ? { action: "input.execute", controlSessionId: session.value, webLiveInput: true }
         : { action: "input.perform" };
-      const result = await call({ ...command, requestId, source, actions, inputMode: "shared" },
-        AbortSignal.any([stop.signal, AbortSignal.timeout(8500)]));
+      const input = { ...command, requestId, source, actions, inputMode: "shared" };
+      const signal = AbortSignal.any([stop.signal, AbortSignal.timeout(8500)]);
+      const direct = liveInput.value ? receiver?.sendInput?.(input, signal) : undefined;
+      const result = direct ? await direct.catch(error => {
+        // Delivery is unknown. Release the original session before taking another input path.
+        if (!stop.signal.aborted) {
+          phase.value = "interrupted";
+          inputIssue.value = t("本次键鼠操作未确认");
+          void endSession();
+        }
+        throw error;
+      }) : await call(input, signal);
       if (result.state !== "injected" && result.state !== "completed") throw new Error(String(result.reason || result.state));
       releaseOnFailure = undefined;
       inputIssue.value = "";

@@ -55,6 +55,7 @@ public static class RabiComputer {
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] static extern bool SetWindowDisplayAffinity(IntPtr window,uint affinity);
+    [DllImport("dwmapi.dll")] static extern int DwmFlush();
     [DllImport("user32.dll",SetLastError=true)] static extern uint SendInput(uint count,Input[] inputs,int size);
     [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
     [DllImport("user32.dll",SetLastError=true)] static extern bool RegisterHotKey(IntPtr window,int id,uint modifiers,uint key);
@@ -1830,18 +1831,19 @@ public static class RabiComputer {
         }
     }
     class ControlBar:Form {
+        const uint ExcludeFromCapture=0x11;
         public Dictionary<string,object> Source=new Dictionary<string,object>();Label label;Button close;
         readonly ControlAgentBadge badge=new ControlAgentBadge{Left=12};
         string noticeKey,dismissedKey,activityLayoutKey;readonly Stopwatch noticeClock=new Stopwatch();
         readonly List<Panel> activityRows=new List<Panel>();
         Font standardActivityFont,largeActivityFont;
-        public ControlBar(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;Size=new Size(410,70);Location=new Point(SystemInformation.VirtualScreen.Right-430,SystemInformation.VirtualScreen.Top+20);BackColor=Color.FromArgb(26,39,49);ForeColor=Color.White;
+        public ControlBar(){FormBorderStyle=FormBorderStyle.None;ShowInTaskbar=false;TopMost=true;StartPosition=FormStartPosition.Manual;Size=new Size(410,70);BackColor=Color.FromArgb(26,39,49);ForeColor=Color.White;
             label=new Label{Left=12,Top=10,Width=300,Height=52};Controls.Add(label);close=new Button{Text="退出控制",Left=314,Top=14,Width=86,Height=40};close.Click+=(s,e)=>{if(activeInputRequest!=null)MarkInputCancelled(new Dictionary<string,object>{{"requestId",activeInputRequest},{"controlSessionId",activeInputSession}});else if(session!=null)EndControl(session,"user-exit");else{dismissedKey=presentationRequestId+":"+presentationPhase;Hide();}};Controls.Add(close);
             Controls.Add(badge);
             Point start=Point.Empty;label.MouseDown+=(s,e)=>{if(e.Button==MouseButtons.Left)start=e.Location;};label.MouseMove+=(s,e)=>{if(e.Button==MouseButtons.Left)Location=new Point(Left+e.X-start.X,Top+e.Y-start.Y);};}
         protected override bool ShowWithoutActivation{get{return true;}}
         protected override CreateParams CreateParams{get{var value=base.CreateParams;value.ExStyle|=0x08000000|0x80;return value;}}
-        protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);SetWindowDisplayAffinity(Handle,0x11);}
+        protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);SetWindowDisplayAffinity(Handle,ExcludeFromCapture);}
         void RefreshActivityRows(List<DesktopActivity> extraRows,int primaryHeight,bool large){
             var key=new StringBuilder().Append(primaryHeight).Append(large);
             foreach(var item in extraRows)key.Append('|').Append(item.order).Append(':').Append(item.phase).Append(':').Append(item.presentationVersion);
@@ -1881,7 +1883,6 @@ public static class RabiComputer {
             }else{noticeKey=null;noticeClock.Reset();}
             var otherRows=AdditionalActivityRows();
             if(!primary&&otherRows.Count==0){Hide();return;}
-            if(!Visible){Show();ShowWindow(Handle,4);}
             var display=Obj(presentationDisplay);var area=Obj(Get(display,"workArea"));Rectangle work=area.Count==0?DesktopScreen.FromHandle(GetForegroundWindow()).WorkingArea:new Rectangle((int)Num(area,"x"),(int)Num(area,"y"),(int)Num(area,"width"),(int)Num(area,"height"));
             bool large=Str(config,"textSize","standard")=="large";int primaryHeight=large?90:70;
             if(label.Height!=primaryHeight-20){
@@ -1902,6 +1903,13 @@ public static class RabiComputer {
                 (showAgent?Str(Source,"label","未知 Agent")+"\n":"")+status+" · "+
                 Str(Obj(Get(settings,"control")),"exitShortcut","Ctrl+Alt+Esc")+" 退出"+
                 (remaining.HasValue&&remaining.Value<=countdown*1000?" · 剩余 "+Math.Ceiling(remaining.Value/1000)+" 秒":"");
+            if(!Visible){
+                // The first captured frame must use the exclusion on the composed, fully positioned bar.
+                Show();
+                ShowWindow(Handle,4);
+                SetWindowDisplayAffinity(Handle,ExcludeFromCapture);
+                DwmFlush();
+            }
         }
         protected override void WndProc(ref Message message){if(message.Msg==0x312&&message.WParam.ToInt32()==1&&physicalExitPending){physicalExitPending=false;EndControl(session,"user-shortcut");}base.WndProc(ref message);}
         protected override void Dispose(bool disposing){

@@ -6,6 +6,7 @@ export const recordingIdPattern = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$
 export const recordingMovieName = /^segment-[1-9]\d*-track-[1-9]\d*\.(?:mkv|mp4)$/;
 const dayMs = 86_400_000;
 const gib = 1024 ** 3;
+const inventoryReadConcurrency = 8;
 export const recordingIsTerminal = job => ["completed", "failed", "cancelled", "expired"].includes(job.state);
 
 export class RecordingStorage {
@@ -66,40 +67,46 @@ export class RecordingStorage {
       }
       return removed;
     };
-    for (const dir of directories) {
-      if (!dir.isDirectory() || !recordingIdPattern.test(dir.name)) continue;
-      const receipt = await this.read(dir.name).catch(error => {
+    const inspect = async ({ name }) => {
+      const receipt = await this.read(name).catch(error => {
         if (error instanceof SyntaxError) return null;
         throw error;
       });
-      const directory = path.join(this.root, dir.name);
-      const expiry = receipt && this.expiresAt(receipt, policy);
-      const interruptedExpiry = receipt && !recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.endAt)
-        && policy.retentionDays > 0 ? receipt.endAt + Math.max(30_000, policy.retentionDays * dayMs) : null;
-      const deadline = expiry ?? interruptedExpiry;
-      const expired = receipt && (receipt.state === "expired" || deadline != null && this.now() >= deadline);
+      const directory = path.join(this.root, name);
       const files = [];
       let bytes = 0;
-      for (const name of await fs.readdir(directory)) {
-        if (!recordingMovieName.test(name)) continue;
-        const stat = await fs.lstat(path.join(directory, name)).catch(error => {
+      for (const file of await fs.readdir(directory)) {
+        if (!recordingMovieName.test(file)) continue;
+        const stat = await fs.lstat(path.join(directory, file)).catch(error => {
           if (error.code === "ENOENT") return null;
           throw error;
         });
         if (!stat?.isFile()) continue;
         bytes += stat.size;
-        files.push({ name, size: stat.size });
+        files.push({ name: file, size: stat.size });
       }
-      if (receipt?.permanent) { permanentBytes += bytes; continue; }
-      cacheBytes += bytes;
-      if (!clean || !receipt || protectedIds?.includes(dir.name)) continue;
-      if (expired) {
-        cacheBytes -= await expire(receipt, directory, files);
-        continue;
-      }
-      if (includeDeadline && deadline != null) nextCleanupAt = Math.min(nextCleanupAt ?? Infinity, deadline);
-      if (bytes && recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.finishedAt)) {
-        evictable.push({ receipt, directory, files });
+      return { name, receipt, directory, files, bytes };
+    };
+    const recordings = directories.filter(dir => dir.isDirectory() && recordingIdPattern.test(dir.name));
+    for (let start = 0; start < recordings.length; start += inventoryReadConcurrency) {
+      // Read a bounded set at once. Expiry and capacity eviction remain ordered.
+      const batch = await Promise.all(recordings.slice(start, start + inventoryReadConcurrency).map(inspect));
+      for (const { name, receipt, directory, files, bytes } of batch) {
+        if (receipt?.permanent) { permanentBytes += bytes; continue; }
+        cacheBytes += bytes;
+        if (!clean || !receipt || protectedIds?.includes(name)) continue;
+        const expiry = this.expiresAt(receipt, policy);
+        const interruptedExpiry = !recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.endAt)
+          && policy.retentionDays > 0 ? receipt.endAt + Math.max(30_000, policy.retentionDays * dayMs) : null;
+        const deadline = expiry ?? interruptedExpiry;
+        if (receipt.state === "expired" || deadline != null && this.now() >= deadline) {
+          cacheBytes -= await expire(receipt, directory, files);
+          continue;
+        }
+        if (includeDeadline && deadline != null) nextCleanupAt = Math.min(nextCleanupAt ?? Infinity, deadline);
+        if (bytes && recordingIsTerminal(receipt) && Number.isSafeInteger(receipt.finishedAt)) {
+          evictable.push({ receipt, directory, files });
+        }
       }
     }
     if (clean && policy.cacheMaxGiB > 0 && cacheBytes + reserveBytes > policy.cacheMaxGiB * gib) {

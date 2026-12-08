@@ -3671,7 +3671,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <v-btn v-if="!cloudVideo" size="small" variant="text" :prepend-icon="generateAudio ? 'mdi-volume-high' : 'mdi-volume-off'" :aria-pressed="generateAudio" @click="generateAudio=!generateAudio">{{ generateAudio ? '生成声音' : '无声' }}</v-btn>
           <v-btn v-if="!cloudVideo" size="small" variant="text" :aria-pressed="quickGeneration" :disabled="!selectedWorkflow" prepend-icon="mdi-lightning-bolt" @click="quickGeneration=!quickGeneration">{{ quickGeneration ? '快速' : '标准' }}</v-btn>
           <button type="button" class="workflow-action" :aria-label="mediaStep(item) ? '更新流程参数' : '加入工作流'" :title="mediaStep(item) ? '更新流程参数' : '加入工作流'" @click="action(()=>configureMediaStep(item))"><v-icon icon="mdi-source-branch" size="16" /><span>{{mediaStep(item) ? "更新流程参数" : "加入工作流"}}</span></button>
-          <v-btn class="generate-button panel-send" size="small" variant="flat" icon="mdi-send-variant-outline" aria-label="生成视频" :disabled="busy || uploading || !videoInputPrompt.trim() || !!inputProblem" :loading="busy" @click="action(submit)" />
+          <v-btn class="generate-button panel-send" size="small" variant="flat" icon="mdi-send-variant-outline" aria-label="生成视频" :disabled="busy || uploading || (!cloudVideo && !videoInputPrompt.trim()) || !!inputProblem" :loading="busy" @click="action(submit)" />
         </div>
       </section>
       </Teleport>

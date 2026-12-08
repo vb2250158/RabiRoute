@@ -1,4 +1,5 @@
 import { receivedVideoSample, selectedVideoLink, type DesktopVideoLink } from "./desktopVideoLink";
+import { DesktopInputChannel } from "./desktopInputChannel";
 
 /** One receive-only video track, owned by the remote desktop dialog. */
 export class DesktopVideoReceiver {
@@ -13,9 +14,10 @@ export class DesktopVideoReceiver {
   private presentationWidth = 0;
   private presentationHeight = 0;
   private videoCounters?: ReturnType<typeof receivedVideoSample>["counters"];
+  private inputChannel?: DesktopInputChannel;
   lastFrameAt = 0;
   constructor(private readonly player: HTMLVideoElement, private readonly presented: (size: string) => void,
-    private readonly failed: () => void) {
+    private readonly failed: () => void, private readonly enableInputChannel = false) {
     this.peer.onconnectionstatechange = () => {
       clearTimeout(this.disconnectWatch);
       const state = this.peer.connectionState;
@@ -75,6 +77,7 @@ export class DesktopVideoReceiver {
 
   async offer() {
     const transceiver = this.peer.addTransceiver("video", { direction: "recvonly" });
+    if (this.enableInputChannel) this.inputChannel = new DesktopInputChannel(this.peer);
     const codecs = globalThis.RTCRtpReceiver?.getCapabilities?.("video")?.codecs.filter(codec =>
       codec.mimeType.toLowerCase() === "video/h264" && codec.sdpFmtpLine?.includes("packetization-mode=1"));
     if (codecs?.length && transceiver.setCodecPreferences) transceiver.setCodecPreferences(codecs);
@@ -100,12 +103,16 @@ export class DesktopVideoReceiver {
     if (typeof sdp !== "string") throw new Error("Desktop video unavailable");
     await this.peer.setRemoteDescription({ type: "answer", sdp });
   }
+  sendInput(command: Record<string, unknown>, signal: AbortSignal) {
+    return this.inputChannel?.send(command, signal);
+  }
   close() {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.disconnectWatch);
     this.peer.onconnectionstatechange = null;
     this.peer.ontrack = null;
+    this.inputChannel?.close();
     this.peer.close();
     if (this.callbackId !== undefined) this.player.cancelVideoFrameCallback(this.callbackId);
     this.player.srcObject = null;

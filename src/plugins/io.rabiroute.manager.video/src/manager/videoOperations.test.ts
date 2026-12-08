@@ -16,6 +16,10 @@ import { evaluateLanAgentRequest, assertTrustedLanAgentPrincipal } from "../../.
 import { markAuthenticatedConnectionRequest } from "../../../../manager/connectionRequestAccess.js";
 import { registerLanAgentBodyGuard } from "../../../../manager/lanAgentBodyAuthority.js";
 import { localModelSettingsRequestAllowed } from "../../../../manager/speechModelSettingsAccess.js";
+import { createExternalModelKeys } from "../../../../manager/externalModelKeys.js";
+import { externalModelPrefix } from "../../../../../packages/rabi-api-contract/request.mjs";
+// @ts-ignore Native plugin routes are packaged as ESM.
+import { createExternalModelOperations } from "../../externalModelOperations.mjs";
 // @ts-ignore Native plugin owners, exercised with controlled runtime drivers only.
 import { VideoService } from "../../service.mjs";
 // @ts-ignore Native plugin owner.
@@ -83,7 +87,8 @@ async function fixture(t: test.TestContext, allowLoopback = false) {
   let streamCreated: (() => void) | undefined;
   const eventSource = { job: events.job, compute(access: ReturnType<typeof createVideoRequestAccess>) { const stream = events.compute(access); streamCreated?.(); return stream; } };
   const nativeContext = { contracts: createVideoContracts(catalog), runtime, catalog, service, models, assets, computeAssets, projects, runs, events: eventSource, readJsonBody };
-  const bundle = createVideoOperations({ ...nativeContext, owner: createVideoOperationsOwner(nativeContext) } as never);
+  const owner = createVideoOperationsOwner(nativeContext);
+  const bundle = createVideoOperations({ ...nativeContext, owner } as never);
   const registry = new ManagerPluginRouteRegistry(), operations = registry.registerOperations("video-fixture", bundle.operations); cleanup.push(() => operations.dispose());
   const proxies = registry.registerHttpProxies("video-fixture", bundle.proxies); cleanup.push(() => proxies.dispose());
   const authority = new LanAgentAuthority({ statePath: path.join(root, "node-authority.json") }), credential = authority.enroll(authority.issueBootstrapTicket().ticket, "empty-video-node");
@@ -114,8 +119,91 @@ async function fixture(t: test.TestContext, allowLoopback = false) {
     const hold = { entered, closed, respond: undefined as (() => void) | undefined }; pendingPeer = hold;
     return { started, closed: finished, respond: () => { assert.ok(hold.respond); hold.respond(); } };
   };
-  return { root, runtime, catalog, model, events, service, models, assets, computeAssets, projects, runs, bundle, registry, operations, proxies, authority, credential, base, request, savedJob, calls, releases, holdPeer, setAlive: (value: boolean) => { alive = value; }, onStreamCreated: (callback: () => void) => { streamCreated = callback; } };
+  return { root, runtime, catalog, model, events, service, models, assets, computeAssets, projects, runs, bundle, registry, operations, proxies, authority, credential, base, request, savedJob, calls, releases, holdPeer, nativeContext, owner, setAlive: (value: boolean) => { alive = value; }, onStreamCreated: (callback: () => void) => { streamCreated = callback; } };
 }
+
+test("external keys manage expiry and isolate native model jobs, media and references", async t => {
+  const fixtureState = await fixture(t, true);
+  const { base, root, registry, nativeContext, owner, service } = fixtureState;
+  const keyFile = path.join(root, "external-keys.json");
+  const keys = createExternalModelKeys(() => keyFile);
+  const workflow = "minimax_h3_lightx2v_no_pic";
+  const videoModels = { listModels: async () => [{ id: "test-autodl", name: "AutoDL test", model: workflow }] };
+  service.videoModels = videoModels;
+  const routes = createExternalModelOperations({ ...nativeContext, owner, keys, videoModels,
+    assertReady() {}, endpoints: () => [], prefix: externalModelPrefix });
+  const operations = registry.registerOperations("external-models-fixture", routes.operations);
+  const proxies = registry.registerHttpProxies("external-models-fixture", routes.proxies);
+  t.after(async () => { await operations.dispose(); await proxies.dispose(); });
+
+  const admin = base + "/api/model-services/api-management";
+  const api = base + externalModelPrefix;
+  const json = (body: unknown, method = "POST") => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const create = async (name: string, models: string[], expiresInDays: number | null) => {
+    const result = await fetch(admin + "/keys", json({ name, models, expiresInDays }));
+    assert.equal(result.status, 201, await result.clone().text());
+    return result.json();
+  };
+  const localModel = fixtureState.catalog.models.find((row: { mode: string }) => row.mode !== "image").id;
+  const beforeCreate = Date.now();
+  const first = await create("AutoDL", ["api:test-autodl", localModel], 30);
+  const firstExpiry = Date.parse(first.key.expiresAt);
+  assert.ok(firstExpiry >= beforeCreate + 30 * 86_400_000 && firstExpiry <= Date.now() + 30 * 86_400_000);
+  const second = await create("Local", [localModel], null);
+  const auth = (apiKey: string) => ({ authorization: "Bearer " + apiKey });
+  assert.equal((await fetch(api + "/models")).status, 401);
+  const settings = await (await fetch(admin)).json();
+  assert.equal(settings.keys.length, 2);
+  assert.ok(!JSON.stringify(settings).includes(first.apiKey));
+  assert.ok(!(await fs.readFile(keyFile, "utf8")).includes(first.apiKey));
+  const persisted = createExternalModelKeys(() => keyFile);
+  assert.ok(await persisted.authenticate(auth(first.apiKey).authorization));
+  const visible = await (await fetch(api + "/models", { headers: auth(second.apiKey) })).json();
+  assert.deepEqual(visible.models.map((model: { id: string }) => model.id), [localModel]);
+  const submit = (apiKey: string, body: object) => fetch(api + "/videos", {
+    ...json(body), headers: { ...auth(apiKey), "content-type": "application/json", "idempotency-key": "same-key-for-both-clients" }
+  });
+  const hostedCommand = { model: "api:test-autodl", prompt: "test", duration: 3, resolution: "480p竖" };
+  assert.equal((await submit(second.apiKey, hostedCommand)).status, 403);
+  const firstResponse = await submit(first.apiKey, hostedCommand);
+  assert.equal(firstResponse.status, 202, await firstResponse.clone().text());
+  const { id } = await firstResponse.json();
+  const owned = service.jobs.get(id);
+  assert.equal(owned.externalModelKeyId, first.key.id);
+  assert.equal((await (await submit(first.apiKey, hostedCommand)).json()).id, id);
+  assert.equal((await fetch(api + "/videos/" + id, { headers: auth(second.apiKey) })).status, 404);
+  assert.equal((await fixtureState.request("/compute/jobs/" + id)).status, 404);
+  const local = await submit(second.apiKey, { model: localModel, prompt: "test" });
+  assert.equal(local.status, 202, await local.clone().text());
+  assert.notEqual((await local.json()).id, id);
+  const mp4 = id + "-autodl.mp4";
+  await fs.mkdir(path.join(root, "provider-output"), { recursive: true });
+  await fs.writeFile(path.join(root, "provider-output", mp4), "0123456789");
+  Object.assign(owned, { status: "succeeded", output: { filename: mp4, subfolder: "" } });
+  const media = await fetch(api + "/videos/" + id + "/content", { headers: { ...auth(first.apiKey), range: "bytes=1-3" } });
+  assert.equal(media.status, 206, await media.clone().text());
+  assert.equal(await media.text(), "123");
+  assert.equal((await fetch(api + "/videos/" + id + "/content", { headers: auth(second.apiKey) })).status, 404);
+  const asset = await fetch(api + "/assets?kind=image", {
+    method: "POST", headers: { ...auth(first.apiKey), "content-type": "image/png" }, body: Buffer.from("controlled image payload")
+  });
+  assert.equal(asset.status, 201, await asset.clone().text());
+  const { id: assetId } = await asset.json();
+  assert.equal((await fixtureState.request("/compute/assets/" + assetId, "DELETE")).status, 404);
+
+  const beforeUpdate = Date.now();
+  const updated = await fetch(admin + "/keys/" + first.key.id, json({ expiresInDays: 90 }, "PATCH"));
+  assert.equal(updated.status, 200);
+  const updatedExpiry = Date.parse((await updated.json()).expiresAt);
+  assert.ok(updatedExpiry >= beforeUpdate + 90 * 86_400_000 && updatedExpiry <= Date.now() + 90 * 86_400_000);
+  assert.equal((await fetch(admin + "/keys/" + first.key.id, json({ expiresInDays: 0 }, "PATCH"))).status, 400);
+  await keys.update(first.key.id, new Date(Date.now() - 1).toISOString(), () => {});
+  assert.equal((await fetch(api + "/models", { headers: auth(first.apiKey) })).status, 401);
+  assert.equal((await fetch(admin + "/keys/" + first.key.id, json({ expiresInDays: null }, "PATCH"))).status, 200);
+  assert.equal((await fetch(api + "/models", { headers: auth(first.apiKey) })).status, 200);
+  assert.equal((await fetch(admin + "/keys/" + first.key.id, { method: "DELETE" })).status, 200);
+  assert.equal((await fetch(api + "/videos/" + id, { headers: auth(first.apiKey) })).status, 401);
+});
 
 test("original Video contracts and separate Workbench contracts register with public connection access", async t => {
   const f = await fixture(t), original = (row: { contract: { operationId: string } }) => !row.contract.operationId.startsWith("manager.video.workbench.");
@@ -405,6 +493,11 @@ test("Workbench discovery validates original HTTP project, canvas, media, run an
   const runId=randomUUID(),run=await read(prefix+"/runs","POST",{id:runId,revision:saved.revision},202);assert.equal(run.id,runId);
   await f.runs.flights.get(runId);
   const waiting=await read(`/v2/runs/${runId}`);assert.equal(waiting.state,"waiting_human");
+  const progress=await read(`/v2/runs/${runId}/progress`);
+  assert.equal(progress.runId,runId);
+  assert.equal(progress.remainingNodes,1);
+  assert.deepEqual(progress.runningGroups,[]);
+  assert.deepEqual(progress.waitingNodes,[{nodeId:"review",title:waiting.attempts.review.title,state:"waiting_human"}]);
   assert.equal((await read(prefix+"/runs")).runs[0].id,runId);assert.ok(Array.isArray((await read(`/v2/runs/${runId}/logs`)).entries));
   const finished=await read(`/v2/runs/${runId}/complete`,"POST",{nodeId:"review",attemptId:waiting.attempts.review.id,identity:"fixture reviewer",evidence:{reviewed:true}});assert.equal(finished.attempts.review.state,"succeeded");
   await f.runs.flights.get(runId);assert.equal((await read(`/v2/runs/${runId}`)).state,"succeeded");

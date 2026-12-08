@@ -20,6 +20,7 @@ class NativeFixture extends EventEmitter {
     if (action === "annotation.track.start") return { trackingId: body.trackingId, state: "tracking", targets: body.targets, objects: [] };
     if (action === "annotation.track.stop") return { trackingId: body.trackingId, state: "stopped" };
     if (action === "screen.capture") return this.capture ? this.capture(body) : { frameId: "fixture-frame", data: "fixture", source: body.source };
+    if (action === "screen.wait" && this.wait) return this.wait(body);
     return { state: "completed", releaseState: "released" };
   }
   async close() { this.closed = true; }
@@ -62,6 +63,34 @@ test("a browser desktop and two Agents share the foreground queue with independe
     assert.equal(yielded.state, "cancelled");
     assert.equal(yielded.reason, "web-user-input-held");
     assert.equal((await f.owner.execute({ action: "control.status", controlSessionId: opened.controlSessionId })).state, "active");
+  } finally {
+    await f.owner.stop();
+  }
+});
+
+test("an Agent can observe the result of shared input without ending the browser's control lease", async () => {
+  const f = fixture();
+  const browser = { ...f.context, sourceId: "webgui:browser" };
+  const source = { kind: "virtual", frameId: "frame-before", imageItemId: "image-before" };
+  f.native.wait = () => ({ state: "changed", capture: { frameId: "frame-after" } });
+  const opened = await f.owner.execute(request("control.begin"), browser);
+  const batch = () => request("input.perform", {
+    actions: [{ type: "key", keys: ["A"] }], source, captureAfter: { waitMs: 200 }
+  });
+  try {
+    const result = await f.owner.execute(batch(), f.context);
+    assert.equal(result.state, "injected");
+    assert.deepEqual(result.capture, { frameId: "frame-after" });
+    const waits = f.native.calls.filter(call => call.action === "screen.wait");
+    assert.equal(waits.length, 1);
+    assert.deepEqual(waits[0].body.source, source);
+    assert.equal((await f.owner.execute({ action: "control.status", controlSessionId: opened.controlSessionId })).state, "active");
+    assert.equal(f.native.calls.some(call => call.action === "control.end"), false);
+
+    f.native.inject = () => ({ state: "injected", completedActions: 1, releaseState: "uncertain" });
+    const uncertain = await f.owner.execute(batch(), f.context);
+    assert.equal(uncertain.capture.state, "unavailable");
+    assert.equal(f.native.calls.filter(call => call.action === "screen.wait").length, 1);
   } finally {
     await f.owner.stop();
   }

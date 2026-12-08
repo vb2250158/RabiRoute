@@ -82,6 +82,8 @@ Start from the Rabi page. Only the fixed installed ComfyUI component is launched
 
 ## API
 
+To share video models with external LAN or WAN clients, issue keys and find addresses under **Model services → API management**. See [Share model services over HTTP](model-service-api_en.md).
+
 ### Multimodal references
 
 Ref2VA installs on demand and shares the text encoder and video VAE. Its additional diffusion and audio VAE weights require about 20.1 GiB. Missing Ref2VA files do not block installed FL2VA models. The additional files are `diffusion_models/minimax_h3_ref2va_pruned_int8_convrot.safetensors` and `vae/minimax_h3_audio_vae_fp32.safetensors`.

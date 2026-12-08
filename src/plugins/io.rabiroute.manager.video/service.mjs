@@ -128,7 +128,7 @@ export class VideoService {
     this.publish("video.changed", { jobId: job.id, status: job.status });
   }
   view(job) {
-    const { keyHash, commandHash, parameters, firstFrame, lastFrame, output, ...value } = job;
+    const { keyHash, commandHash, parameters, firstFrame, lastFrame, output, externalModelKeyId, ...value } = job;
     const image = isCliImageModel(job.model) || this.catalog.models.find(row=>row.id===job.model)?.mode === "image";
     const prefix = job.computeOnly ? "/api/video/compute/jobs" : "/api/video/jobs";
     return { ...value, mediaKind: image ? "image" : "video", imageUrl: image && job.status === "succeeded" && !job.outputPurged ? `${prefix}/${job.id}/image` : undefined, hasFirstFrame: Boolean(firstFrame), hasLastFrame: Boolean(lastFrame), videoUrl: !image && job.status === "succeeded" && !job.outputPurged ? `${prefix}/${job.id}/video` : undefined };
@@ -267,7 +267,10 @@ export class VideoService {
     try { command = isHostedVideo(input?.model) ? hostedCommand(input) : cliImage ? cliImageCommand(input) : validateCommand(input, this.catalog); } catch (error) { throw new VideoError(error.message); }
     const hash = value => createHash("sha256").update(value).digest("hex");
     const deviceId = options.deviceId || "";
-    const keyHash = hash(`${options.computeOnly ? "compute:" : ""}${key}`), commandHash = hash(JSON.stringify(deviceId ? {...command, computeDeviceId:deviceId} : command));
+    const externalModelKeyId = options.externalModelKeyId;
+    const keyHash = hash(`${externalModelKeyId ? "model-api:" + externalModelKeyId + ":" : options.computeOnly ? "compute:" : ""}${key}`);
+    const commandHash = hash(JSON.stringify(deviceId ? {...command, computeDeviceId:deviceId} : command));
+    const jobScope = { ...(options.computeOnly ? { computeOnly: true } : {}), ...(externalModelKeyId ? { externalModelKeyId } : {}) };
     return this.exclusive(async () => {
       if (isHostedVideo(command.model) && !(access ? access.modelServicesAllowed : options.modelServicesAllowed === true)) throw new VideoError("当前请求没有调用本机 API 模型的权限。",403);
       if (cliImage && !(access ? access.cliImageAllowed : options.cliImageAllowed === true))
@@ -290,7 +293,7 @@ export class VideoService {
           throw new VideoError("AutoDL 模型不可用。", 409);
         if (options.modelAllowed?.(command.model) === false) throw new VideoError("此电脑未提供所选模型。", 403);
         return this.enqueue({ ...command, ...(deviceId ? { computeDeviceId: deviceId } : {}),
-          ...(options.computeOnly ? { computeOnly: true } : {}), keyHash, commandHash }, access);
+          ...jobScope, keyHash, commandHash }, access);
       }
       if (cliImage) {
         if (deviceId && options.computeOnly) throw new VideoError("模型执行请求不能转给另一台电脑。");
@@ -299,7 +302,7 @@ export class VideoService {
           throw new VideoError("所选 CLI 生图模型不可用，请在模型服务中重新检测。", 409);
         if (options.modelAllowed?.(command.model) === false) throw new VideoError("此电脑未提供所选模型。", 403);
         return this.enqueue({ ...command, ...(deviceId ? { computeDeviceId: deviceId } : {}),
-          ...(options.computeOnly ? { computeOnly: true } : {}), keyHash, commandHash }, access);
+          ...jobScope, keyHash, commandHash }, access);
       }
       let capability = deviceId ? await this.remote.status(deviceId, access) : null;
       if (capability?.computeError) throw new VideoError(capability.computeError, 409);
@@ -321,6 +324,7 @@ export class VideoService {
 
       if(command.references) {
         const references=await Promise.all(command.references.map(id=>(options.computeOnly ? this.computeAssets : this.assets).read(id, access)));
+        if (references.some(asset => asset.externalModelKeyId !== externalModelKeyId)) throw new VideoError("参考素材不存在，请重新上传。", 404);
         routingCommand.referenceKinds = references.map(asset=>asset.kind);
         for(const [kind,limit] of [["image",9],["video",3],["audio",3]]) if(references.filter(a=>a.kind===kind).length>limit) throw new VideoError("参考素材数量超出模式限制。");
       }
@@ -328,7 +332,7 @@ export class VideoService {
       catch(error) { throw new VideoError(error.message,409); }
       if (availableWorkflows && !availableWorkflows.some(row=>row.model===command.model && row.workflowId===resolved.workflowId && row.generateAudio===!!command.generateAudio)) throw new VideoError("工作流依赖尚未就绪。",409);
       if (options.modelAllowed?.(command.model) === false) throw new VideoError("此电脑未提供所选模型。", 403);
-      return this.enqueue({ ...command, ...(deviceId ? {computeDeviceId:deviceId} : {}), ...(options.computeOnly ? {computeOnly:true} : {}), workflowId: resolved.workflowId, samplingSteps: resolved.steps, keyHash, commandHash }, access);
+      return this.enqueue({ ...command, ...(deviceId ? {computeDeviceId:deviceId} : {}), ...jobScope, workflowId: resolved.workflowId, samplingSteps: resolved.steps, keyHash, commandHash }, access);
     }, access);
   }
   async enqueue(values, access) {

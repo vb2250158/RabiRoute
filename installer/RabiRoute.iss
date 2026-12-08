@@ -32,6 +32,7 @@ DefaultGroupName=RabiRoute
 DisableProgramGroupPage=yes
 DisableStartupPrompt=yes
 DisableWelcomePage=yes
+DisableDirPage=no
 DisableReadyPage=yes
 DirExistsWarning=no
 SetupLogging=yes

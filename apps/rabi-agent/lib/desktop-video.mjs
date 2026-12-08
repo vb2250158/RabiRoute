@@ -135,17 +135,25 @@ export function desktopEncoderCommands({ bounds, width, height, fps, singleDispl
   const output = fragmented
     ? ["-movflags", "+empty_moov+default_base_moof+frag_keyframe", "-frag_duration", "150000", "-f", "mp4", "pipe:1"]
     : ["-f", "rtp", "-rtpflags", "skip_rtcp", "-payload_type", "96", "rtp://127.0.0.1:" + port + "?pkt_size=1150"];
-  const codecs = [["h264_nvenc", "-preset", "p1", "-tune", "ull"], ["h264_qsv", "-async_depth", "1"],
+  const codecs = [["h264_nvenc", "-preset", "p1", "-tune", "ull", "-delay", "0", "-zerolatency", "1"], ["h264_qsv", "-async_depth", "1"],
     ["h264_amf", "-usage", "ultralowlatency"], ["h264_mf", "-hw_encoding", "1", "-scenario", "display_remoting", "-rate_control", "cbr"], ["libx264", "-preset", "ultrafast", "-tune", "zerolatency"]];
   const dxgiCodecs = singleDisplay ? codecs.filter(args => ["h264_nvenc", "h264_mf"].includes(args[0])) : [];
-  const attempts = [...dxgiCodecs.map(codecArgs => ({ dxgi: true, codecArgs })),
+  const nativeSize = bounds.width === outWidth && bounds.height === outHeight;
+  const attempts = [...dxgiCodecs.flatMap(codecArgs => {
+    if (codecArgs[0] !== "h264_nvenc") return [{ dxgi: true, codecArgs }];
+    const gpu = { dxgi: true, codecArgs, gpuSurface: true };
+    if (nativeSize) return [gpu];
+    const softwareResize = { dxgi: true, codecArgs };
+    return format === "rtp" ? [gpu, softwareResize] : [softwareResize];
+  }),
     ...codecs.map(codecArgs => ({ dxgi: false, codecArgs }))];
-  for (const { dxgi, codecArgs: [codec, ...options] } of attempts) {
-    const gpuSurface = dxgi && codec === "h264_nvenc" && bounds.width === outWidth && bounds.height === outHeight;
+  for (const { dxgi, gpuSurface, codecArgs: [codec, ...options] } of attempts) {
     const filters = gpuSurface ? [] : ["-vf", (dxgi ? "hwdownload,format=bgra," : "") + scale];
     const modes = !gpuSurface && maxDrops > 0 ? [true, false] : [false];
     for (const adaptive of modes) {
-      const filter = gpuSurface ? [] : [filters[0], filters[1] + (adaptive ? decimate : "") + ",format=nv12"];
+      const filter = gpuSurface
+        ? nativeSize ? [] : ["-vf", `scale_d3d11=width=${outWidth}:height=${outHeight}:format=nv12`]
+        : [filters[0], filters[1] + (adaptive ? decimate : "") + ",format=nv12"];
       const forceIdr = codec === "h264_qsv" ? ["-forced_idr", "1"] : codec === "h264_nvenc" ? ["-forced-idr", "1"] : [];
       candidates.push(["-nostdin", "-hide_banner", "-loglevel", "error", ...(dxgi ? decoder : input),
         ...filter, "-an", "-c:v", codec, ...options, "-profile:v", codec === "h264_mf" ? "66" : "baseline", "-bf", "0",
@@ -196,18 +204,26 @@ export async function startDesktopMp4(geometry, fps, signal) {
 }
 
 export function validDesktopOffer(offer) {
-  return offer && Number.isSafeInteger(offer.fps) && offer.fps >= 1 && offer.fps <= 60
-    && typeof offer.sdp === "string" && offer.sdp.length <= 60000 && offer.sdp.startsWith("v=0")
-    && /^m=video .*UDP\/TLS\/RTP\/SAVPF /m.test(offer.sdp) && offer.sdp.match(/^m=/gm)?.length === 1
-    && /^a=recvonly\s*$/m.test(offer.sdp) && /^a=rtpmap:\d+ H264\/90000\s*$/im.test(offer.sdp);
+  if (!offer || !Number.isSafeInteger(offer.fps) || offer.fps < 1 || offer.fps > 60
+    || typeof offer.sdp !== "string" || offer.sdp.length > 60000 || !offer.sdp.startsWith("v=0")) return false;
+  const media = offer.sdp.split(/^m=/m).slice(1);
+  const video = media.find(section => /^video .*UDP\/TLS\/RTP\/SAVPF /.test(section));
+  if (!video || !/^a=recvonly\s*$/m.test(video) || /^a=(?:sendrecv|sendonly|inactive)\s*$/m.test(video)
+    || !/^a=rtpmap:\d+ H264\/90000\s*$/im.test(video)) return false;
+  return media.length === 1 || (media.length === 2
+    && media.some(section => /^application \d+ UDP\/DTLS\/SCTP webrtc-datachannel\r?\n/.test(section)));
 }
 
-export async function startDesktopVideo(offer, geometry, signal, onMediaStats) {
+export async function startDesktopVideo(offer, geometry, signal, onMediaStats, onInputChannel) {
   const { MediaStreamTrack, RTCPeerConnection, useH264 } = await import("werift");
   signal.throwIfAborted();
   const peer = new RTCPeerConnection({
     iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
     codecs: { video: [useH264()] },
+  });
+  peer.onDataChannel.subscribe(channel => {
+    if (signal.aborted || !onInputChannel) channel.close();
+    else onInputChannel(channel);
   });
   const track = new MediaStreamTrack({ kind: "video" });
   const socket = createSocket("udp4");

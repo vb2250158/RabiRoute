@@ -70,6 +70,7 @@ function storm() {
   const stats = { reads: 0, reconciles: 0, dispatches: 0, writes: 0, authorizations: 0 };
   const store = {
     ready: async () => {},
+    onEndpointDeliveryChange: () => () => {},
     listEndpointDeliveryMetadata: () => rows.map(({ prompt, ...row }) => row),
     readEndpointDelivery: async id => { stats.reads++; return byId.get(id); },
     getEndpointDelivery: id => byId.get(id), assertEndpointDeliveryActive: () => {},
@@ -86,7 +87,7 @@ function storm() {
 }
 
 async function exerciseStartup(fixture) {
-  const recovery = new EndpointDeliveryRecovery(fixture.options);
+  const recovery = new EndpointDeliveryRecovery(fixture.options, { mobileChatOnly: true });
   const calls = { start: 0, event: 0, stop: 0, registrySubscriptions: 0 };
   const observed = Object.fromEntries(['start', 'onEvent', 'stop'].map(method => [method, (...args) => {
     calls[method === 'onEvent' ? 'event' : method]++;
@@ -94,6 +95,7 @@ async function exerciseStartup(fixture) {
   }]));
   let registryEvent, cleanup;
   const context = vm.createContext({
+    managerReadOnly: false,
     agentEndpointDelivery: { recovery: observed, stopSessionTitles: async () => {} },
     lanAgentRegistry: { onDeliveryRecoveryEvent: callback => { calls.registrySubscriptions++; registryEvent = callback; return () => {}; }, close: () => {} },
     managerRuntimeOwner: { register: (_id, callback) => { cleanup = callback; } },
@@ -112,10 +114,10 @@ async function exerciseStartup(fixture) {
   return calls;
 }
 
-test('startup, registry and receipt callbacks do not scan or dispatch 5400 unknown plus 2 prepared reservations', async () => {
+test('startup recovery reads no delivery bodies and dispatches no records outside mobile chat', async () => {
   const fixture = storm();
   const calls = await exerciseStartup(fixture);
-  assert.deepEqual(calls, { start: 0, event: 0, stop: 1, registrySubscriptions: 0 });
+  assert.deepEqual(calls, { start: 1, event: 0, stop: 1, registrySubscriptions: 0 });
   assert.deepEqual(fixture.stats, { reads: 0, reconciles: 0, dispatches: 0, writes: 0, authorizations: 0 });
   assert.equal(fixture.rows.length, 5402);
 });

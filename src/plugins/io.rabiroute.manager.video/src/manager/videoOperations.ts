@@ -70,6 +70,7 @@ export type VideoOperationsContext = {
   };
   events: { compute(access: VideoRequestAccess): ApiOperationStream; job(service: VideoNativeService, job: VideoNativeJob, access: VideoRequestAccess): ApiOperationStream };
   runs: {readTextPreviews(project:string,canvas:string):{texts:Record<string,string>};listCli(refresh?:boolean, sharing?: VideoRequestAccess["modelSharing"], signal?: AbortSignal):Promise<unknown>;generateCliText(body: unknown, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>
+    progress(id: string): Promise<unknown>;
     canvasActivity(project:string,canvas:string,access:VideoRequestAccess):Promise<unknown>;
     readArtifactText(id:string,artifactId:string,access: VideoRequestAccess):Promise<unknown>;
     saveArtifactText(id:string,artifactId:string,body:unknown,access: VideoRequestAccess):Promise<unknown>;
@@ -127,6 +128,7 @@ const videoPurposes: Record<string, string> = {
   "workbench.trigger-read": "查询原工作台触发回执",
   "workbench.runs-list": "查询画布生成任务",
   "workbench.run-read": "读取画布任务状态",
+  "workbench.run-progress": "按执行 ID 查询画布进度、剩余节点和运行中分组",
   "workbench.canvas-activity": "读取画布节点状态与产物",
   "workbench.text-previews": "读取画布生成中的文字预览",
   "workbench.run-refresh": "刷新画布任务状态",
@@ -184,6 +186,12 @@ function videoDiscovery(name: string): ApiOperationDefinition["discovery"] {
       : name === "workbench.canvas-edit" ? { inputSources: [
         { field: "body.base", operationId: "manager.video.workbench.canvas-read", resultPath: "" },
       ], relatedOperations: ["manager.video.workbench.canvas-read", "manager.video.workbench.canvases-list"] }
+      : name === "workbench.run-create" ? { inputSources: [
+        { field: "body.revision", operationId: "manager.video.workbench.canvas-read", resultPath: "/revision" },
+      ], relatedOperations: ["manager.video.workbench.canvas-read", "manager.video.workbench.run-progress"] }
+      : name === "workbench.run-progress" ? { inputSources: [
+        { field: "path.mediaId", operationId: "manager.video.workbench.run-create", resultPath: "/id" },
+      ], relatedOperations: ["manager.video.workbench.run-create", "manager.video.workbench.run-read"] }
       : name === "jobs.submit" || name === "compute.job-submit" ? { inputSources: [{ field: "body.model", operationId: "manager.video.models.read", resultPath: "/models", valuePath: "/id" }], relatedOperations: ["manager.video.models.read", "manager.video.assets.upload", "manager.video.jobs.list"] }
       : name === "job.read" || name === "job.cancel" || name === "job-image" || name === "job-video" ? { inputSources: [{ field: "path.mediaId", operationId: "manager.video.jobs.list", resultPath: "/jobs", valuePath: "/id" }] }
       : name.startsWith("workbench.") && name !== "workbench.definition" ? { relatedOperations: ["manager.video.workbench.definition", "manager.video.projects.list"] }
@@ -200,7 +208,11 @@ export function createVideoOperations(context: VideoOperationsContext) {
       ? "Generate text using the selected installed CLI model in an isolated directory."
       : name === "workbench.canvas-edit"
         ? "Read the canvas first. Submit the original base and your edited copy. Independent changes merge; overlapping changes return 409 without writing."
-        : "Use the original video " + name + " owner.",
+        : name === "workbench.run-create"
+          ? "Start a saved canvas revision. Supply a caller-generated UUID as body.id. Ready independent nodes execute in parallel. Keep the same ID for readback and retry."
+          : name === "workbench.run-progress"
+            ? "Read a compact snapshot for one run ID, including unfinished node counts and the canvas groups containing running nodes."
+            : "Use the original video " + name + " owner.",
     request: { path: options.rawRemainder ? { type: "object", required: [options.rawRemainder], properties: { [options.rawRemainder]: { type: "string" } }, additionalProperties: false } : suffix.includes(":projectId") ? { type:"object", required: ["projectId", ...(suffix.includes(":canvasId") ? ["canvasId"] : []), ...(suffix.includes(":mediaId") ? ["mediaId"] : [])], properties: {projectId:{type:"string",pattern:"^[a-f0-9-]{36}$"}, ...(suffix.includes(":canvasId") ? {canvasId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {}), ...(suffix.includes(":mediaId") ? {mediaId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {})}, additionalProperties:false } : suffix.includes(":modelId") ? idSchema("modelId", "^[a-z0-9-]+$") : suffix.includes(":mediaId") ? idSchema("mediaId") : empty,
       ...(options.rawRemainder ? { pathRemainder: options.rawRemainder } : {}),
       query: options.query ?? { ...ignored, properties: { computeDeviceId: { type: "string", description: "Original selected peer; first query value is used, maximum 200 characters. Projects and saved outputs remain local." }, ...(name.endsWith("upload") ? { kind: { description: "Native image/video/audio selection; omitted value defaults to image. Original MIME, limits and inspection remain native." } } : {}), ...(options.assetMetadata ? { metadata: { description: "Only the first query value exactly equal to 1 selects JSON metadata; every other value keeps original media." } } : {}) } }, headers: { ...ignored, ...(name === "jobs.submit" || name === "compute.job-submit" ? { properties: { "idempotency-key": { description: "Required original 8–128 ASCII [A-Za-z0-9._:-] key. Native 400 for invalid key, 409 for same key with different normalized intent; workspace and compute scopes stay separate." } } } : {}) },
@@ -279,9 +291,18 @@ export function createVideoOperations(context: VideoOperationsContext) {
   add("workbench.index-rebuild", "POST", "/v2/projects/:projectId/index/rebuild", (input,saved) => projects.rebuildCanvasIndex(input.path.projectId,saved.access), {noStore:true});
   add("workbench.trigger-read", "GET", "/v2/projects/:projectId/canvases/:canvasId/triggers/:mediaId", input => runs.readTrigger(input.path.projectId,input.path.canvasId,input.path.mediaId), {noStore:true});
   add("workbench.trigger", "POST", "/v2/projects/:projectId/canvases/:canvasId/trigger", (input,saved) => runs.trigger(input.path.projectId,input.path.canvasId,input.body,saved.access), {...workbenchBody,status:202});
-  add("workbench.run-create", "POST", "/v2/projects/:projectId/canvases/:canvasId/runs", (input,saved) => runs.start(input.path.projectId,input.path.canvasId,input.body,saved.access), {...workbenchBody,status:202});
+  add("workbench.run-create", "POST", "/v2/projects/:projectId/canvases/:canvasId/runs", (input,saved) => runs.start(input.path.projectId,input.path.canvasId,input.body,saved.access), {
+    ...workbenchBody, status: 202, body: json(64 * 1024 ** 2, { ...ignored, properties: {
+      id: { description: "Required caller-generated run UUID. The response returns it as id. Reuse the same ID and body when retrying." },
+      revision: { description: "Required integer revision of the saved canvas." },
+      nodeIds: { description: "Optional nonempty array of node IDs to run. Omit all scope fields to run the full canvas." },
+      nodeId: { description: "Optional single target node ID. Use instead of nodeIds." },
+      upstreamMode: { description: "Optional for a single target. Use reuse for existing upstream results or rerun to rerun prerequisites." },
+    } }),
+  });
   add("workbench.runs-list", "GET", "/v2/projects/:projectId/canvases/:canvasId/runs", input => runs.list(input.path.projectId,input.path.canvasId,Object.fromEntries(input.url.searchParams)), {noStore:true});
   add("workbench.run-read", "GET", "/v2/runs/:mediaId", input => runs.read(input.path.mediaId), {noStore:true});
+  add("workbench.run-progress", "GET", "/v2/runs/:mediaId/progress", input => runs.progress(input.path.mediaId), {noStore:true});
   add("workbench.canvas-activity", "GET", "/v2/projects/:projectId/canvases/:canvasId/activity", (input, saved) =>
     runs.canvasActivity(input.path.projectId, input.path.canvasId, saved.access), {noStore:true});
   add("workbench.text-previews", "GET", "/v2/projects/:projectId/canvases/:canvasId/text-previews", input => runs.readTextPreviews(input.path.projectId,input.path.canvasId), {noStore:true});

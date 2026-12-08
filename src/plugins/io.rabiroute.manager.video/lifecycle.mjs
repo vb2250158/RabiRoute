@@ -9,6 +9,7 @@ import { WorkbenchRuns } from "./workbenchRuns.mjs";
 import { createWorkbenchAutomation } from "./workbenchAutomation.mjs";
 import { RemoteVideoCompute } from "./remoteCompute.mjs";
 import { createVideoApiEvents, createVideoOperationsOwner } from "./apiOwner.mjs";
+import { createExternalModelOperations } from "./externalModelOperations.mjs";
 
 /** Candidate state is read-only; shared recovery and component preparation belong to the published activation. */
 export function createVideoPluginLifecycle({ identity, signal, http, host, api, runtime, catalog, modelServices, videoModels }) {
@@ -75,9 +76,15 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
         models = new VideoModels(runtime, catalog, () => publish("video.models", {})); await prepare(() => models.initialize());
         stage = "executable contracts";
         const nativeContext = { contracts: createVideoContracts(catalog), runtime, catalog, service, models, assets, computeAssets, projects, runs, events, readJsonBody: http.readJsonBody, assertReady };
-        const definitions = host.createOperations({ ...nativeContext, owner: createVideoOperationsOwner(nativeContext) });
-        await prepare(async () => { registrations.push(await api.registerOperationsAsync(definitions.operations, signal)); });
-        registrations.push(api.registerHttpProxies(definitions.proxies));
+        const owner = createVideoOperationsOwner(nativeContext);
+        const definitions = host.createOperations({ ...nativeContext, owner });
+        const external = runtime.externalModelApi && createExternalModelOperations({
+          ...nativeContext, owner, videoModels, ...runtime.externalModelApi
+        });
+        await prepare(async () => {
+          registrations.push(await api.registerOperationsAsync([...definitions.operations, ...(external?.operations ?? [])], signal));
+        });
+        registrations.push(api.registerHttpProxies([...definitions.proxies, ...(external?.proxies ?? [])]));
         prepared = true;
         return close;
       } catch (cause) {

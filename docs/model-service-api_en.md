@@ -1,0 +1,35 @@
+[简体中文](model-service-api.md) | English
+
+# Share model services over HTTP
+
+Open **Model services → API management** and select the computer that runs the models. The page lists its LAN addresses and connected RabiLink HTTPS relay addresses. An API key works at every address for the computer that issued it. LAN addresses follow that computer's LAN access setting. For WAN access, sign the model host into a RabiLink account and keep it connected to the relay.
+
+Give each key a name, select its video models, and set how many days it stays valid. The default is 30 days. You can choose 90 days, no expiry, or enter a custom duration. The duration starts when you save. Copy the key when you create it, since the full value is displayed once. Deleting a key ends access to inference and existing results for that key. Jobs already accepted continue running. API keys grant access to model inference only.
+
+## Call from another computer
+
+Replace `BASE_URL` with a complete address shown on the page and `API_KEY` with the saved key. Any HTTP client can call the API.
+
+```sh
+curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
+```
+
+| Request | Purpose |
+| --- | --- |
+| `GET /models` | List the MiniMax H3 models and configured AutoDL video workflows allowed for this key. Use the returned `id` for requests. The `ready` flag indicates whether a model can run. |
+| `POST /assets?kind=image` | Upload a PNG, MP4, or WAV reference as the raw body with the matching `image`, `video`, or `audio` kind. Use the returned `id` in a local reference job submitted with the same key. |
+| `POST /videos` | Submit a video job with a unique `Idempotency-Key` header. Retry the same job with the original key and parameters. |
+| `GET /videos/{id}` | Check the job. A successful job returns its `content` path relative to `BASE_URL/`. |
+| `GET /videos/{id}/content` | Download the MP4. The endpoint supports `Range`. Relayed uploads and individual download ranges are limited to 40 MiB by default. |
+
+The local example uses MiniMax H3 for text-to-video. Pass Base64-encoded PNG images as `firstFrame` and `lastFrame`. For the multimodal reference model, pass uploaded asset IDs in `references`.
+
+```sh
+curl -X POST "BASE_URL/videos" \
+  -H "Authorization: Bearer API_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: video-example-001" \
+  -d '{"model":"minimax-h3-fl2va","prompt":"A slow pan across a quiet lake"}'
+```
+
+For AutoDL, take the model `id` and a workflow from `GET /models`. Submit `model`, `workflowId`, and the workflow's `parameters`. Requests use the AutoDL account and quota configured on the model host. See the [AutoDL workflow catalog](../packages/autodl-workflows/README.md) for inputs.

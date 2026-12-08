@@ -1411,7 +1411,10 @@ class RabiAgentRuntime {
       const definitionAck = ["computer", "computer.settings"].includes(message.operation)
         ? this.computerSettingsReplica.apply(_computerContext || {}) : { digest: this.computerSettingsReplica.definition().digest };
       const context = { ...(_computerContext || {}), sourceId: _computerContext?.sourceId ?? `manager:${this.socketManagerGuid || "connection"}`,
-        getSettings: () => this.computerSettingsReplica.readRaw(), getDefinition: () => this.computerSettingsReplica.definition(), guard: () => { if (this.socket !== socket || !this.connected || this.stopped) throw Object.assign(new Error("The original computer connection closed."), { code: "COMPUTER_CONNECTION_CLOSED" }); } };
+        getSettings: () => this.computerSettingsReplica.readRaw(), getDefinition: () => this.computerSettingsReplica.definition(), guard: () => { if (this.socket !== socket || !this.connected || this.stopped) throw Object.assign(new Error("The original computer connection closed."), { code: "COMPUTER_CONNECTION_CLOSED" }); },
+        desktopInputGuard: () => {
+          if (this.draining || this.candidatePending) throw new Error("Connector update is in progress; no new computer operation was started.");
+        } };
       const action = this.computerSettingsReplica.definition().actionDefinition(params.action);
       const createsResource = ["open", "upload.begin", "windows.list", "screen.capture", "file.read", "file.stat"].includes(params.action)
         || message.operation === "computer" && Boolean(action && !action.readOnly && !action.recovery);

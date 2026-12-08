@@ -70,3 +70,14 @@ export function apiRequestTimingPolicy(request, { defaultBudgetMs = 3000 } = {})
 export function apiRequestDiagnosticPath(request) {
   return apiRequestTimingPolicy(request)?.pathTemplate ?? (typeof request?.path === 'string' ? request.path : '');
 }
+export const externalModelPrefix = "/api/model-inference/v1";
+export const externalModelRelayCapability = "model-api-v1";
+export const externalModelRelayMaxBytes = 40 * 1024 * 1024;
+export const externalModelAuthorization = /^Bearer (rrm_[a-f0-9]{32}\.[a-f0-9]{64})$/i;
+
+export function externalModelRoute(method, pathname) {
+  if (!pathname.startsWith(externalModelPrefix + "/")) return false;
+  const route = pathname.slice(externalModelPrefix.length);
+  if (method === "POST") return route === "/videos" || route === "/assets";
+  return method === "GET" && (route === "/models" || /^\/videos\/[a-f0-9-]{36}(?:\/content)?$/.test(route));
+}

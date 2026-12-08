@@ -28,8 +28,8 @@ async function fixture(t) {
   const owner=new WorkbenchRuns(runtime,projects,{jobs:new Map()},()=>{});t.after(()=>owner.close());
   const command=(id,text=id)=>({id,kind:"command",config:{toolKey:"node",argv:["-e",`require('fs').writeFileSync(${JSON.stringify(path.join(output,`${id}.txt`))},${JSON.stringify(text)})`]},requirements:[{key:"result",root:"output",path:`${id}.txt`,type:"file",freshness:"produced",required:true}]});
   const edge=(from,to,condition="success")=>({id:randomUUID(),from,to,fromPort:"control",toPort:"control",condition});
-  async function start(nodes,edges=[],options={},access) {
-    const current=await projects.readCanvas(project.id,canvas.id),saved=await projects.saveCanvas(project.id,canvas.id,{...current,workspaceBindingKey:canvas.workspaceBindingKey,graph:{nodes,edges,groups:[]}});
+  async function start(nodes,edges=[],options={},access,groups=[]) {
+    const current=await projects.readCanvas(project.id,canvas.id),saved=await projects.saveCanvas(project.id,canvas.id,{...current,workspaceBindingKey:canvas.workspaceBindingKey,graph:{nodes,edges,groups}});
     const body={id:randomUUID(),revision:saved.revision,...options};
     return owner.start(project.id,canvas.id,body,access);
   }
@@ -86,12 +86,26 @@ test("parallel scoped attempts expose individual start and finish times through 
     return { id: randomUUID(), settled: finished.promise, cancel: async () => finished.resolve({ exitCode: 1 }) };
   };
   const nodes = ["first", "second", "outside"].map(id => ({ id, kind: "command", config: { toolKey: "node", argv: [id] } }));
-  const run = await f.start(nodes, [], { nodeIds: ["first", "second"], concurrency: 2 });
+  const run = await f.start(nodes, [], { nodeIds: ["first", "second"] }, undefined, [
+    { id: "first-group", name: "First group", nodeIds: ["first", "outside"] },
+    { id: "second-group", name: "Second group", nodeIds: ["second"] },
+  ]);
   try {
     await bothStarted.promise;
     await f.owner.writes.get(run.id);
     const running = (await f.owner.canvasActivity(f.project.id, f.canvas.id)).activity;
     const read = await f.owner.read(run.id);
+    const progress = await f.owner.progress(run.id);
+    assert.equal(progress.runId, run.id);
+    assert.equal(progress.totalNodes, 2);
+    assert.equal(progress.finishedNodes, 0);
+    assert.equal(progress.remainingNodes, 2);
+    assert.deepEqual(progress.nodeStateCounts, { running: 2 });
+    assert.deepEqual(progress.runningNodes.map(node => node.nodeId), ["first", "second"]);
+    assert.deepEqual(progress.runningGroups, [
+      { groupId: "first-group", name: "First group", runningNodeIds: ["first"] },
+      { groupId: "second-group", name: "Second group", runningNodeIds: ["second"] },
+    ]);
     const reasons = Object.fromEntries(Object.entries(read.attempts).map(([nodeId, attempt]) => [nodeId, attempt.reason]));
     assert.deepEqual(running.attemptStates, { first: "running", second: "running" }, JSON.stringify(reasons));
     assert.deepEqual(running.attemptTimes, {
@@ -101,6 +115,9 @@ test("parallel scoped attempts expose individual start and finish times through 
     launching.get("first").resolve({ exitCode: 0 });
     await firstFinished.promise;
     const middle = changes.at(-1);
+    const middleProgress = await f.owner.progress(run.id);
+    assert.equal(middleProgress.remainingNodes, 1);
+    assert.deepEqual(middleProgress.runningGroups.map(group => group.groupId), ["second-group"]);
     assert.equal(middle.attemptStates.second, "running");
     assert.ok(Date.parse(middle.attemptTimes.first.finishedAt) >= Date.parse(running.attemptTimes.first.startedAt));
     assert.equal(middle.attemptTimes.second.finishedAt, undefined);
@@ -110,6 +127,14 @@ test("parallel scoped attempts expose individual start and finish times through 
   }
   const finished = (await f.owner.canvasActivity(f.project.id, f.canvas.id)).activity;
   const receipt = await f.owner.read(run.id);
+  f.owner.runs.delete(run.id);
+  const finalProgress = await f.owner.progress(run.id);
+  assert.equal(finalProgress.terminal, true);
+  assert.equal(finalProgress.finishedNodes, 2);
+  assert.equal(finalProgress.remainingNodes, 0);
+  assert.deepEqual(finalProgress.runningNodes, []);
+  assert.deepEqual(finalProgress.runningGroups, []);
+  assert.deepEqual(finalProgress.nodeStateCounts, { succeeded: 1, failed: 1 });
   assert.deepEqual(finished.attemptStates, { first: "succeeded", second: "failed" });
   for (const nodeId of ["first", "second"]) assert.deepEqual(finished.attemptTimes[nodeId], {
     startedAt: receipt.attempts[nodeId].startedAt, finishedAt: receipt.attempts[nodeId].finishedAt,
@@ -411,6 +436,10 @@ test("a role schedule runs the saved Workbench canvas and reconciles the same ru
   const workflowRunId = metadata.workflowRunId;
   await owner.flights.get(workflowRunId);
   assert.equal((await owner.read(workflowRunId)).state, "succeeded");
+  const progress = await owner.progress(workflowRunId);
+  assert.equal(progress.runId, workflowRunId);
+  assert.equal(progress.terminal, true);
+  assert.equal(progress.remainingNodes, 0);
   assert.equal(await fs.readFile(path.join(output, "automated.txt"), "utf8"), "automated");
   assert.equal((await workbench.reconcile(target, runId, () => {})).data.workflowRunId, workflowRunId);
   assert.equal((await workbench.start(target, runId, () => {})).data.workflowRunId, workflowRunId);

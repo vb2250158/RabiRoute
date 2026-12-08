@@ -3,7 +3,8 @@ import { attachTunnelBroker } from "./lib/rabilink-tunnel-broker.mjs";
 import { createHtmlShareRelay } from "../src/plugins/io.rabiroute.manager.html-shares/relay/rabilink-html-shares.mjs";
 import { createPcPairingService, findPcCredential, assertPcPairingCsrf } from './rabilink-pc-pairing.mjs';
 import { PC_PAIRING_CLIENT_FILES, pcPairingPanelHtml, pcPairingBrowserScript } from './rabilink-pc-pairing-ui.mjs';
-import { API_HEADERS, API_METHODS, apiRequestHeaderAllowed, apiRequestTimingPolicy, apiRequestDiagnosticPath, validateApiRequest } from '../packages/rabi-api-contract/request.mjs';
+import { API_HEADERS, API_METHODS, apiRequestHeaderAllowed, apiRequestTimingPolicy, apiRequestDiagnosticPath, validateApiRequest,
+  externalModelAuthorization, externalModelPrefix, externalModelRelayCapability, externalModelRelayMaxBytes, externalModelRoute } from '../packages/rabi-api-contract/request.mjs';
 import { createDeviceApiService } from './rabilink-device-api.mjs';
 import { accountHostTargets, createHostAccountService, isHostAccountScope } from './rabilink-host-accounts.mjs';
 import { relayTimeout, clientTimeout } from "./lib/relay-timeouts.mjs";
@@ -1926,7 +1927,7 @@ function webguiRequestForResponse(request) {
     method: request.method,
     path: request.path,
     headers: request.headers,
-    bodyBase64: request.bodyBase64 || "",
+    bodyBase64: request.externalModel ? "" : request.bodyBase64 || "",
     error: request.error || "",
     ...(request.singleAttempt ? { singleAttempt: true, remainingBudgetMs: Math.max(0, Math.floor(request.searchDeadlineAt - performance.now())) } : {}),
     ...(request.publicApiTransport === true ? { publicApiTransport: true } : {}),
@@ -1965,6 +1966,7 @@ function cleanupWebguiRequests(now = Date.now()) {
 function canWorkerClaimWebguiRequest(request, appId = "", deviceId = "", deviceGuid = "") {
   if (appId && request.appId !== appId) return false;
   if (request.accountForward && request.accountForward.targetGuid !== deviceGuid) return false;
+  if (request.externalModel && request.externalModel.targetGuid !== deviceGuid) return false;
   if (!workerIdentityMatchesTarget(request.targetDeviceId, { deviceId, deviceGuid }, request.appId)) return false;
   return true;
 }
@@ -1980,13 +1982,14 @@ function hasClaimableWebguiRequests(appId = "", deviceId = "", deviceGuid = "") 
   return false;
 }
 
-function claimWebguiRequests(limit, deviceId, appId = "", deviceGuid = "") {
+function claimWebguiRequests(limit, deviceId, appId = "", deviceGuid = "", pcCredential) {
   cleanupWebguiRequests();
   const now = Date.now();
   const result = [];
   for (const request of webguiRequests.values()) {
     if (result.length >= limit) break;
     if (!canWorkerClaimWebguiRequest(request, appId, deviceId, deviceGuid)) continue;
+    if (request.externalModel && pcCredential?.credentialHash !== request.externalModel.credentialHash) continue;
     if (request.status === "leased" && !request.singleAttempt && request.leaseUntil <= now) {
       if (request.nonReplayable) { request.status = 'failed'; request.error = 'API_OUTCOME_UNCERTAIN'; finishWebguiWaiters(request); continue; }
       request.status = "queued";
@@ -2009,7 +2012,13 @@ function claimWebguiRequests(limit, deviceId, appId = "", deviceGuid = "") {
     request.updatedAt = now;
     request.leaseUntil = now + leaseMs;
     request.attempts += 1;
-    result.push(webguiRequestForResponse(request));
+    result.push(request.externalModel ? {
+      ...webguiRequestForResponse(request), bodyBase64: request.bodyBase64, externalModelAuthorization: request.externalModel.authorization
+    } : webguiRequestForResponse(request));
+    if (request.externalModel) {
+      request.externalModel.authorization = "";
+      request.bodyBase64 = "";
+    }
     scheduleLeaseAvailability("webgui_available", request.appId, request.targetDeviceId, request.leaseUntil, { requestId: request.id });
     writeEvent("webgui_request_leased", webguiRequestForResponse(request));
     const app = readAppStore().apps.find((item) => item.id === request.appId);
@@ -2149,7 +2158,7 @@ function normalizeProxyResponseHeaders(headers) {
   return result;
 }
 
-function createWebguiRequest(req, target, localPath, rawBody) {
+function createWebguiRequest(req, target, localPath, rawBody, externalModel) {
   if (localPath.startsWith('/__rabilink/')) { const error = new Error('Reserved transport path'); error.statusCode = 403; throw error; }
   const now = Date.now();
   const request = {
@@ -2167,7 +2176,8 @@ function createWebguiRequest(req, target, localPath, rawBody) {
     path: localPath,
     headers: normalizeProxyRequestHeaders(req.headers),
     bodyBase64: Buffer.isBuffer(rawBody) && rawBody.length > 0 ? rawBody.toString("base64") : "",
-    response: null
+    response: null,
+    ...(externalModel ? { externalModel, nonReplayable: true } : {})
   };
   applyWebguiRequestTiming(request);
   webguiRequests.set(request.id, request);
@@ -3664,7 +3674,10 @@ async function handleWorkerWebguiRequests(req, url, res, body) {
     "webgui_available",
     { appId, deviceId, deviceGuid },
     waitMs,
-    () => claimWebguiRequests(limit, deviceId, appId, deviceGuid)
+    () => {
+      const current = authorizeRabiLinkRequest(req, url, body);
+      return current.ok ? claimWebguiRequests(limit, deviceId, appId, deviceGuid, current.pcCredential) : [];
+    }
   );
   if (res.writableEnded || res.destroyed) return;
   sendJson(res, 200, {
@@ -3724,6 +3737,9 @@ function handleWorkerWebguiResponse(req, url, res, body) {
     return sendJson(res, 403, { code: -1, ok: false, message: "Forbidden" });
   }
   requireWorkerOwnsTarget(request.targetDeviceId, body, "WebGUI request", request.appId);
+  if (request.externalModel && auth.pcCredential?.credentialHash !== request.externalModel.credentialHash) {
+    return sendJson(res, 403, { code: -1, ok: false, message: "Forbidden" });
+  }
   if (request.status === "done" || request.status === "failed") {
     return sendJson(res, 200, {
       code: 0,
@@ -5865,9 +5881,90 @@ const htmlShareRelay = createHtmlShareRelay({
     return JSON.parse(Buffer.from(finished.response.bodyBase64, "base64").toString("utf8"));
   }
 });
+
+const externalModelRelayFlights = new Map();
+let externalModelRelayFlightCount = 0;
+
+async function handleExternalModelApi(req, url, res) {
+  const match = url.pathname.match(/^\/api\/rabilink\/model-api\/([a-z0-9-]{16,80})(\/.*)$/i);
+  const pathname = match ? externalModelPrefix + match[2] : "";
+  if (!externalModelRoute(req.method, pathname)) return sendJson(res, 404, { error: "MODEL_API_ROUTE_NOT_FOUND" });
+  const authorization = String(req.headers.authorization || "");
+  const headers = { "cache-control": "no-store" };
+  if (!externalModelAuthorization.test(authorization)) {
+    return sendJson(res, 401, { error: "MODEL_API_KEY_REQUIRED" }, { ...headers, "www-authenticate": 'Bearer realm="RabiRoute Model API"' });
+  }
+  // Only the asset kind is a query input. Access keys always travel in the authorization header.
+  if ([...url.searchParams.keys()].some(key => key !== "kind" || !pathname.endsWith("/assets"))) {
+    return sendJson(res, 400, { error: "MODEL_API_QUERY_INVALID" }, headers);
+  }
+  const store = readAppStore();
+  const targets = store.workers.filter(worker => worker.guid === match[1] && workerOnline(worker)
+    && workerCanProcessMobileRequests(worker) && normalizeWorkerCapabilities(worker.capabilities).includes(externalModelRelayCapability))
+    .flatMap(worker => {
+      const app = store.apps.find(app => app.id === worker.appId && app.enabled !== false && isHostAccountScope(app));
+      const credential = app?.pcCredentials?.find(item => item.deviceId === worker.id && item.deviceGuid === worker.guid
+        && item.enabled !== false && item.appTokenHash === sha256(app.token));
+      return credential ? [{ worker, app, credential }] : [];
+    });
+  if (targets.length !== 1) return sendJson(res, 503, { error: "MODEL_API_TARGET_UNAVAILABLE" }, headers);
+  const target = targets[0];
+  const guid = target.worker.guid;
+  const flights = externalModelRelayFlights.get(guid) ?? 0;
+  if (externalModelRelayFlightCount >= 16 || flights >= 8) {
+    return sendJson(res, 429, { error: "MODEL_API_RELAY_BUSY" }, { ...headers, "retry-after": "3" });
+  }
+  externalModelRelayFlights.set(guid, flights + 1);
+  externalModelRelayFlightCount++;
+  let request;
+  const disconnect = () => {
+    if (request?.status === "queued") {
+      request.status = "failed";
+      finishWebguiWaiters(request);
+    }
+  };
+  res.once("close", disconnect);
+  try {
+    const rawBody = req.method === "POST"
+      ? await readRawBody(req, { maxBytes: Math.min(webguiBodyMaxBytes, externalModelRelayMaxBytes), label: "Model API" }) : Buffer.alloc(0);
+    if (res.destroyed) return;
+    request = createWebguiRequest(req, target, pathname + url.search, rawBody, {
+      authorization, targetGuid: guid, credentialHash: target.credential.credentialHash
+    });
+    const settled = await waitForWebguiRequest(request, Math.max(1, request.expiresAt - Date.now()));
+    if (res.destroyed) return;
+    if (settled.status !== "done" || !settled.response) {
+      return sendJson(res, 503, { error: "MODEL_API_RELAY_UNAVAILABLE", requestId: request.id }, headers);
+    }
+    const body = Buffer.from(settled.response.bodyBase64 || "", "base64");
+    res.writeHead(settled.response.statusCode, { ...normalizeProxyResponseHeaders(settled.response.headers),
+      ...headers, "content-length": String(body.length) });
+    res.end(body);
+  } finally {
+    res.removeListener("close", disconnect);
+    externalModelRelayFlightCount--;
+    const remaining = externalModelRelayFlights.get(guid) - 1;
+    if (remaining) externalModelRelayFlights.set(guid, remaining);
+    else externalModelRelayFlights.delete(guid);
+    if (request) {
+      request.externalModel.authorization = "";
+      request.bodyBase64 = "";
+      request.response = null;
+      if (request.status === "leased") {
+        // Keep the receipt until queue cleanup so a late worker reply is acknowledged.
+        request.status = "failed";
+        request.error = "MODEL_API_RELAY_DEADLINE";
+      } else {
+        webguiRequests.delete(request.id);
+      }
+    }
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   try {
+    if (url.pathname.startsWith("/api/rabilink/model-api/")) return await handleExternalModelApi(req, url, res);
     if (await htmlShareRelay.handle(req, url, res)) return;
     if (url.pathname === '/api/rabilink/mobile/web-session') return await issueMobileSettingsSession(req, url, res);
     if (url.pathname.startsWith('/mobile-settings/')) return await handleMobileSettings(req, url, res);

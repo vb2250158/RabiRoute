@@ -78,18 +78,23 @@ export function createVideoOperationsOwner(context) {
       return service.remote.json(saved.deviceId, route, { method, ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }), ...(signal ? { signal } : {}) }, saved.access);
     },
     unmatchedModel() { throw new VideoError("模型管理接口不存在。", 404); },
-    job(id, compute = false) {
+    job(id, compute = false, externalModelKeyId) {
       const job = service.jobs.get(id);
-      if (!job || Boolean(job.computeOnly) !== compute) throw new VideoError(compute ? "推理接口或回执不存在。" : "视频 API 或任务不存在。", 404);
+      if (!job || Boolean(job.computeOnly) !== compute || job.externalModelKeyId !== externalModelKeyId) throw new VideoError(compute ? "推理接口或回执不存在。" : "视频 API 或任务不存在。", 404);
       return job;
     },
     async removeComputeAsset(id, access) {
+      const record = await computeAssets.read(id, access).catch(error => {
+        if (error instanceof VideoError && error.status === 404) return;
+        throw error;
+      });
+      if (record?.externalModelKeyId) throw new VideoError("推理素材不存在。", 404);
       if ([...service.jobs.values()].some(job => !catalog.states[job.status].terminal && job.references?.includes(id))) throw new VideoError("推理仍在使用该输入。", 409);
       await computeAssets.remove(id, access); return { removed: true };
     },
     async assetContent(id, request, access, signal, metadata = false) { const { record, file } = await assets.file(id, access); return metadata ? { metadata: record } : openMedia(request, file, assetTypes[record.kind].mime, undefined, access, { signal }); },
-    async jobContent(id, kind, compute, request, access, signal) {
-      const job = this.job(id, compute);
+    async jobContent(id, kind, compute, request, access, signal, externalModelKeyId) {
+      const job = this.job(id, compute, externalModelKeyId);
       if (compute && job.outputPurged) throw new VideoError("推理结果已清理，原任务不会重新执行。", 410);
       const image = isCliImageModel(job.model) || catalog.models.find(row => row.id === job.model)?.mode === "image";
       if (job.status !== "succeeded" || compute && kind !== (image ? "image" : "video")) throw new VideoError(compute ? "推理结果未就绪或类型不匹配。" : "视频尚未生成。", 409);

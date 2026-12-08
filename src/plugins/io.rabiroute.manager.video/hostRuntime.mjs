@@ -25,7 +25,7 @@ export function createOwnedRuntime(ports) {
                 await ports.activePeerTunnel.ensureApplicationConnection(deviceId);
                 return ports.activePeerTunnel.fetch(deviceId, "manager", pathname, init);
             }, ports.modelSharingForRequest);
-            return Object.freeze({ ...runtime, sharedModelAllowed: ports.sharedVideoModelAllowed, agentTasks: ports.agentTasks,
+            return Object.freeze({ ...runtime, externalModelApi: ports.externalModelApi, sharedModelAllowed: ports.sharedVideoModelAllowed, agentTasks: ports.agentTasks,
                 queryWorkbenchProcessRetirement: ports.queryHostWorkbenchProcessRetirement, readWorkBuddyCatalog: runWorkBuddyCli,
                 workBuddyDesktopAuth: async () => (await (desktopAuth ??= readDesktopAuth(ports.rootDir)))?.() });
         },
