@@ -1,8 +1,9 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { watch } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { resolveWorkBuddyDesktopEntry } from "../../../packages/desktop-voice-service/src/workbuddy-desktop-launcher.mjs";
 
@@ -16,6 +17,7 @@ const catalogRetentionMs = 24 * 60 * 60_000;
 const catalogRetryMs = 30_000;
 const catalogCacheMaxBytes = 256 * 1024;
 const catalogChangeDebounceMs = 300;
+const workbuddyDefaultTextModel = "auto";
 
 const providers = {
   workbuddy: { label: "WorkBuddy CLI", installUrl: "https://www.codebuddy.cn/docs/cli/installation", locate: findWorkBuddyCli },
@@ -141,7 +143,7 @@ function watchCatalogFiles(changed) {
   const launchers = workbuddyLauncherPaths().filter(Boolean);
   const workbuddy = [...executablePaths("codebuddy", windows), ...launchers];
   const workbuddyNpm = workbuddyNpmRoot();
-  const files = [codexModelsFile(), ...codexExecutablePaths(), ...workbuddy,
+  const files = [codexModelsFile(), path.join(codexHome(), "config.toml"), ...codexExecutablePaths(), ...workbuddy,
     windows && process.env.ProgramFiles && path.join(process.env.ProgramFiles, "WorkBuddy", "activation.record"),
     ...launchers.flatMap(file => [path.dirname(file), path.dirname(path.dirname(file))]
       .map(root => path.join(root, "product.json"))),
@@ -202,6 +204,40 @@ async function codexModels() {
   } catch { return []; }
 }
 
+export async function readCodexDefaultModel(command, { env, cwd, timeout, signal }) {
+  const child = spawn(command.executable, [...command.prefix, "app-server", "-c", "mcp_servers={}"], {
+    env, cwd, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
+    signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+  });
+  const closed = new Promise(resolve => child.once("close", resolve));
+  child.on("error", () => child.stdout.destroy());
+  child.stdin.on("error", () => child.stdout.destroy());
+  const send = (method, id, params) => child.stdin.write(JSON.stringify({ method, id, params }) + "\n");
+  const lines = createInterface({ input: child.stdout });
+  try {
+    send("initialize", 1, { clientInfo: { name: "rabiroute-workbench-catalog", version: "1.0.0" } });
+    for await (const line of lines) {
+      const { id, result, error } = JSON.parse(line);
+      if (id === 1 && !error) {
+        send("initialized");
+        send("config/read", 2, { cwd, includeLayers: false });
+      } else if (id === 2 && !error && result?.config) {
+        const model = result.config.model;
+        if (typeof model === "string" && modelId.test(model)) return model;
+        if (model) return undefined;
+        send("model/list", 3, { limit: 100, includeHidden: false });
+      } else if (id === 3) {
+        const model = result?.data?.find(row => row.isDefault === true)?.model;
+        return typeof model === "string" && modelId.test(model) ? model : undefined;
+      } else if (id === 1 || id === 2) return undefined;
+    }
+  } finally {
+    lines.close();
+    child.kill();
+    await closed;
+  }
+}
+
 async function workbuddyPanelKey(legacyTools) {
   if (typeof legacyTools !== "string" || !path.isAbsolute(legacyTools)) throw new Error("工作区缺少旧流程工具目录。");
   const directory = await fs.realpath(legacyTools);
@@ -232,11 +268,13 @@ async function inspectCli(id, validateExecutable, readWorkBuddyCatalog, signal) 
         discoverImageModels(id, command, options, stdout),
       ]);
     } else {
-      const [, models] = await Promise.all([
+      const [, models, defaultModel] = await Promise.all([
         probe(command.executable, ["--version"], options),
         codexModels(),
+        readCodexDefaultModel(command, options).catch(() => undefined),
       ]);
       provider.models = models;
+      if (defaultModel) provider.defaultModel = defaultModel;
       provider.imageModels = await discoverImageModels(id, command, options).catch(() => []);
     }
     provider.ready = true;
@@ -259,6 +297,7 @@ async function readCatalogCache(file, scope) {
     if (rows.length !== providerCount || new Set(rows.map(row => row.id)).size !== providerCount) return undefined;
     return { checkedAt: cache.checkedAt, providers: rows.map(row => ({
       id: row.id, label: providers[row.id].label, installUrl: providers[row.id].installUrl, installed: row.installed, ready: row.ready,
+      ...(typeof row.defaultModel === "string" && modelId.test(row.defaultModel) ? { defaultModel: row.defaultModel } : {}),
       models: row.models.map(({ id, label }) => ({ id, label })),
       imageModels: row.imageModels.map(({ id, label }) => ({ id, label })),
     })) };
@@ -323,7 +362,8 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
     return { providers: inventory.map(provider => {
       if (provider.id !== "workbuddy") return provider;
       const workspaceIds = new Set(provider.models.map(row => row.id));
-      return { ...provider, installed: provider.installed || models.length > 0, ready: provider.ready || models.length > 0, models: models.map(model => ({
+      const defaultModel = models.find(model => model.id === workbuddyDefaultTextModel)?.id;
+      return { ...provider, ...(defaultModel ? { defaultModel } : {}), installed: provider.installed || models.length > 0, ready: provider.ready || models.length > 0, models: models.map(model => ({
         ...model, desktopAuthorized: true,
         workspaceAvailable: provider.ready && workspaceIds.has(model.id),
       })) };
@@ -386,7 +426,7 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
         (!model || typeof model === "string" && !model.startsWith("custom-local:"))) {
         const cli = await workBuddyDesktopAuth?.();
         if (cli) {
-          const selectedModel = model || "auto";
+          const selectedModel = model || workbuddyDefaultTextModel;
           let models = await readWorkBuddyCatalog({ cli });
           if (!models.some(row => row.id === selectedModel)) models = await readWorkBuddyCatalog({ cli, refresh: true });
           if (models.some(row => row.id === selectedModel)) {

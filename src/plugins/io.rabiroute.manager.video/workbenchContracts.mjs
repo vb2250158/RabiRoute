@@ -25,6 +25,7 @@ const textVersion = object({ id: string, key: string, file: string, revision: st
 export const workbenchResponses = Object.freeze({
   "workbench.definition": object({ version: integer, capabilities: { type: "object", additionalProperties: object({ label: string, executable: { type: "boolean" }, ports: object({ in: array(string), out: array(string) }) }) }, edgeConditions: array(string), variableTypes: array(string), freshness: array(string), templates: array(opaque), runStates: object({}), nodeStates: object({}) }),
   "workbench.cli-list": object({ providers: array(object({ id: string, label: string, installUrl: string,
+    defaultModel: string,
     installed: { type: "boolean" }, ready: { type: "boolean" }, models: array(object({ id: string, label: string, desktopAuthorized:{type:"boolean"}, workspaceAvailable:{type:"boolean"} })),
     imageModels: array(object({ id: string, label: string })), workbenchTextModel: { type: "integer", const: 1 },
     catalogState: { enum: ["refreshing", "refresh-failed"] }, refreshError: string })) }),

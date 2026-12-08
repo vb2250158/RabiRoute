@@ -449,7 +449,7 @@ test("a role schedule runs the saved Workbench canvas and reconciles the same ru
 });
 test("shared CLI catalogue preserves the exact permitted variants and inference uses a clean workspace", async t => {
   const { owner } = await fixture(t);
-  const providers = [{ id: "codex", models: [{ id: "gpt-shared" }, { id: "gpt-private" }], imageModels: [{ id: "default" }] }];
+  const providers = [{ id: "codex", defaultModel: "gpt-private", models: [{ id: "gpt-shared" }, { id: "gpt-private" }], imageModels: [{ id: "default" }] }];
   let resolutions = 0;
   owner.cli = {
     list: async () => ({ providers }),
@@ -471,7 +471,8 @@ test("shared CLI catalogue preserves the exact permitted variants and inference 
   };
   const sharing = (kind, id) => kind === "llm" && id === "cli:codex:gpt-shared";
   const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true, modelSharing: sharing };
-  assert.deepEqual((await owner.listCli(false, sharing)).providers, [{ ...providers[0], models: [{ id: "gpt-shared" }], imageModels: [] }]);
+  assert.deepEqual((await owner.listCli(false, sharing)).providers, [{ id: "codex", models: [{ id: "gpt-shared" }], imageModels: [] }]);
+  assert.equal((await owner.listCli(false, () => true)).providers[0].defaultModel, "gpt-private");
   assert.deepEqual((await owner.listCli()).providers, providers);
   const signal = new AbortController().signal;
   await assert.rejects(owner.generateCliText({ provider: "codex", model: "gpt-shared", input: "Reply once." }, access, signal), { status: 503 });

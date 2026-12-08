@@ -173,10 +173,12 @@ export class WorkbenchRuns {
     ]);
     const catalog = { ...legacy, providers: [...legacy.providers, ...registered] };
     if (!sharing) return catalog;
-    return { ...catalog, providers: catalog.providers.flatMap(provider => {
+    return { ...catalog, providers: catalog.providers.flatMap(({ defaultModel, ...provider }) => {
       const models = provider.models.filter(model => sharing("llm", cliImageModelId(provider.id, model.id)));
       const imageModels = (provider.imageModels ?? []).filter(model => sharing("image", cliImageModelId(provider.id, model.id)));
-      return models.length || imageModels.length ? [{ ...provider, models, imageModels }] : [];
+      return models.length || imageModels.length ? [{ ...provider, models, imageModels,
+        ...(models.some(model => model.id === defaultModel) ? { defaultModel } : {}),
+      }] : [];
     }) };
   }
   async generateCliText({ provider, model, input }, access, signal = AbortSignal.timeout(125_000)) {

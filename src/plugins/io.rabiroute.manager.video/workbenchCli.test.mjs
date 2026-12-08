@@ -4,7 +4,30 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { buildCliImageArgs, createWorkbenchCliCatalog, discoverLocalCli, workbuddyChatModels, workbuddyImageModels } from "./workbenchCli.mjs";
+import { buildCliImageArgs, createWorkbenchCliCatalog, discoverLocalCli, readCodexDefaultModel, workbuddyChatModels, workbuddyImageModels } from "./workbenchCli.mjs";
+
+test("Codex displays the configured model ahead of the catalog default", async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-codex-default-"));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const script = path.join(directory, "app-server.cjs");
+  await fs.writeFile(script, `
+    const lines = require("node:readline").createInterface({ input: process.stdin });
+    lines.on("line", line => {
+      const { id, method } = JSON.parse(line);
+      if (method === "initialize") console.log(JSON.stringify({ id, result: {} }));
+      if (method === "config/read") console.log(JSON.stringify({ id, result: {
+        config: { model: process.env.WORKBENCH_TEST_MODEL || null } }
+      }));
+      if (method === "model/list") console.log(JSON.stringify({ id, result: { data: [
+        { model: "first-model" }, { model: "vendor-default", isDefault: true }
+      ] } }));
+    });
+  `);
+  const command = { executable: process.execPath, prefix: [script] };
+  const options = { cwd: directory, timeout: 5000, signal: new AbortController().signal };
+  assert.equal(await readCodexDefaultModel(command, { ...options, env: { ...process.env, WORKBENCH_TEST_MODEL: "configured-model" } }), "configured-model");
+  assert.equal(await readCodexDefaultModel(command, { ...options, env: { ...process.env, WORKBENCH_TEST_MODEL: "" } }), "vendor-default");
+});
 
 test("a WorkBuddy text node uses the trusted desktop owner and disables tools", async () => {
   const command = { executable: process.execPath, prefix: ["trusted-workbuddy"], bundled: true };
@@ -70,7 +93,7 @@ test("the public WorkBuddy catalog shows only account models and keeps private e
       { id: "custom-local:account-only", label: "Private saved alias" },
     ], imageModels: [{ id: "image-model", label: "Image generation" }] },
   ];
-  const account = [{ id: "account-model", label: "Account model" }, { id: "account-only", label: "Account only" }];
+  const account = [{ id: "account-model", label: "Account model" }, { id: "account-only", label: "Account only" }, { id: "auto", label: "Auto" }];
   await fs.writeFile(cacheFile, JSON.stringify({ checkedAt: Date.now(), scope: "machine", providers: base }));
   const auth = {};
   const owner = createWorkbenchCliCatalog({ cacheFile, cacheScope: "machine", workBuddyDesktopAuth: async () => auth,
@@ -79,6 +102,7 @@ test("the public WorkBuddy catalog shows only account models and keeps private e
   const list = await owner.list();
   const workbuddy = list.providers.find(row => row.id === "workbuddy");
   assert.deepEqual(workbuddy.models, account.map((model,index) => ({ ...model, desktopAuthorized: true, workspaceAvailable: index === 0 })));
+  assert.equal(workbuddy.defaultModel, "auto");
   assert.deepEqual(workbuddy.imageModels, base[1].imageModels);
   assert.deepEqual(list.providers.find(row => row.id === "codex").models, base[0].models);
   assert.deepEqual(JSON.parse(await fs.readFile(cacheFile, "utf8")).providers, base);

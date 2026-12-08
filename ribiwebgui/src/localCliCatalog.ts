@@ -9,6 +9,7 @@ export type LocalCliProvider = {
   ready?: boolean;
   workbenchTextModel?: 1;
   refreshError?: string;
+  defaultModel?: string;
   models: { id: string; label: string; desktopAuthorized?: boolean; workspaceAvailable?: boolean }[];
   imageModels?: { id: string; label: string }[];
 };

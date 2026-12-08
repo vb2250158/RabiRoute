@@ -56,15 +56,21 @@ const providers = computed<Provider[]>(() => {
   }
   for (const row of cli.value) {
     if (!row.ready) continue;
-    const models = row.workbenchTextModel === 1 ? row.models : [{ id: "", label: "默认模型" }, ...row.models];
     const id = `cli:${row.id}`;
-    groups.set(id, {
-      id, label: row.label, detail: "本机 CLI",
-      models: models.map(model => ({
-        id: `${id}:${model.id}`, label: model.label, modelId: model.id,
-        selection: { kind: "cli", provider: row.id, ...(model.id ? { model: model.id } : {}) },
-      })),
-    });
+    const models: Model[] = row.models.map(model => ({
+      id: `${id}:${model.id}`, label: model.label, modelId: model.id,
+      selection: { kind: "cli", provider: row.id, model: model.id },
+    }));
+    if (row.workbenchTextModel !== 1) {
+      const defaultName = row.models.find(model => model.id === row.defaultModel)?.label || row.defaultModel;
+      models.unshift({
+        id: `${id}:`,
+        label: defaultName ? `${defaultName}（默认）` : `${row.label}（跟随默认）`,
+        modelId: row.defaultModel,
+        selection: { kind: "cli", provider: row.id },
+      });
+    }
+    groups.set(id, { id, label: row.label, detail: "本机 CLI", models });
   }
   return [...groups.values()];
 });
@@ -79,7 +85,10 @@ const selectedModel = computed(() => selectedProvider.value?.models.find(row => 
 const triggerLabel = computed(() => {
   if (selectedModel.value) return selectedModel.value.label;
   const selection = props.modelValue;
-  if (selection?.kind === "cli") return selection.model ? "已选 CLI 模型" : "默认模型";
+  if (selection?.kind === "cli") {
+    const provider = cli.value.find(row => row.id === selection.provider);
+    return selection.model || `${provider?.label || selection.provider}（跟随默认）`;
+  }
   return selection?.kind === "model-service" ? "已选 API 模型" : "选择文本模型";
 });
 const triggerTitle = computed(() => [triggerLabel.value, selectedModel.value?.accountUsername].filter(Boolean).join("\n"));

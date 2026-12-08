@@ -315,6 +315,27 @@ test("a text model displays immediately and saves when clicking away closes its 
   assert.deepEqual(reopened.model.agentSelectionFromConfig(reopened.model.parsedNode.value.config), { kind: "model-service", id: "example" });
 });
 
+test("the text model picker names the CLI default and saves a provider-only selection", t => {
+  const picker = fixture(t, "WorkbenchTextModelPicker", { modelValue: { kind: "cli", provider: "codex" } });
+  const model = picker.model;
+  model.cli.value = [{
+    id: "codex", label: "Codex CLI", ready: true, defaultModel: "configured-model",
+    models: [{ id: "other-model", label: "Other model" }, { id: "configured-model", label: "Configured model" }],
+  }];
+  assert.equal(model.triggerLabel.value, "Configured model（默认）");
+  model.search.value = "configured-model";
+  assert.equal(model.filtered.value[0].models[0].label, "Configured model（默认）");
+  model.choose(model.filtered.value[0].models[0]);
+  assert.equal(JSON.stringify(picker.emitted[0]?.value), JSON.stringify({ kind: "cli", provider: "codex" }));
+  picker.props.modelValue = { kind: "cli", provider: "codex", model: "configured-model" };
+  assert.equal(model.triggerLabel.value, "Configured model");
+  picker.props.modelValue = { kind: "cli", provider: "codex" };
+  model.cli.value[0].defaultModel = "new-default";
+  assert.equal(model.triggerLabel.value, "new-default（默认）");
+  delete model.cli.value[0].defaultModel;
+  assert.equal(model.triggerLabel.value, "Codex CLI（跟随默认）");
+});
+
 test("node autosave preserves and writes edits made during a slow save", async t => {
   const writes: string[][] = [];
   let releaseFirst!: () => void;
