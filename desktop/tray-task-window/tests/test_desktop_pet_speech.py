@@ -7,7 +7,8 @@ from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt
 from PySide6.QtGui import QImage, QPainter, QPixmap
 from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QPushButton, QWidget
-from rabiroute_tray.desktop_pet_bubble import TAIL_HEIGHT, DesktopPetBubble, nine_slice_rects, place_dialogue_bubble
+from rabiroute_tray.desktop_pet_bubble import (TAIL_HEIGHT, TEXT_TOP_PADDING, DesktopPetBubble,
+                                               nine_slice_rects, place_dialogue_bubble)
 from rabiroute_tray.desktop_pet_bubble_settings import DesktopPetBubbleSettings
 from rabiroute_tray.desktop_pet_events import DesktopPetEventStream
 from rabiroute_tray.desktop_pet_speech import DesktopPetSpeech
@@ -176,14 +177,16 @@ class PetSpeechTest(unittest.TestCase):
                     with QPainter(image) as painter:
                         bubble.render(painter, QPoint(), renderFlags=QWidget.RenderFlag(0))
 
-                    # Cross both inner tile boundaries in each direction.
+                    # Cross both inner tile boundaries in each direction, inside
+                    # the body band so the caption and pointer stay out of it.
                     offset = TAIL_HEIGHT if tail_up else 0
-                    row = round((offset + 38) * scale)
-                    column = round(100 * scale)
+                    body = bubble.height() - TAIL_HEIGHT
+                    row = round((offset + body // 2) * scale)
+                    column = round((bubble.width() // 2) * scale)
                     horizontal = (image.pixelColor(x, row).alpha()
-                                  for x in range(round(30 * scale), round((bubble.width() - 30) * scale)))
+                                  for x in range(round(20 * scale), round((bubble.width() - 20) * scale)))
                     vertical = (image.pixelColor(column, y).alpha()
-                                for y in range(round((offset + 8) * scale), round((offset + 68) * scale)))
+                                for y in range(round((offset + 3) * scale), round((offset + body - 3) * scale)))
                     self.assertGreaterEqual(min(min(horizontal), min(vertical)), 250)
                     self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
 
@@ -222,7 +225,7 @@ class PetSpeechTest(unittest.TestCase):
             window._bubble.set_tail_anchor(50)
             self.assertTrue(window._bubble._tail_up)
             self.assertEqual(window._bubble._tail_x, 50)
-            self.assertEqual(window._bubble._layout.contentsMargins().top(), 32)
+            self.assertEqual(window._bubble._layout.contentsMargins().top(), TEXT_TOP_PADDING + TAIL_HEIGHT)
         finally:
             window.close()
 

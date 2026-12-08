@@ -312,6 +312,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.182 - 2026-12-08
 
+- Windows desktop-pet bubbles are now compact: text insets shrink to 12 px horizontally and 8 px vertically, the bottom-right paw becomes a corner decal instead of a reserved band below the copy, and the pointer shrinks from 14 px to 10 px. A single-line cat-paw bubble drops from 96 px to 62 px tall, the plain skin from 66 px to 46 px, and the minimum width from 132 px to 88 px. Wrapped text still stays clear of the texture.
+
 - Compile large self-contained API schemas faster so the device control contract can start within the existing one-second limit.
 
 - Android virtual displays and ADB operations use the same caller-bound control session. Start and end events remain visible, while the action filter focuses on input and observation. Core 0.1.117, Route Control 0.1.31, Persona 0.1.112.
