@@ -56,8 +56,9 @@ export function createImplementation(ports) {
   await fs.writeFile(entryFile, entry.replace('"@rabiroute/plugin-sdk"', JSON.stringify(import.meta.resolve("@rabiroute/plugin-sdk"))));
   const instrumentation = await import(pathToFileURL(path.join(directory, "manager-runtime.mjs")).href);
   instrumentation.configureTestHooks({ runtimeFor, onOperations });
-  const { createMessageEndpointHostPorts } = await importVideoHostTestModule("runtime/messageEndpointHostPorts");
-  const ports = await createMessageEndpointHostPorts();
+  // Match the Manager's host.manager.video@2 ports, including its shared Agent provider owner.
+  const { createAgentAdapterHostPorts } = await importVideoHostTestModule("runtime/agentAdapterHostPorts");
+  const ports = createAgentAdapterHostPorts();
   const shared = Object.freeze({ ...ports, rootDir,
     managerPluginProcessLeases: { launch() { throw new Error("Video fixture forbids native process launch"); }, terminate() { throw new Error("Video fixture has no native lease to terminate"); } },
     managerReadOnly: false, activePeerTunnel: null

@@ -135,6 +135,8 @@ Existing schedulers and event callers share `POST /api/video/v2/projects/:projec
 
 Use untilSourceNodeId on a trigger, or untilNodeId on run creation, to execute the selected boundary and its complete dependency closure without later production/publication. Template edits leave existing editions unchanged. Production scheduler cutover requires explicit execution ownership handover.
 
+To create a new edition from an exact template revision, pass `expectedSourceRevision` (the source canvas's nonnegative integer `revision`, not the project or edition revision). Workbench checks it under the source canvas lock. A revision mismatch or an existing edition whose provenance cannot be verified returns 409 without starting a new run. After a revision-pinned trigger creates an edition for a template and date, a new trigger ID cannot adopt that copy, even without a revision pin. Use the original trigger ID to retrieve its receipt. This option does not pin independent material files or transfer execution ownership. An accepted trigger returns its original receipt without comparing the current template revision. If the trigger is `prepared`, Workbench completes the receipt only when it can verify the original durable run against the original intent. Otherwise, it preserves the record for the Workbench owner to reconcile. Do not replay automatically or substitute a new trigger ID.
+
 ## Acceptance scope
 
 Tests cover independent CAS, interrupted migration, material copies, 5000-summary pagination, graph/parameter rejection, real Node command artifacts, failure propagation, resume, idempotency, cancellation and original Agent receipt queries. Templates, concurrency and the media-owner bridge have matching tests.

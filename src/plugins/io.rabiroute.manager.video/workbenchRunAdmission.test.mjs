@@ -1,0 +1,134 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import test from "node:test";
+
+// Run the same behavioral fixture against an exact installed package without contacting its service.
+const implementation = process.env.WORKBENCH_ADMISSION_TEST_PACKAGE
+  ? pathToFileURL(path.resolve(process.env.WORKBENCH_ADMISSION_TEST_PACKAGE) + path.sep)
+  : import.meta.url;
+const { VideoProjects } = await import(new URL("./projects.mjs", implementation));
+const { WorkbenchRuns } = await import(new URL("./workbenchRuns.mjs", implementation));
+const date = "2099-10-01";
+const shared = `test-production:${date}`;
+const waiting = (id, resourceKey) => ({ id, kind: "human", resourceKey, config: { importedNodeId: id } });
+const settledNode = (id, resourceKey) => ({ id, kind: "command", resourceKey,
+  config: { importedNodeId: id, toolKey: "node", argv: [] } });
+const missing = error => error.status === 404;
+const orphan = { status: 409, message: /原执行.*未确认/ };
+function stableId(value) {
+  const hex = createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20)}`;
+}
+
+async function fixture(t, transform = run => {
+  // A terminal-looking aggregate must not outrank the uncertain original attempt.
+  run.state = "completed_with_errors";
+  Object.assign(run.attempts.old, { state: "interrupted", uncertain: true, reason: "original_execution_liveness_unknown" });
+}) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "workbench-admission-"));
+  const runtime = { stateRoot: root, workbenchRuntimeRoot: path.join(root, "current"),
+    machineId: "test-machine", generation: "current-generation", workbenchBindings: async () => ({
+      workspaces: { fixture: { roots: { runtime: root, materials: root, output: root },
+        tools: { node: { executable: process.execPath } } } },
+    }) };
+  const projects = new VideoProjects(runtime);
+  const project = await projects.createProjectV2({ id: randomUUID() });
+  const id = project.id;
+  const fresh = await projects.createProjectV2({ id: randomUUID() });
+  const save = async (pid, cid, nodes, edges = [], variables = []) => {
+    const canvas = await projects.readCanvas(pid, cid);
+    return projects.saveCanvas(pid, cid, { ...canvas, workspaceBindingKey: "fixture", variables, graph: { nodes, edges, groups: [] } });
+  };
+  const oldCanvas = await save(id, project.defaultCanvasId, [settledNode("old", shared)]);
+  let notify, release;
+  const launched = new Promise(resolve => { notify = resolve; });
+  const exited = new Promise(resolve => { release = resolve; });
+  const previous = new WorkbenchRuns({ ...runtime, generation: "old-generation", workbenchRuntimeRoot: path.join(root, "previous"),
+    launchWorkbenchProcess: () => { notify(); return { id: randomUUID(), settled: exited, cancel: async () => release({ exitCode: 0 }) }; } },
+  projects, { jobs: new Map() }, () => {});
+  const audit = [];
+  const current = new WorkbenchRuns({ ...runtime, queryWorkbenchProcess: () => ({ state: "unknown" }),
+    launchWorkbenchProcess: () => assert.fail("no fixture command should start"), auditWorkbench: (...row) => audit.push(row) },
+  projects, { jobs: new Map() }, () => {});
+  t.after(async () => {
+    release({ exitCode: 0 });
+    await Promise.all([previous.close(), current.close()]);
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  const original = await previous.start(id, oldCanvas.id, { id: randomUUID(), revision: oldCanvas.revision });
+  await launched;
+  await previous.writes.get(original.id);
+  const old = JSON.parse(await fs.readFile(previous.file(original.id), "utf8"));
+  const proof = old.attempts.old;
+  assert.ok(proof.leaseId && proof.startedAt);
+  await transform(old);
+  await current.atomic(current.file(old.id), old);
+  const history = path.join(current.root, "history", old.id + ".json");
+  // A stale terminal display projection must not clear the source run fence.
+  await current.atomic(history, { id: old.id, projectId: old.projectId, canvasId: old.canvasId, state: "succeeded" });
+  const malformed = randomUUID();
+  await fs.writeFile(current.file(malformed), "{not an attributable run", "utf8");
+  await current.initialize();
+  return { current, projects, project, fresh, old, save, history, audit, malformed };
+}
+
+test("original durable uncertain execution blocks direct and triggered ancestor resources even with no locks", async t => {
+  const f = await fixture(t);
+  const p = f.fresh.id, c = f.fresh.defaultCanvasId;
+  const artifactParent = { ...waiting("producer", "test-production:${date}"), requirements: [
+    { key: "story", root: "output", path: "unused.txt", type: "file", freshness: "produced" },
+  ] };
+  const endpoint = { ...waiting("build"), inputs: [{ producerNodeId: "producer", artifactKey: "story" }] };
+  const controlEdge = { id: "control", from: "control-parent", to: "producer", fromPort: "control", toPort: "control", condition: "success" };
+  artifactParent.resourceKey = "checked-producer";
+  const canvas = await f.save(p, c, [waiting("control-parent", "test-production:${date}"), artifactParent, endpoint,
+    waiting("independent", "other")], [controlEdge], [{ name: "date", type: "date", value: date }]);
+  assert.deepEqual(await fs.readdir(path.join(f.current.root, "locks")).catch(error => error.code === "ENOENT" ? [] : Promise.reject(error)), []);
+  const start = { id: randomUUID(), revision: canvas.revision, untilNodeId: "build" };
+  await assert.rejects(f.current.start(p, c, start), orphan);
+  await assert.rejects(f.current.read(start.id), missing);
+  const trigger = { id: randomUUID(), date, untilSourceNodeId: "build" };
+  const editionId = stableId({ projectId: p, templateId: c, date });
+  await assert.rejects(f.current.trigger(p, c, trigger), orphan);
+  await assert.rejects(f.current.readTrigger(p, c, trigger.id), missing);
+  await assert.rejects(f.projects.readCanvas(p, editionId), missing);
+  await assert.rejects(f.current.read(stableId({ triggerId: trigger.id })), missing);
+  await fs.writeFile(f.history, "{stale summary is unusable", "utf8");
+  await assert.rejects(f.current.start(p, c, start), orphan);
+  const unrelated = await f.current.start(p, c, { id: randomUUID(), revision: canvas.revision, nodeId: "independent" });
+  assert.deepEqual(unrelated.selected, ["independent"]);
+  const listing = await f.current.list(p, c);
+  assert.deepEqual(listing.runs.map(row => row.id), [unrelated.id]);
+  assert.ok(listing.recordIssues.some(row => row.id === f.old.id && row.scope === "history"));
+  assert.deepEqual(JSON.parse(await fs.readFile(f.current.file(f.old.id), "utf8")), f.old);
+  assert.ok(f.current.recordIssues.some(row => row.id === f.malformed && row.code === "unreadable_admission_record"));
+  const other = await f.current.trigger(p, c, { id: randomUUID(), date: "2099-10-02", untilSourceNodeId: "build" });
+  assert.ok(other.run.resources.includes("test-production:2099-10-02"));
+});
+
+test("child start shares the admission gate; exact original retirement can remove the obstruction", async t => {
+  const f = await fixture(t, () => {}); // Crash before run state could say uncertain; original running lease is durable.
+  const p = f.fresh.id, c = f.fresh.defaultCanvasId;
+  const target = await f.projects.createCanvas(p, { id: randomUUID() });
+  await f.save(p, target.id, [waiting("blocked", shared)]);
+  const canvas = await f.save(p, c, [{ id: "invoke", kind: "canvas", config: { canvasId: target.id } }]);
+  const parent = await f.current.start(p, c, { id: randomUUID(), revision: canvas.revision });
+  await f.current.flights.get(parent.id);
+  const result = await f.current.read(parent.id);
+  assert.match(result.attempts.invoke.reason, orphan.message);
+  assert.equal(result.attempts.invoke.subRunId, undefined);
+  assert.equal((await f.current.read(f.old.id)).state, "running");
+  await f.current.cancel(f.old.id);
+  assert.equal((await f.current.read(f.old.id)).state, "cancelling");
+  const old = f.old.attempts.old;
+  f.current.runtime.queryWorkbenchProcessRetirement = async identity => ({ kind: "host_generation_job_empty",
+    ...identity, hostOperationId: "fixture-host-operation", stoppedAt: new Date().toISOString() });
+  assert.equal((await f.current.refresh(f.old.id)).state, "cancelled");
+  const released = await f.current.start(p, target.id, { id: randomUUID(), revision: (await f.projects.readCanvas(p, target.id)).revision });
+  assert.ok(released.resources.includes(shared));
+  assert.equal((await f.current.read(f.old.id)).attempts.old.cancellationEvidence.leaseId, old.leaseId);
+});

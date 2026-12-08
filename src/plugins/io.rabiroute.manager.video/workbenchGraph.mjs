@@ -88,6 +88,13 @@ export function validateGraph(graph, definition) {
     if (node.textPreview !== undefined && (!object(node.textPreview) || typeof node.textPreview.attemptId !== "string"
       || typeof node.textPreview.text !== "string" || node.textPreview.text.length > TEXT_LIMIT_CHARS)) fail("文本预览无效。");
     if(node.config.independentFromNodeId&&!ids.has(node.config.independentFromNodeId))fail("独立核验节点引用无效。");
+    const independentFrom = node.config.independentFromNodeIds;
+    if (independentFrom !== undefined && (node.kind !== "agent" || node.config.independentFromNodeId !== undefined ||
+        !Array.isArray(independentFrom) || !independentFrom.length || independentFrom.length >= nodes.size ||
+        new Set(independentFrom).size !== independentFrom.length ||
+        independentFrom.some(id => id === node.id || nodes.get(id)?.kind !== "agent"))) {
+      fail("独立核验须引用一个或多个不同的其他 Agent 节点，不能与单节点声明混用。");
+    }
     if (node.gate && node.enabled === false && !node.optional) fail(`必须门禁 ${node.id} 不能禁用。`);
     if (node.layout && (!Number.isFinite(node.layout.x) || !Number.isFinite(node.layout.y))) fail("节点坐标无效。");
     if (node.template && !definition.templates.some(row => row.id === node.template.id && row.version === node.template.version)) fail("模板版本不可用。");
@@ -231,6 +238,9 @@ export function cloneGraph(graph, allocate) {
   for (const node of copy.nodes) {
     for (const input of node.inputs || []) if (input.producerNodeId) input.producerNodeId = ids.get(input.producerNodeId);
     if(node.config.independentFromNodeId)node.config.independentFromNodeId=ids.get(node.config.independentFromNodeId);
+    if (Array.isArray(node.config.independentFromNodeIds)) {
+      node.config.independentFromNodeIds = node.config.independentFromNodeIds.map(id => ids.get(id));
+    }
     if(node.kind==="generate")delete node.config.jobId;
     // Execution receipts belong to the source canvas, never to its editable copy.
     delete node.jobId; delete node.attemptId; delete node.runId;

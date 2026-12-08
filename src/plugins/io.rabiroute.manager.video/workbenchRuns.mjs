@@ -15,6 +15,7 @@ import { fingerprint, inspectRequirements, validateArtifacts, ownedFile } from "
 import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
 import {triggerWorkbench} from "./workbenchTriggers.mjs";
+import { runResources, WorkbenchRunAdmission } from "./workbenchRunAdmission.mjs";
 import {resolveWorkbenchBinding, expandRootReferences, resolveCommandInputArgs, resolveNodeParameters} from "./workbenchBindings.mjs";
 import {cliImageModelId, createWorkbenchCliCatalog, readCliEvent} from "./workbenchCli.mjs";
 import { sameCanvasValue } from "./workbenchCanvasMerge.mjs";
@@ -45,6 +46,7 @@ function runAttemptActivity(run) {
   };
 }
 const timestamp = () => new Date().toISOString();
+const insideAdmission = Symbol("workbench run admission");
 const missing = error => { if (error.code === "ENOENT") return undefined; throw error; };
 const executionNode = ({ layout, textPreview, ...node }) => node;
 function sameExecutionNode(previous, current, outputText) {
@@ -89,6 +91,32 @@ function agentEndpoint(node, binding, key, requiredField) {
 const agentTarget = (node, binding) => agentEndpoint(node, binding, "target", "threadId");
 const agentSource = (node, binding) => agentEndpoint(node, binding, "source", "sourceThreadId");
 
+const exactEndpointText = value => typeof value === "string" && value.length > 0 && value.length <= 4096 &&
+  value === value.trim() && !/[\0\r\n\u2028\u2029]/.test(value);
+
+function nativeAgentIdentity(node, binding) {
+  if (node?.kind !== "agent" || node.enabled === false || node.config.manualContent || node.config.cli || node.config.apiModelId) return;
+  const target = agentTarget(node, binding), source = agentSource(node, binding);
+  if (!exactEndpointText(target?.threadId) || !exactEndpointText(target?.agentAdapter) ||
+      !exactEndpointText(source?.sourceThreadId) || !exactEndpointText(source?.sourceAgentType)) return;
+  // No read-only resolver for canonical remote owners exists in the Workbench host port.
+  // Compare the conservative route namespace, not a binding name, cwd or claimed instance.
+  return JSON.stringify([target.agentAdapter, target.threadId]);
+}
+
+function assertIndependentReviewers(reviewers, nodes, binding) {
+  for (const reviewer of reviewers) {
+    const identity = nativeAgentIdentity(reviewer, binding);
+    if (!identity) throw new VideoError(`${reviewer.title || reviewer.id}：独立核验需要启用并绑定精确原生 Agent 会话。`, 409);
+    for (const id of reviewer.config.independentFromNodeIds) {
+      const peer = nodes.get(id);
+      const peerIdentity = nativeAgentIdentity(peer, binding);
+      if (!peerIdentity) throw new VideoError(`${reviewer.title || reviewer.id}：独立核验引用的 ${peer?.title || id} 未绑定可核对的原生 Agent 会话。`, 409);
+      if (peerIdentity === identity) throw new VideoError(`${reviewer.title || reviewer.id}：独立核验与 ${peer.title || id} 不能使用同一 Agent 会话。`, 409);
+    }
+  }
+}
+
 function provenUnsentAgentReceipt(attempt, receipt, state) {
   const result = attempt.acceptance;
   const { delivery, error, communication } = result?.data ?? {};
@@ -120,6 +148,7 @@ export class WorkbenchRuns {
     this.schedulerWake = new Map();
     this.textVersions = this.root ? new WorkbenchTextVersions(this.root) : undefined;
     this.recordIssues=[]; this.agentEventStream=undefined; this.agentEventFlight=undefined;
+    this.admission = this.root && new WorkbenchRunAdmission(this.root, runtime, (id, code) => this.noteRecordIssue(id, code, "runs"));
     this.agentRetryRequests = new Set();
     this.modelRequests = new Map();
     this.modelPreviews = new Map();
@@ -292,17 +321,28 @@ export class WorkbenchRuns {
   }
   file(id) { this.projects.id(id); return path.join(this.root, "runs", `${id}.json`); }
   persist(run) {
-    const previous=this.writes.get(run.id)||Promise.resolve();
-    const operation=previous.then(async()=>{await this.atomic(this.file(run.id), run);
-    await this.atomic(path.join(this.root,"history",`${run.id}.json`),{id:run.id,projectId:run.projectId,canvasId:run.canvasId,state:run.state,createdAt:run.createdAt,canvasRevision:run.canvasRevision,
-      ...(run.textVersionsTracked ? { textVersionsTracked: true } : {})});
-    this.runtime.auditWorkbench?.("workbench_run_saved", run.id, "committed");
-    this.publish("workbench.changed", { state: run.state, projectId: run.projectId, canvasId: run.canvasId, ...runAttemptActivity(run) });
-    });this.writes.set(run.id,operation);return operation.finally(()=>{if(this.writes.get(run.id)===operation)this.writes.delete(run.id);});
+    const previous = this.writes.get(run.id) ?? Promise.resolve();
+    const operation = previous.then(async () => {
+      await this.admission.load();
+      // Index the exact snapshot that committed, not the live run other nodes can change during I/O.
+      const record = structuredClone(run);
+      await this.atomic(this.file(run.id), record);
+      this.admission.track(record.id, record);
+      await this.atomic(path.join(this.root, "history", `${record.id}.json`), {
+        id: record.id, projectId: record.projectId, canvasId: record.canvasId, state: record.state,
+        createdAt: record.createdAt, canvasRevision: record.canvasRevision,
+        ...(record.textVersionsTracked ? { textVersionsTracked: true } : {}),
+      });
+      this.runtime.auditWorkbench?.("workbench_run_saved", record.id, "committed");
+      this.publish("workbench.changed", { state: record.state, projectId: record.projectId, canvasId: record.canvasId, ...runAttemptActivity(record) });
+    });
+    this.writes.set(run.id, operation);
+    return operation.finally(() => { if (this.writes.get(run.id) === operation) this.writes.delete(run.id); });
   }
   async initialize() {
     if (!this.root) return;
     this.observeAgentEvents();
+    await this.admission.load();
     const names = await fs.readdir(path.join(this.root, "locks")).catch(error => { if (error.code === "ENOENT") return []; throw error; });
     const activeIds=new Set();
     for(const name of names.filter(name=>/^[a-f0-9]{64}$/.test(name))) {
@@ -314,7 +354,7 @@ export class WorkbenchRuns {
         await this.read(id);
         const run = this.runs.get(id);
         if (terminalRuns.has(run.state)) {
-          await this.release(run);
+          if (!this.admission.hasUnsettled(run.id)) await this.release(run);
           continue;
         }
         // The new registry cannot prove the original execution has stopped.
@@ -341,6 +381,9 @@ export class WorkbenchRuns {
       if (!run.cancelRequested && Object.values(run.attempts).some(attempt => attempt.dispatchStarted && !attempt.completionConfirmed)) this.pump(run);
     }
   }
+  noteRecordIssue(id, code, scope) {
+    if (!this.recordIssues.some(row => row.id === id && row.code === code && row.scope === scope)) this.recordIssues.push({ id, code, scope });
+  }
   async readRecord(id) {
     this.projects.id(id);let run=this.runs.get(id);
     if(!run){const raw=await fs.readFile(this.file(id),"utf8").catch(missing);if(!raw)throw new VideoError("运行记录不存在。",404);try{run=JSON.parse(raw);}catch{throw new VideoError("原运行记录损坏；已保留文件和执行锁，请恢复原证据。",409);}}
@@ -362,7 +405,17 @@ export class WorkbenchRuns {
     const names=await fs.readdir(path.join(this.root,"history")).catch(error=>{if(error.code==="ENOENT")return[];throw error;});
     const rows=[];
     for(const name of names.sort().filter(name=>/^[a-f0-9-]{36}\.json$/.test(name)&&name.slice(0,-5)>after)) {
-      const row=JSON.parse(await fs.readFile(path.join(this.root,"history",name),"utf8"));
+      let row;
+      const id = name.slice(0, -5);
+      try {
+        row = JSON.parse(await fs.readFile(path.join(this.root, "history", name), "utf8"));
+        if (!row || row.id !== id || typeof row.projectId !== "string" || typeof row.canvasId !== "string" ||
+            (row.state !== undefined && !Object.hasOwn(definition.runStates, row.state)) ||
+            typeof row.createdAt !== "string") throw new Error("Invalid history projection");
+      } catch (error) {
+        if (error.code !== "ENOENT") this.noteRecordIssue(id, "unreadable_record", "history");
+        continue;
+      }
       if(row.projectId===projectId&&row.canvasId===canvasId&&(!include||include(row)))rows.push(row);if(rows.length>limit)break;
     }
     return{runs:rows.slice(0,limit),nextCursor:rows.length>limit?rows[limit-1].id:null,recordIssues:this.recordIssues};
@@ -457,8 +510,18 @@ export class WorkbenchRuns {
     if(record.projectId!==projectId||record.templateId!==canvasId)throw new VideoError('触发记录不属于此模板。',404);
     return {trigger:record,...(record.runId?{run:await this.read(record.runId)}:{})};
   }
-  trigger(projectId,canvasId,body,access) { return triggerWorkbench(this,projectId,canvasId,body,access); }
-  async start(projectId, canvasId, body, access, inheritedModelAccess = false) {
+  trigger(projectId,canvasId,body,access) {
+    return triggerWorkbench(this, projectId, canvasId, body, access, operation => this.serializeStart(() => operation({
+      preflight: (editionId, request, canvas) => this.start(projectId, editionId, request, access, false, { key: insideAdmission, canvas }),
+      start: (editionId, request) => this.start(projectId, editionId, request, access, false, { key: insideAdmission }),
+    })));
+  }
+  serializeStart(operation) {
+    const next = this.serial.then(operation);
+    this.serial = next.catch(() => {});
+    return next;
+  }
+  async start(projectId, canvasId, body, access, inheritedModelAccess = false, internal) {
     access?.beforeMutation();
     if (this.closing || this.runtime.readOnly || !this.root) throw new VideoError("运行拥有者不可用或只读。", 423);
     this.projects.id(body?.id);
@@ -474,7 +537,8 @@ export class WorkbenchRuns {
     const ownerFile = path.join(this.root, "locks", hash(resource), "owner.json");
     // The atomic acquisition below still arbitrates races. A known conflicting owner
     // can answer immediately without entering the queue for model and input preflight.
-    const ownerText = await fs.readFile(ownerFile, "utf8").catch(missing);
+    const preview = internal?.key === insideAdmission ? internal.canvas : undefined;
+    const ownerText = !preview && await fs.readFile(ownerFile, "utf8").catch(missing);
     if (ownerText) {
       let owner;
       try { owner = JSON.parse(ownerText); } catch { /* Leave unknown owners to atomic acquisition. */ }
@@ -487,9 +551,9 @@ export class WorkbenchRuns {
     }
     const operation = async () => {
       access?.beforeMutation();
-      const existing = await existingRun();
+      const existing = preview ? undefined : await existingRun();
       if (existing) return existing;
-      const project = await this.projects.readProject(projectId, access), canvas = await this.projects.readCanvas(projectId, canvasId, access);
+      const project = await this.projects.readProject(projectId, access), canvas = preview ?? await this.projects.readCanvas(projectId, canvasId, access);
       if (body.revision !== canvas.revision) throw new VideoError("画布已更新，请重读后运行。", 409);
       // A caller may override declared variables for this one run. Rewriting the canvas
       // would make two concurrent callers fight over the same file and would leave the
@@ -586,15 +650,24 @@ export class WorkbenchRuns {
         for(const id of selected){for(const edge of graph.incoming.get(id))selected.add(edge.from);for(const input of graph.nodes.get(id).inputs||[])if(input.producerNodeId)selected.add(input.producerNodeId);}
       }
       scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? []);
+      const resources = runResources(projectId, canvasId, snapshot, selected);
+      await this.admission.assertAvailable(resources);
+      const selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
+      const independentReviewers = selectedNodes.filter(node => node.enabled !== false && node.config.independentFromNodeIds !== undefined);
+      if (preview && !independentReviewers.length) return;
       // Self-contained selections use the canvas itself; executable tools and external
       // file roots still come exclusively from a configured workspace binding.
-      const selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
       const canvasOnly = (scoped || selectedNodes.every(node => node.kind === "agent" && node.config.textOutput === true)) && !canvas.workspaceBindingKey && selectedNodes.every(node =>
         ["human","agent","generate"].includes(node.kind) && (!node.config.cli || node.config.textOutput === true) && !node.config.contextProjection && !node.config.agentBindingKey &&
         !node.config.briefRef && !node.config.checkParameterSink && !node.inputs?.length && !node.requirements?.length);
       if (canvasOnly && selectedNodes.some(node => node.config.cli) && !(access?.modelServicesAllowed || inheritedModelAccess))
         throw new VideoError("当前请求没有调用本机 CLI 生成文本的权限。",403);
       const binding = canvasOnly ? {roots:{}} : await this.bindings({ ...canvas, variables: runVariables });
+      if (independentReviewers.length) {
+        if (!this.runtime.agentTasks) throw new VideoError("独立核验需要可用的原生 Agent 投递服务。", 409);
+        assertIndependentReviewers(independentReviewers, new Map(snapshot.graph.nodes.map(node => [node.id, node])), binding);
+      }
+      if (preview) return;
       binding.roots={...binding.roots,canvas:this.projects.canvasDirectory(projectId,canvasId)};
 
       if (snapshot.graph.nodes.some(node => selected.has(node.id) && node.config.unresolved)) throw new VideoError("导入流程仍有未解析的命令、目标或检查项，请先补齐转换报告中的缺项。",409);
@@ -733,7 +806,7 @@ export class WorkbenchRuns {
       }
       for (const id of graph.order.filter(id => selected.has(id))) run.attempts[id] = { id: randomUUID(), nodeId: id, state: "pending" };
       for (const [id, reason] of Object.entries(inputErrors)) Object.assign(run.attempts[id], {state:"blocked",reason});
-      const resources = [...new Set([`canvas:${projectId}:${canvasId}`, ...(snapshot.graph.nodes.filter(node => selected.has(node.id)).map(node => node.resourceKey).filter(Boolean))])].sort();
+      await this.admission.assertAvailable(resources);
       run.resources = resources;
       const acquired = [];
       try {
@@ -750,7 +823,7 @@ export class WorkbenchRuns {
       await this.log(run, { stream: "status", kind: "scope", text: this.scopeLine(run) }).catch(() => {});
       this.pump(run, previous); return structuredClone(run);
     };
-    const next = this.serial.then(operation); this.serial = next.catch(() => {}); return next;
+    return internal?.key === insideAdmission ? operation() : this.serializeStart(operation);
   }
   async *comparableRunRecords(run, access) {
     const history = [];
@@ -2115,7 +2188,7 @@ export class WorkbenchRuns {
   }
   async cancel(id, access) {
     access?.beforeMutation();await this.read(id);const run = this.runs.get(id);
-    if (terminalRuns.has(run.state)) return this.read(id);
+    if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) return this.read(id);
     run.cancelRequested = true; run.state = "cancelling";
     for (const attempt of Object.values(run.attempts)) {
       const process = this.processes.get(attempt.id);
@@ -2134,6 +2207,9 @@ export class WorkbenchRuns {
       else if (["running", "cancelling"].includes(attempt.state) && attempt.jobId) await this.cancelMedia(attempt);
       else if (["running", "cancelling"].includes(attempt.state) && attempt.mediaRequestStarted) {attempt.state="cancelling";attempt.uncertain=true;attempt.reason="original_media_submission_outcome_unknown";}
       else if (attempt.state === "waiting_agent") {if(!attempt.dispatchStarted)attempt.state="cancelled";else{attempt.uncertain = true; attempt.reason = "original_agent_claim_release_required";}}
+      else if (this.admission.needsReconciliation(run, attempt, run.snapshot.graph.nodes.find(node => node.id === attempt.nodeId))) {
+        attempt.state = "interrupted"; attempt.uncertain = true; attempt.reason = "original_execution_liveness_unknown";
+      }
     }
     this.summarize(run); await this.persist(run); if (run.state === "cancelled") await this.release(run); return this.read(id);
   }
