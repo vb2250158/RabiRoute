@@ -34,7 +34,9 @@ test("packaged Xiaomi owns its real runtime, native routes, settings and resourc
   const { hostModules } = await import(pathToFileURL(path.join(packageRoot, "manager-runtime.mjs")).href);
   assert.ok(hostModules.includes("manager/connectionRequestAccess"));
   assert.ok(hostModules.every((id: string) => !id.startsWith("integrations/xiaomiHome/")), "platform implementations must be present inside the package");
-  assert.ok(fs.existsSync(path.join(packageRoot, "resources/Install-HomeAssistantOs.ps1")));
+  const homeAssistantOsInstallScript = path.join(repo, "scripts/windows/home-assistant/Install-HomeAssistantOs.ps1");
+  assert.ok(fs.statSync(homeAssistantOsInstallScript).isFile(), "Windows Host supplies the Home Assistant installer");
+  assert.equal(fs.existsSync(path.join(packageRoot, "resources/Install-HomeAssistantOs.ps1")), false, "the plugin package must not duplicate the Host installer");
   const worker = spawn(process.execPath, [path.join(packageRoot, "workers/vacuumVideoWorker.mjs")], { stdio: ["ignore", "ignore", "pipe", "ipc"], windowsHide: true });
   let stderr = "";
   worker.stderr!.on("data", data => { stderr += data; });
@@ -57,6 +59,7 @@ test("packaged Xiaomi owns its real runtime, native routes, settings and resourc
     module<T>(id: string): T { if (!loaded.has(id)) throw new Error(`Unprepared shared module: ${id}`); return loaded.get(id) as T; },
     manager: {
       readOnly: false, rootDir: root, roleDirectory: () => roleDirectory, access: () => true,
+      homeAssistantOsInstallScript,
       lifecycleFence: { applicationGenerationId: "generation-current", managerInstanceId: "manager-current" }, routes: registry
     },
     gatewayExecution: {
