@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench plugin 0.2.146 fixes CLI Agent cards that opened the parameters panel when double-clicked. Double-click the card body or select View full text to read the full text archived for that run.
+
 - Workbench exposes canvas progress by run ID. Agents, automations, and external programs can read remaining node counts, running nodes and groups, and nodes waiting for input.
 
 - Rabi Agent 0.4.39 fixes an intermittent black rectangle where the Windows remote-control bar appears in the captured desktop. The bar remains visible on the controlled PC, where the local user can end the session.

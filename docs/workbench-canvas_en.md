@@ -91,7 +91,7 @@ Control edges use success or completed, with AND joins. Mandatory gate failures 
 
 After connecting an upstream file to a command node, name its path parameter under **Input materials**, for example `report`. Put `{input:report}` on its own line in **Command arguments**. The command receives the absolute path of one verified local file as a single argument, preserving spaces in the filename.
 
-Run this node executes the selected node using existing prerequisite results and artifacts. The canvas identifies the blocked node when a required result or input is unavailable. Clearing prerequisite run state from the card's context menu reruns the prerequisite nodes on the next run. A command card without verified outputs shows its execution result, which is available as a downloadable text file.
+Run this node executes the selected node using existing prerequisite results and artifacts. The canvas identifies the blocked node when a required result or input is unavailable. Clearing prerequisite run state from the card's context menu reruns the prerequisite nodes on the next run. When a command node produces archived text, double-click the card body or select View full text to read it. Run logs are available under Execution result in the parameters panel.
 
 The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, and date parameters. Nodes reference values with `${parameterName}`, and sub-canvas nodes can override them when calling the canvas.
 
