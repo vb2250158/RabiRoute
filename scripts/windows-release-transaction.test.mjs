@@ -775,6 +775,22 @@ test("recovery rejects a journal-controlled quarantine root without moving eithe
   } finally { cleanupFixture(fixture); }
 });
 
+test("installation into an existing directory preserves a foreign current.json", { skip: process.platform !== "win32" }, () => {
+  const fixture = makeFixture();
+  const pointer = path.join(fixture.install, "current.json");
+  const foreignPointer = JSON.stringify({ appId: "other.application", version: "1.0.0" });
+  fs.writeFileSync(pointer, foreignPointer);
+  try {
+    const result = run(fixture);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /Recovery ownership pointer evidence is invalid/);
+    assert.equal(fs.readFileSync(pointer, "utf8"), foreignPointer);
+    assert.equal(fs.existsSync(path.join(fixture.install, ".install-staging")), false);
+  } finally {
+    cleanupFixture(fixture);
+  }
+});
+
 test("transaction promotes one immutable release and preserves foreign/data entries", { skip: process.platform !== "win32" }, () => {
   const fixture = makeFixture();
   fs.mkdirSync(path.join(fixture.install, "data"));
@@ -1042,9 +1058,10 @@ test("installer embeds component archives and trusted rules without flat overwri
   assert.match(installer, /-ComponentArchiveJsonFile/);
   assert.doesNotMatch(installer, /SourceDir|recursesubdirs|InstallDelete|allow-unfenced-quit/);
   assert.match(installer, /ResultCode := -1/);
-  assert.match(installer, /Exec\([\s\S]*ewWaitUntilTerminated, ResultCode\) and \(ResultCode = 0\)/);
+  assert.match(installer, /ExecAndLogOutput\([\s\S]*ewWaitUntilTerminated, ResultCode, nil\) and \(ResultCode = 0\)/);
   assert.match(installer, /if not Result then Log\(Format\('[^']*ResultCode=%d/);
-  assert.match(installer, /PrepareToInstall[\s\S]*if not InstallTransaction then[\s\S]*安装已 fail-closed/);
+  assert.match(installer, /^SetupLogging=yes$/m);
+  assert.match(installer, /PrepareToInstall[\s\S]*Result := '暂时无法完成安装，请稍后重试。';[\s\S]*if InstallTransaction then Result := '';/);
   assert.match(installer, /Install-RabiRouteReleaseTransaction\.ps1/);
   assert.match(installer, /Uninstall-RabiRouteReleaseTransaction\.ps1/);
   assert.match(installer, /RunUninstallTransaction[\s\S]*-AutostartScript[\s\S]*Configure-WindowsAutostart\.ps1/);

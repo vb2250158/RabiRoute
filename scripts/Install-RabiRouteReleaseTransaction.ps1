@@ -638,13 +638,16 @@ if ($RecoverOnly) {
     return
 }
 if ($FaultPoint -eq "after-recovery") { exit 95 }
+$pointerPath = Join-Path $install "current.json"
+$bootstrapPath = Join-Path $install "RabiRouteHost.exe"
+# An existing folder can also hold a different application's pointer.
+if (Test-Path -LiteralPath $pointerPath) { Assert-RecoveryPointer $pointerPath }
 $transactionRoot = Join-Path $install (".install-staging\" + [guid]::NewGuid().ToString("N"))
 $transactionId = Split-Path -Leaf $transactionRoot
 $quarantineRoot = Join-Path $install (".rabiroute-quarantine\" + $transactionId + "\legacy-runtime")
 $candidate = Join-Path $transactionRoot "candidate"
 $backup = Join-Path $transactionRoot "backup"
 [IO.Directory]::CreateDirectory($candidate) | Out-Null; [IO.Directory]::CreateDirectory($backup) | Out-Null
-$pointerPath = Join-Path $install "current.json"; $bootstrapPath = Join-Path $install "RabiRouteHost.exe"
 $hadPointer = Test-Path -LiteralPath $pointerPath -PathType Leaf; $hadBootstrap = Test-Path -LiteralPath $bootstrapPath -PathType Leaf
 $pointerBackup = Join-Path $backup "current.json"; $bootstrapBackup = Join-Path $backup "RabiRouteHost.exe"
 if ($hadPointer) { Write-Durable $pointerBackup ([IO.File]::ReadAllBytes($pointerPath)) }
