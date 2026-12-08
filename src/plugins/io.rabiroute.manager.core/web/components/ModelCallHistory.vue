@@ -1,118 +1,132 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
+import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
+import PeerServerSelect from '../../../../../ribiwebgui/src/components/PeerServerSelect.vue';
 
-type Call = {
-  callId: string;
-  startedAt: string;
-  pathname?: string;
-  operationId?: string;
-  method?: string;
-  status: string;
-  durationMs?: number;
-};
-type Page = { items: Call[]; recording: { enabled: boolean; lastError?: string } };
-const operations = [
-  ["/api/speech/tts", "RabiSpeech 合成"],
-  ["/api/speech/asr", "RabiSpeech 识别"],
-  ["/api/model-services/synthesize", "模型服务语音合成"],
-  ["/api/model-services/autodl-speech", "云端语音合成"],
-  ["/api/voice-assistant/mobile-tts", "手机语音合成"],
-  ["/api/voice-assistant/mobile-asr", "手机语音识别"],
-  ["/api/voice-assistant/mobile-transcribe", "手机转写"],
-  ["manager.video.jobs.submit", "媒体生成"],
-  ["manager.video.compute.job-submit", "远端媒体生成"],
-  ["manager.video.workbench.run-create", "画布任务"],
-  ["manager.video.workbench.trigger", "工作台触发"]
-] as const;
-const statusNames: Record<string, string> = {
-  running: "进行中", succeeded: "成功", accepted: "已受理",
-  failed: "失败", cancelled: "已取消", uncertain: "结果待确认"
-};
-const { locale, t } = useI18n();
-const timeFormat = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: "short", timeStyle: "medium" }));
-const options = computed(() => operations.map(([value, label]) => ({ value, title: t(label) })));
-const operation = ref<string>(operations[0][0]);
-const page = ref<Page>();
+const props = defineProps<{ deviceId: string }>();
+const emit = defineEmits<{ changed: [deviceId: string] }>();
+const { locale, isEnglish } = useI18n();
+const label = (zh: string, en: string) => isEnglish.value ? en : zh;
+const sources = computed(() => ({
+  '': label('全部来源', 'All sources'), api: 'API', workbench: label('工作台', 'Workbench'),
+  voice: label('语音助手', 'Voice assistant'), 'model-library': label('模型库', 'Model library'),
+}));
+const choices = computed(() => Object.entries(sources.value).map(([value, title]) => ({ value, title })));
+const statuses = computed<Record<string, string>>(() => ({
+  queued: label('排队中', 'Queued'), running: label('运行中', 'Running'), succeeded: label('成功', 'Succeeded'),
+  accepted: label('已转交', 'Dispatched'), failed: label('失败', 'Failed'), cancelled: label('已取消', 'Cancelled'),
+  interrupted: label('已中断', 'Interrupted'), uncertain: label('结果待确认', 'Outcome unknown'),
+}));
+const kinds = computed<Record<string, string>>(() => ({ llm: label('文字', 'Text'), search: label('搜索', 'Search'),
+  asr: label('语音识别', 'Transcription'), tts: label('语音合成', 'Speech synthesis'),
+  image: label('图片', 'Image'), video: label('视频', 'Video') }));
+type Metric = 'inputTokens' | 'outputTokens' | 'cachedTokens' | 'credits' | 'audioSeconds';
+type Call = { id: string; source: keyof typeof sources.value; startedAt: string; executionStartedAt?: string;
+  finishedAt?: string | null; status: string; model: string; kind: string; provider: string; device: string;
+  caller: string; reference: string; usage: Partial<Record<Metric, number>> };
+const time = computed(() => new Intl.DateTimeFormat(locale.value, { dateStyle: 'short', timeStyle: 'medium' }));
+const number = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }));
+const source = ref('');
+const rows = ref<Call[]>([]);
+const cursor = ref<string | null>(null);
 const loading = ref(false);
-const failed = ref(false);
+const error = ref('');
 let request: AbortController | undefined;
 
-async function load() {
+async function load(append = false) {
   request?.abort();
-  loading.value = true;
-  failed.value = false;
-  const selected = operation.value;
   const controller = new AbortController();
   request = controller;
-  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
+  loading.value = true;
+  error.value = '';
   try {
-    const query = new URLSearchParams({ query: selected, limit: "50" });
-    const response = await fetch("/api/diagnostics/calls?" + query, { signal, cache: "no-store" });
-    if (!response.ok) {
-      if ([401, 403].includes(response.status) && !controller.signal.aborted) page.value = undefined;
-      throw new Error(`HTTP ${response.status}`);
+    const query = new URLSearchParams({ limit: '50' });
+    if (source.value) query.set('source', source.value);
+    if (append && cursor.value) query.set('cursor', cursor.value);
+    const url = peerManagerPath(props.deviceId, '/api/model-services/api-management/calls?' + query);
+    const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+    if (response.status === 404) throw Error('unsupported');
+    if (!response.ok) throw Error('unavailable');
+    const page = await response.json() as { items: Call[]; nextCursor: string | null };
+    if (!Array.isArray(page.items)) throw Error('unavailable');
+    if (request === controller) {
+      rows.value = append ? [...rows.value, ...page.items] : page.items;
+      cursor.value = page.nextCursor;
     }
-    const body = await response.json() as { code: number; data?: Page };
-    if (body.code !== 0 || !body.data?.recording || !Array.isArray(body.data.items)) throw new Error("Invalid call history response");
-    const items = body.data.items.filter(call => call?.method === "POST" && typeof call.callId === "string"
-      && Number.isFinite(Date.parse(call.startedAt)) && (call.pathname === selected || call.operationId === selected));
-    if (!controller.signal.aborted) page.value = { ...body.data, items };
-  } catch {
-    if (!controller.signal.aborted) failed.value = true;
+  } catch (cause) {
+    if (request === controller) error.value = cause instanceof Error && cause.message === 'unsupported'
+      ? label('所选电脑尚未提供统一调用记录。', 'The selected computer does not offer unified call history yet.')
+      : label('未能读取调用记录，请刷新重试。', 'Could not load call history. Refresh to try again.');
   } finally {
-    if (!controller.signal.aborted) loading.value = false;
+    if (request === controller) loading.value = false;
   }
 }
+watch([source, () => props.deviceId], () => { rows.value = []; cursor.value = null; void load(); }, { immediate: true });
+onBeforeUnmount(() => { request?.abort(); request = undefined; });
 
-watch(operation, () => {
-  page.value = undefined;
-  void load();
-}, { immediate: true });
-onBeforeUnmount(() => request?.abort());
+function usage(call: Call) {
+  const fields: Array<[Metric, string]> = [
+    ['inputTokens', label('输入 Token', 'Input tokens')], ['outputTokens', label('输出 Token', 'Output tokens')],
+    ['cachedTokens', label('缓存 Token', 'Cached tokens')], ['credits', label('额度', 'Credits')],
+    ['audioSeconds', label('音频秒数', 'Audio seconds')],
+  ];
+  return fields.flatMap(([key, title]) => {
+    const value = call.usage[key];
+    return value === undefined ? [] : [`${title} ${number.value.format(value)}`];
+  });
+}
+function elapsed(call: Call) {
+  if (!call.finishedAt) return '';
+  const seconds = (Date.parse(call.finishedAt) - Date.parse(call.executionStartedAt || call.startedAt)) / 1000;
+  return Number.isFinite(seconds) && seconds >= 0 ? `${number.value.format(seconds)} s` : '';
+}
 </script>
 
 <template>
-  <section class="model-call-history" :aria-label="t('调用记录')" :aria-busy="loading">
+  <section class="model-call-history" :aria-busy="loading">
     <div class="model-call-toolbar">
-      <v-autocomplete v-model="operation" :items="options" :label="t('调用类型')"
-        class="model-call-filter" density="compact" variant="outlined" hide-details />
-      <span class="text-caption me-auto">{{ t('当前主机 · 最近 50 条') }}</span>
-      <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load">{{ t('刷新') }}</v-btn>
+      <PeerServerSelect class="model-call-filter" :model-value="deviceId" @changed="emit('changed', $event)" />
+      <v-autocomplete v-model="source" class="model-call-filter" :items="choices" :label="label('来源', 'Source')"
+        density="compact" variant="outlined" hide-details />
+      <v-btn variant="tonal" prepend-icon="mdi-refresh" :loading="loading" @click="load()">{{ label('刷新', 'Refresh') }}</v-btn>
     </div>
-    <v-alert v-if="failed || page?.recording.lastError" type="warning" variant="tonal" density="compact">
-      {{ t(failed ? '未能读取调用记录，请刷新重试。' : '部分调用记录暂不可用，请刷新重试。') }}
-    </v-alert>
-    <v-alert v-if="page?.recording.enabled === false" type="info" variant="tonal" density="compact">{{ t('记录已关闭') }}</v-alert>
+    <v-alert v-if="error" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
     <v-card class="app-card">
       <v-progress-linear v-if="loading" indeterminate color="primary" />
       <v-table density="compact">
-        <thead>
-          <tr>
-            <th scope="col">{{ t('时间') }}</th>
-            <th scope="col">{{ t('接口') }}</th>
-            <th scope="col">{{ t('状态') }}</th>
-            <th scope="col">{{ t('耗时') }}</th>
-          </tr>
-        </thead>
+        <thead><tr>
+          <th scope="col">{{ label('时间', 'Time') }}</th>
+          <th scope="col">{{ label('来源 / 调用方', 'Source / caller') }}</th>
+          <th scope="col">{{ label('模型', 'Model') }}</th>
+          <th scope="col">{{ label('执行位置', 'Execution location') }}</th>
+          <th scope="col">{{ label('状态 / 耗时', 'Status / duration') }}</th>
+          <th scope="col">{{ label('已知用量', 'Reported usage') }}</th>
+        </tr></thead>
         <tbody>
-          <tr v-for="call in page?.items" :key="call.callId">
-            <td class="text-no-wrap">{{ timeFormat.format(new Date(call.startedAt)) }}</td>
-            <td data-no-i18n>{{ call.pathname || call.operationId }}</td>
-            <td>{{ t(statusNames[call.status] ?? call.status) }}</td>
-            <td class="text-no-wrap">{{ call.durationMs == null ? '—' : `${Math.round(call.durationMs)} ms` }}</td>
+          <tr v-for="call in rows" :key="call.id">
+            <td class="text-no-wrap">{{ time.format(new Date(call.startedAt)) }}</td>
+            <td>{{ sources[call.source] }}<div v-if="call.caller" class="text-caption">{{ call.caller }}</div>
+              <div v-if="call.reference" :title="call.reference" class="text-caption">{{ call.reference.slice(0, 8) }}</div>
+            </td>
+            <td>{{ call.model || kinds[call.kind] || '—' }}<div v-if="call.provider" class="text-caption">{{ call.provider }}</div></td>
+            <td>{{ call.device || (call.provider === 'ComfyUI' || call.provider === 'RabiSpeech' ? (deviceId || label('本机', 'This computer')) : call.provider === 'AutoDL' ? label('云端', 'Cloud') : '—') }}</td>
+            <td>{{ statuses[call.status] || call.status }}<div v-if="elapsed(call)" class="text-caption">{{ elapsed(call) }}</div></td>
+            <td>{{ usage(call).join(' · ') || '—' }}</td>
           </tr>
-          <tr v-if="!page?.items.length && !loading && !failed && !page?.recording.lastError">
-            <td colspan="4" class="text-center pa-6">{{ t('暂无模型调用记录。') }}</td>
-          </tr>
+          <tr v-if="!rows.length && !loading && !error"><td colspan="6" class="text-center pa-6">{{ label('暂无模型调用记录。', 'No model calls recorded yet.') }}</td></tr>
         </tbody>
       </v-table>
+      <v-card-actions v-if="cursor" class="justify-center">
+        <v-btn :loading="loading" @click="load(true)">{{ label('加载更多', 'Load more') }}</v-btn>
+      </v-card-actions>
     </v-card>
   </section>
 </template>
 
 <style scoped>
 .model-call-history { display: grid; min-width: 0; gap: 12px; }
-.model-call-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.model-call-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .model-call-filter { flex: 1 1 14rem; max-width: 20rem; }
+.model-call-toolbar > :last-child { margin-inline-start: auto; }
 </style>

@@ -4,6 +4,7 @@ import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { requestPhoneFileOperation, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
 import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
+import DeviceCardPreview from "./DeviceCardPreview.vue";
 import RabiPhoneFilesDialog from "../components/RabiPhoneFilesDialog.vue";
 import RabiPhoneLocationControl from "./RabiPhoneLocationControl.vue";
 import RabiPhoneRemoteControl from "./RabiPhoneRemoteControl.vue";
@@ -70,22 +71,25 @@ watch(() => {
 
 <template>
   <article class="device-control-card" :data-phone-id="phone.id">
+    <DeviceCardPreview :icon="systemIcon" />
     <header class="device-control-card__heading">
-      <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="20" /></span>
-      <h3 class="device-control-card__name">{{ phone.displayName }}</h3>
+      <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="17" /></span>
+      <h3 class="device-control-card__name" :title="phone.displayName">{{ phone.displayName }}</h3>
     </header>
-      <div class="device-control-card__tags">
-        <v-chip size="x-small" variant="outlined">{{ t('手机') }}</v-chip>
-        <v-chip size="x-small" :color="phone.online ? 'success' : 'default'" :variant="phone.online ? 'flat' : 'tonal'">{{ t(phone.online ? '在线' : '离线') }}</v-chip>
-        <v-chip v-if="adbBridges?.length" size="x-small" :color="adbBridges.some(bridge => bridge.online) ? 'success' : 'default'" variant="tonal">
-          ADB · {{ t(adbBridges.some(bridge => bridge.online) ? '在线' : '离线') }}
-        </v-chip>
-      </div>
-    <div v-if="phone.online && supportsScreen" class="device-control-card__actions">
-      <v-btn prepend-icon="mdi-remote-desktop" size="small" variant="tonal"
-        @click="showRemoteControl = true">{{ t('远程控制') }}</v-btn>
+    <div class="device-control-card__meta">
+      <span>{{ t('手机') }}</span>
+      <span data-no-i18n>{{ systemLabel }}</span>
     </div>
-    <DeviceSettingsDialog :open="detailsVisible" :eager="!!adbBridges?.length" :name="phone.displayName" :icon="systemIcon"
+    <div class="device-control-card__tags">
+      <v-chip size="x-small" :color="phone.online ? 'success' : 'default'" :variant="phone.online ? 'flat' : 'tonal'">{{ t(phone.online ? '在线' : '离线') }}</v-chip>
+      <v-chip v-if="adbBridges?.length" size="x-small" :color="adbBridges.some(bridge => bridge.online) ? 'success' : 'default'" variant="tonal">
+        ADB · {{ t(adbBridges.some(bridge => bridge.online) ? '在线' : '离线') }}
+      </v-chip>
+    </div>
+    <footer class="device-control-card__actions">
+      <v-btn v-if="phone.online && supportsScreen" prepend-icon="mdi-remote-desktop" size="small" variant="tonal"
+        @click="showRemoteControl = true">{{ t('远程控制') }}</v-btn>
+      <DeviceSettingsDialog :open="detailsVisible" :eager="!!adbBridges?.length" :name="phone.displayName" :icon="systemIcon"
       @update:open="emit('update:settingsOpen', $event)">
     <div v-if="detailsVisible" class="phone-details">
       <v-btn v-if="phone.online && supportsFiles()" class="phone-refresh" size="small" variant="text" prepend-icon="mdi-refresh"
@@ -124,7 +128,8 @@ watch(() => {
       <AndroidDisplayRow v-for="entry in adbBridges" :key="JSON.stringify([entry.target.ownerDeviceId, entry.target.bridgeId])"
         :entry="entry" :active="detailsVisible" @refresh="emit('refreshAdb')" />
     </div>
-    </DeviceSettingsDialog>
+      </DeviceSettingsDialog>
+    </footer>
     <RabiPhoneFilesDialog v-if="showFiles" :device="phone" :title="phone.displayName" @close="showFiles = false" />
     <RabiPhoneRemoteControl v-if="showRemoteControl && props.active" :phone="phone" @close="showRemoteControl = false" />
   </article>

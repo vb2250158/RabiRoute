@@ -1083,7 +1083,7 @@ export class WorkbenchRuns {
               if (run.cancelRequested || this.closing) {
                 attempt.state = "cancelled"; delete attempt.mediaRequestStarted; delete attempt.uncertain; delete attempt.reason; continue;
               }
-              try{const submitted=await this.media.submit(node.config.command,attempt.id,undefined,{deviceId:node.config.deviceId||"",...(run.cliImageAllowed ? {cliImageAllowed:true} : {}),...(isHostedVideo(node.config.command.model) && run.modelServicesAllowed === true ? {modelServicesAllowed:true} : {})});attempt.jobId=submitted.id;}
+              try{const submitted=await this.media.submit(node.config.command,attempt.id,undefined,{deviceId:node.config.deviceId||"",modelCall:{source:"workbench",caller:node.title||node.id,reference:run.id},...(run.cliImageAllowed ? {cliImageAllowed:true} : {}),...(isHostedVideo(node.config.command.model) && run.modelServicesAllowed === true ? {modelServicesAllowed:true} : {})});attempt.jobId=submitted.id;}
               catch(error){
                 const original=this.media.submissionReceipt?.(attempt.id);
                 if(original)attempt.jobId=original.id;
@@ -1498,7 +1498,7 @@ export class WorkbenchRuns {
     };
     controller.signal.addEventListener("abort", clearPreview, { once: true });
     try {
-      const request = {id, revision:run.apiModelRevisions[id], input, ...(node.config.textOutput === true && {onPreview})};
+      const request = {id, revision:run.apiModelRevisions[id], input, callContext:{caller:node.title || node.id,reference:run.id}, ...(node.config.textOutput === true && {onPreview})};
       const outputText = parts.length
         ? await this.modelServices.generateWithAttachments({...request,parts},controller.signal)
         : await this.modelServices.generate(request, controller.signal);
@@ -1570,6 +1570,8 @@ export class WorkbenchRuns {
   async cliAgent(run,node,attempt) {
     await this.applyCheckParameters(run,node,attempt);
     const { roots } = run.binding, selection = node.config.cli;
+    const track = (operation, signal) => this.runtime.modelCallHistory?.track({source:"workbench",kind:"llm",
+      model:selection.model,provider:selection.provider,caller:node.title || node.id,reference:run.id}, operation, {id:attempt.id,signal}) ?? operation();
     if (this.runtime.workbenchTextAdapters?.has(selection.provider)) {
       await this.resolveCli(node,run.binding);
       const brief = await this.agentBrief(run,node,attempt);
@@ -1578,9 +1580,9 @@ export class WorkbenchRuns {
       this.modelRequests.set(attempt.id, controller);
       try {
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(125_000)]);
-        const outputText = await this.runRegisteredCliText(selection, brief, attempt.id, signal, () => {
+        const outputText = await track(() => this.runRegisteredCliText(selection, brief, attempt.id, signal, () => {
           if (run.cancelRequested || this.closing) throw new Error("运行已停止。");
-        }, TEXT_LIMIT_CHARS);
+        }, TEXT_LIMIT_CHARS), signal);
         return { completed: true, provider: selection.provider, outputText };
       } finally { this.modelRequests.delete(attempt.id); }
     }
@@ -1616,7 +1618,7 @@ export class WorkbenchRuns {
         prompt = JSON.stringify({type:"user",message:{role:"user",content}}) + "\n";
       }
     }
-    const receipt = await this.command(run,node,attempt,{
+    const receipt = await track(() => this.command(run,node,attempt,{
       ...execution, argv, prompt,
       onLine(line) {
         const event = readCliEvent(selection.provider,line);
@@ -1627,7 +1629,7 @@ export class WorkbenchRuns {
         // log so an early driver exit leaves a readable trace instead of silence.
         return event !== undefined;
       },
-    });
+    }));
     if (run.cancelRequested || this.closing) return;
     if (authenticationRequired) throw new Error("WorkBuddy CLI 需要登录或补齐当前工作区的授权。");
     if (!completed || !response) throw new Error("CLI 没有返回完成回执。");

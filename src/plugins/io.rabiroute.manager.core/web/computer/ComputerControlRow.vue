@@ -20,8 +20,10 @@ import ComputerControlFiles from "./ComputerControlFiles.vue";
 import ComputerControlActionForm from "./ComputerControlActionForm.vue";
 import RemoteTerminalDialog from "../../../../../ribiwebgui/src/components/RemoteTerminalDialog.vue";
 import DeviceSettingsDialog from "./DeviceSettingsDialog.vue";
+import DeviceCardPreview from "./DeviceCardPreview.vue";
+import type { DeviceCardPreviewQueue } from "./deviceCardPreview";
 const { t } = useI18n();
-const props = defineProps<{ target: ComputerTarget; latestVersion?: string; settingsOpen: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents }>();
+const props = defineProps<{ target: ComputerTarget; latestVersion?: string; settingsOpen: boolean; active: boolean; client: ComputerControlClient; events?:ComputerControlEvents; previewQueue?: DeviceCardPreviewQueue; previewManagerId?: string }>();
 const emit = defineEmits<{ "update:settingsOpen": [open: boolean] }>();
 const detailsVisited = ref(false);
 const observationOpen = ref(false);
@@ -122,6 +124,12 @@ const hasTrackingWork=computed(()=>trackingRows.value.some(value=>typeof value.t
 const trackingSummary=computed(()=>{const labels:Record<string,string>={tracking:"跟踪中",running:"跟踪中",lost:"跟踪目标丢失",ambiguous:"跟踪目标不明确",paused:"跟踪已暂停",stopping:"正在停止跟踪",uncertain:"跟踪状态待确认",failed:"跟踪失败",stopped:"跟踪已停止",expired:"跟踪已到期",absent:"当前没有该工作"};return [...new Set(trackingRows.value.map(value=>t(labels[String(value.state)] || String(value.state))))].join(" / ");});
 const workResult = computed(() => ({injected:"输入已注入；应用效果尚未验证",posted:"输入已发送给窗口，应用效果待确认",activated:"目标窗口已切到前台",denied:"Windows 未允许切到前台",running:"正在执行",cancelled:"剩余动作已取消",uncertain:"结果待确认",failed:"执行失败",visible:"标注已显示",cleared:"标注已清除",stopped:"跟踪已停止",active:"正在控制",ended:"控制已退出",absent:"当前没有该工作"}[String(receipt.value?.state)] || ""));
 function available(feature: string) { if(!located.value)return false;if(feature === "terminal")return props.target.terminalShells?.length !== 0; if(!props.target.capabilities)return ["files","observation"].includes(feature);return Object.values(COMPUTER_ACTIONS).some(definition=>definition.feature === feature && props.target.capabilities!.includes(definition.capability)); }
+const previewTarget = computed(() => {
+  const applied = draft.value?.saved.settings ?? props.target.computerSettings;
+  const appliedFeatures = applied?.features as Record<string, unknown> | undefined;
+  if (connected.value && available("observation") && enabled.value && features.value.observation !== false &&
+      applied?.enabled !== false && appliedFeatures?.observation !== false) return props.target;
+});
 
 const settingSchema = computed(() => draft.value?.saved.schema as ComputerFieldSchema | undefined);
 const recordingQualityFields = computed(() => settingSchema.value?.properties?.recording?.properties);
@@ -292,28 +300,28 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
 </script>
 <template>
   <article class="device-control-card" :data-computer-id="target.id">
+    <DeviceCardPreview :icon="systemIcon" :target="previewTarget" :client="client"
+      :queue="previewQueue" :manager-id="previewManagerId" />
     <header class="device-control-card__heading">
-      <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="20" /></span>
-      <h3 class="device-control-card__name">{{ target.name }}</h3>
+      <span class="device-control-card__icon"><v-icon :icon="systemIcon" :title="systemLabel" size="17" /></span>
+      <h3 class="device-control-card__name" :title="target.name">{{ target.name }}</h3>
     </header>
-      <div class="device-control-card__tags">
-        <v-chip size="x-small" variant="outlined">{{ target.kind === 'host' ? t('主机') : t('远端节点') }}</v-chip>
-        <v-chip v-if="target.local" size="x-small" variant="tonal">{{ t('本机') }}</v-chip>
-        <v-chip v-if="target.platform" size="x-small" variant="outlined" data-no-i18n>{{ systemLabel }}</v-chip>
-        <v-chip size="x-small" :color="target.status === 'online' ? 'success' : target.status === 'unknown' ? 'warning' : 'default'" :variant="target.status === 'online' ? 'flat' : 'tonal'">{{ target.status === 'online' ? t('在线') : target.status === 'offline' ? t('离线') : t('状态未知') }}</v-chip>
-        <v-chip size="x-small" variant="tonal" :color="versionColor" :title="versionColor ? `${t('最新远控版本')} ${latestVersion}` : undefined">
-          <span v-if="remoteControlVersion">{{ t(connected ? '远控版本' : '上次上报版本') }} <span data-no-i18n>{{ remoteControlVersion }}</span></span>
-          <template v-else>{{ t('版本未上报') }}</template>
-        </v-chip>
-        <v-chip v-if="!enabled" size="x-small" color="warning" variant="tonal">{{ t('已停用') }}</v-chip>
-      </div>
-    <div v-if="hasControlSession || trackingRows.length || remoteDesktopIssue || (connected && located && available('input') && available('observation'))" class="device-control-card__actions">
-      <v-btn v-if="connected && located && available('input') && available('observation')" data-remote-control prepend-icon="mdi-remote-desktop" size="small" variant="tonal" :loading="remoteDesktopClosing" :disabled="!enabled || features.input === false || features.observation === false" @click="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
-      <span v-if="hasControlSession" class="current-work">{{ t('最近状态：') }}{{ controlSummary }}</span>
-      <span v-if="trackingRows.length" class="current-work">{{ t('最近状态：') }}{{ trackingSummary }}</span>
-      <span v-if="remoteDesktopIssue" class="computer-note" role="status">{{ remoteDesktopIssue }}</span>
+    <div class="device-control-card__meta">
+      <span>{{ target.kind === 'host' ? t('主机') : t('远端节点') }}</span>
+      <span v-if="target.local">{{ t('本机') }}</span>
+      <span v-if="target.platform" data-no-i18n>{{ systemLabel }}</span>
     </div>
-    <DeviceSettingsDialog :open="settingsOpen && active" :eager="detailsVisited" :name="target.name"
+    <div class="device-control-card__tags">
+      <v-chip size="x-small" :color="target.status === 'online' ? 'success' : target.status === 'unknown' ? 'warning' : 'default'" :variant="target.status === 'online' ? 'flat' : 'tonal'">{{ target.status === 'online' ? t('在线') : target.status === 'offline' ? t('离线') : t('状态未知') }}</v-chip>
+      <v-chip v-if="!enabled" size="x-small" color="warning" variant="tonal">{{ t('已停用') }}</v-chip>
+      <v-chip class="device-control-card__version" size="x-small" variant="tonal" :color="versionColor" :title="versionColor ? `${t('最新远控版本')} ${latestVersion}` : undefined">
+        <span v-if="remoteControlVersion">{{ t(connected ? '远控版本' : '上次上报版本') }} <span data-no-i18n>{{ remoteControlVersion }}</span></span>
+        <template v-else>{{ t('版本未上报') }}</template>
+      </v-chip>
+    </div>
+    <footer class="device-control-card__actions">
+      <v-btn v-if="connected && located && available('input') && available('observation')" data-remote-control prepend-icon="mdi-remote-desktop" size="small" variant="tonal" :loading="remoteDesktopClosing" :disabled="!enabled || features.input === false || features.observation === false" @click="openRemoteDesktop">{{ t('远程控制') }}</v-btn>
+      <DeviceSettingsDialog :open="settingsOpen && active" :eager="detailsVisited" :name="target.name"
       :icon="systemIcon" @update:open="emit('update:settingsOpen', $event)">
     <div v-if="detailsVisited" class="computer-details">
       <p v-if="!located" class="computer-note">{{ t('尚未取得此主机的执行实例。刷新连接目录后可读取设置；此条目没有猜测的执行目标。') }}</p>
@@ -424,7 +432,11 @@ onBeforeUnmount(() => { disposed = true; ++readRevision; ++actionRevision; readC
       </details>
       <details v-if="receipt || lastRequest || control || knownLayers.length" class="computer-diagnostics"><summary>{{ t('操作结果与详情') }}</summary><pre>{{ JSON.stringify({request:lastRequest,result:receipt,control,layers:knownLayers,tracking:knownTracking,application:draft?.application},null,2) }}</pre></details>
     </div>
-    </DeviceSettingsDialog>
+      </DeviceSettingsDialog>
+      <span v-if="hasControlSession" class="current-work">{{ t('最近状态：') }}{{ controlSummary }}</span>
+      <span v-if="trackingRows.length" class="current-work">{{ t('最近状态：') }}{{ trackingSummary }}</span>
+      <span v-if="remoteDesktopIssue" class="computer-note" role="status">{{ remoteDesktopIssue }}</span>
+    </footer>
     <ComputerRemoteDesktop v-if="remoteDesktopOpen && active" :key="remoteDesktopRevision" :target="target" :client="client"
       :quality="desktopQuality" @close="closeRemoteDesktop" @reconnect="remoteDesktopRevision++">
       <template #quality>

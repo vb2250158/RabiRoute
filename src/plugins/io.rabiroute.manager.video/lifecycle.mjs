@@ -53,6 +53,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
       ...(runs ? [Promise.resolve().then(() => runs.close())] : []),
       Promise.resolve().then(async() => {if(service){await service.close();for(const job of service.jobs.values())runs?.onMediaChanged(job.id);}else await runtime.stop();})
     ]);
+    runtime.modelCallHistory?.close();
     const failure = settled.find(result => result.status === "rejected");
     if (failure) throw failure.reason;
   })();

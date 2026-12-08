@@ -6,6 +6,10 @@ Open **Model services → API management** and select the computer that runs the
 
 Give each key a name, select its video models, and set how many days it stays valid. The default is 30 days. You can choose 90 days, no expiry, or enter a custom duration. The duration starts when you save. Copy the key when you create it, since the full value is displayed once. Deleting a key ends access to inference and existing results for that key. Jobs already accepted continue running. API keys grant access to model inference only.
 
+## View call history
+
+Select a computer under **Model services → Call history**. The timeline includes API, Workbench, Voice Assistant, and Model Library calls and supports filtering by source. API video jobs retain the key name, and Workbench calls identify the node and run. The page shows the execution location, provider, elapsed time, and supplied usage measurements when available. Missing measurements are left blank. Call records contain metadata and omit prompts, audio content, and API key values. Existing video jobs can be read from their saved job records. Older Voice Assistant totals have no individual call timestamps.
+
 ## Call from another computer
 
 Replace `BASE_URL` with a complete address shown on the page and `API_KEY` with the saved key. Any HTTP client can call the API.

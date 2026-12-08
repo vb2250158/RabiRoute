@@ -323,6 +323,7 @@ onBeforeUnmount(() => { disposed = true; metaRequest?.abort(); managerEvents?.cl
     </v-dialog>
     <LanAgentsPage v-if="tab === 'agents'" />
     <ComputerControlPage v-if="computerVisited" v-show="computerActive" :active="computerActive"
+      :preview-manager-id="deviceLink && ready ? store.meta.managerInstanceId : undefined"
       :hosts="hosts" :phones="phones" :phones-loading="home.phase === 'loading' || !ready"
       :phones-error="home.phase === 'error' ? home.error : ''" :phone-id="selectedPhoneId" @refresh="refreshHome" />
     <DeviceControlHistory v-if="tab === 'history'" :version="0" />

@@ -13,6 +13,7 @@ import {createChatModel} from '@rabilink/desktop-voice-service/chat-model';
 import {createAgentProtocol} from '@rabilink/assistant-runtime/protocol';
 import {createAgentTurnRuntime} from '@rabilink/assistant-runtime/turn';
 import {createModelUsageStore} from '../../../apps/desktop-assistant/src/model-usage-store.mjs';
+import {createModelCallHistory} from '../io.rabiroute.manager.video/modelCallStore.mjs';
 const identity={applicationGenerationId:'app',managerInstanceId:'manager',activationId:'activation'};
 async function fixture(overrides={}){
   const stateRoot=await mkdtemp(join(tmpdir(),'rabi-voice-owner-')),abort=new AbortController(),requests=[],modelPrompts=[],modelRequests=[];
@@ -174,7 +175,7 @@ test('registered API text uses the saved model and its exact credential, indepen
   const fixtureKey=randomUUID(),requests=[],previews=[];
   const f=await fixture({createModel:options=>createChatModel({...options,fetcher:async(endpoint,init)=>{
     requests.push({endpoint,model:JSON.parse(init.body),authenticated:init.headers.authorization==='Bearer '+fixtureKey});
-    return new Response('data: {"choices":[{"delta":{"content":"工作台"}}]}\n\ndata: {"choices":[{"delta":{"content":"回复"}}]}\n\ndata: [DONE]\n\n');
+    return new Response('data: {"choices":[{"delta":{"content":"工作台"}}]}\n\ndata: {"choices":[{"delta":{"content":"回复"}}]}\n\ndata: {"usage":{"prompt_tokens":12,"completion_tokens":4}}\n\ndata: [DONE]\n\n');
   }})});
   try{
     const row=await f.owner.saveModelService({kind:'llm',provider:'compatible',name:'Fixture Chat',endpoint:'https://fixture.test/chat/completions',model:'fixture-chat',apiKey:fixtureKey},()=>{});
@@ -182,11 +183,22 @@ test('registered API text uses the saved model and its exact credential, indepen
     const revision=await f.owner.chatModelServiceRevision(row.id);
     await assert.rejects(f.owner.generateModelServiceText({id:'unknown',input:'测试'}),/MODEL_SERVICE_LLM_UNAVAILABLE/);
     await assert.rejects(f.owner.generateModelServiceText({id:row.id,revision:'changed',input:'测试'}),/MODEL_SERVICE_CONNECTION_CHANGED/);
-    assert.equal(await f.owner.generateModelServiceText({id:row.id,revision,input:'模型服务测试',onPreview:text=>previews.push(text)}),'工作台回复');
+    assert.equal(await f.owner.generateModelServiceText({id:row.id,revision,input:'模型服务测试',onPreview:text=>previews.push(text),callContext:{caller:'Fixture node',reference:'fixture-run'}}),'工作台回复');
     assert.deepEqual(previews,['工作台','工作台回复']);
     assert.deepEqual(requests,[{endpoint:'https://fixture.test/chat/completions',model:{model:'fixture-chat',messages:[{role:'user',content:'模型服务测试'}],stream:true},authenticated:true}]);
     assert.equal((await f.owner.state()).hostSettings.modelSelections.llm.id,before);
     assert.equal((await f.owner.modelUsage({id:row.id,kind:'llm'})).requests,1);
+    const history=createModelCallHistory(f.args.stateRoot);
+    try {
+      const [call]=history.list({source:'workbench',limit:10});
+      assert.equal(call.caller,'Fixture node');
+      assert.equal(call.model,'fixture-chat');
+      assert.equal(call.status,'succeeded');
+      assert.equal(call.usage.inputTokens,12);
+      assert.equal(call.usage.outputTokens,4);
+      assert.ok(!JSON.stringify(call).includes('模型服务测试'));
+      assert.ok(!JSON.stringify(call).includes(fixtureKey));
+    }finally{history.close();}
     const parts=[{type:'image_url',image_url:{url:'data:image/png;base64,AQID'}},{type:'input_audio',input_audio:{format:'wav',data:'AQID'}},{type:'video_url',video_url:{url:'data:video/mp4;base64,AQID'}}];
     assert.equal(await f.owner.generateModelServiceText({id:row.id,revision,input:'三份附件',parts}),'工作台回复');
     assert.deepEqual(requests.at(-1).model.messages,[{role:'user',content:[{type:'text',text:'三份附件'},...parts]}]);

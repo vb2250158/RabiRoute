@@ -46,11 +46,18 @@ export function filterComputers(rows: readonly ComputerTarget[], query: string, 
   return rows.filter(row => (kind === "all" || row.kind === kind) && (status === "all" || row.status === status)
     && (!text || [row.name, row.ownerName, row.platform].some(value => value?.toLocaleLowerCase().includes(text))));
 }
-export function orderDevicesByLastSeen<T extends { lastSeenAt?: string }>(rows: readonly T[]): T[] {
+const deviceNameOrder = new Intl.Collator("zh-Hans-CN", { numeric: true, sensitivity: "base" });
+const deviceStatusOrder = { online: 0, offline: 1, unknown: 2 };
+
+export function orderDeviceCards<T extends { key: string; name: string; status: ComputerTarget["status"]; lastSeenAt?: string }>(rows: readonly T[]): T[] {
   return rows.map(row => {
-    const seen = Date.parse(row.lastSeenAt ?? "");
+    const seen = row.status === "offline" ? Date.parse(row.lastSeenAt ?? "") : NaN;
     return { row, seen: Number.isFinite(seen) ? seen : -Infinity };
-  }).sort((left, right) => left.seen === right.seen ? 0 : right.seen - left.seen).map(({ row }) => row);
+  }).sort(({ row: a, seen: aSeen }, { row: b, seen: bSeen }) =>
+    deviceStatusOrder[a.status] - deviceStatusOrder[b.status] ||
+    (aSeen === bSeen ? 0 : bSeen - aSeen) ||
+    deviceNameOrder.compare(a.name, b.name) || a.key.localeCompare(b.key)
+  ).map(({ row }) => row);
 }
 export function computerDeepLink(query: Record<string, unknown>, rows: readonly ComputerTarget[]): string | undefined {
   const instanceId = typeof query.instanceId === "string" ? query.instanceId : undefined;

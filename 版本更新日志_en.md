@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager 0.1.115 adds the Call History tab in Model Services. Workbench 0.2.151 joins external API and canvas calls, and Voice Assistant 1.1.74 records chat, speech recognition, speech synthesis, and search. View the caller, model, execution computer, status, duration, and usage reported by the provider.
+
+- Core Manager 0.1.114 keeps the existing device card size, with information and controls on the left and a preview on the right. The device list reuses thumbnail files stored by the browser and staggers updates once per minute while visible. Online devices sort by name and offline devices by most recent activity.
+
 - Workbench plugin 0.2.149 uses Workbench names for its page and API while keeping existing addresses and runs usable. Configure published canvas files and look them up by run ID. Agents can read files on the execution computer or stream authorized downloads for any file type.
 
 - Workbench plugin 0.2.148 loads the full archived text when previewing a linked upstream attachment. Text nodes support editing, saving, and viewing version history in the content window.

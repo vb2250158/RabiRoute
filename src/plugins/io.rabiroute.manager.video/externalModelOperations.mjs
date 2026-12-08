@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import { assetTypes } from "./assets.mjs";
 import { VideoError } from "./service.mjs";
+import { modelCallPage } from "./modelCallPage.mjs";
 
 const adminPrefix = "/api/model-services/api-management";
 const noStore = { "cache-control": "no-store" };
@@ -106,6 +107,18 @@ export function createExternalModelOperations({ owner, service, models, catalog,
     access.assert();
     return { keys: rows, endpoints: endpoints(), ...catalog };
   }, { admin: true });
+  add("call-history", "GET", "/calls", "查询模型调用记录", async (input, { guard }) => {
+    const keyNames = new Map((await keys.list()).map(row => [row.id, row.name]));
+    guard();
+    return modelCallPage({ history: runtime.modelCallHistory, service, keyNames }, {
+      source: input.url.searchParams.get("source") || undefined,
+      cursor: input.url.searchParams.get("cursor") || undefined,
+      limit: Number(input.url.searchParams.get("limit")) || 50,
+    });
+  }, { admin: true, query: { ...empty, properties: {
+    source: { enum: ["api", "workbench", "voice", "model-library"] },
+    cursor: { type: "string", maxLength: 512 }, limit: { type: "string", pattern: "^(?:[1-9][0-9]?|100)$" },
+  } } });
   add("create-key", "POST", "/keys", "创建模型 API Key", async ({ body }, { guard, access }) => {
     const name = body.name.trim();
     if (!name) throw new VideoError("请输入 API Key 名称。", 400);
@@ -134,8 +147,10 @@ export function createExternalModelOperations({ owner, service, models, catalog,
   add("submit", "POST", "/videos", "提交视频生成任务", async (input, { key, access }) => {
     if (!key.models.has(input.body.model)) throw new VideoError("此 Key 未授权所选模型。", 403);
     await service.reapCompute(access);
+    const caller = (await keys.list()).find(row => row.id === key.id)?.name;
     return externalJob(await owner.submit(input.body, input.request.headers["idempotency-key"], access, {
-      computeOnly: true, externalModelKeyId: key.id, modelAllowed: id => key.models.has(id)
+      computeOnly: true, externalModelKeyId: key.id, modelAllowed: id => key.models.has(id),
+      ...(caller ? { modelCall: { source: "api", caller } } : {})
     }));
   }, { status: 202, body: { kind: "json", maxBytes: 25 * 1024 ** 2, schema: contracts.requests.command }, deadlineMs: 120000 });
   add("read", "GET", "/videos/:id", "查询视频生成任务", ({ path }, { key }) =>

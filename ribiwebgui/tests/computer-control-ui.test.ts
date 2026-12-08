@@ -99,18 +99,20 @@ test("the merged device list compiles with one icon-led row per device system",(
  const page=fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.core/web/computer/ComputerControlPage.vue",import.meta.url),"utf8");assert.match(page,/<template v-for="row in deviceRows"/);assert.match(page,/<RabiPhoneControlRow v-else-if="row.kind === 'phone'"/);assert.doesNotMatch(page,/手机控制|电脑控制/);
 });
 
-test("device rows share a newest-first order and keep ties and missing dates stable", () => {
+test("online devices keep their natural name order as activity changes and offline devices sort by last use", () => {
  const rows = [
-  { id: "display" },
-  { id: "desktop", lastSeenAt: "2026-12-02T08:00:00+08:00" },
-  { id: "offline-node", lastSeenAt: "2026-12-02T01:00:00Z" },
-  { id: "legacy", lastSeenAt: "unknown" },
-  { id: "phone", lastSeenAt: "2026-12-02T02:00:00Z" },
-  { id: "tied-node", lastSeenAt: "2026-12-02T00:00:00Z" }
- ];
- assert.deepEqual(presentation.orderDevicesByLastSeen(rows).map(row => row.id),
-  ["phone", "offline-node", "desktop", "tied-node", "display", "legacy"]);
- assert.equal(rows[0]?.id, "display");
+  { key: "display", name: "Unresolved", status: "unknown" },
+  { key: "desktop", name: "Test 10", status: "online", lastSeenAt: "2026-12-02T03:00:00Z" },
+  { key: "recent", name: "Zebra", status: "offline", lastSeenAt: "2026-12-02T01:00:00Z" },
+  { key: "legacy", name: "Archive", status: "offline", lastSeenAt: "unknown" },
+  { key: "phone", name: "Test 2", status: "online", lastSeenAt: "2026-12-02T02:00:00Z" },
+  { key: "older", name: "Apple", status: "offline", lastSeenAt: "2026-12-02T08:00:00+08:00" }
+ ] as const;
+ const expected = ["phone", "desktop", "recent", "older", "legacy", "display"];
+ assert.deepEqual(presentation.orderDeviceCards(rows).map(row => row.key), expected);
+ const updated = rows.map(row => row.status === "online" ? { ...row, lastSeenAt: "2026-12-03T00:00:00Z" } : row);
+ assert.deepEqual(presentation.orderDeviceCards(updated.reverse()).map(row => row.key), expected);
+ assert.equal(rows[0]?.key, "display");
 });
 
 test("collapsed computer rows use the same release comparison for hosts and nodes", async t => {
@@ -128,7 +130,7 @@ test("collapsed computer rows use the same release comparison for hosts and node
  }
  f.props.latestVersion = undefined;
  f.props.target = { ...computer, version: "0.4.35" };
- assert.match(await renderRow(f), /<div size="x-small" variant="tonal"><span>远控版本.*0\.4\.35/);
+ assert.match(await renderRow(f), /<div class="device-control-card__version" size="x-small" variant="tonal"><span>远控版本.*0\.4\.35/);
  assert.equal(f.calls.length, 0);
 });
 

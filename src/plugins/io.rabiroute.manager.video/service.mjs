@@ -128,7 +128,7 @@ export class VideoService {
     this.publish("video.changed", { jobId: job.id, status: job.status });
   }
   view(job) {
-    const { keyHash, commandHash, parameters, firstFrame, lastFrame, output, externalModelKeyId, ...value } = job;
+    const { keyHash, commandHash, parameters, firstFrame, lastFrame, output, externalModelKeyId, modelCall, ...value } = job;
     const image = isCliImageModel(job.model) || this.catalog.models.find(row=>row.id===job.model)?.mode === "image";
     const prefix = job.computeOnly ? "/api/video/compute/jobs" : "/api/video/jobs";
     return { ...value, mediaKind: image ? "image" : "video", imageUrl: image && job.status === "succeeded" && !job.outputPurged ? `${prefix}/${job.id}/image` : undefined, hasFirstFrame: Boolean(firstFrame), hasLastFrame: Boolean(lastFrame), videoUrl: !image && job.status === "succeeded" && !job.outputPurged ? `${prefix}/${job.id}/video` : undefined };
@@ -270,7 +270,8 @@ export class VideoService {
     const externalModelKeyId = options.externalModelKeyId;
     const keyHash = hash(`${externalModelKeyId ? "model-api:" + externalModelKeyId + ":" : options.computeOnly ? "compute:" : ""}${key}`);
     const commandHash = hash(JSON.stringify(deviceId ? {...command, computeDeviceId:deviceId} : command));
-    const jobScope = { ...(options.computeOnly ? { computeOnly: true } : {}), ...(externalModelKeyId ? { externalModelKeyId } : {}) };
+    const jobScope = { ...(options.computeOnly ? { computeOnly: true } : {}), ...(externalModelKeyId ? { externalModelKeyId } : {}),
+      ...(options.modelCall ? { modelCall: options.modelCall } : {}) };
     return this.exclusive(async () => {
       if (isHostedVideo(command.model) && !(access ? access.modelServicesAllowed : options.modelServicesAllowed === true)) throw new VideoError("当前请求没有调用本机 API 模型的权限。",403);
       if (cliImage && !(access ? access.cliImageAllowed : options.cliImageAllowed === true))

@@ -204,6 +204,17 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal((await fetch(api + "/models", { headers: auth(first.apiKey) })).status, 200);
   assert.equal((await fetch(admin + "/keys/" + first.key.id, { method: "DELETE" })).status, 200);
   assert.equal((await fetch(api + "/videos/" + id, { headers: auth(first.apiKey) })).status, 401);
+  const history = await fetch(admin + "/calls?source=api&limit=1");
+  assert.equal(history.status, 200, await history.clone().text());
+  const page = await history.json();
+  assert.equal(page.items.length, 1);
+  assert.ok(page.nextCursor);
+  const next = await (await fetch(admin + "/calls?source=api&cursor=" + encodeURIComponent(page.nextCursor))).json();
+  const calls = [...page.items, ...next.items];
+  assert.equal(calls.length, 2);
+  assert.equal(calls.find(row => row.id === id).caller, "AutoDL");
+  assert.ok(!JSON.stringify(calls).includes(first.apiKey));
+  assert.equal((await fetch(api + "/calls", { headers: auth(second.apiKey) })).status, 404);
 });
 
 test("original Video contracts and separate Workbench contracts register with public connection access", async t => {

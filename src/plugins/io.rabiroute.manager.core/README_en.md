@@ -7,6 +7,10 @@ Built-in Manager plugin. Instance `manager:core` provides `manager.core@1`. Its 
 Advanced connection settings select Rabi-managed Speech or an explicit service URL. Saving unrelated connection settings preserves that mode. Managed mode uses the running Speech owner’s dynamic endpoint.
 ## Visual computer operation
 
+Device cards group the name, status, version, and controls on the left, with the full desktop thumbnail or device cover on the right. Visible, online computers that support screen observation show cached thumbnails first, with staggered updates once per minute. Capture pauses when the list or browser tab is hidden, or a card scrolls out of view. Phones, Android displays, and offline devices show covers.
+
+Online devices sort by name and offline devices by most recent activity. Heartbeats leave online cards in place.
+
 0.1.8 provides display discovery, display and region captures, source-bound images, input batches and operation feedback. Registered image responses ship with generic media support in Host 0.15.0. WebGUI reads actual images and activity phases through the same contract.
 
 The remote desktop status strip shows the transport protocol, active video route, actual and target frame rates, receive bitrate, round-trip time, frame processing time, packet loss, and resolution. Browser frame processing time runs from receipt of the first packet of a frame to completion of its decode. Encoder paths with duplicate-frame suppression usually send about two frames per second on a still desktop and send changed frames immediately. Screenshot mode reuses the preceding image when consecutive captures match.

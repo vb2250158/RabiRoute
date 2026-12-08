@@ -6,15 +6,16 @@ import { createComputerControlEvents } from "./computerControlEvents";
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { ComputerControlClient } from "./computerControlClient";
 import { createComputerControlState } from "./computerControlState";
-import { computerDeepLink, filterComputers, orderDevicesByLastSeen, withRegisteredComputerHosts, type ComputerTarget, type RegisteredComputerHost } from "./computerControlPresentation";
+import { computerDeepLink, filterComputers, orderDeviceCards, withRegisteredComputerHosts, type ComputerTarget, type RegisteredComputerHost } from "./computerControlPresentation";
 import { deviceSystemName } from "./deviceSystem";
 import ComputerControlRow from "./ComputerControlRow.vue";
 import RabiPhoneControlRow from "./RabiPhoneControlRow.vue";
 import AndroidDisplayRow from "./AndroidDisplayRow.vue";
 import { readAndroidDisplayDirectory, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import { groupPhoneAdbBridges, type PhoneDevice } from "./phoneDevice";
+import { createDeviceCardPreviewQueue } from "./deviceCardPreview";
 const { t } = useI18n();
-const props = defineProps<{ active?: boolean; hosts?: RegisteredComputerHost[]; phones?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string }>();
+const props = defineProps<{ active?: boolean; hosts?: RegisteredComputerHost[]; phones?: PhoneDevice[]; phonesLoading?: boolean; phonesError?: string; phoneId?: string; previewManagerId?: string }>();
 const emit = defineEmits<{ refresh: [] }>();
 const events = createComputerControlEvents(managerEventSource);
 const route = useRoute(); const client = new ComputerControlClient(undefined, managerAccessToken());
@@ -22,6 +23,10 @@ const controller = createComputerControlState(reactive); const state = controlle
 const query = ref(""); const kind = ref("all"); const status = ref("all");
 const section = ref<HTMLElement>();
 const settingsKey = ref<string>();
+const previewQueue = createDeviceCardPreviewQueue();
+function updatePreviewActivity() {
+  previewQueue.setActive(props.active !== false && !!props.previewManagerId && !document.hidden);
+}
 const androidDisplays = ref<AndroidDisplayDirectoryEntry[]>([]);
 let displayRead: AbortController | undefined;
 const queriedHosts = reactive(new Map<string, ComputerTarget>());
@@ -32,13 +37,15 @@ const showComputers = computed(() => kind.value !== "phone");
 const showPhones = computed(() => kind.value !== "computer");
 const visibleIds = computed(() => new Set(showComputers.value ? rows.value.map(row => row.id) : []));
 const adbGroups = computed(() => groupPhoneAdbBridges(props.phones ?? [], androidDisplays.value));
+function phoneStatus(phone: PhoneDevice): "online" | "offline" {
+  return phone.online || adbGroups.value.byPhone.get(phone.id)?.some(bridge => bridge.online) ? "online" : "offline";
+}
 const phones = computed(() => (props.phones ?? []).filter(phone => {
   if (!showPhones.value) return false;
-  const bridges = adbGroups.value.byPhone.get(phone.id) ?? [];
-  const online = phone.online || bridges.some(bridge => bridge.online);
-  if (status.value !== "all" && status.value !== (online ? "online" : "offline")) return false;
+  if (status.value !== "all" && status.value !== phoneStatus(phone)) return false;
   const text = query.value.trim().toLocaleLowerCase();
   if (!text) return true;
+  const bridges = adbGroups.value.byPhone.get(phone.id) ?? [];
   const system = deviceSystemName({ deviceKind: "phone", platform: phone.platform, deviceModel: phone.deviceModel, name: phone.displayName, id: phone.id });
   return [phone.displayName, phone.id, phone.guid, system, ...bridges.map(bridge => bridge.name)].some(value => value?.toLocaleLowerCase().includes(text));
 }));
@@ -47,13 +54,14 @@ const visibleDisplays = computed(() => adbGroups.value.standalone.filter(entry =
   entry.name.toLocaleLowerCase().includes(query.value.trim().toLocaleLowerCase())));
 const deviceRows = computed(() => {
   const localHost = props.hosts?.find(host => host.isLocal);
-  return orderDevicesByLastSeen([
-    ...directoryRows.value.map(target => ({ kind: "computer" as const, key: `computer:${target.id}`, target,
+  return orderDeviceCards([
+    ...directoryRows.value.map(target => ({ kind: "computer" as const, key: `computer:${target.id}`, target, name: target.name, status: target.status,
       lastSeenAt: target.lastSeenAt ?? (target.local ? localHost?.lastSeenAt : undefined) })),
-    ...phones.value.map(phone => ({ kind: "phone" as const, key: `phone:${phone.id}`, phone, lastSeenAt: phone.lastSeenAt })),
+    ...phones.value.map(phone => ({ kind: "phone" as const, key: `phone:${phone.id}`, phone, name: phone.displayName,
+      status: phoneStatus(phone), lastSeenAt: phone.lastSeenAt })),
     ...visibleDisplays.value.map(entry => ({
       kind: "display" as const, key: `display:${JSON.stringify([entry.target.ownerDeviceId, entry.target.bridgeId, entry.target.surfaceId])}`,
-      entry, lastSeenAt: undefined
+      entry, name: entry.name, status: entry.online ? "online" as const : "offline" as const
     }))
   ]);
 });
@@ -135,7 +143,20 @@ function setSettings(key: string, open: boolean, target?: ComputerTarget) {
     settingsKey.value = undefined;
   }
 }
-onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort();clearHostRequests();events.dispose();controller.dispose();});
+watch([() => props.active, () => props.previewManagerId], updatePreviewActivity, { flush: "sync" });
+onMounted(() => {
+  document.addEventListener("visibilitychange", updatePreviewActivity);
+  updatePreviewActivity();
+  void refresh();
+});
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", updatePreviewActivity);
+  previewQueue.setActive(false);
+  displayRead?.abort();
+  clearHostRequests();
+  events.dispose();
+  controller.dispose();
+});
 </script>
 <template>
   <section ref="section" class="computer-page" aria-labelledby="computer-title">
@@ -160,6 +181,7 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
     <div class="device-grid">
       <template v-for="row in deviceRows" :key="row.key">
         <ComputerControlRow v-if="row.kind === 'computer'" v-show="visibleIds.has(row.target.id)" :target="row.target" :latest-version="state.latestVersion" :client="client" :events="events"
+          :preview-queue="previewQueue" :preview-manager-id="props.previewManagerId"
           :settings-open="settingsKey === row.key" :active="props.active !== false && visibleIds.has(row.target.id)" @update:settings-open="setSettings(row.key, $event, row.target)" />
         <RabiPhoneControlRow v-else-if="row.kind === 'phone'" :phone="row.phone" :settings-open="settingsKey === row.key"
           :adb-bridges="adbGroups.byPhone.get(row.phone.id)" @refresh-adb="refreshDisplays"
@@ -191,13 +213,15 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
 </style>
 <style>
 .device-control-card {
+  --device-card-preview-width: clamp(84px, 44%, 220px);
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 6px;
   min-width: 0;
   min-height: 152px;
-  padding: 16px;
+  padding: 12px 14px;
+  padding-inline-end: calc(var(--device-card-preview-width) + 22px);
   background: var(--rr-surface);
   border: 1px solid var(--rr-border);
   border-radius: var(--rr-radius-l);
@@ -205,27 +229,54 @@ onMounted(() => { void refresh(); }); onBeforeUnmount(() => {displayRead?.abort(
 .device-control-card__heading {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 38px;
-  padding-inline-end: 36px;
+  gap: 8px;
+  min-height: 32px;
 }
 .device-control-card__icon {
   display: grid;
   place-items: center;
-  flex: 0 0 38px;
-  height: 38px;
+  flex: 0 0 30px;
+  height: 30px;
   border-radius: var(--rr-radius-m);
   background: var(--rr-subtle);
   color: var(--rr-accent-strong);
 }
 .device-control-card__name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
   margin: 0;
   color: var(--rr-heading);
   font-size: 1.02rem;
-  line-height: 1.35;
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
-.device-control-card__tags,
-.device-control-card__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.device-control-card__actions { margin-top: auto; }
+.device-control-card__meta {
+  overflow: hidden;
+  color: var(--rr-muted);
+  font-size: .78rem;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-control-card__meta > span + span::before { content: " · "; }
+.device-control-card__tags { display: flex; align-items: center; gap: 6px; }
+.device-control-card__tags > .v-chip { flex: 0 0 auto; }
+.device-control-card__tags > .device-control-card__version { min-width: 0; flex-shrink: 1; }
+.device-control-card__version > .v-chip__content { display: block; overflow: hidden; text-overflow: ellipsis; }
+.device-control-card__actions {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) max-content;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: auto;
+}
+.device-control-card__actions > .v-btn:not(.device-settings-trigger) { min-inline-size: 0; }
+.device-control-card__actions > .v-btn:not(.device-settings-trigger) > .v-btn__content {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.device-control-card__actions > :is(.current-work, .computer-note) { grid-column: 1 / -1; }
 </style>

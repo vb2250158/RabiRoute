@@ -34,12 +34,13 @@ const route = useRoute();
 const router = useRouter();
 const settings = computed(() => route.query.settings === "1");
 const apiManagement = computed(() => !settings.value && route.query.view === "api");
+const callsOpen = computed(() => !settings.value && !apiManagement.value && (route.query.view === "calls" || route.query.tab === "calls"));
 const apiManagementLabel = computed(() => isEnglish.value ? "API management" : "API 管理");
 function selectView(view: unknown) {
-  if (view !== "api" && view !== "library") return;
-  void router.replace({ query: { ...route.query, view: view === "api" ? "api" : undefined } });
+  if (view !== "api" && view !== "library" && view !== "calls") return;
+  void router.replace({ query: { ...route.query, view: view === "library" ? undefined : view,
+    tab: route.query.tab === "calls" ? undefined : route.query.tab } });
 }
-const callsOpen = computed(() => !settings.value && route.query.tab === "calls");
 const speechDiagnosticsOpen = computed(() => route.query.section === "speech-diagnostics");
 function setSpeechDiagnostics(open: boolean) {
   void router.replace({ query: { ...route.query, section: open ? "speech-diagnostics" : undefined } });
@@ -52,7 +53,7 @@ const capability = computed<CapabilityFilter>(() => {
 });
 const mediaKind = computed(() => capability.value === "image" || capability.value === "video" ? capability.value : undefined);
 const isSpeechCategory = computed(() => ["asr", "tts", "speaker"].includes(capability.value));
-function selectCapability(tab: CapabilityFilter | "calls") {
+function selectCapability(tab: CapabilityFilter) {
   void router.replace({ query: { ...route.query, tab, section: undefined } });
 }
 function openSettings(open: boolean) {
@@ -400,12 +401,15 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
 
 <template>
   <div class="page-shell model-management-page">
-    <v-tabs v-if="!settings" :model-value="apiManagement ? 'api' : 'library'" color="primary" show-arrows
+    <v-tabs v-if="!settings" :model-value="apiManagement ? 'api' : callsOpen ? 'calls' : 'library'" color="primary" show-arrows
       :aria-label="isEnglish ? 'Model services' : '模型服务'" @update:model-value="selectView">
       <v-tab value="library" aria-controls="model-library-panel">{{ copy.modelLibrary }}</v-tab>
       <v-tab value="api" aria-controls="model-api-panel">{{ apiManagementLabel }}</v-tab>
+      <v-tab value="calls" aria-controls="model-calls-panel">{{ t('调用记录') }}</v-tab>
     </v-tabs>
     <ModelApiManagement v-if="apiManagement" id="model-api-panel" role="tabpanel" :aria-label="apiManagementLabel"
+      :device-id="deviceId" @changed="selectModelDevice" />
+    <ModelCallHistory v-if="callsOpen" id="model-calls-panel" role="tabpanel" :aria-label="t('调用记录')"
       :device-id="deviceId" @changed="selectModelDevice" />
 
     <v-alert v-if="!apiManagement && actionError && !callsOpen && !addOpen" type="error" variant="tonal" closable @click:close="actionError = ''">
@@ -496,38 +500,28 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
     </details>
     </template>
 
-    <section v-if="!settings && !apiManagement" id="model-library-panel" class="library-section" role="tabpanel" :aria-label="copy.modelLibrary">
+    <section v-if="!settings && !apiManagement && !callsOpen" id="model-library-panel" class="library-section" role="tabpanel" :aria-label="copy.modelLibrary">
       <div class="library-navigation" role="group" :aria-label="copy.modelLibrary">
         <div class="capability-filter">
           <v-btn
             v-for="item in capabilityItems"
             :key="item.value"
-            :variant="!callsOpen && capability === item.value ? 'flat' : 'text'"
-            :color="!callsOpen && capability === item.value ? 'primary' : undefined"
+            :variant="capability === item.value ? 'flat' : 'text'"
+            :color="capability === item.value ? 'primary' : undefined"
             :prepend-icon="item.icon"
-            :aria-pressed="!callsOpen && capability === item.value"
+            :aria-pressed="capability === item.value"
             @click="selectCapability(item.value)"
           >
             {{ item.label }}
           </v-btn>
         </div>
         <div class="library-actions">
-          <v-btn
-            :variant="callsOpen ? 'flat' : 'text'"
-            :color="callsOpen ? 'primary' : undefined"
-            :aria-pressed="callsOpen"
-            prepend-icon="mdi-history"
-            @click="selectCapability('calls')"
-          >
-            {{ t('调用记录') }}
-          </v-btn>
           <v-btn icon="mdi-cog-outline" size="small" variant="text"
             :title="settingsLabel" :aria-label="settingsLabel" @click="openSettings(true)" />
         </div>
       </div>
 
-      <ModelCallHistory v-if="callsOpen" />
-      <ApiModelServices v-else :key="deviceId ? deviceId + ':' + capability : ''" :kind="capability" :search="search ?? ''" :device-id="deviceId">
+      <ApiModelServices :key="deviceId ? deviceId + ':' + capability : ''" :kind="capability" :search="search ?? ''" :device-id="deviceId">
         <template #toolbar>
           <v-text-field
             v-model="search"

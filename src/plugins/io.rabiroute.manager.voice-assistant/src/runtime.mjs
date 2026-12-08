@@ -12,6 +12,8 @@ import {openAssistantRuntime} from '../../../../apps/desktop-assistant/src/runti
 import {snapshotRecentSpeech} from '../../../../packages/assistant-runtime/src/speech-observation.js';
 import {openSettingsStore} from '../../../../apps/desktop-assistant/src/settings-store.mjs';
 import {createModelUsageStore} from '../../../../apps/desktop-assistant/src/model-usage-store.mjs';
+import {createModelCallHistory} from '../../io.rabiroute.manager.video/modelCallStore.mjs';
+import {createTrackedChatModel} from './tracked-chat-model.mjs';
 import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
 import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
@@ -113,6 +115,12 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   }
   const connectionDirectory=join(directory,'connection');await mkdir(connectionDirectory,{recursive:true});
   const modelUsageStore=createModelUsageStore(join(connectionDirectory,'model-usage.sqlite'));
+  const callHistory=createModelCallHistory(stateRoot,()=>publish('voice_assistant_model_usage_failed',{code:'MODEL_CALL_HISTORY_WRITE_FAILED'}));
+  const callDetails=(source,kind,row,extra={})=>{
+    let device='';
+    try { device=new URL(row?.endpoint).hostname; } catch { /* CLI or a built-in model has no provider URL. */ }
+    return {source,kind,model:row?.model||row?.id,provider:row?.provider,device,...extra};
+  };
   function recordUsage(row,usage={}) {
     if(!row||closed||readOnly())return;
     try { modelUsageStore.record(row,usage); }
@@ -501,42 +509,50 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if (prompt) form.set('prompt',prompt);
         const request=new Request('http://localhost/',{method:'POST',body:form});
         const bytes=Buffer.from(await request.arrayBuffer());
-        const result=await compute(bound.asrDeviceId,()=>speech.speechControl.transcribe(request.headers.get('content-type'),bytes,()=>{assertCurrent();abort.throwIfAborted()},abort));
-        if(result.status<200||result.status>=300)throw Error('HOST_ASR_FAILED');
-        return JSON.parse(Buffer.from(result.body).toString('utf8'));
+        return callHistory.track(callDetails('voice','asr',{model,provider:'RabiSpeech'},{caller:personaLabel,device:bound.asrDeviceId}),async()=>{
+          const result=await compute(bound.asrDeviceId,()=>speech.speechControl.transcribe(request.headers.get('content-type'),bytes,()=>{assertCurrent();abort.throwIfAborted()},abort));
+          if(result.status<200||result.status>=300)throw Error('HOST_ASR_FAILED');
+          return JSON.parse(Buffer.from(result.body).toString('utf8'));
+        },{signal:abort,usage:result=>({audioSeconds:result?.duration})});
       }
       const providerFactory=options=>{
         const provider=customProviderFactory(options);
         const asr=tracked('asr',options.config),tts=tracked('tts',options.config);
-        if(asr&&provider.recognize){
+        const asrCall=callDetails('voice','asr',asr??{model:options.config.asrModel,provider:options.config.asrMode},{caller:personaLabel});
+        const ttsCall=callDetails('voice','tts',tts??{model:options.config.ttsModel,provider:options.config.ttsMode},{caller:personaLabel});
+        if(provider.recognize){
           const recognize=provider.recognize.bind(provider);
           provider.recognize=async(...args)=>{
-            const result=await recognize(...args);
+            const result=await callHistory.track(asrCall,()=>recognize(...args),{signal:args[1],usage:value=>({audioSeconds:value?.duration})});
             recordUsage(asr,{audioSeconds:result?.duration});
             return result;
           };
         }
-        if(asr&&provider.createAsr){
+        if(provider.createAsr){
           const createAsr=provider.createAsr.bind(provider);
           provider.createAsr=options=>{
             const stream=createAsr(options),start=stream.start.bind(stream);
-            return {...stream,async start(round){const result=await start(round);recordUsage(asr);return result;}};
+            return {...stream,async start(round){const result=await callHistory.track(asrCall,()=>start(round));recordUsage(asr);return result;}};
           };
         }
-        if(tts&&provider.synthesize){
+        if(provider.synthesize){
           const synthesize=provider.synthesize.bind(provider);
           provider.synthesize=async(...args)=>{
-            const audio=await synthesize(...args);
+            const audio=await callHistory.track(ttsCall,()=>synthesize(...args),{signal:args[1]});
             recordUsage(tts);
             return audio;
           };
         }
-        if(tts&&provider.openSpeechStream){
+        if(provider.openSpeechStream){
           const openSpeech=provider.openSpeechStream.bind(provider);
           provider.openSpeechStream=async options=>{
-            const stream=await openSpeech(options);
-            void stream.finished.then(result=>recordUsage(tts,{audioSeconds:result?.duration}),()=>{});
-            return stream;
+            const finish=callHistory.start(ttsCall);
+            try {
+              const stream=await openSpeech(options);
+              void stream.finished.then(result=>{const usage={audioSeconds:result?.duration};recordUsage(tts,usage);finish('succeeded',usage);},
+                error=>finish(error?.name==='AbortError'?'cancelled':'failed'));
+              return stream;
+            } catch(error) {finish(error?.name==='AbortError'?'cancelled':'failed');throw error;}
           };
         }
         if(bound.asrSource==='host'){
@@ -552,8 +568,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
             abort.throwIfAborted();assertCurrent();
             const command=hostSpeechCommand({model:ttsModels.find(item=>item.id===model)||{id:model},persona,text,expression,sessionId:runtime?.conversation.getSessionId()});
             const requestId=randomUUID(),notify=(stage,error)=>trace.onRequest?.({requestId,protocol:'rabi-host-speech',stage,parameters:command,...(error?{error}:{})});notify('sent');
-            try{const result=await compute(bound.ttsDeviceId,()=>speech.speechControl.synthesize(command,()=>{assertCurrent();abort.throwIfAborted()},abort));
+            try{return await callHistory.track(callDetails('voice','tts',{model,provider:'RabiSpeech'},{caller:personaLabel,device:bound.ttsDeviceId}),async()=>{
+              const result=await compute(bound.ttsDeviceId,()=>speech.speechControl.synthesize(command,()=>{assertCurrent();abort.throwIfAborted()},abort));
               if(result.status<200||result.status>=300)throw Error('HOST_TTS_FAILED');notify('accepted');return new Uint8Array(result.body);
+            },{signal:abort});
             }catch(error){notify('failed','HOST_TTS_FAILED');throw error}
           };
         }
@@ -649,8 +667,12 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           const read=prepareCompanionContext(bound.personaId);
           return read?()=>companionCurrent()?read():undefined:undefined;
         }:undefined,
-        createModel:options=>(createModel||(options.provider==='codex-cli'?createCodexCliModel:createChatModel))({...options,onUsage:usage=>recordUsage(tracked('llm',options),usage)}),
-        onSearchUsage:()=>recordUsage(tracked('search',overlay(settings.read())),{}),
+        createModel:options=>createTrackedChatModel(createModel||(options.provider==='codex-cli'?createCodexCliModel:createChatModel), options, callHistory,
+          callDetails('voice','llm',tracked('llm',options)??options,{caller:personaLabel}),usage=>recordUsage(tracked('llm',options),usage)),
+        onSearchUsage:()=>{
+          const model=tracked('search',overlay(settings.read()));recordUsage(model,{});
+          callHistory.start(callDetails('voice','search',model,{caller:personaLabel}))('succeeded');
+        },
         dictionaryPolicy:config=>bound.asrSource==='host'?hostAsrDictionaryPolicy(models.find(item=>item.id===asrModel)):asrDictionaryPolicy(config),
         ...(bound.ttsSource==='host'?{expressionPolicy:config=>hostSpeechExpressionPolicy(ttsModels.find(item=>item.id===config.ttsModel),config)}:{}),
         credentialDescription:(value,kind)=>bound[kind+'Source']==='host'?{configured:true,writable:false,mode:'host-service'}:value,
@@ -1001,7 +1023,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       return {requests:null,metrics:{},source:'unavailable'};
     },
     async chatModelServiceRevision(id){return hash(JSON.stringify((await registeredChatModel(id)).row));},
-    async generateModelServiceText({id,revision,input,parts=[],onPreview}, requestSignal, authorize=()=>{}){
+    async generateModelServiceText({id,revision,input,parts=[],onPreview,callContext}, requestSignal, authorize=()=>{}){
       authorize();
       // 2026-12-06：48000 字上限挡住早报的上下文包（任务书 + 全部原料 264 KB）。
       // 1M 上下文时代的模型吃得下，瓶颈只是这个随手写的常量。放到 500000。
@@ -1017,9 +1039,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const abort=AbortSignal.any([signal,requestSignal].filter(Boolean));
       const fingerprint=JSON.stringify(row);
       if(hash(fingerprint)!==revision)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+      const details=callDetails(callContext?'workbench':'api','llm',row,callContext);
       if(subscription){
         authorize();
-        const text=await subscription.generate(id,input,parts,abort,onPreview);
+        const text=await callHistory.track(details,()=>subscription.generate(id,input,parts,abort,onPreview),{signal:abort});
         authorize();
         return text;
       }
@@ -1028,7 +1051,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if(JSON.stringify(modelServices.get(id,'llm'))!==fingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
       };
       guard();
-      const model=(createModel||createChatModel)({provider:row.provider,endpoint:row.endpoint,model:row.model,signal:abort,
+      const model=createTrackedChatModel(createModel||createChatModel,{provider:row.provider,endpoint:row.endpoint,model:row.model,signal:abort,
         async resolveCredential(endpoint){
           guard();
           if(endpoint!==row.endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
@@ -1037,8 +1060,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           if(!token)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
           return token;
         },
-        onUsage:usage=>recordUsage(row,usage),
-      });
+      },callHistory,details,usage=>recordUsage(row,usage));
       let reply;
       try{
         reply=await model.promptStreaming([{role:'user',content:parts.length?[...(input?[{type:'text',text:input}]:[]),...parts]:input}], { retainHistory:false });
@@ -1059,7 +1081,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async synthesizeAutodlSpeech(request,requestSignal,authorize=()=>{}){
       const guard=()=>{assertWritable();authorize()};
       guard();const settings=await connectionSettings();
-      return runAutodlSpeech({request,store:settings.modelServices,directory:join(directory,'autodl-speech'),guard,signal:AbortSignal.any([signal,requestSignal,AbortSignal.timeout(120000)].filter(Boolean))});
+      const abort=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(120000)].filter(Boolean));
+      const generate=()=>runAutodlSpeech({request,store:settings.modelServices,directory:join(directory,'autodl-speech'),guard,signal:abort});
+      if(request.resumeOnly===true || typeof request.requestId!=='string'||!/^[a-f0-9-]{36}$/i.test(request.requestId))return generate();
+      return callHistory.track(callDetails('api','tts',{model:request.workflowId,provider:'AutoDL'}),generate,{id:`autodl-speech:${request.requestId.toLowerCase()}`,signal:abort});
     },
     async synthesizeModelService({id,input}, requestSignal,authorize=()=>{}){
       if(typeof input!=='string'||!input.trim()||input.length>mobileTtsTextLimit)throw Error('MODEL_SERVICE_TTS_INPUT_INVALID');
@@ -1069,7 +1094,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if(!row||!mobileCustomTtsReady('custom',config,configured))throw Error('MODEL_SERVICE_TTS_UNAVAILABLE');
       guard();
       const provider=customProviderFactory({config,credentials});
-      const wav=Buffer.from(await renderWav(provider,config,input,undefined,abort));
+      const wav=Buffer.from(await callHistory.track(callDetails('api','tts',row),()=>renderWav(provider,config,input,undefined,abort),{signal:abort}));
       guard();
       if(wav.length<44||wav.length>mobileTtsAudioLimit||wav.toString('ascii',0,4)!=='RIFF'||wav.toString('ascii',8,12)!=='WAVE'||wav.readUInt32LE(4)+8!==wav.length)throw Error('MODEL_SERVICE_TTS_AUDIO_INVALID');
       recordUsage(row,{});
@@ -1084,9 +1109,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       }
       const config = {...initialAssistantSettings(), ...serviceSettings(row), asrUseContext:false};
       const provider = customProviderFactory({config,credentials});
-      const result = provider.createAsr
-        ? await recognizeStreamSample({createAsr:provider.createAsr,audio,signal:abort,timeoutMs:65_000})
-        : await provider.recognize(audio,abort);
+      const result = await callHistory.track(callDetails('api','asr',row),()=>provider.createAsr
+        ? recognizeStreamSample({createAsr:provider.createAsr,audio,signal:abort,timeoutMs:65_000})
+        : provider.recognize(audio,abort),{signal:abort,usage:value=>({audioSeconds:value?.duration})});
       guard();
       recordUsage(row,{audioSeconds:result?.duration});
       return {text:result.text, ...mobileProviderObservation({...result,...result.additions})};
@@ -1098,7 +1123,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const config = {...initialAssistantSettings(), ...serviceSettings(row), webSearchEnabled:true};
       const search = createWebSearchService({settings:()=>config,credentials,onUsage:()=>recordUsage(row)});
       try {
-        const result = await search.search(query,{signal:abort});
+        const result = await callHistory.track(callDetails('api','search',row),()=>search.search(query,{signal:abort}),{signal:abort});
         guard();
         return result;
       } finally { search.dispose(); }
@@ -1238,7 +1263,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         await Promise.resolve().then(()=>speech.speechRuntimeControl.setAssistantResident(
           {enabled:false,ownerId:residentOwner,release:true},AbortSignal.timeout(5000))).catch(()=>{});
       }
-      await clientOpening?.catch(()=>{});await client?.close();modelUsageStore.close();runtime=undefined;
+      await clientOpening?.catch(()=>{});await client?.close();modelUsageStore.close();callHistory.close();runtime=undefined;
     }
   };
 }
