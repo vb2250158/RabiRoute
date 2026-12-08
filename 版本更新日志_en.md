@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Desktop pets retry temporary animation catalog failures and resume playback from the selected pack when the catalog is available.
+
 - Core Manager 0.1.115 adds the Call History tab in Model Services. Workbench 0.2.151 joins external API and canvas calls, and Voice Assistant 1.1.74 records chat, speech recognition, speech synthesis, and search. View the caller, model, execution computer, status, duration, and usage reported by the provider.
 
 - Core Manager 0.1.114 keeps the existing device card size, with information and controls on the left and a preview on the right. The device list reuses thumbnail files stored by the browser and staggers updates once per minute while visible. Online devices sort by name and offline devices by most recent activity.

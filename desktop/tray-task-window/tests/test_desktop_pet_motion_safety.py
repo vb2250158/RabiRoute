@@ -2,6 +2,7 @@ from dataclasses import replace
 import os
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import QPoint
@@ -105,6 +106,29 @@ class PetMotionSafetyTest(unittest.TestCase):
             task, callback = tasks[-1]
             callback(task, (self.pack,))
         self.assertIsNone(self.controller._pack)
+        self.assertFalse(self.controller._catalog_retry_timer.isActive())
+
+    def test_catalog_404_retries_and_resumes_the_selected_pack(self):
+        controller = self.controller
+        controller._pack = None
+        error = HTTPError("http://127.0.0.1:1/packs", 404, "Not Found", {}, None)
+        with patch.object(controller._client, "packs", side_effect=[error, (self.pack,)]) as packs, \
+                patch.object(controller, "_resume_context") as resume:
+            controller._load_catalog()
+            for _ in range(100):
+                if controller._catalog_retry_timer.isActive():
+                    break
+                QTest.qWait(10)
+            self.assertTrue(controller._catalog_retry_timer.isActive())
+            controller._catalog_retry_timer.start(1)
+            for _ in range(100):
+                if controller._pack is self.pack:
+                    break
+                QTest.qWait(10)
+        self.assertIs(controller._pack, self.pack)
+        self.assertEqual(packs.call_count, 2)
+        resume.assert_called_once_with("idle")
+        self.assertFalse(controller._catalog_retry_timer.isActive())
 
     def test_short_diagonal_stops_exactly_and_click_cancellation_stays_stopped(self):
         window = self.controller.window

@@ -7,6 +7,7 @@ import logging
 from collections import deque
 from collections.abc import Callable, Iterable
 from dataclasses import replace
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 
 from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl, Signal
@@ -35,6 +36,8 @@ from .qt_async import QtAsyncTask, start_qt_task
 
 _LOGGER = logging.getLogger(__name__)
 _STARTUP_FRAME_BATCH_SIZE = 6
+_CATALOG_RETRY_INITIAL_MS = 1500
+_CATALOG_RETRY_MAX_MS = 30000
 _DEFAULT_CLICK_ANIMATIONS = ("attention", "idle-wave", "idle-pout", "idle-cover-mouth")
 
 
@@ -159,6 +162,10 @@ class DesktopPetController(QObject):
         self._idle_behavior_snapshot: DesktopPetIdleBehavior | None = None
         self._last_click_state = ""
         self._catalog_task: QtAsyncTask | None = None
+        self._catalog_retry_delay = _CATALOG_RETRY_INITIAL_MS
+        self._catalog_retry_timer = QTimer(self)
+        self._catalog_retry_timer.setSingleShot(True)
+        self._catalog_retry_timer.timeout.connect(self._load_catalog)
         self._animation_task: QtAsyncTask | None = None
         self._preload_task: QtAsyncTask | None = None
         self._binding_snapshot: DesktopPetBinding | None = None
@@ -247,6 +254,7 @@ class DesktopPetController(QObject):
         self._arm_wander()
 
     def hide(self) -> None:
+        self._reset_catalog_retry()
         self._reaction_timer.stop()
         self._transient_state = ""
         self._pending_click_animation = None
@@ -270,6 +278,7 @@ class DesktopPetController(QObject):
         if self._closed:
             return
         self._closed = True
+        self._reset_catalog_retry()
         self._events.voice_assistant_presentation.disconnect(self._assistant_changed)
         self._events.role_panel_message.disconnect(self._role_panel_message)
         self._events.work_changed.disconnect(self._work_changed)
@@ -442,20 +451,40 @@ class DesktopPetController(QObject):
             self.window.cancel_buffered_animation()
             self._animation_unavailable()
 
+    def _reset_catalog_retry(self) -> None:
+        self._catalog_retry_timer.stop()
+        self._catalog_retry_delay = _CATALOG_RETRY_INITIAL_MS
+
     def _load_catalog(self) -> None:
-        if self._catalog_task is not None:
+        if self._closed or not self.visible or not self._preferred_pack_id or self._catalog_task is not None:
             return
+        self._catalog_retry_timer.stop()
         self.window.cancel_travel()
-        self.window.show_placeholder(f"{self.persona_name}\n正在找动作包")
+        if self._catalog_retry_delay == _CATALOG_RETRY_INITIAL_MS:
+            self.window.show_placeholder(f"{self.persona_name}\n正在找动作包")
 
         def completed(task: QtAsyncTask, result: object) -> None:
             if self._catalog_task is not task:
                 return
             self._catalog_task = None
-            if not self.visible:
+            if self._closed or not self.visible:
                 return
-            packs = result if isinstance(result, tuple) else ()
-            self._pack = next((pack for pack in packs if pack.pack_id == self._preferred_pack_id), None)
+            if isinstance(result, Exception):
+                retryable = (result.code in {404, 429, 503} if isinstance(result, HTTPError)
+                             else isinstance(result, (URLError, OSError)))
+                if self._catalog_retry_delay == _CATALOG_RETRY_INITIAL_MS:
+                    _LOGGER.warning("Desktop pet catalog read failed for %s: %s", self.persona_id, result)
+                if retryable:
+                    if self._catalog_retry_delay == _CATALOG_RETRY_INITIAL_MS:
+                        self.window.show_placeholder(f"{self.persona_name}\n正在重试动作包目录")
+                    self._catalog_retry_timer.start(self._catalog_retry_delay)
+                    self._catalog_retry_delay = min(self._catalog_retry_delay * 2, _CATALOG_RETRY_MAX_MS)
+                else:
+                    self._reset_catalog_retry()
+                    self.window.show_placeholder(f"{self.persona_name}\n无法读取动作包目录")
+                return
+            self._reset_catalog_retry()
+            self._pack = next((pack for pack in result if pack.pack_id == self._preferred_pack_id), None)
             if self._pack is None:
                 self.window.show_placeholder(f"{self.persona_name}\n已选动作包不可用")
                 return
@@ -926,6 +955,7 @@ class DesktopPetController(QObject):
             self.window.set_transcript_preview(None)
             self.window.finish_speech_bubble()
         if pack_changed:
+            self._reset_catalog_retry()
             self.window.cancel_travel()
             # In-flight reads retain their original pack; their late callbacks
             # must not publish into the replacement pack's caches or window.
@@ -975,6 +1005,7 @@ class DesktopPetController(QObject):
         self.click_through_changed.emit(binding.click_through)
 
         if not binding.enabled or not binding.pack_id:
+            self._reset_catalog_retry()
             self._hidden_for_fullscreen = False
             self._pending_click_animation = None
             if self.visible:
@@ -1193,6 +1224,7 @@ class DesktopPetController(QObject):
             return
         fullscreen = self._hide_on_fullscreen and is_foreground_fullscreen(int(self.window.winId()))
         if fullscreen and self.visible:
+            self._reset_catalog_retry()
             self._hidden_for_fullscreen = True
             self._pending_click_animation = None
             self._idle_scheduler.set_active(False)
