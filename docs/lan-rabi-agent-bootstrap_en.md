@@ -39,9 +39,13 @@ Windows connector `0.2.1` provides a local tray: double-click for status/logs, o
 
 Multi-instance enrollment uses a host-signed node release of 0.4.8 or later. Copy a separate prompt from each host. An existing node for that host keeps its configuration. An additional host uses `RabiAgent/instances/<host GUID>/config.json` in the current user profile and a separate login startup entry. On Windows, each tray icon identifies its host. The hosts can belong to different accounts.
 
-1. In **Connectivity Settings → Node management → Connect a node**, select **Copy setup command**. The host enables LAN access by default and selects the setup address automatically. Use Connection settings to enter an address reachable from the target computer when needed.
-2. Paste into a private Agent chat on the target computer. The Agent checks for Node.js 22.13 or later and installs it if needed. Setup detects Windows, macOS or Linux, reuses an existing node identity, installs or updates the connector, launches it, and verifies that it is online. Setup verifies both the installer and the connector release. The 30-minute ticket can be exchanged once.
+1. In **Connectivity Settings → Node management → Connect a node**, select **Copy setup command** or **Generate enrollment script**. The host enables LAN access by default and selects the setup address automatically. Use Connection settings to enter an address reachable from the target computer when needed.
+2. Paste the command into a private Agent chat on the target computer, or transfer the downloaded `rabi-node-enroll.mjs` privately. From the script's folder on the target computer, run `node rabi-node-enroll.mjs` with Node.js 22.13 or later. Both options use the same setup program for Windows, macOS and Linux. It reuses the existing node identity, installs or updates the connector, launches it, and verifies that it is online. Setup verifies both the installer and the connector release. The 30-minute ticket can be exchanged once.
 3. Once online, use computer APIs directly. For Agent messages, explicitly choose the actual type and full session ID, then select **RemoteAgent(<IP address>)** under **Message adapters → Add AGENT**. Computer identity remains the stable instanceId.
+
+The copied setup instructions include the installer URL, SHA-256, and enrollment parameters. The Agent verifies the download and passes the parameters to the installer with `--invitation-stdin`.
+
+Current Core builds ship the enrollment UI and installer in the same plugin resource revision. The build hashes the original installer bytes. Initial adoption requires a Manager that serves this resource. With LAN access enabled, the target computer downloads the pinned file from the host's direct address and redeems a one-time invitation. The target computer needs that direct route even when the management page is opened through Relay. Older Core pages continue to use the legacy installer assets in the Web shell.
 
 Local and remote computers use a two-level **instance → Agent** view. The local instance appears automatically. Connector 0.2.9 reports the OS hostname, so remote cards default to **computer name (IP address)**. Existing unnamed nodes acquire it after upgrading and reconnecting; older nodes without a reported hostname temporarily show their stable instance ID. Use the pencil to save a single-line alias of up to 80 characters, including while offline. Manual aliases take precedence; clearing an alias restores the hostname. The connector owns the hostname and the current Manager owns the alias, which reconnecting cannot overwrite. Terminals, Route choices and recent tasks share this display rule. Names do not change identity or permissions. In the API, `name` remains the manual alias and `hostname` is the reported computer name; `expectedName` remains empty when no alias is set.
 
@@ -49,7 +53,7 @@ Developer API: `PUT /api/lan-agent/instances/:instanceId/name` accepts an authen
 
 The shared instance editor provides names, enablement, workspace, task names and IDs, model, reasoning effort, explicit environment scans, opening tasks and Hook installation. Hook policies remain in the current Manager's persona automation settings.
 
-The prompt contains a short-lived enrollment ticket, not the shared WebGUI administrator Token. Paste it only into a private task on the target computer; never put it in a repository, group chat, logs, screenshots or command history. Clipboard fallback supports LAN HTTP pages; HTTP does not encrypt transport, so use it only on a trusted network.
+Both the prompt and the downloaded script contain a short-lived enrollment ticket. Transfer them privately to the target computer. Clipboard fallback supports LAN HTTP pages. Use HTTP only on a trusted network.
 
 Remote connector 0.2.6 authenticates the entire computer with its enrollment credential. Enable Agent is one instance-wide switch, enabled by default. An enabled instance can use all public host APIs, including renaming, plans, memory, Skills, files and tasks, without browser login, a primary Agent, session registration, binding or per-feature grants. Every Agent call supplies its actual type and complete session ID; directories and session lists are discovery, not permissions.
 
@@ -83,8 +87,6 @@ An old configuration without `nodeCredential` cannot reuse `lanLinkToken` as a n
 An unavailable Codex owner fails without `codex app-server`. An unavailable DSH endpoint or binding fails without switching to Codex. A busy Codex task rejects new work rather than overwriting its task association. Accepted duplicate tasks are not submitted again.
 
 Online means the worker is connected. Task records distinguish delivery, acknowledgement, progress, completion and failure. DSH currently reports queue acceptance; read its actual reply in the bound session. Codex completion comes from Desktop broadcasts; read replies in the corresponding task. Local image paths are not sent directly to another computer. Full plan-assistant and message-processing-pool parity and remote persona-file synchronization still need verification; do not claim that all advanced local features have migrated.
-
-Current Core builds ship the enrollment UI and installer in the same plugin resource revision. The build hashes the original installer bytes. Initial adoption requires a Manager that serves this resource. With LAN access enabled, the target computer downloads the pinned file from the host's direct address and redeems a one-time invitation. The target computer needs that direct route even when the management page is opened through Relay. Older Core pages continue to use the legacy installer assets in the Web shell.
 
 ## Installation and releases
 

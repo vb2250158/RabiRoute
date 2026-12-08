@@ -14,9 +14,9 @@ export function isApiModelProvider(id: string, credentialMode?: string) {
 
 export async function requestApiModel<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
-  if (!response.ok && response.status === 404) throw Error("HTTP_404");
+  if (!response.ok && response.status === 404) throw Object.assign(Error("HTTP_404"), { status: response.status });
   const body = await response.json();
-  if (!response.ok || body.code !== 0) throw Error(body.message || `HTTP_${response.status}`);
+  if (!response.ok || body.code !== 0) throw Object.assign(Error(body.message || `HTTP_${response.status}`), { status: response.status });
   return body.data as T;
 }
 

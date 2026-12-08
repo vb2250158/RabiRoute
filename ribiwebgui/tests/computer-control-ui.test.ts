@@ -198,7 +198,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
      if (endReported) cleanup.push([request.action, request.controlSessionId]);
      return Response.json({ code: 0, data: { state: endReported ? "ended" : "active" } });
    }
-   captures.push([request.scope, request.displayId, request.maxWidth]);
+   captures.push([request.scope, request.displayId, request.maxWidth, request.desktopImageFormat]);
    clock += 40;
    const transport = request.displayId ? "relay, agent-websocket" : "lan";
    return Response.json({ code: 0, data: { mimeType: "image/png", data: "dGVzdA==", source: {}, width: 10, height: 10 } },
@@ -211,11 +211,12 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  });
  await remote.refresh();
  assert.equal(remote.captureTransportLabel.value, "私有网络直连");
+ assert.equal(remote.frame.value.url, "data:image/png;base64,dGVzdA==");
  remote.selectDisplay("second-display");
  assert.equal(remote.captureTransportLabel.value, "未知");
  await remote.refresh();
  assert.equal(remote.captureTransportLabel.value, "Relay 中转 + Agent WebSocket");
- assert.deepEqual(captures, [["virtual", undefined, 960], ["display", "second-display", 960]]);
+ assert.deepEqual(captures, [["virtual", undefined, 960, "jpeg"], ["display", "second-display", 960, "jpeg"]]);
  assert.deepEqual(waits, [0, 0]);
  assert.equal(remote.frameStats.value.latencyMs, 40);
  remote.updateFrameStats(1340, 1380, 8);
@@ -464,7 +465,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    if (rejectsVideoOffer && body.desktopVideoOffer) return Response.json({code:-1}, {status:400});
    if (metadataError && body.desktopVideoMetadata) return Response.json({code:-1}, {status:metadataError});
    const metadata = Boolean(body.desktopVideoMetadata && layoutRevision === "first");
-   return Response.json({code:0,data:{mimeType:"image/png",width:640,height:360,
+   return Response.json({code:0,data:{mimeType:rejectsVideoOffer ? "image/png" : "image/jpeg",width:640,height:360,
      source:{layoutRevision,frameId:String(mediaRequests.length)},data:metadata ? "" : "dGVzdA==",
      ...(metadata ? {desktopVideoMetadata:true} : {}),
      ...(body.desktopVideoOffer ? {desktopVideoAnswer:{sdp:"fixture-answer"},desktopVideoMetadataSupported:true} : {})}});
@@ -501,7 +502,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  assert.equal(mediaRequests[1]?.desktopVideoOffer, undefined);
  assert.equal(mediaRequests[1]?.controlSessionId, "active-control");
  assert.equal(mediaRequests[1]?.desktopVideoMetadata, true);
- assert.equal(stream.frame.value.url, "data:image/png;base64,dGVzdA==");
+ assert.equal(stream.frame.value.url, "data:image/jpeg;base64,dGVzdA==");
  assert.equal(stream.frame.value.source.frameId, "2");
  assert.equal(stream.visibleFrame.value.source.frameId, "2");
  layoutRevision = "changed";

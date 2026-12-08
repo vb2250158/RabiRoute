@@ -14,6 +14,8 @@ Use the `windowId` and `pid` from `windows.list` to call `windows.inspect` on no
 
 ## Observe the target
 
+Web remote control prioritizes video. While video is unavailable, the browser requests JPEG desktop snapshots from supported nodes and shows whether it received JPEG or PNG. CLI and MCP screenshots of windows, regions and desktops use lossless PNG.
+
 1. Find computer operations in the current catalog, list connected computers and select the target instance.
 2. Use `displays.list` to obtain its display IDs, physical bounds, work areas, scaling and layout revision.
 3. Use `screen.capture` to observe the required display, region or window.
@@ -47,6 +49,8 @@ MCP returns valid images as image content, while its text receipt retains reques
 When the next step depends on a UI update, pass the previous image's complete `source` to `screen.wait`. The target compares pixels in the same scope for 2.5 seconds by default, up to 5 seconds. `changed` includes a fresh `capture`. Inspect it before deciding which actions to take next. `unchanged` means the wait expired without a visible change, `cancelled` ends the observation, and `target-changed` indicates the window or capture bounds moved. Capture a new baseline after a target change or cached-frame expiration. Each target handles one wait at a time and returns `busy` for a concurrent wait. Mouse and keyboard input remain available to the user throughout.
 
 With `input.perform`, the input `source` can contain just the `frameId`, `imageItemId` and any `imageView` from the same capture. Use the coordinates shown in that image. The desktop worker checks the cached image identity and restores the original window, display and scaling. Set `captureAfter: true` to observe the original capture scope in the same batch. Older workers report that they require the complete `source`. Check the original receipt for an unexecuted batch before submitting a complete source. Observe the target again when the cached frame expires.
+
+Windows node version 0.4.40 checks capture age, layout, and intervening mouse or keyboard input before injecting a short Agent batch. If a check fails, the original receipt reports `COMPUTER_INPUT_SOURCE_STALE`. The worker releases the batch and returns a fresh image when the original capture scope is still available. Read the result using the original request ID, then choose actions from the new image and submit a new request ID. Use the visual confirmation flow below to check pixel changes such as application repainting.
 
 When the next step depends on a UI update after input, set `captureAfter: { "waitMs": 400 }`. Rabi releases input after the batch and waits for a pixel change in the baseline capture scope for up to the requested time (100–5000 ms). A change returns a fresh image in `capture`. When no image is returned, read `capture.state` and keep the original input receipt. To watch a smaller area, capture that region first and pass its complete source as `captureAfter.source`. If omitted, Rabi uses the complete top-level `source`. Remote nodes advertise this option as `captureAfterWait-v1`.
 

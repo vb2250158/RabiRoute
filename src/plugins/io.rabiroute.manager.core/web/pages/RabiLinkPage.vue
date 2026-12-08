@@ -124,7 +124,6 @@ let metaRequest: AbortController | undefined;
 let disposed = false;
 function refreshHome() {
   if (!disposed && ready.value && connected.value && !saving.value && deviceDirectoryActive.value) void homeLoader.refresh();
-  else homeLoader.invalidate();
 }
 function onSaving(value: boolean) {
   saving.value = value;
@@ -134,8 +133,13 @@ function onSaving(value: boolean) {
   homeLoader.invalidate();
   if (!value) void refresh();
 }
-// No background polling. Navigation, saved configuration and status events invalidate the view.
-watch([deviceDirectoryActive, connected, () => store.meta.rabiLinkRelay?.url, () => store.meta.rabiLinkRelay?.deviceId,
+watch(deviceDirectoryActive, active => {
+  if (active) refreshHome();
+  else homeLoader.pause();
+}, { flush: "sync" });
+
+// Connection and identity changes invalidate the devices belonging to the previous scope.
+watch([connected, () => store.meta.rabiLinkRelay?.url, () => store.meta.rabiLinkRelay?.deviceId,
   () => store.meta.applicationGenerationId, () => store.meta.managerInstanceId], () => {
   homeLoader.invalidate();
   refreshHome();

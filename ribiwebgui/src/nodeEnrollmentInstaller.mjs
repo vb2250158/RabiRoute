@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -246,4 +247,14 @@ export async function connect({ managerUrl, managerGuid, publicKeySha256, ticket
     await delay(800);
   }
   throw new Error("RabiRoute did not confirm the running connector. Check the existing node or retry the same invitation to recover an interrupted enrollment.");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+  if (process.argv.length !== 3 || process.argv[2] !== "--invitation-stdin") {
+    throw new Error("Usage: node node-enrollment.mjs --invitation-stdin (send invitation JSON on stdin)");
+  }
+  let invitation;
+  try { invitation = JSON.parse(readFileSync(0, "utf8")); }
+  catch { throw new Error("Read a valid enrollment invitation JSON object from stdin."); }
+  console.log(JSON.stringify(await connect(invitation ?? {})));
 }

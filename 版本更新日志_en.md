@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager 0.1.121 adds downloadable enrollment scripts with one-time tickets, keeps device and model lists visible during refresh, and recognizes JPEG captures when supported by the node.
+
 - The plugin list keeps its last loaded entries visible during a background refresh and explains refresh failures.
 
 - Message Connector 0.1.34 shows recent connection status when refreshing or reopening in the same tab, then updates it after the live check.

@@ -8,7 +8,7 @@ import { routeScopedAdaptersPath } from "../routeScopedNavigation";
 import { copyTextToClipboard } from "../clipboard";
 import { managerAccessToken } from "../managerApi";
 import { peerManagerPath } from "../peerManagerTarget";
-import { buildLanAgentBootstrapPrompt, enrollmentInstallerUrl, enrollmentOrigin } from "../lanAgentBootstrap";
+import { buildLanAgentBootstrapPrompt, buildLanAgentBootstrapScript, enrollmentInstallerUrl, enrollmentOrigin } from "../lanAgentBootstrap";
 import enrollmentInstallerAsset from "../nodeEnrollmentInstaller.mjs?url&no-inline";
 import installerSha256 from "../nodeEnrollmentInstaller.mjs?rabi-sha256";
 import { useGatewayStore } from "../stores/gatewayStore";
@@ -70,9 +70,10 @@ const releasePublicKeySha256 = ref("");
 const loading = ref(false);
 const updatingNodeId = ref("");
 const error = ref("");
-const copied = ref(false);
+type EnrollmentAction = "copy" | "script";
+const completedEnrollment = ref<EnrollmentAction>();
 const enrollmentOpen = ref(false);
-const issuingTicket = ref(false);
+const issuingTicket = ref<EnrollmentAction>();
 const ticketExpiresAt = ref("");
 const managerUrl = ref("");
 const addressOverride = ref("");
@@ -116,12 +117,24 @@ async function saveName(): Promise<void> {
 }
 
 
-async function copyInstallPrompt(): Promise<void> {
+function downloadInstallScript(script: string): void {
+  const url = URL.createObjectURL(new Blob([script], { type: "application/javascript" }));
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "rabi-node-enroll.mjs";
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
+async function prepareEnrollment(action: EnrollmentAction): Promise<void> {
   if (loading.value || issuingTicket.value) return;
   const target = { deviceId: ownerDeviceId.value, managerGuid: managerGuid.value, publicKeySha256: releasePublicKeySha256.value };
   enrollmentError.value = "";
-  copied.value = false;
-  issuingTicket.value = true;
+  completedEnrollment.value = undefined;
+  issuingTicket.value = action;
   try {
     if (!target.managerGuid || !target.publicKeySha256) throw new Error("接入信息不完整，请刷新后重试。");
     const origin = enrollmentOrigin(addressOverride.value.trim() || managerUrl.value);
@@ -133,13 +146,15 @@ async function copyInstallPrompt(): Promise<void> {
     if (target.deviceId !== ownerDeviceId.value || target.managerGuid !== managerGuid.value) return;
     if (!data?.ticket || !Number.isFinite(data.expiresAt) || data.expiresAt! <= Date.now()) throw new Error("未取得有效的一次性接入票据，请刷新后重试。");
     ticketExpiresAt.value = new Date(data.expiresAt!).toISOString();
-    await copyTextToClipboard(buildLanAgentBootstrapPrompt({ managerUrl: origin, managerGuid: target.managerGuid, token: data.ticket,
-      publicKeySha256: target.publicKeySha256, installerUrl, installerSha256 }));
-    copied.value = true;
+    const input = { managerUrl: origin, managerGuid: target.managerGuid, token: data.ticket,
+      publicKeySha256: target.publicKeySha256, installerUrl, installerSha256 };
+    if (action === "script") downloadInstallScript(buildLanAgentBootstrapScript(input));
+    else await copyTextToClipboard(buildLanAgentBootstrapPrompt(input, true));
+    completedEnrollment.value = action;
   } catch (reason) {
     enrollmentError.value = userFacingError(reason);
   } finally {
-    issuingTicket.value = false;
+    issuingTicket.value = undefined;
   }
 }
 
@@ -229,7 +244,7 @@ async function requestUpdate(node: NodeStatus): Promise<void> {
 
 watch(ownerDeviceId, () => {
   managerUrl.value = ""; managerGuid.value = ""; releaseVersion.value = ""; releasePublicKeySha256.value = "";
-  addressOverride.value = ""; copied.value = false; ticketExpiresAt.value = ""; enrollmentError.value = ""; enrollmentOpen.value = false;
+  addressOverride.value = ""; completedEnrollment.value = undefined; ticketExpiresAt.value = ""; enrollmentError.value = ""; enrollmentOpen.value = false;
   instances.value = []; nodes.value = []; tasks.value = [];
   namingInstance.value = undefined; addingInstanceId.value = "";
   void refresh();
@@ -251,7 +266,7 @@ onBeforeUnmount(() => { refreshController?.abort(); });
       </div>
     </div>
 
-    <v-select :model-value="ownerDeviceId" :items="hostItems" label="电脑主机" density="compact" :disabled="savingName || !!updatingNodeId || issuingTicket" @update:model-value="value => router.replace({ query: { ...route.query, deviceId: value || undefined } })" />
+    <v-select :model-value="ownerDeviceId" :items="hostItems" label="电脑主机" density="compact" :disabled="savingName || !!updatingNodeId || !!issuingTicket" @update:model-value="value => router.replace({ query: { ...route.query, deviceId: value || undefined } })" />
     <v-alert v-if="hostError" type="info" variant="tonal" class="mb-3">{{ hostError }}</v-alert>
 
     <v-alert v-if="error" type="error" variant="tonal" class="mb-4">{{ error }}</v-alert>
@@ -269,13 +284,21 @@ onBeforeUnmount(() => { refreshController?.abort(); });
     <v-card>
       <v-card-title>接入节点</v-card-title>
       <v-card-text>
-        <p class="mb-3">复制后，粘贴到目标电脑上的私密 Agent 聊天。接入程序会检查已有安装并确认上线。</p>
-        <v-btn prepend-icon="mdi-content-copy" color="primary" :loading="issuingTicket" :disabled="loading || issuingTicket" @click="copyInstallPrompt">复制接入指令</v-btn>
-        <v-alert v-if="copied" type="success" variant="tonal" density="compact" class="mt-3">已复制 · 有效至 {{ formatTime(ticketExpiresAt) }}</v-alert>
+        <p class="mb-3">将接入指令粘贴到目标电脑的私密 Agent 聊天，或下载脚本后在目标电脑直接运行。</p>
+        <div class="d-flex flex-wrap ga-2">
+          <v-btn prepend-icon="mdi-content-copy" color="primary" :loading="issuingTicket === 'copy'" :disabled="loading || !!issuingTicket" @click="prepareEnrollment('copy')">复制接入指令</v-btn>
+          <v-btn prepend-icon="mdi-download" variant="tonal" :loading="issuingTicket === 'script'" :disabled="loading || !!issuingTicket" @click="prepareEnrollment('script')">生成接入脚本</v-btn>
+        </div>
+        <v-alert v-if="completedEnrollment === 'copy'" type="success" variant="tonal" density="compact" class="mt-3">已复制 · 有效至 {{ formatTime(ticketExpiresAt) }}</v-alert>
+        <v-alert v-if="completedEnrollment === 'script'" type="success" variant="tonal" density="compact" class="mt-3">
+          <p>已生成含一次性凭证的脚本。仅传给目标电脑，在 Node.js 22.13 或更新版本下运行：</p>
+          <code>node rabi-node-enroll.mjs</code>
+          <p class="mt-1">凭证有效至 {{ formatTime(ticketExpiresAt) }}</p>
+        </v-alert>
         <v-alert v-if="enrollmentError" type="error" variant="tonal" density="compact" class="mt-3">{{ enrollmentError }}</v-alert>
         <details class="mt-4">
           <summary class="text-caption">连接设置</summary>
-          <v-text-field v-model="addressOverride" :placeholder="managerUrl" label="目标电脑可访问的 RabiRoute 地址" density="compact" hide-details class="mt-2" :disabled="issuingTicket" @update:model-value="copied = false; enrollmentError = ''" />
+          <v-text-field v-model="addressOverride" :placeholder="managerUrl" label="目标电脑可访问的 RabiRoute 地址" density="compact" hide-details class="mt-2" :disabled="!!issuingTicket" @update:model-value="completedEnrollment = undefined; enrollmentError = ''" />
         </details>
       </v-card-text>
       <v-card-actions><v-spacer /><v-btn @click="enrollmentOpen = false">关闭</v-btn></v-card-actions>

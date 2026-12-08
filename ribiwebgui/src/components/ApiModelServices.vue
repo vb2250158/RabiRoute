@@ -3,6 +3,18 @@ import { isApiModelProvider as isApiProvider, readApiModelCatalog, readSharedApi
 let cachedCatalog: Catalog | undefined;
 let catalogRead: Promise<Catalog> | undefined;
 let subscriptionRead: Promise<Catalog> | undefined;
+
+function readConfiguredCatalog(force: boolean): Promise<Catalog> {
+  if (!force && catalogRead) return catalogRead;
+  const read = readApiModelCatalog("configured").then(value => {
+    if (catalogRead === read) cachedCatalog = value;
+    return value;
+  }).finally(() => {
+    if (catalogRead === read) catalogRead = undefined;
+  });
+  catalogRead = read;
+  return read;
+}
 </script>
 
 <script setup lang="ts">
@@ -13,6 +25,7 @@ import ModelUsage from "./ModelUsage.vue";
 import ModelQuota from "./ModelQuota.vue";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
 import { apiModelLibraryRows, type ApiModelLibraryRow } from "./modelLibraryPresentation";
+import { previewAccessDenied } from "../readPreviewCache";
 
 const props = defineProps<{ kind: string; search: string; deviceId: string }>();
 defineSlots<{
@@ -23,7 +36,7 @@ defineSlots<{
 }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
-const catalog = ref<Catalog | undefined>(cachedCatalog);
+const catalog = ref<Catalog | undefined>(props.deviceId ? undefined : cachedCatalog);
 const subscriptionRows = ref<Service[]>([]);
 const shared = ref<SharedApiModelService[]>([]);
 const sharedDetail = ref<SharedApiModelService>();
@@ -33,12 +46,14 @@ const draft = ref<Service>();
 const original = ref<Service>();
 const key = ref("");
 const loading = ref(false);
+const catalogConfirmed = ref(false);
 const subscriptionLoading = ref(false);
 const saving = ref(false);
 const error = ref("");
 const subscriptionError = ref("");
 const formError = ref("");
 const controller = new AbortController();
+let loadRevision = 0;
 const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => isApiProvider(item.id, item.credentialMode)));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
 const showSubscriptions = computed(() => !props.deviceId && props.kind === 'llm' && catalog.value?.view === 'configured');
@@ -67,7 +82,8 @@ const hasKey = computed(() => Boolean(original.value?.configured && original.val
 const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
 const usesKey = computed(() => Boolean(provider.value && (!provider.value.credentialMode || isAutoDl.value)));
 const generic = computed(() => providers.value.some(item => item.id === "http-api"));
-const canAddApi = computed(() => !props.deviceId && providers.value.length > 0 && !saving.value);
+const canAddApi = computed(() => !props.deviceId && catalogConfirmed.value && providers.value.length > 0 && !saving.value);
+const initialLoad = computed(() => loading.value && (props.deviceId ? !shared.value.length : !catalog.value));
 
 function addApi() {
   if (canAddApi.value) edit();
@@ -90,30 +106,38 @@ function serviceError(cause: unknown) {
 }
 
 async function load(refresh = false) {
-  if (loading.value) return;
-  if (!props.deviceId && !refresh && cachedCatalog) {
-    catalog.value = cachedCatalog;
-    void loadSubscriptions();
-    return;
-  }
+  if (loading.value && !refresh) return;
+  const revision = ++loadRevision;
+  const deviceId = props.deviceId;
+  const current = () => !controller.signal.aborted && revision === loadRevision;
   loading.value = true;
   error.value = "";
   try {
-    if (props.deviceId) {
-      shared.value = (await readSharedApiModels(props.deviceId, props.kind, controller.signal)).services;
+    if (deviceId) {
+      const value = await readSharedApiModels(deviceId, props.kind, controller.signal);
+      if (current()) shared.value = value.services;
     } else {
-      catalogRead ??= readApiModelCatalog('configured').then(value => {
-        cachedCatalog = value;
-        return value;
-      }).finally(() => { catalogRead = undefined; });
-      const value = await catalogRead;
-      if (controller.signal.aborted) return;
+      const value = await readConfiguredCatalog(refresh);
+      if (!current()) return;
       catalog.value = value;
+      catalogConfirmed.value = true;
       void loadSubscriptions();
     }
   }
-  catch (cause) { if (!controller.signal.aborted) error.value = serviceError(cause); }
-  finally { loading.value = false; }
+  catch (cause) {
+    if (!current()) return;
+    if (previewAccessDenied((cause as { status?: number })?.status)) {
+      if (deviceId) shared.value = [];
+      else {
+        cachedCatalog = undefined;
+        catalog.value = undefined;
+        catalogConfirmed.value = false;
+        subscriptionRows.value = [];
+      }
+    }
+    error.value = serviceError(cause);
+  }
+  finally { if (current()) loading.value = false; }
 }
 
 async function loadSubscriptions() {
@@ -181,7 +205,7 @@ function openService(id: string) {
     return;
   }
   const row = catalog.value?.services.find(row => row.kind === props.kind && row.id === id);
-  if (row && !saving.value) edit(row);
+  if (row && catalogConfirmed.value && !saving.value) edit(row);
 }
 
 function cancel() {
@@ -221,12 +245,20 @@ async function save() {
   finally { saving.value = false; }
 }
 
-watch(() => [props.kind, props.deviceId], () => {
+watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousKind, previousDeviceId]) => {
   cancel();
   catalogDetail.value = undefined;
-  void loadSubscriptions();
+  sharedDetail.value = undefined;
+  if (deviceId !== previousDeviceId || (deviceId && kind !== previousKind)) {
+    catalog.value = deviceId ? undefined : cachedCatalog;
+    catalogConfirmed.value = false;
+    shared.value = [];
+    void load(true);
+  } else {
+    void loadSubscriptions();
+  }
 });
-onMounted(load);
+onMounted(() => { void load(); });
 onBeforeUnmount(() => controller.abort());
 </script>
 
@@ -236,11 +268,11 @@ onBeforeUnmount(() => controller.abort());
       <slot name="toolbar" />
       <slot name="add-model" :can-add-api="canAddApi" :add-api="addApi" />
     </div>
-    <v-progress-linear v-if="loading || (showSubscriptions && subscriptionLoading)" indeterminate />
+    <v-progress-linear v-if="initialLoad || (showSubscriptions && subscriptionLoading && !rows.length)" indeterminate />
     <v-alert v-if="error || (showSubscriptions && subscriptionError)" type="error" variant="tonal" density="compact">
       {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
-    <slot :api-rows="rows" :api-loading="loading || (showSubscriptions && subscriptionLoading && !rows.length)" :edit-api-model="editApiModel"
+    <slot :api-rows="rows" :api-loading="initialLoad || (showSubscriptions && subscriptionLoading && !rows.length)" :edit-api-model="editApiModel"
       :can-add-api="canAddApi" :add-api="addApi" />
     <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable
       :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) catalogDetail = undefined }">

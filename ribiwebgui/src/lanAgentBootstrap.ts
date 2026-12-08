@@ -20,27 +20,49 @@ export function enrollmentInstallerUrl(asset: string, pageUrl: string, directMan
   return url.href;
 }
 
-export function buildLanAgentBootstrapPrompt(input: {
+type LanAgentBootstrapInput = {
   managerUrl: string; managerGuid: string; token: string; publicKeySha256: string;
   installerUrl: string; installerSha256: string;
-}): string {
+};
+
+function bootstrapParameters(input: LanAgentBootstrapInput) {
   const managerUrl = enrollmentOrigin(input.managerUrl);
   const installerUrl = new URL(input.installerUrl);
   enrollmentOrigin(installerUrl.href);
   const sha256 = /^[a-f0-9]{64}$/i;
   if (!input.token.trim() || !sha256.test(input.publicKeySha256) || !sha256.test(input.installerSha256) ||
     !/^[a-z0-9][a-z0-9-]{0,79}$/i.test(input.managerGuid)) throw new Error("接入信息不完整，请刷新后重试。");
-  const invitation = JSON.stringify({ managerUrl, managerGuid: input.managerGuid, publicKeySha256: input.publicKeySha256.toLowerCase(), ticket: input.token.trim() });
+  return {
+    installerUrl: installerUrl.href,
+    installerSha256: input.installerSha256.toLowerCase(),
+    invitation: { managerUrl, managerGuid: input.managerGuid, publicKeySha256: input.publicKeySha256.toLowerCase(), ticket: input.token.trim() }
+  };
+}
+
+export function buildLanAgentBootstrapScript(input: LanAgentBootstrapInput): string {
+  const { installerUrl, installerSha256, invitation } = bootstrapParameters(input);
   return [
-    "请在这台电脑上完成 RabiRoute 接入。先检查 Node.js，低于 22.13 或缺失时从官方渠道安装适合本机的版本。然后将下方脚本通过标准输入交给 node --input-type=module -。安装器会沿用已有节点身份、验证并安装发布包、自动启动并确认上线。成功时报告节点名称和实际版本，失败时报告具体步骤和错误。请保护接入票据。",
-    "```js",
     'import { createHash } from "node:crypto";',
-    `const response = await fetch(${JSON.stringify(installerUrl.href)}, { redirect: "error", signal: AbortSignal.timeout(15000) });`,
+    `const response = await fetch(${JSON.stringify(installerUrl)}, { redirect: "error", signal: AbortSignal.timeout(15000) });`,
     'if (!response.ok) throw Error("RabiRoute installer HTTP " + response.status);',
     'const script = Buffer.from(await response.arrayBuffer());',
-    `if (createHash("sha256").update(script).digest("hex") !== ${JSON.stringify(input.installerSha256.toLowerCase())}) throw Error("RabiRoute installer integrity check failed");`,
+    `if (createHash("sha256").update(script).digest("hex") !== ${JSON.stringify(installerSha256)}) throw Error("RabiRoute installer integrity check failed");`,
     'const { connect } = await import("data:text/javascript;base64," + script.toString("base64"));',
-    `console.log(JSON.stringify(await connect(${invitation})));`,
-    "```"
+    `console.log(JSON.stringify(await connect(${JSON.stringify(invitation)})));`,
+    ""
+  ].join("\n");
+}
+
+export function buildLanAgentBootstrapPrompt(input: LanAgentBootstrapInput, supportsInvitationStdin: boolean): string {
+  const { installerUrl, installerSha256, invitation } = bootstrapParameters(input);
+  return [
+    "请接入这台电脑。确认 Node.js 22.13+，缺少时从官方渠道安装。下载下列安装器并核对 SHA-256。",
+    `安装器 ${installerUrl}`,
+    `SHA-256 ${installerSha256}`,
+    supportsInvitationStdin
+      ? "将下载文件保存为 node-enrollment.mjs，执行 node node-enrollment.mjs --invitation-stdin，将下方 JSON 通过标准输入传入。"
+      : "用 Node.js 导入下载的安装器，将下方 JSON 原样传给它导出的 connect 函数并执行。",
+    JSON.stringify(invitation),
+    "请保护票据，报告连接结果或具体错误。"
   ].join("\n");
 }

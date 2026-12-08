@@ -23,6 +23,14 @@ const failure = { mediaType: "application/json", schema: { type: "object", requi
 }, additionalProperties: false } };
 const json = (data: ApiSchema) => ({ mediaType: "application/json", schema: { type: "object", required: ["code", "data"],
   properties: { code: { const: 0 }, data }, additionalProperties: false } });
+// Core can be installed on a Host whose screenshot contract only describes PNG.
+const desktopResponseSchema = {
+  ...computerResponseSchema,
+  anyOf: (computerResponseSchema.anyOf as readonly { properties?: Record<string, { const?: unknown }> }[]).map(branch =>
+    branch.properties?.mimeType?.const === "image/png"
+      ? { ...branch, properties: { ...branch.properties, mimeType: { enum: ["image/png", "image/jpeg"] } } }
+      : branch),
+};
 export function interactiveApiContract(route: InteractiveRoute): ApiOperationContract {
   const names = [...route.pathTemplate.matchAll(/:([A-Za-z][A-Za-z0-9_]*)/g)].map(match => match[1]!);
   const stream = route.key === "terminals.events";
@@ -40,7 +48,7 @@ export function interactiveApiContract(route: InteractiveRoute): ApiOperationCon
       ] }, completion: "EOF after exit/disconnected and all accepted queued output; bounded replay emits gap before retained events.",
       cancellation: "Disconnect, revocation or registration retirement removes the viewer, stops keepalive, discards its queue and drains the iterator before releasing the lease. It never closes or re-executes the remote terminal." } }
       : json(route.key === "terminals.list" ? terminalListSchema : route.key === "terminals.read" ? terminalReadSchema
-        : route.key === "computer.execute" ? computerResponseSchema : { anyOf: [terminalSnapshotSchema, terminalListSchema] }),
+        : computer ? desktopResponseSchema : { anyOf: [terminalSnapshotSchema, terminalListSchema] }),
       "400": failure, "401": failure, "403": failure, "409": failure, "503": failure },
     effects: { mode: stream ? "bounded-subscription" : route.method === "POST" ? "remote-interactive-action" : "remote-read",
       ...(route.key === "computer.execute" || route.key === "terminals.execute" ? { request: { bodyPath: ["action"], modes: Object.fromEntries(Object.entries(route.key === "computer.execute" ? COMPUTER_ACTIONS : TERMINAL_ACTIONS).map(([action, value]) => [action, value.readOnly ? "read" as const : "write" as const])) } } : {}),

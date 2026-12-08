@@ -541,9 +541,10 @@
         "0.1.113",
         "0.1.114",
         "0.1.115",
-        "0.1.119"
+        "0.1.119",
+        "0.1.120"
       ],
-      "toVersion": "0.1.120"
+      "toVersion": "0.1.121"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -656,9 +657,10 @@
         "0.1.30",
         "0.1.31",
         "0.1.32",
+        "0.1.33",
         "1.0.0"
       ],
-      "toVersion": "0.1.33"
+      "toVersion": "0.1.34"
     },
     {
       "packageId": "io.rabiroute.manager.message-processing-automation",
@@ -1115,9 +1117,10 @@
         "0.2.149",
         "0.2.150",
         "0.2.151",
-        "0.2.152"
+        "0.2.152",
+        "0.2.154"
       ],
-      "toVersion": "0.2.154"
+      "toVersion": "0.2.155"
     },
     {
       "packageId": "io.rabiroute.manager.wearable-companion",

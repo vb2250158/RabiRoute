@@ -13,15 +13,19 @@ export function createRabiLinkHomeLoader<T>(
   let disposed = false;
   let pending: AbortController | undefined;
   let hasSnapshot = false;
-  function invalidate() {
+  function pause() {
     epoch += 1;
     pending?.abort();
     pending = undefined;
+    if (!hasSnapshot && !disposed) publish({ phase: "idle" });
+  }
+  function invalidate() {
     hasSnapshot = false;
-    if (!disposed) publish({ phase: "idle" });
+    pause();
   }
   return {
     invalidate,
+    pause,
     async refresh() {
       if (disposed) return;
       const revision = ++epoch;

@@ -40,7 +40,23 @@ test("same-scope refresh keeps the rendered snapshot until the replacement arriv
   assert.deepEqual(updates.at(-1), { phase: "ready", data: "updated devices" });
 });
 
-for (const cause of ["tab switch", "save", "disconnect", "configuration change"]) {
+test("leaving the directory tab cancels the refresh and returning can reuse the last result", async () => {
+  const delayed = deferred<string>();
+  const reads = [Promise.resolve("previous"), delayed.promise, Promise.resolve("latest")];
+  const updates: RabiLinkHomeState<string>[] = [];
+  const loader = createRabiLinkHomeLoader(() => reads.shift()!, value => updates.push(value), String);
+  await loader.refresh();
+  const abandoned = loader.refresh();
+  loader.pause();
+  delayed.resolve("changed while away");
+  await abandoned;
+  const returning = loader.refresh();
+  assert.deepEqual(updates.at(-1), { phase: "ready", data: "previous" });
+  await returning;
+  assert.deepEqual(updates.at(-1), { phase: "ready", data: "latest" });
+});
+
+for (const cause of ["save", "disconnect", "configuration change"]) {
   test(`${cause} invalidates authorized data and rejects delayed responses`, async () => {
     const result = deferred<string>();
     const reads = [Promise.resolve("old-authorized-data"), result.promise];

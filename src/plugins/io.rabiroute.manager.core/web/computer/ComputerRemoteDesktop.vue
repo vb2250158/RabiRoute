@@ -70,7 +70,7 @@ let enableInputChannel = false;
 const displays = ref<{ title: string; value: string }[]>([]);
 const displayId = ref("");
 type Source = Record<string, unknown>;
-type Frame = { url: string; source: Source; width: number; height: number; metadataOnly?: boolean; hash?: string };
+type Frame = { url: string; mimeType: "image/jpeg" | "image/png"; source: Source; width: number; height: number; metadataOnly?: boolean; hash?: string };
 type Point = { x: number; y: number };
 type Command = Record<string, unknown>;
 const frame = shallowRef<Frame>();
@@ -239,8 +239,8 @@ watch(desktop, (image, _previous, cleanup) => {
 
 function tryVideo() {
   const player = video.value;
-  // The first capture can return the WebRTC answer and the PNG preview together.
-  // Waiting for a PNG first could prevent any direct attempt on a slow relay.
+  // The first capture can return the WebRTC answer and the preview together.
+  // Waiting for a preview first could prevent any direct attempt on a slow relay.
   if (receiver || !session.value || document.hidden || performance.now() < retryVideoAt ||
     !player?.requestVideoFrameCallback || typeof RTCPeerConnection === "undefined") return;
   try {
@@ -330,6 +330,7 @@ async function refresh() {
     const capture = display ? { scope: "display", displayId: display } : { scope: "virtual" };
     if (!metadataReceiver && !negotiating && !conditionalCaptureDisabled) previousHash = frame.value?.hash;
     const { image, transportLabels } = await props.client.remoteDesktopFrame(target, webSessionId, { ...capture, maxWidth: quality.maxWidth,
+      desktopImageFormat: "jpeg",
       ...(receiver || mp4Receiver ? { controlSessionId: session.value } : {}),
       ...(previousHash ? { desktopPreviousFrameHash: previousHash } : {}),
       ...(negotiating ? { desktopVideoOffer: { sdp: offer, fps: targetFps.value } } : {}),
@@ -342,7 +343,8 @@ async function refresh() {
       return;
     }
     const width = Number(image.width), height = Number(image.height);
-    if (image.mimeType !== "image/png" || typeof image.data !== "string" || !image.source
+    const mimeType = image.mimeType;
+    if ((mimeType !== "image/jpeg" && mimeType !== "image/png") || typeof image.data !== "string" || !image.source
       || typeof image.source !== "object" || width < 1 || height < 1 || !Number.isFinite(width + height)) {
       throw new Error(t("未收到远端画面"));
     }
@@ -354,13 +356,14 @@ async function refresh() {
     }
     const hash = typeof image.desktopFrameHash === "string" && /^[0-9a-f]{64}$/.test(image.desktopFrameHash) ? image.desktopFrameHash : undefined;
     const unchanged = image.desktopFrameUnchanged === true;
-    if (unchanged && (!hash || hash !== previousHash || hash !== previousFrame?.hash
+    if (unchanged && (!hash || hash !== previousHash || hash !== previousFrame?.hash || mimeType !== previousFrame.mimeType
       || width !== previousFrame.width || height !== previousFrame.height)) {
       throw new Error(t("未收到远端画面"));
     }
     if (!metadata && !unchanged && !image.data) throw new Error(t("未收到远端画面"));
-    const nextFrame = { url: (metadata || unchanged) && previousFrame ? previousFrame.url : `data:image/png;base64,${image.data}`,
-      source: image.source as Source, width, height, metadataOnly: metadata, hash };
+    const reusedFrame = metadata || unchanged ? previousFrame : undefined;
+    const nextFrame = { url: reusedFrame?.url ?? `data:${mimeType};base64,${image.data}`,
+      mimeType: reusedFrame?.mimeType ?? mimeType, source: image.source as Source, width, height, metadataOnly: metadata, hash };
     if (negotiating && candidate && candidate === receiver) {
       try {
         videoLayout = nextFrame.source.layoutRevision;
@@ -977,7 +980,7 @@ onBeforeUnmount(() => {
           <div class="remote-desktop-connection" :title="t('连接方式')">
             <dt class="remote-desktop-stat-label">{{ t('连接方式') }}</dt>
             <dd v-if="videoPlaying"><template v-if="videoLink.protocol">{{ videoLink.protocol }} · </template>{{ t(videoLink.route) }} <span class="remote-desktop-stat-detail">H.264</span></dd>
-            <dd v-else>{{ captureTransportLabel }} · PNG</dd>
+            <dd v-else>{{ captureTransportLabel }}<template v-if="frame"> · {{ frame.mimeType === "image/jpeg" ? "JPEG" : "PNG" }}</template></dd>
           </div>
           <div :title="t('实际帧率') + ' / ' + t('目标帧率')">
             <dt class="remote-desktop-stat-label">{{ t('实际帧率') + ' / ' + t('目标帧率') }}</dt>

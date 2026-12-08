@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
 const run = promisify(execFile);
@@ -72,6 +72,12 @@ setTimeout(() => {}, 5000);
   const address = server.address();
   assert.ok(address && typeof address === "object");
   const managerUrl = "http://127.0.0.1:" + address.port;
+  const invokeCli = (input: string) => {
+    const invocation = run(process.execPath, [fileURLToPath(installer), "--invitation-stdin"],
+      { env: { ...process.env, [configName]: root }, cwd: root, timeout: 15000 });
+    invocation.child.stdin!.end(input);
+    return invocation;
+  };
   const invoke = (ticket: string) => {
     const source = `import fs from "node:fs/promises";
       import { connect } from ${JSON.stringify(installer.href)};
@@ -93,6 +99,12 @@ setTimeout(() => {}, 5000);
   await assert.rejects(invoke("fixture-ticket"), /release signature verification failed/);
   assert.equal(downloads, 0);
   await assert.rejects(fs.stat(statePath), { code: "ENOENT" });
+  await assert.rejects(invokeCli('"fixture-private-ticket" trailing'), error => {
+    const message = (error as Error).message;
+    assert.match(message, /valid enrollment invitation JSON/);
+    assert.doesNotMatch(message, /fixture-private-ticket/);
+    return true;
+  });
 
   changed = false;
   assert.deepEqual(JSON.parse((await invoke("fixture-ticket")).stdout), {
@@ -100,7 +112,8 @@ setTimeout(() => {}, 5000);
   });
   assert.equal(downloads, Object.keys(assets).length);
   const original = await fs.readFile(statePath, "utf8");
-  assert.equal(JSON.parse((await invoke("expired-fixture-ticket")).stdout).action, "reused");
+  const invitation = JSON.stringify({ managerUrl, managerGuid: identity.guid, publicKeySha256, ticket: "expired-fixture-ticket" });
+  assert.equal(JSON.parse((await invokeCli(invitation)).stdout).action, "reused");
   assert.equal(downloads, Object.keys(assets).length);
   assert.equal(await fs.readFile(statePath, "utf8"), original);
 });

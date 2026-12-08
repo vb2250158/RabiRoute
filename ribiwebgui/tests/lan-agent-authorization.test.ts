@@ -46,7 +46,7 @@ function settings(responses: Reply[], local = false, agentId = "agent-fixture") 
 }
 function page(responses: Reply[], deviceId = "") {
   const transport = requests(responses);
-  const state = evaluate(pageSource, "instances, error, connectionToken, refresh, connectionAvailable", {
+  const state = evaluate(pageSource, "instances, error, connectionToken, refresh, prepareEnrollment, enrollmentError", {
     ...transport, window: { location: { origin: "https://manager.test", hostname: "manager.test" } }, useGatewayStore: () => ({ gateways: [] }),
     useRoute: () => ({ query: { deviceId } }), useRouter: () => ({ replace: () => {} }), useI18n
   });
@@ -106,13 +106,14 @@ test("connected host settings keep the target PC and need no second login", asyn
 });
 
 test("connected host catalog loads through Peer even when local LAN enrollment is disabled", async () => {
-  const { state, calls } = page([access(), catalog(true)], "pc-b");
+  const { state, calls } = page([access(), catalog(true), json({ code: 0, nodes: [], tasks: [] }), json({ peers: [] }), json({}, 503)], "pc-b");
   await state.refresh();
   assert.equal(state.instances.value[0].ownerDeviceId, "pc-b");
   assert.ok(calls.some(call => call.url === "/api/rabilink/peer/http/pc-b/manager/api/lan-agent/instances"));
-  assert.equal(calls.filter(call => call.init?.method === "POST").length, 0);
   assert.equal(state.error.value, "");
-  assert.equal(state.connectionAvailable.value, false, "missing target enrollment metadata does not borrow local readiness");
+  await state.prepareEnrollment("script");
+  assert.match(state.enrollmentError.value, /接入信息不完整/);
+  assert.equal(calls.filter(call => call.init?.method === "POST").length, 0);
 });
 
 // Screenshot ordering now runs against the actual Core ComputerControlRow SFC in computer-control-ui.test.ts.
