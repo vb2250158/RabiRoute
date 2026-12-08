@@ -36,11 +36,22 @@ def normalize_bubble_style(value: object) -> dict:
     return result
 
 
-TAIL_HEIGHT = 14
-TEXT_SIDE_PADDING = 20
-TEXT_TOP_PADDING = 18
-TEXT_BOTTOM_PADDING = 14
-PAW_BOTTOM_PADDING = 44
+# Compact frame geometry: the plate hugs its text, and the cat-paw corner is
+# scaled down to a corner decal instead of a reserved band under the copy.
+TAIL_HEIGHT = 10
+TEXT_SIDE_PADDING = 12
+TEXT_TOP_PADDING = 8
+TEXT_BOTTOM_PADDING = 8
+PAW_BOTTOM_PADDING = 24
+PAW_MIN_WIDTH = 88
+PLAIN_MIN_WIDTH = 60
+PLAIN_CORNER_RADIUS = 12
+# Source-pixel insets of the nine-slice body and how many source pixels one
+# logical pixel covers. Ten-to-one keeps the whole paw inside the corner tile
+# while the plate stays compact at the default 14 px type size. Every inset is
+# a multiple of that ratio so the corner tiles keep the texture's aspect ratio.
+SOURCE_SLICE_INSETS = (140, 150, 350, 230)
+SOURCE_PIXELS_PER_DIP = 10
 
 
 def place_dialogue_bubble(anchor: QRect, size: QSize, area: QRect):
@@ -123,11 +134,11 @@ class DesktopPetTranscriptBubble(QWidget):
 def nine_slice_rects(source_width: int, source_height: int, width: int, height: int):
     """Scale the corners uniformly and stretch the straight edges and center."""
     # These cuts land on straight edges and keep both paw prints in one tile.
-    # Each logical pixel in the fixed insets covers five source pixels.
-    left, top, right, bottom = 28, 29, 69, 46
-    pixels_per_dip = 5
-    sx = (0, left * pixels_per_dip, source_width - right * pixels_per_dip, source_width)
-    sy = (0, top * pixels_per_dip, source_height - bottom * pixels_per_dip, source_height)
+    left_src, top_src, right_src, bottom_src = SOURCE_SLICE_INSETS
+    left, right = (round(value / SOURCE_PIXELS_PER_DIP) for value in (left_src, right_src))
+    top, bottom = (round(value / SOURCE_PIXELS_PER_DIP) for value in (top_src, bottom_src))
+    sx = (0, left_src, source_width - right_src, source_width)
+    sy = (0, top_src, source_height - bottom_src, source_height)
     dx = (0, left, width - right, width)
     dy = (0, top, height - bottom, height)
     for y in range(3):
@@ -296,7 +307,7 @@ class DesktopPetBubble(QWidget):
         # Use the same document for measurement and painting, including font fallback.
         document = self._text.document()
         document.setTextWidth(-1)
-        minimum = 132 if self._style["skin"] == "cat-paw" else 76
+        minimum = PAW_MIN_WIDTH if self._style["skin"] == "cat-paw" else PLAIN_MIN_WIDTH
         natural = math.ceil(document.idealWidth())
         width = max(minimum, min(int(self._style["maxWidth"]), natural + 2 * TEXT_SIDE_PADDING + 2))
         self.setFixedWidth(width)
@@ -341,7 +352,8 @@ class DesktopPetBubble(QWidget):
             painter.drawPath(tail)
             return
         path = QPainterPath()
-        path.addRoundedRect(QRectF(1, body_y + 1, self.width() - 2, body_height - 2), 16, 16)
+        path.addRoundedRect(QRectF(1, body_y + 1, self.width() - 2, body_height - 2),
+                            PLAIN_CORNER_RADIUS, PLAIN_CORNER_RADIUS)
         if self._attached:
             tail.closeSubpath()
             path = path.united(tail)

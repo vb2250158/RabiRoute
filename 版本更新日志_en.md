@@ -296,6 +296,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.182 - 2026-12-08
+
+- Windows desktop-pet bubbles are now compact: text insets shrink to 12 px horizontally and 8 px vertically, the bottom-right paw becomes a corner decal instead of a reserved band below the copy, and the pointer shrinks from 14 px to 10 px. A single-line cat-paw bubble drops from 96 px to 62 px tall, the plain skin from 66 px to 46 px, and the minimum width from 132 px to 88 px. Wrapped text still stays clear of the texture.
+
 ## 0.15.181 - 2026-12-08
 
 - Core 0.1.111 and Video 0.2.144 add model API key management with day-based expiry and revocation. Older nodes retain H.264 and HTTP input compatibility.
