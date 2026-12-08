@@ -455,8 +455,10 @@ test("RabiSpeech legacy service migration is exact, fail-closed, and cannot be r
     /\$excludedRuntimeFiles[\s\S]{0,600}"plugin-adapters\/rabi-speech\/scripts\/install-service\.ps1"/,
   );
   assert.doesNotMatch(installer, /Source: .*plugin-adapters\\rabi-speech/i);
-  assert.match(installer, /Source: "\{#CoreArchive\}"; DestName: "component-core\.zip"; Flags: dontcopy/);
-  assert.match(installer, /Source: "\{#DesktopArchive\}"; DestName: "component-desktop\.zip"; Flags: dontcopy/);
+  assert.match(installer, /^#include ComponentFiles$/m);
+  const components = JSON.parse(read("./windows-release-components.json")).components;
+  assert.deepEqual(components.filter(component => component.required).map(component => component.id), ["core", "desktop"]);
+  assert.match(read("./split-windows-release-components.mjs"), /if \(component\?\.required\) \{\s*embedded\.push\([^\n]+Flags: dontcopy/);
   assert.match(installer, /-ComponentArchiveJsonFile/);
   assert.match(releaseTransaction, /release-manifest\.json/);
 });

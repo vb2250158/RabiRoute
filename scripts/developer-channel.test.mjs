@@ -110,7 +110,11 @@ const knowledgeRuntimeFiles = [
   "apps/rabi-mcp/lib/knowledge-tools.mjs",
   "apps/rabi-mcp/lib/knowledge-receipt.mjs"
 ];
-const developerMaintenanceFiles = ['scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1', 'scripts/automatic-update-worker.mjs', 'scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', 'src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1'];
+const homeAssistantRuntimeFiles = [
+  'scripts/windows/home-assistant/Install-HomeAssistantOs.ps1',
+  'scripts/windows/home-assistant/HomeAssistantOsAuthorization.ps1'
+];
+const developerMaintenanceFiles = ['scripts/connect-chatgpt-plan.mjs', 'packages/desktop-voice-service/src/windows-secrets.mjs', 'scripts/update-lan-agent-nodes.mjs', 'scripts/deploy-rabilink-relay-windows.ps1', 'scripts/automatic-update-worker.mjs', 'scripts/new-rabiroute-developer-candidate.mjs', 'scripts/lib/rabilink-relay-runtime-paths.ps1', 'scripts/lib/rabilink-relay-runtime-paths.json', 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', ...homeAssistantRuntimeFiles];
 function writeKnowledgeRuntime(build) {
   for (const relative of developerMaintenanceFiles) {
     write(build, relative, fs.readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8'));
@@ -173,7 +177,9 @@ test("developer candidate overlays only built runtime layers and leaves the immu
     write(base, 'scripts/Invoke-RabiRouteDeveloperApply.ps1', 'obsolete activation budget\n');
     write(base, 'scripts/automatic-update-worker.mjs', 'obsolete compiler worker\n');
     write(base, 'scripts/Publish-RabiRouteDeveloperCandidate.ps1', 'obsolete publisher budget\n');
-    write(base, 'src/plugins/io.rabiroute.manager.xiaomi-home/scripts/Install-HomeAssistantOs.ps1', 'obsolete visible recovery launcher\n');
+    for (const relative of homeAssistantRuntimeFiles) {
+      write(base, relative, 'obsolete Windows Host resource\n');
+    }
     const wsSource = new URL('../node_modules/ws', import.meta.url);
     const wsTarget = path.join(base, 'node_modules/ws');
     fs.cpSync(wsSource, wsTarget, { recursive: true, dereference: true });

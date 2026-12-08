@@ -108,6 +108,8 @@ test("Windows release explicitly includes required discovery and Agent transport
       "packages/rabilink-agent-contract/persona.mjs",
       "apps/rabi-mcp/lib/knowledge-tools.mjs",
       "apps/rabi-mcp/lib/knowledge-receipt.mjs",
+      "scripts/windows/home-assistant/Install-HomeAssistantOs.ps1",
+      "scripts/windows/home-assistant/HomeAssistantOsAuthorization.ps1",
       "scripts/lib/release-tracked-manifest.ps1",
       "scripts/lib/copy-installed-host.ps1",
       "scripts/lib/copy-agent-native-assets.ps1",

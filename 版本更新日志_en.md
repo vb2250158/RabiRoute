@@ -270,6 +270,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.180 - 2026-12-08
+
+- Windows developer candidates include the Home Assistant install and authorization scripts from their Host directory. Build tests verify the current component includes and startup recovery behavior.
+
 ## 0.15.179 - 2026-12-08
 
 - Custom upgrades always show the installation directory page, then ask for confirmation before replacing RabiRoute program files in an existing folder.
