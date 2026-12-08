@@ -10,6 +10,8 @@ Configure models under **Model services**. WorkBuddy CLI and Codex CLI each have
 
 Local Model Services displays saved API models and configuration controls first. The Language models tab adds subscription models as discovery completes. Saved models remain available to browse and edit during discovery.
 
+To add OpenCode Go, choose **OpenAI / compatible** in **Model Services → Language models → Add model**. Enter `https://opencode.ai/inference/go/openai/v1/chat/completions`, a model ID included in your subscription, and your OpenCode Console API key. The model library groups the Go chat catalog by connection. Open its details to see the full list or edit the connection. RabiRoute sends the session identifier required by OpenCode Go. [OpenCode integration docs](https://opencode.ai/docs/console/harnesses)
+
 Voice Assistant settings select saved services. For live recognition and playback, select a connected device and its model in the same searchable panel, or select an API service from the catalog. Background transcription continues to use a device model. Speaker recognition, image and video tabs can also save API connections for consumers that support the configured protocol.
 
 Connection settings, encrypted credentials and onboarding are shared between personas. Encrypted conversation history and model context are isolated by persona and survive refresh/restart. Switching back restores the original history. The selected public persona document is applied in full; native voice settings remain with their original speech owner. Automation and Hook configuration are not silently converted into system instructions.

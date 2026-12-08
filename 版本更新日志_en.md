@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Voice Assistant 1.1.75 supports OpenCode Go connections in Model Services and sends the required session identifier. Version 1.1.76 loads eligible chat models from Go and groups them by connection in the model library.
+
 - Desktop pets retry temporary animation catalog failures and resume playback from the selected pack when the catalog is available.
 
 - Core Manager 0.1.115 adds the Call History tab in Model Services. Workbench 0.2.151 joins external API and canvas calls, and Voice Assistant 1.1.74 records chat, speech recognition, speech synthesis, and search. View the caller, model, execution computer, status, duration, and usage reported by the provider.

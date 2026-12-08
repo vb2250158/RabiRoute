@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
-import { discoverDshCodexModels, generateWithDshCodex } from './codex-dsh-http.mjs';
+import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota } from './codex-dsh-http.mjs';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 
-export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [] } = {}) {
+export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], readQuota = readDshCodexQuota } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
   const idFor = (identity, model) => 'codex-sub-' + createHash('sha256').update(identity + '\0' + model).digest('hex').slice(0, 40);
   let cache = { rows: [], accountByService: new Map(), expires: 0 };
@@ -45,6 +45,18 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     return flight;
   }
 
+  async function quota(signal) {
+    const accounts = await importedAccounts();
+    const request = deadline(8000, signal);
+    request.throwIfAborted();
+    const results = await Promise.allSettled(accounts.map(async account => readQuota(account, request)));
+    signal?.throwIfAborted();
+    lifecycleSignal?.throwIfAborted();
+    return { accounts: results.map((result, index) => result.status === 'fulfilled'
+      ? { number: index + 1, buckets: result.value }
+      : { number: index + 1, buckets: [], unavailable: true }) };
+  }
+
   async function generate(id, prompt, parts, signal, onPreview) {
     const row = (await list()).find(item => item.id === id);
     if (!row) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
@@ -54,5 +66,5 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     return generateWithDshCodex(account, row.model, prompt, parts, deadline(150000, signal), onPreview);
   }
 
-  return { list, generate };
+  return { list, quota, generate };
 }

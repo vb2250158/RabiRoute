@@ -14,6 +14,7 @@ import {openSettingsStore} from '../../../../apps/desktop-assistant/src/settings
 import {createModelUsageStore} from '../../../../apps/desktop-assistant/src/model-usage-store.mjs';
 import {createModelCallHistory} from '../../io.rabiroute.manager.video/modelCallStore.mjs';
 import {createTrackedChatModel} from './tracked-chat-model.mjs';
+import {createOpenCodeGoCatalog,isOpenCodeGoConnection,openCodeGoDisplayRow,withOpenCodeGoSession} from './opencode-go.mjs';
 import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
 import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
@@ -157,8 +158,16 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     assertWritable();
     await rename(pending,profilePath);
   }
-  function selectedModelService(settings,id,kind){
-    return (kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
+  const openCodeGoCatalog=createOpenCodeGoCatalog({signal});
+  async function listOpenCodeGoModels(modelServices) {
+    const connections=modelServices.list().filter(row=>row.configured&&isOpenCodeGoConnection(row));
+    const catalogs=await Promise.all(connections.map(row=>openCodeGoCatalog.models(row,()=>modelServices.resolve(row.id))));
+    return catalogs.flat();
+  }
+  async function selectedModelService(settings,id,kind){
+    const saved=(kind==='llm'?cliModelService(id):undefined)||settings.modelServices.get(id,kind);
+    if(saved||kind!=='llm'||!id.startsWith('oc-go-'))return saved;
+    return (await listOpenCodeGoModels(settings.modelServices)).find(row=>row.id===id);
   }
   const planServices=chatGPTPlanServices();
   const workBuddyDesktop=await createWorkBuddyDesktopAuthDiscovery({dshHome:hostOptions.workbuddyDshHome||process.env.DSH_HOME?.trim()||join(homedir(),'.dsh')})();
@@ -188,12 +197,23 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const {modelLabel,accountUsername,...row}=service;
       return {row,subscription};
     }
-    const row=modelServices.get(id,'llm');
-    if(!row||!['compatible','workbuddy-cn'].includes(row.provider)||!modelServices.describe(id)?.configured)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
-    return {modelServices,row};
+    const row=await selectedModelService({modelServices},id,'llm');
+    const connectionId=row?.connectionId??id;
+    const connection=modelServices.get(connectionId,'llm');
+    assertWritable();
+    if(!row||!['compatible','workbuddy-cn'].includes(row.provider)||!modelServices.describe(connectionId)?.configured
+      ||!connection||connection.provider!==row.provider||connection.endpoint!==row.endpoint)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+    return {modelServices,row,connection,connectionId};
   }
   function listConfiguredModels(modelServices, kind) {
     return modelServices.list().filter(row => row.provider !== 'workbuddy-cli' && (!kind || row.kind === kind));
+  }
+  async function catalogModelRows(modelServices, kind) {
+    const saved=listConfiguredModels(modelServices,kind);
+    if(kind&&kind!=='llm')return saved;
+    const discovered=await listOpenCodeGoModels(modelServices);
+    const expanded=new Set(discovered.map(row=>row.connectionId));
+    return [...saved.filter(row=>!expanded.has(row.id)).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row),...discovered];
   }
   async function listSubscriptionModels() {
     const subscriptions = await Promise.allSettled(subscriptionServices.map(([,service]) => service.list()));
@@ -461,7 +481,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       for (const kind of assistantServiceKinds) {
         const id = selectedServiceId(bound, kind);
         if (!id) continue;
-        const row = bound[modelServiceIdField(kind)] ? selectedModelService(settings,id,kind) : settings.modelServices.getSaved(id,kind);
+        const row = bound[modelServiceIdField(kind)] ? await selectedModelService(settings,id,kind) : settings.modelServices.getSaved(id,kind);
         if (row) activeServices.set(kind,row);
         else if (bound[modelServiceIdField(kind)]) throw Error('MODEL_SERVICE_NOT_FOUND');
       }
@@ -482,16 +502,17 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         async describe(kind,endpoint,provider){
           const row=configuredService(kind,endpoint,provider);
           if(!row)return settings.credentials.describe(kind,endpoint,provider);
-          const description=cliModelService(row.id)?{credentialMode:'official-login'}:settings.modelServices.describe(row.id);
+          const description=cliModelService(row.id)?{credentialMode:'official-login'}:settings.modelServices.describe(row.connectionId??row.id);
           return {configured:Boolean(description?.configured||description?.credentialMode==='official-login'),writable:false,mode:description?.credentialMode};
         },
         async resolve(kind,endpoint,provider){
           const row=configuredService(kind,endpoint,provider);
           if(!row)return settings.credentials.resolve(kind,endpoint,provider);
           if(cliModelService(row.id))return undefined;
-          const latest=settings.modelServices.get(row.id,kind);
+          const connectionId=row.connectionId??row.id;
+          const latest=settings.modelServices.get(connectionId,kind);
           if(latest?.provider!==row.provider||latest.endpoint!==row.endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
-          return settings.modelServices.resolve(row.id);
+          return settings.modelServices.resolve(connectionId);
         },
         set(kind,endpoint,key,provider){
           if(activeServices.has(kind))throw Error('MODEL_SERVICE_CONFIGURATION_REQUIRED');
@@ -667,7 +688,8 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
           const read=prepareCompanionContext(bound.personaId);
           return read?()=>companionCurrent()?read():undefined:undefined;
         }:undefined,
-        createModel:options=>createTrackedChatModel(createModel||(options.provider==='codex-cli'?createCodexCliModel:createChatModel), options, callHistory,
+        createModel:options=>createTrackedChatModel(createModel||(options.provider==='codex-cli'?createCodexCliModel:createChatModel),
+          withOpenCodeGoSession(options,()=>runtime?.conversation.getSessionId()), callHistory,
           callDetails('voice','llm',tracked('llm',options)??options,{caller:personaLabel}),usage=>recordUsage(tracked('llm',options),usage)),
         onSearchUsage:()=>{
           const model=tracked('search',overlay(settings.read()));recordUsage(model,{});
@@ -778,8 +800,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     if ((group==='host/'||group==='api') && assistantServiceKinds.includes(kind)) {
       const settings=await connectionSettings();
       assertCurrent();
-      apiModels=settings.modelServices.list().filter(row=>row.kind===kind)
-        .filter(row=>row.provider!=='workbuddy-cli')
+      apiModels=(await catalogModelRows(settings.modelServices,kind))
         .map(row=>({value:row.id,title:row.name,subtitle:row.model}));
       if(kind==='llm'&&group==='host/'){
         const inventory=await call('manager.video.workbench.cli-list').catch(()=>undefined);
@@ -811,12 +832,12 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     }));
     return [...deviceModels,...apiModels];
   }
-  function chosenModelOptions(sources,settings) {
+  async function chosenModelOptions(sources,settings) {
     const entries={};
     for(const kind of [...assistantServiceKinds,'backgroundAsr']){
       const apiId=kind==='backgroundAsr'?'':selectedServiceId(profile,kind);
       if(apiId){
-        const service=selectedModelService(settings,apiId,kind);
+        const service=await selectedModelService(settings,apiId,kind);
         entries[kind]={group:'host/',id:service?.id||'',label:service?(cliModelService(apiId)?service.model:service.name):''};
         continue;
       }
@@ -846,7 +867,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if(cliModelService(id)){
         if(kind!=='llm'||!(await modelOptions(kind,'host/')).some(row=>row.value===id))throw Error('MODEL_SERVICE_NOT_FOUND');
       }else {
-        const row=settings.modelServices.get(id,kind);
+        const row=await selectedModelService(settings,id,kind);
         if(!row||row.provider==='workbuddy-cli')throw Error('MODEL_SERVICE_NOT_FOUND');
       }
       if(id===profile[modelServiceIdField(kind)]&&selectedServiceId(profile,kind)===id)return {saved:true};
@@ -959,7 +980,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         catch { /* Local models remain selectable while the remote directory is unavailable. */ }
         assertCurrent();
         const sources=current.hostSources;
-        const modelSelections=view==='mobile'?undefined:chosenModelOptions(sources,await connectionSettings());
+      const modelSelections=view==='mobile'?undefined:await chosenModelOptions(sources,await connectionSettings());
         if(runtime!==current||revision!==profileRevision)throw Error('ASSISTANT_CONTEXT_CHANGED');
         return {...state,hostSettings:{...sources,wake:wakeSnapshot(),lastError:lastHostError,personas:people,
           ...(modelSelections?{modelSelections}:{}),
@@ -975,20 +996,32 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         catch(error){if(retry||closed||(revision===profileRevision&&!profileSwap))throw error}
       }
     },
+    async codexSubscriptionQuota(requestSignal) {
+      assertCurrent();
+      const quota = await codexServices.quota(requestSignal);
+      assertCurrent();
+      return quota;
+    },
     async modelServices(view){
       assertCurrent();
-      if (view === 'subscriptions') return {view,services:await cachedSubscriptionModels(),providers:{}};
       const {modelServices}=await connectionSettings();
+      if (view === 'subscriptions') {
+        const [subscriptions,openCode]=await Promise.all([cachedSubscriptionModels(),listOpenCodeGoModels(modelServices)]);
+        return {view,services:[...subscriptions,...openCode],providers:{}};
+      }
       const providers=modelServices.definitions();
       providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');
-      const services=listConfiguredModels(modelServices);
-      if (view === 'configured') return {view,services,providers};
-      return {services:[...services,...await cachedSubscriptionModels({includeAccountNames:view==='workbench'})],providers};
+      if (view === 'configured') {
+        const services=listConfiguredModels(modelServices).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row);
+        return {view,services,providers};
+      }
+      const [services,subscriptions]=await Promise.all([catalogModelRows(modelServices),cachedSubscriptionModels({includeAccountNames:view==='workbench'})]);
+      return {services:[...services,...subscriptions],providers};
     },
     async sharedModelServices(kind, allowed) {
       assertCurrent();
       const {modelServices} = await connectionSettings();
-      const models = listConfiguredModels(modelServices, kind);
+      const models = await catalogModelRows(modelServices, kind);
       if (!kind || kind === 'llm') models.push(...await listSubscriptionModels());
       assertCurrent();
       return {services:sharedApiModelRows(models, kind, allowed)};
@@ -997,7 +1030,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async modelUsage({kind,id,deviceId}){
       assertCurrent();
       if(deviceId===undefined){
-        const row=selectedModelService(await connectionSettings(),id,kind);
+        const row=await selectedModelService(await connectionSettings(),id,kind);
         if(!row)throw Error('MODEL_SERVICE_NOT_FOUND');
         assertCurrent();
         return {...modelUsageStore.read(row),source:'observed-calls',credits:row.provider==='workbuddy-cli'};
@@ -1035,7 +1068,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const pattern=part.type==='image_url' ? /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/ : part.type==='video_url' ? /^data:video\/mp4;base64,[A-Za-z0-9+/]+=*$/ : /^[A-Za-z0-9+/]+=*$/;
         if(!pattern.test(value))throw Error('MODEL_SERVICE_LLM_INPUT_INVALID');
       }
-      const {modelServices,row,subscription}=await registeredChatModel(id);
+      const {modelServices,row,subscription,connection,connectionId}=await registeredChatModel(id);
       const abort=AbortSignal.any([signal,requestSignal].filter(Boolean));
       const fingerprint=JSON.stringify(row);
       if(hash(fingerprint)!==revision)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
@@ -1046,21 +1079,22 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         authorize();
         return text;
       }
+      const connectionFingerprint=JSON.stringify(connection);
       const guard=()=>{
         assertWritable();authorize();abort.throwIfAborted();
-        if(JSON.stringify(modelServices.get(id,'llm'))!==fingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+        if(JSON.stringify(modelServices.get(connectionId,'llm'))!==connectionFingerprint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
       };
       guard();
-      const model=createTrackedChatModel(createModel||createChatModel,{provider:row.provider,endpoint:row.endpoint,model:row.model,signal:abort,
+      const model=createTrackedChatModel(createModel||createChatModel,withOpenCodeGoSession({provider:row.provider,endpoint:row.endpoint,model:row.model,signal:abort,
         async resolveCredential(endpoint){
           guard();
           if(endpoint!==row.endpoint)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
-          const token=await modelServices.resolve(id);
+          const token=await modelServices.resolve(connectionId);
           guard();
           if(!token)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
           return token;
         },
-      },callHistory,details,usage=>recordUsage(row,usage));
+      }),callHistory,details,usage=>recordUsage(row,usage));
       let reply;
       try{
         reply=await model.promptStreaming([{role:'user',content:parts.length?[...(input?[{type:'text',text:input}]:[]),...parts]:input}], { retainHistory:false });
@@ -1134,11 +1168,19 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         if(!request||typeof request!=='object'||Array.isArray(request))throw Error('MODEL_SERVICE_INVALID');
         const settings=await connectionSettings();
         if(request.provider==='workbuddy-cli'||settings.modelServices.get(request.id)?.provider==='workbuddy-cli')throw Error('MODEL_SERVICE_PROVIDER_INVALID');
-        const active=typeof request.id==='string'&&assistantServiceKinds.some(kind=>selectedServiceId(profile,kind)===request.id);
+        const selectedLlm=isOpenCodeGoConnection(settings.modelServices.get(request.id,'llm'))
+          ? await selectedModelService(settings,selectedServiceId(profile,'llm'),'llm') : undefined;
+        const active=typeof request.id==='string'&&(selectedLlm?.connectionId===request.id||assistantServiceKinds.some(kind=>selectedServiceId(profile,kind)===request.id));
         const current=active?await open():undefined;
         if(current&&(current.conversation.activity().pending||current.host.captureState().phase!=='stopped'||mobileAsr||mobileBatch))throw Error('MODEL_SERVICE_IN_USE');
         const result=await settings.modelServices.save(request,()=>{assertWritable();guard()});
-        if(current)await saveHostProfile(current,{});
+        openCodeGoCatalog.invalidate(result.id,isOpenCodeGoConnection(result));
+        if(current){
+          const selectedId=selectedServiceId(profile,'llm');
+          const removedSelection=selectedLlm?.connectionId===result.id
+            && !await selectedModelService(settings,selectedId,'llm');
+          await saveHostProfile(current,removedSelection?{llmServiceId:result.id}:{},{modelBinding:removedSelection});
+        }
         return result;
       });
     },

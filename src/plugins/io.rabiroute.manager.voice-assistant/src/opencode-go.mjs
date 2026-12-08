@@ -1,0 +1,100 @@
+import { createHash, randomUUID } from 'node:crypto';
+
+const completionEndpoint = 'https://opencode.ai/inference/go/openai/v1/chat/completions';
+const modelsEndpoint = 'https://opencode.ai/inference/go/openai/v1/models';
+const userAgent = 'RabiRoute (Model Services)';
+const cacheMs = 60_000;
+const retryMs = 10_000;
+
+export function isOpenCodeGoConnection(row) {
+  return row?.kind === 'llm' && row.provider === 'compatible' && row.endpoint === completionEndpoint;
+}
+
+export function openCodeGoDisplayRow(row) {
+  return {
+    ...row,
+    catalogProvider: 'opencode-go',
+    connectionId: row.id,
+    connectionName: row.name,
+    modelLabel: row.model,
+  };
+}
+
+export function createOpenCodeGoCatalog({ signal, fetcher = fetch, now = Date.now } = {}) {
+  const entries = new Map();
+
+  async function discover(resolveKey) {
+    const key = await resolveKey();
+    if (!key) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+    const response = await fetcher(modelsEndpoint, {
+      redirect: 'error',
+      headers: { authorization: 'Bearer ' + key, 'user-agent': userAgent },
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5000)].filter(Boolean)),
+    });
+    if (!response.ok) throw Error('OPENCODE_GO_MODELS_HTTP_' + response.status);
+    const result = await response.json();
+    if (!Array.isArray(result?.data)) throw Error('OPENCODE_GO_MODELS_INVALID');
+    return result.data.flatMap(model => {
+      if (model?.type !== 'chat' || typeof model.id !== 'string' || !model.id || model.id.length > 256) return [];
+      const label = typeof model.name === 'string' && model.name ? model.name : model.id;
+      return [{ id: model.id, label }];
+    });
+  }
+
+  return {
+    invalidate(id, keepModels = false) {
+      const previous = entries.get(id);
+      if (!keepModels || !previous) {
+        entries.delete(id);
+        return;
+      }
+      entries.set(id, { expires: 0, models: previous.models });
+    },
+    async models(row, resolveKey) {
+      let entry = entries.get(row.id);
+      if (!entry) {
+        entry = { expires: 0, models: [] };
+        entries.set(row.id, entry);
+      }
+      if (now() >= entry.expires) {
+        entry.pending ??= discover(resolveKey).then(models => {
+          entry.models = models;
+          entry.expires = now() + cacheMs;
+        }, () => {
+          entry.expires = now() + retryMs;
+        }).finally(() => { entry.pending = undefined; });
+        await entry.pending;
+      }
+      if (entries.get(row.id) !== entry) return [];
+      const models = new Map([[row.model, row.model], ...entry.models.map(model => [model.id, model.label])]);
+      const displayRow = openCodeGoDisplayRow(row);
+      return [...models].map(([model, modelLabel]) => ({
+        ...displayRow,
+        id: model === row.model ? row.id : 'oc-go-' + createHash('sha256').update(JSON.stringify([row.id, model])).digest('hex').slice(0, 48),
+        name: row.name + ' · ' + modelLabel,
+        model,
+        modelLabel,
+      }));
+    },
+  };
+}
+
+export function withOpenCodeGoSession(options, readSessionId) {
+  if (options.provider !== 'compatible' || options.endpoint !== completionEndpoint) return options;
+
+  const fetcher = options.fetcher ?? fetch;
+  const standaloneSessionId = randomUUID();
+  return {
+    ...options,
+    fetcher(url, init) {
+      if (url !== completionEndpoint) return fetcher(url, init);
+
+      const sessionId = readSessionId?.() || standaloneSessionId;
+      const sessionHash = createHash('sha256').update(sessionId).digest('hex').slice(0, 32);
+      const headers = new Headers(init.headers);
+      headers.set('user-agent', userAgent);
+      headers.set('x-opencode-session', 'ses_' + sessionHash);
+      return fetcher(url, { ...init, headers });
+    },
+  };
+}

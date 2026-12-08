@@ -97,6 +97,29 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
     });
   }
   operations.push({
+    discovery:{...modelDiscovery,title:'读取 Codex API 订阅额度',keywords:['Codex','额度','usage','quota']},
+    contract:{operationId:'manager.model-services.codex-subscription-quota.read',contractVersion:'1.0.0',method:'GET',
+      pathTemplate:'/api/model-services/codex-subscription-quota',exposure:'public',transport:'http',
+      description:'Read remaining usage and reset windows for the imported Codex subscription accounts.',
+      request:{path:object,query:object,headers:object,body:{kind:'none'}},
+      responses:{200:response,403:response,409:response},
+      effects:{mode:'read',description:'Reads subscription usage without running a model or returning credentials.'},
+      recovery:{strategy:'repeatable-read',description:'Retry the quota read for the current subscription accounts.'},validators:[]},
+    async handler(input) {
+      try {
+        return await run(async()=>{
+          accessPolicy(input,false);
+          const data=await owner.codexSubscriptionQuota(input.signal);
+          accessPolicy(input,false);
+          return {status:200,headers:modelHeaders,body:{code:0,data}};
+        });
+      } catch(error) {
+        if(input.signal?.aborted)throw error;
+        return modelReplyError(error,'MODEL_SERVICE_CODEX_QUOTA_UNAVAILABLE');
+      }
+    }
+  });
+  operations.push({
     discovery:{title:'列出可用模型',category:{id:'model-services',title:'模型服务'},provider:'voice-assistant'},
     contract:{operationId:'manager.model-services.models.read',contractVersion:'1.0.0',method:'GET',
       pathTemplate:'/api/model-services/models',exposure:'public',transport:'http',
