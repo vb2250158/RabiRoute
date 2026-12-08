@@ -1,9 +1,39 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import test from "node:test";
+import vm from "node:vm";
+import { compileScript, parse } from "@vue/compiler-sfc";
+import ts from "typescript";
+import { createSSRApp, h } from "vue";
+import { renderToString } from "vue/server-renderer";
 
 const pageSource = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.message-adapter-control/web/pages/RouteConfigPage.vue", import.meta.url), "utf8");
 const styleSource = fs.readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
+
+test("connector tiles render the cached status until the live result arrives", async () => {
+  const source = fs.readFileSync(new URL("../../src/plugins/io.rabiroute.manager.message-adapter-control/web/components/ConnectorTileStatusControl.vue", import.meta.url), "utf8");
+  const compiled = compileScript(parse(source).descriptor, { id: "connector-tile-fixture", inlineTemplate: true });
+  const code = ts.transpileModule(compiled.content, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText;
+  const exports = {} as { default: Parameters<typeof h>[0] };
+  const dependency = createRequire(import.meta.url);
+  vm.runInNewContext(code, { exports, require: (id: string) => id.endsWith("/i18n/index") ? { translateText: (text: string) => text } : dependency(id) });
+
+  const render = (status: string, previewStatus?: string) => {
+    const app = createSSRApp({ render: () => h(exports.default, { status, previewStatus, name: "Test adapter" },
+      { default: () => h("button", "Enabled") }) });
+    app.component("v-progress-circular", { render: () => h("span", "Loading") });
+    app.component("v-btn", { render() { return h("button", this.$slots.default?.()); } });
+    return renderToString(app);
+  };
+  assert.match(await render("loading"), /正在读取状态/);
+  const preview = await render("loading", "offline");
+  assert.match(preview, /暂不可用/);
+  assert.doesNotMatch(preview, /正在读取状态|重新连接/);
+  assert.match(await render("loading", "switch"), /Enabled/);
+  assert.match(await render("login", "switch"), /需要登录/);
+  assert.match(await render("login", "switch"), /重新连接/);
+});
 
 test("channel checking shows connection status and limits real delivery tests to the standalone route", () => {
   const button = pageSource.indexOf('prepend-icon="mdi-connection"');

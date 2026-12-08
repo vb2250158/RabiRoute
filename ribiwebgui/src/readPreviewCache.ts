@@ -23,9 +23,11 @@ function readEntries(): Entry[] {
 }
 
 /** First-paint data only. The caller still owns live reads, authorization and actions. */
-export function readPreview<T>(parts: readonly string[]): T | undefined {
+export function readPreview<T>(parts: readonly string[], maxAgeMs = retentionMs): T | undefined {
   try {
-    const entry = readEntries().find(item => item.key === keyFor(parts));
+    const key = keyFor(parts);
+    const now = Date.now();
+    const entry = readEntries().find(item => item.key === key && now - item.at < maxAgeMs);
     return entry ? JSON.parse(entry.json) as T : undefined;
   } catch { return undefined; }
 }

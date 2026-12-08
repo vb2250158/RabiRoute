@@ -33,6 +33,10 @@ test("previews survive reads across modules and stay scoped to source and API or
   assert.equal(readPreview(remote), undefined);
   assert.deepEqual(readPreview(local), [{ title: "Local" }]);
 
+  t.mock.method(Date, "now", () => 160);
+  assert.equal(readPreview(local, 60), undefined);
+  assert.deepEqual(readPreview(local, 61), [{ title: "Local" }]);
+
   t.mock.method(Date, "now", () => 100 + 86_400_000);
   assert.equal(readPreview(local), undefined);
   writePreview(local, []);

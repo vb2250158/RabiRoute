@@ -13,8 +13,6 @@ const emptyMessageScan = () => ({
   durationMs: 0,
   checkedAt: ""
 });
-// Only the most recently visited connector page retains its message snapshot.
-let recentMessages: { key: string; checkedAt: number; snapshot: ReturnType<typeof emptyMessageScan> } | undefined;
 </script>
 
 <script setup lang="ts">
@@ -42,6 +40,7 @@ import { agentInstanceDisplayName, type AgentInstance } from "@shared/agentInsta
 import type { AgentTargetSession, RemoteAgentTarget } from "@shared/routeAgentTargets";
 import { managerAccessToken, managerEventSource } from "../../../../../ribiwebgui/src/managerApi";
 import { pageRefreshEvent } from "../../../../../ribiwebgui/src/pageRefreshEvent";
+import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { xiaomiHomeAuthClient } from "../../../../../ribiwebgui/src/xiaomiHomeAuthClient";
 import { webRenderersAt, type WebRendererContribution } from "../../../../../ribiwebgui/src/pluginRenderers";
@@ -141,13 +140,7 @@ function runMessageAdapterScan(): Promise<void> {
   return pendingMessageScan;
 }
 
-function messageCacheKey(): string {
-  return JSON.stringify([gateway.value, runtime.value.startedAt]);
-}
-
 async function readMessageAdapterScan(): Promise<void> {
-  const key = messageCacheKey();
-  if (recentMessages?.key === key) recentMessages = undefined;
   const id = gateway.value?.id;
   const request = new AbortController();
   messageScanRequest = request;
@@ -158,6 +151,7 @@ async function readMessageAdapterScan(): Promise<void> {
     const params = new URLSearchParams();
     if (id) params.set("gatewayId", id);
     const res = await fetch(`/api/scan/message-adapters${params.toString() ? `?${params}` : ""}`, { signal: request.signal });
+    if (!request.signal.aborted && gateway.value?.id === id && previewAccessDenied(res.status)) clearConnectorPreview();
     retryableFailure = res.status === 408 || res.status === 429 || res.status >= 500;
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || `消息端扫描失败（HTTP ${res.status}）`);
@@ -171,9 +165,6 @@ async function readMessageAdapterScan(): Promise<void> {
     scan.partial = data.scan?.partial === true;
     scan.durationMs = Number(data.scan?.durationMs || 0);
     scan.checkedAt = new Date().toISOString();
-    if (!data.repair?.changed && !scan.partial && key === messageCacheKey()) {
-      recentMessages = { key, checkedAt: Date.now(), snapshot: { ...scan, loading: false } };
-    }
     if (data.repair?.changed) {
       await store.load();
     }
@@ -260,14 +251,10 @@ function flushConnectionRefresh(): void {
   void store.ensureDiagnostics(true);
 }
 
-function requestConnectionRefresh(): void {
+function requestConnectionRefresh(refreshMessages = false): void {
   if (!connectionViewVisible()) return;
-  if (!messageAdapterScan.value.checkedAt && !messageAdapterScan.value.error) {
-    if (recentMessages && recentMessages.key === messageCacheKey() && Date.now() - recentMessages.checkedAt < 30_000) {
-      messageAdapterScan.value = { ...recentMessages.snapshot };
-    } else {
-      void runMessageAdapterScan();
-    }
+  if (refreshMessages || (!messageAdapterScan.value.checkedAt && !messageAdapterScan.value.error)) {
+    void runMessageAdapterScan();
   }
   connectionRefreshPending = true;
   flushConnectionRefresh();
@@ -277,9 +264,9 @@ function syncConnectionView(): void {
   const previous = connectionViewActive.value;
   connectionViewActive.value = connectionViewVisible();
   if (!connectionViewActive.value) return;
-  if (gateway.value?.remoteAgentTargets?.length && !agentDirectoryChecked.value) void refreshLanAgentNodes();
+  if (gateway.value?.remoteAgentTargets?.length && (!previous || !agentDirectoryChecked.value)) void refreshLanAgentNodes();
   scanAgentsOnEntry();
-  requestConnectionRefresh();
+  requestConnectionRefresh(!previous);
   if (!previous) connectorRecovery.wake();
 }
 
@@ -287,6 +274,13 @@ function refreshAfterConnectionSignal(): void {
   if (!connectionViewVisible()) return;
   requestConnectionRefresh();
   connectorRecovery.wake();
+}
+
+function refreshConnectorPage(): void {
+  if (!connectionViewVisible()) return;
+  requestConnectionRefresh(true);
+  void runAgentScan();
+  if (gateway.value?.remoteAgentTargets?.length) void refreshLanAgentNodes();
 }
 
 function refreshRemoteOnDeviceChange(): void {
@@ -316,7 +310,7 @@ onMounted(() => {
     if (gateway.value?.remoteAgentTargets?.length) void refreshLanAgentNodes();
     return;
   }
-  window.addEventListener(pageRefreshEvent, runAgentScan);
+  window.addEventListener(pageRefreshEvent, refreshConnectorPage);
   connectionEvents = managerEventSource("/api/events");
   connectionEvents.addEventListener("ready", refreshAfterConnectionSignal);
   connectionEvents.addEventListener("gateway_connection_changed", onGatewayConnectionChanged);
@@ -327,7 +321,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  window.removeEventListener(pageRefreshEvent, runAgentScan);
+  window.removeEventListener(pageRefreshEvent, refreshConnectorPage);
   document.removeEventListener("visibilitychange", syncConnectionView);
   window.removeEventListener("online", refreshAfterConnectionSignal);
   connectionEvents?.close();
@@ -970,6 +964,20 @@ function remoteAgentRow(target: RemoteAgentTarget) {
 
 const remoteAgentItems = computed(() => (gateway.value?.remoteAgentTargets || []).map(remoteAgentRow));
 
+const connectorPreviewKey = computed(() => ["connector-tile-status", gateway.value?.id ?? "", connectionsOnly.value ? "role" : "route"]);
+const connectorPreview = shallowRef<Record<string, ConnectorTileStatus>>({});
+const reusableConnectorStatuses = new Set<ConnectorTileStatus>(["switch", "setup", "login", "offline", "failed"]);
+
+function clearConnectorPreview(): void {
+  connectorPreview.value = {};
+  writePreview(connectorPreviewKey.value, undefined);
+}
+
+function connectorPreviewStatus(id: string): ConnectorTileStatus | undefined {
+  const cached = connectorPreview.value[id];
+  return reusableConnectorStatuses.has(cached) ? cached : undefined;
+}
+
 const agentDiscoveryDiagnostics = computed(() => unassignedAgentDirectoryDiagnostics(agentDirectoryDiagnostics.value, gateway.value?.remoteAgentTargets || []));
 
 const availableAgentsToAdd = computed(() => [
@@ -1542,6 +1550,40 @@ watch([() => route.params.id, () => route.query.qqLogin, gateway, endpointCards]
   void router.replace({ query });
 }, { immediate: true, flush: "post" });
 
+if (!primaryOnly.value) {
+  watch(connectorPreviewKey, key => {
+    connectorPreview.value = key[1] ? readPreview<Record<string, ConnectorTileStatus>>(key, 5 * 60_000) ?? {} : {};
+  }, { immediate: true, flush: "sync" });
+
+  watch(() => {
+    const statuses: Record<string, ConnectorTileStatus> = {};
+    const scan = messageAdapterScan.value;
+    for (const card of endpointCards.value) {
+      if (card.available && !scan.loading && scan.checkedAt && !scan.error && scan.adapters[card.type]?.scan?.state === "ok") {
+        statuses[`message:${card.type}`] = messageTileStatus(card.type);
+      }
+    }
+    for (const agent of visibleAgentItems.value) {
+      if (agent.enabled && agentScanFor(agent.type) && !agentScanLoading.value[agent.type] && !agentScanErrors.value[agent.type]) {
+        statuses[`local:${agent.type}`] = localAgentTileStatus(agent.type, agent.enabled);
+      }
+    }
+    for (const target of remoteAgentItems.value) {
+      if (target.enabled && agentDirectoryChecked.value && !lanAgentLoading.value && !target.diagnostics.length) {
+        statuses[`remote:${target.id}`] = remoteAgentTileStatus(target);
+      }
+    }
+    return statuses;
+  }, statuses => {
+    if (!gateway.value || !connectionViewActive.value || store.managerError) return;
+    const changed = Object.entries(statuses).filter(([id, status]) =>
+      reusableConnectorStatuses.has(status) && connectorPreview.value[id] !== status);
+    if (!changed.length) return;
+    connectorPreview.value = { ...connectorPreview.value, ...Object.fromEntries(changed) };
+    writePreview(connectorPreviewKey.value, connectorPreview.value);
+  });
+}
+
 </script>
 <template>
   <div v-if="primaryOnly && gateway" class="primary-agent-profile">
@@ -1640,7 +1682,7 @@ watch([() => route.params.id, () => route.query.qqLogin, gateway, endpointCards]
               :title="translateText('连接配置')" :aria-label="translateText('连接配置') + ' · ' + card.title"
               @click="openMessageEndpointDetails(card.type)" />
             <div class="connector-tile-controls">
-            <ConnectorTileStatusControl :status="messageTileStatus(card.type)" :name="card.title"
+            <ConnectorTileStatusControl :status="messageTileStatus(card.type)" :preview-status="connectorPreviewStatus(`message:${card.type}`)" :name="card.title"
               :disabled="store.saving || endpointPreparing" @reconnect="reconnectMessageEndpoint(card.type)">
               <v-switch :model-value="!isAdapterDisabled(gateway, card.type)" :disabled="store.saving || changingEndpoint !== undefined"
                 :loading="changingEndpoint === card.type" color="primary" density="compact" hide-details
@@ -1751,7 +1793,7 @@ watch([() => route.params.id, () => route.query.qqLogin, gateway, endpointCards]
                 :title="translateText('连接配置')" :aria-label="translateText('连接配置') + ' · ' + agent.title"
                 @click="openAgentSettings(agent.type)" />
               <div class="connector-tile-controls">
-              <ConnectorTileStatusControl :status="localAgentTileStatus(agent.type, agent.enabled)" :name="agent.title"
+              <ConnectorTileStatusControl :status="localAgentTileStatus(agent.type, agent.enabled)" :preview-status="connectorPreviewStatus(`local:${agent.type}`)" :name="agent.title"
                 :offline-label="agentScanFor(agent.type)?.hostReady === false && !agentScanErrors[agent.type] ? agentConnectionLabel(agent.type) : undefined"
                 :disabled="store.saving" @reconnect="reconnectLocalAgent(agent.type)">
                 <v-switch :model-value="agent.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
@@ -2063,7 +2105,7 @@ watch([() => route.params.id, () => route.query.qqLogin, gateway, endpointCards]
                 :title="translateText('连接配置')" :aria-label="translateText('连接配置') + ' · ' + target.title"
                 @click="openRemoteAgentSettings(target.id)" />
               <div class="connector-tile-controls">
-              <ConnectorTileStatusControl :status="remoteAgentTileStatus(target)" :name="target.title"
+              <ConnectorTileStatusControl :status="remoteAgentTileStatus(target)" :preview-status="connectorPreviewStatus(`remote:${target.id}`)" :name="target.title"
                 :disabled="store.saving || lanAgentLoading" @reconnect="reconnectRemoteAgent(target.id)">
                 <v-switch :model-value="target.enabled" :disabled="store.saving" color="primary" density="compact" hide-details
                   :aria-label="translateText('启用此 Agent') + ' · ' + target.title" @update:model-value="setAgentEnabled(target.id, $event)" />

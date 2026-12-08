@@ -1,9 +1,12 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { translateText } from "../../../../../ribiwebgui/src/i18n/index";
 import type { ConnectorTileStatus } from "../messageEndpointConnection";
 
-defineProps<{ status: ConnectorTileStatus; name: string; disabled?: boolean; offlineLabel?: string }>();
+const props = defineProps<{ status: ConnectorTileStatus; previewStatus?: ConnectorTileStatus; name: string; disabled?: boolean; offlineLabel?: string }>();
 defineEmits<{ reconnect: [] }>();
+const showingPreview = computed(() => props.status === "loading" && props.previewStatus !== undefined);
+const shown = computed(() => showingPreview.value ? props.previewStatus ?? props.status : props.status);
 
 const statusLabel = {
   loading: "正在读取状态",
@@ -20,18 +23,18 @@ const statusLabel = {
 </script>
 
 <template>
-  <span v-if="status === 'loading' || status === 'starting' || status === 'stopping' || status === 'connecting' || status === 'recovering'" class="d-inline-flex align-center ga-2 text-medium-emphasis text-caption" role="status">
+  <span v-if="shown === 'loading' || shown === 'starting' || shown === 'stopping' || shown === 'connecting' || shown === 'recovering'" class="d-inline-flex align-center ga-2 text-medium-emphasis text-caption" role="status">
     <v-progress-circular size="14" width="2" color="secondary" indeterminate aria-hidden="true" />
-    {{ translateText(statusLabel[status]) }}
+    {{ translateText(statusLabel[shown]) }}
   </span>
-  <span v-else-if="status === 'waiting'" class="text-medium-emphasis text-caption" role="status">{{ translateText(statusLabel[status]) }}</span>
-  <div v-else-if="status !== 'switch'" class="d-flex flex-column align-end">
-    <span class="text-caption" :class="status === 'failed' ? 'text-error' : 'text-medium-emphasis'" role="status">
-      {{ translateText(status === 'offline' && offlineLabel ? offlineLabel : statusLabel[status]) }}
+  <span v-else-if="shown === 'waiting'" class="text-medium-emphasis text-caption" role="status">{{ translateText(statusLabel[shown]) }}</span>
+  <div v-else-if="shown !== 'switch'" class="d-flex flex-column align-end">
+    <span class="text-caption" :class="shown === 'failed' ? 'text-error' : 'text-medium-emphasis'" role="status">
+      {{ translateText(shown === 'offline' && offlineLabel ? offlineLabel : statusLabel[shown]) }}
     </span>
-    <v-btn size="x-small" variant="tonal" color="secondary" :disabled="disabled"
-      :aria-label="translateText(status === 'setup' ? '连接' : '重新连接') + ' · ' + name" @click="$emit('reconnect')">
-      {{ translateText(status === "setup" ? "连接" : "重新连接") }}
+    <v-btn v-if="!showingPreview" size="x-small" variant="tonal" color="secondary" :disabled="disabled"
+      :aria-label="translateText(shown === 'setup' ? '连接' : '重新连接') + ' · ' + name" @click="$emit('reconnect')">
+      {{ translateText(shown === "setup" ? "连接" : "重新连接") }}
     </v-btn>
   </div>
   <slot v-else />
