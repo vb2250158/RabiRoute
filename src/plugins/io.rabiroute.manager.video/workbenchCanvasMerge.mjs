@@ -12,7 +12,7 @@ function equal(left, right) {
 
 const collections = new Map([
   ["graph.nodes", row => row.id], ["graph.edges", row => row.id], ["graph.groups", row => row.id],
-  ["variables", row => row.name], ["mediaLinks", row => JSON.stringify([row.from, row.to, row.parameter ?? ""])],
+  ["variables", row => row.name], ["outputs", row => row.key], ["mediaLinks", row => JSON.stringify([row.from, row.to, row.parameter ?? ""])],
 ]);
 
 class CanvasEditConflict extends Error {
@@ -50,11 +50,13 @@ function mergeRecord(base, edited, current, path = "") {
 
 /** Three-way merge of the editable canvas definition. Storage and run metadata belong to the current record. */
 export function mergeCanvasEdits(base, edited, current) {
-  const fields = ({ name, workspaceBindingKey, variables, graph, mediaLinks }) => ({
-    name, workspaceBindingKey, variables, graph, mediaLinks: mediaLinks ?? [],
+  const fields = ({ name, workspaceBindingKey, variables, graph, mediaLinks, outputs }) => ({
+    name, workspaceBindingKey, variables, graph, mediaLinks: mediaLinks ?? [], outputs: outputs ?? [],
   });
-  const merged = { ...current, ...mergeRecord(fields(base), fields(edited), fields(current)) };
+  const changes = Object.hasOwn(edited, "outputs") ? edited : { ...edited, outputs: base.outputs };
+  const merged = { ...current, ...mergeRecord(fields(base), fields(changes), fields(current)) };
   if (!Object.hasOwn(current, "mediaLinks") && !merged.mediaLinks.length) delete merged.mediaLinks;
+  if (!Object.hasOwn(current, "outputs") && !merged.outputs.length) delete merged.outputs;
   return merged;
 }
 

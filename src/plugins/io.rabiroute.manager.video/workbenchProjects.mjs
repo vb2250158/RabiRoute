@@ -3,7 +3,7 @@ import rawFs from "node:fs/promises";
 import { randomUUID, createHash } from "node:crypto";
 import { checkedFs } from "./requestAccess.mjs";
 import { VideoError } from "./service.mjs";
-import { validateCanvas, cloneGraph, relativeMaterialPath,externalDependencies } from "./workbenchGraph.mjs";
+import { validateCanvas, cloneGraph, remapCanvasOutputs, relativeMaterialPath,externalDependencies } from "./workbenchGraph.mjs";
 import { importWorkbench,exportLinear } from "./workbenchImport.mjs";
 import {projectRules} from "./contracts.mjs";
 import { WorkbenchCanvasIndex } from "./workbenchCanvasIndex.mjs";
@@ -331,6 +331,7 @@ export class WorkbenchProjects {
         throw new VideoError("此画布已更新，请保留编辑并重读。", 409);
       }
       const record = { ...body, id: canvasId, version: 2, revision: previous.revision + 1, updatedAt: now() };
+      if (!Object.hasOwn(body, "outputs") && Object.hasOwn(previous, "outputs")) record.outputs = previous.outputs;
       record.preview = previous.preview;
       delete record.externalDependencies;
       try { validateCanvas(record, this.definition); } catch (error) { throw new VideoError(error.message); }
@@ -468,6 +469,7 @@ export class WorkbenchProjects {
       const cloned = cloneGraph(original.graph, randomUUID);
       const record = { ...original, id: body.id, name: String(body.name || `${original.name} 副本`).slice(0, 200), graph: cloned.graph,
         revision: 0, updatedAt: now(), copyRequest: body.requestId };
+      if (original.outputs) record.outputs = remapCanvasOutputs(original.outputs, cloned.ids);
       if(record.importReport?.gaps)record.importReport={...record.importReport,gaps:record.importReport.gaps.map(gap=>({...gap,...(cloned.ids.has(gap.nodeId)?{nodeId:cloned.ids.get(gap.nodeId)}:{})}))};
       if (record.mediaLinks) {
         const cardIds = new Set(original.graph.nodes.map(node => node.config.legacyCardId).filter(Boolean));

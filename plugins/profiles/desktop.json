@@ -8,7 +8,7 @@
     {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
-      "version": "0.2.148",
+      "version": "0.2.149",
       "enabled": true,
       "config": {},
       "grants": [],

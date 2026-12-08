@@ -45,13 +45,23 @@ function workbenchTextAdapters() {
 }
 
 export type VideoModelSharing = (kind: "llm" | "image" | "video", id: string) => boolean;
-export type VideoRequestAccess = { assert(): void; beforeMutation(): void; readonly denied: boolean; readonly mutationStarted: boolean; readonly cliImageAllowed?: boolean; readonly modelServicesAllowed?: boolean; readonly modelSharing?: VideoModelSharing };
+export type VideoRequestAccess = { assert(): void; beforeMutation(): void; readonly denied: boolean; readonly mutationStarted: boolean; readonly cliImageAllowed?: boolean; readonly modelServicesAllowed?: boolean; readonly modelSharing?: VideoModelSharing; readonly localArtifactPathsAllowed?: boolean };
+function allowsLocalArtifactPaths(request: IncomingMessage): boolean {
+  if (assertTrustedLanAgentPrincipal(request)) return false;
+  // The ingress may reach Manager over loopback even for a remote proxy.
+  if (Object.keys(request.headers).some(name => name.startsWith("x-rabilink-") || name.startsWith("x-forwarded-")
+    || name === "forwarded" || name === "x-rabiroute-peer-proxy" || name === "x-rabiroute-relay-proxy")) return false;
+  // A new object selects the existing direct socket/Host/Origin check. This
+  // intentionally does not carry Manager's broader connection authority mark.
+  return localModelSettingsRequestAllowed({ headers: request.headers, socket: request.socket });
+}
 export function createVideoRequestAccess(request: IncomingMessage, modelSharing?: VideoModelSharing): VideoRequestAccess {
   let denied = false, mutationStarted = false;
   const access: VideoRequestAccess = {
     get denied() { return denied; }, get mutationStarted() { return mutationStarted; },
     get cliImageAllowed() { access.assert(); return localModelSettingsRequestAllowed(request); },
     get modelServicesAllowed() { return access.cliImageAllowed; },
+    get localArtifactPathsAllowed() { access.assert(); return allowsLocalArtifactPaths(request); },
     ...(modelSharing ? { modelSharing: (kind: "llm" | "image" | "video", id: string) => { access.assert(); return modelSharing(kind, id); } } : {}),
     assert() {
       if (!denied) { try { assertTrustedLanAgentPrincipal(request); hasAuthenticatedConnectionRequest(request); } catch { denied = true; } }

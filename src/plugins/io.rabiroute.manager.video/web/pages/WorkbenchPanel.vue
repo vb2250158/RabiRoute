@@ -103,7 +103,7 @@ function changeVariableValue(row: CanvasVariable, event: Event) {
   writeVariables(variableList.value.map(variable => variable === row ? { ...row, value } : variable));
 }
 const positions = ref<Record<string, Point>>({});
-const base=computed(()=>`/api/video/v2/projects/${encodeURIComponent(props.projectId)}`);
+const base=computed(()=>`/api/workbench/v2/projects/${encodeURIComponent(props.projectId)}`);
 const nodeIndex=computed(()=>new Map(value.value?.graph.nodes.map(node=>[node.id,node])||[]));
 const activeNode=computed(()=>nodeIndex.value.get(selected.value));
 const settingsExpanded = ref(false);
@@ -373,7 +373,26 @@ async function chooseCanvas(id: string, runId?: string) {
 async function create(){const root=base.value,record=await api<WorkbenchCanvas>("/canvases","POST",{id:browserUuid()},{root});if(root===base.value&&!disposed)await chooseCanvas(record.id);}
 async function importFile(event:Event){const input=event.target as HTMLInputElement,file=input.files?.[0];input.value="";if(!file)return;if(file.size>64*1024*1024-4096)throw new Error("导入定义或材料包最大 64 MB。");const root=base.value,parsed=JSON.parse(await file.text()),packet=parsed&&typeof parsed==="object"&&Object.hasOwn(parsed,"source")&&!parsed.graph&&!parsed.nodes,body={id:browserUuid(),source:packet?parsed.source:parsed,...(packet&&parsed.materials!==undefined?{materials:parsed.materials}:{})};if(root!==base.value)return;const record=await api<WorkbenchCanvas>("/canvases/import","POST",body,{root});if(root===base.value&&!disposed)await chooseCanvas(record.id);}
 function parseDraft(text:string,label:string){try{return JSON.parse(text);}catch{throw new Error(`${label} JSON 无效，请修正后重试。当前草稿已保留。`);}}
-function applyNode(){const node=activeNode.value;if(!node)return;const parsed=parseDraft(editor.value,"节点参数");if(!parsed||!parsed.config||typeof parsed.config!=="object"||Array.isArray(parsed.config))throw new Error("节点参数需要 config 对象。当前草稿已保留。");if(parsed.inputs!==undefined&&!Array.isArray(parsed.inputs)||parsed.requirements!==undefined&&!Array.isArray(parsed.requirements))throw new Error("输入与产物要求需要数组。当前草稿已保留。");if(JSON.stringify(parsed)===JSON.stringify({config:node.config,inputs:node.inputs||[],requirements:node.requirements||[]}))return;node.config=parsed.config;node.inputs=parsed.inputs;node.requirements=parsed.requirements;dirty.value=true;}
+function applyNode() {
+  const node = activeNode.value;
+  if (!node) return;
+  const parsed = parseDraft(editor.value, "节点参数");
+  if (!parsed?.config || typeof parsed.config !== "object" || Array.isArray(parsed.config)) throw new Error("节点参数需要 config 对象。当前草稿已保留。");
+  if ((parsed.inputs !== undefined && !Array.isArray(parsed.inputs)) || (parsed.requirements !== undefined && !Array.isArray(parsed.requirements))) {
+    throw new Error("输入与产物要求需要数组。当前草稿已保留。");
+  }
+  if (JSON.stringify(parsed) === JSON.stringify({ config: node.config, inputs: node.inputs || [], requirements: node.requirements || [] })) return;
+  const record = value.value;
+  if (record?.outputs?.length) {
+    const fileKeys = new Set((parsed.requirements ?? []).filter((item: { type?: string }) => item && (item.type === undefined || item.type === "file")).map((item: { key?: string }) => item.key));
+    const remaining = record.outputs.filter(output => output.nodeId !== node.id || fileKeys.has(output.artifactKey));
+    if (remaining.length !== record.outputs.length) record.outputs = remaining;
+  }
+  node.config = parsed.config;
+  node.inputs = parsed.inputs;
+  node.requirements = parsed.requirements;
+  dirty.value = true;
+}
 function select(node:FlowNode){if(selected.value===node.id)return;applyNode();selected.value=node.id;selectedEdge.value="";editor.value=JSON.stringify({config:node.config,inputs:node.inputs||[],requirements:node.requirements||[]},null,2);}
 function updateConfig(config:Record<string,unknown>){if(!parsedNode.value)return;editor.value=JSON.stringify({...parsedNode.value,config},null,2);dirty.value=true;}
 function updateRows(kind:"inputs"|"requirements",index:number,key:string,next:unknown){if(!parsedNode.value)return;const parsed=JSON.parse(editor.value),rows=parsed[kind]||[];rows[index]={...rows[index],[key]:next};editor.value=JSON.stringify({...parsed,[kind]:rows},null,2);dirty.value=true;}
@@ -382,7 +401,7 @@ function addRow(kind:"inputs"|"requirements"){if(!parsedNode.value)return;const 
 function removeRow(kind:"inputs"|"requirements",index:number){if(!parsedNode.value)return;const parsed=JSON.parse(editor.value);parsed[kind].splice(index,1);editor.value=JSON.stringify(parsed,null,2);dirty.value=true;}
 function add(kind:string){if(!value.value)return;applyNode();const id=browserUuid();positions.value[id] = { x: Math.max(-420, ...Object.values(positions.value).map(point => point.x)) + 420, y: 0 };const config=initialFlowNodeConfig(kind);const node={id,kind,title:definition.value?.capabilities[kind]?.label||kind,enabled:true,config,layout:positions.value[id]};value.value.graph.nodes.push(node);select(node);dirty.value=true;}
 function connect(from=edgeFrom.value,to=edgeTo.value,fromPort="control",toPort="control"){if(!value.value||!definition.value)return;applyNode();const edge=connectGraph(value.value.graph,definition.value,{id:browserUuid(),from,to,fromPort,toPort,condition:edgeCondition.value});value.value.graph.edges.push(edge);selectedEdge.value=edge.id;dirty.value=true;}
-function remove(){if(!value.value)return;const id=selected.value,graph=value.value.graph;graph.nodes=graph.nodes.filter(node=>node.id!==id);graph.edges=graph.edges.filter(edge=>edge.from!==id&&edge.to!==id);for(const group of graph.groups)group.nodeIds=group.nodeIds.filter(nodeId=>nodeId!==id);delete positions.value[id];selected.value="";editor.value="";dirty.value=true;}
+function remove(){if(!value.value)return;const id=selected.value,graph=value.value.graph;graph.nodes=graph.nodes.filter(node=>node.id!==id);graph.edges=graph.edges.filter(edge=>edge.from!==id&&edge.to!==id);for(const group of graph.groups)group.nodeIds=group.nodeIds.filter(nodeId=>nodeId!==id);if(value.value.outputs?.some(output=>output.nodeId===id))value.value.outputs=value.value.outputs.filter(output=>output.nodeId!==id);delete positions.value[id];selected.value="";editor.value="";dirty.value=true;}
 function removeEdge(id:string){if(!value.value)return;value.value.graph.edges=value.value.graph.edges.filter(edge=>edge.id!==id);selectedEdge.value="";dirty.value=true;}
 function autoLayout() {
   if (!value.value || !definition.value) return;

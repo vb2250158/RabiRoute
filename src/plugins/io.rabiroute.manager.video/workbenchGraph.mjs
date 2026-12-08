@@ -209,6 +209,21 @@ export function validateCanvas(value, definition) {
       : typeof row.value !== row.type || row.type === "number" && !Number.isFinite(row.value)) fail(`变量 ${row.name} 的值无效。`);
   }
   const validated = validateGraph(value.graph, definition);
+  if (value.outputs !== undefined) {
+    if (!Array.isArray(value.outputs)) fail("画布对外产物必须是数组。");
+    const keys = new Set();
+    for (const output of value.outputs) {
+      if (!object(output) || typeof output.key !== "string" || !output.key || output.key !== output.key.trim() || output.key.length > 100 || keys.has(output.key)) {
+        fail("画布对外产物的标识无效或重复。");
+      }
+      if (output.label !== undefined && (typeof output.label !== "string" || output.label.length > 200)) fail("画布对外产物的名称无效。");
+      const node = validated.nodes.get(output.nodeId);
+      if (typeof output.artifactKey !== "string" || !node?.requirements?.some(requirement => requirement.key === output.artifactKey && (requirement.type ?? "file") === "file")) {
+        fail(`画布对外产物 ${output.key} 必须引用节点已声明的文件产物。`);
+      }
+      keys.add(output.key);
+    }
+  }
   validateMediaLinks(value);
   return validated;
 }
@@ -246,6 +261,9 @@ export function cloneGraph(graph, allocate) {
     delete node.jobId; delete node.attemptId; delete node.runId;
   }
   return { graph: copy, ids };
+}
+export function remapCanvasOutputs(outputs, ids) {
+  return outputs.map(output => ({ ...output, nodeId: ids.get(output.nodeId) }));
 }
 export function externalDependencies(canvas) {
   const found=new Map(),add=value=>found.set(JSON.stringify(value),value);

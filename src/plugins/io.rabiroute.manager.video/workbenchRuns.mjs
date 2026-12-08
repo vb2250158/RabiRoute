@@ -11,7 +11,7 @@ const hostedRules = new Map(AUTODL_WORKFLOWS.map(row => [row.id,row.input_rules]
 import { isHostedVideo, hostedCommand } from "./hostedVideo.mjs";
 import { VideoError, isCliImageModel } from "./service.mjs";
 import { validateCanvas, validateHostedVideoNodes, expandVariables,resolveTemplates,resolveLinkedText, TEXT_LIMIT_CHARS, isCliNode } from "./workbenchGraph.mjs";
-import { fingerprint, inspectRequirements, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
+import { fingerprint, fingerprintHandle, inspectRequirements, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
 import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
 import {triggerWorkbench} from "./workbenchTriggers.mjs";
@@ -35,6 +35,10 @@ const cliResultTextChars = 6000;
 const hasCliResult = attempt => Boolean(attempt?.startedAt && definition.nodeStates[attempt.state]?.terminal);
 const hasGeneratedText = (node, attempt) => Boolean(node.kind === "agent" && node.config.textOutput === true &&
   !node.config.manualContent && attempt?.state === "succeeded" && typeof attempt.outputText === "string" && attempt.outputText.trim());
+function verifiedOutputArtifacts(attempt, artifactKey) {
+  if (attempt?.state !== "succeeded" || !attempt.validation?.some(row => row.key === artifactKey && row.passed)) return [];
+  return (attempt.artifacts ?? []).filter(artifact => artifact.key === artifactKey);
+}
 function runAttemptActivity(run) {
   const attempts = Object.entries(run.attempts);
   return {
@@ -601,7 +605,10 @@ export class WorkbenchRuns {
         literalContent.set(node.id, Object.fromEntries(Object.entries({ textPrompt, text, attachments }).filter(([, value]) => value !== undefined)));
         return { ...structure, config };
       });
-      const snapshot = expandVariables({ ...resolved, variables: runVariables }, runVariables);
+      const { outputs, ...runCanvas } = resolved;
+      const snapshot = expandVariables({ ...runCanvas, variables: runVariables }, runVariables);
+      if (outputs) snapshot.outputs = outputs.map(output => ({ ...output,
+        nodeId: expandVariables(output.nodeId, runVariables), artifactKey: expandVariables(output.artifactKey, runVariables) }));
       for (const node of snapshot.graph.nodes) if (literalContent.has(node.id)) Object.assign(node.config, literalContent.get(node.id));
       const selected = new Set(snapshot.graph.nodes.filter(node => !node.config.legacyCardId || node.kind === "generate").map(node => node.id));
       const previous = body.resumeRunId ? await this.read(body.resumeRunId) : undefined;
@@ -2029,11 +2036,57 @@ export class WorkbenchRuns {
     if(!artifact)throw new VideoError("产物不属于此运行。",404);
     return { run, attempt, artifact, root: run.binding.roots[artifact.root] };
   }
+  async listArtifacts(id, access, signal) {
+    access?.assert();
+    signal?.throwIfAborted();
+    const run = await this.readRecord(id);
+    access?.assert();
+    const withLocalPaths = access?.localArtifactPathsAllowed === true && run.machineId === this.runtime.machineId;
+    const verified = new Map();
+    const outputs = [];
+    for (const declaration of run.snapshot.outputs ?? []) {
+      const { key, label, nodeId, artifactKey } = declaration;
+      const attempt = run.attempts[nodeId];
+      const output = { key, ...(label !== undefined ? { label } : {}), nodeId, artifactKey,
+        status: attempt && !this.projects.definition.nodeStates[attempt.state]?.terminal ? "pending" : "not-produced", files: [] };
+      outputs.push(output);
+      for (const artifact of verifiedOutputArtifacts(attempt, artifactKey)) {
+        signal?.throwIfAborted();
+        access?.assert();
+        let file = verified.get(artifact.artifactId);
+        if (!file) {
+          const { artifactId, bytes, sha256 } = artifact;
+          file = { artifactId, fileName: path.basename(artifact.path), bytes, sha256, status: "available" };
+          const root = run.binding.roots[artifact.root];
+          try {
+            const evidence = await this.currentArtifactEvidence(root, artifact, signal);
+            const localPath = withLocalPaths ? await ownedFile(root, artifact.path) : undefined;
+            Object.assign(file, { bytes: evidence.bytes, sha256: evidence.sha256,
+              downloadPath: `/api/workbench/v2/runs/${encodeURIComponent(run.id)}/artifacts/${encodeURIComponent(artifactId)}`,
+              ...(localPath ? { localPath } : {}) });
+          } catch (error) {
+            signal?.throwIfAborted();
+            file.status = error.code === "ENOENT" ? "missing" : error.status === 409 ? "changed" : "unavailable";
+          }
+          access?.assert();
+          verified.set(artifact.artifactId, file);
+        }
+        output.files.push(file);
+      }
+      const statuses = new Set(output.files.map(file => file.status));
+      if (statuses.size) output.status = statuses.size === 1 ? statuses.values().next().value : "partial";
+    }
+    access?.assert();
+    signal?.throwIfAborted();
+    return { runId: run.id, outputs };
+  }
   artifactEditRecord(artifact, sha256) {
     return path.join(this.root, "artifact-edits", artifact.artifactId, sha256 + ".json");
   }
-  async currentArtifactEvidence(root, artifact) {
-    const current = await fingerprint(root, artifact.path);
+  async currentArtifactEvidence(root, artifact, signal) {
+    return this.#checkArtifactEvidence(artifact, await fingerprint(root, artifact.path, signal));
+  }
+  async #checkArtifactEvidence(artifact, current) {
     if (current.sha256 === artifact.sha256 && current.bytes === artifact.bytes) return artifact;
     const edit = await fs.readFile(this.artifactEditRecord(artifact, current.sha256), "utf8")
       .then(JSON.parse).catch(missing);
@@ -2160,12 +2213,39 @@ export class WorkbenchRuns {
     this.serial = next.catch(() => {});
     return next;
   }
-  async artifactContent(id,artifactId,request,access,signal) {
-    const { artifact, root } = await this.runArtifact(id, artifactId, access);
-    await this.currentArtifactEvidence(root, artifact);
-    const file = await ownedFile(root, artifact.path);
+  async artifactContent(id, artifactId, request, access, signal) {
+    const record = await this.runArtifact(id, artifactId, access);
+    return this.#openArtifact(record, request, access, signal);
+  }
+  async outputArtifactContent(id, artifactId, request, access, signal) {
+    const record = await this.runArtifact(id, artifactId, access);
+    const { run, attempt } = record;
+    const selected = (run.snapshot.outputs ?? []).some(({ nodeId, artifactKey }) =>
+      nodeId === attempt.nodeId && verifiedOutputArtifacts(attempt, artifactKey).some(item => item.artifactId === artifactId));
+    if (!selected) throw new VideoError("该文件不是本次执行的画布对外产物。", 404);
+    return this.#openArtifact(record, request, access, signal, true);
+  }
+  async #openArtifact({ artifact, root }, request, access, signal, attachment = false) {
     const extension=path.extname(artifact.path).toLowerCase(),mime=artifactAudioTypes.get(extension) || {".png":"image/png",".jpg":"image/jpeg",".jpeg":"image/jpeg",".webp":"image/webp",".mp4":"video/mp4",".txt":"text/plain; charset=utf-8",".json":"text/plain; charset=utf-8",".md":"text/plain; charset=utf-8"}[extension]||"application/octet-stream";
-    access?.assert();return openMedia(request,file,mime,path.basename(artifact.path),access,{signal});
+    const filename = path.basename(artifact.path);
+    if (!attachment) {
+      await this.currentArtifactEvidence(root, artifact, signal);
+      const file = await ownedFile(root, artifact.path);
+      access?.assert();
+      return openMedia(request, file, mime, filename, access, { signal });
+    }
+    signal?.throwIfAborted();
+    const file = await ownedFile(root, artifact.path);
+    access?.assert();
+    const fileHandle = await fs.open(file, "r");
+    try {
+      const { verifiedStat, ...current } = await fingerprintHandle(fileHandle, signal);
+      await this.#checkArtifactEvidence(artifact, current);
+      return await openMedia(request, file, mime, filename, access, { signal, attachment, fileHandle, verifiedStat });
+    } catch (error) {
+      await fileHandle.close().catch(() => {});
+      throw error;
+    }
   }
   /** What a confirmation relies on: frozen inputs, upstream products and the products it accounts for. */
   confirmationBasis(run, attempt, own = []) {

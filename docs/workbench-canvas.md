@@ -35,9 +35,9 @@ projects/<projectId>/
 
 你可以和 Agent 同时编辑同一张画布。通过同一个 Manager 执行的每条写入命令在提交画布后立即发出保存事件。即使你正在拖动节点，其他节点和连线也会继续更新。手上的拖动和未提交的输入保留在本页。独立的流程编辑可以合并，同一字段被改成不同的值时会提示冲突并保留当前草稿。媒体草稿仍按原保存规则处理。
 
-Agent 先用 `manager.video.workbench.canvas-read` 读取当前画布，再调用 `manager.video.workbench.canvas-edit`（`PATCH /api/video/v2/projects/{projectId}/canvases/{canvasId}`）。提交 `{ "base": 原始读取结果, "edited": 修改后的副本 }`，两份记录的 ID 和 revision 保持一致。接口返回已保存的画布，下一条命令以上一条的回执为基准。如果返回 `409`，先重读并核对重叠字段，再决定如何合并。普通 `PUT` 继续使用完整画布和 revision 校验。
+Agent 先用 `manager.workbench.canvas-read` 读取当前画布，再调用 `manager.workbench.canvas-edit`（`PATCH /api/workbench/v2/projects/{projectId}/canvases/{canvasId}`）。提交 `{ "base": 原始读取结果, "edited": 修改后的副本 }`，两份记录的 ID 和 revision 保持一致。接口返回已保存的画布，下一条命令以上一条的回执为基准。如果返回 `409`，先重读并核对重叠字段，再决定如何合并。普通 `PUT` 继续使用完整画布和 revision 校验。
 
-画布列表按可用宽度排成多列，默认最近更新优先，支持按名称搜索。优先显示媒体封面，其他可见卡片通过 `/api/video/v2/projects/{projectId}/canvases/{canvasId}/thumbnail?revision={revision}` 读取该版本的节点和连线几何。服务端首次打开旧项目时从摘要建立本机分页索引，之后按页查询。共享目录最多记录最近 64 次摘要更新，供其他电脑补齐本机索引。分页期间项目内容发生变化时，界面会保留当前卡片并提示重新载入。
+画布列表按可用宽度排成多列，默认最近更新优先，支持按名称搜索。优先显示媒体封面，其他可见卡片通过 `/api/workbench/v2/projects/{projectId}/canvases/{canvasId}/thumbnail?revision={revision}` 读取该版本的节点和连线几何。服务端首次打开旧项目时从摘要建立本机分页索引，之后按页查询。共享目录最多记录最近 64 次摘要更新，供其他电脑补齐本机索引。分页期间项目内容发生变化时，界面会保留当前卡片并提示重新载入。
 
 复制整张画布目录可携带定义与专属材料。页面「复制」或「登记副本」会分配新身份并重映射内部节点引用。目录联接、路径越界和坏引用拒绝导入；共享模型、外部资产、电脑绑定和模板仍需在目标环境提供。副本不会沿用原运行的进程或执行权。
 
@@ -160,7 +160,7 @@ requirements 声明 key、root、相对 path、type=file、required、minCount �
 
 运行冻结图、配置、变量、模板解析结果、绑定与输入摘要。续跑创建新 run，核对旧 attempt 和现有产物哈希；配置或输入改变会使受影响后继失效。停止先等待宿主进程退出；超过 3 秒未核实则保留待核实状态。重启后仅按原记录查询，存活不明时保留资源锁，不自动重跑。
 
-项目和画布 API 位于 `/api/video/v2/projects`；运行位于 `/api/video/v2/runs`，沿用原 Manager 鉴权并进入统一操作目录。日志以 sequence 游标增量读取。已核验产物用所属 run 和 opaque artifactId 读取，重新检查归属、根路径和哈希。音频声明设置 `previewExistingAudio` 后，旧运行没有该音频的核验记录时，卡片可以试听绑定目录中的现有文件。主动内容按下载处理。
+工作台通过 `/api/workbench/v2/projects` 管理项目和画布，通过 `/api/workbench/v2/runs` 查询执行。Agent 从统一目录发现 `manager.workbench.*` 操作，沿用 Manager 连接鉴权。旧 `/api/video/v2/...` 和 `manager.video.workbench.*` 调用继续访问同一套画布和运行记录。日志以 sequence 游标增量读取。音频声明设置 `previewExistingAudio` 后，旧运行没有该音频的核验记录时，卡片可以试听绑定目录中的现有文件。
 
 ## 完整材料导入与按期次运行
 
@@ -170,17 +170,27 @@ requirements 声明 key、root、相对 path、type=file、required、minCount �
 
 执行电脑绑定根可使用日期变量，例如 output 为本机期次根下的 `${date}`；仅 date 类型变量可展开路径。argv 和任务书用 `{root:name}` 引用已配置根。Agent 可用 agentBindingKey 引用本机 agents 里的精确 target/source，完整绑定随 run 冻结；不因目标缺失而换执行者。contextProjection 按声明的输入文件、列表与字段提供上游结构化结果。已接收 Agent 的原请求会自动观察，正式完成后继续图执行。
 
-定时与事件调用复用同一 `POST /api/video/v2/projects/:projectId/canvases/:canvasId/trigger`：正文为稳定 id、香港时区计算的 date 及可选 label。按模板和日期生成独立画布；同一触发请求重试返回原 run。结果未知时，先用 `GET .../canvases/:canvasId/triggers/:id` 查询原回执，不更换身份重发。自动化仍由现有定时系统持有，工作台不另开第二个调度器。
+定时与事件调用复用 `POST /api/workbench/v2/projects/{projectId}/canvases/{canvasId}/trigger`。正文传稳定 id、按香港时区计算的 date 和可选 label。按模板和日期生成独立画布，同一触发请求重试返回原 run。结果未知时，先用 `GET .../canvases/{canvasId}/triggers/{triggerId}` 查询原回执。定时由现有自动化负责。
 
 ### 通过 API 执行并查询进度
 
-1. 用 `GET /api/video/v2/projects/{projectId}/canvases/{canvasId}` 读取已保存画布的 `revision`。
-2. 用 `POST /api/video/v2/projects/{projectId}/canvases/{canvasId}/runs` 提交 `{"id":"<调用方生成的 UUID>","revision":12}`。HTTP `202` 返回的 `id` 是执行 ID。可传非空 `nodeIds` 选择节点。无依赖且资源不冲突的就绪节点自动并行。同一画布的另一条执行受原执行锁约束。
-3. 用 `GET /api/video/v2/runs/{runId}/progress` 查询。启动响应丢失时，先查原 UUID，再按原请求重试。自动化返回的 `workflowRunId` 同样可用。MCP 或 CLI 可发现 `manager.video.workbench.run-create` 和 `manager.video.workbench.run-progress`。进度操作的路径参数叫 `mediaId`，值填执行 ID。
+1. 用 `GET /api/workbench/v2/projects/{projectId}/canvases/{canvasId}` 读取已保存画布的 `revision`。
+2. 用 `POST /api/workbench/v2/projects/{projectId}/canvases/{canvasId}/runs` 提交 `{"id":"<调用方生成的 UUID>","revision":12}`。HTTP `202` 返回的 `id` 是执行 ID。可传非空 `nodeIds` 选择节点。无依赖且资源不冲突的就绪节点自动并行。同一画布的另一条执行受原执行锁约束。
+3. 用 `GET /api/workbench/v2/runs/{runId}/progress` 查询。启动响应丢失时，先查原 UUID，再按原请求重试。自动化返回的 `workflowRunId` 同样可用。MCP 或 CLI 可发现 `manager.workbench.run-create` 和 `manager.workbench.run-progress`。
 
 `totalNodes` 按本次执行包含的节点计数。`finishedNodes` 包含失败和跳过等已结束的节点。`remainingNodes` 包含仍在运行和等待的节点。`nodeStateCounts` 按实际状态计数，省略的状态计为零。
 
-`runningNodes` 列出正在运行的节点。`runningGroups` 列出本次画布快照中包含运行节点的分组，并给出组内的 `runningNodeIds`。人工、审批和 Agent 等待见 `waitingNodes`。轮询使用 `terminal` 判断是否结束，并用 `state` 区分成功、失败和需恢复的执行。完整记录可用 `GET /api/video/v2/runs/{runId}` 读取。
+`runningNodes` 列出正在运行的节点。`runningGroups` 列出本次画布快照中包含运行节点的分组，并给出组内的 `runningNodeIds`。人工、审批和 Agent 等待见 `waitingNodes`。轮询使用 `terminal` 判断是否结束，并用 `state` 区分成功、失败和需恢复的执行。完整记录可用 `GET /api/workbench/v2/runs/{runId}` 读取。
+
+### 对外产物
+
+在画布里选择节点已声明的文件产物，给它设置在同一画布内唯一的输出键。API 保存画布时可传 `outputs` 数组。每项的 `key` 是对外输出键，`nodeId`、`artifactKey` 指向生成文件的节点和产物声明，`label` 可选。一次执行使用开始时保存的输出配置。单项匹配多个文件时，查询返回每个文件。
+
+用 `GET /api/workbench/v2/runs/{runId}/artifacts`（`manager.workbench.artifacts-list`）查询这次执行的输出。每个文件包含文件名、大小、SHA-256、状态和可用的读取入口。
+
+- 同一执行电脑上的 Agent 可用响应中的绝对 `localPath` 直接读取。
+- 远端 Agent 用 `downloadPath` 下载，沿用查询时的 Manager 连接。下载操作 `manager.workbench.artifact-content` 也接受 `runId` 和 `artifactId`。
+- 文件支持任意扩展名。下载按原执行验证文件的归属与 SHA-256。产物尚未生成，或文件后来缺失、发生变化时，查询会返回对应状态。
 
 验收采集段可传 untilSourceNodeId，执行到该源节点及其完整前置闭包，不运行后续制作/发布。普通 run 创建可传 untilNodeId，含义相同。模板更新不会改写已生成的历史画布；旧早报自动化切换前需完成执行权移交。
 

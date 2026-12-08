@@ -71,6 +71,9 @@ export type VideoOperationsContext = {
   events: { compute(access: VideoRequestAccess): ApiOperationStream; job(service: VideoNativeService, job: VideoNativeJob, access: VideoRequestAccess): ApiOperationStream };
   runs: {readTextPreviews(project:string,canvas:string):{texts:Record<string,string>};listCli(refresh?:boolean, sharing?: VideoRequestAccess["modelSharing"], signal?: AbortSignal):Promise<unknown>;generateCliText(body: unknown, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>
     progress(id: string): Promise<unknown>;
+    listArtifacts(runId: string, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;
+    outputArtifactContent(runId: string, artifactId: string, request: IncomingMessage, access: VideoRequestAccess, signal?: AbortSignal): Promise<VideoMediaContent>;
+    listArtifacts(runId: string, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;
     canvasActivity(project:string,canvas:string,access:VideoRequestAccess):Promise<unknown>;
     readArtifactText(id:string,artifactId:string,access: VideoRequestAccess):Promise<unknown>;
     saveArtifactText(id:string,artifactId:string,body:unknown,access: VideoRequestAccess):Promise<unknown>;
@@ -82,11 +85,26 @@ export type VideoOperationsContext = {
   };
 };
 type ReadTiming = (stage: string, durationMs: number) => void;
-type Options = { body?: ApiOperationContract["request"]["body"]; query?: ApiSchema; status?: number; deadlineMs?: number; model?: boolean; compute?: boolean; noStore?: boolean; media?: boolean; assetMetadata?: boolean; rawRemainder?: string; listTiming?: boolean };
-const root = "/api/video", empty = { type: "object", additionalProperties: false }, ignored = { type: "object", additionalProperties: true };
+type Options = { body?: ApiOperationContract["request"]["body"]; query?: ApiSchema; status?: number; deadlineMs?: number; model?: boolean; compute?: boolean; noStore?: boolean; media?: boolean; assetMetadata?: boolean; rawRemainder?: string; listTiming?: boolean; workbenchPath?: string; workbenchOnly?: boolean };
+const root = "/api/video", workbenchRoot = "/api/workbench", empty = { type: "object", additionalProperties: false }, ignored = { type: "object", additionalProperties: true };
 const json = (maxBytes: number, schema: ApiSchema) => ({ kind: "json" as const, maxBytes, schema, emptyValue: {}, allowAnyContentType: true });
 const nativeResult = { description: "Original native VideoService/Models/Projects result; provider/model/job fields remain owned and validated by the native services." };
-const idSchema = (name: string, pattern = "^[a-f0-9-]{36}$") => ({ type: "object", required: [name], properties: { [name]: { type: "string", pattern } }, additionalProperties: false });
+const workbenchName = (name: string) => name === "projects.list" ? "workbench.projects-list" : name;
+const isWorkbench = (name: string) => name === "projects.list" || name.startsWith("workbench.");
+const runId = (input: Pick<ApiOperationInput, "path">) => input.path.runId ?? input.path.mediaId;
+const triggerId = (input: Pick<ApiOperationInput, "path">) => input.path.triggerId ?? input.path.mediaId;
+function workbenchRoutePath(name: string, suffix: string, options: Options): string {
+  if (options.workbenchPath) return options.workbenchPath;
+  if (name === "workbench.trigger-read") return suffix.replace(":mediaId", ":triggerId");
+  return suffix.replace(":mediaId", ":runId");
+}
+function pathSchema(suffix: string, rawRemainder?: string): ApiSchema {
+  if (rawRemainder) return { ...empty, required: [rawRemainder], properties: { [rawRemainder]: { type: "string" } } };
+  const names = [...suffix.matchAll(/:([A-Za-z]\w*)/g)].map(match => match[1]!);
+  if (!names.length) return empty;
+  return { ...empty, required: names, properties: Object.fromEntries(names.map(name =>
+    [name, { type: "string", pattern: name === "modelId" ? "^[a-z0-9-]+$" : "^[a-f0-9-]{36}$" }])) };
+}
 function isMediaContent(value: unknown): value is VideoMediaContent {
   if (!value || typeof value !== "object") return false;
   const source = value as Partial<VideoMediaContent>;
@@ -104,7 +122,7 @@ const videoPurposes: Record<string, string> = {
   "projects.create": "创建视频项目",
   "project.read": "读取视频项目",
   "project.save": "保存视频项目",
-  "workbench.definition": "查询视频工作台能力与画布格式",
+  "workbench.definition": "查询工作台能力与画布格式",
   "workbench.cli-list": "检查本机 CLI 安装及模型列表",
   "workbench.cli-text": "使用所选 CLI 模型生成文字",
   "workbench.projects-create": "创建工作台项目",
@@ -123,11 +141,11 @@ const videoPurposes: Record<string, string> = {
   "workbench.media-read": "读取画布媒体编辑信息",
   "workbench.media-save": "保存画布媒体编辑信息",
   "workbench.index-rebuild": "重建项目画布索引",
-  "workbench.run-create": "开始执行画布生成任务",
+  "workbench.run-create": "开始执行画布",
   "workbench.trigger": "按期次触发工作台模板",
   "workbench.trigger-read": "查询原工作台触发回执",
-  "workbench.runs-list": "查询画布生成任务",
-  "workbench.run-read": "读取画布任务状态",
+  "workbench.runs-list": "查询画布执行记录",
+  "workbench.run-read": "读取画布执行状态",
   "workbench.run-progress": "按执行 ID 查询画布进度、剩余节点和运行中分组",
   "workbench.canvas-activity": "读取画布节点状态与产物",
   "workbench.text-previews": "读取画布生成中的文字预览",
@@ -138,7 +156,8 @@ const videoPurposes: Record<string, string> = {
   "workbench.node-result-file": "读取运行归档的节点本地文本文件",
   "workbench.run-cancel": "取消画布任务",
   "workbench.run-human": "提交画布人工步骤结果",
-  "workbench.artifact-content": "读取画布任务产物",
+  "workbench.artifacts-list": "列出画布本次执行的对外产物",
+  "workbench.artifact-content": "下载画布本次执行的文件产物",
   "workbench.artifact-text-read": "读取画布产物正文和版本",
   "workbench.artifact-text-save": "保存画布产物正文",
   "workbench.text-versions": "读取节点正文历史版本",
@@ -175,26 +194,36 @@ const videoPurposes: Record<string, string> = {
   "assets.upload": "上传图片视频音频素材",
   "asset.content": "读取已上传媒体素材"
 };
-function videoDiscovery(name: string): ApiOperationDefinition["discovery"] {
+function videoDiscovery(name: string, canonical = false): ApiOperationDefinition["discovery"] {
+  if (canonical && name === "projects.list") return { title: "查询工作台项目列表", summary: "查询可以在工作台继续编辑和运行的项目。",
+    category: { id: "workbench", title: "工作台", parentId: "runtime" }, keywords: ["工作台", "项目", "画布", "workbench projects"],
+    relatedOperations: ["manager.workbench.canvases-list", "manager.workbench.projects-create"] };
+  if (isWorkbench(name)) {
+    if (!canonical) return { title: "旧版兼容 · " + (videoPurposes[name] ?? name), summary: "供已有调用迁移期间使用。",
+      category: { id: "workbench-compatibility", title: "旧版工作台接口", parentId: "runtime" }, keywords: ["旧版兼容"],
+      relatedOperations: ["manager." + workbenchName(name)] };
+    const fromRun = { field: "path.runId", operationId: "manager.workbench.run-create", resultPath: "/id" };
+    const fromProject = { field: "path.projectId", operationId: "manager.workbench.projects-list", resultPath: "/projects", valuePath: "/id" };
+    const inputs = name === "workbench.cli-text"
+      ? [{ field: "body.provider", operationId: "manager.workbench.cli-list", resultPath: "/providers", valuePath: "/id" }]
+      : name === "workbench.canvas-edit" ? [{ field: "body.base", operationId: "manager.workbench.canvas-read", resultPath: "" }]
+        : name === "workbench.run-create" ? [{ field: "body.revision", operationId: "manager.workbench.canvas-read", resultPath: "/revision" }]
+          : name === "workbench.run-progress" || name === "workbench.artifacts-list" ? [fromRun]
+            : name === "workbench.artifact-content" ? [fromRun]
+              : name === "workbench.canvases-list" ? [fromProject] : [];
+    const relatedOperations = name === "workbench.run-create" ? ["manager.workbench.run-progress", "manager.workbench.artifacts-list"]
+      : name === "workbench.artifacts-list" ? ["manager.workbench.artifact-content", "manager.workbench.run-progress"]
+        : name === "workbench.artifact-content" ? ["manager.workbench.artifacts-list"]
+          : ["manager.workbench.definition", "manager.workbench.projects-list"].filter(operationId => operationId !== "manager." + name);
+    return { title: videoPurposes[name], summary: videoPurposes[name] + "。", category: { id: "workbench", title: "工作台", parentId: "runtime" },
+      keywords: ["工作台", name.replace(/[.-]/g, " "), videoPurposes[name]], relatedOperations, ...(inputs.length ? { inputSources: inputs } : {}) };
+  }
   const title = videoPurposes[name];
   if (!title) return undefined;
   return { title, summary: title + (name === "jobs.submit" || name === "compute.job-submit" ? "。先读取模型与素材目录，提交后保留任务 ID 和原 Idempotency-Key，通过任务状态确认结果。" : "。"),
-    category: { id: "video", title: "视频生成与媒体工作台", parentId: "runtime" }, keywords: [title, name.replace(/[.-]/g, " "), "video"],
-    ...(name === "workbench.cli-text" ? { inputSources: [
-      { field: "body.provider", operationId: "manager.video.workbench.cli-list", resultPath: "/providers", valuePath: "/id" },
-    ], relatedOperations: ["manager.video.workbench.cli-list"] }
-      : name === "workbench.canvas-edit" ? { inputSources: [
-        { field: "body.base", operationId: "manager.video.workbench.canvas-read", resultPath: "" },
-      ], relatedOperations: ["manager.video.workbench.canvas-read", "manager.video.workbench.canvases-list"] }
-      : name === "workbench.run-create" ? { inputSources: [
-        { field: "body.revision", operationId: "manager.video.workbench.canvas-read", resultPath: "/revision" },
-      ], relatedOperations: ["manager.video.workbench.canvas-read", "manager.video.workbench.run-progress"] }
-      : name === "workbench.run-progress" ? { inputSources: [
-        { field: "path.mediaId", operationId: "manager.video.workbench.run-create", resultPath: "/id" },
-      ], relatedOperations: ["manager.video.workbench.run-create", "manager.video.workbench.run-read"] }
-      : name === "jobs.submit" || name === "compute.job-submit" ? { inputSources: [{ field: "body.model", operationId: "manager.video.models.read", resultPath: "/models", valuePath: "/id" }], relatedOperations: ["manager.video.models.read", "manager.video.assets.upload", "manager.video.jobs.list"] }
+    category: { id: "video", title: "视频生成", parentId: "runtime" }, keywords: [title, name.replace(/[.-]/g, " "), "video"],
+    ...(name === "jobs.submit" || name === "compute.job-submit" ? { inputSources: [{ field: "body.model", operationId: "manager.video.models.read", resultPath: "/models", valuePath: "/id" }], relatedOperations: ["manager.video.models.read", "manager.video.assets.upload", "manager.video.jobs.list"] }
       : name === "job.read" || name === "job.cancel" || name === "job-image" || name === "job-video" ? { inputSources: [{ field: "path.mediaId", operationId: "manager.video.jobs.list", resultPath: "/jobs", valuePath: "/id" }] }
-      : name.startsWith("workbench.") && name !== "workbench.definition" ? { relatedOperations: ["manager.video.workbench.definition", "manager.video.projects.list"] }
       : name.startsWith("models.") && name !== "models.read" ? { relatedOperations: ["manager.video.models.read", "manager.video.models.initialization"] } : {}) };
 }
 
@@ -202,8 +231,10 @@ function videoDiscovery(name: string): ApiOperationDefinition["discovery"] {
 export function createVideoOperations(context: VideoOperationsContext) {
   const { owner, service, models, assets, computeAssets, projects, runs, events, contracts } = context, presentVideoError = owner.error;
   const operations: ApiOperationDefinition[] = [], proxies: ApiHttpProxyDefinition[] = [];
-  const contract = (name: string, method: ApiMethod, suffix: string, options: Options = {}): ApiOperationContract => ({
-    operationId: "manager.video." + name, ...(method === "*" ? {} : { aliases: [`video:${method}:${root}${suffix}`] }), contractVersion: "1.0.0", method, pathTemplate: root + suffix,
+  const contract = (name: string, method: ApiMethod, suffix: string, options: Options = {}, canonical = false): ApiOperationContract => ({
+    operationId: canonical ? "manager." + workbenchName(name) : "manager.video." + name,
+    ...(!canonical && method !== "*" ? { aliases: [`video:${method}:${root}${suffix}`] } : {}),
+    contractVersion: "1.0.0", method, pathTemplate: (canonical ? workbenchRoot : root) + suffix,
     exposure: "public", transport: "http", description: name === "workbench.cli-text"
       ? "Generate text using the selected installed CLI model in an isolated directory."
       : name === "workbench.canvas-edit"
@@ -212,8 +243,12 @@ export function createVideoOperations(context: VideoOperationsContext) {
           ? "Start a saved canvas revision. Supply a caller-generated UUID as body.id. Ready independent nodes execute in parallel. Keep the same ID for readback and retry."
           : name === "workbench.run-progress"
             ? "Read a compact snapshot for one run ID, including unfinished node counts and the canvas groups containing running nodes."
-            : "Use the original video " + name + " owner.",
-    request: { path: options.rawRemainder ? { type: "object", required: [options.rawRemainder], properties: { [options.rawRemainder]: { type: "string" } }, additionalProperties: false } : suffix.includes(":projectId") ? { type:"object", required: ["projectId", ...(suffix.includes(":canvasId") ? ["canvasId"] : []), ...(suffix.includes(":mediaId") ? ["mediaId"] : [])], properties: {projectId:{type:"string",pattern:"^[a-f0-9-]{36}$"}, ...(suffix.includes(":canvasId") ? {canvasId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {}), ...(suffix.includes(":mediaId") ? {mediaId:{type:"string",pattern:"^[a-f0-9-]{36}$"}} : {})}, additionalProperties:false } : suffix.includes(":modelId") ? idSchema("modelId", "^[a-z0-9-]+$") : suffix.includes(":mediaId") ? idSchema("mediaId") : empty,
+            : name === "workbench.artifacts-list"
+              ? "List the files published by the saved run snapshot. Local execution paths are only returned to verified same-machine callers."
+              : canonical && name === "workbench.artifact-content"
+                ? "Download the verified file identified by an artifactId returned from manager.workbench.artifacts-list."
+                : canonical ? "Use the Workbench " + workbenchName(name) + " owner." : "Use the original video " + name + " owner.",
+    request: { path: pathSchema(suffix, options.rawRemainder),
       ...(options.rawRemainder ? { pathRemainder: options.rawRemainder } : {}),
       query: options.query ?? { ...ignored, properties: { computeDeviceId: { type: "string", description: "Original selected peer; first query value is used, maximum 200 characters. Projects and saved outputs remain local." }, ...(name.endsWith("upload") ? { kind: { description: "Native image/video/audio selection; omitted value defaults to image. Original MIME, limits and inspection remain native." } } : {}), ...(options.assetMetadata ? { metadata: { description: "Only the first query value exactly equal to 1 selects JSON metadata; every other value keeps original media." } } : {}) } }, headers: { ...ignored, ...(name === "jobs.submit" || name === "compute.job-submit" ? { properties: { "idempotency-key": { description: "Required original 8–128 ASCII [A-Za-z0-9._:-] key. Native 400 for invalid key, 409 for same key with different normalized intent; workspace and compute scopes stay separate." } } } : {}) },
       body: options.body ?? { kind: "none", allowIgnoredBody: true }, ...(options.deadlineMs ? { deadlineMs: options.deadlineMs } : {}) },
@@ -243,12 +278,16 @@ export function createVideoOperations(context: VideoOperationsContext) {
         }
       }, options.status ?? 200, headers);
     };
-    const definition: ApiOperationDefinition = { contract: contract(name, method, suffix, options), discovery: videoDiscovery(name),
-      prepare(input) { try { const saved = owner.prepare(input.request, input.url, options.model); return full => run(full, saved); } catch (cause) { return presentVideoError(cause, undefined, method); } },
-      handler(input) { try { return run(input, owner.prepare(input.request, input.url, options.model)); } catch (cause) { return presentVideoError(cause, undefined, method); } }
-    }; operations.push(definition); return definition;
+    const register = (path: string, canonical: boolean): void => {
+      operations.push({ contract: contract(name, method, path, options, canonical), discovery: videoDiscovery(name, canonical),
+        prepare(input) { try { const saved = owner.prepare(input.request, input.url, options.model); return full => run(full, saved); } catch (cause) { return presentVideoError(cause, undefined, method); } },
+        handler(input) { try { return run(input, owner.prepare(input.request, input.url, options.model)); } catch (cause) { return presentVideoError(cause, undefined, method); } }
+      });
+    };
+    if (isWorkbench(name)) register(workbenchRoutePath(name, suffix, options), true);
+    if (!options.workbenchOnly) register(suffix, false);
   };
-  add("projects.list", "GET", "/projects", (_, saved, timing) => projects.list(saved.access, timing).then((value: unknown) => ({ projects: value, recordIssues: projects.recordIssues ?? [] })), { noStore: true, listTiming: true });
+  add("projects.list", "GET", "/projects", (_, saved, timing) => projects.list(saved.access, timing).then((value: unknown) => ({ projects: value, recordIssues: projects.recordIssues ?? [] })), { noStore: true, listTiming: true, workbenchPath: "/v2/projects" });
   add("projects.create", "POST", "/projects", (input, saved) => projects.create(input.body, saved.access), { body: json(4096, contracts.requests.projectCreate), noStore: true });
   add("project.read", "GET", "/projects/:mediaId", (input, saved) => projects.read(input.path.mediaId, saved.access), { noStore: true });
   add("project.save", "PUT", "/projects/:mediaId", async (input, saved) => ({ revision: (await projects.save(input.path.mediaId, input.body, saved.access)).revision }), { body: json(64 * 1024 ** 2, contracts.requests.projectSave), noStore: true });
@@ -289,7 +328,7 @@ export function createVideoOperations(context: VideoOperationsContext) {
   add("workbench.media-read", "GET", "/v2/projects/:projectId/canvases/:canvasId/editor", (input,saved) => projects.readMediaEditor(input.path.projectId,input.path.canvasId,saved.access), {noStore:true});
   add("workbench.media-save", "PUT", "/v2/projects/:projectId/canvases/:canvasId/editor", (input,saved) => projects.saveMediaEditor(input.path.projectId,input.path.canvasId,input.body,saved.access), workbenchBody);
   add("workbench.index-rebuild", "POST", "/v2/projects/:projectId/index/rebuild", (input,saved) => projects.rebuildCanvasIndex(input.path.projectId,saved.access), {noStore:true});
-  add("workbench.trigger-read", "GET", "/v2/projects/:projectId/canvases/:canvasId/triggers/:mediaId", input => runs.readTrigger(input.path.projectId,input.path.canvasId,input.path.mediaId), {noStore:true});
+  add("workbench.trigger-read", "GET", "/v2/projects/:projectId/canvases/:canvasId/triggers/:mediaId", input => runs.readTrigger(input.path.projectId,input.path.canvasId,triggerId(input)), {noStore:true});
   add("workbench.trigger", "POST", "/v2/projects/:projectId/canvases/:canvasId/trigger", (input,saved) => runs.trigger(input.path.projectId,input.path.canvasId,input.body,saved.access), {...workbenchBody,status:202});
   add("workbench.run-create", "POST", "/v2/projects/:projectId/canvases/:canvasId/runs", (input,saved) => runs.start(input.path.projectId,input.path.canvasId,input.body,saved.access), {
     ...workbenchBody, status: 202, body: json(64 * 1024 ** 2, { ...ignored, properties: {
@@ -301,8 +340,10 @@ export function createVideoOperations(context: VideoOperationsContext) {
     } }),
   });
   add("workbench.runs-list", "GET", "/v2/projects/:projectId/canvases/:canvasId/runs", input => runs.list(input.path.projectId,input.path.canvasId,Object.fromEntries(input.url.searchParams)), {noStore:true});
-  add("workbench.run-read", "GET", "/v2/runs/:mediaId", input => runs.read(input.path.mediaId), {noStore:true});
-  add("workbench.run-progress", "GET", "/v2/runs/:mediaId/progress", input => runs.progress(input.path.mediaId), {noStore:true});
+  add("workbench.run-read", "GET", "/v2/runs/:mediaId", input => runs.read(runId(input)), {noStore:true});
+  add("workbench.run-progress", "GET", "/v2/runs/:mediaId/progress", input => runs.progress(runId(input)), {noStore:true});
+  add("workbench.artifacts-list", "GET", "/v2/runs/:runId/artifacts", (input, saved) =>
+    runs.listArtifacts(runId(input), saved.access, input.signal), { noStore: true, workbenchOnly: true });
   add("workbench.canvas-activity", "GET", "/v2/projects/:projectId/canvases/:canvasId/activity", (input, saved) =>
     runs.canvasActivity(input.path.projectId, input.path.canvasId, saved.access), {noStore:true});
   add("workbench.text-previews", "GET", "/v2/projects/:projectId/canvases/:canvasId/text-previews", input => runs.readTextPreviews(input.path.projectId,input.path.canvasId), {noStore:true});
@@ -314,18 +355,18 @@ export function createVideoOperations(context: VideoOperationsContext) {
         cursor: { type: "string", maxLength: 90, pattern: "^(?:\\d{17}-[a-f0-9]{64}\\.json|legacy-(?:start|[a-f0-9-]{36})(?:\\.\\d+)?)$" },
       } },
     });
-  add("workbench.run-refresh", "POST", "/v2/runs/:mediaId/refresh", (input,saved) => runs.refresh(input.path.mediaId,saved.access), {noStore:true});
-  add("workbench.run-logs", "GET", "/v2/runs/:mediaId/logs", input => runs.logs(input.path.mediaId,Number(input.url.searchParams.get("after")||0),Number(input.url.searchParams.get("limit")||100)), {noStore:true});
+  add("workbench.run-refresh", "POST", "/v2/runs/:mediaId/refresh", (input,saved) => runs.refresh(runId(input),saved.access), {noStore:true});
+  add("workbench.run-logs", "GET", "/v2/runs/:mediaId/logs", input => runs.logs(runId(input),Number(input.url.searchParams.get("after")||0),Number(input.url.searchParams.get("limit")||100)), {noStore:true});
   add("workbench.cli-results", "GET", "/v2/runs/:mediaId/cli-results", (input, saved) =>
-    runs.cliRunResults(input.path.mediaId, saved.access, input.signal), { noStore: true });
-  add("workbench.run-cancel", "POST", "/v2/runs/:mediaId/cancel", (input,saved) => runs.cancel(input.path.mediaId,saved.access), {noStore:true});
-  add("workbench.run-human", "POST", "/v2/runs/:mediaId/complete", (input,saved) => runs.completeHuman(input.path.mediaId,input.body,saved.access), workbenchBody);
+    runs.cliRunResults(runId(input), saved.access, input.signal), { noStore: true });
+  add("workbench.run-cancel", "POST", "/v2/runs/:mediaId/cancel", (input,saved) => runs.cancel(runId(input),saved.access), {noStore:true});
+  add("workbench.run-human", "POST", "/v2/runs/:mediaId/complete", (input,saved) => runs.completeHuman(runId(input),input.body,saved.access), workbenchBody);
   const artifactTextRoute = "/v2/runs/:mediaId/artifact-text";
-  const artifactTextOptions = { noStore: true, query: idSchema("artifact") };
+  const artifactTextOptions = { noStore: true, query: pathSchema(":artifact") };
   add("workbench.artifact-text-read", "GET", artifactTextRoute, (input,saved) =>
-    runs.readArtifactText(input.path.mediaId, input.url.searchParams.get("artifact") || "", saved.access), artifactTextOptions);
+    runs.readArtifactText(runId(input), input.url.searchParams.get("artifact") || "", saved.access), artifactTextOptions);
   add("workbench.artifact-text-save", "PUT", artifactTextRoute, (input,saved) =>
-    runs.saveArtifactText(input.path.mediaId, input.url.searchParams.get("artifact") || "", input.body, saved.access), {
+    runs.saveArtifactText(runId(input), input.url.searchParams.get("artifact") || "", input.body, saved.access), {
       ...artifactTextOptions,
       body: { kind: "json", maxBytes: 4 * 1024 ** 2, schema: {
         type: "object", required: ["text", "revision"], additionalProperties: false,
@@ -372,9 +413,9 @@ export function createVideoOperations(context: VideoOperationsContext) {
     });
   };
   sse("compute.events", "/compute/events", false); sse("compute.job-events", "/compute/jobs/:mediaId/events", true);
-  const proxy = (name: string, method: ApiMethod, suffix: string, action: (input: Parameters<ApiHttpProxyDefinition["handler"]>[0], saved: Admission) => Promise<unknown>, options: Options = {}) => {
-    const base = contract(name, method, suffix, options);
-    proxies.push({ discovery: videoDiscovery(name), contract: { ...base, request: { ...base.request, body: { kind: "passthrough" } }, responses: { default: { mediaType: "*/*", passthrough: true } }, httpProxy: { wire: { dataFrameBytes: 65536, streamWindowBytes: 1048576, maxConcurrentStreams: 8 }, completion: "Native binary upload publication, file EOF or original selected-peer JSON result.", cancellation: "Abort the original request reader/native file and join service cleanup; no replay or alternate compute target." } }, async handler(input) {
+  const registerProxy = (name: string, method: ApiMethod, suffix: string, action: (input: Parameters<ApiHttpProxyDefinition["handler"]>[0], saved: Admission) => Promise<unknown>, options: Options, canonical: boolean) => {
+    const base = contract(name, method, suffix, options, canonical);
+    proxies.push({ discovery: videoDiscovery(name, canonical), contract: { ...base, request: { ...base.request, body: { kind: "passthrough" } }, responses: { default: { mediaType: "*/*", passthrough: true } }, httpProxy: { wire: { dataFrameBytes: 65536, streamWindowBytes: 1048576, maxConcurrentStreams: 8 }, completion: "Native binary upload publication, file EOF or original selected-peer JSON result.", cancellation: "Abort the original request reader/native file and join service cleanup; no replay or alternate compute target." } }, async handler(input) {
       let saved: Admission | undefined, content: VideoMediaContent | undefined;
       const aborted = () => { if (content) void content.cancel().catch(() => undefined); if (!input.request.complete) input.request.destroy(); };
       input.signal.addEventListener("abort", aborted, { once: true });
@@ -403,6 +444,10 @@ export function createVideoOperations(context: VideoOperationsContext) {
       finally { input.signal.removeEventListener("abort", aborted); await content?.cancel?.(); }
     } });
   };
+  const proxy = (name: string, method: ApiMethod, suffix: string, action: Parameters<typeof registerProxy>[3], options: Options = {}) => {
+    if (isWorkbench(name)) registerProxy(name, method, workbenchRoutePath(name, suffix, options), action, options, true);
+    if (!options.workbenchOnly) registerProxy(name, method, suffix, action, options, false);
+  };
   proxy("assets.upload", "POST", "/assets", (input, saved) => assets.upload(input.request, input.url.searchParams.get("kind"), saved.access, saved.deviceId ? (kind: string, file: string, access: VideoRequestAccess) => service.remote.inspect(saved.deviceId, kind, file, access) : undefined), { status: 201 });
   proxy("asset.content", "GET", "/assets/:mediaId", (input, saved) => owner.assetContent(input.path.mediaId, input.request, saved.access, input.signal, input.url.searchParams.get("metadata") === "1"), { media: true, assetMetadata: true });
   proxy("compute.assets-upload", "POST", "/compute/assets", (input, saved) => computeAssets.upload(input.request, input.url.searchParams.get("kind"), saved.access), { compute: true, status: 201 });
@@ -412,13 +457,19 @@ export function createVideoOperations(context: VideoOperationsContext) {
     return owner.remoteModel(saved, input.url.pathname.slice(root.length), "POST", await owner.readModelBody(input.request, saved.access), input.signal);
   }, { model: true });
   modelProxy("models.runtime-install", "/models/runtime", saved => owner.installRuntime(saved.access));
-  proxy("workbench.artifact-content","GET","/v2/runs/:mediaId/artifacts",(input,saved)=>runs.artifactContent(input.path.mediaId,input.url.searchParams.get("artifact")||"",input.request,saved.access,input.signal),{media:true});
+  proxy("workbench.artifact-content", "GET", "/v2/runs/:mediaId/artifacts", async (input, saved) => {
+    const artifactId = input.path.artifactId;
+    if (!artifactId) return runs.artifactContent(runId(input), input.url.searchParams.get("artifact") || "", input.request, saved.access, input.signal);
+    const content = await runs.outputArtifactContent(runId(input), artifactId, input.request, saved.access, input.signal);
+    const disposition = content.headers["content-disposition"];
+    return { ...content, headers: { ...content.headers, "content-disposition": disposition?.replace(/^inline\b/i, "attachment") ?? "attachment" } };
+  }, { media: true, workbenchPath: "/v2/runs/:runId/artifacts/:artifactId" });
   proxy("workbench.cli-result-file","GET","/v2/runs/:mediaId/cli-result-file",(input,saved)=>
-    runs.cliResultContent(input.path.mediaId,input.url.searchParams.get("node")||"",input.request,saved.access,input.signal),{media:true});
+    runs.cliResultContent(runId(input),input.url.searchParams.get("node")||"",input.request,saved.access,input.signal),{media:true});
   proxy("workbench.node-result-file","GET","/v2/runs/:mediaId/node-result-file",(input,saved)=>
-    runs.nodeResultContent(input.path.mediaId,input.url.searchParams.get("node")||"",input.request,saved.access,input.signal),{media:true});
+    runs.nodeResultContent(runId(input),input.url.searchParams.get("node")||"",input.request,saved.access,input.signal),{media:true});
   proxy("workbench.existing-audio", "GET", "/v2/runs/:mediaId/existing-audio", (input, saved) =>
-    runs.existingAudioContent(input.path.mediaId, input.url.searchParams.get("node") || "",
+    runs.existingAudioContent(runId(input), input.url.searchParams.get("node") || "",
       input.url.searchParams.get("output") || "", input.request, saved.access, input.signal), { media: true });
   modelProxy("model.download", "/models/:modelId/download", (saved, input) => service.exclusive(() => models.download(input.path.modelId, saved.access), saved.access));
   proxy("models.remote-exchange", "*", "/models:suffix", async (input, saved) => {

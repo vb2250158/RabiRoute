@@ -2,6 +2,7 @@
 // @ts-ignore Shared pure graph contract, also used by the storage/run owners.
 import { validateGraph, resolveLinkedText, isCliNode } from "../../workbenchGraph.mjs";
 import type { NodeLayout } from "./useVideoCanvas";
+import type { CanvasOutput } from "./workbenchCanvasOutputs";
 export { canvasGraphThumbnail, wirePath } from "../../workbenchThumbnail.mjs";
 export { isCliNode };
 export type Point = { x:number; y:number };
@@ -18,7 +19,7 @@ export type FlowGroup = { id:string; name?:string; nodeIds:string[]; kind?:strin
 export type FlowGraph = { nodes:FlowNode[]; edges:FlowEdge[]; groups:FlowGroup[] };
 export type MediaLink = { from: string; to: string; parameter?: string };
 export type WorkflowInputLink = MediaLink & { sourceTitle: string; artifactKeys: string[] };
-export type WorkbenchCanvas = { mediaLinks?: MediaLink[]; version:number; id:string; name:string; revision:number; workspaceBindingKey:string; variables:unknown[]; graph:FlowGraph; [key:string]:unknown };
+export type WorkbenchCanvas = { mediaLinks?: MediaLink[]; outputs?: CanvasOutput[]; version:number; id:string; name:string; revision:number; workspaceBindingKey:string; variables:unknown[]; graph:FlowGraph; [key:string]:unknown };
 export type WorkbenchDefinition = { capabilities:Record<string,WorkbenchCapability>; edgeConditions:string[]; nodeStates:Record<string,{label:string; terminal?:boolean}>; runStates?:Record<string,{label:string}>; [key:string]:unknown };
 export function nodeConfigFields(definition: WorkbenchDefinition | undefined, kind: string): ConfigField[] {
   const defined = definition?.capabilities?.[kind]?.fields;
@@ -67,7 +68,7 @@ export function workflowArtifactLink(runId: string, artifact: WorkbenchArtifactR
     path: artifact.path,
     key: artifact.key,
     sourceRunId: runId,
-    href: `/api/video${runRoute}/existing-audio?${new URLSearchParams({ node: artifact.existingNodeId, output: artifact.key })}`,
+    href: `/api/workbench${runRoute}/existing-audio?${new URLSearchParams({ node: artifact.existingNodeId, output: artifact.key })}`,
     existing: true,
   };
   const query = `?artifact=${encodeURIComponent(artifact.artifactId)}`;

@@ -52,7 +52,7 @@ function decode(value: unknown): unknown {
   }
   return value;
 }
-function draftPath(key:string,canvasId?:string) { return canvasId ? `/api/video/v2/projects/${encodeURIComponent(key)}/canvases/${encodeURIComponent(canvasId)}/editor` : `/api/video/projects/${encodeURIComponent(key)}`; }
+function draftPath(key:string,canvasId?:string) { return canvasId ? `/api/workbench/v2/projects/${encodeURIComponent(key)}/canvases/${encodeURIComponent(canvasId)}/editor` : `/api/video/projects/${encodeURIComponent(key)}`; }
 export async function readDraft<T>(key: string,canvasId?:string, signal = AbortSignal.timeout(15000)): Promise<DraftRecord<T>> {
   const record=await api(draftPath(key,canvasId), { signal });
   return {...record,value:decode(record.value)};

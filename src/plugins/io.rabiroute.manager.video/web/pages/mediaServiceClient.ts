@@ -33,7 +33,8 @@ export function createMediaServiceClient(target: () => string, fetchImpl: typeof
       const deviceId = target(), expectedRevision = revision;
       const suffix = compute && deviceId ? `${route.includes("?") ? "&" : "?"}computeDeviceId=${encodeURIComponent(deviceId)}` : "";
       // Workspace requests stay local; the backend invokes peer compute.
-      const response = await fetchImpl(`/api/video${route}${suffix}`, init);
+      const base = pathname.startsWith("/v2/") ? "/api/workbench" : "/api/video";
+      const response = await fetchImpl(`${base}${route}${suffix}`, init);
       let body: T & { message?: string; error?: string };
       try { body = await response.json(); }
       catch { throw Object.assign(new Error(`服务电脑未提供此媒体接口（HTTP ${response.status}）。`), { status: response.status }); }

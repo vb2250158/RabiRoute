@@ -69,7 +69,7 @@ watch([() => props.projectId, () => previewRequests.value.map(card => card.key).
   const requests = previewRequests.value.filter(card => !thumbnails.value.has(`${project}/${card.key}`));
   for (let index = 0; index < requests.length && !controller.signal.aborted; index += 4) {
     await Promise.allSettled(requests.slice(index, index + 4).map(async ({ row, key }) => {
-      const response = await fetch(`/api/video/v2/projects/${encodeURIComponent(project)}/canvases/${encodeURIComponent(row.id)}/thumbnail?revision=${row.revision}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
+      const response = await fetch(`/api/workbench/v2/projects/${encodeURIComponent(project)}/canvases/${encodeURIComponent(row.id)}/thumbnail?revision=${row.revision}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]) });
       if (!response.ok) return;
       const result = await response.json() as { revision: number; thumbnail: CanvasThumbnail | null };
       if (controller.signal.aborted || result.revision !== row.revision) return;

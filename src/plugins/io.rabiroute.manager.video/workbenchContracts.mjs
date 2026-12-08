@@ -9,7 +9,8 @@ const opaque = { description: "Original owner field; retained unchanged and vali
 const cursor = { type: ["string", "null"] };
 const graph = object({ nodes: array(object({ id: string, kind: { enum: Object.keys(definition.capabilities) }, title: string, config: object({}), inputs: array(opaque), requirements: array(opaque), layout: object({}) })), edges: array(object({ id: string, from: string, to: string, condition: { enum: definition.edgeConditions } })), groups: array(opaque) });
 const project = object({ version: { const: 2 }, id: string, title: string, revision: integer, updatedAt: string, defaultCanvasId: string, migration: object({ phase: { enum: ["prepared", "committed"] }, sourceRevision: integer, sourceHash: string, machineId: string }) });
-const canvas = object({ version: { const: 2 }, id: string, name: string, revision: integer, updatedAt: string, workspaceBindingKey: string, variables: array(object({ name: string, type: { enum: definition.variableTypes }, value: opaque })), graph, externalDependencies: array(opaque), mediaEditor: object({ path: string, version: integer }), importReport: object({ gaps: array(opaque) }) });
+const output = { ...object({ key: string, label: string, nodeId: string, artifactKey: string }), required: ["key", "nodeId", "artifactKey"] };
+const canvas = object({ version: { const: 2 }, id: string, name: string, revision: integer, updatedAt: string, workspaceBindingKey: string, variables: array(object({ name: string, type: { enum: definition.variableTypes }, value: opaque })), graph, outputs: array(output), externalDependencies: array(opaque), mediaEditor: object({ path: string, version: integer }), importReport: object({ gaps: array(opaque) }) });
 const summary = object({ id: string, name: string, revision: integer, updatedAt: string, nodeCount: integer,
   editorPath: { type: "string", description: "Direct canvas editor path. Resolve against the same Manager origin used for this request." } });
 const attempt = object({ id: string, nodeId: string, title: string, state: { enum: Object.keys(definition.nodeStates) },
@@ -19,6 +20,18 @@ const run = object({ id: string, projectId: string, canvasId: string, projectRev
 const issues = array(object({ id: string, scope: string, code: string }));
 const revision = object({ revision: integer });
 const artifactText = object({ text: string, revision: { type: "string", pattern: "^[a-f0-9]{64}$" } });
+const artifactStatus = ["available", "missing", "changed", "unavailable"];
+const publishedArtifact = {
+  ...object({ artifactId: string, fileName: string, bytes: { ...integer, minimum: 0 }, sha256: { ...string, pattern: "^[a-f0-9]{64}$" },
+    status: { enum: artifactStatus },
+    downloadPath: { ...string, description: "Manager-relative binary download path. Only available files have a download path." },
+    localPath: { ...string, description: "Absolute execution-host path. Only available to callers verified on that same host." } }),
+  required: ["artifactId", "fileName", "bytes", "sha256", "status"],
+};
+const runOutputs = { ...object({ runId: string, outputs: array({
+  ...object({ ...output.properties, status: { enum: [...artifactStatus, "pending", "not-produced", "partial"] }, files: array(publishedArtifact) }),
+  required: [...output.required, "status", "files"],
+}) }), required: ["runId", "outputs"] };
 const textVersion = object({ id: string, key: string, file: string, revision: string, at: string,
   source: { enum: ["generated", "edited"] }, available: { type: "boolean" } });
 
@@ -59,6 +72,7 @@ export const workbenchResponses = Object.freeze({
     runningGroups: array(object({ groupId: string, name: string, runningNodeIds: array(string) })),
     waitingNodes: array(object({ nodeId: string, title: string, state: { enum: Object.keys(definition.nodeStates) } })),
   }),
+  "workbench.artifacts-list": runOutputs,
   "workbench.canvas-activity": object({
     activity: { anyOf: [{ type: "null" }, object({ runId: string, attemptStates: { type: "object", additionalProperties: string },
       attemptTimes: { type: "object", additionalProperties: object({ startedAt: string, finishedAt: string }) },

@@ -8,8 +8,8 @@ export function activate(api: Api & WebTranslationModuleApi): () => void {
   const disposers = api.instanceIds.map(id => api.forInstance(id).registerPage({
     routeId: "global.video", rendererId: "builtin.web-page.video.v1",
     loader: () => import("./pages/VideoPage.vue"),
-    paths: [{ path: "/video", title: "工作台" }],
-    navigation: { resolvePath: () => "/video", allowedSlots: ["utility"], allowedIcons: ["mdi-video-outline"] }
+    paths: [{ path: "/workbench", title: "工作台" }, { path: "/video", title: "工作台" }],
+    navigation: { resolvePath: () => "/workbench", allowedSlots: ["utility"], allowedIcons: ["mdi-view-dashboard-outline", "mdi-video-outline"] }
   }));
   disposers.unshift(disposeTranslations);
   return () => { for (const dispose of disposers.reverse()) dispose(); };

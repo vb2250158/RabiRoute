@@ -1,13 +1,15 @@
 import { randomUUID, createHash } from "node:crypto";
-import { cloneGraph, validateCanvas } from "./workbenchGraph.mjs";
+import { cloneGraph, remapCanvasOutputs, validateCanvas } from "./workbenchGraph.mjs";
 
 /** Import is a data conversion; unresolved commands and checks are reported, never executed. */
 export function importWorkbench(source, definition) {
   const sourceHash = createHash("sha256").update(JSON.stringify(source)).digest("hex");
   if (source?.version === 2 && source.graph) {
     validateCanvas(source, definition);
-    const { graph } = cloneGraph(source.graph, randomUUID);
-    return { canvas: { ...structuredClone(source), id: randomUUID(), revision: 0, graph }, report: { format: "workbench@2", sourceHash, nodeCount: graph.nodes.length, gaps: [] } };
+    const { graph, ids } = cloneGraph(source.graph, randomUUID);
+    const canvas = { ...structuredClone(source), id: randomUUID(), revision: 0, graph };
+    if (source.outputs) canvas.outputs = remapCanvasOutputs(source.outputs, ids);
+    return { canvas, report: { format: "workbench@2", sourceHash, nodeCount: graph.nodes.length, gaps: [] } };
   }
   if (!Array.isArray(source?.nodes)) throw new Error("不支持的导入格式：需要工作台 v2 或含 nodes 的旧线性工作流。");
   const stages = {}, gaps = [], ids = new Map(), nodes = [];
@@ -59,7 +61,7 @@ export function exportLinear(canvas,source,definition) {
     const links = edges.filter(edge => edge.from === nodes[i].id);
     if (links.length !== 1 || links[0].to !== nodes[i + 1].id || links[0].condition !== (nodes[i].gate ? "success" : "completed")) throw new Error("此图包含旧线性格式无法表达的控制语义。");
   }
-  if (nodes.some(node => !node.importSource || node.inputs?.length || !node.config.unresolved) || canvas.variables.length) throw new Error("此图包含旧格式无法完整表达的配置或数据依赖；请导出工作台定义。");
+  if (nodes.some(node => !node.importSource || node.inputs?.length || !node.config.unresolved) || canvas.variables.length || canvas.outputs?.length) throw new Error("此图包含旧格式无法完整表达的配置或数据依赖；请导出工作台定义。");
   const original=importWorkbench(source,definition);
   if(original.report.sourceHash!==canvas.importReport?.sourceHash)throw new Error("原始导入材料摘要不匹配。");
   const semantic=node=>JSON.stringify({source:node.importSource.nodeId,kind:node.kind,config:node.config,requirements:node.requirements,artifacts:node.artifacts,gate:node.gate,optional:node.optional,enabled:node.enabled});

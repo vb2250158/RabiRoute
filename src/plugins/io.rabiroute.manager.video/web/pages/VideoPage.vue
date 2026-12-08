@@ -19,6 +19,8 @@ import { sameCanvasValue } from "../../workbenchCanvasMerge.mjs";
 import { useVideoCanvas, type NodeLayout } from "./useVideoCanvas";
 import CanvasAttachments, { type CanvasAttachment } from "./CanvasAttachments.vue";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
+import WorkbenchCanvasOutputs from "./WorkbenchCanvasOutputs.vue";
+import type { CanvasOutput } from "./workbenchCanvasOutputs";
 import WorkbenchAudioPreview from "./WorkbenchAudioPreview.vue";
 import WorkbenchRunningWater from "./WorkbenchRunningWater.vue";
 import WorkbenchNodeHistory from "./WorkbenchNodeHistory.vue";
@@ -383,7 +385,9 @@ async function deleteSelection() {
     }));
     const edges = current.graph.edges.filter(edge => !removed.has(edge.from) && !removed.has(edge.to));
     const groups = current.graph.groups.map(group => ({...group,nodeIds:group.nodeIds.filter(id => !removed.has(id))}));
-    return {...current, graph:{...current.graph,nodes,edges,groups}, mediaLinks:current.mediaLinks?.filter(link => !ids.has(link.from) && !ids.has(link.to))};
+    return {...current, graph:{...current.graph,nodes,edges,groups},
+      ...(current.outputs ? { outputs: current.outputs.filter(output => !removed.has(output.nodeId)) } : {}),
+      mediaLinks:current.mediaLinks?.filter(link => !ids.has(link.from) && !ids.has(link.to))};
   });
   canvasItems.value = canvasItems.value.filter(item => !ids.has(item.id));
   selectedIds.value = selectedIds.value.filter(id => !ids.has(id));
@@ -899,6 +903,21 @@ function upstreamMode(nodeId?: string) {
 }
 const workflowPanel = ref<"settings" | "run">();
 const workflowDialog = ref<InstanceType<typeof WorkbenchPanel>>();
+const outputsBase = shallowRef<WorkbenchCanvas>();
+watch([projectId, mediaCanvasId], () => { outputsBase.value = undefined; });
+async function openOutputs() {
+  const project = projectId.value, canvasId = mediaCanvasId.value;
+  await nodeInspector.value?.flushNodeEdits();
+  await flushCanvasSaves();
+  if (projectId.value === project && mediaCanvasId.value === canvasId && workspaceGraph.value) {
+    outputsBase.value = workspaceGraph.value;
+  }
+}
+async function saveOutputs(outputs: CanvasOutput[]) {
+  const base = outputsBase.value;
+  if (!base || base.id !== workspaceGraph.value?.id) throw new Error("当前画布已切换。");
+  await commitWorkflow(current => ({ ...current, outputs }), base);
+}
 const router = useRouter();
 let returningFromModelServices = false;
 function openCliCatalog() {
@@ -1604,7 +1623,7 @@ async function readProjects() {
   projectsLoading.value = true;
   projectsError.value = "";
   try {
-    const result = await request<{ projects: ProjectCard[] }>("/projects", { signal });
+    const result = await request<{ projects: ProjectCard[] }>("/v2/projects", { signal });
     if (projectsRequest !== controller || signal.aborted) return;
     projects.value = result.projects;
     writePreview(projectPreviewKey, result.projects);
@@ -1666,7 +1685,7 @@ async function openProject(id: string, route?: CanvasRoute) {
     modern = { title: workbenchProjectTitle.value, defaultCanvasId: "" };
   } else {
     const base = `/v2/projects/${encodeURIComponent(id)}`;
-    const projectResponse = await fetch(`/api/video${base}`, { signal: AbortSignal.timeout(15000) });
+    const projectResponse = await fetch(`/api/workbench${base}`, { signal: AbortSignal.timeout(15000) });
     if (!projectResponse.ok && projectResponse.status !== 409) {
       throw new Error((await projectResponse.json()).message || "项目读取失败。");
     }
@@ -1922,7 +1941,7 @@ function stepTextSize(node: FlowNode, direction: -1 | 1) {
 }
 function nodeResultFileHref(runId: string, nodeId: string, cli = false) {
   const endpoint = cli ? "cli-result-file" : "node-result-file";
-  return managerResourceUrl(`/api/video/v2/runs/${encodeURIComponent(runId)}/${endpoint}?node=${encodeURIComponent(nodeId)}`);
+  return managerResourceUrl(`/api/workbench/v2/runs/${encodeURIComponent(runId)}/${endpoint}?node=${encodeURIComponent(nodeId)}`);
 }
 /** Prefer the selected verified file, then the result kept with the original run. */
 async function downloadNodeContent(node: FlowNode) {
@@ -3382,6 +3401,8 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </v-card-actions>
       </v-card>
     </v-dialog>
+    <WorkbenchCanvasOutputs v-if="outputsBase && workspaceGraph" :outputs="outputsBase.outputs ?? []"
+      :nodes="workspaceGraph.graph.nodes" :save="saveOutputs" @close="outputsBase = undefined" />
     <PeerServerSelect :model-value="serviceDeviceId" v-slot="computers">
     <div v-show="canvasOpen" class="workbench-canvas-shell">
     <header class="workspace-heading" aria-label="画布工具栏">
@@ -3394,6 +3415,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <span class="canvas-status">{{ statusError || (snapshot ? (snapshot.computeError ? '服务暂不可用' : snapshot.online ? '服务已就绪' : '按需启动') : '正在连接') }}</span>
         <v-btn v-if="statusError" variant="text" size="small" @click="refresh()">重试连接</v-btn>
         <v-btn variant="text" size="small" @click="action(() => openWorkflowPanel('settings'))">画布设置</v-btn>
+        <v-btn v-if="workspaceGraph" variant="text" size="small" :disabled="busy" @click="action(openOutputs)">对外产物</v-btn>
         <v-btn v-if="selectedIds.length" variant="tonal" size="small" :disabled="busy" @click="action(() => runCanvasSelection())">{{ selectedIds.length === 1 ? '运行此节点' : '运行所选节点' }}</v-btn>
         <v-btn v-if="flowNodes.length || workspaceGraph?.graph.nodes.some(node => node.kind === 'generate')" variant="text" size="small" @click="action(() => openWorkflowPanel('run'))">运行</v-btn>
         <v-btn variant="text" size="small" prepend-icon="mdi-cube-outline" @click="openCliCatalog">模型服务</v-btn>

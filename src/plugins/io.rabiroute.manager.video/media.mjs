@@ -1,10 +1,10 @@
 import { checkedFs } from "./requestAccess.mjs";
 import { createReadStream } from "node:fs";
 
-function inlineDisposition(filename) {
+function mediaDisposition(filename, attachment) {
   const safeName = filename.replace(/[\x00-\x1f\x7f]/g, "_");
   const asciiName = safeName.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "\\$&");
-  const fallback = `inline; filename="${asciiName}"`;
+  const fallback = `${attachment ? "attachment" : "inline"}; filename="${asciiName}"`;
   if (/^[\x20-\x7e]+$/.test(safeName)) return fallback;
   const utf8Name = Buffer.from(safeName, "utf8").toString("utf8");
   const extended = encodeURIComponent(utf8Name).replace(/['()*]/g, character => "%" + character.charCodeAt(0).toString(16).toUpperCase());
@@ -13,8 +13,13 @@ function inlineDisposition(filename) {
 
 export async function openMedia(request, file, mime, filename, access, dependencies = {}) {
   const fs = dependencies.fs ?? checkedFs(access); access?.assert();
-  const { size } = await fs.stat(file);
+  const { fileHandle, verifiedStat } = dependencies;
+  const stat = await (fileHandle ? fileHandle.stat() : fs.stat(file));
+  const { size } = stat;
   access?.assert();
+  if (verifiedStat && (size !== verifiedStat.size || stat.mtimeMs !== verifiedStat.mtimeMs || stat.ctimeMs !== verifiedStat.ctimeMs)) {
+    throw Object.assign(new Error("产物已变化，请核对原验证记录。"), { status: 409 });
+  }
   const range = request.headers.range;
   let start = 0, end = size - 1;
   if (range) {
@@ -25,6 +30,7 @@ export async function openMedia(request, file, mime, filename, access, dependenc
       end = suffix || !parsed[2] ? size - 1 : Math.min(Number(parsed[2]), size - 1);
     } else start = size;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || end < start) {
+      await fileHandle?.close();
       return { status: 416, headers: { "content-range": `bytes */${size}` }, frames: (async function* () {})(), cancel: async () => {} };
     }
   }
@@ -32,12 +38,17 @@ export async function openMedia(request, file, mime, filename, access, dependenc
   const headers = {
     "content-type": mime, "content-length": String(end - start + 1),
     "accept-ranges": "bytes", "cache-control": "private, no-store", "x-content-type-options": "nosniff",
-    ...(filename ? { "content-disposition": inlineDisposition(filename) } : {}),
+    ...(filename ? { "content-disposition": mediaDisposition(filename, dependencies.attachment) } : {}),
     ...(range ? { "content-range": `bytes ${start}-${end}/${size}` } : {})
   };
   access?.assert();
   dependencies.signal?.throwIfAborted();
-  const source = (dependencies.createReadStream ?? createReadStream)(file, { start, end });
+  if (!size) {
+    await fileHandle?.close();
+    return { status: 200, headers, frames: (async function* () {})(), cancel: async () => {} };
+  }
+  // An owned handle is transferred to the stream on successful setup.
+  const source = fileHandle ? fileHandle.createReadStream({ start, end }) : (dependencies.createReadStream ?? createReadStream)(file, { start, end });
   let cancelled = false; const closed = new Promise(resolve => source.once("close", resolve));
   source.on("error", () => {});
   const cancel = async () => { cancelled = true; dependencies.signal?.removeEventListener("abort", aborted); source.destroy(); await closed; };

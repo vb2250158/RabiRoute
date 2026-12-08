@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import http from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import { apiCatalogOpenApi } from "../../../../manager/apiOperationCatalog.js";
 import { compileApiContract, validateApiOperationResult } from "../../../../manager/apiOperationContract.js";
@@ -106,7 +106,8 @@ async function fixture(t: test.TestContext, allowLoopback = false) {
   cleanup.push(() => close(server)); const base = await bind(server);
   const request = (suffix: string, method = "GET", body?: unknown, headers: Record<string, string> = {}) => new Promise<Response>((resolve, reject) => {
     const encoded = body === undefined ? undefined : Buffer.isBuffer(body) || typeof body === "string" ? body : JSON.stringify(body);
-    const outgoing = http.request(base + "/api/video" + suffix, { method, headers: { authorization: "Bearer " + credential.token, "content-type": "text/plain", ...(encoded === undefined ? {} : { "content-length": String(Buffer.byteLength(encoded)) }), ...headers } }, incoming => {
+    const route = suffix.startsWith("/api/") ? suffix : "/api/video" + suffix;
+    const outgoing = http.request(base + route, { method, headers: { authorization: "Bearer " + credential.token, "content-type": "text/plain", ...(encoded === undefined ? {} : { "content-length": String(Buffer.byteLength(encoded)) }), ...headers } }, incoming => {
       const chunks: Buffer[] = []; incoming.on("data", chunk => chunks.push(Buffer.from(chunk))); incoming.on("error", reject); incoming.on("end", () => resolve(new Response(Buffer.concat(chunks), { status: incoming.statusCode!, headers: incoming.headers as Record<string, string> })));
     }); outgoing.on("error", reject); outgoing.setTimeout(15000, () => outgoing.destroy(new Error("Owned video fixture timeout."))); outgoing.end(encoded);
   });
@@ -206,11 +207,14 @@ test("external keys manage expiry and isolate native model jobs, media and refer
 });
 
 test("original Video contracts and separate Workbench contracts register with public connection access", async t => {
-  const f = await fixture(t), original = (row: { contract: { operationId: string } }) => !row.contract.operationId.startsWith("manager.video.workbench.");
+  const f = await fixture(t), original = ({ contract }: { contract: { operationId: string } }) =>
+    contract.operationId.startsWith("manager.video.") && !contract.operationId.startsWith("manager.video.workbench.");
   assert.equal(f.bundle.operations.filter(original).length, 25); assert.equal(f.bundle.proxies.filter(original).length, 10);
   assert.deepEqual(f.bundle.proxies.filter(row => !original(row)).map(row => row.contract.operationId), [
-    "manager.video.workbench.artifact-content", "manager.video.workbench.cli-result-file",
-    "manager.video.workbench.node-result-file", "manager.video.workbench.existing-audio",
+    "manager.workbench.artifact-content", "manager.video.workbench.artifact-content",
+    "manager.workbench.cli-result-file", "manager.video.workbench.cli-result-file",
+    "manager.workbench.node-result-file", "manager.video.workbench.node-result-file",
+    "manager.workbench.existing-audio", "manager.video.workbench.existing-audio",
   ]);
   const rows = f.registry.catalogSnapshot().operations;
   assert.equal(new Set(rows.map(row => row.contract.operationId)).size, rows.length);
@@ -256,6 +260,10 @@ test("Workbench CLI catalog registers the exact GET and serves only read-only di
   assert.deepEqual(contract.aliases, ["video:GET:/api/video/v2/cli"]);
   assert.equal(contract.effects.mode, "native-read");
   assert.equal(contract.request.body?.kind, "none");
+  assert.equal(rows.find(row => row.contract.operationId === operationId)?.discovery?.category?.id, "workbench-compatibility");
+  const canonical = rows.find(row => row.contract.operationId === "manager.workbench.cli-list");
+  assert.equal(canonical?.contract.pathTemplate, "/api/workbench/v2/cli");
+  assert.equal(canonical?.discovery?.category?.id, "workbench");
 
   const catalog = { providers: [{ id: "codex", label: "Codex CLI", installUrl: "https://example.invalid/install",
     installed: true, ready: true, models: [{ id: "fixture-model", label: "Fixture Model" }] }] };
@@ -265,7 +273,7 @@ test("Workbench CLI catalog registers the exact GET and serves only read-only di
     return catalog;
   });
   f.runtime.readOnly = true;
-  const local = await f.request("/v2/cli", "GET", undefined, { authorization: "", origin: f.base });
+  const local = await f.request("/api/workbench/v2/cli", "GET", undefined, { authorization: "", origin: f.base });
   const agent = await f.request("/v2/cli?refresh=1");
   for (const response of [local, agent]) {
     assert.equal(response.status, 200);
@@ -275,6 +283,75 @@ test("Workbench CLI catalog registers the exact GET and serves only read-only di
   assert.deepEqual(refreshes, [false, true]);
   assert.equal(f.runs.runs.size, 0);
   assert.deepEqual(f.calls, []);
+});
+
+test("Workbench canonical and legacy routes share run state and stream published artifacts to LAN Agents", async t => {
+  const f = await fixture(t, true);
+  const projectId = randomUUID(), runId = randomUUID();
+  const read = async (route: string, method = "GET", body?: unknown, status = 200, headers?: Record<string, string>) => {
+    const response = await f.request(route, method, body, headers);
+    assert.equal(response.status, status, await response.clone().text());
+    return response.json();
+  };
+  const project = await read("/api/workbench/v2/projects", "POST", { id: projectId, title: "Published output" });
+  const route = `/api/workbench/v2/projects/${projectId}/canvases/${project.defaultCanvasId}`;
+  const canvas = await read(route);
+  const publishedFileName = "result.custom-bin", hiddenFileName = "internal.custom-bin";
+  canvas.workspaceBindingKey = "fixture";
+  canvas.graph.nodes = [{
+    id: "review", kind: "human", config: {}, requirements: [
+      { key: "deliverable", root: "output", path: publishedFileName, type: "file", freshness: "produced", required: true },
+      { key: "internal", root: "output", path: hiddenFileName, type: "file", freshness: "produced", required: true },
+    ],
+  }];
+  canvas.outputs = [{ key: "final", nodeId: "review", artifactKey: "deliverable" }];
+  const saved = await read(route, "PUT", canvas);
+  assert.deepEqual(saved.outputs, canvas.outputs);
+  assert.equal((await read(route + "/runs", "POST", { id: runId, revision: saved.revision }, 202)).id, runId);
+  await f.runs.flights.get(runId);
+
+  const canonical = `/api/workbench/v2/runs/${runId}`, legacy = `/v2/runs/${runId}`;
+  const artifactList = canonical + "/artifacts";
+  assert.deepEqual(await read(canonical + "/progress"), await read(legacy + "/progress"));
+  assert.equal((await read(artifactList)).outputs[0].status, "pending");
+  const waiting = await read(legacy);
+  const bytes = Buffer.from([0, 42, 255, 128]);
+  await Promise.all([
+    fs.writeFile(path.join(f.root, publishedFileName), bytes),
+    fs.writeFile(path.join(f.root, hiddenFileName), "internal"),
+  ]);
+  await read(canonical + "/complete", "POST", { nodeId: "review", attemptId: waiting.attempts.review.id, identity: "fixture reviewer" });
+  await f.runs.flights.get(runId);
+  const finished = await read(legacy);
+  assert.equal(finished.state, "succeeded");
+  const internal = finished.attempts.review.artifacts.find((artifact: { key: string }) => artifact.key === "internal");
+
+  const direct = await read(artifactList, "GET", undefined, 200, { authorization: "", origin: f.base });
+  const remote = await read(artifactList);
+  const relay = await read(artifactList, "GET", undefined, 200, { authorization: "", "x-rabilink-tunnel-local": "1" });
+  assert.equal(direct.runId, runId);
+  assert.equal(direct.outputs.length, 1);
+  assert.equal(direct.outputs[0].status, "available");
+  const [localFile] = direct.outputs[0].files;
+  const [remoteFile] = remote.outputs[0].files;
+  assert.equal(remoteFile.fileName, publishedFileName);
+  assert.equal(remoteFile.bytes, bytes.length);
+  assert.equal(remoteFile.sha256, createHash("sha256").update(bytes).digest("hex"));
+  assert.equal(remoteFile.downloadPath, `${artifactList}/${remoteFile.artifactId}`);
+  assert.equal(Object.hasOwn(remoteFile, "localPath"), false);
+  assert.equal(Object.hasOwn(relay.outputs[0].files[0], "localPath"), false);
+  assert.deepEqual(await fs.readFile(localFile.localPath), bytes);
+
+  const downloaded = await f.request(remoteFile.downloadPath);
+  assert.equal(downloaded.status, 200);
+  assert.equal(downloaded.headers.get("content-type"), "application/octet-stream");
+  assert.match(downloaded.headers.get("content-disposition") ?? "", /^attachment\b/);
+  assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), bytes);
+  const ranged = await f.request(remoteFile.downloadPath, "GET", undefined, { range: "bytes=1-2" });
+  assert.equal(ranged.status, 206);
+  assert.deepEqual(Buffer.from(await ranged.arrayBuffer()), bytes.subarray(1, 3));
+  assert.equal((await f.request(artifactList + "/" + internal.artifactId)).status, 404);
+  assert.equal((await f.request(legacy + "/artifacts?artifact=" + internal.artifactId)).status, 200);
 });
 
 test("CLI text operation accepts only provider, exact model and literal input", async t => {

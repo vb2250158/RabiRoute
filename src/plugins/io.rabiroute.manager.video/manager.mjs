@@ -19,7 +19,7 @@ export const activate = definePlugin({ async activate(context) {
   context.services.provide("manager.workbench.automation@1", lifecycle.automation);
   const common = { label: { fallback: "工作台" }, routeId: "global.video", hosts: ["web"], order: 51 };
   context.contributions.register({ kind: "page", id: "video-page", value: { ...common, surface: "web.pages", rendererId: "builtin.web-page.video.v1", slot: "route" } });
-  context.contributions.register({ kind: "navigation", id: "video", value: { ...common, surface: "web.navigation", icon: "mdi-video-outline", slot: "utility" } });
+  context.contributions.register({ kind: "navigation", id: "video", value: { ...common, surface: "web.navigation", icon: "mdi-view-dashboard-outline", slot: "utility" } });
   context.effects.add(lifecycle.prepare, "prepare video snapshots and operations");
   context.publication.add(lifecycle.publication, "publish video recovery and component ownership");
 } }).activate;

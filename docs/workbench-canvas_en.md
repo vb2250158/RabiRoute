@@ -35,7 +35,7 @@ Each canvas has its own revision and CAS. Editing another canvas does not update
 
 You and an Agent can edit the same canvas at the same time. Each write through the same Manager sends a save event as soon as the canvas is committed. Other nodes and connections keep updating while you drag a node. Your drag and unfinished input stay local. Independent workflow edits merge. Different changes to the same field show a conflict and keep the local draft. Media drafts follow their existing save rules.
 
-Agents first read the canvas with `manager.video.workbench.canvas-read`, then call `manager.video.workbench.canvas-edit` (`PATCH /api/video/v2/projects/{projectId}/canvases/{canvasId}`). Send `{ "base": <original read result>, "edited": <edited copy> }` with matching canvas IDs and revisions. Use the saved canvas returned by each command as the base for the next command. On `409`, reread it and resolve the overlapping fields before resubmitting. Existing `PUT` clients can keep saving full records with a revision check.
+Agents first read the canvas with `manager.workbench.canvas-read`, then call `manager.workbench.canvas-edit` (`PATCH /api/workbench/v2/projects/{projectId}/canvases/{canvasId}`). Send `{ "base": <original read result>, "edited": <edited copy> }` with matching canvas IDs and revisions. Use the saved canvas returned by each command as the base for the next command. On `409`, reread it and resolve the overlapping fields before resubmitting. Existing `PUT` clients can keep saving full records with a revision check.
 
 The canvas list is a responsive grid ordered by recent updates and supports name searches. A tile shows its media cover when available. Other visible tiles load node and connection geometry for the requested revision from the thumbnail endpoint. On first opening an older project, the server builds a local pagination index from its summaries. The shared directory keeps at most 64 recent summary updates for other computers to apply. If the project changes during pagination, the interface retains the current cards and asks the user to reload.
 
@@ -121,7 +121,7 @@ Requirements declare key, root, relative path, type=file, required, minCount and
 
 Runs freeze graphs, variables, resolved templates, bindings and external input hashes. Resume creates a new run and rechecks configuration, inputs and artifact hashes. A changed predecessor invalidates affected descendants. Cancellation waits for confirmed process exit; an unconfirmed stop remains pending after three seconds. Recovery retains resource locks when original execution liveness is unknown.
 
-Versioned project APIs use `/api/video/v2/projects`; run APIs use `/api/video/v2/runs`. They retain Manager authentication and unified discovery. Logs use incremental sequence cursors. Verified artifact reads require the owning run and opaque artifact ID, then recheck ownership, canonical roots and hashes. An audio declaration with `previewExistingAudio` allows auditioning the file in the bound output directory when an earlier run has no verification record for it. Active content is downloaded.
+Use `/api/workbench/v2/projects` for projects and canvases and `/api/workbench/v2/runs` for execution records. Agents discover `manager.workbench.*` operations and use the existing authenticated Manager connection. Legacy `/api/video/v2/...` and `manager.video.workbench.*` calls still use the same canvases and run records. Logs use incremental sequence cursors. An audio declaration with `previewExistingAudio` allows auditioning the file in the bound output directory when an earlier run has no verification record for it.
 
 ## Material bundles and edition triggers
 
@@ -131,17 +131,27 @@ Nodes retain parameterSchema and parameterValues. Typed ordinary parameters beco
 
 Trusted root bindings may expand date variables, while argv and briefs use `{root:name}` references. Agent nodes can select exact frozen target/source bindings with agentBindingKey. contextProjection supplies declared fields from upstream structured input. Accepted Agent requests are observed automatically and resume the graph only after formal completion.
 
-Existing schedulers and event callers share `POST /api/video/v2/projects/:projectId/canvases/:canvasId/trigger`, with a stable id, a Hong Kong edition date and optional label. Each template/date creates its own canvas; retrying the same request returns the original run. Query uncertain results through `GET .../canvases/:canvasId/triggers/:id` instead of changing the request identity. The existing automation system retains scheduling ownership.
+Schedulers and event callers share `POST /api/workbench/v2/projects/{projectId}/canvases/{canvasId}/trigger`. Send a stable id, a Hong Kong edition date and an optional label. Each template and date creates its own canvas. Retrying the same request returns the original run. Query uncertain results through `GET .../canvases/{canvasId}/triggers/{triggerId}`. The existing automation system owns scheduling.
 
 ### Run a canvas and check progress via API
 
-1. Read the saved canvas `revision` with `GET /api/video/v2/projects/{projectId}/canvases/{canvasId}`.
-2. Send `{"id":"<caller-generated UUID>","revision":12}` to `POST /api/video/v2/projects/{projectId}/canvases/{canvasId}/runs`. HTTP `202` returns the run ID as `id`. Pass a nonempty `nodeIds` array to scope the run. Ready nodes with independent dependencies and resources run in parallel. The canvas lock protects each canvas from overlapping runs.
-3. Poll `GET /api/video/v2/runs/{runId}/progress`. If the start response is lost, check the original UUID before retrying the same request. Automation's `workflowRunId` also works here. MCP and CLI expose `manager.video.workbench.run-create` and `manager.video.workbench.run-progress`. Pass the run ID as the progress operation's `mediaId` path parameter.
+1. Read the saved canvas `revision` with `GET /api/workbench/v2/projects/{projectId}/canvases/{canvasId}`.
+2. Send `{"id":"<caller-generated UUID>","revision":12}` to `POST /api/workbench/v2/projects/{projectId}/canvases/{canvasId}/runs`. HTTP `202` returns the run ID as `id`. Pass a nonempty `nodeIds` array to scope the run. Ready nodes with independent dependencies and resources run in parallel. The canvas lock protects each canvas from overlapping runs.
+3. Poll `GET /api/workbench/v2/runs/{runId}/progress`. If the start response is lost, check the original UUID before retrying the same request. Automation's `workflowRunId` also works here. MCP and CLI expose `manager.workbench.run-create` and `manager.workbench.run-progress`.
 
 `totalNodes` counts nodes included in this run. `finishedNodes` includes failures and skips. `remainingNodes` includes nodes that are still running or waiting. `nodeStateCounts` counts nodes by their actual state. An omitted state has a count of zero.
 
-`runningNodes` lists the nodes running now. `runningGroups` lists groups in the run's canvas snapshot that contain running nodes and includes each group's `runningNodeIds`. `waitingNodes` shows human, approval, and agent waits. Use `terminal` to check whether polling can stop and `state` to distinguish success, failure, and interruptions that need recovery. Read the full record at `GET /api/video/v2/runs/{runId}`.
+`runningNodes` lists the nodes running now. `runningGroups` lists groups in the run's canvas snapshot that contain running nodes and includes each group's `runningNodeIds`. `waitingNodes` shows human, approval, and agent waits. Use `terminal` to check whether polling can stop and `state` to distinguish success, failure, and interruptions that need recovery. Read the full record at `GET /api/workbench/v2/runs/{runId}`.
+
+### Published artifacts
+
+Select a node's declared file artifact in the canvas and give it an output key unique to that canvas. To save outputs via API, supply the `outputs` array in the canvas. Each entry has a public `key`, a `nodeId` and `artifactKey` for the file declaration, and an optional `label`. A run uses the saved output settings it started with. When one declaration matches several files, the response lists each file.
+
+Use `GET /api/workbench/v2/runs/{runId}/artifacts` (`manager.workbench.artifacts-list`) to list a run's outputs. Each file includes its name, byte size, SHA-256, status, and available read locations.
+
+- An agent on the execution computer can read the absolute `localPath` when it is returned.
+- A remote agent can download from `downloadPath` using the same authenticated Manager connection. The `manager.workbench.artifact-content` operation also takes `runId` and `artifactId`.
+- Files can have any extension. Downloads check that the file belongs to the original run and matches its SHA-256. The listing reports whether an output is pending or a file has gone missing or changed.
 
 Use untilSourceNodeId on a trigger, or untilNodeId on run creation, to execute the selected boundary and its complete dependency closure without later production/publication. Template edits leave existing editions unchanged. Production scheduler cutover requires explicit execution ownership handover.
 

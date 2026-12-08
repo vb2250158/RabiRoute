@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench plugin 0.2.149 uses Workbench names for its page and API while keeping existing addresses and runs usable. Configure published canvas files and look them up by run ID. Agents can read files on the execution computer or stream authorized downloads for any file type.
+
 - Workbench plugin 0.2.148 loads the full archived text when previewing a linked upstream attachment. Text nodes support editing, saving, and viewing version history in the content window.
 
 - Workbench plugin 0.2.147 shows the current CLI default model in the text node toolbar and menu. Selecting the default option continues to follow the CLI setting.

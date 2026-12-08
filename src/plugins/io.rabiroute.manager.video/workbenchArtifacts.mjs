@@ -10,17 +10,29 @@ export async function ownedFile(root, relative) {
   if (!relation || relation === ".." || relation.startsWith(`..${path.sep}`) || path.isAbsolute(relation)) throw new Error("文件越出绑定根。");
   return file;
 }
-export async function fingerprint(root, relative) {
+export async function fingerprint(root, relative, signal) {
+  signal?.throwIfAborted();
   const file = await ownedFile(root, relative), handle = await fs.open(file, "r");
   try {
-    const before = await handle.stat();
-    if (!before.isFile()) throw new Error("目录不能作为文件产物。");
-    const hash = createHash("sha256"), buffer = Buffer.alloc(256 * 1024);
-    for (;;) { const { bytesRead } = await handle.read(buffer, 0, buffer.length, null); if (!bytesRead) break; hash.update(buffer.subarray(0, bytesRead)); }
-    const after = await handle.stat();
-    if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) throw new Error("产物尚未稳定。");
-    return { sha256: hash.digest("hex"), bytes: after.size };
+    const { sha256, bytes } = await fingerprintHandle(handle, signal);
+    return { sha256, bytes };
   } finally { await handle.close(); }
+}
+export async function fingerprintHandle(handle, signal) {
+  signal?.throwIfAborted();
+  const before = await handle.stat();
+  if (!before.isFile()) throw new Error("目录不能作为文件产物。");
+  const hash = createHash("sha256"), buffer = Buffer.alloc(256 * 1024);
+  for (;;) {
+    signal?.throwIfAborted();
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, null);
+    if (!bytesRead) break;
+    hash.update(buffer.subarray(0, bytesRead));
+  }
+  const verifiedStat = await handle.stat();
+  if (before.size !== verifiedStat.size || before.mtimeMs !== verifiedStat.mtimeMs || before.ctimeMs !== verifiedStat.ctimeMs) throw new Error("产物尚未稳定。");
+  signal?.throwIfAborted();
+  return { sha256: hash.digest("hex"), bytes: verifiedStat.size, verifiedStat };
 }
 async function matches(root, pattern) {
   relativeMaterialPath(pattern);
