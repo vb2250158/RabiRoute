@@ -59,6 +59,25 @@ test("native module URLs keep nested/encoded tails, exact bytes, MIME, cache, no
   assert.equal((await app.fetch(prefix + "%ZZ")).status, 400);
 });
 
+test("only the published Core capability owner can serve the enrollment installer", async t => {
+  let foreignResource = true;
+  const app = await pluginCatalogFixture(t, { ingress: "webgui", capability: "manager.core@1", configure(context) {
+    const modules = context.webModules!;
+    const read = modules.read;
+    modules.read = async (id, rev, relativePath, invocation) => {
+      const result = await read(id, rev, "web/nested/client.mjs", invocation);
+      return { ...result, path: relativePath, module: foreignResource ? { ...result.module, pluginId: "io.test.foreign" } : result.module };
+    };
+  } });
+  const module = (await (await app.fetch("/api/plugins/modules")).json()).data.modules[0];
+  const resource = `/api/plugins/modules/${module.id}/${module.rev}/web/assets/nodeEnrollmentInstaller-fixture.mjs`;
+  assert.equal((await app.fetch(resource)).status, 404);
+  foreignResource = false;
+  const response = await app.fetch(resource);
+  assert.equal(response.status, 200);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), app.source);
+});
+
 test('invalid catalog host names the field and current read without reclassifying source failures', async t => {
   const app = await pluginCatalogFixture(t); const before = app.count();
   const response = await app.fetch('/api/plugins/catalog?host=unknown'); assert.equal(response.status, 400);

@@ -248,11 +248,15 @@ Developer Channel 将 Qt 依赖的临时构建放在本机 `%TEMP%/rabi-qt-<唯�
 
 安装版从开始菜单、桌面快捷方式或登录启动项直接运行 `RabiRouteHost.exe`。源码仓库不再提供生产启动兼容入口；开发时使用 `npm run dev`，需要 WebGUI 热更新时使用 `npm run dev:hot`。验证构建后的 Windows 运行态时，只启动本机构建或安装目录里的 `RabiRouteHost.exe`。
 
-普通代码改动不需要重新压缩 Setup/ZIP。先把 NAS 源码物化到本机开发目录并安装好锁定依赖，再运行：
+普通改动按[受影响组件选路](../skills/rabiroute-build/SKILL.md#按变更选择发布入口)，使用安装版支持的插件选版、Web 补丁、托盘换版或源码补丁入口。验收回读实际组件版本和目标行为。
+
+明确要求整代更新，或活动基线的兼容性检查证实必须整代切换时，使用 Developer Channel。先把 NAS 源码物化到本机开发目录并安装锁定依赖，再从本机执行以下命令。
 
 ```powershell
 .\scripts\Publish-RabiRouteDeveloperCandidate.ps1 -SourceRoot C:\path\to\local\RabiRoute
 ```
+
+已有不可变候选时，可先用 `Invoke-RabiRouteDeveloperApply.ps1 -CandidateRoot <路径> -Preview` 读取当前应用代际、Manager PID、组件差异及 Host Core 是否变化。预览只读。兼容性与遗留补丁检查仍从各自规定入口取得结果。
 
 Developer Channel 只在本机执行增量 build，以当前不可变版本为基底生成带完整 manifest 的新候选版本，然后通过唯一 Host 做 fenced quit、原子切换 `current.json`、启动完整新 application generation，并核对 Host→Manager/Tray、动态 URL 与 `/meta` 身份。失败时指针自动回滚并恢复上一版本。它不从 NAS 运行代码、不直接启动 Manager/Tray，也不生成发行压缩包；`package-lock.json`、根 Bootstrap 或依赖运行时变化仍必须走完整发行流程。默认会重新构建托盘 Desktop runtime 与 Host Core，避免候选版本夹带基底中的陈旧二进制；只有明确复用已安装构建时才传 `-RebuildDesktopRuntime:$false` 或 `-RebuildHostCore:$false`。
 

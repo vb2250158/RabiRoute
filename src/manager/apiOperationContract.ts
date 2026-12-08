@@ -254,14 +254,21 @@ export function freezeApiData<T>(value: T): T {
   return value;
 }
 
-const ajv = new Ajv2020({ strict: true, allErrors: true, validateFormats: true });
-ajv.addKeyword({ keyword: "x-rabiroute-media", schemaType: "array", valid: true });
 const addFormats = createRequire(import.meta.url)("ajv-formats") as FormatsPlugin;
-addFormats(ajv);
+function createApiSchemaCompiler(optimize: boolean): Ajv2020 {
+  const compiler = new Ajv2020({ strict: true, allErrors: true, validateFormats: true, code: { optimize } });
+  compiler.addKeyword({ keyword: "x-rabiroute-media", schemaType: "array", valid: true });
+  addFormats(compiler);
+  return compiler;
+}
+const ajv = createApiSchemaCompiler(true);
+let largeSchemaCompiler: Ajv2020 | undefined;
+// Code optimization dominates cold compilation for large action unions.
+const largeSchemaBytes = 64 * 1024;
 
 // Contracts are cloned before compilation, so Ajv's object-identity cache alone
 // recompiles the same JSON schema for each operation and response alternative.
-const schemaValidators = new Map<string, Readonly<{ schema: ApiSchema; validate: ValidateFunction }>>();
+const schemaValidators = new Map<string, Readonly<{ schema: ApiSchema; validate: ValidateFunction; compiler: Ajv2020 }>>();
 const maxCachedSchemas = 256;
 const maxCachedSchemaBytes = 512 * 1024;
 let cachedSchemaBytes = 0;
@@ -286,9 +293,10 @@ function compileApiSchema(schema: ApiSchema): ValidateFunction {
   if (schemaHasExternalContext(schema)) return ajv.compile(schema);
   const key = canonicalApiJson(schema);
   const bytes = Buffer.byteLength(key, "utf8");
+  const compiler = bytes >= largeSchemaBytes ? (largeSchemaCompiler ??= createApiSchemaCompiler(false)) : ajv;
   if (bytes > maxCachedSchemaBytes) {
-    const validate = ajv.compile(schema);
-    if (typeof schema === "object") ajv.removeSchema(schema);
+    const validate = compiler.compile(schema);
+    if (typeof schema === "object") compiler.removeSchema(schema);
     return validate;
   }
   const existing = schemaValidators.get(key);
@@ -297,7 +305,7 @@ function compileApiSchema(schema: ApiSchema): ValidateFunction {
     schemaValidators.set(key, existing);
     return existing.validate;
   }
-  const validate = ajv.compile(schema);
+  const validate = compiler.compile(schema);
   while (schemaValidators.size >= maxCachedSchemas || cachedSchemaBytes + bytes > maxCachedSchemaBytes) {
     const oldest = schemaValidators.entries().next().value!;
     schemaValidators.delete(oldest[0]);
@@ -306,9 +314,9 @@ function compileApiSchema(schema: ApiSchema): ValidateFunction {
     // compiled function, while eviction also releases Ajv's object cache entry.
     // Ajv does not accept booleans in removeSchema; its two boolean entries are
     // already bounded independently of the number of contracts.
-    if (typeof oldest[1].schema === "object") ajv.removeSchema(oldest[1].schema);
+    if (typeof oldest[1].schema === "object") oldest[1].compiler.removeSchema(oldest[1].schema);
   }
-  schemaValidators.set(key, { schema, validate });
+  schemaValidators.set(key, { schema, validate, compiler });
   cachedSchemaBytes += bytes;
   return validate;
 }

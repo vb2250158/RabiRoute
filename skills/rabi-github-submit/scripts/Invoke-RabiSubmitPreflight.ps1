@@ -327,6 +327,12 @@ function Read-AndroidVersionCodes {
 
 $pluginVersions = [System.Collections.Generic.List[object]]::new()
 $applicationVersions = [System.Collections.Generic.List[object]]::new()
+$hostPaths = [System.Collections.Generic.List[string]]::new()
+$independentPaths = [ordered]@{
+    relay = [System.Collections.Generic.List[string]]::new()
+    windowsSetup = [System.Collections.Generic.List[string]]::new()
+    developerChannel = [System.Collections.Generic.List[string]]::new()
+}
 $hostVersionRequired = $false
 $webChanged = $false
 if ($versionGateApplicable) {
@@ -466,7 +472,9 @@ if ($versionGateApplicable) {
         $applicationVersions.Add([pscustomobject]@{ name = [string]$metadata.name; directory = $directory; versionFile = $versionPath; headVersion = $previous; candidateVersion = $current })
     }
 
-    foreach ($file in $versionChanges) {
+    $relayManifest = 'scripts/rabilink-relay-runtime-files.json'
+    $relayRuntimePaths = @(Read-VersionJson -File $relayManifest -Head -OptionalHistorical)
+    foreach ($file in ($versionChanges | Sort-Object)) {
         $owned = @($pluginDirectories | Where-Object { $file.StartsWith("$_/", [StringComparison]::Ordinal) }).Count -gt 0
         if ($file.StartsWith("src/plugins/", [StringComparison]::Ordinal) -and -not $owned) { Add-VersionFinding "plugin-source-unindexed" $file "Changed plugin source must have a source-catalog owner and authoritative versionFile." }
         # Validation files follow the production owner's version; their location alone is not a Host extension change.
@@ -478,14 +486,26 @@ if ($versionGateApplicable) {
             continue
         }
         if ($applicationOwned -or ($androidOwned -and $file.StartsWith("$androidRoot/", [StringComparison]::Ordinal))) { continue }
-        if (-not $owned -and $file -match '^(?:src/|scripts/|apps/|packages/|plugins/contracts/|desktop/windows-(?:host|bootstrap)/|installer/)') { $hostVersionRequired = $true }
+        if ($owned) { continue }
+        if ($file -eq $relayManifest -or $file -eq 'scripts/deploy-rabilink-relay-windows.ps1' -or
+            ($file -match '^scripts/(?:rabilink-|lib/(?:rabilink-|relay-timeouts\.mjs$))' -and $file -cin $relayRuntimePaths)) {
+            $independentPaths.relay.Add($file)
+        } elseif ($file -match '^installer/|^scripts/(?:Install-RabiRouteReleaseTransaction|Uninstall-RabiRouteReleaseTransaction|Test-WindowsSetupOnRunner)\.ps1$') {
+            $independentPaths.windowsSetup.Add($file)
+        } elseif ($file -match '^scripts/(?:Start-RabiRouteFromSource\.ps1|Publish-RabiRouteDeveloperCandidate\.ps1|Invoke-RabiRouteDeveloperApply\.ps1|new-rabiroute-developer-candidate\.mjs)$') {
+            $independentPaths.developerChannel.Add($file)
+        } elseif ($file -match '^(?:src/|scripts/|apps/|packages/|plugins/contracts/|desktop/windows-(?:host|bootstrap)/)') {
+            $hostPaths.Add($file)
+        }
     }
+    $hostVersionRequired = $hostPaths.Count -gt 0
     $hostAdvanced = $false
     if ((Test-StrictVersion $headVersion) -and (Test-StrictVersion $candidateVersion)) {
         $hostAdvanced = [version]$candidateVersion -gt [version]$headVersion
         if ([version]$candidateVersion -lt [version]$headVersion) { Add-VersionFinding "commit-host-version-downgrade" "package.json" "The Host version cannot move backwards." }
-        if ($hostVersionRequired -and -not $hostAdvanced) { Add-VersionFinding "commit-host-version-required" "package.json" "Host architecture or extension-point changes require a newer Host version; SemVer minor and major upgrades are allowed." }
-        if (-not $hostVersionRequired -and $hostAdvanced -and ($pluginVersions.Count -or $applicationVersions.Count -or $webChanged)) {
+        if ($hostVersionRequired -and -not $hostAdvanced) { Add-VersionFinding "commit-host-version-required" "package.json" "Host or shared runtime paths require a newer Host version: $($hostPaths -join ', ')." }
+        if (-not $hostVersionRequired -and $hostAdvanced -and -not $independentPaths.windowsSetup.Count -and
+            ($pluginVersions.Count -or $applicationVersions.Count -or $webChanged -or $independentPaths.relay.Count -or $independentPaths.developerChannel.Count)) {
             Add-VersionFinding 'commit-host-version-unrelated' 'package.json' 'Keep the Host version for an independently owned component change.'
         }
     }
@@ -524,6 +544,8 @@ $versionGate = [pscustomobject]@{
     policy = "independent-host-and-plugin-semver"
     candidateVersion = $candidateVersion
     hostVersionRequired = $hostVersionRequired
+    hostChangedPaths = @($hostPaths.ToArray())
+    independentPaths = $independentPaths
     webChanged = $webChanged
     plugins = @($pluginVersions)
     applications = @($applicationVersions)

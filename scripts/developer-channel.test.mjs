@@ -41,7 +41,8 @@ test("Developer activation preserves the exact running candidate but still switc
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const releaseId = "1.0.0-aaaaaaaaaaaa";
   const candidate = path.join(root, "versions", releaseId);
-  const manifest = { schemaVersion: 1, appId: "io.rabiroute.windows", releaseId, payloadSha256: "a".repeat(64) };
+  const manifest = { schemaVersion: 1, appId: "io.rabiroute.windows", releaseId, payloadSha256: "a".repeat(64),
+    files: [{ path: "RabiRouteHost.Core.dll", sha256: "a".repeat(64) }] };
   const pointer = JSON.stringify({ ...manifest, versionPath: `versions/${releaseId}` });
   write(root, "current.json", pointer);
   write(root, "RabiRouteHost.exe", "fixture, never executed");
@@ -75,9 +76,9 @@ function Stop-HostGeneration($HostExe, $Status) { throw "fixture reached fenced 
 `;
   const fixture = path.join(root, "apply-fixture.ps1");
   fs.writeFileSync(fixture, source.replace(main, stubs + main));
-  const run = (scenario, state = "healthy") => spawnSync("powershell.exe", [
+  const run = (scenario, state = "healthy", target = candidate, preview = false) => spawnSync("powershell.exe", [
     "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fixture,
-    "-CandidateRoot", candidate, "-InstallRoot", root,
+    "-CandidateRoot", target, "-InstallRoot", root, ...(preview ? ["-Preview"] : []),
   ], { env: { ...process.env, RABI_FIXTURE_SCENARIO: scenario, RABI_FIXTURE_STATE: state }, encoding: "utf8", windowsHide: true, timeout: 20000 });
   for (const scenario of ["same", "elevated"]) {
     const same = run(scenario, "degraded");
@@ -87,6 +88,20 @@ function Stop-HostGeneration($HostExe, $Status) { throw "fixture reached fenced 
     assert.equal(receipt.applicationGenerationId, "generation-a");
     assert.equal(receipt.managerPid, 11);
   }
+  const nextReleaseId = "1.0.1-bbbbbbbbbbbb";
+  const nextCandidate = path.join(root, "versions", nextReleaseId);
+  write(nextCandidate, "release-manifest.json", JSON.stringify({ ...manifest, releaseId: nextReleaseId, payloadSha256: "b".repeat(64),
+    files: [...manifest.files, { path: "dist/web-patches/pointer.json", sha256: "b".repeat(64) }] }));
+  const preview = run("different", "healthy", nextCandidate, true);
+  assert.equal(preview.status, 0, preview.stderr);
+  const plan = JSON.parse(preview.stdout);
+  assert.equal(plan.action, "full-generation-switch");
+  assert.equal(plan.switchPlan.managerPid, 11);
+  assert.equal(plan.switchPlan.baselineReleaseId, releaseId);
+  assert.equal(plan.switchPlan.reason, "candidate-differs-from-current-pointer");
+  assert.equal(plan.switchPlan.hostCoreChanged, false);
+  assert.deepEqual(plan.switchPlan.changedComponents, [{ owner: "web", changedFiles: 1 }]);
+  assert.equal(fs.readFileSync(path.join(root, "current.json"), "utf8"), pointer);
   for (const [scenario, state] of [["different", "healthy"], ["different-id", "healthy"], ["same", "stopped"]]) {
     const result = run(scenario, state);
     assert.notEqual(result.status, 0);

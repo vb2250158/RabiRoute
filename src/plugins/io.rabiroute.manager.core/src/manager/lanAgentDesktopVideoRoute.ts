@@ -1,4 +1,4 @@
-import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
+import type { ApiOperationContract, ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
 import { COMPUTER_LIMITS } from "@rabiroute/host-api/shared/agentInteractiveProtocol";
 import { COMPUTER_CAPTURE_TRANSPORT_HEADER, LAN_AGENT_DESKTOP_VIDEO_OPERATION } from "@rabiroute/host-api/shared/peerTunnelContract";
 
@@ -23,20 +23,24 @@ const unavailable = { status: 503, headers: { "cache-control": "no-store" }, bod
 
 export function createLanAgentDesktopVideoOperation(computer: ApiOperationDefinition): ApiOperationDefinition {
   return {
-    contract: {
-      ...computer.contract, operationId: LAN_AGENT_DESKTOP_VIDEO_OPERATION, pathTemplate: desktopVideoPath,
+    contract: createLanAgentDesktopVideoContract(computer.contract),
+    handler: input => openDesktopVideo(input, computer.handler)
+  };
+}
+
+export function createLanAgentDesktopVideoContract(computer: ApiOperationContract): ApiOperationContract {
+  return {
+      ...computer, operationId: LAN_AGENT_DESKTOP_VIDEO_OPERATION, pathTemplate: desktopVideoPath,
       description: "Stream fragmented H.264 MP4 from the original WebGUI desktop control session.",
-      request: { ...computer.contract.request, body: { kind: "json", maxBytes: 2048, schema: desktopVideoRequest } },
-      responses: { ...computer.contract.responses, "200": { mediaType: mimeType, stream: {
+      request: { ...computer.request, body: { kind: "json", maxBytes: 2048, schema: desktopVideoRequest } },
+      responses: { ...computer.responses, "200": { mediaType: mimeType, stream: {
         framing: "bytes", maxFrameBytes: COMPUTER_LIMITS.chunkBytes,
         completion: "EOF when the original video producer ends.",
         cancellation: "Cancel pending reads and close the encoder for the original stream ID."
       } } },
       effects: { mode: "bounded-subscription", description: "Opens one encoder under an existing WebGUI control lease." },
       recovery: { strategy: "open-new-stream", description: "Reopen the video under the current control lease with a fresh stream ID." },
-      validators: computer.contract.validators.slice(0, 2)
-    },
-    handler: input => openDesktopVideo(input, computer.handler)
+      validators: computer.validators.slice(0, 2)
   };
 }
 

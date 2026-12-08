@@ -1,13 +1,56 @@
+[CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
     [string]$CandidateRoot,
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA "Programs\RabiRoute"),
+    [switch]$Preview,
     # Cover Host bootstrap, Manager/Tray readiness and their health admission probes.
     [int]$ReadyTimeoutSeconds = 420
 )
 
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
+
+function Get-DeveloperSwitchPlan($Previous, $Candidate, $Status, [string]$Reason) {
+    $baseline = [System.Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+    $candidateFiles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $changed = [System.Collections.Generic.List[string]]::new()
+    $comparable = $null -ne $Previous.files -and $null -ne $Candidate.files
+    if ($comparable) {
+        foreach ($file in $Previous.files) { $baseline[[string]$file.path] = [string]$file.sha256 }
+        foreach ($file in $Candidate.files) {
+            $path = [string]$file.path
+            [void]$candidateFiles.Add($path)
+            if ($baseline[$path] -cne [string]$file.sha256) { $changed.Add($path) }
+        }
+        foreach ($path in $baseline.Keys) { if (-not $candidateFiles.Contains($path)) { $changed.Add($path) } }
+    }
+    $components = $changed | ForEach-Object {
+        switch -Regex ($_) {
+            '^RabiRouteHost\.Core\.' { 'hostCore'; break }
+            '^dist/plugins/' { 'plugins'; break }
+            '^(?:ribiwebgui/dist|dist/web-patches)/' { 'web'; break }
+            '^desktop-runtime/|^desktop/tray-task-window/' { 'tray'; break }
+            '^apps/rabi-agent/' { 'node'; break }
+            '^node\.exe$' { 'nodeRuntime'; break }
+            '^scripts/(?:rabilink-|lib/rabilink-)' { 'relay'; break }
+            '^dist/' { 'manager'; break }
+            default { 'otherReleaseFiles' }
+        }
+    } | Group-Object | Sort-Object Name | ForEach-Object { @{ owner = $_.Name; changedFiles = $_.Count } }
+    return [ordered]@{
+        baselineReleaseId = [string]$Previous.releaseId
+        candidateReleaseId = [string]$Candidate.releaseId
+        applicationGenerationId = [string]$Status.applicationGenerationId
+        managerInstanceId = [string]$Status.managerInstanceId
+        managerPid = $Status.managerPid
+        reason = $Reason
+        comparisonAvailable = $comparable
+        hostCoreChanged = if ($comparable) { @($changed | Where-Object { $_ -match '^RabiRouteHost\.Core\.' }).Count -gt 0 } else { $null }
+        changedComponents = @($components)
+        changedPathSample = @($changed | Sort-Object | Select-Object -First 12)
+    }
+}
 
 function Get-InstallMutexName([string]$NormalizedInstallRoot) {
     $bytes = [Text.UTF8Encoding]::new($false).GetBytes($NormalizedInstallRoot.ToLowerInvariant())
@@ -269,10 +312,11 @@ try {
     $previousPointer = [Text.UTF8Encoding]::new($false).GetString($previousPointerBytes) | ConvertFrom-Json
     $expectedVersionPath = "versions/$([string]$manifest.releaseId)"
     $expectedCandidateRoot = Join-Path $versionsRoot ([string]$manifest.releaseId)
-    if ($previousStatus.Response.state -in @("healthy", "degraded") -and
-        $previousReleaseId -ceq $manifest.releaseId -and $previousPointer.versionPath -ceq $expectedVersionPath -and
+    $pointerMatches = $previousReleaseId -ceq $manifest.releaseId -and $previousPointer.versionPath -ceq $expectedVersionPath -and
         $previousPointer.payloadSha256 -ceq $manifest.payloadSha256 -and
-        $CandidateRoot.Equals($expectedCandidateRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        $CandidateRoot.Equals($expectedCandidateRoot, [StringComparison]::OrdinalIgnoreCase)
+    $switchReason = if (-not $pointerMatches) { 'candidate-differs-from-current-pointer' } else { 'current-runtime-not-ready' }
+    if ($pointerMatches -and $previousStatus.Response.state -in @("healthy", "degraded")) {
         $ready = Wait-Ready $hostExe $currentPath $manifest.releaseId $ReadyTimeoutSeconds
         Assert-CurrentPointerToken -CurrentPath $currentPath -ExpectedToken $previousPointerToken
         if ($ready.Status.applicationGenerationId -cne $previousStatus.Response.applicationGenerationId -or
@@ -286,10 +330,29 @@ try {
             $loadedReleaseMatches = $ready.ManagerCommandLine -match ('(?:^|\s)(?:"{0}"|{0})(?:\s|$)' -f $managerEntry)
         }
         if ($loadedReleaseMatches) {
-            Write-ActivationResult $manifest $ready $false
+            if ($Preview) {
+                @{ ok = $true; preview = $true; action = 'already-active'; switchPlan = (Get-DeveloperSwitchPlan $manifest $manifest $ready.Status 'candidate-already-loaded') } | ConvertTo-Json -Depth 6
+            } else { Write-ActivationResult $manifest $ready $false }
             return
         }
+        $switchReason = 'loaded-release-does-not-match-pointer'
     }
+    $previousManifest = @{ releaseId = $previousReleaseId }
+    if ($previousReleaseId -match '^[0-9]+\.[0-9]+\.[0-9]+-[a-f0-9]{12}$') {
+        $baselinePath = Join-Path $versionsRoot "$previousReleaseId/release-manifest.json"
+        try {
+            $installedManifest = Get-Content -Raw -LiteralPath $baselinePath | ConvertFrom-Json
+            if ($installedManifest.releaseId -ceq $previousReleaseId -and $installedManifest.payloadSha256 -ceq $previousPointer.payloadSha256) {
+                $previousManifest = $installedManifest
+            }
+        } catch { Write-Verbose "The current release manifest is unavailable for comparison." }
+    }
+    $switchPlan = Get-DeveloperSwitchPlan $previousManifest $manifest $previousStatus.Response $switchReason
+    if ($Preview) {
+        @{ ok = $true; preview = $true; action = 'full-generation-switch'; switchPlan = $switchPlan } | ConvertTo-Json -Depth 6
+        return
+    }
+    Write-Verbose ($switchPlan | ConvertTo-Json -Depth 5 -Compress)
     $sourcePatchPreflight = Join-Path $CandidateRoot "scripts\check-source-patch-upgrade.mjs"
     if (Test-Path -LiteralPath $sourcePatchPreflight -PathType Leaf) {
         & (Join-Path $CandidateRoot "node.exe") $sourcePatchPreflight $CandidateRoot (Join-Path $InstallRoot "data\.runtime\source-patches")

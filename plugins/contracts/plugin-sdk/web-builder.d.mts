@@ -18,6 +18,7 @@ export interface WebPluginBuildResult {
   inputs: { path: string; sha256: string }[]; toolchain: { node: string; builderSha256: string };
 }
 export function buildPluginWebPackage(options: WebPluginBuildOptions): Promise<WebPluginBuildResult>;
+export function webAssetDigestVitePlugin(): Plugin;
 export function webRuntimeVitePlugin(root: string, modules: readonly Omit<WebRuntimeModule, 'exports'>[], options?: { importer?: string }): Plugin;
 export function pluginWebRuntimeProxy(root: string, manifest: WebRuntimeCatalog): Plugin & { requiredImports(): WebPackageManifest['runtime'] };
 export function pluginEntryStyles(manifest: Record<string, { isEntry?: boolean; css?: string[]; imports?: string[]; dynamicImports?: string[] }>): string[];

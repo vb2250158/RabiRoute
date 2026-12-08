@@ -8,6 +8,30 @@ import { WEB_RUNTIME_ABI, WEB_RUNTIME_KEY } from './web-runtime.mjs';
 
 const virtual = '\0rabi-web-runtime';
 
+/** Pin the original bytes of an asset imported via Vite's URL loader. */
+export function webAssetDigestVitePlugin() {
+  const suffix = '?rabi-sha256';
+  const imports = new Map();
+  return {
+    name: 'rabi-web-asset-digest',
+    enforce: 'pre',
+    async resolveId(id, importer) {
+      if (!importer || !id.endsWith(suffix)) return;
+      const resolved = await this.resolve(id.slice(0, -suffix.length), importer, { skipSelf: true });
+      if (!resolved || resolved.external || !path.isAbsolute(resolved.id)) this.error('Cannot resolve asset digest: ' + id);
+      const virtualId = '\0rabi-web-asset-digest:' + resolved.id;
+      imports.set(virtualId, resolved.id);
+      return virtualId;
+    },
+    async load(id) {
+      const file = imports.get(id);
+      if (!file) return;
+      this.addWatchFile(file);
+      return 'export default ' + JSON.stringify(createHash('sha256').update(await fs.readFile(file)).digest('hex'));
+    }
+  };
+}
+
 async function renameBuildDirectory(source, destination) {
   for (let attempt = 0; ; attempt++) {
     try {
@@ -167,7 +191,7 @@ export async function buildPluginWebPackage(options = {}) {
   let previous = false, committed = false;
   try {
     await tools.build({ configFile: false, root: source, base: './', logLevel: options.logLevel ?? 'info',
-      plugins: [tools.vue(), proxy, captureInputs()], worker: { plugins: () => [captureInputs()] },
+    plugins: [tools.vue(), proxy, webAssetDigestVitePlugin(), captureInputs()], worker: { plugins: () => [captureInputs()] },
       resolve: { alias: options.aliases ?? {} },
       build: { target: 'esnext', assetsInlineLimit: options.assetsInlineLimit, outDir: staged, emptyOutDir: true, manifest: true,
         rollupOptions: { preserveEntrySignatures: 'exports-only', input: { client: input },

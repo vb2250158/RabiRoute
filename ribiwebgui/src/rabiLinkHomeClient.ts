@@ -141,12 +141,18 @@ export function requestPhoneScreenOperation(device: Pick<RabiLinkHomeDevice, "id
 export type AndroidAdbAction = { action: "adb.status" | "adb.apps.list" }
   | { action: "adb.apps.open"; requestId: string; packageId: string }
   | { action: "adb.logs.read"; packageId: string }
-  | { action: "adb.install.begin"; requestId: string; fileName: string; size: number }
-  | { action: "adb.install.chunk"; requestId: string; offset: number; data: string }
-  | { action: "adb.install.commit" | "adb.install.status" | "adb.install.cancel"; requestId: string };
+  | { action: "adb.install.begin"; requestId: string; fileName: string; size: number; controlSessionId?: string }
+  | { action: "adb.install.chunk"; requestId: string; offset: number; data: string; controlSessionId?: string }
+  | { action: "adb.install.commit" | "adb.install.cancel"; requestId: string; controlSessionId?: string }
+  | { action: "adb.install.status"; requestId: string };
+
+export type AndroidControlAction = { action: "control.begin"; requestId: string }
+  | { action: "control.status"; controlSessionId?: string }
+  | { action: "control.end"; controlSessionId: string };
 
 export async function requestDeviceScreenOperation(target: DeviceScreenTarget,
-  input: PhoneControlAction | AndroidAdbAction | { action: "display.open"; requestId: string } | { action: "display.close" },
+  input: PhoneControlAction | ((AndroidAdbAction | AndroidControlAction) & { webSessionToken?: string })
+    | { action: "display.open"; requestId: string } | { action: "display.close"; controlSessionId?: string; webSessionToken?: string },
   signal: AbortSignal, accessToken?: string) {
   const response = await fetch("/api/device-control/execute", {
     method: "POST", signal, headers: { "content-type": "application/json", ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}) },

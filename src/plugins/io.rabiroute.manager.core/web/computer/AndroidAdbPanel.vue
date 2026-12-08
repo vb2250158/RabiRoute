@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import { managerAccessToken } from "../../../../../ribiwebgui/src/managerApi";
-import { requestDeviceScreenOperation, type AndroidAdbAction, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
+import { requestDeviceScreenOperation, type AndroidAdbAction, type AndroidControlAction, type AndroidDisplayDirectoryEntry } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 
 type App = { packageId: string; versionCode: string; versionName?: string };
 type InstallReceipt = { state: string; received?: number; size?: number; app?: App; detail?: string };
@@ -27,6 +27,8 @@ const labels: Record<string, string> = { uploading: "正在上传 APK", installi
   installed: "已安装并核对版本", failed: "APK 安装失败", uncertain: "结果待确认，请查看应用版本",
   cancelled: "已取消 APK 上传", absent: "原安装回执已过期" };
 const storageKey = "rabi-adb-install:" + JSON.stringify([props.entry.target.ownerDeviceId, props.entry.target.bridgeId]);
+const controlStorageKey = storageKey + ":control";
+const browserStorageKey = "rabi-adb-control-browser";
 let installId = window.sessionStorage.getItem(storageKey) || undefined;
 let uploadFile: File | undefined;
 let launch: { packageId: string; requestId: string } | undefined;
@@ -51,8 +53,22 @@ watch(() => receipt.value?.state, () => {
 });
 watch([() => props.entry.online, busy], scheduleReceipt);
 
-function call(input: AndroidAdbAction) {
-  return requestDeviceScreenOperation(props.entry.target, input, lifetime.signal, managerAccessToken());
+function call(input: AndroidAdbAction | AndroidControlAction) {
+  const scoped = input.action.startsWith("control.") || ("controlSessionId" in input && Boolean(input.controlSessionId));
+  if (!scoped) return requestDeviceScreenOperation(props.entry.target, input, lifetime.signal, managerAccessToken());
+  const webSessionToken = window.sessionStorage.getItem(browserStorageKey) || browserUuid();
+  window.sessionStorage.setItem(browserStorageKey, webSessionToken);
+  return requestDeviceScreenOperation(props.entry.target, { ...input, webSessionToken }, lifetime.signal, managerAccessToken());
+}
+
+async function endControl(controlSessionId: string | undefined) {
+  if (!controlSessionId || controlSessionId === "pending") return;
+  try {
+    await call({ action: "control.end", controlSessionId });
+    window.sessionStorage.removeItem(controlStorageKey);
+  } catch {
+    if (!lifetime.signal.aborted) message.value = "安装回执已保留，操控会话释放待确认";
+  }
 }
 
 async function perform(kind: string, work: () => Promise<void>) {
@@ -92,6 +108,7 @@ function recordInstall(value: InstallReceipt) {
     installId = undefined;
     uploadFile = undefined;
     window.sessionStorage.removeItem(storageKey);
+    window.sessionStorage.removeItem(controlStorageKey);
     if (value.state === "installed" && value.app) {
       packageId.value = value.app.packageId;
       file.value = undefined;
@@ -101,7 +118,9 @@ function recordInstall(value: InstallReceipt) {
 
 async function checkReceipt() {
   if (!installId) return;
+  const controlSessionId = window.sessionStorage.getItem(controlStorageKey) ?? undefined;
   recordInstall(await call({ action: "adb.install.status", requestId: installId }) as InstallReceipt);
+  if (!running.value) await endControl(controlSessionId);
   if (receipt.value?.state === "installed") await readApps();
 }
 
@@ -112,9 +131,27 @@ function install() {
       message.value = "请选择 512 MiB 以内的 APK 文件";
       return;
     }
+    const freshInstall = !installId;
     const requestId = installId ??= browserUuid();
     window.sessionStorage.setItem(storageKey, requestId);
-    let reply = await call({ action: "adb.install.begin", requestId, fileName: selected.name, size: selected.size }) as InstallReceipt;
+    if (freshInstall && props.entry.capabilities.includes("control.begin")) {
+      window.sessionStorage.setItem(controlStorageKey, "pending");
+    }
+    let controlSessionId: string | undefined;
+    if (window.sessionStorage.getItem(controlStorageKey)) {
+      const session = await call({ action: "control.begin", requestId });
+      if (session.state === "ended") {
+        await checkReceipt();
+        return;
+      }
+      if (session.state !== "active" || typeof session.controlSessionId !== "string") {
+        message.value = "设备正在操控中，释放后可继续上传";
+        return;
+      }
+      controlSessionId = session.controlSessionId;
+      window.sessionStorage.setItem(controlStorageKey, controlSessionId);
+    }
+    let reply = await call({ action: "adb.install.begin", requestId, fileName: selected.name, size: selected.size, controlSessionId }) as InstallReceipt;
     recordInstall(reply);
     if (reply.state === "uploading") {
       const received = reply.received ?? 0;
@@ -125,23 +162,33 @@ function install() {
         const bytes = new Uint8Array(await selected.slice(offset, end).arrayBuffer());
         let binary = "";
         for (let index = 0; index < bytes.length; index += 8192) binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
-        reply = await call({ action: "adb.install.chunk", requestId, offset, data: btoa(binary) }) as InstallReceipt;
+        reply = await call({ action: "adb.install.chunk", requestId, offset, data: btoa(binary), controlSessionId }) as InstallReceipt;
         recordInstall(reply);
-        if (reply.state !== "uploading") return;
+        if (reply.state !== "uploading") {
+          await endControl(controlSessionId);
+          return;
+        }
         if ((reply.received ?? 0) < end) throw new Error("APK_CHUNK_NOT_CONFIRMED");
         if (end >= received) uploadFile = selected;
         offset = end;
       }
-      recordInstall(await call({ action: "adb.install.commit", requestId }) as InstallReceipt);
+      recordInstall(await call({ action: "adb.install.commit", requestId, controlSessionId }) as InstallReceipt);
     }
     if (receipt.value?.state === "installing") await checkReceipt();
-    else if (receipt.value?.state === "installed") await readApps();
+    else {
+      await endControl(controlSessionId);
+      if (receipt.value?.state === "installed") await readApps();
+    }
   });
 }
 
 function cancelUpload() {
   return perform("cancel", async () => {
-    if (installId) recordInstall(await call({ action: "adb.install.cancel", requestId: installId }) as InstallReceipt);
+    if (!installId) return;
+    const controlSessionId = window.sessionStorage.getItem(controlStorageKey) ?? undefined;
+    recordInstall(await call({ action: "adb.install.cancel", requestId: installId,
+      ...(controlSessionId && controlSessionId !== "pending" ? { controlSessionId } : {}) }) as InstallReceipt);
+    await endControl(controlSessionId);
   });
 }
 

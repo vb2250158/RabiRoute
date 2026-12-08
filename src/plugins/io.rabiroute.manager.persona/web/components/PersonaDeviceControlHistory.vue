@@ -191,7 +191,7 @@ function operationTypes(call: Call) {
 }
 const actionItems = computed(() => [
   { ...all(), icon: 'mdi-filter-variant' },
-  ...actions.value.map(value => ({
+  ...actions.value.filter(value => value !== 'control.begin' && value !== 'control.end').map(value => ({
     title: actionPresentation[value] ? `${formatAction(value)} (${value})` : value,
     value,
     icon: actionIcon(value),

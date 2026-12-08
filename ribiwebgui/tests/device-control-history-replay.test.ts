@@ -39,7 +39,8 @@ test("device history shows screenshots and recordings from the actual operation 
       readVideo = true;
       data = preview;
     } else {
-      data = { items: [], recording: { enabled: true } };
+      data = { items: [], recording: { enabled: true },
+        actions: ["control.begin", "input.perform", "control.end", "screen.capture"] };
     }
     return { ok: true, json: async () => ({ code: 0, data }) };
   };
@@ -61,6 +62,11 @@ test("device history shows screenshots and recordings from the actual operation 
   const scope = vue.effectScope();
   t.after(() => scope.stop());
   const model = scope.run(() => module.exports.default.setup({ version: 0 }, { expose() {} }));
+  await model.load();
+  assert.deepEqual(Array.from(model.actionItems.value, item => (item as { value: string }).value),
+    ["all", "input.perform", "screen.capture"]);
+  assert.deepEqual(Array.from(model.operationTypes({ actionTypes: ["control.begin", "control.end"] }),
+    item => (item as { label: string }).label), ["开始控制", "结束控制"]);
   await model.openDetail({ callId: "fixture-call", summary: "input.perform", startedAt: new Date(1000).toISOString() });
   assert.equal(model.stage.value?.spanId, "execute");
   assert.equal(model.steps.value[0]?.type, "click");

@@ -1,8 +1,8 @@
 import { computerControlRequiresAgent, computerRequestSchemaForDefinition, BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION, COMPUTER_LIMITS, type ComputerSettingsDefinition, type ComputerExecutionContext } from "@rabiroute/host-api/shared/agentInteractiveProtocol";
 import { assertTrustedLanAgentPrincipal } from "@rabiroute/host-api/manager/lanAgentRequestAccess";
-import type { ApiOperationDefinition, ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
+import type { ApiOperationContract, ApiOperationDefinition, ApiOperationResult } from "@rabiroute/host-api/manager/apiOperationContract";
 import { COMPUTER_CAPTURE_TRANSPORT_HEADER, type ComputerCaptureTransport } from "@rabiroute/host-api/shared/peerTunnelContract";
-import { LAN_AGENT_INTERACTIVE_ROUTES, interactiveOperation, type InteractiveContext } from "./lanAgentInteractiveContract.js";
+import { LAN_AGENT_INTERACTIVE_ROUTES, interactiveApiContract, interactiveOperation, type InteractiveContext } from "./lanAgentInteractiveContract.js";
 import { createLanAgentDesktopVideoOperation } from "./lanAgentDesktopVideoRoute.js";
 
 export function computerAgentIdentityRequired(): ApiOperationResult {
@@ -12,9 +12,10 @@ export function computerAgentIdentityRequired(): ApiOperationResult {
     mutationOutcome: "not_started", uncertain: false, retryable: false } };
 }
 
+const computerRoute = LAN_AGENT_INTERACTIVE_ROUTES.find(route => route.key === "computer.execute")!;
+
 export function createLanAgentComputerOperations(context: InteractiveContext & {computerSettingsDefinition?:ComputerSettingsDefinition}): readonly ApiOperationDefinition[] {
-  const operations = LAN_AGENT_INTERACTIVE_ROUTES.filter(route => route.key === "computer.execute").map(route => {
-    const operation = interactiveOperation(route, context, async (input, guard) => {
+  const operation = interactiveOperation(computerRoute, context, async (input, guard) => {
     const body = input.body as Record<string, unknown>, instanceId = input.path.instanceId!;
     const computerDefinition=context.computerSettingsDefinition??context.registry.getComputerSettingsDefinition?.()??BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION;
     const definition = computerDefinition.actionDefinition(String(body.action)), capability = definition?.capability;
@@ -67,8 +68,14 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
     return { status: 200, headers: { "cache-control": "no-store",
       ...(captureTransport ? { [COMPUTER_CAPTURE_TRANSPORT_HEADER]: captureTransport } : {}) }, body: { code: 0, data } };
   });
-    const definition=context.computerSettingsDefinition??context.registry.getComputerSettingsDefinition?.()??BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION;
-    const contract=operation.contract;
+  const definition = context.computerSettingsDefinition ?? context.registry.getComputerSettingsDefinition?.() ?? BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION;
+  const computer = { ...operation, contract: createLanAgentComputerContract(definition) };
+  return [computer, createLanAgentDesktopVideoOperation(computer)];
+}
+
+/** The aggregate API can compose the stable contract without constructing a second handler. */
+export function createLanAgentComputerContract(definition = BOOTSTRAP_COMPUTER_SETTINGS_DEFINITION): ApiOperationContract {
+    const contract = interactiveApiContract(computerRoute);
     const successResponse=contract.responses["200"]!;
     if (contract.request.body.kind !== "json") throw new TypeError("Computer execution requires its existing JSON request contract.");
     const schema = computerRequestSchemaForDefinition(definition);
@@ -79,7 +86,7 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
       desktopPreviousFrameHash: Reflect.get(capture.properties, "desktopPreviousFrameHash") ??
         { type: "string", pattern: COMPUTER_LIMITS.hashPattern },
     });
-    return {...operation,contract:{...contract,
+    return {...contract,
       request:{...contract.request,body:{...contract.request.body,schema}},
       responses:{...contract.responses,"200":{...successResponse,schema:{
         ...(successResponse.schema as Record<string,unknown>),
@@ -89,7 +96,5 @@ export function createLanAgentComputerOperations(context: InteractiveContext & {
         ]
       }}},
       effects:{...contract.effects,request:{bodyPath:["action"],modes:Object.fromEntries(Object.entries(definition.actions).map(([key,value])=>[key,value.readOnly?"read":"write"])) as Record<string,"read"|"write">}}
-    }};
-  });
-  return [...operations, createLanAgentDesktopVideoOperation(operations[0]!)];
+    };
 }

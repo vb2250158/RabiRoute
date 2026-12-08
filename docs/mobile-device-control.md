@@ -220,6 +220,10 @@ Android 15 起，系统确认手柄绑定到某块独立屏后，设备目录才
 
 Agent 从设备目录保留原 `target`，调用 `adb.install.begin`、`adb.install.chunk` 和 `adb.install.commit`。桥接端的单包上限为 512 MiB。通过 `adb.status` 读取分片大小，默认每片最多 128 KiB 原始字节。通过 Relay API 发起时，在请求的 JSON 正文中提交 Base64 分片。用同一个 `requestId` 查询 `adb.install.status` 后继续上传或读取安装结果。上传未提交时可以调用 `adb.install.cancel`。安装回执保留 30 分钟。
 
+目标公布 `control.begin` 时，可用一个新的 `requestId` 开启 Android 操控会话，在原 `target` 和原调用身份上携带返回的 `controlSessionId` 连续执行。桥接目标支持 ADB 启动和分片安装，独立屏目标支持触摸、启动应用和手柄批次。操作结束后调用 `control.end`，空闲 60 秒也会释放会话。旧客户端在目标无显式会话时可继续批次操作。新版 WebGUI 在支持会话的桥接目标上为新 APK 上传自动启用会话。
+
+截图、状态和原操作回执仍可独立读取。结束会话会停止后续输入，并清理属于该会话且尚未提交的安装文件。已经提交的安装可通过原 `adb.install.status` 回执继续核对。手机物理屏幕触控继续使用一次 `input.perform` 批次及手机端授权。
+
 手机的屏幕、定位和文件通道分别注册。客户端在事件订阅中使用 `phoneChannels=declared`。Relay 确认会话有效后，用响应头 `x-rabilink-phone-channels: declared` 确认支持声明模式，并公布相应能力。只支持看屏幕和定位的设备可以只声明这两项。已有 Android 客户端继续使用原文件会话合同。
 
 iPhone 的屏幕查看计划用用户在手机上启动的 ReplayKit 广播。控制由兼容 Mac 使用 Apple 的 iPhone 镜像。屏幕客户端、Mac 桥接及其真机验收仍待完成。 [ReplayKit 广播](https://developer.apple.com/documentation/replaykit/rpbroadcastsamplehandler) · [iPhone 镜像](https://support.apple.com/en-us/120421)

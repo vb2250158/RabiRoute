@@ -8,6 +8,18 @@ export function enrollmentOrigin(value: string): string {
   return url.origin;
 }
 
+export function enrollmentInstallerUrl(asset: string, pageUrl: string, directManagerUrl: string): string {
+  const url = new URL(asset, pageUrl);
+  url.search = "";
+  url.hash = "";
+  const resource = /^(.*?)(\/(?:api\/plugins\/modules|_rabiroute\/web)\/.+)$/.exec(url.pathname);
+  // The account Web proxy can rewrite JavaScript. Installation needs the original bytes.
+  if (resource?.[1]) return new URL(resource[2]!, enrollmentOrigin(directManagerUrl)).href;
+  try { enrollmentOrigin(url.href); }
+  catch { return new URL(url.pathname, enrollmentOrigin(directManagerUrl)).href; }
+  return url.href;
+}
+
 export function buildLanAgentBootstrapPrompt(input: {
   managerUrl: string; managerGuid: string; token: string; publicKeySha256: string;
   installerUrl: string; installerSha256: string;

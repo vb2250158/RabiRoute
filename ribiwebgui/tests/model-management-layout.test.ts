@@ -23,7 +23,7 @@ test("environment and jobs use compact rows with collapsed guidance", () => {
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
 
   assert.match(source, /<section class="environment-bar"/);
-  assert.match(source, /<section v-if="displayedJob && .*" class="job-row" role="status"/);
+  assert.match(source, /<section v-if="!apiManagement && displayedJob && [^"]+" class="job-row" role="status"/);
   assert.match(source, /activeJob\.value \?\? snapshot\.value\?\.lastJob/);
   assert.match(source, /<details class="model-help">\s*<summary>/);
   assert.doesNotMatch(source, /runtime-grid|runtime-card|job-card|section-kicker|01 \/ RUNTIME|02 \/ TASK|03 \/ CATALOG|min-height: 250px/);
@@ -84,7 +84,7 @@ test("compact controls retain accessible names, selection and theme tokens", () 
 
   assert.match(source, /:aria-label="copy\.search"/);
   assert.match(source, /:aria-label="copy\.refresh"/);
-  assert.match(source, /:aria-pressed="!callsOpen && capability === item\.value"/);
+  assert.match(source, /<section v-if="!settings && !apiManagement && !callsOpen" id="model-library-panel"[^>]*>[\s\S]*?:aria-pressed="capability === item\.value"/);
   const table = fs.readFileSync(new URL("../src/components/ModelLibraryTable.vue", import.meta.url), "utf8");
   assert.match(table, /class="model-table-shell" tabindex="0" role="region"/);
   assert.match(source, /summary:focus-visible/);
@@ -95,7 +95,9 @@ test("compact controls retain accessible names, selection and theme tokens", () 
 
 test("call history has a deep link and loads separately from the catalog", () => {
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
+  assert.match(source, /route\.query\.view === "calls"/);
   assert.match(source, /route\.query\.tab === "calls"/);
-  assert.match(source, /:aria-pressed="callsOpen"\s+prepend-icon="mdi-history"\s+@click="selectCapability\('calls'\)"/);
-  assert.match(source, /<ModelCallHistory v-if="callsOpen" \/>\s*<ApiModelServices v-else/);
+  assert.match(source, /<v-tab value="calls" aria-controls="model-calls-panel">/);
+  assert.match(source, /<ModelCallHistory v-if="callsOpen" id="model-calls-panel" role="tabpanel"/);
+  assert.match(source, /if \(calls \|\| !device \|\| \(!isSpeechCategory\.value && kind !== "llm"\)\) return/);
 });

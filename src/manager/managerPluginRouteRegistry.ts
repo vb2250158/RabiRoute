@@ -22,6 +22,7 @@ import type { CallObservation } from "./agentCallHistory.js";
 import { businessConnectionRequestUrl, hasAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
 import { writeApiOperationStream } from "./apiOperationStream.js";
 import { cancelDefaultRequestBodyTimer } from "./agentUploadDeadline.js";
+import { LAN_AGENT_DESKTOP_VIDEO_OPERATION } from "../shared/peerTunnelContract.js";
 import { ApiStreamRetirementOwner, type ApiStreamRetirementSnapshot } from "./apiStreamRetirementOwner.js";
 import { registerApiHttpProxies } from "./apiHttpProxyBinding.js";
 import { createExternalListenerHttpProxy, NATIVE_LISTENER_HTTP_PREFIX, type NativeHttpRequestFactory } from "./apiExternalListenerHttpProxy.js";
@@ -190,9 +191,21 @@ function rejectApiUpgrade(socket: Duplex, status: number, body: unknown, headers
 
 export class ManagerPluginRouteRegistry {
   #deviceCommandInvokers = new WeakMap<object, (input: ApiOperationInput, body: Record<string, unknown>) => Promise<ApiOperationResult>>();
+  private nestedComputerInvokers?: WeakMap<CompiledApiContract, (input: ApiOperationInput) => Promise<ApiOperationResult>>;
   #observeDeviceGroup?: (event: CallObservation) => void;
 
   setDeviceGroupObserver(observer: (event: CallObservation) => void) { this.#observeDeviceGroup = observer; }
+
+  /** Use the active owner of the LAN computer API with the original request authority. */
+  invokeLanComputerOperation(operationId: string, input: ApiOperationInput): Promise<ApiOperationResult> | undefined {
+    for (const batch of this.activeBatches()) {
+      for (const route of batch.routes) {
+        if (route.operation?.contract.operationId === operationId) {
+          return this.nestedComputerInvokers?.get(route.operation)?.(input);
+        }
+      }
+    }
+  }
 
   async invokeDeviceCommand(input: ApiOperationInput, body: Record<string, unknown>, group?: { executionId: string; intent: string; recordingId?: string }): Promise<ApiOperationResult> {
     const operation = this.activeBatches().flatMap(batch => batch.routes).find(route => route.operation?.contract.operationId === "manager.device-control.execute")?.operation;
@@ -427,6 +440,86 @@ export class ManagerPluginRouteRegistry {
     const tracker = new ManagerPluginRequestTracker();
     const streams = new Map<AbortController, ServerResponse>();
     let closing = false;
+    const nestedStreams = new Set<AbortController>();
+    for (const operation of compiled) {
+      const id = operation.contract.operationId;
+      if (id !== "manager.lan-agent.computer.execute" && id !== LAN_AGENT_DESKTOP_VIDEO_OPERATION) continue;
+      (this.nestedComputerInvokers ??= new WeakMap()).set(operation, input => tracker.trackOperation((async () => {
+        if (closing) throw new ApiContractError(503, "DEVICE_CONTROL_UNAVAILABLE", "operation", id, false, "not_started");
+        let dispatched = false;
+        const assertAuthority = () => {
+          try { if (hasAuthenticatedConnectionRequest(input.request)) return; }
+          catch { /* Authority was revoked by the original connection owner. */ }
+          throw new ApiContractError(403, "API_REQUEST_AUTHORITY_REVOKED", "authorization", id, dispatched, dispatched ? "unknown" : "not_started");
+        };
+        input.signal?.throwIfAborted();
+        assertAuthority();
+        const request = readApiRequestEnvelope(operation, input.request, input.url);
+        if (operation.contract.request.body.kind !== "json" || !operation.bodyValidator?.(input.body)) {
+          throw new ApiContractError(400, "API_REQUEST_SCHEMA_MISMATCH", "body", id, false, "not_started");
+        }
+        validateLanAgentRequestBody(input.request, input.body);
+        const release = this.admitOperation(instanceId, id);
+        if (!release) throw new ApiContractError(409, "API_OPERATION_CAPACITY_EXCEEDED", "operation", id, false, "not_started");
+        const lifetime = new AbortController();
+        const signal = input.signal ? AbortSignal.any([input.signal, lifetime.signal]) : lifetime.signal;
+        let retirement: ApiStreamRetirementOwner | undefined;
+        const retainStream = (source: ApiOperationStream | undefined, captureUnconfirmed = false) => {
+          const owner = new ApiStreamRetirementOwner(source, { instanceId, operationId: id, activationId }, { captureUnconfirmed });
+          retirement = owner;
+          nestedStreams.add(lifetime);
+          this.streamRetirements.add(owner);
+          const abort = () => { void owner.retire(signal.reason).catch(() => undefined); };
+          signal.addEventListener("abort", abort, { once: true });
+          const settle = () => {
+            signal.removeEventListener("abort", abort);
+            this.streamRetirements.delete(owner);
+            nestedStreams.delete(lifetime);
+            release();
+          };
+          void tracker.trackOperation(owner.completion).then(settle, settle);
+          if (closing) lifetime.abort(new Error("API stream registration retired."));
+          if (signal.aborted) abort();
+          return owner;
+        };
+        try {
+          const envelope = { ...input, ...request, signal };
+          const prepared = operation.prepare ? await operation.prepare(envelope) : operation.handler;
+          assertAuthority();
+          signal.throwIfAborted();
+          dispatched = typeof prepared === "function";
+          const result = typeof prepared === "function" ? await prepared(envelope) : prepared;
+          const { status, body, headers, mutationOutcome } = result;
+          const output = { status, body, headers, mutationOutcome };
+          let stream: ApiOperationStream | undefined;
+          try { stream = result.stream; }
+          catch (error) { retainStream(undefined, true); throw error; }
+          if (stream) {
+            const original = stream;
+            let iterator: AsyncIterator<unknown> | undefined;
+            const frames = { [Symbol.asyncIterator]: () => iterator ??= original.frames[Symbol.asyncIterator]() };
+            const owner = retainStream({ frames, cancel: reason => original.cancel(reason) });
+            validateApiOperationResult(operation, { ...output, stream });
+            assertAuthority();
+            signal.throwIfAborted();
+            return { ...output, stream: {
+              signal: stream.signal ? AbortSignal.any([signal, stream.signal]) : signal,
+              cancel: reason => owner.retire(reason),
+              frames: (async function* () {
+                try { yield* frames; }
+                finally { await owner.retire(undefined); }
+              })()
+            } };
+          }
+          validateApiOperationResult(operation, output);
+          assertAuthority();
+          return output;
+        } catch (error) {
+          void retirement?.retire(error).catch(() => undefined);
+          throw error;
+        } finally { if (!retirement) release(); }
+      })()));
+    }
     for (const operation of compiled) if (operation.contract.operationId === "manager.device-control.execute") {
       this.#deviceCommandInvokers.set(operation, (input, body) => tracker.trackOperation(Promise.resolve().then(async () => {
         if (closing) throw new ApiContractError(503, "DEVICE_CONTROL_UNAVAILABLE", "operation", operation.contract.operationId, false, "not_started");
@@ -688,6 +781,7 @@ export class ManagerPluginRouteRegistry {
     const unregister = this.register(instanceId, declarations);
     const unregisterTimeouts = registerTimeoutCatalog(compiled.flatMap(operation => operation.contract.request.deadlineMs === undefined ? [] : [{ key: `api.${operation.contract.operationId}.deadline`, defaultMs: operation.contract.request.deadlineMs, label: `接口总等待 · ${operation.contract.operationId}`, scope: operation.contract.pathTemplate, effect: "next-request" }]));
     return { dispose: async () => { closing = true; unregister(); unregisterTimeouts();
+      for (const controller of nestedStreams) controller.abort(new Error("API stream registration retired."));
       for (const [controller, response] of streams) {
         controller.abort(new Error("API stream registration retired."));
         if (!response.destroyed && !response.writableEnded) response.destroy();

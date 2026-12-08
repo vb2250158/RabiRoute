@@ -84,6 +84,8 @@ An unavailable Codex owner fails without `codex app-server`. An unavailable DSH 
 
 Online means the worker is connected. Task records distinguish delivery, acknowledgement, progress, completion and failure. DSH currently reports queue acceptance; read its actual reply in the bound session. Codex completion comes from Desktop broadcasts; read replies in the corresponding task. Local image paths are not sent directly to another computer. Full plan-assistant and message-processing-pool parity and remote persona-file synchronization still need verification; do not claim that all advanced local features have migrated.
 
+Current Core builds ship the enrollment UI and installer in the same plugin resource revision. The build hashes the original installer bytes. Initial adoption requires a Manager that serves this resource. With LAN access enabled, the target computer downloads the pinned file from the host's direct address and redeems a one-time invitation. The target computer needs that direct route even when the management page is opened through Relay. Older Core pages continue to use the legacy installer assets in the Web shell.
+
 ## Installation and releases
 
 | Platform | Private directory |

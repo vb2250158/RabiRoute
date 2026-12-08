@@ -355,11 +355,27 @@ test("selected package output matches full build and preserves unrelated candida
     await assert.rejects(fs.access(path.join(built.packagesRoot, "io.test.two")));
     const evidence = JSON.parse(await fs.readFile(path.join(outputDirectory, "build-evidence.json"), "utf8"));
     assert.equal(evidence.scope, "selected-packages");
+    assert.deepEqual(evidence.selectedProfile, ["io.test.one@1.0.0"]);
+    assert.ok(!evidence.inputSelections.includes("plugins/profiles/desktop.json"));
     assert.ok(evidence.timing.totalMs >= evidence.timing.preparedMs);
     assert.ok(evidence.artifacts.files.every(file => !file.path.includes("unrelated")));
     assert.match(evidence.verification, /build-only/);
     const loaded = await import(pathToFileURL(path.join(built.packagesRoot, "io.test.one/1.0.0/manager.mjs")));
     assert.equal(typeof loaded.activate, "function");
+    const profilePath = path.join(root, "plugins/profiles/desktop.json");
+    const profile = JSON.parse(await fs.readFile(profilePath, "utf8"));
+    profile.instances[1].version = "1.0.1";
+    await writeJson(profilePath, profile);
+    const resource = "packages/io.test.one/1.0.0/web/module.json";
+    const bytes = JSON.stringify({ pluginId: "io.test.one", version: "1.0.0" });
+    await fs.mkdir(path.dirname(path.join(outputDirectory, resource)), { recursive: true });
+    await fs.writeFile(path.join(outputDirectory, resource), bytes);
+    const closure = { outputRoot: outputDirectory, packages: [{ pluginId: "io.test.one", version: "1.0.0", path: resource, manifestSha256: digest(bytes) }],
+      inputs: [], runtimeManifestSha256: "a".repeat(64) };
+    await finalizeSelectedPluginWebArtifacts(root, closure);
+    profile.instances[0].version = "1.0.1";
+    await writeJson(profilePath, profile);
+    await assert.rejects(finalizeSelectedPluginWebArtifacts(root, closure), /Selected package versions changed/);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 

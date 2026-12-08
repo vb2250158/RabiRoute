@@ -6,6 +6,7 @@ import { assertTrustedLanAgentPrincipal } from "./lanAgentRequestAccess.js";
 import { getTrustedLanAgentSource } from "./lanAgentBodyAuthority.js";
 import type { PluginCatalogApiContext, PluginCatalogInvocation } from "./pluginCatalogRoutes.js";
 import { errorResponsePresentation } from "../shared/errorPresentation.js";
+import { isNodeEnrollmentInstallerResource } from "./webguiLanAccess.js";
 
 export type PluginCatalogAction = "catalog.read" | "reconciliation.read" | "reconciliation.run" | "modules.list" | "modules.read" | "instances.read" | "instances.update"
   | "packages.list" | "packages.import" | "packages.inspectUrl" | "packages.importUrl" | "instances.install" | "instances.remove";
@@ -133,6 +134,12 @@ export function createPluginCatalogOwner(context: PluginCatalogApiContext, readO
               assertCurrent();
               const result = await read.call(modules, input.id!, input.rev!, input.relativePath!, invocation);
               assertCurrent();
+              if (isNodeEnrollmentInstallerResource(result.path)) {
+                const generation = runtime.current();
+                const provider = generation.services.services.get("manager.core@1")?.providerInstanceId;
+                const owner = generation.records.find(record => record.status === "active" && record.identity.instanceId === provider);
+                if (owner?.identity.pluginId !== result.module.pluginId) return moduleMissing();
+              }
               const contentType = result.contentType ?? webPluginModuleContentType(result.path);
               return { status: 200, body: result.source, headers: { "content-type": contentType,
                 "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } };

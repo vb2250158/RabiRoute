@@ -4,7 +4,7 @@ import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { AddressInfo } from "node:net";
+import { Socket, type AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
 import type { RabiApiContext } from "../plugins/io.rabiroute.manager.route-control/src/manager/rabiApi.js";
 import { createRabiControlOperations } from "../plugins/io.rabiroute.manager.route-control/src/manager/rabiApiOperations.js";
@@ -19,6 +19,7 @@ import { createUnifiedSearchOperation } from "./unifiedSearchOperations.js";
 import { createApiDiscoveryOperations } from "../plugins/io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryRoutes.js";
 import { withAndroidAdbBridges } from "../plugins/io.rabiroute.manager.route-control/src/manager/androidAdbBridges.js";
 import { createAndroidDisplayRouting } from "./androidDisplayRouting.js";
+import { observeDeviceControlInput, webGuiComputerSource } from "./deviceControlCall.js";
 
 
 test("route-control installs link home from the same executable operation definitions", () => {
@@ -30,6 +31,24 @@ test("route-control installs link home from the same executable operation defini
   const owned = fs.readFileSync(new URL("../plugins/io.rabiroute.manager.route-control/hostRuntime.mjs", import.meta.url), "utf8");
   assert.match(owned, /createRabiControlOperations:\s*\(\) => createRabiControlOperations\(/);
   assert.doesNotMatch(plugin, /handleRabiApi|pathPrefix:|routeId:/);
+});
+
+test("Android browser control sources are scoped to the tab token", () => {
+  const sourceFor = (webSessionToken?: string, agent = false) => {
+    const request = new http.IncomingMessage(new Socket());
+    request.headers = { host: "fixture", origin: "http://fixture",
+      ...(agent ? { "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "fixture-task" } : {}) };
+    markAuthenticatedConnectionRequest(request);
+    const body = { action: "control.begin", target: { kind: "android-display", bridgeId: "fixture" }, webSessionToken };
+    assert.equal(observeDeviceControlInput("manager.device-control.execute", request, "/api/device-control/execute", body), true);
+    return webGuiComputerSource(request, body, "fixture-manager")?.sourceId;
+  };
+  const token = randomUUID();
+  assert.match(sourceFor(token) ?? "", /^webgui:/);
+  assert.equal(sourceFor(token), sourceFor(token));
+  assert.notEqual(sourceFor(token), sourceFor(randomUUID()));
+  assert.equal(sourceFor(), undefined);
+  assert.equal(sourceFor(token, true), undefined);
 });
 
 async function server(t: TestContext, handler: http.RequestListener): Promise<string> {
@@ -88,6 +107,63 @@ test("the device directory identifies the local computer from its single compute
   assert.equal(reads, 1);
 });
 
+test("a display session owns writes while observations and other displays remain independent", async t => {
+  const operation = createLanAgentComputerOperations({ registry: {} as LanAgentRegistry, isManagementRequestAuthorized: () => false })[0]!;
+  const target = { kind: "android-display" as const, bridgeId: "bridge", surfaceId: "display-one" };
+  const other = { ...target, surfaceId: "display-two" };
+  let start!: () => void;
+  const started = new Promise<void>(resolve => { start = resolve; });
+  let executions = 0;
+  let inputCancelled = false;
+  const original: DeviceComputerPort = { operation, list: async () => ({ computers: [], sourceErrors: [] }),
+    controlSource: request => String(request.headers["x-rabiroute-session-id"] ?? "test-browser"),
+    invoke: async () => { throw new Error("Display must not dispatch to a computer."); },
+    androidDisplays: {
+      async list() {
+        return { targets: [target, other].map(display => ({ target: display, name: "Display", online: true, capabilities: ["input.perform"] })), sourceErrors: [] };
+      },
+      async execute(display, body, _label, signal) {
+        assert.equal(body.controlSessionId, undefined);
+        if (body.action === "input.perform") {
+          executions++;
+          if (display.surfaceId === target.surfaceId) {
+            await new Promise<void>(resolve => {
+              signal?.addEventListener("abort", () => { inputCancelled = true; resolve(); }, { once: true });
+              start();
+            });
+            return { status: 200, body: { code: 0, data: { requestId: body.requestId, state: "cancelled", completedActions: 0 } } };
+          }
+        }
+        return { status: 200, body: { code: 0, data: { state: body.action === "screen.status" ? "sharing" : "completed" } } };
+      }
+    }
+  };
+  const owner = withAndroidAdbBridges(original, path.join(os.tmpdir(), randomUUID()), new AbortController().signal);
+  t.after(owner.stop);
+  const relay = await server(t, (_request, response) => send(response, { code: 0, ok: true, peers: [] }));
+  const base = await manager(t, () => config(relay), undefined, undefined, owner.port);
+  const post = async (body: object, caller = "agent-one", expectedStatus = 200) => {
+    const response = await fetch(base + "/api/device-control/execute", { method: "POST", headers: { "content-type": "application/json",
+      "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": caller }, body: JSON.stringify({ target, ...body }) });
+    const value = await response.json();
+    assert.equal(response.status, expectedStatus, JSON.stringify(value));
+    return value.data;
+  };
+  const lease = await post({ action: "control.begin", requestId: "open" });
+  const batch = { action: "input.perform", requestId: "batch", source: { instanceId: "display-one", frameId: "frame", layoutRevision: "first" },
+    actions: [{ type: "click", x: 0, y: 0 }] };
+  await post({ ...batch, controlSessionId: lease.controlSessionId }, "agent-two", 409);
+  await post({ ...batch, target: other, controlSessionId: lease.controlSessionId }, "agent-one", 409);
+  const first = post({ ...batch, controlSessionId: lease.controlSessionId });
+  await started;
+  assert.equal((await post({ action: "screen.status" }, "agent-two")).state, "sharing");
+  assert.equal((await post({ ...batch, target: other }, "agent-two")).state, "completed");
+  assert.equal((await post({ action: "control.end", controlSessionId: lease.controlSessionId })).state, "ended");
+  assert.equal((await first).state, "cancelled");
+  assert.equal(inputCancelled, true);
+  assert.equal(executions, 2);
+});
+
 test("a peer ADB upload retains its original offset, package and receipt across HTTP requests", async t => {
   const physical = process.env.RABI_TEST_ADB_BRIDGE ? JSON.parse(process.env.RABI_TEST_ADB_BRIDGE) : undefined;
   const apk = physical ? fs.readFileSync(process.env.RABI_TEST_ADB_APK!) : Buffer.from("apk fixture");
@@ -100,6 +176,7 @@ test("a peer ADB upload retains its original offset, package and receipt across 
   ]));
   const operation = createLanAgentComputerOperations({ registry: {} as LanAgentRegistry, isManagementRequestAuthorized: () => false })[0]!;
   const original: DeviceComputerPort = { operation, list: async () => ({ computers: [], sourceErrors: [] }),
+    controlSource: request => String(request.headers["x-rabiroute-session-id"] ?? "test-browser"),
     invoke: async () => { throw new Error("ADB must not dispatch to a computer."); } };
   const owner = withAndroidAdbBridges(original, root, new AbortController().signal);
   t.after(owner.stop);
@@ -121,10 +198,12 @@ test("a peer ADB upload retains its original offset, package and receipt across 
     execute: async () => { throw new Error("ADB must execute on its bridge owner."); }
   }, {
     localDeviceId: () => "requester", peers: async () => [{ deviceId: "bridge-host", name: "Bridge host", online: true }],
-    async request(deviceId, method, routePath, data, signal) {
+    async request(deviceId, method, routePath, data, signal, source) {
       assert.equal(deviceId, "bridge-host");
       const response = await fetch(targetHost + routePath, { method, signal, headers: { origin: targetHost,
-        "content-type": "application/json" }, ...(data ? { body: JSON.stringify(data) } : {}) });
+        "content-type": "application/json", ...(source?.request.headers["x-rabiroute-session-id"] && {
+          "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": String(source.request.headers["x-rabiroute-session-id"])
+        }) }, ...(data ? { body: JSON.stringify(data) } : {}) });
       return { status: response.status, body: await response.json() };
     }
   });
@@ -134,9 +213,11 @@ test("a peer ADB upload retains its original offset, package and receipt across 
   assert.equal(row.online, Boolean(physical));
   assert.equal(row.target.ownerDeviceId, "bridge-host");
   assert.ok(row.capabilities.includes("adb.install.commit"));
-  const post = async (payload: object, status = 200) => {
+  const post = async (payload: object, status = 200, caller?: string) => {
     const response = await fetch(requester + "/api/device-control/execute", { method: "POST",
-      headers: { origin: requester, "content-type": "application/json" },
+      headers: { origin: requester, "content-type": "application/json", ...(caller && {
+        "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": caller
+      }) },
       body: JSON.stringify({ target: row.target, ...payload }) });
     const reply = await response.json();
     assert.equal(response.status, status, JSON.stringify(reply));
@@ -164,6 +245,29 @@ test("a peer ADB upload retains its original offset, package and receipt across 
     const cancelled = await post({ ...originalId, action: "adb.install.cancel" });
     assert.equal(cancelled.state, "cancelled");
     assert.deepEqual(await post(begin), cancelled);
+    assert.ok(row.capabilities.includes("control.begin"));
+    const control = await post({ action: "control.begin", requestId: "control-install" }, 200, "agent-one");
+    assert.equal(control.state, "active");
+    assert.equal((await post({ action: "control.begin", requestId: "control-install" }, 200, "agent-one")).controlSessionId, control.controlSessionId);
+    assert.equal((await post({ action: "control.begin", requestId: "other-control" }, 200, "agent-two")).state, "busy");
+    const scope = { requestId: "scoped-apk", controlSessionId: control.controlSessionId };
+    const scopedUpload = { ...begin, ...scope };
+    await post(scopedUpload, 409, "agent-two");
+    await post({ ...begin, requestId: "no-control" }, 409, "agent-one");
+    assert.equal((await post(scopedUpload, 200, "agent-one")).state, "uploading");
+    await post({ ...chunk, ...scope }, 409, "agent-two");
+    assert.equal((await post({ ...chunk, ...scope }, 200, "agent-one")).received, apk.length);
+    assert.equal((await post({ action: "adb.install.status", requestId: scope.requestId })).state, "uploading");
+    await post({ action: "control.end", controlSessionId: scope.controlSessionId }, 409, "agent-two");
+    assert.equal((await post({ action: "control.end", controlSessionId: scope.controlSessionId }, 200, "agent-one")).state, "ended");
+    assert.equal((await post({ action: "adb.install.status", requestId: scope.requestId })).state, "cancelled");
+    assert.equal((await post({ action: "control.begin", requestId: "control-install" }, 200, "agent-one")).state, "ended");
+    await post({ ...chunk, ...scope }, 409, "agent-one");
+    const web = await post({ action: "control.begin", requestId: "webgui-install" });
+    assert.equal(web.state, "active");
+    assert.equal((await post({ action: "control.status", controlSessionId: web.controlSessionId })).state, "active");
+    assert.equal((await post({ action: "control.end", controlSessionId: web.controlSessionId })).state, "ended");
+    assert.equal((await post({ action: "control.status" })).state, "absent");
     return;
   }
   for (let offset = limit; offset < apk.length; offset += limit) {

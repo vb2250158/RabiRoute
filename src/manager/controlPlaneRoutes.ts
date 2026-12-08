@@ -480,8 +480,8 @@ import { LanAgentReleaseStore } from "./lanAgentReleaseStore.js";
 import { createLanAgentManagementOperations, type LanAgentRoutesContext } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentRoutes.js";
 import { createLanAgentConnectionOperation } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentConnectionOperation.js";
 import { createLanAgentTerminalOperations } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentTerminalRoutes.js";
-import { computerAgentIdentityRequired, createLanAgentComputerOperations } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.js";
-import { desktopVideoPath } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentDesktopVideoRoute.js";
+import { computerAgentIdentityRequired, createLanAgentComputerContract } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.js";
+import { createLanAgentDesktopVideoContract, desktopVideoPath } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentDesktopVideoRoute.js";
 import type { InteractiveContext } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentInteractiveContract.js";
 import { createLanAgentReadOperations, type LanAgentReadContext } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentReadOperations.js";
 import { createWebguiAccessOperations } from "./webguiAccessOperations.js";
@@ -496,6 +496,7 @@ import {
   isLoopbackRemoteAddress,
   isLocalMachineRemoteAddress,
   isPublicWebguiStaticRequest,
+  isNodeEnrollmentInstallerRequest,
   isWebguiLanAccountRequestAuthorized,
   isWebguiLanRequestAuthorized,
   webguiTokenMatches,
@@ -2962,13 +2963,12 @@ async function forwardDirectDesktopVideo(input: ApiOperationInput, response: Res
 }
 
 function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPluginRouteRegistry, androidDisplays?: AndroidDisplayControl): DeviceComputerPort {
-  const [operation, desktopVideo] = createLanAgentComputerOperations({
-    registry, isManagementRequestAuthorized: () => false
-  });
+  const computer = createLanAgentComputerContract(registry.getComputerSettingsDefinition());
+  const desktopVideo = createLanAgentDesktopVideoContract(computer);
   return {
-    operation: operation!,
+    operation: { contract: computer },
     desktopVideo: {
-      operation: desktopVideo!,
+      operation: { contract: desktopVideo },
       async invoke(input, target) {
         const body = input.body as Record<string, unknown>;
         const source = webGuiComputerSource(input.request, body, registry.localInstanceId);
@@ -2986,10 +2986,9 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
             return desktopVideoUnavailable();
           }
         }
-        if (!routes.catalogSnapshot().operations.some(item => item.contract.operationId === desktopVideo!.contract.operationId)) return desktopVideoUnavailable();
         const url = new URL(input.url);
         url.pathname = pathname;
-        return desktopVideo!.handler({ ...input, url, path: { instanceId: target.instanceId } });
+        return routes.invokeLanComputerOperation(desktopVideo.operationId, { ...input, url }) ?? desktopVideoUnavailable();
       }
     },
     list: () => registry.listComputers(),
@@ -2997,19 +2996,29 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
       localDeviceId: () => rabiLinkRelayConfigForMeta().deviceId,
       peers: async () => (await activePeerTunnel?.directory())?.peers ?? [],
       async request(ownerDeviceId, method, pathname, body, signal, source) {
-        const actor = source && (readPeerComputerSource(source.request) ?? computerAgentSession(source.request, registry.localInstanceId));
+        const actionBody = body && typeof body === "object" ? body as Record<string, unknown> : undefined;
+        const peer = source && readPeerComputerSource(source.request);
+        const actor = source && (peer?.peerDeviceId ? peer : webGuiComputerSource(source.request, actionBody, registry.localInstanceId)
+          ?? computerAgentSession(source.request, registry.localInstanceId, actionBody));
         const targetHeaders: Record<string, string> = {};
         if (actor) targetHeaders[COMPUTER_PEER_SOURCE_HEADER] = encodeComputerPeerSource(actor.sourceId, source?.label || actor.sourceLabel);
         if (source && observedDeviceControlInput(source.request)?.webgui) targetHeaders[COMPUTER_WEBGUI_HEADER] = "1";
-        const identity = source && readComputerAgentIdentity(source.request);
-        const forwarded = identity && body && typeof body === "object" && String((body as Record<string, unknown>).action).startsWith("adb.")
-          ? { ...body, agentType: identity.agentType, id: identity.taskId } : body;
+        const identity = source && readComputerAgentIdentity(source.request, actionBody);
+        const action = String(actionBody?.action);
+        const forwardsIdentity = action.startsWith("adb.") || ["control.begin", "control.status", "control.end", "display.close", "input.perform", "input.gamepad", "apps.open"].includes(action);
+        const forwarded = identity && forwardsIdentity ? { ...actionBody, agentType: identity.agentType, id: identity.taskId } : body;
         return withPeerManagerResponse(ownerDeviceId, method, pathname, forwarded, async response => ({
           status: response.status, body: await response.json() as Record<string, unknown>
         }), signal, targetHeaders);
       }
     }),
     observationLabel: async request => readPeerComputerSource(request)?.sourceLabel ?? registry.computerObservationLabel(request),
+    controlSource(request, body) {
+      const peer = readPeerComputerSource(request);
+      if (peer) return peer.peerDeviceId ? peer.sourceId : undefined;
+      return (webGuiComputerSource(request, body, registry.localInstanceId)
+        ?? computerAgentSession(request, registry.localInstanceId, body))?.sourceId;
+    },
     async invoke(input, target) {
       input.signal?.throwIfAborted();
       const pathname = `/api/lan-agent/instances/${encodeURIComponent(target.instanceId)}/computer`;
@@ -3051,12 +3060,11 @@ function createDeviceComputerPort(registry: LanAgentRegistry, routes: ManagerPlu
             return { status: response.status, body: await response.json(), headers };
           }, input.signal, targetHeaders);
       }
-      if (!routes.catalogSnapshot().operations.some(item => item.contract.operationId === operation!.contract.operationId)) {
-        return { status: 503, body: { code: -1, errorCode: "DEVICE_COMPUTER_OWNER_UNAVAILABLE", message: "The original computer API is unavailable." } };
-      }
       const url = new URL(input.url);
       url.pathname = pathname;
-      return operation!.handler({ ...input, url, path: { instanceId: target.instanceId } });
+      return routes.invokeLanComputerOperation(computer.operationId, { ...input, url }) ?? {
+        status: 503, body: { code: -1, errorCode: "DEVICE_COMPUTER_OWNER_UNAVAILABLE", message: "The original computer API is unavailable." }
+      };
     }
   };
 }
@@ -10195,6 +10203,7 @@ createManagerEventOperationDefinition
       }
       const enrollmentAccess = rabiGlobalConfig.read().webguiLan.enabled && (
         isLanNodeMetadataRequest(request, lanAgentAuthority)
+        || isNodeEnrollmentInstallerRequest(request.method, pathname)
         || (request.method === "POST" && pathname === "/api/lan-agent/enroll")
         || (request.method === "GET" && (pathname.startsWith("/api/lan-agent/releases/") || pathname === "/api/lan-agent/self") && (() => {
           const token = headerValue(request.headers.authorization).match(/^Bearer\s+(.+)$/i)?.[1]?.trim() ?? "";

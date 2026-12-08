@@ -16,6 +16,12 @@ flowchart TB
   Native --> Resources[Existing signed resource import owner]
 ```
 
+## Plugin collaboration
+
+The owner publishes events for business changes. Subscribers handle stable event names and payload contracts and release subscriptions with their lifecycle. Events carry business identifiers and relevant revisions. Recover missed notifications by reading the owner's API, and reconcile side effects using the original request ID and receipt.
+
+For a command, stream, or immediate result, dispatch through the Host registry to the active operation. Preserve the original caller identity, validation, and request lease. In-process dispatch can carry parsed arguments and streams directly. Cross-process callers and Agents retain the normal API transport. Use events and public operation contracts to keep plugin lifecycles independent.
+
 ## Definitions and settings
 
 Core owns the editable computer definition in `assets/computer-settings.json`: schema, action metadata and feature descriptions. Defaults derive from the schema. The official generator produces the SDK bootstrap snapshot; generated files are not edited manually. An independently updated definition is supplied by the currently published plugin provider, without resetting connections or recreating business objects.

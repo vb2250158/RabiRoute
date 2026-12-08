@@ -4,8 +4,10 @@ import { once } from "node:events";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import test from "node:test";
 import { runPluginActivation } from "../plugin-kernel/pluginActivationContext.js";
+import { LAN_AGENT_DESKTOP_VIDEO_OPERATION } from "../shared/peerTunnelContract.js";
 import type { PluginIdentity } from "../plugin-kernel/types.js";
 import { fixtureApiContract } from "./apiOperationContractFixtures.js";
+import { markAuthenticatedConnectionRequest } from "./connectionRequestAccess.js";
 import type { ApiOperationDefinition, ApiOperationResult } from "./apiOperationContract.js";
 import {
   ManagerPluginRouteRegistry,
@@ -17,6 +19,86 @@ import {
 const request = { method: "GET" } as IncomingMessage;
 const response = {} as ServerResponse;
 const url = new URL("http://127.0.0.1/api/test");
+
+test("nested and direct computer requests select the active API and retain the original request during replacement", async t => {
+  const published = new Set(["old"]);
+  const registry = new ManagerPluginRouteRegistry(() => published);
+  const id = "manager.lan-agent.computer.execute";
+  const contract = fixtureApiContract({ operationId: id });
+  const definition = { ...contract, request: { ...contract.request, body: { kind: "json" as const, maxBytes: 1024,
+    schema: { type: "object", required: ["value", "intent"], properties: { value: { type: "integer" }, intent: { type: "string" } }, additionalProperties: false }
+  } } };
+  const identity: PluginIdentity = { applicationGenerationId: "app", managerInstanceId: "manager", activationId: "old",
+    instanceId: "manager:core", pluginId: "io.rabiroute.manager.core", version: "1.0.0", revision: "old", host: "manager" };
+  const req = { headers: {}, socket: { remoteAddress: "127.0.0.1" } } as IncomingMessage;
+  const input = { request: req, response, url: new URL("http://127.0.0.1/api/example/records/record"), path: {}, query: {}, body: { value: 1, intent: "Read fixture state" } };
+  let complete!: () => void;
+  let signalEntered!: () => void;
+  const done = new Promise<void>(resolve => { complete = resolve; });
+  const entered = new Promise<void>(resolve => { signalEntered = resolve; });
+  const old = runPluginActivation(identity, () => registry.registerOperations(identity.instanceId, [{ contract: definition, async handler(request) {
+    assert.equal(request.request, req);
+    signalEntered();
+    await done;
+    return { status: 200, body: { ok: true, value: 1 } };
+  } }]));
+  await assert.rejects(registry.invokeLanComputerOperation(id, input)!, { status: 403, code: "API_REQUEST_AUTHORITY_REVOKED" });
+  markAuthenticatedConnectionRequest(req);
+  const original = registry.invokeLanComputerOperation(id, input)!;
+  await entered;
+  const next = runPluginActivation({ ...identity, activationId: "new" }, () => registry.registerOperations(identity.instanceId, [
+    { contract: definition, handler: () => ({ status: 200, body: { ok: true, value: 2 } }) }
+  ]));
+  published.delete("old");
+  published.add("new");
+  const retired = old.dispose();
+  t.after(() => { complete(); return retired; });
+  assert.equal(old.activeOperationCount(), 1);
+  assert.deepEqual((await registry.invokeLanComputerOperation(id, input)!)?.body, { ok: true, value: 2 });
+  const server = http.createServer((request, response) => registry.handle(request, new URL(request.url!, "http://localhost"), response));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  const direct = await fetch(`http://127.0.0.1:${address.port}/api/example/records/record`, {
+    method: "POST", headers: { "content-type": "application/json", "x-rabiroute-agent-type": "codex", "x-rabiroute-session-id": "fixture-session" }, body: JSON.stringify(input.body)
+  });
+  assert.equal(direct.status, 200);
+  assert.deepEqual(await direct.json(), { ok: true, value: 2 });
+  complete();
+  assert.deepEqual((await original).body, { ok: true, value: 1 });
+  await retired;
+  assert.equal(old.activeOperationCount(), 0);
+  await next.dispose();
+  assert.equal(registry.invokeLanComputerOperation(id, input), undefined);
+});
+
+test("retiring an internal desktop stream joins its original producer cleanup", async () => {
+  const registry = new ManagerPluginRouteRegistry();
+  const req = { headers: {}, socket: { remoteAddress: "127.0.0.1" } } as IncomingMessage;
+  markAuthenticatedConnectionRequest(req);
+  const contract = fixtureApiContract({ operationId: LAN_AGENT_DESKTOP_VIDEO_OPERATION,
+    responses: { "200": { mediaType: "video/mp4", stream: { framing: "bytes", maxFrameBytes: 16, completion: "EOF", cancellation: "Stop the original stream" } } } });
+  let cancelStarted!: () => void;
+  let closeProducer!: () => void;
+  const cancelling = new Promise<void>(resolve => { cancelStarted = resolve; });
+  const closed = new Promise<void>(resolve => { closeProducer = resolve; });
+  const registration = registry.registerOperations("manager:core", [{ contract, handler: () => ({ status: 200, stream: {
+    frames: (async function* () { yield Buffer.from([7]); await closed; })(),
+    cancel: () => { cancelStarted(); return closed; }
+  } }) }]);
+  const result = await registry.invokeLanComputerOperation(LAN_AGENT_DESKTOP_VIDEO_OPERATION, { request: req, response,
+    url: new URL("http://127.0.0.1/api/example/records/record"), path: {}, query: {}, body: { value: 1 } })!;
+  assert.deepEqual(await result.stream!.frames[Symbol.asyncIterator]().next(), { done: false, value: Buffer.from([7]) });
+  const retiring = registration.dispose();
+  await cancelling;
+  assert.equal(registration.activeOperationCount(), 1);
+  assert.equal(result.stream!.signal?.aborted, true);
+  closeProducer();
+  await retiring;
+  assert.equal(registration.activeOperationCount(), 0);
+});
 
 function asynchronousOperation(index: number): ApiOperationDefinition {
   const base = fixtureApiContract();

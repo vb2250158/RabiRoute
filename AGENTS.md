@@ -10,7 +10,7 @@ RabiRoute 把 Agent 接到用户已有的一切：聊天消息、桌面操作、
 
 - 用户要求安装或更新 Rabi 时，按[安装更新规范](INSTALL.md)执行。
 
-- 改功能、修 Bug、调界面默认实装并验收本机在用版本、RabiLink 中转服务器和远端节点。远端完整主机仅按用户明确要求实装。开工按[实装流程](skills/rabiroute-build/SKILL.md#交付与实装)核对活动组件和采用路径。用户限定范围或暂停时按其指示执行。
+- 改动按[实装流程](skills/rabiroute-build/SKILL.md#交付与实装)核对本机、中转和节点的活动基线，只替换受影响组件，其余核对相关链路。远端整机按用户明确要求实装。用户限定范围或暂停时按其指示执行。
 - 写插件、适配器、插件页面或平台能力前读[现有扩展点](skills/source-hot-patch-development/SKILL.md#先定扩展点)。平台实现放 `src/plugins/`，复用安装版公开合同，指出具体缺口。
 - 手机验收默认沿用正式应用 ID。必须独立安装时标明「测试」，收尾[卸载并回读](apps/rabi-mobile-android/README.md#手机测试包)。
 
@@ -58,7 +58,7 @@ RabiRoute 把 Agent 接到用户已有的一切：聊天消息、桌面操作、
 ## 开发、构建与运行
 
 - Agent 适配器改动先读 `skills/create-rabiroute-agent-adapter/SKILL.md`；Rokid/CXR 改动先读 `skills/rokid-development/SKILL.md`，采用项目当前 CXR 技术路线。
-- 路由、授权、共享账本和生命周期由[宿主](docs/host-plugin-boundaries.md)负责。
+- 宿主管路由、授权、账本和生命周期。插件联动按[事件与能力合同](docs/host-plugin-boundaries.md#插件联动)执行。
 - 公共实现采用通用配置、契约与插件。私有业务、凭据和运行数据保存在经 git check-ignore 与跟踪状态确认的本地私有位置；公开代码、示例、日志和产物使用通用标识与脱敏值。
 - 回读健康与目标行为。热补丁核对同一 Manager/PID 的代码版本和候选 hash，切换核对新 generation；页面核对根 HTML 及实际资源 hash。
 - 清理本次调用链的过期代码、配置、路由和资源。确需兼容时记录用户、迁移路径、退出条件及验证。

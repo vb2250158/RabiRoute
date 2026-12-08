@@ -8,6 +8,7 @@ import {
   isLoopbackRemoteAddress,
   isLocalMachineRemoteAddress,
   isPublicWebguiStaticRequest,
+  isNodeEnrollmentInstallerRequest,
   isWebguiLanAccountRequestAuthorized,
   isWebguiLanRequestAuthorized,
   lanAddressPriority,
@@ -107,4 +108,14 @@ test("only the WebGUI shell and public build assets load before authorization", 
   assert.equal(isPublicWebguiStaticRequest("GET", "/reports/benchmark.html"), true);
   assert.equal(isPublicWebguiStaticRequest("GET", "/meta"), false);
   assert.equal(isPublicWebguiStaticRequest("POST", "/"), false);
+});
+
+test("the enrollment exception admits only the immutable installer download", () => {
+  const path = `/api/plugins/modules/web-${"a".repeat(32)}/${"b".repeat(64)}/web/`;
+  const asset = "assets/nodeEnrollmentInstaller-signed1.mjs";
+  assert.equal(isNodeEnrollmentInstallerRequest("GET", path + asset), true);
+  assert.equal(isNodeEnrollmentInstallerRequest("POST", path + asset), false);
+  assert.equal(isNodeEnrollmentInstallerRequest("GET", path + "client.mjs"), false);
+  assert.equal(isNodeEnrollmentInstallerRequest("GET", path + "assets/%2FnodeEnrollmentInstaller-signed1.mjs"), false);
+  assert.equal(isNodeEnrollmentInstallerRequest("GET", `/_rabiroute/web/${"b".repeat(64)}/web/${asset}`), true);
 });

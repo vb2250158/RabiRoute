@@ -304,6 +304,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.182 - 2026-12-08
+
+- Compile large self-contained API schemas faster so the device control contract can start within the existing one-second limit.
+
+- Android virtual displays and ADB operations use the same caller-bound control session. Start and end events remain visible, while the action filter focuses on input and observation. Core 0.1.117, Route Control 0.1.31, Persona 0.1.112.
+
+- The host dispatches device operations through the registered plugin contract. Core serves a versioned LAN enrollment script and its SHA-256 digest.
+
 ## 0.15.181 - 2026-12-08
 
 - Core 0.1.111 and Video 0.2.144 add model API key management with day-based expiry and revocation. Older nodes retain H.264 and HTTP input compatibility.

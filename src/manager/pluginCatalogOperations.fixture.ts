@@ -28,16 +28,18 @@ export async function pluginCatalogFixture(t: TestContext, options: {
   configure?(context: PluginCatalogApiContext): void;
   deadlineMs?: number;
   hostServices?: readonly HostService[];
+  capability?: string;
 } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "plugin-catalog-operations-"));
   const packageRoot = path.join(root, "packages"), runtimeRoot = path.join(root, "runtime");
   const packageDirectory = path.join(packageRoot, "io.test.catalog", "1.0.0"), profilePath = path.join(root, "profile.json");
   await fs.mkdir(path.join(packageDirectory, "web", "nested"), { recursive: true });
+  const capability = options.capability ?? "test.catalog@1";
   await fs.writeFile(path.join(packageDirectory, "rabi.plugin.json"), JSON.stringify({ schemaVersion: 2, id: "io.test.catalog", version: "1.0.0",
     entries: { manager: { execution: "in_process", module: "./manager.mjs" }, web: { execution: "in_process", module: "./web/nested/client.mjs" } },
-    provides: ["test.catalog@1"], requires: [], optional: [], permissions: [] }));
+    provides: [capability], requires: [], optional: [], permissions: [] }));
   await fs.writeFile(path.join(packageDirectory, "manager.mjs"), `export function activate(context) {
-    context.services.provide("test.catalog@1", { ready: true });
+    context.services.provide(${JSON.stringify(capability)}, { ready: true });
     context.contributions.register({ kind: "navigation", id: "catalog", value: { hosts: ["web"], label: "fixture" } });
   }`);
   const source = Buffer.from("export const value = '字节';\r\n");

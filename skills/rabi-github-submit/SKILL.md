@@ -59,6 +59,8 @@ Do not proceed with unresolved private/runtime paths, real credentials, private 
 
 Advance the version of the component that owns the change. Use Host SemVer for framework and extension points, plugin versions for plugin implementation and resources, Android Gradle version codes for APKs, and the published Web resource revision for the standalone Web shell.
 
+The version gate reports Host and shared-runtime paths in `hostChangedPaths` and separate Relay, Windows Setup, and Developer Channel paths in `independentPaths`. Use the appropriate component release path. A Windows installer release can still advance the product release version. A shared contract remains a Host input even if a Relay package also ships it.
+
 Changes confined to test/spec files or test directories do not publish a Host or plugin version and need no release metadata. Security and diff checks still run. In mixed changes, only production owners require version changes; another plugin's tests do not release that plugin.
 
 1. Compare `HEAD` and the candidate scope. In `Staged` mode, read the index for every manifest, catalog, migration and changelog; unstaged edits are not commit evidence.

@@ -21,9 +21,9 @@ const conflict = () => fail(409, "ANDROID_ADB_REQUEST_CONFLICT", "Resume the ori
 type Device = { adb?: string; serial: string; aapt?: string };
 type PackageVersion = { packageId: string; versionCode: string; versionName?: string };
 type InstallResult = { state: "installed" | "failed" | "uncertain"; app?: PackageVersion; detail?: string };
-type Install = { requestId: string; fileName: string; size: number; received: number;
+type Install = { requestId: string; owner: string | undefined; controlSessionId?: string; fileName: string; size: number; received: number;
   directory?: string; work?: Promise<InstallResult>; result?: InstallResult | { state: "cancelled" } };
-type Launch = { packageId: string; result: Promise<ApiOperationResult>; expiresAt: number };
+type Launch = { packageId: string; owner: string | undefined; result: Promise<ApiOperationResult>; expiresAt: number };
 
 /** Uses the selected bridge's existing ADB authorization and keeps APK data on its owner. */
 export class AndroidAdbControl {
@@ -38,6 +38,8 @@ export class AndroidAdbControl {
     this.capabilities = ["adb.status", "adb.apps.list", "adb.apps.open", "adb.logs.read",
       ...(device.aapt ? ["adb.install.begin", "adb.install.chunk", "adb.install.commit", "adb.install.status", "adb.install.cancel"] : [])];
   }
+
+  get hasInstall() { return this.upload !== undefined; }
 
   async online(signal?: AbortSignal) {
     return this.adb(["get-state"], signal, 1500).then(reply => reply.trim() === "device").catch(() => false);
@@ -56,7 +58,7 @@ export class AndroidAdbControl {
     }).sort((a, b) => a.packageId.localeCompare(b.packageId));
   }
 
-  async execute(body: Record<string, unknown>, signal?: AbortSignal): Promise<ApiOperationResult> {
+  async execute(body: Record<string, unknown>, signal?: AbortSignal, owner?: string): Promise<ApiOperationResult> {
     const action = String(body.action);
     if (!this.capabilities.includes(action)) return fail(404, "ANDROID_ADB_ACTION_UNAVAILABLE", "This action is not enabled on the selected Android bridge.");
     const id = String(body.packageId ?? "");
@@ -70,11 +72,11 @@ export class AndroidAdbControl {
         case "adb.apps.list":
           return ok({ state: "ready", apps: await this.apps(["-3"], signal) });
         case "adb.apps.open":
-          return this.launch(id, String(body.requestId));
+          return this.launch(id, String(body.requestId), owner, signal);
         case "adb.logs.read":
           return await this.logs(id, signal);
         default:
-          return await this.serialized(() => { signal?.throwIfAborted(); return this.staging(action, body); });
+          return await this.serialized(() => { signal?.throwIfAborted(); return this.staging(action, body, owner); });
       }
     } catch {
       signal?.throwIfAborted();
@@ -82,25 +84,26 @@ export class AndroidAdbControl {
     }
   }
 
-  private launch(packageId: string, requestId: string): Promise<ApiOperationResult> {
+  private launch(packageId: string, requestId: string, owner: string | undefined, signal?: AbortSignal): Promise<ApiOperationResult> {
     const now = Date.now();
     for (const [key, value] of this.launches) if (value.expiresAt <= now) this.launches.delete(key);
     const previous = this.launches.get(requestId);
-    if (previous) return previous.packageId === packageId ? previous.result : Promise.resolve(conflict());
+    if (previous) return previous.packageId === packageId && previous.owner === owner ? previous.result : Promise.resolve(conflict());
     if (this.launches.size >= 128) return Promise.resolve(fail(429, "ANDROID_ADB_LAUNCH_LIMIT", "Wait for older launch receipts to expire."));
-    const result = this.openApp(packageId)
+    const result = this.openApp(packageId, signal)
       .then(state => ok({ state, requestId }))
       .catch(() => ok({ state: "uncertain", requestId }));
-    this.launches.set(requestId, { packageId, result, expiresAt: now + receiptLifetime });
+    this.launches.set(requestId, { packageId, owner, result, expiresAt: now + receiptLifetime });
     return result;
   }
 
-  private async openApp(packageId: string) {
+  private async openApp(packageId: string, signal?: AbortSignal) {
     const intent = ["-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER"];
-    const resolved = await this.adb(["shell", "cmd", "package", "resolve-activity", "--brief", "--user", "current", ...intent, packageId]);
+    const resolved = await this.adb(["shell", "cmd", "package", "resolve-activity", "--brief", "--user", "current", ...intent, packageId], signal);
     const component = resolved.trim().split(/\r?\n/).at(-1) ?? "";
     if (!component.startsWith(packageId + "/") || !/^[\w.]+\/[\w.$]+$/.test(component)) return "failed";
-    const output = await this.adb(["shell", "am", "start", "--user", "current", "-W", ...intent, "-n", "'" + component + "'"]);
+    signal?.throwIfAborted();
+    const output = await this.adb(["shell", "am", "start", "--user", "current", "-W", ...intent, "-n", "'" + component + "'"], signal);
     return /(?:^|\n)Status:\s+ok\b/i.test(output) ? "opened" : "failed";
   }
 
@@ -144,30 +147,34 @@ export class AndroidAdbControl {
     return next;
   }
 
-  private async staging(action: string, body: Record<string, unknown>): Promise<ApiOperationResult> {
+  private async staging(action: string, body: Record<string, unknown>, owner: string | undefined): Promise<ApiOperationResult> {
     this.retired.throwIfAborted();
     const requestId = String(body.requestId);
+    const controlSessionId = typeof body.controlSessionId === "string" ? body.controlSessionId : undefined;
     for (const [key, value] of this.receipts) if (value.expiresAt <= Date.now()) this.receipts.delete(key);
     const previous = this.receipts.get(requestId);
     if (previous) {
-      return action === "adb.install.begin" && (previous.fileName !== body.fileName || previous.size !== body.size)
+      return action !== "adb.install.status" && (previous.owner !== owner ||
+        (action === "adb.install.begin" && (previous.fileName !== body.fileName || previous.size !== body.size)))
         ? conflict() : this.receipt(previous);
     }
     const row = this.upload;
     if (action === "adb.install.begin") {
       const fileName = String(body.fileName);
       const size = Number(body.size);
-      if (row?.requestId === requestId) return row.fileName === fileName && row.size === size ? this.receipt(row) : conflict();
+      if (row?.requestId === requestId) return row.fileName === fileName && row.size === size && row.owner === owner &&
+        row.controlSessionId === controlSessionId ? this.receipt(row) : conflict();
       if (row) return fail(409, "ANDROID_ADB_INSTALL_BUSY", "An APK is already being prepared or installed on this device.");
       if (this.receipts.size >= 32) return fail(429, "ANDROID_ADB_INSTALL_LIMIT", "Wait for older installation receipts to expire.");
       const directory = await mkdtemp(join(tmpdir(), "rabi-adb-"));
-      const next = { requestId, fileName, size, directory, received: 0 };
+      const next = { requestId, owner, controlSessionId, fileName, size, directory, received: 0 };
       this.upload = next;
       this.touch(next);
       return this.receipt(next);
     }
     if (!row || row.requestId !== requestId) return ok({ state: "absent", requestId });
     if (action === "adb.install.status") return this.receipt(row);
+    if (row.owner !== owner || (action !== "adb.install.cancel" && row.controlSessionId !== controlSessionId)) return conflict();
     if (action === "adb.install.cancel" && !row.work && !row.result) {
       await this.complete(row, { state: "cancelled" });
       return this.receipt(row);
@@ -202,6 +209,21 @@ export class AndroidAdbControl {
     } finally { await file.close(); }
     this.touch(row);
     return this.receipt(row);
+  }
+
+  /** Cancel staging, or wait for accepted install work without blocking status reads. */
+  async releaseControlSession(id: string) {
+    const submitted = await this.serialized(async () => {
+      const row = this.upload;
+      if (!row || row.controlSessionId !== id) return;
+      if (row.work) return { row, work: row.work };
+      await this.complete(row, row.result ?? { state: "cancelled" });
+    });
+    if (!submitted) return;
+    const result = await submitted.work;
+    await this.serialized(async () => {
+      if (this.upload === submitted.row) await this.complete(submitted.row, result);
+    });
   }
 
   private async install(apk: string): Promise<InstallResult> {

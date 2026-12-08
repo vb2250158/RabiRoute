@@ -1,11 +1,13 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { AndroidAdbControl } from "./androidAdbControl.js";
+import { AndroidControlSessions, androidSessionWrites, isAndroidSessionAction } from "./androidControlSessions.js";
 import type { DeviceComputerPort } from "./deviceControlOperations.js";
 
 type BridgeConfig = { id: string; name: string; serial: string; adb: string; aapt?: string; phoneDeviceId?: string; phoneModel?: string };
 const kind = "android-display";
 const configPath = "data/android-adb-bridges.json";
+const sessionCapabilities = ["control.begin", "control.status", "control.end"];
 
 function bridgeConfig(value: unknown): value is BridgeConfig {
   if (!value || typeof value !== "object") return false;
@@ -45,6 +47,10 @@ export function withAndroidAdbBridges(computer: DeviceComputerPort | undefined, 
   } catch (error) {
     invalid = (error as NodeJS.ErrnoException).code !== "ENOENT";
   }
+  const sessions = new AndroidControlSessions(async (key, id) => {
+    const [bridgeId, surfaceId] = JSON.parse(key) as [string, string | null];
+    if (!surfaceId) await bridges.get(bridgeId)?.controller.releaseControlSession(id);
+  });
 
   const port: DeviceComputerPort | undefined = computer && {
     ...computer,
@@ -71,21 +77,50 @@ export function withAndroidAdbBridges(computer: DeviceComputerPort | undefined, 
           return target.ownerDeviceId || target.surfaceId || !replacements.has(target.bridgeId);
         });
         signal?.throwIfAborted();
-        return { targets: [...remaining, ...local], sourceErrors: [...existing.sourceErrors,
+        const targets = [...remaining, ...local].map(entry => {
+          const target = entry.target as { ownerDeviceId?: string; surfaceId?: string; bridgeId: string };
+          if (!computer.controlSource || target.ownerDeviceId || (!target.surfaceId && !bridges.has(target.bridgeId))) return entry;
+          return { ...entry, capabilities: [...new Set([...(entry.capabilities as string[]), ...sessionCapabilities])] };
+        });
+        return { targets, sourceErrors: [...existing.sourceErrors,
           ...(invalid ? [{ source: "android-adb", message: "Check " + configPath + "." }] : [])] };
       },
       async execute(target, body, label, signal, request) {
-        if (!target.ownerDeviceId && !target.surfaceId && String(body.action).startsWith("adb.")) {
-          const bridge = bridges.get(target.bridgeId);
-          if (bridge) return bridge.controller.execute(body, signal);
-        } else if (original) return original.execute(target, body, label, signal, request);
-        return { status: 404, body: { code: -1, errorCode: "ANDROID_ADB_ACTION_UNAVAILABLE",
-          message: "Choose an Android bridge that advertises the requested action." } };
+        const notFound = (): Awaited<ReturnType<NonNullable<typeof original>["execute"]>> => ({ status: 404,
+          body: { code: -1, errorCode: "ANDROID_ADB_ACTION_UNAVAILABLE",
+            message: "Choose an Android bridge that advertises the requested action." } });
+        // Peer leases are created and checked by the exact remote owner.
+        if (target.ownerDeviceId) return original?.execute(target, body, label, signal, request) ?? notFound();
+        const action = String(body.action);
+        const key = JSON.stringify([target.bridgeId, target.surfaceId ?? null]);
+        const caller = request && computer.controlSource?.(request, body);
+        const bridge = target.surfaceId ? undefined : bridges.get(target.bridgeId);
+        if (isAndroidSessionAction(action)) {
+          if (action === "control.begin" && !bridge) {
+            if (!target.surfaceId || !caller || !original) return notFound();
+            const { targets } = await original.list(signal, true);
+            if (!targets.some(entry => {
+              const row = entry.target as { bridgeId?: string; surfaceId?: string; ownerDeviceId?: string };
+              return !row.ownerDeviceId && row.bridgeId === target.bridgeId && row.surfaceId === target.surfaceId && entry.online;
+            })) return notFound();
+          }
+          return sessions.control(key, caller, body, signal, () => !bridge?.controller.hasInstall);
+        }
+        if (action.startsWith("adb.") && !bridge) return notFound();
+        const { webSessionToken: _webSessionToken, ...operationBody } = body;
+        const run = async (operationSignal?: AbortSignal) => {
+          if (action.startsWith("adb.")) return bridge!.controller.execute(operationBody, operationSignal, caller);
+          const { controlSessionId: _controlSessionId, ...nativeBody } = operationBody;
+          return original?.execute(target, nativeBody, label, operationSignal, request) ?? notFound();
+        };
+        if (action === "display.close") return sessions.closeTarget(key, caller, body.controlSessionId, signal, () => run(signal));
+        return androidSessionWrites.has(action) ? sessions.write(key, caller, body.controlSessionId, signal, run) : run(signal);
       }
     }
   };
   return { port, stop: async () => {
     retirement.abort();
+    await sessions.close();
     await Promise.allSettled([...bridges.values()].map(bridge => bridge.controller.stop()));
   } };
 }

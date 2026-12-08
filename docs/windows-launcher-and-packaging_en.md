@@ -248,11 +248,15 @@ Installed RabiSpeech uses the stable `runtime/speech/RabiSpeech.exe` entrypoint 
 
 The installed Start-menu, desktop, and login-startup entries launch `RabiRouteHost.exe` directly. The source repository no longer provides a production-launch compatibility entry. Use `npm run dev` for source development or `npm run dev:hot` when WebGUI hot reload is needed. To validate a built Windows runtime, start only `RabiRouteHost.exe` from the local build or installation directory.
 
-Ordinary code changes do not require rebuilding the compressed Setup/ZIP. Materialize the NAS source into a local development directory, install the locked dependencies there, and run:
+For routine changes, [choose the update path for the affected component](../skills/rabiroute-build/SKILL.md#按变更选择发布入口). Use the installed version's plugin activation, Web patch, tray switch, or source patch entrypoint. Verify the active component version and the behavior that changed.
+
+Use the Developer Channel when a full generation update is explicitly requested or when compatibility checks against the running baseline show that it is required. Copy the NAS source into a local development directory, install the locked dependencies, and run the following command locally.
 
 ```powershell
 .\scripts\Publish-RabiRouteDeveloperCandidate.ps1 -SourceRoot C:\path\to\local\RabiRoute
 ```
+
+For an existing immutable candidate, run `Invoke-RabiRouteDeveloperApply.ps1 -CandidateRoot <path> -Preview` to read the current application generation, Manager PID, component changes, and whether Host Core differs. Preview is read-only. Use the documented compatibility and source patch checks for their respective results.
 
 The Developer Channel runs the incremental build locally, derives a manifest-identified candidate from the current immutable version, then uses the single Host for a fenced quit, an atomic `current.json` switch, and a complete new application generation. It verifies Host→Manager/Tray ownership plus the dynamic URL and `/meta` identity. A failed candidate restores the previous pointer and runtime automatically. It never runs code from NAS, starts Manager or Tray directly, or creates release archives. Changes to `package-lock.json`, the root Bootstrap, or dependency runtimes still require a full release. By default it rebuilds both the tray Desktop runtime and Host Core so a candidate cannot silently reuse stale binaries from its base. Pass `-RebuildDesktopRuntime:$false` or `-RebuildHostCore:$false` only when deliberately reusing the installed build.
 

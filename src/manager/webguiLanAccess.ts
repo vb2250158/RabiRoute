@@ -94,6 +94,16 @@ export function isPublicWebguiStaticRequest(method: string | undefined, pathname
     || pathname.startsWith("/reports/");
 }
 
+export function isNodeEnrollmentInstallerResource(filename: string): boolean {
+  return /^web\/assets\/nodeEnrollmentInstaller-[A-Za-z0-9_-]+\.mjs$/.test(filename);
+}
+
+export function isNodeEnrollmentInstallerRequest(method: string | undefined, pathname: string): boolean {
+  if (method !== "GET") return false;
+  const match = /^\/(?:api\/plugins\/modules\/web-[a-f0-9]{32}|_rabiroute\/web)\/[a-f0-9]{64}\/(.+)$/.exec(pathname);
+  return Boolean(match && isNodeEnrollmentInstallerResource(match[1]!));
+}
+
 export function isWebguiLanRequestAuthorized(
   request: http.IncomingMessage,
   requestUrl: URL,

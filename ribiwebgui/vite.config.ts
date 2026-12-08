@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import { webRuntimeVitePlugin } from "../scripts/lib/plugin-web-runtime.mjs";
+import { webAssetDigestVitePlugin } from "../plugins/contracts/plugin-sdk/web-builder.mjs";
 import { discoverManagerBaseUrl } from "../scripts/lib/discover-manager-url.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
@@ -29,8 +30,9 @@ export default defineConfig(({ command }) => {
 
   return {
     root,
-    plugins: [vue(), webRuntimeVitePlugin(path.resolve(root, "..")), {
-      name: "rabi-node-enrollment-installer",
+    plugins: [vue(), webRuntimeVitePlugin(path.resolve(root, "..")), webAssetDigestVitePlugin(), {
+      // Retained Core versions still use the shell descriptor. New packages use their own immutable asset.
+      name: "rabi-legacy-node-enrollment-installer",
       generateBundle() {
         const filename = path.join(root, "src/nodeEnrollmentInstaller.mjs");
         this.addWatchFile(filename);
@@ -38,7 +40,7 @@ export default defineConfig(({ command }) => {
         const sha256 = createHash("sha256").update(source).digest("hex");
         const asset = `node-enrollment-${sha256}.mjs`;
         this.emitFile({ type: "asset", fileName: `assets/${asset}`, source });
-        this.emitFile({ type: "asset", fileName: "assets/node-enrollment.json", source: JSON.stringify({ asset, sha256 }) });
+        this.emitFile({ type: "asset", fileName: "assets/node-enrollment.json", source: JSON.stringify({ asset, sha256, invitationStdin: true }) });
       }
     }],
     resolve: {

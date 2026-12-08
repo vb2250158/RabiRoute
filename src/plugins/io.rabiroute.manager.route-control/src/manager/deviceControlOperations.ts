@@ -5,6 +5,7 @@ import type { createRabiApiOwner } from "./rabiApi.js";
 import { screenWaitCondition } from "@rabiroute/host-api/shared/agentInteractiveProtocol";
 import { DEVICE_DESKTOP_VIDEO_OPERATION } from "@rabiroute/host-api/shared/peerTunnelContract";
 import { adbChunkMaxBytes } from "./androidAdbControl.js";
+import { androidSessionWrites } from "./androidControlSessions.js";
 
 const targetDirectoryId = "manager.device-control.targets.list";
 const executeId = "manager.device-control.execute";
@@ -25,6 +26,7 @@ const displayTarget = (active: boolean): ApiSchema => ({
 const phoneFrameSource = { type: "object", required: ["instanceId", "frameId", "layoutRevision"],
   properties: { instanceId: identity, frameId: identity, layoutRevision: identity }, additionalProperties: true };
 const phoneRequestId = { type: "string", minLength: 1, maxLength: 160, pattern: "^[A-Za-z0-9_.:-]+$" };
+const webSessionToken = { type: "string", pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" };
 const point = { type: "number", minimum: 0, maximum: 7680 };
 const touchAction = (name: string, properties: Record<string, ApiSchema>): ApiSchema => ({
   type: "object", additionalProperties: false, required: ["type", ...Object.keys(properties)],
@@ -85,14 +87,26 @@ const adbActions = {
 } as const;
 const adbBranches: ApiSchema[] = Object.entries(adbActions).map(([action, { fields }]) => ({
   type: "object", additionalProperties: false, required: ["target", "action", ...Object.keys(fields)],
-  properties: { target: displayTarget(false), action: { const: action }, ...fields, agentType: identity, id: identity }
+  properties: { target: displayTarget(false), action: { const: action }, ...fields, agentType: identity, id: identity,
+    ...(androidSessionWrites.has(action) || action === "adb.install.cancel" ? { controlSessionId: identity, webSessionToken } : {}) }
 }));
+const androidSessionBranches = [false, true].flatMap(active => [
+  { action: "control.begin", required: ["requestId"] },
+  { action: "control.status", required: [] },
+  { action: "control.end", required: ["controlSessionId"] }
+].map(({ action, required }) => ({ type: "object", additionalProperties: false, required: ["target", "action", ...required],
+  properties: { target: displayTarget(active), action: { const: action },
+    ...(action === "control.begin" ? { requestId: phoneRequestId } : { controlSessionId: identity }), agentType: identity, id: identity, webSessionToken }
+})));
 const androidDisplayBranches: ApiSchema[] = [
+  ...androidSessionBranches,
   ...adbBranches,
   { type: "object", additionalProperties: false, required: ["target", "action", "requestId"],
     properties: { target: displayTarget(false), action: { const: "display.open" }, requestId: phoneRequestId } },
   { type: "object", additionalProperties: false, required: ["target", "action"],
-    properties: { target: displayTarget(true), action: { enum: ["display.close", "screen.status", "screen.capture", "apps.list"] } } },
+    properties: { target: displayTarget(true), action: { const: "display.close" }, controlSessionId: identity, agentType: identity, id: identity, webSessionToken } },
+  { type: "object", additionalProperties: false, required: ["target", "action"],
+    properties: { target: displayTarget(true), action: { enum: ["screen.status", "screen.capture", "apps.list"] } } },
   ...phoneScreenBranches.filter(branch => {
     const values = (branch.properties?.action as { const?: string; enum?: string[] } | undefined);
     return values?.enum?.includes("input.status") || ["screen.wait", "input.perform", "apps.open"].includes(values?.const ?? "");
@@ -100,7 +114,9 @@ const androidDisplayBranches: ApiSchema[] = [
     ...branch,
     properties: { ...branch.properties, target: displayTarget(true),
       ...(branch.properties.actions && typeof branch.properties.actions === "object"
-        ? { actions: { ...branch.properties.actions, items: { anyOf: phoneTouchActions.slice(0, 3) } } } : {})
+        ? { actions: { ...branch.properties.actions, items: { anyOf: phoneTouchActions.slice(0, 3) } } } : {}),
+      ...(androidSessionWrites.has(String((branch.properties.action as { const?: string })?.const))
+        ? { controlSessionId: identity, agentType: identity, id: identity, webSessionToken } : {})
     }
   }))
 ];
@@ -133,15 +149,16 @@ type DeviceTarget = ComputerTarget | PhoneTarget | AndroidDisplayTarget;
 type ActionBranch = { required: string[]; properties: Record<string, ApiSchema>; [key: string]: unknown };
 
 export type DeviceComputerPort = Readonly<{
-  operation: ApiOperationDefinition;
+  operation: Pick<ApiOperationDefinition, "contract">;
   list(): Promise<{ computers: Record<string, unknown>[]; sourceErrors: readonly unknown[] }>;
   phoneModel?(deviceId: string): string | undefined;
   invoke(input: ApiOperationInput, target: ComputerTarget): Promise<ApiOperationResult>;
   desktopVideo?: {
-    operation: ApiOperationDefinition;
+    operation: Pick<ApiOperationDefinition, "contract">;
     invoke(input: ApiOperationInput, target: ComputerTarget): Promise<ApiOperationResult>;
   };
   observationLabel?(request: ApiOperationInput["request"]): Promise<string | undefined>;
+  controlSource?(request: ApiOperationInput["request"], body: Record<string, unknown>): string | undefined;
   androidDisplays?: {
     list(signal?: AbortSignal, ownedOnly?: boolean): Promise<{ targets: Record<string, unknown>[]; sourceErrors: readonly unknown[] }>;
     execute(target: AndroidDisplayTarget, body: Record<string, unknown>, label: string | undefined, signal?: AbortSignal,
@@ -149,7 +166,7 @@ export type DeviceComputerPort = Readonly<{
   };
 }>;
 
-function targetBranches(operation: ApiOperationDefinition, target: ApiSchema, omittedField?: string): ActionBranch[] {
+function targetBranches(operation: Pick<ApiOperationDefinition, "contract">, target: ApiSchema, omittedField?: string): ActionBranch[] {
   const body = operation.contract.request.body;
   if (body.kind !== "json") throw new TypeError("Device control requires a JSON action contract.");
   const schema = body.schema as { anyOf: ActionBranch[] };
@@ -168,7 +185,8 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
     .filter(branch => {
       const action = branch.properties.action as { const?: string } | undefined;
       return ["input.gamepad", "input.gamepad.status", "input.gamepad.close"].includes(action?.const ?? "");
-    }) : [];
+    }).map(branch => (branch.properties.action as { const?: string }).const === "input.gamepad"
+      ? { ...branch, properties: { ...branch.properties, controlSessionId: identity } } : branch) : [];
   const requests = {
     description: "Select a target from manager.device-control.targets.list. Agent calls to a computer require body.intent on every request. Retain the original request ID for input status.",
     anyOf: [...targetBranches(computer.operation, computerTarget), ...targetBranches(phoneLocation, phoneTarget, "targetGuid"), ...phoneScreenBranches,
@@ -196,11 +214,15 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
   } };
   const adbResult = { type: "object", required: ["operation", "state"],
     properties: { operation: { const: "adb" }, state: { type: "string" } } };
+  const androidSessionResult = { type: "object", required: ["state"], properties: {
+    state: { enum: ["active", "ended", "busy", "absent"] }, controlSessionId: identity, requestId: phoneRequestId,
+    expiresAt: { type: "string" }
+  } };
   const consentGuideResult = { type: "object", required: ["state"], properties: {
     state: { enum: ["guide-opened", "notification-posted", "notifications-disabled", "guide-unconfirmed"] }
   } };
   const result = { ...desktopResult, properties: { ...desktopResult.properties,
-    data: { anyOf: [desktopResult.properties.data!, locationSettingsResult, screenStatusResult, consentGuideResult, adbResult] } } };
+    data: { anyOf: [desktopResult.properties.data!, locationSettingsResult, screenStatusResult, consentGuideResult, adbResult, androidSessionResult] } } };
   const selected = "/api/device-control/targets";
   const video = computer.desktopVideo;
   const videoBody = video?.operation.contract.request.body;
@@ -271,7 +293,7 @@ export function createDeviceControlOperations(computer: DeviceComputerPort, owne
           ...Object.fromEntries(Object.entries(adbActions).map(([name, value]) => [name, value.mode])) } : {})
       } } },
     },
-    discovery: { title: "设备控制", summary: "从设备目录选择 target 后用同一入口查看屏幕、执行输入、打开应用或读取手机定位。screen.wait 与 input.perform 的 captureAfter 可传 condition=matches-reference，只有 matched 表示画面命中已捕获的预期状态。Android 独立屏通过 display.open 返回原目标，用该目标操作并以 display.close 关闭。目标公布 input.gamepad 时可传同一手柄帧合同。保留 appId 和原 requestId，可用 input.status 查询触屏、启动或独立屏手柄回执。已启用 ADB 调试的 Android 桥接目标可查询应用、启动应用、读应用日志，并按原 requestId 上传、安装 APK 和查回执。",
+    discovery: { title: "设备控制", summary: "从设备目录选择 target 后用同一入口查看屏幕、执行输入、打开应用或读取手机定位。screen.wait 与 input.perform 的 captureAfter 可传 condition=matches-reference，只有 matched 表示画面命中已捕获的预期状态。Android 独立屏通过 display.open 返回原目标，用该目标操作并以 display.close 关闭。目标公布 control.begin 时，连续操作沿同一目标和调用身份使用 controlSessionId，完成后 control.end。无独占会话时短操作可单次提交。目标公布 input.gamepad 时可传同一手柄帧合同。保留 appId 和原 requestId，可用 input.status 查询触屏、启动或独立屏手柄回执。已启用 ADB 调试的 Android 桥接目标可查询应用、启动应用、读应用日志，并按原 requestId 上传、安装 APK 和查回执。",
       category, keywords: ["设备控制", "操作设备", "手机控制", "电脑控制", "触屏", "点按", "滑动", "应用目录", "打开手机应用", "跨机", "手柄", "虚拟屏", "gamepad", "phone location", "device control", "ADB", "APK", "安装应用", "调试日志"],
       inputSources: [{ field: "body.target", operationId: targetDirectoryId, resultPath: "/data/targets", valuePath: "/target" }],
       relatedOperations: [targetDirectoryId, desktop.operationId, phoneLocation.contract.operationId] },

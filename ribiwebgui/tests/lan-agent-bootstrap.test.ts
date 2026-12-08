@@ -3,7 +3,7 @@ import test from "node:test";
 import fs from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
-import { buildLanAgentBootstrapPrompt, enrollmentOrigin } from "../src/lanAgentBootstrap";
+import { buildLanAgentBootstrapPrompt, enrollmentInstallerUrl, enrollmentOrigin } from "../src/lanAgentBootstrap";
 import { peerManagerPath } from "../src/peerManagerTarget";
 import { useI18n } from "../src/i18n/index";
 
@@ -49,9 +49,8 @@ function page(fetcher: typeof fetch, clipboard: (value: string) => Promise<void>
     useRoute: () => ({ query: {} }), useRouter: () => ({}), useGatewayStore: () => ({}), peerManagerPath, useI18n,
     window: { location: { origin: "http://localhost:1234", href: "http://localhost:1234/#/rabilink" } }, URL,
     document: { documentElement: { dataset: {} } },
-    userFacingError: String, buildLanAgentBootstrapPrompt, enrollmentOrigin,
-    copyTextToClipboard: clipboard, fetch: (url: URL | string, init: RequestInit) => String(url).endsWith("/assets/node-enrollment.json")
-      ? Promise.resolve(new Response(JSON.stringify({ asset, sha256: installerSha256 }))) : fetcher(url, init)
+    userFacingError: String, buildLanAgentBootstrapPrompt, enrollmentInstallerUrl, enrollmentOrigin, enrollmentInstallerAsset: "/assets/" + asset, installerSha256,
+    copyTextToClipboard: clipboard, fetch: fetcher
   });
   state.connectionToken.value = "fixture-admin-secret";
   state.releasePublicKeySha256.value = publicKeySha256;
@@ -118,4 +117,13 @@ test("copy guards concurrent clicks and reports clipboard failure inside the dia
   assert.equal(state.copied.value, false);
   assert.equal(state.issuingTicket.value, false);
   assert.match(state.enrollmentError.value, /clipboard unavailable/);
+});
+
+const enrollmentInstallerAsset = `/api/plugins/modules/web-${"d".repeat(32)}/${"c".repeat(64)}/web/assets/nodeEnrollmentInstaller-test.mjs`;
+const directManagerUrl = "http://192.0.2.20:1234/#/rabilink";
+const printableInstallerUrl = "http://192.0.2.20:1234" + enrollmentInstallerAsset;
+test("the printable installer URL points to original bytes outside the Relay management proxy", () => {
+  assert.equal(enrollmentInstallerUrl("/manage/host/view" + enrollmentInstallerAsset + "?accessToken=fixture#fragment",
+    "https://relay.example.test/manage/host/", directManagerUrl), printableInstallerUrl);
+  assert.equal(enrollmentInstallerUrl(enrollmentInstallerAsset, directManagerUrl, ""), printableInstallerUrl);
 });

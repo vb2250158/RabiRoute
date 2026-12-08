@@ -8,7 +8,9 @@ import { routeScopedAdaptersPath } from "../routeScopedNavigation";
 import { copyTextToClipboard } from "../clipboard";
 import { managerAccessToken } from "../managerApi";
 import { peerManagerPath } from "../peerManagerTarget";
-import { buildLanAgentBootstrapPrompt, enrollmentOrigin } from "../lanAgentBootstrap";
+import { buildLanAgentBootstrapPrompt, enrollmentInstallerUrl, enrollmentOrigin } from "../lanAgentBootstrap";
+import enrollmentInstallerAsset from "../nodeEnrollmentInstaller.mjs?url&no-inline";
+import installerSha256 from "../nodeEnrollmentInstaller.mjs?rabi-sha256";
 import { useGatewayStore } from "../stores/gatewayStore";
 import { useI18n } from "../i18n/index";
 import { lanAgentTaskMessage, lanAgentTaskStatus, recentTaskCopy } from "../i18n/lanAgentTasks";
@@ -123,22 +125,7 @@ async function copyInstallPrompt(): Promise<void> {
   try {
     if (!target.managerGuid || !target.publicKeySha256) throw new Error("接入信息不完整，请刷新后重试。");
     const origin = enrollmentOrigin(addressOverride.value.trim() || managerUrl.value);
-    const revision = document.documentElement.dataset.rabiWebRelease;
-    const assetDirectory = /^[a-f0-9]{64}$/.test(revision || "") ? `/_rabiroute/web/${revision}/web/assets/` : "/assets/";
-    const descriptorUrl = new URL(assetDirectory + "node-enrollment.json", window.location.href);
-    const descriptor = await fetch(descriptorUrl, { cache: "no-store", redirect: "error" });
-    if (!descriptor.ok) throw new Error("接入程序暂不可用，请刷新页面后重试。");
-    const { asset, sha256: installerSha256 } = await descriptor.json();
-    if (!/^[a-f0-9]{64}$/.test(installerSha256) || asset !== `node-enrollment-${installerSha256}.mjs`) {
-      throw new Error("接入程序暂不可用，请刷新页面后重试。");
-    }
-    const installerUrl = new URL(asset, descriptorUrl);
-    try { enrollmentOrigin(installerUrl.href); }
-    catch {
-      const publicOrigin = enrollmentOrigin(target.deviceId ? localLanUrl.value : origin);
-      installerUrl.host = new URL(publicOrigin).host;
-      installerUrl.protocol = new URL(publicOrigin).protocol;
-    }
+    const installerUrl = enrollmentInstallerUrl(enrollmentInstallerAsset, window.location.href, target.deviceId ? localLanUrl.value : origin);
     const body = await readJson(await fetch(peerManagerPath(target.deviceId, "/api/lan-agent/enrollments"), {
       method: "POST", headers: { "x-rabiroute-webgui-token": connectionToken.value }
     }));
@@ -147,7 +134,7 @@ async function copyInstallPrompt(): Promise<void> {
     if (!data?.ticket || !Number.isFinite(data.expiresAt) || data.expiresAt! <= Date.now()) throw new Error("未取得有效的一次性接入票据，请刷新后重试。");
     ticketExpiresAt.value = new Date(data.expiresAt!).toISOString();
     await copyTextToClipboard(buildLanAgentBootstrapPrompt({ managerUrl: origin, managerGuid: target.managerGuid, token: data.ticket,
-      publicKeySha256: target.publicKeySha256, installerUrl: installerUrl.href, installerSha256 }));
+      publicKeySha256: target.publicKeySha256, installerUrl, installerSha256 }));
     copied.value = true;
   } catch (reason) {
     enrollmentError.value = userFacingError(reason);

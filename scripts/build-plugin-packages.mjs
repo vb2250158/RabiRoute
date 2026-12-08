@@ -111,6 +111,19 @@ export function stableInputDigest(files) {
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex");
 }
 
+function readBuildProfile(bytes) {
+  const profile = JSON.parse(bytes.toString('utf8'));
+  if (profile?.schemaVersion !== 2 || !Array.isArray(profile.readyRequires) || !Array.isArray(profile.instances)) {
+    throw new Error('Plugin profile is invalid.');
+  }
+  return profile;
+}
+
+function selectedProfilePackages(profile, targets) {
+  return [...new Set(profile.instances.filter(instance => targets.has(instance.package))
+    .map(instance => `${instance.package}@${instance.version}`))].sort();
+}
+
 export async function buildPluginPackages(root = process.cwd(), options = {}) {
   const started = performance.now();
   root = path.resolve(root);
@@ -134,10 +147,8 @@ export async function buildPluginPackages(root = process.cwd(), options = {}) {
   const profilesRoot = path.join(outputRoot, "profiles");
   const profilePath = path.join(sourceRoot, "profiles", "desktop.json");
   const profileBytes = await fs.readFile(profilePath);
-  const profile = JSON.parse(profileBytes.toString("utf8"));
-  if (profile?.schemaVersion !== 2 || !Array.isArray(profile.readyRequires) || !Array.isArray(profile.instances)) {
-    throw new Error("Plugin profile is invalid.");
-  }
+  const profile = readBuildProfile(profileBytes);
+  const selectedProfile = targets ? selectedProfilePackages(profile, targets) : undefined;
 
   const selected = profile.instances.filter(instance => !targets || targets.has(instance.package));
   if (targets) for (const id of targets) {
@@ -159,7 +170,8 @@ export async function buildPluginPackages(root = process.cwd(), options = {}) {
     }
   }
   const contractSource = path.join(root, "src/manager/apiOperationContract.ts");
-  const inputPaths = [profilePath, path.join(sourceRoot, "profiles/package-migrations.json"), path.join(sourceRoot, "contracts/plugin-sdk"), path.join(sourceRoot, "contracts/host-api"), contractSource,
+  const inputPaths = [...(targets ? [] : [profilePath, path.join(sourceRoot, "profiles/package-migrations.json")]),
+    path.join(sourceRoot, "contracts/plugin-sdk"), path.join(sourceRoot, "contracts/host-api"), contractSource,
     path.join(root, "scripts/build-plugin-packages.mjs"), path.join(root, "scripts/build-message-endpoint-runtime.mjs"), path.join(root, "scripts/generate-plugin-api-types.mjs"),
     path.join(root, "scripts/lib/web-patch-inputs.mjs"),
     ...endpointInputs,
@@ -189,6 +201,9 @@ export async function buildPluginPackages(root = process.cwd(), options = {}) {
     const rawPaths = inputPaths.map(input => path.join(rawRoot, path.relative(root, input)));
     const inputs = await hashInputs(rawRoot, rawPaths);
     const live = await hashInputs(root, inputPaths);
+    if (targets && JSON.stringify(selectedProfilePackages(readBuildProfile(await fs.readFile(profilePath)), targets)) !== JSON.stringify(selectedProfile)) {
+      throw new Error('Selected package versions changed while freezing.');
+    }
     if (stableInputDigest(live.files) !== stableInputDigest(inputs.files)) {
       const staged = new Set(inputs.files.map(file => `${file.path}:${file.sha256}`));
       const current = new Set(live.files.map(file => `${file.path}:${file.sha256}`));
@@ -316,6 +331,7 @@ export async function buildPluginPackages(root = process.cwd(), options = {}) {
     const artifacts = await hashInputs(outputRoot, [...unique.map(instance => path.join(packagesRoot, encodeURIComponent(instance.package), instance.version)), contractsTarget, ...(!targets ? [profilesRoot] : [])]);
     const evidence = {
       schemaVersion: 1, kind: "plugin-build", scope: targets ? "selected-packages" : "profile",
+      ...(selectedProfile ? { selectedProfile } : {}),
       copied, inputSelections, inputs, artifacts, toolchain: { node: process.version, platform: process.platform, arch: process.arch, typescript: ts.version, builderSha256: createHash("sha256").update(await fs.readFile(fileURLToPath(import.meta.url))).digest("hex"), generatorSha256: createHash("sha256").update(await fs.readFile(new URL("./generate-plugin-api-types.mjs", import.meta.url))).digest("hex") },
       timing: { preparedMs, totalMs: performance.now() - started },
       verification: "build-only; no test-cache or runtime acceptance claim"
@@ -449,6 +465,13 @@ export async function finalizeSelectedPluginWebArtifacts(root = process.cwd(), o
   const hash = bytes => createHash("sha256").update(bytes).digest("hex");
   if (hash(JSON.stringify(evidence.artifacts.files)) !== evidence.artifacts.sha256) throw new Error("Native artifact evidence changed.");
   if ((await hashInputs(root, evidence.inputSelections.map(name => path.join(root, name)))).sha256 !== evidence.inputs.sha256) throw new Error("Selected backend inputs changed before Web finalization.");
+  if (evidence.selectedProfile) {
+    const targets = new Set(evidence.copied.map(item => item.slice(0, item.lastIndexOf('@'))));
+    const profile = readBuildProfile(await fs.readFile(path.join(root, 'plugins/profiles/desktop.json')));
+    if (JSON.stringify(selectedProfilePackages(profile, targets)) !== JSON.stringify(evidence.selectedProfile)) {
+      throw new Error('Selected package versions changed before Web finalization.');
+    }
+  }
   for (const item of options.packages) {
     const expected = `packages/${encodeURIComponent(item.pluginId)}/${item.version}/web/module.json`;
     if (!evidence.copied.includes(`${item.pluginId}@${item.version}`) || item.path !== expected) throw new Error("Selected Web closure is outside the original native package receipt.");
@@ -485,9 +508,11 @@ if (entryPath === fileURLToPath(import.meta.url)) {
     else options.outputDirectory = value;
   }
   const result = await buildPluginPackages(process.cwd(), options);
-  // Plugin output is regenerated after build:backend's rewrite pass, so rewrite again here
-  // or every package keeps its @rabiroute/host-api/* specifier and fails at runtime.
-  const { rewriteBuiltHostApiImports } = await import("./rewrite-built-host-api-imports.mjs");
-  const rewritten = await rewriteBuiltHostApiImports(process.cwd());
-  console.log(`Built ${result.copied.length} plugin packages in ${path.relative(process.cwd(), result.outputRoot)} (rewrote ${rewritten} host-api imports).`);
+  // Only the full build owns the application's dist tree. Selected native
+  // packages are bundled into a separate output and never traverse that tree.
+  if (!options.packages) {
+    const { rewriteBuiltHostApiImports } = await import("./rewrite-built-host-api-imports.mjs");
+    await rewriteBuiltHostApiImports(process.cwd());
+  }
+  console.log(`Built ${result.copied.length} plugin packages in ${path.relative(process.cwd(), result.outputRoot)}.`);
 }
