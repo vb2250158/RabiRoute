@@ -132,7 +132,27 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   const workflow = "minimax_h3_lightx2v_no_pic";
   const videoModels = { listModels: async () => [{ id: "test-autodl", name: "AutoDL test", model: workflow }] };
   service.videoModels = videoModels;
-  const routes = createExternalModelOperations({ ...nativeContext, owner, keys, videoModels,
+  const localModel = fixtureState.catalog.models.find((row: { mode: string }) => row.mode !== "image").id;
+  const imageModel = fixtureState.catalog.models.find((row: { mode: string }) => row.mode === "image").id;
+  const modelSnapshot = { snapshot: async () => ({
+    runtimeInstalled: true,
+    models: [{ id: localModel, label: "Local video", installed: true }, { id: imageModel, label: "Local image", installed: true }]
+  }) };
+  const invocations: string[] = [];
+  const inference = {
+    catalog: async (guard: () => void) => {
+      guard();
+      return { models: ["llm", "tts", "asr", "search"].map(kind => ({
+        id: "api:" + kind, name: kind, kind, ready: true, provider: "fixture"
+      })), unavailableProviders: [] };
+    },
+    invoke: async (kind: string, command: { model: string }, _signal: AbortSignal, authorize: (id: string) => void) => {
+      authorize(command.model);
+      invocations.push(kind);
+      return kind === "tts" ? Buffer.alloc(44) : { text: "fixture" };
+    }
+  };
+  const routes = createExternalModelOperations({ ...nativeContext, owner, keys, videoModels, inference, models: modelSnapshot,
     assertReady() {}, endpoints: () => [], prefix: externalModelPrefix });
   const operations = registry.registerOperations("external-models-fixture", routes.operations);
   const proxies = registry.registerHttpProxies("external-models-fixture", routes.proxies);
@@ -146,7 +166,7 @@ test("external keys manage expiry and isolate native model jobs, media and refer
     assert.equal(result.status, 201, await result.clone().text());
     return result.json();
   };
-  const localModel = fixtureState.catalog.models.find((row: { mode: string }) => row.mode !== "image").id;
+
   const beforeCreate = Date.now();
   const first = await create("AutoDL", ["api:test-autodl", localModel], 30);
   const firstExpiry = Date.parse(first.key.expiresAt);
@@ -156,6 +176,7 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal((await fetch(api + "/models")).status, 401);
   const settings = await (await fetch(admin)).json();
   assert.equal(settings.keys.length, 2);
+  assert.deepEqual(new Set(settings.models.map((model: { kind: string }) => model.kind)), new Set(["video", "image", "llm", "tts", "asr", "search"]));
   assert.ok(!JSON.stringify(settings).includes(first.apiKey));
   assert.ok(!(await fs.readFile(keyFile, "utf8")).includes(first.apiKey));
   const persisted = createExternalModelKeys(() => keyFile);
@@ -216,6 +237,25 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal(calls.find(row => row.id === id).caller, "AutoDL");
   assert.ok(!JSON.stringify(calls).includes(first.apiKey));
   assert.equal((await fetch(api + "/calls", { headers: auth(second.apiKey) })).status, 404);
+  const modelKey = (await create("Multiple model types", ["api:llm", "api:tts", "api:asr", "api:search", imageModel], 30)).apiKey;
+  const requestModel = (route: string, body: object, key = modelKey) => fetch(api + route, {
+    ...json(body), headers: { ...auth(key), "content-type": "application/json" }
+  });
+  const chat = { model: "api:llm", messages: [{ role: "user", content: "fixture" }] };
+  assert.equal((await requestModel("/chat/completions", chat, second.apiKey)).status, 403);
+  assert.equal(invocations.length, 0);
+  assert.equal((await (await requestModel("/chat/completions", chat)).json()).choices[0].message.content, "fixture");
+  const speech = await requestModel("/audio/speech", { model: "api:tts", input: "fixture" });
+  assert.equal(speech.status, 200, await speech.clone().text());
+  assert.equal(speech.headers.get("content-type"), "audio/wav");
+  const audio = new FormData();
+  audio.set("model", "api:asr");
+  audio.set("file", new Blob([Buffer.from("fixture")], { type: "audio/wav" }), "speech.wav");
+  assert.equal((await (await fetch(api + "/audio/transcriptions", { method: "POST", headers: auth(modelKey), body: audio })).json()).text, "fixture");
+  assert.equal((await requestModel("/search", { model: "api:search", query: "fixture" })).status, 200);
+  assert.equal((await requestModel("/videos", { model: imageModel, prompt: "fixture" })).status, 400);
+  assert.equal((await fetch(api + "/models", { headers: auth(modelKey) })).status, 200);
+  assert.deepEqual(invocations, ["llm", "tts", "asr", "search"]);
 });
 
 test("original Video contracts and separate Workbench contracts register with public connection access", async t => {

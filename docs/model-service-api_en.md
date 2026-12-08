@@ -4,7 +4,7 @@
 
 Open **Model services → API management** and select the computer that runs the models. The page lists its LAN addresses and connected RabiLink HTTPS relay addresses. An API key works at every address for the computer that issued it. LAN addresses follow that computer's LAN access setting. For WAN access, sign the model host into a RabiLink account and keep it connected to the relay.
 
-Give each key a name, select its video models, and set how many days it stays valid. The default is 30 days. You can choose 90 days, no expiry, or enter a custom duration. The duration starts when you save. Copy the key when you create it, since the full value is displayed once. Deleting a key ends access to inference and existing results for that key. Jobs already accepted continue running. API keys grant access to model inference only.
+Name the key, select callable models from the local model library, and choose 7, 30, 90, 180, or 365 days or no expiry. The default is 30 days. CLI entries are excluded. The duration starts when you save. Copy the key when you create it, since the full value is displayed once. Deleting a key ends access to inference and existing results for that key. Jobs already accepted continue running. API keys grant access to model inference only.
 
 ## View call history
 
@@ -20,7 +20,12 @@ curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
 
 | Request | Purpose |
 | --- | --- |
-| `GET /models` | List the MiniMax H3 models and configured AutoDL video workflows allowed for this key. Use the returned `id` for requests. The `ready` flag indicates whether a model can run. |
+| `GET /models` | List models authorized for this key. Use the returned `id` for requests and `kind` to identify the model capability. |
+| `POST /chat/completions` | Send a `model` and text `messages` for a non-streaming completion. |
+| `POST /audio/speech` | Send `model` and `input` for WAV audio. AutoDL IndexTTS2 also needs an HTTPS `reference_audio` and `Idempotency-Key`. |
+| `POST /audio/transcriptions` | Send `model` and `file` as multipart form data. When both local models are authorized, pass `speaker_model` to include anonymous speaker segments. |
+| `POST /search` | Send a search service `model` and `query`. |
+| `POST /images` | Submit an image job with `Idempotency-Key`. Check `GET /images/{id}` and download the returned `content`. |
 | `POST /assets?kind=image` | Upload a PNG, MP4, or WAV reference as the raw body with the matching `image`, `video`, or `audio` kind. Use the returned `id` in a local reference job submitted with the same key. |
 | `POST /videos` | Submit a video job with a unique `Idempotency-Key` header. Retry the same job with the original key and parameters. |
 | `GET /videos/{id}` | Check the job. A successful job returns its `content` path relative to `BASE_URL/`. |

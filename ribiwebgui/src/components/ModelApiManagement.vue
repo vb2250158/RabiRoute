@@ -8,7 +8,7 @@ import { userFacingError } from "../userFacingError";
 import PeerServerSelect from "./PeerServerSelect.vue";
 
 type ApiKey = { id: string; name: string; models: string[]; expiresAt: string | null };
-type ApiModel = { id: string; name: string; ready: boolean };
+type ApiModel = { id: string; name: string; ready: boolean; kind?: string; provider?: string };
 type Settings = {
   keys: ApiKey[];
   models: ApiModel[];
@@ -30,14 +30,28 @@ const mode = ref<"create" | "edit" | "delete" | "reveal">();
 const selected = ref<ApiKey>();
 const name = ref("");
 const models = ref<string[]>([]);
-const durationDays = ref("");
-const durationChosen = ref(false);
+const durationDays = ref<number>();
 const generatedKey = ref("");
 const clock = ref(Date.now());
-const modelChoices = computed(() => settings.value?.models.map(model => ({
+const categories = [
+  ["llm", "大语言模型", "Language"], ["tts", "语音合成", "Speech synthesis"],
+  ["asr", "语音识别", "Transcription"], ["speaker", "说话人识别", "Speaker recognition"],
+  ["image", "图像生成", "Image generation"], ["video", "视频生成", "Video generation"],
+  ["search", "联网搜索", "Web search"]
+];
+const categoryLabels = computed(() => new Map(categories.map(([kind, zh, en]) => [kind, label(zh, en)])));
+const durationOptions = computed(() => [
+  ...[7, 30, 90, 180, 365].map(days => ({ value: days, title: label(`${days} 天`, `${days} days`) })),
+  { value: 0, title: label("长期有效", "No expiry") }
+]);
+const modelChoices = computed(() => (settings.value?.models ?? []).map(model => ({
   id: model.id,
-  title: model.ready ? model.name : `${model.name} (${label("未就绪", "not ready")})`
-})) ?? []);
+  title: model.name,
+  category: categoryLabels.value.get(model.kind ?? "video") ?? "",
+  details: [categoryLabels.value.get(model.kind ?? "video"), model.provider, model.ready ? undefined : label("未就绪", "Not ready")].filter(Boolean).join(" · "),
+  props: { disabled: !model.ready }
+})).sort((left, right) => left.category.localeCompare(right.category) || left.title.localeCompare(right.title)));
+const hasReadyModels = computed(() => modelChoices.value.some(model => !model.props.disabled));
 const modelNames = computed(() => new Map(settings.value?.models.map(model => [model.id, model.name])));
 const example = computed(() => {
   const url = settings.value?.endpoints[0]?.url ?? "BASE_URL";
@@ -84,15 +98,10 @@ function begin(action: "create" | "edit" | "delete", row?: ApiKey) {
   selected.value = row;
   name.value = "";
   models.value = [];
-  durationDays.value = action === "create" ? "30" : "";
-  durationChosen.value = action === "create";
+  durationDays.value = action === "create" ? 30 : undefined;
   mode.value = action;
 }
 
-function chooseDuration(days: string) {
-  durationDays.value = days;
-  durationChosen.value = true;
-}
 
 function close() {
   if (busy.value) return;
@@ -110,12 +119,8 @@ async function save() {
       await request(`/keys/${selected.value.id}`, "DELETE");
       mode.value = undefined;
     } else {
-      const days = durationDays.value.trim();
-      const expiresInDays = days ? Number(days) : null;
-      if (expiresInDays !== null && (!/^\d+$/.test(days) || !Number.isSafeInteger(expiresInDays) || expiresInDays < 1)) {
-        error.value = label("请输入大于 0 的整数天数，或选择长期有效。", "Enter a positive whole number of days or choose no expiry.");
-        return;
-      }
+      if (typeof durationDays.value !== "number") return;
+      const expiresInDays = durationDays.value || null;
       if (mode.value === "create") {
         const created = await request<{ apiKey: string }>("/keys", "POST", { name: name.value.trim(), models: models.value, expiresInDays });
         generatedKey.value = created.apiKey;
@@ -195,14 +200,14 @@ onUnmounted(() => {
             <code>{{ example }}</code>
             <v-btn variant="text" prepend-icon="mdi-content-copy" @click="copy(example)">{{ label("复制", "Copy") }}</v-btn>
           </div>
-          <p>{{ label("视频接口：POST /videos 提交，GET /videos/{id} 查状态。提交时带上 Idempotency-Key。", "Use POST /videos with an Idempotency-Key to submit and GET /videos/{id} to check status.") }}</p>
+          <p>{{ label("文字用 /chat/completions，语音用 /audio/speech 或 /audio/transcriptions，搜索用 /search。图像和视频分别通过 /images 和 /videos 提交任务，提交时带上 Idempotency-Key。", "Use /chat/completions for text, /audio/speech or /audio/transcriptions for audio and /search for web search. Submit image and video jobs at /images and /videos with an Idempotency-Key.") }}</p>
         </details>
       </section>
 
       <section class="api-section">
         <div class="api-section-header">
           <h2>API Key</h2>
-          <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="!modelChoices.length" @click="begin('create')">{{ label("添加 API Key", "Add API key") }}</v-btn>
+          <v-btn color="primary" variant="tonal" prepend-icon="mdi-plus" :disabled="!hasReadyModels" @click="begin('create')">{{ label("添加 API Key", "Add API key") }}</v-btn>
         </div>
         <v-alert v-if="settings.unavailableProviders.length" type="warning" variant="tonal" density="compact">
           {{ label("暂时无法读取下列模型来源", "Model sources currently unavailable") }} · {{ settings.unavailableProviders.join(", ") }}
@@ -231,7 +236,7 @@ onUnmounted(() => {
       </section>
     </template>
 
-    <v-dialog :model-value="Boolean(mode)" max-width="540" :persistent="busy || mode === 'reveal'" @update:model-value="open => { if (!open) close(); }">
+    <v-dialog :model-value="Boolean(mode)" max-width="640" :persistent="busy || mode === 'reveal'" @update:model-value="open => { if (!open) close(); }">
       <v-card>
         <v-card-title v-if="mode === 'create'">{{ label("添加 API Key", "Add API key") }}</v-card-title>
         <v-card-title v-else-if="mode === 'edit'">{{ label("修改有效期", "Edit expiry") }} · {{ selected?.name }}</v-card-title>
@@ -241,8 +246,6 @@ onUnmounted(() => {
           <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
           <template v-if="mode === 'create'">
             <v-text-field v-model="name" :label="label('名称', 'Name')" maxlength="100" variant="outlined" density="compact" hide-details />
-            <v-autocomplete v-model="models" :items="modelChoices" item-value="id" :label="label('授权模型', 'Allowed models')"
-              multiple chips closable-chips variant="outlined" density="compact" hide-details />
           </template>
           <template v-if="mode === 'create' || mode === 'edit'">
             <p v-if="mode === 'edit'">
@@ -250,20 +253,17 @@ onUnmounted(() => {
                 ? label(`当前到期时间 ${new Date(selected.expiresAt).toLocaleString()}`, `Current expiry ${new Date(selected.expiresAt).toLocaleString()}`)
                 : label("当前长期有效", "Currently no expiry") }}
             </p>
-            <v-text-field :model-value="durationDays" type="number" min="1" step="1"
-              :label="label('有效期', 'Validity')" :suffix="label('天', 'days')"
-              :hint="label('从保存时开始计算，留空表示长期有效。', 'Starts when saved. Leave blank for no expiry.')"
-              persistent-hint variant="outlined" density="compact" @update:model-value="chooseDuration" />
-            <div class="duration-options">
-              <v-btn v-for="days in ['30', '90']" :key="days" size="small" :variant="durationDays === days ? 'tonal' : 'outlined'"
-                :color="durationDays === days ? 'primary' : undefined" :aria-pressed="durationDays === days" @click="chooseDuration(days)">
-                {{ label(`${days} 天`, `${days} days`) }}
-              </v-btn>
-              <v-btn size="small" :variant="durationChosen && !durationDays ? 'tonal' : 'outlined'"
-                :color="durationChosen && !durationDays ? 'primary' : undefined" :aria-pressed="durationChosen && !durationDays"
-                @click="chooseDuration('')">{{ label("长期有效", "No expiry") }}</v-btn>
-            </div>
+            <v-autocomplete v-model="durationDays" :items="durationOptions" :label="label('有效期', 'Validity')"
+              :hint="label('从保存时开始计算。', 'Starts when saved.')" persistent-hint variant="outlined" density="compact" />
           </template>
+          <v-autocomplete v-if="mode === 'create'" v-model="models" :items="modelChoices" item-value="id"
+            :filter-keys="['title', 'raw.details', 'raw.id']" :label="label('授权模型', 'Allowed models')"
+            multiple chips closable-chips variant="outlined" density="compact"
+            :no-data-text="label('没有匹配的模型', 'No matching models')">
+            <template #item="{ props: itemProps, item }">
+              <v-list-item v-bind="itemProps" :subtitle="item.raw.details" />
+            </template>
+          </v-autocomplete>
           <p v-if="mode === 'delete'">{{ label(`删除「${selected?.name}」后，持有者将无法再用它调用模型或读取结果。`, `Deleting “${selected?.name}” ends access to models and results for this key.`) }}</p>
           <template v-if="mode === 'reveal'">
             <p>{{ label("请现在复制并保存。完整密钥只显示这一次。", "Copy and store this key now. The full key is shown only once.") }}</p>
@@ -276,7 +276,7 @@ onUnmounted(() => {
           <v-btn :disabled="busy" @click="close">{{ mode === 'reveal' ? label("完成", "Done") : label("取消", "Cancel") }}</v-btn>
           <v-btn v-if="mode === 'reveal'" color="primary" variant="tonal" @click="copy(generatedKey)">{{ label("复制密钥", "Copy key") }}</v-btn>
           <v-btn v-else :color="mode === 'delete' ? 'error' : 'primary'" variant="tonal" :loading="busy"
-            :disabled="(mode === 'create' && (!name.trim() || !models.length)) || (mode === 'edit' && !durationChosen)"
+            :disabled="(mode === 'create' && (!name.trim() || !models.length)) || ((mode === 'create' || mode === 'edit') && typeof durationDays !== 'number')"
             @click="save">{{ mode === 'delete' ? label("删除", "Delete") : label("保存", "Save") }}</v-btn>
         </v-card-actions>
       </v-card>
@@ -290,7 +290,6 @@ onUnmounted(() => {
 .api-host { width: min(100%, 25rem); }
 .api-section { border: 1px solid var(--rr-border); background: var(--rr-surface); border-radius: 8px; padding: 14px; }
 .api-section-header, .api-address { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
-.duration-options { display: flex; flex-wrap: wrap; gap: 8px; }
 .api-section-header { justify-content: space-between; }
 .api-section h2 { font-size: 17px; margin: 0; color: var(--rr-heading); }
 .api-address code { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; user-select: all; }

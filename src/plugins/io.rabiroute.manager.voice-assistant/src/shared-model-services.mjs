@@ -1,5 +1,5 @@
 const providersByKind = {
-  llm: new Set(['compatible', 'workbuddy-cn', 'chatgpt-plan', 'workbuddy-http', 'codex-subscription']),
+  llm: new Set(['compatible', 'workbuddy-cn', 'chatgpt-plan', 'workbuddy-http', 'codex-subscription', 'grok-subscription']),
   tts: new Set(['compatible', 'volcengine', 'autodl-comfyui']),
   asr: new Set(['compatible', 'volcengine']),
   search: new Set(['tavily']),

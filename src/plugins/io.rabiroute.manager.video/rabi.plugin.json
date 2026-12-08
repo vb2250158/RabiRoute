@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "id": "io.rabiroute.manager.video",
-  "version": "0.2.152",
+  "version": "0.2.154",
   "displayName": "工作台",
   "description": "管理项目和画布、执行工作流并交付产物",
   "icon": "mdi-view-dashboard-outline",
@@ -27,7 +27,8 @@
   ],
   "optional": [
     "manager.model-services.text@1",
-    "manager.model-services.video@1"
+    "manager.model-services.video@1",
+    "manager.model-services.inference@1"
   ],
   "permissions": []
 }

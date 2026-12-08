@@ -12,7 +12,7 @@ import { createVideoApiEvents, createVideoOperationsOwner } from "./apiOwner.mjs
 import { createExternalModelOperations } from "./externalModelOperations.mjs";
 
 /** Candidate state is read-only; shared recovery and component preparation belong to the published activation. */
-export function createVideoPluginLifecycle({ identity, signal, http, host, api, runtime, catalog, modelServices, videoModels }) {
+export function createVideoPluginLifecycle({ identity, signal, http, host, api, runtime, catalog, modelServices, videoModels, inference }) {
   const events = createVideoApiEvents(catalog), registrations = [];
   let service, models, assets, computeAssets, runs, prepared = false, published = false, ready = false;
   let retiring = false, closeFlight, startup;
@@ -80,7 +80,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
         const owner = createVideoOperationsOwner(nativeContext);
         const definitions = host.createOperations({ ...nativeContext, owner });
         const external = runtime.externalModelApi && createExternalModelOperations({
-          ...nativeContext, owner, videoModels, ...runtime.externalModelApi
+          ...nativeContext, owner, videoModels, inference, ...runtime.externalModelApi
         });
         await prepare(async () => {
           registrations.push(await api.registerOperationsAsync([...definitions.operations, ...(external?.operations ?? [])], signal));

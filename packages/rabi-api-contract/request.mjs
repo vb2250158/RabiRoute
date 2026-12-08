@@ -78,6 +78,6 @@ export const externalModelAuthorization = /^Bearer (rrm_[a-f0-9]{32}\.[a-f0-9]{6
 export function externalModelRoute(method, pathname) {
   if (!pathname.startsWith(externalModelPrefix + "/")) return false;
   const route = pathname.slice(externalModelPrefix.length);
-  if (method === "POST") return route === "/videos" || route === "/assets";
-  return method === "GET" && (route === "/models" || /^\/videos\/[a-f0-9-]{36}(?:\/content)?$/.test(route));
+  if (method === "POST") return ["/videos", "/images", "/assets", "/chat/completions", "/audio/speech", "/audio/transcriptions", "/search"].includes(route);
+  return method === "GET" && (route === "/models" || /^\/(?:videos|images)\/[a-f0-9-]{36}(?:\/content)?$/.test(route));
 }

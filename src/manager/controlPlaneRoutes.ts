@@ -8901,7 +8901,18 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     Object.freeze({ capability: "host.manager.voice-assistant@1", value: voiceAssistantHostPort }),
     Object.freeze({ capability: "host.manager.voice-assistant@2", value: voiceAssistantHostPort }),
     Object.freeze({ capability: "host.manager.video@2", value: Object.freeze({ ...managerFeatureHostPorts, get rootDir() { return rootDir; },
-externalModelApi: Object.freeze({ keys: externalModelKeys, endpoints: externalModelEndpoints, prefix: externalModelPrefix }),
+externalModelApi: Object.freeze({ keys: externalModelKeys, endpoints: externalModelEndpoints, prefix: externalModelPrefix,
+  async prepareNativeSpeech(kind: "tts" | "asr", guard: () => void, signal?: AbortSignal) {
+    const speech = currentSpeechService();
+    await speech.runAcceptedWork(() => speech.speechRuntimeControl.ensureReady(() => {
+      guard();
+      signal?.throwIfAborted();
+      speech.assertCurrent();
+    }));
+    if (kind === "asr") await assertRabiLinkSpeechPolicySupport(speechServiceUrl(), signal);
+    guard();
+  }
+}),
 modelSharingForRequest,
 sharedVideoModelAllowed: (request: http.IncomingMessage, id: string, mode?: string) =>
   modelSharingForRequest(request)?.(mode === "image" || id.startsWith("cli:") ? "image" : "video", id) ?? true,

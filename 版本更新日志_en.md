@@ -304,6 +304,12 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.183 - 2026-12-08
+
+- The model API adds endpoints for text, speech synthesis, transcription, image generation and web search. Each API key can grant access to individual services on the current computer.
+
+- Core 0.1.120 lets you select key validity from a dropdown in Model Services API Management. Workbench 0.2.154 and Voice Assistant 1.1.77 expose callable text, speech, speaker recognition, image, video and search services on this computer. Existing model grants remain in effect. CLI agents keep their existing entry points.
+
 ## 0.15.182 - 2026-12-08
 
 - Compile large self-contained API schemas faster so the device control contract can start within the existing one-second limit.

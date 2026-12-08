@@ -4,7 +4,7 @@
 
 在「模型服务 → API 管理」选择运行模型的电脑。页面列出该电脑当前的局域网地址和已连接的 RabiLink HTTPS 中转地址。同一电脑发出的 API Key 可用于其所有地址。局域网地址沿用该电脑的局域网访问设置。广域网地址要求模型电脑登录 RabiLink 账号，并与中转服务保持连接。
 
-添加 API Key 时填写名称、选择可调用的视频模型并填写有效天数。默认 30 天，可选 90 天、长期有效或自填天数。天数从保存时开始计算。新密钥仅在创建时显示一次。删除密钥后，持有者无法继续调用接口或读取此前结果，已受理的任务继续执行。API Key 只用于模型接口。
+添加 API Key 时填写名称，从有效期下拉菜单中选择期限，并勾选本机可用的模型。可选 7、30、90、180、365 天或长期有效，默认 30 天。CLI 不参与授权。天数从保存时开始计算。新密钥仅在创建时显示一次。删除密钥后，持有者无法继续调用接口或读取此前结果，已受理的任务继续执行。API Key 只用于模型接口。
 
 ## 查看调用记录
 
@@ -20,7 +20,12 @@ curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
 
 | 请求 | 用途 |
 | --- | --- |
-| `GET /models` | 列出此 Key 授权的 MiniMax H3 模型和已配置的 AutoDL 视频工作流。用返回的 `id` 调用，`ready` 表示模型已具备运行条件。 |
+| `GET /models` | 列出此 Key 已授权的模型，`kind` 表示模型能力。用返回的 `id` 调用。 |
+| `POST /chat/completions` | 传 `model` 和文本 `messages`，返回非流式对话结果。 |
+| `POST /audio/speech` | 传 `model`、`input`，返回 WAV。AutoDL IndexTTS2 需要 HTTPS `reference_audio` 和 `Idempotency-Key`。 |
+| `POST /audio/transcriptions` | 以 multipart 发送 `model` 与 `file`。两类模型均已授权时，可传本机 `speaker_model` 返回匿名说话人分段。 |
+| `POST /search` | 传联网搜索服务的 `model` 与 `query`。 |
+| `POST /images` | 提交图像任务，带上 `Idempotency-Key`。通过 `GET /images/{id}` 查状态，再下载 `content`。 |
 | `POST /assets?kind=image` | 上传参考素材。请求正文直接放 PNG、MP4 或 WAV，`kind` 对应 `image`、`video` 或 `audio`。返回的 `id` 可用于同一 Key 的本地多模态任务。 |
 | `POST /videos` | 提交视频任务。请求头带上唯一的 `Idempotency-Key`。同一 Key 重试同一任务时，沿用原幂等键和原参数。 |
 | `GET /videos/{id}` | 查询原任务。任务成功时返回相对于 `BASE_URL/` 的 `content` 路径。 |
