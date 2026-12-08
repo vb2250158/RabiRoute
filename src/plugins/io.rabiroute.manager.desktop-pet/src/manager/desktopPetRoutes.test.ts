@@ -404,6 +404,7 @@ test("desktop pet API serves role-scoped catalog and image assets", async t => {
       walkSpeedPercent: 180, runSpeedPercent: 175,
       randomIdleEnabled: false, idleAnimations: ["idle-reading", "idle-reading", "invalid/path"],
       clickAnimations: ["idle-reading"], workAnimations: { reviewing: ["thinking"], invalid: ["idle"] },
+      workScopeMode: "custom", workScopes: [{ cwd: " /project-one ", agentType: "dsh" }, { model: "fixture-model" }, {}],
       bubbleStyle: { maxVisible: 3, displaySeconds: 12 }
     })
   });
@@ -425,6 +426,8 @@ test("desktop pet API serves role-scoped catalog and image assets", async t => {
   assert.deepEqual(saved.data.binding.idleAnimations, ["idle-reading"]);
   assert.deepEqual(saved.data.binding.clickAnimations, ["idle-reading"]);
   assert.deepEqual(saved.data.binding.workAnimations, { reviewing: ["thinking"] });
+  assert.equal(saved.data.binding.workScopeMode, "custom");
+  assert.deepEqual(saved.data.binding.workScopes, [{ cwd: "/project-one", agentType: "dsh" }, { model: "fixture-model" }]);
   assert.deepEqual(publishedEvents[0], {
     eventType: "desktop_settings_changed",
     data: { scope: "desktop-pet", personaId: "YeYu" }

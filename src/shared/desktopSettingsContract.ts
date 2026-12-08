@@ -73,6 +73,9 @@ export const DESKTOP_PET_WORK_PHASES = [
 
 type DesktopPetWorkAnimations = Partial<Record<typeof DESKTOP_PET_WORK_PHASES[number]["id"], string[]>>;
 
+export type DesktopPetWorkScope = { cwd?: string; agentType?: string; model?: string };
+export const MAX_DESKTOP_PET_WORK_SCOPES = 32;
+
 export const DESKTOP_PET_BASE_HEIGHT_PX = 512;
 
 export type DesktopPetBinding = {
@@ -98,6 +101,8 @@ export type DesktopPetBinding = {
   idleAnimations: string[];
   clickAnimations: string[];
   workAnimationsEnabled: boolean;
+  workScopeMode?: "bound" | "all" | "custom";
+  workScopes?: DesktopPetWorkScope[];
   workBubblesEnabled: boolean;
   workBubbleProgress: "step" | "phase" | "hidden";
   workBubbleResultSeconds: number;
@@ -174,6 +179,8 @@ export const DEFAULT_DESKTOP_PET_BINDING: DesktopPetBinding = {
   idleAnimations: [],
   clickAnimations: [],
   workAnimationsEnabled: true,
+  workScopeMode: "bound",
+  workScopes: [],
   workBubblesEnabled: true,
   workBubbleProgress: "step",
   workBubbleResultSeconds: 10,
@@ -285,6 +292,8 @@ export function normalizeDesktopPetBinding(value: unknown): DesktopPetBinding {
     idleAnimations: desktopPetAnimationIds(row.idleAnimations, 128),
     clickAnimations: desktopPetAnimationIds(row.clickAnimations, 128),
     workAnimationsEnabled: row.workAnimationsEnabled !== false,
+    workScopeMode: row.workScopeMode === "all" || row.workScopeMode === "custom" ? row.workScopeMode : "bound",
+    workScopes: normalizeDesktopPetWorkScopes(row.workScopes),
     workBubblesEnabled: row.workBubblesEnabled !== false,
     workBubbleProgress: row.workBubbleProgress === "hidden" || row.workBubbleProgress === "phase" ? row.workBubbleProgress : "step",
     workBubbleResultSeconds: Math.round(boundedNumber(row.workBubbleResultSeconds, 10, 0, 60)),
@@ -301,6 +310,28 @@ export function normalizeDesktopPetBinding(value: unknown): DesktopPetBinding {
     wanderWaitMinSeconds,
     wanderWaitMaxSeconds: boundedNumber(row.wanderWaitMaxSeconds, 90, wanderWaitMinSeconds, 3600)
   };
+}
+
+export function normalizeDesktopPetWorkScopes(value: unknown): DesktopPetWorkScope[] {
+  if (!Array.isArray(value)) return [];
+  const scopes: DesktopPetWorkScope[] = [];
+  for (const candidate of value.slice(0, MAX_DESKTOP_PET_WORK_SCOPES)) {
+    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) continue;
+    const scope: DesktopPetWorkScope = {};
+    let valid = true;
+    for (const [field, limit] of [["cwd", 32768], ["agentType", 80], ["model", 256]] as const) {
+      const input: unknown = candidate[field];
+      if (input == null || input === "") continue;
+      if (typeof input !== "string" || input.length > limit || /[\u0000-\u001f\u007f]/.test(input)) {
+        valid = false;
+        break;
+      }
+      const text = input.trim();
+      if (text) scope[field] = text;
+    }
+    if (valid && Object.keys(scope).length) scopes.push(scope);
+  }
+  return scopes;
 }
 
 function desktopPetAnimationIds(value: unknown, limit: number): string[] {

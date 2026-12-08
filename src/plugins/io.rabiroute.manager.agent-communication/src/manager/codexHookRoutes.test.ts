@@ -16,7 +16,7 @@ import { captureTrustedLanAgentSource, registerLanAgentBodyGuard } from "../../.
 
 async function fixture(beforeRequest?: (request: http.IncomingMessage, response: http.ServerResponse) => boolean,
   deliverAgentCompletion?: ConstructorParameters<typeof CodexHookContextService>[0]["deliverAgentCompletion"],
-  publish?: Parameters<typeof createCodexHookOperations>[1]) {
+  publish?: Parameters<typeof createCodexHookOperations>[1], routeWork?: Parameters<typeof createCodexHookOperations>[2]) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-codex-hook-api-"));
   const roleDir = path.join(root, "roles", "YeYu");
   fs.mkdirSync(roleDir, { recursive: true });
@@ -27,7 +27,7 @@ async function fixture(beforeRequest?: (request: http.IncomingMessage, response:
     deliverAgentCompletion
   });
   const registry = new ManagerPluginRouteRegistry();
-  const registration = registry.registerOperations("hook-test", createCodexHookOperations(service, publish));
+  const registration = registry.registerOperations("hook-test", createCodexHookOperations(service, publish, routeWork));
   const server = http.createServer((request, response) => {
     if (beforeRequest && !beforeRequest(request, response)) return;
     const requestUrl = new URL(request.url || "/", `http://${request.headers.host || "127.0.0.1"}`);
@@ -46,6 +46,22 @@ async function fixture(beforeRequest?: (request: http.IncomingMessage, response:
     close: async () => { server.closeAllConnections(); await registration.dispose(); await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve())); }
   };
 }
+
+test("unbound lifecycle supplies work directory and model to the local router without broadcasting them", async t => {
+  const routed: unknown[] = [];
+  const app = await fixture(undefined, undefined, () => assert.fail("Unfiltered event broadcast"), (cue, source) => {
+    assert.doesNotMatch(JSON.stringify(cue), /local-workspace|fixture-model|private prompt/);
+    routed.push([cue.roleId, cue.phase, source.cwd, source.agentType, source.model]);
+  });
+  t.after(async () => { await app.close(); fs.rmSync(app.root, { recursive: true, force: true }); });
+  const response = await fetch(`${app.baseUrl}/api/codex-hook/context`, {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ agentType: "codex", session_id: "unbound-work", turn_id: "turn", hook_event_name: "UserPromptSubmit",
+      cwd: "C:/local-workspace", model: "fixture-model", prompt: "private prompt" })
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(routed, [[undefined, "thinking", "C:/local-workspace", "codex", "fixture-model"]]);
+});
 
 test("bound Hook lifecycle publishes desktop pet states without forwarding conversation or tool contents", async t => {
   const events: Array<{ phase: string; roleId: string; sessionKey: string; turnKey: string; activity?: string; toolKey?: string }> = [];

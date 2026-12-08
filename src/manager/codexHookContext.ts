@@ -146,6 +146,7 @@ export type CodexHookContextRequest = {
   source?: string;
   cwd?: string;
   managerBaseUrl?: string;
+  model?: string;
   turnId?: string;
   messageId?: string;
   observedAt?: number;

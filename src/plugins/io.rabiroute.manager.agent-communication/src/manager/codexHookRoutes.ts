@@ -32,6 +32,7 @@ export function hookContextRequest(body: Record<string, unknown>, request: http.
     prompt: typeof body.prompt === "string" ? body.prompt : undefined,
     source: typeof body.source === "string" ? body.source : undefined,
     cwd: typeof body.cwd === "string" ? body.cwd : undefined,
+    model: typeof body.model === "string" ? body.model : typeof body.modelName === "string" ? body.modelName : undefined,
     turnId: typeof body.turn_id === "string" ? body.turn_id : typeof body.turnId === "string" ? body.turnId : undefined,
     messageId: typeof body.messageId === "string" ? body.messageId : undefined,
     observedAt: typeof body.observedAt === "number" ? body.observedAt : undefined,
@@ -49,6 +50,9 @@ export function hookContextRequest(body: Record<string, unknown>, request: http.
   };
 }
 
+type WorkCue = NonNullable<ReturnType<typeof desktopPetWorkEvent>> | ReturnType<typeof desktopPetWorkDetached>;
+type RouteDesktopPetWork = (cue: WorkCue, source: { cwd?: string; agentType?: string; model?: string }) => void;
+
 function hookFailure(error: unknown): ApiOperationResult {
   if (error instanceof RoleLifecycleError && (error.code === "ROLE_STORAGE_WAIT_TIMEOUT" || error.code === "ROLE_STORAGE_UNAVAILABLE")) {
     return { status: error.status, body: errorResponsePresentation({ code: -1, error: error.code,
@@ -62,9 +66,10 @@ function hookFailure(error: unknown): ApiOperationResult {
 /** Dispatch the registered operation to the existing Hook owner. */
 async function runCodexHookOperation(key: CodexHookOperationKey, request: http.IncomingMessage,
   service: CodexHookContextService, publish?: (event: string, data: unknown) => void,
-  sessionId?: string, body?: unknown): Promise<ApiOperationResult> {
+  sessionId?: string, body?: unknown, routeWork?: RouteDesktopPetWork): Promise<ApiOperationResult> {
   try {
     let data: unknown;
+    const publishWork = routeWork ?? (publish ? (cue: WorkCue) => publish("desktop_pet_work", cue) : undefined);
     if (key === "context" || key === "bind") validateLanAgentRequestBody(request, body);
     const principal = assertTrustedLanAgentPrincipal(request);
     const sourceInstance = principal ? { instanceId: principal.nodeId } : undefined;
@@ -72,15 +77,15 @@ async function runCodexHookOperation(key: CodexHookOperationKey, request: http.I
     switch (key) {
       case "context": {
         const hook = hookContextRequest(body as Record<string, unknown>, request);
-        const previous = publish && hook.eventName === "UserPromptSubmit" && hook.sessionId.trim()
+        const previous = publishWork && hook.eventName === "UserPromptSubmit" && hook.sessionId.trim()
           ? service.getBinding(hook.sessionId, hook.sourceInstance, hook.agentType) : null;
         const result = await service.handleHook(hook);
-        if (publish) {
+        if (publishWork) {
           if (previous && previous.roleId !== result.binding?.roleId) {
-            publish("desktop_pet_work", desktopPetWorkDetached(hook, previous.roleId));
+            publishWork(desktopPetWorkDetached(hook, previous.roleId), hook);
           }
-          const event = desktopPetWorkEvent(hook, result);
-          if (event) publish("desktop_pet_work", event);
+          const event = desktopPetWorkEvent(hook, result, Boolean(routeWork));
+          if (event) publishWork(event, hook);
         }
         data = result;
         break;
@@ -91,10 +96,10 @@ async function runCodexHookOperation(key: CodexHookOperationKey, request: http.I
       case "session": data = service.getBinding(sessionId!, sourceInstance, sourceAgentType); break;
       case "bind": {
         const newRole = String((body as Record<string, unknown>).roleId || "");
-        const previous = publish ? service.getBinding(sessionId!, sourceInstance, sourceAgentType) : null;
+        const previous = publishWork ? service.getBinding(sessionId!, sourceInstance, sourceAgentType) : null;
         const binding = service.bindSession(sessionId!, newRole, sourceInstance, sourceAgentType);
         if (previous && previous.roleId !== binding.roleId) {
-          publish?.("desktop_pet_work", desktopPetWorkDetached({ sessionId: sessionId!, agentType: sourceAgentType, sourceInstance }, previous.roleId));
+          publishWork?.(desktopPetWorkDetached({ sessionId: sessionId!, agentType: sourceAgentType, sourceInstance }, previous.roleId), {});
         }
         data = binding;
         break;
@@ -102,7 +107,7 @@ async function runCodexHookOperation(key: CodexHookOperationKey, request: http.I
       case "unbind": {
         const previous = service.unbindSession(sessionId!, sourceInstance, sourceAgentType);
         if (previous) {
-          publish?.("desktop_pet_work", desktopPetWorkDetached({ sessionId: sessionId!, agentType: sourceAgentType, sourceInstance }, previous.roleId));
+          publishWork?.(desktopPetWorkDetached({ sessionId: sessionId!, agentType: sourceAgentType, sourceInstance }, previous.roleId), {});
         }
         data = { removed: previous };
         break;
@@ -113,7 +118,7 @@ async function runCodexHookOperation(key: CodexHookOperationKey, request: http.I
 }
 
 export function createCodexHookOperations(service: CodexHookContextService,
-  publish?: (event: string, data: unknown) => void): readonly ApiOperationDefinition[] {
+  publish?: (event: string, data: unknown) => void, routeWork?: RouteDesktopPetWork): readonly ApiOperationDefinition[] {
   return CODEX_HOOK_OPERATIONS.map(definition => ({ contract: codexHookOperationContract(definition), handler: input =>
-    runCodexHookOperation(definition.key, input.request, service, publish, input.path.sessionId, input.body) }));
+    runCodexHookOperation(definition.key, input.request, service, publish, input.path.sessionId, input.body, routeWork) }));
 }

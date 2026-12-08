@@ -314,6 +314,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.184 - 2026-12-09
+
+- Desktop pets can follow sessions bound to the persona, all connected sessions, or custom groups. Filter task animations and bubbles by working directory, Agent adapter, and model.
+
 ## 0.15.183 - 2026-12-08
 
 - The model API adds endpoints for text, speech synthesis, transcription, image generation and web search. Each API key can grant access to individual services on the current computer.

@@ -582,6 +582,8 @@ import {
   DesktopSettingsStore,
   desktopSettingsPath
 } from "./desktopSettings.js";
+import { DesktopPetWorkRouting, type DesktopPetWorkCue } from "./desktopPetWorkRouting.js";
+import type { DesktopPetWorkScope } from "../shared/desktopSettingsContract.js";
 
 
 
@@ -1786,6 +1788,7 @@ const managerEventHub = new ManagerEventHub({
 export function closeManagerEventClients(): void { managerEventHub.closeAll(); }
 const wakePersonaListeners = new Set<() => void>();
 function publishManagerEvent(eventType: string, data: unknown): void {
+  if (eventType === "desktop_settings_changed") desktopPetWorkRouting.invalidate();
   managerEventHub.publish(eventType, data);
   if (eventType === "role_catalog_changed" || eventType === "route_catalog_startup_changed") {
     for (const listener of wakePersonaListeners) listener();
@@ -2210,8 +2213,10 @@ function observeCodexProgress(request: CodexHookContextRequest): void {
     if (!request.turnId?.trim()) return;
     const progress = agentCompletionDelivery.beginCodexProgress(request);
     const binding = codexHookContextService.getBinding(request.sessionId, request.sourceInstance, request.agentType);
-    const pet = binding ? desktopSettings.read().pets[binding.roleId] : undefined;
-    const watchPet = Boolean(pet?.enabled && (pet.workAnimationsEnabled || pet.workBubblesEnabled));
+    const sessionKey = desktopPetWorkSessionKey(request);
+    const turnKey = desktopPetWorkKey(sessionKey, request.turnId);
+    const cue = { roleId: binding?.roleId, sessionKey, turnKey };
+    const watchPet = desktopPetWorkRecipients({ ...cue, phase: "thinking" }, request).size > 0;
     if (!progress && !watchPet) return;
     const generation = publishedPluginGeneration();
     const onProgress = (message: import("../plugins/io.rabiroute.agent.codex/src/codexDesktopProgress.js").CodexDesktopProgressMessage) => {
@@ -2221,12 +2226,10 @@ function observeCodexProgress(request: CodexHookContextRequest): void {
         lastAssistantMessage: message.text }).catch(recordFailure);
     };
     const onOutcome = (outcome: import("../plugins/io.rabiroute.agent.codex/src/codexDesktopProgress.js").CodexDesktopTurnOutcome) => {
-      if (!watchPet || !binding || outcome === "completed" || generation !== publishedPluginGeneration()) return;
+      if (!watchPet || outcome === "completed" || generation !== publishedPluginGeneration()) return;
       const current = codexHookContextService.getBinding(request.sessionId, request.sourceInstance, request.agentType);
-      if (current?.roleId !== binding.roleId) return;
-      const sessionKey = desktopPetWorkSessionKey(request);
-      publishManagerEvent("desktop_pet_work", { roleId: binding.roleId, sessionKey,
-        turnKey: desktopPetWorkKey(sessionKey, request.turnId), phase: outcome === "failed" ? "failed" : "cleared" });
+      routeDesktopPetWork({ ...cue, roleId: current?.roleId === binding?.roleId ? cue.roleId : undefined,
+        phase: outcome === "failed" ? "failed" : "cleared" }, request);
     };
     await invokePublishedAgentOperation("codex", "progress.observe", { threadId: request.sessionId, turnId: request.turnId }, { onProgress, onOutcome });
   };
@@ -2381,6 +2384,26 @@ const peerLanServer = new PeerLanServer({
 });
 const selectionSpeechSettings = createPluginServicePort(() => currentSpeechService().selectionSpeechSettings);
 const desktopSettings = new DesktopSettingsStore(desktopSettingsPath(rootDir));
+const desktopPetWorkRouting = new DesktopPetWorkRouting(() => desktopSettings.read().pets);
+let desktopPetSettingsReadFailed = false;
+function desktopPetWorkRecipients(cue: DesktopPetWorkCue, source: DesktopPetWorkScope): Set<string> {
+  try {
+    const roleIds = desktopPetWorkRouting.recipients(cue, source);
+    desktopPetSettingsReadFailed = false;
+    return roleIds;
+  } catch (error) {
+    if (!desktopPetSettingsReadFailed) managerOperationalLog.record("warn", "desktop_pet_work_settings_unavailable", {
+      error: managerOperationalError(error, rootDir)
+    });
+    desktopPetSettingsReadFailed = true;
+    return new Set();
+  }
+}
+function routeDesktopPetWork(cue: DesktopPetWorkCue, source: DesktopPetWorkScope): void {
+  for (const roleId of desktopPetWorkRecipients(cue, source)) {
+    publishManagerEvent("desktop_pet_work", { ...cue, roleId, ...(roleId !== cue.roleId ? { taskStep: undefined } : {}) });
+  }
+}
 const speechComputeTarget = new AsyncLocalStorage<string>();
 const managerSpeechControlPorts: SpeechPluginPorts["control"] = {
   contextKey: () => speechComputeTarget.getStore() ?? (activePeerTunnel?.selected() || ""),
@@ -9299,6 +9322,7 @@ get runtimes() { return runtimes; },
 get agentAdapterCatalogService() { return agentAdapterCatalogService; },
 set agentAdapterCatalogService(value) { agentAdapterCatalogService = value; } }) }),
     Object.freeze({ capability: "host.manager.agent-communication@2", value: Object.freeze({ ...managerFeatureHostPorts,
+      routeDesktopPetWork,
       createUnifiedSearchOperation: (registry: ManagerPluginRouteRegistry) => createUnifiedSearchOperation(registry, {
         roles: () => routeCatalogPersonas().filter(role => path.resolve(role.rolesRoot) === path.resolve(managerRolesRoot())),
         roleDirectory: roleDirForApi,

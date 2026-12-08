@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
-import { DESKTOP_PET_BASE_HEIGHT_PX, DESKTOP_PET_CORNERS, type DesktopPetBinding } from "@shared/desktopSettingsContract";
+import { DESKTOP_PET_BASE_HEIGHT_PX, DESKTOP_PET_CORNERS, MAX_DESKTOP_PET_WORK_SCOPES, normalizeDesktopPetWorkScopes, type DesktopPetBinding } from "@shared/desktopSettingsContract";
+import { agentAdapterTypes } from "@shared/agentAdapterCapabilities";
 import type { CompanionSession } from "@shared/companionActivity";
 import { createDesktopPetClient, type DesktopPetPackSummary } from "../../../../../ribiwebgui/src/desktopPetClient";
 import { usePersonaService } from "../persona/personaServiceClient";
@@ -24,7 +25,7 @@ const bubbleSources = [
   { key: "companionBubblesEnabled", label: "陪伴提示", description: "陪伴开场、互动短评和结果，例如「陪伴操作未完成，请稍后重试」。" },
   { key: "conversationBubblesEnabled", label: "角色消息与语音字幕", description: "角色面板回复、语音播报文本和语音输入字幕。" },
   { key: "systemBubblesEnabled", label: "系统提示", description: "Manager 连接状态、桌宠动作加载和气泡样式保存提示。" },
-  { key: "workBubblesEnabled", label: "任务反馈", description: "在日常和工作陪伴模式中，提示本角色的任务进度、完成或失败。" }
+  { key: "workBubblesEnabled", label: "任务反馈", description: "在日常和工作陪伴模式中，提示联动范围内的任务进度、完成或失败。" }
 ] as const;
 const desktopPetClient = createDesktopPetClient(usePersonaService().fetch);
 const binding = ref<DesktopPetBinding | null>(null);
@@ -34,6 +35,16 @@ const hydrating = ref(false);
 const petDirty = ref(false);
 const saving = ref(false);
 const error = ref("");
+const workScopeModes = [
+  { title: "绑定到本角色的会话", value: "bound" },
+  { title: "所有已接入的会话", value: "all" },
+  { title: "自定义范围", value: "custom" }
+] as const;
+
+function addWorkScope(): void {
+  if (!binding.value) return;
+  (binding.value.workScopes ??= []).push({});
+}
 const speechDefault = ref<boolean | null>(null);
 const speechDefaultSaving = ref(false);
 const speechDefaultError = ref("");
@@ -268,6 +279,14 @@ async function importDesktopPetPack(): Promise<void> {
 
 async function save(): Promise<void> {
   if (!loaded.value || saving.value || !binding.value) return;
+  if (binding.value.workScopeMode === "custom") {
+    const scopes = binding.value.workScopes ?? [];
+    const valid = normalizeDesktopPetWorkScopes(scopes);
+    if (!valid.length || valid.length !== scopes.length || valid.some(scope => scope.cwd && !/^(?:[a-z]:[\\/]|\\\\|\/)/i.test(scope.cwd))) {
+      error.value = "每组联动条件至少填一项，工作目录请填写绝对路径。";
+      throw new Error(error.value);
+    }
+  }
   const personaId = props.personaId;
   const submitted = bindingSnapshot.value;
   saving.value = true;
@@ -446,7 +465,26 @@ onBeforeUnmount(() => {
             </template>
             <template v-else-if="rule.id === 'agent'">
               <h4>跟随 Agent 任务阶段</h4>
-              <p class="section-note">日常和工作陪伴模式会播放绑定到本角色的任务动画。播放结束后恢复当前陪伴动作。</p>
+              <p class="section-note">联动范围同时用于日常和工作陪伴模式的任务动画和气泡。</p>
+              <v-autocomplete :model-value="binding.workScopeMode ?? 'bound'" :items="workScopeModes" label="联动范围"
+                density="compact" variant="outlined" hide-details :disabled="!binding.enabled"
+                @update:model-value="binding.workScopeMode = $event ?? 'bound'" />
+              <template v-if="binding.workScopeMode === 'custom'">
+                <p class="section-note">满足任意一组即可联动。同组填写的条件须同时满足，留空的条件不限。</p>
+                <fieldset v-for="(scope, index) in binding.workScopes" :key="index" class="pet-work-scope">
+                  <legend>条件组 {{ index + 1 }}</legend>
+                  <v-text-field v-model="scope.cwd" label="工作目录（精确路径）" density="compact" variant="outlined"
+                    hide-details clearable :disabled="!binding.enabled" />
+                  <v-combobox v-model="scope.agentType" :items="agentAdapterTypes" label="Agent 端"
+                    density="compact" variant="outlined" hide-details clearable :disabled="!binding.enabled" />
+                  <v-text-field v-model="scope.model" label="模型 ID" density="compact" variant="outlined" hide-details
+                    clearable :disabled="!binding.enabled" />
+                  <v-btn variant="text" size="small" :disabled="!binding.enabled" @click="binding.workScopes?.splice(index, 1)">移除这组</v-btn>
+                </fieldset>
+                <v-btn variant="text" color="secondary" prepend-icon="mdi-plus"
+                  :disabled="!binding.enabled || (binding.workScopes?.length ?? 0) >= MAX_DESKTOP_PET_WORK_SCOPES"
+                  @click="addWorkScope">添加条件组</v-btn>
+              </template>
               <div class="pet-rule-heading">
                 <v-switch v-model="binding.workAnimationsEnabled" label="播放任务动画" color="secondary"
                   density="compact" hide-details :disabled="!binding.enabled" />
@@ -778,6 +816,18 @@ onBeforeUnmount(() => {
   color: var(--rr-muted);
   font-size: 12px;
   font-weight: 800;
+}
+
+.pet-work-scope {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px;
+  border: 1px solid var(--rr-border);
+  border-radius: 8px;
 }
 
 @media (max-width: 760px) {

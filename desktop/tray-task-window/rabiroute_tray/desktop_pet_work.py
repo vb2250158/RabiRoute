@@ -139,13 +139,15 @@ class DesktopPetWork:
         return True
 
     def current(self, now: float) -> tuple[str, str, float]:
-        for session, turn in tuple(self._turns.items()):
-            if turn.deadline <= now:
-                self._turns.pop(session)
-                self._remember_end(session, turn.key, "expired", now)
         if self._turns:
-            phase, text = next(reversed(self._turns.values())).presentation
-            return phase, text, min(turn.deadline for turn in self._turns.values())
+            # Updated turns move to the end with the same TTL, so expiry starts at the front.
+            while self._turns:
+                session, turn = next(iter(self._turns.items()))
+                if turn.deadline > now:
+                    phase, text = next(reversed(self._turns.values())).presentation
+                    return phase, text, turn.deadline
+                self._turns.popitem(last=False)
+                self._remember_end(session, turn.key, "expired", now)
         if self._finished_phase and self._finished_until > now:
             return self._finished_phase, WORK_TEXT[self._finished_phase], self._finished_until
         return "", "", 0

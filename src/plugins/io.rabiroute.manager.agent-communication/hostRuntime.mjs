@@ -64,7 +64,7 @@ export function createOwnedRuntime(ports) {
         agentUploadStore: ports.agentUploadStore,
         assertUploadAuthorized: ports.assertUploadAuthorized,
         findAgentSendTraces: ports.findAgentSendTraces,
-        createCodexHookOperations,
+        createCodexHookOperations: (service, publish) => createCodexHookOperations(service, publish, ports.routeDesktopPetWork),
         jsonResponse: ports.jsonResponse,
         managerPluginRoutes: ports.managerPluginRoutes,
         performAgentSend: ports.performOwnedAgentSend ?? ((request, options = {}) =>

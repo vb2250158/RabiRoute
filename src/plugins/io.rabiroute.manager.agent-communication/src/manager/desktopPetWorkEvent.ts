@@ -48,15 +48,16 @@ function shortLabel(value: string): string {
   return points.length > 40 ? points.slice(0, 40).join("") + "…" : points.join("");
 }
 
-export function desktopPetWorkEvent(request: CodexHookContextRequest, result: HookResult) {
+export function desktopPetWorkEvent(request: CodexHookContextRequest, result: HookResult, includeUnbound = false) {
   const { binding } = result;
-  if (!binding || binding.cwd && request.cwd
-    && normalizePathForComparison(binding.cwd) !== normalizePathForComparison(request.cwd)) return;
+  const bound = binding && (!binding.cwd || !request.cwd
+    || normalizePathForComparison(binding.cwd) === normalizePathForComparison(request.cwd));
+  if (!bound && !includeUnbound) return;
   if (!request.sessionId.trim() || !request.turnId?.trim() || result.action !== "none") return;
   const sessionKey = desktopPetWorkSessionKey(request);
   const provider = request.agentType || "codex";
   const canOpen = !request.sourceInstance && (provider === "codex" || provider === "dsh");
-  const cue = { roleId: binding.roleId, sessionKey, turnKey: desktopPetWorkKey(sessionKey, request.turnId),
+  const cue = { roleId: bound ? binding.roleId : undefined, sessionKey, turnKey: desktopPetWorkKey(sessionKey, request.turnId),
     ...(canOpen ? { openKey: desktopPetWorkKey(provider, request.sessionId) } : {}) };
   switch (request.eventName) {
     case "UserPromptSubmit":

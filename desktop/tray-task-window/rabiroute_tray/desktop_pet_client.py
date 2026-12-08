@@ -110,6 +110,8 @@ class DesktopPetBinding:
     idle_animations: tuple[str, ...] = ()
     click_animations: tuple[str, ...] = ()
     work_animations_enabled: bool = True
+    work_scope_mode: str = "bound"
+    work_scopes: tuple[tuple[str, str, str], ...] = ()
     work_bubbles_enabled: bool = True
     work_bubble_progress: str = "step"
     work_bubble_result_seconds: int = 10
@@ -193,6 +195,11 @@ def parse_desktop_pet_binding(value: object) -> DesktopPetBinding:
         idle_animations=animation_ids(row.get("idleAnimations")),
         click_animations=animation_ids(row.get("clickAnimations")),
         work_animations_enabled=row.get("workAnimationsEnabled") is not False,
+        work_scope_mode=row["workScopeMode"] if row.get("workScopeMode") in ("custom", "all") else "bound",
+        work_scopes=tuple(
+            (str(scope.get("cwd") or ""), str(scope.get("agentType") or ""), str(scope.get("model") or ""))
+            for scope in row["workScopes"][:32] if isinstance(scope, dict)
+        ) if isinstance(row.get("workScopes"), list) else (),
         work_bubbles_enabled=row.get("workBubblesEnabled") is not False,
         work_bubble_progress=row["workBubbleProgress"] if row.get("workBubbleProgress") in ("phase", "hidden") else "step",
         work_bubble_result_seconds=int(_bounded_number(row.get("workBubbleResultSeconds"), 10, 0, 60)),

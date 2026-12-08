@@ -949,6 +949,10 @@ class DesktopPetController(QObject):
             return
         pack_changed = previous is not None and previous.pack_id != binding.pack_id
         self._binding_snapshot = binding
+        if previous and (previous.work_scope_mode != binding.work_scope_mode
+                         or binding.work_scope_mode == "custom" and previous.work_scopes != binding.work_scopes):
+            self._work.clear()
+            self._refresh_work()
         if not binding.conversation_bubbles_enabled and (previous is None or previous.conversation_bubbles_enabled):
             self._pending_panel_messages.clear()
             self._panel_message_timer.stop()
@@ -1102,6 +1106,8 @@ class DesktopPetController(QObject):
     def _work_ended(self, payload: object) -> None:
         event = payload if isinstance(payload, dict) else {}
         if str(event.get("personaId") or "") != self.persona_id:
+            return
+        if self._binding_snapshot and self._binding_snapshot.work_scope_mode == "custom":
             return
         if not self._allows_work_feedback() or self._work_phase:
             return
