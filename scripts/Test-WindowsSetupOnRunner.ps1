@@ -65,7 +65,7 @@ $log = Join-Path $env:RUNNER_TEMP "setup-$Version.log"
 $modular = Test-Path -LiteralPath (Join-Path $Assets 'component-role-plans.zip') -PathType Leaf
 $selection = 'core,desktop'
 if (-not $modular) { $selection += ',agentcodex,agentcli' }
-elseif ($Scenario -eq 'upgrade') { $selection += ',agents\agent_codex,messages\endpoint_webhook,roles\role_plans' }
+elseif ($Scenario -eq 'upgrade') { $selection += ',agents\agent_codex,messages\endpoint_webhook,roles\role_plans,remote_controller' }
 $arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}" /COMPONENTS="{2}" /LOG="{1}"' -f $root, $log, $selection
 $process = Start-Process $setup -ArgumentList $arguments -PassThru
 if (-not $process.WaitForExit(900000)) { throw "Setup timed out. See $log" }
@@ -73,7 +73,14 @@ if ($process.ExitCode) { throw "Setup failed with code $($process.ExitCode). See
 $generation = Confirm-InstalledRuntime $Version
 if ($modular) {
     $pointer = Get-Content (Join-Path $root 'current.json') -Raw | ConvertFrom-Json
-    $packageRoot = Join-Path (Join-Path $root $pointer.versionPath) 'dist/plugins/packages'
+    $payload = Join-Path $root $pointer.versionPath
+    $packageRoot = Join-Path $payload 'dist/plugins/packages'
+    $expectController = $Scenario -eq 'upgrade'
+    foreach ($relative in @('apps/rabi-agent/dist/native/RabiAgent.Computer.exe','apps/rabi-agent/desktop/computer.ps1','apps/rabi-agent/dist/desktop-video/win-x64/ffmpeg.exe')) {
+        if ((Test-Path -LiteralPath (Join-Path $payload $relative) -PathType Leaf) -ne $expectController) {
+            throw "Unexpected Remote Controller installation state for $relative."
+        }
+    }
     $optional = (Get-Content (Join-Path $PSScriptRoot 'windows-release-components.json') -Raw -Encoding UTF8 | ConvertFrom-Json).components |
       Where-Object { -not $_.required }
     $expected = if ($Scenario -eq 'upgrade') { @('agent-codex','endpoint-webhook','roles','role-plans') } else { @() }

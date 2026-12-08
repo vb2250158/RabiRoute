@@ -11,6 +11,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $AppId = "io.rabiroute.windows"
+. (Join-Path $PSScriptRoot "windows-release-component-selection.ps1")
 function Full([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\') }
 function Is-Under([string]$Child,[string]$Parent) { ((Full $Child)+'\').StartsWith(((Full $Parent)+'\'),[StringComparison]::OrdinalIgnoreCase) }
 function Get-Sha256File([string]$Path) {
@@ -114,28 +115,41 @@ function Read-ValidatedOwnedRelease([string]$Install) {
     $owned = [Collections.Generic.List[string]]::new()
     $ownedRelative = [Collections.Generic.List[string]]::new()
     $canonical = [Text.StringBuilder]::new()
+    $omittedPrefixes = @()
+    if ($pointer.PSObject.Properties["componentsInstalled"]) {
+        if ($pointer.componentsInstalled -isnot [string]) { throw "Recorded component selection is invalid." }
+        $definition = Get-Content -LiteralPath (Join-Path $PSScriptRoot "windows-release-components.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($definition.schemaVersion -ne 1) { throw "Trusted component definition is invalid." }
+        $trusted = @{}
+        foreach ($component in $definition.components) { $trusted[[string]$component.id] = $component }
+        $omittedPrefixes = @(Get-WindowsReleaseOmittedPrefixes $trusted $pointer.componentsInstalled)
+    }
     foreach ($entry in @($manifest.files)) {
         $relative = [string]$entry.path
         if (-not $relative -or $relative.Contains('\') -or $relative.StartsWith('/') -or $relative.Split('/') -contains '..' -or -not $seen.Add($relative)) {
             throw "Unsafe or duplicate manifest path: $relative"
         }
         $file = Full (Join-Path $version ($relative -replace '/','\'))
-        if (-not (Is-Under $file $version) -or -not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Manifest file is missing or escaped: $relative" }
+        if (-not (Is-Under $file $version)) { throw "Manifest file is missing or escaped: $relative" }
+        [void]$canonical.Append($relative + "`0" + ([long]$entry.size) + "`0" + ([string]$entry.sha256).ToLowerInvariant() + "`n")
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
+            if (Test-WindowsReleaseComponentOmitted $relative $omittedPrefixes) { continue }
+            throw "Manifest file is missing or escaped: $relative"
+        }
         $item = Get-Item -LiteralPath $file -Force
         if ($item.Length -ne [long]$entry.size -or (Get-Sha256File $file) -ne ([string]$entry.sha256).ToLowerInvariant()) {
             throw "Manifest content mismatch: $relative"
         }
         [void]$owned.Add($file)
         [void]$ownedRelative.Add($relative)
-        [void]$canonical.Append($relative + "`0" + ([long]$entry.size) + "`0" + ([string]$entry.sha256).ToLowerInvariant() + "`n")
     }
     foreach ($required in @("RabiRouteHost.Core.dll", "node.exe", "dist/manager.js", "ribiwebgui/dist/index.html", "desktop-runtime/main.py", "desktop-runtime/python/python.exe")) {
-        if (-not $seen.Contains($required)) { throw "Required release file is absent from manifest: $required" }
+        if (-not $seen.Contains($required) -or (Test-WindowsReleaseComponentOmitted $required $omittedPrefixes)) { throw "Required release file is absent from manifest: $required" }
     }
     $actual = @(Get-ChildItem -LiteralPath $version -Recurse -File -Force | ForEach-Object {
         $_.FullName.Substring($version.Length + 1).Replace('\','/')
     } | Where-Object { $_ -ne "release-manifest.json" })
-    if ($actual.Count -ne $seen.Count) { throw "Active release file set does not match its manifest." }
+    if ($actual.Count -ne $owned.Count) { throw "Active release file set does not match its manifest." }
     foreach ($relative in $actual) { if (-not $seen.Contains($relative)) { throw "Active release contains an unmanifested file: $relative" } }
     $sha = [Security.Cryptography.SHA256]::Create()
     try {

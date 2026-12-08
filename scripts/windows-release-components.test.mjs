@@ -51,6 +51,12 @@ test('trusted component mapping rejects tampering while optional omissions and o
   assert.equal(accepted['full-old-portable'], true);
   assert.equal(accepted['legitimate-optional-omitted'], true);
   assert.equal(accepted['standalone-cli-may-be-omitted'], true);
+  assert.equal(accepted['remote-controller-omitted'], true);
+  assert.equal(accepted['uninstall-remote-controller-omitted'], true);
+  assert.equal(accepted['remote-controller-selected-but-missing'], false);
+  assert.equal(accepted['uninstall-controller-selected-but-missing'], false);
+  assert.equal(accepted['remote-controller-does-not-omit-unrelated-dll'], false);
+  assert.equal(accepted['uninstall-controller-does-not-omit-unrelated-dll'], false);
   assert.equal(accepted['role-child-with-parent'], true);
   assert.equal(accepted['role-child-without-parent'], false);
   for (const name of ['tampered-prefix-required-plugin-missing', 'tampered-prefix-present-hash-mismatch', 'unknown-selected-component',
@@ -67,10 +73,12 @@ test('splitter archives use the same component rules as the install owner', asyn
   const petProfile = `versions/${id}/desktop-runtime/rabiroute_tray/desktop-host.profile.json`;
   const planWorker = `versions/${id}/dist/plugins/packages/io.rabiroute.manager.persona/1.0.0/worker/plan-update.mjs`;
   const memoryMarker = `versions/${id}/dist/plugins/packages/io.rabiroute.manager.persona/1.0.0/features/memory.json`;
-  const coreSdk = ['rabi-cli.mjs.guard', 'package.json', 'lib/computer-control-contract.mjs', 'desktop/computer-native.cs',
-    'dist/native/RabiAgent.Computer.exe', 'terminal/host.ps1'].map(file => `${sdk}/${file}`);
+  const coreSdk = ['rabi-cli.mjs.guard', 'package.json', 'lib/computer-control-contract.mjs', 'terminal/host.ps1',
+    'dist/native/RabiAgent.Terminal.exe', 'dist/native/RabiAgent.Tray.exe', 'dist/native/computer-helper.dll'].map(file => `${sdk}/${file}`);
+  const remoteSdk = ['desktop/computer-native.cs', 'desktop/computer.ps1', 'dist/native/RabiAgent.Computer.exe',
+    `dist/native/computer-${'a'.repeat(64)}.dll`, 'dist/desktop-video/win-x64/ffmpeg.json'].map(file => `${sdk}/${file}`);
   const entries = ['RabiRouteHost.exe', 'current.json', `versions/${id}/release-manifest.json`, `versions/${id}/dist/manager.js`,
-    `versions/${id}/desktop-runtime/main.py`, `versions/${id}/node_modules/@openai/codex/file`, cliEntry, petProfile, planWorker, memoryMarker, ...coreSdk];
+    `versions/${id}/desktop-runtime/main.py`, `versions/${id}/node_modules/@openai/codex/file`, cliEntry, petProfile, planWorker, memoryMarker, ...coreSdk, ...remoteSdk];
   for (const component of trusted.components) {
     for (const prefix of component.manifestPrefixes.filter(prefix => /^dist\/plugins\/packages\/[^/]+\/$/.test(prefix))) {
       entries.push(`versions/${id}/${prefix}1.0.0/rabi.plugin.json`);
@@ -96,6 +104,8 @@ test('splitter archives use the same component rules as the install owner', asyn
   });
   const core = await list('core');
   for (const file of coreSdk) assert.ok(core.includes(file), file);
+  assert.deepEqual((await list('remote-controller')).sort(), remoteSdk.sort());
+  assert.ok(remoteSdk.every(file => !core.includes(file)));
   assert.equal(core.includes(cliEntry), false);
   assert.deepEqual(await list('agent-cli'), [cliEntry]);
   assert.ok((await list('role-desktop-pet')).includes(petProfile));
@@ -113,6 +123,9 @@ test('splitter archives use the same component rules as the install owner', asyn
   }
   const wizard = fs.readFileSync(path.join(output, 'installer-component-entries.iss'), 'utf8');
   assert.match(wizard, /Name: "roles"; [^\n]+checkablealone/);
+  assert.match(wizard, /^Name: "remote_controller"; Description: "远程控制器（\d+ MB）"; Flags: disablenouninstallwarning\r?$/m);
+  const initialization = fs.readFileSync(path.join(output, 'installer-component-init.iss'), 'utf8');
+  assert.match(initialization, /AddComponent\('remote-controller',[^\n]+RabiAgent\.Computer\.exe', False\);/);
   for (const child of ['role-memory', 'role-plans', 'role-desktop-pet']) {
     assert.ok(wizard.includes(`Name: "roles\\${child.replaceAll('-', '_')}"`), child);
   }

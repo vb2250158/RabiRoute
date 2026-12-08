@@ -29,11 +29,7 @@ function Build-AgentVideoRuntime([string]$Destination) {
         $input = $entry.Open()
         try { $binaryHash = [BitConverter]::ToString($sha.ComputeHash($input)).Replace('-', '').ToLowerInvariant() }
         finally { $input.Dispose(); $sha.Dispose() }
-        $file = [IO.File]::Create((Join-Path $Destination 'ffmpeg.exe.gz'))
-        $compressed = [IO.Compression.GZipStream]::new($file, [IO.Compression.CompressionLevel]::Optimal)
-        $input = $entry.Open()
-        try { $input.CopyTo($compressed) }
-        finally { $input.Dispose(); $compressed.Dispose(); $file.Dispose() }
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, (Join-Path $Destination 'ffmpeg.exe'), $true)
         foreach ($notice in @('LICENSE', 'README.txt')) {
             [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry("$name/$notice"), (Join-Path $Destination $notice), $true)
         }

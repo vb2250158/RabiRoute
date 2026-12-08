@@ -73,9 +73,9 @@ Manifest mode rejects duplicates, path escapes, private data/environment paths, 
 
 ### Release and acceptance criteria for installation and updates
 
-The Windows Setup base installation includes Host, Manager, the Web UI, the tray, and their shared runtime. In Custom installation, select each Agent and message endpoint individually. The Roles module lets you select Memory, Plans, and Desktop Pet independently. Setup includes the dependencies of each selection and verifies every component archive against SHA-256. Place the component ZIPs next to Setup for an offline installation. The full portable ZIP includes all modules.
+The Windows Setup base installation includes Host, Manager, the Web UI, the tray, and their shared runtime. Custom installation offers individual Agents, message endpoints, and the Remote Controller. Select Remote Controller to let this PC receive remote desktop control, capture screenshots, record, and display annotations. The base Web UI can still control connected computers with a desktop worker. The Roles module lets you select Memory, Plans, and Desktop Pet independently. Setup includes the dependencies of each selection and verifies every component archive against SHA-256. Place the component ZIPs next to Setup for an offline installation. The full portable ZIP includes all modules.
 
-Setup preselects the modules present in the current installation during an upgrade. For a silent base installation, pass `/COMPONENTS="core,desktop"`. Additional selections use names such as `agents\agent_codex,messages\endpoint_webhook,roles\role_plans`. Role is optional as a filter or context for general search and delivery. Targets inside a role require that role's identity.
+Setup preselects the modules present in the current installation during an upgrade. For a silent base installation, pass `/COMPONENTS="core,desktop"`. Additional selections use names such as `remote_controller`, `agents\agent_codex`, `messages\endpoint_webhook`, and `roles\role_plans`. Role is optional as a filter or context for general search and delivery. Targets inside a role require that role's identity.
 
 For a user installation or update, start with the [install and update guide](../INSTALL_en.md) to select the channel and entry point.
 

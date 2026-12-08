@@ -73,9 +73,9 @@ Windows 共用进程租约在创建前先建立独立 Job。受信 Node 启动�
 
 ### 安装包发布与使用端验收
 
-Windows Setup 的基础安装包含 Host、Manager、Web 前端、托盘和公共运行时。自定义安装可逐项选择 Agent 端和消息端。选装「角色」后，可独立选择其子模块「记忆」「计划」「桌面宠物」。安装器自动补齐所选模块的依赖，并校验各组件的 SHA-256。组件 ZIP 可放在 Setup 同一目录供离线安装。完整 portable ZIP 包含所有模块。
+Windows Setup 的基础安装包含 Host、Manager、Web 前端、托盘和公共运行时。自定义安装可逐项选择 Agent 端和消息端，也可选装「远程控制器」，让这台电脑接受远程桌面控制，并提供截图、录屏和标注。基础安装仍可从 WebGUI 控制已接入且装有执行器的其他设备。选装「角色」后，可独立选择「记忆」「计划」「桌面宠物」。安装器自动补齐所选模块的依赖，并校验各组件的 SHA-256。组件 ZIP 可放在 Setup 同一目录供离线安装。完整 portable ZIP 包含所有模块。
 
-升级时默认勾选当前安装中的模块。静默安装可用 `/COMPONENTS="core,desktop"` 指定基础安装，或加入例如 `agents\agent_codex,messages\endpoint_webhook,roles\role_plans` 的项目。角色是通用搜索与投递的可选筛选或上下文参数。只有目标本身属于角色时，调用才需要提供具体角色。
+升级时默认勾选当前安装中的模块。静默安装可用 `/COMPONENTS="core,desktop"` 指定基础安装，或加入 `remote_controller`、`agents\agent_codex`、`messages\endpoint_webhook` 和 `roles\role_plans` 等项目。角色是通用搜索与投递的可选筛选或上下文参数。只有目标本身属于角色时，调用才需要提供具体角色。
 
 接到用户安装或更新请求时，先按仓库根目录的[安装更新规范](../INSTALL.md)选择渠道和执行入口。
 

@@ -19,6 +19,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $AppId = "io.rabiroute.windows"
+. (Join-Path $PSScriptRoot "windows-release-component-selection.ps1")
 
 function Full([string]$Path) { [IO.Path]::GetFullPath($Path).TrimEnd('\') }
 function Get-InstallMutexName([string]$NormalizedInstallRoot) {
@@ -244,9 +245,11 @@ function Read-Candidate([string]$Candidate, [string]$Expected) {
             if ($id -cnotmatch '^[a-z][a-z0-9-]*$' -or $trusted.ContainsKey($id) -or $component.required -isnot [bool] -or $component.manifestPrefixes -isnot [array]) { throw "Trusted component definition is invalid." }
             foreach ($prefix in @($component.manifestPrefixes)) {
                 if ($prefix -isnot [string] -or $prefix -cnotmatch '^[A-Za-z0-9@._*-]+(/[A-Za-z0-9@._*-]+)*/?$' -or $prefix.Split('/') -contains '.' -or $prefix.Split('/') -contains '..' -or
-                    ($prefix.Contains('*') -and $prefix -cnotmatch '^dist/plugins/packages/[A-Za-z0-9._-]+/\*/[A-Za-z0-9@._/-]+$')) { throw "Trusted component prefix is invalid." }
+                    ($prefix.Contains('*') -and $prefix -cne $WindowsComputerAssemblyRule -and $prefix -cnotmatch '^dist/plugins/packages/[A-Za-z0-9._-]+/\*/[A-Za-z0-9@._/-]+$')) { throw "Trusted component prefix is invalid." }
                 foreach ($other in $trustedPrefixes) {
                     if ([string]::Equals($prefix, $other.prefix, [StringComparison]::OrdinalIgnoreCase) -or
+                        ($prefix -ceq $WindowsComputerAssemblyRule -and $other.prefix -match $WindowsComputerAssemblyPath) -or
+                        ($other.prefix -ceq $WindowsComputerAssemblyRule -and $prefix -match $WindowsComputerAssemblyPath) -or
                         ($other.prefix.EndsWith('/') -and $prefix.StartsWith($other.prefix, [StringComparison]::OrdinalIgnoreCase) -and ($component.required -or (-not $other.required -and $component.parent -cne $other.id))) -or
                         ($prefix.EndsWith('/') -and $other.prefix.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -and ($other.required -or (-not $component.required -and $other.parent -cne $id)))) {
                         throw "Trusted component paths overlap."
@@ -270,36 +273,7 @@ function Read-Candidate([string]$Candidate, [string]$Expected) {
             $observed[$id] = $true
         }
         if ($observed.Count -ne $trusted.Count) { throw "Component manifest is missing a trusted definition." }
-        $selected = @{}
-        foreach ($id in @($ComponentsInstalled.Split(",") | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
-            if (-not $trusted.ContainsKey($id) -or $selected.ContainsKey($id)) { throw "Component selection contains an unknown or duplicate identity: $id" }
-            $selected[$id] = $true
-        }
-        if ($selected.Count -eq 0) { throw "Component selection contains no installed component." }
-        foreach ($id in $trusted.Keys) {
-            $component = $trusted[$id]
-            if ($selected.ContainsKey($id)) {
-                $dependencies = @($component.requires | Where-Object { $_ })
-                if ($component.parent -and $trusted.ContainsKey([string]$component.parent)) { $dependencies += [string]$component.parent }
-                foreach ($dependency in $dependencies) {
-                    if (-not $selected.ContainsKey([string]$dependency)) { throw "Component $id requires $dependency." }
-                }
-                continue
-            }
-            if ([bool]$component.required) { throw "Component $id is required and cannot be skipped." }
-            foreach ($prefix in @($component.manifestPrefixes)) { $omittedPrefixes += [string]$prefix }
-        }
-    }
-    function Test-ComponentOmitted([string]$Relative) {
-        foreach ($prefix in $omittedPrefixes) {
-            if ($prefix.Contains('*')) {
-                $pattern = '^' + [regex]::Escape($prefix).Replace('\*', '[^/]+')
-                if (-not $prefix.EndsWith('/')) { $pattern += '$' }
-                if ($Relative -match $pattern) { return $true }
-            } elseif ([string]::Equals($Relative, $prefix, [StringComparison]::OrdinalIgnoreCase) -or
-                ($prefix.EndsWith('/') -and $Relative.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase))) { return $true }
-        }
-        return $false
+        $omittedPrefixes = @(Get-WindowsReleaseOmittedPrefixes $trusted $ComponentsInstalled)
     }
     $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($entry in @($manifest.files)) {
@@ -308,7 +282,7 @@ function Read-Candidate([string]$Candidate, [string]$Expected) {
         $file = Full (Join-Path $version ($relative -replace '/', '\'))
         if (-not (Is-Under $file $version)) { throw "Manifest file escaped: $relative" }
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-            if (Test-ComponentOmitted $relative) { continue }
+            if (Test-WindowsReleaseComponentOmitted $relative $omittedPrefixes) { continue }
             throw "Manifest file is missing: $relative"
         }
         $item = Get-Item -LiteralPath $file
@@ -317,7 +291,7 @@ function Read-Candidate([string]$Candidate, [string]$Expected) {
     }
     foreach ($relative in $required) {
         if (-not $seen.Contains($relative)) { throw "Required version payload file is missing from manifest: $relative" }
-        if (Test-ComponentOmitted $relative) { throw "Required version payload file belongs to a skipped component: $relative" }
+        if (Test-WindowsReleaseComponentOmitted $relative $omittedPrefixes) { throw "Required version payload file belongs to a skipped component: $relative" }
     }
     $actual = @(Get-ChildItem -LiteralPath $version -Recurse -File -Force | ForEach-Object { $_.FullName.Substring($version.Length + 1).Replace('\','/') } | Where-Object { $_ -ne 'release-manifest.json' })
     foreach ($relative in $actual) { if (-not $seen.Contains($relative)) { throw "Version payload contains an unmanifested file: $relative" } }
@@ -704,6 +678,10 @@ try {
         Expand-ReleaseArchive -LiteralPath $archive -DestinationPath $candidate
     }
     $release = Read-Candidate $candidate $ExpectedReleaseId
+    if ($ComponentsInstalled) {
+        $release.pointer | Add-Member -NotePropertyName componentsInstalled -NotePropertyValue $ComponentsInstalled -Force
+        Write-JsonDurable (Join-Path $candidate "current.json") $release.pointer
+    }
     if ($FaultPoint -eq "after-stage") { throw "Injected fault after-stage" }
     Invoke-BootstrapSelfTest $release.bootstrap "Candidate bootstrap self-test"
     if ($PreserveAutostart -and (-not $hadPointer -or -not $hadBootstrap)) {

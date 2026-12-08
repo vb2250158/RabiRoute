@@ -98,6 +98,7 @@ export class DesktopNativeSlot extends EventEmitter {
   }
   get child() { return this.owner.native.child; }
   get qt() { return this.owner.native.qt; }
+  get available() { return this.owner.native.available !== false; }
   get capabilities() { return this.owner.capabilities; }
   status() {
     return Object.freeze({ revision: this.revision, release: this.initialized ? Object.freeze({ version: this.selected.version, ...(this.selected.digest ? { digest: this.selected.digest } : {}), ...(this.selected.qtPackageRef ? { qtPackageRef: this.selected.qtPackageRef } : {}) }) : null,

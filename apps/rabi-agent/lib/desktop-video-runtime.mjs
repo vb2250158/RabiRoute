@@ -7,7 +7,9 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { createGunzip } from "node:zlib";
 
-const runtimeDirectory = fileURLToPath(new URL("../runtime/desktop-video/win-x64/", import.meta.url));
+const bundledDirectory = fileURLToPath(new URL("../dist/desktop-video/win-x64/", import.meta.url));
+const previousDirectory = fileURLToPath(new URL("../runtime/desktop-video/win-x64/", import.meta.url));
+const runtimeDirectory = existsSync(path.join(bundledDirectory, "ffmpeg.json")) ? bundledDirectory : previousDirectory;
 export const packagedWindowsRecorder = path.join(runtimeDirectory, "ffmpeg.exe");
 
 export async function prepareDesktopVideoRuntime(directory = runtimeDirectory) {

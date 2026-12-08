@@ -71,7 +71,7 @@ export class ComputerService {
     });
   }
   get capabilities() {
-    return ["files", ...(process.platform === "win32" ? ["windows", "screenshots", "input", "annotation",
+    return ["files", ...(process.platform === "win32" && this.native.available ? ["windows", "screenshots", "input", "annotation",
       ...((this.native.capabilities ? this.native.capabilities.windowInspectionVersion === 1 : this.native.status().release?.version === "builtin") ? ["windowInspection"] : []),
       "backgroundInput", "backgroundCapture", "windowClientPreview", "windowActivation", "gamepad", "screenRecording", COMPUTER_IMAGE_VIEW_CAPABILITY, COMPUTER_CAPTURE_AFTER_WAIT_CAPABILITY,
       ...((this.native.capabilities ? this.native.capabilities.trackingAvailable : this.native.status().release?.version === "builtin" && fs.existsSync(new URL("../dist/native/RabiAgent.Computer.Tracking.dll", import.meta.url))) ? ["tracking"] : [])] : [])];

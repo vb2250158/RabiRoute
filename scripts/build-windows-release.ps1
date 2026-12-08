@@ -499,7 +499,7 @@ foreach ($relative in @("apps\rabi-agent\runtime", "apps\rabi-agent\dist\agent-h
 }
 
 . (Join-Path $scriptDir 'lib/build-agent-video-runtime.ps1')
-Build-AgentVideoRuntime -Destination (Join-Path $payload 'apps/rabi-agent/runtime/desktop-video/win-x64')
+Build-AgentVideoRuntime -Destination (Join-Path $payload 'apps/rabi-agent/dist/desktop-video/win-x64')
 
 if ($IncludeSpeech) {
     $speechHostDestination = Join-Path $payload $speechHostRelative

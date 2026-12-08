@@ -8,6 +8,14 @@ import fs from "node:fs";
 import path from "node:path";
 
 const heldActions = new Set(["press", "release", "wait", "keyDown", "keyUp"]);
+const nativeHost = fileURLToPath(new URL("../dist/native/RabiAgent.Computer.exe", import.meta.url));
+const fallbackSource = fileURLToPath(new URL("../desktop/computer-native.cs", import.meta.url));
+const fallbackScript = fileURLToPath(new URL("../desktop/computer.ps1", import.meta.url));
+
+function componentMissing() {
+  return Object.assign(new Error("Install the Remote Controller component in Windows Setup to control this computer's desktop."),
+    { code: "COMPUTER_DESKTOP_COMPONENT_MISSING" });
+}
 
 /** One pipe owner per target. Native input, drawing and capture have separate executors. */
 export class NativeComputerClient extends EventEmitter {
@@ -17,15 +25,17 @@ export class NativeComputerClient extends EventEmitter {
     this.qtAvailable = false; this.qtStartup = null; this.pending = new Map(); this.child = null; this.closed = null; this.stopping = false;
     this.presentationIssue = presentationIssue;
   }
+  get available() {
+    return Boolean(this.child || this.executable) || fs.existsSync(nativeHost) || (fs.existsSync(fallbackScript) && fs.existsSync(fallbackSource));
+  }
   start() {
     if (this.stopping) throw new Error("Computer native owner is stopping.");
     if (this.child) return;
-    const native = fileURLToPath(new URL("../dist/native/RabiAgent.Computer.exe", import.meta.url));
-    const source = fileURLToPath(new URL("../desktop/computer-native.cs", import.meta.url));
-    const sourceHash = fs.existsSync(source) ? createHash("sha256").update(fs.readFileSync(source, "utf8").replaceAll("\r\n", "\n")).digest("hex") : null;
-    const compiledMatches = fs.existsSync(native) && (!sourceHash || fs.existsSync(path.join(path.dirname(native), `computer-${sourceHash}.dll`)));
-    const executable = this.executable ?? (compiledMatches ? native : path.join(process.env.SystemRoot || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"));
-    const args = this.args ?? (executable === native ? [] : ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fileURLToPath(new URL("../desktop/computer.ps1", import.meta.url))]);
+    if (!this.available) throw componentMissing();
+    const sourceHash = fs.existsSync(fallbackSource) ? createHash("sha256").update(fs.readFileSync(fallbackSource, "utf8").replaceAll("\r\n", "\n")).digest("hex") : null;
+    const compiledMatches = fs.existsSync(nativeHost) && (!sourceHash || fs.existsSync(path.join(path.dirname(nativeHost), `computer-${sourceHash}.dll`)));
+    const executable = this.executable ?? (compiledMatches ? nativeHost : path.join(process.env.SystemRoot || "C:\\Windows", "System32/WindowsPowerShell/v1.0/powershell.exe"));
+    const args = this.args ?? (executable === nativeHost ? [] : ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fallbackScript]);
     // Never pass business credentials into the native desktop helper.
     const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(RABI_|RABIROUTE_|CODEX_)/i.test(key)));
     const child = this.launch(executable, args, { windowsHide: true, stdio: ["pipe", "pipe", "pipe"], env });
@@ -91,6 +101,7 @@ export class NativeComputerClient extends EventEmitter {
   }
   async request(action, body = {}, options = {}) {
     if (this.stopping) throw new Error("Computer native owner is stopping.");
+    if (!this.available) throw componentMissing();
     const waitingForScreen = action === "screen.wait";
     const observation = action === "screen.capture" || action === "screen.capture.background" || waitingForScreen;
     const detachedInput = action === "input.background" || action === "input.gamepad";

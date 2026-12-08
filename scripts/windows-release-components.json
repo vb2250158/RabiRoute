@@ -20,6 +20,34 @@
       ]
     },
     {
+      "id": "remote-controller",
+      "title": "远程控制器",
+      "description": "让这台 Windows 电脑接受远程桌面控制，并提供屏幕采集、录屏和标注。",
+      "required": false,
+      "default": false,
+      "manifestPrefixes": [
+        "apps/rabi-agent/dist/native/RabiAgent.Computer.exe",
+        "apps/rabi-agent/dist/native/computer-*.dll",
+        "apps/rabi-agent/dist/native/computer-tracking-assets.json",
+        "apps/rabi-agent/dist/native/RabiAgent.Computer.Tracking.dll",
+        "apps/rabi-agent/dist/native/OpenCvSharp.dll",
+        "apps/rabi-agent/dist/native/OpenCvSharpExtern.dll",
+        "apps/rabi-agent/dist/native/System.Buffers.dll",
+        "apps/rabi-agent/dist/native/System.Memory.dll",
+        "apps/rabi-agent/dist/native/System.Numerics.Vectors.dll",
+        "apps/rabi-agent/dist/native/System.Runtime.CompilerServices.Unsafe.dll",
+        "apps/rabi-agent/dist/native/THIRD-PARTY-NOTICES.computer.txt",
+        "apps/rabi-agent/dist/native/ViGEmClient-x86.dll",
+        "apps/rabi-agent/dist/native/ViGEmClient-x64.dll",
+        "apps/rabi-agent/dist/native/THIRD-PARTY-NOTICES.ViGEmClient.txt",
+        "apps/rabi-agent/dist/desktop-video/",
+        "apps/rabi-agent/desktop/computer-native.cs",
+        "apps/rabi-agent/desktop/computer.ps1",
+        "apps/rabi-agent/desktop/tracking/",
+        "apps/rabi-agent/desktop/gamepad/"
+      ]
+    },
+    {
       "id": "agent-codex",
       "title": "Codex",
       "description": "Codex",

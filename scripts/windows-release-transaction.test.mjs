@@ -159,7 +159,7 @@ test("fenced stop selects the state-owned generation and fails closed on incompl
   }
 });
 
-function makeFixture(scenario = "success", packageVersion = "9.9.9", installName = "install") {
+function makeFixture(scenario = "success", packageVersion = "9.9.9", installName = "install", extraFiles = []) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-release-transaction-"));
   const install = path.join(root, installName);
   const distribution = path.join(root, "distribution");
@@ -168,6 +168,7 @@ function makeFixture(scenario = "success", packageVersion = "9.9.9", installName
   for (const relative of [
     "RabiRouteHost.Core.dll", "node.exe", "dist/manager.js", "ribiwebgui/dist/index.html",
     "desktop-runtime/main.py", "desktop-runtime/python/python.exe",
+    ...extraFiles,
   ]) {
     const destination = path.join(version, ...relative.split("/"));
     fs.mkdirSync(path.dirname(destination), { recursive: true });
@@ -1198,24 +1199,31 @@ test("PowerShell 5.1 -File consumes structured component paths across all select
     if (emptyDirectory) zip.addEmptyDirectory(emptyDirectory);
     await new Promise((resolve, reject) => { const out = fs.createWriteStream(filename); zip.outputStream.pipe(out); out.on("close", resolve); out.on("error", reject); zip.outputStream.on("error", reject); zip.end(); });
   }
-  for (const selected of [[], ["agent-codex"], ["agent-cli"], ["agent-codex", "agent-cli"]]) {
-    const f = makeFixture("success", "9.9.9", "已安装 with spaces");
+  const controllerPath = "apps/rabi-agent/dist/native/RabiAgent.Computer.exe";
+  for (const selected of [[], ["agent-codex"], ["agent-cli"], ["agent-codex", "agent-cli"], ["remote-controller"]]) {
+    const f = makeFixture("success", "9.9.9", "已安装 with spaces", [controllerPath]);
     try {
       const distribution = path.join(f.root, "distribution"), archiveDir = path.join(f.root, "路径 with spaces");
       fs.mkdirSync(archiveDir);
       const componentState = { schemaVersion: 1, releaseId: f.releaseId, components: rules.components.map(({ id, required, manifestPrefixes }) => ({ id, required, manifestPrefixes })) };
       fs.writeFileSync(path.join(distribution, "components.json"), JSON.stringify(componentState));
-      const core = [], desktop = [];
+      const core = [], desktop = [], controller = [];
       function walk(dir) { for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
         const file = path.join(dir, entry.name); if (entry.isDirectory()) walk(file); else {
           const relative = path.relative(distribution, file).split(path.sep).join("/");
-          (relative.includes("/desktop-runtime/") ? desktop : core).push([file, relative]);
+          if (relative.endsWith("/" + controllerPath)) controller.push([file, relative]);
+          else (relative.includes("/desktop-runtime/") ? desktop : core).push([file, relative]);
         }
       } }
       walk(distribution);
       const archives = [path.join(archiveDir, "核心 core.zip"), path.join(archiveDir, "桌面 desktop.zip")];
       await archive(archives[0], core); await archive(archives[1], desktop);
-      for (const id of selected) { const file = path.join(archiveDir, `${id}.zip`); await archive(file, [], `versions/${f.releaseId}/fixture-${id}/`); archives.push(file); }
+      for (const id of selected) {
+        const file = path.join(archiveDir, `${id}.zip`);
+        if (id === "remote-controller") await archive(file, controller);
+        else await archive(file, [], `versions/${f.releaseId}/fixture-${id}/`);
+        archives.push(file);
+      }
       const archiveList = path.join(archiveDir, "组件 archives.json"); fs.writeFileSync(archiveList, JSON.stringify(archives), "utf8");
       const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", transaction, "-InstallRoot", f.install,
         "-ComponentArchiveJsonFile", archiveList, "-ComponentsInstalled", ["core", "desktop", ...selected].join(","), "-ExpectedReleaseId", f.releaseId,
@@ -1229,6 +1237,20 @@ test("PowerShell 5.1 -File consumes structured component paths across all select
         const invocation = '& $env:RABI_TEST_TRANSACTION -InstallRoot $env:RABI_TEST_INSTALL -ComponentArchive @($env:RABI_TEST_CORE, $env:RABI_TEST_DESKTOP) -ComponentsInstalled "core,desktop" -ExpectedReleaseId $env:RABI_TEST_RELEASE -StopHostScript $env:RABI_TEST_HELPER -LegacyMigrationScript $env:RABI_TEST_HELPER -LegacyTaskMigrationScript $env:RABI_TEST_TASK_HELPER -TestLegacyTaskStorePath $env:RABI_TEST_TASK_STORE -AutostartScript $env:RABI_TEST_HELPER -AutostartEnabled false -TestSelfTestScript $env:RABI_TEST_HELPER -FaultPoint after-stage';
         const direct = requireFixtureProcessExit(f, spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", invocation], { encoding: "utf8", env: windowsPowerShellEnvironment({ APPDATA: f.appData, RABIROUTE_INSTALL_TRANSACTION_TEST_MODE: "1", RABI_TEST_TRANSACTION: transaction, RABI_TEST_INSTALL: f.install, RABI_TEST_CORE: archives[0], RABI_TEST_DESKTOP: archives[1], RABI_TEST_RELEASE: f.releaseId, RABI_TEST_HELPER: f.helper, RABI_TEST_TASK_HELPER: legacyTaskMigration, RABI_TEST_TASK_STORE: f.taskStore }), timeout: transactionWatchdogMs }), "programmatic component transaction");
         assert.notEqual(direct.status, 0); assert.match(direct.stderr, /Injected fault after-stage/, direct.stderr || direct.stdout);
+      }
+      if (!selected.length || selected.includes("remote-controller")) {
+        const installation = requireFixtureProcessExit(f, spawnSync(powershell, args.slice(0, -2), {
+          encoding: "utf8", env: windowsPowerShellEnvironment({ APPDATA: f.appData, RABIROUTE_INSTALL_TRANSACTION_TEST_MODE: "1" }),
+          timeout: transactionWatchdogMs,
+        }), "component install");
+        assert.equal(installation.status, 0, installation.stderr || installation.stdout);
+        const pointerPath = path.join(f.install, "current.json");
+        const pointer = JSON.parse(fs.readFileSync(pointerPath, "utf8"));
+        assert.equal(pointer.componentsInstalled, ["core", "desktop", ...selected].join(","));
+        assert.equal(fs.existsSync(path.join(f.install, pointer.versionPath, controllerPath)), selected.includes("remote-controller"));
+        const removed = runUninstall(f, false);
+        assert.equal(removed.status, 0, removed.stderr || removed.stdout);
+        assert.equal(fs.existsSync(pointerPath), false);
       }
     } finally { cleanupFixture(f); }
   }

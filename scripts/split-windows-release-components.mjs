@@ -17,6 +17,8 @@ import yazl from "yazl";
 
 const MANIFEST_FILE = "release-manifest.json";
 const COMPONENTS_FILE = "components.json";
+const COMPUTER_ASSEMBLY_RULE = "apps/rabi-agent/dist/native/computer-*.dll";
+const COMPUTER_ASSEMBLY_PATH = /^apps\/rabi-agent\/dist\/native\/computer-[a-f0-9]{64}\.dll$/i;
 
 // Directory rules end in a slash. File rules match an exact path.
 // `core` is the fallback and must never be shadowed.
@@ -31,6 +33,7 @@ const definition = JSON.parse(fs.readFileSync(new URL("./windows-release-compone
 if (definition.schemaVersion !== 1 || !Array.isArray(definition.components)) throw new Error("Unsupported component definition.");
 const ids = new Set(), prefixes = [];
 function matchesRule(relativePath, rule) {
+  if (rule === COMPUTER_ASSEMBLY_RULE) return COMPUTER_ASSEMBLY_PATH.test(relativePath);
   return rule.endsWith("/") ? relativePath.startsWith(rule) : relativePath === rule;
 }
 for (const component of definition.components) {
@@ -39,7 +42,8 @@ for (const component of definition.components) {
   for (const prefix of component.manifestPrefixes) {
     const syntax = typeof prefix === "string" && /^[A-Za-z0-9@._*-]+(?:\/[A-Za-z0-9@._*-]+)*\/?$/.test(prefix);
     if (!syntax || prefix.split("/").some(part => part === "." || part === "..") ||
-        (prefix.includes("*") && !/^dist\/plugins\/packages\/[A-Za-z0-9._-]+\/\*\/[A-Za-z0-9@._/-]+$/.test(prefix))) {
+        (prefix.includes("*") && prefix !== COMPUTER_ASSEMBLY_RULE &&
+          !/^dist\/plugins\/packages\/[A-Za-z0-9._-]+\/\*\/[A-Za-z0-9@._/-]+$/.test(prefix))) {
       throw new Error("Invalid component prefix.");
     }
     const normalized = prefix.toLowerCase();
@@ -142,10 +146,11 @@ function listFiles(root) {
 
 function prefixToRegExp(prefix) {
   // `versions/*/desktop-runtime/` matches any release id.
-  const escaped = prefix
+  const parts = prefix
     .split("*")
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("[^/]+");
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const assemblySuffix = prefix.endsWith("/" + COMPUTER_ASSEMBLY_RULE) ? parts.pop() : undefined;
+  const escaped = parts.join("[^/]+") + (assemblySuffix ? "[a-f0-9]{64}" + assemblySuffix : "");
   return new RegExp(`^${escaped}${prefix.endsWith("/") ? "" : "$"}`, "i");
 }
 

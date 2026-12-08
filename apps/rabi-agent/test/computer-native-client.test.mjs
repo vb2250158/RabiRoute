@@ -1,7 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { PassThrough, Writable } from "node:stream";
+import { pathToFileURL } from "node:url";
 import { NativeComputerClient } from "../lib/computer-native-client.mjs";
 import { ComputerControlService } from "../lib/computer-control-service.mjs";
 import { computerSourceSchema } from "../lib/interactive-protocol.mjs";
@@ -12,6 +16,20 @@ function childFixture(onWrite) {
   child.stdin.once("finish", () => setImmediate(() => child.emit("close", 0)));
   return child;
 }
+
+test("a base installation does not start a fallback desktop worker when Remote Controller is omitted", async t => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "rabi-without-remote-controller-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const library = path.join(root, "lib");
+  await mkdir(library);
+  for (const name of ["computer-native-client.mjs", "computer-qt-client.mjs", "computer-image-view.mjs"]) {
+    await copyFile(new URL(`../lib/${name}`, import.meta.url), path.join(library, name));
+  }
+  const { NativeComputerClient: InstalledClient } = await import(pathToFileURL(path.join(library, "computer-native-client.mjs")).href);
+  const client = new InstalledClient({ launch: () => assert.fail("no helper should start without the component") });
+  assert.equal(client.available, false);
+  await assert.rejects(client.request("screen.capture"), { code: "COMPUTER_DESKTOP_COMPONENT_MISSING" });
+});
 
 test("native correlation ID and action cannot be overwritten by request body fields", async () => {
   let sent;

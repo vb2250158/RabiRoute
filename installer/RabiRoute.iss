@@ -66,6 +66,7 @@ Name: "autostart"; Description: "登录 Windows 后启动 RabiRoute"; GroupDescr
 #include ComponentFiles
 Source: "..\scripts\Install-RabiRouteReleaseTransaction.ps1"; Flags: dontcopy
 Source: "..\scripts\windows-release-components.json"; Flags: dontcopy
+Source: "..\scripts\windows-release-component-selection.ps1"; Flags: dontcopy
 Source: "..\scripts\Uninstall-RabiRouteReleaseTransaction.ps1"; Flags: dontcopy
 Source: "..\scripts\Stop-RabiRouteHostFenced.ps1"; Flags: dontcopy
 Source: "..\scripts\Stop-LegacyRabiRouteRuntime.ps1"; Flags: dontcopy
@@ -261,6 +262,7 @@ procedure ExtractTransactionFiles;
 begin
   ExtractTemporaryFile('Install-RabiRouteReleaseTransaction.ps1');
   ExtractTemporaryFile('windows-release-components.json');
+  ExtractTemporaryFile('windows-release-component-selection.ps1');
   ExtractTemporaryFile('Uninstall-RabiRouteReleaseTransaction.ps1');
   ExtractTemporaryFile('Stop-RabiRouteHostFenced.ps1');
   ExtractTemporaryFile('Stop-LegacyRabiRouteRuntime.ps1');
