@@ -270,7 +270,13 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - io.rabiroute.manager.core 0.1.60 lets WebGUI share desktop input through short batches on older executors, allowing agents to use the desktop while WebGUI streams frames. WebGUI recovers from brief disconnects and keeps the original input receipts.
 - RabiRoute rollout now covers the local install, relay server, and remote nodes by default, with verification for every target. Full remote hosts are updated on explicit request.
 
+## 0.15.177 - 2026-12-08
+
+- Windows Setup offers Recommended and Custom installation. Custom lets users choose the location and modules, with confirmation for an existing folder. Setup preserves sign-in settings on upgrade, includes module dependencies, retries component acquisition, and records diagnostic details in its log.
+
 ## 0.15.176 - 2026-12-08
+
+- Core Manager 0.1.107 reduces remote desktop playback buffering, sends the first pointer movement immediately, and coalesces pending pointer positions during continuous movement.
 
 - Windows Setup offers Remote Controller as an optional component for desktop control, screenshots, recording, and annotations on this PC. Setup detects an existing desktop worker on upgrade. Rabi Agent 0.4.37 reports desktop capabilities based on the installed worker.
 

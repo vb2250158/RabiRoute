@@ -63,10 +63,11 @@ if ($Scenario -eq 'upgrade') {
 $setup = Join-Path $Assets "RabiRoute-$Version-windows-x64-setup.exe"
 $log = Join-Path $env:RUNNER_TEMP "setup-$Version.log"
 $modular = Test-Path -LiteralPath (Join-Path $Assets 'component-role-plans.zip') -PathType Leaf
-$selection = 'core,desktop'
-if (-not $modular) { $selection += ',agentcodex,agentcli' }
-elseif ($Scenario -eq 'upgrade') { $selection += ',agents\agent_codex,messages\endpoint_webhook,roles\role_plans,remote_controller' }
-$arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}" /COMPONENTS="{2}" /LOG="{1}"' -f $root, $log, $selection
+$arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="{0}" /LOG="{1}"' -f $root, $log
+if (-not $modular) { $arguments += ' /COMPONENTS="core,desktop,agentcodex,agentcli"' }
+elseif ($Scenario -eq 'upgrade') {
+    $arguments += ' /COMPONENTS="core,desktop,agents\agent_codex,messages\endpoint_webhook,roles\role_plans,remote_controller"'
+}
 $process = Start-Process $setup -ArgumentList $arguments -PassThru
 if (-not $process.WaitForExit(900000)) { throw "Setup timed out. See $log" }
 if ($process.ExitCode) { throw "Setup failed with code $($process.ExitCode). See $log" }

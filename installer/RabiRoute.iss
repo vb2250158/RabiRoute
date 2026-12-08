@@ -30,6 +30,12 @@ AppUpdatesURL=https://github.com/vb2250158/RabiRoute/releases
 DefaultDirName={localappdata}\Programs\RabiRoute
 DefaultGroupName=RabiRoute
 DisableProgramGroupPage=yes
+DisableStartupPrompt=yes
+DisableWelcomePage=yes
+DisableReadyPage=yes
+DirExistsWarning=no
+SetupLogging=yes
+UsePreviousSetupType=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -48,8 +54,34 @@ VersionInfoVersion={#AppVersion}
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+ButtonBack=上一步
+ButtonNext=下一步
+ButtonInstall=开始安装
+ButtonFinish=完成
+ButtonCancel=取消
+ButtonYes=是
+ButtonNo=否
+ButtonWizardBrowse=浏览…
+ConfirmTitle=确认
+WizardSelectDir=选择安装位置
+SelectDirDesc=选择 RabiRoute 的安装文件夹
+SelectDirLabel3=安装位置
+SelectDirBrowseLabel=点击「浏览」选择文件夹，或直接输入安装位置。
+WizardSelectComponents=选择模块
+SelectComponentsDesc=选择需要安装的模块
+SelectComponentsLabel2=选好后点击「开始安装」。
+WizardPreparing=正在安装
+PreparingDesc=正在准备 RabiRoute，请稍候。
+WizardInstalling=正在安装
+InstallingLabel=正在完成安装，请稍候。
+FinishedHeadingLabel=安装成功
+FinishedLabel=RabiRoute 已经可以使用。
+FinishedLabelNoIcons=RabiRoute 已经可以使用。
+CannotContinue=点击「取消」关闭安装程序。
+
 [Types]
-Name: "base"; Description: "基础安装"
+Name: "base"; Description: "推荐安装"
 Name: "custom"; Description: "自定义安装"; Flags: iscustom
 
 [Components]
@@ -78,9 +110,6 @@ Name: "{group}\RabiRoute"; Filename: "{app}\RabiRouteHost.exe"; WorkingDir: "{ap
 Name: "{group}\卸载 RabiRoute"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\RabiRoute"; Filename: "{app}\RabiRouteHost.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
-[Run]
-Filename: "{app}\RabiRouteHost.exe"; Description: "启动 RabiRoute"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
-
 [Code]
 type
   TReleaseComponent = record
@@ -91,8 +120,17 @@ type
 var
   ReleaseComponents: array of TReleaseComponent;
   ComponentDefaultsRoot: String;
-  DownloadPage: TOutputProgressWizardPage;
-  AutostartPage: TInputOptionWizardPage;
+  InstallProgressPage: TOutputMarqueeProgressWizardPage;
+  InstallModePage: TInputOptionWizardPage;
+  RecommendedInstallDir: String;
+  DefaultComponentSelection: String;
+
+function HasExplicitComponents: Boolean;
+begin
+  Result := (ExpandConstant('{param:COMPONENTS|}') <> '') or
+    (ExpandConstant('{param:LOADINF|}') <> '') or
+    (ExpandConstant('{param:TYPE|}') <> '');
+end;
 
 function IsNewInstall: Boolean;
 begin
@@ -102,23 +140,19 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = AutostartPage.ID) and IsNewInstall;
+  Result := (PageID = wpSelectTasks) or
+    ((PageID in [wpSelectDir, wpSelectComponents]) and
+      (WizardSilent or (InstallModePage.SelectedValueIndex = 0)));
+end;
+
+procedure CancelButtonClick(CurPageID: Integer; var Cancel, Confirm: Boolean);
+begin
+  Confirm := False;
 end;
 
 function PsQuote(Value: String): String;
 begin
   Result := '"' + Value + '"';
-end;
-
-function OnDownloadProgress(const Url, FileName: String; const Progress, ProgressMax: Int64): Boolean;
-begin
-  if DownloadPage <> nil then begin
-    if ProgressMax > 0 then
-      DownloadPage.SetProgress(Progress, ProgressMax)
-    else
-      DownloadPage.SetProgress(0, 100);
-  end;
-  Result := True;
 end;
 
 function ComponentTarget(const Archive: String): String;
@@ -131,36 +165,36 @@ end;
 function AcquireComponent(const DisplayName, Archive, ExpectedSha: String): Boolean;
 var
   Local, Target: String;
+  Attempt: Integer;
 begin
+  Log(Format('Preparing module %s (%s).', [DisplayName, Archive]));
   Target := ComponentTarget(Archive);
   Local := ExpandConstant('{src}\') + Archive;
   Result := False;
   if FileExists(Local) then begin
     Log(Format('Using the component archive next to the installer: %s', [Local]));
-    if CopyFile(Local, Target, False) and (CompareText(GetSHA256OfFile(Target), ExpectedSha) = 0) then begin
-      Result := True;
-    end else begin
-      Log(Format('Local component archive failed its SHA-256 check: %s', [Archive]));
-    end;
-    exit;
-  end;
-  DownloadPage.SetText(Format('正在下载 %s', [DisplayName]), '来源：GitHub Releases');
-  DownloadPage.SetProgress(0, 100);
-  DownloadPage.Show;
-  try
     try
-      // DownloadTemporaryFile writes to the temp folder under BaseName, which is
-      // exactly ComponentTarget(Archive). An exception means transport or hash failure.
+      if CopyFile(Local, Target, False) and (CompareText(GetSHA256OfFile(Target), ExpectedSha) = 0) then begin
+        Result := True;
+        exit;
+      end;
+      Log(Format('Local component archive could not be copied or verified: %s', [Archive]));
+    except
+      Log(Format('Local component archive failed: %s (%s)', [Archive, GetExceptionMessage]));
+    end;
+  end;
+  for Attempt := 1 to 3 do begin
+    DeleteFile(Target);
+    try
       DownloadTemporaryFile(
         'https://github.com/vb2250158/RabiRoute/releases/download/{#ReleaseTag}/' + Archive,
-        Archive, ExpectedSha, @OnDownloadProgress);
+        Archive, ExpectedSha, nil);
       Result := True;
+      exit;
     except
-      Log(Format('Component download failed: %s (%s)', [Archive, GetExceptionMessage]));
-      Result := False;
+      Log(Format('Component download attempt %d failed: %s (%s)', [Attempt, Archive, GetExceptionMessage]));
     end;
-  finally
-    DownloadPage.Hide;
+    if Attempt < 3 then Sleep(500 * Attempt);
   end;
 end;
 
@@ -210,11 +244,14 @@ var
   InstallRoot, VersionRoot, Probe: String;
   Index: Integer;
 begin
-  if ExpandConstant('{param:COMPONENTS|}') <> '' then exit;
-  if ExpandConstant('{param:LOADINF|}') <> '' then exit;
+  if HasExplicitComponents then exit;
   InstallRoot := ExpandConstant('{app}');
   if CompareText(ComponentDefaultsRoot, InstallRoot) = 0 then exit;
   ComponentDefaultsRoot := InstallRoot;
+  for Index := GetArrayLength(ReleaseComponents) - 1 downto 0 do
+    if not ReleaseComponents[Index].Required then
+      WizardSelectComponents('!' + ReleaseComponents[Index].WizardPath);
+  WizardSelectComponents(DefaultComponentSelection);
   VersionRoot := InstalledVersionPath(InstallRoot);
   if VersionRoot = '' then exit;
   for Index := 0 to GetArrayLength(ReleaseComponents) - 1 do begin
@@ -227,7 +264,20 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
-  if CurPageID = wpSelectComponents then SelectInstalledComponents;
+  if CurPageID = InstallModePage.ID then begin
+    if InstallModePage.SelectedValueIndex = 0 then
+      WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall)
+    else
+      WizardForm.NextButton.Caption := SetupMessage(msgButtonNext);
+  end else if (CurPageID = wpSelectComponents) or (CurPageID = wpReady) then begin
+    if CurPageID = wpSelectComponents then SelectInstalledComponents;
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall);
+  end;
+end;
+
+procedure InstallModeChanged(Sender: TObject);
+begin
+  CurPageChanged(InstallModePage.ID);
 end;
 
 procedure ExpandComponentDependencies;
@@ -243,8 +293,17 @@ end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
-  if CurPageID = wpSelectComponents then ExpandComponentDependencies;
   Result := True;
+  if WizardSilent then exit;
+  if (CurPageID = InstallModePage.ID) and (InstallModePage.SelectedValueIndex = 0) then begin
+    WizardForm.DirEdit.Text := RecommendedInstallDir;
+    ComponentDefaultsRoot := '';
+  end;
+  if (CurPageID = wpSelectDir) and DirExists(WizardDirValue) then
+    Result := MsgBox('这个文件夹已存在：' + #13#10 + WizardDirValue + #13#10#13#10 +
+      '要继续安装并覆盖其中的 RabiRoute 程序文件吗？',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+  if CurPageID = wpSelectComponents then ExpandComponentDependencies;
 end;
 
 function AcquireSelectedComponents: Boolean;
@@ -319,11 +378,11 @@ end;
 function RunPowerShell(ScriptName, Arguments: String; var ResultCode: Integer): Boolean;
 begin
   ResultCode := -1;
-  Result := Exec(
+  Result := ExecAndLogOutput(
     ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' +
       PsQuote(ExpandConstant('{tmp}\' + ScriptName)) + ' ' + Arguments,
-    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0);
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode, nil) and (ResultCode = 0);
   if not Result then Log(Format('%s failed closed (ResultCode=%d).', [ScriptName, ResultCode]));
 end;
 
@@ -334,10 +393,9 @@ var
 begin
   ExtractTransactionFiles;
   ExtractReleaseArchives;
-  if not IsNewInstall and (WizardSilent or (AutostartPage.SelectedValueIndex = 0)) then
+  if not IsNewInstall then
     AutostartArguments := ' -PreserveAutostart'
-  else if (IsNewInstall and WizardIsTaskSelected('autostart')) or
-      (not IsNewInstall and (AutostartPage.SelectedValueIndex = 1)) then
+  else if WizardIsTaskSelected('autostart') then
     AutostartArguments := ' -AutostartEnabled true'
   else
     AutostartArguments := ' -AutostartEnabled false';
@@ -355,16 +413,30 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  SelectInstalledComponents;
-  ExpandComponentDependencies;
-  if not AcquireSelectedComponents then begin
-    Result := '所选组件未能下载或未通过 SHA-256 校验。安装已中止，系统未做任何更改。请检查网络后重试，' +
-      '或改用完整离线包（portable ZIP）。';
-    exit;
+  Result := '暂时无法完成安装，请稍后重试。';
+  if not WizardSilent then InstallProgressPage.Show;
+  try
+    try
+      SelectInstalledComponents;
+      ExpandComponentDependencies;
+      if not AcquireSelectedComponents then exit;
+      if InstallTransaction then Result := '';
+    except
+      Log('Installation stopped: ' + GetExceptionMessage);
+    end;
+  finally
+    if not WizardSilent then InstallProgressPage.Hide;
   end;
-  if not InstallTransaction then
-    Result := 'RabiRoute 候选版本未通过完整性、自检、fenced quit 或原子切换门禁。安装已 fail-closed；原版本指针与 bootstrap 已恢复，请查看安装日志。'
-  else Result := '';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if (CurStep = ssDone) and not WizardSilent then
+    if not Exec(ExpandConstant('{app}\RabiRouteHost.exe'), '--command activate',
+      ExpandConstant('{app}'), SW_SHOWNORMAL, ewNoWait, ResultCode) then
+      Log(Format('Could not launch RabiRoute after Setup completed (ResultCode=%d).', [ResultCode]));
 end;
 
 function RunUninstallTransaction(PreflightOnly: Boolean): Boolean;
@@ -397,11 +469,18 @@ end;
 procedure InitializeWizard;
 begin
 #include ComponentInitialization
-  AutostartPage := CreateInputOptionPage(wpSelectTasks, 'Windows 登录启动',
-    '选择更新后的自启设置', '默认保留当前 Windows 登录启动状态。', True, False);
-  AutostartPage.Add('保留当前状态');
-  AutostartPage.Add('登录 Windows 后启动 RabiRoute');
-  AutostartPage.Add('登录 Windows 后不启动 RabiRoute');
-  AutostartPage.SelectedValueIndex := 0;
-  DownloadPage := CreateOutputProgressPage('获取可选组件', '安装器正在获取你选择的组件，并逐个校验 SHA-256。');
+  RecommendedInstallDir := WizardDirValue;
+  DefaultComponentSelection := WizardSelectedComponents(False);
+  WizardForm.ComponentsList.Height := WizardForm.ComponentsList.Height +
+    WizardForm.ComponentsList.Top - WizardForm.TypesCombo.Top;
+  WizardForm.ComponentsList.Top := WizardForm.TypesCombo.Top;
+  WizardForm.TypesCombo.Visible := False;
+  InstallModePage := CreateInputOptionPage(wpWelcome, '安装 RabiRoute',
+    '选择安装方式', '', True, False);
+  InstallModePage.Add('推荐安装（使用默认位置和模块）');
+  InstallModePage.Add('自定义安装（选择位置和模块）');
+  InstallModePage.SelectedValueIndex := 0;
+  InstallModePage.CheckListBox.OnClickCheck := @InstallModeChanged;
+  InstallProgressPage := CreateOutputMarqueeProgressPage('正在安装 RabiRoute', '请稍候。');
+  InstallProgressPage.Animate;
 end;
