@@ -139,6 +139,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  const module = { exports: {} as any };
  const waits: number[] = [];
  const holdCallbacks: Array<() => void> = [];
+ const moveCallbacks: Array<() => void> = [];
  let clock = 300;
  let videoClosed = 0;
  const preferences = new Map<string, string>();
@@ -165,7 +166,11 @@ test("remote desktop uses saved quality and closes immediately while confirming 
    localStorage: { getItem: (key: string) => preferences.get(key), setItem: preferences.set.bind(preferences) },
    navigator: { userActivation, keyboard: { lock: () => new Promise<void>(resolve => { completeKeyboardLock = resolve; }), unlock: () => unlocks++ } },
    RTCPeerConnection: class {}, ResizeObserver: class { observe() {} disconnect() {} },
-   setTimeout: (fn: () => void, wait: number) => { if (wait === 600) holdCallbacks.push(fn); return waits.push(wait); }, clearTimeout: () => {},
+   setTimeout: (fn: () => void, wait: number) => {
+     if (wait === 600) holdCallbacks.push(fn);
+     if (wait > 0 && wait <= 16) moveCallbacks.push(fn);
+     return waits.push(wait);
+   }, clearTimeout: () => {},
    require(name: string) {
      if (name === "vue") return { ...require(name), onMounted() {}, onBeforeUnmount() {} };
      if (name.endsWith("/i18n/index")) return i18n;
@@ -401,6 +406,20 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  resumeMove();
  await new Promise(resolve => setImmediate(resolve));
  assert.deepEqual(delivered.flat().slice(-3).map(a => [a.type,a.x]), [["move",6],["move",9],["release",undefined]]);
+
+ pointer.focused.value = true;
+ clock += 20;
+ pointer.pointerMove(event(20));
+ assert.deepEqual(Array.from(delivered.at(-1) ?? [], a => [a.type,a.x]), [["move",20]]);
+ const beforeBurst = delivered.length;
+ clock += 3;
+ pointer.pointerMove(event(25));
+ pointer.pointerMove(event(30));
+ assert.equal(delivered.length, beforeBurst);
+ clock += 13;
+ moveCallbacks.at(-1)!();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.deepEqual(delivered.slice(beforeBurst).flat().map(a => [a.type,a.x]), [["move",30]]);
 
  const mediaRequests: Record<string, unknown>[] = [];
  let layoutRevision = "first";

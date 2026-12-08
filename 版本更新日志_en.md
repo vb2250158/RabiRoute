@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager (io.rabiroute.manager.core) 0.1.107 reduces remote desktop playback buffering, sends the first pointer movement immediately, coalesces pending pointer positions, and shortens the wait before sending a mouse press.
+
 - Logs & diagnostics plugin `io.rabiroute.manager.diagnostics` 0.1.21 adds searchable multi-select plugin filters that work alongside the module filter.
 
 - Logs & diagnostics plugin `io.rabiroute.manager.diagnostics` 0.1.19 adds searchable module filters with multiple selection, separates timestamps, modules, and messages, and lets users expand long entries individually.
@@ -275,8 +277,6 @@ English | <a href="./版本更新日志.md">简体中文</a>
 - Windows Setup offers Recommended and Custom installation. Custom lets users choose the location and modules, with confirmation for an existing folder. Setup preserves sign-in settings on upgrade, includes module dependencies, retries component acquisition, and records diagnostic details in its log.
 
 ## 0.15.176 - 2026-12-08
-
-- Core Manager 0.1.107 reduces remote desktop playback buffering, sends the first pointer movement immediately, and coalesces pending pointer positions during continuous movement.
 
 - Windows Setup offers Remote Controller as an optional component for desktop control, screenshots, recording, and annotations on this PC. Setup detects an existing desktop worker on upgrade. Rabi Agent 0.4.37 reports desktop capabilities based on the installed worker.
 

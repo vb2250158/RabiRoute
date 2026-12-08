@@ -1,4 +1,3 @@
-import { createDesktopPlayout } from "./desktopPlayout";
 import { receivedVideoSample, selectedVideoLink, type DesktopVideoLink } from "./desktopVideoLink";
 
 /** One receive-only video track, owned by the remote desktop dialog. */
@@ -8,8 +7,6 @@ export class DesktopVideoReceiver {
   });
   private callbackId?: number;
   private disconnectWatch?: ReturnType<typeof setTimeout>;
-  private playout?: ReturnType<typeof createDesktopPlayout>;
-  private playoutWatch?: ReturnType<typeof setTimeout>;
   private closed = false;
   private presentedFrames?: number;
   private presentationSample?: { at: number; count: number };
@@ -18,7 +15,7 @@ export class DesktopVideoReceiver {
   private videoCounters?: ReturnType<typeof receivedVideoSample>["counters"];
   lastFrameAt = 0;
   constructor(private readonly player: HTMLVideoElement, private readonly presented: (size: string) => void,
-    private readonly failed: () => void, private readonly fps = 60) {
+    private readonly failed: () => void) {
     this.peer.onconnectionstatechange = () => {
       clearTimeout(this.disconnectWatch);
       const state = this.peer.connectionState;
@@ -29,34 +26,15 @@ export class DesktopVideoReceiver {
         }, 1500);
       }
     };
-    this.peer.ontrack = ({ track }) => {
+    this.peer.ontrack = ({ track, receiver }) => {
       if (this.closed) return;
       track.onended = () => { if (!this.closed) this.failed(); };
-      this.releasePlayout();
-      const fallback = () => {
-        if (this.closed || !this.playout) return;
-        this.releasePlayout();
-        this.play(track, this.failed);
-      };
-      if (this.fps === 60) this.playout = createDesktopPlayout(track, fallback);
-      if (this.playout) {
-        const started = performance.now();
-        const watch = () => {
-          const remaining = 1500 - (performance.now() - (this.lastFrameAt || started));
-          if (remaining <= 0) fallback();
-          else this.playoutWatch = setTimeout(watch, remaining);
-        };
-        this.playoutWatch = setTimeout(watch, 1500);
-        this.play(this.playout.track, fallback);
-      } else this.play(track, this.failed);
+      // Let WebRTC adapt to network jitter without adding a second frame queue.
+      if ("jitterBufferTarget" in receiver) receiver.jitterBufferTarget = 0;
+      this.play(track);
     };
   }
-  private releasePlayout() {
-    clearTimeout(this.playoutWatch);
-    this.playout?.close();
-    this.playout = undefined;
-  }
-  private play(track: MediaStreamTrack, failed: () => void) {
+  private play(track: MediaStreamTrack) {
     if (this.callbackId !== undefined) this.player.cancelVideoFrameCallback(this.callbackId);
     this.lastFrameAt = 0;
     this.presentedFrames = undefined;
@@ -64,7 +42,7 @@ export class DesktopVideoReceiver {
     this.presentationWidth = this.presentationHeight = 0;
     const stream = new MediaStream([track]);
     this.player.srcObject = stream;
-    void this.player.play().catch(() => { if (!this.closed && this.player.srcObject === stream) failed(); });
+    void this.player.play().catch(() => { if (!this.closed && this.player.srcObject === stream) this.failed(); });
     this.callbackId = this.player.requestVideoFrameCallback(this.count);
   }
   private count = (now: number, frame: VideoFrameCallbackMetadata) => {
@@ -126,7 +104,6 @@ export class DesktopVideoReceiver {
     if (this.closed) return;
     this.closed = true;
     clearTimeout(this.disconnectWatch);
-    this.releasePlayout();
     this.peer.onconnectionstatechange = null;
     this.peer.ontrack = null;
     this.peer.close();

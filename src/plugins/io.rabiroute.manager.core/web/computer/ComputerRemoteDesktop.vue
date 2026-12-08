@@ -159,7 +159,8 @@ let pendingBegin: Promise<Command> | undefined;
 let pendingSessionRelease: { id: string; result: Promise<boolean> } | undefined;
 let lastStatusAt = 0;
 let checkingStatus = false;
-let lastMoveAt = 0;
+const moveIntervalMs = 16;
+let lastMoveAt = -Infinity;
 let failedFrames = 0;
 let outageStartedAt: number | undefined;
 let sending = false;
@@ -249,7 +250,7 @@ function tryVideo() {
       videoPlaying.value = true;
       videoResolution.value = size;
       if (firstFrame) void updateVideoLink(candidate);
-    }, () => { if (candidate === receiver) retryVideo(); }, targetFps.value);
+    }, () => { if (candidate === receiver) retryVideo(); });
     receiver = candidate;
     return candidate;
   } catch { closeVideo(60_000); }
@@ -629,7 +630,7 @@ function pointerDown(event: PointerEvent) {
     gesture.press = { type: "press", ...start, button: mouseButton };
     // A short click uses the same atomic click command as an Agent. Movement, a
     // keyboard event or a sustained hold sends the down edge immediately.
-    pressTimer = setTimeout(flushPress, 85);
+    pressTimer = setTimeout(flushPress, 32);
     updateHoldTimer();
   }
 }
@@ -647,7 +648,7 @@ function updateHoldTimer() {
 
 function cursorUpdateDue() {
   const now = performance.now();
-  if (now - lastMoveAt < 16) return false;
+  if (now - lastMoveAt < moveIntervalMs) return false;
   lastMoveAt = now;
   return true;
 }
@@ -673,12 +674,18 @@ function pointerMove(event: PointerEvent) {
   if (gesture?.pointer === event.pointerId) movePointer(event.clientX, event.clientY);
   else if (!gesture && liveInput.value && interactive.value && focused.value && visibleFrame.value) {
     hover = { position: point(event, visibleFrame.value), frame: visibleFrame.value };
-    if (hoverTimer === undefined) hoverTimer = setTimeout(() => {
-      const pending = hover;
-      cancelHover();
-      if (pending) queue([{ type: "move", ...pending.position }], pending.frame, true);
-    }, 16);
+    const remaining = moveIntervalMs - (performance.now() - lastMoveAt);
+    if (remaining <= 0) flushHover();
+    else if (hoverTimer === undefined) hoverTimer = setTimeout(flushHover, remaining);
   }
+}
+
+function flushHover() {
+  const pending = hover;
+  cancelHover();
+  if (!pending || pending.frame.source.layoutRevision !== visibleFrame.value?.source.layoutRevision) return;
+  lastMoveAt = performance.now();
+  queue([{ type: "move", ...pending.position }], pending.frame, true);
 }
 
 function pointerUp(event: PointerEvent) {
