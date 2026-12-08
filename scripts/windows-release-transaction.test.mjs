@@ -1061,6 +1061,7 @@ test("installer embeds component archives and trusted rules without flat overwri
   assert.match(installer, /ExecAndLogOutput\([\s\S]*ewWaitUntilTerminated, ResultCode, nil\) and \(ResultCode = 0\)/);
   assert.match(installer, /if not Result then Log\(Format\('[^']*ResultCode=%d/);
   assert.match(installer, /^SetupLogging=yes$/m);
+  assert.match(installer, /^DisableDirPage=no$/m);
   assert.match(installer, /PrepareToInstall[\s\S]*Result := '暂时无法完成安装，请稍后重试。';[\s\S]*if InstallTransaction then Result := '';/);
   assert.match(installer, /Install-RabiRouteReleaseTransaction\.ps1/);
   assert.match(installer, /Uninstall-RabiRouteReleaseTransaction\.ps1/);
