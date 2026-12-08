@@ -311,6 +311,11 @@ test('mobile-only latest reply projection retains authoritative tool boundaries 
 test('plugin-owned session works without an external role route; refresh/restart preserves history and exact delivery identity',async()=>{
   const f=await fixture();try{const first=await f.owner.session();await f.owner.submit('你好','request-1');for(let n=0;n<80&&!(await f.owner.messages()).some(item=>item.status==='completed');n++)await new Promise(resolve=>setTimeout(resolve,5));
     assert.ok((await f.owner.messages()).some(item=>item.text==='真实公共循环的回答'),JSON.stringify(await f.owner.messages()));
+    const usageHistory=createModelCallHistory(f.args.stateRoot);
+    try{
+      const rows=usageHistory.list({source:'voice',limit:10});
+      assert.ok(rows.some(row=>row.kind==='llm'&&row.status==='succeeded'));
+    }finally{usageHistory.close()}
     await f.restart();assert.equal((await f.owner.session()).id,first.id);assert.equal(await f.owner.recover('request-1','你好'),true);await assert.rejects(f.owner.recover('request-1','changed'),/REQUEST_CONFLICT/);
     assert.equal((await f.owner.messages()).length,2);
   }finally{await f.close()}

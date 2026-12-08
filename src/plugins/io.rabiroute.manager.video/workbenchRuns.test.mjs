@@ -1203,8 +1203,9 @@ test("hosted video admission uses the selected record and only trusted model aut
   await assert.rejects(f.start([{...node,config:{command,deviceId:'other'}}],[],{},allowed),{status:400});
   await assert.rejects(f.start([{...node,config:{command:{...command,duration:-1}}}],[],{},allowed),{status:400});
   assert.equal(calls.length,0);
-  assert.equal((await f.run([node],[],{},allowed)).state,'succeeded');
-  assert.deepEqual(calls,[{input:{model:command.model,workflowId:'minimax_h3_lightx2v_no_pic',parameters:{prompt:command.prompt,duration:1,resolution:command.resolution}},options:{deviceId:'',modelServicesAllowed:true}}]);
+  const run = await f.run([node], [], {}, allowed);
+  assert.equal(run.state, "succeeded");
+  assert.deepEqual(calls,[{input:{model:command.model,workflowId:'minimax_h3_lightx2v_no_pic',parameters:{prompt:command.prompt,duration:1,resolution:command.resolution}},options:{deviceId:'',modelServicesAllowed:true,modelCall:{source:"workbench",caller:"clip",reference:run.id}}}]);
 });
 test('hosted media link maps only a matching public asset to its named workflow input',async t=>{
   const f=await fixture(t), workflowId='minimax_h3_adl_int8', access={assert(){},beforeMutation(){},modelServicesAllowed:true};
