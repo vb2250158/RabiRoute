@@ -2,7 +2,7 @@
 
 # io.rabiroute.manager.diagnostics
 
-In WebGUI, open Logs & diagnostics → Runtime logs. Search and select one or more module names to filter the current role's latest 30 logs. Clear the selection to show all entries. Select a long entry's preview to expand its full message.
+In WebGUI, open Logs & diagnostics → Runtime logs. Search and select one or more modules or plugins to filter the current role's latest 30 logs. When both filters are set, an entry must match both. Use Source not marked to find entries without a plugin source. Select a long entry's preview to expand its full message.
 
 Instance `manager:diagnostics` provides `manager.diagnostics@1`. `operations.mjs` owns the HTTP contract and handler for `/api/gateways`; changing this query does not require changing the host business provider table.
 

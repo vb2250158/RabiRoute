@@ -6,7 +6,7 @@ import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogS
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
 import TrustedWebRendererHost from "../../../../../ribiwebgui/src/components/TrustedWebRendererHost.vue";
 import AgentCallHistoryTab from "../components/AgentCallHistoryTab.vue";
-import { parseRuntimeLog } from "../runtimeLog";
+import { filterRuntimeLogs, napcatPlugin, parseRuntimeLog, unmarkedPlugin } from "../runtimeLog";
 
 const store = useGatewayStore();
 const { t } = useI18n();
@@ -16,9 +16,22 @@ const performanceContext = { embedded: true };
 const gateway = computed(() => store.selectedGateway);
 const logSource = computed(() => gateway.value ? store.configNameFor(gateway.value) : "");
 const selectedModules = ref<string[]>([]);
+const selectedPlugins = ref<string[]>([]);
 const logList = ref<HTMLOListElement | null>(null);
+const napcatNames = computed(() => new Set((store.selectedRuntime.napcatInstances ?? gateway.value?.napcatInstances ?? [])
+  .flatMap(({ name }) => name ? [name] : [])));
+const pluginTitles = computed(() => {
+  const titles = new Map([[napcatPlugin, "NapCat / OneBot"]]);
+  for (const renderer of pluginCatalogStore.settingsRenderers.value) {
+    const title = renderer.catalog?.title ?? renderer.agentCatalog?.title;
+    if (title) titles.set(renderer.pluginId, title);
+  }
+  return titles;
+});
+const pluginIds = computed(() => new Set(pluginTitles.value.keys()));
+const pluginTitle = (id: string) => id === unmarkedPlugin ? t(id) : t(pluginTitles.value.get(id) ?? id);
 const logs = computed(() => (store.selectedRuntime.log ?? []).map((raw, index) => ({
-  ...parseRuntimeLog(raw),
+  ...parseRuntimeLog(raw, napcatNames.value, pluginIds.value),
   key: `${index}:${raw}`
 })).reverse());
 const moduleOptions = computed(() => [...new Set([
@@ -26,13 +39,21 @@ const moduleOptions = computed(() => [...new Set([
   ...selectedModules.value
 ])].map(value => ({ title: value === "其他" ? t(value) : value, value }))
   .sort((first, second) => first.title.localeCompare(second.title)));
-const visibleLogs = computed(() => {
-  const selected = new Set(selectedModules.value);
-  return selected.size ? logs.value.filter(log => selected.has(log.module)) : logs.value;
-});
+const pluginOptions = computed(() => [...new Set([
+  ...logs.value.map(log => log.pluginId),
+  ...selectedPlugins.value
+])].map(value => ({ title: pluginTitle(value), value }))
+  .sort((first, second) => first.title.localeCompare(second.title)));
+const visibleLogs = computed(() => filterRuntimeLogs(logs.value, selectedModules.value, selectedPlugins.value));
+const hasFilters = computed(() => selectedModules.value.length > 0 || selectedPlugins.value.length > 0);
 
-watch(() => gateway.value?.id, () => { selectedModules.value = []; });
-watch(selectedModules, () => { logList.value?.scrollTo(0, 0); });
+function clearFilters() {
+  selectedModules.value = [];
+  selectedPlugins.value = [];
+}
+
+watch(() => gateway.value?.id, clearFilters);
+watch([selectedModules, selectedPlugins], () => { logList.value?.scrollTo(0, 0); });
 </script>
 
 <template>
@@ -69,6 +90,23 @@ watch(selectedModules, () => { logList.value?.scrollTo(0, 0); });
             persistent-placeholder
             hide-details
           />
+          <v-autocomplete
+            v-model="selectedPlugins"
+            :items="pluginOptions"
+            :label="t('插件')"
+            :placeholder="t('全部插件')"
+            :no-data-text="t('没有匹配的插件')"
+            class="runtime-filter"
+            variant="outlined"
+            density="compact"
+            multiple
+            chips
+            closable-chips
+            clear-on-select
+            clearable
+            persistent-placeholder
+            hide-details
+          />
           <v-btn prepend-icon="mdi-refresh" variant="tonal" :loading="store.diagnosticsLoading" @click="store.ensureDiagnostics(true)">刷新</v-btn>
         </div>
       </div>
@@ -87,6 +125,7 @@ watch(selectedModules, () => { logList.value?.scrollTo(0, 0); });
           <div class="runtime-meta">
             <span class="runtime-time" data-no-i18n>{{ log.time || "—" }}</span>
             <span class="runtime-module" data-no-i18n>{{ log.module === "其他" ? t(log.module) : log.module }}</span>
+            <span v-if="log.pluginId !== unmarkedPlugin" class="runtime-plugin" :title="log.pluginId" data-no-i18n>{{ pluginTitle(log.pluginId) }}</span>
           </div>
           <details v-if="log.expandable" class="runtime-details">
             <summary>
@@ -100,9 +139,9 @@ watch(selectedModules, () => { logList.value?.scrollTo(0, 0); });
       </ol>
       <div v-else class="empty-state">
         <span v-if="store.diagnosticsLoading">正在读取运行日志</span>
-        <span v-else-if="selectedModules.length">所选模块暂无日志</span>
+        <span v-else-if="hasFilters">当前筛选条件下暂无日志</span>
         <span v-else>暂无日志</span>
-        <v-btn v-if="selectedModules.length" variant="text" color="primary" @click="selectedModules = []">清除筛选</v-btn>
+        <v-btn v-if="hasFilters" variant="text" color="primary" @click="clearFilters">清除筛选</v-btn>
       </div>
     </v-card>
     <AgentCallHistoryTab v-else-if="activeTab === 'calls'" />
@@ -134,7 +173,9 @@ watch(selectedModules, () => { logList.value?.scrollTo(0, 0); });
 }
 
 .runtime-actions {
-  flex: 0 1 448px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  flex: 0 1 686px;
   min-width: 0;
   align-self: flex-start;
 }
@@ -188,6 +229,12 @@ watch(selectedModules, () => { logList.value?.scrollTo(0, 0); });
 .runtime-time {
   color: var(--rr-muted-soft);
   font-variant-numeric: tabular-nums;
+}
+
+.runtime-plugin {
+  flex-basis: 100%;
+  color: var(--rr-muted-soft);
+  overflow-wrap: anywhere;
 }
 
 .runtime-module {
@@ -252,6 +299,19 @@ watch(selectedModules, () => { logList.value?.scrollTo(0, 0); });
 }
 
 @media (max-width: 720px) {
+  .runtime-actions {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .runtime-actions > .runtime-filter:nth-child(2) {
+    grid-column: 1;
+  }
+
+  .runtime-actions > .v-btn {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
   .runtime-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 4px;

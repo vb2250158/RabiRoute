@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseRuntimeLog } from "../../src/plugins/io.rabiroute.manager.diagnostics/web/runtimeLog";
+import { filterRuntimeLogs, napcatPlugin, parseRuntimeLog, unmarkedPlugin } from "../../src/plugins/io.rabiroute.manager.diagnostics/web/runtimeLog";
 
 test("runtime log modules group adapter instances and preserve error output", () => {
   const log = parseRuntimeLog("[2026/12/8 01:57:01] ERR [QQ 2] Connection failed");
@@ -30,4 +30,27 @@ test("unattributed logs remain visible under Other", () => {
   assert.equal(log.message, text);
   assert.equal(log.preview, text);
   assert.equal(log.expandable, false);
+});
+
+test("plugin selection uses exact NapCat instance names and explicit plugin headers", () => {
+  const napcatNames = new Set(["QQ 1", "Group: Support"]);
+  assert.equal(parseRuntimeLog("ERR [QQ 1] Connection failed", napcatNames).pluginId, napcatPlugin);
+  assert.equal(parseRuntimeLog("[Group: Support] Connected", napcatNames).pluginId, napcatPlugin);
+  assert.equal(parseRuntimeLog("[QQ 2] Connected", napcatNames).pluginId, unmarkedPlugin);
+  assert.equal(parseRuntimeLog("Started io.rabiroute.endpoint.napcat", napcatNames).pluginId, unmarkedPlugin);
+  assert.equal(parseRuntimeLog("[io.rabiroute.endpoint.rabilink] Connected").pluginId, "io.rabiroute.endpoint.rabilink");
+  assert.equal(parseRuntimeLog("[example.custom.plugin] Ready", napcatNames, new Set(["example.custom.plugin"])).pluginId, "example.custom.plugin");
+});
+
+test("module and plugin filters each match any selection and combine by intersection", () => {
+  const logs = [
+    { module: "QQ", pluginId: napcatPlugin },
+    { module: "QQ", pluginId: "io.rabiroute.endpoint.qqbot" },
+    { module: "Gateway", pluginId: unmarkedPlugin }
+  ];
+  assert.deepEqual(filterRuntimeLogs(logs, [], []), logs);
+  assert.deepEqual(filterRuntimeLogs(logs, ["QQ"], []), logs.slice(0, 2));
+  assert.deepEqual(filterRuntimeLogs(logs, [], [napcatPlugin, unmarkedPlugin]), [logs[0], logs[2]]);
+  assert.deepEqual(filterRuntimeLogs(logs, ["QQ"], [napcatPlugin, unmarkedPlugin]), [logs[0]]);
+  assert.deepEqual(filterRuntimeLogs(logs, ["Gateway"], [napcatPlugin]), []);
 });

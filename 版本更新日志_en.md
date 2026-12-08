@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Logs & diagnostics plugin `io.rabiroute.manager.diagnostics` 0.1.21 adds searchable multi-select plugin filters that work alongside the module filter.
+
 - Logs & diagnostics plugin `io.rabiroute.manager.diagnostics` 0.1.19 adds searchable module filters with multiple selection, separates timestamps, modules, and messages, and lets users expand long entries individually.
 
 - QQ group delivery rules can exclude progress and completion messages from sessions currently bound as primary Agents.
