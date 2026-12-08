@@ -280,8 +280,12 @@ test("a plain generated text result is an exact local file without an implicit l
   assert.deepEqual(attempt.artifacts, []);
   const file = path.join(f.owner.root, "runs", run.id, "results", `${attempt.id}.txt`);
   assert.equal(await fs.readFile(file, "utf8"), output);
+  const history = query => f.owner.nodeTextVersions(f.project.id, f.canvas.id, { node: node.id, ...query }, access);
+  const { versions: initialVersions } = await history();
+  assert.equal(initialVersions.length, 1);
+  assert.equal(initialVersions[0].available, true);
   assert.deepEqual({ ...(await f.owner.canvasActivity(f.project.id, f.canvas.id, access)).textResults }, {
-    text: { runId: run.id, attemptId: attempt.id },
+    text: { runId: run.id, attemptId: attempt.id, versionId: initialVersions[0].id },
   });
   const download = await f.owner.nodeResultContent(run.id, node.id, { headers: {} }, access);
   const chunks = [];
@@ -293,7 +297,6 @@ test("a plain generated text result is an exact local file without an implicit l
   assert.equal(await fs.readFile(path.join(f.output, "answer.txt"), "utf8"), output);
   const later = await f.run([node, declared], [], { nodeIds: [node.id] }, access);
   assert.equal(later.state, "succeeded");
-  const history = query => f.owner.nodeTextVersions(f.project.id, f.canvas.id, { node: node.id, ...query }, access);
   const { versions } = await history();
   assert.equal(versions.length, 2);
   assert.notEqual(versions[0].id, versions[1].id);

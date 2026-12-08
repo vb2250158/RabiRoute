@@ -34,6 +34,12 @@ export function previewText(source: string, lineLimit = 6) {
   return { text: shown, truncated: lines.length > lineLimit };
 }
 
+export async function readFullArtifactText(url: string, signal: AbortSignal) {
+  const response = await fetch(url, { signal, cache: "no-store" });
+  if (!response.ok) throw new Error("无法读取本次运行的文本产物。");
+  return response.text();
+}
+
 /** Verified files come first. Auxiliary files stay in the node's artifact list. */
 export function artifactPreviewChoices(
   artifacts: readonly PreviewArtifact[],

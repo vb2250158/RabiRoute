@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench plugin 0.2.148 loads the full archived text when previewing a linked upstream attachment. Text nodes support editing, saving, and viewing version history in the content window.
+
 - Workbench plugin 0.2.147 shows the current CLI default model in the text node toolbar and menu. Selecting the default option continues to follow the CLI setting.
 
 - Workbench plugin 0.2.146 fixes CLI Agent cards that opened the parameters panel when double-clicked. Double-click the card body or select View full text to read the full text archived for that run.

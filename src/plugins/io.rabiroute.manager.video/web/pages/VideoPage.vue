@@ -25,7 +25,7 @@ import WorkbenchNodeHistory from "./WorkbenchNodeHistory.vue";
 import { loadWorkbenchAgentCatalog } from "./workbenchAgentCatalog";
 import { scopedRunNodeIds, wirePath, connectGraph, linkedText, connectWorkflowInput, workflowArtifactKeys, workflowArtifactPath, workflowInputLinks, workflowArtifactLink, workflowRunArtifacts, initialFlowNodeConfig, isCliNode, workbenchRunDuration, resolveEdgeKind as resolveDropEdgeKind, type CanvasCover, type CanvasPreview, type Point, type FlowNode, type TextPreview, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunActivity, type WorkbenchArtifactReference, type WorkbenchRunReceipt } from "./workbenchEditor";
 import { cardBadges, mergedInputs, artifactKindIcons, artifactKind, type MergedInput } from "./workbenchCardView";
-import { artifactPreviewChoices, previewFor, previewText, selectedArtifactPreview, type ArtifactPreviewChoice, type PreviewArtifact } from "./workbenchArtifactPreview";
+import { artifactPreviewChoices, previewFor, previewText, readFullArtifactText, selectedArtifactPreview, type ArtifactPreviewChoice, type PreviewArtifact } from "./workbenchArtifactPreview";
 /** `@click` here feeds the action wrapper, which expects a promise. */
 async function removeMergedInputAction(row: MergedInput, target: string) { await removeMergedInput(row, target); }
 import { copiedNodeTitle, createCanvasClipboard, parseCanvasClipboard, pasteLayouts, type CanvasClipboard, type CanvasClipboardEntry } from "./canvasClipboard";
@@ -915,7 +915,7 @@ const nodeEditorNode = computed(() => nodeEditorId.value
   ? flowNodesById.value.get(nodeEditorId.value) ?? nodeEditorBase?.graph.nodes.find(node => node.id === nodeEditorId.value) : undefined);
 const nodeEditorDraft = ref("");
 const nodeEditorSavedText = ref("");
-const nodeEditorShowsRunText = ref(false);
+const nodeEditorVersionId = ref<string>();
 const nodeEditorSize = ref(16);
 const nodeEditorError = ref("");
 const nodeEditorArtifact = shallowRef<{ id: string; name: string; key: string; route: string; revision: string }>();
@@ -936,7 +936,7 @@ const nodeHistoryCurrent = computed(() => {
   const artifact = nodeEditorArtifact.value;
   return nodeHistory.value.find(version => version.available && (artifact
     ? version.revision === artifact.revision && version.key === artifact.key && version.file === artifact.name
-    : !version.key))?.id;
+    : version.id === nodeEditorVersionId.value))?.id;
 });
 let nodeHistoryRead: AbortController | undefined;
 let nodeEditorBase: WorkbenchCanvas | undefined;
@@ -951,7 +951,7 @@ function closeNodeEditor() {
   nodeHistoryError.value = "";
   nodeEditorId.value = "";
   nodeEditorBase = undefined;
-  nodeEditorShowsRunText.value = false;
+  nodeEditorVersionId.value = undefined;
   nodeEditorArtifact.value = undefined;
   nodeEditorError.value = "";
 }
@@ -987,11 +987,12 @@ async function loadNodeHistory(more = false) {
 }
 async function saveNodeEditor(restoredText?: string, restoredTarget = nodeEditorArtifact.value, versionId?: string) {
   const base = nodeEditorBase, id = nodeEditorId.value;
-  if (!base || !id || nodeEditorShowsRunText.value) return false;
+  if (!base || !id) return false;
   const text = restoredText ?? nodeEditorDraft.value;
   const artifact = restoredTarget;
   const changed = text !== nodeEditorSavedText.value || artifact?.id !== nodeEditorArtifact.value?.id;
   nodeEditorError.value = "";
+  if (!changed) return true;
   try {
     if (artifact) {
       const saved = await request<EditableArtifactText>(artifact.route, {
@@ -1004,9 +1005,16 @@ async function saveNodeEditor(restoredText?: string, restoredTarget = nodeEditor
       nodeEditorDraft.value = nodeEditorSavedText.value = saved.text;
     } else {
       const saved = await commitWorkflow(current => ({ ...current, graph: { ...current.graph, nodes: current.graph.nodes.map(node =>
-        node.id === id ? { ...node, config: { ...node.config, text } } : node) } }), base);
+        node.id === id ? {
+          ...node,
+          config: { ...node.config, text },
+          ...(node.kind === "agent" && node.config.textOutput === true && !node.requirements?.length &&
+            node.config.text === text && !node.textPreview?.manual
+            ? { textPreview: { attemptId: browserUuid(), text, manual: true } } : {}),
+        } : node) } }), base);
       if (disposed || nodeEditorBase !== base || nodeEditorId.value !== id) return false;
       nodeEditorBase = cloneJson(saved);
+      nodeEditorVersionId.value = saved.graph.nodes.find(node => node.id === id)?.textPreview?.attemptId;
       nodeEditorDraft.value = nodeEditorSavedText.value = text;
       nodeEditorArtifact.value = undefined;
     }
@@ -1019,12 +1027,10 @@ async function saveNodeEditor(restoredText?: string, restoredTarget = nodeEditor
     nodeEditorError.value = error instanceof Error ? error.message : "保存失败。";
     return false;
   }
-  if (changed) {
-    try { await updateVersionConsumers(id, artifact?.key); }
-    catch (error) {
-      const message = error instanceof Error ? error.message : "请在运行面板核对。";
-      nodeEditorError.value = `版本已保存。下游更新未确认 · ${message}`;
-    }
+  try { await updateVersionConsumers(id, artifact?.key); }
+  catch (error) {
+    const message = error instanceof Error ? error.message : "请在运行面板核对。";
+    nodeEditorError.value = `版本已保存。下游更新未确认 · ${message}`;
   }
   return true;
 }
@@ -1126,18 +1132,19 @@ const workspaceDefinition = ref<WorkbenchDefinition>();
 const canvasActivity = ref<WorkbenchRunActivity>();
 const canvasArtifacts = shallowRef<Record<string, PreviewArtifact[]>>({});
 type CliResultRef = { runId: string; attemptId: string };
+type TextResultRef = CliResultRef & { versionId?: string };
 type CliResult = {
   attemptId: string; state: string; exitCode?: number; output?: string; error?: string;
   fileAvailable?: boolean; logAvailable: boolean; lines: { stream: "stdout" | "stderr"; text: string }[]; truncated: boolean;
 };
 const canvasCliResultRefs = shallowRef<Record<string, CliResultRef>>({});
-const canvasTextResultRefs = shallowRef<Record<string, CliResultRef>>({});
+const canvasTextResultRefs = shallowRef<Record<string, TextResultRef>>({});
 const cliResultsByRun = shallowRef<Record<string, Record<string, CliResult> | null>>({});
 type CanvasActivityResponse = {
   activity: Pick<WorkbenchRunActivity, "runId" | "attemptStates" | "attemptTimes"> | null;
   artifacts: Record<string, ({ runId: string } & WorkbenchArtifactReference)[]>;
   cliResults?: Record<string, CliResultRef>;
-  textResults?: Record<string, CliResultRef>;
+  textResults?: Record<string, TextResultRef>;
 };
 let activityRead: AbortController | undefined;
 let activityQueued = false;
@@ -1488,7 +1495,15 @@ const contentRefs = computed(() => {
   return refs;
 });
 function linkedTextTiles(id: string): CanvasAttachment[] {
-  return (contentRefs.value.get(id) ?? []).map(source => ({ key: source.id, name: source.title, kind: "text", text: source.text }));
+  return (contentRefs.value.get(id) ?? []).map(source => {
+    const node = flowNodesById.value.get(source.id);
+    const archived = node?.config.textOutput === true && !node.config.manualContent && !node.textPreview?.manual
+      ? canvasTextResultRefs.value[source.id] : undefined;
+    return {
+      key: source.id, name: source.title, kind: "text", text: source.text,
+      textUrl: archived ? nodeResultFileHref(archived.runId, source.id) : undefined,
+    };
+  });
 }
 type SavedAttachment = { key:string; name:string; kind:AssetKind | "text"; assetId?:string; text?:string };
 async function attachFiles(files: File[]) {
@@ -1949,10 +1964,6 @@ async function downloadNodeContent(node: FlowNode) {
   }
   notice.value = "这个节点还没有可下载的内容。";
 }
-function archivedCliTextFor(nodeId: string, source: CliResultRef | undefined) {
-  const archived = canvasTextResultRefs.value[nodeId];
-  if (source && archived?.runId === source.runId && archived.attemptId === source.attemptId) return archived;
-}
 async function openNodeEditor(node: FlowNode) {
   const base = workspaceGraph.value, originProject = projectId.value;
   if (!base) return;
@@ -1962,9 +1973,9 @@ async function openNodeEditor(node: FlowNode) {
     notice.value = "产物尚未生成。";
     return;
   }
-  const cliSource = !node.textPreview?.manual && isCliNode(node) ? cliSourceFor(node.id) : undefined;
-  const runText = artifact ? undefined : archivedCliTextFor(node.id, cliSource);
-  if (!artifact && cliSource && !runText) {
+  const textNode = node.kind === "agent" && node.config.textOutput === true && !node.requirements?.length;
+  const runText = !artifact && textNode && !node.textPreview?.manual ? canvasTextResultRefs.value[node.id] : undefined;
+  if (!artifact && !textNode && isCliNode(node) && cliSourceFor(node.id)) {
     selectNodeForPanel(node.id);
     return;
   }
@@ -1977,23 +1988,19 @@ async function openNodeEditor(node: FlowNode) {
     draft = loaded.text;
     target = { id: artifact.id, name: artifact.name, key: artifact.key, route, revision: loaded.revision };
   } else if (runText) {
-    const response = await fetch(nodeResultFileHref(runText.runId, node.id), {
-      signal: AbortSignal.timeout(15000), cache: "no-store",
-    });
-    if (!response.ok) throw new Error("无法读取本次运行的文本产物。");
-    draft = await response.text();
+    draft = await readFullArtifactText(nodeResultFileHref(runText.runId, node.id), AbortSignal.timeout(15000));
   }
   if (disposed || originProject !== projectId.value || base.id !== workspaceGraph.value?.id) return;
   closeNodeEditor();
   nodeEditorBase = cloneJson(base);
-  nodeEditorShowsRunText.value = !!runText;
+  nodeEditorVersionId.value = runText?.versionId ?? (node.textPreview?.manual ? node.textPreview.attemptId : undefined);
   nodeEditorDraft.value = nodeEditorSavedText.value = draft;
   nodeEditorArtifact.value = target;
   nodeEditorError.value = "";
   selectedIds.value = [node.id];
   openPanelId.value = node.id;
   nodeEditorId.value = node.id;
-  if (!runText) void loadNodeHistory();
+  void loadNodeHistory();
   await nextTick();
   viewport.value?.querySelector<HTMLTextAreaElement>(".canvas-editor textarea")?.focus();
 }
@@ -2005,11 +2012,6 @@ const toolbarNode = computed(() => {
   const node = selectedWorkflowNode.value;
   if (!node) return;
   if (node.id === openPanelId.value || hasExplicitOutputSelection(node.id)) return node;
-});
-const toolbarContentLabel = computed(() => {
-  const node = toolbarNode.value;
-  return node && !node.textPreview?.manual && isCliNode(node) && !selectedOutputByNode.value.has(node.id) &&
-    archivedCliTextFor(node.id, cliSourceFor(node.id)) ? "查看正文" : "编辑";
 });
 const toolbarStyle = computed(() => {
   const node = toolbarNode.value, point = node ? canvas.positions.value[node.id] : undefined;
@@ -3702,7 +3704,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <button type="button" aria-label="缩小字号" title="缩小字号" @click="action(async () => stepTextSize(toolbarNode!, -1))">A-</button>
           <button type="button" aria-label="放大字号" title="放大字号" @click="action(async () => stepTextSize(toolbarNode!, 1))">A+</button>
         </template>
-        <button type="button" :title="toolbarContentLabel" @click="action(() => openNodeEditor(toolbarNode!))">{{ toolbarContentLabel }}</button>
+        <button type="button" aria-label="编辑内容" title="编辑内容" @click="action(() => openNodeEditor(toolbarNode!))">编辑</button>
         <button type="button" aria-label="下载内容" title="下载内容" @click="action(() => downloadNodeContent(toolbarNode!))">下载</button>
       </div>
       <div v-if="nodeTip" class="canvas-node-tip" role="tooltip" :style="{ left: `${nodeTip.x}px`, top: `${nodeTip.y}px` }">
@@ -3765,14 +3767,14 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             <button type="button" aria-label="缩小字号" @click="nodeEditorSize = Math.max(11, nodeEditorSize - 1)">A-</button>
             <button type="button" aria-label="放大字号" @click="nodeEditorSize = Math.min(34, nodeEditorSize + 1)">A+</button>
             <button v-if="nodeHistoryPreview" type="button" :disabled="busy" @click="nodeHistoryPreview=undefined">返回当前产物</button>
-            <button v-else-if="!nodeEditorShowsRunText" type="button" aria-label="保存内容" :disabled="busy" @click="action(saveNodeEditor)">{{ busy ? '保存中…' : '保存' }}</button>
+            <button v-else type="button" aria-label="保存内容" :disabled="busy" @click="action(() => saveNodeEditor())">{{ busy ? '保存中…' : '保存' }}</button>
             <button type="button" aria-label="关闭内容窗口" :disabled="busy" @click="closeNodeEditor">关闭</button>
           </header>
           <p v-if="nodeHistoryPreview" class="canvas-editor-history-note">这份历史产物可查看。当前节点已改用其他产物。</p>
-          <div class="canvas-editor-content" :class="{ 'canvas-editor-run-text': nodeEditorShowsRunText }">
+          <div class="canvas-editor-content">
             <textarea v-if="nodeHistoryPreview" :value="nodeHistoryPreview.text" readonly :style="{ fontSize: `${nodeEditorSize}px` }" :aria-label="`${nodeHistoryPreview.name}全文`" />
-            <textarea v-else v-model="nodeEditorDraft" :readonly="busy || nodeEditorShowsRunText" :style="{ fontSize: `${nodeEditorSize}px` }" :aria-label="`${nodeEditorNode.title || '节点'}全文`" />
-            <WorkbenchNodeHistory v-if="!nodeEditorShowsRunText" :versions="nodeHistoryRows" :selected-id="nodeHistoryPreview?.id ?? nodeHistoryCurrent" :current-id="nodeHistoryCurrent"
+            <textarea v-else v-model="nodeEditorDraft" :readonly="busy" :style="{ fontSize: `${nodeEditorSize}px` }" :aria-label="`${nodeEditorNode.title || '节点'}全文`" />
+            <WorkbenchNodeHistory :versions="nodeHistoryRows" :selected-id="nodeHistoryPreview?.id ?? nodeHistoryCurrent" :current-id="nodeHistoryCurrent"
               :pending-id="nodeHistoryPending" :loading="nodeHistoryLoading" :loading-more="nodeHistoryLoadingMore"
               :has-more="!!nodeHistoryCursor" :error="nodeHistoryError"
               @select="id => action(() => selectNodeTextVersion(id))" @load-more="loadNodeHistory(true)" @retry="loadNodeHistory()"/>
@@ -3916,7 +3918,6 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .canvas-editor > header button { padding:4px 9px; border-radius:8px; color:var(--rr-muted); font-size:12px; }
 .canvas-editor > header button:is(:hover,:focus-visible) { color:var(--rr-heading); background:var(--rr-subtle); }
 .canvas-editor-content { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) clamp(146px,24%,245px); }
-.canvas-editor-run-text { grid-template-columns:minmax(0,1fr); }
 .canvas-editor textarea { min-width:0; min-height:0; padding:16px 20px; border:0; outline:none; resize:none; background:transparent; color:var(--rr-text); font-family:inherit; line-height:1.7; }
 .canvas-editor-error { padding:8px 16px; color:var(--rr-error-text); }
 .canvas-editor-history-note { padding:8px 16px; color:var(--rr-muted); font-size:12px; }

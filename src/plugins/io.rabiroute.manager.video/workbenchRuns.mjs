@@ -499,7 +499,7 @@ export class WorkbenchRuns {
           missingStates.delete(nodeId);
         }
         if (textNodes.has(nodeId) && attempt.textResultFile && attempt.state === "succeeded") {
-          textResults[nodeId] = { runId: run.id, attemptId: attempt.id };
+          textResults[nodeId] = { runId: run.id, attemptId: attempt.id, versionId: generatedVersionId(run, attempt) };
           textNodes.delete(nodeId);
         }
         if (cliNodes.has(nodeId) && executedCliNodes?.has(nodeId) && hasCliResult(attempt)) {

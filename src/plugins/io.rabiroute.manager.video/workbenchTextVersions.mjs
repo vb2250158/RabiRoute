@@ -258,7 +258,10 @@ export async function prepareManualTextVersions(store, projectId, previous, canv
   const prepared = [];
   for (const node of canvas.graph.nodes) {
     const old = oldNodes.get(node.id);
-    if (!isPlainTextNode(node) || typeof node.config.text !== "string" || node.config.text === old?.config.text) continue;
+    if (!isPlainTextNode(node) || typeof node.config.text !== "string") continue;
+    const activatedStoredText = node.textPreview?.manual === true && node.textPreview.text === node.config.text &&
+      node.textPreview.attemptId !== old?.textPreview?.attemptId;
+    if (node.config.text === old?.config.text && !activatedStoredText) continue;
     const syncedGeneration = node.textPreview?.attemptId && !node.textPreview.manual &&
       node.textPreview.attemptId !== old?.textPreview?.attemptId && node.textPreview.text === node.config.text;
     if (syncedGeneration) continue;

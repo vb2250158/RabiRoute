@@ -1,18 +1,44 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, ref, shallowRef } from "vue";
+import { readFullArtifactText } from "./workbenchArtifactPreview";
 
 export type CanvasAttachment = {
   key: string; name: string; kind: "image" | "video" | "audio" | "text" | "file";
-  url?: string; text?: string; role?: string;
+  url?: string; text?: string; textUrl?: string; role?: string;
 };
 defineProps<{ items: CanvasAttachment[]; accept?: string; disabled?: boolean }>();
 const emit = defineEmits<{ remove: [key: string]; add: [files: File[]] }>();
 const preview = ref<CanvasAttachment>();
+const previewText = ref("");
+const previewError = ref("");
+const previewRead = shallowRef<AbortController>();
 const picker = ref<HTMLInputElement>();
 const dialog = ref<HTMLDialogElement>();
-function open(item: CanvasAttachment) {
+function resetPreview() {
+  previewRead.value?.abort();
+  previewRead.value = undefined;
+  preview.value = undefined;
+  previewText.value = "";
+  previewError.value = "";
+}
+onBeforeUnmount(resetPreview);
+async function open(item: CanvasAttachment) {
+  resetPreview();
   preview.value = item;
+  previewText.value = item.text ?? "";
   dialog.value?.showModal();
+  if (!item.textUrl) return;
+  const controller = new AbortController();
+  previewRead.value = controller;
+  try {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
+    const text = await readFullArtifactText(item.textUrl, signal);
+    if (previewRead.value === controller) previewText.value = text;
+  } catch {
+    if (previewRead.value === controller) previewError.value = "无法读取附件正文，可关闭后重新打开。";
+  } finally {
+    if (previewRead.value === controller) previewRead.value = undefined;
+  }
 }
 function picked(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -35,12 +61,15 @@ function picked(event: Event) {
     <button v-if="accept" type="button" class="attachment-add" aria-label="添加附件" :disabled="disabled" @click="picker?.click()">＋</button>
     <input ref="picker" type="file" hidden multiple :accept="accept" @change="picked">
   </div>
-  <dialog ref="dialog" class="attachment-preview" @pointerdown.stop @click.stop @keydown.stop @close="preview=undefined">
+  <dialog ref="dialog" class="attachment-preview" :aria-label="preview?.name" @pointerdown.stop @click.stop @keydown.stop @close="resetPreview">
     <template v-if="preview"><header><strong>{{preview.name}}</strong><button type="button" aria-label="关闭预览" @click="dialog?.close()">×</button></header>
       <img v-if="preview.kind==='image' && preview.url" :src="preview.url" :alt="preview.name">
       <video v-else-if="preview.kind==='video' && preview.url" :src="preview.url" controls playsinline/>
       <audio v-else-if="preview.kind==='audio' && preview.url" :src="preview.url" controls/>
-      <pre v-else-if="preview.text!==undefined">{{preview.text}}</pre><p v-else>尚无可预览的内容。</p>
+      <p v-else-if="previewRead" role="status">正在读取附件正文…</p>
+      <p v-else-if="previewError" role="alert">{{ previewError }}</p>
+      <pre v-else-if="previewText.trim()">{{ previewText }}</pre>
+      <p v-else>尚无可预览的内容。</p>
     </template>
   </dialog>
 </template>
