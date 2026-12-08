@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager (io.rabiroute.manager.core) 0.1.108 batches mouse-down with the first drag movement and the queued final position with mouse-up. If the final batch fails, the client still attempts mouse-up separately.
+
 - Core Manager (io.rabiroute.manager.core) 0.1.107 reduces remote desktop playback buffering, sends the first pointer movement immediately, coalesces pending pointer positions, and shortens the wait before sending a mouse press.
 
 - Logs & diagnostics plugin `io.rabiroute.manager.diagnostics` 0.1.21 adds searchable multi-select plugin filters that work alongside the module filter.

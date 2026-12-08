@@ -164,7 +164,7 @@ let lastMoveAt = -Infinity;
 let failedFrames = 0;
 let outageStartedAt: number | undefined;
 let sending = false;
-const inputs: { source?: Source; actions: Command[]; move?: boolean; cleanup?: boolean }[] = [];
+const inputs: { source?: Source; actions: Command[]; move?: boolean; cleanup?: boolean; releaseAfterMove?: Command }[] = [];
 let gesture: { pointer: number; button: string; frame: Frame; start: Point; clientX: number; clientY: number; press?: Command; lastPoint: Point } | undefined;
 let holdTimer: ReturnType<typeof setTimeout> | undefined;
 let pressTimer: ReturnType<typeof setTimeout> | undefined;
@@ -477,7 +477,8 @@ function discardInput() {
   gesture = undefined;
   clearTimeout(holdTimer);
   holdTimer = undefined;
-  const cleanup = inputs.filter(item => item.cleanup);
+  const cleanup = inputs.flatMap(item => item.cleanup ? [item] : item.releaseAfterMove
+    ? [{ actions: [item.releaseAfterMove], cleanup: true }] : []);
   const keys = Array.from(heldKeys.values()).reverse();
   heldKeys.clear();
   inputs.length = 0;
@@ -579,17 +580,23 @@ function flushPress() {
   if (gesture?.press) queue([gesture.press], gesture.frame);
 }
 
+function liveBatchLimit() {
+  const settings = props.target.computerSettings?.input as { maxActions?: number } | undefined;
+  return Math.min(12, settings?.maxActions ?? 1);
+}
+
 async function send() {
   if (sending) return;
   sending = true;
+  let releaseOnFailure: Command | undefined;
   try {
     while (!stop.signal.aborted && inputs.length && (interactive.value || inputs[0]?.cleanup)) {
-      const { source, actions } = inputs.shift()!;
+      const { source, actions, releaseAfterMove } = inputs.shift()!;
+      releaseOnFailure = releaseAfterMove;
       // Consecutive clicks on the same captured frame can share one native batch.
       // Never cross a key, drag, cleanup, or a change of coordinate source.
-      const inputSettings = props.target.computerSettings?.input as { maxActions?: number } | undefined;
-      const limit = Math.min(12, inputSettings?.maxActions ?? 1);
       if (liveInput.value && actions.length === 1 && actions[0]?.type === "click") {
+        const limit = liveBatchLimit();
         while (actions.length + 2 <= limit && inputs[0]?.source === source && inputs[0]?.actions[0]?.type === "click") {
           // Let Windows deliver the previous button-up before starting another click.
           actions.push({ type: "wait", durationMs: 16 }, ...inputs.shift()!.actions);
@@ -602,9 +609,11 @@ async function send() {
       const result = await call({ ...command, requestId, source, actions, inputMode: "shared" },
         AbortSignal.any([stop.signal, AbortSignal.timeout(8500)]));
       if (result.state !== "injected" && result.state !== "completed") throw new Error(String(result.reason || result.state));
+      releaseOnFailure = undefined;
       inputIssue.value = "";
     }
   } catch (error) {
+    if (releaseOnFailure) inputs.unshift({ actions: [releaseOnFailure], cleanup: true });
     discardInput();
     if (!stop.signal.aborted) inputIssue.value = errorCode(error) === "COMPUTER_CONTROL_BUSY" ? t("设备正处理另一条键鼠操作，请稍后再试")
       : connectionInterrupted(error) ? t("本次键鼠操作未确认") : error instanceof Error ? error.message : String(error);
@@ -665,8 +674,15 @@ function movePointer(clientX: number, clientY: number, force = false) {
   const end = point({ clientX, clientY }, current);
   if (end.x === gesture.lastPoint.x && end.y === gesture.lastPoint.y) return;
   if (force || cursorUpdateDue()) {
-    queue([{ type: "move", ...end }], current, true);
     gesture.lastPoint = end;
+    const move = { type: "move", ...end };
+    if (pressTimer !== undefined && gesture.press && gesture.frame.source === current.source && liveBatchLimit() >= 2) {
+      clearTimeout(pressTimer);
+      pressTimer = undefined;
+      queue([gesture.press, move], current);
+    } else {
+      queue([move], current, true);
+    }
   }
 }
 
@@ -710,10 +726,14 @@ function pointerUp(event: PointerEvent) {
       updateHoldTimer();
       const tail = inputs.at(-1);
       if (previous.press && tail?.actions[0] === previous.press) {
-        // Both edges are still local. The native click applies them in order in one request.
-        tail.actions = [{ ...previous.press, type: "click" }];
+        if (tail.actions.length === 1) {
+          // Both edges are still local. The native click applies them in order.
+          tail.actions = [{ ...previous.press, type: "click" }];
+        } else {
+          queueRelease(previous.button, tail);
+        }
       } else {
-        inputs.push({ actions: [{ type: "release", button: previous.button }], cleanup: true });
+        queueRelease(previous.button, tail);
       }
       void send();
     }
@@ -727,6 +747,18 @@ function pointerUp(event: PointerEvent) {
   queue([Math.hypot(event.clientX - clientX, event.clientY - clientY) > 5
     ? { type: "drag", ...start, toX: end.x, toY: end.y, button, durationMs: 140 }
     : { type: "click", ...end, button }], current);
+}
+
+function queueRelease(button: string, tail: (typeof inputs)[number] | undefined) {
+  const release = { type: "release", button };
+  if (tail?.actions.at(-1)?.type === "move" && tail.actions.length < liveBatchLimit()) {
+    // Keep the final position and button-up in native order, sharing one acknowledgement.
+    tail.actions.push(release);
+    tail.move = false;
+    tail.releaseAfterMove = release;
+  } else {
+    inputs.push({ actions: [release], cleanup: true });
+  }
 }
 
 function scroll(event: WheelEvent) {

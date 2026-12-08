@@ -373,11 +373,13 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  await new Promise(resolve => setImmediate(resolve));
  assert.deepEqual(delivered.flat().filter(a => a.type !== "wait").map(a => [a.type,a.x]), Array.from({length:42}, (_,x) => ["click",x]));
  assert.ok(delivered.every(batch => batch.length <= 4));
+ const batchTypesSince = (start: number) => delivered.slice(start).map(batch => Array.from(batch, action => action.type));
+ const beforeDrag = delivered.length;
  pointer.pointerDown(event(12));
  pointer.pointerMove(event(20));
  pointer.pointerUp(event(20));
  await new Promise(resolve => setImmediate(resolve));
- assert.deepEqual(delivered.flat().slice(-3).map(a => a.type), ["press","move","release"]);
+ assert.deepEqual(batchTypesSince(beforeDrag), [["press","move"],["release"]]);
  pointer.pointerDown(event(5));
  pointer.discardInput();
  pointer.pointerUp(event(5));
@@ -397,6 +399,7 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  pointer.flushPress();
  await new Promise(resolve => setImmediate(resolve));
  const heartbeat = holdCallbacks.at(-1)!;
+ const beforeDragEnd = delivered.length;
  clock += 20;
  pointer.pointerMove(event(6));
  clock += 20;
@@ -406,6 +409,32 @@ test("remote desktop uses saved quality and closes immediately while confirming 
  resumeMove();
  await new Promise(resolve => setImmediate(resolve));
  assert.deepEqual(delivered.flat().slice(-3).map(a => [a.type,a.x]), [["move",6],["move",9],["release",undefined]]);
+ assert.deepEqual(batchTypesSince(beforeDragEnd), [["move"],["move","release"]]);
+
+ let finishFirstMove!: () => void;
+ pointerClient.remoteDesktop = async (...args) => {
+   const actions = args[2].actions;
+   if (actions[0].type === "move") {
+     if (actions.length === 1) await new Promise<void>(resolve => { finishFirstMove = resolve; });
+     else {
+       delivered.push(actions);
+       return {state: "failed"};
+     }
+   }
+   return originalRemote(...args);
+ };
+ pointer.pointerDown(event(3));
+ pointer.flushPress();
+ await new Promise(resolve => setImmediate(resolve));
+ const beforeFailedMove = delivered.length;
+ clock += 20;
+ pointer.pointerMove(event(6));
+ clock += 20;
+ pointer.pointerUp(event(9));
+ finishFirstMove();
+ await new Promise(resolve => setImmediate(resolve));
+ assert.deepEqual(batchTypesSince(beforeFailedMove), [["move"],["move","release"],["release"]]);
+ pointerClient.remoteDesktop = originalRemote;
 
  pointer.focused.value = true;
  clock += 20;
