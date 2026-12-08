@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench 0.2.155 lets a generation node generate images from a list, track results, retry individual items, and release downstream nodes after a specified prefix succeeds. A validator can send its actual error back to the draft node for a bounded number of repair rounds.
+
 - Core Manager `io.rabiroute.manager.core` 0.1.118 shows remaining usage and reset times for each Codex API subscription account and links to WorkBuddy API and Grok API usage. It drops the Runtime and Official source columns. OpenCode API models are grouped by connection.
 
 - Workbench 0.2.152 makes the canvas node definition discoverable in Rabi search and explains when to use Agent sessions, Agent CLI, direct API models and command nodes. The definition includes Agent configuration examples.

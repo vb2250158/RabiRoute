@@ -20,10 +20,10 @@ const output = { ...object({ key: string, label: string, nodeId: string, artifac
 const canvas = object({ version: { const: 2 }, id: string, name: string, revision: integer, updatedAt: string, workspaceBindingKey: string, variables: array(object({ name: string, type: { enum: definition.variableTypes }, value: opaque })), graph, outputs: array(output), externalDependencies: array(opaque), mediaEditor: object({ path: string, version: integer }), importReport: object({ gaps: array(opaque) }) });
 const summary = object({ id: string, name: string, revision: integer, updatedAt: string, nodeCount: integer,
   editorPath: { type: "string", description: "Direct canvas editor path. Resolve against the same Manager origin used for this request." } });
-const attempt = object({ id: string, nodeId: string, title: string, state: { enum: Object.keys(definition.nodeStates) },
+const attempt = object({ id: string, nodeId: string, instanceKey: string, index: integer, title: string, state: { enum: Object.keys(definition.nodeStates) },
   startedAt: string, finishedAt: string, artifacts: array(opaque), receipt: opaque, error: string, approval: opaque, confirmation: opaque,
   textResultFile: object({sha256: string, bytes: integer}) });
-const run = object({ id: string, projectId: string, canvasId: string, projectRevision: integer, canvasRevision: integer, machineId: string, generation: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string, snapshot: canvas, attempts: { type: "object", additionalProperties: attempt }, sequence: integer, concurrency: integer, resumedFromRunId: string });
+const run = object({ id: string, projectId: string, canvasId: string, projectRevision: integer, canvasRevision: integer, machineId: string, generation: string, state: { enum: Object.keys(definition.runStates) }, createdAt: string, updatedAt: string, snapshot: canvas, attempts: { type: "object", additionalProperties: attempt }, instances: array(attempt), sequence: integer, concurrency: integer, resumedFromRunId: string });
 const issues = array(object({ id: string, scope: string, code: string }));
 const revision = object({ revision: integer });
 const artifactText = object({ text: string, revision: { type: "string", pattern: "^[a-f0-9]{64}$" } });
@@ -74,6 +74,7 @@ export const workbenchResponses = Object.freeze({
   "workbench.run-progress": object({
     runId: string, projectId: string, canvasId: string, canvasRevision: integer, state: { enum: Object.keys(definition.runStates) },
     terminal: { type: "boolean" }, updatedAt: string, totalNodes: integer, finishedNodes: integer, remainingNodes: integer,
+    totalInstances: integer, finishedInstances: integer, remainingInstances: integer, instances: array(attempt),
     nodeStateCounts: { type: "object", additionalProperties: integer },
     runningNodes: array(object({ nodeId: string, title: string, startedAt: string })),
     runningGroups: array(object({ groupId: string, name: string, runningNodeIds: array(string) })),

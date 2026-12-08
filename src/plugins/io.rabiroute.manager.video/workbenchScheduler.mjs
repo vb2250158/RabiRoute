@@ -1,7 +1,7 @@
 import { VideoError } from "./service.mjs";
 
 /** Dependencies within this execution. Canvas media cards use display IDs at their ports. */
-export function scopedDependencies(snapshot, selectedIds, incoming, links = snapshot.mediaLinks ?? []) {
+export function scopedDependencies(snapshot, selectedIds, incoming, links = snapshot.mediaLinks ?? [], addDependencies) {
   const parents = new Map([...selectedIds].map(id => [id, new Set()]));
   const byCard = new Map();
   for (const node of snapshot.graph.nodes) {
@@ -10,11 +10,14 @@ export function scopedDependencies(snapshot, selectedIds, incoming, links = snap
     if (!deps) continue;
     for (const edge of incoming.get(node.id)) if (parents.has(edge.from)) deps.add(edge.from);
     for (const input of node.inputs ?? []) if (parents.has(input.producerNodeId)) deps.add(input.producerNodeId);
+    const listSource = node.config.itemList?.source.producerNodeId;
+    if (parents.has(listSource)) deps.add(listSource);
   }
   for (const link of links ?? []) {
     const from = byCard.get(link.from), to = byCard.get(link.to);
     if (parents.has(from) && parents.has(to)) parents.get(to).add(from);
   }
+  addDependencies?.(parents);
   const children = new Map([...parents.keys()].map(id => [id, []]));
   const counts = new Map();
   const ready = [];
@@ -33,7 +36,7 @@ export function scopedDependencies(snapshot, selectedIds, incoming, links = snap
 }
 
 /** A parked human/agent is revisited on an external event. A slow sibling never holds a wave open. */
-export async function advanceReadyNodes({ parents, nodes, attempts, isTerminal, stopping, execute, subscribe }) {
+export async function advanceReadyNodes({ parents, nodes, attempts, isTerminal, earlyReady, stopping, execute, subscribe }) {
   const active = new Set();
   const visited = new Map();
   let epoch = 0, failure, signal = Promise.withResolvers();
@@ -50,7 +53,7 @@ export async function advanceReadyNodes({ parents, nodes, attempts, isTerminal, 
       for (const [id, deps] of parents) {
         if (failure || stopping()) break;
         if (active.has(id) || isTerminal(attempts[id]) || visited.get(id) === epoch) continue;
-        if ([...deps].some(parent => active.has(parent) || !isTerminal(attempts[parent]))) continue;
+        if ([...deps].some(parent => !earlyReady?.(id, parent) && (active.has(parent) || !isTerminal(attempts[parent])))) continue;
         const key = nodes.get(id).resourceKey;
         if (key && resources.has(key) && resources.get(key) !== id) continue;
         if (key) resources.set(key, id);

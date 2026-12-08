@@ -2,13 +2,14 @@
 import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from "vue";
 import {browserUuid} from "../../../../../ribiwebgui/src/browserUuid";
 import {managerEventSource,managerResourceUrl} from "../../../../../ribiwebgui/src/managerApi";
-import {mergePage, type TextPreview, type WorkbenchRunActivity} from "./workbenchEditor";
+import {mergePage, type TextPreview, type WorkbenchInstance, type WorkbenchRunActivity} from "./workbenchEditor";
 import {graphDiff, runThreadBindings, verifyArtifactHashes} from "./workbenchRunRecord";
+import WorkbenchInstanceRows from "./WorkbenchInstanceRows.vue";
 import WorkbenchRunOutputs from "./WorkbenchRunOutputs.vue";
-const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;initialNodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"rerun";runLabel?:string;canRun?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview)=>Promise<void>;states?:Record<string,{label:string}>;runStates?:Record<string,{label:string}>}>();
+const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;initialNodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"rerun";runLabel?:string;canRun?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview)=>Promise<void>;states?:Record<string,{label:string;terminal?:boolean}>;runStates?:Record<string,{label:string}>}>();
 const emit=defineEmits<{edition:[canvasId:string,runId:string];runSelected:[runId:string];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string]}>();
 type Attempt={id:string;nodeId:string;title?:string;state:string;startedAt?:string;finishedAt?:string;reason?:string;outputText?:string;reusedFromAttemptId?:string;approval?:{required:boolean;requestedAt?:string};confirmation?:{mode?:string;identity:string;confirmedAt:string;basis?:unknown[]};artifacts?:{artifactId:string;key:string;bytes:number}[]};
-type Run={id:string;projectId:string;canvasId:string;state:string;scoped?:boolean;selected?:string[];reason?:string;attempts:Record<string,Attempt>;snapshot?:{outputs?:unknown[];graph:{nodes:{id:string;title?:string;config:{instructions?:string;target?:{agentAdapter?:string;threadId?:string;instanceBinding?:unknown}};enabled?:boolean;inputs?:unknown[];requirements?:unknown[];layout?:unknown;kind?:string;approval?:boolean}[];edges?:unknown[];groups?:unknown[]}};resumedFromRunId?:string};
+type Run={id:string;canvasRevision?:number;instances?:WorkbenchInstance[];projectId:string;canvasId:string;state:string;scoped?:boolean;selected?:string[];reason?:string;attempts:Record<string,Attempt>;snapshot?:{outputs?:unknown[];graph:{nodes:{id:string;title?:string;config:{instructions?:string;target?:{agentAdapter?:string;threadId?:string;instanceBinding?:unknown}};enabled?:boolean;inputs?:unknown[];requirements?:unknown[];layout?:unknown;kind?:string;approval?:boolean}[];edges?:unknown[];groups?:unknown[]}};resumedFromRunId?:string};
 type Request={id:string;revision:number;concurrency?:number;resumeRunId?:string;nodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"rerun"};
 type EditionRequest={id:string;date:string;label?:string;concurrency?:number};
 type EditionResult={trigger:{id:string;projectId:string;templateId:string;canvasId:string;date:string;runId:string;phase:string};run:Run};
@@ -23,7 +24,16 @@ watch(run, result => {
   const attemptStates = Object.fromEntries(attempts.map(([id, attempt]) => [id, attempt.state]));
   const attemptTimes = Object.fromEntries(attempts.flatMap(([id, attempt]) => typeof attempt.startedAt === "string"
     ? [[id, { startedAt: attempt.startedAt, finishedAt: attempt.finishedAt }] as const] : []));
-  emit("runActivity", { runId:result.id, projectId:result.projectId, canvasId:result.canvasId, attemptStates, attemptTimes });
+  emit("runActivity", { runId:result.id, projectId:result.projectId, canvasId:result.canvasId, attemptStates, attemptTimes, ...(result.instances ? { instances: result.instances.filter(row => row.instanceKey !== undefined), canvasRevision: result.canvasRevision, state: result.state } : {}) });
+});
+const instanceGroups = computed(() => {
+  const groups = new Map<string, WorkbenchInstance[]>();
+  for (const row of run.value?.instances ?? []) {
+    if (row.instanceKey === undefined) continue;
+    if (!groups.has(row.nodeId)) groups.set(row.nodeId, []);
+    groups.get(row.nodeId)!.push(row);
+  }
+  return [...groups];
 });
 const entries=ref<{sequence:number;stream:string;text:string;nodeId?:string;kind?:string}[]>([]);
 /** §7.2: filter by status, jump to the node a line belongs to, and land on the first error. */
@@ -322,6 +332,10 @@ onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controll
     <v-alert v-if="error" type="error" variant="tonal">{{error}}</v-alert><p v-if="request && !submissionLabel && !error" class="pending-request">提交结果待确认。</p><p v-if="run?.reason" class="run-reason">{{run.reason}}</p>
     <WorkbenchRunOutputs v-if="run?.snapshot?.outputs?.length" :key="run.id" :run-id="run.id" />
     <div v-if="run" class="run-results"><article v-for="attempt in run.attempts" :key="attempt.id"><div class="attempt-main"><i class="status-dot" :class="attempt.state"/><span>{{attempt.title||attempt.nodeId}}</span><strong :class="attempt.state">{{attemptLabel(attempt)}}</strong><small v-if="attempt.reusedFromAttemptId">复用已核验产物</small><small v-if="confirmationNote(attempt)" class="attempt-confirmation">{{confirmationNote(attempt)}}</small><a v-for="artifact in attempt.artifacts" :key="artifact.artifactId" :href="managerResourceUrl('/api/video/v2/runs/'+encodeURIComponent(run.id)+'/artifacts?artifact='+encodeURIComponent(artifact.artifactId))" target="_blank" rel="noopener">{{artifact.key}} · {{artifact.bytes}} B ↗</a><v-btn v-if="waitingApproval(attempt)" :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">确认并继续</v-btn><template v-else-if="waitingHuman(attempt)"><v-btn :disabled="!identity.trim()||busy" size="small" color="primary" @click="action(()=>complete(attempt))">标记完成并继续</v-btn><v-btn :disabled="!identity.trim()||!evidenceReady||busy" size="small" variant="tonal" @click="action(()=>complete(attempt,true))">提交检查</v-btn></template></div><details v-if="attempt.outputText"><summary>查看输出文本</summary><p class="run-reason">{{attempt.outputText}}</p></details><p v-if="instructions(attempt.nodeId)" class="run-reason">{{instructions(attempt.nodeId)}}</p><small v-if="attempt.reason" class="attempt-reason">{{attempt.approval?.required&&waitingStates.has(attempt.state)?'此节点需人工确认后才继续':attempt.reason}}</small></article></div>
+    <div v-for="[nodeId, rows] in instanceGroups" :key="nodeId" class="record-block">
+      <strong>{{ run?.attempts[nodeId]?.title || nodeId }}</strong>
+      <WorkbenchInstanceRows :run-id="run!.id" :rows="rows" :list="run?.snapshot?.graph.nodes.find(node => node.id === nodeId)?.kind === 'generate'" :labels="states"/>
+    </div>
     <div v-if="run&&pendingHumans.length" class="human-evidence"><v-text-field v-model="identity" label="确认人" hide-details/><v-textarea v-if="pendingHumans.some(attempt=>attempt.approval?.required!==true)" v-model="evidence" label="检查证据（JSON，选填）" rows="3" hide-details/></div>
     <div v-if="entries.length" class="log-filters" role="group" aria-label="日志筛选">
       <button v-for="option in [{id:'all',label:'全部'},{id:'failed',label:'失败'},{id:'warn',label:'警告'}]" :key="option.id"

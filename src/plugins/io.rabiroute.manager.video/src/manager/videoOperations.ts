@@ -348,6 +348,9 @@ export function createVideoOperations(context: VideoOperationsContext) {
       revision: { description: "Required integer revision of the saved canvas." },
       nodeIds: { description: "Optional nonempty array of node IDs to run. Omit all scope fields to run the full canvas." },
       nodeId: { description: "Optional single target node ID. Use instead of nodeIds." },
+      resumeRunId: { description: "Existing run to resume. With instanceKey, retry in this parent run and use id as the retry request UUID." },
+      instanceKey: { description: "Retry this failed list item in resumeRunId. Requires nodeId and the current attemptId. Reuse the same request ID on transport retries." },
+      attemptId: { description: "Current failed or stopped item attempt UUID. Detects a stale retry request." },
       upstreamMode: { description: "Optional for a single target. Use reuse for existing upstream results or rerun to rerun prerequisites." },
     } }),
   });

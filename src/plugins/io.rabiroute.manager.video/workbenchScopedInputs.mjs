@@ -58,11 +58,15 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
       sources.push(source);
     }
     for (const cardId of links.get(id) ?? []) visit(cardId);
+    const listSource = target.config.itemList?.source;
+    const externalList = listSource?.producerNodeId && !selected.has(listSource.producerNodeId) ? listSource : undefined;
     const externalArtifacts = (target.inputs || []).filter(input => input.producerNodeId && !selected.has(input.producerNodeId));
+    if (externalList?.artifactKey) externalArtifacts.push(externalList);
+    if (externalList) externalIds.add(externalList.producerNodeId);
     for (const input of externalArtifacts) externalIds.add(input.producerNodeId);
-    if (!sources.length && !externalArtifacts.length) continue;
-    scoped[target.id] = { sources, externalArtifacts };
-    if (target.kind === 'generate' && typeof target.config.command?.prompt === 'string') {
+    if (!sources.length && !externalArtifacts.length && !externalList) continue;
+    scoped[target.id] = { sources, externalArtifacts, ...(externalList ? { externalList } : {}) };
+    if (target.kind === 'generate' && !target.config.itemList && typeof target.config.command?.prompt === 'string') {
       scoped[target.id].prompt = drafts.get(id)?.prompt ?? cards.get(id)?.text ?? target.config.command.prompt;
     }
   }
@@ -123,6 +127,14 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
         const validation = old?.attempt.validation;
         return [producerId, { state:'succeeded', artifacts: resolved, ...(validation?.length && { validation }) }];
       })));
+      if (entry.externalList) {
+        const { producerNodeId, artifactKey } = entry.externalList;
+        const old = latest.get(producerNodeId);
+        if (old) entry.listSource = artifactKey ? entry.artifacts[producerNodeId] : {
+          state: old.attempt.state, outputText: old.attempt.outputText,
+        };
+        delete entry.externalList;
+      }
       delete entry.externalArtifacts;
     }
   }

@@ -58,6 +58,19 @@ export function validateGraph(graph, definition) {
   for (const node of graph.nodes) {
     if (!definition.capabilities[node.kind]) fail(`不支持的节点能力：${node.kind}`);
     if (!object(node.config)) fail(`节点 ${node.id} 缺少配置。`);
+    const list = node.config.itemList;
+    if (list !== undefined) {
+      const source = list?.source;
+      if (node.kind !== "generate" || !node.config.command || node.config.jobId || !object(source) ||
+          (source.ref ? source.producerNodeId !== undefined || source.artifactKey !== undefined || typeof source.ref.root !== "string"
+            : !ids.has(source.producerNodeId) || source.producerNodeId === node.id ||
+              source.artifactKey !== undefined && (typeof source.artifactKey !== "string" || !source.artifactKey)) ||
+          typeof list.keyField !== "string" || !list.keyField.trim() ||
+          list.valueField !== undefined && (typeof list.valueField !== "string" || !list.valueField.trim()) ||
+          list.concurrency !== undefined && !positiveInteger(list.concurrency) ||
+          list.onFailure !== undefined && !["continue", "stop"].includes(list.onFailure)) fail("按清单执行需要生成参数、数组来源、稳定键字段及有效的并发和失败策略。");
+      if (source.ref) relativeMaterialPath(source.ref.path);
+    }
     if (node.config.attachments !== undefined) {
       const files = node.config.attachments;
       if (!Array.isArray(files) || files.length > 24) fail("每个节点最多添加 24 个附件。");
@@ -121,25 +134,56 @@ export function validateGraph(graph, definition) {
       } else if (!input.ref) fail("数据输入缺少来源。");
     }
   }
+  const feedback = [];
   for (const edge of graph.edges) {
     const from = nodes.get(edge.from), to = nodes.get(edge.to);
     if (!from || !to || from === to) fail("边引用了缺失节点或自身。");
     if (!definition.edgeConditions.includes(edge.condition)) fail("不支持的边条件。");
     if (!definition.capabilities[from.kind].ports.out.includes(edge.fromPort) || !definition.capabilities[to.kind].ports.in.includes(edge.toPort)) fail("不支持的节点端口。");
     if (edge.allowSkip && (edge.condition !== "completed" || !from.optional)) fail("跳过只可传递到显式允许的可选顺序边。");
+    if (edge.waitForItems !== undefined && (edge.condition !== "success" || !from.config.itemList || !positiveInteger(edge.waitForItems))) fail("等待前 N 项需要来自清单节点的成功连线。");
+    if (edge.condition === "failure") {
+      if (from.kind !== "command" || !positiveInteger(edge.maxRounds) || from.enabled === false || to.enabled === false) fail("返修需要已启用的校验命令、返修目标和大于零的最大轮数。");
+      feedback.push(edge);
+      continue;
+    }
     incoming.get(edge.to).push(edge); outgoing.get(edge.from).push(edge);
   }
   for (const group of graph.groups) if (!Array.isArray(group.nodeIds) || group.nodeIds.some(id => !ids.has(id))) fail("分组引用无效。");
   // Data dependencies also participate in cycle detection, even without a control edge.
   const dependencies = new Map(graph.nodes.map(node => [node.id, new Set(incoming.get(node.id).map(edge => edge.from))]));
-  for (const node of graph.nodes) for (const input of node.inputs || []) if (input.producerNodeId) dependencies.get(node.id).add(input.producerNodeId);
+  for (const node of graph.nodes) {
+    for (const input of node.inputs || []) if (input.producerNodeId) dependencies.get(node.id).add(input.producerNodeId);
+    const listSource = node.config.itemList?.source.producerNodeId;
+    if (listSource) dependencies.get(node.id).add(listSource);
+  }
   const order = [], remaining = new Set(ids);
   while (remaining.size) {
     const next = [...remaining].find(id => [...dependencies.get(id)].every(parent => !remaining.has(parent)));
     if (!next) fail("画布存在循环依赖。");
     order.push(next); remaining.delete(next);
   }
-  return { order, nodes, incoming, outgoing, edgeIds };
+  const children = new Map(order.map(id => [id, new Set()]));
+  for (const [child, parents] of dependencies) for (const parent of parents) children.get(parent).add(child);
+  const repairs = new Map(), members = new Set();
+  for (const edge of feedback) {
+    const downstream = reachable(children, edge.to), upstream = reachable(dependencies, edge.from);
+    if (!downstream.has(edge.from)) fail("未通过连线须返回校验命令的上游节点。");
+    const region = order.filter(id => downstream.has(id) && upstream.has(id));
+    if (region.some(id => members.has(id) || nodes.get(id).config.itemList || nodes.get(id).kind === "generate")) fail("返修段须独立，出图节点请放在校验通过之后。");
+    for (const id of region) members.add(id);
+    repairs.set(edge.from, { edge, region });
+  }
+  return { order, nodes, incoming, outgoing, edgeIds, repairs };
+}
+const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
+function reachable(index, start) {
+  const found = new Set([start]), queue = [start];
+  for (const id of queue) for (const next of index.get(id)) if (!found.has(next)) {
+    found.add(next);
+    queue.push(next);
+  }
+  return found;
 }
 export function resolveLinkedText(cards, links, target) {
   const byId = new Map(cards.map(card => [card.id, card]));
@@ -227,9 +271,10 @@ export function validateCanvas(value, definition) {
   validateMediaLinks(value);
   return validated;
 }
-export function expandVariables(value, variables) {
+export function expandVariables(value, variables, preserve) {
   const values = Object.fromEntries(variables.map(row => [row.name, row.value]));
   const expand = item => typeof item === "string" ? item.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_, name) => {
+    if (preserve?.(name)) return _;
     if (!Object.hasOwn(values, name)) fail(`未知变量：${name}`); return String(values[name]);
   }) : Array.isArray(item) ? item.map(expand) : object(item) ? Object.fromEntries(Object.entries(item).map(([key, child]) => [key, expand(child)])) : item;
   return expand(value);
@@ -251,6 +296,8 @@ export function cloneGraph(graph, allocate) {
   for (const edge of copy.edges) { edge.from = ids.get(edge.from); edge.to = ids.get(edge.to); }
   for (const group of copy.groups) group.nodeIds = group.nodeIds.map(id => ids.get(id));
   for (const node of copy.nodes) {
+    const source = node.config.itemList?.source;
+    if (source?.producerNodeId) source.producerNodeId = ids.get(source.producerNodeId);
     for (const input of node.inputs || []) if (input.producerNodeId) input.producerNodeId = ids.get(input.producerNodeId);
     if(node.config.independentFromNodeId)node.config.independentFromNodeId=ids.get(node.config.independentFromNodeId);
     if (Array.isArray(node.config.independentFromNodeIds)) {
@@ -273,7 +320,7 @@ export function externalDependencies(canvas) {
     if(node.config.assetId)add({type:"media-asset",id:node.config.assetId});
     if(node.config.toolKey)add({type:"tool",key:node.config.toolKey,workspaceBindingKey:canvas.workspaceBindingKey});
     if(node.config.target?.threadId)add({type:"agent-task",provider:node.config.target.agentAdapter,threadId:node.config.target.threadId});
-    for(const ref of [...(node.inputs||[]).map(input=>input.ref),node.config.ref,node.config.briefRef].filter(Boolean))if(ref.root!=="canvas")add({type:"file-binding",root:ref.root,path:ref.path});
+    for(const ref of [...(node.inputs||[]).map(input=>input.ref),node.config.ref,node.config.briefRef,node.config.itemList?.source.ref].filter(Boolean))if(ref.root!=="canvas")add({type:"file-binding",root:ref.root,path:ref.path});
   }
   return [...found.values()];
 }

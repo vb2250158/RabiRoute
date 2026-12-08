@@ -18,6 +18,7 @@ import { readDraft, restoreMediaComputeSelection, retryCanvasRevision, sameDraft
 import { sameCanvasValue } from "../../workbenchCanvasMerge.mjs";
 import { useVideoCanvas, type NodeLayout } from "./useVideoCanvas";
 import CanvasAttachments, { type CanvasAttachment } from "./CanvasAttachments.vue";
+import WorkbenchInstanceRows from "./WorkbenchInstanceRows.vue";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
 import WorkbenchCanvasOutputs from "./WorkbenchCanvasOutputs.vue";
 import type { CanvasOutput } from "./workbenchCanvasOutputs";
@@ -25,7 +26,7 @@ import WorkbenchAudioPreview from "./WorkbenchAudioPreview.vue";
 import WorkbenchRunningWater from "./WorkbenchRunningWater.vue";
 import WorkbenchNodeHistory from "./WorkbenchNodeHistory.vue";
 import { loadWorkbenchAgentCatalog } from "./workbenchAgentCatalog";
-import { scopedRunNodeIds, wirePath, connectGraph, linkedText, connectWorkflowInput, workflowArtifactKeys, workflowArtifactPath, workflowInputLinks, workflowArtifactLink, workflowRunArtifacts, initialFlowNodeConfig, isCliNode, workbenchRunDuration, resolveEdgeKind as resolveDropEdgeKind, type CanvasCover, type CanvasPreview, type Point, type FlowNode, type TextPreview, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunActivity, type WorkbenchArtifactReference, type WorkbenchRunReceipt } from "./workbenchEditor";
+import { scopedRunNodeIds, wirePath, connectGraph, linkedText, connectWorkflowInput, workflowArtifactKeys, workflowArtifactPath, workflowInputLinks, workflowArtifactLink, workflowRunArtifacts, initialFlowNodeConfig, isCliNode, workbenchRunDuration, resolveEdgeKind as resolveDropEdgeKind, type CanvasCover, type CanvasPreview, type Point, type FlowNode, type TextPreview, type WorkbenchCanvas, type WorkbenchDefinition, type WorkbenchRunActivity, type WorkbenchArtifactReference, type WorkbenchRunReceipt, type WorkbenchInstance } from "./workbenchEditor";
 import { cardBadges, mergedInputs, artifactKindIcons, artifactKind, type MergedInput } from "./workbenchCardView";
 import { artifactPreviewChoices, previewFor, previewText, readFullArtifactText, selectedArtifactPreview, type ArtifactPreviewChoice, type PreviewArtifact } from "./workbenchArtifactPreview";
 /** `@click` here feeds the action wrapper, which expects a promise. */
@@ -1160,7 +1161,7 @@ const canvasCliResultRefs = shallowRef<Record<string, CliResultRef>>({});
 const canvasTextResultRefs = shallowRef<Record<string, TextResultRef>>({});
 const cliResultsByRun = shallowRef<Record<string, Record<string, CliResult> | null>>({});
 type CanvasActivityResponse = {
-  activity: Pick<WorkbenchRunActivity, "runId" | "attemptStates" | "attemptTimes"> | null;
+  activity: Omit<WorkbenchRunActivity, "projectId" | "canvasId"> | null;
   artifacts: Record<string, ({ runId: string } & WorkbenchArtifactReference)[]>;
   cliResults?: Record<string, CliResultRef>;
   textResults?: Record<string, TextResultRef>;
@@ -1219,7 +1220,7 @@ function applyRunActivity(activity: WorkbenchRunActivity, fromPanel = false) {
     if (times) attemptTimes[id] = times;
   }
   canvasActivity.value = {
-    ...activity, attemptStates: { ...Object.fromEntries(retainedStates), ...activity.attemptStates }, attemptTimes,
+    ...activity, itemLists: activity.itemLists ?? (previousRun?.runId === activity.runId ? previousRun.itemLists : undefined), attemptStates: { ...Object.fromEntries(retainedStates), ...activity.attemptStates }, attemptTimes,
   };
   if ((newResults && fromPanel) || previousRun?.runId !== activity.runId) refreshCanvasActivity();
 }
@@ -1279,6 +1280,72 @@ const currentNodeActivity = computed(() => {
   return activity?.canvasId === mediaCanvasId.value && activity.runId === activeCanvasRunId.value ? activity : undefined;
 });
 const nodeRunStates = computed(() => currentNodeActivity.value?.attemptStates);
+const instanceRows = computed(() => {
+  const byNode = new Map<string, WorkbenchInstance[]>();
+  for (const row of currentNodeActivity.value?.instances ?? []) {
+    if (row.instanceKey === undefined) continue;
+    if (!byNode.has(row.nodeId)) byNode.set(row.nodeId, []);
+    byNode.get(row.nodeId)!.push(row);
+  }
+  return byNode;
+});
+const itemWaits = computed(() => {
+  const byNode = new Map<string, number[]>();
+  for (const edge of workspaceGraph.value?.graph.edges ?? []) if (edge.waitForItems) {
+    if (!byNode.has(edge.from)) byNode.set(edge.from, []);
+    byNode.get(edge.from)!.push(edge.waitForItems);
+  }
+  return byNode;
+});
+const canRetryInstance = computed(() => ["failed", "completed_with_errors", "succeeded"].includes(currentNodeActivity.value?.state ?? ""));
+const retryingInstance = ref(false);
+const recheckNode = ref("");
+async function retryItem(row: WorkbenchInstance) {
+  const activity = currentNodeActivity.value;
+  if (!activity || !activity.canvasRevision || !row.instanceKey || retryingInstance.value) return;
+  const key = "rabi-workbench-item-retry:" + activity.runId + ":" + row.id;
+  const id = sessionStorage.getItem(key) ?? browserUuid();
+  sessionStorage.setItem(key, id);
+  retryingInstance.value = true;
+  try {
+    const result = await request<WorkbenchRunReceipt>("/v2/projects/" + activity.projectId + "/canvases/" + activity.canvasId + "/runs", {
+      method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({ id, revision: activity.canvasRevision, resumeRunId: activity.runId, nodeId: row.nodeId,
+        instanceKey: row.instanceKey, attemptId: row.id }),
+    });
+    if (result.id !== activity.runId) throw new Error("重跑回执与父运行不符。");
+    refreshCanvasActivity();
+    sessionStorage.removeItem(key);
+  } finally {
+    retryingInstance.value = false;
+  }
+}
+async function editRepairDraft(validatorId: string) {
+  const edge = workspaceGraph.value?.graph.edges.find(edge => edge.condition === "failure" && edge.from === validatorId);
+  const draft = edge && flowNodesById.value.get(edge.to);
+  if (!draft) return;
+  recheckNode.value = validatorId;
+  await openNodeEditor(draft);
+}
+async function recheckRepairDraft(nodeId: string) {
+  const revision = await prepareNodeRun();
+  const key = "rabi-workbench-recheck:" + activeCanvasRunId.value + ":" + nodeId;
+  const id = sessionStorage.getItem(key) ?? browserUuid(), project = projectId.value, canvasId = mediaCanvasId.value;
+  sessionStorage.setItem(key, id);
+  const result = await request<WorkbenchRunReceipt>("/v2/projects/" + project + "/canvases/" + canvasId + "/runs", {
+    method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15000),
+    body: JSON.stringify({ id, revision, nodeId, upstreamMode: "reuse" }),
+  }).catch(async error => {
+    const prior = await request<WorkbenchRunReceipt>("/v2/runs/" + id).catch(() => undefined);
+    if (!prior) throw error;
+    return prior;
+  });
+  if (result.id !== id || result.canvasId !== canvasId || result.projectId !== project) throw new Error("重验回执与原请求不符。");
+  sessionStorage.removeItem(key);
+  recheckNode.value = "";
+  focusedRunId.value = result.id;
+  refreshCanvasActivity();
+}
 const nodeRunClock = ref(0);
 const nodeClockVisible = ref(true);
 const isRunClockLive = (state: string) => state === "running" || state === "cancelling";
@@ -1303,7 +1370,9 @@ const nodeRunBadges = computed(() => Object.fromEntries(Object.entries(nodeRunSt
     live,
   }];
 })));
-const selectedWorkflowNode = computed(() => selectedIds.value.length === 1 ? flowNodesById.value.get(selectedIds.value[0]!) : undefined);
+const mediaListSettings = ref("");
+const selectedWorkflowNode = computed(() => selectedIds.value.length === 1 ? flowNodesById.value.get(selectedIds.value[0]!) ??
+  (mediaListSettings.value === selectedIds.value[0] ? workspaceGraph.value?.graph.nodes.find(node => node.id === mediaListSettings.value) : undefined) : undefined);
 const focusedArtifacts = shallowRef<{ nodeId: string; runId: string; rows: ReturnType<typeof workflowRunArtifacts> }>();
 const focusedCliResultRef = shallowRef<{ nodeId: string; runId: string; source?: CliResultRef }>();
 const selectedWorkflowNodeId = computed(() => selectedWorkflowNode.value?.id || "");
@@ -1458,7 +1527,7 @@ const wirePreview = computed(() => {
   const start = wire && portPosition(wire.from, "out");
   return start && wire ? wirePath(start, wire.point) : "";
 });
-const edgeLabels: Record<string, string> = { success: "前置成功后", completed: "前置结束后" };
+const edgeLabels: Record<string, string> = { success: "前置成功后", completed: "前置结束后", failure: "未通过 · 返修" };
 const wireArrowId = useId();
 const hoveredEdgeId = ref("");
 const hasVisibleSelectedWires = computed(() => flowWires.value.some(wire =>
@@ -1484,6 +1553,7 @@ async function toggleEdgeCondition(edgeId: string) {
   const current = workspaceGraph.value;
   const edge = current?.graph.edges.find(row => row.id === edgeId);
   if (!current || !edge) return;
+  if (edge.condition === "failure" || edge.waitForItems) return openWorkflowPanel("settings", edgeId);
   const next = edge.condition === "completed" ? "success" : "completed";
   await commitWorkflow(graph => ({ ...graph, graph: { ...graph.graph,
     edges: graph.graph.edges.map(row => row.id === edgeId ? { ...row, condition: next } : row) } }));
@@ -2102,7 +2172,7 @@ const PANEL_MIN_HEIGHT = 180;
  * DOM. Project the card through the pan/zoom transform, place the panel below it,
  * flip above when the bottom would overflow, and clamp on both axes.
  */
-const parameterPanelStyle = computed(() => floatingPanelStyle(parameterNodeId.value));
+const parameterPanelStyle = computed(() => floatingPanelStyle(selectedWorkflowNode.value?.config.legacyCardId || parameterNodeId.value));
 function floatingPanelStyle(id: string, preferredWidth = PANEL_WIDTH) {
   const point = id ? canvas.positions.value[id] : undefined;
   if (!id || !point) return { display: "none" };
@@ -3471,7 +3541,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           @pointerdown="$event.button === 0 && !canPan && $event.stopPropagation()" @click.stop="selectWire(wire)">
           <title>{{ wireTitle(wire) }}</title>
           <path :d="wire.path" class="connection-hit" vector-effect="non-scaling-stroke" aria-hidden="true" />
-          <path :d="wire.path" :class="{ 'control-connection': wire.kind === 'step', 'material-connection': wire.kind !== 'step', 'content-connection': wire.kind === 'content', 'related-connection': selectedIds.includes(wire.from) || selectedIds.includes(wire.to) || hoveredEdgeId === wire.id, 'processing-connection': wire.kind !== 'step' && nodeProcessing(wire.to) }" class="connection-line" :marker-end="`url(#${wireArrowId})`" vector-effect="non-scaling-stroke" />
+          <path :d="wire.path" :class="{ 'control-connection': wire.kind === 'step', 'failure-connection': wire.condition === 'failure', 'material-connection': wire.kind !== 'step', 'content-connection': wire.kind === 'content', 'related-connection': selectedIds.includes(wire.from) || selectedIds.includes(wire.to) || hoveredEdgeId === wire.id, 'processing-connection': wire.kind !== 'step' && nodeProcessing(wire.to) }" class="connection-line" :marker-end="`url(#${wireArrowId})`" vector-effect="non-scaling-stroke" />
         </g>
         <path v-if="wirePreview" :d="wirePreview" class="preview-connection"/>
       </svg>
@@ -3487,10 +3557,14 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button class="workspace-port port-in" :data-card-port="'in'" :data-card-id="item.id" aria-label="输入：控制与材料" title="输入：控制与材料" @pointerdown.stop @click.stop="action(() => connectPort(item.id))"><v-icon icon="mdi-link-variant" size="13"/></button>
         <button class="workspace-port port-out" :data-card-output="'out'" :data-card-id="item.id" aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event, item.id)" @click.stop="armPortFromKeyboard($event, item.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
         </template>
-        <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && openMediaPanel(item)" @keydown="nudgeCard($event,item.id)"><v-icon :icon="canvasKinds.find(row=>row.kind===item.kind)?.icon" size="16" />{{ item.title }}</button>
+        <button class="canvas-drag-handle" :aria-label="`移动${item.title}`" @click="!$event.detail && openMediaPanel(item)" @keydown="nudgeCard($event,item.id)"><v-icon :icon="canvasKinds.find(row=>row.kind===item.kind)?.icon" size="16" />{{ item.title }}<span v-if="currentNodeActivity?.itemLists?.[mediaStep(item)?.id ?? '']?.expanded" class="workflow-title-badge">{{ instanceRows.get(mediaStep(item)?.id ?? '')?.length ?? 0 }} 项</span></button>
         <div class="canvas-card-frame" data-canvas-card-body>
           <span v-if="workflowWire?.pointer !== undefined && workflowWire.from !== item.id" class="canvas-input-hit-area" data-card-port="in" :data-card-id="item.id" aria-hidden="true" />
-          <div v-if="item.kind==='text'" class="canvas-text-card" tabindex="0" @dblclick.stop="editMediaText(item)" @keydown.enter.self.prevent="editMediaText(item)"><p class="node-text-preview">{{ mediaPrompt(item.id, item.text) || '双击编辑文本' }}</p></div>
+          <WorkbenchInstanceRows v-if="currentNodeActivity?.itemLists?.[mediaStep(item)?.id ?? '']" :rows="instanceRows.get(mediaStep(item)?.id ?? '') ?? []"
+            :run-id="currentNodeActivity.runId" list :expanded="currentNodeActivity.itemLists[mediaStep(item)!.id]?.expanded"
+            :reason="currentNodeActivity.itemLists[mediaStep(item)!.id]?.reason" :waits="itemWaits.get(mediaStep(item)!.id)"
+            :retryable="canRetryInstance" :busy="retryingInstance" :labels="workspaceDefinition?.nodeStates" @retry="row => action(() => retryItem(row))"/>
+          <div v-else-if="item.kind==='text'" class="canvas-text-card" tabindex="0" @dblclick.stop="editMediaText(item)" @keydown.enter.self.prevent="editMediaText(item)"><p class="node-text-preview">{{ mediaPrompt(item.id, item.text) || '双击编辑文本' }}</p></div>
           <div v-else class="canvas-media-card" tabindex="0" @dblclick.stop="pickCanvasAsset(item)" @keydown.enter.self.prevent="pickCanvasAsset(item)">
             <img v-if="item.kind==='image' && imageSource(item)" draggable="false" :src="imageSource(item)" :alt="item.title" />
             <div v-else-if="item.kind==='audio' && audioSource(item)" class="canvas-card-empty"><v-icon icon="mdi-music-note-outline" size="32" /><audio :src="audioSource(item)" controls preload="metadata" :aria-label="`播放${item.title}`" @pointerdown.stop /></div>
@@ -3507,6 +3581,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           </template>
           <template v-else>
             <template v-if="item.kind==='image'">
+              <button v-if="mediaStep(item) && workspaceDefinition?.edgeConditions.includes('failure')" class="workflow-action" type="button" @click="mediaListSettings = mediaStep(item)!.id; selectNodeForPanel(mediaListSettings)">清单执行设置</button>
               <textarea v-model="item.text" :aria-label="`${item.title}生成提示词`" placeholder="描述画面的主体、构图和风格。" />
               <div class="image-generation-controls panel-toolbar">
 
@@ -3567,6 +3642,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <span v-if="node.gate === true || node.config?.gate === true" class="workflow-title-badge gate">硬闸</span>
           <span v-if="node.approval === true || node.config?.approval === true" class="workflow-title-badge approval">需确认</span>
           <span v-if="node.enabled === false" class="workflow-title-badge disabled">已禁用</span>
+          <span v-if="currentNodeActivity?.itemLists?.[node.id]?.expanded" class="workflow-title-badge">{{ instanceRows.get(node.id)?.length ?? 0 }} 项</span>
         </button>
         <div v-else class="canvas-drag-handle canvas-rename-row">
           <v-icon :icon="nodeIcon(node)" size="16"/>
@@ -3587,7 +3663,13 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
               :aria-label="nodeRunBadges[node.id]?.description">
               {{ nodeRunBadges[node.id]?.text }}
             </span>
-          <p v-if="node.config.textOutput===true && ((textPreviews[node.id] && !hasExplicitOutputSelection(node.id)) || !cardPreviews.has(node.id))" class="node-text-preview" :class="{muted:!nodeText(node).trim()}" :style="{ fontSize: `${textSize(node.id)}px` }">{{ nodeText(node) || '双击编辑文本，或让 Agent 生成' }}</p>
+            <WorkbenchInstanceRows v-if="currentNodeActivity && (currentNodeActivity.itemLists?.[node.id] || instanceRows.get(node.id)?.some(row => row.maxRounds))"
+              :rows="instanceRows.get(node.id) ?? []" :run-id="currentNodeActivity.runId" :list="!!currentNodeActivity.itemLists?.[node.id]"
+              :expanded="currentNodeActivity.itemLists?.[node.id]?.expanded" :reason="currentNodeActivity.itemLists?.[node.id]?.reason"
+              :waits="itemWaits.get(node.id)" :retryable="canRetryInstance" :busy="retryingInstance" :labels="workspaceDefinition?.nodeStates"
+              @retry="row => action(() => retryItem(row))" @recheck="action(() => editRepairDraft(node.id))"/>
+            <button v-if="recheckNode === node.id" type="button" class="canvas-card-action" @pointerdown.stop @click.stop="action(() => recheckRepairDraft(node.id))">重验草案</button>
+          <p v-else-if="node.config.textOutput===true && ((textPreviews[node.id] && !hasExplicitOutputSelection(node.id)) || !cardPreviews.has(node.id))" class="node-text-preview" :class="{muted:!nodeText(node).trim()}" :style="{ fontSize: `${textSize(node.id)}px` }">{{ nodeText(node) || '双击编辑文本，或让 Agent 生成' }}</p>
             <template v-else>
               <template v-if="cardPreviews.get(node.id)">
                 <img v-if="cardPreviews.get(node.id)!.mode === 'image'" :key="cardPreviews.get(node.id)?.url" class="card-inline-preview" :src="cardPreviews.get(node.id)?.url" :alt="node.title" draggable="false" @error="markArtifactPreviewFailed(node.id)" />
@@ -3886,6 +3968,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
 .composer.workflow-node-parameters { position:absolute; z-index:8; width:330px; max-height:none; margin-top:0; display:flex; flex-direction:column; pointer-events:auto; box-sizing:border-box; }
 .workflow-parameters-head { display:flex; align-items:center; gap:8px; padding:9px 10px 2px 12px; }
 .workflow-parameters-head strong { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:13px; }
+.workspace-flow-wires .connection-line.failure-connection { stroke:rgb(var(--v-theme-error)); stroke-dasharray:6 4; }
 .workflow-parameters-flag { flex-shrink:0; padding:1px 7px; border-radius:10px; background:var(--rr-accent-surface); color:var(--rr-heading); font-size:11px; }
 .workflow-parameters-flag.muted { background:var(--rr-subtle); color:var(--rr-muted); }
 .workflow-parameters-close { margin-left:auto; flex-shrink:0; padding:4px 8px; border-radius:8px; color:var(--rr-muted); font-size:12px; }

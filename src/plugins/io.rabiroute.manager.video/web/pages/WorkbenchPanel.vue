@@ -7,6 +7,7 @@ import WorkbenchTextModelPicker from "./WorkbenchTextModelPicker.vue";
 import { agentSelectionFromConfig, applyAgentSelection } from "./workbenchAgentCatalog";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
+import WorkbenchItemListSettings from "./WorkbenchItemListSettings.vue";
 import WorkbenchRunPanel from "./WorkbenchRunPanel.vue";
 import WorkbenchMediaBindings from './WorkbenchMediaBindings.vue';
 import WorkbenchNodeFields from "./WorkbenchNodeFields.vue";
@@ -110,6 +111,8 @@ const settingsExpanded = ref(false);
 const agentExpanded = ref(false);
 const nodeSettingsName = computed(() => ({command:"执行设置",canvas:"调用设置",human:"检查设置",generate:"输出设置",agent:"任务设置",asset:"材料信息"})[activeNode.value?.kind as "command"|"canvas"|"human"|"generate"|"agent"|"asset"] ?? "节点设置");
 const creativeNode=computed(()=>activeNode.value?.kind==="agent" && typeof activeNode.value.config.textPrompt==="string");
+const edgeMaxRounds=ref(3);
+const edgeConditionChoices=computed(()=>[{value:"success",title:"成功后"},{value:"completed",title:"结束后"},{value:"failure",title:"未通过，返修"}].filter(choice=>definition.value?.edgeConditions.includes(choice.value)));
 const activeEdge=computed(()=>value.value?.graph.edges.find(edge=>edge.id===selectedEdge.value));
 /**
  * The panel's main area already owns these fields, so the 参数 fold shows the rest.
@@ -400,8 +403,25 @@ function updateRef(index:number,key:string,next:string){const current=parsedNode
 function addRow(kind:"inputs"|"requirements"){if(!parsedNode.value)return;const parsed=JSON.parse(editor.value),rows=parsed[kind]||[];rows.push(kind==="inputs"?{ref:{root:"canvas",path:""}}:{key:`output-${rows.length+1}`,root:"output",path:"",type:"file",required:true,freshness:"produced"});editor.value=JSON.stringify({...parsed,[kind]:rows},null,2);dirty.value=true;}
 function removeRow(kind:"inputs"|"requirements",index:number){if(!parsedNode.value)return;const parsed=JSON.parse(editor.value);parsed[kind].splice(index,1);editor.value=JSON.stringify(parsed,null,2);dirty.value=true;}
 function add(kind:string){if(!value.value)return;applyNode();const id=browserUuid();positions.value[id] = { x: Math.max(-420, ...Object.values(positions.value).map(point => point.x)) + 420, y: 0 };const config=initialFlowNodeConfig(kind);const node={id,kind,title:definition.value?.capabilities[kind]?.label||kind,enabled:true,config,layout:positions.value[id]};value.value.graph.nodes.push(node);select(node);dirty.value=true;}
-function connect(from=edgeFrom.value,to=edgeTo.value,fromPort="control",toPort="control"){if(!value.value||!definition.value)return;applyNode();const edge=connectGraph(value.value.graph,definition.value,{id:browserUuid(),from,to,fromPort,toPort,condition:edgeCondition.value});value.value.graph.edges.push(edge);selectedEdge.value=edge.id;dirty.value=true;}
+function connect(from=edgeFrom.value,to=edgeTo.value,fromPort="control",toPort="control"){if(!value.value||!definition.value)return;applyNode();const edge=connectGraph(value.value.graph,definition.value,{id:browserUuid(),from,to,fromPort,toPort,condition:edgeCondition.value,...(edgeCondition.value==="failure" ? {maxRounds:edgeMaxRounds.value} : {})});value.value.graph.edges.push(edge);selectedEdge.value=edge.id;dirty.value=true;}
 function remove(){if(!value.value)return;const id=selected.value,graph=value.value.graph;graph.nodes=graph.nodes.filter(node=>node.id!==id);graph.edges=graph.edges.filter(edge=>edge.from!==id&&edge.to!==id);for(const group of graph.groups)group.nodeIds=group.nodeIds.filter(nodeId=>nodeId!==id);if(value.value.outputs?.some(output=>output.nodeId===id))value.value.outputs=value.value.outputs.filter(output=>output.nodeId!==id);delete positions.value[id];selected.value="";editor.value="";dirty.value=true;}
+function setEdgeCondition() {
+  const edge = activeEdge.value;
+  if (!edge) return;
+  if (edge.condition !== "completed") delete edge.allowSkip;
+  if (edge.condition !== "success") delete edge.waitForItems;
+  if (edge.condition === "failure") edge.maxRounds ??= 3;
+  else delete edge.maxRounds;
+  dirty.value = true;
+}
+function setWaitItems(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const edge = activeEdge.value;
+  if (!edge) return;
+  if (input.value) edge.waitForItems = input.valueAsNumber;
+  else delete edge.waitForItems;
+  dirty.value = true;
+}
 function removeEdge(id:string){if(!value.value)return;value.value.graph.edges=value.value.graph.edges.filter(edge=>edge.id!==id);selectedEdge.value="";dirty.value=true;}
 function autoLayout() {
   if (!value.value || !definition.value) return;
@@ -667,7 +687,7 @@ onBeforeUnmount(()=>{
     </template>
     <template v-else-if="value && mode !== 'parameters'">
       <div class="editor-layout">
-        <aside v-if="mode === 'settings'" class="tool-rail"><label>画布名称<input v-model="value.name" @input="dirty=true"/></label><v-btn variant="text" size="small" @click="action(async()=>autoLayout())">排列流程节点</v-btn><label>执行目录绑定<input v-model="value.workspaceBindingKey" @input="dirty=true"/></label><h3>添加节点</h3><div class="node-palette"><button v-for="(entry,kind) in selectableCapabilities" :key="kind" @click="action(async()=>add(String(kind)))"><span aria-hidden="true">＋</span>{{entry.label}}</button></div><details class="connection-tools"><summary>键盘连接</summary><select v-model="edgeFrom" aria-label="前置节点"><option value="">选择前置</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'out').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeTo" aria-label="后继节点"><option value="">选择后继</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'in').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeCondition" aria-label="连接条件"><option value="success">成功后</option><option value="completed">结束后</option></select><v-btn :disabled="!edgeFrom||!edgeTo" @click="action(async()=>connect())">连接</v-btn></details></aside>
+        <aside v-if="mode === 'settings'" class="tool-rail"><label>画布名称<input v-model="value.name" @input="dirty=true"/></label><v-btn variant="text" size="small" @click="action(async()=>autoLayout())">排列流程节点</v-btn><label>执行目录绑定<input v-model="value.workspaceBindingKey" @input="dirty=true"/></label><h3>添加节点</h3><div class="node-palette"><button v-for="(entry,kind) in selectableCapabilities" :key="kind" @click="action(async()=>add(String(kind)))"><span aria-hidden="true">＋</span>{{entry.label}}</button></div><details class="connection-tools"><summary>键盘连接</summary><select v-model="edgeFrom" aria-label="前置节点"><option value="">选择前置</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'out').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><select v-model="edgeTo" aria-label="后继节点"><option value="">选择后继</option><option v-for="node in value.graph.nodes.filter(n=>ports(n,'in').length)" :key="node.id" :value="node.id">{{node.title}}</option></select><v-autocomplete v-model="edgeCondition" label="连接条件" :items="edgeConditionChoices" hide-details/><label v-if="edgeCondition==='failure'">最多轮数<input v-model.number="edgeMaxRounds" type="number" min="1"/></label><v-btn :disabled="!edgeFrom||!edgeTo" @click="action(async()=>connect())">连接</v-btn></details></aside>
         <aside v-if="mode === 'node' && activeNode" class="inspector node-panel" :class="{'creative-inspector':creativeNode}" aria-label="节点参数">
           <!-- 主操作区：每个类型只放它最常用的动作，首屏就这一块。 -->
           <section class="node-panel-main" :aria-label="mainAreaLabel">
@@ -705,6 +725,7 @@ onBeforeUnmount(()=>{
               <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields?.filter(field=>mainFieldPaths.includes(field.path))" :model-value="parsedNode.config"
                 :generation-models="generationModels" @update:model-value="updateConfig"/>
             </template>
+            <WorkbenchItemListSettings v-if="parsedNode && activeNode.kind==='generate' && definition?.edgeConditions.includes('failure')" :node-id="activeNode.id" :nodes="value.graph.nodes" :model-value="parsedNode.config.itemList" @update:model-value="itemList => updateConfig({...parsedNode!.config,itemList})"/>
             <WorkbenchMediaBindings v-if="parsedNode" :node="{...activeNode,config:parsedNode.config}" :nodes="value.graph.nodes" :links="value.mediaLinks ?? []" @config="updateConfig" @links="links=>{if(value){value.mediaLinks=links;dirty=true}}"/>
 
             <p v-if="!parsedNode" class="muted">高级 JSON 无效，修正后可使用表单。</p>
@@ -787,7 +808,7 @@ onBeforeUnmount(()=>{
           </footer>
           </section>
         </aside>
-      </div><div v-if="mode === 'settings' && activeEdge" class="edge-inspector"><strong>{{nodeIndex.get(activeEdge.from)?.title}} → {{nodeIndex.get(activeEdge.to)?.title}}</strong><label>触发条件<select v-model="activeEdge.condition" @change="if(activeEdge.condition!=='completed')delete activeEdge.allowSkip;dirty=true"><option value="success">前置成功后</option><option value="completed">前置结束后</option></select></label><label v-if="activeEdge.condition==='completed'&&nodeIndex.get(activeEdge.from)?.optional"><input v-model="activeEdge.allowSkip" type="checkbox" @change="dirty=true"/>允许前置跳过</label><button class="text-danger" @click="removeEdge(activeEdge.id)">移除连接</button></div>
+      </div><div v-if="mode === 'settings' && activeEdge" class="edge-inspector"><strong>{{nodeIndex.get(activeEdge.from)?.title}} → {{nodeIndex.get(activeEdge.to)?.title}}</strong><v-autocomplete v-model="activeEdge.condition" label="触发条件" :items="edgeConditionChoices" hide-details @update:model-value="setEdgeCondition"/><label v-if="activeEdge.condition==='failure'">最多轮数<input v-model.number="activeEdge.maxRounds" type="number" min="1" @input="dirty=true"/></label><label v-if="activeEdge.condition==='success' && nodeIndex.get(activeEdge.from)?.config.itemList">等待前几项（留空等全部）<input :value="activeEdge.waitForItems" type="number" min="1" @input="setWaitItems"/></label><label v-if="activeEdge.condition==='completed'&&nodeIndex.get(activeEdge.from)?.optional"><input v-model="activeEdge.allowSkip" type="checkbox" @change="dirty=true"/>允许前置跳过</label><button class="text-danger" @click="removeEdge(activeEdge.id)">移除连接</button></div>
       <section v-if="mode === 'run'" aria-label="画布运行">
         <WorkbenchRunPanel v-if="!initialNodeIds || !busy" :key="projectId+':'+value.id" :project-id="projectId" :canvas-id="value.id" :revision="value.revision" :dirty="dirty||busy" :save-before-run="saveBeforeRun" :initial-node-ids="initialNodeIds" :upstream-mode="upstreamMode" :states="definition?.nodeStates" :run-states="definition?.runStates" @edition="(canvasId,runId)=>action(()=>chooseCanvas(canvasId,runId))" @run-selected="runId => emit('runSelected', runId)" @run-activity="emit('runActivity', $event)" @prerequisites-rerun="emit('prerequisitesRerun', $event)" @focus-node="nodeId => emit('focusNode', nodeId)"/>
       </section>

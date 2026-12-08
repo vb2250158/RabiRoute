@@ -62,12 +62,17 @@ export class WorkbenchRunAdmission {
     }
     const byId = new Map(nodes.filter(node => isObject(node) && typeof node.id === "string").map(node => [node.id, node]));
     const all = Object.entries(attempts);
-    if (all.some(([key, attempt]) => !isObject(attempt) || attempt.nodeId !== key || !byId.has(key))) {
+    const itemAttempts = Object.entries(run.itemAttempts ?? {});
+    if (all.some(([key, attempt]) => !isObject(attempt) || attempt.nodeId !== key || !byId.has(key)) ||
+        itemAttempts.some(([key, rows]) => !byId.get(key)?.config?.itemList || !Array.isArray(rows) ||
+          rows.some(attempt => !isObject(attempt) || attempt.nodeId !== key || typeof attempt.instanceKey !== "string"))) {
       this.issue(id, "unattributed_admission_attempt");
       return;
     }
     const previouslyRecovered = this.recovered.has(id);
-    if (!all.some(([key, attempt]) => unsettled(attempt, byId.get(key), fromDisk || previouslyRecovered))) {
+    const execution = [...all.filter(([key]) => !Object.hasOwn(run.itemAttempts ?? {}, key)),
+      ...itemAttempts.flatMap(([key, rows]) => rows.map(attempt => [key, attempt]))];
+    if (!execution.some(([key, attempt]) => unsettled(attempt, byId.get(key), fromDisk || previouslyRecovered))) {
       this.byRun.delete(id);
       this.recovered.delete(id);
       return;

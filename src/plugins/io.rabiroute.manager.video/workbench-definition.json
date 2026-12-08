@@ -84,7 +84,7 @@
       ]
     }
   },
-  "edgeConditions": ["success", "completed"],
+  "edgeConditions": ["success", "completed", "failure"],
   "variableTypes": ["string", "number", "boolean", "date"],
   "freshness": ["produced", "validated", "reused"],
   "templates": [],

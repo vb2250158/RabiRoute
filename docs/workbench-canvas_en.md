@@ -95,7 +95,21 @@ When dragging a connection from an output, drop it anywhere along the target car
 
 Flow Next defines execution order. The condition stays visible on a control connection. Click it or activate it with the keyboard to change it. Material ports connect declared outputs to downstream inputs. A node can accept multiple sources. Select it to see, locate, or remove its sources below the card. Nodes and incoming links reflect the live run state.
 
-Control edges use success or completed, with AND joins. Mandatory gate failures stop further dispatch; ordinary failures remain visible in the run result. Ready nodes run concurrently. Nodes with the same resourceKey execute in sequence. Run requests accept a nonempty nodeIds array to specify the execution scope.
+Ordinary control edges use success or completed, with AND joins. A mandatory gate failure stops further dispatch. Ordinary failures remain visible in the run result. Ready nodes can run concurrently. Nodes with the same resourceKey execute in sequence. Run requests accept a nonempty nodeIds array to specify the execution scope.
+
+### Generate images from a list
+
+Enable list execution on a generation node and choose upstream output text, an upstream JSON artifact, or a JSON file in a bound directory. Choose a unique key field. Use `${listKey}`, `${listItem}`, and `${listValue}` in prompts and generation parameters for the key, the full JSON item, and the selected field. Concurrency defaults to 1. The stop policy lets submitted jobs settle and leaves undispatched items available for individual retry.
+
+The canvas shows progress, images, and errors per item. A success edge waits for all items by default. Set a prefix count on the edge to release a downstream node once that many items at the start of the list succeed. Commands receive the producer-to-results JSON in the file named by `RABI_WORKBENCH_INSTANCE_INPUTS_FILE`. Agent nodes receive the same results in their brief.
+
+Supply `resumeRunId`, `nodeId`, `instanceKey`, and the current `attemptId` to retry a failed item in its original run through the existing run-create endpoint. Supply the parent run's frozen `revision` and reuse the same `id` for repeated submissions. Retry becomes available after the original run and media jobs settle. Progress retains node counts and adds `totalInstances`, `finishedInstances`, and `instances`.
+
+### Repair a draft after failed validation
+
+Use a command node to validate the draft. Connect the draft to the validator through the forward workflow, then add a failure edge from the validator back to the draft and set the maximum number of rounds. Downstream nodes wait for validation to pass. A repair Agent receives the previous validation error in its brief. A repair command receives it in `RABI_WORKBENCH_REPAIR_ERROR`. The validator can write details to stderr and return a nonzero exit code to record failure.
+
+Run history records each round's state, input evidence, artifacts, and errors. At the round limit, edit the draft and run the validation step on its own. Place image generation after validation. Each repair uses a separate forward path, and ordinary dependencies remain acyclic.
 
 After connecting an upstream file to a command node, name its path parameter under **Input materials**, for example `report`. Put `{input:report}` on its own line in **Command arguments**. The command receives the absolute path of one verified local file as a single argument, preserving spaces in the filename.
 

@@ -46,8 +46,11 @@ export async function resolveCommandInputArgs(args, node, run, attempt) {
     let verified, ref;
     if (input.producerNodeId) {
       const parent = run.attempts[input.producerNodeId] ?? run.scopedInputs?.[node.id]?.artifacts?.[input.producerNodeId];
-      const files = parent?.artifacts?.filter(row => row.key === input.artifactKey) ?? [];
-      if (parent?.state !== 'succeeded' || parent.validation?.some(row => row.key === input.artifactKey && row.passed === false)) {
+      const items = Object.hasOwn(attempt.instanceInputs ?? {}, input.producerNodeId) && attempt.instanceInputs[input.producerNodeId];
+      const ids = items ? new Set(items.flatMap(item => item.artifacts?.map(file => file.artifactId) ?? [])) : undefined;
+      const artifacts = ids ? evidence.filter(row => ids.has(row.artifactId)) : parent?.artifacts ?? [];
+      const files = artifacts.filter(row => row.key === input.artifactKey);
+      if (!items && (parent?.state !== 'succeeded' || parent.validation?.some(row => row.key === input.artifactKey && row.passed === false))) {
         throw new Error(`命令路径参数的产物尚未通过校验：${name}。`);
       }
       if (files.length !== 1) throw new Error(`命令路径参数须对应一份文件：${name}。`);

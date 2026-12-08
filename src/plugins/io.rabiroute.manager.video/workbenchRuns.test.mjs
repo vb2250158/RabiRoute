@@ -43,6 +43,138 @@ function deferred() {
   const promise=new Promise(done=>{resolve=done;});
   return{promise,resolve};
 }
+test("list generation dispatches 0, 2 and 5 instances and retries only the requested item", async t => {
+  const f = await fixture(t);
+  const sent = [], active = new Set();
+  let firstPair = deferred();
+  let high = 0, shouldFail = true;
+  Object.assign(f.owner.media, {
+    catalog: { states: { running: {}, failed: { terminal: true }, succeeded: { terminal: true } } },
+    view: job => ({ imageUrl: "/api/video/jobs/" + job.id + "/image" }),
+    submit: async (command, id) => {
+      sent.push(command.prompt);
+      active.add(id);
+      high = Math.max(high, active.size);
+      const job = { id, status: "running" };
+      f.owner.media.jobs.set(id, job);
+      if (sent.length === 2) firstPair.resolve();
+      void (sent.length === 1 ? firstPair.promise : Promise.resolve()).then(() => {
+        active.delete(id);
+        job.status = command.prompt === "b:v1" && shouldFail ? "failed" : "succeeded";
+        job.error = job.status === "failed" ? "provider rejected b" : undefined;
+        f.owner.onMediaChanged(id);
+      });
+      return job;
+    },
+  });
+  const source = size => ({ id: "source", kind: "agent", config: { textOutput: true,
+    text: JSON.stringify(Array.from({ length: size }, (_, index) => ({ name: String.fromCharCode(97 + index), value: "v" + index }))) } });
+  const list = { id: "list", kind: "generate", config: { command: { model: "test-image", prompt: "${listKey}:${listValue}" },
+    itemList: { source: { producerNodeId: "source" }, keyField: "name", valueField: "value", concurrency: 2 } } };
+  for (const size of [0, 2, 5]) {
+    sent.length = 0;
+    firstPair = deferred();
+    const result = await f.run([source(size), list]);
+    assert.equal(sent.length, size);
+    assert.equal(result.itemAttempts.list.length, size);
+    const progress = await f.owner.progress(result.id);
+    assert.equal(progress.totalNodes, 2);
+    assert.equal(progress.totalInstances, 1 + size);
+    assert.equal(progress.finishedInstances, 1 + size);
+    if (size === 0) assert.equal(result.attempts.list.reason, "item_list_empty");
+    if (size !== 5) continue;
+    const rows = result.itemAttempts.list, failed = rows[1];
+    assert.deepEqual(rows.map(row => row.state), ["succeeded", "failed", "succeeded", "succeeded", "succeeded"]);
+    assert.equal(failed.reason, "provider rejected b");
+    assert.match(rows[0].mediaPath, /\/image$/);
+    shouldFail = false;
+    const request = { id: randomUUID(), revision: result.canvasRevision, resumeRunId: result.id, nodeId: "list",
+      instanceKey: failed.instanceKey, attemptId: failed.id };
+    await Promise.all([f.owner.start(f.project.id, f.canvas.id, request), f.owner.start(f.project.id, f.canvas.id, request)]);
+    await f.owner.flights.get(result.id);
+    await f.owner.start(f.project.id, f.canvas.id, request);
+    assert.equal(sent.length, 6);
+    assert.equal(sent[5], "b:v1");
+    const cold = new WorkbenchRuns(f.owner.runtime, f.projects, f.owner.media, () => {});
+    const stored = await cold.read(result.id);
+    assert.equal(stored.state, "succeeded");
+    assert.deepEqual(stored.itemAttempts.list.map(row => row.state), Array(5).fill("succeeded"));
+    assert.equal(stored.itemAttempts.list[0].id, rows[0].id);
+    assert.equal(stored.itemAttempts.list[1].previousAttemptId, failed.id);
+    await cold.close();
+  }
+  assert.equal(high, 2);
+});
+
+test("a consumer of the first item starts before the remaining item finishes", async t => {
+  const f = await fixture(t);
+  const pathToList = path.join(f.output, "list.json");
+  await fs.writeFile(pathToList, JSON.stringify([{ id: "first" }, { id: "second" }]));
+  const allowSecond = deferred(), consumer = deferred();
+  const list = { id: "list", kind: "generate", config: { command: { model: "test", prompt: "${listKey}" },
+    itemList: { source: { ref: { root: "output", path: "list.json" } }, keyField: "id", concurrency: 2 } } };
+  f.owner.media.catalog = { states: { succeeded: { terminal: true } } };
+  f.owner.media.submit = async (command, id) => {
+    const job = { id, status: "running" };
+    f.owner.media.jobs.set(id, job);
+    void (command.prompt === "second" ? allowSecond.promise : Promise.resolve()).then(() => {
+      job.status = "succeeded";
+      f.owner.onMediaChanged(id);
+    });
+    return job;
+  };
+  const sink = { id: "consumer", kind: "command", config: { toolKey: "node", argv: [] } };
+  f.owner.runtime.launchWorkbenchProcess = ({ env }) => {
+    consumer.resolve(JSON.parse(env.RABI_WORKBENCH_INSTANCE_INPUTS));
+    return { settled: Promise.resolve({ exitCode: 0 }) };
+  };
+  const run = await f.start([list, sink], [{ ...f.edge("list", "consumer"), waitForItems: 1 }]);
+  try {
+    const inputs = await Promise.race([consumer.promise, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error("consumer did not start early")), 10000);
+      timer.unref();
+    })]);
+    assert.deepEqual(inputs.list.map(row => row.instanceKey), ["first"]);
+    const status = await f.owner.progress(run.id);
+    assert.equal(status.instances.find(row => row.instanceKey === "second").state, "running");
+  } finally {
+    allowSecond.resolve();
+    await f.owner.flights.get(run.id);
+  }
+});
+
+test("repair uses validator stderr, archives earlier rounds and opens downstream once or stops at the bound", async t => {
+  for (const alwaysFail of [false, true]) {
+    const f = await fixture(t);
+    const draft = { id: "draft", kind: "command", config: { toolKey: "node", argv: ["draft"] },
+      requirements: [{ key: "draft", root: "output", path: "draft.json", freshness: "produced" }] };
+    const verify = { id: "verify", kind: "command", gate: true, config: { toolKey: "node", argv: ["verify"], validationOnly: true } };
+    const output = { id: "output", kind: "command", config: { toolKey: "node", argv: ["output"] } };
+    const calls = [];
+    let validationCount = 0;
+    f.owner.runtime.launchWorkbenchProcess = ({ argv, env }, emit) => {
+      calls.push([argv[0], env.RABI_WORKBENCH_REPAIR_ERROR]);
+      const failed = argv[0] === "verify" && (++validationCount === 1 || alwaysFail);
+      if (failed) emit("stderr", "draft field title missing\n");
+      const settled = (async () => {
+        if (argv[0] === "draft") await fs.writeFile(path.join(f.output, "draft.json"), JSON.stringify({ round: validationCount + 1 }));
+        return { exitCode: failed ? 2 : 0, terminated: true };
+      })();
+      return { settled };
+    };
+    const edges = [f.edge("draft", "verify"), { ...f.edge("verify", "draft", "failure"), maxRounds: 3 }, f.edge("draft", "output", "completed")];
+    const result = await f.run([draft, verify, output], edges);
+    assert.equal(result.state, alwaysFail ? "failed" : "succeeded");
+    assert.equal(validationCount, alwaysFail ? 3 : 2);
+    assert.equal(calls.filter(([kind]) => kind === "output").length, alwaysFail ? 0 : 1);
+    assert.match(calls[2][1], /draft field title missing/);
+    assert.deepEqual(result.instances.filter(row => row.nodeId === "verify").map(row => row.instanceKey), alwaysFail ? ["1", "2", "3"] : ["1", "2"]);
+    assert.equal(result.roundHistory.verify[0].state, "failed");
+    const historic = await f.owner.runArtifact(result.id, result.roundHistory.draft[0].artifacts[0].artifactId);
+    assert.deepEqual(JSON.parse(await fs.readFile(path.join(historic.root, historic.artifact.path))), { round: 1 });
+    assert.equal(result.attempts.output.state, alwaysFail ? "blocked" : "succeeded");
+  }
+});
 test("canvas activity restores a running node and its last verified artifact", async t => {
   const f = await fixture(t);
   const earlier = await f.run([f.command("report", "first result")]);
@@ -551,7 +683,7 @@ test("registered API text requires local model authority and uses only the selec
   assert.equal(resumed.attempts.text.outputText, result.attempts.text.outputText);
   assert.equal(resumed.attempts.text.reusedFromAttemptId, result.attempts.text.id);
   assert.deepEqual(checks, ["registered-text", "registered-text"]);
-  assert.deepEqual(calls, [{ id: "registered-text", revision: "model-revision", input: "仅发送该提示词" }]);
+  assert.deepEqual(calls, [{ id: "registered-text", revision: "model-revision", input: "仅发送该提示词", callContext: { caller: "text", reference: result.id } }]);
   await assert.rejects(f.start([{...node, config:{...node.config, cli:{provider:"codex"}}}], [], {}, allowed), /已登记 API/);
 });
 

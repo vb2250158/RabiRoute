@@ -14,7 +14,7 @@ export function scopedRunNodeIds(nodes: readonly FlowNode[], ids: readonly strin
   return nodes.filter(node => (!node.config.legacyCardId || node.kind === "generate")
     && (selected.has(node.id) || selected.has(node.config.legacyCardId))).map(node => node.id);
 }
-export type FlowEdge = { id:string; from:string; to:string; fromPort:string; toPort:string; condition:string; allowSkip?:boolean };
+export type FlowEdge = { id:string; from:string; to:string; fromPort:string; toPort:string; condition:string; allowSkip?:boolean; maxRounds?:number; waitForItems?:number };
 export type FlowGroup = { id:string; name?:string; nodeIds:string[]; kind?:string; [key:string]:unknown };
 export type FlowGraph = { nodes:FlowNode[]; edges:FlowEdge[]; groups:FlowGroup[] };
 export type MediaLink = { from: string; to: string; parameter?: string };
@@ -29,6 +29,9 @@ export type WorkbenchRunReceipt = {
   id: string;
   projectId: string;
   canvasId: string;
+  state?: string;
+  canvasRevision?: number;
+  instances?: WorkbenchInstance[];
   attempts: Record<string, { id?:string; nodeId:string; state?:string; reason?:string; startedAt?:string; finishedAt?:string;
     artifacts?: { artifactId: string; key: string; path: string }[];
     validation?: { key: string; passed: boolean }[];
@@ -40,6 +43,23 @@ export type WorkbenchRunActivity = {
   canvasId: string;
   attemptStates: Record<string, string>;
   attemptTimes?: Record<string, WorkbenchAttemptTime>;
+  canvasRevision?: number;
+  state?: string;
+  instances?: WorkbenchInstance[];
+  itemLists?: Record<string, { expanded: boolean; reason?: string }>;
+};
+export type WorkbenchInstance = {
+  id: string;
+  nodeId: string;
+  instanceKey?: string;
+  index?: number;
+  state: string;
+  reason?: string;
+  outputText?: string;
+  mediaPath?: string;
+  artifacts?: {artifactId: string; path: string}[];
+  maxRounds?: number;
+  repairFeedback?: {round: number; error: string};
 };
 export type WorkbenchAttemptTime = { startedAt: string; finishedAt?: string };
 

@@ -10,7 +10,7 @@ import { AUTODL_WORKFLOWS } from './src/autodlWorkflow.mjs';
 const hostedRules = new Map(AUTODL_WORKFLOWS.map(row => [row.id,row.input_rules]));
 import { isHostedVideo, hostedCommand } from "./hostedVideo.mjs";
 import { VideoError, isCliImageModel } from "./service.mjs";
-import { validateCanvas, validateHostedVideoNodes, expandVariables,resolveTemplates,resolveLinkedText, TEXT_LIMIT_CHARS, isCliNode } from "./workbenchGraph.mjs";
+import { validateCanvas, validateHostedVideoNodes, relativeMaterialPath, expandVariables,resolveTemplates,resolveLinkedText, TEXT_LIMIT_CHARS, isCliNode } from "./workbenchGraph.mjs";
 import { fingerprint, fingerprintHandle, inspectRequirements, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
 import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
@@ -19,6 +19,7 @@ import { runResources, WorkbenchRunAdmission } from "./workbenchRunAdmission.mjs
 import {resolveWorkbenchBinding, expandRootReferences, resolveCommandInputArgs, resolveNodeParameters} from "./workbenchBindings.mjs";
 import {cliImageModelId, createWorkbenchCliCatalog, readCliEvent} from "./workbenchCli.mjs";
 import { sameCanvasValue } from "./workbenchCanvasMerge.mjs";
+import { instanceRecords, instanceSummary, isItemVariable, itemExecutionNode, itemWaitSatisfied, liveAttempts, readItemList, repairBarriers } from "./workbenchInstances.mjs";
 import { archiveGeneratedTextVersions, editableArtifactExtensions, generatedVersionId, legacyEditVersionId, queryNodeTextVersions,
   readNodeTextVersion, WorkbenchTextVersions } from "./workbenchTextVersions.mjs";
 
@@ -43,6 +44,12 @@ function runAttemptActivity(run) {
   const attempts = Object.entries(run.attempts);
   return {
     runId: run.id,
+    ...(run.itemAttempts || run.roundHistory ? {
+      state: run.state, canvasRevision: run.canvasRevision,
+      instances: instanceRecords(run).filter(row => row.instanceKey !== undefined).map(instanceSummary),
+      itemLists: Object.fromEntries(run.snapshot.graph.nodes.filter(node => node.config.itemList && Object.hasOwn(run.attempts, node.id)).map(node =>
+        [node.id, { expanded: Object.hasOwn(run.itemAttempts ?? {}, node.id), reason: run.attempts[node.id].reason }])),
+    } : {}),
     attemptStates: Object.fromEntries(attempts.map(([nodeId, attempt]) => [nodeId, attempt.state])),
     attemptTimes: Object.fromEntries(attempts.flatMap(([nodeId, attempt]) => typeof attempt.startedAt === "string"
       ? [[nodeId, { startedAt: attempt.startedAt, ...(typeof attempt.finishedAt === "string" ? { finishedAt: attempt.finishedAt } : {}) }]]
@@ -365,12 +372,12 @@ export class WorkbenchRuns {
         }
         // The new registry cannot prove the original execution has stopped.
         let changed = false;
-        for (const attempt of Object.values(run.attempts)) {
+        for (const attempt of liveAttempts(run)) {
           if (attempt.state !== "running" && attempt.state !== "cancelling") continue;
           const node = run.snapshot.graph.nodes.find(node => node.id === attempt.nodeId);
           attempt.state = node?.kind === "agent" && attempt.dispatchStarted ? "waiting_agent" : "interrupted";
           attempt.reason = "original_execution_liveness_unknown";
-          attempt.uncertain = true;
+          if (!run.itemAttempts?.[attempt.nodeId] || attempt.instanceKey !== undefined) attempt.uncertain = true;
           changed = true;
         }
         if (run.cancelRequested) {
@@ -403,6 +410,7 @@ export class WorkbenchRuns {
     for(const row of completed.slice(0,Math.max(0,completed.length-32)))if(row.id!==id)this.runs.delete(row.id);
     const view=structuredClone(run),titles=new Map(run.snapshot.graph.nodes.map(node=>[node.id,node.title||node.id]));
     for(const attempt of Object.values(view.attempts))attempt.title=titles.get(attempt.nodeId)||attempt.nodeId;
+    if (run.itemAttempts || run.roundHistory) view.instances = instanceRecords(view);
     return view;
   }
   async progress(id) {
@@ -433,7 +441,13 @@ export class WorkbenchRuns {
       state: run.state, terminal: terminalRuns.has(run.state), updatedAt: run.updatedAt,
       totalNodes: attempts.length, finishedNodes: attempts.length - remainingNodes, remainingNodes,
       nodeStateCounts: Object.fromEntries(counts), runningNodes, runningGroups, waitingNodes,
+      ...this.instanceProgress(run),
     };
+  }
+  instanceProgress(run) {
+    const rows = instanceRecords(run);
+    const finishedInstances = rows.filter(row => this.projects.definition.nodeStates[row.state]?.terminal).length;
+    return { totalInstances: rows.length, finishedInstances, remainingInstances: rows.length - finishedInstances, instances: rows.map(instanceSummary) };
   }
   async list(projectId,canvasId,query={},include) {
     const limit=Number(query.limit||20);if(!Number.isSafeInteger(limit)||limit<1||limit>100)throw new VideoError("历史分页数量无效。");
@@ -561,6 +575,7 @@ export class WorkbenchRuns {
     access?.beforeMutation();
     if (this.closing || this.runtime.readOnly || !this.root) throw new VideoError("运行拥有者不可用或只读。", 423);
     this.projects.id(body?.id);
+    if (body.instanceKey !== undefined) return this.serializeStart(() => this.retryItem(projectId, canvasId, body, access));
     const intent = hash({ projectId, canvasId, ...body });
     const existingRun = async () => {
       const existing = await this.read(body.id).catch(error => {
@@ -606,7 +621,20 @@ export class WorkbenchRuns {
         return { ...structure, config };
       });
       const { outputs, ...runCanvas } = resolved;
+      const listNodes = new Map(runCanvas.graph.nodes.filter(node => node.config.itemList).map(node => [node.id, node]));
+      runCanvas.graph.nodes = runCanvas.graph.nodes.map(node => {
+        if (!listNodes.has(node.id)) return node;
+        const { command, ...config } = node.config;
+        const { requirements, ...structure } = node;
+        return { ...structure, config };
+      });
       const snapshot = expandVariables({ ...runCanvas, variables: runVariables }, runVariables);
+      for (const node of snapshot.graph.nodes) if (listNodes.has(node.id)) {
+        const original = listNodes.get(node.id);
+        const { model, ...command } = original.config.command;
+        node.config.command = { ...expandVariables(command, runVariables, isItemVariable), model: expandVariables(model, runVariables) };
+        if (original.requirements) node.requirements = expandVariables(original.requirements, runVariables, isItemVariable);
+      }
       if (outputs) snapshot.outputs = outputs.map(output => ({ ...output,
         nodeId: expandVariables(output.nodeId, runVariables), artifactKey: expandVariables(output.artifactKey, runVariables) }));
       for (const node of snapshot.graph.nodes) if (literalContent.has(node.id)) Object.assign(node.config, literalContent.get(node.id));
@@ -676,6 +704,8 @@ export class WorkbenchRuns {
             if (!producer || selected.has(producer)) continue;
             selected.add(producer); pending.push(producer);
           }
+          const listSource = graph.nodes.get(id)?.config.itemList?.source.producerNodeId;
+          if (listSource && !selected.has(listSource)) { selected.add(listSource); pending.push(listSource); }
           for (const producer of contentParents.get(id) ?? []) {
             if (selected.has(producer)) continue;
             selected.add(producer); pending.push(producer);
@@ -688,7 +718,7 @@ export class WorkbenchRuns {
         selected.clear();selected.add(body.untilNodeId);
         for(const id of selected){for(const edge of graph.incoming.get(id))selected.add(edge.from);for(const input of graph.nodes.get(id).inputs||[])if(input.producerNodeId)selected.add(input.producerNodeId);}
       }
-      scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? []);
+      scopedDependencies(snapshot, selected, graph.incoming, canvas.mediaLinks ?? [], parents => repairBarriers(parents, graph.repairs));
       const resources = runResources(projectId, canvasId, snapshot, selected);
       await this.admission.assertAvailable(resources);
       const selectedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id));
@@ -696,8 +726,8 @@ export class WorkbenchRuns {
       if (preview && !independentReviewers.length) return;
       // Self-contained selections use the canvas itself; executable tools and external
       // file roots still come exclusively from a configured workspace binding.
-      const canvasOnly = (scoped || selectedNodes.every(node => node.kind === "agent" && node.config.textOutput === true)) && !canvas.workspaceBindingKey && selectedNodes.every(node =>
-        ["human","agent","generate"].includes(node.kind) && (!node.config.cli || node.config.textOutput === true) && !node.config.contextProjection && !node.config.agentBindingKey &&
+      const canvasOnly = (scoped || selectedNodes.some(node => node.config.itemList) || selectedNodes.every(node => node.kind === "agent" && node.config.textOutput === true)) && !canvas.workspaceBindingKey && selectedNodes.every(node =>
+        ["human","agent","generate"].includes(node.kind) && (!node.config.itemList?.source.ref || node.config.itemList.source.ref.root === "canvas") && (!node.config.cli || node.config.textOutput === true) && !node.config.contextProjection && !node.config.agentBindingKey &&
         !node.config.briefRef && !node.config.checkParameterSink && !node.inputs?.length && !node.requirements?.length);
       if (canvasOnly && selectedNodes.some(node => node.config.cli) && !(access?.modelServicesAllowed || inheritedModelAccess))
         throw new VideoError("当前请求没有调用本机 CLI 生成文本的权限。",403);
@@ -734,6 +764,11 @@ export class WorkbenchRuns {
       }
       const modelServicesAllowed = access?.modelServicesAllowed === true || inheritedModelAccess;
       const hostedNodes = snapshot.graph.nodes.filter(node => selected.has(node.id) && node.enabled !== false && node.kind === "generate" && isHostedVideo(node.config.command?.model));
+      for (const node of selectedNodes.filter(node => node.enabled !== false && node.config.itemList)) {
+        const model = node.config.command.model;
+        if (isHostedVideo(model) || this.media.catalog?.models?.find(row => row.id === model)?.mode === "video")
+          throw new VideoError("按清单执行请选择图像模型。", 400);
+      }
       const inputErrors = Object.create(null);
       if (hostedNodes.length) {
         if (!modelServicesAllowed) throw new VideoError("当前请求没有调用云端视频模型的权限。", 403);
@@ -835,7 +870,7 @@ export class WorkbenchRuns {
       }
       run.frozenInputs={};
       for(const node of snapshot.graph.nodes.filter(node=>selected.has(node.id))) {
-        const refs=[...(node.inputs||[]).filter(input=>input.ref).map(input=>input.ref),...agentFileRefs(node)];
+        const refs=[...(node.inputs||[]).filter(input=>input.ref).map(input=>input.ref),...agentFileRefs(node),node.config.itemList?.source.ref].filter(Boolean);
         try {
           run.frozenInputs[node.id]=await Promise.all(refs.map(async ref=>({ref,...await fingerprint(binding.roots[ref.root],ref.path)})));
         } catch (error) {
@@ -844,25 +879,105 @@ export class WorkbenchRuns {
         }
       }
       for (const id of graph.order.filter(id => selected.has(id))) run.attempts[id] = { id: randomUUID(), nodeId: id, state: "pending" };
+      if (selectedNodes.some(node => node.config.itemList)) run.itemAttempts = {};
+      for (const [validator, { edge, region }] of graph.repairs) if (region.every(id => selected.has(id))) {
+        run.roundHistory ??= {};
+        for (const id of region) Object.assign(run.attempts[id], { instanceKey: "1", index: 0 });
+        run.attempts[validator].maxRounds = edge.maxRounds;
+      }
       for (const [id, reason] of Object.entries(inputErrors)) Object.assign(run.attempts[id], {state:"blocked",reason});
       await this.admission.assertAvailable(resources);
       run.resources = resources;
-      const acquired = [];
+      const acquired = await this.acquireResources(run);
       try {
-        for (const resource of resources) {
-          const directory = path.join(this.root, "locks", hash(resource)); await fs.mkdir(path.dirname(directory), { recursive: true });
-          try { await fs.mkdir(directory); } catch (error) { if (error.code === "EEXIST") throw new VideoError("画布或业务期次仍被原运行持有。", 409); throw error; }
-          acquired.push(directory); await this.atomic(path.join(directory, "owner.json"), { runId: run.id, resource, machineId: run.machineId });
-        }
         access?.beforeMutation();
         if (this.closing || this.runtime.readOnly || !this.root) throw new VideoError("运行拥有者不可用或只读。", 423);
         await this.persist(run); this.runs.set(run.id, run);
-      } catch (error) { for (const directory of acquired) { await fs.unlink(path.join(directory, "owner.json")).catch(missing); await fs.rmdir(directory); } throw error; }
+      } catch (error) { await this.removeAcquiredResources(acquired); throw error; }
       // §6.2: state the scope before any node runs, so the first line answers "what will this do".
       await this.log(run, { stream: "status", kind: "scope", text: this.scopeLine(run) }).catch(() => {});
       this.pump(run, previous); return structuredClone(run);
     };
     return internal?.key === insideAdmission ? operation() : this.serializeStart(operation);
+  }
+  async acquireResources(run) {
+    const acquired = [];
+    try {
+      for (const resource of run.resources) {
+        const directory = path.join(this.root, "locks", hash(resource));
+        await fs.mkdir(path.dirname(directory), { recursive: true });
+        try { await fs.mkdir(directory); }
+        catch (error) { if (error.code === "EEXIST") throw new VideoError("画布或业务期次仍被原运行持有。", 409); throw error; }
+        acquired.push(directory);
+        await this.atomic(path.join(directory, "owner.json"), { runId: run.id, resource, machineId: run.machineId });
+      }
+      return acquired;
+    } catch (error) { await this.removeAcquiredResources(acquired); throw error; }
+  }
+  async removeAcquiredResources(directories) {
+    for (const directory of directories) {
+      await fs.unlink(path.join(directory, "owner.json")).catch(missing);
+      await fs.rmdir(directory);
+    }
+  }
+  async retryItem(projectId, canvasId, body, access) {
+    const { resumeRunId, nodeId, instanceKey, attemptId } = body;
+    this.projects.id(resumeRunId);
+    this.projects.id(attemptId);
+    const current = await this.readRecord(resumeRunId);
+    if (current.projectId !== projectId || current.canvasId !== canvasId) throw new VideoError("原运行不属于此画布。", 404);
+    const previousRequest = current.itemRetries?.[body.id];
+    const intent = hash({ projectId, canvasId, resumeRunId, nodeId, instanceKey, attemptId, revision: body.revision });
+    if (previousRequest) {
+      if (previousRequest !== intent) throw new VideoError("重跑请求身份已用于不同参数。", 409);
+      return this.read(current.id);
+    }
+    const items = Object.hasOwn(current.itemAttempts ?? {}, nodeId) && current.itemAttempts[nodeId];
+    const index = items ? items.findIndex(row => row.instanceKey === instanceKey) : -1;
+    const old = items?.[index];
+    const node = current.snapshot.graph.nodes.find(row => row.id === nodeId);
+    if (!old || old.id !== attemptId || !["failed", "blocked"].includes(old.state)) throw new VideoError("清单项已更新，或当前状态不能重跑。", 409);
+    if (current.cancelRequested || !terminalRuns.has(current.state) || this.admission.hasUnsettled(current.id))
+      throw new VideoError("请先等原运行和媒体请求结束。", 409);
+    await this.flights.get(current.id);
+    if (current.canvasRevision !== body.revision) throw new VideoError("重跑须使用父运行的画布修订。", 409);
+    const { model } = node.config.command;
+    if (isCliImageModel(model) && (!access?.cliImageAllowed || !node.config.deviceId && access.modelSharing && !access.modelSharing("image", model)))
+      throw new VideoError("当前请求无权调用该图像模型。", 403);
+    const next = structuredClone(current);
+    const { item, inputEvidence } = old;
+    next.itemAttempts[nodeId][index] = { id: randomUUID(), nodeId, instanceKey, index, item, inputEvidence, state: "pending", previousAttemptId: old.id };
+    next.itemRetries = { ...next.itemRetries, [body.id]: intent };
+    next.attempts[nodeId].state = "pending";
+    delete next.attempts[nodeId].finishedAt;
+    delete next.attempts[nodeId].reason;
+    const { incoming, repairs } = validateCanvas(next.snapshot, this.projects.definition);
+    const dependencies = scopedDependencies(next.snapshot, next.selected, incoming, next.dependencyLinks, parents => repairBarriers(parents, repairs));
+    const changed = new Set([nodeId]);
+    for (let grew = true; grew;) {
+      grew = false;
+      for (const [id, parents] of dependencies) {
+        if (changed.has(id) || ![...parents].some(parent => changed.has(parent))) continue;
+        const attempt = next.attempts[id];
+        if (attempt.state !== "blocked" || attempt.startedAt) continue;
+        attempt.state = "pending";
+        delete attempt.reason;
+        changed.add(id);
+        grew = true;
+      }
+    }
+    next.state = "running";
+    await this.admission.assertAvailable(next.resources);
+    const acquired = await this.acquireResources(next);
+    try {
+      access?.beforeMutation();
+      if (this.closing) throw new VideoError("运行拥有者正在停止。", 423);
+      await this.persist(next);
+    } catch (error) { await this.removeAcquiredResources(acquired); throw error; }
+    this.releases.delete(next.id);
+    this.runs.set(next.id, next);
+    this.pump(next);
+    return this.read(next.id);
   }
   async *comparableRunRecords(run, access) {
     const history = [];
@@ -913,8 +1028,12 @@ export class WorkbenchRuns {
       if (!needed.size) break;
     }
     const errors = Object.create(null);
-    for (const { from, to, condition, allowSkip } of external) {
+    for (const { from, to, condition, allowSkip, waitForItems } of external) {
       const state = states.get(from);
+      if (waitForItems) {
+        errors[to] = "前 N 项等待需要在同一运行中选择清单与后继节点。";
+        continue;
+      }
       const accepted = state === "skipped" ? condition === "completed" && allowSkip : state && (condition === "completed" || state === "succeeded");
       if (!accepted) errors[to] ??= `前置节点「${nodes.get(from)?.title || from}」缺少有效运行结果。`;
     }
@@ -970,8 +1089,25 @@ export class WorkbenchRuns {
     }})().catch(error=>{if(!this.closing)this.recordIssues.push({scope:'agent-events',code:'subscription_interrupted'});}).finally(()=>{this.agentEventStream=undefined;this.agentEventFlight=undefined;});
   }
   async advance(run, previous, retryPreparedAgent) {
-    const { nodes, incoming } = validateCanvas(run.snapshot, this.projects.definition);
-    const dependencies = scopedDependencies(run.snapshot, run.selected, incoming, run.dependencyLinks);
+    const { nodes, incoming, repairs } = validateCanvas(run.snapshot, this.projects.definition);
+    let barriers;
+    const dependencies = scopedDependencies(run.snapshot, run.selected, incoming, run.dependencyLinks, parents => {
+      barriers = repairBarriers(parents, repairs);
+    });
+    const prefix = new Map([...incoming].map(([id, edges]) => {
+      const candidates = new Map();
+      const fullWait = new Set();
+      for (const edge of edges) {
+        if (!edge.waitForItems) fullWait.add(edge.from);
+        else if ((candidates.get(edge.from)?.waitForItems ?? 0) < edge.waitForItems) candidates.set(edge.from, edge);
+      }
+      for (const parent of fullWait) candidates.delete(parent);
+      return [id, candidates];
+    }));
+    const earlyReady = (id, parent) => {
+      const edge = prefix.get(id)?.get(parent);
+      return edge && !barriers.get(id)?.includes(parent) && itemWaitSatisfied(run, edge);
+    };
     const upstreamSources = new Map();
     const retryIds = new Set(retryPreparedAgent ? run.selected : []);
     const execute=async nodeId=>{for (const id of [nodeId]) {
@@ -980,23 +1116,36 @@ export class WorkbenchRuns {
       const attempt = run.attempts[id];
       if (this.projects.definition.nodeStates[attempt.state]?.terminal) continue;
       if(node.kind==="agent"&&attempt.dispatchStarted){await this.agent(run,node,attempt,retryIds.delete(id));await this.persist(run);continue;}
-      if (!run.scoped && Object.values(run.attempts).some(row => row.state === "failed" && nodes.get(row.nodeId).gate)) { attempt.state = "blocked"; attempt.reason = "gate_failed"; continue; }
-      const edges = incoming.get(id).filter(edge => !run.scoped || Object.hasOwn(run.attempts, edge.from)), parents = edges.map(edge => run.attempts[edge.from]);
-      if (parents.some(parent => !parent || !this.projects.definition.nodeStates[parent.state]?.terminal)) continue;
+      if (!run.scoped && Object.values(run.attempts).some(row => row.state === "failed" && nodes.get(row.nodeId).gate &&
+          (!row.maxRounds || Number(row.instanceKey) >= row.maxRounds))) { attempt.state = "blocked"; attempt.reason = "gate_failed"; continue; }
+      if (barriers.get(id)?.some(gate => run.attempts[gate].state !== "succeeded")) { attempt.state = "blocked"; attempt.reason = "repair_not_passed"; continue; }
+      const edges = incoming.get(id).filter(edge => !run.scoped || Object.hasOwn(run.attempts, edge.from));
       if (edges.some(edge => {
         const parent = run.attempts[edge.from];
+        if (!parent) return true;
+        if (edge.waitForItems) return !itemWaitSatisfied(run, edge);
         if (parent.state === "skipped") return !(edge.condition === "completed" && edge.allowSkip);
-        return edge.condition === "success" && parent.state !== "succeeded";
+        return (edge.condition === "success" || nodes.get(edge.from)?.config.itemList) && parent.state !== "succeeded";
       })) { attempt.state = "blocked"; attempt.reason = "dependency_not_satisfied"; continue; }
       if (node.enabled === false) { attempt.state = "skipped"; continue; }
       const inputEvidence = [];
       try {
       node = resolveScopedContent(node, run.scopedInputs?.[id], run.attempts);
+      const listInputs = Object.fromEntries([...dependencies.get(id)].flatMap(parent => {
+        if (!Object.hasOwn(run.itemAttempts ?? {}, parent)) return [];
+        if (!earlyReady(id, parent) && run.attempts[parent].state !== "succeeded") throw new Error("上游清单尚未满足等待条件。");
+        const count = prefix.get(id)?.get(parent)?.waitForItems ?? run.itemAttempts[parent].length;
+        return [[parent, run.itemAttempts[parent].slice(0, count).map(instanceSummary)]];
+      }));
+      if (Object.keys(listInputs).length) attempt.instanceInputs = listInputs;
       for (const input of node.inputs || []) {
         if (input.producerNodeId) {
           const parent = run.attempts[input.producerNodeId] ?? run.scopedInputs?.[id]?.artifacts?.[input.producerNodeId], artifact = parent?.artifacts?.filter(row => row.key === input.artifactKey);
-          if (parent?.state !== "succeeded" || !artifact?.length) throw new Error(`输入未就绪：${input.producerNodeId}/${input.artifactKey}`);
-          for (const row of artifact) {
+          const listRows = Object.hasOwn(listInputs, input.producerNodeId) ? listInputs[input.producerNodeId] : undefined;
+          const files = listRows ? run.itemAttempts[input.producerNodeId].slice(0, listRows.length).flatMap(row =>
+            (row.artifacts ?? []).filter(file => file.key === input.artifactKey)) : artifact;
+          if ((!listRows && parent?.state !== "succeeded") || !files?.length) throw new Error(`输入未就绪：${input.producerNodeId}/${input.artifactKey}`);
+          for (const row of files) {
             const current=await fingerprint(run.binding.roots[row.root],row.path);
             if(current.sha256!==row.sha256||current.bytes!==row.bytes)throw new Error("上游产物在完成后发生变化。");
             inputEvidence.push({...row,...current});
@@ -1010,6 +1159,8 @@ export class WorkbenchRuns {
         inputEvidence.push({ref,...await fingerprint(run.binding.roots[ref.root],ref.path)});
       }
       for(const frozen of run.frozenInputs[id]||[]) {
+        const listFile = node.config.itemList?.source.ref;
+        if (listFile?.root === frozen.ref.root && listFile.path === frozen.ref.path) continue;
         const current=inputEvidence.find(row=>row.ref?.root===frozen.ref.root&&row.ref?.path===frozen.ref.path);
         if(!current || current.sha256!==frozen.sha256 || current.bytes!==frozen.bytes)throw new Error("输入在运行受理后发生变化。");
       }
@@ -1034,7 +1185,7 @@ export class WorkbenchRuns {
       }
       const old = previous?.attempts[id];
       const parentsReused = [...edges.map(edge => edge.from), ...(node.inputs || []).map(input => input.producerNodeId).filter(Boolean)].every(parentId => run.attempts[parentId]?.reusedFromAttemptId);
-      if (old?.state === "succeeded" && old.signature === attempt.signature && parentsReused) {
+      if (!node.config.itemList && attempt.instanceKey === undefined && old?.state === "succeeded" && old.signature === attempt.signature && parentsReused) {
         const fingerprints = await Promise.all((old.artifacts || []).map(async row => ({ row, current: await fingerprint(run.binding.roots[row.root], row.path).catch(() => null) })));
         if (fingerprints.every(({ row, current }) => current?.sha256 === row.sha256 && current.bytes === row.bytes)) {
           attempt.state = "succeeded"; attempt.reusedFromAttemptId = old.id; attempt.artifacts = old.artifacts; attempt.validation = old.validation;
@@ -1044,7 +1195,7 @@ export class WorkbenchRuns {
         }
       }
       attempt.inputEvidence = inputEvidence;
-      attempt.baseline ??= await inspectRequirements(node.requirements, run.binding.roots);
+      if (!node.config.itemList) attempt.baseline ??= await inspectRequirements(node.requirements, run.binding.roots);
       if (run.cancelRequested || this.closing) { attempt.state = "cancelled"; continue; }
       if (node.kind === "human") { attempt.state = "waiting_human"; await this.persist(run); continue; }
       if (needsApproval(node) && !attempt.confirmation) {
@@ -1055,6 +1206,10 @@ export class WorkbenchRuns {
           attempt.reason = "approval_required";
           await this.persist(run);
         }
+        continue;
+      }
+      if (node.config.itemList) {
+        await this.executeItemList(run, node, attempt);
         continue;
       }
       if (node.kind === "agent" && !node.config.manualContent && !node.config.cli && !node.config.apiModelId) {
@@ -1076,28 +1231,8 @@ export class WorkbenchRuns {
         else if (node.kind === "agent" && node.config.cli) receipt = await this.cliAgent(run, node, attempt);
         else if (node.kind === "agent" && node.config.apiModelId) receipt = await this.apiModelText(run, node, attempt);
         else if (node.kind === "generate") {
-          if(!attempt.jobId) {
-            attempt.jobId=node.config.jobId;
-            if(!attempt.jobId&&node.config.command){
-              attempt.mediaRequestStarted=true;await this.persist(run);
-              if (run.cancelRequested || this.closing) {
-                attempt.state = "cancelled"; delete attempt.mediaRequestStarted; delete attempt.uncertain; delete attempt.reason; continue;
-              }
-              try{const submitted=await this.media.submit(node.config.command,attempt.id,undefined,{deviceId:node.config.deviceId||"",modelCall:{source:"workbench",caller:node.title||node.id,reference:run.id},...(run.cliImageAllowed ? {cliImageAllowed:true} : {}),...(isHostedVideo(node.config.command.model) && run.modelServicesAllowed === true ? {modelServicesAllowed:true} : {})});attempt.jobId=submitted.id;}
-              catch(error){
-                const original=this.media.submissionReceipt?.(attempt.id);
-                if(original)attempt.jobId=original.id;
-                else {if(!error.status)error.uncertain=true;else delete attempt.uncertain;throw error;}
-              }
-            }
-            if(!attempt.jobId)throw new Error("生成节点缺少生成参数或原媒体 jobId。");
-            await this.persist(run);
-          }
-          if (run.cancelRequested || this.closing) { await this.cancelMedia(attempt); continue; }
-          const job=await this.waitForMedia(attempt.jobId,attempt.id);
-          if (run.cancelRequested || this.closing) continue;
-          if (job.status !== "succeeded") throw new Error("原媒体任务未成功。");
-          receipt = { jobId: job.id, completed: true };
+          receipt = await this.executeGeneration(run, node, attempt);
+          if (!receipt) continue;
         } else throw new Error("节点能力不可执行。");
         if (run.cancelRequested || this.closing) { attempt.state = "cancelled"; delete attempt.uncertain; continue; }
         if (!receipt.completed) throw new Error("执行未取得完成证据。");
@@ -1116,8 +1251,28 @@ export class WorkbenchRuns {
       parents: dependencies,
       nodes, attempts: run.attempts,
       isTerminal: attempt => this.projects.definition.nodeStates[attempt.state]?.terminal,
+      earlyReady,
       stopping: () => run.cancelRequested || this.closing,
-      execute, subscribe: notify => {
+      execute: async id => {
+        await execute(id);
+        const validator = run.attempts[id], repair = repairs.get(id);
+        if (!validator.maxRounds || validator.state !== "failed" || !repair || run.cancelRequested || this.closing) return;
+        const round = Number(validator.instanceKey);
+        if (round >= validator.maxRounds) return;
+        const feedback = { validatorNodeId: id, attemptId: validator.id, round, error: validator.reason };
+        const staged = await Promise.all(repair.region.map(member => this.archiveRoundArtifacts(run, run.attempts[member])));
+        if (run.cancelRequested || this.closing) return;
+        for (const [index, member] of repair.region.entries()) {
+          const old = run.attempts[member];
+          if (staged[index]?.length) old.artifacts = staged[index];
+          (run.roundHistory[member] ??= []).push(old);
+          run.attempts[member] = { id: randomUUID(), nodeId: member, instanceKey: String(round + 1), index: round, state: "pending",
+            ...(member === id ? { maxRounds: validator.maxRounds, repairFeedback: feedback } : {}),
+            ...(member === repair.edge.to ? { repairFeedback: feedback } : {}) };
+        }
+        await this.persist(run);
+        this.schedulerWake.get(run.id)?.();
+      }, subscribe: notify => {
         this.schedulerWake.set(run.id, () => {
           if (this.agentRetryRequests.delete(run.id)) for (const id of run.selected) retryIds.add(id);
           notify();
@@ -1126,15 +1281,142 @@ export class WorkbenchRuns {
       },
     });
     this.summarize(run); await this.persist(run);
-    if (terminalRuns.has(run.state)) await this.release(run);
+    if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) await this.release(run);
+  }
+  async archiveRoundArtifacts(run, attempt) {
+    const archived = [];
+    for (const artifact of attempt.artifacts ?? []) {
+      const source = await ownedFile(run.binding.roots[artifact.root], artifact.path);
+      const relative = `round-artifacts/${run.id}/${artifact.artifactId}${path.extname(source)}`;
+      const target = path.join(this.root, relative);
+      await fs.mkdir(path.dirname(target), { recursive: true });
+      await fs.copyFile(source, target);
+      const copied = await fingerprint(this.root, relative);
+      if (copied.sha256 !== artifact.sha256 || copied.bytes !== artifact.bytes) throw new Error("返修产物在保存前发生变化。");
+      archived.push({ ...artifact, sourcePath: artifact.path, root: "workbenchRunEvidence", path: relative });
+    }
+    return archived;
+  }
+  async executeGeneration(run, node, attempt) {
+    if (!attempt.jobId) {
+      attempt.jobId = node.config.jobId;
+      if (!attempt.jobId && node.config.command) {
+        attempt.mediaRequestStarted = true;
+        await this.persist(run);
+        if (run.cancelRequested || this.closing) {
+          attempt.state = "cancelled";
+          delete attempt.mediaRequestStarted;
+          delete attempt.uncertain;
+          delete attempt.reason;
+          return;
+        }
+        try {
+          const submitted = await this.media.submit(node.config.command, attempt.id, undefined, {
+            deviceId: node.config.deviceId || "",
+            modelCall: { source: "workbench", caller: node.title || node.id, reference: run.id },
+            ...(run.cliImageAllowed ? { cliImageAllowed: true } : {}),
+            ...(isHostedVideo(node.config.command.model) && run.modelServicesAllowed === true ? { modelServicesAllowed: true } : {}),
+          });
+          attempt.jobId = submitted.id;
+        } catch (error) {
+          const original = this.media.submissionReceipt?.(attempt.id);
+          if (original) attempt.jobId = original.id;
+          else {
+            if (!error.status) error.uncertain = true;
+            else { delete attempt.mediaRequestStarted; delete attempt.uncertain; }
+            throw error;
+          }
+        }
+      }
+      if (!attempt.jobId) throw new Error("生成节点缺少生成参数或原媒体 jobId。");
+      await this.persist(run);
+    }
+    if (run.cancelRequested || this.closing) { await this.cancelMedia(attempt); return; }
+    const job = await this.waitForMedia(attempt.jobId, attempt.id);
+    if (run.cancelRequested || this.closing) return;
+    if (job.status !== "succeeded") {
+      const failure = new Error(attempt.instanceKey !== undefined && job.error ? job.error : "原媒体任务未成功。");
+      if (attempt.instanceKey !== undefined && job.status === "interrupted") failure.uncertain = true;
+      throw failure;
+    }
+    if (attempt.instanceKey !== undefined) attempt.mediaPath = this.media.view?.(job)?.imageUrl;
+    return { jobId: job.id, completed: true };
+  }
+  async executeItemList(run, node, aggregate) {
+    let items = Object.hasOwn(run.itemAttempts, node.id) ? run.itemAttempts[node.id] : undefined;
+    if (!items) {
+      try { items = await readItemList(run, node); }
+      catch (error) { aggregate.state = "failed"; aggregate.reason = error.message; return; }
+      if (run.cancelRequested || this.closing) return;
+      Object.defineProperty(run.itemAttempts, node.id, { value: items, enumerable: true, writable: true, configurable: true });
+    }
+    aggregate.state = "running";
+    aggregate.startedAt ??= timestamp();
+    await this.persist(run);
+    const { concurrency = 1, onFailure = "continue" } = node.config.itemList;
+    const queue = items.filter(row => row.state === "pending");
+    let next = 0, stopped = onFailure === "stop" && items.some(row => row.state === "failed");
+    // An explicit retry is a single-item queue, even after a prior stop.
+    if (queue.length === 1 && queue[0].previousAttemptId) stopped = false;
+    const worker = async () => {
+      while (next < queue.length && !stopped && !run.cancelRequested && !this.closing) {
+        const attempt = queue[next++];
+        await this.executeItem(run, node, attempt);
+        if (onFailure === "stop" && attempt.state !== "succeeded") stopped = true;
+        this.schedulerWake.get(run.id)?.();
+      }
+    };
+    const workers = await Promise.allSettled(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+    const failure = workers.find(worker => worker.status === "rejected");
+    if (failure) throw failure.reason;
+    for (const attempt of queue.slice(next)) if (attempt.state === "pending") {
+      attempt.state = run.cancelRequested || this.closing ? "cancelled" : "blocked";
+      attempt.reason = "item_list_stopped";
+    }
+    const successful = items.filter(row => row.state === "succeeded");
+    aggregate.artifacts = successful.flatMap(row => row.artifacts ?? []);
+    aggregate.validation = successful.flatMap(row => row.validation ?? []);
+    aggregate.finishedAt = timestamp();
+    aggregate.state = run.cancelRequested || this.closing ? "cancelled" : items.some(row => row.uncertain) ? "interrupted"
+      : successful.length === items.length ? "succeeded" : "failed";
+    if (!items.length) aggregate.reason = "item_list_empty";
+    await this.persist(run);
+  }
+  async executeItem(run, node, attempt) {
+    attempt.state = "running";
+    attempt.startedAt = timestamp();
+    await this.persist(run);
+    await this.log(run, { attemptId: attempt.id, nodeId: node.id, stream: "status", kind: "start", text: `${node.title || node.id} · ${attempt.instanceKey}` });
+    try {
+      const execution = itemExecutionNode(node, attempt);
+      attempt.input = execution.config.command;
+      for (const requirement of execution.requirements ?? []) relativeMaterialPath(requirement.path);
+      attempt.baseline = await inspectRequirements(execution.requirements, run.binding.roots);
+      if (run.cancelRequested || this.closing) { attempt.state = "cancelled"; return; }
+      const receipt = await this.executeGeneration(run, execution, attempt);
+      if (!receipt) return;
+      if (run.cancelRequested || this.closing) { attempt.state = "cancelled"; return; }
+      Object.assign(attempt, await validateArtifacts(execution, run.binding.roots, attempt.baseline, receipt, attempt.id, run.machineId));
+      attempt.receipt = receipt;
+      attempt.state = "succeeded";
+    } catch (error) {
+      attempt.reason = error.message;
+      attempt.state = error.uncertain ? "interrupted" : run.cancelRequested ? "cancelled" : "failed";
+      if (error.uncertain) attempt.uncertain = true;
+    } finally {
+      attempt.finishedAt = timestamp();
+      await this.log(run, { attemptId: attempt.id, nodeId: node.id, stream: "status", kind: attempt.state, text: this.finishLine(node, attempt) });
+      await this.persist(run);
+    }
   }
   summarize(run) {
     const attempts = Object.values(run.attempts), nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
     run.failures = attempts.filter(row => ["failed", "blocked", "interrupted"].includes(row.state)).map(row => row.nodeId);
     run.waiting = attempts.filter(row => isWaitingHuman(row.state) || row.state === "waiting_agent").map(row => ({ nodeId: row.nodeId, state: row.state }));
     const failedGate = attempts.some(row => row.state === "failed" && nodes.get(row.nodeId).gate);
-    const active = attempts.some(row => ["running", "cancelling"].includes(row.state)||row.state==="waiting_agent"&&row.dispatchStarted&&!row.completionConfirmed&&!preparedAgentCanRetry(row, row.originalReceipt));
-    run.state = run.cancelRequested ? active || attempts.some(row => row.uncertain) ? "cancelling" : "cancelled"
+    const live = liveAttempts(run);
+    const active = live.some(row => ["running", "cancelling"].includes(row.state)||row.state==="waiting_agent"&&row.dispatchStarted&&!row.completionConfirmed&&!preparedAgentCanRetry(row, row.originalReceipt));
+    run.state = run.cancelRequested ? active || live.some(row => row.uncertain) ? "cancelling" : "cancelled"
       : active ? "running" : failedGate && (!run.scoped || !run.waiting.length) ? "failed"
       : attempts.some(row => row.state === "interrupted") ? "interrupted"
       : run.waiting.some(row => isWaitingHuman(row.state)) ? "waiting_human"
@@ -1200,6 +1482,15 @@ export class WorkbenchRuns {
     for (const [key, reference] of Object.entries(tool.envRefs || {})) { if (!process.env[reference]) throw new Error("命令环境变量引用不可用。"); env[key] = process.env[reference]; secrets.push(env[key]); }
     const redactions = [...new Set(secrets.flatMap(secret => [secret, ...secret.split(/[\r\n]+/) ]).filter(Boolean))].sort((a, b) => b.length - a.length);
     const redact = text => redactions.reduce((result, secret) => result.split(secret).join("[redacted]"), text);
+    if (attempt.repairFeedback) env.RABI_WORKBENCH_REPAIR_ERROR = attempt.repairFeedback.error;
+    if (attempt.instanceInputs) {
+      const serialized = JSON.stringify(attempt.instanceInputs);
+      const file = path.join(this.root, "instance-inputs", run.id, attempt.id + ".json");
+      await this.atomicContent(file, serialized);
+      env.RABI_WORKBENCH_INSTANCE_INPUTS_FILE = file;
+      if (serialized.length <= 12000) env.RABI_WORKBENCH_INSTANCE_INPUTS = serialized;
+    }
+    const diagnostics = new Map();
     const buffers = new Map(),withheld=new Set(); let logQueue = Promise.resolve();
     const output = (stream, text) => {
       if(withheld.has(stream)){const end=text.indexOf("\n");if(end<0)return;withheld.delete(stream);text=text.slice(end+1);}
@@ -1214,7 +1505,9 @@ export class WorkbenchRuns {
           const parsed = cli.onLine(redact(line));
           if (parsed !== false) continue;
         }
-        logQueue = logQueue.then(() => this.log(run, { attemptId: attempt.id, stream, text: redact(line) }));
+        const safeLine = redact(line);
+        if (attempt.maxRounds && line.trim()) diagnostics.set(stream, `${diagnostics.get(stream) ?? ""}\n${safeLine}`.slice(-4000));
+        logQueue = logQueue.then(() => this.log(run, { attemptId: attempt.id, stream, text: safeLine }));
       }
       return logQueue;
     };
@@ -1261,7 +1554,10 @@ export class WorkbenchRuns {
       // has scheduled the next revision round). A node may declare those codes as accepted;
       // the default stays strict so an unexpected failure still fails the node.
       const accepted = Array.isArray(node.config.acceptExitCodes) ? node.config.acceptExitCodes : [];
-      if (!cli && receipt.exitCode !== 0 && !accepted.includes(receipt.exitCode)) throw new Error(`命令退出码：${receipt.exitCode}`);
+      if (!cli && receipt.exitCode !== 0 && (attempt.maxRounds || !accepted.includes(receipt.exitCode))) {
+        const detail = diagnostics.get("stderr")?.trim() || diagnostics.get("stdout")?.trim();
+        throw new Error(`命令退出码：${receipt.exitCode}${detail ? "\n" + detail : ""}`);
+      }
       return { ...receipt, completed: true, ...(node.config.validationOnly ? { validated: attempt.inputEvidence.filter(row => row.ref).map(row => ({ path: row.ref.path, sha256: row.sha256 })) } : {}) };
     } finally {
       this.processes.delete(attempt.id);
@@ -1348,6 +1644,8 @@ export class WorkbenchRuns {
     if (!brief && includeExecutionEvidence) throw new Error("Agent 节点缺少任务书或提示词。");
     for (const file of node.config.attachments ?? []) if (file.kind === "text") brief += "\n\n" + file.name + "\n" + file.text;
     if (node.config.linkedMediaContext) brief += "\n\n引用的画布文本：\n" + node.config.linkedMediaContext;
+    if (attempt.repairFeedback) brief += "\n\n上一轮校验未通过，校验输出如下：\n" + attempt.repairFeedback.error;
+    if (attempt.instanceInputs) brief += "\n\n上游清单结果：\n" + JSON.stringify(attempt.instanceInputs);
     if (node.config.multiTurn === true) brief += multiTurnContext(node.config.conversation);
     const projection = node.config.contextProjection;
     if (projection) {
@@ -1792,7 +2090,7 @@ export class WorkbenchRuns {
     this.observeAgentEvents();
     access?.beforeMutation();await this.read(id);const run=this.runs.get(id);
     if(run.cancelRequested) {
-      for(const attempt of Object.values(run.attempts).filter(attempt=>attempt.uncertain)) {
+      for(const attempt of liveAttempts(run).filter(attempt=>attempt.uncertain)) {
         const node=run.snapshot.graph.nodes.find(node=>node.id===attempt.nodeId);
         const exited=node.kind==="agent"&&!node.config.cli&&!node.config.apiModelId? await this.reconcileCancelledAgent(run,node,attempt,access)
           :node.kind==="generate"? this.media.catalog?.states[this.media.jobs.get(attempt.jobId)?.status]?.terminal
@@ -2033,10 +2331,10 @@ export class WorkbenchRuns {
     access?.assert();
     this.projects.id(artifactId);
     const run = await this.read(id);
-    const attempt = Object.values(run.attempts).find(row => row.artifacts?.some(item => item.artifactId === artifactId));
+    const attempt = instanceRecords(run).find(row => row.artifacts?.some(item => item.artifactId === artifactId));
     const artifact = attempt?.artifacts.find(row => row.artifactId === artifactId);
     if(!artifact)throw new VideoError("产物不属于此运行。",404);
-    return { run, attempt, artifact, root: run.binding.roots[artifact.root] };
+    return { run, attempt, artifact, root: artifact.root === "workbenchRunEvidence" ? this.root : run.binding.roots[artifact.root] };
   }
   async listArtifacts(id, access, signal) {
     access?.assert();
@@ -2052,7 +2350,9 @@ export class WorkbenchRuns {
       const output = { key, ...(label !== undefined ? { label } : {}), nodeId, artifactKey,
         status: attempt && !this.projects.definition.nodeStates[attempt.state]?.terminal ? "pending" : "not-produced", files: [] };
       outputs.push(output);
-      for (const artifact of verifiedOutputArtifacts(attempt, artifactKey)) {
+      const items = Object.hasOwn(run.itemAttempts ?? {}, nodeId) ? run.itemAttempts[nodeId] : undefined;
+      const artifacts = items ? items.flatMap(row => verifiedOutputArtifacts(row, artifactKey)) : verifiedOutputArtifacts(attempt, artifactKey);
+      for (const artifact of artifacts) {
         signal?.throwIfAborted();
         access?.assert();
         let file = verified.get(artifact.artifactId);
@@ -2077,6 +2377,7 @@ export class WorkbenchRuns {
       }
       const statuses = new Set(output.files.map(file => file.status));
       if (statuses.size) output.status = statuses.size === 1 ? statuses.values().next().value : "partial";
+      if (output.files.length && items?.some(row => row.state !== "succeeded")) output.status = "partial";
     }
     access?.assert();
     signal?.throwIfAborted();
@@ -2099,7 +2400,7 @@ export class WorkbenchRuns {
     const record = await this.runArtifact(id, artifactId, access);
     const { run, attempt, artifact, root } = record;
     const producer = run.snapshot.graph.nodes.find(node => node.id === attempt.nodeId);
-    if (attempt.state !== "succeeded" || !producer?.requirements?.some(row => row.key === artifact.key) ||
+    if (artifact.root === "workbenchRunEvidence" || attempt.state !== "succeeded" || !producer?.requirements?.some(row => row.key === artifact.key) ||
         !editableArtifactExtensions.has(path.extname(artifact.path).toLowerCase())) {
       throw new VideoError("此产物不支持正文编辑。", 415);
     }
@@ -2304,7 +2605,7 @@ export class WorkbenchRuns {
     access?.beforeMutation();await this.read(id);const run = this.runs.get(id);
     if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) return this.read(id);
     run.cancelRequested = true; run.state = "cancelling";
-    for (const attempt of Object.values(run.attempts)) {
+    for (const attempt of liveAttempts(run)) {
       const process = this.processes.get(attempt.id);
       const modelRequest = this.modelRequests.get(attempt.id);
       if (modelRequest) {
