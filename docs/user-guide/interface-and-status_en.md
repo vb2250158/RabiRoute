@@ -32,6 +32,8 @@ http://<Rabi-PC-LAN-IP>:<current-manager-port>/#/roles/<RoleId>/knowledge?webgui
 
 The browser URL identifies the selected role or Route and page. Refresh, bookmarks and browser history restore that selection. Role pages do not require a Route binding, and selecting a role does not rewrite Route references.
 
+When you reopen or reload a page in the same browser tab, Message Connectors and Installed Plugins show recent results while they refresh in the background. Returning to the device list in Connectivity Settings keeps the current list visible until the new results arrive.
+
 The Route configuration name is URL-encoded. Any Route-scoped link selects that Route before rendering the page. Switching the sidebar Route updates the current browser session to the same page type under the new Route. To bookmark, reopen, or share the shortcut with an authorized device on the same LAN, use a complete keyed link rather than the address bar after WebGUI has removed the key.
 
 WebGUI keeps the URL key in the current browser session, automatically applies it to HTTP, SSE, and persona-avatar requests, and removes it from the address bar so later screenshots do not keep exposing it. Rotating the key immediately invalidates old links. Local or authenticated connections can manage the switch and key without another administration grant. If the link times out, confirm the current port through Host status, then check whether Windows Firewall allows this generation's RabiRoute Manager on private/domain networks. Never publish the link in a public chat, log, or repository, and do not bookmark a previous generation's dynamic port as a permanent address.

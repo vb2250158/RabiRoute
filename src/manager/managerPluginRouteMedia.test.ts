@@ -1,6 +1,6 @@
 import { interactiveOperation, LAN_AGENT_INTERACTIVE_ROUTES } from "../plugins/io.rabiroute.manager.core/src/manager/lanAgentInteractiveContract.js";
 import { createLanAgentComputerOperations } from '../plugins/io.rabiroute.manager.core/src/manager/lanAgentComputerRoutes.js';
-import { compileApiOperation } from './apiOperationContract.js';
+import { compileApiOperation, validateApiOperationResult } from './apiOperationContract.js';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import type { ApiOperationDefinition, ApiOperationResult } from './apiOperationContract.js';
@@ -107,10 +107,16 @@ test('stream retains its framing and omits image response declarations', async (
     assert.equal(response.headers.get('x-rabiroute-media'), null);
     assert.equal(receipt.body, 'data: {"ready":true}\n\n');
 });
-test('actual computer operation registers its single and compound response paths', () => {
+test('actual computer operation advertises media and accepts JPEG and PNG desktop frames', () => {
     const [operation] = createLanAgentComputerOperations({ registry: {}, isManagementRequestAuthorized: () => true } as any);
     assert.deepEqual((operation!.contract.responses['200']!.schema as Record<string, unknown>)['x-rabiroute-media'], declaration);
-    assert.doesNotThrow(() => compileApiOperation(operation!));
+    const compiled = compileApiOperation(operation!);
+    const capture = { width: 1, height: 1, bounds: { x: 0, y: 0, width: 1, height: 1 }, capturedAt: 'fixture', data: png };
+    for (const mimeType of ['image/jpeg', 'image/png']) {
+        assert.doesNotThrow(() => validateApiOperationResult(compiled, {
+            status: 200, body: { code: 0, data: { ...capture, mimeType } }
+        }));
+    }
 });
 
 
