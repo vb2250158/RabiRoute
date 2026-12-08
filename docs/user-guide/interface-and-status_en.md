@@ -50,6 +50,10 @@ The remote entry uses the same Route page names. Replace `knowledge` with `overv
 
 Replace the final page with `overview` or another WebGUI route when needed. This remote entry does not use the LAN `webgui_token`; it uses the browser's Relay management login cookie, while the PC worker separately authenticates with its application token. Ordinary APIs, images, attachments, audio, downloads, and byte-range video playback return to the selected PC's loopback Manager, and Manager events refresh through remote SSE. If the shell opens but data, attachments, or live status do not, verify that the target PC is online in Relay, the RabiGUID is correct, and the Relay script plus `ribiwebgui/dist` were published together. Restarting only the local Manager does not update the public Relay.
 
+## Model Services
+
+Go to **Model Services → Model Library → Language models**. The Codex API row shows remaining usage and reset times for each subscription account under **Size / quota**. Select **Refresh quota** to check again. The WorkBuddy API and Grok API rows link to their providers' usage pages.
+
 ## Connectivity Settings
 
 Go to **Connectivity Settings → Configuration → Model services** to browse local models by their Model services categories. Open a category to pause sharing for that category. Text-to-speech, speech recognition, speaker recognition, and local image and video generation also have individual model switches. Turning a category back on restores your saved model choices. The switch at the top controls all categories. API and CLI entries with a local-only workflow are labeled **Local use only**.

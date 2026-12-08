@@ -11,7 +11,8 @@ test("model management renders the catalog as a table instead of cards", () => {
   assert.match(table, /<table class="model-table">/);
   assert.match(table, /<th scope="col" class="model-column">\{\{ labels\.model \}\}<\/th>/);
   assert.match(table, /<template v-for="\{ type, row \} in entries"/);
-  assert.match(table, /<td colspan="7">/);
+  assert.match(table, /<td colspan="5">/);
+  assert.doesNotMatch(table, /class="(?:runtime|source)-column"/);
   assert.ok(table.indexOf("props.apiRows ?? []") > table.indexOf("props.rows.map"));
   assert.match(table, /<ModelLibraryTags :name="row.name" :abilities="row.abilities"/);
   assert.match(table, /模型类型/);

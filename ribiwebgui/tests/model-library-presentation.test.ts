@@ -51,6 +51,23 @@ test("AutoDL renders one provider with searchable, workflow-specific capabilitie
   assert.deepEqual(tts.abilities.map(item => item.id), ["tts", "voice-clone", "emotion"]);
 });
 
+test("OpenCode lists each connection as a group without a model subtitle", () => {
+  const entries = [
+    { id: "go", modelId: "deepseek", modelLabel: "DeepSeek Flash", connectionId: "go", connectionName: "OpenCode API" },
+    { id: "go-glm", modelId: "glm", modelLabel: "GLM Flash", connectionId: "go", connectionName: "OpenCode API" },
+    { id: "other-go", modelId: "glm", modelLabel: "GLM Flash", connectionId: "other-go", connectionName: "Studio Go" }
+  ].map(row => ({ ...row, name: row.connectionName + " · " + row.modelLabel, provider: "compatible", catalogProvider: "opencode-go",
+    runtime: "OpenAI compatible", abilities: [], runtimeIcon: "mdi-api", size: "—" }));
+  const groups = apiModelLibraryRows(entries, "", false);
+  assert.deepEqual(groups.map(row => row.name), ["OpenCode API", "Studio Go"]);
+  assert.equal(groups[0]?.modelId, undefined);
+  assert.equal(groups[0]?.connectionId, "go");
+  assert.equal(groups[0]?.catalog?.count, "2 个模型");
+  assert.deepEqual(groups[0]?.catalog?.allModels.map(model => model.label), ["DeepSeek Flash", "GLM Flash"]);
+  const [matches] = apiModelLibraryRows(entries, "glm", false);
+  assert.deepEqual(matches?.catalog?.models.map(model => model.serviceId), ["go-glm"]);
+});
+
 test("Volcengine TTS 2.0 exposes documented features and qualifies the selected voice", () => {
   const service = { kind: "tts", provider: "volcengine", model: "seed-tts-2.0",
     endpoint: "wss://openspeech.bytedance.com/api/v3/tts/bidirection", voice: "zh_female_tuanzi_uranus_bigtts" };

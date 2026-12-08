@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef } from "vue";
 import ModelUsage from "./ModelUsage.vue";
 import ModelLibraryTags from "./ModelLibraryTags.vue";
+import ModelQuota from "./ModelQuota.vue";
 import { useI18n } from "../i18n/index";
 import type { ApiModelLibraryRow, CliModelLibraryRow, ModelLibraryRow, ModelLibraryCapability, ModelLibraryLabels } from "./modelLibraryPresentation";
 
@@ -59,8 +60,6 @@ function restoreFocus() {
           <th scope="col" class="type-column">{{ isEnglish ? "Model type" : "模型类型" }}</th>
           <th scope="col" class="capability-column">{{ labels.capability }}</th>
           <th scope="col" class="size-column">{{ labels.size }}</th>
-          <th scope="col" class="runtime-column">{{ labels.runtime }}</th>
-          <th scope="col" class="source-column">{{ labels.source }}</th>
           <th scope="col" class="action-column">{{ labels.action }}</th>
         </tr>
       </thead>
@@ -83,23 +82,21 @@ function restoreFocus() {
             </td>
             <td class="model-table-size">
               <template v-if="type === 'api'">
-                <a v-if="row.quotaUrl" :href="row.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
-                  {{ isEnglish ? "Check balance" : "查看余额" }} <v-icon size="12">mdi-open-in-new</v-icon>
+                <ModelQuota v-if="row.quotaSource && !deviceId" :source="row.quotaSource" />
+                <a v-else-if="row.quotaUrl" :href="row.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
+                  {{ isEnglish ? "Check usage" : "查看用量" }} <v-icon size="12">mdi-open-in-new</v-icon>
                 </a>
                 <span v-else>{{ isEnglish ? "Unavailable" : "未提供" }}</span>
               </template>
               <template v-else>{{ row.size }}</template>
             </td>
-            <td><v-icon size="16" class="mr-1">{{ row.runtimeIcon }}</v-icon>{{ row.runtime }}</td>
-            <td><v-btn v-if="row.sourceUrl" variant="text" size="small" append-icon="mdi-open-in-new"
-              :href="row.sourceUrl" target="_blank" rel="noreferrer">{{ labels.source }}</v-btn></td>
             <td>
               <v-btn v-if="type === 'api'" variant="text" size="small" @click="emit('apiDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <v-btn v-else-if="type === 'cli'" variant="text" size="small" @click="row.modelId ? showUsage(row, $event) : emit('cliDetails', row.id)">{{ isEnglish ? "Details" : "详情" }}</v-btn>
               <slot v-else name="action" :row="row" />
             </td>
           </tr>
-          <tr v-if="row.error"><td colspan="7"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
+          <tr v-if="row.error"><td colspan="5"><v-alert type="error" density="compact" variant="tonal">{{ row.error }}</v-alert></td></tr>
         </template>
       </tbody>
     </table>
@@ -130,23 +127,20 @@ function restoreFocus() {
 <style scoped>
 .model-table-shell { overflow-x: auto; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); }
 .model-table-shell:focus-visible { outline: 2px solid var(--rr-accent); outline-offset: 2px; }
-.model-table { width: 100%; min-width: 900px; border-collapse: collapse; table-layout: fixed; }
+.model-table { width: 100%; min-width: 680px; border-collapse: collapse; table-layout: fixed; }
 .model-table th { padding: 11px 14px; color: var(--rr-muted-soft); background: var(--rr-input); font-size: 11px; font-weight: 800; text-align: left; white-space: nowrap; }
 .model-table td { padding: 14px; border-top: 1px solid var(--rr-border); color: var(--rr-muted-soft); font-size: 13px; vertical-align: middle; }
 .model-row:hover { background: var(--rr-subtle); }
-.model-column { width: 20%; }
-.type-column { width: 9%; }
-.capability-column { width: 31%; }
-.size-column { width: 8%; }
-.runtime-column { width: 12%; }
-.source-column { width: 9%; }
+.model-column { width: 18%; }
+.type-column { width: 11%; }
+.capability-column { width: 34%; }
+.size-column { width: 26%; }
 .action-column { width: 11%; }
 .model-table-name { display: grid; min-width: 0; gap: 3px; }
 .model-table-name strong { color: var(--rr-heading); font-size: 15px; line-height: 1.3; overflow-wrap: anywhere; }
 .model-name-button { justify-self: start; text-align: start; color: var(--rr-heading); font-weight: 700; font-size: 15px; overflow-wrap: anywhere; }
 .model-name-button:hover, .model-name-button:focus-visible { text-decoration: underline; }
 .model-table-name code { color: var(--rr-muted); font-size: 10px; overflow-wrap: anywhere; }
-.model-table-size { white-space: nowrap; }
 .model-quota-link { color: var(--rr-accent); text-decoration: none; }
 .model-quota-link:hover, .model-quota-link:focus-visible { text-decoration: underline; }
 .model-table td:last-child, .model-table th:last-child { text-align: right; }

@@ -19,10 +19,13 @@ type CliModelMatches = readonly { id: string; label: string }[];
 type ApiCatalogModel = { id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string };
 export type ApiModelLibraryRow = ModelLibraryRow & {
   modelId?: string;
+  connectionId?: string;
   quotaUrl?: string;
+  quotaSource?: "codex-subscription";
   catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[]; workflows?: boolean };
 };
-type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string };
+type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string; catalogProvider?: string;
+  connectionId?: string; connectionName?: string; modelLabel?: string };
 
 export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean): ApiModelLibraryRow[] {
   const matches = (value: string) => value.toLocaleLowerCase().includes(search);
@@ -32,7 +35,8 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
   const rows: ApiModelLibraryRow[] = [];
 
   for (const entry of entries) {
-    const family = entry.provider === "workbuddy-http" ? "WorkBuddy"
+    const family = entry.catalogProvider === "opencode-go" && entry.connectionId ? "OpenCode:" + entry.connectionId
+      : entry.provider === "workbuddy-http" ? "WorkBuddy"
       : ["chatgpt-plan", "codex-subscription"].includes(entry.provider) ? "Codex"
       : entry.provider === "grok-subscription" ? "Grok"
       : entry.provider === "autodl-comfyui" ? "AutoDL" : undefined;
@@ -48,19 +52,21 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
   const grouped: ApiModelLibraryRow[] = [];
   for (const [family, group] of groups) {
     const workflows = family === "AutoDL";
-    const name = workflows ? family : family + " API";
+    const openCode = family.startsWith("OpenCode:") ? group[0] : undefined;
+    const name = openCode ? openCode.connectionName || "OpenCode API" : workflows ? family : family + " API";
     const matching = matches(name) ? group : group.filter(matchesEntry);
     if (!matching.length) continue;
     const allModels = group.map(row => ({
-      id: row.modelId, label: row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.name,
+      id: row.modelId, label: row.modelLabel || (row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.name),
       serviceId: row.id, abilities: row.abilities, sourceUrl: row.sourceUrl
     }));
     const count = new Set(allModels.map(model => model.id)).size;
     const matchingIds = new Set(matching.map(row => row.id));
     const summary = [...new Map(group.flatMap(row => row.abilities).map(ability => [ability.id, ability])).values()];
     grouped.push({
-      id: "api-family:" + family.toLowerCase(),
+      id: "api-family:" + (openCode ? family : family.toLowerCase()),
       name,
+      ...(openCode ? { connectionId: openCode.connectionId, sourceUrl: "https://opencode.ai/docs/console/go/" } : {}),
       abilities: workflows ? summary.map(ability => ({
         ...ability, detail: isEnglish ? "See the workflow for supported inputs and settings." : "适用范围和参数见各工作流。",
         sourceUrl: undefined
@@ -69,6 +75,9 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
       runtimeIcon: "mdi-api",
       size: "—",
       ...(workflows ? { quotaUrl: "https://autodl.art/large-model/tokens", sourceUrl: "https://autodl.art/docs/comfyui_api/" } : {}),
+      ...(family === "Codex" && group.some(row => row.provider === "codex-subscription") ? { quotaSource: "codex-subscription" as const } : {}),
+      ...(family === "WorkBuddy" ? { quotaUrl: "https://www.workbuddy.cn/docs/workbuddy/Usage" } : {}),
+      ...(family === "Grok" ? { quotaUrl: "https://grok.com/dashboard" } : {}),
       catalog: {
         count: workflows
           ? (isEnglish ? `${count} ${count === 1 ? "workflow" : "workflows"}` : `${count} 个工作流`)

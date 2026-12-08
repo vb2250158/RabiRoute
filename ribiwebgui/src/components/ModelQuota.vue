@@ -1,36 +1,50 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
 
 type QuotaWindow = { remainingPercent: number; durationMinutes: number | null; resetsAt: string | null };
 type QuotaBucket = { id: string; name: string | null; windows: QuotaWindow[] };
+type QuotaAccount = { number: number; buckets: QuotaBucket[]; unavailable?: boolean };
 
-const props = defineProps<{ source?: "codex" }>();
+const props = defineProps<{ source?: "codex" | "codex-subscription" }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const locale = computed(() => isEnglish.value ? "en" : "zh-CN");
 const dateTime = computed(() => new Intl.DateTimeFormat(locale.value, {
   year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short"
 }));
+const shortDateTime = computed(() => new Intl.DateTimeFormat(locale.value, {
+  month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit"
+}));
 const percent = computed(() => new Intl.NumberFormat(locale.value, { style: "percent", maximumFractionDigits: 1 }));
 const buckets = ref<QuotaBucket[]>([]);
+const accounts = ref<QuotaAccount[]>([]);
 const loading = ref(false);
 const failed = ref(false);
 let request: AbortController | undefined;
 
 async function load() {
-  if (props.source !== "codex" || request) return;
+  if (!props.source || request) return;
   const controller = new AbortController();
   request = controller;
   loading.value = true;
   failed.value = false;
   try {
-    const response = await fetch("/api/agent/providers/codex/quota", { cache: "no-store", signal: controller.signal });
+    const subscription = props.source === "codex-subscription";
+    const path = subscription ? "/api/model-services/codex-subscription-quota" : "/api/agent/providers/codex/quota";
+    const response = await fetch(path, { cache: "no-store", signal: controller.signal });
     const body = await response.json();
-    if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.buckets)) throw new Error("CODEX_QUOTA_UNAVAILABLE");
-    if (!controller.signal.aborted) buckets.value = body.data.buckets;
+    if (!response.ok || body.code !== 0 || !Array.isArray(subscription ? body.data?.accounts : body.data?.buckets)) {
+      throw new Error("CODEX_QUOTA_UNAVAILABLE");
+    }
+    if (controller.signal.aborted) return;
+    if (subscription) accounts.value = body.data.accounts;
+    else buckets.value = body.data.buckets;
   } catch {
-    if (!controller.signal.aborted) failed.value = true;
+    if (!controller.signal.aborted) {
+      failed.value = true;
+      accounts.value = [];
+    }
   } finally {
     if (request === controller) {
       loading.value = false;
@@ -50,11 +64,34 @@ function windowName(minutes: number | null): string {
   return label(`${minutes} 分钟`, `${minutes}m`);
 }
 
+onMounted(() => { if (props.source === "codex-subscription") void load(); });
 onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <details class="model-quota" @toggle="handleToggle">
+  <div v-if="source === 'codex-subscription'" class="model-quota-summary" :aria-busy="loading">
+    <p v-if="loading && !accounts.length" role="status">{{ label("正在查询额度…", "Checking quota…") }}</p>
+    <p v-else-if="failed" role="status">{{ label("暂时无法读取额度", "Could not read quota") }}</p>
+    <p v-else-if="!accounts.length" role="status">{{ label("暂无订阅账号", "No subscription accounts") }}</p>
+    <section v-for="account in accounts" :key="account.number">
+      <strong>{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
+      <p v-if="account.unavailable">{{ label("暂时无法读取", "Unavailable") }}</p>
+      <p v-else-if="!account.buckets.length">{{ label("暂无可查询的额度", "No quota data") }}</p>
+      <div v-for="bucket in account.buckets" :key="bucket.id">
+        <p v-if="bucket.name">{{ bucket.name }}</p>
+        <p v-for="(window, index) in bucket.windows" :key="index" class="model-quota-line">
+          <span>{{ windowName(window.durationMinutes) }} {{ label("剩余", "left") }} {{ percent.format(window.remainingPercent / 100) }}</span>
+          <time v-if="window.resetsAt" :datetime="window.resetsAt" :title="dateTime.format(new Date(window.resetsAt))">
+            {{ label("重置", "Resets") }} {{ shortDateTime.format(new Date(window.resetsAt)) }}
+          </time>
+        </p>
+      </div>
+    </section>
+    <v-btn v-if="!loading" variant="text" density="compact" size="small" class="model-quota-refresh" @click="load">
+      {{ failed || accounts.some(account => account.unavailable) ? label("重试", "Retry") : label("刷新额度", "Refresh quota") }}
+    </v-btn>
+  </div>
+  <details v-else class="model-quota" @toggle="handleToggle">
     <summary>{{ label("额度", "Quota") }}</summary>
     <div class="model-quota-content">
       <p v-if="!source">{{ label("暂无可查询的额度和刷新时间。", "Quota and reset times are unavailable for this service.") }}</p>
@@ -90,4 +127,9 @@ onBeforeUnmount(() => request?.abort());
 .model-quota-window { display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 8px 10px; background: var(--rr-input); border-radius: 6px; }
 .model-quota-window dt, .model-quota-note { font-size: 12px; color: var(--rr-muted-soft); }
 .model-quota-window dd { font-weight: 600; font-variant-numeric: tabular-nums; }
+.model-quota-summary { display: grid; justify-items: start; gap: 6px; }
+.model-quota-summary p { margin: 0; }
+.model-quota-summary strong { color: var(--rr-text); }
+.model-quota-line { display: flex; flex-wrap: wrap; gap: 0 8px; font-variant-numeric: tabular-nums; }
+.model-quota-refresh { margin-inline-start: -8px; }
 </style>

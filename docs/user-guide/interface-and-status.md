@@ -50,6 +50,10 @@ https://relay.example.com/manage/<账号>/<RabiGUID>/#/roles/<角色ID>/knowledg
 
 也可以把最后页面换成 `overview` 或其他 WebGUI 路由。远程入口不使用局域网 `webgui_token`，而使用浏览器的 Relay 管理登录 Cookie；PC worker 另用应用 token 与 Relay 通讯。普通 API、图片、附件、音频、文件下载和视频按字节播放都会回到目标 PC 的本机 Manager，Manager 事件也会经远程 SSE 实时刷新。若页面壳能打开但数据、附件或状态不更新，先确认 Relay 中目标 PC 在线、RabiGUID 正确，并确认服务器脚本和 `ribiwebgui/dist` 已同时发布；只重启本机 Manager 不会更新公网 Relay 代码。
 
+## 模型服务
+
+在 **模型服务 → 模型库 → 大语言模型**，Codex API 的「大小 / 额度」列按订阅账号显示各周期的剩余比例和重置时间，可点「刷新额度」重新读取。WorkBuddy API 和 Grok API 的「查看用量」打开服务方入口。
+
 ## 互联设置
 
 在 **互联设置 → 配置 → 模型服务**，按「模型服务」中的类别浏览本机模型。点进类别可用该类的总开关暂停共享。语音合成、语音识别、说话人识别和本地图片、视频生成也可逐模型设置。重新开启类别时会恢复已保存的单项选择。页面顶部的开关控制所有类别。只有本机入口的 API 和 CLI 条目会标明「仅本机使用」。

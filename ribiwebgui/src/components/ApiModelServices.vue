@@ -42,7 +42,13 @@ const controller = new AbortController();
 const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => isApiProvider(item.id, item.credentialMode)));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
 const showSubscriptions = computed(() => !props.deviceId && props.kind === 'llm' && catalog.value?.view === 'configured');
-const localServices = computed(() => catalog.value?.services.concat(showSubscriptions.value ? subscriptionRows.value : []) ?? []);
+const localServices = computed(() => {
+  const configured = catalog.value?.services ?? [];
+  if (!showSubscriptions.value) return configured;
+  const models = new Map(configured.map(row => [row.id, row]));
+  for (const row of subscriptionRows.value) models.set(row.id, row);
+  return [...models.values()];
+});
 const rows = computed<ApiModelLibraryRow[]>(() => {
   const query = props.search.trim().toLocaleLowerCase();
   const source = props.deviceId ? shared.value : localServices.value;
@@ -51,6 +57,7 @@ const rows = computed<ApiModelLibraryRow[]>(() => {
     if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
     const provider = providerLabel(row.provider);
     return [{ id: row.id, modelId: row.model, name: row.name, provider: row.provider, runtime: provider, runtimeIcon: "mdi-api", size: "—",
+      catalogProvider: row.catalogProvider, connectionId: row.connectionId, connectionName: row.connectionName, modelLabel: row.modelLabel,
       ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "",
         workflow: row.provider === "autodl-comfyui" && !props.deviceId ? autoDlWorkflows.get(row.model) : undefined }, isEnglish.value) }];
   });
@@ -173,7 +180,7 @@ function openService(id: string) {
     sharedDetail.value = shared.value.find(row => row.id === id);
     return;
   }
-  const row = localServices.value.find(row => row.kind === props.kind && row.id === id);
+  const row = catalog.value?.services.find(row => row.kind === props.kind && row.id === id);
   if (row && !saving.value) edit(row);
 }
 
@@ -191,7 +198,7 @@ async function save() {
     formError.value = label("请选择列表中的工作流。", "Select a workflow from the list.");
     return;
   }
-  const { configured, credentialMode, ...fields } = draft.value;
+  const { configured, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, ...fields } = draft.value;
   const value = { ...fields, ...(key.value ? { apiKey: key.value } : {}) };
   if (isAutoDl.value && fields.kind === 'tts') delete value.voice;
   saving.value = true;
@@ -264,7 +271,12 @@ onBeforeUnmount(() => controller.abort());
             <ModelUsage v-if="!deviceId" :key="'usage:' + catalogModelId" :kind="kind" :model-id="catalogModelId" />
           </template>
         </v-card-text>
-        <v-card-actions><v-spacer /><v-btn variant="text" @click="catalogDetail = undefined">{{ label('关闭', 'Close') }}</v-btn></v-card-actions>
+        <v-card-actions>
+          <v-btn v-if="catalogDetail.connectionId && !deviceId" variant="text" @click="openService(catalogDetail.connectionId)">
+            {{ label('编辑连接', 'Edit connection') }}
+          </v-btn>
+          <v-spacer /><v-btn variant="text" @click="catalogDetail = undefined">{{ label('关闭', 'Close') }}</v-btn>
+        </v-card-actions>
       </v-card>
     </v-dialog>
     <v-dialog :model-value="Boolean(sharedDetail)" max-width="520" @update:model-value="open => { if (!open) sharedDetail = undefined }">
