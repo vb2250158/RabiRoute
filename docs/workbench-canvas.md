@@ -82,6 +82,14 @@ Agent 先用 `manager.workbench.canvas-read` 读取当前画布，再调用 `man
 | 人工检查 | 等待人工确认再继续流程 | 写下检查内容，运行到该节点时记录确认人和依据。 |
 | 子画布 | 复用项目中的另一张流程图 | 选择目标画布，传入参数，按配置等待或发起子运行。 |
 
+通过 API 创建或编辑画布时，先调用 `manager.workbench.definition`。返回的 `capabilities` 列出节点类型，`capabilities.agent.executionModes` 给出三种执行方式的配置示例。
+
+- **Agent 会话**沿用已有会话的上下文和工具。使用 `config.agentBindingKey`，或指定发起会话和目标会话。
+- **Agent CLI**可用于需要阅读项目文件或使用 CLI 工具的调研。节点用 `kind: "agent"`，提供方和可选模型写在 `config.cli`。通过 `manager.workbench.cli-list` 核对执行电脑上的可用项。
+- **API 模型直连**用于根据提示词和材料生成正文。通过 `manager.model-services.api-models.read` 核对模型 ID，配置 `config.apiModelId`、`config.textOutput: true` 和 `config.textPrompt`。工作台可把任务书、上游内容和模型支持的附件传给模型，也可把正文保存为声明的产物。
+
+运行工作区已经绑定的脚本时，使用 `kind: "command"`，通过 `config.toolKey` 选择工具，`config.argv` 传递参数。
+
 旧纯文本卡打开后可在文本节点继续编辑。预演沿用 Agent。旧画布中带文件路径和产物约定的资产节点继续按原路径验收，已有生成节点继续使用原任务记录。
 
 ## 编辑和运行

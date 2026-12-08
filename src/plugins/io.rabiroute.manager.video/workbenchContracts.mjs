@@ -6,6 +6,13 @@ const object = properties => ({ type: "object", properties, additionalProperties
 const array = items => ({ type: "array", items });
 const string = { type: "string" }, integer = { type: "integer" };
 const opaque = { description: "Original owner field; retained unchanged and validated by that owner." };
+const nodeCapability = object({
+  label: string,
+  description: string,
+  executable: { type: "boolean" },
+  ports: object({ in: array(string), out: array(string) }),
+  executionModes: { type: "object", additionalProperties: object({ label: string, description: string, configExample: object({}) }) },
+});
 const cursor = { type: ["string", "null"] };
 const graph = object({ nodes: array(object({ id: string, kind: { enum: Object.keys(definition.capabilities) }, title: string, config: object({}), inputs: array(opaque), requirements: array(opaque), layout: object({}) })), edges: array(object({ id: string, from: string, to: string, condition: { enum: definition.edgeConditions } })), groups: array(opaque) });
 const project = object({ version: { const: 2 }, id: string, title: string, revision: integer, updatedAt: string, defaultCanvasId: string, migration: object({ phase: { enum: ["prepared", "committed"] }, sourceRevision: integer, sourceHash: string, machineId: string }) });
@@ -36,7 +43,7 @@ const textVersion = object({ id: string, key: string, file: string, revision: st
   source: { enum: ["generated", "edited"] }, available: { type: "boolean" } });
 
 export const workbenchResponses = Object.freeze({
-  "workbench.definition": object({ version: integer, capabilities: { type: "object", additionalProperties: object({ label: string, executable: { type: "boolean" }, ports: object({ in: array(string), out: array(string) }) }) }, edgeConditions: array(string), variableTypes: array(string), freshness: array(string), templates: array(opaque), runStates: object({}), nodeStates: object({}) }),
+  "workbench.definition": object({ version: integer, capabilities: { type: "object", additionalProperties: nodeCapability }, edgeConditions: array(string), variableTypes: array(string), freshness: array(string), templates: array(opaque), runStates: object({}), nodeStates: object({}) }),
   "workbench.cli-list": object({ providers: array(object({ id: string, label: string, installUrl: string,
     defaultModel: string,
     installed: { type: "boolean" }, ready: { type: "boolean" }, models: array(object({ id: string, label: string, desktopAuthorized:{type:"boolean"}, workspaceAvailable:{type:"boolean"} })),

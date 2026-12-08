@@ -6,6 +6,7 @@ import http from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import test from "node:test";
 import { apiCatalogOpenApi } from "../../../../manager/apiOperationCatalog.js";
+import { apiOperationPage } from "../../../io.rabiroute.manager.agent-communication/src/manager/apiDiscoveryIndex.js";
 import { compileApiContract, validateApiOperationResult } from "../../../../manager/apiOperationContract.js";
 import { createVideoOperations } from "./videoOperations.js";
 import { createVideoRequestAccess } from "./videoRuntime.js";
@@ -292,6 +293,42 @@ test("Workbench CLI catalog registers the exact GET and serves only read-only di
     assert.deepEqual(await response.json(), catalog);
   }
   assert.deepEqual(refreshes, [false, true]);
+  assert.equal(f.runs.runs.size, 0);
+  assert.deepEqual(f.calls, []);
+});
+
+test("Workbench search leads to the canvas node definition and usable Agent configuration examples", async t => {
+  const f = await fixture(t);
+  const snapshot = f.registry.catalogSnapshot();
+  const operationId = "manager.workbench.definition";
+  for (const query of ["工作台 模板画布 Agent 节点 CLI 模型直连", "工作台 调研节点", "canvas node types", "工作台 CLI 节点"]) {
+    const page = apiOperationPage(snapshot, { query }, 5);
+    assert.equal(page.items[0]?.operationId, operationId, query);
+    assert.match(page.items[0].summary, /capabilities\.agent\.executionModes/);
+  }
+  const read = async (route: string, method = "GET", body?: unknown) => {
+    const response = await f.request(route, method, body, { "content-type": "application/json" });
+    assert.equal(response.status, 200, await response.clone().text());
+    return response.json();
+  };
+  const definition = await read("/api/workbench/v2/definition");
+  assert.deepEqual(await read("/v2/definition"), definition);
+  const { session, cli, apiModel } = definition.capabilities.agent.executionModes;
+  assert.equal(session.configExample.agentBindingKey, "example-agent");
+  assert.deepEqual(cli.configExample.cli, { provider: "codex" });
+  assert.equal(apiModel.configExample.apiModelId, "example-model");
+  assert.equal(definition.capabilities.cli, undefined);
+  assert.match(definition.capabilities.command.description, /toolKey/);
+  const projectId = randomUUID();
+  const project = await read("/api/workbench/v2/projects", "POST", { id: projectId, title: "Execution modes" });
+  const route = `/api/workbench/v2/projects/${projectId}/canvases/${project.defaultCanvasId}`;
+  const base = await read(route);
+  const nodes = Object.entries(definition.capabilities.agent.executionModes).map(([id, mode]) => ({
+    id, kind: "agent", title: id, config: (mode as { configExample: object }).configExample,
+  }));
+  const edited = { ...base, graph: { ...base.graph, nodes } };
+  const saved = await read(route, "PATCH", { base, edited });
+  assert.deepEqual(saved.graph.nodes, nodes);
   assert.equal(f.runs.runs.size, 0);
   assert.deepEqual(f.calls, []);
 });

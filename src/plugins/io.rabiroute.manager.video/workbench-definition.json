@@ -12,6 +12,7 @@
     },
     "command": {
       "label": "命令", "icon": "mdi-console", "group": "pipeline", "executable": true, "ports": { "in": ["control"], "out": ["control"] },
+      "description": "运行工作区通过 toolKey 绑定的现有工具或脚本，argv 按数组传参。",
       "fields": [
         { "path": "toolKey", "label": "命令工具" },
         { "path": "argv", "label": "命令参数（每行一项）", "type": "lines" },
@@ -22,6 +23,24 @@
     },
     "agent": {
       "label": "Agent", "icon": "mdi-robot-outline", "group": "creative", "executable": true, "ports": { "in": ["control"], "out": ["control"] },
+      "description": "节点类型固定为 agent。根据任务选择已有 Agent 会话、Agent CLI 或 API 模型直连。",
+      "executionModes": {
+        "session": {
+          "label": "Agent 会话",
+          "description": "投递给已有 Agent 会话。配置工作区 Agent 绑定，或指定发起会话与目标会话。适合沿用会话上下文和工具。",
+          "configExample": { "agentBindingKey": "example-agent" }
+        },
+        "cli": {
+          "label": "Agent CLI",
+          "description": "在绑定的执行环境调用 Agent CLI。适合使用 CLI 支持的项目文件和工具。先通过 manager.workbench.cli-list 核对提供方、可用状态和模型。省略 model 时使用 CLI 默认模型。",
+          "configExample": { "cli": { "provider": "codex" }, "textOutput": true, "textPrompt": "根据项目资料撰写调研摘要。" }
+        },
+        "apiModel": {
+          "label": "API 模型直连",
+          "description": "使用模型服务中已登记的语言模型生成正文。通过 manager.model-services.api-models.read 核对模型 ID。工作台可将任务书、上游内容和模型支持的附件传入请求，也可将正文写入声明的产物。模型请求不调用 Agent 工具。",
+          "configExample": { "apiModelId": "example-model", "textOutput": true, "textPrompt": "总结上游材料。" }
+        }
+      },
       "fields": [
         { "path": "agentBindingKey", "label": "Agent 绑定" },
         { "path": "target.agentAdapter", "label": "目标适配器" },

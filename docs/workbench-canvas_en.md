@@ -65,6 +65,14 @@ Initial targets for a fixture with 1,000 nodes, 1,500 edges, 10,000 past runs an
 | Human check | Pause for review | Set the review instructions. Record who confirmed the result and on what evidence. |
 | Sub-canvas | Reuse another workflow in the project | Select a canvas, pass parameters and configure whether to wait for completion. |
 
+Call `manager.workbench.definition` before creating or editing a canvas through the API. The response lists node kinds under `capabilities` and provides three configuration examples under `capabilities.agent.executionModes`.
+
+- **Agent session** reuses an existing session's context and tools. Use `config.agentBindingKey` or specify the source and target sessions.
+- **Agent CLI** can handle research that needs project files or CLI tools. Set `kind: "agent"` and put the provider and optional model in `config.cli`. Use `manager.workbench.cli-list` to check available providers and models on the execution computer.
+- **Direct API model** generates text from prompts and materials. Check the model ID with `manager.model-services.api-models.read` and set `config.apiModelId`, `config.textOutput: true` and `config.textPrompt`. Workbench can supply the brief, upstream content and attachments the model supports, and save the resulting text as a declared artifact.
+
+To run a script already bound to the workspace, set `kind: "command"`, select the tool with `config.toolKey` and pass arguments in `config.argv`.
+
 Text nodes can use local Codex CLI, WorkBuddy CLI, or a registered API model. CLI generation uses the prompt, node parameters, linked text, and text or image attachments. The answer becomes the current node’s text. For audio and video, choose an API model that supports that input.
 
 API models with streaming output show text on the card as it arrives. The complete text is saved to the node and made available to connected nodes after generation succeeds.

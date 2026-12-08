@@ -122,7 +122,7 @@ const videoPurposes: Record<string, string> = {
   "projects.create": "创建视频项目",
   "project.read": "读取视频项目",
   "project.save": "保存视频项目",
-  "workbench.definition": "查询工作台能力与画布格式",
+  "workbench.definition": "查询工作台画布节点类型与执行方式",
   "workbench.cli-list": "检查本机 CLI 安装及模型列表",
   "workbench.cli-text": "使用所选 CLI 模型生成文字",
   "workbench.projects-create": "创建工作台项目",
@@ -202,6 +202,13 @@ function videoDiscovery(name: string, canonical = false): ApiOperationDefinition
     if (!canonical) return { title: "旧版兼容 · " + (videoPurposes[name] ?? name), summary: "供已有调用迁移期间使用。",
       category: { id: "workbench-compatibility", title: "旧版工作台接口", parentId: "runtime" }, keywords: ["旧版兼容"],
       relatedOperations: ["manager." + workbenchName(name)] };
+    if (name === "workbench.definition") return {
+      title: videoPurposes[name],
+      summary: "创建或编辑工作台模板画布前查看。capabilities.agent.executionModes 提供 Agent 会话、Agent CLI、API 模型直连的用途和配置示例。命令节点用于运行已绑定的工具或脚本。",
+      category: { id: "workbench", title: "工作台", parentId: "runtime" },
+      keywords: ["模板画布", "工作流节点", "Agent 节点", "CLI 节点", "命令节点", "文本节点", "API 模型直连", "调研节点", "workbench definition", "canvas node types", "agent execution modes", "cli", "api model"],
+      relatedOperations: ["manager.workbench.canvas-edit", "manager.workbench.cli-list", "manager.workbench.projects-list"],
+    };
     const fromRun = { field: "path.runId", operationId: "manager.workbench.run-create", resultPath: "/id" };
     const fromProject = { field: "path.projectId", operationId: "manager.workbench.projects-list", resultPath: "/projects", valuePath: "/id" };
     const inputs = name === "workbench.cli-text"
@@ -215,7 +222,12 @@ function videoDiscovery(name: string, canonical = false): ApiOperationDefinition
       : name === "workbench.artifacts-list" ? ["manager.workbench.artifact-content", "manager.workbench.run-progress"]
         : name === "workbench.artifact-content" ? ["manager.workbench.artifacts-list"]
           : ["manager.workbench.definition", "manager.workbench.projects-list"].filter(operationId => operationId !== "manager." + name);
-    return { title: videoPurposes[name], summary: videoPurposes[name] + "。", category: { id: "workbench", title: "工作台", parentId: "runtime" },
+    const summary = name === "workbench.canvas-edit"
+      ? "读取原画布后提交 base 与 edited。添加或修改节点前，调用 manager.workbench.definition 核对节点类型和执行方式。"
+      : name === "workbench.cli-text"
+        ? "在隔离目录中直接生成一次文字。配置画布内的 Agent CLI 时，先调用 manager.workbench.definition，再编辑画布。"
+        : videoPurposes[name] + "。";
+    return { title: videoPurposes[name], summary, category: { id: "workbench", title: "工作台", parentId: "runtime" },
       keywords: ["工作台", name.replace(/[.-]/g, " "), videoPurposes[name]], relatedOperations, ...(inputs.length ? { inputSources: inputs } : {}) };
   }
   const title = videoPurposes[name];
@@ -238,7 +250,7 @@ export function createVideoOperations(context: VideoOperationsContext) {
     exposure: "public", transport: "http", description: name === "workbench.cli-text"
       ? "Generate text using the selected installed CLI model in an isolated directory."
       : name === "workbench.canvas-edit"
-        ? "Read the canvas first. Submit the original base and your edited copy. Independent changes merge; overlapping changes return 409 without writing."
+        ? "Read the canvas first. For node kinds and execution modes, call manager.workbench.definition. Submit the original base and your edited copy. Independent changes merge; overlapping changes return 409 without writing."
         : name === "workbench.run-create"
           ? "Start a saved canvas revision. Supply a caller-generated UUID as body.id. Ready independent nodes execute in parallel. Keep the same ID for readback and retry."
           : name === "workbench.run-progress"
