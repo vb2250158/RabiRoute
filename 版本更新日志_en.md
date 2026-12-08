@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Logs & diagnostics plugin `io.rabiroute.manager.diagnostics` 0.1.19 adds searchable module filters with multiple selection, separates timestamps, modules, and messages, and lets users expand long entries individually.
+
 - QQ group delivery rules can exclude progress and completion messages from sessions currently bound as primary Agents.
 
 - Windows Setup now lets users select Agent and message endpoints individually. Roles 0.1.110 offers independent Memory, Plans, and Desktop Pet submodules. The RabiLink message endpoint includes relay 0.1.11 and can run with Roles omitted.

@@ -1,18 +1,38 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
+import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
 import TrustedWebRendererHost from "../../../../../ribiwebgui/src/components/TrustedWebRendererHost.vue";
 import AgentCallHistoryTab from "../components/AgentCallHistoryTab.vue";
+import { parseRuntimeLog } from "../runtimeLog";
 
 const store = useGatewayStore();
+const { t } = useI18n();
 const activeTab = ref("runtime");
 const performanceRenderers = computed(() => webRenderersAt(pluginCatalogStore.statusRenderers.value, "diagnostics.performance"));
 const performanceContext = { embedded: true };
 const gateway = computed(() => store.selectedGateway);
 const logSource = computed(() => gateway.value ? store.configNameFor(gateway.value) : "");
-const logs = computed(() => (store.selectedRuntime.log || []).slice(-30).join("\n"));
+const selectedModules = ref<string[]>([]);
+const logList = ref<HTMLOListElement | null>(null);
+const logs = computed(() => (store.selectedRuntime.log ?? []).map((raw, index) => ({
+  ...parseRuntimeLog(raw),
+  key: `${index}:${raw}`
+})).reverse());
+const moduleOptions = computed(() => [...new Set([
+  ...logs.value.map(log => log.module),
+  ...selectedModules.value
+])].map(value => ({ title: value === "其他" ? t(value) : value, value }))
+  .sort((first, second) => first.title.localeCompare(second.title)));
+const visibleLogs = computed(() => {
+  const selected = new Set(selectedModules.value);
+  return selected.size ? logs.value.filter(log => selected.has(log.module)) : logs.value;
+});
+
+watch(() => gateway.value?.id, () => { selectedModules.value = []; });
+watch(selectedModules, () => { logList.value?.scrollTo(0, 0); });
 </script>
 
 <template>
@@ -25,16 +45,65 @@ const logs = computed(() => (store.selectedRuntime.log || []).slice(-30).join("\
       <v-tab value="calls">调用记录</v-tab>
       <v-tab v-if="performanceRenderers.length" value="performance">性能监控</v-tab>
     </v-tabs>
-    <v-card v-if="activeTab === 'runtime'" class="app-card section-card">
-      <div class="section-title-row">
+    <v-card v-if="activeTab === 'runtime'" class="app-card runtime-card">
+      <div class="runtime-toolbar">
         <div>
           <div class="section-title">最近日志</div>
           <div v-if="logSource" class="section-note" data-no-i18n>{{ logSource }}</div>
         </div>
-        <v-btn prepend-icon="mdi-refresh" variant="tonal" :loading="store.diagnosticsLoading" @click="store.ensureDiagnostics(true)">刷新</v-btn>
+        <div class="runtime-actions">
+          <v-autocomplete
+            v-model="selectedModules"
+            :items="moduleOptions"
+            :label="t('模块')"
+            :placeholder="t('全部模块')"
+            :no-data-text="t('没有匹配的模块')"
+            class="runtime-filter"
+            variant="outlined"
+            density="compact"
+            multiple
+            chips
+            closable-chips
+            clear-on-select
+            clearable
+            persistent-placeholder
+            hide-details
+          />
+          <v-btn prepend-icon="mdi-refresh" variant="tonal" :loading="store.diagnosticsLoading" @click="store.ensureDiagnostics(true)">刷新</v-btn>
+        </div>
       </div>
-      <pre v-if="logs" class="mono-box" data-no-i18n>{{ logs }}</pre>
-      <div v-else class="empty-state">暂无日志</div>
+      <div class="runtime-status">
+        <div class="runtime-count" role="status">
+          <span>显示条数</span>
+          <span data-no-i18n>{{ visibleLogs.length }} / {{ logs.length }}</span>
+        </div>
+        <div v-if="store.managerError && !store.diagnosticsLoading" class="runtime-error" role="alert">
+          <span>运行诊断读取失败</span>
+          <span data-no-i18n>{{ store.managerError }}</span>
+        </div>
+      </div>
+      <ol v-if="visibleLogs.length" ref="logList" class="runtime-list" :aria-label="t('运行日志')">
+        <li v-for="log in visibleLogs" :key="log.key" class="runtime-row" :class="{ 'runtime-row-error': log.isError }">
+          <div class="runtime-meta">
+            <span class="runtime-time" data-no-i18n>{{ log.time || "—" }}</span>
+            <span class="runtime-module" data-no-i18n>{{ log.module === "其他" ? t(log.module) : log.module }}</span>
+          </div>
+          <details v-if="log.expandable" class="runtime-details">
+            <summary>
+              <v-icon icon="mdi-chevron-right" size="18" class="runtime-chevron" aria-hidden="true" />
+              <span data-no-i18n>{{ log.preview }}</span>
+            </summary>
+            <pre class="runtime-body" data-no-i18n>{{ log.message }}</pre>
+          </details>
+          <div v-else class="runtime-body runtime-body-short" data-no-i18n>{{ log.message }}</div>
+        </li>
+      </ol>
+      <div v-else class="empty-state">
+        <span v-if="store.diagnosticsLoading">正在读取运行日志</span>
+        <span v-else-if="selectedModules.length">所选模块暂无日志</span>
+        <span v-else>暂无日志</span>
+        <v-btn v-if="selectedModules.length" variant="text" color="primary" @click="selectedModules = []">清除筛选</v-btn>
+      </div>
     </v-card>
     <AgentCallHistoryTab v-else-if="activeTab === 'calls'" />
     <KeepAlive>
@@ -42,3 +111,154 @@ const logs = computed(() => (store.selectedRuntime.log || []).slice(-30).join("\
     </KeepAlive>
   </div>
 </template>
+
+<style scoped>
+.runtime-card {
+  padding: clamp(12px, 2vw, 24px);
+}
+
+.runtime-toolbar,
+.runtime-actions,
+.runtime-status,
+.runtime-count,
+.runtime-error {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.runtime-toolbar,
+.runtime-status {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.runtime-actions {
+  flex: 0 1 448px;
+  min-width: 0;
+  align-self: flex-start;
+}
+
+.runtime-filter {
+  min-width: 0;
+}
+
+.runtime-status {
+  margin: 14px 0 8px;
+  color: var(--rr-muted-soft);
+  font-size: var(--rr-text-xs);
+}
+
+.runtime-error {
+  flex-wrap: wrap;
+  color: var(--rr-error-text);
+}
+
+.runtime-list {
+  max-height: min(65vh, 720px);
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  list-style: none;
+  border: 1px solid var(--rr-border);
+  border-radius: var(--rr-radius-m);
+  background: var(--rr-canvas);
+}
+
+.runtime-row {
+  display: grid;
+  grid-template-columns: minmax(185px, 0.9fr) minmax(0, 4fr);
+  align-items: start;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.runtime-row + .runtime-row {
+  border-top: 1px solid var(--rr-border-soft);
+}
+
+.runtime-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: var(--rr-text-xs);
+}
+
+.runtime-time {
+  color: var(--rr-muted-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+.runtime-module {
+  padding: 1px 6px;
+  border-radius: var(--rr-radius-s);
+  color: var(--rr-accent-text);
+  background: var(--rr-accent-surface);
+  overflow-wrap: anywhere;
+}
+
+.runtime-row-error .runtime-module {
+  color: var(--rr-error-text);
+  background: var(--rr-error-surface);
+}
+
+.runtime-details > summary,
+.runtime-body {
+  color: var(--rr-text);
+  font-family: var(--rr-font-mono, monospace);
+  font-size: var(--rr-text-xs);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.runtime-details > summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.runtime-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.runtime-details > summary:hover,
+.runtime-details > summary:focus-visible {
+  color: var(--rr-accent-text);
+}
+
+.runtime-chevron {
+  flex: none;
+}
+
+.runtime-details[open] .runtime-chevron {
+  transform: rotate(90deg);
+}
+
+.runtime-body {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--rr-radius-s);
+  background: var(--rr-subtle);
+  white-space: pre-wrap;
+}
+
+.runtime-body-short {
+  margin: 0;
+  padding: 0 0 0 24px;
+  background: none;
+}
+
+@media (max-width: 720px) {
+  .runtime-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+
+  .runtime-body-short {
+    padding-inline-start: 0;
+  }
+}
+</style>

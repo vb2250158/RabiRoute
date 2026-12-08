@@ -186,7 +186,7 @@
     {
       "id": "manager:diagnostics",
       "package": "io.rabiroute.manager.diagnostics",
-      "version": "0.1.17",
+      "version": "0.1.19",
       "enabled": true,
       "config": {},
       "grants": []
