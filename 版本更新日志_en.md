@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.135 visualizes remaining quota and reset times within the existing model library row heights and abbreviates subscription account names.
+
 - Persona Manager 0.1.115 labels automatic device preview refreshes in the device control history. WebGUI requests without a recorded source device show their web origin and device attribution status.
 
 - Core Manager 0.1.133 adds separate service and provider switches to the API key dialog. Pausing a branch preserves its model selections. The service row’s bulk buttons change model selections, and saving includes only active permissions.

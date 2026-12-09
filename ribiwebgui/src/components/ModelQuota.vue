@@ -26,6 +26,8 @@ const buckets = ref<QuotaBucket[]>([]);
 const accounts = ref<QuotaAccount[]>([]);
 const loading = ref(false);
 const failed = ref(false);
+const refreshLabel = computed(() => failed.value || accounts.value.some(account => account.unavailable || account.stale)
+  ? label("重试", "Retry") : label("刷新额度", "Refresh quota"));
 let request: AbortController | undefined;
 
 async function load(preload = false) {
@@ -87,6 +89,24 @@ function windowName(minutes: number | null): string {
   return label(`${minutes} 分钟`, `${minutes}m`);
 }
 
+function quotaTone(remainingPercent: number): "empty" | "low" | "normal" {
+  if (remainingPercent <= 0) return "empty";
+  if (remainingPercent <= 15) return "low";
+  return "normal";
+}
+
+function abbreviate(value: string, first: number, last: number): string {
+  const characters = Array.from(value);
+  if (characters.length <= first + last) return value;
+  return characters.slice(0, first).join("") + "…" + characters.slice(-last).join("");
+}
+
+function accountDisplayName(username: string): string {
+  const [local, domain, extra] = username.split("@");
+  if (local && domain && extra === undefined) return abbreviate(local, 3, 2) + "@" + abbreviate(domain, 2, 2);
+  return abbreviate(username, 3, 3);
+}
+
 onMounted(() => { if (accountQuota.value) void load(true); });
 onBeforeUnmount(() => request?.abort());
 </script>
@@ -96,31 +116,36 @@ onBeforeUnmount(() => request?.abort());
     <p v-if="loading && !accounts.length" role="status">{{ label("正在查询额度…", "Checking quota…") }}</p>
     <p v-else-if="failed && !accounts.length" role="status">{{ label("暂时无法读取额度", "Could not read quota") }}</p>
     <p v-else-if="!accounts.length" role="status">{{ label("没有可查询的账号", "No account available") }}</p>
-    <section v-for="account in accounts" :key="account.id ?? account.number">
-      <strong v-if="source === 'codex-subscription'" class="model-quota-account-name">{{ account.username || label("用户名未提供", "Username unavailable") }}</strong>
-      <strong v-else-if="accounts.length > 1">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
-      <p v-if="account.authorizationRequired">{{ label("需要重新登录或检查密钥", "Sign in again or check the key") }}</p>
-      <p v-else-if="account.unavailable">{{ label("暂时无法读取", "Unavailable") }}</p>
+    <section v-for="account in accounts" :key="account.id ?? account.number" class="model-quota-account">
+      <strong v-if="source === 'codex-subscription'" class="model-quota-account-name">{{ account.username ? accountDisplayName(account.username) : label("用户名未提供", "Username unavailable") }}</strong>
+      <strong v-else-if="accounts.length > 1" class="model-quota-account-name">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
+      <p v-if="account.authorizationRequired" class="model-quota-unavailable">{{ label("需要重新登录或检查密钥", "Sign in again or check the key") }}</p>
+      <p v-else-if="account.unavailable" class="model-quota-unavailable">{{ label("暂时无法读取", "Unavailable") }}</p>
       <p v-else-if="!account.buckets.length && !account.credits?.length">{{ label("暂无可查询的额度", "No quota data") }}</p>
-      <p v-else-if="account.stale" class="model-quota-note">{{ label("上次读取的额度", "Last known quota") }}</p>
-      <p v-for="(credit, index) in account.credits" :key="index" class="model-quota-line">
-        <span>{{ label(`剩余 ${points.format(credit.remaining)} 积分`, `${points.format(credit.remaining)} credits left`) }}</span>
-        <time v-if="credit.resetsAt" :datetime="credit.resetsAt" :title="dateTime.format(new Date(credit.resetsAt))">
+      <p v-else-if="account.stale" class="model-quota-note model-quota-stale">{{ label("上次读取的额度", "Last known quota") }}</p>
+      <p v-for="(credit, index) in account.credits" :key="index" class="model-quota-reading">
+        <span v-if="isEnglish"><strong class="model-quota-credit">{{ points.format(credit.remaining) }}</strong> credits left</span>
+        <span v-else>剩余 <strong class="model-quota-credit">{{ points.format(credit.remaining) }}</strong> 积分</span>
+        <time v-if="credit.resetsAt" class="model-quota-reset" :datetime="credit.resetsAt" :title="dateTime.format(new Date(credit.resetsAt))">
           {{ label("重置", "Resets") }} {{ shortDateTime.format(new Date(credit.resetsAt)) }}
         </time>
       </p>
       <div v-for="bucket in account.buckets" :key="bucket.id">
         <p v-if="bucket.name">{{ bucket.name }}</p>
-        <p v-for="(window, index) in bucket.windows" :key="index" class="model-quota-line">
-          <span>{{ windowName(window.durationMinutes) }} {{ label("剩余", "left") }} {{ percent.format(window.remainingPercent / 100) }}</span>
-          <time v-if="window.resetsAt" :datetime="window.resetsAt" :title="dateTime.format(new Date(window.resetsAt))">
+        <p v-for="(window, index) in bucket.windows" :key="index" class="model-quota-reading" :data-tone="quotaTone(window.remainingPercent)">
+          <span>{{ windowName(window.durationMinutes) }} <span class="model-quota-balance">
+            {{ label("剩余", "left") }} <strong class="model-quota-percent">{{ percent.format(window.remainingPercent / 100) }}</strong>
+            <meter min="0" max="100" :value="window.remainingPercent"
+              :aria-label="windowName(window.durationMinutes) + ' · ' + label('剩余额度', 'Quota remaining')" />
+          </span></span>
+          <time v-if="window.resetsAt" class="model-quota-reset" :datetime="window.resetsAt" :title="dateTime.format(new Date(window.resetsAt))">
             {{ label("重置", "Resets") }} {{ shortDateTime.format(new Date(window.resetsAt)) }}
           </time>
         </p>
       </div>
     </section>
-    <v-btn v-if="!loading" variant="text" density="compact" size="small" class="model-quota-refresh" @click="load()">
-      {{ failed || accounts.some(account => account.unavailable || account.stale) ? label("重试", "Retry") : label("刷新额度", "Refresh quota") }}
+    <v-btn variant="text" density="compact" size="small" prepend-icon="mdi-refresh" :loading="loading" class="model-quota-refresh" @click="load()">
+      {{ refreshLabel }}
     </v-btn>
   </div>
   <details v-else class="model-quota" @toggle="handleToggle">
@@ -161,8 +186,24 @@ onBeforeUnmount(() => request?.abort());
 .model-quota-window dd { font-weight: 600; font-variant-numeric: tabular-nums; }
 .model-quota-summary { display: grid; justify-items: start; gap: 6px; }
 .model-quota-summary p { margin: 0; }
-.model-quota-summary strong { color: var(--rr-text); }
-.model-quota-account-name { overflow-wrap: anywhere; }
-.model-quota-line { display: flex; flex-wrap: wrap; gap: 0 8px; font-variant-numeric: tabular-nums; }
+.model-quota-account { min-width: 0; }
+.model-quota-account-name { color: var(--rr-text); overflow-wrap: anywhere; }
+.model-quota-stale { color: var(--rr-warning-text); }
+.model-quota-unavailable { color: var(--rr-warning-text); }
+.model-quota-reading {
+  --quota-fill: var(--rr-accent);
+  --quota-number: var(--rr-text);
+  display: flex; flex-wrap: wrap; gap: 0 8px; font-variant-numeric: tabular-nums;
+}
+.model-quota-reading[data-tone="low"] { --quota-fill: var(--rr-warning-text); --quota-number: var(--rr-warning-text); }
+.model-quota-reading[data-tone="empty"] { --quota-number: var(--rr-error-text); }
+.model-quota-percent { color: var(--quota-number); }
+.model-quota-balance { position: relative; display: inline-block; white-space: nowrap; }
+.model-quota-balance meter { appearance: none; position: absolute; inset-inline: 0; inset-block-end: 0; width: 100%; height: 3px; }
+.model-quota-balance meter::-webkit-meter-bar { background: var(--rr-border); border: none; border-radius: 4px; }
+.model-quota-balance meter::-webkit-meter-optimum-value { background: var(--quota-fill); border-radius: 4px; }
+.model-quota-balance meter::-moz-meter-bar { background: var(--quota-fill); border-radius: 4px; }
+.model-quota-reset { color: var(--rr-muted-soft); }
+.model-quota-credit { color: var(--rr-text); }
 .model-quota-refresh { margin-inline-start: -8px; }
 </style>
