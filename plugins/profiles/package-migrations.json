@@ -865,9 +865,10 @@
         "1.0.0",
         "2.0.0",
         "0.1.10",
-        "0.1.11"
+        "0.1.11",
+        "0.1.12"
       ],
-      "toVersion": "0.1.12"
+      "toVersion": "0.1.13"
     },
     {
       "packageId": "io.rabiroute.manager.remote-agent",

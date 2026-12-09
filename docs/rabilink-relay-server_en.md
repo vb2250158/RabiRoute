@@ -121,6 +121,8 @@ PCs use `taskFormat=opaque-route-v1` to claim tasks for a specific Route. The ta
 
 `/worker/messages`, device messages/cursors/receipts and blobs provide generic output transport. Device received/played/failed states are delivery evidence, not proof of correct Agent processing. PCs choose content, delivery channels and recipients. See [AIUI documentation](../apps/rabilink-aiui/README_en.md) for the complete Agent, Rokid model, TTS/ASR and steering behavior.
 
+A reply linked to an incoming message uses its recorded source device. For proactive delivery, look up the exact ID in the device directory. Relay returns `422 RABILINK_PHONE_TARGET_NOT_REGISTERED` for a `rabi-phone-*` target outside the current application’s registrations and leaves the batch with the sender. Registered offline phones can still receive queued messages. Android reconciles missed notifications and reconnects from its saved application and device cursor. It saves chat text before synthesizing speech for ordinary replies.
+
 `/api/rabilink/speech/{path}` forwards safe relative public speech paths with generic HTTP methods, without per-API allowlists. Target selection, size limits, timeouts and fencing belong to transport. ASR/VAD, voiceprints, model configuration, speech storage and message processing belong to the target RabiSpeech/Manager. See [RabiSpeech](rabispeech-plugin_en.md). `/api/rabilink/video/offer` forwards connection exchange only.
 
 ## New PC APIs and retired entries
@@ -130,6 +132,8 @@ Profiles and templates use the [public profile API](aiui-agent-profile-http_en.m
 Old `/manage/.../agent-profile`, `/api/rabilink/device/agent-profile*`, device/knowledge, mobile/aiui, mobile/webgui, mobile/routes, mobile/asr-settings, mobile/device-status and proof business entries are retired with 404 or 410. The old profile editor and knowledge-grant switch are removed. Update all clients, explicitly enroll assignments and configure through the new contract. There are no old-client proxies or old-business imports. Preserve original accounts, task IDs, unknown extensions and complete private raw snapshots.
 
 ## Limits and diagnostics
+
+Model hosts use HTTPS `POST /api/rabilink/model-inputs` to stage PNG, MP4, or WAV inputs for AutoDL. Uploads require a registered PC credential. The provider can GET or HEAD the single file at the unguessable URL for 24 hours. Existing device attachments continue to require their own authentication.
 
 The default data directory is data/rabilink-relay; RABILINK_RELAY_DATA_DIR overrides it, and RABILINK_RELAY_APP_STORE_FILE selects the application file. Transport options include RABILINK_RELAY_WEBGUI_REQUEST_WAIT_MS, RABILINK_RELAY_WEBGUI_BODY_MAX_BYTES, RABILINK_RELAY_SPEECH_REQUEST_WAIT_MS, RABILINK_RELAY_SPEECH_BODY_MAX_BYTES, RABILINK_RELAY_TASK_TTL_MS, RABILINK_RELAY_OUTBOX_TTL_MS and RABILINK_RELAY_LEASE_MS. Exact bounds are defined by source clamps. Old server battery-expiry and ASR business environment variables no longer apply.
 

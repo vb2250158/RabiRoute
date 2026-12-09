@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.188 - 2026-12-10
 
+- RabiLink Relay plugin io.rabiroute.manager.rabilink-relay 0.1.13 stages AutoDL model inputs. Model input links expire after 24 hours, and ordinary device attachments use their existing authorization.
 - Workbench io.rabiroute.manager.video 0.2.185 and Voice Assistant io.rabiroute.manager.voice-assistant 1.1.86 share a searchable model picker with cached service grouping. The Voice Assistant source includes the media quota module already used by the installed package.
 - The installed Rabi search skill documents the thread tools and explains how to check coverage across computers.
 - Voice Assistant io.rabiroute.manager.voice-assistant 1.1.85 supports AutoDL ComfyUI and Volcengine quota previews, reads quota for linked Codex subscriptions, and resolves configured search providers for Workbench.

@@ -89,6 +89,28 @@ test('Windows PowerShell migrates multiple legacy routes from the final offset w
  for(const route of ['health','api/rabilink/*','worker/*','manage*'])assert(result.stdout.includes(`handle /${route} {`));
 });
 
+test('nested static runtime assets stay outside the legacy removal list',{skip:process.platform!=='win32'},async t=>{
+ const service=await fixture(t);
+ const deployment=await fs.readFile(path.join(root,'scripts/deploy-rabilink-relay-windows.ps1'),'utf8');
+ const functions=/\$relayLayoutFunctions = @'\r?\n([\s\S]*?)\r?\n'@/.exec(deployment)?.[1];
+ assert.ok(functions);
+ const result=powershell(`$ErrorActionPreference='Stop'
+$root=${quote(service)}
+$relayRuntimePathRules=Get-Content -Raw (Join-Path $root 'scripts/lib/rabilink-relay-runtime-paths.json') | ConvertFrom-Json
+. (Join-Path $root 'scripts/lib/rabilink-relay-runtime-paths.ps1')
+${functions}
+$manifest=[string[]](Get-Content -Raw (Join-Path $root 'scripts/rabilink-relay-runtime-files.json') | ConvertFrom-Json)
+Set-Content -LiteralPath (Join-Path $root 'rabilink-model-history.mjs') -Value 'legacy location'
+$legacy=@(Get-LegacyRelayRuntimeFiles -Root $root -RuntimeFiles $manifest)
+if ($legacy -match '^model-history/') { throw 'Static assets cannot have a legacy root location.' }
+[void](Remove-LegacyRelayRuntimeLayout -Root $root -LegacyFiles $legacy)
+if (Test-Path -LiteralPath (Join-Path $root 'rabilink-model-history.mjs')) { throw 'Legacy module was retained.' }
+foreach ($file in @('index.html','app.css','app.mjs')) {
+  if (!(Test-Path -LiteralPath (Join-Path $root ('scripts/model-history/' + $file)))) { throw 'Portal asset was removed.' }
+}`);
+ assert.equal(result.status,0,result.stderr+result.stdout);
+});
+
 test('migration stops only exact service-root process handles and waits for exit',{skip:process.platform!=='win32',timeout:35000},async t=>{
  const a=await fixture(t),b=await fixture(t);const processes=[];t.after(async()=>{for(const p of processes)await stop(p);});
  for(const service of [a,b]){const child=spawn(process.execPath,[path.join(service,'scripts/rabilink-relay-server.mjs')],{cwd:service,env:{...process.env,PORT:'0',HOST:'127.0.0.1',RABILINK_RELAY_DATA_DIR:path.join(service,'data')},windowsHide:true,stdio:['ignore','pipe','pipe']});child.output='';child.stdout.on('data',v=>child.output+=v);child.stderr.on('data',v=>child.output+=v);processes.push(trackFixtureChild(service,child));}

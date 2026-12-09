@@ -73,6 +73,33 @@ test("portable devices persist idempotent delivered and played receipts for thei
       body: JSON.stringify({ targetDeviceId: "pc-receipts" })
     });
     assert.equal(target.status, 200);
+    const registeredPhoneId = "rabi-phone-0123456789abcdef";
+    const phoneStream = await fetch(`${baseUrl}/api/rabilink/events?deviceId=${registeredPhoneId}&deviceKind=phone`, {
+      headers: { "x-rabilink-token": token }
+    });
+    assert.equal(phoneStream.status, 200);
+    await phoneStream.body.cancel();
+    const rejectedTarget = await fetch(`${baseUrl}/worker/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rabilink-token": token },
+      body: JSON.stringify({ messages: [
+        { text: "must not be partially published", deliveryId: "atomic-valid" },
+        { text: "mistyped Android id", deliveryId: "atomic-invalid", targetDeviceIds: ["rabi-phone-0123456789abcd"] }
+      ] })
+    });
+    assert.equal(rejectedTarget.status, 422);
+    assert.equal((await rejectedTarget.json()).errorCode, "RABILINK_PHONE_TARGET_NOT_REGISTERED");
+    const beforePush = await fetch(`${baseUrl}/api/rabilink/devices/messages?deviceId=phone-one&deviceKind=phone&waitMs=0&stream=1`, {
+      headers: { "x-rabilink-token": token }
+    });
+    assert.deepEqual((await beforePush.json()).messages, []);
+    const acceptedTarget = await fetch(`${baseUrl}/worker/messages`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-rabilink-token": token },
+      body: JSON.stringify({ text: "registered phone delivery", deliveryId: "registered-target", targetDeviceIds: [registeredPhoneId] })
+    });
+    assert.equal(acceptedTarget.status, 200);
+    assert.deepEqual((await acceptedTarget.json()).messages[0].targetDeviceIds, [registeredPhoneId]);
     const pushed = await fetch(`${baseUrl}/worker/messages`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-rabilink-token": token },
@@ -262,7 +289,7 @@ test("portable devices persist idempotent delivered and played receipts for thei
     assert.deepEqual(page.messages[0].receipts, [playedReceipt]);
 
     const persisted = JSON.parse(fs.readFileSync(path.join(directory, "runtime-state.json"), "utf8"));
-    assert.deepEqual(persisted.outboxMessages[0].receipts, [playedReceipt]);
+    assert.deepEqual(persisted.outboxMessages.find(message => message.id === messageId)?.receipts, [playedReceipt]);
   } finally {
     child.kill();
     await new Promise((resolve) => {

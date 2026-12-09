@@ -1,11 +1,18 @@
 import { createImplementation, hostModules } from "./manager-runtime.mjs";
 import { definePlugin } from "@rabiroute/plugin-sdk";
+import { stageModelInput } from "./modelInputs.mjs";
 export const activate = definePlugin({
     async activate(context) {
         const shared = context.services.require("host.manager.rabilink-relay@2");
         await shared.prepareModules(hostModules);
         const runtime = createImplementation(shared).createOwnedRuntime(shared);
-        context.services.provide("manager.rabilink-relay@1", Object.freeze({ instanceId: context.identity.instanceId, connection: runtime.connection }));
+        context.services.provide("manager.rabilink-relay@1", Object.freeze({
+            instanceId: context.identity.instanceId,
+            connection: runtime.connection,
+            stageModelInput(file, mime, signal) {
+                return stageModelInput(shared.rabiLinkHostAccount.relay(), file, mime, AbortSignal.any([signal, context.lifecycle.signal]));
+            }
+        }));
         for (const contribution of [])
             context.contributions.register(contribution);
         context.effects.add(async () => {

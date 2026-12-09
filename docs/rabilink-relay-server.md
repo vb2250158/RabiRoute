@@ -121,6 +121,8 @@ PC 通过 `taskFormat=opaque-route-v1` 按路线领取任务，任务信封仍�
 
 `/worker/messages`、设备 messages/cursor/receipt 和 blob 保留通用下行传输。设备记录的“收到/播放完成/失败”是投递状态；不能当作 Agent 已正确处理。PC 决定下行内容、渠道和实际接收目标。AIUI 的完整 Agent、乐奇模型、TTS/ASR 和引导行为见[AIUI 客户端文档](../apps/rabilink-aiui/README.md)。
 
+关联原消息的回复沿用其来源设备。主动定向发送应从设备目录取实际 ID。Relay 对本应用未登记的 `rabi-phone-*` 目标返回 `422 RABILINK_PHONE_TARGET_NOT_REGISTERED`，整个批次保留在发送方处理。已登记的离线手机仍可排队。Android 在重连和错过推送时按本应用、设备和保存的游标补拉，文字先入聊天记录，再处理普通回复的语音合成。
+
 `/api/rabilink/speech/{path}` 中转安全相对公共 speech 路径，支持通用 HTTP 方法，不维护逐 API 白名单。选择目标、流量大小、超时和传输 fencing 属于通道；ASR/VAD、声纹、模型配置、语音库及消息处理由目标 PC 的 RabiSpeech/Manager 决定。实际官方语音链见[RabiSpeech](rabispeech-plugin.md)。`/api/rabilink/video/offer` 只中转设备与目标 PC 的连接交换。
 
 ## 新版 PC 业务与旧入口退役
@@ -130,6 +132,8 @@ PC 通过 `taskFormat=opaque-route-v1` 按路线领取任务，任务信封仍�
 旧 `/manage/.../agent-profile`、`/api/rabilink/device/agent-profile*`、`/device/knowledge*`、`/mobile/aiui-*`、`/mobile/webgui`、`/mobile/routes`、`/mobile/asr-settings`、`/mobile/device-status` 和 proof 业务入口已退役，返回 404 或 410。旧配置管理页面及知识授权开关删除。更新全部客户端后按新规范明确登记并配置；不维护旧客户端代理，不迁移旧业务值，不清空原账号、任务或未知扩展字段。旧完整原数据须私有留底。
 
 ## 限额与排障
+
+模型主机通过 HTTPS `POST /api/rabilink/model-inputs` 转传 AutoDL 的 PNG、MP4 或 WAV 素材。上传只接受已注册电脑的凭据。第三方模型服务使用返回的随机地址 GET 或 HEAD 单个素材，有效期 24 小时。普通设备附件仍使用原鉴权合同。
 
 默认数据目录为 `data/rabilink-relay`，可由 `RABILINK_RELAY_DATA_DIR` 覆盖，应用文件可由 `RABILINK_RELAY_APP_STORE_FILE` 指定。常用传输参数包括 `RABILINK_RELAY_WEBGUI_REQUEST_WAIT_MS`、`RABILINK_RELAY_WEBGUI_BODY_MAX_BYTES`、`RABILINK_RELAY_SPEECH_REQUEST_WAIT_MS`、`RABILINK_RELAY_SPEECH_BODY_MAX_BYTES`、`RABILINK_RELAY_TASK_TTL_MS`、`RABILINK_RELAY_OUTBOX_TTL_MS` 和 `RABILINK_RELAY_LEASE_MS`；实际边界由源码 clamp 定义。旧 server 电量过期与 ASR 业务环境变量不再生效。
 
