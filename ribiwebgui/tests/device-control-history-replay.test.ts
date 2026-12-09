@@ -19,6 +19,7 @@ test("device history shows screenshots and recordings from the actual operation 
     request: { body: action }, response: { body: { data: { operationData, recording, capture: image } } } };
   const screenshot = { ...execute, request: { body: { action: "screen.capture", target } },
     response: { body: { data: image } } };
+  const thumbnail = { ...screenshot, request: { body: { action: "screen.capture", maxWidth: 320 } }, response: undefined };
   const preview = { state: "completed", preview: { mimeType: "image/jpeg", data: "aW1hZ2U=" } };
   let readVideo = false;
   const fetch = async (input: string, init?: RequestInit) => {
@@ -26,7 +27,8 @@ test("device history shows screenshots and recordings from the actual operation 
     let data: unknown;
     if (url.pathname.startsWith("/api/diagnostics/calls/")) {
       const span = url.searchParams.get("spanId");
-      const operation = url.pathname.endsWith("/fixture-screenshot") ? screenshot : execute;
+      const operation = url.pathname.endsWith("/fixture-thumbnail") ? thumbnail
+        : url.pathname.endsWith("/fixture-screenshot") ? screenshot : execute;
       // Include a later metadata span to verify operation matching as well as order.
       const followup = { ...describe, spanId: "followup" };
       data = { stages: span ? [span === "execute" ? operation : span === "describe" ? describe : followup]
@@ -81,4 +83,18 @@ test("device history shows screenshots and recordings from the actual operation 
   model.pendingPreviews.set("fixture-screenshot", { callId: "fixture-screenshot", summary: "screen.capture" });
   await model.nextPreview();
   assert.equal(model.previews.value["fixture-screenshot"]?.images[0], "data:image/png;base64,c2NyZWVu");
+
+  const cancelledPreview = { callId: "fixture-thumbnail", source: "webgui", status: "cancelled", summary: "screen.capture" };
+  assert.equal(model.controllerLabel(cancelledPreview), "WebGUI");
+  assert.equal(model.controllerContext(cancelledPreview), "发起设备未记录");
+  assert.equal(model.controllerLabel({ ...cancelledPreview, controllerDeviceId: "known-pc" }), "known-pc");
+  assert.equal(model.controllerLabel({ ...cancelledPreview, source: "cli" }), "发起设备未记录");
+  assert.equal(model.actionLabel(cancelledPreview), "截取画面");
+  model.pendingPreviews.set(cancelledPreview.callId, cancelledPreview);
+  await model.nextPreview();
+  assert.equal(model.actionLabel(cancelledPreview), "自动刷新设备预览");
+  await model.openDetail(cancelledPreview);
+  assert.equal(model.isDevicePreview(cancelledPreview, model.stage.value), true);
+  assert.equal(model.isDevicePreview({ ...cancelledPreview, source: "cli" }, model.stage.value), false);
+  assert.equal(model.isDevicePreview(cancelledPreview, { request: { body: { action: "screen.capture", maxWidth: 320, webSessionToken: "session" } } }), false);
 });

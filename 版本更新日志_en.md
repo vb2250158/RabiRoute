@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona Manager 0.1.115 labels automatic device preview refreshes in the device control history. WebGUI requests without a recorded source device show their web origin and device attribution status.
+
 - Core Manager 0.1.133 adds separate service and provider switches to the API key dialog. Pausing a branch preserves its model selections. The service row’s bulk buttons change model selections, and saving includes only active permissions.
 
 - Core Manager 0.1.132 organizes API key permissions in a vertical collapsible tree. Enable or disable all models from each service row, or expand it to adjust provider and individual model switches. Search expands matching branches.

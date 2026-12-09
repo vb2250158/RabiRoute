@@ -38,11 +38,11 @@ type RecordingLink = { recordingId?: string; coverage: string; operationStartedA
 type RecordingFile = { path: string; size: number; startedAt: number; endedAt?: number; mimeType: string };
 type PreviewImage = { mimeType?: string; data?: string };
 type RecordingReceipt = { state: string; files?: RecordingFile[]; preview?: PreviewImage };
-type OperationData = { action?: string; actions?: Record<string, unknown>[]; frames?: Record<string, unknown>[]; requestId?: string; target?: DeviceTarget };
+type OperationData = { action?: string; maxWidth?: number; actions?: Record<string, unknown>[]; frames?: Record<string, unknown>[]; requestId?: string; target?: DeviceTarget };
 type OperationReceipt = { recording?: RecordingLink; operationData?: OperationData;
   results?: { index: number; startedAt?: number; endedAt?: number; state?: string }[] };
 type ControlResult = OperationReceipt & PreviewImage & { state?: string; capture?: PreviewImage; preview?: PreviewImage; files?: RecordingFile[] };
-type RowPreview = { images: string[]; recording?: RecordingReceipt };
+type RowPreview = { images: string[]; recording?: RecordingReceipt; devicePreview?: boolean };
 type Stage = {
   spanId: string;
   boundary: string;
@@ -98,7 +98,8 @@ async function loadSessionTitle(call: Call) {
   finally { pendingTitles.delete(key); }
 }
 const controllerItems = computed<{ title: string; value: string; agentType?: string }[]>(() => [all(), ...controllers.value.map(item => ({
-  title: [controllersByDevice.value.get(item.deviceId || '')?.name, controllerAgent(item, item.deviceId)].filter(Boolean).join(' · '),
+  title: [item.deviceId ? controllersByDevice.value.get(item.deviceId)?.name ?? item.deviceId : t('发起设备未记录'),
+    controllerAgent(item, item.deviceId)].join(' · '),
   value: item.key, agentType: item.agentType,
 }))]);
 const targetItems = computed(() => [
@@ -410,7 +411,14 @@ async function openDetail(call: Call, inGroup = false) {
 const time = (value: string) => new Date(value).toLocaleString();
 const operation = computed(() => stage.value?.request?.body?.action);
 const actionName = (call: Call) => call.summary?.split(' · ')[0];
+function isDevicePreview(call: Call, detail?: Stage) {
+  const body = detail?.request?.body;
+  // DeviceCardPreview sends this two-field WebGUI request. Desktop frames include a session token.
+  return call.source === 'webgui' && (call.stepCount ?? 1) === 1 && body?.action === 'screen.capture'
+    && body.maxWidth === 320 && Object.keys(body).length === 2;
+}
 const actionLabel = (call: Call) => {
+  if (previews.value[call.callId]?.devicePreview) return t('自动刷新设备预览');
   const action = actionName(call);
   return action ? formatAction(action) : '';
 };
@@ -425,7 +433,10 @@ function targetKey(call: Call) {
 const targetDevice = (call: Call) => devices.value.get(targetKey(call));
 const targetLabel = (call: Call) => targetDevice(call)?.name || targetKey(call).split(':').slice(1).join(':') || '—';
 const controllerDevice = (call: Call) => controllersByDevice.value.get(call.controllerDeviceId || '');
-const controllerLabel = (call: Call) => controllerDevice(call)?.name || (call.controllerDeviceId ? call.controllerDeviceId : t('设备未知'));
+const webGuiWithoutDevice = (call: Call) => call.source === 'webgui' && !call.controllerDeviceId;
+const controllerLabel = (call: Call) => controllerDevice(call)?.name || call.controllerDeviceId
+  || (webGuiWithoutDevice(call) ? 'WebGUI' : t('发起设备未记录'));
+const controllerContext = (call: Call) => webGuiWithoutDevice(call) ? t('发起设备未记录') : controllerAgent(call, call.controllerDeviceId);
 const icon = (entry?: DirectoryEntry, fallback?: string) => deviceSystemIcon({
   ...entry, deviceKind: entry?.target.kind === 'android-display' ? 'phone' : entry?.target.kind ?? (fallback?.startsWith('phone:') ? 'phone' : undefined),
 });
@@ -532,7 +543,7 @@ async function readRecording() {
     operationReceipt.value = result.receipt;
     recording.value = result.video;
     if (result.video && visibleCalls.has(call.callId)) {
-      previews.value[call.callId] = { images: detailImages.value, recording: result.video };
+      previews.value[call.callId] = { ...previews.value[call.callId], images: detailImages.value, recording: result.video };
     }
   });
 }
@@ -584,11 +595,12 @@ async function nextPreview() {
     const detail = await readStage(call, signal);
     if (signal.aborted) return;
     const images = stageImages(detail);
-    previews.value[call.callId] = { images, recording: stageRecording(detail) };
+    const preview = { images, recording: stageRecording(detail), devicePreview: isDevicePreview(call, detail) };
+    previews.value[call.callId] = preview;
     const target = computerTarget(call, detail);
     if (target && (detail?.response?.body?.data?.recording?.recordingId || replayActions.has(actionName(call) || ''))) {
       const receipt = await readReplay(call, detail, target, signal);
-      if (!signal.aborted && receipt.video) previews.value[call.callId] = { images, recording: receipt.video };
+      if (!signal.aborted && receipt.video) previews.value[call.callId] = { ...preview, recording: receipt.video };
     }
   } catch {
     // Opening the detail retries an unavailable thumbnail.
@@ -736,14 +748,14 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
           <tr :key="call.callId" :ref="itemRef" v-preview-row="call">
             <td class="text-no-wrap">{{ time(call.startedAt) }}</td>
             <td>
-              <span class="device-history-identity"><v-icon size="17" :icon="icon(controllerDevice(call))" />
+              <span class="device-history-identity"><v-icon size="17" :icon="webGuiWithoutDevice(call) ? 'mdi-web' : icon(controllerDevice(call))" />
                 <span class="device-history-session" :title="controllerLabel(call)">{{ controllerLabel(call) }}</span>
               </span>
               <span v-if="call.agentName || call.agentType" class="device-history-identity">
                 <AgentAvatar :provider="call.agentType" :size="20" />
                 <span class="device-history-session" data-no-i18n :title="controllerAgent(call, call.controllerDeviceId)">{{ controllerAgent(call, call.controllerDeviceId) }}</span>
               </span>
-              <span v-else class="text-caption text-medium-emphasis">{{ controllerAgent(call, call.controllerDeviceId) }}</span>
+              <span v-else class="text-caption text-medium-emphasis">{{ controllerContext(call) }}</span>
             </td>
             <td><span class="device-history-identity"><v-icon size="17" :icon="icon(targetDevice(call), targetKey(call))" />
               <span class="device-history-session" :title="targetLabel(call)">{{ targetLabel(call) }}</span>
@@ -830,11 +842,11 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
           </section>
           <dl>
             <dt>{{ t('调用 ID') }}</dt><dd>{{ selected.callId }}</dd>
-            <dt>{{ t('控制方') }}</dt><dd>{{ controllerLabel(selected) }} · <AgentAvatar v-if="selected.agentType" :provider="selected.agentType" :size="20" /> {{ controllerAgent(selected, selected.controllerDeviceId) }}</dd>
+            <dt>{{ t('控制方') }}</dt><dd>{{ controllerLabel(selected) }} · <AgentAvatar v-if="selected.agentType" :provider="selected.agentType" :size="20" /> {{ controllerContext(selected) }}</dd>
             <dt>{{ t('被控方') }}</dt><dd>{{ targetLabel(selected) }}</dd>
             <template v-if="selected.intent"><dt>{{ t('操作说明') }}</dt><dd>{{ selected.intent }}</dd></template>
             <dt>{{ t('调用状态') }}</dt><dd><span :class="'call-status--' + selected.status">{{ t(statusLabels[selected.status] || selected.status) }}</span><template v-if="selected.statusCode"> · HTTP {{ selected.statusCode }}</template><template v-if="selected.businessCode && selected.businessCode !== '0'"> · {{ selected.businessCode }}</template></dd>
-            <template v-if="operation || actionName(selected)"><dt>{{ t('操作') }}</dt><dd>{{ formatAction(operation || actionName(selected) || '') }}</dd></template>
+            <template v-if="operation || actionName(selected)"><dt>{{ t('操作') }}</dt><dd>{{ isDevicePreview(selected, stage) ? t('自动刷新设备预览') : formatAction(operation || actionName(selected) || '') }}</dd></template>
             <template v-if="deviceState"><dt>{{ t('设备回执状态') }}</dt><dd>{{ deviceState }}</dd></template>
             <template v-if="!detailLoading">
             <dt>{{ t('录像') }}</dt><dd>
