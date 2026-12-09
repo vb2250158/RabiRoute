@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
@@ -49,6 +50,7 @@ async function readUntil(reader, expected, timeoutMs = 2000) {
 }
 
 async function withProxyFixture(run) {
+  const fixturePassword = "Proxy-test-" + randomBytes(24).toString("base64url");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rabilink-relay-webgui-proxy-"));
   const dataDirectory = path.join(directory, "data");
   const webguiDirectory = path.join(directory, "webgui");
@@ -78,7 +80,7 @@ async function withProxyFixture(run) {
     const accountResponse = await fetch(`${baseUrl}/manage/api/accounts`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "proxy-test", password: "strong-test-password" })
+      body: JSON.stringify({ username: "proxy-test", password: fixturePassword })
     });
     assert.equal(accountResponse.status, 200);
     const cookie = String(accountResponse.headers.get("set-cookie") || "").split(";")[0];
@@ -95,7 +97,7 @@ async function withProxyFixture(run) {
     assert.equal((await fetch(`${baseUrl}/worker/webgui-requests?${workerQuery}&waitMs=0`, { headers: workerHeaders })).status, 200);
 
     const remotePrefix = `${baseUrl}/manage/proxy-test/guid-proxy`;
-    await run({ baseUrl, cookie, appId, token, workerQuery, workerHeaders, dataDirectory, remotePrefix });
+    await run({ baseUrl, cookie, appId, token, workerQuery, workerHeaders, dataDirectory, remotePrefix, fixturePassword });
   } finally {
     child.kill();
     await new Promise((resolve) => {
@@ -138,12 +140,12 @@ test("rotating the app credential closes an open mobile settings stream immediat
   }));
 
 test("model API forwards only inference requests and keeps the Bearer key out of logs", () =>
-  withProxyFixture(async ({ baseUrl, workerHeaders, dataDirectory }) => {
+  withProxyFixture(async ({ baseUrl, workerHeaders, dataDirectory, fixturePassword }) => {
     const guid = "4c399856-0741-47cd-b550-67eb6a16ca30";
     const worker = new URLSearchParams({ deviceId: "model-host", deviceGuid: guid, capabilities: "webgui,model-api-v1", waitMs: "0" });
     const login = await fetch(baseUrl + "/api/rabilink/host-account/login", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username: "proxy-test", password: "strong-test-password",
+      body: JSON.stringify({ username: "proxy-test", password: fixturePassword,
         deviceId: "model-host", deviceGuid: guid, deviceName: "Model host" })
     });
     assert.equal(login.status, 200);
@@ -155,14 +157,42 @@ test("model API forwards only inference requests and keeps the Bearer key out of
     assert.equal((await fetch(modelUrl + "/models")).status, 401);
     assert.equal((await fetch(modelUrl + "/api/model-services/api-management", { headers: { authorization } })).status, 404);
     assert.equal((await fetch(modelUrl + "/models?key=test", { headers: { authorization } })).status, 400);
+    assert.equal((await fetch(modelUrl + "/models?view=jobs&view=jobs", { headers: { authorization } })).status, 400);
+    const portal = await fetch(baseUrl + "/api/rabilink/model-history/");
+    assert.equal(portal.status, 200);
+    assert.match(portal.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+    assert.match(await portal.text(), /生成记录/);
+    const preflight = await fetch(modelUrl + "/models?view=jobs", {
+      method: "OPTIONS", headers: { origin: "https://portal.example", "access-control-request-headers": "authorization" },
+    });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-origin"), "*");
 
     worker.set("waitMs", "1500");
+    const history = fetch(modelUrl + "/models?view=jobs&status=active&limit=24", {
+      headers: { authorization, origin: "https://portal.example" },
+    });
+    const historyClaim = (await (await claims()).json()).requests[0];
+    assert.equal(historyClaim.path, "/api/model-inference/v1/models?view=jobs&status=active&limit=24");
+    assert.equal(historyClaim.externalModelAuthorization, authorization);
+    assert.equal((await fetch(`${baseUrl}/worker/webgui-requests/${historyClaim.id}/response`, {
+      method: "POST", headers: { ...pcHeaders, "content-type": "application/json" },
+      body: JSON.stringify({ statusCode: 200, deviceId: "model-host", deviceGuid: guid,
+        headers: { "content-type": "application/json" }, bodyBase64: Buffer.from('{"jobs":[]}').toString("base64") }),
+    })).status, 200);
+    const historyResponse = await history;
+    assert.equal(historyResponse.headers.get("access-control-allow-origin"), "*");
+    assert.deepEqual(await historyResponse.json(), { jobs: [] });
+
     const request = fetch(modelUrl + "/videos/ea2576dd-719b-4ee7-9cb9-1abe009e5a2a/content", {
-      headers: { authorization, range: "bytes=1-3", cookie: "fixture-secret=external" }
+      headers: { authorization, range: "bytes=1-3", cookie: "fixture-secret=external",
+        "x-forwarded-for": "192.0.2.42", "x-rabilink-model-caller-ip": "198.51.100.50" }
     });
     const claim = (await (await claims()).json()).requests[0];
     assert.equal(claim.path, "/api/model-inference/v1/videos/ea2576dd-719b-4ee7-9cb9-1abe009e5a2a/content");
     assert.equal(claim.externalModelAuthorization, authorization);
+    assert.equal(claim.externalModelCallerIp, "192.0.2.42");
+    assert.equal(claim.headers["x-rabilink-model-caller-ip"], undefined);
     assert.equal(claim.headers.range, "bytes=1-3");
     assert.equal(claim.headers.cookie, undefined);
     assert.equal(claim.headers.authorization, undefined);
@@ -179,9 +209,46 @@ test("model API forwards only inference requests and keeps the Bearer key out of
     assert.equal(result.status, 206);
     assert.equal(result.headers.get("content-range"), "bytes 1-3/10");
     assert.equal(await result.text(), "123");
-    for (const file of [path.join(dataDirectory, "events.jsonl"), ...fs.readdirSync(path.join(dataDirectory, "account-logs")).map(name => path.join(dataDirectory, "account-logs", name))]) {
-      assert.ok(!fs.readFileSync(file, "utf8").includes(authorization));
+    const accountLogs = path.join(dataDirectory, "account-logs");
+    for (const file of [path.join(dataDirectory, "events.jsonl"),
+      ...fs.readdirSync(accountLogs).filter(name => name.endsWith(".jsonl")).map(name => path.join(accountLogs, name))]) {
+      const log = fs.readFileSync(file, "utf8");
+      assert.ok(!log.includes(authorization));
+      assert.ok(!log.includes("192.0.2.42"));
     }
+  }));
+
+test("only a registered PC can stage media for a provider, and capability URLs expire", () =>
+  withProxyFixture(async ({ baseUrl, workerHeaders, dataDirectory, fixturePassword }) => {
+    const route = baseUrl + "/api/rabilink/model-inputs";
+    const media = Buffer.from("synthetic test image bytes");
+    const submit = (headers = {}, contentType = "image/png") =>
+      fetch(route, { method: "POST", headers: { ...headers, "content-type": contentType }, body: media });
+    assert.equal((await submit()).status, 403);
+    assert.equal((await submit(workerHeaders)).status, 403);
+    const login = await fetch(baseUrl + "/api/rabilink/host-account/login", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ username: "proxy-test", password: fixturePassword, deviceId: "model-input-host",
+        deviceGuid: "2c399856-0741-47cd-b550-67eb6a16ca30", deviceName: "Model input host" })
+    });
+    assert.equal(login.status, 200);
+    const pc = { "x-rabilink-token": (await login.json()).data.token };
+    assert.equal((await submit(pc, "text/html")).status, 415);
+    const receipt = await submit(pc);
+    assert.equal(receipt.status, 201);
+    const { path: relative } = await receipt.json();
+    assert.match(relative, /^\/api\/rabilink\/model-inputs\/[a-f0-9]{64}\.png$/);
+    const head = await fetch(baseUrl + relative, { method: "HEAD" });
+    assert.equal(head.status, 200);
+    assert.equal(head.headers.get("content-length"), String(media.length));
+    const input = await fetch(baseUrl + relative);
+    assert.equal(input.headers.get("content-type"), "image/png");
+    assert.match(input.headers.get("cache-control"), /no-store/);
+    assert.deepEqual(Buffer.from(await input.arrayBuffer()), media);
+    assert.equal((await fetch(route + "/" + "0".repeat(64) + ".png")).status, 404);
+    const old = new Date(Date.now() - 25 * 3600_000);
+    fs.utimesSync(path.join(dataDirectory, "device-media", ".model-inputs", path.basename(relative)), old, old);
+    assert.equal((await fetch(baseUrl + relative)).status, 404);
   }));
 
 test("remote WebGUI proxies authenticated media ranges and isolated hot SSE channels", () =>
