@@ -1,0 +1,15 @@
+{
+  "type": "windsurf",
+  "capability": "agent.adapter.windsurf@1",
+  "manifest": {
+    "type": "windsurf",
+    "label": "Windsurf（Codeium）",
+    "maturity": "stub",
+    "transport": {
+      "protocol": "manual",
+      "mode": "open-or-copy"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {}
+}

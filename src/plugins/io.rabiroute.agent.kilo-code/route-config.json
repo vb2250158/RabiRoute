@@ -1,0 +1,84 @@
+{
+  "endpointType": "agent:kiloCode",
+  "agentType": "kiloCode",
+  "capability": "agent.adapter.kilo-code@1",
+  "routeKeys": [
+    "kiloBin",
+    "kiloCwd",
+    "kiloSessionId",
+    "kiloSessionName",
+    "kiloModel",
+    "kiloAgent",
+    "kiloAutoApprove",
+    "kiloArgs"
+  ],
+  "runtimeFields": {
+    "kiloBin": {
+      "paths": [
+        "kiloBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiloCwd": {
+      "paths": [
+        "kiloCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace"
+    },
+    "kiloSessionId": {
+      "paths": [
+        "kiloSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiloSessionName": {
+      "paths": [
+        "kiloSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiloModel": {
+      "paths": [
+        "kiloModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiloAgent": {
+      "paths": [
+        "kiloAgent"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiloAutoApprove": {
+      "paths": [
+        "kiloAutoApprove"
+      ],
+      "default": true,
+      "format": "boolean"
+    },
+    "kiloArgs": {
+      "paths": [
+        "kiloArgs"
+      ],
+      "default": "",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "KILO_BIN": "kiloBin",
+    "KILO_CWD": "kiloCwd",
+    "KILO_SESSION_ID": "kiloSessionId",
+    "KILO_SESSION_NAME": "kiloSessionName",
+    "KILO_MODEL": "kiloModel",
+    "KILO_AGENT": "kiloAgent",
+    "KILO_AUTO_APPROVE": "kiloAutoApprove",
+    "KILO_ARGS": "kiloArgs"
+  }
+}

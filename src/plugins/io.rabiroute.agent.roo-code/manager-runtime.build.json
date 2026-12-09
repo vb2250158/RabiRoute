@@ -1,0 +1,26 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.roo-code/src/agentAdapters/rooCodeManagerProvider.ts",
+      "name": "createManager"
+    }
+  ],
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.roo-code/"
+  ],
+  "scopedEnvironment": true,
+  "hostSources": [
+    "src/agentAdapters/stateReporter.ts"
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.agent.roo-code/src/manager/rooCodeControlOperations.ts"
+  ],
+  "workers": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.roo-code/src/agentAdapters/rooCodeManagerApi.ts",
+      "target": "workers/scan.mjs",
+      "mode": "host-factory"
+    }
+  ],
+  "packageId": "io.rabiroute.agent.roo-code"
+}

@@ -6,6 +6,14 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.185 - 2026-12-10
+
+- Added 23 Agent-side adapters: Claude Code, OpenClaw, Qoder, opencode, CodeBuddy, Cursor CLI, Gemini CLI, Trae, Aider, OpenHands, Cline, Qwen Code, iFlow CLI, Windsurf, Kimi CLI, Goose, Crush, Amp, Roo Code, Kilo Code, Kiro, Zed and Warp. Each is a self-contained plugin package with install and login probing, project and session scanning, a Route configuration card, real message delivery and failure diagnosis, and each is registered in the Windows release component list. opencode completed the full scan -> save binding -> two messages in one session -> read the result -> provoke a failure and verify the diagnosis, so it is marked verified; the others are explicitly experimental because this machine lacks their CLI, has an expired login, has no official platform build, or is waiting for device pairing approval. Windsurf, Warp and Zed were verified against their full official documentation to have no programmable delivery surface (Windsurf has no agent CLI, Warp's CLI is an interactive TUI and its `warp://` links do not execute prompts, and Zed is an ACP client that only dials out), so they are marked as manual handoff instead of pretending to inject. Roo Code and Kilo Code belong to the Cline family but have different contracts: Roo Code publishes CLI assets only for macOS and Linux, and Kilo Code's headless mode auto-rejects permission prompts by default.
+- Shared layers gained the Agent scan and configuration types: `GatewayDefinition` gained the Route fields for all 23 adapters, `GatewayDefinitionLike` gained each adapter's session identity fields, and scan results gained executable paths, state directories, distribution variants and path-trust flags.
+- Fixed unbounded directory reading in the shared scan helper: when a state root's parent holds more than 200 sibling directories it is no longer treated as a project container, so a system temp directory cannot expand into tens of thousands of candidates (one scan on a machine with 150,000 entries went from 47 seconds to 1 millisecond).
+- Raised the Web patch traversal ceiling from 8192 to 32768 so the new adapters' Web assets cannot overflow packaging; the real payload stays far below it, so the guard against an accidental sweep is preserved.
+
+
 ## Unreleased
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.146 shows model calls across all computers by default, displays cached records and media previews first, and refreshes elapsed time, queue status, and reported steps independently. The model library shows ComfyUI and AutoDL workflows and quota reset times. Pending generation notices appear in generation service settings.

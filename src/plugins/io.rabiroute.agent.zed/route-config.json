@@ -1,0 +1,49 @@
+{
+  "endpointType": "agent:zed",
+  "agentType": "zed",
+  "capability": "agent.adapter.zed@1",
+  "routeKeys": [
+    "zedCwd",
+    "zedExe",
+    "zedOpenOnNotify",
+    "zedCopyToClipboard"
+  ],
+  "runtimeFields": {
+    "zedCwd": {
+      "paths": [
+        "zedCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "zedExe": {
+      "paths": [
+        "zedExe"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "zedOpenOnNotify": {
+      "paths": [
+        "zedOpenOnNotify"
+      ],
+      "default": true,
+      "format": "boolean"
+    },
+    "zedCopyToClipboard": {
+      "paths": [
+        "zedCopyToClipboard"
+      ],
+      "default": true,
+      "format": "boolean"
+    }
+  },
+  "environmentFields": {
+    "ZED_CWD": "zedCwd",
+    "ZED_EXE": "zedExe",
+    "ZED_OPEN_ON_NOTIFY": "zedOpenOnNotify",
+    "ZED_COPY_TO_CLIPBOARD": "zedCopyToClipboard"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.qwen-code/src/agentAdapters/qwenCodeManagerProvider.ts",
+      "name": "createManager"
+    }
+  ],
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.qwen-code/"
+  ],
+  "scopedEnvironment": true,
+  "hostSources": [
+    "src/agentAdapters/stateReporter.ts"
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.agent.qwen-code/src/manager/qwenControlService.ts"
+  ],
+  "workers": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.qwen-code/src/agentAdapters/qwenCodeManagerApi.ts",
+      "target": "workers/scan.mjs",
+      "mode": "host-factory"
+    }
+  ],
+  "packageId": "io.rabiroute.agent.qwen-code"
+}

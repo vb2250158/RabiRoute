@@ -1,0 +1,24 @@
+{
+  "type": "amp",
+  "capability": "agent.adapter.amp@1",
+  "manifest": {
+    "type": "amp",
+    "label": "Amp",
+    "maturity": "experimental",
+    "description": "在本机 Amp CLI 进程里执行一轮（amp --execute）；线程是 Amp 云端记录（ampcode.com/threads/T-…），因此不保证在任何 Amp 桌面窗口或网页里实时可见，也不宣称本地桌面 owner 语义。",
+    "transport": {
+      "protocol": "process",
+      "mode": "amp-cli-execute"
+    },
+    "host": {
+      "name": "Amp CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "ampThreadId",
+    "sessionName": "ampThreadName",
+    "workspace": "ampCwd"
+  }
+}

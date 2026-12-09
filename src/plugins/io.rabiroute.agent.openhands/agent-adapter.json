@@ -1,0 +1,24 @@
+{
+  "type": "openhands",
+  "capability": "agent.adapter.openhands@1",
+  "manifest": {
+    "type": "openhands",
+    "label": "OpenHands",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "http",
+      "mode": "openhands-agent-server"
+    },
+    "host": {
+      "name": "OpenHands Agent Server",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "openhandsConversationId",
+    "sessionName": "openhandsConversationName",
+    "workspace": "openhandsWorkspace",
+    "defaultName": "OpenHands"
+  }
+}

@@ -1,0 +1,40 @@
+export const pluginTranslations = {
+  "en": {
+    "Claude Code（CLI）": "Claude Code (CLI)",
+    "Claude Code 可执行路径": "Claude Code executable",
+    "项目目录": "Project directory",
+    "会话": "Session",
+    "权限模式": "Permission mode",
+    "模型（可选）": "Model (optional)",
+    "未安装 Claude Code CLI": "Claude Code CLI not installed",
+    "已登录": "Signed in",
+    "未登录": "Not signed in",
+    "登录方式": "How to sign in",
+    "刷新状态": "Refresh status",
+    "扫描会话": "Scan sessions",
+    "绑定新会话": "Bind a new session",
+    "最近新建会话": "Last created session",
+    "会话库": "Session store",
+    "状态文件": "State file",
+    "最后成功": "Last success"
+  },
+  "ja": {
+    "Claude Code（CLI）": "Claude Code (CLI)",
+    "Claude Code 可执行路径": "Claude Code 実行ファイル",
+    "项目目录": "プロジェクトディレクトリ",
+    "会话": "セッション",
+    "权限模式": "パーミッションモード",
+    "模型（可选）": "モデル（任意）",
+    "未安装 Claude Code CLI": "Claude Code CLI が見つかりません",
+    "已登录": "サインイン済み",
+    "未登录": "未サインイン",
+    "登录方式": "サインイン方法",
+    "刷新状态": "状態を更新",
+    "扫描会话": "セッションをスキャン",
+    "绑定新会话": "新しいセッションに切り替え",
+    "最近新建会话": "直近に作成したセッション",
+    "会话库": "セッション保存先",
+    "状态文件": "状態ファイル",
+    "最后成功": "最終成功"
+  }
+} as const;

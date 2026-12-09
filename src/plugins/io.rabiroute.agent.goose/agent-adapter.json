@@ -1,0 +1,23 @@
+{
+  "type": "goose",
+  "capability": "agent.adapter.goose@1",
+  "manifest": {
+    "type": "goose",
+    "label": "goose",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "goose-cli-run"
+    },
+    "host": {
+      "name": "goose CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "gooseSessionId",
+    "sessionName": "gooseSessionName",
+    "workspace": "gooseCwd"
+  }
+}

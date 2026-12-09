@@ -1,0 +1,15 @@
+{
+  "type": "zed",
+  "capability": "agent.adapter.zed@1",
+  "manifest": {
+    "type": "zed",
+    "label": "Zed",
+    "maturity": "stub",
+    "transport": {
+      "protocol": "manual",
+      "mode": "open-or-copy"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {}
+}

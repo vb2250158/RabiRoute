@@ -1,0 +1,83 @@
+{
+  "endpointType": "agent:goose",
+  "agentType": "goose",
+  "capability": "agent.adapter.goose@1",
+  "routeKeys": [
+    "gooseSessionId",
+    "gooseSessionName",
+    "gooseCwd",
+    "gooseBin",
+    "gooseProvider",
+    "gooseModel",
+    "gooseMode",
+    "gooseTimeoutMs"
+  ],
+  "runtimeFields": {
+    "gooseSessionId": {
+      "paths": [
+        "gooseSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "gooseSessionName": {
+      "paths": [
+        "gooseSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "gooseCwd": {
+      "paths": [
+        "gooseCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace"
+    },
+    "gooseBin": {
+      "paths": [
+        "gooseBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "gooseProvider": {
+      "paths": [
+        "gooseProvider"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "gooseModel": {
+      "paths": [
+        "gooseModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "gooseMode": {
+      "paths": [
+        "gooseMode"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "gooseTimeoutMs": {
+      "paths": [
+        "gooseTimeoutMs"
+      ],
+      "default": 900000
+    }
+  },
+  "environmentFields": {
+    "RABIROUTE_GOOSE_SESSION_ID": "gooseSessionId",
+    "RABIROUTE_GOOSE_SESSION_NAME": "gooseSessionName",
+    "RABIROUTE_GOOSE_CWD": "gooseCwd",
+    "RABIROUTE_GOOSE_BIN": "gooseBin",
+    "RABIROUTE_GOOSE_PROVIDER": "gooseProvider",
+    "RABIROUTE_GOOSE_MODEL": "gooseModel",
+    "RABIROUTE_GOOSE_MODE": "gooseMode",
+    "RABIROUTE_GOOSE_TIMEOUT_MS": "gooseTimeoutMs"
+  }
+}

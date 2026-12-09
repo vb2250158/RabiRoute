@@ -1,0 +1,19 @@
+{
+  "//": "Package-local typecheck only. The repository tsconfig covers all of src; this file lets this package be checked on its own without touching shared config.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true,
+    "baseUrl": "../../../",
+    "paths": {
+      "@rabiroute/host-api/*": ["src/*.ts"],
+      "@shared/*": ["src/shared/*"]
+    }
+  },
+  "include": ["./src/**/*.ts"]
+}

@@ -27,6 +27,16 @@ export function webPatchPath(value: string): string {
   return value;
 }
 
+/**
+ * The cap exists to catch an accidental sweep (a `node_modules` tree would be
+ * hundreds of thousands of entries), not to bound the real payload: only
+ * `js`/`mjs`/`json` files under `dist` enter the patch, which is far smaller
+ * than everything the walk sees (`.d.ts`, plugin `src`/`web` copies, docs).
+ * It is raised to 32768 so adding Agent packages cannot push the raw traversal
+ * over the limit while an accidental sweep still fails fast.
+ */
+const maximumWalkFiles = 32768;
+
 async function walk(root: string, prefix = "", excluded: string[] = [], signal?: AbortSignal): Promise<string[]> {
   signal?.throwIfAborted();
   const result: string[] = [];
@@ -37,7 +47,7 @@ async function walk(root: string, prefix = "", excluded: string[] = [], signal?:
     if (excluded.some(name => relative === name || relative.startsWith(name + "/"))) continue;
     if (entry.isDirectory()) result.push(...await walk(root, relative, excluded, signal));
     else if (entry.isFile()) result.push(relative);
-    if (result.length > 8192) throw new Error("Web patch input has too many files.");
+    if (result.length > maximumWalkFiles) throw new Error(`Web patch input has too many files (walked more than ${maximumWalkFiles}).`);
   }
   return result.sort();
 }

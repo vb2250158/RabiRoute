@@ -1,0 +1,66 @@
+{
+  "endpointType": "agent:crush",
+  "agentType": "crush",
+  "capability": "agent.adapter.crush@1",
+  "routeKeys": [
+    "crushCliBin",
+    "crushCwd",
+    "crushSessionId",
+    "crushSessionName",
+    "crushModel",
+    "crushDataDir"
+  ],
+  "runtimeFields": {
+    "crushCliBin": {
+      "paths": [
+        "crushCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "crushCwd": {
+      "paths": [
+        "crushCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace"
+    },
+    "crushSessionId": {
+      "paths": [
+        "crushSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "crushSessionName": {
+      "paths": [
+        "crushSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "crushModel": {
+      "paths": [
+        "crushModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "crushDataDir": {
+      "paths": [
+        "crushDataDir"
+      ],
+      "default": "",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "CRUSH_CLI_BIN": "crushCliBin",
+    "CRUSH_CWD": "crushCwd",
+    "CRUSH_SESSION_ID": "crushSessionId",
+    "CRUSH_SESSION_NAME": "crushSessionName",
+    "CRUSH_MODEL": "crushModel",
+    "CRUSH_GLOBAL_DATA": "crushDataDir"
+  }
+}

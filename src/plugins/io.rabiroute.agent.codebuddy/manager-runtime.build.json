@@ -1,0 +1,24 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.codebuddy/src/agentAdapters/codebuddyManagerProvider.ts",
+      "name": "createManager"
+    }
+  ],
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.codebuddy/"
+  ],
+  "scopedEnvironment": true,
+  "hostSources": [
+    "src/agentAdapters/stateReporter.ts"
+  ],
+  "ownedSources": [],
+  "workers": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.codebuddy/src/agentAdapters/codebuddyManagerApi.ts",
+      "target": "workers/scan.mjs",
+      "mode": "host-factory"
+    }
+  ],
+  "packageId": "io.rabiroute.agent.codebuddy"
+}

@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.agent.kimi-cli",
+  "version": "0.1.0",
+  "displayName": "Kimi Code CLI",
+  "description": "将消息交给本机 Kimi Code CLI（月之暗面 Moonshot AI 的终端 Agent），按所选会话和工作目录处理任务。",
+  "icon": "mdi-moon-waning-crescent",
+  "entries": {
+    "manager": {
+      "execution": "in_process",
+      "module": "./manager.mjs"
+    },
+    "gateway": {
+      "execution": "in_process",
+      "module": "./gateway.mjs"
+    },
+    "web": {
+      "execution": "in_process",
+      "module": "./web/client.mjs"
+    }
+  },
+  "provides": [
+    "agent.adapter.kimi-cli@1"
+  ],
+  "requires": [
+    "host.agent-adapters@1"
+  ],
+  "optional": [],
+  "permissions": []
+}

@@ -2,6 +2,31 @@
 // Compatibility declarations do not imply that an adapter is enabled or active.
 export const installedAgentAdapterManifests = [
   {
+    "type": "aider",
+    "label": "Aider",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "aider-cli-message-file"
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "amp",
+    "label": "Amp",
+    "maturity": "experimental",
+    "description": "在本机 Amp CLI 进程里执行一轮（amp --execute）；线程是 Amp 云端记录（ampcode.com/threads/T-…），因此不保证在任何 Amp 桌面窗口或网页里实时可见，也不宣称本地桌面 owner 语义。",
+    "transport": {
+      "protocol": "process",
+      "mode": "amp-cli-execute"
+    },
+    "host": {
+      "name": "Amp CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
     "type": "antigravity",
     "label": "Antigravity（Google 的 Agent 开发环境）",
     "maturity": "experimental",
@@ -51,6 +76,44 @@ export const installedAgentAdapterManifests = [
     "capabilities": {}
   },
   {
+    "type": "claudeCode",
+    "label": "Claude Code（CLI）",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "claude-cli"
+    },
+    "host": {
+      "name": "Claude Code CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "cline",
+    "label": "Cline",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "cline-cli-headless"
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "codebuddy",
+    "label": "CodeBuddy（腾讯 AI 编程 Agent）",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "codebuddy-cli-print"
+    },
+    "capabilities": {
+      "managedTasks": {
+        "messageProcessingAgent": true
+      }
+    }
+  },
+  {
     "type": "codex",
     "label": "Codex（ChatGPT 中的编码 Agent）",
     "maturity": "verified",
@@ -81,6 +144,26 @@ export const installedAgentAdapterManifests = [
     "transport": {
       "protocol": "process",
       "mode": "copilot-cli"
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "crush",
+    "label": "Crush",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "crush-cli-non-interactive"
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "cursorCli",
+    "label": "Cursor CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "cursor-agent-cli"
     },
     "capabilities": {}
   },
@@ -126,6 +209,34 @@ export const installedAgentAdapterManifests = [
     }
   },
   {
+    "type": "geminiCli",
+    "label": "Gemini CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "gemini-cli-headless"
+    },
+    "host": {
+      "name": "Gemini CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "goose",
+    "label": "goose",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "goose-cli-run"
+    },
+    "host": {
+      "name": "goose CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
     "type": "grokBot",
     "label": "Grok Bot",
     "maturity": "experimental",
@@ -144,12 +255,150 @@ export const installedAgentAdapterManifests = [
     }
   },
   {
+    "type": "iflow",
+    "label": "iFlow CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "iflow-cli-headless"
+    },
+    "host": {
+      "name": "iFlow CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "kiloCode",
+    "label": "Kilo Code",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "kilo-cli-one-shot"
+    },
+    "host": {
+      "name": "Kilo Code CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "kimiCli",
+    "label": "Kimi Code CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "kimi-code-print"
+    },
+    "host": {
+      "name": "Kimi Code CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "kiro",
+    "label": "Kiro",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "kiro-cli-headless"
+    },
+    "host": {
+      "name": "Kiro CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
     "type": "marvis",
     "label": "Marvis",
     "maturity": "stub",
     "transport": {
       "protocol": "manual",
       "mode": "open-or-copy"
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "openclaw",
+    "label": "OpenClaw",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "gateway-ws",
+      "mode": "openclaw-gateway"
+    },
+    "host": {
+      "name": "OpenClaw Gateway",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "opencode",
+    "label": "opencode",
+    "maturity": "verified",
+    "transport": {
+      "protocol": "process",
+      "mode": "opencode-cli"
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "openhands",
+    "label": "OpenHands",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "http",
+      "mode": "openhands-agent-server"
+    },
+    "host": {
+      "name": "OpenHands Agent Server",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "qoder",
+    "label": "Qoder",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "qoder-cli"
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "qwenCode",
+    "label": "Qwen Code",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "qwen-code-headless"
+    },
+    "host": {
+      "name": "Qwen Code",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "rooCode",
+    "label": "Roo Code",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "roo-code-cli-print"
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "trae",
+    "label": "Trae（字节跳动）",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "traecode-cli-exec"
     },
     "capabilities": {}
   },
@@ -173,6 +422,26 @@ export const installedAgentAdapterManifests = [
       },
       "nativeThreadOperations": true
     }
+  },
+  {
+    "type": "warp",
+    "label": "Warp",
+    "maturity": "stub",
+    "transport": {
+      "protocol": "manual",
+      "mode": "open-or-copy"
+    },
+    "capabilities": {}
+  },
+  {
+    "type": "windsurf",
+    "label": "Windsurf（Codeium）",
+    "maturity": "stub",
+    "transport": {
+      "protocol": "manual",
+      "mode": "open-or-copy"
+    },
+    "capabilities": {}
   },
   {
     "type": "workbuddy",
@@ -199,5 +468,15 @@ export const installedAgentAdapterManifests = [
         "deliveryReceiptRecovery": true
       }
     }
+  },
+  {
+    "type": "zed",
+    "label": "Zed",
+    "maturity": "stub",
+    "transport": {
+      "protocol": "manual",
+      "mode": "open-or-copy"
+    },
+    "capabilities": {}
   }
 ] as const;

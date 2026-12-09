@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.agent.codebuddy",
+  "version": "0.1.0",
+  "displayName": "CodeBuddy（腾讯 AI 编程 Agent）",
+  "description": "把消息投递给本机 CodeBuddy CLI 的指定会话，沿用原会话与工作目录。",
+  "icon": "mdi-code-braces",
+  "entries": {
+    "manager": {
+      "execution": "in_process",
+      "module": "./manager.mjs"
+    },
+    "gateway": {
+      "execution": "in_process",
+      "module": "./gateway.mjs"
+    },
+    "web": {
+      "execution": "in_process",
+      "module": "./web/client.mjs"
+    }
+  },
+  "provides": [
+    "agent.adapter.codebuddy@1"
+  ],
+  "requires": [
+    "host.agent-adapters@1"
+  ],
+  "optional": [],
+  "permissions": []
+}

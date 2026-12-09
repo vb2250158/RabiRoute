@@ -1,0 +1,66 @@
+{
+  "endpointType": "agent:aider",
+  "agentType": "aider",
+  "capability": "agent.adapter.aider@1",
+  "routeKeys": [
+    "aiderBin",
+    "aiderCwd",
+    "aiderModel",
+    "aiderGitMode",
+    "aiderExtraArgs",
+    "aiderTimeoutMs"
+  ],
+  "runtimeFields": {
+    "aiderBin": {
+      "paths": [
+        "aiderBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "aiderCwd": {
+      "paths": [
+        "aiderCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "aiderModel": {
+      "paths": [
+        "aiderModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "aiderGitMode": {
+      "paths": [
+        "aiderGitMode"
+      ],
+      "default": "auto",
+      "trim": true
+    },
+    "aiderExtraArgs": {
+      "paths": [
+        "aiderExtraArgs"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "aiderTimeoutMs": {
+      "paths": [
+        "aiderTimeoutMs"
+      ],
+      "default": 900000
+    }
+  },
+  "environmentFields": {
+    "AIDER_CLI_BIN": "aiderBin",
+    "AIDER_CWD": "aiderCwd",
+    "AIDER_MODEL": "aiderModel",
+    "AIDER_GIT_MODE": "aiderGitMode",
+    "AIDER_EXTRA_ARGS": "aiderExtraArgs",
+    "AIDER_CLI_TIMEOUT_MS": "aiderTimeoutMs"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "type": "codebuddy",
+  "capability": "agent.adapter.codebuddy@1",
+  "manifest": {
+    "type": "codebuddy",
+    "label": "CodeBuddy（腾讯 AI 编程 Agent）",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "codebuddy-cli-print"
+    },
+    "capabilities": {
+      "managedTasks": {
+        "messageProcessingAgent": true
+      }
+    }
+  },
+  "sessionBinding": {
+    "sessionId": "codebuddySessionId",
+    "sessionName": "codebuddySessionName",
+    "workspace": "codebuddyCwd",
+    "defaultName": "CodeBuddy"
+  }
+}

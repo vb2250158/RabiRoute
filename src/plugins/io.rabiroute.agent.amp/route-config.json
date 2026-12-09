@@ -1,0 +1,93 @@
+{
+  "endpointType": "agent:amp",
+  "agentType": "amp",
+  "capability": "agent.adapter.amp@1",
+  "routeKeys": [
+    "ampThreadName",
+    "ampThreadId",
+    "ampCwd",
+    "ampCliBin",
+    "ampMode",
+    "ampModel",
+    "ampVisibility",
+    "ampAllowAllTools",
+    "ampTimeoutMs"
+  ],
+  "runtimeFields": {
+    "ampThreadName": {
+      "paths": [
+        "ampThreadName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "ampThreadId": {
+      "paths": [
+        "ampThreadId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "ampCwd": {
+      "paths": [
+        "ampCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "ampCliBin": {
+      "paths": [
+        "ampCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "ampMode": {
+      "paths": [
+        "ampMode"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "ampModel": {
+      "paths": [
+        "ampModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "ampVisibility": {
+      "paths": [
+        "ampVisibility"
+      ],
+      "default": "private",
+      "trim": true
+    },
+    "ampAllowAllTools": {
+      "paths": [
+        "ampAllowAllTools"
+      ],
+      "default": "false",
+      "trim": true
+    },
+    "ampTimeoutMs": {
+      "paths": [
+        "ampTimeoutMs"
+      ],
+      "default": 900000
+    }
+  },
+  "environmentFields": {
+    "AMP_THREAD_NAME": "ampThreadName",
+    "AMP_THREAD_ID": "ampThreadId",
+    "AMP_CWD": "ampCwd",
+    "AMP_CLI_BIN": "ampCliBin",
+    "AMP_MODE": "ampMode",
+    "AMP_MODEL": "ampModel",
+    "AMP_VISIBILITY": "ampVisibility",
+    "AMP_ALLOW_ALL_TOOLS": "ampAllowAllTools",
+    "AMP_TIMEOUT_MS": "ampTimeoutMs"
+  }
+}

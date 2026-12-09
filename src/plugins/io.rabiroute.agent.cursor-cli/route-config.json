@@ -1,0 +1,49 @@
+{
+  "endpointType": "agent:cursorCli",
+  "agentType": "cursorCli",
+  "capability": "agent.adapter.cursor-cli@1",
+  "routeKeys": [
+    "cursorThreadName",
+    "cursorChatId",
+    "cursorCwd",
+    "cursorCliBin"
+  ],
+  "runtimeFields": {
+    "cursorThreadName": {
+      "paths": [
+        "cursorThreadName"
+      ],
+      "default": "Cursor CLI",
+      "trim": true
+    },
+    "cursorChatId": {
+      "paths": [
+        "cursorChatId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "cursorCwd": {
+      "paths": [
+        "cursorCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "cursorCliBin": {
+      "paths": [
+        "cursorCliBin"
+      ],
+      "default": "",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "CURSOR_THREAD_NAME": "cursorThreadName",
+    "CURSOR_CHAT_ID": "cursorChatId",
+    "CURSOR_CWD": "cursorCwd",
+    "CURSOR_CLI_BIN": "cursorCliBin"
+  }
+}

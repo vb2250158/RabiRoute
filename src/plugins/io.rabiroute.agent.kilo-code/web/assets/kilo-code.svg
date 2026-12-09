@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24" role="img" aria-label="Kilo Code agent">
+  <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2.6" y="3.6" width="18.8" height="14.2" rx="2.4" />
+    <path d="M2.6 8.2h18.8" />
+    <path d="M6.2 12.4l2.6 2.4-2.6 2.4" />
+    <path d="M11.6 17.2h5.4" />
+  </g>
+  <path d="M15.9 9.4l-2.6 3.6h2.3l-1.5 3.2 3.5-4.2h-2.2z" fill="currentColor" opacity="0.9" />
+</svg>

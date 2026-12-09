@@ -1,0 +1,15 @@
+{
+  "type": "warp",
+  "capability": "agent.adapter.warp@1",
+  "manifest": {
+    "type": "warp",
+    "label": "Warp",
+    "maturity": "stub",
+    "transport": {
+      "protocol": "manual",
+      "mode": "open-or-copy"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {}
+}

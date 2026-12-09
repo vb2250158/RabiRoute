@@ -1,0 +1,74 @@
+{
+  "endpointType": "agent:cline",
+  "agentType": "cline",
+  "capability": "agent.adapter.cline@1",
+  "routeKeys": [
+    "clineBin",
+    "clineCwd",
+    "clineSessionId",
+    "clineSessionName",
+    "clineModel",
+    "clineDataDir",
+    "clineArgs"
+  ],
+  "runtimeFields": {
+    "clineBin": {
+      "paths": [
+        "clineBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "clineCwd": {
+      "paths": [
+        "clineCwd"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "clineSessionId": {
+      "paths": [
+        "clineSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "clineSessionName": {
+      "paths": [
+        "clineSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "clineModel": {
+      "paths": [
+        "clineModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "clineDataDir": {
+      "paths": [
+        "clineDataDir"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "clineArgs": {
+      "paths": [
+        "clineArgs"
+      ],
+      "default": "",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "CLINE_BIN": "clineBin",
+    "CLINE_CWD": "clineCwd",
+    "CLINE_SESSION_ID": "clineSessionId",
+    "CLINE_SESSION_NAME": "clineSessionName",
+    "CLINE_MODEL": "clineModel",
+    "CLINE_DATA_DIR": "clineDataDir",
+    "CLINE_ARGS": "clineArgs"
+  }
+}

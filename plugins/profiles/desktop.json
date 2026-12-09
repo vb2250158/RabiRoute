@@ -397,6 +397,190 @@
       "enabled": true,
       "config": {},
       "grants": []
+    },
+    {
+      "id": "agent:claude-code",
+      "package": "io.rabiroute.agent.claude-code",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:openclaw",
+      "package": "io.rabiroute.agent.openclaw",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:qoder",
+      "package": "io.rabiroute.agent.qoder",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:opencode",
+      "package": "io.rabiroute.agent.opencode",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:codebuddy",
+      "package": "io.rabiroute.agent.codebuddy",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:cursor-cli",
+      "package": "io.rabiroute.agent.cursor-cli",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:gemini-cli",
+      "package": "io.rabiroute.agent.gemini-cli",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:trae",
+      "package": "io.rabiroute.agent.trae",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:aider",
+      "package": "io.rabiroute.agent.aider",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:openhands",
+      "package": "io.rabiroute.agent.openhands",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:cline",
+      "package": "io.rabiroute.agent.cline",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:qwen-code",
+      "package": "io.rabiroute.agent.qwen-code",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:iflow",
+      "package": "io.rabiroute.agent.iflow",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:windsurf",
+      "package": "io.rabiroute.agent.windsurf",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:kimi-cli",
+      "package": "io.rabiroute.agent.kimi-cli",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:goose",
+      "package": "io.rabiroute.agent.goose",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:crush",
+      "package": "io.rabiroute.agent.crush",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:amp",
+      "package": "io.rabiroute.agent.amp",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:roo-code",
+      "package": "io.rabiroute.agent.roo-code",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:kilo-code",
+      "package": "io.rabiroute.agent.kilo-code",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:kiro",
+      "package": "io.rabiroute.agent.kiro",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:zed",
+      "package": "io.rabiroute.agent.zed",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
+    },
+    {
+      "id": "agent:warp",
+      "package": "io.rabiroute.agent.warp",
+      "version": "0.1.0",
+      "enabled": true,
+      "config": {},
+      "grants": []
     }
   ]
 }

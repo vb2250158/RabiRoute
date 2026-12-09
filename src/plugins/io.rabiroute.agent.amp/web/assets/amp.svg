@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="Amp">
+  <defs>
+    <linearGradient id="rabiAmpBolt" x1="4" y1="2" x2="20" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7c5cff" />
+      <stop offset="0.55" stop-color="#a86bff" />
+      <stop offset="1" stop-color="#ff8a4c" />
+    </linearGradient>
+  </defs>
+  <path fill="url(#rabiAmpBolt)" d="M13.6 1.8 4.2 13.1a.9.9 0 0 0 .7 1.4h4.6l-1.3 7.2a.75.75 0 0 0 1.32.6l9.4-11.3a.9.9 0 0 0-.7-1.4h-4.6l1.3-7.2a.75.75 0 0 0-1.32-.6Z" />
+  <circle cx="19.2" cy="4.6" r="1.7" fill="currentColor" opacity="0.75" />
+</svg>

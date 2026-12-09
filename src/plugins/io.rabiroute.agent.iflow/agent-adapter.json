@@ -1,0 +1,23 @@
+{
+  "type": "iflow",
+  "capability": "agent.adapter.iflow@1",
+  "manifest": {
+    "type": "iflow",
+    "label": "iFlow CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "iflow-cli-headless"
+    },
+    "host": {
+      "name": "iFlow CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "iflowSessionId",
+    "sessionName": "iflowSessionName",
+    "workspace": "iflowCwd"
+  }
+}

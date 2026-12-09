@@ -1,0 +1,27 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.kilo-code/src/agentAdapters/kiloManagerProvider.ts",
+      "name": "createManager"
+    }
+  ],
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.kilo-code/"
+  ],
+  "scopedEnvironment": true,
+  "hostSources": [
+    "src/agentAdapters/stateReporter.ts",
+    "src/observability/dataMutationAudit.ts"
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.agent.kilo-code/src/manager/kiloControlOperations.ts"
+  ],
+  "workers": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.kilo-code/src/agentAdapters/kiloManagerApi.ts",
+      "target": "workers/scan.mjs",
+      "mode": "host-factory"
+    }
+  ],
+  "packageId": "io.rabiroute.agent.kilo-code"
+}

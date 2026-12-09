@@ -1,0 +1,19 @@
+{
+  "type": "trae",
+  "capability": "agent.adapter.trae@1",
+  "initializationModes": {
+    "manager": "independent",
+    "gateway": "independent"
+  },
+  "manifest": {
+    "type": "trae",
+    "label": "Trae（字节跳动）",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "traecode-cli-exec"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {}
+}

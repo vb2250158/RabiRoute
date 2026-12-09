@@ -1,0 +1,23 @@
+{
+  "type": "kimiCli",
+  "capability": "agent.adapter.kimi-cli@1",
+  "manifest": {
+    "type": "kimiCli",
+    "label": "Kimi Code CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "kimi-code-print"
+    },
+    "host": {
+      "name": "Kimi Code CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "kimiSessionId",
+    "sessionName": "kimiSessionName",
+    "workspace": "kimiCwd"
+  }
+}

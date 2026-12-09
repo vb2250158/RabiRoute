@@ -1,0 +1,42 @@
+export const pluginTranslations = {
+  "en": {
+    "状态文件": "State file",
+    "最后成功": "Last success",
+    "最后错误": "Last error",
+    "来源": "Source",
+    "检测中…": "Checking…",
+    "刷新 OpenClaw": "Refresh OpenClaw",
+    "网关地址": "Gateway URL",
+    "网关未启动": "Gateway not running",
+    "运行时尚未解包": "Runtime not unpacked",
+    "未安装 QClaw": "QClaw not installed",
+    "实验": "Experimental",
+    "已验证": "Verified",
+    "占位": "Placeholder",
+    "复制网关启动命令": "Copy gateway start command",
+    "复制配对批准命令": "Copy pairing approve command",
+    "打开 OpenClaw 文档": "Open OpenClaw docs",
+    "会话": "Session",
+    "Agent": "Agent"
+  },
+  "ja": {
+    "状态文件": "状態ファイル",
+    "最后成功": "最後の成功",
+    "最后错误": "最後のエラー",
+    "来源": "ソース",
+    "检测中…": "チェック中…",
+    "刷新 OpenClaw": "OpenClaw を更新",
+    "网关地址": "ゲートウェイ URL",
+    "网关未启动": "ゲートウェイ未起動",
+    "运行时尚未解包": "ランタイム未展開",
+    "未安装 QClaw": "QClaw 未インストール",
+    "实验": "実験的",
+    "已验证": "検証済み",
+    "占位": "プレースホルダー",
+    "复制网关启动命令": "ゲートウェイ起動コマンドをコピー",
+    "复制配对批准命令": "ペアリング承認コマンドをコピー",
+    "打开 OpenClaw 文档": "OpenClaw ドキュメントを開く",
+    "会话": "セッション",
+    "Agent": "エージェント"
+  }
+} as const;

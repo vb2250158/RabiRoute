@@ -1,0 +1,19 @@
+{
+  "type": "aider",
+  "capability": "agent.adapter.aider@1",
+  "initializationModes": {
+    "manager": "independent",
+    "gateway": "independent"
+  },
+  "manifest": {
+    "type": "aider",
+    "label": "Aider",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "aider-cli-message-file"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {}
+}

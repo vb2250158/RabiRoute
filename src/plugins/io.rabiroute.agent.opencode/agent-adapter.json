@@ -1,0 +1,19 @@
+{
+  "type": "opencode",
+  "capability": "agent.adapter.opencode@1",
+  "manifest": {
+    "type": "opencode",
+    "label": "opencode",
+    "maturity": "verified",
+    "transport": {
+      "protocol": "process",
+      "mode": "opencode-cli"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "opencodeThreadId",
+    "sessionName": "opencodeThreadName",
+    "workspace": "opencodeCwd"
+  }
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="Qoder adapter">
+  <rect x="1" y="1" width="30" height="30" rx="8" fill="#2F6FEB"/>
+  <circle cx="15" cy="15" r="6.5" fill="none" stroke="#FFFFFF" stroke-width="2.6"/>
+  <path d="M19.4 19.4 L24 24" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="21.5" y="6.5" width="4" height="4" rx="1" fill="#FFFFFF" opacity="0.55"/>
+</svg>

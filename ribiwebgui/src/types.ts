@@ -54,6 +54,8 @@ export type AgentScanSession = {
   live?: boolean;
   /** Working directory; for host adapters this is the task workspace. */
   cwd?: string;
+  /** Distribution/variant that owns this session (forks such as Qoder global vs cn). */
+  variant?: string;
 };
 
 export type AgentScanProject = {
@@ -61,6 +63,8 @@ export type AgentScanProject = {
   label: string;
   path: string;
   exists: boolean;
+  /** False when the adapter derived the path indirectly and it must not be trusted as a real workspace. */
+  pathKnown?: boolean;
 };
 
 export type AgentScanModel = {
@@ -108,6 +112,12 @@ export type AgentScanResult = {
   };
   plugins?: Array<{ id: string; name: string; installed: boolean; version?: string; healthy?: boolean; details?: string[] }>;
   warnings?: string[];
+  /** Resolved CLI/binary the adapter would execute, for diagnostics. */
+  binPath?: string;
+  /** Adapter-owned state file or home directory shown in the diagnostics block. */
+  statePath?: string;
+  /** Distribution/variant that produced this row. */
+  variant?: string;
 };
 
 export type AdapterRequirement = {

@@ -1,0 +1,23 @@
+{
+  "type": "rooCode",
+  "capability": "agent.adapter.roo-code@1",
+  "initializationModes": {
+    "manager": "independent",
+    "gateway": "independent"
+  },
+  "manifest": {
+    "type": "rooCode",
+    "label": "Roo Code",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "roo-code-cli-print"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "rooSessionId",
+    "sessionName": "rooSessionName",
+    "workspace": "rooCwd"
+  }
+}

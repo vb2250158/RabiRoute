@@ -6,6 +6,12 @@ import {agentAdapterManifest} from '../shared/agentAdapterCapabilities.js';
 import type {AgentAdapterDescriptor} from '@rabiroute/plugin-sdk';
 import type {AgentAdapterType} from './types.js';
 import type {AgentManagerApiContext,AgentScanResult,AgentScanRuntimeSnapshot,AgentScanProject} from './managerTypes.js';
+/**
+ * Upper bound on how many sibling directories of the state root are offered as
+ * project candidates. A normal project container holds a handful; a system temp
+ * or a drive root holds far more and is not a project container at all.
+ */
+const maximumCwdSiblings = 200;
 export function agentScanManifestFields(type: AgentAdapterType, supplied?: AgentAdapterDescriptor): Pick<
   AgentScanResult,
   "type" | "label" | "maturity" | "transport" | "host"
@@ -62,6 +68,11 @@ export function collectAgentCwdOptions(rootDir: string,runtimes: AgentScanRuntim
  const values=new Set(sessions.flatMap(session=>session.cwd&&fs.existsSync(session.cwd)?[session.cwd]:[]));
  if(fs.existsSync(rootDir))values.add(rootDir);
  for(const runtime of runtimes)for(const key of fields){const raw=(runtime.definition as unknown as Record<string,unknown>)[key];const value=typeof raw==='string'?resolvePersistedProjectPath(raw,rootDir):undefined;if(value&&fs.existsSync(value))values.add(value);}
- try{for(const entry of fs.readdirSync(path.dirname(rootDir),{withFileTypes:true}))if(entry.isDirectory())values.add(path.join(path.dirname(rootDir),entry.name));}catch{}
+ // Siblings of the state root are a discovery heuristic, never an authority. Bound it:
+ // a state root inside a system temp or a drive root can hold hundreds of thousands of
+ // siblings, and every candidate is stat()ed by the caller, which made one scan take
+ // tens of seconds. A parent that large is not a project container, so it is skipped.
+ try{const parent=path.dirname(rootDir);const siblings=fs.readdirSync(parent,{withFileTypes:true}).filter(entry=>entry.isDirectory());
+  if(siblings.length<=maximumCwdSiblings)for(const entry of siblings)values.add(path.join(parent,entry.name));}catch{}
  return [...values];
 }

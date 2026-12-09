@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="Kimi Code CLI">
+  <defs>
+    <linearGradient id="rabiKimiNight" x1="3" y1="2" x2="21" y2="22" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2b2f6b" />
+      <stop offset="1" stop-color="#5b4bd6" />
+    </linearGradient>
+  </defs>
+  <path fill="url(#rabiKimiNight)" d="M13.4 2.1a9.4 9.4 0 1 0 8.6 12.6 7.6 7.6 0 0 1-9.9-9.6 1 1 0 0 0-1.1-1.3c.8-.9 1.6-1.5 2.4-1.7Z" />
+  <circle cx="18.4" cy="5.2" r="1.5" fill="#f4d06f" />
+  <circle cx="20.6" cy="9.4" r="0.9" fill="#f4d06f" opacity="0.85" />
+</svg>

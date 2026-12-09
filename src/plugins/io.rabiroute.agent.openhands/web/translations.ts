@@ -1,0 +1,40 @@
+export const pluginTranslations = {
+  "en": {
+    "服务地址": "Service address",
+    "工作目录": "Working directory",
+    "会话": "Conversation",
+    "会话 API Key": "Session API key",
+    "检测中…": "Checking…",
+    "未安装": "Not installed",
+    "已安装": "Installed",
+    "服务在线": "Service online",
+    "服务未启动": "Service not started",
+    "鉴权通过": "Authenticated",
+    "需要 API Key": "API key required",
+    "刷新状态": "Refresh status",
+    "健康检查": "Health check",
+    "回填会话 ID": "Save conversation ID",
+    "扫描": "Scan",
+    "下一步": "Next step",
+    "未验证": "Not verified"
+  },
+  "ja": {
+    "服务地址": "サービスアドレス",
+    "工作目录": "作業ディレクトリ",
+    "会话": "セッション",
+    "会话 API Key": "セッション API キー",
+    "检测中…": "チェック中…",
+    "未安装": "未インストール",
+    "已安装": "インストール済み",
+    "服务在线": "サービス稼働中",
+    "服务未启动": "サービス停止中",
+    "鉴权通过": "認証済み",
+    "需要 API Key": "API キーが必要",
+    "刷新状态": "状態を更新",
+    "健康检查": "ヘルスチェック",
+    "回填会话 ID": "セッション ID を保存",
+    "扫描": "スキャン",
+    "下一步": "次の手順",
+    "未验证": "未検証"
+  }
+} as const;

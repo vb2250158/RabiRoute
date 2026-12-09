@@ -1,0 +1,67 @@
+{
+  "endpointType": "agent:claudeCode",
+  "agentType": "claudeCode",
+  "capability": "agent.adapter.claude-code@1",
+  "routeKeys": [
+    "claudeSessionId",
+    "claudeSessionName",
+    "claudeCwd",
+    "claudeBin",
+    "claudePermissionMode",
+    "claudeModel"
+  ],
+  "runtimeFields": {
+    "claudeSessionId": {
+      "paths": [
+        "claudeSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "claudeSessionName": {
+      "paths": [
+        "claudeSessionName"
+      ],
+      "default": "Claude Code",
+      "trim": true
+    },
+    "claudeCwd": {
+      "paths": [
+        "claudeCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "claudeBin": {
+      "paths": [
+        "claudeBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "claudePermissionMode": {
+      "paths": [
+        "claudePermissionMode"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "claudeModel": {
+      "paths": [
+        "claudeModel"
+      ],
+      "default": "",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "RABI_CLAUDE_SESSION_ID": "claudeSessionId",
+    "RABI_CLAUDE_SESSION_NAME": "claudeSessionName",
+    "RABI_CLAUDE_CWD": "claudeCwd",
+    "RABI_CLAUDE_BIN": "claudeBin",
+    "RABI_CLAUDE_PERMISSION_MODE": "claudePermissionMode",
+    "RABI_CLAUDE_MODEL": "claudeModel"
+  }
+}

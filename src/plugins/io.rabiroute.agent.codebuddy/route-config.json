@@ -1,0 +1,57 @@
+{
+  "endpointType": "agent:codebuddy",
+  "agentType": "codebuddy",
+  "capability": "agent.adapter.codebuddy@1",
+  "routeKeys": [
+    "codebuddySessionId",
+    "codebuddySessionName",
+    "codebuddyCwd",
+    "codebuddyCliBin",
+    "codebuddyPermissionMode"
+  ],
+  "runtimeFields": {
+    "codebuddySessionId": {
+      "paths": [
+        "codebuddySessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "codebuddySessionName": {
+      "paths": [
+        "codebuddySessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "codebuddyCwd": {
+      "paths": [
+        "codebuddyCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace"
+    },
+    "codebuddyCliBin": {
+      "paths": [
+        "codebuddyCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "codebuddyPermissionMode": {
+      "paths": [
+        "codebuddyPermissionMode"
+      ],
+      "default": "",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "CODEBUDDY_SESSION_ID": "codebuddySessionId",
+    "CODEBUDDY_SESSION_NAME": "codebuddySessionName",
+    "CODEBUDDY_CWD": "codebuddyCwd",
+    "CODEBUDDY_CLI_BIN": "codebuddyCliBin",
+    "CODEBUDDY_PERMISSION_MODE": "codebuddyPermissionMode"
+  }
+}

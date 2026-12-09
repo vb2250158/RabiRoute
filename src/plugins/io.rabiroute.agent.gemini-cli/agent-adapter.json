@@ -1,0 +1,23 @@
+{
+  "type": "geminiCli",
+  "capability": "agent.adapter.gemini-cli@1",
+  "manifest": {
+    "type": "geminiCli",
+    "label": "Gemini CLI",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "gemini-cli-headless"
+    },
+    "host": {
+      "name": "Gemini CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "geminiSessionId",
+    "sessionName": "geminiSessionName",
+    "workspace": "geminiCwd"
+  }
+}

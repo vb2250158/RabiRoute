@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Aider agent adapter">
+  <title>Aider agent adapter</title>
+  <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="#1B2330" stroke="#22C55E" stroke-width="1.2" />
+  <path d="M5.2 6.4h13.6" fill="none" stroke="#64748B" stroke-width="1.2" stroke-linecap="round" />
+  <path d="M6.8 10.2 9.9 13l-3.1 2.8" fill="none" stroke="#86EFAC" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M11.6 15.8h5.6" fill="none" stroke="#E2E8F0" stroke-width="1.8" stroke-linecap="round" />
+</svg>

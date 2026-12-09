@@ -1,0 +1,23 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.openclaw/src/agentAdapters/openclawManagerProvider.ts",
+      "name": "createManager"
+    }
+  ],
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.openclaw/"
+  ],
+  "scopedEnvironment": true,
+  "hostSources": [
+    "src/agentAdapters/stateReporter.ts"
+  ],
+  "workers": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.openclaw/src/agentAdapters/openclawManagerApi.ts",
+      "target": "workers/scan.mjs",
+      "mode": "host-factory"
+    }
+  ],
+  "packageId": "io.rabiroute.agent.openclaw"
+}

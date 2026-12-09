@@ -1,0 +1,27 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.warp/src/agentAdapters/warpManagerProvider.ts",
+      "name": "createManager"
+    }
+  ],
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.warp/"
+  ],
+  "scopedEnvironment": true,
+  "hostSources": [
+    "src/agentAdapters/stateReporter.ts"
+  ],
+  "ownedSources": [
+    "src/plugins/io.rabiroute.agent.warp/src/manager/warpControlOperations.ts",
+    "src/plugins/io.rabiroute.agent.warp/src/manager/warpControlService.ts"
+  ],
+  "workers": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.warp/src/agentAdapters/warpManagerApi.ts",
+      "target": "workers/scan.mjs",
+      "mode": "host-factory"
+    }
+  ],
+  "packageId": "io.rabiroute.agent.warp"
+}

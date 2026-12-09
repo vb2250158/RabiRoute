@@ -3,6 +3,20 @@
   "generatedBy": "scripts/generate-plugin-source-catalog.mjs",
   "plugins": [
     {
+      "sourceId": "io.rabiroute.agent.aider",
+      "directory": "src/plugins/io.rabiroute.agent.aider",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.aider",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.amp",
+      "directory": "src/plugins/io.rabiroute.agent.amp",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.amp",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.agent.antigravity",
       "directory": "src/plugins/io.rabiroute.agent.antigravity",
       "ecosystem": "rabiroute",
@@ -24,6 +38,27 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.agent.claude-code",
+      "directory": "src/plugins/io.rabiroute.agent.claude-code",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.claude-code",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.cline",
+      "directory": "src/plugins/io.rabiroute.agent.cline",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.cline",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.codebuddy",
+      "directory": "src/plugins/io.rabiroute.agent.codebuddy",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.codebuddy",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.agent.codex",
       "directory": "src/plugins/io.rabiroute.agent.codex",
       "ecosystem": "rabiroute",
@@ -35,6 +70,20 @@
       "directory": "src/plugins/io.rabiroute.agent.copilot-cli",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.agent.copilot-cli",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.crush",
+      "directory": "src/plugins/io.rabiroute.agent.crush",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.crush",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.cursor-cli",
+      "directory": "src/plugins/io.rabiroute.agent.cursor-cli",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.cursor-cli",
       "versionFile": "rabi.plugin.json"
     },
     {
@@ -52,10 +101,52 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.agent.gemini-cli",
+      "directory": "src/plugins/io.rabiroute.agent.gemini-cli",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.gemini-cli",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.goose",
+      "directory": "src/plugins/io.rabiroute.agent.goose",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.goose",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.agent.grok-bot",
       "directory": "src/plugins/io.rabiroute.agent.grok-bot",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.agent.grok-bot",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.iflow",
+      "directory": "src/plugins/io.rabiroute.agent.iflow",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.iflow",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.kilo-code",
+      "directory": "src/plugins/io.rabiroute.agent.kilo-code",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.kilo-code",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.kimi-cli",
+      "directory": "src/plugins/io.rabiroute.agent.kimi-cli",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.kimi-cli",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.kiro",
+      "directory": "src/plugins/io.rabiroute.agent.kiro",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.kiro",
       "versionFile": "rabi.plugin.json"
     },
     {
@@ -66,10 +157,80 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.agent.openclaw",
+      "directory": "src/plugins/io.rabiroute.agent.openclaw",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.openclaw",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.opencode",
+      "directory": "src/plugins/io.rabiroute.agent.opencode",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.opencode",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.openhands",
+      "directory": "src/plugins/io.rabiroute.agent.openhands",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.openhands",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.qoder",
+      "directory": "src/plugins/io.rabiroute.agent.qoder",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.qoder",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.qwen-code",
+      "directory": "src/plugins/io.rabiroute.agent.qwen-code",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.qwen-code",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.roo-code",
+      "directory": "src/plugins/io.rabiroute.agent.roo-code",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.roo-code",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.trae",
+      "directory": "src/plugins/io.rabiroute.agent.trae",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.trae",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.warp",
+      "directory": "src/plugins/io.rabiroute.agent.warp",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.warp",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.windsurf",
+      "directory": "src/plugins/io.rabiroute.agent.windsurf",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.windsurf",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.agent.workbuddy",
       "directory": "src/plugins/io.rabiroute.agent.workbuddy",
       "ecosystem": "rabiroute",
       "publicationName": "io.rabiroute.agent.workbuddy",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
+      "sourceId": "io.rabiroute.agent.zed",
+      "directory": "src/plugins/io.rabiroute.agent.zed",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.agent.zed",
       "versionFile": "rabi.plugin.json"
     },
     {

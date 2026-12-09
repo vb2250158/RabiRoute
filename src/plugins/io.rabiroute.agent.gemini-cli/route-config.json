@@ -1,0 +1,75 @@
+{
+  "endpointType": "agent:geminiCli",
+  "agentType": "geminiCli",
+  "capability": "agent.adapter.gemini-cli@1",
+  "routeKeys": [
+    "geminiSessionId",
+    "geminiSessionName",
+    "geminiCwd",
+    "geminiCliBin",
+    "geminiModel",
+    "geminiApprovalMode",
+    "geminiTimeoutMs"
+  ],
+  "runtimeFields": {
+    "geminiSessionId": {
+      "paths": [
+        "geminiSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "geminiSessionName": {
+      "paths": [
+        "geminiSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "geminiCwd": {
+      "paths": [
+        "geminiCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "geminiCliBin": {
+      "paths": [
+        "geminiCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "geminiModel": {
+      "paths": [
+        "geminiModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "geminiApprovalMode": {
+      "paths": [
+        "geminiApprovalMode"
+      ],
+      "default": "yolo",
+      "trim": true
+    },
+    "geminiTimeoutMs": {
+      "paths": [
+        "geminiTimeoutMs"
+      ],
+      "default": 600000
+    }
+  },
+  "environmentFields": {
+    "GEMINI_CLI_SESSION_ID": "geminiSessionId",
+    "GEMINI_CLI_SESSION_NAME": "geminiSessionName",
+    "GEMINI_CLI_CWD": "geminiCwd",
+    "GEMINI_CLI_BIN": "geminiCliBin",
+    "GEMINI_CLI_MODEL": "geminiModel",
+    "GEMINI_CLI_APPROVAL_MODE": "geminiApprovalMode",
+    "GEMINI_CLI_TIMEOUT_MS": "geminiTimeoutMs"
+  }
+}

@@ -1,0 +1,76 @@
+{
+  "endpointType": "agent:qoder",
+  "agentType": "qoder",
+  "capability": "agent.adapter.qoder@1",
+  "routeKeys": [
+    "qoderVariant",
+    "qoderHome",
+    "qoderCliBin",
+    "qoderCwd",
+    "qoderSessionId",
+    "qoderSessionName",
+    "qoderResumeArgs"
+  ],
+  "runtimeFields": {
+    "qoderVariant": {
+      "paths": [
+        "qoderVariant"
+      ],
+      "default": "auto",
+      "trim": true
+    },
+    "qoderHome": {
+      "paths": [
+        "qoderHome"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "qoderCliBin": {
+      "paths": [
+        "qoderCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "qoderCwd": {
+      "paths": [
+        "qoderCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "qoderSessionId": {
+      "paths": [
+        "qoderSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "qoderSessionName": {
+      "paths": [
+        "qoderSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "qoderResumeArgs": {
+      "paths": [
+        "qoderResumeArgs"
+      ],
+      "default": "",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "QODER_VARIANT": "qoderVariant",
+    "QODER_HOME": "qoderHome",
+    "QODER_CLI_BIN": "qoderCliBin",
+    "QODER_CWD": "qoderCwd",
+    "QODER_SESSION_ID": "qoderSessionId",
+    "QODER_SESSION_NAME": "qoderSessionName",
+    "QODER_RESUME_ARGS": "qoderResumeArgs"
+  }
+}

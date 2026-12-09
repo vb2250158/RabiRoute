@@ -1,0 +1,101 @@
+{
+  "endpointType": "agent:iflow",
+  "agentType": "iflow",
+  "capability": "agent.adapter.iflow@1",
+  "routeKeys": [
+    "iflowCliBin",
+    "iflowHome",
+    "iflowCwd",
+    "iflowSessionId",
+    "iflowSessionName",
+    "iflowResumeArgs",
+    "iflowPromptArgs",
+    "iflowApprovalMode",
+    "iflowModel",
+    "iflowTimeoutMs"
+  ],
+  "runtimeFields": {
+    "iflowCliBin": {
+      "paths": [
+        "iflowCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "iflowHome": {
+      "paths": [
+        "iflowHome"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "iflowCwd": {
+      "paths": [
+        "iflowCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "iflowSessionId": {
+      "paths": [
+        "iflowSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "iflowSessionName": {
+      "paths": [
+        "iflowSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "iflowResumeArgs": {
+      "paths": [
+        "iflowResumeArgs"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "iflowPromptArgs": {
+      "paths": [
+        "iflowPromptArgs"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "iflowApprovalMode": {
+      "paths": [
+        "iflowApprovalMode"
+      ],
+      "default": "yolo",
+      "trim": true
+    },
+    "iflowModel": {
+      "paths": [
+        "iflowModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "iflowTimeoutMs": {
+      "paths": [
+        "iflowTimeoutMs"
+      ],
+      "default": 600000
+    }
+  },
+  "environmentFields": {
+    "IFLOW_CLI_BIN": "iflowCliBin",
+    "IFLOW_CWD": "iflowCwd",
+    "IFLOW_SESSION_ID": "iflowSessionId",
+    "IFLOW_SESSION_NAME": "iflowSessionName",
+    "IFLOW_RESUME_ARGS": "iflowResumeArgs",
+    "IFLOW_PROMPT_ARGS": "iflowPromptArgs",
+    "IFLOW_APPROVAL_MODE": "iflowApprovalMode",
+    "IFLOW_MODEL": "iflowModel",
+    "IFLOW_CLI_TIMEOUT_MS": "iflowTimeoutMs"
+  }
+}

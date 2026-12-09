@@ -1,0 +1,19 @@
+{
+  "type": "qoder",
+  "capability": "agent.adapter.qoder@1",
+  "manifest": {
+    "type": "qoder",
+    "label": "Qoder",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "qoder-cli"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "qoderSessionId",
+    "sessionName": "qoderSessionName",
+    "workspace": "qoderCwd"
+  }
+}

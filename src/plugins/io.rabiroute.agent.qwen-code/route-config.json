@@ -1,0 +1,75 @@
+{
+  "endpointType": "agent:qwenCode",
+  "agentType": "qwenCode",
+  "capability": "agent.adapter.qwen-code@1",
+  "routeKeys": [
+    "qwenSessionId",
+    "qwenSessionName",
+    "qwenCwd",
+    "qwenCliBin",
+    "qwenModel",
+    "qwenApprovalMode",
+    "qwenTimeoutMs"
+  ],
+  "runtimeFields": {
+    "qwenSessionId": {
+      "paths": [
+        "qwenSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "qwenSessionName": {
+      "paths": [
+        "qwenSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "qwenCwd": {
+      "paths": [
+        "qwenCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "qwenCliBin": {
+      "paths": [
+        "qwenCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "qwenModel": {
+      "paths": [
+        "qwenModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "qwenApprovalMode": {
+      "paths": [
+        "qwenApprovalMode"
+      ],
+      "default": "yolo",
+      "trim": true
+    },
+    "qwenTimeoutMs": {
+      "paths": [
+        "qwenTimeoutMs"
+      ],
+      "default": 600000
+    }
+  },
+  "environmentFields": {
+    "QWEN_CODE_SESSION_ID": "qwenSessionId",
+    "QWEN_CODE_SESSION_NAME": "qwenSessionName",
+    "QWEN_CODE_CWD": "qwenCwd",
+    "QWEN_CODE_BIN": "qwenCliBin",
+    "QWEN_CODE_MODEL": "qwenModel",
+    "QWEN_CODE_APPROVAL_MODE": "qwenApprovalMode",
+    "QWEN_CODE_TIMEOUT_MS": "qwenTimeoutMs"
+  }
+}

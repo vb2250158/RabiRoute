@@ -479,6 +479,102 @@
         "dist/plugins/packages/io.rabiroute.manager.message-processing-automation/",
         "src/plugins/io.rabiroute.manager.message-processing-automation/"
       ]
+    },
+    {
+      "id": "agent-claude-code",
+      "title": "Claude Code",
+      "description": "Claude Code",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.claude-code/",
+        "src/plugins/io.rabiroute.agent.claude-code/"
+      ]
+    },
+    {
+      "id": "agent-openclaw",
+      "title": "OpenClaw",
+      "description": "OpenClaw",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.openclaw/",
+        "src/plugins/io.rabiroute.agent.openclaw/"
+      ]
+    },
+    {
+      "id": "agent-qoder",
+      "title": "Qoder",
+      "description": "Qoder",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.qoder/",
+        "src/plugins/io.rabiroute.agent.qoder/"
+      ]
+    },
+    {
+      "id": "agent-opencode",
+      "title": "opencode",
+      "description": "opencode",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.opencode/",
+        "src/plugins/io.rabiroute.agent.opencode/"
+      ]
+    },
+    {
+      "id": "agent-codebuddy",
+      "title": "CodeBuddy",
+      "description": "CodeBuddy",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.codebuddy/",
+        "src/plugins/io.rabiroute.agent.codebuddy/"
+      ]
+    },
+    {
+      "id": "agent-cursor-cli",
+      "title": "Cursor CLI",
+      "description": "Cursor CLI",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.cursor-cli/",
+        "src/plugins/io.rabiroute.agent.cursor-cli/"
+      ]
+    },
+    {
+      "id": "agent-gemini-cli",
+      "title": "Gemini CLI",
+      "description": "Gemini CLI",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.gemini-cli/",
+        "src/plugins/io.rabiroute.agent.gemini-cli/"
+      ]
+    },
+    {
+      "id": "agent-trae",
+      "title": "Trae",
+      "description": "Trae",
+      "required": false,
+      "default": false,
+      "parent": "agents",
+      "manifestPrefixes": [
+        "dist/plugins/packages/io.rabiroute.agent.trae/",
+        "src/plugins/io.rabiroute.agent.trae/"
+      ]
     }
   ],
   "groups": [

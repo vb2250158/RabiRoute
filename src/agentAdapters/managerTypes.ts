@@ -35,6 +35,8 @@ export type AgentScanSession = {
    * immediately deliverable.
    */
   live?: boolean;
+  /** Distribution/variant that owns this session (forks such as Qoder global vs cn). */
+  variant?: string;
 };
 
 export type AgentSessionPageQuery = {
@@ -87,6 +89,8 @@ export type AgentScanProject = {
   label: string;
   path: string;
   exists: boolean;
+  /** False when the adapter derived the path indirectly (for example from a slug) and it must not be trusted as a real workspace. */
+  pathKnown?: boolean;
 };
 
 export type AgentScanResult = {
@@ -106,6 +110,12 @@ export type AgentScanResult = {
   warnings?: string[];
   transport?: { protocol: string; mode: string };
   host?: { name: string; required: boolean };
+  /** Resolved CLI/binary the adapter would execute, for diagnostics. */
+  binPath?: string;
+  /** Adapter-owned state file or home directory shown in the diagnostics block. */
+  statePath?: string;
+  /** Which distribution/variant produced this row (forks such as Qoder global vs cn). */
+  variant?: string;
 };
 
 export type GatewayDefinitionLike = {
@@ -132,6 +142,65 @@ export type GatewayDefinitionLike = {
   workbuddyEndpoint?: string;
   copilotThreadName?: string;
   copilotCwd?: string;
+  claudeSessionId?: string;
+  claudeSessionName?: string;
+  claudeCwd?: string;
+  claudeBin?: string;
+  codebuddySessionId?: string;
+  codebuddySessionName?: string;
+  codebuddyCwd?: string;
+  openclawAgentId?: string;
+  openclawSessionId?: string;
+  openclawSessionName?: string;
+  openclawGatewayUrl?: string;
+  opencodeThreadId?: string;
+  opencodeThreadName?: string;
+  opencodeCwd?: string;
+  qoderSessionId?: string;
+  qoderSessionName?: string;
+  qoderCwd?: string;
+  qoderVariant?: string;
+  cursorChatId?: string;
+  cursorThreadName?: string;
+  cursorCwd?: string;
+  geminiSessionId?: string;
+  geminiSessionName?: string;
+  geminiCwd?: string;
+  traeCwd?: string;
+  aiderCwd?: string;
+  aiderBin?: string;
+  aiderModel?: string;
+  aiderGitMode?: string;
+  aiderExtraArgs?: string;
+  openhandsBaseUrl?: string;
+  openhandsConversationId?: string;
+  openhandsWorkspace?: string;
+  clineSessionId?: string;
+  clineSessionName?: string;
+  clineCwd?: string;
+  qwenSessionId?: string;
+  qwenSessionName?: string;
+  qwenCwd?: string;
+  iflowSessionId?: string;
+  iflowSessionName?: string;
+  iflowCwd?: string;
+  windsurfCwd?: string;
+  windsurfExe?: string;
+  windsurfOpenOnNotify?: boolean;
+  windsurfCopyToClipboard?: boolean;
+  kimiSessionId?: string;
+  kimiSessionName?: string;
+  kimiCwd?: string;
+  gooseSessionId?: string;
+  gooseSessionName?: string;
+  gooseCwd?: string;
+  crushSessionId?: string;
+  crushSessionName?: string;
+  crushCwd?: string;
+  crushDataDir?: string;
+  ampThreadId?: string;
+  ampThreadName?: string;
+  ampCwd?: string;
   astrbotUrl?: string;
   astrbotUsername?: string;
   astrbotPassword?: string;

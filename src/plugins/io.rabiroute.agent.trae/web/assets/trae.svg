@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Trae agent adapter">
+  <title>Trae agent adapter</title>
+  <rect x="1.5" y="1.5" width="21" height="21" rx="5.5" fill="#1F2430" stroke="#3B82F6" stroke-width="1.2" />
+  <path d="M6.6 8.4 10 12l-3.4 3.6" fill="none" stroke="#93C5FD" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M11.8 15.6H17" fill="none" stroke="#F1F5F9" stroke-width="1.9" stroke-linecap="round" />
+  <circle cx="17.6" cy="7.1" r="2.1" fill="#22C55E" />
+</svg>

@@ -22,7 +22,7 @@
 
 配置持久化与运行生效分别回读。原子进程、代际、操作 ID 与前后版本共同限定 ACK；丢失 ACK 只查询原操作，后台目录回读不暗中重试已拒绝配置。入口不可用警告与配置版本分开，不以无关坏入口拒绝正常更新。平台外发也走原生插件能力：同一回复的上传、附言、凭据和回执共用原请求租约，关闭插件后拒绝新外发并等待已受理工作结束。SDK 的外发操作名可扩展，具体协议与校验归平台包。
 
-Agent 端同样按平台独立成包：Codex、DSH、Copilot CLI、Marvis、AstrBot、WorkBuddy、Antigravity、Device Agent 与 Grok Bot。每包发布执行能力、管理操作、发现与扫描及配置卡片，宿主沿原插件 generation 和启用设置解析当前能力；平台类型与 capability 显式对应，保留旧配置中的类型大小写。
+Agent 端同样按平台独立成包：Codex、DSH、Copilot CLI、Claude Code、OpenClaw、Qoder、opencode、CodeBuddy、Cursor CLI、Gemini CLI、Trae、Aider、OpenHands、Cline、Qwen Code、iFlow、Windsurf、Kimi CLI、Goose、Crush、Amp、Marvis、AstrBot、WorkBuddy、Antigravity、Device Agent 与 Grok Bot。每包发布执行能力、管理操作、发现与扫描及配置卡片，宿主沿原插件 generation 和启用设置解析当前能力；平台类型与 capability 显式对应，保留旧配置中的类型大小写。
 
 Route、主 Agent 选择、任务身份、创建预留和投递账本仍由原宿主拥有。停用插件保留已有目标与配置，不自动改投另一会话；缺失卡片仅在本卡显示不可用。扫描按插件隔离执行和结算，页面进入或显式刷新才扫描；查询健康、展开卡片和保存配置不触发扫描。各平台继续使用真实执行 owner，不建立备用 Runtime，也不停止外部桌面应用。
 

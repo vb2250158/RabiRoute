@@ -1,0 +1,94 @@
+{
+  "endpointType": "agent:rooCode",
+  "agentType": "rooCode",
+  "capability": "agent.adapter.roo-code@1",
+  "routeKeys": [
+    "rooBin",
+    "rooCwd",
+    "rooSessionId",
+    "rooSessionName",
+    "rooProvider",
+    "rooModel",
+    "rooMode",
+    "rooArgs",
+    "rooRequireApproval"
+  ],
+  "runtimeFields": {
+    "rooBin": {
+      "paths": [
+        "rooBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "rooCwd": {
+      "paths": [
+        "rooCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "rooSessionId": {
+      "paths": [
+        "rooSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "rooSessionName": {
+      "paths": [
+        "rooSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "rooProvider": {
+      "paths": [
+        "rooProvider"
+      ],
+      "default": "openrouter",
+      "trim": true
+    },
+    "rooModel": {
+      "paths": [
+        "rooModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "rooMode": {
+      "paths": [
+        "rooMode"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "rooArgs": {
+      "paths": [
+        "rooArgs"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "rooRequireApproval": {
+      "paths": [
+        "rooRequireApproval"
+      ],
+      "default": false,
+      "format": "boolean"
+    }
+  },
+  "environmentFields": {
+    "ROO_BIN": "rooBin",
+    "ROO_CWD": "rooCwd",
+    "ROO_SESSION_ID": "rooSessionId",
+    "ROO_SESSION_NAME": "rooSessionName",
+    "ROO_PROVIDER": "rooProvider",
+    "ROO_MODEL": "rooModel",
+    "ROO_MODE": "rooMode",
+    "ROO_ARGS": "rooArgs",
+    "ROO_REQUIRE_APPROVAL": "rooRequireApproval"
+  }
+}

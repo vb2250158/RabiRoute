@@ -1,0 +1,65 @@
+{
+  "endpointType": "agent:openclaw",
+  "agentType": "openclaw",
+  "capability": "agent.adapter.openclaw@1",
+  "routeKeys": [
+    "openclawAgentId",
+    "openclawSessionId",
+    "openclawSessionName",
+    "openclawGatewayUrl",
+    "openclawRuntimeRoot",
+    "openclawTimeoutMs"
+  ],
+  "runtimeFields": {
+    "openclawAgentId": {
+      "paths": [
+        "openclawAgentId"
+      ],
+      "default": "main",
+      "trim": true
+    },
+    "openclawSessionId": {
+      "paths": [
+        "openclawSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "openclawSessionName": {
+      "paths": [
+        "openclawSessionName"
+      ],
+      "default": "OpenClaw",
+      "trim": true
+    },
+    "openclawGatewayUrl": {
+      "paths": [
+        "openclawGatewayUrl"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "openclawRuntimeRoot": {
+      "paths": [
+        "openclawRuntimeRoot"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "openclawTimeoutMs": {
+      "paths": [
+        "openclawTimeoutMs"
+      ],
+      "default": "600000",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "RABIROUTE_OPENCLAW_AGENT_ID": "openclawAgentId",
+    "RABIROUTE_OPENCLAW_SESSION_ID": "openclawSessionId",
+    "RABIROUTE_OPENCLAW_SESSION_NAME": "openclawSessionName",
+    "RABIROUTE_OPENCLAW_GATEWAY_URL": "openclawGatewayUrl",
+    "RABIROUTE_OPENCLAW_RUNTIME_ROOT": "openclawRuntimeRoot",
+    "RABIROUTE_OPENCLAW_TIMEOUT_MS": "openclawTimeoutMs"
+  }
+}

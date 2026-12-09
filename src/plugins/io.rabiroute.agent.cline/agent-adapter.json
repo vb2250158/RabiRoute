@@ -1,0 +1,23 @@
+{
+  "type": "cline",
+  "capability": "agent.adapter.cline@1",
+  "initializationModes": {
+    "manager": "independent",
+    "gateway": "independent"
+  },
+  "manifest": {
+    "type": "cline",
+    "label": "Cline",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "cline-cli-headless"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "clineSessionId",
+    "sessionName": "clineSessionName",
+    "workspace": "clineCwd"
+  }
+}

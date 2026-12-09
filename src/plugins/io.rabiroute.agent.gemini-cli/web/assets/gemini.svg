@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" role="img" aria-label="Gemini CLI">
+  <defs>
+    <linearGradient id="rabiGeminiStar" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4285f4" />
+      <stop offset="0.5" stop-color="#9b72f2" />
+      <stop offset="1" stop-color="#d96570" />
+    </linearGradient>
+  </defs>
+  <path fill="url(#rabiGeminiStar)" d="M12 1.6c.42 3.9 1.9 6.9 4.3 8.9 1.2 1 2.6 1.7 4.1 2.1-1.5.4-2.9 1.1-4.1 2.1-2.4 2-3.88 5-4.3 8.9-.42-3.9-1.9-6.9-4.3-8.9-1.2-1-2.6-1.7-4.1-2.1 1.5-.4 2.9-1.1 4.1-2.1 2.4-2 3.88-5 4.3-8.9Z" />
+</svg>

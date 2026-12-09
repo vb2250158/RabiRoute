@@ -1,0 +1,49 @@
+{
+  "endpointType": "agent:warp",
+  "agentType": "warp",
+  "capability": "agent.adapter.warp@1",
+  "routeKeys": [
+    "warpCwd",
+    "warpExe",
+    "warpOpenOnNotify",
+    "warpCopyToClipboard"
+  ],
+  "runtimeFields": {
+    "warpCwd": {
+      "paths": [
+        "warpCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "warpExe": {
+      "paths": [
+        "warpExe"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "warpOpenOnNotify": {
+      "paths": [
+        "warpOpenOnNotify"
+      ],
+      "default": true,
+      "format": "boolean"
+    },
+    "warpCopyToClipboard": {
+      "paths": [
+        "warpCopyToClipboard"
+      ],
+      "default": true,
+      "format": "boolean"
+    }
+  },
+  "environmentFields": {
+    "WARP_CWD": "warpCwd",
+    "WARP_EXE": "warpExe",
+    "WARP_OPEN_ON_NOTIFY": "warpOpenOnNotify",
+    "WARP_COPY_TO_CLIPBOARD": "warpCopyToClipboard"
+  }
+}

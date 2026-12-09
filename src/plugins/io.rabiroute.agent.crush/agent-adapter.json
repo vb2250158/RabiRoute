@@ -1,0 +1,23 @@
+{
+  "type": "crush",
+  "capability": "agent.adapter.crush@1",
+  "initializationModes": {
+    "manager": "independent",
+    "gateway": "independent"
+  },
+  "manifest": {
+    "type": "crush",
+    "label": "Crush",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "crush-cli-non-interactive"
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "crushSessionId",
+    "sessionName": "crushSessionName",
+    "workspace": "crushCwd"
+  }
+}

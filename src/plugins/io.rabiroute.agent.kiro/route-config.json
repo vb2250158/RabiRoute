@@ -1,0 +1,111 @@
+{
+  "endpointType": "agent:kiro",
+  "agentType": "kiro",
+  "capability": "agent.adapter.kiro@1",
+  "routeKeys": [
+    "kiroSessionId",
+    "kiroSessionName",
+    "kiroCwd",
+    "kiroCliBin",
+    "kiroAgentEngine",
+    "kiroAgent",
+    "kiroModel",
+    "kiroSessionMode",
+    "kiroTrustTools",
+    "kiroTrustAllTools",
+    "kiroTimeoutMs"
+  ],
+  "runtimeFields": {
+    "kiroSessionId": {
+      "paths": [
+        "kiroSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiroSessionName": {
+      "paths": [
+        "kiroSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiroCwd": {
+      "paths": [
+        "kiroCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "kiroCliBin": {
+      "paths": [
+        "kiroCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiroAgentEngine": {
+      "paths": [
+        "kiroAgentEngine"
+      ],
+      "default": "v2",
+      "trim": true
+    },
+    "kiroAgent": {
+      "paths": [
+        "kiroAgent"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiroModel": {
+      "paths": [
+        "kiroModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiroSessionMode": {
+      "paths": [
+        "kiroSessionMode"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiroTrustTools": {
+      "paths": [
+        "kiroTrustTools"
+      ],
+      "default": "read,grep,glob",
+      "trim": true
+    },
+    "kiroTrustAllTools": {
+      "paths": [
+        "kiroTrustAllTools"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kiroTimeoutMs": {
+      "paths": [
+        "kiroTimeoutMs"
+      ],
+      "default": 1800000
+    }
+  },
+  "environmentFields": {
+    "KIRO_SESSION_ID": "kiroSessionId",
+    "KIRO_SESSION_NAME": "kiroSessionName",
+    "KIRO_CWD": "kiroCwd",
+    "KIRO_CLI_BIN": "kiroCliBin",
+    "KIRO_AGENT_ENGINE": "kiroAgentEngine",
+    "KIRO_AGENT": "kiroAgent",
+    "KIRO_MODEL": "kiroModel",
+    "KIRO_SESSION_MODE": "kiroSessionMode",
+    "KIRO_TRUST_TOOLS": "kiroTrustTools",
+    "KIRO_TRUST_ALL_TOOLS": "kiroTrustAllTools",
+    "KIRO_TIMEOUT_MS": "kiroTimeoutMs"
+  }
+}

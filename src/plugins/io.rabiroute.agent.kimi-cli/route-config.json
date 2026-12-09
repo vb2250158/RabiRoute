@@ -1,0 +1,66 @@
+{
+  "endpointType": "agent:kimiCli",
+  "agentType": "kimiCli",
+  "capability": "agent.adapter.kimi-cli@1",
+  "routeKeys": [
+    "kimiSessionId",
+    "kimiSessionName",
+    "kimiCwd",
+    "kimiCliBin",
+    "kimiModel",
+    "kimiTimeoutMs"
+  ],
+  "runtimeFields": {
+    "kimiSessionId": {
+      "paths": [
+        "kimiSessionId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kimiSessionName": {
+      "paths": [
+        "kimiSessionName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kimiCwd": {
+      "paths": [
+        "kimiCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "kimiCliBin": {
+      "paths": [
+        "kimiCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kimiModel": {
+      "paths": [
+        "kimiModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "kimiTimeoutMs": {
+      "paths": [
+        "kimiTimeoutMs"
+      ],
+      "default": 600000
+    }
+  },
+  "environmentFields": {
+    "KIMI_CLI_SESSION_ID": "kimiSessionId",
+    "KIMI_CLI_SESSION_NAME": "kimiSessionName",
+    "KIMI_CLI_CWD": "kimiCwd",
+    "KIMI_CLI_BIN": "kimiCliBin",
+    "KIMI_CLI_MODEL": "kimiModel",
+    "KIMI_CLI_TIMEOUT_MS": "kimiTimeoutMs"
+  }
+}

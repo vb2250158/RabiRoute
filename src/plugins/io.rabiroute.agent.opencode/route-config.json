@@ -1,0 +1,57 @@
+{
+  "endpointType": "agent:opencode",
+  "agentType": "opencode",
+  "capability": "agent.adapter.opencode@1",
+  "routeKeys": [
+    "opencodeThreadId",
+    "opencodeThreadName",
+    "opencodeCwd",
+    "opencodeCliBin",
+    "opencodeModel"
+  ],
+  "runtimeFields": {
+    "opencodeThreadId": {
+      "paths": [
+        "opencodeThreadId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "opencodeThreadName": {
+      "paths": [
+        "opencodeThreadName"
+      ],
+      "default": "opencode",
+      "trim": true
+    },
+    "opencodeCwd": {
+      "paths": [
+        "opencodeCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace"
+    },
+    "opencodeCliBin": {
+      "paths": [
+        "opencodeCliBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "opencodeModel": {
+      "paths": [
+        "opencodeModel"
+      ],
+      "default": "",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "OPENCODE_THREAD_ID": "opencodeThreadId",
+    "OPENCODE_THREAD_NAME": "opencodeThreadName",
+    "OPENCODE_CWD": "opencodeCwd",
+    "OPENCODE_CLI_BIN": "opencodeCliBin",
+    "OPENCODE_MODEL": "opencodeModel"
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "endpointType": "agent:trae",
+  "agentType": "trae",
+  "capability": "agent.adapter.trae@1",
+  "routeKeys": [
+    "traeCwd",
+    "traeBin",
+    "traeProfile",
+    "traeModel",
+    "traeArgs"
+  ],
+  "runtimeFields": {
+    "traeCwd": {
+      "paths": [
+        "traeCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "traeBin": {
+      "paths": [
+        "traeBin"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "traeProfile": {
+      "paths": [
+        "traeProfile"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "traeModel": {
+      "paths": [
+        "traeModel"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "traeArgs": {
+      "paths": [
+        "traeArgs"
+      ],
+      "default": "",
+      "trim": true
+    }
+  },
+  "environmentFields": {
+    "TRAE_CWD": "traeCwd",
+    "TRAE_CLI_BIN": "traeBin",
+    "TRAE_PROFILE": "traeProfile",
+    "TRAE_MODEL": "traeModel",
+    "TRAE_CLI_ARGS": "traeArgs"
+  }
+}

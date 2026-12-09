@@ -1,0 +1,24 @@
+{
+  "type": "openclaw",
+  "capability": "agent.adapter.openclaw@1",
+  "initializationModes": { "gateway": "independent" },
+  "manifest": {
+    "type": "openclaw",
+    "label": "OpenClaw",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "gateway-ws",
+      "mode": "openclaw-gateway"
+    },
+    "host": {
+      "name": "OpenClaw Gateway",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "openclawSessionId",
+    "sessionName": "openclawSessionName",
+    "defaultName": "OpenClaw"
+  }
+}

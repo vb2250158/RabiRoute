@@ -1,0 +1,49 @@
+{
+  "endpointType": "agent:windsurf",
+  "agentType": "windsurf",
+  "capability": "agent.adapter.windsurf@1",
+  "routeKeys": [
+    "windsurfCwd",
+    "windsurfExe",
+    "windsurfOpenOnNotify",
+    "windsurfCopyToClipboard"
+  ],
+  "runtimeFields": {
+    "windsurfCwd": {
+      "paths": [
+        "windsurfCwd"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "windsurfExe": {
+      "paths": [
+        "windsurfExe"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "windsurfOpenOnNotify": {
+      "paths": [
+        "windsurfOpenOnNotify"
+      ],
+      "default": true,
+      "format": "boolean"
+    },
+    "windsurfCopyToClipboard": {
+      "paths": [
+        "windsurfCopyToClipboard"
+      ],
+      "default": true,
+      "format": "boolean"
+    }
+  },
+  "environmentFields": {
+    "WINDSURF_CWD": "windsurfCwd",
+    "WINDSURF_EXE": "windsurfExe",
+    "WINDSURF_OPEN_ON_NOTIFY": "windsurfOpenOnNotify",
+    "WINDSURF_COPY_TO_CLIPBOARD": "windsurfCopyToClipboard"
+  }
+}

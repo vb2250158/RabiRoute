@@ -1,0 +1,23 @@
+{
+  "type": "kiro",
+  "capability": "agent.adapter.kiro@1",
+  "manifest": {
+    "type": "kiro",
+    "label": "Kiro",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "kiro-cli-headless"
+    },
+    "host": {
+      "name": "Kiro CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "kiroSessionId",
+    "sessionName": "kiroSessionName",
+    "workspace": "kiroCwd"
+  }
+}

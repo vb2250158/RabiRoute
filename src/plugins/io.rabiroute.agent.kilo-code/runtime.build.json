@@ -1,0 +1,17 @@
+{
+  "exports": [
+    {
+      "source": "src/plugins/io.rabiroute.agent.kilo-code/src/agentAdapters/pluginImplementations/kilo.ts",
+      "name": "createAgentOperations"
+    }
+  ],
+  "ownedPrefixes": [
+    "src/plugins/io.rabiroute.agent.kilo-code/"
+  ],
+  "scopedEnvironment": true,
+  "hostSources": [
+    "src/agentAdapters/stateReporter.ts",
+    "src/observability/dataMutationAudit.ts"
+  ],
+  "packageId": "io.rabiroute.agent.kilo-code"
+}

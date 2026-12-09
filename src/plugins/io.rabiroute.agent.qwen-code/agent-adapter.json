@@ -1,0 +1,23 @@
+{
+  "type": "qwenCode",
+  "capability": "agent.adapter.qwen-code@1",
+  "manifest": {
+    "type": "qwenCode",
+    "label": "Qwen Code",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "qwen-code-headless"
+    },
+    "host": {
+      "name": "Qwen Code",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "qwenSessionId",
+    "sessionName": "qwenSessionName",
+    "workspace": "qwenCwd"
+  }
+}

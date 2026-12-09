@@ -1,0 +1,27 @@
+{
+  "type": "kiloCode",
+  "capability": "agent.adapter.kilo-code@1",
+  "initializationModes": {
+    "manager": "independent",
+    "gateway": "independent"
+  },
+  "manifest": {
+    "type": "kiloCode",
+    "label": "Kilo Code",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "kilo-cli-one-shot"
+    },
+    "host": {
+      "name": "Kilo Code CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "kiloSessionId",
+    "sessionName": "kiloSessionName",
+    "workspace": "kiloCwd"
+  }
+}

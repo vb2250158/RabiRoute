@@ -1,0 +1,65 @@
+{
+  "endpointType": "agent:openhands",
+  "agentType": "openhands",
+  "capability": "agent.adapter.openhands@1",
+  "routeKeys": [
+    "openhandsBaseUrl",
+    "openhandsConversationId",
+    "openhandsConversationName",
+    "openhandsWorkspace",
+    "openhandsSessionApiKey",
+    "openhandsTimeoutMs"
+  ],
+  "runtimeFields": {
+    "openhandsBaseUrl": {
+      "paths": [
+        "openhandsBaseUrl"
+      ],
+      "default": "http://127.0.0.1:8000",
+      "trim": true
+    },
+    "openhandsConversationId": {
+      "paths": [
+        "openhandsConversationId"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "openhandsConversationName": {
+      "paths": [
+        "openhandsConversationName"
+      ],
+      "default": "",
+      "trim": true
+    },
+    "openhandsWorkspace": {
+      "paths": [
+        "openhandsWorkspace"
+      ],
+      "default": "",
+      "trim": true,
+      "format": "workspace",
+      "defaultFrom": "stateRoot"
+    },
+    "openhandsSessionApiKey": {
+      "paths": [
+        "openhandsSessionApiKey"
+      ],
+      "default": ""
+    },
+    "openhandsTimeoutMs": {
+      "paths": [
+        "openhandsTimeoutMs"
+      ],
+      "default": 120000
+    }
+  },
+  "environmentFields": {
+    "OPENHANDS_BASE_URL": "openhandsBaseUrl",
+    "OPENHANDS_CONVERSATION_ID": "openhandsConversationId",
+    "OPENHANDS_CONVERSATION_NAME": "openhandsConversationName",
+    "OPENHANDS_WORKSPACE": "openhandsWorkspace",
+    "OPENHANDS_SESSION_API_KEY": "openhandsSessionApiKey",
+    "OPENHANDS_TIMEOUT_MS": "openhandsTimeoutMs"
+  }
+}

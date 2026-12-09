@@ -1,0 +1,24 @@
+{
+  "type": "claudeCode",
+  "capability": "agent.adapter.claude-code@1",
+  "manifest": {
+    "type": "claudeCode",
+    "label": "Claude Code（CLI）",
+    "maturity": "experimental",
+    "transport": {
+      "protocol": "process",
+      "mode": "claude-cli"
+    },
+    "host": {
+      "name": "Claude Code CLI",
+      "required": true
+    },
+    "capabilities": {}
+  },
+  "sessionBinding": {
+    "sessionId": "claudeSessionId",
+    "sessionName": "claudeSessionName",
+    "workspace": "claudeCwd",
+    "defaultName": "Claude Code"
+  }
+}

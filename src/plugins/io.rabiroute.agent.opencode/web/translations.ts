@@ -1,0 +1,40 @@
+export const pluginTranslations = {
+  "en": {
+    "CLI 路径": "CLI path",
+    "工作目录": "Working directory",
+    "会话": "Session",
+    "模型": "Model",
+    "已安装": "Installed",
+    "未安装": "Not installed",
+    "已登录": "Signed in",
+    "未登录": "Not signed in",
+    "刷新扫描": "Refresh scan",
+    "复制登录命令": "Copy login command",
+    "打开文档": "Open docs",
+    "登录方式": "Sign-in",
+    "会话 ID": "Session ID",
+    "最后成功": "Last success",
+    "最后错误": "Last error",
+    "状态文件": "State file",
+    "需确认": "Verify"
+  },
+  "ja": {
+    "CLI 路径": "CLI パス",
+    "工作目录": "作業ディレクトリ",
+    "会话": "セッション",
+    "模型": "モデル",
+    "已安装": "インストール済み",
+    "未安装": "未インストール",
+    "已登录": "サインイン済み",
+    "未登录": "未サインイン",
+    "刷新扫描": "スキャン更新",
+    "复制登录命令": "ログインコマンドをコピー",
+    "打开文档": "ドキュメントを開く",
+    "登录方式": "サインイン方法",
+    "会话 ID": "セッション ID",
+    "最后成功": "最終成功",
+    "最后错误": "最終エラー",
+    "状态文件": "状態ファイル",
+    "需确认": "確認してください"
+  }
+} as const;
