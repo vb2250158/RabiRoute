@@ -8,7 +8,8 @@ import { transformSync } from "esbuild";
 import type { WorkbenchCanvas } from "../../src/plugins/io.rabiroute.manager.video/web/pages/workbenchEditor";
 
 const pages = new URL("../../src/plugins/io.rabiroute.manager.video/web/pages/", import.meta.url);
-function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, unknown> = { projectId: "project" }) {
+function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, unknown> = { projectId: "project" },
+  previews?: Map<string, unknown>) {
   const file = new URL(`${name}.vue`, pages);
   const require = createRequire(file), vue = require("vue");
   const descriptor = parse(fs.readFileSync(file, "utf8")).descriptor;
@@ -42,6 +43,11 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
       if (dependency.endsWith("browserUuid")) return { browserUuid: () => `new-${++uuid}` };
       if (dependency === "./useVideoCanvas") return { useVideoCanvas: () => canvas };
       if (dependency.endsWith("managerApi")) return { managerEventSource: () => ({ addEventListener() {}, close() {} }) };
+      if (dependency === "./workbenchReadPreviews" && previews) return {
+        ...require(dependency),
+        readWorkbenchPreview: (key: string[]) => previews.get(JSON.stringify(key)),
+        writeWorkbenchPreview: (key: string[], value: unknown) => previews.set(JSON.stringify(key), value),
+      };
       if (dependency.endsWith(".vue")) return { default: {} };
       return require(dependency);
     }
@@ -52,6 +58,35 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
   const dispose=()=>{cleanup.splice(0).forEach(fn=>fn());scope.stop();};t.after(dispose);
   return { model, canvas, requests, blobs, descriptor,storage,emitted,props:reactiveProps,dispose,flush:()=>vue.nextTick(),respond(fn: typeof respond) { respond = fn; } };
 }
+test("a reopened canvas list restores its own previews during refresh and discards them on denial", async t => {
+  const first = { id: "old-canvas", name: "Old canvas" };
+  const fresh = { id: "new-canvas", name: "New canvas" };
+  const key = JSON.stringify(["workbench", "canvases", "project"]);
+  const neighbor = JSON.stringify(["workbench", "canvases", "neighbor"]);
+  const previews = new Map<string, unknown>([[key, [first]], [neighbor, [fresh]]]);
+  const opened = fixture(t, "WorkbenchPanel", { mode: "list", projectId: "project" }, previews);
+  const response = Promise.withResolvers<unknown>();
+  opened.respond(() => response.promise);
+  const pending = opened.model.list();
+  assert.equal(opened.model.visibleRows.value[0].id, first.id);
+  assert.equal(opened.model.listLoading.value, true);
+  response.resolve({ canvases: [fresh], nextCursor: null });
+  await pending;
+  assert.equal(opened.model.visibleRows.value[0].id, fresh.id);
+  opened.dispose();
+
+  const reopened = fixture(t, "WorkbenchPanel", { mode: "list", projectId: "project" }, previews);
+  assert.equal(reopened.model.visibleRows.value[0].id, fresh.id);
+  reopened.respond(() => { throw Error("offline"); });
+  await reopened.model.list();
+  assert.equal(reopened.model.visibleRows.value[0].id, fresh.id);
+  reopened.respond(() => new Response("denied", { status: 403 }));
+  await reopened.model.list();
+  assert.equal(reopened.model.visibleRows.value.length, 0);
+  assert.equal(previews.get(key), undefined);
+  assert.deepEqual(previews.get(neighbor), [fresh]);
+});
+
 function canvasRecord() {
   return { version: 2, id: "canvas", name: "Canvas", revision: 3, workspaceBindingKey: "workspace", variables: [], graph: { nodes: [
     { id: "first", kind: "command", config: { argv: ["old"] }, layout: { x: 0, y: 0 } },

@@ -58,6 +58,8 @@ Initial targets for a fixture with 1,000 nodes, 1,500 edges, 10,000 past runs an
 
 Open **Workbench Settings** on the workbench home page to choose default models for text, Agent, image, video, and audio nodes. Your browser stores these choices. Media defaults depend on the model service computer used by the canvas. Each new node inherits the applicable default and can then be configured individually.
 
+When you reopen the workbench, project lists, canvas lists, and model menus show the last results from this browser while refreshing in the background. Model lists are stored per computer and type. The refresh preserves your selected defaults.
+
 | Node | Use it for | Actions and results |
 | --- | --- | --- |
 | Text | Dialogue, narration, prompts or notes | Double-click to write. To generate, choose a language model, add attachments and enter a prompt. Connect the text to another node. |

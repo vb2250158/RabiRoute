@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
-import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { cachedWorkbenchChatModels, readWorkbenchChatModels, type WorkbenchAgentEntry, type WorkbenchAgentSelection } from "./workbenchAgentCatalog";
+import { cachedWorkbenchCliModels, cliPreviewAccessDenied, readWorkbenchCliModels } from "./workbenchReadPreviews";
 
 type Selection = Exclude<WorkbenchAgentSelection, { kind: "session" }>;
 type Model = { id: string; label: string; modelId?: string; accountUsername?: string; selection: Selection };
@@ -20,7 +20,9 @@ const open = ref(false);
 const search = ref("");
 const browsing = ref("");
 const api = ref<WorkbenchAgentEntry[]>(cachedWorkbenchChatModels() ?? []);
-const cli = ref<LocalCliProvider[]>(cachedLocalCliProviders() ?? []);
+const cli = ref(cachedWorkbenchCliModels() ?? []);
+const apiPreview = ref(api.value.length > 0);
+const cliPreview = ref(cli.value.length > 0);
 const errors = ref<string[]>([]);
 const loading = ref(false);
 const controller = new AbortController();
@@ -31,11 +33,18 @@ async function loadModels() {
   loading.value = true;
   errors.value = [];
   await Promise.all([
-    !props.agentOnly && readWorkbenchChatModels(controller.signal).then(rows => { api.value = rows; }, error => {
+    !props.agentOnly && readWorkbenchChatModels(controller.signal).then(rows => {
+      api.value = rows;
+      apiPreview.value = false;
+    }, error => {
       if (previewAccessDenied(error?.status)) api.value = [];
       if (!controller.signal.aborted) errors.value.push("无法读取已登记的 API 模型。");
     }),
-    readLocalCliProviders().then(rows => { cli.value = rows; }, () => {
+    readWorkbenchCliModels(controller.signal).then(rows => {
+      cli.value = rows;
+      cliPreview.value = false;
+    }, error => {
+      if (cliPreviewAccessDenied(error)) cli.value = [];
       if (!controller.signal.aborted) errors.value.push("无法读取本机 CLI 模型。");
     }),
   ]);
@@ -115,6 +124,7 @@ const activeProvider = computed(() =>
   ?? filtered.value.find(provider => provider.id === selectedProvider.value?.id)
   ?? filtered.value[0],
 );
+const activePreview = computed(() => activeProvider.value?.id.startsWith("api:") ? apiPreview.value : cliPreview.value);
 
 function toggle(next: boolean) {
   open.value = next;
@@ -159,8 +169,9 @@ function choose(model: Model) {
         </v-list>
         <v-list density="compact" aria-label="模型" class="text-model-list">
           <v-list-subheader>模型</v-list-subheader>
+          <v-list-subheader v-if="activePreview">上次读取</v-list-subheader>
           <v-list-item v-for="model in activeProvider?.models ?? []" :key="model.id" :title="model.label" :subtitle="model.accountUsername"
-            :active="model.id === selectedId" class="text-model-option" color="primary" @click="choose(model)">
+            :active="model.id === selectedId" :disabled="activePreview" class="text-model-option" color="primary" @click="choose(model)">
             <template #prepend>
               <span class="text-model-leading-icon" aria-hidden="true"><v-icon icon="mdi-brain" size="17" /></span>
             </template>

@@ -21,6 +21,7 @@ import CanvasAttachments, { type CanvasAttachment } from "./CanvasAttachments.vu
 import WorkbenchInstanceRows from "./WorkbenchInstanceRows.vue";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
 import WorkbenchTextModelPicker from "./WorkbenchTextModelPicker.vue";
+import WorkbenchDefaultMediaPicker from "./WorkbenchDefaultMediaPicker.vue";
 import { agentNodeConfig, nodeDefaultsStorageKey, openCodeTextDefault, readWorkbenchNodeDefaults, requestedTextModelLabel, type AgentNodeKind, type MediaNodeKind, type NodeModelSelection, type WorkbenchNodeDefaults } from "./workbenchNodeDefaults";
 import WorkbenchCanvasOutputs from "./WorkbenchCanvasOutputs.vue";
 import type { CanvasOutput } from "./workbenchCanvasOutputs";
@@ -42,7 +43,8 @@ import type { VideoProgressJob } from "./videoJobProgress";
 import PeerServerSelect from "../../../../../ribiwebgui/src/components/PeerServerSelect.vue";
 import ComputerModelPicker from "../../../../../ribiwebgui/src/components/ComputerModelPicker.vue";
 import { createMediaServiceClient, MediaServiceChangedError } from "./mediaServiceClient";
-import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { readWorkbenchPreview, workbenchCanvasListKey, writeWorkbenchPreview } from "./workbenchReadPreviews";
 import { loadWorkbenchDefinition } from "./workbenchDefinition";
 import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget";
 const serviceDeviceId = ref("");
@@ -75,11 +77,15 @@ function agentDefault(kind: AgentNodeKind) {
   return selection === undefined && kind === "text" ? suggestedTextModel.value : selection ?? undefined;
 }
 let defaultLookup: Promise<void> | undefined;
+let defaultReadAt = 0;
 function loadSuggestedTextModel() {
-  if (nodeDefaults.value.text !== undefined || suggestedTextModel.value) return;
+  if (nodeDefaults.value.text !== undefined || Date.now() - defaultReadAt < 30_000) return;
   defaultLookup ??= readWorkbenchChatModels(AbortSignal.timeout(8000)).then(rows => {
     suggestedTextModel.value = openCodeTextDefault(rows);
-  }, () => {}).finally(() => { defaultLookup = undefined; });
+    defaultReadAt = Date.now();
+  }, error => {
+    if (previewAccessDenied(error?.status)) suggestedTextModel.value = undefined;
+  }).finally(() => { defaultLookup = undefined; });
   return defaultLookup;
 }
 function mediaDefault(kind: MediaNodeKind, deviceId: string) {
@@ -104,7 +110,10 @@ onMounted(() => {
   loadSuggestedTextModel();
 });
 onBeforeUnmount(() => window.removeEventListener("storage", syncNodeDefaults));
-watch(homeTab, tab => { if (tab === "settings") loadSuggestedTextModel(); });
+watch(homeTab, tab => {
+  if (tab === "settings") void loadSuggestedTextModel();
+  else if (projectHome.value) void loadProjects();
+});
 const mediaService = createMediaServiceClient(() => serviceDeviceId.value);
 const speechControlClient = createSpeechControlClient((input, init) => mediaService.fetchManager(String(input), init));
 
@@ -614,21 +623,27 @@ function selectedAudioModel(item:CanvasItem){return audioModels.value.find(row=>
 async function loadModelOptions(kind: MediaNodeKind, deviceId: string, signal: AbortSignal, defaultSelection = false) {
   const preview = createMediaServiceClient(() => deviceId);
   if (kind === "audio") {
-    const speech = createSpeechControlClient((input, init) => preview.fetchManager(String(input), init));
-    const models = deviceId === serviceDeviceId.value && Date.now() - audioCatalogAt < 30_000
+    const speech = createSpeechControlClient(async (input, init) => {
+      const response = await preview.fetchManager(String(input), init);
+      if (previewAccessDenied(response.status)) {
+        throw Object.assign(new Error("无法读取这台电脑的音频模型。"), { status: response.status });
+      }
+      return response;
+    });
+    const models = !defaultSelection && deviceId === serviceDeviceId.value && Date.now() - audioCatalogAt < 30_000
       ? audioModels.value : await readAudioModels(speech, deviceId, signal);
     return models.filter(row => row.capability === "tts").map(row => ({
       value: row.id, title: row.name, subtitle: `${row.note || row.family} · ${row.available ? "可用" : "未就绪"}`
     }));
   }
-  const status = deviceId === serviceDeviceId.value && !refreshFlight &&
+  const status = !defaultSelection && deviceId === serviceDeviceId.value && !refreshFlight &&
     !statusError.value && Date.now() - snapshotAt < 10_000 ? snapshot.value : undefined;
   const cliOptions = kind === "image" ? (await loadCliImageModels(deviceId, signal)).map(row => ({
     value: row.id, title: row.label, subtitle: row.label === row.provider ? "默认生图" : row.provider,
   })) : [];
   if (kind === "video" && (defaultSelection || mode.value === "text")) cliOptions.push(...(await loadCloudModels(deviceId, signal)).map(row => ({ value: row.id, title: row.label, subtitle: "AutoDL · 云端视频" })));
   const current = status ?? await preview.request<Snapshot>("/status", { signal }).catch(error => {
-    if (!cliOptions.length || signal.aborted) throw error;
+    if (!cliOptions.length || signal.aborted || defaultSelection && previewAccessDenied(error?.status)) throw error;
     return undefined;
   });
   if (!current || current.computeError && cliOptions.length) return cliOptions;
@@ -927,7 +942,12 @@ let recentDraft: { projectId: string; canvasId: string; record: DraftRecord<Save
 let canvasRefresh: AbortController | undefined;
 let requestedCanvasRevision: number | undefined;
 let canvasRefreshEpoch = 0;
-const projectId = ref(new URL(location.href).searchParams.get("project") || "");
+const openingParams = new URL(location.href).searchParams;
+const projectId = ref(openingParams.get("project") || "");
+const openingCanvas = ["canvas", "run", "node"].some(key => openingParams.get(key)) || openingParams.get("view") === "flow";
+const projectTitleKey = (id: string) => ["workbench", "project-title", id];
+const catalogPreviewTitle = ref(projectId.value && !openingCanvas
+  ? readWorkbenchPreview<string>(projectTitleKey(projectId.value)) : undefined);
 const projectTitle = ref("未命名画布");
 const workbenchProjectTitle = ref("");
 const projectHome = ref(!projectId.value);
@@ -1734,7 +1754,7 @@ type ProjectCard = {
 
 };
 const projectPreviewKey = ["workbench", "projects"];
-const projectPreview = readPreview<ProjectCard[]>(projectPreviewKey);
+const projectPreview = readWorkbenchPreview<ProjectCard[]>(projectPreviewKey);
 const projects = ref<ProjectCard[]>(projectPreview ?? []);
 const catalogProjectId = ref("");
 const lastOpenedCanvasId = ref("");
@@ -1762,6 +1782,9 @@ function loadProjects() {
   projectsFlight = flight;
   return flight;
 }
+onActivated(() => {
+  if (projectHome.value && homeTab.value === "projects") void loadProjects();
+});
 async function readProjects() {
   const controller = new AbortController();
   projectsRequest = controller;
@@ -1770,9 +1793,11 @@ async function readProjects() {
   projectsError.value = "";
   try {
     const result = await request<{ projects: ProjectCard[] }>("/v2/projects", { signal });
-    if (projectsRequest !== controller || signal.aborted) return;
+    if (projectsRequest !== controller) return;
+    signal.throwIfAborted();
+    if (!Array.isArray(result.projects)) throw new Error("项目列表响应无效。");
     projects.value = result.projects;
-    writePreview(projectPreviewKey, result.projects);
+    writeWorkbenchPreview(projectPreviewKey, result.projects);
     projectsLoaded.value = true;
     previewUnavailable.value.clear();
   } catch (failure) {
@@ -1780,7 +1805,7 @@ async function readProjects() {
     if (previewAccessDenied((failure as { status?: number })?.status)) {
       projects.value = [];
       projectsLoaded.value = false;
-      writePreview(projectPreviewKey, undefined);
+      writeWorkbenchPreview(projectPreviewKey, undefined);
     }
     projectsError.value = signal.aborted ? "项目列表加载超时。" : failure instanceof Error ? failure.message : "项目列表加载失败。";
   } finally {
@@ -1833,7 +1858,15 @@ async function openProject(id: string, route?: CanvasRoute) {
     const base = `/v2/projects/${encodeURIComponent(id)}`;
     const projectResponse = await fetch(`/api/workbench${base}`, { signal: AbortSignal.timeout(15000) });
     if (!projectResponse.ok && projectResponse.status !== 409) {
-      throw new Error((await projectResponse.json()).message || "项目读取失败。");
+      if (previewAccessDenied(projectResponse.status)) {
+        if (projectId.value === id) catalogPreviewTitle.value = undefined;
+        writeWorkbenchPreview(projectTitleKey(id), undefined);
+        writeWorkbenchPreview(workbenchCanvasListKey(id), undefined);
+        projects.value = projects.value.filter(project => project.id !== id);
+        writeWorkbenchPreview(projectPreviewKey, projects.value);
+      }
+      const body = await projectResponse.json().catch(() => null);
+      throw new Error(body?.message || "项目读取失败。");
     }
     if (projectResponse.status === 409) target = undefined;
     modern = projectResponse.ok ? await projectResponse.json() : await request<ProjectIdentity>(`${base}/migrate`, {
@@ -1856,10 +1889,14 @@ async function openProject(id: string, route?: CanvasRoute) {
   if (disposed) return;
   if (draft?.value && !isSavedCanvas(draft.value)) throw new Error("草稿格式无法识别，原草稿已保留。");
   if (projectId.value !== id) lastOpenedCanvasId.value = "";
-  if (!canvasId) catalogProjectId.value = id;
+  if (!canvasId) {
+    catalogProjectId.value = id;
+    writeWorkbenchPreview(projectTitleKey(id), modern.title);
+  }
   else lastOpenedCanvasId.value = canvasId;
   projectId.value = id;
   workbenchProjectTitle.value = modern.title;
+  catalogPreviewTitle.value = undefined;
   projectTitle.value = savedCanvas?.name || "未命名画布";
   projectHome.value = false;
   workflowPanel.value = undefined;
@@ -3180,6 +3217,7 @@ async function workbenchHome() {
   closeWorkflowPanel();
   projectId.value = "";
   workbenchProjectTitle.value = "";
+  catalogPreviewTitle.value = undefined;
   mediaCanvasId.value = "";
   workspaceGraph.value = undefined;
   const url = new URL(location.href);
@@ -3570,7 +3608,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <div v-for="entry in mediaCanvasKinds" :key="entry.kind" class="workbench-default-row">
             <strong>{{ entry.label }}</strong>
             <div class="workbench-default-controls">
-              <ComputerModelPicker :label="`${entry.label}默认模型`" :device-id="defaultsDeviceId" :computers="computers"
+              <WorkbenchDefaultMediaPicker :label="`${entry.label}默认模型`" :device-id="defaultsDeviceId" :computers="computers"
                 :model-id="mediaDefault(entry.kind, defaultsDeviceId)"
                 :load-models="(device, signal) => loadModelOptions(entry.kind, device, signal, true)"
                 :choose="(device, id) => setMediaDefault(entry.kind, device, id)" />
@@ -3581,9 +3619,9 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         </PeerServerSelect>
       </div>
     </section>
-    <section v-else-if="catalogProjectId === projectId && workbenchProjectTitle" v-show="!canvasOpen" class="page-shell project-home">
+    <section v-else-if="(catalogProjectId === projectId && workbenchProjectTitle) || catalogPreviewTitle" v-show="!canvasOpen" class="page-shell project-home">
       <v-alert v-if="error" type="error" variant="tonal">{{ error }}</v-alert>
-      <WorkbenchPanel :key="projectId" :project-id="projectId" :project-title="workbenchProjectTitle" :resolve-cover="resolvePreview" :list-hidden="!!mediaCanvasId" :list-revision="catalogRevision" :last-opened-canvas-id="lastOpenedCanvasId" mode="list" @back="action(showProjects)"
+      <WorkbenchPanel :key="projectId" :project-id="projectId" :project-title="workbenchProjectTitle || catalogPreviewTitle" :resolve-cover="resolvePreview" :list-hidden="!!mediaCanvasId" :list-revision="catalogRevision" :last-opened-canvas-id="lastOpenedCanvasId" mode="list" @back="action(showProjects)"
         @media="(id,runId) => action(() => openMediaCanvas(id,runId))" @cli-settings="openCliCatalog"/>
     </section>
     <section v-else-if="!mediaCanvasId && error" class="page-shell project-home">

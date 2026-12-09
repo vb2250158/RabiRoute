@@ -8,7 +8,8 @@ import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor } from
 import { readAgentInstanceDirectory, type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { apiModelGroup } from "../../../../../ribiwebgui/src/modelApiFamilies";
-import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { readWorkbenchPreview, writeWorkbenchPreview } from "./workbenchReadPreviews";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 
 const detectionError = "暂时无法检测本机 Agent。";
@@ -192,16 +193,18 @@ type ChatService = {
   modelLabel?: string; accountUsername?: string; configured?: boolean;
 };
 const chatModelsPreviewKey = ["workbench-chat-api-model-groups"];
-export const cachedWorkbenchChatModels = () => readPreview<WorkbenchAgentEntry[]>(chatModelsPreviewKey);
+export const cachedWorkbenchChatModels = () => readWorkbenchPreview<WorkbenchAgentEntry[]>(chatModelsPreviewKey);
 
 export async function readWorkbenchChatModels(signal: AbortSignal): Promise<WorkbenchAgentEntry[]> {
   const url = "/api/model-services/api-models";
   const options = { signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]) };
   let response = await fetch(url + "?view=workbench", options);
   if (response.status === 400) response = await fetch(url, options);
-  if (previewAccessDenied(response.status)) writePreview(chatModelsPreviewKey, undefined);
-  const body = await response.json();
-  if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) {
+  options.signal.throwIfAborted();
+  if (previewAccessDenied(response.status)) writeWorkbenchPreview(chatModelsPreviewKey, undefined);
+  const body = await response.json().catch(() => null);
+  options.signal.throwIfAborted();
+  if (!response.ok || body?.code !== 0 || !Array.isArray(body.data?.services)) {
     throw Object.assign(Error("无法读取已登记的 API 模型。"), { status: response.status });
   }
   const rows = (body.data.services as ChatService[])
@@ -227,7 +230,7 @@ export async function readWorkbenchChatModels(signal: AbortSignal): Promise<Work
         modelProvider: group ? { id: group.id, label: group.label } : { id: row.id, label: row.name },
       };
     });
-  writePreview(chatModelsPreviewKey, rows.map(({ accountUsername, ...row }) => row));
+  writeWorkbenchPreview(chatModelsPreviewKey, rows.map(({ accountUsername, ...row }) => row));
   return rows;
 }
 

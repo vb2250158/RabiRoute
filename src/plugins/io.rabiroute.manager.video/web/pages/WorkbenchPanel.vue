@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
+import { readWorkbenchPreview, workbenchCanvasListKey, writeWorkbenchPreview } from "./workbenchReadPreviews";
 import { loadWorkbenchDefinition } from "./workbenchDefinition";
 import WorkbenchAgentPicker from "./WorkbenchAgentPicker.vue";
 import WorkbenchAgentChat from "./WorkbenchAgentChat.vue";
@@ -44,8 +45,7 @@ const emit = defineEmits<{back:[];media:[canvasId:string,runId?:string];runSelec
 const project=ref<{title:string;revision:number;defaultCanvasId:string}>();
 const loadedDefinition=ref<WorkbenchDefinition>();
 const definition=computed(() => props.liveDefinition ?? loadedDefinition.value);
-const listPreviewKey = (projectId: string) => ["workbench", "canvases", projectId];
-const listPreview = props.mode === "list" ? readPreview<CanvasSummary[]>(listPreviewKey(props.projectId)) : undefined;
+const listPreview = props.mode === "list" ? readWorkbenchPreview<CanvasSummary[]>(workbenchCanvasListKey(props.projectId)) : undefined;
 const rows=ref<CanvasSummary[]>(listPreview ?? []),cursor=ref<string|null>(null),search=ref(""),trimmed=ref(0),listLoading=ref(false);
 const value=ref<WorkbenchCanvas>(),error=ref(""),busy=ref(false),dirty=ref(false),selected=ref(""),selectedEdge=ref("");
 let savedBase: WorkbenchCanvas | undefined;
@@ -216,7 +216,11 @@ let loadedTerm = "";
 class RequestError extends Error{constructor(message:string,readonly status:number){super(message);}}
 async function api<T>(suffix:string,method="GET",body?:unknown,options:{root?:string;signal?:AbortSignal}={}):Promise<T>{
   const response=await fetch((options.root||base.value)+suffix,{method,headers:{"content-type":"application/json"},signal:options.signal,...(body===undefined?{}:{body:JSON.stringify(body)})});
-  const result=await response.json();if(!response.ok)throw new RequestError(result.message||"工作台请求失败。",response.status);return result;
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null);
+    throw new RequestError(failure?.message || "工作台请求失败。", response.status);
+  }
+  return response.json();
 }
 async function action(fn:()=>Promise<unknown>){if(busy.value||disposed)return;const token=++actionId;busy.value=true;error.value="";try{await fn();}catch(cause){if(token===actionId&&!disposed&&!(cause instanceof Error&&cause.name==="AbortError"))error.value=cause instanceof Error?cause.message:String(cause);}finally{if(token===actionId&&!disposed)busy.value=false;}}
 /** §8.1: typing filters the page already in memory; Enter still asks the server. */
@@ -244,6 +248,7 @@ async function list(append = false) {
     try {
       const page = await api<{ canvases: CanvasSummary[]; nextCursor: string | null }>(`/canvases?${query}`, "GET", undefined, { root, signal });
       if (disposed || token !== listId || root !== base.value || term !== search.value) return;
+      signal.throwIfAborted();
       if (append) {
         const merged = mergePage(rows.value, page.canvases);
         rows.value = merged.rows;
@@ -253,7 +258,7 @@ async function list(append = false) {
         trimmed.value = 0;
         loadedTerm = term;
         lastListReadAt = Date.now();
-        if (!term) writePreview(listPreviewKey(props.projectId), page.canvases);
+        if (!term) writeWorkbenchPreview(workbenchCanvasListKey(props.projectId), page.canvases);
       }
       cursor.value = page.nextCursor;
       listLoaded.value = true;
@@ -263,7 +268,7 @@ async function list(append = false) {
         rows.value = [];
         cursor.value = null;
         listLoaded.value = false;
-        writePreview(listPreviewKey(props.projectId), undefined);
+        writeWorkbenchPreview(workbenchCanvasListKey(props.projectId), undefined);
       }
       const detail = failure instanceof Error ? failure.message : String(failure);
       listError.value = signal.aborted ? "画布列表加载超时。" : detail;
@@ -580,7 +585,19 @@ async function initialize(){
   selectedEdge.value = props.edgeId || "";
   settleNodeDraft();
 }
-watch(()=>props.projectId,(_next,previous)=>{rememberDraft(previous);++actionId;++openId;++listId;++initId;openController?.abort();listController?.abort();busy.value=false;saveFlight=undefined;listFlight=undefined;value.value=undefined;project.value=undefined;dirty.value=false;selected.value="";editor.value="";rows.value=[];cursor.value=null;listLoading.value=false;listLoaded.value=false;listError.value="";recovery.value=undefined;void action(initialize);});
+watch(() => props.projectId, (next, previous) => {
+  rememberDraft(previous);
+  ++actionId; ++openId; ++listId; ++initId;
+  openController?.abort(); listController?.abort();
+  busy.value = false; saveFlight = undefined; listFlight = undefined;
+  value.value = undefined; project.value = undefined; dirty.value = false;
+  selected.value = ""; editor.value = ""; recovery.value = undefined;
+  const preview = props.mode === "list" ? readWorkbenchPreview<CanvasSummary[]>(workbenchCanvasListKey(next)) : undefined;
+  rows.value = preview ?? [];
+  cursor.value = null; listLoading.value = false; listLoaded.value = !!preview; listError.value = "";
+  trimmed.value = 0; lastListReadAt = 0;
+  void action(initialize);
+});
 watch(() => props.listRevision, () => { lastListReadAt = 0; });
 watch(() => props.liveCanvas, record => {
   if (!record || record.id !== value.value?.id || record.revision <= value.value.revision || dirty.value || saveFlight ||
