@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager (`io.rabiroute.manager.core`) 0.1.146 shows model calls across all computers by default, displays cached records and media previews first, and refreshes elapsed time, queue status, and reported steps independently. The model library shows ComfyUI and AutoDL workflows and quota reset times. Pending generation notices appear in generation service settings.
+
 - Persona 0.1.118 reads local session catalogs directly when opening Message History, using the native Codex and DSH endpoints. Previously read sessions stay visible during background refresh.
 
 - Persona 0.1.116 restores the saved computer directory and local session list when reopening Agent Sessions, then updates activity in the background. Codex adapter 0.1.51 reads the newest page directly from the native transcript and provides a cursor for older messages.

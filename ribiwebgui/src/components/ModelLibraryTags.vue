@@ -18,7 +18,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   ability: [ability: ModelLibraryCapability, event: Event];
-  cliDetails: [modelId?: string];
+  cliDetails: [modelId: string | undefined, event: Event];
 }>();
 const { isEnglish } = useI18n();
 const moreLabel = computed(() => isEnglish.value ? "View all model tags" : "查看全部模型标签");
@@ -69,7 +69,7 @@ function scheduleMeasure() {
 
 function selectTag(tag: Tag, event: Event) {
   if (tag.ability) emit("ability", tag.ability, event);
-  else emit("cliDetails", tag.modelId);
+  else emit("cliDetails", tag.modelId, event);
 }
 
 watch(tags, scheduleMeasure, { flush: "post" });

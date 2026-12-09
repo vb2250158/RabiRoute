@@ -23,7 +23,7 @@ import { readPeerCliProviders, type LocalCliProvider } from "../localCliCatalog"
 import PeerServerSelect from "../components/PeerServerSelect.vue";
 import { speechControlClient } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechControlClient";
 import { speechLibraryAbilities, type CliModelLibraryRow, type ModelLibraryRow } from "../components/modelLibraryPresentation";
-import { modelLibraryCategories, type ModelLibraryCategory } from "../components/modelLibraryCategories";
+import { modelLibraryTabs } from "../components/modelLibraryCategories";
 import { speechModelManagementClient, SpeechModelManagementRequestError } from "../../../src/plugins/io.rabiroute.manager.speech/web/speech/speechModelManagementClient";
 
 const WorkbenchModels = defineAsyncComponent(() => import("../../../src/plugins/io.rabiroute.manager.video/web/pages/WorkbenchModelService.vue"));
@@ -46,12 +46,15 @@ const speechDiagnosticsOpen = computed(() => route.query.section === "speech-dia
 function setSpeechDiagnostics(open: boolean) {
   void router.replace({ query: { ...route.query, section: open ? "speech-diagnostics" : undefined } });
 }
-type CapabilityFilter = ModelLibraryCategory;
+type CapabilityFilter = (typeof modelLibraryTabs)[number]["value"];
 const capability = computed<CapabilityFilter>(() => {
   const tab = route.query.tab;
   if (tab === "workbench") return "video";
-  return tab === "asr" || tab === "speaker" || tab === "image" || tab === "video" || tab === "llm" || tab === "search" ? tab : "tts";
+  return modelLibraryTabs.find(item => item.value === tab)?.value ?? "tts";
 });
+watch(() => route.query.tab, tab => {
+  if (tab === "search") void router.replace({ query: { ...route.query, tab: undefined, view: route.query.view ?? "api" } });
+}, { immediate: true });
 const mediaKind = computed(() => capability.value === "image" || capability.value === "video" ? capability.value : undefined);
 const isSpeechCategory = computed(() => ["asr", "tts", "speaker"].includes(capability.value));
 function selectCapability(tab: CapabilityFilter) {
@@ -160,11 +163,12 @@ const copy = computed(() => isEnglish.value ? {
   jobFailed: "失败"
 });
 
-const capabilityItems = computed(() => modelLibraryCategories.map(item => ({ ...item, label: isEnglish.value ? item.en : item.zh })));
+const capabilityItems = computed(() => modelLibraryTabs.map(item => ({ ...item, label: isEnglish.value ? item.en : item.zh })));
 const settingsLabel = computed(() => isEnglish.value ? "Model service settings" : "模型服务设置");
 
 const models = computed(() => (snapshot.value?.models ?? speechPreview.value ?? []).filter(model => model.capability === capability.value));
 const deviceId = computed(() => typeof route.query.deviceId === "string" ? route.query.deviceId : "");
+const callDeviceId = computed(() => typeof route.query.callDeviceId === "string" ? route.query.callDeviceId : "*");
 watch([deviceId, capability, callsOpen, settings, apiManagement], () => { addOpen.value = false; });
 watch(() => route.query.section, section => {
   if (section === "local-cli" && capability.value === "llm" && !deviceId.value && !settings.value) addOpen.value = true;
@@ -180,6 +184,9 @@ const remoteCatalogErrors = ref<string[]>([]);
 const remoteCatalogLoading = ref(false);
 function selectModelDevice(value: string) {
   void router.replace({ query: { ...route.query, deviceId: value || undefined } });
+}
+function selectCallDevice(value: string) {
+  void router.replace({ query: { ...route.query, callDeviceId: value === "*" ? undefined : value } });
 }
 watch(() => [deviceId.value, capability.value, callsOpen.value] as const, async ([device, kind, calls], _previous, onCleanup) => {
   const controller = new AbortController();
@@ -424,7 +431,7 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
     <ModelApiManagement v-if="apiManagement" id="model-api-panel" role="tabpanel" :aria-label="apiManagementLabel"
       :device-id="deviceId" @changed="selectModelDevice" />
     <ModelCallHistory v-if="callsOpen" id="model-calls-panel" role="tabpanel" :aria-label="t('调用记录')"
-      :device-id="deviceId" @changed="selectModelDevice" />
+      :device-id="callDeviceId" @changed="selectCallDevice" />
 
     <v-alert v-if="!apiManagement && actionError && !callsOpen && !addOpen" type="error" variant="tonal" closable @click:close="actionError = ''">
       {{ actionError }}
@@ -551,9 +558,8 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
           />
           <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
         </template>
-        <template #add-model="{ addApi, canAddApi }">
-          <v-btn v-if="!deviceId || mediaKind || capability === 'llm'" variant="tonal" color="primary" prepend-icon="mdi-plus"
-            :disabled="capability === 'search' && !canAddApi" @click="capability === 'search' ? addApi() : addOpen = true">
+        <template #add-model>
+          <v-btn v-if="!deviceId || mediaKind || capability === 'llm'" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addOpen = true">
             {{ deviceId && capability === 'llm' ? (isEnglish ? "CLI models" : "CLI 模型") : (isEnglish ? "Add model" : "添加模型") }}
           </v-btn>
         </template>

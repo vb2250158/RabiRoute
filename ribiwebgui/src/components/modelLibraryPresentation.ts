@@ -14,11 +14,13 @@ export type ModelLibraryRow = {
   runtimeIcon: string;
   sourceUrl?: string;
   error?: string;
+  workflows?: { count: string; models: readonly ModelLibraryRow[]; matches: readonly { id: string; label: string }[] };
 };
 
 type CliModelMatches = readonly { id: string; label: string }[];
 type ApiCatalogModel = { id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string };
-export type ModelQuotaSource = "codex-subscription" | "grok-subscription" | "workbuddy-http" | "opencode-go";
+export type ModelQuotaSource = "codex-subscription" | "grok-subscription" | "workbuddy-http" | "opencode-go" | "autodl-comfyui" | "volcengine";
+export const isMediaQuotaSource = (source?: ModelQuotaSource) => source === "autodl-comfyui" || source === "volcengine";
 const subscriptionQuotaSources = new Set<ModelQuotaSource>(["codex-subscription", "grok-subscription", "workbuddy-http"]);
 export type ApiModelLibraryRow = ModelLibraryRow & {
   modelId?: string;
@@ -27,7 +29,7 @@ export type ApiModelLibraryRow = ModelLibraryRow & {
   quotaSource?: ModelQuotaSource;
   catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[]; workflows?: boolean };
 };
-type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string; catalogProvider?: string;
+type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string; kind?: string; catalogProvider?: string;
   connectionId?: string; connectionName?: string; modelLabel?: string };
 
 export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], search: string, isEnglish: boolean): ApiModelLibraryRow[] {
@@ -40,7 +42,8 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
   for (const entry of entries) {
     const groupId = apiModelGroup(entry)?.id ?? (entry.provider === "autodl-comfyui" ? "api-family:autodl" : undefined);
     if (!groupId) {
-      if (matchesEntry(entry)) rows.push(entry);
+      if (matchesEntry(entry)) rows.push(entry.provider === "volcengine" && entry.kind === "tts"
+        ? { ...entry, connectionId: entry.id, quotaSource: "volcengine", quotaUrl: "https://console.volcengine.com/speech/app" } : entry);
       continue;
     }
     const group = groups.get(groupId) ?? [];
@@ -53,7 +56,7 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
     const apiGroup = apiModelGroup(group[0]);
     const workflows = id === "api-family:autodl";
     const openCode = group[0].catalogProvider === "opencode-go" && group[0].connectionId ? group[0] : undefined;
-    const quotaSource = openCode ? "opencode-go"
+    const quotaSource = workflows ? "autodl-comfyui" : openCode ? "opencode-go"
       : group.map(row => row.provider as ModelQuotaSource).find(provider => subscriptionQuotaSources.has(provider));
     const name = apiGroup?.label ?? "AutoDL";
     const family = apiGroup?.family ?? (workflows ? "AutoDL" : undefined);
@@ -77,7 +80,7 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
       runtime: workflows ? "AutoDL ComfyUI" : isEnglish ? "Catalog loaded" : "已读取模型",
       runtimeIcon: "mdi-api",
       size: "—",
-      ...(workflows ? { quotaUrl: "https://autodl.art/large-model/tokens", sourceUrl: "https://autodl.art/docs/comfyui_api/" } : {}),
+      ...(workflows ? { connectionId: group[0].id, quotaUrl: "https://autodl.art/large-model/tokens", sourceUrl: "https://autodl.art/docs/comfyui_api/" } : {}),
       quotaSource,
       ...(family === "WorkBuddy" ? { quotaUrl: "https://www.workbuddy.cn/docs/workbuddy/Usage" } : {}),
       ...(family === "Grok" ? { quotaUrl: "https://grok.com/dashboard" } : {}),
@@ -126,7 +129,7 @@ const capabilities = {
   speakerGroups: { zh: "声音聚类", en: "Speaker clustering", zhDescription: "可将未知声音按说话人特征分组，分组结果不代表实名身份。", enDescription: "Group unknown voices by similarity without assigning a real-world identity." },
   textImage: { zh: "文生图", en: "Text to image", zhDescription: "在工作台输入文字、选择画幅和尺寸，生成 PNG。Z-Image Turbo 擅长写实画面和中英文画面文字，生成的字仍需校对。当前接入支持 256–2048 像素，宽高各为 32 的倍数。可写明主体、构图和光线，例如「偏暖的窗边光，一只白猫在书架旁」。此入口只接收文字提示。", enDescription: "Enter a prompt and an aspect ratio in the Workbench to generate a PNG. Z-Image Turbo is designed for photorealistic images and Chinese or English lettering. Check generated lettering before reuse. Each side can be 256–2048 pixels in multiples of 32. Describe the subject, composition, and lighting. This entry accepts text prompts." },
   textVideo: { zh: "文生视频", en: "Text to video", zhDescription: "MiniMax H3 FL2VA 可只用文字生成短片，无需上传首尾帧。提示可依次写主体、动作和镜头，例如「橘猫跳上窗台，镜头缓慢靠近」。工作台输出 24 FPS，提供约 0.92–10.83 秒的时长档位。宽高按 32 像素对齐，面积上限 1,032,192 像素。", enDescription: "MiniMax H3 FL2VA creates a short clip from text alone. Describe the subject, action, and camera movement, such as an orange cat jumping onto a sill while the camera pushes in. The Workbench offers about 0.92–10.83 seconds at 24 FPS. Dimensions align to multiples of 32 pixels, with an area cap of 1,032,192 pixels." },
-  frames: { zh: "首尾帧", en: "First and last frames", zhDescription: "可以上传一张首帧、一张尾帧，或两张都上传，再用文字描述中间的动作和镜头。每张需为 PNG，最多 9 MB、4096×4096。当前工作流等比缩放并居中补边以适配输出尺寸，保留原图。首尾帧入口与多模态参考入口分开使用。", enDescription: "Upload a first frame, a last frame, or both, then describe the motion between them. Each input must be a PNG up to 9 MB and 4096×4096. The workflow scales and pads it to the output frame without overwriting the source. Use the separate reference workflow for multimodal input." },
+  frames: { zh: "图生视频（首帧 / 尾帧）", en: "Image to video (first / last frame)", zhDescription: "用一张首帧、尾帧或两张图，加上文字描述来生成视频。每张图需为 PNG，最多 9 MB、4096×4096。工作流等比缩放并居中补边以适配输出尺寸。", enDescription: "Generate a video from a first frame, a last frame, or both, plus a text prompt. Each image must be a PNG up to 9 MB and 4096×4096. The workflow scales and pads it to fit the output frame." },
   references: { zh: "图／视频／音频参考", en: "Image, video and audio references", zhDescription: "MiniMax H3 Ref2VA 可在提示里用 <Picture 1>、<Video 1>、<Audio 1> 引用素材。最多 9 张 PNG（每张 9 MB、4096×4096），3 段 H.264 MP4（每段 64 MB、2–15 秒、24 FPS、最大 1080p），3 段 WAV（每段 16 MB、最长 15 秒）。素材用于引导生成，原音复现和口型同步需检查。", enDescription: "In MiniMax H3 Ref2VA use <Picture 1>, <Video 1>, and <Audio 1> to reference assets in the prompt. Limits are 9 PNGs (9 MB and 4096×4096 each), 3 H.264 MP4 clips (64 MB each, 2–15 seconds, 24 FPS, up to 1080p), and 3 WAV clips (16 MB and 15 seconds each). References guide generation. Check any voice matching and lip sync in the output." },
   generatedAudio: { zh: "生成音频", en: "Generate audio", zhDescription: "在支持的 MiniMax H3 工作流中勾选生成音频，模型会随画面合成一条音轨，适合尝试场景音和与画面配合的声音。需要音频 VAE 权重。生成音轨应试听核对，涉及对白、指定声线或口型时尤其如此。原生画幅 4 步预览只出画面。", enDescription: "Enable audio on a compatible MiniMax H3 workflow to produce a soundtrack alongside the video. It requires the audio VAE and can be used for scene sounds or audio that follows the action. Review the soundtrack, especially dialogue, voice matching, or lip sync. The 4-step native-size preview produces video only." },
 } satisfies Record<string, BilingualAbility>;
@@ -174,16 +177,70 @@ export type MediaModelCatalogEntry = {
   files?: { audioVae?: string };
   workflowSource?: string;
   downloadBase?: string;
-  workflows?: Record<string, { steps: number; kind?: string; conditions?: { minShortEdge?: number; generateAudio?: boolean } }>;
+  workflows?: Partial<Record<string, { steps: number; kind?: string; conditions?: { minShortEdge?: number; generateAudio?: boolean } }>>;
 };
 export type MediaWorkflow = { id: string; label: string; installed: boolean; missingFiles: string[] };
 export type MediaModelFile = { name: string; installed: boolean; state: string };
+
+export function videoWorkflowApiUsage(english: boolean) {
+  return english
+    ? "Use an authorized model ID from GET /models. Submit its parameters to POST /videos with Idempotency-Key, then check GET /videos/{id}."
+    : "从 GET /models 取已授权的模型 ID，带 Idempotency-Key 将工作流参数提交到 POST /videos，再用 GET /videos/{id} 查询进度。";
+}
+
+const h3WorkflowNames: Record<string, readonly [string, string]> = {
+  "minimax-h3-fl2va": ["MiniMax H3 · 文生视频 / 图生视频", "MiniMax H3 · Text / image to video"],
+  "minimax-h3-ref2va": ["MiniMax H3 · 多模态参考", "MiniMax H3 · Multimodal references"],
+};
+
+export function mediaLibraryName(id: string, fallback: string | undefined, english: boolean) {
+  return h3WorkflowNames[id]?.[english ? 1 : 0] || fallback || '';
+}
+
+export function installedMediaLibraryRows(rows: readonly ModelLibraryRow[], search: string, english: boolean): ModelLibraryRow[] {
+  const query = search.trim().toLocaleLowerCase();
+  const matches = (value: string) => value.toLocaleLowerCase().includes(query);
+  const visible: ModelLibraryRow[] = [];
+  const workflows: ModelLibraryRow[] = [];
+  const filtered: { id: string; label: string }[] = [];
+  for (const row of rows) {
+    const workflowName = mediaLibraryName(row.id, undefined, english);
+    const labels = [row.name, row.id, ...row.abilities.map(ability => ability.label)];
+    if (workflowName) {
+      workflows.push({ ...row, name: workflowName });
+      if ([workflowName, ...labels].some(matches)) filtered.push({ id: row.id, label: workflowName });
+    } else if (labels.some(matches)) {
+      visible.push(row);
+    }
+  }
+  const first = workflows[0];
+  if (first && (matches("ComfyUI") || filtered.length)) {
+    const count = workflows.length;
+    visible.unshift({
+      id: "local-comfyui", name: "ComfyUI",
+      abilities: [{ id: "video", icon: "mdi-video-outline", label: english ? "Video generation" : "视频生成",
+        description: english ? "Generate videos with ComfyUI on the selected computer. See the workflow list for supported inputs." : "由所选电脑的本地 ComfyUI 生成视频。各工作流支持的输入见详情。" }],
+      workflows: {
+        count: english ? `${count} ${count === 1 ? "workflow" : "workflows"}` : `${count} 个工作流`,
+        models: workflows,
+        matches: matches("ComfyUI") || filtered.length === count ? [] : filtered,
+      },
+      runtime: first.runtime, runtimeIcon: first.runtimeIcon,
+      size: "—",
+    });
+  }
+  return visible;
+}
 
 export function mediaLibraryAbilities(model: MediaModelCatalogEntry, workflows: MediaWorkflow[], files: MediaModelFile[], english: boolean) {
   const ids: AbilityId[] = model.mode === "image" ? ["textImage"] : model.mode === "frames" ? ["textVideo", "frames"] : model.mode === "reference" ? ["references"] : [];
   if (model.files?.audioVae) ids.push("generatedAudio");
   const sourceUrl = model.id === "z-image-turbo" ? "https://huggingface.co/Tongyi-MAI/Z-Image-Turbo" : mediaLibrarySource(model);
   const result = ids.map(id => ({ ...ability(id, english), sourceUrl }));
+  const frames = result.find(item => item.id === "frames");
+  if (frames) frames.detail = english
+    ? `API: POST /videos with model ${model.id}, a prompt, and firstFrame or lastFrame. Send the PNG as raw Base64 without the data:image/png;base64, prefix.`
+    : `API 调用时，向 /videos 提交 model 为 ${model.id}、prompt 和 firstFrame 或 lastFrame。图片使用 PNG 的纯 Base64，去掉 data:image/png;base64, 前缀。`;
   const invalid = new Set(files.filter(file => file.state === "invalid").map(file => file.name));
   const fileDetails = (names: string[]) => names.map(name => invalid.has(name) ?
     `${name} (${english ? "invalid or wrong size" : "损坏或大小不符"})` : name).join(english ? ", " : "、");

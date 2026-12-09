@@ -7,6 +7,7 @@ import { peerManagerPath } from "../peerManagerTarget";
 import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../readPreviewCache";
 import { userFacingError } from "../userFacingError";
 import ModelApiPermissions from "./ModelApiPermissions.vue";
+import ApiModelServices from "./ApiModelServices.vue";
 import PeerServerSelect from "./PeerServerSelect.vue";
 
 type ApiKey = { id: string; name: string; models: string[]; expiresAt: string | null };
@@ -39,6 +40,7 @@ function writeSettingsPreview(device: string, value?: Settings): void {
 }
 const settings = ref(readSettingsPreview(props.deviceId));
 const settingsConfirmed = ref(false);
+const searchServicesOpen = ref(false);
 const busy = ref(false);
 const loading = ref(false);
 const error = ref("");
@@ -261,6 +263,23 @@ onUnmounted(() => {
       </section>
     </template>
 
+    <details class="api-section api-search-services" @toggle="searchServicesOpen = ($event.currentTarget as HTMLDetailsElement).open">
+      <summary>{{ label("搜索服务", "Search services") }}</summary>
+      <ApiModelServices v-if="searchServicesOpen" :device-id="deviceId" kind="search" search="" @saved="refresh">
+        <template #add-model="{ addApi, canAddApi }">
+          <v-btn v-if="canAddApi" color="primary" variant="tonal" prepend-icon="mdi-plus" @click="addApi">
+            {{ label("添加搜索服务", "Add search service") }}
+          </v-btn>
+        </template>
+        <template #default="{ apiRows, apiLoading, editApiModel }">
+          <v-list v-if="apiRows.length" density="compact">
+            <v-list-item v-for="row in apiRows" :key="row.id" :title="row.name" :subtitle="row.modelId" @click="editApiModel(row.id)" />
+          </v-list>
+          <p v-else-if="!apiLoading">{{ label("暂无搜索服务", "No search services configured") }}</p>
+        </template>
+      </ApiModelServices>
+    </details>
+
     <v-dialog :model-value="Boolean(mode)" :max-width="mode === 'create' ? 680 : 640" scrollable
       aria-labelledby="model-api-dialog-title" :persistent="busy || mode === 'reveal'" @update:model-value="open => { if (!open) close(); }">
       <v-card :class="{ 'api-create-dialog': mode === 'create' }">
@@ -321,6 +340,8 @@ onUnmounted(() => {
 }
 .api-host { width: min(100%, 25rem); }
 .api-section { border: 1px solid var(--rr-border); background: var(--rr-surface); border-radius: 8px; padding: 14px; }
+.api-search-services summary { cursor: pointer; font-weight: 600; }
+.api-search-services[open] summary { margin-block-end: 10px; }
 .api-section-header, .api-address { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
 .api-section-header { justify-content: space-between; }
 .api-section h2 { font-size: 17px; margin: 0; color: var(--rr-heading); }

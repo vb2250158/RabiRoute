@@ -9,8 +9,9 @@ const maxEntries = 32;
 
 type Entry = { key: string; at: number; json: string };
 type StorageKind = "sessionStorage" | "localStorage";
+type PreviewKey = readonly (string | number)[];
 
-function keyFor(parts: readonly string[]): string {
+function keyFor(parts: PreviewKey): string {
   return JSON.stringify([window.__RABI_MANAGER_API_BASE__ || "", ...parts]);
 }
 
@@ -28,7 +29,7 @@ function readEntries(storage: Storage, storageKey: string): Entry[] {
   ) : [];
 }
 
-function read<T>(kind: StorageKind, storageKey: string, parts: readonly string[], maxAgeMs: number): T | undefined {
+function read<T>(kind: StorageKind, storageKey: string, parts: PreviewKey, maxAgeMs: number): T | undefined {
   try {
     const key = keyFor(parts);
     const now = Date.now();
@@ -37,7 +38,7 @@ function read<T>(kind: StorageKind, storageKey: string, parts: readonly string[]
   } catch { return undefined; }
 }
 
-function write(kind: StorageKind, storageKey: string, parts: readonly string[], value: unknown): void {
+function write(kind: StorageKind, storageKey: string, parts: PreviewKey, value: unknown): void {
   try {
     const storage = window[kind];
     const key = keyFor(parts);
@@ -58,12 +59,23 @@ function write(kind: StorageKind, storageKey: string, parts: readonly string[], 
 }
 
 /** First-paint data only. The caller still owns live reads, authorization and actions. */
-export function readPreview<T>(parts: readonly string[], maxAgeMs = retentionMs): T | undefined {
+export function readPreview<T>(parts: PreviewKey, maxAgeMs = retentionMs): T | undefined {
   return read<T>("sessionStorage", sessionKey, parts, maxAgeMs);
 }
 
-export function writePreview(parts: readonly string[], value: unknown): void {
+export function writePreview(parts: PreviewKey, value: unknown): void {
   write("sessionStorage", sessionKey, parts, value);
+}
+
+export function clearPreviewPrefix(parts: PreviewKey): void {
+  try {
+    const storage = window.sessionStorage;
+    const prefix = keyFor(parts).slice(0, -1);
+    const remaining = readEntries(storage, sessionKey).filter(entry =>
+      entry.key !== prefix + "]" && !entry.key.startsWith(prefix + ","));
+    if (remaining.length) storage.setItem(sessionKey, JSON.stringify(remaining));
+    else storage.removeItem(sessionKey);
+  } catch { /* Storage is unavailable. */ }
 }
 
 export function readPersistentPreview<T>(parts: readonly string[], maxAgeMs = retentionMs): T | undefined {
@@ -82,7 +94,10 @@ export function writePersistentPreview(parts: readonly string[], value: unknown)
 }
 
 export function clearReadPreviews(): void {
-  try { window.sessionStorage.removeItem(sessionKey); }
+  try {
+    window.sessionStorage.removeItem(sessionKey);
+    window.sessionStorage.removeItem("rabiroute:device-preview-session");
+  }
   catch { /* Storage is unavailable. */ }
   try { window.localStorage.removeItem(persistentKey); }
   catch { /* Storage is unavailable. */ }

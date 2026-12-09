@@ -25,10 +25,11 @@ import ModelUsage from "./ModelUsage.vue";
 import ModelQuota from "./ModelQuota.vue";
 import CodexSubscriptionAccounts from "./CodexSubscriptionAccounts.vue";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
-import { apiModelLibraryRows, type ApiModelLibraryRow } from "./modelLibraryPresentation";
+import { apiModelLibraryRows, videoWorkflowApiUsage, type ApiModelLibraryRow } from "./modelLibraryPresentation";
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
 
 const props = defineProps<{ kind: string; search: string; deviceId: string }>();
+const emit = defineEmits<{ saved: [] }>();
 defineSlots<{
   toolbar?(): unknown;
   default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string, modelId?: string) => void;
@@ -75,7 +76,7 @@ const rows = computed<ApiModelLibraryRow[]>(() => {
   const entries = source.flatMap(row => {
     if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
     const provider = providerLabel(row.provider);
-    return [{ id: row.id, modelId: row.model, name: row.name, provider: row.provider, runtime: provider, runtimeIcon: "mdi-api", size: "—",
+    return [{ id: row.id, kind: row.kind, modelId: row.model, name: row.name, provider: row.provider, runtime: provider, runtimeIcon: "mdi-api", size: "—",
       catalogProvider: row.catalogProvider, connectionId: row.connectionId, connectionName: row.connectionName, modelLabel: row.modelLabel,
       ...apiModelLibraryCapabilities({ ...row, endpoint: "endpoint" in row ? row.endpoint : "",
         workflow: row.provider === "autodl-comfyui" && !props.deviceId ? autoDlWorkflows.get(row.model) : undefined }, isEnglish.value) }];
@@ -287,6 +288,7 @@ async function save() {
     cachedCatalog = undefined;
     writePersistentPreview(catalogPreviewKey, undefined);
     await load(true);
+    emit("saved");
   } catch (cause) { if (!controller.signal.aborted) formError.value = serviceError(cause); }
   finally { saving.value = false; }
 }
@@ -333,6 +335,7 @@ onBeforeUnmount(() => controller.abort());
       :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) catalogDetail = undefined }">
       <v-card v-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">
         <v-card-text>
+          <p v-if="catalogDetail.catalog.workflows" class="text-body-2 mb-3">{{ videoWorkflowApiUsage(isEnglish) }}</p>
           <v-list density="compact">
             <template v-for="model in catalogDetail.catalog.allModels" :key="model.serviceId">
               <v-list-item :title="model.label"
@@ -340,7 +343,8 @@ onBeforeUnmount(() => controller.abort());
                 :active="catalogModelId === model.serviceId" @click="catalogModelId = model.serviceId" />
               <section v-if="catalogDetail.catalog.workflows && catalogModelId === model.serviceId"
                 class="workflow-details" :aria-label="model.label">
-                <code>{{ model.id }}</code>
+                <p><code>workflowId</code> · <code>{{ model.id }}</code></p>
+                <p class="text-body-2">{{ label('将此工作流的输入填写在 parameters 中。', 'Put the workflow inputs in parameters.') }}</p>
                 <dl>
                   <template v-for="ability in model.abilities" :key="ability.id">
                     <dt>{{ ability.label }}</dt>
