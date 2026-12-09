@@ -92,7 +92,7 @@ export function createExternalInferenceModels(owner, speech, run) {
         if (kind === "llm") {
           const revision = await owner.chatModelServiceRevision(row.id);
           guard();
-          return { text: await owner.generateModelServiceText({ id: row.id, revision, input: command.input }, signal, guard) };
+          return { text: await owner.generateModelServiceText({ id: row.id, revision, input: command.input, callContext: command.attribution }, signal, guard) };
         }
         if (kind === "tts" && row.provider === "autodl-comfyui") {
           if (!command.referenceAudio || !command.requestId) {
@@ -102,11 +102,11 @@ export function createExternalInferenceModels(owner, speech, run) {
           const id = createHash("sha256").update(JSON.stringify([command.keyId, command.model, command.requestId])).digest("hex").slice(0, 32);
           const requestId = [id.slice(0, 8), id.slice(8, 12), id.slice(12, 16), id.slice(16, 20), id.slice(20)].join("-");
           return owner.synthesizeAutodlSpeech({ model: command.model, workflowId: row.model, requestId,
-            parameters: { text: command.input, prompt_simple: command.referenceAudio } }, signal, guard);
+            parameters: { text: command.input, prompt_simple: command.referenceAudio } }, signal, guard, command.attribution);
         }
-        if (kind === "tts") return owner.synthesizeModelService({ id: row.id, input: command.input }, signal, guard);
-        if (kind === "asr") return owner.transcribeModelService({ id: row.id, audio: command.audio }, signal, guard);
-        return owner.searchModelService({ id: row.id, query: command.query }, signal, guard);
+        if (kind === "tts") return owner.synthesizeModelService({ id: row.id, input: command.input }, signal, guard, command.attribution);
+        if (kind === "asr") return owner.transcribeModelService({ id: row.id, audio: command.audio }, signal, guard, command.attribution);
+        return owner.searchModelService({ id: row.id, query: command.query }, signal, guard, command.attribution);
       });
     }
   });

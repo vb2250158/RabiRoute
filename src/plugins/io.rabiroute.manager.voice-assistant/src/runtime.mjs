@@ -121,7 +121,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const callDetails=(source,kind,row,extra={})=>{
     let device='';
     try { device=new URL(row?.endpoint).hostname; } catch { /* CLI or a built-in model has no provider URL. */ }
-    return {source,kind,model:row?.model||row?.id,provider:row?.provider,device,...extra};
+    return {source,kind,model:row?.model||row?.id,provider:row?.provider,connection:row?.connectionName||row?.name,device,...extra};
   };
   function recordUsage(row,usage={}) {
     if(!row||closed||readOnly())return;
@@ -1100,7 +1100,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const abort=AbortSignal.any([signal,requestSignal].filter(Boolean));
       const fingerprint=JSON.stringify(row);
       if(hash(fingerprint)!==revision)throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
-      const details=callDetails(callContext?'workbench':'api','llm',row,callContext);
+      const details=callDetails(callContext && callContext.source!=='api'?'workbench':'api','llm',row,callContext);
       if(subscription){
         authorize();
         const text=await callHistory.track(details,()=>subscription.generate(id,input,parts,abort,onPreview),{signal:abort});
@@ -1140,15 +1140,15 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         return text;
       }finally{try{await reply?.cancel();}finally{model.destroy();}}
     },
-    async synthesizeAutodlSpeech(request,requestSignal,authorize=()=>{}){
+    async synthesizeAutodlSpeech(request,requestSignal,authorize=()=>{},attribution){
       const guard=()=>{assertWritable();authorize()};
       guard();const settings=await connectionSettings();
       const abort=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(120000)].filter(Boolean));
       const generate=()=>runAutodlSpeech({request,store:settings.modelServices,directory:join(directory,'autodl-speech'),guard,signal:abort});
       if(request.resumeOnly===true || typeof request.requestId!=='string'||!/^[a-f0-9-]{36}$/i.test(request.requestId))return generate();
-      return callHistory.track(callDetails('api','tts',{model:request.workflowId,provider:'AutoDL'}),generate,{id:`autodl-speech:${request.requestId.toLowerCase()}`,signal:abort});
+      return callHistory.track(callDetails('api','tts',{model:request.workflowId,provider:'AutoDL'},attribution),generate,{id:`autodl-speech:${request.requestId.toLowerCase()}`,signal:abort});
     },
-    async synthesizeModelService({id,input}, requestSignal,authorize=()=>{}){
+    async synthesizeModelService({id,input}, requestSignal,authorize=()=>{}, attribution){
       if(typeof input!=='string'||!input.trim()||input.length>mobileTtsTextLimit)throw Error('MODEL_SERVICE_TTS_INPUT_INVALID');
       const abort=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(60000)].filter(Boolean));
       const {row,configured,guard,credentials}=await savedService(id,'tts',abort,authorize);
@@ -1156,13 +1156,13 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if(!row||!mobileCustomTtsReady('custom',config,configured))throw Error('MODEL_SERVICE_TTS_UNAVAILABLE');
       guard();
       const provider=customProviderFactory({config,credentials});
-      const wav=Buffer.from(await callHistory.track(callDetails('api','tts',row),()=>renderWav(provider,config,input,undefined,abort),{signal:abort}));
+      const wav=Buffer.from(await callHistory.track(callDetails('api','tts',row,attribution),()=>renderWav(provider,config,input,undefined,abort),{signal:abort}));
       guard();
       if(wav.length<44||wav.length>mobileTtsAudioLimit||wav.toString('ascii',0,4)!=='RIFF'||wav.toString('ascii',8,12)!=='WAVE'||wav.readUInt32LE(4)+8!==wav.length)throw Error('MODEL_SERVICE_TTS_AUDIO_INVALID');
       recordUsage(row,{});
       return wav;
     },
-    async transcribeModelService({id,audio}, requestSignal, authorize) {
+    async transcribeModelService({id,audio}, requestSignal, authorize, attribution) {
       if (!(audio instanceof Uint8Array) || !readableWave(Buffer.from(audio))) throw Error('MODEL_SERVICE_ASR_AUDIO_INVALID');
       const abort = AbortSignal.any([signal, requestSignal, AbortSignal.timeout(67_000)].filter(Boolean));
       const {row,configured,guard,credentials} = await savedService(id, 'asr', abort, authorize);
@@ -1171,21 +1171,21 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       }
       const config = {...initialAssistantSettings(), ...serviceSettings(row), asrUseContext:false};
       const provider = customProviderFactory({config,credentials});
-      const result = await callHistory.track(callDetails('api','asr',row),()=>provider.createAsr
+      const result = await callHistory.track(callDetails('api','asr',row,attribution),()=>provider.createAsr
         ? recognizeStreamSample({createAsr:provider.createAsr,audio,signal:abort,timeoutMs:65_000})
         : provider.recognize(audio,abort),{signal:abort,usage:value=>({audioSeconds:value?.duration})});
       guard();
       recordUsage(row,{audioSeconds:result?.duration});
       return {text:result.text, ...mobileProviderObservation({...result,...result.additions})};
     },
-    async searchModelService({id,query}, requestSignal, authorize) {
+    async searchModelService({id,query}, requestSignal, authorize, attribution) {
       const abort = AbortSignal.any([signal, requestSignal].filter(Boolean));
       const {row,configured,guard,credentials} = await savedService(id, 'search', abort, authorize);
       if (!configured?.configured || modelServiceInvocation('search',row?.provider)!=='search') throw Error('MODEL_SERVICE_SEARCH_UNAVAILABLE');
       const config = {...initialAssistantSettings(), ...serviceSettings(row), webSearchEnabled:true};
       const search = createWebSearchService({settings:()=>config,credentials,onUsage:()=>recordUsage(row)});
       try {
-        const result = await callHistory.track(callDetails('api','search',row),()=>search.search(query,{signal:abort}),{signal:abort});
+        const result = await callHistory.track(callDetails('api','search',row,attribution),()=>search.search(query,{signal:abort}),{signal:abort});
         guard();
         return result;
       } finally { search.dispose(); }
