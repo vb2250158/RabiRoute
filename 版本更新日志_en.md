@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.188 - 2026-12-10
 
+- Voice Assistant io.rabiroute.manager.voice-assistant 1.1.85 supports AutoDL ComfyUI and Volcengine quota previews, reads quota for linked Codex subscriptions, and resolves configured search providers for Workbench.
 - Rabi MCP rabi-knowledge-mcp 0.2.8 adds read-only thread listing and exact thread details. Each call uses one Manager request and retains the original source and thread identity.
 - Optional Semantic Knowledge Search `io.rabiroute.manager.semantic-knowledge` 0.1.1 adds local Embedding retrieval for recent and consolidated persona memories. Unified search keeps returning its text results when the configured model or index is unavailable.
 - Agent Communication 0.1.16 reads up to 32 original send receipts in one call and retains each lookup status.

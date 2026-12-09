@@ -193,6 +193,12 @@ test('registered API text uses the saved model and its exact credential, indepen
   }})});
   try{
     const row=await f.owner.saveModelService({kind:'llm',provider:'compatible',name:'Fixture Chat',endpoint:'https://fixture.test/chat/completions',model:'fixture-chat',apiKey:fixtureKey},()=>{});
+    const registered=(await f.owner.modelServices('configured')).services.find(candidate=>candidate.id===row.id);
+    const shared=(await f.owner.sharedModelServices('llm',(_kind,id)=>id==='api:'+row.id)).services;
+    assert.equal(registered.invocation,'generate-text');
+    assert.equal(shared[0].invocation,registered.invocation);
+    assert.equal(shared[0].callable,true);
+    assert.ok(!JSON.stringify({registered,shared}).includes(fixtureKey));
     const before=(await f.owner.state()).hostSettings.modelSelections.llm.id;
     const revision=await f.owner.chatModelServiceRevision(row.id);
     await assert.rejects(f.owner.generateModelServiceText({id:'unknown',input:'测试'}),/MODEL_SERVICE_LLM_UNAVAILABLE/);

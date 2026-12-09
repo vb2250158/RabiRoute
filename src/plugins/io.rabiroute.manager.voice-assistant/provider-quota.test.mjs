@@ -4,6 +4,39 @@ import { grokSubscriptionServices, normalizeGrokQuota } from './src/grok-subscri
 import { readOpenCodeGoQuota } from './src/opencode-go.mjs';
 import { normalizeWorkBuddyQuota, workBuddyHttpServices } from './src/workbuddy-http-services.mjs';
 import { createVoiceAssistantOperations } from './src/operations.mjs';
+import { mediaQuotaReader } from './src/media-provider-quota.mjs';
+
+test('AutoDL wallet converts the developer API units and preserves an empty balance', async () => {
+  const env = { RABIROUTE_AUTODL_DEVELOPER_TOKEN: 'fixture-token' };
+  assert.equal(mediaQuotaReader('autodl-comfyui', {}, {}), undefined);
+  const quota = mediaQuotaReader('autodl-comfyui', {}, env, async (url, options) => {
+    assert.equal(url, 'https://api.autodl.com/api/v1/dev/wallet/balance');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.authorization, 'fixture-token');
+    return Response.json({ code: 'Success', data: { assets: 0, voucher_balance: 1000 } });
+  });
+  assert.deepEqual(await quota.read(), { buckets: [], credits: [{ remaining: 0, resetsAt: null, unit: 'cny' }] });
+});
+
+test('Doubao quota signs the selected TTS resource and returns only active character packs', async () => {
+  const env = { RABIROUTE_VOLCENGINE_ACCESS_KEY_ID: 'fixture-access', RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY: 'fixture-secret',
+    RABIROUTE_VOLCENGINE_SPEECH_PROJECT: 'speech-fixture' };
+  const matching = { ResourceID: 'seed-tts-2.0', State: 'active', Expires: '2027-01-02T00:00:00Z',
+    Harvest: { Unit: '字数', PurchasedAmount: 100000, CurrentUsage: 5900 } };
+  const quota = mediaQuotaReader('volcengine', { resourceId: 'seed-tts-2.0' }, env, async (url, options) => {
+    assert.equal(url, 'https://open.volcengineapi.com/?Action=ResourcePacksStatus&Version=2025-05-20');
+    assert.equal(options.headers['x-date'], '20261209T124000Z');
+    assert.match(options.headers.authorization, /^HMAC-SHA256 Credential=fixture-access\/20261209\/cn-beijing\/speech_saas_prod\/request, SignedHeaders=host;x-content-sha256;x-date, Signature=[a-f0-9]{64}$/);
+    assert.doesNotMatch(options.headers.authorization, /fixture-secret/);
+    assert.deepEqual(JSON.parse(options.body), { ProjectName: 'speech-fixture', ResourceIDs: ['seed-tts-2.0'],
+      Types: ['prepaid'], PageSize: 20, PageNumber: 1 });
+    return Response.json({ Result: { Packs: [matching, { ...matching, ResourceID: 'other' },
+      { ...matching, Expires: '2026-12-08T00:00:00Z' }], TotalCount: 3 } });
+  }, () => Date.parse('2026-12-09T12:40:00Z'));
+  assert.deepEqual(await quota.read(), { buckets: [], credits: [{ remaining: 94100, resetsAt: null,
+    unit: 'characters', expiresAt: '2027-01-02T00:00:00.000Z' }] });
+});
 
 test('OpenCode Go reads usage using the selected key and displays each reported window', async () => {
   const buckets = await readOpenCodeGoQuota('fixture-key', undefined, async (url, options) => {

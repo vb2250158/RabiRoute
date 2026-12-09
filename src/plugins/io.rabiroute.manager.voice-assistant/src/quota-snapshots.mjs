@@ -56,7 +56,7 @@ export function createQuotaSnapshots({ file, canWrite = () => true, now = Date.n
       const saved = entries.get(key);
       if (!saved || saved.scope !== scope || saved.at > now() || now() - saved.at >= retentionMs ||
           !saved.value || !Array.isArray(saved.value.buckets)) return;
-      const active = window => window && (!window.resetsAt || Date.parse(window.resetsAt) > now());
+      const active = window => window && (!(window.expiresAt ?? window.resetsAt) || Date.parse(window.expiresAt ?? window.resetsAt) > now());
       const buckets = saved.value.buckets.flatMap(bucket => {
         const windows = Array.isArray(bucket?.windows) ? bucket.windows.filter(active) : [];
         return windows.length ? [{ ...bucket, windows }] : [];

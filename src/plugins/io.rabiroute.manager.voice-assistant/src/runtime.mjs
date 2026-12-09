@@ -4,6 +4,7 @@ import {codexSubscriptionServices} from './codex-subscription-services.mjs';
 import {createDshSubscriptionAccountSource} from './dsh-subscription-import.mjs';
 import {grokSubscriptionServices} from './grok-subscription-services.mjs';
 import {createQuotaSnapshots} from './quota-snapshots.mjs';
+import {mediaQuotaReader} from './media-provider-quota.mjs';
 import {transformWindowsSecret} from '@rabilink/desktop-voice-service/windows-secrets';
 import {hostAsrDictionaryPolicy,hostAsrDictionaryPrompt,hostSpeechDefaultModel,hostSpeechExpressionPolicy,hostSpeechCommand,hostSpeechModelSummary} from './host-speech.mjs';
 import {mkdir,readFile,writeFile,rename,copyFile} from 'node:fs/promises';
@@ -1043,7 +1044,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       codexServices.invalidate();
       return roster;
     },
-    async modelProviderQuota(provider, connectionId, requestSignal, preview) {
+    async modelProviderQuota(provider, connectionId, requestSignal, preview, authorize = () => {}) {
       assertCurrent();
       let quota;
       if (provider === 'grok-subscription') quota = await grokServices.quota(requestSignal, preview);
@@ -1063,6 +1064,30 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const account=await quotaSnapshots.resolve(['opencode-go',connection.id],key,async()=>({
           buckets:await readOpenCodeGoQuota(key,AbortSignal.any([signal,requestSignal].filter(Boolean))),
         }),{preview,signal:requestSignal});
+        quota={accounts:[{number:1,...account}]};
+      } else if (provider === 'autodl-comfyui' || provider === 'volcengine') {
+        const {modelServices}=await connectionSettings();
+        const row=modelServices.get(connectionId);
+        const slot=[provider,connectionId];
+        const validKind=provider==='volcengine' ? row?.kind==='tts' : ['tts','video','image'].includes(row?.kind);
+        if (row?.provider!==provider || !validKind || !modelServices.describe(connectionId)?.configured) {
+          await quotaSnapshots.clear(slot);
+          throw Error('MODEL_SERVICE_NOT_FOUND');
+        }
+        authorize(row.kind, 'api:'+connectionId);
+        const reader=mediaQuotaReader(provider,row);
+        if (!reader) {
+          await quotaSnapshots.clear(slot);
+          return {accounts:[],configurationRequired:true};
+        }
+        const revision=modelServices.credentialRevision(connectionId);
+        const scope=[row.kind,row.resourceId,row.model,revision,reader.identity];
+        const abort=AbortSignal.any([signal,requestSignal,AbortSignal.timeout(10000)].filter(Boolean));
+        const account=await quotaSnapshots.resolve(slot,scope,()=>reader.read(abort),{preview,signal:requestSignal});
+        const current=modelServices.get(connectionId);
+        if (current?.provider!==provider || current.resourceId!==row.resourceId || current.model!==row.model ||
+          modelServices.credentialRevision(connectionId)!==revision) throw Error('MODEL_SERVICE_CONNECTION_CHANGED');
+        authorize(row.kind, 'api:'+connectionId);
         quota={accounts:[{number:1,...account}]};
       } else throw Error('MODEL_SERVICE_PROVIDER_INVALID');
       assertCurrent();
@@ -1217,6 +1242,28 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       recordUsage(row,{audioSeconds:result?.duration});
       return {text:result.text, ...mobileProviderObservation({...result,...result.additions})};
     },
+    async selectWorkbenchSearch(allowed = () => true) {
+      const {modelServices} = await connectionSettings();
+      assertCurrent();
+      const configured = modelServices.list().find(row => row.kind === 'search' && row.configured &&
+        modelServiceInvocation('search', row.provider) === 'search' && allowed('search', 'api:' + row.id));
+      if (configured) return {id: configured.id, provider: configured.provider, kind: 'search'};
+      const models = (await codexServices.list()).filter(row => allowed('llm', 'api:' + row.id) && allowed('search', 'api:' + row.id));
+      assertCurrent();
+      const codex = models.find(row => row.model === 'gpt-6-luna') ?? models.find(row => row.model === 'gpt-6.2-sol');
+      return codex && {id: codex.id, provider: codex.provider, kind: 'llm', model: codex.model};
+    },
+    async searchWorkbench({selection, query, attribution}, requestSignal) {
+      const guard = () => { assertWritable(); requestSignal?.throwIfAborted(); };
+      guard();
+      if (typeof query !== 'string' || !query.trim() || query.length > 2000) throw Error('WEB_SEARCH_QUERY_INVALID');
+      if (selection.kind === 'search') return this.searchModelService({id:selection.id,query}, requestSignal, guard, attribution);
+      const abort = AbortSignal.any([signal, requestSignal].filter(Boolean));
+      const result = await callHistory.track(callDetails('workbench','search',selection,attribution),
+        () => codexServices.search(selection.id, query, abort), {signal:abort});
+      guard();
+      return result;
+    },
     async searchModelService({id,query}, requestSignal, authorize, attribution) {
       const abort = AbortSignal.any([signal, requestSignal].filter(Boolean));
       const {row,configured,guard,credentials} = await savedService(id, 'search', abort, authorize);
@@ -1224,7 +1271,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const config = {...initialAssistantSettings(), ...serviceSettings(row), webSearchEnabled:true};
       const search = createWebSearchService({settings:()=>config,credentials,onUsage:()=>recordUsage(row)});
       try {
-        const result = await callHistory.track(callDetails('api','search',row,attribution),()=>search.search(query,{signal:abort}),{signal:abort});
+        const result = await callHistory.track(callDetails(attribution?.source === 'workbench' ? 'workbench' : 'api','search',row,attribution),()=>search.search(query,{signal:abort}),{signal:abort});
         guard();
         return result;
       } finally { search.dispose(); }

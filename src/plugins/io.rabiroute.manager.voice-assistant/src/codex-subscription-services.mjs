@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota } from './codex-dsh-http.mjs';
+import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota, searchWithDshCodex } from './codex-dsh-http.mjs';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { readSubscriptionQuotas } from './subscription-quota.mjs';
 
@@ -114,6 +114,14 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     return generateWithDshCodex(account, row.model, prompt, parts, deadline(150000, signal), onPreview);
   }
 
-  return { list, quota, generate, invalidate, displayList, displaySnapshot: () =>
+  async function search(id, query, signal) {
+    const row = (await list()).find(item => item.id === id);
+    if (!row) throw Error('MODEL_SERVICE_CODEX_SEARCH_UNAVAILABLE');
+    const account = (await importedAccounts()).find(entry => entry.id === cache.accountByService.get(id));
+    if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
+    return { ...await searchWithDshCodex(account, row.model, query, deadline(60_000, signal)), provider: 'Codex', model: row.model };
+  }
+
+  return { list, quota, generate, search, invalidate, displayList, displaySnapshot: () =>
     cache.expires > Date.now() ? cache.rows : restored?.expires > Date.now() ? restored.rows : [] };
 }

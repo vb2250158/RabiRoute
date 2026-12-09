@@ -125,9 +125,9 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
     discovery:{...modelDiscovery,title:'读取模型服务额度',keywords:['积分','额度','usage','quota']},
     contract:{operationId:'manager.model-services.provider-quota.read',contractVersion:'1.0.0',method:'GET',
       pathTemplate:'/api/model-services/provider-quota',exposure:'public',transport:'http',
-      description:'Read live usage for a configured OpenCode Go connection, WorkBuddy account or imported Grok subscription.',
+      description:'Read live remaining quota for a configured model service or subscription account.',
       request:{path:object,query:{...object,required:['provider'],properties:{
-        provider:{enum:['opencode-go','workbuddy-http','grok-subscription']},connectionId:modelId,view:{enum:['preview']}
+        provider:{enum:['opencode-go','workbuddy-http','grok-subscription','autodl-comfyui','volcengine']},connectionId:modelId,view:{enum:['preview']}
       }},headers:object,body:{kind:'none'}},
       responses:{200:response,403:response,409:response},
       effects:{mode:'read',description:'Reads upstream usage without calling a model or returning credentials.'},
@@ -136,7 +136,8 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       try {
         return await run(async()=>{
           accessPolicy(input,false);
-          const data=await owner.modelProviderQuota(input.query?.provider,input.query?.connectionId,input.signal,input.query?.view==='preview');
+          const authorize = (kind, id) => authorizeModel(input,kind,id);
+          const data=await owner.modelProviderQuota(input.query?.provider,input.query?.connectionId,input.signal,input.query?.view==='preview',authorize);
           accessPolicy(input,false);
           return {status:200,headers:modelHeaders,body:{code:0,data}};
         });

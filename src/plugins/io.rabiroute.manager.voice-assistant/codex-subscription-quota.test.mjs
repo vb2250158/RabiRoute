@@ -1,8 +1,29 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { normalizeDshCodexQuota } from './src/codex-dsh-http.mjs';
+import { Readable } from 'node:stream';
+import { normalizeDshCodexQuota, readDshCodexSearch } from './src/codex-dsh-http.mjs';
 import { codexSubscriptionServices } from './src/codex-subscription-services.mjs';
 import { createVoiceAssistantOperations } from './src/operations.mjs';
+
+test('Codex web search returns provider-reported citations only after a complete search call', async () => {
+  const message = {type:'message',content:[{type:'output_text',text:'摘要',annotations:[
+    {type:'url_citation',title:'Official',url:'https://example.org/source'},
+    {type:'url_citation',title:'Unsafe',url:'file:///secret'},
+  ]}]};
+  const stream = output => Readable.from(['data: '+JSON.stringify({type:'response.completed',response:{output}})+'\n']);
+  assert.deepEqual(await readDshCodexSearch(stream([{type:'web_search_call',status:'completed'}, message])), {
+    summary:'摘要',sources:[{title:'Official',url:'https://example.org/source',snippet:''}],
+  });
+  await assert.rejects(readDshCodexSearch(stream([message])), /MODEL_SERVICE_CODEX_SEARCH_UNCONFIRMED/);
+
+  const completedSearch = { type:'response.output_item.done', item:{
+    type:'web_search_call', status:'completed', action:{type:'search', sources:[{url:'https://example.org/result'}]},
+  } };
+  const early = Readable.from(['data: '+JSON.stringify(completedSearch)+'\n']);
+  assert.deepEqual(await readDshCodexSearch(early), {
+    sources:[{title:'example.org',url:'https://example.org/result',snippet:''}],
+  });
+});
 
 test('Codex API quota keeps numeric windows separate across imported accounts and isolates a failed account', async () => {
   const accounts = [
