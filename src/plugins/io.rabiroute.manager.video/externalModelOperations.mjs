@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { assetTypes } from "./assets.mjs";
+import { openMedia } from "./media.mjs";
 import { VideoError } from "./service.mjs";
-import { modelCallPage } from "./modelCallPage.mjs";
+import { modelCallDetail, modelCallPage } from "./modelCallPage.mjs";
+import { apiMediaStorage, saveApiMediaLimit } from "./modelMediaRetention.mjs";
 
 const adminPrefix = "/api/model-services/api-management";
 const noStore = { "cache-control": "no-store" };
@@ -14,6 +16,8 @@ const expiryDays = { type: ["integer", "null"], minimum: 1, maximum: Number.MAX_
 const operationPath = (field, pattern) => ({ ...empty, required: [field], properties: { [field]: { type: "string", pattern } } });
 const keyPath = operationPath("id", "^[a-f0-9]{32}$");
 const jobPath = operationPath("id", "^[a-f0-9-]{36}$");
+const callPath = operationPath("id", "^[A-Za-z0-9._:-]{1,128}$");
+const gibibyte = 1024 ** 3;
 const json = (properties, required, maxBytes = 16384) => ({ kind: "json", maxBytes, schema: { ...empty, properties, required } });
 
 function expiresAt(days) {
@@ -120,13 +124,39 @@ export function createExternalModelOperations({ owner, service, models, catalog,
     guard();
     return modelCallPage({ history: runtime.modelCallHistory, service, keyNames }, {
       source: input.url.searchParams.get("source") || undefined,
+      kind: input.query?.kind || undefined, status: input.query?.status || undefined,
+      query: input.query?.q?.trim() || undefined,
       cursor: input.url.searchParams.get("cursor") || undefined,
       limit: Number(input.url.searchParams.get("limit")) || 50,
     });
   }, { admin: true, query: { ...empty, properties: {
     source: { enum: ["api", "workbench", "voice", "model-library"] },
+    kind: { enum: ["llm", "tts", "asr", "speaker", "image", "video", "search"] },
+    status: { enum: ["queued", "running", "succeeded", "accepted", "failed", "cancelled", "interrupted", "uncertain"] },
+    q: { type: "string", maxLength: 128 },
     cursor: { type: "string", maxLength: 512 }, limit: { type: "string", pattern: "^(?:[1-9][0-9]?|100)$" },
   } } });
+  add("call-detail", "GET", "/calls/:id", "查看模型调用详情", async ({ path }, { guard, access }) => {
+    const keyNames = new Map((await keys.list()).map(row => [row.id, row.name]));
+    guard();
+    const call = modelCallDetail({ history: runtime.modelCallHistory, service, keyNames }, path.id);
+    if (!call) throw new VideoError("未找到此条调用记录。", 404);
+    const job = service.jobs.get(path.id);
+    const inputAssets = job?.computeOnly ? owner.computeAssets : owner.assets;
+    const inputs = [];
+    for (const id of job?.references ?? []) {
+      try {
+        const record = await inputAssets.read(id, access);
+        if (['image', 'video'].includes(record.kind)) inputs.push({ id, kind: record.kind });
+      } catch { guard(); }
+    }
+    return { ...call, inputs };
+  }, { admin: true, path: callPath });
+  add("media-storage", "GET", "/media-storage", "查看 API 图片与视频容量", (_, { access }) =>
+    apiMediaStorage(service, access), { admin: true });
+  add("media-storage-update", "PATCH", "/media-storage", "更改 API 图片与视频容量", ({ body }, { guard, access }) =>
+    saveApiMediaLimit(service, body.maxGiB === null ? null : body.maxGiB * gibibyte, { ...access, beforeMutation: guard }),
+    { admin: true, body: json({ maxGiB: { type: ["integer", "null"], minimum: 1, maximum: Math.floor(Number.MAX_SAFE_INTEGER / gibibyte) } }, ["maxGiB"]) });
   add("create-key", "POST", "/keys", "创建模型 API Key", async ({ body }, { guard, access }) => {
     const name = body.name.trim();
     if (!name) throw new VideoError("请输入 API Key 名称。", 400);
@@ -157,14 +187,15 @@ export function createExternalModelOperations({ owner, service, models, catalog,
     authorize(saved, command.model);
     if (!inference) throw new VideoError("模型服务正在准备。", 503);
     try {
-      const invoke = () => inference.invoke(kind, command, input.signal, id => authorize(saved, id));
+      const caller = (await keys.list()).find(row => row.id === saved.key.id)?.name;
+      const attribution = { source: "api", caller, channel: input.url.pathname.slice(prefix.length) };
+      const invoke = () => inference.invoke(kind, { ...command, attribution }, input.signal, id => authorize(saved, id));
       let result;
       if (command.model.startsWith("speech:") && (kind === "tts" || kind === "asr")) {
         if (!prepareNativeSpeech) throw new VideoError("当前主机版本尚未启用本机语音 API。", 503);
         await prepareNativeSpeech(kind, () => authorize(saved, command.model), input.signal);
-        const caller = (await keys.list()).find(row => row.id === saved.key.id)?.name;
         result = runtime.modelCallHistory
-          ? await runtime.modelCallHistory.track({ source: "api", model: command.model, provider: "RabiSpeech", kind, caller }, invoke, { signal: input.signal })
+          ? await runtime.modelCallHistory.track({ ...attribution, model: command.model, provider: "RabiSpeech", kind }, invoke, { signal: input.signal })
           : await invoke();
       } else {
         result = await invoke();
@@ -249,7 +280,7 @@ export function createExternalModelOperations({ owner, service, models, catalog,
     }, { path: jobPath });
   }
   function proxy(id, method, suffix, title, invoke, options = {}) {
-    const base = contract(id, method, prefix + suffix, title, options);
+    const base = contract(id, method, (options.admin ? adminPrefix : prefix) + suffix, title, options);
     proxies.push({ discovery: discovery(title), contract: {
       ...base, request: { ...base.request, body: { kind: "passthrough" } },
       responses: { default: { mediaType: "*/*", passthrough: true } },
@@ -261,7 +292,14 @@ export function createExternalModelOperations({ owner, service, models, catalog,
         input.prepareResponse(result.status, headers);
         input.response.writeHead(result.status, headers).end(JSON.stringify(result.body));
       };
-      const saved = await admission(input);
+      if (options.admin && !runtime.localSettingsAllowed(input.request)) {
+        sendJson({ status: 403, body: { error: "MODEL_API_ADMIN_REQUIRED" } });
+        return;
+      }
+      const saved = options.admin ? { access: { assert() {
+        assertReady();
+        if (!runtime.localSettingsAllowed(input.request)) throw new VideoError("模型 API 管理权限已失效。", 403);
+      } } } : await admission(input);
       if (!saved) { sendJson(unauthorized); return; }
       let content;
       const { access } = saved;
@@ -289,12 +327,31 @@ export function createExternalModelOperations({ owner, service, models, catalog,
       }
     } });
   }
-  proxy("upload", "POST", "/assets", "上传视频参考素材", (input, { key, access }) =>
-    owner.computeAssets.upload(input.request, input.url.searchParams.get("kind"), access, undefined, key.id),
+  proxy("upload", "POST", "/assets", "上传视频参考素材", async (input, { key, access }) => {
+    const result = await owner.computeAssets.upload(input.request, input.url.searchParams.get("kind"), access, undefined, key.id);
+    await service.applyApiMediaLimit?.();
+    return result;
+  },
     { query: { ...empty, required: ["kind"], properties: { kind: { enum: Object.keys(assetTypes) } } } });
   proxy("content", "GET", "/videos/:id/content", "下载生成的视频", (input, { key, access }) =>
     owner.jobContent(input.path.id, "video", true, input.request, access, input.signal, key.id), { path: jobPath });
   proxy("image-content", "GET", "/images/:id/content", "下载生成的图像", (input, { key, access }) =>
     owner.jobContent(input.path.id, "image", true, input.request, access, input.signal, key.id), { path: jobPath });
+  proxy("call-media", "GET", "/calls/:id/media", "查看模型调用生成的媒体", (input, { access }) => {
+    const job = service.jobs.get(input.path.id);
+    if (!job) throw new VideoError("未找到此条调用记录。", 404);
+    return owner.jobContent(job.id, service.view(job).mediaKind, Boolean(job.computeOnly), input.request, access,
+      input.signal, job.externalModelKeyId);
+  }, { admin: true, path: jobPath });
+  proxy("call-reference", "GET", "/calls/:id/media/:assetId", "查看模型调用的参考素材", async (input, { access }) => {
+    const job = service.jobs.get(input.path.id);
+    if (!job?.references?.includes(input.path.assetId)) throw new VideoError("未找到此条调用的参考素材。", 404);
+    const assets = job.computeOnly ? owner.computeAssets : owner.assets;
+    const { record, file } = await assets.file(input.path.assetId, access);
+    if (!['image', 'video'].includes(record.kind)) throw new VideoError("此参考素材不支持预览。", 404);
+    return openMedia(input.request, file, assetTypes[record.kind].mime, undefined, access, { signal: input.signal });
+  }, { admin: true, path: { ...jobPath, required: ["id", "assetId"], properties: {
+    ...jobPath.properties, assetId: jobPath.properties.id
+  } } });
   return { operations, proxies };
 }

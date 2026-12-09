@@ -213,6 +213,24 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal(asset.status, 201, await asset.clone().text());
   const { id: assetId } = await asset.json();
   assert.equal((await fixtureState.request("/compute/assets/" + assetId, "DELETE")).status, 404);
+  Object.assign(owned, { references: [assetId], updatedAt: "2025-01-01T00:00:00.000Z" });
+  service.lastComputeReap = 0;
+  await service.reapCompute();
+  assert.equal(owned.outputPurged, undefined, "old API output is retained when unlimited");
+  const storage = await (await fetch(admin + "/media-storage")).json();
+  assert.equal(storage.maxBytes, null);
+  assert.equal(storage.usedBytes, 10 + Buffer.byteLength("controlled image payload"));
+  const details = await (await fetch(admin + "/calls/" + id)).json();
+  assert.equal(details.media, "available");
+  assert.deepEqual(details.inputs, [{ id: assetId, kind: "image" }]);
+  const referencePreview = await fetch(admin + "/calls/" + id + "/media/" + assetId);
+  assert.equal(referencePreview.headers.get("content-type"), "image/png");
+  assert.equal(await referencePreview.text(), "controlled image payload");
+  const mediaPreview = await fetch(admin + "/calls/" + id + "/media", { headers: { range: "bytes=1-3" } });
+  assert.equal(mediaPreview.status, 206);
+  assert.equal(await mediaPreview.text(), "123");
+  const filtered = await (await fetch(admin + "/calls?source=api&kind=video&status=succeeded&q=AutoDL")).json();
+  assert.deepEqual(filtered.items.map((row: { id: string }) => row.id), [id]);
 
   const beforeUpdate = Date.now();
   const updated = await fetch(admin + "/keys/" + first.key.id, json({ expiresInDays: 90 }, "PATCH"));

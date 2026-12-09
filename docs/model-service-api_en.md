@@ -14,7 +14,9 @@ Clients with model settings access can read `GET /api/model-services/codex-subsc
 
 ## View call history
 
-Select a computer under **Model services → Call history**. The timeline includes API, Workbench, Voice Assistant, and Model Library calls and supports filtering by source. API video jobs retain the key name, and Workbench calls identify the node and run. The page shows the execution location, provider, elapsed time, and supplied usage measurements when available. Missing measurements are left blank. Call records contain metadata and omit prompts, audio content, and API key values. Existing video jobs can be read from their saved job records. Older Voice Assistant totals have no individual call timestamps.
+Select a computer under **Model services → Call history**. Filter by source, model type, or status, or search by caller, model, provider, or reference. API calls can show the key name, and Workbench calls can show the node and run. Rows include the execution location, status, duration, and reported input, output and cached tokens, credits, or audio seconds. Open a record to see full references and timestamps and preview a generated image or video and any retained reference media. Text calls record metadata, and usage comes from the service.
+
+Open **Call history → Media storage** to set a combined limit for API images and videos on the selected computer. Leave the limit empty to retain media indefinitely. A limit removes the oldest generated files and uploaded reference images or videos first. Reference media in use is eligible after the job ends. Status, duration, usage, job IDs, and idempotency receipts are retained.
 
 ## Call from another computer
 

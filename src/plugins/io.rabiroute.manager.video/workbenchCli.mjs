@@ -505,6 +505,10 @@ export function readCliEvent(provider, text) {
     return { completed: !event.is_error && event.subtype === "success" && !authenticationRequired, text: event.result, authenticationRequired };
   }
   if (provider === "codex" && ["turn.completed", "turn.failed", "error"].includes(event.type)) {
-    return { completed: event.type === "turn.completed" };
+    return { completed: event.type === "turn.completed", ...(event.usage && { usage: {
+      inputTokens: event.usage.input_tokens,
+      outputTokens: event.usage.output_tokens,
+      cachedTokens: event.usage.cached_input_tokens,
+    } }) };
   }
 }

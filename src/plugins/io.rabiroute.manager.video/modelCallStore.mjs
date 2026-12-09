@@ -30,7 +30,7 @@ export function createModelCallHistory(stateRoot, onError = () => {}) {
   }
 
   function start(fields, { id = randomUUID(), startedAt = new Date().toISOString() } = {}) {
-    const detail = Object.fromEntries(['model', 'provider', 'device', 'caller', 'kind', 'reference'].map(key => [key, label(fields[key])]));
+    const detail = Object.fromEntries(['model', 'provider', 'connection', 'device', 'caller', 'kind', 'reference', 'channel'].map(key => [key, label(fields[key])]));
     try {
       if (!sources.includes(fields.source)) throw new Error('Invalid model call source');
       database(true).prepare('INSERT OR IGNORE INTO model_calls VALUES (?, ?, ?, ?, NULL, ?, NULL, ?)')
@@ -58,11 +58,22 @@ export function createModelCallHistory(stateRoot, onError = () => {}) {
         throw error;
       }
     },
-    list({ source, before, limit }) {
+    list({ source, before, limit, id, kind, status, query }) {
       const connection = database(false);
       if (!connection) return [];
       const filter = [], args = [];
       if (source) { filter.push('source = ?'); args.push(source); }
+      if (id) { filter.push('id = ?'); args.push(id); }
+      if (kind) { filter.push("json_extract(detail, '$.kind') = ?"); args.push(kind); }
+      if (status) {
+        filter.push("CASE WHEN status = 'running' AND ownerPid != ? THEN 'uncertain' ELSE status END = ?");
+        args.push(process.pid, status);
+      }
+      if (query) {
+        filter.push(`instr(lower(concat_ws(' ', id, ${['model', 'provider', 'connection', 'device', 'caller', 'reference', 'channel']
+          .map(field => `json_extract(detail, '$.${field}')`).join(', ')})), lower(?)) > 0`);
+        args.push(query);
+      }
       if (before) { filter.push('(startedAt, id) < (?, ?)'); args.push(...before); }
       const rows = connection.prepare(`SELECT * FROM model_calls ${filter.length ? 'WHERE ' + filter.join(' AND ') : ''}
         ORDER BY startedAt DESC, id DESC LIMIT ?`).all(...args, limit);

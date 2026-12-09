@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { buildWorkflow, validateCommand, resolveWorkflow } from "./workflow.mjs";
 import { readProgressEvent } from "./progress.mjs";
 import { generateCliImage } from "./cliImageGeneration.mjs";
+import { maintainApiMedia } from "./modelMediaRetention.mjs";
 
 export const isCliImageModel = id => typeof id === "string" && id.startsWith("cli:");
 
@@ -114,11 +115,11 @@ export class VideoService {
     }
   }
 
-  async save(job, access) {
+  async save(job, access, { preserveUpdatedAt = false } = {}) {
     const fs = checkedFs(access);
     if (this.runtime.readOnly) throw new VideoError("只读模式下不能修改视频任务。", 423);
     access?.assert();
-    job.updatedAt = new Date().toISOString();
+    if (!preserveUpdatedAt) job.updatedAt = new Date().toISOString();
     const target = path.join(this.runtime.stateRoot, ...(job.computeOnly ? ["compute"] : []), "jobs", `${job.id}.json`);
     const temporary = `${target}.${randomUUID()}.tmp`;
     const {parameters, ...receipt} = job;
@@ -187,16 +188,30 @@ export class VideoService {
     if (this.runtime.readOnly || Date.now() - (this.lastComputeReap || 0) < 60000) return;
     this.lastComputeReap = Date.now();
     const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    for (const job of [...this.jobs.values()]) if (job.computeOnly && !job.outputPurged && this.catalog.states[job.status].terminal && Date.parse(job.updatedAt) < cutoff) await this.removeCompute(job.id,access);
+    for (const job of [...this.jobs.values()]) if (job.computeOnly && !job.externalModelKeyId && !job.outputPurged && this.catalog.states[job.status].terminal && Date.parse(job.updatedAt) < cutoff) await this.removeCompute(job.id,access);
     const fs = checkedFs(access);
     const root = this.computeAssets.root;
     const entries = await fs.readdir(root).catch(error=>{access?.assert();if(error.code==="ENOENT")return [];throw error;});
+    const external = new Set();
+    for (const name of entries.filter(name => /^[a-f0-9-]{36}\.json$/.test(name))) {
+      const id = name.slice(0, -5);
+      try {
+        if ((await this.computeAssets.read(id, access)).externalModelKeyId) external.add(id);
+      } catch {
+        access?.assert();
+        external.add(id);
+      }
+    }
     for (const filename of entries) {
       const match = /^([a-f0-9-]{36})\.(json|png|mp4|wav)$/.exec(filename);
-      if (!match || [...this.jobs.values()].some(job=>job.computeOnly && job.references?.includes(match[1]))) continue;
+      if (!match || external.has(match[1]) || [...this.jobs.values()].some(job=>job.computeOnly && job.references?.includes(match[1]))) continue;
       const file = path.join(root,filename);
       if ((await fs.stat(file)).mtimeMs < cutoff) {access?.beforeMutation();await fs.rm(file,{force:true});}
     }
+  }
+  async applyApiMediaLimit() {
+    try { await maintainApiMedia(this); }
+    catch { this.publish("video.changed", { error: "API 图片与视频清理失败，请检查存储。" }); }
   }
   async request(route, init = {}, access) {
     access?.assert();
@@ -371,7 +386,9 @@ export class VideoService {
       });
       if (!job) return;
       if (isHostedVideo(job.model) && !job.computeDeviceId) {
-        await runHosted(this,job); await this.save(job); continue;
+        await runHosted(this,job); await this.save(job);
+        if (job.externalModelKeyId) await this.applyApiMediaLimit();
+        continue;
       }
       if (isCliImageModel(job.model) && !job.computeDeviceId) {
         try {
@@ -441,6 +458,7 @@ export class VideoService {
       }
       await this.save(job);
       if (job.computeDeviceId && job.status === "succeeded") await this.remote.finish(job);
+      if (job.externalModelKeyId) await this.applyApiMediaLimit();
     }
   }
   async generate(job, workflow) {

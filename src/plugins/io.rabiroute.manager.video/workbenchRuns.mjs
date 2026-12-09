@@ -1868,8 +1868,10 @@ export class WorkbenchRuns {
   async cliAgent(run,node,attempt) {
     await this.applyCheckParameters(run,node,attempt);
     const { roots } = run.binding, selection = node.config.cli;
+    let usage;
     const track = (operation, signal) => this.runtime.modelCallHistory?.track({source:"workbench",kind:"llm",
-      model:selection.model,provider:selection.provider,caller:node.title || node.id,reference:run.id}, operation, {id:attempt.id,signal}) ?? operation();
+      model:selection.model,provider:selection.provider,channel:"CLI",caller:node.title || node.id,reference:run.id},
+      operation, {id:attempt.id,signal,usage:()=>usage}) ?? operation();
     if (this.runtime.workbenchTextAdapters?.has(selection.provider)) {
       await this.resolveCli(node,run.binding);
       const brief = await this.agentBrief(run,node,attempt);
@@ -1916,39 +1918,42 @@ export class WorkbenchRuns {
         prompt = JSON.stringify({type:"user",message:{role:"user",content}}) + "\n";
       }
     }
-    const receipt = await track(() => this.command(run,node,attempt,{
-      ...execution, argv, prompt,
-      onLine(line) {
-        const event = readCliEvent(selection.provider,line);
-        if (typeof event?.text === "string") response = event.text;
-        if (event?.completed !== undefined) completed = event.completed;
-        if (event?.authenticationRequired) authenticationRequired = true;
-        // Recognised events are consumed here; anything else falls through to the run
-        // log so an early driver exit leaves a readable trace instead of silence.
-        return event !== undefined;
-      },
-    }));
-    if (run.cancelRequested || this.closing) return;
-    if (authenticationRequired) throw new Error("WorkBuddy CLI 需要登录或补齐当前工作区的授权。");
-    if (!completed || !response) throw new Error("CLI 没有返回完成回执。");
-    if (execution.textOnly) {
-      if (!response.trim() || response.length > TEXT_LIMIT_CHARS) throw new Error("CLI 没有返回有效的生成文本。");
-      return { ...receipt, provider: selection.provider, outputText: response };
-    }
-    const json = response.trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i,"$1");
-    let result;
-    try { result = JSON.parse(json); } catch { throw new Error("CLI 没有返回结构化任务结果。"); }
-    const redact = value => Object.entries(execution.env).filter(([key,value])=>value && /(_KEY|_PROXY|_TOKEN)$/i.test(key)).reduce((text,[,secret])=>text.split(secret).join("[redacted]"),value);
-    if (result?.status !== "succeeded") throw new Error(redact(String(result?.reason || "CLI 任务失败。")).slice(0,500));
-    const outputText = node.config.textOutput === true ? result.text : undefined;
-    if (node.config.textOutput === true && (typeof outputText !== "string" || !outputText.trim() || outputText.length > TEXT_LIMIT_CHARS)) throw new Error("CLI 没有返回有效的生成文本。");
-    const reviewed = new Set(Array.isArray(result.reviewedPaths) ? result.reviewedPaths : []);
-    const files = await inspectRequirements(node.requirements?.filter(row=>row.freshness === "validated"), roots);
-    const validated = files.filter(file=>reviewed.has(file.path)).map(({path,sha256})=>({path,sha256}));
-    const evidence = value => Array.isArray(value) ? value.filter(row=>typeof row?.root === "string" && typeof row.path === "string" && /^[a-f0-9]{64}$/.test(row.sha256) && typeof row.attemptId === "string")
-      .map(({root,path,sha256,attemptId})=>({root,path,sha256,attemptId})) : [];
-    return { ...receipt, provider: selection.provider, ...(outputText !== undefined && {outputText:redact(outputText)}),
-      validated, writes:evidence(result.writes), reused:evidence(result.reused) };
+    return track(async () => {
+      const receipt = await this.command(run,node,attempt,{
+        ...execution, argv, prompt,
+        onLine(line) {
+          const event = readCliEvent(selection.provider,line);
+          if (typeof event?.text === "string") response = event.text;
+          if (event?.completed !== undefined) completed = event.completed;
+          if (event?.authenticationRequired) authenticationRequired = true;
+          if (event?.usage) usage = event.usage;
+          // Recognised events are consumed here; anything else falls through to the run
+          // log so an early driver exit leaves a readable trace instead of silence.
+          return event !== undefined;
+        },
+      });
+      if (run.cancelRequested || this.closing) return;
+      if (authenticationRequired) throw new Error("WorkBuddy CLI 需要登录或补齐当前工作区的授权。");
+      if (!completed || !response) throw new Error("CLI 没有返回完成回执。");
+      if (execution.textOnly) {
+        if (!response.trim() || response.length > TEXT_LIMIT_CHARS) throw new Error("CLI 没有返回有效的生成文本。");
+        return { ...receipt, provider: selection.provider, outputText: response };
+      }
+      const json = response.trim().replace(/^```(?:json)?\s*([\s\S]+?)\s*```$/i,"$1");
+      let result;
+      try { result = JSON.parse(json); } catch { throw new Error("CLI 没有返回结构化任务结果。"); }
+      const redact = value => Object.entries(execution.env).filter(([key,value])=>value && /(_KEY|_PROXY|_TOKEN)$/i.test(key)).reduce((text,[,secret])=>text.split(secret).join("[redacted]"),value);
+      if (result?.status !== "succeeded") throw new Error(redact(String(result?.reason || "CLI 任务失败。")).slice(0,500));
+      const outputText = node.config.textOutput === true ? result.text : undefined;
+      if (node.config.textOutput === true && (typeof outputText !== "string" || !outputText.trim() || outputText.length > TEXT_LIMIT_CHARS)) throw new Error("CLI 没有返回有效的生成文本。");
+      const reviewed = new Set(Array.isArray(result.reviewedPaths) ? result.reviewedPaths : []);
+      const files = await inspectRequirements(node.requirements?.filter(row=>row.freshness === "validated"), roots);
+      const validated = files.filter(file=>reviewed.has(file.path)).map(({path,sha256})=>({path,sha256}));
+      const evidence = value => Array.isArray(value) ? value.filter(row=>typeof row?.root === "string" && typeof row.path === "string" && /^[a-f0-9]{64}$/.test(row.sha256) && typeof row.attemptId === "string")
+        .map(({root,path,sha256,attemptId})=>({root,path,sha256,attemptId})) : [];
+      return { ...receipt, provider: selection.provider, ...(outputText !== undefined && {outputText:redact(outputText)}),
+        validated, writes:evidence(result.writes), reused:evidence(result.reused) };
+    });
   }
   async agent(run,node,attempt,retryPreparedAgent = false) {
     attempt.state="waiting_agent";
