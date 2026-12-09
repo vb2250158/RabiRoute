@@ -25,12 +25,20 @@ const categoryEnabled = computed({
 });
 const selectedCategory = computed(() => modelLibraryCategories.find(item => item.value === category.value)!);
 const search = ref("");
-type Row = { id: string; name: string; kind: ModelLibraryCategory; installed?: boolean; detail?: string };
+type Row = { id: string; name: string; kind: ModelLibraryCategory; detail?: string };
+async function apiRows(view: "configured" | "subscriptions"): Promise<Row[]> {
+  const { services } = await readApiModelCatalog(view);
+  return services.flatMap(model =>
+    model.configured && model.id && isApiModelProvider(model.provider, model.credentialMode) &&
+    modelLibraryCategories.some(item => item.value === model.kind)
+      ? [{ id: `api:${model.id}`, name: model.name, kind: model.kind as ModelLibraryCategory, detail: model.model }]
+      : []);
+}
 const sources = {
   speech: async (): Promise<Row[]> => {
     const snapshot = await speechModelManagementClient.snapshot();
-    return snapshot.models.map(model => ({
-      id: model.alias, name: model.name, kind: model.capability, installed: model.downloaded,
+    return snapshot.models.filter(model => model.downloaded).map(model => ({
+      id: model.alias, name: model.name, kind: model.capability,
       detail: model.family
     }));
   },
@@ -41,16 +49,14 @@ const sources = {
       client.request<{ models: { id: string; label: string; installed: boolean }[] }>("/models")
     ]);
     const catalog = new Map(status.models.map(model => [model.id, model.mode]));
-    return management.models.flatMap(model => catalog.has(model.id)
-      ? [{ id: model.id, name: model.label, kind: catalog.get(model.id) === "image" ? "image" : "video", installed: model.installed }]
+    return management.models.flatMap(model => model.installed && catalog.has(model.id)
+      ? [{ id: model.id, name: model.label, kind: catalog.get(model.id) === "image" ? "image" : "video" }]
       : []);
   },
-  api: async (): Promise<Row[]> => (await readApiModelCatalog()).services.flatMap(model =>
-    model.id && isApiModelProvider(model.provider, model.credentialMode) && modelLibraryCategories.some(item => item.value === model.kind)
-      ? [{ id: `api:${model.id}`, name: model.name, kind: model.kind as ModelLibraryCategory, detail: model.model, installed: model.configured }]
-      : []),
+  api: () => apiRows("configured"),
+  subscriptions: () => apiRows("subscriptions"),
   cli: async (): Promise<Row[]> => {
-    const providers = await readLocalCliProviders();
+    const providers = (await readLocalCliProviders(false, true)).filter(provider => provider.installed);
     return [
       ...providers.filter(provider => provider.id !== antigravityCliProviderId).flatMap(provider => provider.models.map(model => ({
         id: `cli:${provider.id}:${model.id}`, name: model.label, kind: "llm" as const, detail: provider.label
@@ -61,10 +67,11 @@ const sources = {
     ];
   },
   antigravity: async (): Promise<Row[]> => {
-    const provider = await readAntigravityCliProvider();
-    return provider?.models.map(model => ({
+    let provider = await readAntigravityCliProvider();
+    if (provider?.catalogState === "refreshing") provider = await readAntigravityCliProvider("wait");
+    return provider?.installed ? provider.models.map(model => ({
       id: `cli:${provider.id}:${model.id}`, name: model.label, kind: "llm", detail: provider.label
-    })) ?? [];
+    })) : [];
   }
 };
 type Source = keyof typeof sources;
@@ -72,7 +79,7 @@ const rows = ref<Partial<Record<Source, Row[]>>>({});
 const errors = ref<Partial<Record<Source, string>>>({});
 const pending = ref<Partial<Record<Source, boolean>>>({});
 const currentSources = computed<Source[]>(() => {
-  if (category.value === "llm") return ["cli", "antigravity", "api"];
+  if (category.value === "llm") return ["cli", "antigravity", "api", "subscriptions"];
   if (category.value === "image") return ["media", "cli", "api"];
   if (category.value === "video") return ["media", "api"];
   if (category.value === "search") return ["api"];
@@ -80,7 +87,9 @@ const currentSources = computed<Source[]>(() => {
 });
 const listed = computed(() => {
   const query = (search.value || "").trim().toLocaleLowerCase();
-  return currentSources.value.flatMap(source => rows.value[source] ?? []).filter(row => row.kind === category.value &&
+  const rowsById = new Map(currentSources.value.flatMap(source => rows.value[source] ?? [])
+    .filter(row => row.kind === category.value).map(row => [row.id, row]));
+  return [...rowsById.values()].filter(row =>
     [row.name, row.id, row.detail].some(value => value?.toLocaleLowerCase().includes(query)));
 });
 const loading = computed(() => currentSources.value.some(source => pending.value[source]));
@@ -136,8 +145,6 @@ onMounted(load);
         <v-list-item>
           <v-list-item-title>{{ row.name }}</v-list-item-title>
           <v-list-item-subtitle>{{ row.id.startsWith('api:') ? row.detail : row.id }}</v-list-item-subtitle>
-          <p v-if="row.installed === false" class="section-note">{{ row.id.startsWith('api:')
-            ? label("尚未配置", "Not configured") : label("尚未安装", "Not installed") }}</p>
           <template #append>
             <v-switch :model-value="preference(row)" :aria-label="`${label('提供', 'Share')} ${row.name}`"
               :disabled="!categoryEnabled"
