@@ -64,3 +64,22 @@ test('unlimited retention preserves previous files and the cap evicts oldest med
   await fs.access(path.join(root, unrelated.output));
   assert.deepEqual(service.jobs.get('old'), { ...old, output: undefined, outputPurged: true });
 });
+
+test('media call details show library model metadata and retained settings without private inputs', () => {
+  const native = { id: 'native', model: 'video-model', workflowId: 'turbo', width: 768, height: 432, frames: 41,
+    generateAudio: false, samplingSteps: 8, firstFrame: 'raw-frame', prompt: 'private text', createdAt: '2026-01-01T00:00:00Z' };
+  const hosted = { id: 'hosted', model: 'api:custom-h3', workflowId: 'minimax_h3_lightx2v', createdAt: '2026-01-01T00:01:00Z',
+    callSettings: { duration: 5, resolution: '768p竖', seed: 12, first_frame: 'private-url', prompt: 'private text' } };
+  const dependencies = { service: { jobs: new Map([[native.id, native], [hosted.id, hosted]]),
+    catalog: { models: [{ id: native.model, label: 'The library label' }], states: {} }, view: () => ({ mediaKind: 'video' }) },
+    keyNames: new Map() };
+  const detail = modelCallDetail(dependencies, 'native');
+  assert.equal(detail.catalogModelName, 'The library label');
+  assert.deepEqual(detail.parameters, { workflowId: 'turbo', width: 768, height: 432, frames: 41,
+    samplingSteps: 8, generateAudio: false, firstFrame: true });
+  const auto = modelCallDetail(dependencies, 'hosted');
+  assert.equal(auto.catalogModelId, 'minimax_h3_lightx2v');
+  assert.equal(auto.catalogModelName, 'H3首尾帧生成视频');
+  assert.deepEqual(auto.parameters, { duration: 5, resolution: '768p竖', seed: 12 });
+  assert.equal(modelCallPage(dependencies, { query: 'minimax_h3_lightx2v' }).items[0].parameters, undefined);
+});

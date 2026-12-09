@@ -2,33 +2,81 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import * as transport from './src/autodlWorkflow.mjs';
+import { assetTypes } from './assets.mjs';
 
 export const isHostedVideo = model => typeof model === 'string' && model.startsWith('api:');
+export const legacyHostedWorkflowId = 'minimax_h3_lightx2v_no_pic';
+const workflows = new Map(transport.AUTODL_WORKFLOWS.filter(row => row.outputType === 'video').map(row => [row.id, row]));
+const acceptMedia = transport.isAutodlMediaInput;
+export const hostedWorkflowRules = id => workflows.get(id)?.input_rules;
+export const hostedWorkflowName = id => workflows.get(id)?.name;
+
+// Store settings for call history separately from provider inputs. The latter
+// can include prompts and media references and have their own lifetime.
+export function hostedCallSettings(id, inputs) {
+  const settings = {};
+  for (const [field, rule] of Object.entries(hostedWorkflowRules(id) ?? {})) {
+    const value = inputs?.[field];
+    if ((['integer', 'number', 'float'].includes(rule.type) && Number.isFinite(value)) ||
+        (rule.type === 'boolean' && typeof value === 'boolean') ||
+        (rule.type === 'enum' && typeof value === 'string' && rule.options?.some(option => option.label === value))) {
+      settings[field] = value;
+    }
+  }
+  return settings;
+}
+
 export function hostedCommand(input) {
   if (!isHostedVideo(input.model) || !input.model.slice(4).trim()) throw new Error('请选择已配置的 AutoDL 工作流。');
   const legacy = !Object.hasOwn(input,'workflowId') && !Object.hasOwn(input,'parameters');
   const allowed = legacy ? ['model','prompt','duration','resolution'] : ['model','workflowId','parameters'];
   if (Object.keys(input).some(key => !allowed.includes(key))) throw new Error('工作流命令包含未知字段。');
-  const workflowId = legacy ? 'minimax_h3_lightx2v_no_pic' : input.workflowId;
-  const row = transport.AUTODL_WORKFLOWS.find(row => row.id === workflowId && row.outputType === 'video');
+  const workflowId = legacy ? legacyHostedWorkflowId : input.workflowId;
+  const row = workflows.get(workflowId);
   if (!row) throw new Error('请选择输出视频的 AutoDL 工作流。');
   const {model,...fields} = input;
-  return {model,workflowId,parameters:transport.validateAutodlInputs(row,legacy ? fields : input.parameters)};
+  return {model,workflowId,parameters:transport.validateAutodlInputs(row,legacy ? fields : input.parameters, acceptMedia)};
 }
+
+// Keep asset IDs in durable jobs. Each execution target resolves its own files.
+export function hostedMediaInputs(command) {
+  const rules = workflows.get(command.workflowId)?.input_rules ?? {};
+  return Object.entries(command.parameters ?? {}).flatMap(([field, value]) => {
+    const kind = rules[field]?.type;
+    return Object.hasOwn(assetTypes, kind) && acceptMedia(value, kind) ? [{ field, kind, value }] : [];
+  });
+}
+
+async function providerInputs(service, job, signal) {
+  const inputs = { ...(job.parameters ?? {prompt:job.prompt,duration:job.duration,resolution:job.resolution}) };
+  const assets = job.computeOnly ? service.computeAssets : service.assets;
+  const staged = new Map();
+  for (const { field, kind, value } of hostedMediaInputs(job)) {
+    if (!staged.has(value.assetId)) {
+      const { file } = await assets.ownedFile(value.assetId, kind, job.externalModelKeyId);
+      staged.set(value.assetId, await service.runtime.stageModelInput(file, assetTypes[kind].mime, signal));
+    }
+    inputs[field] = staged.get(value.assetId);
+  }
+  return inputs;
+}
+
 export async function runHosted(service, job) {
   const api = service.hostedTransport ?? transport, signal = service.controller.signal;
   let message = 'AutoDL 模型不可用，请核对模型服务配置。';
   try {
     const config = await service.videoModels?.resolveModel(job.model.slice(4));
-    if (!config?.apiKey || config.providerType !== 'autodl-comfyui' || config.model !== (job.workflowId ?? 'minimax_h3_lightx2v_no_pic')) throw new Error();
+    if (!config?.apiKey || config.providerType !== 'autodl-comfyui' || config.model !== (job.workflowId ?? legacyHostedWorkflowId)) throw new Error();
     const auth = { token: config.apiKey, signal };
     if (!job.providerJobId) {
+      if (!job.hostedSubmitted) message = 'AutoDL 素材转传失败，请检查 RabiLink 账号和中转服务。';
+      const inputs = !job.hostedSubmitted && await providerInputs(service, job, signal);
       message = 'AutoDL 提交结果未确认，请到供应商核对；不会重新提交。';
       if (job.hostedSubmitted || (job.workflowId && !job.parameters)) throw new Error();
       job.hostedSubmitted = true;
       await service.save(job);
       signal.throwIfAborted();
-      job.providerJobId = await api.submitAutodlWorkflow({ ...auth, workflowId:config.model, inputs:job.parameters ?? {prompt:job.prompt,duration:job.duration,resolution:job.resolution} });
+      job.providerJobId = await api.submitAutodlWorkflow({ ...auth, workflowId:config.model, inputs });
       await service.save(job);
     }
     message = '未能确认 AutoDL 成片，请按原供应商任务编号核对；不会重新提交。';

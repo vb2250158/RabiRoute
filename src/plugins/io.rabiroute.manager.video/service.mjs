@@ -1,4 +1,5 @@
-import { hostedCommand, isHostedVideo, runHosted } from "./hostedVideo.mjs";
+import { hostedCallSettings, hostedCommand, hostedMediaInputs, isHostedVideo, runHosted } from "./hostedVideo.mjs";
+import { isAssetReference } from "./src/autodlWorkflow.mjs";
 import { commandFields, validJobView } from "./contracts.mjs";
 import fs from "node:fs/promises";
 import { checkedFs } from "./requestAccess.mjs";
@@ -23,6 +24,27 @@ export function cliImageCommand(input) {
 
 export class VideoError extends Error {
   constructor(message, status = 400) { super(message); this.status = status; }
+}
+
+async function* readJobReceipts(directory, scope, signal) {
+  signal?.throwIfAborted();
+  const files = (await fs.readdir(directory).catch(error => {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  })).filter(file => /^[0-9a-f-]{36}\.json$/.test(file));
+  // Preserve receipt order with a bounded number of pending reads.
+  const concurrency = 4;
+  for (let offset = 0; offset < files.length; offset += concurrency) {
+    signal?.throwIfAborted();
+    const batch = await Promise.all(files.slice(offset, offset + concurrency).map(async file => {
+      const record = { id: file.slice(0, -5), scope };
+      try { record.job = JSON.parse(await fs.readFile(path.join(directory, file), { encoding: "utf8", signal })); }
+      catch { /* The caller isolates unreadable receipts after the batch settles. */ }
+      return record;
+    }));
+    signal?.throwIfAborted();
+    yield* batch;
+  }
 }
 
 export class VideoService {
@@ -56,12 +78,14 @@ export class VideoService {
     const keyHash=createHash("sha256").update(`${computeOnly?"compute:":""}${key}`).digest("hex");
     return [...this.jobs.values()].find(job=>job.keyHash===keyHash&&Boolean(job.computeOnly)===computeOnly);
   }
-  async initialize({ recover = true } = {}) {
+  async initialize({ recover = true, signal } = {}) {
+    signal?.throwIfAborted();
     // Candidate validation may load existing records, but only the published owner
     // may recover or persist them. Reload after the previous owner actually drains.
     this.jobs.clear(); this.recordIssues = []; this.reservedKeys.clear(); this.unknownKeyScopes.clear();
     this.ownsJobState = recover && !this.runtime.readOnly;
     if (this.ownsJobState) await fs.mkdir(path.join(this.runtime.stateRoot, "jobs"), { recursive: true });
+    signal?.throwIfAborted();
     if (this.ownsJobState) await fs.mkdir(path.join(this.runtime.stateRoot, "compute", "jobs"), { recursive: true });
     const records = [], byId = new Map(), byKey = new Map();
     const keyOf = job => typeof job?.keyHash === "string" && /^[a-f0-9]{64}$/.test(job.keyHash) ? job.keyHash : undefined;
@@ -73,12 +97,9 @@ export class VideoService {
     };
     for (const scope of ["jobs", "compute"]) {
       const directory = scope === "jobs" ? "jobs" : path.join("compute", "jobs");
-      const files = await fs.readdir(path.join(this.runtime.stateRoot, directory)).catch(error => { if (error.code === "ENOENT") return []; throw error; });
-      for (const file of files) {
-        if (!/^[0-9a-f-]{36}\.json$/.test(file)) continue;
-        const record = { id: file.slice(0, -5), scope }; records.push(record);
-        try { record.job = JSON.parse(await fs.readFile(path.join(this.runtime.stateRoot, directory, file), "utf8")); }
-        catch { isolate(record, "unreadable_record"); }
+      for await (const record of readJobReceipts(path.join(this.runtime.stateRoot, directory), scope, signal)) {
+        records.push(record);
+        if (!Object.hasOwn(record, "job")) isolate(record, "unreadable_record");
         const previous = byId.get(record.id);
         if (previous) { isolate(previous, "duplicate_id"); isolate(record, "duplicate_id"); }
         else byId.set(record.id, record);
@@ -103,6 +124,7 @@ export class VideoService {
     }
     // Check all identities before recovering any file. Conflicting rows stay untouched.
     for (const record of records) {
+      signal?.throwIfAborted();
       if (record.issue) continue;
       const job = record.job;
       if (this.ownsJobState && !this.catalog.states[job.status].terminal) {
@@ -129,7 +151,7 @@ export class VideoService {
     this.publish("video.changed", { jobId: job.id, status: job.status });
   }
   view(job) {
-    const { keyHash, commandHash, parameters, firstFrame, lastFrame, output, externalModelKeyId, modelCall, ...value } = job;
+    const { keyHash, commandHash, parameters, callSettings, firstFrame, lastFrame, output, externalModelKeyId, modelCall, ...value } = job;
     const image = isCliImageModel(job.model) || this.catalog.models.find(row=>row.id===job.model)?.mode === "image";
     const prefix = job.computeOnly ? "/api/video/compute/jobs" : "/api/video/jobs";
     return { ...value, mediaKind: image ? "image" : "video", imageUrl: image && job.status === "succeeded" && !job.outputPurged ? `${prefix}/${job.id}/image` : undefined, hasFirstFrame: Boolean(firstFrame), hasLastFrame: Boolean(lastFrame), videoUrl: !image && job.status === "succeeded" && !job.outputPurged ? `${prefix}/${job.id}/video` : undefined };
@@ -278,17 +300,35 @@ export class VideoService {
     access?.assert();
     if (typeof key !== "string" || !/^[A-Za-z0-9._:-]{8,128}$/.test(key)) throw new VideoError("请提供 8–128 字符的 Idempotency-Key。");
     const cliImage = isCliImageModel(input?.model);
-    let command;
-    try { command = isHostedVideo(input?.model) ? hostedCommand(input) : cliImage ? cliImageCommand(input) : validateCommand(input, this.catalog); } catch (error) { throw new VideoError(error.message); }
-    const hash = value => createHash("sha256").update(value).digest("hex");
+    const hosted = isHostedVideo(input?.model);
     const deviceId = options.deviceId || "";
     const externalModelKeyId = options.externalModelKeyId;
+    const assets = options.computeOnly ? this.computeAssets : this.assets;
+    const nativeFrameAssets = new Map();
+    let command;
+    try {
+      if (hosted) command = hostedCommand(input);
+      else if (cliImage) command = cliImageCommand(input);
+      else {
+        const native = { ...input };
+        for (const name of ["firstFrame", "lastFrame"]) {
+          if (!isAssetReference(native[name])) continue;
+          nativeFrameAssets.set(name, native[name].assetId);
+          // Validate the rest of the command and hash the stable asset ID before
+          // reading the file. A repeat can still retrieve its receipt after cleanup.
+          delete native[name];
+        }
+        command = validateCommand(nativeFrameAssets.size ? native : input, this.catalog);
+      }
+    } catch (error) { throw new VideoError(error.message); }
+    const hash = value => createHash("sha256").update(value).digest("hex");
     const keyHash = hash(`${externalModelKeyId ? "model-api:" + externalModelKeyId + ":" : options.computeOnly ? "compute:" : ""}${key}`);
-    const commandHash = hash(JSON.stringify(deviceId ? {...command, computeDeviceId:deviceId} : command));
+    const commandHash = hash(JSON.stringify({ ...command, ...Object.fromEntries([...nativeFrameAssets].map(([field, assetId]) => [field, { assetId }])),
+      ...(deviceId ? { computeDeviceId: deviceId } : {}) }));
     const jobScope = { ...(options.computeOnly ? { computeOnly: true } : {}), ...(externalModelKeyId ? { externalModelKeyId } : {}),
       ...(options.modelCall ? { modelCall: options.modelCall } : {}) };
     return this.exclusive(async () => {
-      if (isHostedVideo(command.model) && !(access ? access.modelServicesAllowed : options.modelServicesAllowed === true)) throw new VideoError("当前请求没有调用本机 API 模型的权限。",403);
+      if (hosted && !(access ? access.modelServicesAllowed : options.modelServicesAllowed === true)) throw new VideoError("当前请求没有调用本机 API 模型的权限。",403);
       if (cliImage && !(access ? access.cliImageAllowed : options.cliImageAllowed === true))
         throw new VideoError("当前请求没有调用本机 CLI 生图的权限。", 403);
       const scope = options.computeOnly ? "compute" : "jobs";
@@ -302,14 +342,33 @@ export class VideoService {
       if (this.unknownKeyScopes.has(scope)) throw new VideoError("该任务目录存在无法识别幂等键的原记录，请恢复原文件后再提交；已有回执仍可查询。", 409);
       if (this.closing) throw new VideoError("视频插件正在停止。", 503);
       if ([...this.jobs.values()].filter(job => !this.catalog.states[job.status].terminal).length >= 8) throw new VideoError("生成队列已满，最多接受 8 个待完成任务。", 429);
-      if (isHostedVideo(command.model)) {
+      if (hosted) {
         if (this.runtime.readOnly) throw new VideoError("只读模式下不能修改视频任务。", 423);
         if (deviceId && options.computeOnly) throw new VideoError("模型执行请求不能转给另一台电脑。");
         if (!deviceId && !(await this.videoModels?.listModels())?.some(row => row.id === command.model.slice(4) && row.model === command.workflowId))
           throw new VideoError("AutoDL 模型不可用。", 409);
         if (options.modelAllowed?.(command.model) === false) throw new VideoError("此电脑未提供所选模型。", 403);
-        return this.enqueue({ ...command, ...(deviceId ? { computeDeviceId: deviceId } : {}),
-          ...jobScope, keyHash, commandHash }, access);
+        const media = hostedMediaInputs(command);
+        if (media.length && !deviceId && !this.runtime.stageModelInput)
+          throw new VideoError("当前 RabiLink 服务尚未提供 AutoDL 素材转传。", 503);
+        for (const { kind, value } of media) {
+          if (isAssetReference(value)) await assets.ownedFile(value.assetId, kind, externalModelKeyId, access);
+        }
+        const inline = new Map();
+        try {
+          for (const { field, value } of media) {
+            if (isAssetReference(value)) continue;
+            if (!inline.has(value)) inline.set(value, (await assets.uploadPng(value, access, externalModelKeyId)).id);
+            command.parameters[field] = { assetId: inline.get(value) };
+          }
+        } catch (error) {
+          for (const id of inline.values()) await assets.remove(id, access).catch(() => {});
+          throw error;
+        }
+        const references = [...new Set(media.map(({ field }) => command.parameters[field].assetId))];
+        return this.enqueue({ ...command, callSettings: hostedCallSettings(command.workflowId, command.parameters),
+          ...(deviceId ? { computeDeviceId: deviceId } : {}),
+          ...(references.length ? { references } : {}), ...jobScope, keyHash, commandHash }, access);
       }
       if (cliImage) {
         if (deviceId && options.computeOnly) throw new VideoError("模型执行请求不能转给另一台电脑。");
@@ -319,6 +378,13 @@ export class VideoService {
         if (options.modelAllowed?.(command.model) === false) throw new VideoError("此电脑未提供所选模型。", 403);
         return this.enqueue({ ...command, ...(deviceId ? { computeDeviceId: deviceId } : {}),
           ...jobScope, keyHash, commandHash }, access);
+      }
+      if (nativeFrameAssets.size) {
+        for (const [name, id] of nativeFrameAssets) {
+          const { file } = await assets.ownedFile(id, "image", externalModelKeyId, access);
+          command[name] = (await checkedFs(access).readFile(file)).toString("base64");
+        }
+        try { command = validateCommand(command, this.catalog); } catch (error) { throw new VideoError(error.message); }
       }
       let capability = deviceId ? await this.remote.status(deviceId, access) : null;
       if (capability?.computeError) throw new VideoError(capability.computeError, 409);

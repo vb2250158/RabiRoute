@@ -36,7 +36,7 @@
 .video-workspace .panel-toolbar > *,
 .video-workspace .node-parameter-toolbar > * { flex-shrink: 0; }
 .video-workspace .panel-toolbar .computer-model-field.compact,
-.video-workspace .node-parameter-toolbar > :is(.text-model-trigger, .agent-picker) {
+.video-workspace .node-parameter-toolbar > .workbench-target-trigger {
   flex: 1 1 120px;
   min-width: 72px;
   max-width: 100%;
@@ -81,8 +81,4 @@
   .video-workspace .panel-toolbar .workflow-action span { display: none; }
   .video-workspace .panel-toolbar .workflow-action { justify-content: center; min-width: 32px; }
 }
-.video-workspace .node-parameter-toolbar .agent-trigger { min-width: 0; flex: 1; }
-.video-workspace .agent-trigger span { overflow: hidden; text-overflow: ellipsis; }
-.video-workspace .agent-trigger > .v-icon:last-child { margin-left: auto; }
-.video-workspace .agent-parameters { margin-top: 10px; }
 .video-workspace .panel-toolbar .panel-send { position: sticky; right: 0; z-index: 1; }

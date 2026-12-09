@@ -7,9 +7,10 @@ import { peerManagerPath } from "../../../../../ribiwebgui/src/peerManagerTarget
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
 import { cachedLocalCliProviders, localCliImageOptions, readLocalCliProviders, readPeerCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { createMediaServiceClient, MediaServiceChangedError } from "./mediaServiceClient";
+import mediaCatalog from "../../catalog.json";
 import ModelLibraryTable from "../../../../../ribiwebgui/src/components/ModelLibraryTable.vue";
 import AddModelDialog from "../../../../../ribiwebgui/src/components/AddModelDialog.vue";
-import { mediaLibraryAbilities, mediaLibrarySource, type ApiModelLibraryRow, type CliModelLibraryRow, type MediaModelCatalogEntry, type MediaWorkflow, type ModelLibraryLabels } from "../../../../../ribiwebgui/src/components/modelLibraryPresentation";
+import { installedMediaLibraryRows, mediaLibraryAbilities, mediaLibrarySource, type ApiModelLibraryRow, type CliModelLibraryRow, type MediaModelCatalogEntry, type MediaWorkflow, type ModelLibraryLabels } from "../../../../../ribiwebgui/src/components/modelLibraryPresentation";
 
 const serviceDeviceId = ref("");
 const route = useRoute();
@@ -21,7 +22,10 @@ const client = createMediaServiceClient(() => serviceDeviceId.value);
 const request = client.request;
 const busy = ref(false);
 const error = ref("");
+const downloadError = ref("");
+const runtimeError = ref("");
 const snapshot = ref<{ online: boolean; computeError?: string; models: MediaModelCatalogEntry[] }>();
+const bundledModels = new Map<string, MediaModelCatalogEntry>(mediaCatalog.models.map(model => [model.id, model]));
 const cliProviders = ref(cachedLocalCliProviders() ?? []);
 const cliRows = computed<CliModelLibraryRow[]>(() => {
   if (props.kind !== "image") return [];
@@ -51,34 +55,41 @@ const management = ref<ModelManagement>();
 const directories = ref<Directories>();
 const modelDirectory = ref("");
 const installing = computed(() => management.value?.job?.state === "running");
+const catalog = computed(() => {
+  const entries = new Map(bundledModels);
+  for (const model of snapshot.value?.models ?? []) entries.set(model.id, model);
+  return entries;
+});
+const missingModelDetails = computed(() => management.value?.models.some(model => !catalog.value.has(model.id)));
+const runtimeProblem = computed(() => runtimeError.value || snapshot.value?.computeError);
 const libraryRows = computed(() => {
-  const catalog = new Map(snapshot.value?.models.map(model => [model.id, model]));
   return (management.value?.models ?? []).flatMap(model => {
-    const entry = catalog.get(model.id);
+    const entry = catalog.value.get(model.id);
     if (!entry || (entry.mode === "image" ? "image" : "video") !== props.kind) return [];
     const abilities = mediaLibraryAbilities(entry, model.workflows ?? [], model.files, props.english);
     return [{ model, id: model.id, name: model.label, abilities, size: `≈ ${sizeLabel(model.bytes)}`,
       runtime: "ComfyUI · CUDA", runtimeIcon: "mdi-chip", sourceUrl: mediaLibrarySource(entry) }];
   });
 });
-const downloadedRows = computed(() => {
-  const query = props.search.trim().toLocaleLowerCase();
-  return libraryRows.value.filter(row => row.model.installed &&
-    [row.name, row.id, ...row.abilities.map(item => item.label)].some(value => value.toLocaleLowerCase().includes(query)));
-});
+const downloadedRows = computed(() => installedMediaLibraryRows(libraryRows.value.filter(row => row.model.installed), props.search, props.english));
 const downloadRows = computed(() => libraryRows.value.filter(row => !row.model.installed));
 const downloadLabels = computed(() => ({ ...props.labels, modelLibrary: props.labels.downloads, empty: props.labels.noDownloads }));
 const requestedDevice = computed(() => typeof route.query.deviceId === "string" ? route.query.deviceId : "");
 function selectDevice(deviceId: string) {
   void router.replace({ query: { ...route.query, deviceId: deviceId || undefined } });
 }
-async function refreshModels() { management.value = await request<ModelManagement>("/models"); }
+async function refreshModels() {
+  management.value = await request<ModelManagement>("/models");
+  // A newer model host may know models that the browser bundle predates.
+  if (!props.settings && !addOpen.value && missingModelDetails.value) await refreshStatus();
+}
 async function loadDirectory() {
   directories.value = await request<Directories>("/models/settings");
   modelDirectory.value = directories.value.modelRoot || "";
 }
 async function loadModelService() {
-  const requests = [refreshModels(), refreshStatus()];
+  const requests = [refreshModels()];
+  if (props.settings || addOpen.value) requests.push(refreshStatus());
   if (props.kind === "image") {
     cliRequest?.abort();
     const controller = new AbortController();
@@ -111,17 +122,28 @@ async function initializeModels() {
 async function install(route: string) { await request(route, { method: "POST" }); await refreshModels(); }
 
 async function refreshStatus() {
-  snapshot.value = await request("/status");
+  const revision = client.selectionRevision();
+  try {
+    snapshot.value = await request("/status");
+    runtimeError.value = "";
+  } catch (cause) {
+    if (revision === client.selectionRevision() && !(cause instanceof MediaServiceChangedError)) {
+      runtimeError.value = props.english ? "Generation service status could not be read." : "暂时无法读取生成服务状态。";
+    }
+  }
 }
-async function action(operation: () => Promise<unknown>) {
+async function action(operation: () => Promise<unknown>, failure = error) {
   if (busy.value) return;
   const revision = client.selectionRevision();
   busy.value = true;
-  error.value = "";
+  failure.value = "";
   try { await operation(); }
   catch (cause) {
-    if (revision === client.selectionRevision() && !(cause instanceof MediaServiceChangedError)) error.value = userFacingError(cause);
+    if (revision === client.selectionRevision() && !(cause instanceof MediaServiceChangedError)) failure.value = userFacingError(cause);
   } finally { if (revision === client.selectionRevision()) busy.value = false; }
+}
+function downloadModel(modelId: string) {
+  return action(() => install(`/models/${modelId}/download`), downloadError);
 }
 async function connect(deviceId: string) {
   client.invalidate();
@@ -134,11 +156,14 @@ async function connect(deviceId: string) {
   initialization.value = undefined;
   modelDirectory.value = "";
   snapshot.value = undefined;
+  runtimeError.value = "";
+  downloadError.value = "";
   events?.close();
   const revision = client.selectionRevision();
   const update = (name: string) => {
     if (revision !== client.selectionRevision()) return;
-    const refresh = name === "video.models" ? refreshModels : name === "video.changed" ? refreshStatus : undefined;
+    const refresh = name === "video.models" ? refreshModels
+      : name === "video.changed" && (props.settings || addOpen.value) ? refreshStatus : undefined;
     void refresh?.().catch(cause => {
       if (!(cause instanceof MediaServiceChangedError)) error.value = userFacingError(cause);
     });
@@ -167,6 +192,12 @@ async function setRuntime(online: boolean) {
 watch(() => [requestedDevice.value, props.kind] as const, ([deviceId, kind], [previousDevice, previousKind]) => {
   if (deviceId !== previousDevice || (kind === "image" && previousKind !== "image")) void connect(deviceId);
 });
+watch(addOpen, open => {
+  if (open && !props.settings) {
+    downloadError.value = "";
+    void refreshStatus();
+  }
+});
 onMounted(() => connect(requestedDevice.value));
 onBeforeUnmount(() => { client.invalidate(); cliRequest?.abort(); events?.close(); });
 </script>
@@ -179,29 +210,35 @@ onBeforeUnmount(() => { client.invalidate(); cliRequest?.abort(); events?.close(
       </div>
       <PeerServerSelect :model-value="serviceDeviceId" :disabled="busy" @changed="selectDevice" />
     </div>
-    <v-alert v-if="error || snapshot?.computeError" type="error" variant="tonal" density="compact" class="mb-3">
-      {{ error || snapshot?.computeError }}
+    <v-alert v-if="error" type="error" variant="tonal" density="compact" class="mb-3">
+      {{ error }}
     </v-alert>
-    <v-progress-linear v-if="busy && !snapshot" indeterminate />
+    <v-progress-linear v-if="busy && !management" indeterminate />
     <template v-if="!settings">
+      <v-alert v-if="missingModelDetails && (snapshot || runtimeError)" type="warning" variant="tonal" density="compact" class="mb-3">
+        {{ english ? "Some model details are unavailable. Available models are shown below." : "部分模型资料暂不可读取，已显示可用模型。" }}
+      </v-alert>
       <p v-if="serviceDeviceId" class="section-note mb-2">当前安装目标为远端电脑，可在齿轮设置里查看。</p>
       <ModelLibraryTable :rows="downloadedRows" :api-rows="apiRows" :usage-kind="kind" :device-id="serviceDeviceId"
-        :labels="labels" :loading="apiLoading || busy || Boolean(error || snapshot?.computeError)"
+        :labels="labels" :loading="apiLoading || (busy && !management)"
         @api-details="(id, modelId) => emit('apiDetails', id, modelId)" />
       <AddModelDialog v-model="addOpen" :show-api="!serviceDeviceId" :can-add-api="Boolean(canAddApi)" @add-api="emit('addApi')">
         <h3>{{ labels.downloads }}</h3>
-        <v-alert v-if="error || snapshot?.computeError" type="error" variant="tonal" density="compact">
-          {{ error || snapshot?.computeError }}
+        <v-alert v-if="error || downloadError" type="error" variant="tonal" density="compact">
+          {{ error || downloadError }}
         </v-alert>
         <v-progress-linear v-if="busy && !management" indeterminate />
         <v-alert v-if="snapshot?.online" type="info" variant="tonal" density="compact">
           {{ english ? "Stop the generation service in settings to download models." : "请先在设置中停止生成服务，再下载模型。" }}
         </v-alert>
-        <ModelLibraryTable :rows="downloadRows" :labels="downloadLabels" :loading="busy || Boolean(error || snapshot?.computeError)">
+        <v-alert v-else-if="runtimeProblem && downloadRows.length" type="warning" variant="tonal" density="compact">
+          {{ english ? "Downloads are unavailable. Check the generation service in settings." : "暂时无法下载模型，可在设置中查看生成服务状态。" }}
+        </v-alert>
+        <ModelLibraryTable :rows="downloadRows" :labels="downloadLabels" :loading="busy && !management">
           <template #action="{ row: { model } }">
             <v-btn color="primary" variant="tonal" size="small" prepend-icon="mdi-download"
-              :disabled="busy || installing || !snapshot || snapshot.online || Boolean(snapshot.computeError)"
-              @click="action(() => install(`/models/${model.id}/download`))">{{ labels.download }}</v-btn>
+              :disabled="busy || installing || !snapshot || snapshot.online || Boolean(runtimeProblem)"
+              @click="downloadModel(model.id)">{{ labels.download }}</v-btn>
           </template>
         </ModelLibraryTable>
         <template v-if="cliRows.length">
@@ -211,7 +248,10 @@ onBeforeUnmount(() => { client.invalidate(); cliRequest?.abort(); events?.close(
       </AddModelDialog>
     </template>
     <template v-else>
-    <div v-if="snapshot && !snapshot.computeError" class="model-service-heading mb-4">
+    <v-alert v-if="runtimeProblem" type="warning" variant="tonal" density="compact" class="mb-3">
+      {{ runtimeProblem }}
+    </v-alert>
+    <div v-if="snapshot && !runtimeProblem" class="model-service-heading mb-4">
       <div>
         <strong>视频生成服务</strong>
         <p class="section-note">{{ snapshot.online ? '服务已就绪' : '服务未启动' }}</p>

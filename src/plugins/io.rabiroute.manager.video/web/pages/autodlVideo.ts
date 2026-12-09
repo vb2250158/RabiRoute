@@ -1,6 +1,7 @@
 import type { ApiModelCatalog, ApiModelService, AutoDlWorkflow, SharedApiModelService } from '../../../../../ribiwebgui/src/components/apiModelCatalog';
 import workflows from '../../../../../packages/autodl-workflows/catalog.json';
 import { workflowValues } from './workflowParameters.ts';
+import { isAutodlMediaInput } from '../../../../../packages/autodl-workflows/validate.mjs';
 export type CloudOption = {id:string;label:string;provider:string;workflow:AutoDlWorkflow};
 export function autodlVideoModels(catalog:ApiModelCatalog):CloudOption[] {
   const providerWorkflows=catalog.providers.video?.find(p=>p.id==='autodl-comfyui')?.workflows || [];
@@ -23,5 +24,5 @@ function projectModels(services: readonly Pick<ApiModelService, "id" | "name" | 
   });
 }
 export function autodlCommand(option:CloudOption,values:Record<string,unknown>,validate=true) {
-  return {model:option.id,workflowId:option.workflow.id,parameters:workflowValues(option.workflow.input_rules,values,validate)};
+  return {model:option.id,workflowId:option.workflow.id,parameters:workflowValues(option.workflow.input_rules,values,validate,isAutodlMediaInput)};
 }

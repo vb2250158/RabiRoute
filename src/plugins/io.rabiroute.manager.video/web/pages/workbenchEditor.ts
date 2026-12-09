@@ -1,10 +1,10 @@
 // Presentation geometry and form metadata. Persistence and DAG rules stay with the original owner.
-// @ts-ignore Shared pure graph contract, also used by the storage/run owners.
-import { validateGraph, resolveLinkedText, isCliNode } from "../../workbenchGraph.mjs";
+import { validateGraph, resolveLinkedText, isCliNode, producesWorkbenchText, includesAgentReplyArtifact,
+  AGENT_REPLY_ARTIFACT_KEY, AGENT_REPLY_FILENAME } from "../../workbenchGraph.mjs";
 import type { NodeLayout } from "./useVideoCanvas";
 import type { CanvasOutput } from "./workbenchCanvasOutputs";
 export { canvasGraphThumbnail, wirePath } from "../../workbenchThumbnail.mjs";
-export { isCliNode };
+export { isCliNode, producesWorkbenchText };
 export type Point = { x:number; y:number };
 export type TextPreview = { attemptId:string; text:string; manual?:boolean };
 export type FlowNode = { id:string; kind:string; title?:string; enabled?:boolean; gate?:boolean; optional?:boolean; config:Record<string,any>; textPreview?:TextPreview; layout?:NodeLayout; inputs?:any[]; requirements?:any[]; [key:string]:unknown };
@@ -99,7 +99,7 @@ export function workflowArtifactLink(runId: string, artifact: WorkbenchArtifactR
     key: artifact.key,
     sourceRunId: runId,
     href: `/api/video${runRoute}/artifacts${query}`,
-    textRoute: `${runRoute}/artifact-text${query}`,
+    ...(artifact.key === AGENT_REPLY_ARTIFACT_KEY && name === AGENT_REPLY_FILENAME ? {} : { textRoute: `${runRoute}/artifact-text${query}` }),
   };
 }
 
@@ -118,6 +118,7 @@ export function initialFlowNodeConfig(kind: string): Record<string, unknown> {
   switch (kind) {
     case "command": return { toolKey: "", argv: [] };
     case "agent": return { textPrompt: "", textOutput: true };
+    case "web-search": return { query: "" };
     case "generate": return { command: {} };
     case "asset": return { mediaKind: "text", ref: { root: "canvas", path: "" } };
     default: return {};
@@ -156,10 +157,12 @@ export function workflowArtifactKeys(node?: FlowNode): string[] {
     const key = node.config.artifactKey ?? "asset";
     return [typeof key === "string" && key ? key : "asset"];
   }
-  return [...new Set((node?.requirements ?? []).map(item => item?.key).filter((key): key is string => typeof key === "string" && key.length > 0))];
+  const declared = (node?.requirements ?? []).map(item => item?.key).filter((key): key is string => typeof key === "string" && key.length > 0);
+  return [...new Set(includesAgentReplyArtifact(node) ? [...declared, AGENT_REPLY_ARTIFACT_KEY] : declared)];
 }
 export function workflowArtifactPath(node: FlowNode | undefined, key: string): string | undefined {
   if (node?.kind === "asset" && !node.config.legacyCardId && workflowArtifactKeys(node).includes(key)) return node.config.ref?.path;
+  if (key === AGENT_REPLY_ARTIFACT_KEY && includesAgentReplyArtifact(node)) return AGENT_REPLY_FILENAME;
   return node?.requirements?.find(item => item?.key === key)?.path;
 }
 /** Edge kinds stay three in storage; the canvas only offers one in port and one out port. */
@@ -180,9 +183,13 @@ export function resolveEdgeKind(input: {
   if (input.from === input.to) return undefined;
   const textSources = new Set(input.textSourceIds ?? []);
   const mediaTargets = new Set(input.mediaIds ?? []);
+  if (input.targetNode?.kind === "web-search") {
+    if (textSources.has(input.from) || producesWorkbenchText(input.sourceNode)) return "content";
+    return input.sourceNode && !mediaTargets.has(input.from) ? "step" : undefined;
+  }
   if (textSources.has(input.from) && mediaTargets.has(input.to)) return "content";
   if (input.sourceNode && input.targetNode && workflowArtifactKeys(input.sourceNode).length) return "input";
-  if (input.targetNode?.config.textOutput === true && (mediaTargets.has(input.from) || input.sourceNode?.config.textOutput === true)) return "content";
+  if (input.targetNode?.config.textOutput === true && (mediaTargets.has(input.from) || producesWorkbenchText(input.sourceNode))) return "content";
   if (!input.sourceNode || !input.targetNode) return undefined;
   return "step";
 }

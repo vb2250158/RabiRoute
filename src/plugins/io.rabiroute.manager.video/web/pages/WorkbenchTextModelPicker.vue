@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
+import WorkbenchTargetMenu from "./WorkbenchTargetMenu.vue";
 import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { cachedWorkbenchChatModels, readWorkbenchChatModels, type WorkbenchAgentEntry, type WorkbenchAgentSelection } from "./workbenchAgentCatalog";
 import { cachedWorkbenchCliModels, cliPreviewAccessDenied, readWorkbenchCliModels } from "./workbenchReadPreviews";
@@ -140,25 +141,17 @@ function choose(model: Model) {
 </script>
 
 <template>
-  <v-menu :model-value="open" :close-on-content-click="false" location="bottom start" @update:model-value="toggle">
-    <template #activator="{ props: menu }">
-      <button v-bind="menu" type="button" class="settings-trigger text-model-trigger" :aria-label="`${label ?? '文本生成模型'}，${triggerTitle}`" :title="triggerTitle">
-        <span class="text-model-selection">
-          <span>{{ triggerLabel }}</span>
-          <small v-if="selectedModel?.accountUsername">{{ selectedModel.accountUsername }}</small>
-        </span>
-        <v-icon icon="mdi-chevron-down" size="14" />
-      </button>
+  <WorkbenchTargetMenu :open="open" v-model:search="search" :label="`${label ?? '文本生成模型'}，${triggerTitle}`"
+    :title="triggerTitle" search-label="搜索提供商或模型" @update:open="toggle">
+    <template #selection>
+      <span>{{ triggerLabel }}</span>
+      <small v-if="selectedModel?.accountUsername">{{ selectedModel.accountUsername }}</small>
     </template>
-    <v-card class="text-model-menu">
-      <v-text-field v-model="search" aria-label="搜索提供商或模型" placeholder="搜索提供商或模型"
-        prepend-inner-icon="mdi-magnify" variant="outlined" density="compact" hide-details autofocus />
+    <template #sources>
       <v-progress-linear v-if="loading && !providers.length" indeterminate aria-label="正在读取模型" />
-      <div v-if="filtered.length" class="text-model-columns">
-        <v-list density="compact" aria-label="提供商" class="text-model-list">
           <v-list-subheader>提供商</v-list-subheader>
           <v-list-item v-for="provider in filtered" :key="provider.id" :title="provider.label" :subtitle="provider.detail" class="text-model-provider"
-            :active="activeProvider?.id === provider.id" color="primary" append-icon="mdi-chevron-right" @click="browsing = provider.id">
+            :active="activeProvider?.id === provider.id" color="primary" append-icon="mdi-chevron-right" link @click="browsing = provider.id">
             <template #prepend>
               <span class="text-model-leading-icon" aria-hidden="true">
                 <AgentAvatar v-if="provider.agent" :provider="provider.agent" :size="22" />
@@ -166,43 +159,31 @@ function choose(model: Model) {
               </span>
             </template>
           </v-list-item>
-        </v-list>
-        <v-list density="compact" aria-label="模型" class="text-model-list">
+    </template>
+    <template #choices>
           <v-list-subheader>模型</v-list-subheader>
           <v-list-subheader v-if="activePreview">上次读取</v-list-subheader>
           <v-list-item v-for="model in activeProvider?.models ?? []" :key="model.id" :title="model.label" :subtitle="model.accountUsername"
-            :active="model.id === selectedId" :disabled="activePreview" class="text-model-option" color="primary" @click="choose(model)">
+            :active="model.id === selectedId" :disabled="activePreview" class="text-model-option" color="primary" link @click="choose(model)">
             <template #prepend>
               <span class="text-model-leading-icon" aria-hidden="true"><v-icon icon="mdi-brain" size="17" /></span>
             </template>
           </v-list-item>
-        </v-list>
-      </div>
-      <p v-else-if="!loading && !errors.length" class="text-model-message" role="status">{{ search.trim() ? "没有匹配的模型。" : "没有可用的文本模型。" }}</p>
+          <p v-if="!filtered.length && !loading && !errors.length" class="text-model-message" role="status">{{ search.trim() ? "没有匹配的模型。" : "没有可用的文本模型。" }}</p>
+    </template>
+    <template #footer>
       <div v-if="errors.length" class="text-model-message" role="status">
         {{ errors.join(" ") }} <v-btn size="small" variant="text" @click="loadModels">重试</v-btn>
       </div>
-    </v-card>
-  </v-menu>
+    </template>
+  </WorkbenchTargetMenu>
 </template>
 
 <style scoped>
-.text-model-trigger { min-width: 0; max-width: 100%; }
-.text-model-selection { display: grid; min-width: 0; text-align: start; }
-.text-model-selection > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .text-model-leading-icon { display: grid; place-items: center; width: 22px; margin-inline-end: 8px; }
-.text-model-list .text-model-provider { padding-inline: 8px; }
+.text-model-provider { padding-inline: 8px; }
 .text-model-provider :deep(.v-list-item__append .v-list-item__spacer) { width: 4px; }
 .text-model-provider :deep(.v-list-item-title) { white-space: normal; overflow-wrap: anywhere; }
 .text-model-option :deep(.v-list-item-subtitle) { display: block; white-space: normal; overflow-wrap: anywhere; }
-.text-model-menu { width: min(550px, calc(100vw - 24px)); padding: 8px; }
-.text-model-columns { display: grid; grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); gap: 8px; }
-.text-model-list { min-width: 0; max-height: min(320px, 42vh); overflow-y: auto; }
-.text-model-list + .text-model-list { border-inline-start: 1px solid var(--rr-border); }
 .text-model-message { padding: 8px; color: var(--rr-muted); font-size: 13px; }
-@media (max-width: 480px) {
-  .text-model-columns { grid-template-columns: 1fr; gap: 0; }
-  .text-model-list { max-height: 24vh; }
-  .text-model-list + .text-model-list { border-inline-start: 0; border-block-start: 1px solid var(--rr-border); }
-}
 </style>

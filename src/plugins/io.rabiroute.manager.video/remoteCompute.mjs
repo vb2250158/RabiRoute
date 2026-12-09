@@ -3,7 +3,7 @@ import path from "node:path";
 import { validateCommand } from "./workflow.mjs";
 import { assetTypes } from "./assets.mjs";
 import { cliImageCommand, isCliImageModel, VideoError } from "./service.mjs";
-import { hostedCommand, isHostedVideo } from "./hostedVideo.mjs";
+import { hostedCommand, hostedMediaInputs, isHostedVideo } from "./hostedVideo.mjs";
 import { safeTarget } from "./models.mjs";
 
 // The workspace remains local. Peer records are execution receipts and temporary inputs only.
@@ -84,6 +84,18 @@ export class RemoteVideoCompute {
         references.push((await this.upload(deviceId, record.kind, file)).id);
       }
       if (command.references) command.references = references;
+      if (hosted) {
+        const transferred = new Map();
+        for (const { field, kind, value } of hostedMediaInputs(command)) {
+          if (!transferred.has(value.assetId)) {
+            const { file } = await assets.ownedFile(value.assetId, kind, job.externalModelKeyId);
+            const { id } = await this.upload(deviceId, kind, file);
+            references.push(id);
+            transferred.set(value.assetId, id);
+          }
+          command.parameters[field] = { assetId: transferred.get(value.assetId) };
+        }
+      }
       submissionAttempted = true;
       const submitted = await this.json(deviceId, "/compute/jobs", {
         method: "POST", headers: { "content-type": "application/json", "idempotency-key": `compute:${job.id}` }, body: JSON.stringify(command), signal
@@ -145,7 +157,9 @@ export class RemoteVideoCompute {
       throw error;
     } finally {
       // Assets can be removed only after a terminal receipt; unknown work retains its inputs.
-      if (!submissionAttempted) for (const id of references) await this.json(deviceId, `/compute/assets/${id}`, {method:"DELETE"}).catch(() => {});
+      if (!submissionAttempted || (!remoteId && job.computeOutcome !== "unknown" && (cliImage || hosted))) {
+        for (const id of references) await this.json(deviceId, `/compute/assets/${id}`, {method:"DELETE"}).catch(() => {});
+      }
     }
   }
   async finish(job) {

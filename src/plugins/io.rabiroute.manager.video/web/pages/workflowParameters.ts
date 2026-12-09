@@ -5,12 +5,12 @@ export const mediaRule = (rule:WorkflowRule) => ['image','audio','video'].includ
 export function workflowDefaults(rules:WorkflowRules) {
   return Object.fromEntries(Object.entries(rules).filter(([,r])=>r.default != null && r.default !== '' && !String(r.default).startsWith('default_local_path:')).map(([k,r])=>[k,r.default]));
 }
-export function workflowValues(rules:WorkflowRules, values:Record<string,unknown>, validate=true) {
+export function workflowValues(rules:WorkflowRules, values:Record<string,unknown>, validate=true, acceptMediaInput?: (value: unknown, kind: string) => boolean) {
   const result:Record<string,unknown>={};
   for(const [key,r] of Object.entries(rules)) {
     const v=values[key];
     if(v==null || v==='') continue;
     result[key]=(r.type==='integer'||r.type==='number') && typeof v==='string' && v.trim() ? Number(v) : v;
   }
-  return validate ? validateAutodlInputs({input_rules:rules},result) : result;
+  return validate ? validateAutodlInputs({input_rules:rules},result,acceptMediaInput) : result;
 }

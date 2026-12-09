@@ -3,6 +3,8 @@ import type { IncomingMessage } from "node:http";
 import type { createVideoRuntime, VideoRequestAccess } from "./videoRuntime.js";
 import { ApiContractError } from "@rabiroute/host-api/manager/apiOperationContract";
 import type { ApiHttpProxyDefinition, ApiOperationContract, ApiOperationDefinition, ApiOperationInput, ApiOperationResult, ApiOperationStream, ApiSchema, ApiMethod } from "@rabiroute/host-api/manager/apiOperationContract";
+// @ts-ignore Native plugin discovery copy is shared with the external model API.
+import { videoSubmissionInputGuide, videoSubmissionSearchTerms } from "../../contracts.mjs";
 
 type Admission = Readonly<{ access: VideoRequestAccess; deviceId: string; modelAllowed(id: string): boolean }>;
 export type VideoNativeJob = { id: string; model: string; status: string; computeOnly?: boolean; [field: string]: unknown };
@@ -206,7 +208,7 @@ function videoDiscovery(name: string, canonical = false): ApiOperationDefinition
       title: videoPurposes[name],
       summary: "创建或编辑工作台模板画布前查看。capabilities.agent.executionModes 提供 Agent 会话、Agent CLI、API 模型直连的用途和配置示例。命令节点用于运行已绑定的工具或脚本。",
       category: { id: "workbench", title: "工作台", parentId: "runtime" },
-      keywords: ["模板画布", "工作流节点", "Agent 节点", "CLI 节点", "命令节点", "文本节点", "API 模型直连", "调研节点", "workbench definition", "canvas node types", "agent execution modes", "cli", "api model"],
+      keywords: ["模板画布", "工作流节点", "Agent 节点", "CLI 节点", "命令节点", "文本节点", "联网搜索节点", "API 模型直连", "调研节点", "workbench definition", "canvas node types", "web search node", "agent execution modes", "cli", "api model"],
       relatedOperations: ["manager.workbench.canvas-edit", "manager.workbench.cli-list", "manager.workbench.projects-list"],
     };
     const fromRun = { field: "path.runId", operationId: "manager.workbench.run-create", resultPath: "/id" };
@@ -232,9 +234,17 @@ function videoDiscovery(name: string, canonical = false): ApiOperationDefinition
   }
   const title = videoPurposes[name];
   if (!title) return undefined;
-  return { title, summary: title + (name === "jobs.submit" || name === "compute.job-submit" ? "。先读取模型与素材目录，提交后保留任务 ID 和原 Idempotency-Key，通过任务状态确认结果。" : "。"),
+  if (name === "jobs.submit") return {
+    title: "提交视频生成任务（图生视频、文生视频）",
+    summary: `${videoSubmissionInputGuide} 通过 Rabi 已配置的模型提交，保留原 Idempotency-Key 和返回的任务 ID。`,
+    category: { id: "video", title: "视频生成", parentId: "runtime" },
+    keywords: [title, "jobs submit", "video", ...videoSubmissionSearchTerms],
+    inputSources: [{ field: "body.model", operationId: "manager.video.models.read", resultPath: "/models", valuePath: "/id" }],
+    relatedOperations: ["manager.video.models.read", "manager.model-services.shared.read", "manager.video.job.read", "manager.video.job-video"],
+  };
+  return { title, summary: title + (name === "compute.job-submit" ? "。先读取模型与素材目录，提交后保留任务 ID 和原 Idempotency-Key，通过任务状态确认结果。" : "。"),
     category: { id: "video", title: "视频生成", parentId: "runtime" }, keywords: [title, name.replace(/[.-]/g, " "), "video"],
-    ...(name === "jobs.submit" || name === "compute.job-submit" ? { inputSources: [{ field: "body.model", operationId: "manager.video.models.read", resultPath: "/models", valuePath: "/id" }], relatedOperations: ["manager.video.models.read", "manager.video.assets.upload", "manager.video.jobs.list"] }
+    ...(name === "compute.job-submit" ? { inputSources: [{ field: "body.model", operationId: "manager.video.models.read", resultPath: "/models", valuePath: "/id" }], relatedOperations: ["manager.video.models.read", "manager.video.assets.upload", "manager.video.jobs.list"] }
       : name === "job.read" || name === "job.cancel" || name === "job-image" || name === "job-video" ? { inputSources: [{ field: "path.mediaId", operationId: "manager.video.jobs.list", resultPath: "/jobs", valuePath: "/id" }] }
       : name.startsWith("models.") && name !== "models.read" ? { relatedOperations: ["manager.video.models.read", "manager.video.models.initialization"] } : {}) };
 }

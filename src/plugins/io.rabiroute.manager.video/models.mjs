@@ -97,8 +97,9 @@ export class VideoModels {
     this.settings = { revision: 0, modelRoot: null, layout: "flat" }; this.job = null; this.flight = null;
     this.controller = new AbortController(); this.closed = false;
   }
-  async initialize() {
-    const text = await fs.readFile(this.file, "utf8").catch(error => { if (error.code === "ENOENT") return null; throw error; });
+  async initialize({ signal } = {}) {
+    const text = await fs.readFile(this.file, { encoding: "utf8", signal }).catch(error => { if (error.code === "ENOENT") return null; throw error; });
+    signal?.throwIfAborted();
     this.settings = { revision: 0, modelRoot: null, layout: "flat" };
     if (text) {
       const value = JSON.parse(text);

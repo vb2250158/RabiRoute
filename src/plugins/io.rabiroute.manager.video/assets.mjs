@@ -1,6 +1,7 @@
 import { checkedFs } from "./requestAccess.mjs";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { Readable } from "node:stream";
 
 const packageRoot = process.env.RABIROUTE_PACKAGE_ROOT;
 const requireRuntime = createRequire(packageRoot && path.isAbsolute(packageRoot) ? path.join(packageRoot,"package.json") : import.meta.url);
@@ -30,6 +31,17 @@ export class VideoAssets {
     return record;
   }
   async file(id, access) { const record = await this.read(id, access); return { record, file: await safeTarget(this.root, `${id}.${assetTypes[record.kind].extension}`, access) }; }
+  async ownedFile(id, kind, keyId, access) {
+    const result = await this.file(id, access);
+    if (result.record.externalModelKeyId !== keyId) throw new VideoError("参考素材不存在，请重新上传。", 404);
+    if (result.record.kind !== kind) throw new VideoError("参考素材类型与工作流字段不匹配。", 422);
+    return result;
+  }
+  uploadPng(base64, access, keyId) {
+    const bytes = Buffer.from(base64, "base64");
+    const request = Object.assign(Readable.from([bytes]), { headers: { "content-length": bytes.length } });
+    return this.upload(request, "image", access, undefined, keyId);
+  }
   async upload(request, kind, access, inspect, externalModelKeyId) {
     const fs = checkedFs(access); access?.assert();
     const type = Object.hasOwn(assetTypes, kind) ? assetTypes[kind] : undefined;
@@ -40,7 +52,6 @@ export class VideoAssets {
     this.pending = true;
     let uploadedFile;
     try {
-      const nativePng = !inspect && kind === "image" && this.runtime.installed && !await this.runtime.installed(access);
       if (!inspect && kind !== "image" && this.runtime.installed && !await this.runtime.installed(access)) throw new VideoError("请先在模型管理中安装视频运行环境，再上传参考素材。", 409);
       await fs.mkdir(this.root, { recursive: true });
       const id = randomUUID(), file = await safeTarget(this.root, `${id}.${type.extension}`, access);
@@ -52,7 +63,13 @@ export class VideoAssets {
       access?.assert();
       if (!size || this.closed) throw new VideoError("素材上传未完成。");
       let metadata;
-      try { metadata = nativePng ? await inspectPng(file,fs) : inspect ? await inspect(kind, file, access) : await this.runtime.inspectAsset(id, kind, access); }
+      try {
+        // PNG decoding is independent of ComfyUI and remains available while its
+        // runtime is starting, active, or unavailable on the model host.
+        if (kind === "image") metadata = await inspectPng(file, fs);
+        else if (inspect) metadata = await inspect(kind, file, access);
+        else metadata = await this.runtime.inspectAsset(id, kind, access);
+      }
       catch (error) { access?.assert(); if (inspect && error instanceof VideoError) throw error; throw new VideoError("素材无法解码或超出限制，请检查格式、尺寸、帧率和时长。", 422); }
       if (this.closed) throw new VideoError("素材服务正在关闭。", 503);
       const record = { id, kind, size, ...metadata };

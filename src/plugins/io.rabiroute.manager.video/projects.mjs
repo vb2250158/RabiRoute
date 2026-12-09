@@ -7,17 +7,19 @@ import {WorkbenchProjects, previewFromItems} from './workbenchProjects.mjs';
 import definition from './workbench-definition.json' with {type:'json'};
 
 export class VideoProjects extends WorkbenchProjects {
-  constructor(runtime) { super(runtime,definition); this.recordIssues=[]; }
+  constructor(runtime) { super(runtime,definition); this.recordIssues=[]; this.projectListReads=new Map(); }
   file(id) { if(!new RegExp(projectFields.id.pattern).test(id)) throw new VideoError('项目不存在。',404); return path.join(this.legacyRoot,`${id}.json`); }
+  validateLegacyProject(id, value) {
+    if (!value || String(value.id) !== String(id) || typeof value.title !== 'string' || typeof value.updatedAt !== 'string'
+      || !Number.isSafeInteger(value.revision) || value.revision < 0) throw new VideoError('原项目记录损坏，请恢复原文件后再编辑。',409);
+    return value;
+  }
   async read(id,access) {
     this.file(id);
     if(await this.modern(id,access)) throw new VideoError('此项目已升级为工作台画布，请更新客户端后打开。',426);
     const fs=checkedFs(access);
     try {
-      const value=JSON.parse(await fs.readFile(this.file(id),'utf8'));
-      if (!value || String(value.id) !== String(id) || typeof value.title !== 'string' || typeof value.updatedAt !== 'string'
-        || !Number.isSafeInteger(value.revision) || value.revision < 0) throw new VideoError('原项目记录损坏，请恢复原文件后再编辑。',409);
-      return value;
+      return this.validateLegacyProject(id, JSON.parse(await fs.readFile(this.file(id),'utf8')));
     }
     catch(error) { if(error.code==='ENOENT') throw new VideoError('项目不存在。',404); throw error; }
   }
@@ -31,16 +33,20 @@ export class VideoProjects extends WorkbenchProjects {
     const summaryStart = performance.now();
     const summaries = [], issues = [];
     const currentIds = new Set(modernNames.filter(name => /^[a-f0-9-]{36}$/.test(name)));
-    const entries = [...Array.from(currentIds, id => ({ id, modern: true })),
-      ...names.filter(name => /^[a-f0-9-]{36}\.json$/.test(name)).map(name => ({ id: name.slice(0, -5), modern: false }))];
-    const readSummary = async ({ id, modern }) => {
+    const legacyIds = new Set(names.filter(name => /^[a-f0-9-]{36}\.json$/.test(name)).map(name => name.slice(0, -5)));
+    const ids = [...new Set([...currentIds, ...legacyIds])];
+    const readSummary = async id => {
       try {
-        if (!modern) {
-          const { title, updatedAt, revision, value } = await this.read(id, access);
-          return { id, title, updatedAt, revision, version: 1, cardCount: Array.isArray(value?.items) ? value.items.length : 0, preview: previewFromItems(value?.items) };
+        const project = currentIds.has(id) ? await this.modern(id, access, this.projectListReads) : undefined;
+        if (!project && legacyIds.has(id)) {
+          if (await this.modern(id, access)) return;
+          return await this.json(this.file(id), access, this.projectListReads, record => {
+            const { title, updatedAt, revision, value } = this.validateLegacyProject(id, record);
+            return { id, title, updatedAt, revision, version: 1, cardCount: Array.isArray(value?.items) ? value.items.length : 0, preview: previewFromItems(value?.items) };
+          });
         }
-        const record = await this.readProject(id, access, true);
-        const canvas = await this.readCanvasSummary(id, record.defaultCanvasId, access);
+        const record = this.validateProject(project, id, true);
+        const canvas = await this.readCanvasSummary(id, record.defaultCanvasId, access, this.projectListReads);
         return {
           ...record, title: canvas?.mediaEditor ? canvas.name : record.title,
           updatedAt: canvas?.updatedAt > record.updatedAt ? canvas.updatedAt : record.updatedAt,
@@ -49,12 +55,13 @@ export class VideoProjects extends WorkbenchProjects {
         };
       } catch (error) {
         access?.assert();
-        if (modern || error.status !== 426) issues.push({ id, scope: "projects", code: "unreadable_record" });
+        if (error.status !== 426) issues.push({ id, scope: "projects", code: "unreadable_record" });
       }
     };
     try {
-      for (let offset = 0; offset < entries.length; offset += 8) {
-        summaries.push(...(await Promise.all(entries.slice(offset, offset + 8).map(readSummary))).filter(Boolean));
+      const concurrency = 16;
+      for (let offset = 0; offset < ids.length; offset += concurrency) {
+        summaries.push(...(await Promise.all(ids.slice(offset, offset + concurrency).map(readSummary))).filter(Boolean));
       }
       access?.assert();
       this.recordIssues = issues;

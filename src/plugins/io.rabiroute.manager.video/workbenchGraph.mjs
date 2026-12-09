@@ -12,6 +12,21 @@ const cliProviderId = new RegExp(cliProviderIdPattern);
 export function isCliNode(node) {
   return Boolean(node?.kind === "command" || (node?.kind === "agent" && node.config?.cli && !node.config.manualContent));
 }
+export function producesWorkbenchText(node) {
+  return node?.kind === "web-search" || (node?.kind === "agent" && node.config?.textOutput === true);
+}
+export const AGENT_REPLY_ARTIFACT_KEY = "agent-final-reply";
+export const AGENT_REPLY_FILENAME = "最终回复.md";
+export function supportsAgentReplyArtifact(node) {
+  return node?.kind === "agent" && !node.config?.manualContent && !node.config?.apiModelId &&
+    node.config?.textOutput !== true && !!(node.config?.cli || node.config?.target?.threadId || node.config?.agentBindingKey) &&
+    !node.requirements?.some(row => row.key === AGENT_REPLY_ARTIFACT_KEY);
+}
+export function includesAgentReplyArtifact(node, hasOtherProducts = false) {
+  if (!supportsAgentReplyArtifact(node)) return false;
+  const mode = node.config.finalReplyArtifact ?? "auto";
+  return mode === "include" || (mode === "auto" && !hasOtherProducts);
+}
 // Validate the expanded run graph with the same command parser used by media.submit.
 export function validateHostedVideoNodes(nodes, models, parseCommand, snapshot, workflowRules) {
   const registered = new Map(models.map(model => [`api:${model.id}`, model]));
@@ -26,9 +41,9 @@ export function validateHostedVideoNodes(nodes, models, parseCommand, snapshot, 
       const source = snapshot.graph.nodes.find(n => (n.config.legacyCardId || n.id) === link.from);
       const rules = workflowRules.get(record.model);
       if (!source || !rules || !Object.hasOwn(rules,link.parameter) || rules[link.parameter].type !== source.config.mediaKind) fail('连线素材类型与工作流字段不匹配。');
-      const url = source.config.providerUrl;
-      if (typeof url !== 'string' || !url) fail(`请为 ${link.parameter} 的来源素材指定服务商可访问的 HTTP(S) 地址。`); // URL syntax is validated once by parseCommand.
-      command.parameters = {...command.parameters,[link.parameter]:url};
+      const { assetId, providerUrl } = source.config;
+      if (!assetId && !providerUrl) fail(`请先上传 ${link.parameter} 对应的素材。`);
+      command.parameters = {...command.parameters,[link.parameter]:assetId ? { assetId } : providerUrl};
     }
     const normalized = parseCommand(command);
     if (normalized.workflowId !== undefined && normalized.workflowId !== record.model) fail('所选工作流与模型配置不匹配。');
@@ -58,6 +73,10 @@ export function validateGraph(graph, definition) {
   for (const node of graph.nodes) {
     if (!definition.capabilities[node.kind]) fail(`不支持的节点能力：${node.kind}`);
     if (!object(node.config)) fail(`节点 ${node.id} 缺少配置。`);
+    if (node.kind === "agent" && node.config.finalReplyArtifact !== undefined &&
+      !["auto", "exclude", "include"].includes(node.config.finalReplyArtifact)) fail("最终回复收录方式无效。");
+    if (node.kind === "web-search" && (typeof node.config.query !== "string" || node.config.query.length > 2000))
+      fail("搜索词须为最多 2,000 字符的文本。");
     const list = node.config.itemList;
     if (list !== undefined) {
       const source = list?.source;
@@ -213,7 +232,8 @@ function validateMediaLinks(value) {
   if (!Array.isArray(value.mediaLinks) || value.mediaLinks.length > 2000) fail("内容连线列表无效。");
   const cards = new Map(value.graph.nodes.filter(node => node.config.legacyCardId).map(node => [node.config.legacyCardId, node.config.mediaKind]));
   for (const node of value.graph.nodes) {
-    if (node.kind === "agent" && !node.config.legacyCardId) cards.set(node.id, node.config.textOutput === true ? "text" : "agent");
+    if (producesWorkbenchText(node) && !node.config.legacyCardId) cards.set(node.id, "text");
+    else if (node.kind === "agent" && !node.config.legacyCardId) cards.set(node.id, "agent");
   }
   const byCard = new Map(value.graph.nodes.map(n => [n.config.legacyCardId || n.id, n]));
   const occupied = new Map();
@@ -231,6 +251,7 @@ function validateMediaLinks(value) {
   for (const link of value.mediaLinks) {
     const mediaToText = object(link) && ["image","video","audio"].includes(cards.get(link.from)) && cards.get(link.to) === "text";
     if (!object(link) || (link.parameter === undefined && !mediaToText && cards.get(link.from) !== "text") || link.from === link.to || !cards.has(link.to)) fail("内容连线需要有效的素材来源和目标。");
+    if (byCard.get(link.to)?.kind === "web-search" && cards.get(link.from) !== "text") fail("联网搜索只接受文本输入。");
     const inputs = dependencies.get(link.to);
     if (link.parameter === undefined && inputs.has(link.from)) fail("已经连接了这份内容。");
     inputs.add(link.from);
@@ -262,7 +283,8 @@ export function validateCanvas(value, definition) {
       }
       if (output.label !== undefined && (typeof output.label !== "string" || output.label.length > 200)) fail("画布对外产物的名称无效。");
       const node = validated.nodes.get(output.nodeId);
-      if (typeof output.artifactKey !== "string" || !node?.requirements?.some(requirement => requirement.key === output.artifactKey && (requirement.type ?? "file") === "file")) {
+      const implicitReply = output.artifactKey === AGENT_REPLY_ARTIFACT_KEY && supportsAgentReplyArtifact(node);
+      if (!implicitReply && (typeof output.artifactKey !== "string" || !node?.requirements?.some(requirement => requirement.key === output.artifactKey && (requirement.type ?? "file") === "file"))) {
         fail(`画布对外产物 ${output.key} 必须引用节点已声明的文件产物。`);
       }
       keys.add(output.key);

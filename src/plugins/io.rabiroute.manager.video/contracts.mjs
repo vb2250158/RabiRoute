@@ -1,19 +1,24 @@
 // Native field definitions own validation, normalization and executable discovery.
 // Wire schemas describe deferred fields without intercepting original owner errors.
 import { workbenchResponses } from "./workbenchContracts.mjs";
+export const videoSubmissionSearchTerms = Object.freeze([
+  "图生视频", "图文生视频", "文生视频", "首尾帧", "首帧", "尾帧", "参考图生视频",
+  "MiniMax H3", "ComfyUI", "AutoDL", "image to video", "text to video", "first frame", "last frame",
+]);
+export const videoSubmissionInputGuide = "ComfyUI 与 AutoDL 共用视频任务接口。两边都可以上传素材后传 {assetId}，图片也可以直接传 PNG Base64。本地 H3 首尾帧用 firstFrame / lastFrame，AutoDL 用已配置的 model、workflowId 和 parameters 中的工作流媒体字段，Rabi 自动转传素材。";
 const field = (description, schema = {}) => Object.freeze({ description, ...schema });
 export const commandFields = Object.freeze({
   model: field("Model ID from the current catalog; required.", { type: "string" }),
   prompt: field("Required nonblank string, at most 12000 characters before trimming; native owner trims it.", { type: "string", maxLength: 12000 }),
   workflowId: field("Configured AutoDL workflow ID.", { type: "string" }),
-  parameters: field("AutoDL input fields from this workflow's contract.", { type: "object" }),
+  parameters: field("AutoDL workflow fields. Media accepts an {assetId} object, an HTTP(S) URL or (for images) PNG Base64. Rabi stages local media automatically.", { type: "object" }),
   duration: field("Legacy AutoDL H3 duration.", { type: "integer" }),
   resolution: field("AutoDL H3 only: currently 480p portrait.", { type: "string", enum: ["480p竖"] }),
   width: field("Safe integer >=256, multiple of 32; null/omission uses model width; width*height <= model.maxArea.", { type: ["integer", "null"], minimum: 256, multipleOf: 32 }),
   height: field("Safe integer >=256, multiple of 32; null/omission uses model height; image dimensions <=2048.", { type: ["integer", "null"], minimum: 256, multipleOf: 32 }),
   frames: field("Video safe integer 17k+5, >=22 and <=model.maxFrames; null/omission uses model frames; forbidden for image models.", { type: ["integer", "null"], minimum: 22 }),
   seed: field("Nonnegative safe integer; null/omission uses 1.", { type: ["integer", "null"], minimum: 0, maximum: Number.MAX_SAFE_INTEGER }),
-  firstFrame: field("PNG Base64 or empty string; omitted/empty ignored; source dimensions 1–4096 and scaled size >=1; not reference/image mode.", { type: "string", maxLength: 12 * 1024 * 1024 }),
+  firstFrame: field("PNG Base64, an uploaded image {assetId}, or an empty string. Source dimensions 1–4096 and scaled size >=1. Only for video frame mode.", { type: "string", maxLength: 12 * 1024 * 1024 }),
   lastFrame: field("Same native PNG and mode constraints as firstFrame.", { type: "string", maxLength: 12 * 1024 * 1024 }),
   references: field("Reference mode only: 1–15 unique asset UUIDs, <=9 images/3 videos/3 audio after reading owned assets.", { type: "array", minItems: 1, maxItems: 15, uniqueItems: true, items: { type: "string", pattern: "^[a-f0-9-]{36}$" } }),
   generateAudio: field("Boolean when present; forbidden for image models; reference mode omission becomes false.", { type: "boolean" }),

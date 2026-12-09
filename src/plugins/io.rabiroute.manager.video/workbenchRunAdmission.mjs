@@ -31,23 +31,29 @@ export class WorkbenchRunAdmission {
     this.recovered = new Set();
   }
 
-  load() { return this.loading ??= this.scan(); }
+  load(signal) { return this.loading ??= this.scan(signal); }
 
-  async scan() {
+  async scan(signal) {
+    signal?.throwIfAborted();
     const directory = path.join(this.root, "runs");
     let names;
     try { names = await fs.readdir(directory, { withFileTypes: true }); }
     catch (error) {
+      signal?.throwIfAborted();
       if (error.code !== "ENOENT") this.issue("runs", "unreadable_admission_directory");
       return;
     }
     for (const entry of names) {
+      signal?.throwIfAborted();
       const id = entry.name.slice(0, -5);
       if (!entry.name.endsWith(".json") || !recordId(id)) continue;
       try {
         if (!entry.isFile()) throw new Error("Not a regular run record");
-        this.track(id, JSON.parse(await fs.readFile(path.join(directory, entry.name), "utf8")), true);
+        const raw = await fs.readFile(path.join(directory, entry.name), { encoding: "utf8", signal });
+        signal?.throwIfAborted();
+        this.track(id, JSON.parse(raw), true);
       } catch (error) {
+        signal?.throwIfAborted();
         if (error.code !== "ENOENT") this.issue(id, "unreadable_admission_record");
       }
     }

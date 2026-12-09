@@ -1,6 +1,6 @@
 // Persist only the references needed by this selection. Resolve selected producers
 // from their actual attempts when the dependent node becomes runnable.
-import { TEXT_LIMIT_CHARS } from "./workbenchGraph.mjs";
+import { producesWorkbenchText, TEXT_LIMIT_CHARS, AGENT_REPLY_ARTIFACT_KEY, includesAgentReplyArtifact } from "./workbenchGraph.mjs";
 export async function prepareScopedInputs(owner, run, canvas, access) {
   const selected = new Set(run.selected);
   const nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
@@ -44,7 +44,7 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
         const manual = node.textPreview?.manual === true;
         source.text = manual ? node.config.text ?? node.textPreview.text : item?.text ?? node.config.text ?? node.textPreview?.text;
         if (manual) source.manual = true;
-        else if (node.kind === 'agent') externalIds.add(node.id);
+        else if (producesWorkbenchText(node)) externalIds.add(node.id);
       } else {
         source.assetId = item?.asset?.id;
         source.jobId = item?.jobId;
@@ -112,6 +112,9 @@ export async function prepareScopedInputs(owner, run, canvas, access) {
         const current = nodes.get(producerId);
         const artifacts = (old?.attempt.artifacts ?? []).filter(row => {
           if (old.roots[row.root] !== run.binding.roots[row.root] || old.node?.kind !== current?.kind) return false;
+          if (row.key === AGENT_REPLY_ARTIFACT_KEY && row.root === 'canvas' && includesAgentReplyArtifact(old.node)) {
+            return includesAgentReplyArtifact(current);
+          }
           if (current.kind === 'asset') return current.config.ref?.root === row.root && current.config.ref.path === row.path;
           const declared = current.requirements?.find(requirement => requirement.key === row.key);
           const original = old.node.requirements?.find(requirement => requirement.key === row.key);

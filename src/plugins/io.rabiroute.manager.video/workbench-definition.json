@@ -21,9 +21,14 @@
         { "path": "approval", "label": "需人工确认后才继续", "type": "boolean" }
       ]
     },
+    "web-search": {
+      "label": "联网搜索", "icon": "mdi-web", "group": "creative", "executable": true, "ports": { "in": ["control"], "out": ["control"] },
+      "description": "搜索公开网页，输出摘要和来源链接。填写搜索词，或连接上游文本作为搜索词，再把搜索结果连给下游节点。",
+      "fields": [{ "path": "query", "label": "搜索词", "type": "textarea" }]
+    },
     "agent": {
       "label": "Agent", "icon": "mdi-robot-outline", "group": "creative", "executable": true, "ports": { "in": ["control"], "out": ["control"] },
-      "description": "节点类型固定为 agent。根据任务选择已有 Agent 会话、Agent CLI 或 API 模型直连。",
+      "description": "Agent 和文本节点共用 agent 类型。Agent 节点可选已有会话或 Agent CLI。文本节点可选 CLI 或 API 模型。",
       "executionModes": {
         "session": {
           "label": "Agent 会话",
@@ -37,7 +42,7 @@
         },
         "apiModel": {
           "label": "API 模型直连",
-          "description": "使用模型服务中已登记的语言模型生成正文。通过 manager.model-services.api-models.read 核对模型 ID。工作台可将任务书、上游内容和模型支持的附件传入请求，也可将正文写入声明的产物。模型请求不调用 Agent 工具。",
+          "description": "文本节点使用模型服务中已登记的语言模型生成正文。通过 manager.model-services.api-models.read 核对模型 ID。工作台可将任务书、上游内容和模型支持的附件传入请求，也可将正文写入声明的产物。模型请求不调用 Agent 工具。",
           "configExample": { "apiModelId": "example-model", "textOutput": true, "textPrompt": "总结上游材料。" }
         }
       },

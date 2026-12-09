@@ -1,109 +1,134 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
+import WorkbenchTargetMenu from "./WorkbenchTargetMenu.vue";
 import {
   workbenchAgentCatalog, workbenchAgentGroups, workbenchAgentLoading,
-  loadWorkbenchAgentCatalog, loadWorkbenchAgentSessions, readWorkbenchChatModels, selectedEntryKey, workbenchCliProviders,
+  loadWorkbenchAgentCatalog, loadWorkbenchAgentSessions, selectedEntryKey, workbenchCliProviders,
   type WorkbenchAgentEntry, type WorkbenchAgentSelection, type WorkbenchAgentSession,
 } from "./workbenchAgentCatalog";
 
-const props = defineProps<{ modelValue?: WorkbenchAgentSelection; config?: Record<string, any>; allowChatModels?: boolean; textOnlyCli?: boolean }>();
-const emit = defineEmits<{ "update:modelValue": [value: WorkbenchAgentSelection | undefined]; settings: [] }>();
+type AgentTarget = Exclude<WorkbenchAgentSelection, { kind: "model-service" }>;
+const props = defineProps<{ modelValue?: WorkbenchAgentSelection; config?: Record<string, any>; textOnlyCli?: boolean }>();
+const emit = defineEmits<{ "update:modelValue": [value: AgentTarget | undefined]; settings: [] }>();
 
-const chatModels = ref<WorkbenchAgentEntry[]>([]);
-const chatModelError = ref("");
+const open = ref(false);
+const search = ref("");
+const browsing = ref("");
 const controller = new AbortController();
-const entries = computed(() => [
-  ...workbenchAgentCatalog.value.entries.filter(entry => props.textOnlyCli || entry.kind !== "cli" ||
-    !workbenchCliProviders.value.some(provider => provider.id === entry.provider && provider.workbenchTextModel === 1)),
-  ...(props.allowChatModels ? chatModels.value : []),
-]);
-const groups = computed(() => workbenchAgentGroups(entries.value));
+const sessionLists = ref(new Map<string, { rows?: WorkbenchAgentSession[]; error?: string }>());
+
+const entries = computed(() => workbenchAgentCatalog.value.entries.filter(entry =>
+  entry.kind === "session" || (entry.kind === "cli" && (props.textOnlyCli ||
+    !workbenchCliProviders.value.some(provider => provider.id === entry.provider && provider.workbenchTextModel === 1))),
+));
 const entryKey = computed(() => selectedEntryKey(entries.value, props.modelValue));
 const selected = computed(() => entries.value.find(entry => entry.key === entryKey.value));
-const bound = computed(() => Boolean(props.config?.agentBindingKey || props.config?.target?.threadId));
-const missingSelection = computed(() => props.modelValue && !selected.value);
-const missingLabel = computed(() => {
+const bound = computed(() => Boolean(props.config?.agentBindingKey));
+const triggerLabel = computed(() => {
   const selection = props.modelValue;
-  if (selection?.kind === "model-service") return selected.value?.label || "已选 API 模型";
-  if (selection?.kind === "cli") return selection.provider;
-  return selection && `${selection.agentName || selection.provider} · ${selection.threadId}`;
+  if (selection?.kind === "cli") {
+    const model = cliModels(selected.value).find(row => row.id === selection.model);
+    const label = selected.value?.label || selection.provider;
+    return selection.model ? `${label} · ${model?.label || selection.model}` : label;
+  }
+  if (selection?.kind === "session") {
+    const session = sessionLists.value.get(entryKey.value)?.rows?.find(row => row.id === selection.threadId);
+    return [selected.value?.label || selection.agentName || selection.provider, session?.name].filter(Boolean).join(" · ");
+  }
+  return bound.value ? "沿用已绑定会话" : "选择 Agent";
 });
 
-const sessions = ref<WorkbenchAgentSession[]>([]);
-const sessionsLoading = ref(false);
-const sessionsError = ref("");
-const sessionId = computed(() => (props.modelValue?.kind === "session" ? props.modelValue.threadId : ""));
-const boundSession = computed(() => (props.modelValue?.kind === "session" ? props.modelValue : undefined));
-let sessionFlight = 0;
+function cliModels(entry?: WorkbenchAgentEntry) {
+  const provider = workbenchCliProviders.value.find(row => row.id === entry?.provider);
+  const models = (provider?.models ?? []).filter(model => props.textOnlyCli || model.workspaceAvailable !== false);
+  if (provider?.workbenchTextModel === 1) return models;
+  return [{ id: "", label: "默认模型" }, ...models];
+}
 
-const cliModels = computed(() => {
-  const selection = props.modelValue;
-  if (selection?.kind !== "cli") return [];
-  const models = workbenchCliProviders.value.find(provider => provider.id === selection.provider)?.models ?? [];
-  return props.textOnlyCli ? models : models.filter(model => model.workspaceAvailable !== false);
+function sessionChoices(entry: WorkbenchAgentEntry) {
+  const rows = sessionLists.value.get(entry.key)?.rows ?? [];
+  const current = entry.key === entryKey.value && props.modelValue?.kind === "session" ? props.modelValue : undefined;
+  const defaultId = entry.sessionId || current?.threadId;
+  if (!defaultId || rows.some(row => row.id === defaultId)) return rows;
+  const workspace = entry.sessionId ? entry.workspace : current?.cwd;
+  return [{ id: defaultId, name: entry.sessionId ? "默认会话" : "当前会话", workspace }, ...rows];
+}
+
+const term = computed(() => search.value.trim().toLowerCase());
+function matches(...values: (string | undefined)[]) {
+  return values.some(value => value?.toLowerCase().includes(term.value));
+}
+function sourceMatches(entry: WorkbenchAgentEntry) {
+  return matches(entry.label, entry.detail, entry.workspace, entry.provider);
+}
+function choiceMatches(entry: WorkbenchAgentEntry) {
+  if (entry.kind === "cli") return cliModels(entry).some(model => matches(model.label, model.id));
+  return sessionChoices(entry).some(row => matches(row.name, row.id, row.workspace));
+}
+
+const matchingEntries = computed(() => term.value
+  ? entries.value.filter(entry => sourceMatches(entry) || choiceMatches(entry))
+  : entries.value);
+const visibleEntries = computed(() => {
+  if (matchingEntries.value.length) return matchingEntries.value;
+  return entries.value.filter(entry => entry.kind === "session");
 });
-const currentModel = computed(() => (props.modelValue?.kind === "cli" ? props.modelValue.model ?? "" : ""));
-const registeredText = computed(() => selected.value?.kind === "cli" &&
-  workbenchCliProviders.value.some(provider => provider.id === selected.value?.provider && provider.workbenchTextModel === 1));
-const currentModelListed = computed(() => !currentModel.value || cliModels.value.some(model => model.id === currentModel.value));
+const groups = computed(() => workbenchAgentGroups(visibleEntries.value));
+const active = computed(() => visibleEntries.value.find(entry => entry.key === browsing.value)
+  ?? matchingEntries.value.find(entry => entry.key === entryKey.value && !entry.disabled)
+  ?? matchingEntries.value.find(entry => !entry.disabled)
+  ?? entries.value.find(entry => entry.kind === "session" && !entry.disabled));
+const activeSessions = computed(() => active.value?.kind === "session" ? sessionLists.value.get(active.value.key) : undefined);
+const rightLabel = computed(() => active.value?.kind === "session" ? "会话" : "模型");
+const models = computed(() => {
+  const entry = active.value;
+  if (entry?.kind !== "cli") return [];
+  return cliModels(entry).filter(model => sourceMatches(entry) || matches(model.label, model.id));
+});
+const sessions = computed(() => {
+  const entry = active.value;
+  if (entry?.kind !== "session") return [];
+  return sessionChoices(entry).filter(row => sourceMatches(entry) || matches(row.name, row.id, row.workspace));
+});
 
 onMounted(() => { void loadWorkbenchAgentCatalog(); });
 onBeforeUnmount(() => controller.abort());
-let chatRead: Promise<void> | undefined;
-watch(() => props.allowChatModels, enabled => {
-  if (enabled) chatRead ??= readWorkbenchChatModels(controller.signal).then(rows => { chatModels.value = rows; })
-    .catch(() => { if (!controller.signal.aborted) chatModelError.value = "无法读取已登记的 API 模型。"; });
-}, { immediate: true });
-watch(entryKey, () => { void readSessions(); }, { immediate: false });
+watch([open, active], ([visible, entry]) => {
+  if (visible && entry?.kind === "session" && !sessionLists.value.has(entry.key)) void readSessions(entry);
+});
 
-async function readSessions() {
-  const entry = selected.value;
-  const token = ++sessionFlight;
-  sessions.value = [];
-  sessionsError.value = "";
-  if (!entry || entry.kind !== "session") return;
-  sessionsLoading.value = true;
+async function readSessions(entry: WorkbenchAgentEntry) {
+  sessionLists.value.set(entry.key, {});
   try {
-    const rows = await loadWorkbenchAgentSessions(entry);
-    if (token === sessionFlight) sessions.value = rows;
+    const rows = await loadWorkbenchAgentSessions(entry, controller.signal);
+    sessionLists.value.set(entry.key, { rows });
   } catch (cause) {
-    if (token === sessionFlight) sessionsError.value = cause instanceof Error ? cause.message : String(cause);
-  } finally {
-    if (token === sessionFlight) sessionsLoading.value = false;
+    if (!controller.signal.aborted) {
+      sessionLists.value.set(entry.key, { error: cause instanceof Error ? cause.message : String(cause) });
+    }
   }
 }
-
-function chooseEntry(key: string) {
-  const entry: WorkbenchAgentEntry | undefined = entries.value.find(row => row.key === key);
-  if (!entry) { emit("update:modelValue", undefined); return; }
-  if (entry.kind === "cli") {
-    emit("update:modelValue", { kind: "cli", provider: entry.provider });
-    return;
-  }
-  if (entry.kind === "model-service") {
-    emit("update:modelValue", { kind: "model-service", id: entry.provider });
-    return;
-  }
-  // A session node is only runnable with an exact thread; the saved default session leads the list.
-  const preferred = entry.sessionId && entry.sessionId !== ""
-    ? { id: entry.sessionId, name: `${entry.agentName || entry.label} 的默认会话`, ...(entry.workspace ? { workspace: entry.workspace } : {}) }
-    : undefined;
-  emit("update:modelValue", preferred ? { kind: "session", provider: entry.provider, threadId: preferred.id, ...(entry.binding ? { instanceBinding: entry.binding } : {}), ...(preferred.workspace ? { cwd: preferred.workspace } : {}), ...(entry.deviceName ? { deviceName: entry.deviceName } : {}), ...(entry.agentName ? { agentName: entry.agentName } : {}) } : undefined);
+function toggle(visible: boolean) {
+  open.value = visible;
+  if (!visible) return;
+  search.value = "";
+  browsing.value = "";
 }
-
-function chooseModel(model: string) {
-  if (props.modelValue?.kind !== "cli") return;
-  emit("update:modelValue", { kind: "cli", provider: props.modelValue.provider, ...(model ? { model } : {}) });
+function searchTargets(value: string) {
+  search.value = value;
+  // Keep browsing an Agent when searching its sessions, even before its list arrives.
+  if (matchingEntries.value.length && !matchingEntries.value.some(entry => entry.key === browsing.value)) browsing.value = "";
 }
-
-function chooseSession(id: string) {
-  const entry = selected.value;
-  if (!entry || entry.kind !== "session" || !id) { emit("update:modelValue", undefined); return; }
-  const row = sessions.value.find(session => session.id === id);
-  emit("update:modelValue", {
-    kind: "session", provider: entry.provider, threadId: id,
+function commit(selection?: AgentTarget) {
+  emit("update:modelValue", selection);
+  open.value = false;
+}
+function chooseSession(entry: WorkbenchAgentEntry, row: WorkbenchAgentSession) {
+  commit({
+    kind: "session", provider: entry.provider, threadId: row.id,
     ...(entry.binding ? { instanceBinding: entry.binding } : {}),
-    ...(row?.workspace ? { cwd: row.workspace } : {}),
+    ...(row.workspace ? { cwd: row.workspace } : {}),
     ...(entry.deviceName ? { deviceName: entry.deviceName } : {}),
     ...(entry.agentName ? { agentName: entry.agentName } : {}),
   });
@@ -111,49 +136,62 @@ function chooseSession(id: string) {
 </script>
 
 <template>
-  <div class="agent-picker">
-    <label>{{ allowChatModels ? '模型或 Agent' : 'Agent' }}
-      <select :value="entryKey" :disabled="workbenchAgentLoading && !entries.some(entry => !entry.disabled)" @change="chooseEntry(($event.target as HTMLSelectElement).value)">
-        <option value="">{{ bound ? '沿用已绑定会话' : allowChatModels ? '选择模型或 Agent' : '选择 Agent' }}</option>
-        <optgroup v-for="group in groups" :key="group.group" :label="group.label">
-          <option v-for="entry in group.entries" :key="entry.key" :value="entry.key" :disabled="entry.disabled">
-            {{ entry.label }}<template v-if="entry.detail"> · {{ entry.detail }}</template>
-          </option>
-        </optgroup>
-        <option v-if="missingSelection" :value="entryKey" disabled>{{ missingLabel }}（未在目录中）</option>
-      </select>
-    </label>
-    <label v-if="!modelValue || modelValue.kind === 'cli'">模型
-      <select :value="currentModel" :disabled="!modelValue" @change="chooseModel(($event.target as HTMLSelectElement).value)">
-        <option value="" :disabled="registeredText">{{ registeredText ? '选择模型' : modelValue ? '默认模型' : '先选择 Agent' }}</option>
-        <option v-if="!currentModelListed" :value="currentModel" disabled>{{ currentModel }}（当前不可用）</option>
-        <option v-for="model in cliModels" :key="model.id" :value="model.id">{{ model.label }}</option>
-      </select>
-    </label>
-    <label v-else-if="modelValue.kind === 'session'" class="session-field">会话
-      <select :value="sessionId" :disabled="sessionsLoading || !sessions.length" @change="chooseSession(($event.target as HTMLSelectElement).value)">
-        <option value="">{{ sessionsLoading ? '正在读取会话…' : sessions.length ? '选择要续接的会话' : '没有可读取的会话' }}</option>
-        <option v-for="row in sessions" :key="row.id" :value="row.id">{{ row.name }}<template v-if="row.workspace"> · {{ row.workspace }}</template></option>
-      </select>
-    </label>
-    <p v-if="workbenchAgentLoading" class="hint" role="status">正在读取 Agent 选项…</p>
-    <p v-if="sessionsError" class="hint error">{{ sessionsError }}</p>
-    <p v-else-if="allowChatModels && chatModelError" class="hint error">{{ chatModelError }}</p>
-    <p v-else-if="workbenchAgentCatalog.error" class="hint">{{ workbenchAgentCatalog.error }}</p>
-    <p v-else-if="selected?.kind === 'session' && boundSession" class="hint ok">{{ boundSession.deviceName || '本机' }} · {{ selected.label }} · 已绑定会话</p>
-    <button v-if="!workbenchAgentLoading && workbenchAgentCatalog.error" class="manage" type="button" @click="loadWorkbenchAgentCatalog(false, true)">重试读取 Agent</button>
-    <button v-if="!workbenchAgentLoading && (allowChatModels || !groups.length || selected?.disabled)" class="manage" type="button" @click="emit('settings')">打开模型服务</button>
-  </div>
+  <WorkbenchTargetMenu :open="open" :search="search" :label="`Agent 执行目标，${triggerLabel}`" :title="triggerLabel"
+    search-label="搜索 Agent、模型或会话" @update:open="toggle" @update:search="searchTargets">
+    <template #selection><span>{{ triggerLabel }}</span></template>
+    <template #sources>
+      <template v-for="group in groups" :key="group.group">
+        <v-list-subheader>{{ group.label }}</v-list-subheader>
+        <v-list-item v-for="entry in group.entries" :key="entry.key" :title="entry.label" :subtitle="entry.detail" class="agent-source"
+          :disabled="entry.disabled" :active="entry.key === active?.key" :aria-pressed="entry.key === active?.key"
+          :aria-description="entry.detail" color="primary" append-icon="mdi-chevron-right" link @click="browsing = entry.key">
+          <template #prepend><AgentAvatar :provider="entry.provider" :size="22" class="entry-icon" /></template>
+        </v-list-item>
+      </template>
+      <v-list-item v-if="workbenchAgentCatalog.cliError" title="重试检测本机 CLI" :subtitle="workbenchAgentCatalog.cliError"
+        link @click="loadWorkbenchAgentCatalog(false, true)" />
+      <template v-if="workbenchAgentCatalog.directoryError && !visibleEntries.some(entry => entry.kind === 'session')">
+        <v-list-subheader>已接入 Agent</v-list-subheader>
+        <v-list-item title="重试读取会话目录" link @click="loadWorkbenchAgentCatalog(false, true)" />
+      </template>
+      <v-list-subheader v-if="!groups.length" role="status">
+        {{ workbenchAgentLoading ? "正在读取 Agent…" : term ? "没有匹配的 Agent" : "暂无可选 Agent" }}
+      </v-list-subheader>
+    </template>
+    <template #choices>
+      <v-list-subheader>{{ rightLabel }}</v-list-subheader>
+      <template v-if="active?.kind === 'cli'">
+        <v-list-item v-for="model in models" :key="model.id" :title="model.label" prepend-icon="mdi-brain"
+          :active="active.key === entryKey && model.id === (modelValue?.kind === 'cli' ? modelValue.model ?? '' : '')"
+          color="primary" link @click="commit({ kind: 'cli', provider: active.provider, ...(model.id ? { model: model.id } : {}) })" />
+        <v-list-subheader v-if="!models.length" role="status">{{ term ? "没有匹配的模型" : "暂无可用模型" }}</v-list-subheader>
+      </template>
+      <template v-else-if="active?.kind === 'session'">
+        <v-list-item v-for="row in sessions" :key="row.id" :title="row.name" :subtitle="row.workspace"
+          prepend-icon="mdi-message-text-outline" color="primary" link
+          :active="active.key === entryKey && modelValue?.kind === 'session' && modelValue.threadId === row.id"
+          @click="chooseSession(active, row)" />
+        <v-list-subheader v-if="activeSessions?.error" role="status">无法读取会话</v-list-subheader>
+        <v-list-item v-if="activeSessions?.error" title="重试" :subtitle="activeSessions.error" link @click="readSessions(active)" />
+        <v-list-subheader v-else-if="!activeSessions?.rows" role="status">正在读取会话…</v-list-subheader>
+        <v-list-subheader v-else-if="!sessions.length" role="status">{{ term ? "没有匹配的会话" : "暂无可选会话" }}</v-list-subheader>
+        <v-list-item v-if="workbenchAgentCatalog.directoryError" title="重试读取会话目录" :subtitle="workbenchAgentCatalog.directoryError"
+          link @click="loadWorkbenchAgentCatalog(false, true)" />
+      </template>
+    </template>
+    <template #footer>
+      <div v-if="modelValue || !groups.length || selected?.disabled" class="picker-footer">
+        <v-btn v-if="modelValue" size="small" variant="text" @click="commit()">{{ bound ? "沿用已绑定会话" : "清除选择" }}</v-btn>
+        <v-btn v-if="!groups.length || selected?.disabled" size="small" variant="text"
+          @click="open = false; emit('settings')">打开 CLI 设置</v-btn>
+      </div>
+    </template>
+  </WorkbenchTargetMenu>
 </template>
 
 <style scoped>
-.agent-picker { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:8px; }
-label { min-width:0; color:var(--wb-muted,#aebdca); font-size:12px; }
-.session-field { grid-column:2; }
-select { display:block; width:100%; margin-top:4px; padding:7px; background:var(--wb-input,#192630); border:1px solid var(--wb-border,#405363); border-radius:6px; color:var(--wb-text,#edf3f7); }
-select:disabled { opacity:.56; }
-.hint { grid-column:1/-1; margin:0; color:var(--wb-muted,#aebdca); font-size:11px; line-height:1.6; }
-.hint.error { color:#e9958a; }
-.hint.ok { color:var(--wb-accent,#80cecc); }
-.manage { grid-column:1/-1; justify-self:start; color:var(--wb-accent,#80cecc); font-size:12px; }
+.agent-source { padding-inline: 8px; }
+.agent-source :deep(.v-list-item__append .v-list-item__spacer) { width: 4px; }
+.entry-icon { margin-inline-end: 8px; }
+.picker-footer { padding-top: 4px; border-top: 1px solid var(--rr-border); }
 </style>

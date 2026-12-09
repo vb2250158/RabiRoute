@@ -16,6 +16,9 @@ test('projects survive service recreation, creation retries and concurrent save 
   const restored=new VideoProjects({stateRoot});
   assert.equal((await restored.read(id)).value.items[0].text,'saved prompt');
   assert.equal((await restored.list())[0].title,'作品');
+  await store.save(id,{revision:1,value,title:'更新'});
+  assert.equal((await restored.list())[0].title,'更新');
+  assert.ok([...restored.projectListReads.values()].every(entry => !Object.hasOwn(entry.value, "value")));
   const other=randomUUID();await restored.create({id:other});
   await restored.save(other,{revision:0,value:{...value,items:[{id:'v1',kind:'video',text:'other project'}]}});
   assert.equal((await restored.read(id)).value.items[0].text,'saved prompt');
@@ -50,6 +53,31 @@ test('project cards display existing media previews and distinguish workflow cou
   assert.equal(summaries.get(workflow.id).cardCount, 1);
   assert.equal(summaries.get(workflow.id).mediaEditor, false);
   assert.ok(!JSON.stringify([...summaries.values()]).includes('private prompt'));
+});
+
+test('a cached project list observes another writer and keeps cached metadata private to each read', async t => {
+  const stateRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'rabi-project-cache-'));
+  t.after(() => fs.rm(stateRoot, { recursive: true, force: true }));
+  const reader = new VideoProjects({ stateRoot });
+  const writer = new VideoProjects({ stateRoot });
+  const project = await writer.createProjectV2({ id: randomUUID() });
+  const canvasId = project.defaultCanvasId;
+  const firstAsset = randomUUID();
+  const draft = assetId => ({
+    version: 1, active: 'video', drafts: [],
+    items: [{ id: 'video', kind: 'video', asset: { id: assetId, kind: 'video' } }],
+  });
+  await writer.saveMediaEditor(project.id, canvasId, { revision: 0, title: 'First', value: draft(firstAsset) });
+  const [first] = await reader.list();
+  assert.equal(first.preview.assetId, firstAsset);
+  first.preview.assetId = randomUUID();
+  assert.equal((await reader.list())[0].preview.assetId, firstAsset);
+  const nextAsset = randomUUID();
+  await writer.saveMediaEditor(project.id, canvasId, { revision: 1, title: 'Other', value: draft(nextAsset) });
+  const [updated] = await reader.list();
+  assert.equal(updated.title, 'Other');
+  assert.equal(updated.preview.assetId, nextAsset);
+  assert.equal(reader.projectListReads.size, 2);
 });
 
 test('a flow node and media edits share a canvas without losing the video preview or prompt', async t => {

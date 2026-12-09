@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { browserUuid } from "../../../../../ribiwebgui/src/browserUuid";
 import {
   loadWorkbenchAgentHistory, sendWorkbenchAgentMessage,
   type WorkbenchAgentMessage, type WorkbenchAgentSelection,
 } from "./workbenchAgentCatalog";
 
-const props = defineProps<{ selection?: WorkbenchAgentSelection; conversation?: { role: string; text: string }[]; multiTurn?: boolean }>();
+const props = defineProps<{ selection?: WorkbenchAgentSelection; title?: string; conversation?: { role: string; text: string }[];
+  multiTurn?: boolean; locked?: boolean; submitAsRun?: boolean; refreshKey?: string }>();
 const emit = defineEmits<{ append: [text: string] }>();
 const messages = ref<WorkbenchAgentMessage[]>([]);
 const draft = ref("");
@@ -16,14 +17,27 @@ const error = ref("");
 const receipt = ref("");
 const cursor = ref<string | null>(null);
 let flight = 0, disposed = false, controller: AbortController | undefined;
+let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+const history = ref<HTMLElement>();
 
-const targetKey = computed(() => (props.selection?.kind === "session" ? `${props.selection.provider}:${props.selection.threadId}` : ""));
 const isSession = computed(() => props.selection?.kind === "session");
 const sessionSelection = computed(() => (props.selection?.kind === "session" ? props.selection : undefined));
+const targetKey = computed(() => {
+  const session = sessionSelection.value;
+  if (!session) return "";
+  const binding = session.instanceBinding;
+  return JSON.stringify([session.provider, session.threadId, binding?.ownerDeviceId, binding?.instanceId, binding?.agentId]);
+});
 const trimmed = computed(() => draft.value.trim());
-const canSend = computed(() => Boolean(isSession.value && trimmed.value && !sending.value && !loading.value));
+const canSend = computed(() => Boolean(isSession.value && trimmed.value && !props.locked && !sending.value));
 const localMessages = computed(() => (Array.isArray(props.conversation) ? props.conversation : []).filter(row => row && typeof row.text === "string" && row.text.trim()));
-const canAppend = computed(() => Boolean(!isSession.value && props.multiTurn === true && trimmed.value));
+const canAppend = computed(() => Boolean(!isSession.value && props.multiTurn === true && trimmed.value && !props.locked));
+
+async function revealLatest() {
+  await nextTick();
+  if (history.value) history.value.scrollTop = history.value.scrollHeight;
+}
+watch(() => localMessages.value.length, revealLatest);
 
 function reset() {
   messages.value = [];
@@ -44,6 +58,7 @@ async function load(older = false) {
     if (disposed || token !== flight || key !== targetKey.value) return;
     messages.value = older ? [...new Map([...page.messages, ...messages.value].map(row => [row.id, row])).values()] : page.messages;
     cursor.value = page.cursor;
+    if (!older) void revealLatest();
   } catch (cause) {
     if (disposed || token !== flight || (cause as Error)?.name === "AbortError") return;
     error.value = cause instanceof Error ? cause.message : String(cause);
@@ -58,9 +73,41 @@ function appendLocal() {
   draft.value = "";
 }
 
+function latestAssistantId() {
+  for (let index = messages.value.length - 1; index >= 0; index--) {
+    const message = messages.value[index];
+    if (message.role === "assistant") return message.id;
+  }
+}
+
+function followReply(key: string, previousAssistant: string | undefined) {
+  clearTimeout(refreshTimer);
+  let remaining = 12;
+  const check = async () => {
+    if (disposed || targetKey.value !== key) return;
+    if (!loading.value && !sending.value) await load();
+    if (disposed || targetKey.value !== key) return;
+    const latestAssistant = latestAssistantId();
+    if (latestAssistant && latestAssistant !== previousAssistant) {
+      receipt.value = "";
+      return;
+    }
+    if (--remaining > 0) refreshTimer = setTimeout(check, 5000);
+  };
+  refreshTimer = setTimeout(check, 2000);
+}
+
 async function send() {
   if (!canSend.value) return;
+  if (props.submitAsRun) {
+    emit("append", trimmed.value);
+    draft.value = "";
+    return;
+  }
   const text = trimmed.value, token = ++flight;
+  controller?.abort();
+  loading.value = false;
+  const previousAssistant = latestAssistantId();
   sending.value = true;
   error.value = "";
   receipt.value = "";
@@ -71,6 +118,8 @@ async function send() {
     const status = result?.data?.statusCode ?? result?.statusCode;
     receipt.value = status === 202 || result?.status === "accepted" ? "已投递，等待对方回复。" : "已发送。";
     messages.value = [...messages.value, { id: `local:${browserUuid()}`, role: "user", text }];
+    void revealLatest();
+    followReply(targetKey.value, previousAssistant);
   } catch (cause) {
     if (!disposed && token === flight) error.value = cause instanceof Error ? cause.message : String(cause);
   } finally {
@@ -79,20 +128,30 @@ async function send() {
 }
 
 onMounted(() => { void load(); });
-watch(targetKey, () => { void load(); });
-onBeforeUnmount(() => { disposed = true; flight++; controller?.abort(); });
+watch(targetKey, () => {
+  flight++;
+  clearTimeout(refreshTimer);
+  controller?.abort();
+  sending.value = false;
+  draft.value = "";
+  reset();
+  void load();
+});
+watch(() => props.refreshKey, () => { if (isSession.value && !sending.value) void load(); });
+onBeforeUnmount(() => { disposed = true; flight++; controller?.abort(); clearTimeout(refreshTimer); });
 </script>
 
 <template>
   <section class="agent-chat" aria-label="Agent 对话">
     <header>
-      <strong>对话</strong>
+      <strong>{{ sessionSelection?.agentName || title || 'Agent 对话' }}</strong>
       <small v-if="sessionSelection?.deviceName">{{ sessionSelection.deviceName }}</small>
-      <button type="button" :disabled="loading || sending" @click="load()">{{ loading ? '读取中…' : '刷新' }}</button>
+      <button v-if="isSession" type="button" :disabled="loading || sending" @click="load()">{{ loading ? '读取中…' : '刷新' }}</button>
     </header>
-    <p v-if="!isSession && !multiTurn" class="hint">先在上面选择一个已接入的 Agent 会话，这里会显示它的真实对话；CLI 节点可在节点设置里打开“多轮迭代”保留本地对话。</p>
+    <p v-if="!isSession && !multiTurn" class="hint">{{ submitAsRun ? '正在打开对应 Agent 会话…' :
+      '先在上面选择一个已接入的 Agent 会话，这里会显示它的真实对话；CLI 节点可在节点设置里打开“多轮迭代”保留本地对话。' }}</p>
     <template v-else-if="!isSession">
-      <div class="messages" role="log">
+      <div ref="history" class="messages" role="log">
         <p v-if="!localMessages.length" class="hint">还没有对话。加入第一条后，运行时会按节点设置把这段上下文带上。</p>
         <article v-for="(message, index) in localMessages" :key="index" :class="message.role">
           <span class="role">{{ message.role === 'assistant' ? 'Agent' : '我' }}</span>
@@ -100,14 +159,14 @@ onBeforeUnmount(() => { disposed = true; flight++; controller?.abort(); });
         </article>
       </div>
       <div class="composer">
-        <textarea v-model="draft" rows="3" maxlength="20000" placeholder="加入下一轮要带给 Agent 的内容…" aria-label="加入节点对话的内容" @keydown.ctrl.enter.prevent="appendLocal"/>
-        <button type="button" class="send" :disabled="!canAppend" @click="appendLocal">加入对话</button>
+        <textarea v-model="draft" rows="2" placeholder="继续对 Agent 说…" aria-label="加入节点对话的内容" @keydown.ctrl.enter.prevent="appendLocal"/>
+        <button type="button" class="send" :disabled="!canAppend" @click="appendLocal">发送</button>
       </div>
     </template>
     <template v-else>
       <p v-if="receipt" class="hint ok">{{ receipt }}</p>
       <p v-if="error" class="hint error">{{ error }}</p>
-      <div class="messages" role="log">
+      <div ref="history" class="messages" role="log">
         <p v-if="!loading && !messages.length && !error" class="hint">这个会话还没有可读取的消息。</p>
         <article v-for="message in messages" :key="message.id" :class="message.role">
           <span class="role">{{ message.role === 'user' ? '我' : (sessionSelection?.agentName || 'Agent') }}</span>
@@ -117,7 +176,7 @@ onBeforeUnmount(() => { disposed = true; flight++; controller?.abort(); });
         <button v-if="cursor" class="older" type="button" :disabled="loading" @click="load(true)">读取更早的消息</button>
       </div>
       <div class="composer">
-        <textarea v-model="draft" rows="3" maxlength="20000" placeholder="继续对 Agent 说…" aria-label="要发送给 Agent 的消息" @keydown.ctrl.enter.prevent="send"/>
+        <textarea v-model="draft" rows="2" placeholder="继续对 Agent 说…" aria-label="要发送给 Agent 的消息" @keydown.ctrl.enter.prevent="send"/>
         <button type="button" class="send" :disabled="!canSend" @click="send">{{ sending ? '发送中…' : '发送' }}</button>
       </div>
     </template>
@@ -133,12 +192,12 @@ header button { margin-left:auto; border:1px solid var(--wb-border,#405363); bac
 .hint { margin:0; color:var(--wb-muted,#aebdca); font-size:11px; line-height:1.7; }
 .hint.error { color:#e9958a; }
 .hint.ok { color:var(--wb-accent,#80cecc); }
-.messages { max-height:320px; overflow:auto; display:grid; gap:8px; padding:8px; border:1px solid var(--wb-border,#405363); border-radius:8px; background:#0d1720; }
-article { display:grid; gap:4px; padding:8px 10px; border-radius:8px; background:#16232c; }
-article.user { background:#1b2c33; }
+.messages { max-height:min(48vh, 520px); overflow:auto; overscroll-behavior:contain; display:grid; gap:8px; padding:4px 0; }
+article { display:grid; gap:4px; padding:8px 10px; border-radius:8px; background:var(--rr-surface); }
+article.user { justify-self:end; max-width:90%; background:var(--wb-input); border:1px solid var(--wb-border); }
 article .role { font-size:10px; letter-spacing:1px; color:var(--wb-muted,#aebdca); }
 article p { margin:0; font-size:13px; line-height:1.65; white-space:pre-wrap; overflow-wrap:anywhere; }
-article time { font-size:10px; color:#7f939f; }
+article time { font-size:10px; color:var(--rr-muted); }
 .older { justify-self:center; border:0; background:transparent; color:var(--wb-accent,#80cecc); font-size:11px; }
 .composer { display:grid; gap:8px; }
 textarea { width:100%; padding:9px 10px; background:var(--wb-input,#192630); border:1px solid var(--wb-border,#405363); border-radius:6px; color:inherit; font:inherit; font-size:13px; resize:vertical; }

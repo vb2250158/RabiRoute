@@ -6,9 +6,9 @@ import {mergePage, type TextPreview, type WorkbenchInstance, type WorkbenchRunAc
 import {graphDiff, runThreadBindings, verifyArtifactHashes} from "./workbenchRunRecord";
 import WorkbenchInstanceRows from "./WorkbenchInstanceRows.vue";
 import WorkbenchRunOutputs from "./WorkbenchRunOutputs.vue";
-const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;initialNodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"rerun";runLabel?:string;canRun?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview,startedFrom:{text?:string}|undefined)=>Promise<void>;states?:Record<string,{label:string;terminal?:boolean}>;runStates?:Record<string,{label:string}>}>();
+const props=defineProps<{projectId:string;canvasId:string;revision:number;dirty:boolean;initialNodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"rerun";runLabel?:string;canRun?:boolean;hideRunButton?:boolean;saveBeforeRun?:()=>Promise<number>;saveResult?:(result:TextPreview,startedFrom:{text?:string}|undefined)=>Promise<void>;states?:Record<string,{label:string;terminal?:boolean}>;runStates?:Record<string,{label:string}>}>();
 const emit=defineEmits<{edition:[canvasId:string,runId:string];runSelected:[runId:string];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string]}>();
-type Attempt={id:string;nodeId:string;title?:string;state:string;startedAt?:string;finishedAt?:string;reason?:string;outputText?:string;reusedFromAttemptId?:string;approval?:{required:boolean;requestedAt?:string};confirmation?:{mode?:string;identity:string;confirmedAt:string;basis?:unknown[]};artifacts?:{artifactId:string;key:string;bytes:number}[]};
+type Attempt={id:string;nodeId:string;title?:string;state:string;startedAt?:string;finishedAt?:string;reason?:string;outputText?:string;receipt?:{agentReply?:string};reusedFromAttemptId?:string;approval?:{required:boolean;requestedAt?:string};confirmation?:{mode?:string;identity:string;confirmedAt:string;basis?:unknown[]};artifacts?:{artifactId:string;key:string;bytes:number}[]};
 type Run={id:string;canvasRevision?:number;instances?:WorkbenchInstance[];projectId:string;canvasId:string;state:string;scoped?:boolean;selected?:string[];reason?:string;attempts:Record<string,Attempt>;snapshot?:{outputs?:unknown[];graph:{nodes:{id:string;title?:string;config:{text?:string;instructions?:string;target?:{agentAdapter?:string;threadId?:string;instanceBinding?:unknown}};enabled?:boolean;inputs?:unknown[];requirements?:unknown[];layout?:unknown;kind?:string;approval?:boolean}[];edges?:unknown[];groups?:unknown[]}};resumedFromRunId?:string};
 type Request={id:string;revision:number;concurrency?:number;resumeRunId?:string;nodeIds?:string[];nodeId?:string;upstreamMode?:"reuse"|"rerun"};
 type EditionRequest={id:string;date:string;label?:string;concurrency?:number};
@@ -85,6 +85,21 @@ const nodeRunStatus = computed(() => {
   if (waiting) return `${attemptLabel(waiting)} · ${waiting.title || "前置节点"}`;
   return "等待执行";
 });
+const conversationRun = computed(() => {
+  if (!props.nodeId) return;
+  if (request.value || submission.value === "preparing") {
+    return { id: request.value?.id, busy: true, status: nodeRunStatus.value };
+  }
+  const current = run.value;
+  const node = current?.snapshot?.graph.nodes.find(row => row.id === props.nodeId);
+  if (!current || node?.kind !== "agent" || !nodeAttempt.value) return;
+  const config = node.config as Record<string, any>;
+  const binding = (current as Run & { binding?: { agents?: Record<string, { target?: unknown }> } }).binding;
+  const target = config.target?.threadId ? config.target : binding?.agents?.[config.agentBindingKey]?.target;
+  return { id: current.id, config: { ...config, target, agentBindingKey: config.agentBindingKey }, attempt: nodeAttempt.value,
+    busy: busy.value || !terminal.has(current.state), status: nodeRunStatus.value };
+});
+defineExpose({ conversationRun, submit: () => action(() => start()) });
 const waitingApproval = (attempt:Attempt) => attempt.approval?.required === true && waitingStates.has(attempt.state) && !attempt.confirmation;
 const waitingHuman = (attempt:Attempt) => attempt.approval?.required !== true && waitingStates.has(attempt.state);
 const pendingHumans = computed(() => Object.values(run.value?.attempts ?? {}).filter(attempt => waitingHuman(attempt) || waitingApproval(attempt)));
@@ -151,7 +166,10 @@ function recordAccepted(result: Run, id: string) {
   error.value="";
   locate(id);
   acceptRequest(original);
-  if (props.nodeId) emit("runSelected", id);
+  if (props.nodeId) {
+    submittedNodeRunId = id;
+    emit("runSelected", id);
+  }
 }
 function keepEdition(value:EditionRequest|undefined){editionRequest.value=value;try{if(value)sessionStorage.setItem(editionKey,JSON.stringify(value));else sessionStorage.removeItem(editionKey);}catch{}}
 async function triggerEdition(){
@@ -199,9 +217,24 @@ function refresh(changed = false){
 }
 function refreshInBackground(changed = false) {
   void refresh(changed).catch(cause => {
-    if (!disposed && !(cause instanceof Error && cause.name === "AbortError")) error.value = String(cause);
+    if (!disposed && !request.value && !(cause instanceof Error && cause.name === "AbortError")) error.value = String(cause);
   });
 }
+watch([request, busy], ([original, active], _, onCleanup) => {
+  if (!original || active) return;
+  let cancelled = false;
+  let checks = 0;
+  let timer: ReturnType<typeof setTimeout>;
+  const check = async () => {
+    // The server can durably accept the original ID after the browser's request times out.
+    await refresh().catch(() => undefined);
+    if (!cancelled && !disposed && request.value?.id === original.id && ++checks < 10) {
+      timer = setTimeout(check, 2000);
+    }
+  };
+  timer = setTimeout(check, 1500);
+  onCleanup(() => { cancelled = true; clearTimeout(timer); });
+});
 async function restartLogs(){invalidate();clearLogs();await refresh();}
 async function loadHistory(next=false){
   const cursor=next?historyCursor.value:null,key=cursor||"first";if(next&&!cursor)return;if(historyFlight?.key===key)return historyFlight.promise;
@@ -242,7 +275,7 @@ async function start(resume=false){
       submission.value="checking";
       const receipt=await api<Run>(`/api/workbench/v2/runs/${original.id}`,"GET",undefined,AbortSignal.timeout(5000)).catch(() => undefined);
       if(disposed||token!==epoch)return;
-      if(!receipt) throw new Error("还未收到运行回执。可以查询或重试原请求。");
+      if(!receipt) return;
       recordAccepted(receipt,original.id);
     }
   } finally {
@@ -307,7 +340,9 @@ onMounted(()=>{
       if (value.name === "workbench.changed" && value.data?.runId === (run.value?.id || (!busy.value ? request.value?.id : undefined))) refreshInBackground(true);
     } catch { error.value = "运行事件读取失败，请查询原运行。"; }
   });
-  events.onopen = () => { if (run.value && !terminal.has(run.value.state)) refreshInBackground(); };
+  events.onopen = () => {
+    if ((request.value && !busy.value) || (run.value && !terminal.has(run.value.state))) refreshInBackground();
+  };
 });
 onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controller?.abort();events?.close();});
 </script>
@@ -318,7 +353,7 @@ onBeforeUnmount(()=>{disposed=true;epoch++;historyEpoch++;actionEpoch++;controll
     <button v-if="request && !busy" type="button" class="node-run-check" @click="action(checkPending)">查询原请求</button>
     <button v-if="run && !terminal.has(run.state)" type="button" class="node-run-check" :disabled="busy" @click="action(reconcile)">刷新状态</button>
     <button v-if="outputPending" type="button" class="node-run-check" :disabled="busy" @click="action(publishResult)">保存结果</button>
-    <v-btn v-if="request || !run || terminal.has(run.state)" class="panel-send" icon="mdi-send-variant-outline" size="small" variant="flat" :aria-label="request ? '恢复原请求' : (runLabel || '生成文本')" :title="request ? '恢复原请求' : (runLabel || '生成文本')" :loading="busy" :disabled="busy || (!request && !canRun)" @click="action(()=>start())"/>
+    <v-btn v-if="request || (!hideRunButton && (!run || terminal.has(run.state)))" class="panel-send" icon="mdi-send-variant-outline" size="small" variant="flat" :aria-label="request ? '恢复原请求' : (runLabel || '生成文本')" :title="request ? '恢复原请求' : (runLabel || '生成文本')" :loading="busy" :disabled="busy || (!request && !canRun)" @click="action(()=>start())"/>
     <progress v-if="submissionLabel" class="run-submit-progress" :aria-label="submissionLabel"/>
     <button v-if="error || nodeFailureReason" type="button" class="node-run-alert"
       aria-label="查看失败原因" title="查看失败原因" @click.stop="emit('runError', error || nodeFailureReason || '')">!</button>

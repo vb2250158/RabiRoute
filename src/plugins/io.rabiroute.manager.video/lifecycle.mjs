@@ -11,6 +11,19 @@ import { RemoteVideoCompute } from "./remoteCompute.mjs";
 import { createVideoApiEvents, createVideoOperationsOwner } from "./apiOwner.mjs";
 import { createExternalModelOperations } from "./externalModelOperations.mjs";
 
+async function waitForPreviousOwner(retirement, signal) {
+  let onAbort;
+  try {
+    await Promise.race([retirement, new Promise((_, reject) => {
+      onAbort = () => reject(signal.reason);
+      signal.addEventListener("abort", onAbort, { once: true });
+      if (signal.aborted) onAbort();
+    })]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
 /** Candidate state is read-only; shared recovery and component preparation belong to the published activation. */
 export function createVideoPluginLifecycle({ identity, signal, http, host, api, runtime, catalog, modelServices, videoModels, inference }) {
   const events = createVideoApiEvents(catalog), registrations = [];
@@ -42,20 +55,38 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
     retiring = true; ready = false;
     if (assets) assets.closed = true;
     if (computeAssets) computeAssets.closed = true;
-    await Promise.allSettled([...preparations]);
-    // A post-publication preparation may still own native I/O. Join it before
-    // shutdown can save jobs or release this runtime's process leases.
-    if (startup) await startup.catch(() => {});
-    const settled = await Promise.allSettled([
-      ...registrations.map(registration => Promise.resolve().then(() => registration.dispose())),
-      Promise.resolve().then(() => events.close()), Promise.resolve().then(() => runtime.stopMediaProbe()),
-      ...(models ? [Promise.resolve().then(() => models.close())] : []),
-      ...(runs ? [Promise.resolve().then(() => runs.close())] : []),
-      Promise.resolve().then(async() => {if(service){await service.close();for(const job of service.jobs.values())runs?.onMediaChanged(job.id);}else await runtime.stop();})
-    ]);
-    runtime.modelCallHistory?.close();
-    const failure = settled.find(result => result.status === "rejected");
-    if (failure) throw failure.reason;
+    const pending = new Set();
+    const started = performance.now();
+    const report = setTimeout(() => console.warn("[RabiRoute Video retirement pending]", JSON.stringify({
+      instanceId: identity.instanceId, activationId: identity.activationId,
+      elapsedMs: Math.round(performance.now() - started), pending: [...pending],
+    })), 2500);
+    report.unref();
+    const closeStage = (stage, operation) => {
+      pending.add(stage);
+      return Promise.resolve().then(operation).finally(() => pending.delete(stage));
+    };
+    try {
+      await closeStage("candidate-preparation", () => Promise.allSettled([...preparations]));
+      // A post-publication preparation may still own native I/O. Join it before
+      // shutdown can save jobs or release this runtime's process leases.
+      if (startup) await closeStage("post-publication-startup", () => startup.catch(() => {}));
+      const settled = await Promise.allSettled([
+        ...registrations.map((registration, index) => closeStage(`operation-registration-${index + 1}`, () => registration.dispose())),
+        closeStage("video-events", () => events.close()),
+        closeStage("media-probe", () => runtime.stopMediaProbe()),
+        ...(models ? [closeStage("model-installer", () => models.close())] : []),
+        ...(runs ? [closeStage("workbench-runs", () => runs.close(closeStage))] : []),
+        closeStage("video-runtime", async () => {
+          if (!service) return runtime.stop();
+          await service.close();
+          for (const job of service.jobs.values()) runs?.onMediaChanged(job.id);
+        }),
+      ]);
+      runtime.modelCallHistory?.close();
+      const failure = settled.find(result => result.status === "rejected");
+      if (failure) throw failure.reason;
+    } finally { clearTimeout(report); }
   })();
   return Object.freeze({
     automation,
@@ -65,7 +96,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
         assertPreparing();
         service = new VideoService(runtime, catalog, publish);
         service.videoModels = videoModels;
-        await prepare(() => service.initialize({ recover: false }));
+        await prepare(() => service.initialize({ recover: false, signal }));
         assets = new VideoAssets(runtime); service.assets = assets;
         computeAssets = new VideoAssets({ ...runtime, stateRoot: path.join(runtime.stateRoot, "compute"), inspectAsset: (id, kind, access) => runtime.inspectAsset(id, kind, access, true) });
         service.computeAssets = computeAssets; service.remote = remote();
@@ -74,7 +105,7 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
         runs = new WorkbenchRuns(runtime, projects, service, publish, modelServices);
         service.cli = runs.cli;
         stage = "model snapshot";
-        models = new VideoModels(runtime, catalog, () => publish("video.models", {})); await prepare(() => models.initialize());
+        models = new VideoModels(runtime, catalog, () => publish("video.models", {})); await prepare(() => models.initialize({ signal }));
         stage = "executable contracts";
         const nativeContext = { contracts: createVideoContracts(catalog), runtime, catalog, service, models, assets, computeAssets, projects, runs, events, readJsonBody: http.readJsonBody, assertReady };
         const owner = createVideoOperationsOwner(nativeContext);
@@ -101,22 +132,40 @@ export function createVideoPluginLifecycle({ identity, signal, http, host, api, 
       rollback() { published = false; ready = false; },
       afterPublish({ previousRetirement, signal }) {
         return startup ??= (async () => {
-          await previousRetirement;
           const assertCurrent = () => { signal.throwIfAborted(); if (!published || retiring) throw new Error("Video activation is retiring."); };
-          assertCurrent();
-          // The previous owner can have completed or cancelled records after the
-          // candidate snapshot. Never recover from that stale candidate copy.
-          await service.initialize(); assertCurrent();
-          await models.initialize(); assertCurrent();
-          service.remote = remote();
-          await runs.initialize(); assertCurrent();
-          if (!runtime.readOnly) {
-            await fs.mkdir(runtime.componentRoot, { recursive: true }); assertCurrent();
-            await fs.copyFile(new URL("./inspect-media.py", import.meta.url), path.join(runtime.componentRoot, "inspect-media.py")); assertCurrent();
+          let stage = "previous-owner-retirement", started = performance.now();
+          const runStage = async (name, operation) => {
+            assertCurrent();
+            stage = name;
+            started = performance.now();
+            await operation();
+            assertCurrent();
+          };
+          const reportAbort = () => console.warn("[RabiRoute Video startup interrupted]", JSON.stringify({
+            instanceId: identity.instanceId, activationId: identity.activationId,
+            stage, elapsedMs: Math.round(performance.now() - started),
+          }));
+          signal.addEventListener("abort", reportAbort, { once: true });
+          try {
+            await runStage("previous-owner-retirement", () => waitForPreviousOwner(previousRetirement, signal));
+            // Recover from the previous owner's final receipts after it drains.
+            await runStage("recover-video-jobs", () => service.initialize({ signal }));
+            await runStage("read-model-settings", () => models.initialize({ signal }));
+            service.remote = remote();
+            await runStage("recover-workbench-runs", () => runs.initialize({ signal }));
+            if (!runtime.readOnly) {
+              await runStage("prepare-component-directory", () => fs.mkdir(runtime.componentRoot, { recursive: true }));
+              await runStage("install-component-probe", () => fs.copyFile(new URL("./inspect-media.py", import.meta.url), path.join(runtime.componentRoot, "inspect-media.py")));
+            }
+            ready = true;
+            if (!runtime.readOnly) service.pump();
+            if (!runtime.readOnly) runs.cli.start?.();
+          } catch (cause) {
+            if (signal.aborted) throw signal.reason;
+            throw new Error(`Video startup failed during ${stage}.`, { cause });
+          } finally {
+            signal.removeEventListener("abort", reportAbort);
           }
-          ready = true;
-          if (!runtime.readOnly) service.pump();
-          if (!runtime.readOnly) runs.cli.start?.();
         })();
       },
       retire: close

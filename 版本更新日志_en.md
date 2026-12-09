@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.187 - 2026-12-10
+
+- Workbench 0.2.182 brings the tested canvas execution and queue, Agent conversations, cached file previews, model selection, and API text output to the main source tree. The upgrade uses existing Workbench installations and run records.
+- Shared AutoDL input validation accepts uploaded asset references and supported PNG images. Direct provider submissions retain the existing URL validation contract.
+
 ## 0.15.186 - 2026-12-10
 
 - Delivery recovery checks stored state and receipts for each original attempt. Batch recovery preserves the original session, order, and individual results. Delivered and unconfirmed attempts are not sent again.

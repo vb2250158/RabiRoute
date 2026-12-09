@@ -5,6 +5,13 @@ import { resolveEdgeKind, workflowArtifactKeys, workflowArtifactPath, type FlowN
 const node = (id: string, kind: string, extra: Partial<FlowNode> = {}): FlowNode =>
   ({ id, kind, config: {}, ...extra });
 
+test("web search accepts a text query and its results link as text", () => {
+  const search = node("search", "web-search"), text = node("text", "agent", {config:{textOutput:true}});
+  assert.equal(resolveEdgeKind({from:"text", to:"search", sourceNode:text, targetNode:search}),"content");
+  assert.equal(resolveEdgeKind({from:"search", to:"text", sourceNode:search, targetNode:text}),"content");
+  assert.equal(resolveEdgeKind({from:"image", to:"search", sourceNode:node("image","asset"), targetNode:search,mediaIds:["image"]}),undefined);
+});
+
 // §1.2 of the canvas brief: the user never picks a port. A drop becomes a
 // material edge or a control edge purely from what the source already has.
 test("a source that declares artifacts feeds material; a bare source only carries control", () => {

@@ -137,6 +137,24 @@ export async function discoverLocalCli(id) {
   if (Object.hasOwn(providers, id)) return providers[id].locate();
 }
 
+// These lookups only read files. Retirement can discard their results while
+// still joining any child process started after successful discovery.
+async function readForCatalog(signal, read) {
+  signal.throwIfAborted();
+  let abort;
+  try {
+    const stopped = new Promise((_, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+    });
+    const value = await Promise.race([stopped, read()]);
+    signal.throwIfAborted();
+    return value;
+  } finally {
+    signal.removeEventListener("abort", abort);
+  }
+}
+
 function watchCatalogFiles(changed) {
   const windows = process.platform === "win32";
   const normalized = name => windows ? name.toLowerCase() : name;
@@ -255,28 +273,36 @@ async function inspectCli(id, validateExecutable, readWorkBuddyCatalog, signal) 
   const provider = { id, label, installUrl, installed: false, ready: false, models: [], imageModels: [] };
   let command;
   try {
-    command = await discoverLocalCli(id);
+    command = await readForCatalog(signal, () => discoverLocalCli(id));
     if (!command) return { provider };
     provider.installed = true;
     for (const file of [command.executable, ...command.prefix]) await validateExecutable?.(file);
+    signal.throwIfAborted();
     const env = cliEnvironment(id, command, true);
     const options = { env, cwd: os.homedir(), windowsHide: true, timeout: 10_000, maxBuffer: 256 * 1024, signal };
     if (id === "workbuddy") {
       const { stdout } = await probe(command.executable, [...command.prefix, "--help"], options);
-      [provider.models, provider.imageModels] = await Promise.all([
+      const [models, images] = await Promise.allSettled([
         workbuddyChatModels(command, stdout, readWorkBuddyCatalog, signal),
         discoverImageModels(id, command, options, stdout),
       ]);
+      if (models.status === "rejected") throw models.reason;
+      if (images.status === "rejected") throw images.reason;
+      provider.models = models.value;
+      provider.imageModels = images.value;
     } else {
-      const [, models, defaultModel] = await Promise.all([
+      const [version, models, defaultModel] = await Promise.allSettled([
         probe(command.executable, ["--version"], options),
-        codexModels(),
-        readCodexDefaultModel(command, options).catch(() => undefined),
+        readForCatalog(signal, codexModels),
+        readCodexDefaultModel(command, options),
       ]);
-      provider.models = models;
-      if (defaultModel) provider.defaultModel = defaultModel;
+      if (version.status === "rejected") throw version.reason;
+      if (models.status === "rejected") throw models.reason;
+      provider.models = models.value;
+      if (defaultModel.status === "fulfilled" && defaultModel.value) provider.defaultModel = defaultModel.value;
       provider.imageModels = await discoverImageModels(id, command, options).catch(() => []);
     }
+    signal.throwIfAborted();
     provider.ready = true;
   } catch { return { provider }; }
   return { provider, command };
@@ -356,7 +382,7 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
     return pending ?? (inspected && !invalidated && age(snapshot) < catalogFreshMs ? inspected : scan());
   };
   const listWithDesktopModels = async (inventory, refresh) => {
-    const cli = await workBuddyDesktopAuth?.().catch(() => undefined);
+    const cli = await readForCatalog(lifetime.signal, () => workBuddyDesktopAuth?.()).catch(() => undefined);
     if (!cli || closed) return { providers: inventory };
     const models = await readWorkBuddyCatalog({ cli, refresh, signal: lifetime.signal }).catch(() => []);
     return { providers: inventory.map(provider => {
@@ -471,13 +497,6 @@ export function createWorkbenchCliCatalog({ validateExecutable, readWorkBuddyCat
         // blocks for its own timeout — enough of them made codex abort the whole turn
         // long before the task finished. Clearing the list keeps the turn bounded.
         argv.push("-c", "mcp_servers={}");
-        // The configured providers prefer WebSockets. When that socket cannot be
-        // reached, codex falls back to HTTPS and then treats the dropped stream as the
-        // end of the turn, exiting before the answer lands. Plain HTTPS is reliable
-        // here, so the workflow turns the preference off for its own run.
-        for (const provider of textOnly ? [] : ["custom", "cc-switch-official"]) {
-          argv.push("-c", `model_providers.${provider}.supports_websockets=false`);
-        }
         argv.push("-");
       } else {
         const tools = textOnly ? "" : "Read,Write,Edit,Glob,Grep,WebFetch,WebSearch" + (options.allowShell === true ? ",Bash" : "");

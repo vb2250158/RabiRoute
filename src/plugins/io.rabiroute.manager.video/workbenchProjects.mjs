@@ -44,12 +44,23 @@ export class WorkbenchProjects {
   canvasDirectory(projectId, canvasId) { return path.join(this.projectDirectory(projectId), "canvases", this.id(canvasId)); }
   within(root,file){const relative=path.relative(root,file);return relative===""||relative!==".."&&!relative.startsWith(`..${path.sep}`)&&!path.isAbsolute(relative);}
   async canonical(root,access){if(!this.canonicalRoots.has(root))this.canonicalRoots.set(root,await checkedFs(access).realpath(root));return this.canonicalRoots.get(root);}
-  async json(file, access) {
-    const fs=checkedFs(access),stat=await fs.lstat(file);if(stat.isSymbolicLink())throw new VideoError("记录不能通过链接读取。",403);
+  async json(file, access, previewCache, projectPreview) {
+    const fs=checkedFs(access),stat=await fs.lstat(file, { bigint: Boolean(previewCache) });if(stat.isSymbolicLink())throw new VideoError("记录不能通过链接读取。",403);
     const real=await fs.realpath(file);let owned=false;
     for(const root of new Set([this.root,this.legacyRoot])){const canonical=await this.canonical(root,access).catch(absent);if(canonical&&this.within(canonical,real)){owned=true;break;}}
     if(!owned)throw new VideoError("记录路径越出存储根。",403);
-    return JSON.parse(await fs.readFile(real, "utf8"));
+    if (!previewCache) return JSON.parse(await fs.readFile(real, "utf8"));
+    // Catalog previews share the ordinary path checks and use the file identity
+    // and change times to notice edits from another process or a shared root.
+    const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+    const cached = previewCache.get(real);
+    if (cached?.stamp === stamp) return structuredClone(cached.value);
+    const record = JSON.parse(await fs.readFile(real, "utf8"));
+    const value = projectPreview ? projectPreview(record) : record;
+    previewCache.delete(real);
+    previewCache.set(real, { stamp, value: structuredClone(value) });
+    if (previewCache.size > 512) previewCache.delete(previewCache.keys().next().value);
+    return value;
   }
   async safeParent(file,access){
     const fs=checkedFs(access),root=[...new Set([this.root,this.legacyRoot])].sort((a,b)=>b.length-a.length).find(root=>this.within(root,file));
@@ -94,9 +105,11 @@ export class WorkbenchProjects {
     this.pool.queues.set(key, result);
     try { return await result; } finally { if (this.pool.queues.get(key) === result) this.pool.queues.delete(key); }
   }
-  async modern(id, access) { return this.json(path.join(this.projectDirectory(id), "project.json"), access).catch(absent); }
+  async modern(id, access, previewCache) { return this.json(path.join(this.projectDirectory(id), "project.json"), access, previewCache).catch(absent); }
   async readProject(id, access, allowPrepared=false) {
-    const record = await this.modern(id, access);
+    return this.validateProject(await this.modern(id, access), id, allowPrepared);
+  }
+  validateProject(record, id, allowPrepared=false) {
     if (!record) throw new VideoError("项目尚未迁移，请从旧媒体页面显式迁移。", 409);
     if (record.version !== 2 || record.id !== id || !Number.isSafeInteger(record.revision) || record.revision<0 || typeof record.title!=="string" || typeof record.updatedAt!=="string" || !uuid.test(record.defaultCanvasId)) throw new VideoError("项目元数据损坏。", 409);
     if(!allowPrepared&&record.migration?.phase==="prepared")throw new VideoError("原迁移尚未提交，请从项目列表恢复迁移。",409);
@@ -130,14 +143,20 @@ export class WorkbenchProjects {
   summaryDirectory(projectId) {
     return path.join(this.projectDirectory(projectId), ".canvas-index");
   }
-  async readCanvasSummary(projectId, canvasId, access) {
+  async readCanvasSummary(projectId, canvasId, access, previewCache) {
     const id = this.id(canvasId);
-    const pending = await this.json(path.join(this.pendingSummaryDirectory(projectId), `${id}.json`), access).catch(absent);
-    if (pending) {
+    const summaryPath = path.join(this.summaryDirectory(projectId), `${id}.json`);
+    const [pending, summary] = await Promise.allSettled([
+      this.json(path.join(this.pendingSummaryDirectory(projectId), `${id}.json`), access).catch(absent),
+      this.json(summaryPath, access, previewCache).catch(absent),
+    ]);
+    if (pending.status === "rejected") throw pending.reason;
+    if (pending.value) {
       const canvas = await this.json(path.join(this.canvasDirectory(projectId, id), "canvas.json"), access).catch(absent);
       if (canvas?.id === id) return this.summary(canvas);
     }
-    return this.json(path.join(this.summaryDirectory(projectId), `${id}.json`), access).catch(absent);
+    if (summary.status === "rejected") throw summary.reason;
+    return summary.value;
   }
   thumbnailFile(projectId, canvasId) {
     return path.join(this.projectDirectory(projectId), ".canvas-thumbnails", `${this.id(canvasId)}.json`);
@@ -590,7 +609,7 @@ export class WorkbenchProjects {
         return false;
       });
       const media = value.items.map(item => ({ ...(previous.get(item.id) || {}), id: previous.get(item.id)?.id || item.id, kind: previous.get(item.id)?.kind === "generate" ? "generate" : "asset", title: item.title || item.kind,
-        config: { ...(previous.get(item.id)?.config || {}), mediaKind: item.kind, legacyCardId: item.id, ...(item.asset ? { assetId: item.asset.id } : {}) }, layout: value.positions?.[item.id] || { x: 0, y: 0 } }));
+        config: { ...(previous.get(item.id)?.config || {}), mediaKind: item.kind, legacyCardId: item.id, assetId: item.asset?.id }, layout: value.positions?.[item.id] || { x: 0, y: 0 } }));
       canvas.graph.nodes = [...other, ...media];
       if (canvas.mediaLinks) {
         const ids = new Set(value.items.map(item => item.id));

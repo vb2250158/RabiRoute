@@ -283,3 +283,22 @@ test("retiring the Workbench catalog cancels the authorized startup probe and jo
   assert.equal(signal.aborted, true);
   await exited.promise;
 });
+
+test("retiring the Workbench catalog discards a pending read-only desktop authorization lookup", { timeout: 8000 }, async () => {
+  const began = Promise.withResolvers();
+  const authorization = Promise.withResolvers();
+  let probes = 0;
+  const catalog = createWorkbenchCliCatalog({
+    validateExecutable() { throw new Error("Do not launch fixture executables"); },
+    workBuddyDesktopAuth() { began.resolve(); return authorization.promise; },
+    readWorkBuddyCatalog: async () => { probes++; return []; },
+  });
+  try {
+    catalog.start();
+    await began.promise;
+    await catalog.close();
+    authorization.resolve({});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(probes, 0);
+  } finally { authorization.resolve(undefined); }
+});

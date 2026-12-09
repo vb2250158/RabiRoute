@@ -3,8 +3,11 @@ import { once } from "node:events";
 import { assetTypes } from "./assets.mjs";
 import { openMedia } from "./media.mjs";
 import { VideoError } from "./service.mjs";
-import { modelCallDetail, modelCallPage } from "./modelCallPage.mjs";
+import { modelCallActivity, modelCallDetail, modelCallPage } from "./modelCallPage.mjs";
 import { apiMediaStorage, saveApiMediaLimit } from "./modelMediaRetention.mjs";
+import { videoSubmissionInputGuide, videoSubmissionSearchTerms } from "./contracts.mjs";
+import { hostedWorkflowRules } from "./hostedVideo.mjs";
+import { externalModelJobPage } from "./externalModelJobPage.mjs";
 
 const adminPrefix = "/api/model-services/api-management";
 const noStore = { "cache-control": "no-store" };
@@ -17,6 +20,12 @@ const operationPath = (field, pattern) => ({ ...empty, required: [field], proper
 const keyPath = operationPath("id", "^[a-f0-9]{32}$");
 const jobPath = operationPath("id", "^[a-f0-9-]{36}$");
 const callPath = operationPath("id", "^[A-Za-z0-9._:-]{1,128}$");
+const callFilters = {
+  source: { enum: ["api", "workbench", "voice", "model-library"] },
+  kind: { enum: ["llm", "tts", "asr", "speaker", "image", "video", "search"] },
+  q: { type: "string", maxLength: 128 },
+  limit: { type: "string", pattern: "^(?:[1-9][0-9]?|100)$" },
+};
 const gibibyte = 1024 ** 3;
 const json = (properties, required, maxBytes = 16384) => ({ kind: "json", maxBytes, schema: { ...empty, properties, required } });
 
@@ -62,7 +71,8 @@ export function createExternalModelOperations({ owner, service, models, catalog,
             id: row.id, kind: mediaKinds.get(row.id), name: row.label, provider: "comfyui",
             ready: native.runtimeInstalled === true, workflows: row.workflows?.filter(workflow => workflow.installed).map(workflow => workflow.id)
           })),
-        ...hostedRows.map(row => ({ id: "api:" + row.id, kind: "video", name: row.name, provider: "autodl", ready: true, workflows: [row.model] })),
+        ...hostedRows.map(row => ({ id: "api:" + row.id, kind: "video", name: row.name, provider: "autodl", ready: true, workflows: [row.model],
+          inputRules: hostedWorkflowRules(row.model) })),
         ...modelServices.models
       ],
       unavailableProviders: [...new Set([
@@ -110,7 +120,7 @@ export function createExternalModelOperations({ owner, service, models, catalog,
       return full => owner.result(saved, method, () => invoke(full, saved), options.status, { ...noStore, ...options.headers });
     };
     operations.push({
-      contract: contract(id, method, (admin ? adminPrefix : prefix) + suffix, title, options), discovery: discovery(title),
+      contract: contract(id, method, (admin ? adminPrefix : prefix) + suffix, title, options), discovery: { ...discovery(title), ...options.discovery },
       prepare, async handler(input) { const run = await prepare(input); return typeof run === "function" ? run(input) : run; }
     });
   }
@@ -130,18 +140,31 @@ export function createExternalModelOperations({ owner, service, models, catalog,
       limit: Number(input.url.searchParams.get("limit")) || 50,
     });
   }, { admin: true, query: { ...empty, properties: {
-    source: { enum: ["api", "workbench", "voice", "model-library"] },
-    kind: { enum: ["llm", "tts", "asr", "speaker", "image", "video", "search"] },
+    ...callFilters,
     status: { enum: ["queued", "running", "succeeded", "accepted", "failed", "cancelled", "interrupted", "uncertain"] },
-    q: { type: "string", maxLength: 128 },
-    cursor: { type: "string", maxLength: 512 }, limit: { type: "string", pattern: "^(?:[1-9][0-9]?|100)$" },
+    cursor: { type: "string", maxLength: 512 },
   } } });
+  add("call-activity", "GET", "/calls/active", "查询排队和运行中的模型调用", async (input, { guard }) => {
+    const keyNames = new Map((await keys.list()).map(row => [row.id, row.name]));
+    guard();
+    return modelCallActivity({ history: runtime.modelCallHistory, service, keyNames }, {
+      source: input.query?.source || undefined, kind: input.query?.kind || undefined,
+      status: input.query?.status || undefined, query: input.query?.q?.trim() || undefined,
+      limit: Number(input.url.searchParams.get("limit")) || 100,
+    });
+  }, { admin: true, query: { ...empty, properties: { ...callFilters, status: { enum: ["queued", "running"] } } } });
   add("call-detail", "GET", "/calls/:id", "查看模型调用详情", async ({ path }, { guard, access }) => {
     const keyNames = new Map((await keys.list()).map(row => [row.id, row.name]));
     guard();
     const call = modelCallDetail({ history: runtime.modelCallHistory, service, keyNames }, path.id);
     if (!call) throw new VideoError("未找到此条调用记录。", 404);
     const job = service.jobs.get(path.id);
+    if (job?.model.startsWith("api:") && videoModels) {
+      const configured = await Promise.resolve().then(() => videoModels.listModels()).catch(() => []);
+      guard();
+      const row = configured?.find(row => row.id === job.model.slice(4) && row.model === call.catalogModelId);
+      if (row?.name) call.catalogModelName = row.modelLabel || row.name.replace(/^AutoDL · /, "");
+    }
     const inputAssets = job?.computeOnly ? owner.computeAssets : owner.assets;
     const inputs = [];
     for (const id of job?.references ?? []) {
@@ -173,9 +196,23 @@ export function createExternalModelOperations({ owner, service, models, catalog,
   add("delete-key", "DELETE", "/keys/:id", "删除模型 API Key",
     async ({ path }, { guard }) => await keys.remove(path.id, guard) ? { deleted: true } : null, { admin: true, path: keyPath });
 
-  add("models", "GET", "/models", "列出此 API Key 可调用的模型", async (_, { key, access }) => {
+  add("models", "GET", "/models", "列出此 API Key 可调用的模型", async ({ query }, { key, access }) => {
+    if (query?.view === "jobs") {
+      access.assert();
+      return externalModelJobPage(service.jobs.values(), key.id, query, job => {
+        const kind = mediaKinds.get(job.model) ?? "video";
+        const { id, model, status, createdAt, updatedAt, content } = externalJob(service.view(job), kind);
+        return { id, model, status, createdAt, updatedAt, kind, content,
+          ...(status === "running" ? { progressStage: job.progressStage, progressValue: job.progressValue, progressMax: job.progressMax } : {}) };
+      });
+    }
     const result = await availableModels(access);
     return { ...result, models: result.models.filter(model => key.models.has(model.id)) };
+  }, {
+    query: { ...empty, properties: { view: { enum: ["jobs"] }, status: { enum: ["active", "finished"] }, limit: callFilters.limit, cursor: { type: "string", maxLength: 400 } },
+      dependentRequired: { status: ["view"], limit: ["view"], cursor: ["view"] } },
+    discovery: { summary: "列出可用模型。传 view=jobs 查看当前 API Key 的图像和视频任务，支持排队、历史及分页。",
+      keywords: ["生成历史", "作品历史", "排队", "API Key 任务", "generation history"] },
   });
   const modelId = { type: "string", minLength: 1, maxLength: 256 };
   const requiredText = maxLength => ({ type: "string", minLength: 1, maxLength });
@@ -272,7 +309,16 @@ export function createExternalModelOperations({ owner, service, models, catalog,
         computeOnly: true, externalModelKeyId: key.id, modelAllowed: id => key.models.has(id),
         ...(caller ? { modelCall: { source: "api", caller } } : {})
       }), kind);
-    }, { status: 202, body: { kind: "json", maxBytes: 25 * 1024 ** 2, schema: contracts.requests.command }, deadlineMs: 120000 });
+    }, {
+      status: 202, body: { kind: "json", maxBytes: 25 * 1024 ** 2, schema: contracts.requests.command }, deadlineMs: 120000,
+      ...(kind === "video" ? { discovery: {
+        title: "视频生成 API（图生视频、文生视频）",
+        summary: `用 Rabi 模型 API Key 调用 POST /videos。${videoSubmissionInputGuide} 用原任务 ID 查进度和下载。`,
+        keywords: ["视频生成 API", "POST /videos", ...videoSubmissionSearchTerms],
+        inputSources: [{ field: "body.model", operationId: "manager.video.model-api.models", resultPath: "/models", valuePath: "/id" }],
+        relatedOperations: ["manager.video.model-api.models", "manager.video.model-api.read", "manager.video.model-api.content", "manager.video.model-api.upload"],
+      } } : {}),
+    });
     add(kind === "video" ? "read" : "read-image", "GET", route + "/:id", "查询生成任务", ({ path }, { key }) => {
       const job = owner.job(path.id, true, key.id);
       if ((mediaKinds.get(job.model) ?? "video") !== kind) throw new VideoError("未找到此类生成任务。", 404);

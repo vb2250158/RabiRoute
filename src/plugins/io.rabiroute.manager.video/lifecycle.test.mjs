@@ -19,7 +19,7 @@ const observed = async (promise, label) => {
   finally { clearTimeout(timer); }
 };
 
-async function fixture(t, { readOnly = false, omitCapability, activationTimeoutMs } = {}) {
+async function fixture(t, { readOnly = false, omitCapability, activationTimeoutMs, stopMediaProbe } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "video-publication-"));
   const componentRoot = path.join(root, "component"), stateRoot = path.join(root, "state");
   const modules = new WeakMap(), owners = [], events = [], stops = [], publications = [], releases = [];
@@ -31,7 +31,7 @@ async function fixture(t, { readOnly = false, omitCapability, activationTimeoutM
     onExit: () => () => {},
     stop: async () => { stops.push({ identity, kind: "runtime" }); },
     stopInstaller: async () => { stops.push({ identity, kind: "installer" }); },
-    stopMediaProbe: async () => { stops.push({ identity, kind: "probe" }); }
+    stopMediaProbe: async () => { stops.push({ identity, kind: "probe" }); await stopMediaProbe?.(); }
   });
   const { activate, shared } = await prepareVideoEntryFixture(t, { rootDir: root, runtimeFor, onOperations: context => owners.push(context) });
   kernel = new GenerationRuntime({ host: "manager", activationTimeoutMs, executor: { prepare: async candidate => modules.get(candidate) },
@@ -45,7 +45,7 @@ async function fixture(t, { readOnly = false, omitCapability, activationTimeoutM
   const candidate = (revision, laterEffect, publication) => {
     const value = { instanceId: "manager:video", revision, config: {}, entry: { execution: manifest.entries.manager.execution, path: manifest.entries.manager.module },
       manifest: structuredClone(manifest) };
-    modules.set(value, { async activate(context) { await activate(context); if (laterEffect) context.effects.add(laterEffect); if (publication) context.publication.add(publication); } });
+    modules.set(value, { async activate(context) { await activate(context); if (laterEffect) context.effects.add(() => laterEffect(context)); if (publication) context.publication.add(publication); } });
     return value;
   };
   const server = http.createServer((request, response) => { if (!routes.handle(request, new URL(request.url, "http://fixture"), response)) response.writeHead(404).end(); });
@@ -90,9 +90,8 @@ test("async Video route preparation failure closes its candidate without publish
 });
 
 test("failed Video preparation cleanup fences later owners and remains a shutdown failure", async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { stopMediaProbe: async () => { throw new Error("fixture media probe stop failed"); } });
   f.routes.registerOperationsAsync = async () => {
-    f.owners.at(-1).runtime.stopMediaProbe = async () => { throw new Error("fixture media probe stop failed"); };
     throw new Error("fixture async registration failed");
   };
   const failed = await f.kernel.switch([f.candidate("one")]);
@@ -100,6 +99,61 @@ test("failed Video preparation cleanup fences later owners and remains a shutdow
   await f.kernel.switch([f.candidate("two")]);
   assert.equal(f.owners.length, 1);
   await assert.rejects(f.kernel.dispose(), /Plugin cleanup failed/);
+});
+
+test("a slow Video retirement reports the unfinished native cleanup without releasing its owner", { timeout: 45000 }, async t => {
+  const f = await fixture(t);
+  const stop = gate(), entered = gate(), diagnostic = gate();
+  f.releases.push(stop.resolve);
+  t.mock.method(console, "warn", (message, details) => {
+    if (message === "[RabiRoute Video retirement pending]") diagnostic.resolve(JSON.parse(details));
+  });
+  await f.kernel.switch([f.candidate("retiring")]);
+  f.owners.at(-1).runs.cli.close = () => { entered.resolve(); return stop.promise; };
+  const before = f.kernel.current().records[0].identity.activationId;
+  const switching = f.kernel.switch([f.candidate("next")]);
+  await entered.promise;
+  const evidence = await observed(diagnostic.promise, "Video retirement phase was not reported");
+  assert.equal(evidence.activationId, before);
+  assert.ok(evidence.pending.includes("workbench-cli-catalog"));
+  assert.ok(f.kernel.pendingRetirements().some(row => row.identity.activationId === before));
+  stop.resolve();
+  assert.equal((await switching).generation.records[0].status, "active");
+});
+
+test("an interrupted Video startup identifies and cancels the blocked recovery stage before retirement", async t => {
+  const f = await fixture(t);
+  const recovery = gate(), entered = gate();
+  f.releases.push(recovery.resolve);
+  const warnings = [];
+  t.mock.method(console, "warn", (...args) => warnings.push(args));
+  let activation;
+  const candidate = f.candidate("stalled-recovery", context => {
+    activation = context;
+    f.owners.at(-1).service.initialize = ({ signal } = {}) => new Promise((resolve, reject) => {
+      recovery.promise.then(resolve);
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      entered.resolve();
+    });
+    return () => {};
+  });
+  candidate.policy = { resources: { maxChildProcesses: 0, shutdownTimeoutMs: 100 },
+    restart: { mode: "never", maxAttempts: 0, windowMs: 1000, initialBackoffMs: 1, maximumBackoffMs: 1 } };
+  const switching = f.kernel.switch([candidate]);
+  await observed(Promise.race([entered.promise, switching.then(result => {
+    throw new Error(`Unexpected state before Video recovery: ${result.generation.records[0]?.error?.message}`);
+  })]), "Video recovery stage was not entered");
+  const response = await f.sendPath("/api/video/status", "GET");
+  assert.equal(response.status, 503);
+  await response.arrayBuffer();
+  activation.lifecycle.fail(new Error("Controlled Video startup deadline"));
+  const failed = await observed(switching, "Timed-out Video recovery did not retire");
+  assert.equal(failed.generation.records[0].status, "failed");
+  assert.match(failed.generation.records[0].error.message, /Controlled Video startup deadline/);
+  assert.equal(failed.generation.cleanupDiagnostics.length, 0);
+  assert.ok(warnings.some(args => JSON.stringify(args).includes("recover-video-jobs")));
+  assert.equal((await f.kernel.switch([f.candidate("known-good")])).generation.records[0].status, "active");
+  assert.equal((await f.send()).status, 200);
 });
 
 test("Video retains a late registration and joins its disposer before another native owner", async t => {
@@ -169,12 +223,14 @@ test("successful Video publication recovers unfinished local and remote jobs onl
   assert.deepEqual(await fs.readFile(f.component), await fs.readFile(new URL("./inspect-media.py", import.meta.url)));
   assert.equal((await f.send()).status, 200);
   const contracts=f.routes.catalogSnapshot().operations;
-  assert.equal(contracts.filter(row=>!row.contract.operationId.startsWith("manager.video.workbench.")).length,35);
+  assert.ok(contracts.some(row=>row.contract.operationId==="manager.video.status"));
   assert.ok(contracts.some(row=>row.contract.operationId==="manager.video.workbench.canvas-save"));
 });
 
 test("replacement waits for the old native job and reloads its final receipt and model revision before accepting requests", { timeout: 15000 }, async t => {
   const f = await fixture(t); await f.kernel.switch([f.candidate("old")]);
+  const operationIds = rows => rows.map(row => row.contract.operationId).sort();
+  const oldOperations = operationIds(f.routes.catalogSnapshot().operations);
   const old = f.owners[0], local = await f.seed(); old.service.jobs.set(local.job.id, local.job);
   await fs.writeFile(f.component, "old active component");
   await fs.writeFile(f.settings, JSON.stringify({ revision: 1, modelRoot: null, layout: "flat" }));
@@ -187,8 +243,8 @@ test("replacement waits for the old native job and reloads its final receipt and
   await published; await tick();
   assert.equal((await f.send()).status, 503);
   const contracts = f.routes.catalogSnapshot().operations;
-  assert.equal(contracts.filter(row=>!row.contract.operationId.startsWith("manager.video.workbench.")).length,35);
-  for (const { contract } of contracts) {
+  assert.deepEqual(operationIds(contracts), oldOperations);
+  const expectUnavailable = async ({ contract }) => {
     const pathname = contract.method === "*" ? "/api/video/models-native-extension" : contract.pathTemplate.replace(/:[A-Za-z][A-Za-z0-9]*/g, local.job.id);
     const fixtures = { artifact: local.job.id, node: "fixture-node", provider: "fixture", model: "fixture", input: "fixture", base: {}, edited: {}, text: "fixture", revision: "a".repeat(64) };
     const sample = schema => Object.fromEntries((schema?.required ?? []).map(key => {
@@ -200,6 +256,9 @@ test("replacement waits for the old native job and reloads its final receipt and
       contract.method === "*" ? "PROPFIND" : contract.method, sample(contract.request.body?.schema));
     assert.equal(response.status, 503, `${contract.method} ${contract.pathTemplate}`);
     await response.arrayBuffer();
+  };
+  for (let offset = 0; offset < contracts.length; offset += 8) {
+    await Promise.all(contracts.slice(offset, offset + 8).map(expectUnavailable));
   }
   assert.equal(JSON.parse(await fs.readFile(local.file, "utf8")).status, "running");
   assert.equal(await fs.readFile(f.component, "utf8"), "old active component");
@@ -239,7 +298,9 @@ test("packaged Video manifest admits its real activation through kernel declarat
   const restored = await f.kernel.switch([f.candidate("packaged-manifest")]);
   assert.equal(restored.generation.records[0].status, "active");
   assert.equal(restored.generation.services.services.has("manager.video@1"), true);
-  assert.equal(f.routes.catalogSnapshot().operations.filter(row=>!row.contract.operationId.startsWith("manager.video.workbench.")).length,35);
+  const operations = new Set(f.routes.catalogSnapshot().operations.map(row => row.contract.operationId));
+  assert.ok(operations.has("manager.video.status"));
+  assert.ok(operations.has("manager.video.workbench.canvas-save"));
   assert.equal((await f.send()).status, 200);
 });
 

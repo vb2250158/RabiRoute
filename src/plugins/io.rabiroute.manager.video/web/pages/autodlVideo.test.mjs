@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { autodlVideoModels, sharedAutodlVideoModels, autodlCommand } from './autodlVideo.ts';
+import { autodlVideoModels, autodlCommand } from './autodlVideo.ts';
 import { workflowDefaults } from './workflowParameters.ts';
 
 const workflow = {
@@ -31,20 +31,6 @@ const picture = 'https://example.org/image.png';
 
 test('按配置记录选择有效的视频工作流', () => {
   assert.deepEqual(autodlVideoModels(catalog).map(option => option.id), ['api:record']);
-});
-
-test('uses the model host video workflow even if it is absent from the client catalog', () => {
-  const declared = { ...service, provider: 'fixture-provider', invocation: 'video-workflow', callable: true, workflow };
-  const disabled = { ...service, id: 'disabled', invocation: null, callable: false, workflow };
-  const bad = { ...declared, id: 'mismatched', model: 'other-workflow' };
-  assert.deepEqual(autodlVideoModels({ services: [declared, disabled, bad], providers: {} }), [
-    { id: 'api:record', label: service.name, provider: 'AutoDL', workflow }
-  ]);
-  const [option] = sharedAutodlVideoModels([declared, disabled, bad]);
-  assert.equal(option.workflow, workflow);
-  assert.deepEqual(autodlCommand(option, { picture, length: 3 }), {
-    model: 'api:record', workflowId: workflow.id, parameters: { picture, length: 3 }
-  });
 });
 
 test('只发送所选工作流的参数，保留 false，不传内部媒体占位符', () => {

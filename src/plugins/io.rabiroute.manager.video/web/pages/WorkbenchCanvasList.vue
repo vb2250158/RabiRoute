@@ -11,7 +11,7 @@ const props = defineProps<{
   focusedId?: string;
   hidden?: boolean;
 }>();
-const emit = defineEmits<{ open: [id: string]; copy: [row: CanvasSummary] }>();
+const emit = defineEmits<{ open: [id: string]; copy: [row: CanvasSummary]; preview: [id: string] }>();
 const cardWidth = 208, gap = 16, rowHeight = 178;
 const scroller = ref<HTMLElement>(), top = ref(0), height = ref(480), width = ref(0);
 const failedCovers = ref(new Set<string>());
@@ -93,7 +93,8 @@ defineExpose({ reset });
     <div v-if="range.top" :style="{ height: range.top + 'px' }" aria-hidden="true"/>
     <div v-if="cards.length" class="canvas-grid" :style="gridStyle" role="presentation">
       <article v-for="{ row, cover, thumbnail } in cards" :key="row.id" class="canvas-tile" :class="{'canvas-tile-current': row.id === focusedId}" role="listitem">
-        <button type="button" class="open-canvas" :title="row.name" :aria-current="row.id === focusedId ? 'true' : undefined" :disabled="disabled" @click="emit('open', row.id)">
+        <button type="button" class="open-canvas" :title="row.name" :aria-current="row.id === focusedId ? 'true' : undefined" :disabled="disabled"
+          @pointerenter="emit('preview', row.id)" @focus="emit('preview', row.id)" @click="emit('open', row.id)">
           <span class="canvas-cover">
             <template v-if="!cover || !readyCovers.has(cover.url)">
               <svg v-if="thumbnail" :viewBox="thumbnail.viewBox" role="img" aria-label="画布缩略图">

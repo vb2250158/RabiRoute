@@ -43,6 +43,42 @@ function deferred() {
   const promise=new Promise(done=>{resolve=done;});
   return{promise,resolve};
 }
+test("web search uses the connected query and passes fresh sources to the downstream text node", async t => {
+  const f = await fixture(t);
+  const selection = {id:"native",kind:"llm",model:"gpt-6-luna"};
+  const seen = [];
+  f.owner.modelServices = {
+    async selectSearch(allowed) { return allowed?.("search", "api:native") === false ? undefined : selection; },
+    async search(request) {
+      assert.deepEqual(request.selection, selection);
+      seen.push(request.query);
+      return { provider:"Codex", model:"gpt-6-luna", sources:[{title:"Original source", url:"https://example.org/evidence", snippet:"Current evidence"}] };
+    },
+    async revision() { return "text-model"; },
+    async generate(request) {
+      assert.match(request.input, /https:\/\/example\.org\/evidence/);
+      assert.match(request.input, /Current evidence/);
+      return "已根据来源整理";
+    },
+  };
+  const nodes = [{id:"query",kind:"agent",config:{textOutput:true,text:"RabiRoute 发布记录"}},
+    {id:"search",kind:"web-search",config:{query:""}},
+    {id:"writer",kind:"agent",config:{apiModelId:"writer-model",textOutput:true,textPrompt:"根据来源整理"}}];
+  const saved = await f.projects.saveCanvas(f.project.id,f.canvas.id,{...f.canvas,workspaceBindingKey:"",graph:{nodes,edges:[],groups:[]},
+    mediaLinks:[{from:"query",to:"search"},{from:"search",to:"writer"}]});
+  const access = {assert(){},beforeMutation(){},modelServicesAllowed:true};
+  await assert.rejects(f.owner.start(f.project.id,f.canvas.id,{id:randomUUID(),revision:saved.revision},
+    {...access,modelSharing:kind=>kind!=="search"}),{status:409});
+  assert.deepEqual(seen,[]);
+  const run = await f.owner.start(f.project.id,f.canvas.id,{id:randomUUID(),revision:saved.revision},access);
+  await f.owner.flights.get(run.id);
+  const result = await f.owner.read(run.id);
+  assert.equal(result.state,"succeeded");
+  assert.deepEqual(seen,["RabiRoute 发布记录"]);
+  assert.equal(result.attempts.search.receipt.sources[0].url,"https://example.org/evidence");
+  assert.ok(result.attempts.search.textResultFile);
+  assert.equal(result.attempts.writer.outputText,"已根据来源整理");
+});
 test("independent canvas edits merge while generation uses its original snapshot", { timeout: 10000 }, async t => {
   const f = await fixture(t);
   const started = deferred(), finish = deferred();

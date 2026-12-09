@@ -10,7 +10,8 @@ import { AUTODL_WORKFLOWS } from './src/autodlWorkflow.mjs';
 const hostedRules = new Map(AUTODL_WORKFLOWS.map(row => [row.id,row.input_rules]));
 import { isHostedVideo, hostedCommand } from "./hostedVideo.mjs";
 import { VideoError, isCliImageModel } from "./service.mjs";
-import { validateCanvas, validateHostedVideoNodes, relativeMaterialPath, expandVariables,resolveTemplates,resolveLinkedText, TEXT_LIMIT_CHARS, isCliNode } from "./workbenchGraph.mjs";
+import { validateCanvas, validateHostedVideoNodes, relativeMaterialPath, expandVariables,resolveTemplates,resolveLinkedText, TEXT_LIMIT_CHARS, isCliNode, producesWorkbenchText,
+  AGENT_REPLY_ARTIFACT_KEY, AGENT_REPLY_FILENAME, includesAgentReplyArtifact, supportsAgentReplyArtifact } from "./workbenchGraph.mjs";
 import { fingerprint, fingerprintHandle, inspectRequirements, validateArtifacts, ownedFile } from "./workbenchArtifacts.mjs";
 import definition from "./workbench-definition.json" with {type:"json"};
 import {openMedia} from "./media.mjs";
@@ -34,7 +35,7 @@ const cliResultLineLimit = 18;
 const cliResultLineChars = 360;
 const cliResultTextChars = 6000;
 const hasCliResult = attempt => Boolean(attempt?.startedAt && definition.nodeStates[attempt.state]?.terminal);
-const hasGeneratedText = (node, attempt) => Boolean(node.kind === "agent" && node.config.textOutput === true &&
+const hasGeneratedText = (node, attempt) => Boolean(producesWorkbenchText(node) &&
   !node.config.manualContent && attempt?.state === "succeeded" && typeof attempt.outputText === "string" && attempt.outputText.trim());
 function verifiedOutputArtifacts(attempt, artifactKey) {
   if (attempt?.state !== "succeeded" || !attempt.validation?.some(row => row.key === artifactKey && row.passed)) return [];
@@ -146,9 +147,9 @@ function preparedAgentCanRetry(attempt, receipt) {
 export function multiTurnContext(conversation) {
   if (!Array.isArray(conversation)) return "";
   const turns = conversation.filter(row => row && (row.role === "user" || row.role === "assistant") && typeof row.text === "string" && row.text.trim())
-    .slice(-20).map(row => `${row.role === "assistant" ? "Agent" : "我"}：${row.text.trim().slice(0, 4000)}`);
+    .slice(-20).map(row => `${row.role === "assistant" ? "Agent" : "我"}：${row.text.trim()}`);
   if (!turns.length) return "";
-  return ("\n\n此前的对话（按时间顺序，可作为本轮上下文）：\n" + turns.join("\n\n")).slice(0, 12000);
+  return "\n\n此前的对话（按时间顺序，可作为本轮上下文）：\n" + turns.join("\n\n");
 }
 
 /** One published plugin activation owns graph execution. Process/Agent/media owners retain their receipts. */
@@ -352,19 +353,24 @@ export class WorkbenchRuns {
     this.writes.set(run.id, operation);
     return operation.finally(() => { if (this.writes.get(run.id) === operation) this.writes.delete(run.id); });
   }
-  async initialize() {
+  async initialize({ signal } = {}) {
+    signal?.throwIfAborted();
     if (!this.root) return;
     this.observeAgentEvents();
-    await this.admission.load();
+    await this.admission.load(signal);
+    signal?.throwIfAborted();
     const names = await fs.readdir(path.join(this.root, "locks")).catch(error => { if (error.code === "ENOENT") return []; throw error; });
     const activeIds=new Set();
     for(const name of names.filter(name=>/^[a-f0-9]{64}$/.test(name))) {
-      try{const owner=JSON.parse(await fs.readFile(path.join(this.root,"locks",name,"owner.json"),"utf8"));activeIds.add(this.projects.id(owner.runId));}
-      catch{this.recordIssues.push({id:name,scope:"run-locks",code:"unreadable_record"});}
+      signal?.throwIfAborted();
+      try{const owner=JSON.parse(await fs.readFile(path.join(this.root,"locks",name,"owner.json"),{encoding:"utf8",signal}));activeIds.add(this.projects.id(owner.runId));}
+      catch{signal?.throwIfAborted();this.recordIssues.push({id:name,scope:"run-locks",code:"unreadable_record"});}
     }
     for (const id of activeIds) {
+      signal?.throwIfAborted();
       try{
         await this.read(id);
+        signal?.throwIfAborted();
         const run = this.runs.get(id);
         if (terminalRuns.has(run.state)) {
           if (!this.admission.hasUnsettled(run.id)) await this.release(run);
@@ -388,8 +394,9 @@ export class WorkbenchRuns {
           run.reason = "original_owner_reconciliation_required";
         }
         await this.persist(run);
-      }catch{this.recordIssues.push({id,scope:"runs",code:"unreadable_record"});}
+      }catch{signal?.throwIfAborted();this.recordIssues.push({id,scope:"runs",code:"unreadable_record"});}
     }
+    signal?.throwIfAborted();
     for (const run of this.runs.values()) {
       if (!run.cancelRequested && Object.values(run.attempts).some(attempt => attempt.dispatchStarted && !attempt.completionConfirmed)) this.pump(run);
     }
@@ -476,9 +483,10 @@ export class WorkbenchRuns {
   async canvasActivity(projectId, canvasId, access) {
     const canvas = await this.projects.readCanvas(projectId, canvasId, access);
     const cliNodes = new Set(canvas.graph.nodes.filter(isCliNode).map(node => node.id));
-    const textNodes = new Set(canvas.graph.nodes.filter(node => node.kind === "agent" && node.config.textOutput === true).map(node => node.id));
+    const textNodes = new Set(canvas.graph.nodes.filter(producesWorkbenchText).map(node => node.id));
     const outputs = new Map(canvas.graph.nodes.map(node => [node.id, {
-      node, requirements: node.kind === "asset" ? [{ key: node.config.artifactKey || "asset" }] : node.requirements ?? [],
+      node, requirements: node.kind === "asset" ? [{ key: node.config.artifactKey || "asset" }] :
+        [...(node.requirements ?? []), ...(includesAgentReplyArtifact(node) ? [{ key: AGENT_REPLY_ARTIFACT_KEY }] : [])],
     }]).filter(([, entry]) => entry.requirements.length));
     const history = [];
     let cursor;
@@ -535,7 +543,10 @@ export class WorkbenchRuns {
           const existing = await this.existingAudioFile(run, canvas, entry.node, requirement).catch(() => undefined);
           if (existing) matched.push({ runId: run.id, existingNodeId: nodeId, key: requirement.key, path: existing.relative });
         }
-        if (!matched.length) continue;
+        if (!matched.length) {
+          if (supportsAgentReplyArtifact(entry.node)) outputs.delete(nodeId);
+          continue;
+        }
         artifacts[nodeId] = matched;
         outputs.delete(nodeId);
       }
@@ -726,8 +737,8 @@ export class WorkbenchRuns {
       if (preview && !independentReviewers.length) return;
       // Self-contained selections use the canvas itself; executable tools and external
       // file roots still come exclusively from a configured workspace binding.
-      const canvasOnly = (scoped || selectedNodes.some(node => node.config.itemList) || selectedNodes.every(node => node.kind === "agent" && node.config.textOutput === true)) && !canvas.workspaceBindingKey && selectedNodes.every(node =>
-        ["human","agent","generate"].includes(node.kind) && (!node.config.itemList?.source.ref || node.config.itemList.source.ref.root === "canvas") && (!node.config.cli || node.config.textOutput === true) && !node.config.contextProjection && !node.config.agentBindingKey &&
+      const canvasOnly = (scoped || selectedNodes.some(node => node.config.itemList) || selectedNodes.every(producesWorkbenchText)) && !canvas.workspaceBindingKey && selectedNodes.every(node =>
+        ["human","agent","generate","web-search"].includes(node.kind) && (!node.config.itemList?.source.ref || node.config.itemList.source.ref.root === "canvas") && (!node.config.cli || node.config.textOutput === true) && !node.config.contextProjection && !node.config.agentBindingKey &&
         !node.config.briefRef && !node.config.checkParameterSink && !node.inputs?.length && !node.requirements?.length);
       if (canvasOnly && selectedNodes.some(node => node.config.cli) && !(access?.modelServicesAllowed || inheritedModelAccess))
         throw new VideoError("当前请求没有调用本机 CLI 生成文本的权限。",403);
@@ -792,9 +803,21 @@ export class WorkbenchRuns {
       if (modelNodes.length && !this.modelServices) throw new VideoError("模型服务暂不可用。", 503);
       const contentLinks = canvas.mediaLinks ?? [];
       const receivesContent = new Set(contentLinks.map(link => link.to));
-      if (!scoped && agents.some(node => receivesContent.has(node.id))) {
+      const searchNodes = selectedNodes.filter(node => node.kind === "web-search" && node.enabled !== false);
+      let searchSelection;
+      if (searchNodes.length) {
+        if (!modelServicesAllowed) throw new VideoError("当前请求没有调用联网搜索服务的权限。", 403);
+        if (!this.modelServices?.selectSearch || !this.modelServices.search) throw new VideoError("当前模型服务尚未提供工作台联网搜索。", 503);
+        for (const node of searchNodes) {
+          if (!node.config.query.trim() && !receivesContent.has(node.id)) throw new VideoError(`${node.title || "联网搜索"}：请填写搜索词或连接上游文本。`, 400);
+        }
+        searchSelection = await this.modelServices.selectSearch(access?.modelSharing);
+        if (!searchSelection) throw new VideoError("没有已授权的搜索服务。请在 API 管理中配置搜索服务，或连接支持搜索的 Codex 订阅。", 409);
+      }
+      const useLiveContent = scoped || searchNodes.length > 0;
+      if (!useLiveContent && agents.some(node => receivesContent.has(node.id))) {
         const { value } = await this.projects.readMediaEditor(projectId, canvasId, access, canvas.revision);
-        const results = canvas.graph.nodes.filter(node => node.kind === "agent" && node.config.textOutput === true)
+        const results = canvas.graph.nodes.filter(producesWorkbenchText)
           .map(node => ({ id: node.id, kind: "text", text: typeof node.config.text === "string" ? node.config.text : node.textPreview?.text, generated: true }));
         const sources = [...(value?.items ?? []), ...results];
         for (const node of agents) {
@@ -824,9 +847,8 @@ export class WorkbenchRuns {
         try {
           const target = agentTarget(node, binding), source = agentSource(node, binding);
           if (!node.config.cli && !node.config.apiModelId && (!this.runtime.agentTasks || !target?.threadId || !target.agentAdapter || !source?.sourceThreadId || !source.sourceAgentType)) throw new VideoError("请先为此节点选择模型或 Agent 会话。", 409);
-          if (node.config.textPrompt.length > 10000) throw new VideoError("提示词最多 10,000 字符。", 400);
           // 2026-12-06：有 briefRef 时正文由 Manager 从上下文包读入，不再要求 textPrompt 非空。
-          if (!(scoped && receivesContent.has(node.id)) && !node.config.textPrompt.trim() && !node.config.briefRef && !node.config.linkedMediaContext && !node.config.attachments?.length && !node.config.text?.trim()) throw new VideoError("请输入提示词、指定任务书或连接有内容的文本。", 400);
+          if (!(useLiveContent && receivesContent.has(node.id)) && !node.config.textPrompt.trim() && !node.config.briefRef && !node.config.linkedMediaContext && !node.config.attachments?.length && !node.config.text?.trim()) throw new VideoError("请输入提示词、指定任务书或连接有内容的文本。", 400);
         } catch (error) {
           if (!scoped) throw error;
           inputErrors[node.id] = error.message;
@@ -861,8 +883,9 @@ export class WorkbenchRuns {
         textVersionsTracked: Boolean(this.textVersions),
         ...(requiresCliImage ? { cliImageAllowed: true } : {}), ...(modelServicesAllowed ? { modelServicesAllowed: true } : {}),
         ...(modelNodes.length ? { apiModelRevisions } : {}),
+        ...(searchSelection ? { searchSelection } : {}),
         ...(previous ? { resumedFromRunId: previous.id } : {}) };
-      if (scoped || (singleTarget && body.upstreamMode === "rerun")) {
+      if (useLiveContent || (singleTarget && body.upstreamMode === "rerun")) {
         run.scopedInputs = await prepareScopedInputs(this, run, canvas, access);
       }
       if (targetOnly || body.updatedFromNodeId !== undefined) {
@@ -1228,6 +1251,7 @@ export class WorkbenchRuns {
         else if (node.kind === "agent" && node.config.manualContent) receipt = {completed:true,outputText:node.config.text};
         else if (node.kind === "command") receipt = await this.command(run, node, attempt);
         else if (node.kind === "canvas") receipt = await this.subCanvas(run, node, attempt);
+        else if (node.kind === "web-search") receipt = await this.webSearch(run, node, attempt);
         else if (node.kind === "agent" && node.config.cli) receipt = await this.cliAgent(run, node, attempt);
         else if (node.kind === "agent" && node.config.apiModelId) receipt = await this.apiModelText(run, node, attempt);
         else if (node.kind === "generate") {
@@ -1238,6 +1262,7 @@ export class WorkbenchRuns {
         if (!receipt.completed) throw new Error("执行未取得完成证据。");
         Object.assign(attempt, await validateArtifacts(node, run.binding.roots, attempt.baseline, receipt, attempt.id, run.machineId));
         if (receipt.outputText !== undefined) attempt.outputText = receipt.outputText;
+        await this.archiveAgentReply(run, node, attempt, receipt.agentReply ?? receipt.outputText);
         if(node.kind==="asset")attempt.artifacts.push({artifactId:randomUUID(),attemptId:attempt.id,machineId:run.machineId,key:node.config.artifactKey||"asset",root:node.config.ref.root,path:node.config.ref.path,...receipt.asset});
         attempt.receipt = receipt; attempt.state = "succeeded";
       } catch (error) { attempt.state = error.uncertain?"interrupted":run.cancelRequested ? "cancelled" : "failed";if(error.uncertain)attempt.uncertain=true;attempt.reason = error.message; }
@@ -1282,6 +1307,21 @@ export class WorkbenchRuns {
     });
     this.summarize(run); await this.persist(run);
     if (terminalRuns.has(run.state) && !this.admission.hasUnsettled(run.id)) await this.release(run);
+  }
+  async archiveAgentReply(run, node, attempt, reply) {
+    if (typeof reply !== "string" || !reply.trim() || !includesAgentReplyArtifact(node)) return;
+    const verifiedKeys = new Set(attempt.validation.filter(row => row.passed).map(row => row.key));
+    const hasOtherProducts = attempt.artifacts.some(row => verifiedKeys.has(row.key));
+    if (!includesAgentReplyArtifact(node, hasOtherProducts)) return;
+    const root = run.binding.roots.canvas;
+    const relative = `run-artifacts/${run.id}/${attempt.id}/${AGENT_REPLY_FILENAME}`;
+    const file = path.join(root, relative);
+    await this.projects.safeParent(file);
+    await this.atomicContent(file, reply);
+    const evidence = await fingerprint(root, relative);
+    attempt.artifacts.push({ ...evidence, artifactId: randomUUID(), attemptId: attempt.id, machineId: run.machineId,
+      key: AGENT_REPLY_ARTIFACT_KEY, root: "canvas", path: relative });
+    attempt.validation.push({ key: AGENT_REPLY_ARTIFACT_KEY, passed: true, required: false });
   }
   async archiveRoundArtifacts(run, attempt) {
     const archived = [];
@@ -1492,22 +1532,37 @@ export class WorkbenchRuns {
     }
     const diagnostics = new Map();
     const buffers = new Map(),withheld=new Set(); let logQueue = Promise.resolve();
+    const logLineLimit = 65536;
+    // CLI adapters use JSON Lines. A protocol event can contain the entire reply,
+    // so it has a transport frame budget independent from the diagnostic log.
+    const cliEventBytes = 64 * 1024 ** 2;
+    let cliEventTooLarge = false;
+    const isCliEvent = (stream, line) => cli && stream === "stdout" && /^\s*\{/.test(line);
+    function logLineTooLarge(stream, line) {
+      if (!isCliEvent(stream, line)) return line.length > logLineLimit;
+      const tooLarge = line.length > cliEventBytes || (line.length > cliEventBytes / 3 && Buffer.byteLength(line) > cliEventBytes);
+      cliEventTooLarge ||= tooLarge;
+      return tooLarge;
+    }
     const output = (stream, text) => {
       if(withheld.has(stream)){const end=text.indexOf("\n");if(end<0)return;withheld.delete(stream);text=text.slice(end+1);}
-      let pending = (buffers.get(stream) || "") + text;
-      if (pending.length > 65536) { buffers.set(stream, "");if(!pending.endsWith("\n"))withheld.add(stream); pending = "[oversized output line withheld]\n"; }
-      const lines = pending.split(/\r?\n/); buffers.set(stream, lines.pop());
+      const lines = ((buffers.get(stream) || "") + text).split(/\r?\n/);
+      let pending = lines.pop();
+      if (logLineTooLarge(stream, pending)) {
+        pending = "";
+        withheld.add(stream);
+        lines.push("[oversized output line withheld]");
+      }
+      buffers.set(stream, pending);
       for (const line of lines) {
         // CLI drivers emit one JSON event per line. Those are parsed into the task
         // result, but an unparsed line still belongs in the run log: when a driver
         // exits early the log is the only place that shows why.
-        if (cli && stream === "stdout") {
-          const parsed = cli.onLine(redact(line));
-          if (parsed !== false) continue;
-        }
-        const safeLine = redact(line);
-        if (attempt.maxRounds && line.trim()) diagnostics.set(stream, `${diagnostics.get(stream) ?? ""}\n${safeLine}`.slice(-4000));
-        logQueue = logQueue.then(() => this.log(run, { attemptId: attempt.id, stream, text: safeLine }));
+        const safeLine = logLineTooLarge(stream, line) ? "[oversized output line withheld]" : redact(line);
+        if (cli && cli.onLine(stream, safeLine)) continue;
+        const logText = safeLine.length > logLineLimit ? "[oversized output line withheld]" : safeLine;
+        if (attempt.maxRounds && line.trim()) diagnostics.set(stream, `${diagnostics.get(stream) ?? ""}\n${logText}`.slice(-4000));
+        logQueue = logQueue.then(() => this.log(run, { attemptId: attempt.id, stream, text: logText }));
       }
       return logQueue;
     };
@@ -1543,6 +1598,7 @@ export class WorkbenchRuns {
       }
       const receipt = await handle.settled;delete attempt.uncertain;for (const [stream, text] of buffers) if (text) output(stream, "\n"); await logQueue;
       if(receipt.outputError)throw new Error("命令输出未能持久化。");
+      if (cliEventTooLarge) throw new Error("CLI 单个输出事件超过 64 MiB，无法接收完整回复。");
       if(receipt.inputError)throw new Error("CLI 任务书未完整送入进程。");
       // A CLI agent driver (codex, workbuddy) exits non-zero when any command it ran
       // failed, even after the model finished and reported a JSON result. The task's
@@ -1865,6 +1921,25 @@ export class WorkbenchRuns {
       this.modelRequests.delete(attempt.id);
     }
   }
+  async webSearch(run, node, attempt) {
+    const query = node.config.query.trim() || node.config.linkedMediaContext?.trim();
+    if (!query || query.length > 2000) throw new Error("搜索词须为 1 至 2,000 字符。请缩短输入。");
+    if (!run.modelServicesAllowed || !run.searchSelection || !this.modelServices?.search) throw new Error("联网搜索服务不可用。");
+    const controller = new AbortController();
+    this.modelRequests.set(attempt.id, controller);
+    try {
+      const result = await this.modelServices.search({selection:run.searchSelection, query,
+        attribution:{source:"workbench", caller:node.title || node.id, reference:run.id}},controller.signal);
+      controller.signal.throwIfAborted();
+      if (!result.sources?.length) throw new Error("搜索服务未返回可验证的来源。");
+      const sources = result.sources.map((entry, index) =>
+        [`${index + 1}. ${entry.title}`, entry.url, entry.snippet].filter(Boolean).join("\n")).join("\n\n");
+      return {completed:true, provider:result.provider, model:result.model, sources:result.sources,
+        outputText:[result.summary, sources].filter(Boolean).join("\n\n")};
+    } finally {
+      this.modelRequests.delete(attempt.id);
+    }
+  }
   async cliAgent(run,node,attempt) {
     await this.applyCheckParameters(run,node,attempt);
     const { roots } = run.binding, selection = node.config.cli;
@@ -1893,14 +1968,15 @@ export class WorkbenchRuns {
     const brief = await this.agentBrief(run,node,attempt);
     if (run.cancelRequested || this.closing) return;
     if (roots.output) await fs.mkdir(roots.output,{recursive:true});
-    let completed = false, response, authenticationRequired = false;
+    let completed = false, response, authenticationRequired = false, configLoadFailed = false;
     // Record what the driver actually receives. A CLI that exits early leaves almost no
     // trace of why, and the argv/env are the only inputs the workflow itself controls.
     await this.log(run, { attemptId: attempt.id, stream: "status", kind: "cli",
       text: `CLI ${selection.provider}/${selection.model || "默认"} argv=${JSON.stringify(execution.argv.filter(a => !a.startsWith("-c")))} cwd=${execution.cwd} env=${Object.keys(execution.env).sort().join(",")}` }).catch(() => {});
     let prompt = brief + (execution.textOnly
       ? `\n\n按任务书生成文字。最终回答直接返回当前节点的正文，最多 ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} 字符。`
-      : '\n\n只执行本节点，在声明的目录保存产物。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason。把实际检查过的核验产物相对路径放入 reviewedPaths 数组，文件摘要由工作台读取。只有这次确实写出的同内容文件才能回报 writes:[{root,path,sha256,attemptId}]。' + (node.config.textOutput === true ? ` 将生成的文字放在 text 字段，最多 ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} 字符。` : ''));
+      : '\n\n只执行本节点，在声明的目录保存产物。最终回答只返回 JSON 对象，含 status（succeeded 或 failed）、reason。把实际检查过的核验产物相对路径放入 reviewedPaths 数组，文件摘要由工作台读取。只有这次确实写出的同内容文件才能回报 writes:[{root,path,sha256,attemptId}]。' + (node.config.textOutput === true ? ` 将生成的文字放在 text 字段，最多 ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} 字符。`
+        : ' 把给用户的最终回复放在 text 字段。'));
     const argv = [...execution.argv];
     const images = (node.config.attachments ?? []).filter(file => file.kind === "image");
     if (images.length) {
@@ -1921,7 +1997,12 @@ export class WorkbenchRuns {
     return track(async () => {
       const receipt = await this.command(run,node,attempt,{
         ...execution, argv, prompt,
-        onLine(line) {
+        onLine(stream, line) {
+          if (stream === "stderr") {
+            configLoadFailed ||= selection.provider === "codex" && /^Error loading config\.toml\b/i.test(line.trim());
+            return false;
+          }
+          if (stream !== "stdout") return false;
           const event = readCliEvent(selection.provider,line);
           if (typeof event?.text === "string") response = event.text;
           if (event?.completed !== undefined) completed = event.completed;
@@ -1934,7 +2015,11 @@ export class WorkbenchRuns {
       });
       if (run.cancelRequested || this.closing) return;
       if (authenticationRequired) throw new Error("WorkBuddy CLI 需要登录或补齐当前工作区的授权。");
-      if (!completed || !response) throw new Error("CLI 没有返回完成回执。");
+      if (!completed || !response) {
+        throw new Error(configLoadFailed
+          ? "Codex CLI 无法读取 config.toml。请查看本次运行日志中的配置错误。"
+          : "CLI 没有返回完成回执。");
+      }
       if (execution.textOnly) {
         if (!response.trim() || response.length > TEXT_LIMIT_CHARS) throw new Error("CLI 没有返回有效的生成文本。");
         return { ...receipt, provider: selection.provider, outputText: response };
@@ -1946,12 +2031,14 @@ export class WorkbenchRuns {
       if (result?.status !== "succeeded") throw new Error(redact(String(result?.reason || "CLI 任务失败。")).slice(0,500));
       const outputText = node.config.textOutput === true ? result.text : undefined;
       if (node.config.textOutput === true && (typeof outputText !== "string" || !outputText.trim() || outputText.length > TEXT_LIMIT_CHARS)) throw new Error("CLI 没有返回有效的生成文本。");
+      const agentReply = node.config.textOutput !== true && typeof result.text === "string"
+        ? redact(result.text.trim()) : undefined;
       const reviewed = new Set(Array.isArray(result.reviewedPaths) ? result.reviewedPaths : []);
       const files = await inspectRequirements(node.requirements?.filter(row=>row.freshness === "validated"), roots);
       const validated = files.filter(file=>reviewed.has(file.path)).map(({path,sha256})=>({path,sha256}));
       const evidence = value => Array.isArray(value) ? value.filter(row=>typeof row?.root === "string" && typeof row.path === "string" && /^[a-f0-9]{64}$/.test(row.sha256) && typeof row.attemptId === "string")
         .map(({root,path,sha256,attemptId})=>({root,path,sha256,attemptId})) : [];
-      return { ...receipt, provider: selection.provider, ...(outputText !== undefined && {outputText:redact(outputText)}),
+      return { ...receipt, provider: selection.provider, ...(outputText !== undefined && {outputText:redact(outputText)}), ...(agentReply && {agentReply}),
         validated, writes:evidence(result.writes), reused:evidence(result.reused) };
     });
   }
@@ -1989,7 +2076,8 @@ export class WorkbenchRuns {
         const {threadId,agentAdapter,instanceBinding,agentTargetId,cwd}=target,{sourceThreadId,sourceAgentType,messageSource}=source;
         attempt.acceptance=await this.runtime.agentTasks.send({threadId,agentAdapter,instanceBinding,agentTargetId,cwd,sourceThreadId,sourceAgentType,messageSource,action:"send",createIfMissing:false,deliveryId:attempt.id,responsePolicy:"required",
           model:node.config.parameterValues?.model || node.config.parameterSchema?.find(row=>row.name==="model")?.default,
-          responseInstruction:'Use the original Agent reply contract to submit the result field for this request. A chat message does not complete the workflow node. Set result to a plain JSON string with status succeeded|failed and reason. For validated requirements include validated:[{path,sha256}]; for unchanged produced files provide writes:[{root,path,sha256,attemptId}] only when this attempt actually wrote them. All required artifacts are independently checked.'+(node.config.textOutput === true ? ` Include the generated answer in a string field named "text" (up to ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} characters).` : ""),prompt:brief});
+          responseInstruction:'Use the original Agent reply contract to submit the result field for this request. A chat message does not complete the workflow node. Set result to a plain JSON string with status succeeded|failed and reason. For validated requirements include validated:[{path,sha256}]; for unchanged produced files provide writes:[{root,path,sha256,attemptId}] only when this attempt actually wrote them. All required artifacts are independently checked. Include the final user-facing reply in a string field named "text".'+
+            (node.config.textOutput === true ? ` The text output can be up to ${TEXT_LIMIT_CHARS.toLocaleString("en-US")} characters.` : ""),prompt:brief});
       } catch {attempt.reason="delivery_outcome_unknown_query_original_request";}
       original = await this.runtime.agentTasks.inspect(attempt.id,target.threadId,target.agentAdapter);
     }
@@ -2018,8 +2106,11 @@ export class WorkbenchRuns {
       if (node.config.textOutput === true && (typeof completion.text !== "string" || !completion.text.trim() || completion.text.length > TEXT_LIMIT_CHARS)) throw new Error("Agent 没有返回有效的生成文本。");
       Object.assign(attempt,await validateArtifacts(node,run.binding.roots,attempt.baseline,completion,attempt.id,run.machineId));
       if (node.config.textOutput === true) attempt.outputText = completion.text;
+      const agentReply = typeof completion.text === "string" ? completion.text.trim() : undefined;
+      await this.archiveAgentReply(run, node, attempt, agentReply);
       delete attempt.reason;
-      attempt.state="succeeded";attempt.receipt={requestId:original.request.id,deliveryId:original.deliveryId,response:original.request.response};
+      attempt.state="succeeded";attempt.receipt={requestId:original.request.id,deliveryId:original.deliveryId,response:original.request.response,
+        ...(agentReply && {agentReply})};
       attempt.finishedAt ??= timestamp();
       await this.archiveNodeResult(run, node, attempt).catch(() => this.runtime.auditWorkbench?.("workbench_node_result_archive_failed", attempt.id, "failed"));
       await this.archiveTextVersions(run, node, attempt);
@@ -2642,13 +2733,20 @@ export class WorkbenchRuns {
       await fs.unlink(path.join(directory, "owner.json")); await fs.rmdir(directory);
     }})();this.releases.set(run.id,flight);return flight;
   }
-  async close() {
+  async close(closeStage = (_stage, operation) => operation()) {
     this.closing = true;
     for (const notice of this.modelPreviewNotices.values()) clearTimeout(notice);
     this.modelPreviewNotices.clear();
-    const cliClosed = this.cli.close?.();
-    const cancellations = Promise.all([...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id)));
-    await Promise.all([cliClosed,cancellations,Promise.resolve(this.agentEventStream?.cancel()).then(()=>this.agentEventFlight)]);
-    await Promise.all([...this.flights.values(), this.serial]);
+    await Promise.all([
+      closeStage("workbench-cli-catalog", () => this.cli.close?.()),
+      closeStage("workbench-run-cancellations", () => Promise.all(
+        [...this.runs.values()].filter(run => !terminalRuns.has(run.state)).map(run => this.cancel(run.id))
+      )),
+      closeStage("workbench-agent-events", async () => {
+        await this.agentEventStream?.cancel();
+        await this.agentEventFlight;
+      }),
+    ]);
+    await closeStage("workbench-run-flights", () => Promise.all([...this.flights.values(), this.serial]));
   }
 }

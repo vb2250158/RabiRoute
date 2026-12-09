@@ -34,6 +34,11 @@ import { RemoteVideoCompute } from "../../remoteCompute.mjs";
 // @ts-ignore Native plugin event source, with no state polling.
 import { createVideoApiEvents, createVideoOperationsOwner } from "../../apiOwner.mjs";
 
+const referencePng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWPgq1jwHwAD5AIm7dgeDAAAAABJRU5ErkJggg==",
+  "base64"
+);
+
 // @ts-ignore Native field definitions are supplied by the current plugin activation.
 import { createVideoContracts } from "../../contracts.mjs";
 // @ts-ignore Native Workbench owner, with no external execution in this fixture.
@@ -158,6 +163,15 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   const proxies = registry.registerHttpProxies("external-models-fixture", routes.proxies);
   t.after(async () => { await operations.dispose(); await proxies.dispose(); });
 
+  for (const query of ["图生视频", "首尾帧", "AutoDL 图生视频", "image to video"]) {
+    const { items } = apiOperationPage(registry.catalogSnapshot(), { query }, 5);
+    for (const operationId of ["manager.video.jobs.submit", "manager.video.model-api.submit"]) {
+      const match = items.find(item => item.operationId === operationId);
+      assert.ok(match, `${query}: ${operationId}`);
+      assert.match(match.summary, /firstFrame.*lastFrame.*AutoDL.*workflowId.*parameters/);
+    }
+  }
+
   const admin = base + "/api/model-services/api-management";
   const api = base + externalModelPrefix;
   const json = (body: unknown, method = "POST") => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -208,7 +222,7 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal(await media.text(), "123");
   assert.equal((await fetch(api + "/videos/" + id + "/content", { headers: auth(second.apiKey) })).status, 404);
   const asset = await fetch(api + "/assets?kind=image", {
-    method: "POST", headers: { ...auth(first.apiKey), "content-type": "image/png" }, body: Buffer.from("controlled image payload")
+    method: "POST", headers: { ...auth(first.apiKey), "content-type": "image/png" }, body: referencePng
   });
   assert.equal(asset.status, 201, await asset.clone().text());
   const { id: assetId } = await asset.json();
@@ -219,13 +233,13 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal(owned.outputPurged, undefined, "old API output is retained when unlimited");
   const storage = await (await fetch(admin + "/media-storage")).json();
   assert.equal(storage.maxBytes, null);
-  assert.equal(storage.usedBytes, 10 + Buffer.byteLength("controlled image payload"));
+  assert.equal(storage.usedBytes, 10 + referencePng.length);
   const details = await (await fetch(admin + "/calls/" + id)).json();
   assert.equal(details.media, "available");
   assert.deepEqual(details.inputs, [{ id: assetId, kind: "image" }]);
   const referencePreview = await fetch(admin + "/calls/" + id + "/media/" + assetId);
   assert.equal(referencePreview.headers.get("content-type"), "image/png");
-  assert.equal(await referencePreview.text(), "controlled image payload");
+  assert.deepEqual(Buffer.from(await referencePreview.arrayBuffer()), referencePng);
   const mediaPreview = await fetch(admin + "/calls/" + id + "/media", { headers: { range: "bytes=1-3" } });
   assert.equal(mediaPreview.status, 206);
   assert.equal(await mediaPreview.text(), "123");
@@ -523,10 +537,15 @@ test("native projects preserve original IDs, revisions, concurrent conflict and 
 
 test("native raw uploads keep all media kinds and metadata/Range reads without invoking a decoder process", async t => {
   const f = await fixture(t);
+  assert.equal((await f.request("/assets?kind=image", "POST", Buffer.from("not a PNG"))).status, 422);
   for (const kind of ["image", "video", "audio"]) {
-    const created = await f.request("/assets?kind=" + kind, "POST", Buffer.from("0123456789")); assert.equal(created.status, 201); const asset = await created.json(); assert.equal(asset.kind, kind);
+    const bytes = kind === "image" ? referencePng : Buffer.from("0123456789");
+    const created = await f.request("/assets?kind=" + kind, "POST", bytes); assert.equal(created.status, 201); const asset = await created.json(); assert.equal(asset.kind, kind);
     const metadata = await f.request("/assets/" + asset.id + "?metadata=1"); assert.equal(metadata.status, 200); assert.equal((await metadata.json()).id, asset.id);
-    const content = await f.request("/assets/" + asset.id, "GET", undefined, { range: "bytes=2-5" }); assert.equal(content.status, 206); assert.equal(content.headers.get("content-range"), "bytes 2-5/10"); assert.equal(await content.text(), "2345");
+    const content = await f.request("/assets/" + asset.id, "GET", undefined, { range: "bytes=2-5" });
+    assert.equal(content.status, 206);
+    assert.equal(content.headers.get("content-range"), `bytes 2-5/${bytes.length}`);
+    assert.deepEqual(Buffer.from(await content.arrayBuffer()), bytes.subarray(2, 6));
   }
 });
 

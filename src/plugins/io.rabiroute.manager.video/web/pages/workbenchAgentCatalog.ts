@@ -47,6 +47,8 @@ export type WorkbenchAgentCatalog = {
   entries: WorkbenchAgentEntry[];
   diagnostics: AgentDirectoryDiagnostic[];
   error: string;
+  cliError?: string;
+  directoryError?: string;
 };
 
 export const groupLabels: Record<WorkbenchAgentGroup, string> = {
@@ -164,9 +166,11 @@ export async function loadWorkbenchAgentCatalog(refresh = false, readLatest = fa
     if (directory.status === "rejected") directoryEntries = [];
     const diagnostics = directory.status === "fulfilled" ? directory.value.diagnostics : [];
     const directoryUnavailable = directory.status === "rejected" || diagnostics.some(item => item.source === "local-instances" || item.source.startsWith("peer-"));
-    const error = [cli.status === "rejected" ? detectionError : "", directoryUnavailable ? directoryError : ""].filter(Boolean).join(" ");
+    const cliError = cli.status === "rejected" ? detectionError : "";
+    const sessionDirectoryError = directoryUnavailable ? directoryError : "";
+    const error = [cliError, sessionDirectoryError].filter(Boolean).join(" ");
     publish();
-    workbenchAgentCatalog.value = { ...workbenchAgentCatalog.value, diagnostics, error };
+    workbenchAgentCatalog.value = { ...workbenchAgentCatalog.value, diagnostics, error, cliError, directoryError: sessionDirectoryError };
     catalogReadAt = Date.now();
   })().finally(() => {
     workbenchAgentPending = undefined;
@@ -384,7 +388,6 @@ export async function sendWorkbenchAgentMessage(
   if (selection?.kind !== "session") throw new Error("请先为此节点选择一个 Agent 会话。");
   const text = prompt.trim();
   if (!text) throw new Error("请输入要发送的内容。");
-  if (text.length > 20000) throw new Error("消息最多 20,000 字符。");
   return postRouteAgentThreadAction(
     { action: "send", threadId: selection.threadId, prompt: text, deliveryId, ...(selection.cwd ? { cwd: selection.cwd } : {}) },
     routeTarget(selection) as any,
