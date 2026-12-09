@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 2,
+  "id": "io.rabiroute.manager.semantic-knowledge",
+  "version": "0.1.1",
+  "displayName": "语义知识搜索",
+  "description": "用本地 Embedding 补充角色记忆搜索",
+  "icon": "mdi-text-search",
+  "entries": { "manager": { "execution": "in_process", "module": "./manager.mjs" } },
+  "provides": ["manager.semantic-knowledge@1"],
+  "requires": ["host.manager.operations@1", "host.manager.persona@2", "manager.persona@1"],
+  "optional": [],
+  "permissions": []
+}

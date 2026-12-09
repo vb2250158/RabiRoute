@@ -444,6 +444,13 @@
       "versionFile": "rabi.plugin.json"
     },
     {
+      "sourceId": "io.rabiroute.manager.semantic-knowledge",
+      "directory": "src/plugins/io.rabiroute.manager.semantic-knowledge",
+      "ecosystem": "rabiroute",
+      "publicationName": "io.rabiroute.manager.semantic-knowledge",
+      "versionFile": "rabi.plugin.json"
+    },
+    {
       "sourceId": "io.rabiroute.manager.speech",
       "directory": "src/plugins/io.rabiroute.manager.speech",
       "ecosystem": "rabiroute",

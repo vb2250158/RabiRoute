@@ -6,6 +6,14 @@
   ],
   "instances": [
     {
+      "id": "manager:semantic-knowledge",
+      "package": "io.rabiroute.manager.semantic-knowledge",
+      "version": "0.1.1",
+      "enabled": false,
+      "config": {},
+      "grants": []
+    },
+    {
       "id": "manager:video",
       "package": "io.rabiroute.manager.video",
       "version": "0.2.184",

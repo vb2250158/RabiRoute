@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.188 - 2026-12-10
 
+- Optional Semantic Knowledge Search `io.rabiroute.manager.semantic-knowledge` 0.1.1 adds local Embedding retrieval for recent and consolidated persona memories. Unified search keeps returning its text results when the configured model or index is unavailable.
 - Agent Communication 0.1.16 reads up to 32 original send receipts in one call and retains each lookup status.
 - Agent Thread Control 0.1.16 provides a cross-computer session directory and activity coverage. History reads retain the exact source and session identity and stop when connection authority expires.
 - Workbench 0.2.184 records caller IP from the signed Relay hop. Relayed calls with unavailable source metadata leave the field unset, and lists continue to omit IP addresses.
