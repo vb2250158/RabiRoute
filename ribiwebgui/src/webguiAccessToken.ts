@@ -1,4 +1,5 @@
 export const WEBGUI_TOKEN_QUERY_KEY = "webgui_token";
+export const WEBGUI_TOKEN_SESSION_KEY = "rabiroute:webgui:access-token";
 
 export type WebguiTokenCapture = {
   token: string;

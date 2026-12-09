@@ -1,6 +1,6 @@
 import { translateText, useI18n } from "./i18n/index";
 import { errorResponsePresentation } from "../../src/shared/errorPresentation";
-import { appendWebguiTokenQuery, captureWebguiTokenFromHref } from "./webguiAccessToken";
+import { appendWebguiTokenQuery, captureWebguiTokenFromHref, WEBGUI_TOKEN_SESSION_KEY } from "./webguiAccessToken";
 import { subscribeToManagerEvents } from "./sharedManagerEvents";
 import { clearReadPreviews } from "./readPreviewCache";
 export { pageRefreshEvent } from "./pageRefreshEvent";
@@ -11,8 +11,6 @@ declare global {
     __RABI_MANAGER_FETCH_INSTALLED__?: boolean;
   }
 }
-
-const WEBGUI_TOKEN_SESSION_KEY = "rabiroute:webgui:access-token";
 
 const managerPathPrefixes = [
   "/api/",

@@ -7,7 +7,7 @@ import { createRoleEditorActions } from "../../../src/plugins/io.rabiroute.manag
 import { useGatewayStore } from "./gatewayStore";
 import { registerPageSaveAction } from "../pageSaveAction";
 import { getTimeoutMs } from "../timeoutSettingsClient";
-import { previewAccessDenied, readPreview, writePreview } from "../readPreviewCache";
+import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../readPreviewCache";
 import { sortRolesByLastActive } from "../roleCatalogOrdering";
 import { remotePersonaServicePath, bootstrapRemotePersonaService } from "../../../src/plugins/io.rabiroute.manager.persona/web/persona/remotePersonaReference";
 
@@ -16,6 +16,10 @@ type RoleCatalog = { items: RoleSummary[]; partial: boolean; error: string; load
 type CatalogReadOptions = { signal?: AbortSignal; connect?: boolean };
 const emptyCatalog: Readonly<RoleCatalog> = { items: [], partial: false, error: "", loading: false, loaded: false, cached: false };
 const catalogPreviewKey = (source: string) => ["role-catalog", source];
+function rememberCatalog(source: string, value: RoleSummary[] | undefined): void {
+  const write = source ? writePreview : writePersistentPreview;
+  write(catalogPreviewKey(source), value);
+}
 export type RoleDetail = { roleId: string; archivedAt: string | null; revision: string; roleDir: string; rolePath: string;
   runningWork: number; config: RoleConfiguration; routes: RoleConfigurationRoute[] };
 
@@ -75,14 +79,15 @@ export const useRoleStore = defineStore("roles", () => {
   }
   function restoreCatalogPreview(source: string): void {
     if (catalogs.has(source)) return;
-    const items = readPreview<RoleSummary[]>(catalogPreviewKey(source));
+    const read = source ? readPreview : readPersistentPreview;
+    const items = read<RoleSummary[]>(catalogPreviewKey(source));
     if (Array.isArray(items)) catalogs.set(source, { ...emptyCatalog, items: sortRolesByLastActive(items), cached: true });
   }
   function forgetCatalogPreview(source: string): void {
     catalogReads.get(source)?.controller.abort();
     catalogReads.delete(source);
     catalogs.delete(source);
-    writePreview(catalogPreviewKey(source), undefined);
+    rememberCatalog(source, undefined);
   }
   function clearCatalogs(): void {
     for (const read of catalogReads.values()) read.controller.abort();
@@ -118,7 +123,7 @@ export const useRoleStore = defineStore("roles", () => {
       } while (cursor);
       entry.loaded = true;
       entry.cached = false;
-      writePreview(catalogPreviewKey(source), entry.items.map(({ roleId, title, archivedAt, lastActiveAt, avatarUrl, avatarConfigured, error }) => {
+      rememberCatalog(source, entry.items.map(({ roleId, title, archivedAt, lastActiveAt, avatarUrl, avatarConfigured, error }) => {
         const path = `/api/roles/${encodeURIComponent(roleId)}/avatar`;
         const expected = source ? remotePersonaServicePath(source, path) : path;
         const query = avatarUrl?.startsWith(expected + "?") ? new URLSearchParams(avatarUrl.slice(expected.length + 1)) : undefined;
@@ -132,7 +137,7 @@ export const useRoleStore = defineStore("roles", () => {
       if (previewAccessDenied(status)) {
         entry.items = [];
         entry.cached = false;
-        writePreview(catalogPreviewKey(source), undefined);
+        rememberCatalog(source, undefined);
       }
       entry.partial = entry.items.length > 0;
       entry.error = failure instanceof Error ? failure.message : String(failure);

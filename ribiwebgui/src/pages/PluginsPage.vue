@@ -8,13 +8,13 @@ import { browserUuid } from "../browserUuid";
 import { readMarketIndex, marketRows, type MarketPackage } from "../pluginMarket";
 import { pluginCatalogStore } from "../pluginCatalogStore";
 import { refreshWebPluginCatalog } from "../pluginModuleBootstrap";
-import { previewAccessDenied, readPreview, writePreview } from "../readPreviewCache";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
 
 const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 const pluginPreviewKey = ["installed-plugins"];
-const pluginPreview = readPreview<readonly ManagedPlugin[]>(pluginPreviewKey);
+const pluginPreview = readPersistentPreview<readonly ManagedPlugin[]>(pluginPreviewKey);
 const plugins = ref<readonly ManagedPlugin[]>(pluginPreview ?? []);
 const packages = ref<readonly AvailablePluginPackage[]>([]);
 const removedInstances = ref<readonly RemovedPluginInstance[]>([]);
@@ -108,7 +108,7 @@ async function refresh(): Promise<void> {
         removedInstances.value = [];
         loaded.value = false;
         hasPluginList.value = false;
-        writePreview(pluginPreviewKey, undefined);
+        writePersistentPreview(pluginPreviewKey, undefined);
       }
       error.value = userFacingError(cause);
     }
@@ -153,7 +153,7 @@ function packageKey(plugin: Pick<AvailablePluginPackage, "pluginId" | "version">
 function acceptCatalog(catalog: Awaited<ReturnType<typeof readPluginManagementCatalog>>): void {
   ++readSequence; plugins.value = catalog.plugins; removedInstances.value = catalog.removedInstances; revision.value = catalog.revision; loaded.value = true;
   hasPluginList.value = true;
-  writePreview(pluginPreviewKey, catalog.plugins.map(({ instanceId, pluginId, enabled, installed, status, manifest, runningVersion, missingCapabilities }) =>
+  writePersistentPreview(pluginPreviewKey, catalog.plugins.map(({ instanceId, pluginId, enabled, installed, status, manifest, runningVersion, missingCapabilities }) =>
     ({ instanceId, pluginId, enabled, installed, status, manifest, runningVersion, missingCapabilities })));
 }
 async function selectVersion(plugin: ManagedPlugin): Promise<void> {

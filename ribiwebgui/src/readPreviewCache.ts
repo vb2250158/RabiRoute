@@ -1,19 +1,25 @@
-const storageKey = "rabiroute:read-previews:v1";
+import { WEBGUI_TOKEN_SESSION_KEY } from "./webguiAccessToken";
+
+const sessionKey = "rabiroute:read-previews:v1";
+const persistentKey = "rabiroute:persistent-read-previews:v1";
 const retentionMs = 24 * 60 * 60 * 1000;
 const maxEntryChars = 120_000;
 const maxTotalChars = 600_000;
 const maxEntries = 32;
 
 type Entry = { key: string; at: number; json: string };
+type StorageKind = "sessionStorage" | "localStorage";
 
 function keyFor(parts: readonly string[]): string {
   return JSON.stringify([window.__RABI_MANAGER_API_BASE__ || "", ...parts]);
 }
 
-function readEntries(): Entry[] {
-  const raw = window.sessionStorage.getItem(storageKey);
+function readEntries(storage: Storage, storageKey: string): Entry[] {
+  const raw = storage.getItem(storageKey);
   if (!raw || raw.length > maxTotalChars) return [];
-  const entries: unknown = JSON.parse(raw);
+  let entries: unknown;
+  try { entries = JSON.parse(raw); }
+  catch { return []; }
   const now = Date.now();
   return Array.isArray(entries) ? entries.filter((entry): entry is Entry =>
     entry && typeof entry.key === "string" && typeof entry.json === "string" &&
@@ -22,20 +28,20 @@ function readEntries(): Entry[] {
   ) : [];
 }
 
-/** First-paint data only. The caller still owns live reads, authorization and actions. */
-export function readPreview<T>(parts: readonly string[], maxAgeMs = retentionMs): T | undefined {
+function read<T>(kind: StorageKind, storageKey: string, parts: readonly string[], maxAgeMs: number): T | undefined {
   try {
     const key = keyFor(parts);
     const now = Date.now();
-    const entry = readEntries().find(item => item.key === key && now - item.at < maxAgeMs);
+    const entry = readEntries(window[kind], storageKey).find(item => item.key === key && now - item.at < maxAgeMs);
     return entry ? JSON.parse(entry.json) as T : undefined;
   } catch { return undefined; }
 }
 
-export function writePreview(parts: readonly string[], value: unknown): void {
+function write(kind: StorageKind, storageKey: string, parts: readonly string[], value: unknown): void {
   try {
+    const storage = window[kind];
     const key = keyFor(parts);
-    const entries = readEntries().filter(item => item.key !== key);
+    const entries = readEntries(storage, storageKey).filter(item => item.key !== key);
     if (value !== undefined) {
       const json = JSON.stringify(value);
       if (json.length <= maxEntryChars) entries.unshift({ key, at: Date.now(), json });
@@ -46,12 +52,39 @@ export function writePreview(parts: readonly string[], value: unknown): void {
       entries.pop();
       encoded = JSON.stringify(entries);
     }
-    window.sessionStorage.setItem(storageKey, encoded);
+    if (entries.length) storage.setItem(storageKey, encoded);
+    else storage.removeItem(storageKey);
   } catch { /* Disabled or full browser storage does not affect the live request. */ }
 }
 
+/** First-paint data only. The caller still owns live reads, authorization and actions. */
+export function readPreview<T>(parts: readonly string[], maxAgeMs = retentionMs): T | undefined {
+  return read<T>("sessionStorage", sessionKey, parts, maxAgeMs);
+}
+
+export function writePreview(parts: readonly string[], value: unknown): void {
+  write("sessionStorage", sessionKey, parts, value);
+}
+
+export function readPersistentPreview<T>(parts: readonly string[], maxAgeMs = retentionMs): T | undefined {
+  try {
+    if (window.sessionStorage.getItem(WEBGUI_TOKEN_SESSION_KEY)) return readPreview<T>(parts, maxAgeMs);
+    return read<T>("localStorage", persistentKey, parts, maxAgeMs);
+  } catch { return undefined; }
+}
+
+/** Only store display fields that may survive a browser session. Pass undefined to discard the preview. */
+export function writePersistentPreview(parts: readonly string[], value: unknown): void {
+  try {
+    if (window.sessionStorage.getItem(WEBGUI_TOKEN_SESSION_KEY)) writePreview(parts, value);
+    else write("localStorage", persistentKey, parts, value);
+  } catch { /* Storage is unavailable. */ }
+}
+
 export function clearReadPreviews(): void {
-  try { window.sessionStorage.removeItem(storageKey); }
+  try { window.sessionStorage.removeItem(sessionKey); }
+  catch { /* Storage is unavailable. */ }
+  try { window.localStorage.removeItem(persistentKey); }
   catch { /* Storage is unavailable. */ }
 }
 

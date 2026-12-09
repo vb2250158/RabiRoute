@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { clearReadPreviews, readPreview, writePreview } from "../src/readPreviewCache";
+import { clearReadPreviews, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../src/readPreviewCache";
+import { WEBGUI_TOKEN_SESSION_KEY } from "../src/webguiAccessToken";
 
 test("previews survive reads across modules and stay scoped to source and API origin", t => {
   const entries = new Map<string, string>();
@@ -43,4 +44,41 @@ test("previews survive reads across modules and stay scoped to source and API or
   assert.deepEqual(readPreview(local), []);
   clearReadPreviews();
   assert.equal(readPreview(local), undefined);
+});
+
+test("persistent previews survive new tabs and token-scoped previews stay in their authenticated session", t => {
+  function storage() {
+    const entries = new Map<string, string>();
+    return {
+      getItem: (key: string) => entries.get(key) ?? null,
+      setItem: (key: string, value: string) => entries.set(key, value),
+      removeItem: (key: string) => entries.delete(key)
+    };
+  }
+  const browser = { __RABI_MANAGER_API_BASE__: "/manage/computer-a", sessionStorage: storage(), localStorage: storage() };
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: browser });
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  });
+
+  const key = ["model-library", "configured"];
+  writePersistentPreview(key, ["desktop model"]);
+  writePreview(key, ["only this tab"]);
+  browser.sessionStorage = storage();
+  assert.deepEqual(readPersistentPreview(key), ["desktop model"]);
+  assert.equal(readPreview(key), undefined);
+  browser.__RABI_MANAGER_API_BASE__ = "/manage/computer-b";
+  assert.equal(readPersistentPreview(key), undefined);
+
+  browser.__RABI_MANAGER_API_BASE__ = "/manage/computer-a";
+  browser.sessionStorage.setItem(WEBGUI_TOKEN_SESSION_KEY, "sample-token");
+  assert.equal(readPersistentPreview(key), undefined);
+  writePersistentPreview(key, ["authenticated model"]);
+  assert.deepEqual(readPersistentPreview(key), ["authenticated model"]);
+  browser.sessionStorage = storage();
+  assert.deepEqual(readPersistentPreview(key), ["desktop model"]);
+  clearReadPreviews();
+  assert.equal(readPersistentPreview(key), undefined);
 });
