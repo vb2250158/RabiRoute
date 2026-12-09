@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager 0.1.131 groups API key permissions into service tabs. Allow all available models, choose specific models, or disable a service. Search across services and use collapsible provider groups to switch models on or off in bulk or individually.
+
 - Workbench 0.2.161 serves model call details and an optional storage limit for API images and videos, with indefinite media retention by default.
 
 - Workbench 0.2.159 uses the model host's invocation metadata and video workflow definitions to list supported models, including newly registered providers and workflows.

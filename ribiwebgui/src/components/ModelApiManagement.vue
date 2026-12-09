@@ -6,6 +6,7 @@ import { pageRefreshEvent } from "../managerApi";
 import { peerManagerPath } from "../peerManagerTarget";
 import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../readPreviewCache";
 import { userFacingError } from "../userFacingError";
+import ModelApiPermissions from "./ModelApiPermissions.vue";
 import PeerServerSelect from "./PeerServerSelect.vue";
 
 type ApiKey = { id: string; name: string; models: string[]; expiresAt: string | null };
@@ -49,25 +50,12 @@ const models = ref<string[]>([]);
 const durationDays = ref<number>();
 const generatedKey = ref("");
 const clock = ref(Date.now());
-const categories = [
-  ["llm", "大语言模型", "Language"], ["tts", "语音合成", "Speech synthesis"],
-  ["asr", "语音识别", "Transcription"], ["speaker", "说话人识别", "Speaker recognition"],
-  ["image", "图像生成", "Image generation"], ["video", "视频生成", "Video generation"],
-  ["search", "联网搜索", "Web search"]
-];
-const categoryLabels = computed(() => new Map(categories.map(([kind, zh, en]) => [kind, label(zh, en)])));
+const maxAllowedModels = 100;
 const durationOptions = computed(() => [
   ...[7, 30, 90, 180, 365].map(days => ({ value: days, title: label(`${days} 天`, `${days} days`) })),
   { value: 0, title: label("长期有效", "No expiry") }
 ]);
-const modelChoices = computed(() => (settings.value?.models ?? []).map(model => ({
-  id: model.id,
-  title: model.name,
-  category: categoryLabels.value.get(model.kind ?? "video") ?? "",
-  details: [categoryLabels.value.get(model.kind ?? "video"), model.provider, model.ready ? undefined : label("未就绪", "Not ready")].filter(Boolean).join(" · "),
-  props: { disabled: !model.ready }
-})).sort((left, right) => left.category.localeCompare(right.category) || left.title.localeCompare(right.title)));
-const hasReadyModels = computed(() => modelChoices.value.some(model => !model.props.disabled));
+const hasReadyModels = computed(() => settingsConfirmed.value && settings.value?.models.some(model => model.ready));
 const modelNames = computed(() => new Map(settings.value?.models.map(model => [model.id, model.name])));
 const example = computed(() => {
   const url = settings.value?.endpoints[0]?.url ?? "BASE_URL";
@@ -273,34 +261,32 @@ onUnmounted(() => {
       </section>
     </template>
 
-    <v-dialog :model-value="Boolean(mode)" max-width="640" :persistent="busy || mode === 'reveal'" @update:model-value="open => { if (!open) close(); }">
-      <v-card>
-        <v-card-title v-if="mode === 'create'">{{ label("添加 API Key", "Add API key") }}</v-card-title>
-        <v-card-title v-else-if="mode === 'edit'">{{ label("修改有效期", "Edit expiry") }} · {{ selected?.name }}</v-card-title>
-        <v-card-title v-else-if="mode === 'delete'">{{ label("删除 API Key", "Delete API key") }}</v-card-title>
-        <v-card-title v-else>{{ label("已创建 API Key", "API key created") }}</v-card-title>
+    <v-dialog :model-value="Boolean(mode)" :max-width="mode === 'create' ? 840 : 640" scrollable
+      aria-labelledby="model-api-dialog-title" :persistent="busy || mode === 'reveal'" @update:model-value="open => { if (!open) close(); }">
+      <v-card :class="{ 'api-create-dialog': mode === 'create' }">
+        <v-card-title id="model-api-dialog-title">
+          <template v-if="mode === 'create'">{{ label("添加 API Key", "Add API key") }}</template>
+          <template v-else-if="mode === 'edit'">{{ label("修改有效期", "Edit expiry") }} · {{ selected?.name }}</template>
+          <template v-else-if="mode === 'delete'">{{ label("删除 API Key", "Delete API key") }}</template>
+          <template v-else>{{ label("已创建 API Key", "API key created") }}</template>
+        </v-card-title>
         <v-card-text class="api-dialog-content">
           <v-alert v-if="error" type="error" variant="tonal" density="compact">{{ error }}</v-alert>
-          <template v-if="mode === 'create'">
-            <v-text-field v-model="name" :label="label('名称', 'Name')" maxlength="100" variant="outlined" density="compact" hide-details />
-          </template>
-          <template v-if="mode === 'create' || mode === 'edit'">
-            <p v-if="mode === 'edit'">
+          <div v-if="mode === 'create' || mode === 'edit'" class="api-key-fields">
+            <v-text-field v-if="mode === 'create'" v-model="name" :label="label('名称', 'Name')" maxlength="100"
+              :disabled="busy" variant="outlined" density="compact" hide-details />
+            <p v-else>
               {{ selected?.expiresAt
                 ? label(`当前到期时间 ${new Date(selected.expiresAt).toLocaleString()}`, `Current expiry ${new Date(selected.expiresAt).toLocaleString()}`)
                 : label("当前长期有效", "Currently no expiry") }}
             </p>
             <v-autocomplete v-model="durationDays" :items="durationOptions" :label="label('有效期', 'Validity')"
-              :hint="label('从保存时开始计算。', 'Starts when saved.')" persistent-hint variant="outlined" density="compact" />
-          </template>
-          <v-autocomplete v-if="mode === 'create'" v-model="models" :items="modelChoices" item-value="id"
-            :filter-keys="['title', 'raw.details', 'raw.id']" :label="label('授权模型', 'Allowed models')"
-            multiple chips closable-chips variant="outlined" density="compact"
-            :no-data-text="label('没有匹配的模型', 'No matching models')">
-            <template #item="{ props: itemProps, item }">
-              <v-list-item v-bind="itemProps" :subtitle="item.raw.details" />
-            </template>
-          </v-autocomplete>
+              :disabled="busy" :hint="label('从保存时开始计算。', 'Starts when saved.')" persistent-hint variant="outlined" density="compact" />
+          </div>
+          <ModelApiPermissions v-if="mode === 'create'" v-model="models" :catalog="settings?.models ?? []" :disabled="busy" />
+          <v-alert v-if="mode === 'create' && models.length > maxAllowedModels" type="warning" variant="tonal" density="compact">
+            {{ label(`每个 API Key 最多授权 ${maxAllowedModels} 个模型，请减少已选模型。`, `An API key can allow up to ${maxAllowedModels} models. Reduce the selection to save.`) }}
+          </v-alert>
           <p v-if="mode === 'delete'">{{ label(`删除「${selected?.name}」后，持有者将无法再用它调用模型或读取结果。`, `Deleting “${selected?.name}” ends access to models and results for this key.`) }}</p>
           <template v-if="mode === 'reveal'">
             <p>{{ label("请现在复制并保存。完整密钥只显示这一次。", "Copy and store this key now. The full key is shown only once.") }}</p>
@@ -309,11 +295,14 @@ onUnmounted(() => {
           </template>
         </v-card-text>
         <v-card-actions>
+          <span v-if="mode === 'create'" class="api-selection-count" role="status">
+            {{ label(`已选 ${models.length} 个模型`, `${models.length} models selected`) }}
+          </span>
           <v-spacer />
           <v-btn :disabled="busy" @click="close">{{ mode === 'reveal' ? label("完成", "Done") : label("取消", "Cancel") }}</v-btn>
           <v-btn v-if="mode === 'reveal'" color="primary" variant="tonal" @click="copy(generatedKey)">{{ label("复制密钥", "Copy key") }}</v-btn>
           <v-btn v-else :color="mode === 'delete' ? 'error' : 'primary'" variant="tonal" :loading="busy"
-            :disabled="(mode === 'create' && (!name.trim() || !models.length)) || ((mode === 'create' || mode === 'edit') && typeof durationDays !== 'number')"
+            :disabled="!settingsConfirmed || (mode === 'create' && (!name.trim() || !models.length || models.length > maxAllowedModels)) || ((mode === 'create' || mode === 'edit') && typeof durationDays !== 'number')"
             @click="save">{{ mode === 'delete' ? label("删除", "Delete") : label("保存", "Save") }}</v-btn>
         </v-card-actions>
       </v-card>
@@ -324,6 +313,13 @@ onUnmounted(() => {
 <style scoped>
 .model-api, .api-section, .api-dialog-content { display: grid; min-width: 0; gap: 12px; }
 .model-api { gap: 18px; }
+.api-dialog-content { align-content: start; }
+.api-key-fields { display: grid; gap: 8px 12px; align-items: start; }
+.api-create-dialog .api-key-fields { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+.api-selection-count { padding-inline-start: 8px; font-size: var(--rr-text-sm); color: var(--rr-muted); }
+@media (max-width: 520px) {
+  .api-create-dialog .api-key-fields { grid-template-columns: minmax(0, 1fr); }
+}
 .api-host { width: min(100%, 25rem); }
 .api-section { border: 1px solid var(--rr-border); background: var(--rr-surface); border-radius: 8px; padding: 14px; }
 .api-section-header, .api-address { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
