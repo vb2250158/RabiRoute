@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.129 redesigns model call filters, usage and media previews, and aligns success and failure colors across both history pages. Persona source 0.1.114 includes the device history component that Core bundles into the live Device Control page.
+
 - Voice Assistant 1.1.81 records the key name, provider, and model connection for external model calls.
 
 - Core Manager 0.1.127 keeps the Local option available when the remote model host directory is unavailable. The dropdown reports the remote directory issue.

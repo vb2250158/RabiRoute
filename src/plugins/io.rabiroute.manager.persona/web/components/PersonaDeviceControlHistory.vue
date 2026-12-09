@@ -753,7 +753,7 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
               <div class="device-history-intent" :title="call.intent || actionLabel(call)">{{ call.intent || actionLabel(call) || '—' }}</div>
               <ControlTypeList :items="operationTypes(call)" />
             </td>
-            <td class="text-no-wrap">{{ t(statusLabels[call.status] || call.status) }}</td>
+            <td class="text-no-wrap"><span :class="'call-status--' + call.status">{{ t(statusLabels[call.status] || call.status) }}</span></td>
             <td>
               <button v-if="poster(previews[call.callId]?.recording) || previews[call.callId]?.images.length"
                 class="device-history-media-link" type="button" :aria-label="t('查看详情')" @click="openDetail(call)">
@@ -833,7 +833,7 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
             <dt>{{ t('控制方') }}</dt><dd>{{ controllerLabel(selected) }} · <AgentAvatar v-if="selected.agentType" :provider="selected.agentType" :size="20" /> {{ controllerAgent(selected, selected.controllerDeviceId) }}</dd>
             <dt>{{ t('被控方') }}</dt><dd>{{ targetLabel(selected) }}</dd>
             <template v-if="selected.intent"><dt>{{ t('操作说明') }}</dt><dd>{{ selected.intent }}</dd></template>
-            <dt>{{ t('调用状态') }}</dt><dd>{{ t(statusLabels[selected.status] || selected.status) }}<template v-if="selected.statusCode"> · HTTP {{ selected.statusCode }}</template><template v-if="selected.businessCode && selected.businessCode !== '0'"> · {{ selected.businessCode }}</template></dd>
+            <dt>{{ t('调用状态') }}</dt><dd><span :class="'call-status--' + selected.status">{{ t(statusLabels[selected.status] || selected.status) }}</span><template v-if="selected.statusCode"> · HTTP {{ selected.statusCode }}</template><template v-if="selected.businessCode && selected.businessCode !== '0'"> · {{ selected.businessCode }}</template></dd>
             <template v-if="operation || actionName(selected)"><dt>{{ t('操作') }}</dt><dd>{{ formatAction(operation || actionName(selected) || '') }}</dd></template>
             <template v-if="deviceState"><dt>{{ t('设备回执状态') }}</dt><dd>{{ deviceState }}</dd></template>
             <template v-if="!detailLoading">
@@ -866,6 +866,8 @@ onBeforeUnmount(() => { titleRequest.abort(); window.removeEventListener(pageRef
 <style scoped src="./personaTimelineRuler.css"></style>
 <style scoped>
 .device-history { min-width: 0; max-width: 100%; padding: 2px; }
+.call-status--succeeded { color: var(--rr-success-text); }
+.call-status--failed { color: var(--rr-error-text); }
 .device-history > * + * { margin-top: 12px; }
 .device-history-toolbar { display: flex; flex-wrap: wrap; gap: 12px; padding-block-start: 10px; }
 .device-history-filter { flex: 0 1 14rem; min-width: min(100%, 10rem); }
