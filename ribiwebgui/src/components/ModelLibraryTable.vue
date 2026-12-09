@@ -82,7 +82,7 @@ function restoreFocus() {
             </td>
             <td class="model-table-size">
               <template v-if="type === 'api'">
-                <ModelQuota v-if="row.quotaSource && !deviceId" :source="row.quotaSource" />
+                <ModelQuota v-if="row.quotaSource && !deviceId" :source="row.quotaSource" :connection-id="row.connectionId" />
                 <a v-else-if="row.quotaUrl" :href="row.quotaUrl" target="_blank" rel="noreferrer" class="model-quota-link">
                   {{ isEnglish ? "Check usage" : "查看用量" }} <v-icon size="12">mdi-open-in-new</v-icon>
                 </a>

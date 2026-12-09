@@ -120,6 +120,31 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
     }
   });
   operations.push({
+    discovery:{...modelDiscovery,title:'读取模型服务额度',keywords:['积分','额度','usage','quota']},
+    contract:{operationId:'manager.model-services.provider-quota.read',contractVersion:'1.0.0',method:'GET',
+      pathTemplate:'/api/model-services/provider-quota',exposure:'public',transport:'http',
+      description:'Read live usage for a configured OpenCode Go connection, WorkBuddy account or imported Grok subscription.',
+      request:{path:object,query:{...object,required:['provider'],properties:{
+        provider:{enum:['opencode-go','workbuddy-http','grok-subscription']},connectionId:modelId
+      }},headers:object,body:{kind:'none'}},
+      responses:{200:response,403:response,409:response},
+      effects:{mode:'read',description:'Reads upstream usage without calling a model or returning credentials.'},
+      recovery:{strategy:'repeatable-read',description:'Retry the quota read for the same configured provider.'},validators:[]},
+    async handler(input) {
+      try {
+        return await run(async()=>{
+          accessPolicy(input,false);
+          const data=await owner.modelProviderQuota(input.query?.provider,input.query?.connectionId,input.signal);
+          accessPolicy(input,false);
+          return {status:200,headers:modelHeaders,body:{code:0,data}};
+        });
+      } catch(error) {
+        if(input.signal?.aborted)throw error;
+        return modelReplyError(error,'MODEL_SERVICE_PROVIDER_QUOTA_UNAVAILABLE');
+      }
+    }
+  });
+  operations.push({
     discovery:{title:'列出可用模型',category:{id:'model-services',title:'模型服务'},provider:'voice-assistant'},
     contract:{operationId:'manager.model-services.models.read',contractVersion:'1.0.0',method:'GET',
       pathTemplate:'/api/model-services/models',exposure:'public',transport:'http',

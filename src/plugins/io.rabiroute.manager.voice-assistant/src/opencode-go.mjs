@@ -1,10 +1,44 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { quotaResetTime } from './subscription-quota.mjs';
 
 const completionEndpoint = 'https://opencode.ai/inference/go/openai/v1/chat/completions';
 const modelsEndpoint = 'https://opencode.ai/inference/go/openai/v1/models';
+const usageEndpoint = 'https://opencode.ai/zen/go/v1/usage';
 const userAgent = 'RabiRoute (Model Services)';
 const cacheMs = 60_000;
 const retryMs = 10_000;
+
+export function normalizeOpenCodeGoQuota(payload, now = Date.now()) {
+  const usage = payload?.usage ?? payload;
+  const windows = [
+    ['rolling', 300],
+    ['weekly', 10080],
+    ['monthly', 43200],
+  ].flatMap(([key, durationMinutes]) => {
+    const window = usage?.[key] ?? usage?.[key + 'Usage'];
+    const used = window?.percent ?? window?.usagePercent ?? window?.usage_percent;
+    if (!Number.isFinite(used)) return [];
+    const reset = window.resetsAt ?? window.resetInSec ?? window.resets_in_seconds;
+    const instant = typeof reset !== 'number' ? reset : reset > 1e12 ? reset
+      : reset > 1e9 ? reset * 1000 : reset >= 0 ? now + reset * 1000 : NaN;
+    return [{ remainingPercent: Math.min(100, Math.max(0, 100 - used)), durationMinutes, resetsAt: quotaResetTime(instant ?? NaN) }];
+  });
+  return windows.length ? [{ id: 'opencode-go', name: null, windows }] : [];
+}
+
+export async function readOpenCodeGoQuota(key, signal, fetcher = fetch) {
+  const response = await fetcher(usageEndpoint, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(12000)].filter(Boolean)),
+    redirect: 'error',
+    headers: { authorization: 'Bearer ' + key, accept: 'application/json', 'user-agent': userAgent },
+  });
+  try {
+    if (!response.ok) throw Error('MODEL_SERVICE_OPENCODE_USAGE_HTTP_' + response.status);
+    return normalizeOpenCodeGoQuota(await response.json());
+  } finally {
+    await response.body?.cancel().catch(() => {});
+  }
+}
 
 export function isOpenCodeGoConnection(row) {
   return row?.kind === 'llm' && row.provider === 'compatible' && row.endpoint === completionEndpoint;

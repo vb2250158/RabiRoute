@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota } from './codex-dsh-http.mjs';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
+import { readSubscriptionQuotas } from './subscription-quota.mjs';
 
 export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], readQuota = readDshCodexQuota } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
@@ -46,15 +47,7 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
   }
 
   async function quota(signal) {
-    const accounts = await importedAccounts();
-    const request = deadline(8000, signal);
-    request.throwIfAborted();
-    const results = await Promise.allSettled(accounts.map(async account => readQuota(account, request)));
-    signal?.throwIfAborted();
-    lifecycleSignal?.throwIfAborted();
-    return { accounts: results.map((result, index) => result.status === 'fulfilled'
-      ? { number: index + 1, buckets: result.value }
-      : { number: index + 1, buckets: [], unavailable: true }) };
+    return readSubscriptionQuotas(await importedAccounts(), readQuota, signal, lifecycleSignal);
   }
 
   async function generate(id, prompt, parts, signal, onPreview) {

@@ -1,9 +1,25 @@
 import { createHash } from 'node:crypto';
 import { readSubscriptionCatalog, readSubscriptionText, subscriptionInput, withSubscriptionResponse } from './subscription-responses-http.mjs';
+import { quotaResetTime, readSubscriptionQuotas } from './subscription-quota.mjs';
 
 const origin = 'https://api.x.ai/v1';
+const billing = 'https://cli-chat-proxy.grok.com/v1/billing?format=credits';
 const chatModel = model => typeof model === 'string' && model && !/imagine|image-|video|embed/i.test(model);
 const modelId = (account,model) => 'grok-sub-'+createHash('sha256').update(account.id+'\0'+model).digest('hex').slice(0,40);
+
+export function normalizeGrokQuota(payload) {
+  const config = payload?.config;
+  const current = Number.isFinite(config?.creditUsagePercent);
+  const legacy = Number.isFinite(config?.monthlyLimit?.val) && config.monthlyLimit.val > 0 && Number.isFinite(config?.used?.val);
+  if (!current && !legacy) return [];
+  const used = current ? config.creditUsagePercent : 100 * config.used.val / config.monthlyLimit.val;
+  const resetsAt = quotaResetTime((current ? config.currentPeriod?.end : config.billingPeriodEnd) ?? NaN);
+  const start = Date.parse(config.currentPeriod?.start);
+  const elapsed = Date.parse(resetsAt) - start;
+  const durationMinutes = current && elapsed > 0 ? Math.round(elapsed / 60000)
+    : config.currentPeriod?.type === 'USAGE_PERIOD_TYPE_WEEKLY' ? 10080 : null;
+  return [{ id: 'grok', name: null, windows: [{ remainingPercent: Math.min(100, Math.max(0, 100 - used)), durationMinutes, resetsAt }] }];
+}
 
 export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, request = withSubscriptionResponse }) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms),lifecycleSignal,signal].filter(Boolean));
@@ -53,5 +69,10 @@ export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, re
       store:false,stream:true});
     return request('GROK',origin+'/responses',account,deadline(150000,signal),response=>readSubscriptionText(response,onPreview),body);
   }
-  return {list,generate};
+  async function quota(signal) {
+    return readSubscriptionQuotas(await importedAccounts(), (account, requestSignal) =>
+      request('GROK', billing, account, requestSignal, async response => normalizeGrokQuota(await readSubscriptionCatalog(response)),
+        undefined, { 'x-xai-token-auth': 'xai-grok-cli' }), signal, lifecycleSignal);
+  }
+  return {list,generate,quota};
 }

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "../i18n/index";
+import type { ModelQuotaSource } from "./modelLibraryPresentation";
 
 type QuotaWindow = { remainingPercent: number; durationMinutes: number | null; resetsAt: string | null };
 type QuotaBucket = { id: string; name: string | null; windows: QuotaWindow[] };
-type QuotaAccount = { number: number; buckets: QuotaBucket[]; unavailable?: boolean };
+type QuotaCredit = { remaining: number; resetsAt: string | null };
+type QuotaAccount = { number: number; buckets: QuotaBucket[]; credits?: QuotaCredit[]; unavailable?: boolean };
 
-const props = defineProps<{ source?: "codex" | "codex-subscription" }>();
+const props = defineProps<{ source?: "codex" | ModelQuotaSource; connectionId?: string }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const locale = computed(() => isEnglish.value ? "en" : "zh-CN");
@@ -17,6 +19,8 @@ const shortDateTime = computed(() => new Intl.DateTimeFormat(locale.value, {
   month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit"
 }));
 const percent = computed(() => new Intl.NumberFormat(locale.value, { style: "percent", maximumFractionDigits: 1 }));
+const points = computed(() => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 2 }));
+const accountQuota = computed(() => !!props.source && props.source !== "codex");
 const buckets = ref<QuotaBucket[]>([]);
 const accounts = ref<QuotaAccount[]>([]);
 const loading = ref(false);
@@ -30,8 +34,14 @@ async function load() {
   loading.value = true;
   failed.value = false;
   try {
-    const subscription = props.source === "codex-subscription";
-    const path = subscription ? "/api/model-services/codex-subscription-quota" : "/api/agent/providers/codex/quota";
+    const subscription = accountQuota.value;
+    let path = "/api/agent/providers/codex/quota";
+    if (props.source === "codex-subscription") path = "/api/model-services/codex-subscription-quota";
+    else if (subscription) {
+      const query = new URLSearchParams({ provider: props.source });
+      if (props.connectionId) query.set("connectionId", props.connectionId);
+      path = "/api/model-services/provider-quota?" + query;
+    }
     const response = await fetch(path, { cache: "no-store", signal: controller.signal });
     const body = await response.json();
     if (!response.ok || body.code !== 0 || !Array.isArray(subscription ? body.data?.accounts : body.data?.buckets)) {
@@ -64,19 +74,25 @@ function windowName(minutes: number | null): string {
   return label(`${minutes} 分钟`, `${minutes}m`);
 }
 
-onMounted(() => { if (props.source === "codex-subscription") void load(); });
+onMounted(() => { if (accountQuota.value) void load(); });
 onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
-  <div v-if="source === 'codex-subscription'" class="model-quota-summary" :aria-busy="loading">
+  <div v-if="accountQuota" class="model-quota-summary" :aria-busy="loading">
     <p v-if="loading && !accounts.length" role="status">{{ label("正在查询额度…", "Checking quota…") }}</p>
     <p v-else-if="failed" role="status">{{ label("暂时无法读取额度", "Could not read quota") }}</p>
-    <p v-else-if="!accounts.length" role="status">{{ label("暂无订阅账号", "No subscription accounts") }}</p>
+    <p v-else-if="!accounts.length" role="status">{{ label("没有可查询的账号", "No account available") }}</p>
     <section v-for="account in accounts" :key="account.number">
-      <strong>{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
+      <strong v-if="source === 'codex-subscription' || accounts.length > 1">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
       <p v-if="account.unavailable">{{ label("暂时无法读取", "Unavailable") }}</p>
-      <p v-else-if="!account.buckets.length">{{ label("暂无可查询的额度", "No quota data") }}</p>
+      <p v-else-if="!account.buckets.length && !account.credits?.length">{{ label("暂无可查询的额度", "No quota data") }}</p>
+      <p v-for="(credit, index) in account.credits" :key="index" class="model-quota-line">
+        <span>{{ label(`剩余 ${points.format(credit.remaining)} 积分`, `${points.format(credit.remaining)} credits left`) }}</span>
+        <time v-if="credit.resetsAt" :datetime="credit.resetsAt" :title="dateTime.format(new Date(credit.resetsAt))">
+          {{ label("重置", "Resets") }} {{ shortDateTime.format(new Date(credit.resetsAt)) }}
+        </time>
+      </p>
       <div v-for="bucket in account.buckets" :key="bucket.id">
         <p v-if="bucket.name">{{ bucket.name }}</p>
         <p v-for="(window, index) in bucket.windows" :key="index" class="model-quota-line">

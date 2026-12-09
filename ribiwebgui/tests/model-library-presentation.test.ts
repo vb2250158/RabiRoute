@@ -16,7 +16,9 @@ test("subscription API models stay grouped while search and details retain the e
     { id: "custom", provider: "compatible", modelId: "custom", name: "Custom model" }
   ].map(row => ({ ...row, abilities: [], runtime: row.provider, runtimeIcon: "mdi-api", size: "—" }));
 
-  assert.deepEqual(apiModelLibraryRows(entries, "", true).map(row => row.name), ["WorkBuddy API", "Codex API", "Grok API", "Custom model"]);
+  const rows = apiModelLibraryRows(entries, "", true);
+  assert.deepEqual(rows.map(row => row.name), ["WorkBuddy API", "Codex API", "Grok API", "Custom model"]);
+  assert.deepEqual(rows.map(row => row.quotaSource), ["workbuddy-http", "codex-subscription", "grok-subscription", undefined]);
   const [workbuddy] = apiModelLibraryRows(entries, "deepseek", false);
   assert.equal(apiModelLibraryRows(entries, "deepseek", false).length, 1);
   assert.equal(workbuddy?.catalog?.count, "2 个模型");
@@ -62,6 +64,7 @@ test("OpenCode lists each connection as a group without a model subtitle", () =>
   assert.deepEqual(groups.map(row => row.name), ["OpenCode API", "Studio Go"]);
   assert.equal(groups[0]?.modelId, undefined);
   assert.equal(groups[0]?.connectionId, "go");
+  assert.equal(groups[0]?.quotaSource, "opencode-go");
   assert.equal(groups[0]?.catalog?.count, "2 个模型");
   assert.deepEqual(groups[0]?.catalog?.allModels.map(model => model.label), ["DeepSeek Flash", "GLM Flash"]);
   const [matches] = apiModelLibraryRows(entries, "glm", false);

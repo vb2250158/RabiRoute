@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager 0.1.124 and Voice Assistant 1.1.78 show remaining OpenCode Go, WorkBuddy, Codex, and Grok quota in the model library’s Size / Quota column. WorkBuddy displays credits. Other subscriptions show the remaining percentage and reset times supplied by the provider.
+
 - Core Manager 0.1.123 aligns the sharing list in Interconnection Settings with Model Services. It shows downloaded local models, models from installed CLIs, and configured API models.
 
 - Workbench 0.2.156 adds Projects and Workbench Settings tabs. Set the default model for new text, Agent, image, video, and audio nodes.

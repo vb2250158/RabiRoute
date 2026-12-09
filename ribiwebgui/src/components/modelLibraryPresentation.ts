@@ -18,11 +18,13 @@ export type ModelLibraryRow = {
 
 type CliModelMatches = readonly { id: string; label: string }[];
 type ApiCatalogModel = { id: string; label: string; serviceId: string; abilities: ModelLibraryCapability[]; sourceUrl?: string };
+export type ModelQuotaSource = "codex-subscription" | "grok-subscription" | "workbuddy-http" | "opencode-go";
+const subscriptionQuotaSources = new Set<ModelQuotaSource>(["codex-subscription", "grok-subscription", "workbuddy-http"]);
 export type ApiModelLibraryRow = ModelLibraryRow & {
   modelId?: string;
   connectionId?: string;
   quotaUrl?: string;
-  quotaSource?: "codex-subscription";
+  quotaSource?: ModelQuotaSource;
   catalog?: { count: string; models: readonly ApiCatalogModel[]; allModels: readonly ApiCatalogModel[]; workflows?: boolean };
 };
 type ApiModelLibraryEntry = ModelLibraryRow & { modelId: string; provider: string; catalogProvider?: string;
@@ -51,6 +53,8 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
     const apiGroup = apiModelGroup(group[0]);
     const workflows = id === "api-family:autodl";
     const openCode = group[0].catalogProvider === "opencode-go" && group[0].connectionId ? group[0] : undefined;
+    const quotaSource = openCode ? "opencode-go"
+      : group.map(row => row.provider as ModelQuotaSource).find(provider => subscriptionQuotaSources.has(provider));
     const name = apiGroup?.label ?? "AutoDL";
     const family = apiGroup?.family ?? (workflows ? "AutoDL" : undefined);
     const matching = matches(name) ? group : group.filter(matchesEntry);
@@ -74,7 +78,7 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
       runtimeIcon: "mdi-api",
       size: "—",
       ...(workflows ? { quotaUrl: "https://autodl.art/large-model/tokens", sourceUrl: "https://autodl.art/docs/comfyui_api/" } : {}),
-      ...(family === "Codex" && group.some(row => row.provider === "codex-subscription") ? { quotaSource: "codex-subscription" as const } : {}),
+      quotaSource,
       ...(family === "WorkBuddy" ? { quotaUrl: "https://www.workbuddy.cn/docs/workbuddy/Usage" } : {}),
       ...(family === "Grok" ? { quotaUrl: "https://grok.com/dashboard" } : {}),
       catalog: {

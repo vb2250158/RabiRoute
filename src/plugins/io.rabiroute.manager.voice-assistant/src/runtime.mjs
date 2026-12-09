@@ -14,7 +14,7 @@ import {openSettingsStore} from '../../../../apps/desktop-assistant/src/settings
 import {createModelUsageStore} from '../../../../apps/desktop-assistant/src/model-usage-store.mjs';
 import {createModelCallHistory} from '../../io.rabiroute.manager.video/modelCallStore.mjs';
 import {createTrackedChatModel} from './tracked-chat-model.mjs';
-import {createOpenCodeGoCatalog,isOpenCodeGoConnection,openCodeGoDisplayRow,withOpenCodeGoSession} from './opencode-go.mjs';
+import {createOpenCodeGoCatalog,isOpenCodeGoConnection,openCodeGoDisplayRow,readOpenCodeGoQuota,withOpenCodeGoSession} from './opencode-go.mjs';
 import {readableWave,runAutodlSpeech} from './autodl-speech.mjs';
 import {createVideoModelService} from './video-model-service.mjs';
 import {cliModelService,localCliModelOptions} from '../../../../apps/desktop-assistant/src/cli-model-services.mjs';
@@ -999,6 +999,23 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async codexSubscriptionQuota(requestSignal) {
       assertCurrent();
       const quota = await codexServices.quota(requestSignal);
+      assertCurrent();
+      return quota;
+    },
+    async modelProviderQuota(provider, connectionId, requestSignal) {
+      assertCurrent();
+      let quota;
+      if (provider === 'grok-subscription') quota = await grokServices.quota(requestSignal);
+      else if (provider === 'workbuddy-http') quota = await workBuddyServices.quota(requestSignal);
+      else if (provider === 'opencode-go') {
+        const {modelServices}=await connectionSettings();
+        const connection=modelServices.get(connectionId,'llm');
+        if (!isOpenCodeGoConnection(connection)) throw Error('MODEL_SERVICE_NOT_FOUND');
+        const key=await modelServices.resolve(connection.id);
+        if (!key) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+        const buckets=await readOpenCodeGoQuota(key,AbortSignal.any([signal,requestSignal].filter(Boolean)));
+        quota={accounts:[{number:1,buckets}]};
+      } else throw Error('MODEL_SERVICE_PROVIDER_INVALID');
       assertCurrent();
       return quota;
     },

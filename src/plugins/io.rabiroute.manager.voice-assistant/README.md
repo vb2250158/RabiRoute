@@ -6,6 +6,8 @@ Rabi PC 左侧「语音助手」，路径 `/voice-assistant`。插件自己拥�
 
 打开本机模型服务时，已保存的 API 模型和配置入口先显示。大语言模型页随后补齐订阅模型，发现期间仍可浏览和编辑已配置的模型。
 
+「大小 / 额度」直接显示已配置的 OpenCode Go、WorkBuddy、Codex 和 Grok 的上游额度。WorkBuddy 显示可用积分，订阅周期显示剩余百分比和供应商返回的重置时间。使用「刷新额度」重新查询。
+
 添加 OpenCode Go 时，在「模型服务 → 大语言模型 → 添加模型」选择「OpenAI / 兼容服务」。填写 `https://opencode.ai/inference/go/openai/v1/chat/completions`、一个订阅内的模型 ID 和 OpenCode Console API 密钥。模型库按连接展示 Go 的对话模型，打开详情可查看完整列表和编辑连接。RabiRoute 会随请求发送 OpenCode Go 所需的会话标识。[OpenCode 接入文档](https://opencode.ai/docs/console/harnesses)
 
 在语音助手设置中直接选择已配置的服务。实时识别和播报也可选择本机或已连接的机器，再在同一个下拉面板中选择模型。后台转写继续使用所选机器的本地模型。模型服务还可以保存说话人识别、图片和视频的 API 连接，供已适配对应协议的调用端使用。
