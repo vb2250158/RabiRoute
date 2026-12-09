@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench 0.2.156 adds Projects and Workbench Settings tabs. Set the default model for new text, Agent, image, video, and audio nodes.
+
+- The Workbench 0.2.156 text model picker uses the names shown in Model Services. OpenCode uses its registered connection name, such as “OpenCode API.” Icons appear before provider and model names.
+
 - Document page caching and cover PNG and JPEG remote desktop responses in contract tests.
 
 - Core Manager 0.1.121 adds downloadable enrollment scripts with one-time tickets, keeps device and model lists visible during refresh, and recognizes JPEG captures when supported by the node.

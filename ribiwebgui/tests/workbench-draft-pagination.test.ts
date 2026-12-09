@@ -61,6 +61,23 @@ function canvasRecord() {
 function edit(f: ReturnType<typeof fixture>, argv = "edited") {
   f.model.editor.value = JSON.stringify({ config: { argv: [argv] }, inputs: [], requirements: [] });
 }
+test("completed node output carries the original text to the canvas editor", async t => {
+  const writes: unknown[][] = [];
+  const f = fixture(t, "WorkbenchRunPanel", {
+    projectId: "project", canvasId: "canvas", nodeId: "note", revision: 5, dirty: false,
+    saveResult: async (...args: unknown[]) => { writes.push(args); },
+  });
+  f.model.run.value = {
+    id: "run", projectId: "project", canvasId: "canvas", state: "succeeded",
+    attempts: { note: { id: "attempt", nodeId: "note", state: "succeeded", outputText: "generated" } },
+    snapshot: { graph: { nodes: [{ id: "note", config: { text: "original" } }] } },
+  };
+  await f.model.publishResult();
+  await f.model.publishResult();
+  assert.deepEqual(JSON.parse(JSON.stringify(writes)), [
+    [{ attemptId: "attempt", text: "generated" }, { text: "original" }],
+  ]);
+});
 async function openCanvas(f: ReturnType<typeof fixture>) {
   f.respond(() => canvasRecord());
   await f.model.open("canvas");
@@ -178,8 +195,8 @@ test("canvas and run-history pagination append unique rows and replace on a new 
 
 test("logs continue from the original cursor, stay bounded and can restart for another run", async t => {
   const f = fixture(t, "WorkbenchRunPanel", { projectId: "project", canvasId: "canvas", revision: 3, dirty: false }), m = f.model;
-  f.respond(url => {
-    if (!url.pathname.endsWith("/logs")) return { id: url.pathname.split("/").at(-1), projectId: "project", canvasId: "canvas", state: "completed", attempts: {} };
+  f.respond((url, method, body) => {
+    if (!url.pathname.endsWith("/logs")) return { id: method === "POST" ? body.id : url.pathname.split("/").at(-1), projectId: "project", canvasId: "canvas", state: "succeeded", attempts: {} };
     const after = Number(url.searchParams.get("after"));
     const count = url.pathname.includes("other") || after >= 600 ? 1 : 100;
     return { entries: Array.from({ length: count }, (_, index) => ({ sequence: after + index + 1, stream: "stdout", text: "line" })), nextCursor: after + count };
@@ -199,6 +216,7 @@ test("logs continue from the original cursor, stay bounded and can restart for a
   assert.equal(m.entries.value.length, 1); assert.equal(m.entries.value[0].sequence, 1);
   assert.equal(m.logsAtEnd.value, true);
   await m.start();
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(m.entries.value[0].sequence, 1); assert.equal(m.logsAtEnd.value, false);
 });
 
@@ -206,8 +224,8 @@ test("a newly accepted run clears old log state when the previous log read fails
   const f = fixture(t, "WorkbenchRunPanel", { projectId: "project", canvasId: "canvas", revision: 3, dirty: false }), m = f.model;
   const record = (id: string) => ({ id, projectId: "project", canvasId: "canvas", state: "running", attempts: {} });
   let rejectOld!: (error: Error) => void;
-  f.respond((url, method) => {
-    if (method === "POST") return record("new-run");
+  f.respond((url, method, body) => {
+    if (method === "POST") return record(body.id);
     if (url.pathname.endsWith("/old-run/logs")) return new Promise((_resolve, reject) => { rejectOld = reject; });
     if (url.pathname.endsWith("/logs")) return { entries: [{ sequence: 1, stream: "stdout", text: "new" }], nextCursor: 1 };
     return record(url.pathname.split("/").at(-1)!);
@@ -218,7 +236,8 @@ test("a newly accepted run clears old log state when the previous log read fails
   const starting = m.action(() => m.start());
   await new Promise(resolve => setImmediate(resolve));
   rejectOld(new Error("old log unavailable")); await oldRead; await starting;
-  assert.equal(m.run.value.id, "new-run"); assert.equal(m.entries.value.length, 1); assert.equal(m.logsAtEnd.value, true);
+  const submitted = f.requests.find(request => request.method === "POST");
+  assert.equal(m.run.value.id, submitted?.body.id); assert.equal(m.entries.value.length, 1); assert.equal(m.logsAtEnd.value, true);
   assert.equal(f.requests.at(-1)!.url.searchParams.get("after"), "0"); assert.equal(m.entries.value[0].text, "new");
 });
 
@@ -303,7 +322,7 @@ test("a text model displays immediately and saves when clicking away closes its 
   m.updateConfig(m.applyAgentSelection(m.parsedNode.value.config, picker.emitted[0]?.value));
   const selection = m.agentSelectionFromConfig(m.parsedNode.value.config);
   picker.props.modelValue = selection;
-  assert.equal(picker.model.triggerLabel.value, "API provider → Model A");
+  assert.equal(picker.model.triggerLabel.value, "Example");
   assert.doesNotMatch(f.descriptor.template!.content, /保存修改/);
   f.dispose();
   await committed.promise;
@@ -334,6 +353,17 @@ test("the text model picker names the CLI default and saves a provider-only sele
   assert.equal(model.triggerLabel.value, "new-default（默认）");
   delete model.cli.value[0].defaultModel;
   assert.equal(model.triggerLabel.value, "Codex CLI（跟随默认）");
+});
+
+test("the Agent default exposes runnable Agent CLI models", t => {
+  const picker = fixture(t, "WorkbenchTextModelPicker", { agentOnly: true });
+  picker.model.api.value = [{ key: "model-service:example", provider: "example", label: "Example",
+    modelProvider: { id: "compatible", label: "API provider" } }];
+  picker.model.cli.value = [
+    { id: "codex", label: "Codex", ready: true, models: [] },
+    { id: "text-cli", label: "Text CLI", ready: true, workbenchTextModel: 1, models: [] },
+  ];
+  assert.deepEqual(Array.from(picker.model.providers.value, (provider: { id: string }) => provider.id), ["cli:codex"]);
 });
 
 test("node autosave preserves and writes edits made during a slow save", async t => {

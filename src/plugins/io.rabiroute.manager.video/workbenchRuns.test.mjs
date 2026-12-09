@@ -43,6 +43,45 @@ function deferred() {
   const promise=new Promise(done=>{resolve=done;});
   return{promise,resolve};
 }
+test("independent canvas edits merge while generation uses its original snapshot", { timeout: 10000 }, async t => {
+  const f = await fixture(t);
+  const started = deferred(), finish = deferred();
+  f.owner.modelServices = {
+    async revision() { return "test-model"; },
+    async generate() {
+      started.resolve();
+      return finish.promise;
+    },
+  };
+  const source = { id: "text", kind: "agent", config: {
+    apiModelId: "test-model", textOutput: true, textPrompt: "生成正文。", text: "初稿",
+  } };
+  const access = { assert() {}, beforeMutation() {}, modelServicesAllowed: true };
+  const run = await f.start([source], [], { nodeId: source.id }, access);
+  const running = f.owner.flights.get(run.id);
+  try {
+    await Promise.race([started.promise, running]);
+    assert.equal((await f.owner.read(run.id)).attempts.text.state, "running");
+    const base = await f.projects.readCanvas(f.project.id, f.canvas.id);
+    const writer = structuredClone(base), designer = structuredClone(base);
+    writer.graph.nodes[0].config.text = "人工编辑";
+    designer.graph.nodes.push({ id: "added", kind: "agent", config: { textOutput: true } });
+    await Promise.all([writer, designer].map(edited =>
+      f.projects.saveCanvas(f.project.id, f.canvas.id, { base, edited }, access, true)));
+    assert.equal((await f.owner.read(run.id)).state, "running");
+  } finally {
+    finish.resolve("模型结果");
+    await running;
+  }
+  const [saved, completed] = await Promise.all([
+    f.projects.readCanvas(f.project.id, f.canvas.id), f.owner.read(run.id),
+  ]);
+  assert.equal(completed.attempts.text.outputText, "模型结果");
+  assert.equal(completed.snapshot.graph.nodes[0].config.text, "初稿");
+  assert.deepEqual(saved.graph.nodes.map(node => node.id), ["text", "added"]);
+  assert.equal(saved.graph.nodes[0].config.text, "人工编辑");
+});
+
 test("list generation dispatches 0, 2 and 5 instances and retries only the requested item", async t => {
   const f = await fixture(t);
   const sent = [], active = new Set();

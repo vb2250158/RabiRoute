@@ -40,7 +40,7 @@ test("registered chat rows use their model service ID and never retain another e
   try {
     const rows = await readWorkbenchChatModels(new AbortController().signal);
     assert.deepEqual(rows.map(item => [item.provider, item.label, item.detail]), [[row.id, row.name, row.model]]);
-    assert.deepEqual(rows[0].modelProvider, { id: "compatible", label: "兼容 API" });
+    assert.deepEqual(rows[0].modelProvider, { id: row.id, label: row.name });
     const selected = { kind: "model-service", id: row.id } as const;
     const config = applyAgentSelection({ cli: { provider: "codex" }, agentBindingKey: "old" }, selected);
     assert.deepEqual(config, { apiModelId: row.id });
@@ -66,6 +66,29 @@ test("API subscriptions use product labels and keep independent service IDs in t
       ["workbuddy-1", "WorkBuddy API"], ["codex-1", "Codex API"], ["codex-2", "Codex API"], ["grok-1", "Grok API"],
     ]);
     assert.equal(rows[1].modelProvider?.id, rows[2].modelProvider?.id);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("OpenCode models use the registered connection name and group by connection ID", async () => {
+  const originalFetch = globalThis.fetch;
+  const model = { kind: "llm", provider: "compatible", model: "flash", name: "Flash", configured: true };
+  const openCode = { ...model, catalogProvider: "opencode-go", connectionId: "go", connectionName: "OpenCode API" };
+  globalThis.fetch = async () => Response.json({ code: 0, data: { services: [
+    { ...openCode, id: "go:flash" },
+    { ...openCode, id: "go:pro", model: "pro", modelLabel: "Pro" },
+    { ...openCode, id: "studio:flash", connectionId: "studio", connectionName: "Studio Go" },
+    { ...model, id: "custom", name: "Team API" },
+  ] } });
+  try {
+    const rows = await readWorkbenchChatModels(new AbortController().signal);
+    assert.deepEqual(rows.map(row => [row.provider, row.label, row.modelProvider?.label]), [
+      ["go:flash", "Flash", "OpenCode API"], ["go:pro", "Pro", "OpenCode API"],
+      ["studio:flash", "Flash", "Studio Go"], ["custom", "Team API", "Team API"],
+    ]);
+    assert.equal(rows[0].modelProvider?.id, rows[1].modelProvider?.id);
+    assert.equal(new Set(rows.map(row => row.modelProvider?.id)).size, 3);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -2,6 +2,8 @@ English | [简体中文](workbench-canvas.md)
 
 # Workbench canvases
 
+While a node runs, you can add nodes, adjust layouts, and save text. Each run uses the canvas revision it started with. Workbench merges changes to different nodes or fields and keeps the local draft when two edits conflict. Text saved by an editor during a run stays on the canvas, and the generated output remains available in the run record.
+
 Right-click a node to run it. With multiple nodes selected, use the context menu to run, group, copy, clone empty nodes, export parameters or delete the selection. Press `Delete` to remove the selected cards directly. Right-click a group to run it. Independent workflow nodes start together. Each dependent node starts when its own inputs are ready. Sources outside the selection supply existing results. Missing required inputs block the affected branch while independent branches continue.
 
 When you run a node, its panel names any prerequisites currently running. Node submission and execution errors appear at the bottom of the canvas. The water level animates on running cards, then turns green, fills the card, and fades when the node succeeds. Reopening a canvas restores its run state and latest verified artifacts. Each card previews its first artifact. Select the node to see and download the rest.
@@ -53,6 +55,8 @@ Browser and Agent edits through the same Manager already share a canvas revision
 Initial targets for a fixture with 1,000 nodes, 1,500 edges, 10,000 past runs and eight editors are p95 at or below 250 ms for commit acknowledgement, 500 ms for applying a colleague's change, and 200 ms for a warm activity query. Raising history to 50,000 runs must leave the number of history reads and file hashes per activity query unchanged. Before rollout, exercise conflicts, duplication, event reordering, reconnects and Host retirement. No confirmed edit may disappear, no execution may be duplicated, and writes to a shared artifact must remain exclusive.
 
 ## Choose a node
+
+Open **Workbench Settings** on the workbench home page to choose default models for text, Agent, image, video, and audio nodes. Your browser stores these choices. Media defaults depend on the model service computer used by the canvas. Each new node inherits the applicable default and can then be configured individually.
 
 | Node | Use it for | Actions and results |
 | --- | --- | --- |

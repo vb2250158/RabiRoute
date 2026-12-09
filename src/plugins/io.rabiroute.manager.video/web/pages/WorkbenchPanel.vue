@@ -24,6 +24,7 @@ const props = defineProps<{
   canvasId?: string;
   liveCanvas?: WorkbenchCanvas;
   liveDefinition?: WorkbenchDefinition;
+  newTextNodeConfig?: (config: Record<string, unknown>) => Promise<Record<string, unknown>>;
   nodeId?: string;
   materialInputs?: FlowNode["inputs"];
   edgeId?: string;
@@ -36,7 +37,7 @@ const props = defineProps<{
   waitForNodeSave?: () => Promise<unknown>;
   commit?: (draft: WorkbenchCanvas, nodeId: string | undefined, projectId: string, base: WorkbenchCanvas) => Promise<WorkbenchCanvas>;
   notifyNodeSaveFailure?: (message: string) => void;
-  saveResult?: (nodeId: string, result: TextPreview) => Promise<WorkbenchCanvas>;
+  saveResult?: (nodeId: string, result: TextPreview, startedFrom: { text?: string } | undefined) => Promise<WorkbenchCanvas>;
 
 }>();
 const emit = defineEmits<{back:[];media:[canvasId:string,runId?:string];runSelected:[runId:string];cliSettings:[];focusNode:[nodeId:string];runActivity:[activity:WorkbenchRunActivity];runError:[message:string];prerequisitesRerun:[nodeId:string]}>();
@@ -402,7 +403,21 @@ function updateRows(kind:"inputs"|"requirements",index:number,key:string,next:un
 function updateRef(index:number,key:string,next:string){const current=parsedNode.value?.inputs?.[index]?.ref||{};updateRows("inputs",index,"ref",{...current,[key]:next});}
 function addRow(kind:"inputs"|"requirements"){if(!parsedNode.value)return;const parsed=JSON.parse(editor.value),rows=parsed[kind]||[];rows.push(kind==="inputs"?{ref:{root:"canvas",path:""}}:{key:`output-${rows.length+1}`,root:"output",path:"",type:"file",required:true,freshness:"produced"});editor.value=JSON.stringify({...parsed,[kind]:rows},null,2);dirty.value=true;}
 function removeRow(kind:"inputs"|"requirements",index:number){if(!parsedNode.value)return;const parsed=JSON.parse(editor.value);parsed[kind].splice(index,1);editor.value=JSON.stringify(parsed,null,2);dirty.value=true;}
-function add(kind:string){if(!value.value)return;applyNode();const id=browserUuid();positions.value[id] = { x: Math.max(-420, ...Object.values(positions.value).map(point => point.x)) + 420, y: 0 };const config=initialFlowNodeConfig(kind);const node={id,kind,title:definition.value?.capabilities[kind]?.label||kind,enabled:true,config,layout:positions.value[id]};value.value.graph.nodes.push(node);select(node);dirty.value=true;}
+async function add(kind: string) {
+  if (!value.value) return;
+  const original = value.value;
+  const initialConfig = initialFlowNodeConfig(kind);
+  const config = kind === "agent" ? await props.newTextNodeConfig?.(initialConfig) ?? initialConfig : initialConfig;
+  if (disposed || value.value !== original) return;
+  applyNode();
+  const id = browserUuid();
+  const layout = { x: Math.max(-420, ...Object.values(positions.value).map(point => point.x)) + 420, y: 0 };
+  positions.value[id] = layout;
+  const node = { id, kind, title: definition.value?.capabilities[kind]?.label || kind, enabled: true, config, layout };
+  value.value.graph.nodes.push(node);
+  select(node);
+  dirty.value = true;
+}
 function connect(from=edgeFrom.value,to=edgeTo.value,fromPort="control",toPort="control"){if(!value.value||!definition.value)return;applyNode();const edge=connectGraph(value.value.graph,definition.value,{id:browserUuid(),from,to,fromPort,toPort,condition:edgeCondition.value,...(edgeCondition.value==="failure" ? {maxRounds:edgeMaxRounds.value} : {})});value.value.graph.edges.push(edge);selectedEdge.value=edge.id;dirty.value=true;}
 function remove(){if(!value.value)return;const id=selected.value,graph=value.value.graph;graph.nodes=graph.nodes.filter(node=>node.id!==id);graph.edges=graph.edges.filter(edge=>edge.from!==id&&edge.to!==id);for(const group of graph.groups)group.nodeIds=group.nodeIds.filter(nodeId=>nodeId!==id);if(value.value.outputs?.some(output=>output.nodeId===id))value.value.outputs=value.value.outputs.filter(output=>output.nodeId!==id);delete positions.value[id];selected.value="";editor.value="";dirty.value=true;}
 function setEdgeCondition() {
@@ -509,10 +524,9 @@ async function saveBeforeRun(){
   await flushNodeEdits();
   return props.prepareRun ? await props.prepareRun() : value.value.revision;
 }
-async function storeResult(result:TextPreview){
+async function storeResult(result:TextPreview, startedFrom:{text?:string}|undefined){
   if(!props.nodeId||!props.saveResult)return;
-  const saved=await props.saveResult(props.nodeId,result);
-  if(!disposed&&value.value?.id===saved.id)value.value.revision=saved.revision;
+  await props.saveResult(props.nodeId,result,startedFrom);
 }
 async function reloadServer(){if(!value.value)return;const id=value.value.id,wasDirty=dirty.value;dirty.value=false;try{await open(id);forgetDraft();recovery.value=undefined;}catch(cause){dirty.value=wasDirty;throw cause;}}
 async function backToProjects() {

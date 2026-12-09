@@ -1,14 +1,20 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import AgentAvatar from "../../../../../ribiwebgui/src/components/AgentAvatar.vue";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { cachedWorkbenchChatModels, readWorkbenchChatModels, type WorkbenchAgentEntry, type WorkbenchAgentSelection } from "./workbenchAgentCatalog";
 
 type Selection = Exclude<WorkbenchAgentSelection, { kind: "session" }>;
 type Model = { id: string; label: string; modelId?: string; accountUsername?: string; selection: Selection };
-type Provider = { id: string; label: string; detail: string; models: Model[] };
+type Provider = { id: string; label: string; detail: string; icon: string; agent?: string; models: Model[] };
+const apiProviderAgents = new Map([
+  ["api-family:workbuddy", "workbuddy"],
+  ["api-family:codex", "codex"],
+  ["api-family:grok", "grokBot"],
+]);
 
-const props = defineProps<{ modelValue?: WorkbenchAgentSelection }>();
+const props = defineProps<{ modelValue?: WorkbenchAgentSelection; label?: string; agentOnly?: boolean }>();
 const emit = defineEmits<{ "update:modelValue": [selection: Selection] }>();
 const open = ref(false);
 const search = ref("");
@@ -25,7 +31,7 @@ async function loadModels() {
   loading.value = true;
   errors.value = [];
   await Promise.all([
-    readWorkbenchChatModels(controller.signal).then(rows => { api.value = rows; }, error => {
+    !props.agentOnly && readWorkbenchChatModels(controller.signal).then(rows => { api.value = rows; }, error => {
       if (previewAccessDenied(error?.status)) api.value = [];
       if (!controller.signal.aborted) errors.value.push("无法读取已登记的 API 模型。");
     }),
@@ -41,12 +47,14 @@ onBeforeUnmount(() => controller.abort());
 
 const providers = computed<Provider[]>(() => {
   const groups = new Map<string, Provider>();
-  for (const row of api.value) {
+  for (const row of props.agentOnly ? [] : api.value) {
     if (!row.modelProvider) continue;
     const id = `api:${row.modelProvider.id}`;
     let provider = groups.get(id);
     if (!provider) {
-      provider = { id, label: row.modelProvider.label, detail: row.modelProvider.id.startsWith("api-family:") ? "" : "API", models: [] };
+      const groupId = row.modelProvider.id;
+      const icon = groupId.startsWith("api-family:OpenCode:") ? "mdi-code-braces" : "mdi-api";
+      provider = { id, label: row.modelProvider.label, detail: "", icon, agent: apiProviderAgents.get(groupId), models: [] };
       groups.set(id, provider);
     }
     provider.models.push({
@@ -55,7 +63,7 @@ const providers = computed<Provider[]>(() => {
     });
   }
   for (const row of cli.value) {
-    if (!row.ready) continue;
+    if (!row.ready || (props.agentOnly && row.workbenchTextModel === 1)) continue;
     const id = `cli:${row.id}`;
     const models: Model[] = row.models.map(model => ({
       id: `${id}:${model.id}`, label: model.label, modelId: model.id,
@@ -70,7 +78,7 @@ const providers = computed<Provider[]>(() => {
         selection: { kind: "cli", provider: row.id },
       });
     }
-    groups.set(id, { id, label: row.label, detail: "本机 CLI", models });
+    groups.set(id, { id, label: row.label, detail: "本机 CLI", icon: "mdi-console", agent: row.id === "opencode" ? undefined : row.id, models });
   }
   return [...groups.values()];
 });
@@ -89,7 +97,7 @@ const triggerLabel = computed(() => {
     const provider = cli.value.find(row => row.id === selection.provider);
     return selection.model || `${provider?.label || selection.provider}（跟随默认）`;
   }
-  return selection?.kind === "model-service" ? "已选 API 模型" : "选择文本模型";
+  return selection?.kind === "model-service" ? "已选 API 模型" : props.label ?? "选择文本模型";
 });
 const triggerTitle = computed(() => [triggerLabel.value, selectedModel.value?.accountUsername].filter(Boolean).join("\n"));
 const filtered = computed(() => {
@@ -124,7 +132,7 @@ function choose(model: Model) {
 <template>
   <v-menu :model-value="open" :close-on-content-click="false" location="bottom start" @update:model-value="toggle">
     <template #activator="{ props: menu }">
-      <button v-bind="menu" type="button" class="settings-trigger text-model-trigger" :aria-label="`文本生成模型，${triggerTitle}`" :title="triggerTitle">
+      <button v-bind="menu" type="button" class="settings-trigger text-model-trigger" :aria-label="`${label ?? '文本生成模型'}，${triggerTitle}`" :title="triggerTitle">
         <span class="text-model-selection">
           <span>{{ triggerLabel }}</span>
           <small v-if="selectedModel?.accountUsername">{{ selectedModel.accountUsername }}</small>
@@ -139,13 +147,24 @@ function choose(model: Model) {
       <div v-if="filtered.length" class="text-model-columns">
         <v-list density="compact" aria-label="提供商" class="text-model-list">
           <v-list-subheader>提供商</v-list-subheader>
-          <v-list-item v-for="provider in filtered" :key="provider.id" :title="provider.label" :subtitle="provider.detail"
-            :active="activeProvider?.id === provider.id" color="primary" append-icon="mdi-chevron-right" @click="browsing = provider.id" />
+          <v-list-item v-for="provider in filtered" :key="provider.id" :title="provider.label" :subtitle="provider.detail" class="text-model-provider"
+            :active="activeProvider?.id === provider.id" color="primary" append-icon="mdi-chevron-right" @click="browsing = provider.id">
+            <template #prepend>
+              <span class="text-model-leading-icon" aria-hidden="true">
+                <AgentAvatar v-if="provider.agent" :provider="provider.agent" :size="22" />
+                <v-icon v-else :icon="provider.icon" size="18" />
+              </span>
+            </template>
+          </v-list-item>
         </v-list>
         <v-list density="compact" aria-label="模型" class="text-model-list">
           <v-list-subheader>模型</v-list-subheader>
           <v-list-item v-for="model in activeProvider?.models ?? []" :key="model.id" :title="model.label" :subtitle="model.accountUsername"
-            :active="model.id === selectedId" class="text-model-option" color="primary" @click="choose(model)" />
+            :active="model.id === selectedId" class="text-model-option" color="primary" @click="choose(model)">
+            <template #prepend>
+              <span class="text-model-leading-icon" aria-hidden="true"><v-icon icon="mdi-brain" size="17" /></span>
+            </template>
+          </v-list-item>
         </v-list>
       </div>
       <p v-else-if="!loading && !errors.length" class="text-model-message" role="status">{{ search.trim() ? "没有匹配的模型。" : "没有可用的文本模型。" }}</p>
@@ -160,9 +179,13 @@ function choose(model: Model) {
 .text-model-trigger { min-width: 0; max-width: 100%; }
 .text-model-selection { display: grid; min-width: 0; text-align: start; }
 .text-model-selection > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.text-model-leading-icon { display: grid; place-items: center; width: 22px; margin-inline-end: 8px; }
+.text-model-list .text-model-provider { padding-inline: 8px; }
+.text-model-provider :deep(.v-list-item__append .v-list-item__spacer) { width: 4px; }
+.text-model-provider :deep(.v-list-item-title) { white-space: normal; overflow-wrap: anywhere; }
 .text-model-option :deep(.v-list-item-subtitle) { display: block; white-space: normal; overflow-wrap: anywhere; }
-.text-model-menu { width: min(530px, calc(100vw - 24px)); padding: 8px; }
-.text-model-columns { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 8px; }
+.text-model-menu { width: min(550px, calc(100vw - 24px)); padding: 8px; }
+.text-model-columns { display: grid; grid-template-columns: minmax(0, 42fr) minmax(0, 58fr); gap: 8px; }
 .text-model-list { min-width: 0; max-height: min(320px, 42vh); overflow-y: auto; }
 .text-model-list + .text-model-list { border-inline-start: 1px solid var(--rr-border); }
 .text-model-message { padding: 8px; color: var(--rr-muted); font-size: 13px; }

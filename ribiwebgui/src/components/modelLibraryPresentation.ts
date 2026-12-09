@@ -1,5 +1,6 @@
 import type { SpeechManagedModel } from "@shared/speechModelManagement";
 import type { LocalCliProvider } from "../localCliCatalog";
+import { apiModelGroup } from "../modelApiFamilies";
 import { speechModelDetails } from "./speechModelLibraryDetails";
 
 export type ModelLibraryCapability = { id: string; label: string; description: string; detail?: string; icon?: string; sourceUrl?: string };
@@ -35,36 +36,34 @@ export function apiModelLibraryRows(entries: readonly ApiModelLibraryEntry[], se
   const rows: ApiModelLibraryRow[] = [];
 
   for (const entry of entries) {
-    const family = entry.catalogProvider === "opencode-go" && entry.connectionId ? "OpenCode:" + entry.connectionId
-      : entry.provider === "workbuddy-http" ? "WorkBuddy"
-      : ["chatgpt-plan", "codex-subscription"].includes(entry.provider) ? "Codex"
-      : entry.provider === "grok-subscription" ? "Grok"
-      : entry.provider === "autodl-comfyui" ? "AutoDL" : undefined;
-    if (!family) {
+    const groupId = apiModelGroup(entry)?.id ?? (entry.provider === "autodl-comfyui" ? "api-family:autodl" : undefined);
+    if (!groupId) {
       if (matchesEntry(entry)) rows.push(entry);
       continue;
     }
-    const group = groups.get(family) ?? [];
+    const group = groups.get(groupId) ?? [];
     group.push(entry);
-    groups.set(family, group);
+    groups.set(groupId, group);
   }
 
   const grouped: ApiModelLibraryRow[] = [];
-  for (const [family, group] of groups) {
-    const workflows = family === "AutoDL";
-    const openCode = family.startsWith("OpenCode:") ? group[0] : undefined;
-    const name = openCode ? openCode.connectionName || "OpenCode API" : workflows ? family : family + " API";
+  for (const [id, group] of groups) {
+    const apiGroup = apiModelGroup(group[0]);
+    const workflows = id === "api-family:autodl";
+    const openCode = group[0].catalogProvider === "opencode-go" && group[0].connectionId ? group[0] : undefined;
+    const name = apiGroup?.label ?? "AutoDL";
+    const family = apiGroup?.family ?? (workflows ? "AutoDL" : undefined);
     const matching = matches(name) ? group : group.filter(matchesEntry);
     if (!matching.length) continue;
     const allModels = group.map(row => ({
-      id: row.modelId, label: row.modelLabel || (row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.name),
+      id: row.modelId, label: row.modelLabel || (family && row.name.startsWith(family + " · ") ? row.name.slice(family.length + 3) : row.name),
       serviceId: row.id, abilities: row.abilities, sourceUrl: row.sourceUrl
     }));
     const count = new Set(allModels.map(model => model.id)).size;
     const matchingIds = new Set(matching.map(row => row.id));
     const summary = [...new Map(group.flatMap(row => row.abilities).map(ability => [ability.id, ability])).values()];
     grouped.push({
-      id: "api-family:" + (openCode ? family : family.toLowerCase()),
+      id,
       name,
       ...(openCode ? { connectionId: openCode.connectionId, sourceUrl: "https://opencode.ai/docs/console/go/" } : {}),
       abilities: workflows ? summary.map(ability => ({

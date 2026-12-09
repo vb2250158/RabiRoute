@@ -7,7 +7,7 @@ import { agentInstanceDisplayName, normalizeAgentInstanceBinding, type AgentInst
 import { agentHistoryEvents, agentHistoryMessages, agentHistoryNextCursor } from "../../../../../ribiwebgui/src/agentSessionHistory";
 import { readAgentInstanceDirectory, type AgentDirectoryDiagnostic } from "../../../../../ribiwebgui/src/connectedAgentInstances";
 import { cachedLocalCliProviders, readLocalCliProviders, type LocalCliProvider } from "../../../../../ribiwebgui/src/localCliCatalog";
-import { subscriptionModelFamily } from "../../../../../ribiwebgui/src/modelApiFamilies";
+import { apiModelGroup } from "../../../../../ribiwebgui/src/modelApiFamilies";
 import { previewAccessDenied, readPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
 
@@ -188,9 +188,10 @@ export function workbenchAgentEntry(entries: readonly WorkbenchAgentEntry[], key
 
 type ChatService = {
   id: string; kind: string; provider: string; model: string; name: string;
+  catalogProvider?: string; connectionId?: string; connectionName?: string;
   modelLabel?: string; accountUsername?: string; configured?: boolean;
 };
-const chatModelsPreviewKey = ["workbench-chat-api-model-display"];
+const chatModelsPreviewKey = ["workbench-chat-api-model-groups"];
 export const cachedWorkbenchChatModels = () => readPreview<WorkbenchAgentEntry[]>(chatModelsPreviewKey);
 
 export async function readWorkbenchChatModels(signal: AbortSignal): Promise<WorkbenchAgentEntry[]> {
@@ -203,16 +204,11 @@ export async function readWorkbenchChatModels(signal: AbortSignal): Promise<Work
   if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.services)) {
     throw Object.assign(Error("无法读取已登记的 API 模型。"), { status: response.status });
   }
-  const providers = new Map<string, string>();
-  if (Array.isArray(body.data.providers?.llm)) {
-    for (const row of body.data.providers.llm) {
-      if (typeof row?.id === "string" && typeof row.label === "string") providers.set(row.id, row.label);
-    }
-  }
   const rows = (body.data.services as ChatService[])
     .filter(row => row?.kind === "llm" && row.configured && row.id && ["compatible", "workbuddy-cn", "chatgpt-plan", "codex-subscription", "workbuddy-http", "grok-subscription"].includes(row.provider))
     .map((row): WorkbenchAgentEntry => {
-      const family = subscriptionModelFamily(row.provider);
+      const group = apiModelGroup(row);
+      const family = group?.family;
       const prefix = family ? `${family} · ` : "";
       let label = row.modelLabel || (prefix && row.name.startsWith(prefix) ? row.name.slice(prefix.length) : row.name);
       if (!row.modelLabel) {
@@ -228,10 +224,7 @@ export async function readWorkbenchChatModels(signal: AbortSignal): Promise<Work
       return {
         key: `model-service:${row.id}`, provider: row.id, group: "api", kind: "model-service", label, detail: row.model,
         ...(row.accountUsername ? { accountUsername: row.accountUsername } : {}),
-        modelProvider: {
-          id: family ? `api-family:${family}` : row.provider,
-          label: family ? `${family} API` : providers.get(row.provider) ?? row.name,
-        },
+        modelProvider: group ? { id: group.id, label: group.label } : { id: row.id, label: row.name },
       };
     });
   writePreview(chatModelsPreviewKey, rows.map(({ accountUsername, ...row }) => row));
