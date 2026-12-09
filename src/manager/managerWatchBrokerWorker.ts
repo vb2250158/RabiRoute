@@ -63,6 +63,8 @@ function ignoredPluginEntry(relativePath: string): boolean {
   return normalized.includes(".runtime") || normalized.endsWith(".tmp");
 }
 
+const PLUGIN_SNAPSHOT_BATCH_SIZE = 32;
+
 async function pluginTreeSnapshot(
   request: PluginTreeWatchSnapshotRequest
 ): Promise<ManagerWatchSnapshotResult> {
@@ -70,29 +72,12 @@ async function pluginTreeSnapshot(
   const errors: string[] = [];
   const rows: string[] = [];
   const files: string[] = [];
+  const pending = [...new Set(request.roots.map(value => path.resolve(value)))].map(root => ({
+    root, target: root, directory: true
+  }));
 
-  const walk = async (root: string, directory: string): Promise<void> => {
-    let entries: fs.Dirent[];
-    try {
-      entries = await bounded(
-        fs.promises.readdir(directory, { withFileTypes: true }),
-        timeoutMs,
-        directory
-      );
-    } catch (error) {
-      errors.push(errorSummary(directory, error));
-      return;
-    }
-    entries.sort((left, right) => left.name.localeCompare(right.name));
-    for (const entry of entries) {
-      const target = path.join(directory, entry.name);
-      const relative = path.relative(root, target);
-      if (ignoredPluginEntry(relative)) continue;
-      if (entry.isDirectory()) {
-        await walk(root, target);
-        continue;
-      }
-      if (!entry.isFile()) continue;
+  const visit = async ({ root, target, directory }: (typeof pending)[number]): Promise<void> => {
+    if (!directory) {
       files.push(target);
       try {
         const stat = await bounded(fs.promises.stat(target), timeoutMs, target);
@@ -101,14 +86,36 @@ async function pluginTreeSnapshot(
         errors.push(errorSummary(target, error));
         rows.push(`${target}|unavailable`);
       }
+      return;
+    }
+    let entries: fs.Dirent[];
+    try {
+      entries = await bounded(
+        fs.promises.readdir(target, { withFileTypes: true }),
+        timeoutMs,
+        target
+      );
+    } catch (error) {
+      errors.push(errorSummary(target, error));
+      return;
+    }
+    for (const entry of entries) {
+      const child = path.join(target, entry.name);
+      if (ignoredPluginEntry(path.relative(root, child))) continue;
+      if (entry.isDirectory() || entry.isFile()) {
+        pending.push({ root, target: child, directory: entry.isDirectory() });
+      }
     }
   };
 
-  for (const root of [...new Set(request.roots.map(value => path.resolve(value)))].sort()) {
-    await walk(root, root);
+  // Bound filesystem work across all roots while keeping the published snapshot deterministic.
+  while (pending.length > 0) {
+    const batch = pending.splice(-PLUGIN_SNAPSHOT_BATCH_SIZE);
+    await Promise.all(batch.map(visit));
   }
   files.sort((left, right) => left.localeCompare(right));
   rows.sort((left, right) => left.localeCompare(right));
+  errors.sort((left, right) => left.localeCompare(right));
   return {
     files,
     snapshot: rows.join("\n"),

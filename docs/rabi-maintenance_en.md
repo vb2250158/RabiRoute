@@ -78,6 +78,8 @@ If a bug already has a plan and task binding, forward evidence to that owner and
 
 ## Outage recovery
 
+The plugin package watcher reads file metadata in batches of up to 32 entries in its child process. An unreadable directory marks the scan as partial and preserves results from the other directories. Check `backgroundLifecycle.pluginPackageWatch` in `/meta` to verify recovery.
+
 Plan-storage recovery runs in a separate child process. Pending recovery or retries do not degrade Manager health; `businessReady` separately reports whether plan storage is ready. Affected plan mutations continue to return retryable 503 responses to avoid concurrent writes during recovery. `backgroundLifecycle.planStorageStartup` exposes recovery status and failure summaries. Do not delete records or bypass conflict validation to obtain readiness.
 
 An independent Worker renews durable receipts for ordinary message delivery. Manager awaits heartbeat Worker startup and shutdown asynchronously, retaining the 10-second deadline for each handshake; waiting does not block HTTP health checks. Delivery still rechecks the original connection authority and receipt owner. An uncertain result requires reconciling the original delivery without automatic replay.

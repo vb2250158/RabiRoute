@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.189 - 2026-12-10
+
+- The plugin package watcher reads file metadata in bounded parallel batches to scan large stores faster while retaining per-path diagnostics.
+
 ## 0.15.188 - 2026-12-10
 
 - RabiLink Relay plugin io.rabiroute.manager.rabilink-relay 0.1.13 stages AutoDL model inputs. Model input links expire after 24 hours, and ordinary device attachments use their existing authorization.

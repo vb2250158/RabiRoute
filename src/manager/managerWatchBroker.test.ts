@@ -525,3 +525,30 @@ test("the production snapshot attempt exits after reading a local fixture", asyn
   assert.ok(result.files.includes(path.join(routeRoot, "route-a", "adapterConfig.json")));
   assert.ok(result.files.includes(path.join(rolesRoot, "YeYu", "personaConfig.json")));
 });
+
+test("plugin snapshots keep stable ordering and retain healthy files when another root is absent", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "rabiroute-plugin-snapshot-"));
+  cleanupRoots.push(root);
+  const packages = path.join(root, "packages");
+  const missing = path.join(root, "missing");
+  fs.mkdirSync(path.join(packages, ".runtime"), { recursive: true });
+  fs.writeFileSync(path.join(packages, ".runtime", "ignored.json"), "{}");
+  fs.writeFileSync(path.join(packages, "ignored.tmp"), "{}");
+  const expected = Array.from({ length: 70 }, (_, index) => path.join(packages, `entry-${index}.json`));
+  for (const entry of expected) fs.writeFileSync(entry, "{}");
+  expected.sort((left, right) => left.localeCompare(right));
+
+  const snapshots: ConfigWatchSnapshotResult[] = [];
+  for (const roots of [[missing, packages], [packages, missing, packages]]) {
+    const attempt = spawnConfigWatchSnapshotAttempt({ kind: "plugin_tree", roots });
+    t.after(() => attempt.terminate());
+    const result = await withTestDeadline(attempt.result, 10_000);
+    await withTestDeadline(attempt.closed, 10_000);
+    assert.deepEqual(result.files, expected);
+    assert.equal(result.partial, true);
+    assert.equal(result.errors.length, 1);
+    assert.ok(result.errors[0]?.startsWith(`${missing}:`));
+    snapshots.push(result);
+  }
+  assert.equal(snapshots[0]!.snapshot, snapshots[1]!.snapshot);
+});
