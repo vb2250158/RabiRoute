@@ -261,7 +261,7 @@ onUnmounted(() => {
       </section>
     </template>
 
-    <v-dialog :model-value="Boolean(mode)" :max-width="mode === 'create' ? 840 : 640" scrollable
+    <v-dialog :model-value="Boolean(mode)" :max-width="mode === 'create' ? 680 : 640" scrollable
       aria-labelledby="model-api-dialog-title" :persistent="busy || mode === 'reveal'" @update:model-value="open => { if (!open) close(); }">
       <v-card :class="{ 'api-create-dialog': mode === 'create' }">
         <v-card-title id="model-api-dialog-title">
@@ -315,11 +315,7 @@ onUnmounted(() => {
 .model-api { gap: 18px; }
 .api-dialog-content { align-content: start; }
 .api-key-fields { display: grid; gap: 8px 12px; align-items: start; }
-.api-create-dialog .api-key-fields { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
 .api-selection-count { padding-inline-start: 8px; font-size: var(--rr-text-sm); color: var(--rr-muted); }
-@media (max-width: 520px) {
-  .api-create-dialog .api-key-fields { grid-template-columns: minmax(0, 1fr); }
-}
 .api-host { width: min(100%, 25rem); }
 .api-section { border: 1px solid var(--rr-border); background: var(--rr-surface); border-radius: 8px; padding: 14px; }
 .api-section-header, .api-address { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }

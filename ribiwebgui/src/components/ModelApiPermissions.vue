@@ -3,16 +3,13 @@ import { computed, ref, useId, watch } from "vue";
 import { useI18n } from "../i18n/index";
 
 type ApiModel = { id: string; name: string; ready: boolean; kind?: string; provider?: string };
-type GrantMode = "all" | "custom" | "off";
 
 const props = defineProps<{ catalog: ApiModel[]; disabled?: boolean }>();
 const selected = defineModel<string[]>({ required: true });
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const componentId = useId();
-const category = ref("");
 const query = ref("");
-const modes = ref<Record<string, GrantMode>>({});
 const expansion = ref<Record<string, boolean>>({});
 const searchExpansion = ref<Record<string, boolean>>({});
 
@@ -63,30 +60,19 @@ const sections = computed(() => {
   });
 });
 
-const matches = computed(() => sections.value.map(section => ({
-  ...section,
-  groups: section.groups.flatMap(group => {
+const matches = computed(() => sections.value.flatMap(section => {
+  const groups = section.groups.flatMap(group => {
     const models = group.models.filter(model => {
       const text = `${section.title} ${section.id} ${group.title} ${group.provider} ${model.name} ${model.id}`.toLowerCase();
       return searchTerms.value.every(term => text.includes(term));
     });
     return models.length ? [{ ...group, models }] : [];
-  })
-})));
-const active = computed(() => matches.value.find(section => section.id === category.value));
-const activeMode = computed(() => modes.value[category.value] ?? "off");
-const modeOptions = computed(() => [
-  { id: "all", title: label("全量授权", "Allow all") },
-  { id: "custom", title: label("指定模型", "Choose models") },
-  { id: "off", title: label("禁用", "Disable") }
-] as const);
+  });
+  return groups.length ? [{ ...section, groups }] : [];
+}));
+const firstSection = computed(() => sections.value[0]);
+const firstProvider = computed(() => firstSection.value?.groups.find(group => group.provider));
 
-watch(matches, sections => {
-  const current = sections.find(section => section.id === category.value);
-  if (!current || (searchTerms.value.length && !current.groups.length)) {
-    category.value = sections.find(section => section.groups.length)?.id ?? current?.id ?? sections[0]?.id ?? "";
-  }
-}, { immediate: true });
 watch(query, () => { searchExpansion.value = {}; });
 
 function selectedCount(modelIds: string[]) {
@@ -100,24 +86,12 @@ function replaceSelection(targets: string[], enabled: string[]) {
   selected.value = [...next];
 }
 
-function setMode(mode: GrantMode) {
-  const section = active.value;
-  if (!section) return;
-  modes.value[section.id] = mode;
-  if (mode !== "custom") replaceSelection(section.modelIds, mode === "all" ? section.ready : []);
-}
-
-function setModels(targets: string[], enabled: string[]) {
-  modes.value[category.value] = "custom";
-  replaceSelection(targets, enabled);
-}
-
 function isExpanded(key: string) {
   if (searchTerms.value.length) return searchExpansion.value[key] ?? true;
-  return expansion.value[key] ?? (active.value?.groups.find(group => group.provider)?.key === key);
+  return expansion.value[key] ?? (firstSection.value?.id === key || firstProvider.value?.key === key);
 }
 
-function toggleGroup(key: string) {
+function toggleBranch(key: string) {
   const target = searchTerms.value.length ? searchExpansion.value : expansion.value;
   target[key] = !isExpanded(key);
 }
@@ -131,42 +105,41 @@ function toggleGroup(key: string) {
         :label="label('搜索服务类型、提供商或模型', 'Search services, providers or models')"
         variant="outlined" density="compact" hide-details clearable />
     </div>
-    <v-tabs v-model="category" class="permissions-tabs" color="primary" density="compact" show-arrows
-      :aria-label="label('模型服务类型', 'Model service type')">
-      <v-tab v-for="section in matches" :id="`${componentId}-tab-${section.id}`" :key="section.id" :value="section.id"
-        :aria-controls="`${componentId}-panel-${section.id}`">
-        {{ section.title }}<span v-if="selectedCount(section.modelIds)" class="tab-count">{{ selectedCount(section.modelIds) }}</span>
-      </v-tab>
-    </v-tabs>
-    <div v-if="active" :id="`${componentId}-panel-${active.id}`" class="permissions-panel" role="tabpanel"
-      :aria-labelledby="`${componentId}-tab-${active.id}`">
-      <div class="permissions-mode">
-        <v-btn-toggle :model-value="activeMode" mandatory divided density="compact" color="primary" variant="outlined"
-          :aria-label="label('本类授权范围', 'Service access')" @update:model-value="setMode">
-          <v-btn v-for="mode in modeOptions" :key="mode.id" :value="mode.id"
-            :disabled="disabled || (mode.id === 'all' && !active.ready.length)">{{ mode.title }}</v-btn>
-        </v-btn-toggle>
-        <span v-if="activeMode === 'all'" class="mode-note">
-          {{ label("已选取全量授权时可用的模型。", "Includes the models available when Allow all was selected.") }}
-        </span>
+    <p v-if="!matches.length" class="permissions-empty" role="status">{{ label("没有匹配的模型", "No matching models") }}</p>
+    <div v-for="section in matches" :key="section.id" class="service-branch">
+      <div class="service-header">
+        <button type="button" class="branch-fold" :aria-expanded="isExpanded(section.id)"
+          :aria-controls="`${componentId}-service-${section.id}`" @click="toggleBranch(section.id)">
+          <v-icon size="20" :icon="isExpanded(section.id) ? 'mdi-chevron-down' : 'mdi-chevron-right'" />
+          <strong>{{ section.title }}</strong>
+          <span class="grant-count">{{ selectedCount(section.modelIds) }} / {{ section.ready.length }}</span>
+        </button>
+        <div class="service-actions">
+          <v-btn size="small" variant="tonal" color="primary"
+            :aria-label="label(`${section.title}：全部激活`, `${section.title}: Enable all`)"
+            :disabled="disabled || selectedCount(section.ready) === section.ready.length"
+            @click="replaceSelection(section.modelIds, section.ready)">{{ label("全部激活", "Enable all") }}</v-btn>
+          <v-btn size="small" variant="text" :aria-label="label(`${section.title}：全部禁用`, `${section.title}: Disable all`)"
+            :disabled="disabled || !selectedCount(section.modelIds)"
+            @click="replaceSelection(section.modelIds, [])">{{ label("全部禁用", "Disable all") }}</v-btn>
+        </div>
       </div>
-      <div class="permissions-list">
-        <p v-if="!active.groups.length" class="permissions-empty" role="status">{{ label("没有匹配的模型", "No matching models") }}</p>
-        <div v-for="(group, index) in active.groups" :key="group.key" class="provider-group">
+      <div v-if="isExpanded(section.id)" :id="`${componentId}-service-${section.id}`" class="service-children">
+        <div v-for="group in section.groups" :key="group.key" class="provider-branch">
           <div v-if="group.provider" class="provider-header">
-            <button type="button" class="provider-fold" :aria-expanded="isExpanded(group.key)"
-              :aria-controls="`${componentId}-group-${index}`" @click="toggleGroup(group.key)">
+            <button type="button" class="branch-fold" :aria-expanded="isExpanded(group.key)"
+              :aria-controls="`${componentId}-provider-${group.key}`" @click="toggleBranch(group.key)">
               <v-icon size="20" :icon="isExpanded(group.key) ? 'mdi-chevron-down' : 'mdi-chevron-right'" />
               <strong>{{ group.title }}</strong>
-              <span class="provider-count">{{ selectedCount(group.modelIds) }} / {{ group.ready.length }}</span>
+              <span class="grant-count">{{ selectedCount(group.modelIds) }} / {{ group.ready.length }}</span>
             </button>
             <v-switch :model-value="group.ready.length > 0 && selectedCount(group.ready) === group.ready.length"
               :indeterminate="selectedCount(group.ready) > 0 && selectedCount(group.ready) < group.ready.length"
               :disabled="disabled || !group.ready.length" :aria-label="label(`授权 ${group.title} 的全部模型`, `Allow all ${group.title} models`)"
-              color="primary" density="compact" hide-details @update:model-value="on => setModels(group.modelIds, on ? group.ready : [])" />
+              color="primary" density="compact" hide-details @update:model-value="on => replaceSelection(group.modelIds, on ? group.ready : [])" />
           </div>
-          <div v-if="!group.provider || isExpanded(group.key)" :id="`${componentId}-group-${index}`"
-            :class="{ 'provider-models': group.provider }">
+          <div v-if="!group.provider || isExpanded(group.key)" :id="`${componentId}-provider-${group.key}`"
+            class="model-list" :class="{ 'provider-models': group.provider }">
             <label v-for="model in group.models" :key="model.id" class="model-row" :class="{ 'model-unavailable': !model.ready }">
               <span class="model-description">
                 <span>{{ model.name }}</span>
@@ -175,7 +148,7 @@ function toggleGroup(key: string) {
               </span>
               <v-switch :model-value="ids.has(model.id)" :disabled="disabled || (!model.ready && !ids.has(model.id))"
                 :aria-label="model.duplicateName ? `${model.name} · ${model.id}` : model.name"
-                color="primary" density="compact" hide-details @update:model-value="on => setModels([model.id], on ? [model.id] : [])" />
+                color="primary" density="compact" hide-details @update:model-value="on => replaceSelection([model.id], on ? [model.id] : [])" />
             </label>
           </div>
         </div>
@@ -189,19 +162,19 @@ function toggleGroup(key: string) {
 .permissions-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .permissions-heading h3 { margin: 0; color: var(--rr-heading); font-size: var(--rr-text-lg); }
 .permissions-search { flex: 0 1 24rem; min-width: 0; }
-.permissions-tabs { border-bottom: 1px solid var(--rr-border); }
-.tab-count { margin-inline-start: 6px; font-size: var(--rr-text-xs); }
-.permissions-panel { min-width: 0; display: grid; gap: 10px; }
-.permissions-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.mode-note, .provider-count, .model-description small { color: var(--rr-muted); font-size: var(--rr-text-xs); }
-.permissions-list { max-height: min(340px, 40dvh); overflow: auto; scrollbar-gutter: stable; display: grid; gap: 6px; }
-.provider-group { border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); min-width: 0; }
-.provider-header, .model-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-inline-end: 10px; }
-.provider-fold { flex: 1; min-width: 0; text-align: start; display: flex; align-items: center; gap: 8px; padding: 8px; min-height: 44px; }
-.provider-fold strong, .model-description { min-width: 0; overflow-wrap: anywhere; }
-.provider-count { white-space: nowrap; }
-.provider-models { margin-inline-start: 16px; border-inline-start: 1px solid var(--rr-border); }
-.model-row { min-height: 44px; padding-inline-start: 12px; border-top: 1px solid var(--rr-border-soft); cursor: pointer; }
+.grant-count, .model-description small { color: var(--rr-muted); font-size: var(--rr-text-xs); }
+.service-branch, .model-list, .service-children { display: grid; min-width: 0; gap: 6px; }
+.service-branch { border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); padding: 6px; }
+.service-header, .provider-header, .model-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; border-radius: 6px; }
+.service-header { background: var(--rr-subtle); padding-inline-end: 6px; }
+.service-actions { display: flex; gap: 2px; flex: 0 0 auto; }
+.branch-fold { flex: 1; min-width: 0; text-align: start; display: flex; align-items: center; gap: 6px; padding: 6px; min-height: 44px; }
+.branch-fold strong, .model-description { min-width: 0; overflow-wrap: anywhere; }
+.grant-count { white-space: nowrap; }
+.service-children { margin-inline-start: 18px; }
+.provider-header, .model-row { border: 1px solid var(--rr-border); padding-inline-end: 8px; }
+.provider-models { margin-block-start: 6px; margin-inline-start: 18px; }
+.model-row { min-height: 42px; padding-inline-start: 10px; cursor: pointer; }
 .model-row:hover, .provider-header:hover { background: var(--rr-subtle); }
 .model-unavailable { cursor: default; }
 .model-description { display: grid; padding-block: 6px; }
@@ -210,7 +183,8 @@ function toggleGroup(key: string) {
 .permissions-empty { margin: 8px 0; color: var(--rr-muted); }
 @media (max-width: 520px) {
   .permissions-search { flex-basis: 100%; }
-  .permissions-list { max-height: none; }
-  .permissions-mode :deep(.v-btn) { padding-inline: 10px; min-width: 0; }
+  .service-actions :deep(.v-btn) { padding-inline: 6px; min-width: 0; }
+  .branch-fold { flex-wrap: wrap; gap: 2px 4px; }
+  .service-children, .provider-models { margin-inline-start: 10px; }
 }
 </style>
