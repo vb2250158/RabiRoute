@@ -9,6 +9,8 @@ description: Rabi 可用时先查询统一入口。游戏、应用和设备的�
 
 ## 统一搜索入口
 
+查询其他 Agent 正在运行的任务时，直接调用 Rabi 注册的 `list_threads`（可设 `state=running`），再用原结果的 `sourceId` 与会话 ID 调用 `read_thread`。宿主只提供 Rabi API 时使用 `manager.agent.list_threads` 和 `manager.agent.read_thread`。按名称也可搜索 `scope=agent-threads`。需要聊天记录时传 `historyLimit`。查询跨机状态时检查 `ready`、`peerReady` 和 `sources`，按实际覆盖报告结果。
+
 用户提到另一台电脑、机器昵称、跨机同步或远端操作时，先用当前 Rabi CLI 调用 `--operation manager.search --query '{"scope":"devices","q":"设备名称或标签"}'`。根据结果的 `handle.deviceId` 核对原电脑和执行实例，继续通过 Rabi 终端或电脑控制回读目标状态。目录未命中时查 `manager.route-control.link-home.read` 和 `manager.lan-agent.computers.list`，确认覆盖后再选择其他已配置入口。
 
 用 Rabi 重复操作游戏、应用或设备前，先以操作目的或应用名查询 `manager.search` 的 `scope=shortcuts`。已知当前角色时用 `agent` 限定角色。打开命中项的定义，匹配实际目标、起始状态和参数后，用 `manager.personas.shortcuts.run` 执行整组；结果未知时按原 `executionId` 回查。没有合适条目时，按本轮任务完成实际操作，收尾把已验证、值得复用的步骤和完成条件通过 `manager.personas.shortcuts.save` 保存到所属角色。已有条目沿用原 ID 和最新修订。保存后回读同一条定义。
