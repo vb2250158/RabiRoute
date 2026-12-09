@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -1660,17 +1661,39 @@ test("batch replay preserves each original delivery instead of merging into prim
     await forwardMessageAndWait("direct_at", groupMessage({ messageId: "msg-1", rawMessage: "[CQ:at,qq=12345] one" }));
     await forwardMessageAndWait("direct_at", groupMessage({ messageId: "msg-2", rawMessage: "[CQ:at,qq=12345] two" }));
     const failedAttempts = (await readDeliveryReplayAttempts(dataDir)).filter((attempt) => attempt.result.status === "failed");
+    const target = { kind: "session", agentTargetId: "local:codex", agentAdapter: "codex",
+      sessionId: "fixture-session", sessionName: "Fixture", workspace: root } as const;
+    const frozen = failedAttempts.map((attempt, index) => ({ ...attempt,
+      attemptId: `frozen-${index}`, time: 1710000000 + index,
+      packets: attempt.packets.map(packet => ({ ...packet, rule: { ...packet.rule!, agentTarget: target } }))
+    }));
+    for (const attempt of frozen) appendDeliveryReplayAttempt(dataDir, attempt);
+    const packet = frozen[0].packets[0];
+    const deliveryId = `automation-${createHash("sha256").update(JSON.stringify([packet.routeId, packet.ruleId, packet.delivery!.deliveryId, target])).digest("hex")}`;
+    const stateDirectory = path.join(dataDir, "automation-deliveries");
+    fs.mkdirSync(stateDirectory, { recursive: true });
+    fs.writeFileSync(path.join(stateDirectory, `${deliveryId}.json`), JSON.stringify({ deliveryId, target, status: "delivered" }));
+    fs.appendFileSync(path.join(dataDir, "delivery-replay-ledger.jsonl"), '{"attemptId":"bad-row"}\n');
 
     const replay = await replayDeliveryAttempts(dataDir, {
       mode: "merge",
-      attemptIds: failedAttempts.map((attempt) => attempt.attemptId)
+      attemptIds: [frozen[1].attemptId, "missing-row", "bad-row", failedAttempts[0].attemptId, frozen[0].attemptId, frozen[1].attemptId]
     });
 
     assert.equal(replay.mode, "merge");
     assert.equal(replay.ok, false);
-    assert.equal(replay.replayedAttemptIds.length, 2);
+    assert.deepEqual(replay.replayedAttemptIds, frozen.map(attempt => attempt.attemptId));
     assert.equal(replay.result?.sentPacketCount, 2);
-    assert.match(replay.result?.adapterOutcomes[0].error ?? "", /Real Agent adapter delivery is disabled in the Node test runner/);
+    assert.equal(replay.result?.adapterOutcomes[0].status, "delivered");
+    assert.match(replay.result?.adapterOutcomes[1].error ?? "", /Original delivery state is unavailable/);
+    assert.deepEqual(Object.fromEntries(replay.items!.map(item => [item.attemptId, item.status])), {
+      [frozen[0].attemptId]: "delivered", [frozen[1].attemptId]: "pending_confirmation",
+      [failedAttempts[0].attemptId]: "pending_confirmation", "missing-row": "not_found", "bad-row": "ledger_incomplete"
+    });
+    const repeated = await replayDeliveryAttempts(dataDir, { mode: "merge", attemptId: frozen[0].attemptId });
+    assert.equal(repeated.items?.[0].status, "already_delivered");
+    assert.deepEqual(repeated.replayedAttemptIds, []);
+    assert.equal((await replayDeliveryAttempts(dataDir, { mode: "single", attemptIds: frozen.map(attempt => attempt.attemptId) })).ok, false);
   });
 });
 

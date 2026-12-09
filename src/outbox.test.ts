@@ -1592,6 +1592,8 @@ test("RabiLink source reply is gated by route policy and queued for the Relay wo
   }, async (url) => {
     const result = await handleAgentReply({
       text: "RabiLink 回传测试。",
+      targetDeviceIds: ["phone-mistyped"],
+      targetDeviceKinds: ["phone"],
       replyContext: {
         runtimeRouteId: "RabiLink",
         gatewayId: "RabiLink",
@@ -1639,6 +1641,7 @@ test("RabiLink source reply is gated by route policy and queued for the Relay wo
     assert.equal(deliveredBody.final, true);
     assert.equal(deliveredBody.deviceId, "pc-test");
     assert.deepEqual(deliveredBody.targetDeviceIds, ["phone-one"]);
+    assert.deepEqual(deliveredBody.targetDeviceKinds, []);
     assert.equal(deliveredToken, "test-relay-token");
     const replyLog = path.join(rootDir, "data", "route", "RabiLink", "rabilink-replies.jsonl");
     const rows = fs.readFileSync(replyLog, "utf8").trim().split(/\r?\n/).map((line) => JSON.parse(line) as Record<string, unknown>);

@@ -198,24 +198,54 @@ export async function listDeliveryReplayAttempts(dataDir: string, options: Deliv
 }
 
 export async function findDeliveryReplayAttempts(dataDir: string, attemptIds: readonly string[]): Promise<(DeliveryReplayAttempt | null)[]> {
+  return (await lookupDeliveryReplayAttempts(dataDir, attemptIds)).map(row => {
+    if (row.diagnostics.length) throw new DeliveryReplayLedgerIncompleteError(row.diagnostics);
+    return row.attempt;
+  });
+}
+
+export type DeliveryReplayLookup = {
+  attemptId: string;
+  attempt: DeliveryReplayAttempt | null;
+  diagnostics: DeliveryReplayLedgerDiagnostic[];
+  recoveredOutcomes: ForwardDeliveryResult["adapterOutcomes"];
+};
+
+/** One read for a recovery batch. Damage is attributed to each original ID separately. */
+export async function lookupDeliveryReplayAttempts(dataDir: string, attemptIds: readonly string[]): Promise<DeliveryReplayLookup[]> {
   const requested = new Set(attemptIds.filter(Boolean));
   const found = new Map<string, DeliveryReplayAttempt>();
-  const diagnostics: DeliveryReplayLedgerDiagnostic[] = [];
+  const targetedErrors = new Map<string, DeliveryReplayLedgerDiagnostic[]>();
+  const unknownErrors: DeliveryReplayLedgerDiagnostic[] = [];
+  const recoveredOutcomes = new Map<string, ForwardDeliveryResult["adapterOutcomes"]>();
   if (requested.size) {
     for await (const row of readDeliveryReplayRows(dataDir)) {
-      if ("attempt" in row && requested.has(row.attempt.attemptId)) found.set(row.attempt.attemptId, row.attempt);
-      if ("diagnostic" in row && (!row.diagnostic.attemptId || requested.has(row.diagnostic.attemptId))) diagnostics.push(row.diagnostic);
+      if ("attempt" in row) {
+        const attempt = row.attempt;
+        if (requested.has(attempt.attemptId)) found.set(attempt.attemptId, attempt);
+        if (attempt.replayOfAttemptId && requested.has(attempt.replayOfAttemptId)) {
+          const previous = recoveredOutcomes.get(attempt.replayOfAttemptId) ?? [];
+          const accepted = attempt.result.adapterOutcomes.filter(outcome => outcome.status === "delivered"
+            && !attempt.result.adapterOutcomes.some(other => other.routeId === outcome.routeId
+              && other.ruleId === outcome.ruleId && other.status === "failed"));
+          for (const outcome of accepted) {
+            if (!previous.some(other => other.routeId === outcome.routeId && other.ruleId === outcome.ruleId)) previous.push(outcome);
+          }
+          if (previous.length) recoveredOutcomes.set(attempt.replayOfAttemptId, previous);
+        }
+      } else if (!row.diagnostic.attemptId) {
+        unknownErrors.push(row.diagnostic);
+      } else if (requested.has(row.diagnostic.attemptId)) {
+        const errors = targetedErrors.get(row.diagnostic.attemptId) ?? [];
+        errors.push(row.diagnostic);
+        targetedErrors.set(row.diagnostic.attemptId, errors);
+      }
     }
   }
   return attemptIds.map(attemptId => {
-    if (!attemptId) return null;
-    const targetErrors = diagnostics.filter(row => row.attemptId === attemptId);
-    if (targetErrors.length) throw new DeliveryReplayLedgerIncompleteError(targetErrors);
-    const attempt = found.get(attemptId);
-    if (attempt) return attempt;
-    const unknownErrors = diagnostics.filter(row => !row.attemptId);
-    if (unknownErrors.length) throw new DeliveryReplayLedgerIncompleteError(unknownErrors);
-    return null;
+    const attempt = found.get(attemptId) ?? null;
+    return { attemptId, attempt, diagnostics: targetedErrors.get(attemptId) ?? (attemptId && !attempt ? unknownErrors : []),
+      recoveredOutcomes: recoveredOutcomes.get(attemptId) ?? [] };
   });
 }
 

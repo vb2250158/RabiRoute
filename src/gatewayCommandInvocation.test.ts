@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolveGatewayCommandInvocation } from "./gatewayCommandInvocation.js";
+import { deliveryReplayAttemptArgument, parseDeliveryReplayAttemptArgument, resolveGatewayCommandInvocation } from "./gatewayCommandInvocation.js";
 
 test("gateway command invocation recognizes every one-shot entry", () => {
   assert.equal(resolveGatewayCommandInvocation(["node", "index", "--system-event-stdin"]), "system-event-stdin");
@@ -25,6 +25,21 @@ test("gateway command invocation preserves the existing command precedence", () 
     "--role-panel-message=panel-one",
     "--plan-feedback-message=feedback-one"
   ]), "local-agent-message");
+});
+
+test("Manager replay batches reach the Gateway as individual attempt IDs in the requested order", () => {
+  const attemptIds = ["attempt-one", "attempt-two", "attempt-three"];
+  const argument = deliveryReplayAttemptArgument(attemptIds);
+
+  assert.equal(resolveGatewayCommandInvocation([argument]), "delivery-replay");
+  assert.deepEqual(parseDeliveryReplayAttemptArgument(argument), attemptIds);
+});
+
+test("Gateway replay keeps direct CLI IDs opaque and rejects malformed lists", () => {
+  assert.deepEqual(parseDeliveryReplayAttemptArgument("--delivery-replay=attempt-one"), ["attempt-one"]);
+  assert.deepEqual(parseDeliveryReplayAttemptArgument("--delivery-replay=literal%2Ccomma"), ["literal,comma"]);
+  assert.throws(() => parseDeliveryReplayAttemptArgument("--delivery-replay=attempt-one,%not-encoded"), URIError);
+  assert.throws(() => parseDeliveryReplayAttemptArgument("--delivery-replay=attempt-one,,attempt-three"), /must not be empty/);
 });
 
 test("auxiliary arguments alone continue into the resident Gateway", () => {

@@ -26,6 +26,7 @@ import {
   SPEECH_EXIT_RECORDED
 } from "./speechMessageDelivery.js";
 import { replayDeliveryAttempts } from "./deliveryReplay.js";
+import { DELIVERY_REPLAY_ATTEMPTS_FLAG, parseDeliveryReplayAttemptArgument } from "./gatewayCommandInvocation.js";
 import { rolePanelDeliveryExitCode } from "./rolePanelDelivery.js";
 import { personaMessageSenderName } from "./shared/rolePanelMessage.js";
 import { readLocalMessageText } from "./localMessageInput.js";
@@ -147,28 +148,32 @@ async function executeGatewayCommand(argv: readonly string[]): Promise<void> {
     }
   }
 
-  const deliveryReplayArg = argv.find((arg) => arg.startsWith("--delivery-replay="));
+  const deliveryReplayArg = argv.find((arg) => arg.startsWith(DELIVERY_REPLAY_ATTEMPTS_FLAG));
   const deliveryReplayMessageArg = argv.find((arg) => arg.startsWith("--delivery-replay-message="));
   if (deliveryReplayArg || deliveryReplayMessageArg) {
-    const attemptIds = deliveryReplayArg
-      ? deliveryReplayArg
-        .slice("--delivery-replay=".length)
-        .split(",")
-        .map((item) => decodeURIComponent(item).trim())
-        .filter(Boolean)
-      : [];
-    const modeArg = argv.find((arg) => arg.startsWith("--delivery-replay-mode="));
-    const routeKindArg = argv.find((arg) => arg.startsWith("--delivery-replay-route-kind="));
-    const routeKind = parseReplayRouteKind(routeKindArg?.slice("--delivery-replay-route-kind=".length));
-    const messageId = deliveryReplayMessageArg ? decodeURIComponent(deliveryReplayMessageArg.slice("--delivery-replay-message=".length)).trim() : undefined;
-    const mode = modeArg?.slice("--delivery-replay-mode=".length) === "merge" ? "merge" : "single";
     try {
+      const attemptIds = deliveryReplayArg ? parseDeliveryReplayAttemptArgument(deliveryReplayArg) : [];
+      const modeArg = argv.find((arg) => arg.startsWith("--delivery-replay-mode="));
+      const routeKindArg = argv.find((arg) => arg.startsWith("--delivery-replay-route-kind="));
+      const routeKind = parseReplayRouteKind(routeKindArg?.slice("--delivery-replay-route-kind=".length));
+      const messageId = deliveryReplayMessageArg ? decodeURIComponent(deliveryReplayMessageArg.slice("--delivery-replay-message=".length)).trim() : undefined;
+      const requestedMode = modeArg?.slice("--delivery-replay-mode=".length);
+      if (requestedMode !== undefined && requestedMode !== "single" && requestedMode !== "merge") {
+        throw new Error("Delivery replay mode must be single or merge.");
+      }
       const result = await replayDeliveryAttempts(config.dataDir, {
         attemptIds,
-        mode,
+        mode: requestedMode,
         routeKind,
         messageId
       });
+      for (const item of result.items ?? []) {
+        console.log(`RABI_DELIVERY_REPLAY_ITEM ${JSON.stringify({
+          attemptId: item.attemptId,
+          status: item.status,
+          deliveryStatus: item.deliveryStatus
+        })}`);
+      }
       if (!result.ok) {
         console.error(`RabiRoute delivery replay failed: ${result.error ?? result.result?.status ?? "unknown"}`);
         { process.exitCode = 1; return; }

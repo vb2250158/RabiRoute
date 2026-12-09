@@ -2,7 +2,7 @@ import path from "node:path";
 import { beginRoleWork, RoleLifecycleError } from "./roleLifecycle.js";
 import { getTimeoutMs } from "./shared/timeoutSettings.js";
 import { executeAgentDelivery } from "./automation/agentDelivery.js";
-import { deliverSessionOnce, pendingSessionReceiptId, resolvePrimarySessionOnce, sessionDeliveryWasNotStarted, type SessionDeliveryTurnOptions } from "./automation/sessionDelivery.js";
+import { deliverSessionOnce, pendingSessionReceiptId, resolvePrimarySessionOnce, sessionDeliveryWasNotStarted, SessionDeliveryStateUnavailableError, type SessionDeliveryTurnOptions } from "./automation/sessionDelivery.js";
 import { resolveAgentDeliveryExecutor, type AgentSessionDestination, type AgentDsBotDestination } from "./shared/agentDeliveryTarget.js";
 import { getPlan } from "./roleKnowledge.js";
 import { createAgentAdapter } from "./agentAdapters/agentAdapter.js";
@@ -122,6 +122,7 @@ export type ForwardAdapterOutcome = {
   error?: string;
   deliveryWasNotStarted?: boolean;
   pendingReceiptId?: string;
+  deliveryNeedsConfirmation?: true;
 };
 
 export type ForwardRouteDeliveryResult = {
@@ -152,6 +153,7 @@ export type ForwardMessageOptions = {
   logReplayAttempt?: boolean;
   replayOfAttemptId?: string;
   replayPackets?: DeliveryReplayPacket[];
+  requireStoredReplayState?: boolean;
   recordInbound?: boolean;
   messageGroup?: PendingMessageGroup;
   signal?: AbortSignal;
@@ -773,7 +775,7 @@ function primaryDsBotEnvelope(envelope: RabiDeliveryEnvelope, imagePaths: string
 async function deliverPacketToSession(
   routeId: string, ruleId: string, target: AgentSessionDestination | AgentDsBotDestination,
   envelope: RabiDeliveryEnvelope, messageId: string, imagePaths: string[], turnOptions?: SessionDeliveryTurnOptions, originalChat?: OriginalChat, replay = false,
-  scheduledAt?: string, recoverySignal?: AbortSignal
+  scheduledAt?: string, recoverySignal?: AbortSignal, requireStoredState?: boolean
 ): Promise<ForwardAdapterOutcome[]> {
   if (target.kind === "session" && !isRouteAgentTargetEnabled(config, target.agentTargetId)) throw new Error("The selected Agent is disabled for this route.");
   const configuredRemote = config.remoteAgentTargets.find(item => item.id === target.agentTargetId);
@@ -805,7 +807,7 @@ async function deliverPacketToSession(
   await deliverSessionOnce(statePath, target, delivery, deliveryId,
     payload => remote && !originalBlock ? requestInstanceThread(remote, payload)
       : requestMessageAgentManager(managerBaseUrl(), instance ? { ...payload, instanceBinding: instance } : payload),
-    { remote: Boolean(remote), imagePaths, scheduledAt, recoverySignal,
+    { remote: Boolean(remote), imagePaths, scheduledAt, recoverySignal, requireStoredState,
       recoverLocalDesktop: recoverySignal ? recoverMobileCodexDesktop : undefined, ...turnOptions });
   appendAdapterLogToDir("router", { event: "automation_agent_delivered", message: `Automation delivered to ${target.kind === "ds_bot" ? target.botId : target.sessionId}`,
     data: { routeId, ruleId, deliveryId, agentTargetId: target.agentTargetId, ...(target.kind === "ds_bot" ? { botScopeId: target.botScopeId, botId: target.botId } : { sessionId: target.sessionId }) } }, config.dataDir);
@@ -1420,13 +1422,14 @@ async function forwardMessageToRouteInternal(
           String(packet.templateValues.replyContextJson || "{}"), roleContext.roleId,
           options.messageGroup ?? immediateMessageAgentGroup(routeKind, record, extraValues)),
         ds_bot: target => deliverPacketToSession(route.id, rule.id, target, packet.delivery, recordId(record),
-          replayPacket.usesPrimaryBot ? [] : imagePaths, undefined, undefined, Boolean(original), replayPacket.scheduledAt),
+          replayPacket.usesPrimaryBot ? [] : imagePaths, undefined, undefined, Boolean(original), replayPacket.scheduledAt,
+          undefined, options.requireStoredReplayState),
         session: target => deliverPacketToSession(route.id, rule.id, target, packet.delivery, recordId(record), imagePaths,
           turnOptions, !route.agentRoleDeviceId
             ? originalChatFromIngress({ ...JSON.parse(String(packet.templateValues.replyContextJson || "{}")), roleId: roleContext.roleId },
               "identityNamespace" in record ? record.identityNamespace : undefined)
             : undefined, Boolean(original), undefined,
-          builtinChat && !replayPackets ? options.signal : undefined),
+          builtinChat && !replayPackets ? options.signal : undefined, options.requireStoredReplayState),
         plan_secretary: async () => { throw new Error("The original secretary target was not resolved; replay cannot choose a different secretary."); }
       });
       adapterOutcomes.push(...outcomes);
@@ -1436,9 +1439,13 @@ async function forwardMessageToRouteInternal(
         options.onRabiLinkChatDelivered?.();
       }
     } catch (error) {
+      const deliveryWasNotStarted = sessionDeliveryWasNotStarted(error);
+      const pendingReceiptId = pendingSessionReceiptId(error);
       adapterOutcomes.push({ routeId: route.id, ruleId: rule.id, adapter: (rule.agentTarget?.kind === "session" || rule.agentTarget?.kind === "ds_bot") ? rule.agentTarget.agentAdapter : configuredPrimaryAgentAdapter() || "codex",
         status: "failed", error: error instanceof Error ? error.message : String(error),
-        ...(builtinChat && { deliveryWasNotStarted: sessionDeliveryWasNotStarted(error), pendingReceiptId: pendingSessionReceiptId(error) }) });
+        ...(builtinChat || deliveryWasNotStarted ? { deliveryWasNotStarted } : {}),
+        ...(builtinChat || pendingReceiptId ? { pendingReceiptId } : {}),
+        ...(error instanceof SessionDeliveryStateUnavailableError ? { deliveryNeedsConfirmation: true } : {}) });
     }
   }
 

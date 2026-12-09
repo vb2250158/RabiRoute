@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.186 - 2026-12-10
+
+- Delivery recovery checks stored state and receipts for each original attempt. Batch recovery preserves the original session, order, and individual results. Delivered and unconfirmed attempts are not sent again.
+- Mobile replies use the source device recorded on the original message and retain the existing route authorization.
+
 ## 0.15.185 - 2026-12-10
 
 - Added 23 Agent-side adapters: Claude Code, OpenClaw, Qoder, opencode, CodeBuddy, Cursor CLI, Gemini CLI, Trae, Aider, OpenHands, Cline, Qwen Code, iFlow CLI, Windsurf, Kimi CLI, Goose, Crush, Amp, Roo Code, Kilo Code, Kiro, Zed and Warp. Each is a self-contained plugin package with install and login probing, project and session scanning, a Route configuration card, real message delivery and failure diagnosis, and each is registered in the Windows release component list. opencode completed the full scan -> save binding -> two messages in one session -> read the result -> provoke a failure and verify the diagnosis, so it is marked verified; the others are explicitly experimental because this machine lacks their CLI, has an expired login, has no official platform build, or is waiting for device pairing approval. Windsurf, Warp and Zed were verified against their full official documentation to have no programmable delivery surface (Windsurf has no agent CLI, Warp's CLI is an interactive TUI and its `warp://` links do not execute prompts, and Zed is an ACP client that only dials out), so they are marked as manual handoff instead of pretending to inject. Roo Code and Kilo Code belong to the Cline family but have different contracts: Roo Code publishes CLI assets only for macOS and Linux, and Kilo Code's headless mode auto-rejects permission prompts by default.

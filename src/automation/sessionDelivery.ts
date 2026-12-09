@@ -10,8 +10,13 @@ import type { CodexReasoningEffort } from "../shared/gatewayConfigModel.js";
 const inFlight = new Map<string, { target: string; promise: Promise<void> }>();
 
 export type SessionDeliveryTurnOptions = { model?: string; reasoningEffort?: CodexReasoningEffort };
+export class SessionDeliveryStateUnavailableError extends Error {
+  constructor() { super("Original delivery state is unavailable; no message was sent."); }
+}
+
 type SessionDeliveryOptions = SessionDeliveryTurnOptions & {
   remote?: boolean; imagePaths?: string[]; scheduledAt?: string;
+  requireStoredState?: boolean;
   recoverySignal?: AbortSignal;
   recoverLocalDesktop?: (signal: AbortSignal) => Promise<void>;
 };
@@ -123,6 +128,9 @@ export function deliverSessionOnce(
         } : undefined
       });
     }
+    if (options.requireStoredState && existing?.status !== "retryable") {
+      throw new SessionDeliveryStateUnavailableError();
+    }
     const lockPath = `${statePath}.lock`;
     let lock: number;
     try { lock = fs.openSync(lockPath, "wx"); }
@@ -135,6 +143,9 @@ export function deliverSessionOnce(
       const latest = fs.existsSync(statePath) ? JSON.parse(fs.readFileSync(statePath, "utf8")) : undefined;
       if (latest?.status === "delivered") return;
       if (latest?.status === "pending") throw new Error("Original delivery remains unconfirmed; no duplicate message was sent.");
+      if (options.requireStoredState && latest?.status !== "retryable") {
+        throw new SessionDeliveryStateUnavailableError();
+      }
       save("pending");
       let receiptId: string | undefined;
       await sendAutomationSession(target, envelope, deliveryId, request, { ...options, rememberReceipt: id => { receiptId = id; save("pending", id); } });

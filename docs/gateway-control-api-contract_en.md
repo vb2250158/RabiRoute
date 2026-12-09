@@ -29,6 +29,8 @@ Lifecycle `requested` and process `accepted` do not prove startup, shutdown or c
 
 Replay lookups read the ledger line by line up to its size when the request starts. Lists keep the requested number of newest matching attempts and report damaged rows. Batch replay resolves all original IDs from one ledger scan. Reading preserves the original file and its record order.
 
+For multiple original attempts, `mode=merge` schedules recovery by the original attempt time. Each message keeps its body, destination, delivery ID and receipt. The worker emits a `RABI_DELIVERY_REPLAY_ITEM` line with the original attempt ID and disposition for each member. Missing IDs, damaged rows and unconfirmed receipts are reported individually while other members continue. Confirmed rules are skipped. Batch recovery uses the original stored session state to send only when that state permits a retry and to reconcile uncertain receipts. Records with missing session state or destination identity remain available for review. HTTP `202` acknowledges submission.
+
 ## Inputs, recovery and retirement
 
 Route mutations and deletion retain the original `Idempotency-Key` and strong `If-Match`. Preparation checks original request conditions before consuming the body; it never invents a replacement key. Writes still use `writeConfig`, `writeGatewayConfig` and `removeGatewayConfig`, without copying their transaction, CAS or durable receipt implementation.

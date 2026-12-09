@@ -37,8 +37,29 @@ test("a lost receipt is recovered on retry without resending", async t => {
   await assert.rejects(deliverSessionOnce(state, target, envelope, "delivery-one", async payload => { calls.push(payload.action); throw new Error("timeout"); }), /timeout/);
   await deliverSessionOnce(state, target, envelope, "delivery-one", async payload => {
     calls.push(payload.action); return { threadId: target.sessionId, delivery: { deliveryId: "delivery-one", state: "accepted" } };
-  });
+  }, { requireStoredState: true });
   assert.deepEqual(calls, ["send", "reconcile_delivery", "read"]);
+});
+
+test("batch recovery sends once only after the original retryable state is established", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "session-delivery-batch-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const state = path.join(root, "intent.json");
+  const calls: Record<string, unknown>[] = [];
+  const request = async (payload: Record<string, unknown>) => {
+    calls.push(payload);
+    return receipt("delivery-one");
+  };
+  const recover = () => deliverSessionOnce(state, target, envelope, "delivery-one", request, { requireStoredState: true });
+  await assert.rejects(recover, /Original delivery state is unavailable/);
+  assert.equal(calls.length, 0);
+  fs.writeFileSync(state, JSON.stringify({ deliveryId: "delivery-one", target, status: "retryable" }));
+  await Promise.all([recover(), recover()]);
+  await recover();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].action, "send");
+  assert.equal(calls[0].deliveryId, "delivery-one");
+  assert.equal(calls[0].threadId, target.sessionId);
 });
 
 test("phone delivery retries a proven pre-dispatch failure with the same key and target", async () => {

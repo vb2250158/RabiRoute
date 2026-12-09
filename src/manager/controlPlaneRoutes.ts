@@ -109,6 +109,7 @@ import os from "node:os";
 import path from "node:path";
 import { subscribeKnowledgeChanges } from "../roleKnowledgeSearch.js";
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 
@@ -165,6 +166,7 @@ import {
 } from "./messageProcessingDeliveryTarget.js";
 import { listDeliveryReplayAttemptSnapshot } from "../deliveryReplayLedger.js";
 import type { DeliveryReplayRequest } from "../deliveryReplay.js";
+import { deliveryReplayAttemptArgument } from "../gatewayCommandInvocation.js";
 
 
 import { RemoteAgentHub, type RemoteAgentTask, type RemoteAgentTaskEvent, type RemoteAgentTaskRequest } from "../plugins/io.rabiroute.manager.remote-agent/src/messageEndpoints/remoteAgentManager.js";
@@ -5326,7 +5328,7 @@ function replayGatewayDelivery(id: string, request: DeliveryReplayRequest = {}):
     `--delivery-replay-mode=${mode}`
   ];
   if (attemptIds.length > 0) {
-    args.push(`--delivery-replay=${encodeURIComponent(attemptIds.join(","))}`);
+    args.push(deliveryReplayAttemptArgument(attemptIds));
   }
   if (routeKind && messageId) {
     args.push(`--delivery-replay-route-kind=${routeKind}`, `--delivery-replay-message=${encodeURIComponent(messageId)}`);
@@ -5336,18 +5338,14 @@ function replayGatewayDelivery(id: string, request: DeliveryReplayRequest = {}):
   return new Promise((resolve, reject) => {
     const child = spawnGatewayCommand(runtime, command);
 
-    child.stdout.on("data", (data) => {
-      for (const line of data.toString("utf8").split(/\r?\n/).filter(Boolean)) {
-        appendLog(runtime, `delivery replay: ${line}`);
-      }
+    createInterface({ input: child.stdout, crlfDelay: Infinity }).on("line", (line) => {
+      if (line) appendLog(runtime, `delivery replay: ${line}`);
     });
-    child.stderr.on("data", (data) => {
-      for (const line of data.toString("utf8").split(/\r?\n/).filter(Boolean)) {
-        appendLog(runtime, `delivery replay error: ${line}`);
-      }
+    createInterface({ input: child.stderr, crlfDelay: Infinity }).on("line", (line) => {
+      if (line) appendLog(runtime, `delivery replay error: ${line}`);
     });
-    child.on("error", reject);
-    child.on("exit", (code, signal) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => {
       if (code === 0) {
         appendLog(runtime, `delivery replay completed: mode=${mode} attempts=${attemptIds.length}`);
         resolve();

@@ -1957,9 +1957,14 @@ async function handleAgentReplyWithEgress(request: AgentReplyRequest, options: A
     }
     const proactive = requestFlag(request, "proactive") || (!messageId && contextTarget.targetType === "rabilink");
     const deliveryId = requestField(request, "deliveryId") || randomUUID();
-    const targetDeviceIds = requestStringList(request, "targetDeviceIds");
+    // A source-bound reply must go back to the device recorded for that message.
+    const recordedDeviceId = typeof loggedTarget === "object" && loggedTarget !== null && "sourceDeviceId" in loggedTarget
+      ? valueString(loggedTarget.sourceDeviceId)
+      : "";
+    const replyDeviceId = proactive ? undefined : recordedDeviceId || target.sourceDeviceId;
+    const targetDeviceIds = replyDeviceId ? [replyDeviceId] : requestStringList(request, "targetDeviceIds");
     if (targetDeviceIds.length === 0 && target.sourceDeviceId) targetDeviceIds.push(target.sourceDeviceId);
-    const targetDeviceKinds = requestStringList(request, "targetDeviceKinds").map((value) => value.toLowerCase());
+    const targetDeviceKinds = replyDeviceId ? [] : requestStringList(request, "targetDeviceKinds").map((value) => value.toLowerCase());
     const presentation = requestStringList(request, "presentation")
       .map((value) => value.toLowerCase())
       .filter((value): value is "text" | "tts" | "notification" | "haptic" => value === "text" || value === "tts" || value === "notification" || value === "haptic");
