@@ -10,6 +10,8 @@ const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const componentId = useId();
 const query = ref("");
+const draftIds = ref(new Set(selected.value));
+const pausedBranches = ref(new Set<string>());
 const expansion = ref<Record<string, boolean>>({});
 const searchExpansion = ref<Record<string, boolean>>({});
 
@@ -24,7 +26,6 @@ const providerNames: Record<string, string> = {
   "dashscope-qwen": "DashScope · Qwen", "local-tts": "RabiSpeech",
   "faster-whisper": "Faster Whisper", comfyui: "ComfyUI", autodl: "AutoDL"
 };
-const ids = computed(() => new Set(selected.value));
 const searchTerms = computed(() => (query.value ?? "").trim().toLowerCase().split(/\s+/).filter(Boolean));
 
 const sections = computed(() => {
@@ -72,18 +73,30 @@ const matches = computed(() => sections.value.flatMap(section => {
 }));
 const firstSection = computed(() => sections.value[0]);
 const firstProvider = computed(() => firstSection.value?.groups.find(group => group.provider));
+const effectiveIds = computed(() => sections.value.flatMap(section => {
+  if (pausedBranches.value.has(section.id)) return [];
+  return section.groups.flatMap(group => pausedBranches.value.has(group.key)
+    ? []
+    : group.ready.filter(id => draftIds.value.has(id)));
+}));
 
+watch(effectiveIds, ids => { selected.value = ids; }, { immediate: true });
 watch(query, () => { searchExpansion.value = {}; });
 
 function selectedCount(modelIds: string[]) {
-  return modelIds.filter(id => ids.value.has(id)).length;
+  return modelIds.filter(id => draftIds.value.has(id)).length;
 }
 
-function replaceSelection(targets: string[], enabled: string[]) {
-  const next = new Set(selected.value);
+function setModelSelection(targets: string[], enabled: string[]) {
+  const next = new Set(draftIds.value);
   targets.forEach(id => next.delete(id));
   enabled.forEach(id => next.add(id));
-  selected.value = [...next];
+  draftIds.value = next;
+}
+
+function setBranchEnabled(key: string, enabled: boolean) {
+  if (enabled) pausedBranches.value.delete(key);
+  else pausedBranches.value.add(key);
 }
 
 function isExpanded(key: string) {
@@ -112,16 +125,21 @@ function toggleBranch(key: string) {
           :aria-controls="`${componentId}-service-${section.id}`" @click="toggleBranch(section.id)">
           <v-icon size="20" :icon="isExpanded(section.id) ? 'mdi-chevron-down' : 'mdi-chevron-right'" />
           <strong>{{ section.title }}</strong>
-          <span class="grant-count">{{ selectedCount(section.modelIds) }} / {{ section.ready.length }}</span>
+          <span class="grant-count">
+            {{ pausedBranches.has(section.id) ? label("已停用", "Paused") : `${selectedCount(section.modelIds)} / ${section.ready.length}` }}
+          </span>
         </button>
         <div class="service-actions">
           <v-btn size="small" variant="tonal" color="primary"
             :aria-label="label(`${section.title}：全部激活`, `${section.title}: Enable all`)"
             :disabled="disabled || selectedCount(section.ready) === section.ready.length"
-            @click="replaceSelection(section.modelIds, section.ready)">{{ label("全部激活", "Enable all") }}</v-btn>
+            @click="setModelSelection(section.modelIds, section.ready)">{{ label("全部激活", "Enable all") }}</v-btn>
           <v-btn size="small" variant="text" :aria-label="label(`${section.title}：全部禁用`, `${section.title}: Disable all`)"
             :disabled="disabled || !selectedCount(section.modelIds)"
-            @click="replaceSelection(section.modelIds, [])">{{ label("全部禁用", "Disable all") }}</v-btn>
+            @click="setModelSelection(section.modelIds, [])">{{ label("全部禁用", "Disable all") }}</v-btn>
+          <v-switch :model-value="!pausedBranches.has(section.id)" :disabled="disabled"
+            :aria-label="label(`启用 ${section.title} 授权`, `Enable ${section.title} permissions`)"
+            color="primary" density="compact" hide-details @update:model-value="on => setBranchEnabled(section.id, Boolean(on))" />
         </div>
       </div>
       <div v-if="isExpanded(section.id)" :id="`${componentId}-service-${section.id}`" class="service-children">
@@ -131,12 +149,13 @@ function toggleBranch(key: string) {
               :aria-controls="`${componentId}-provider-${group.key}`" @click="toggleBranch(group.key)">
               <v-icon size="20" :icon="isExpanded(group.key) ? 'mdi-chevron-down' : 'mdi-chevron-right'" />
               <strong>{{ group.title }}</strong>
-              <span class="grant-count">{{ selectedCount(group.modelIds) }} / {{ group.ready.length }}</span>
+              <span class="grant-count">
+                {{ pausedBranches.has(group.key) ? label("已停用", "Paused") : `${selectedCount(group.modelIds)} / ${group.ready.length}` }}
+              </span>
             </button>
-            <v-switch :model-value="group.ready.length > 0 && selectedCount(group.ready) === group.ready.length"
-              :indeterminate="selectedCount(group.ready) > 0 && selectedCount(group.ready) < group.ready.length"
-              :disabled="disabled || !group.ready.length" :aria-label="label(`授权 ${group.title} 的全部模型`, `Allow all ${group.title} models`)"
-              color="primary" density="compact" hide-details @update:model-value="on => replaceSelection(group.modelIds, on ? group.ready : [])" />
+            <v-switch :model-value="!pausedBranches.has(group.key)" :disabled="disabled"
+              :aria-label="label(`启用 ${group.title} 授权`, `Enable ${group.title} permissions`)"
+              color="primary" density="compact" hide-details @update:model-value="on => setBranchEnabled(group.key, Boolean(on))" />
           </div>
           <div v-if="!group.provider || isExpanded(group.key)" :id="`${componentId}-provider-${group.key}`"
             class="model-list" :class="{ 'provider-models': group.provider }">
@@ -146,9 +165,9 @@ function toggleBranch(key: string) {
                 <small v-if="model.duplicateName" class="model-id" :title="model.id">{{ model.id }}</small>
                 <small v-if="!model.ready">{{ label("未就绪", "Not ready") }}</small>
               </span>
-              <v-switch :model-value="ids.has(model.id)" :disabled="disabled || (!model.ready && !ids.has(model.id))"
+              <v-switch :model-value="draftIds.has(model.id)" :disabled="disabled || (!model.ready && !draftIds.has(model.id))"
                 :aria-label="model.duplicateName ? `${model.name} · ${model.id}` : model.name"
-                color="primary" density="compact" hide-details @update:model-value="on => replaceSelection([model.id], on ? [model.id] : [])" />
+                color="primary" density="compact" hide-details @update:model-value="on => setModelSelection([model.id], on ? [model.id] : [])" />
             </label>
           </div>
         </div>
@@ -167,7 +186,7 @@ function toggleBranch(key: string) {
 .service-branch { border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-surface); padding: 6px; }
 .service-header, .provider-header, .model-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; border-radius: 6px; }
 .service-header { background: var(--rr-subtle); padding-inline-end: 6px; }
-.service-actions { display: flex; gap: 2px; flex: 0 0 auto; }
+.service-actions { display: flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 .branch-fold { flex: 1; min-width: 0; text-align: start; display: flex; align-items: center; gap: 6px; padding: 6px; min-height: 44px; }
 .branch-fold strong, .model-description { min-width: 0; overflow-wrap: anywhere; }
 .grant-count { white-space: nowrap; }
@@ -179,11 +198,12 @@ function toggleBranch(key: string) {
 .model-unavailable { cursor: default; }
 .model-description { display: grid; padding-block: 6px; }
 .model-id { overflow-wrap: anywhere; }
-.model-row :deep(.v-switch), .provider-header :deep(.v-switch) { flex: 0 0 auto; }
+.permissions :deep(.v-switch) { flex: 0 0 auto; }
 .permissions-empty { margin: 8px 0; color: var(--rr-muted); }
 @media (max-width: 520px) {
   .permissions-search { flex-basis: 100%; }
   .service-actions :deep(.v-btn) { padding-inline: 6px; min-width: 0; }
+  .service-header .grant-count { display: none; }
   .branch-fold { flex-wrap: wrap; gap: 2px 4px; }
   .service-children, .provider-models { margin-inline-start: 10px; }
 }

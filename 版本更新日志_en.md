@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager 0.1.133 adds separate service and provider switches to the API key dialog. Pausing a branch preserves its model selections. The service row’s bulk buttons change model selections, and saving includes only active permissions.
+
 - Core Manager 0.1.132 organizes API key permissions in a vertical collapsible tree. Enable or disable all models from each service row, or expand it to adjust provider and individual model switches. Search expands matching branches.
 
 - Core Manager 0.1.131 groups API key permissions into service tabs. Allow all available models, choose specific models, or disable a service. Search across services and use collapsible provider groups to switch models on or off in bulk or individually.
