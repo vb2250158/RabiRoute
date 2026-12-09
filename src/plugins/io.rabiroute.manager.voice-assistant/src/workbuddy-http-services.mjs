@@ -85,7 +85,7 @@ function catalogRows(data) {
   return [...rows.values()];
 }
 
-export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolveDesktopAuthorization } = {}) {
+export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolveDesktopAuthorization, snapshots } = {}) {
   let cache;
   let flight;
 
@@ -128,9 +128,7 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
     }
   }
 
-  async function quota(requestSignal) {
-    const account = await resolveDesktopAuthorization?.();
-    if (!account) return { accounts: [] };
+  async function readQuota(account, requestSignal) {
     const enterprise = Boolean(account.enterpriseId);
     const path = enterprise ? '/billing/meter/get-enterprise-user-usage' : '/v2/billing/meter/get-user-resource';
     const now = Date.now();
@@ -149,10 +147,22 @@ export function workBuddyHttpServices({ fetcher = fetch, lifecycleSignal, resolv
       checkStatus(response);
       const payload = await response.json();
       if (payload?.code !== 0) throw Error('MODEL_SERVICE_WORKBUDDY_QUOTA_UNAVAILABLE');
-      return { accounts: [{ number: 1, buckets: [], credits: normalizeWorkBuddyQuota(payload.data, enterprise, now) }] };
+      return { buckets: [], credits: normalizeWorkBuddyQuota(payload.data, enterprise, now) };
     } finally {
       await response.body?.cancel().catch(() => {});
     }
+  }
+
+  async function quota(signal, preview) {
+    const account = await resolveDesktopAuthorization?.();
+    if (!account) {
+      await snapshots?.clear(['workbuddy']);
+      return { accounts: [] };
+    }
+    const read = () => readQuota(account, signal);
+    const value = snapshots ? await snapshots.resolve(['workbuddy'], [account.id, account.domain, account.enterpriseId],
+      read, { preview, signal }) : await read();
+    return { accounts: [{ number: 1, ...value }] };
   }
 
   async function generate(id, input, parts, signal, onPreview) {

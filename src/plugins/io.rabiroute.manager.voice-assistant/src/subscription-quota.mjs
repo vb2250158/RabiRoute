@@ -1,11 +1,15 @@
-export async function readSubscriptionQuotas(accounts, readQuota, signal, lifecycleSignal) {
+export async function readSubscriptionQuotas(accounts, readQuota, signal, lifecycleSignal, { snapshots, provider, preview } = {}) {
   const request = AbortSignal.any([AbortSignal.timeout(12000), signal, lifecycleSignal].filter(Boolean));
   request.throwIfAborted();
-  const results = await Promise.allSettled(accounts.map(async account => readQuota(account, request)));
+  if (snapshots) await snapshots.retain(provider, accounts.map(account => [provider, account.id]));
+  const results = await Promise.allSettled(accounts.map(async account => {
+    const read = async () => ({ buckets: await readQuota(account, request) });
+    return snapshots ? snapshots.resolve([provider, account.id], account.id, read, { preview, signal }) : read();
+  }));
   signal?.throwIfAborted();
   lifecycleSignal?.throwIfAborted();
   return { accounts: results.map((result, index) => result.status === 'fulfilled'
-    ? { number: index + 1, buckets: result.value }
+    ? { number: index + 1, ...result.value }
     : { number: index + 1, buckets: [], unavailable: true }) };
 }
 

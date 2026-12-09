@@ -21,7 +21,7 @@ export function normalizeGrokQuota(payload) {
   return [{ id: 'grok', name: null, windows: [{ remainingPercent: Math.min(100, Math.max(0, 100 - used)), durationMinutes, resetsAt }] }];
 }
 
-export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, request = withSubscriptionResponse }) {
+export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, request = withSubscriptionResponse, snapshots }) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms),lifecycleSignal,signal].filter(Boolean));
   let cache = { rows:[], accountByService:new Map(), expires:0 }, flight;
   async function discover(account, index) {
@@ -69,10 +69,10 @@ export function grokSubscriptionServices({ lifecycleSignal, importedAccounts, re
       store:false,stream:true});
     return request('GROK',origin+'/responses',account,deadline(150000,signal),response=>readSubscriptionText(response,onPreview),body);
   }
-  async function quota(signal) {
+  async function quota(signal, preview) {
     return readSubscriptionQuotas(await importedAccounts(), (account, requestSignal) =>
       request('GROK', billing, account, requestSignal, async response => normalizeGrokQuota(await readSubscriptionCatalog(response)),
-        undefined, { 'x-xai-token-auth': 'xai-grok-cli' }), signal, lifecycleSignal);
+        undefined, { 'x-xai-token-auth': 'xai-grok-cli' }), signal, lifecycleSignal, { snapshots, provider: 'grok', preview });
   }
   return {list,generate,quota};
 }

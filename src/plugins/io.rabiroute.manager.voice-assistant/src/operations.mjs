@@ -101,7 +101,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
     contract:{operationId:'manager.model-services.codex-subscription-quota.read',contractVersion:'1.0.0',method:'GET',
       pathTemplate:'/api/model-services/codex-subscription-quota',exposure:'public',transport:'http',
       description:'Read remaining usage and reset windows for the imported Codex subscription accounts.',
-      request:{path:object,query:object,headers:object,body:{kind:'none'}},
+      request:{path:object,query:{...object,properties:{view:{enum:['preview']}}},headers:object,body:{kind:'none'}},
       responses:{200:response,403:response,409:response},
       effects:{mode:'read',description:'Reads subscription usage without running a model or returning credentials.'},
       recovery:{strategy:'repeatable-read',description:'Retry the quota read for the current subscription accounts.'},validators:[]},
@@ -109,7 +109,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       try {
         return await run(async()=>{
           accessPolicy(input,false);
-          const data=await owner.codexSubscriptionQuota(input.signal);
+          const data=await owner.codexSubscriptionQuota(input.signal,input.query?.view==='preview');
           accessPolicy(input,false);
           return {status:200,headers:modelHeaders,body:{code:0,data}};
         });
@@ -125,7 +125,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       pathTemplate:'/api/model-services/provider-quota',exposure:'public',transport:'http',
       description:'Read live usage for a configured OpenCode Go connection, WorkBuddy account or imported Grok subscription.',
       request:{path:object,query:{...object,required:['provider'],properties:{
-        provider:{enum:['opencode-go','workbuddy-http','grok-subscription']},connectionId:modelId
+        provider:{enum:['opencode-go','workbuddy-http','grok-subscription']},connectionId:modelId,view:{enum:['preview']}
       }},headers:object,body:{kind:'none'}},
       responses:{200:response,403:response,409:response},
       effects:{mode:'read',description:'Reads upstream usage without calling a model or returning credentials.'},
@@ -134,7 +134,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       try {
         return await run(async()=>{
           accessPolicy(input,false);
-          const data=await owner.modelProviderQuota(input.query?.provider,input.query?.connectionId,input.signal);
+          const data=await owner.modelProviderQuota(input.query?.provider,input.query?.connectionId,input.signal,input.query?.view==='preview');
           accessPolicy(input,false);
           return {status:200,headers:modelHeaders,body:{code:0,data}};
         });

@@ -3,6 +3,7 @@ import {workBuddyHttpServices} from './workbuddy-http-services.mjs';
 import {codexSubscriptionServices} from './codex-subscription-services.mjs';
 import {createDshSubscriptionAccountSource} from './dsh-subscription-import.mjs';
 import {grokSubscriptionServices} from './grok-subscription-services.mjs';
+import {createQuotaSnapshots} from './quota-snapshots.mjs';
 import {transformWindowsSecret} from '@rabilink/desktop-voice-service/windows-secrets';
 import {hostAsrDictionaryPolicy,hostAsrDictionaryPrompt,hostSpeechDefaultModel,hostSpeechExpressionPolicy,hostSpeechCommand,hostSpeechModelSummary} from './host-speech.mjs';
 import {mkdir,readFile,writeFile,rename,copyFile} from 'node:fs/promises';
@@ -177,13 +178,15 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
     assertWritable:()=>!readOnly()&&!signal?.aborted,
   }):undefined;
-  const workBuddyServices=workBuddyHttpServices({lifecycleSignal:signal,resolveDesktopAuthorization:workBuddyAuthorization});
+  const quotaSnapshots=createQuotaSnapshots({file:join(connectionDirectory,'model-quota-previews.json'),
+    canWrite:()=>!readOnly()&&!signal?.aborted});
+  const workBuddyServices=workBuddyHttpServices({lifecycleSignal:signal,resolveDesktopAuthorization:workBuddyAuthorization,snapshots:quotaSnapshots});
   const importAccounts=provider=>createDshSubscriptionAccountSource({provider,dshHome:hostOptions.dshHome,
     snapshotFile:process.platform==='win32' && process.arch==='x64' ? join(connectionDirectory,provider+'-dsh-authorization.json') : undefined,
     protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
     assertWritable:()=>!readOnly()&&!signal?.aborted});
-  const codexServices=codexSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('codex')});
-  const grokServices=grokSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('grok')});
+  const codexServices=codexSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('codex'),snapshots:quotaSnapshots});
+  const grokServices=grokSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('grok'),snapshots:quotaSnapshots});
   const subscriptionServices=[['plan-',planServices],['wb-http-',workBuddyServices],['codex-sub-',codexServices],['grok-sub-',grokServices]];
   async function registeredChatModel(id) {
     assertWritable();
@@ -996,25 +999,33 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         catch(error){if(retry||closed||(revision===profileRevision&&!profileSwap))throw error}
       }
     },
-    async codexSubscriptionQuota(requestSignal) {
+    async codexSubscriptionQuota(requestSignal, preview) {
       assertCurrent();
-      const quota = await codexServices.quota(requestSignal);
+      const quota = await codexServices.quota(requestSignal, preview);
       assertCurrent();
       return quota;
     },
-    async modelProviderQuota(provider, connectionId, requestSignal) {
+    async modelProviderQuota(provider, connectionId, requestSignal, preview) {
       assertCurrent();
       let quota;
-      if (provider === 'grok-subscription') quota = await grokServices.quota(requestSignal);
-      else if (provider === 'workbuddy-http') quota = await workBuddyServices.quota(requestSignal);
+      if (provider === 'grok-subscription') quota = await grokServices.quota(requestSignal, preview);
+      else if (provider === 'workbuddy-http') quota = await workBuddyServices.quota(requestSignal, preview);
       else if (provider === 'opencode-go') {
         const {modelServices}=await connectionSettings();
         const connection=modelServices.get(connectionId,'llm');
-        if (!isOpenCodeGoConnection(connection)) throw Error('MODEL_SERVICE_NOT_FOUND');
+        if (!isOpenCodeGoConnection(connection)) {
+          await quotaSnapshots.clear(['opencode-go',connectionId]);
+          throw Error('MODEL_SERVICE_NOT_FOUND');
+        }
         const key=await modelServices.resolve(connection.id);
-        if (!key) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
-        const buckets=await readOpenCodeGoQuota(key,AbortSignal.any([signal,requestSignal].filter(Boolean)));
-        quota={accounts:[{number:1,buckets}]};
+        if (!key) {
+          await quotaSnapshots.clear(['opencode-go',connection.id]);
+          throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
+        }
+        const account=await quotaSnapshots.resolve(['opencode-go',connection.id],key,async()=>({
+          buckets:await readOpenCodeGoQuota(key,AbortSignal.any([signal,requestSignal].filter(Boolean))),
+        }),{preview,signal:requestSignal});
+        quota={accounts:[{number:1,...account}]};
       } else throw Error('MODEL_SERVICE_PROVIDER_INVALID');
       assertCurrent();
       return quota;

@@ -33,6 +33,7 @@ export async function readOpenCodeGoQuota(key, signal, fetcher = fetch) {
     headers: { authorization: 'Bearer ' + key, accept: 'application/json', 'user-agent': userAgent },
   });
   try {
+    if (response.status === 401 || response.status === 403) throw Error('MODEL_SERVICE_OPENCODE_SIGNIN_REQUIRED');
     if (!response.ok) throw Error('MODEL_SERVICE_OPENCODE_USAGE_HTTP_' + response.status);
     return normalizeOpenCodeGoQuota(await response.json());
   } finally {

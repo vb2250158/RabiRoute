@@ -3,7 +3,7 @@ import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota } from 
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { readSubscriptionQuotas } from './subscription-quota.mjs';
 
-export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], readQuota = readDshCodexQuota } = {}) {
+export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], readQuota = readDshCodexQuota, snapshots } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
   const idFor = (identity, model) => 'codex-sub-' + createHash('sha256').update(identity + '\0' + model).digest('hex').slice(0, 40);
   let cache = { rows: [], accountByService: new Map(), expires: 0 };
@@ -46,8 +46,8 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     return flight;
   }
 
-  async function quota(signal) {
-    return readSubscriptionQuotas(await importedAccounts(), readQuota, signal, lifecycleSignal);
+  async function quota(signal, preview) {
+    return readSubscriptionQuotas(await importedAccounts(), readQuota, signal, lifecycleSignal, { snapshots, provider: 'codex', preview });
   }
 
   async function generate(id, prompt, parts, signal, onPreview) {

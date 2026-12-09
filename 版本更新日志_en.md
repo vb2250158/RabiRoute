@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Voice Assistant 1.1.79 stores the last quota by subscription account or API connection and exposes a read-only preview. Temporary lookup failures preserve the applicable snapshot. Changes to the account or key require a read for the current configuration.
+
 - Core Manager 0.1.124 and Voice Assistant 1.1.78 show remaining OpenCode Go, WorkBuddy, Codex, and Grok quota in the model library’s Size / Quota column. WorkBuddy displays credits. Other subscriptions show the remaining percentage and reset times supplied by the provider.
 
 - Core Manager 0.1.123 aligns the sharing list in Interconnection Settings with Model Services. It shows downloaded local models, models from installed CLIs, and configured API models.
