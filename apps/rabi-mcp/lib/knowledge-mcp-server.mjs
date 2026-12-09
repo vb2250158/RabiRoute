@@ -17,7 +17,7 @@ export function createKnowledgeMcpServer({ tools, readHandoff } = {}) {
   if (typeof tools?.list !== 'function' || typeof tools?.call !== 'function') {
     throw new TypeError('A knowledge tools object is required.');
   }
-  const server = new Server({ name: 'rabiroute', version: packageMetadata.version }, { capabilities: { tools: {}, ...(readHandoff ? { resources: {} } : {}) }, instructions: 'Rabi exposes all public business and management operations. Start with rabi_categories or rabi_search, then rabi_describe for input sources and rabi_call using the same structured input as CLI. Categories are navigation. Keep the original request identity and inspect actual receipts for uncertain results.' });
+  const server = new Server({ name: 'rabiroute', version: packageMetadata.version }, { capabilities: { tools: {}, ...(readHandoff ? { resources: {} } : {}) }, instructions: 'Use Rabi list_threads and read_thread directly when checking other Agent sessions. For other Rabi operations, start with rabi_categories or rabi_search, then rabi_describe for input sources and rabi_call using the same structured input as CLI. Categories are navigation. Keep the original request identity and inspect actual receipts for uncertain results.' });
   if (readHandoff) {
     const resource = { uri: COMPUTER_HANDOFF_URI, name: 'Rabi computer handoff', mimeType: COMPUTER_HANDOFF_MIME };
     server.setRequestHandler(ListResourcesRequestSchema, async () => ({ resources: [resource] }));

@@ -1,7 +1,28 @@
 import { createApiTools, combineMcpTools } from './api-tools.mjs';
 import { operationResult, OperationSdkError } from '../../rabi-agent/lib/operation-sdk.mjs';
 
-import { OPERATION_TOOL_DEFINITIONS as definitions } from '../../rabi-agent/lib/operation-tool-definitions.mjs';
+import { OPERATION_TOOL_DEFINITIONS } from '../../rabi-agent/lib/operation-tool-definitions.mjs';
+
+const threadDirectoryPath = '/api/agent/thread-directory';
+const threadLookup = [
+  {
+    name: 'list_threads', operation: 'manager.agent.list_threads', path: threadDirectoryPath, readOnly: true,
+    description: 'List Agent threads on computers connected to Rabi. Use first to find what Codex, DSH or another Agent is working on, including running sessions (state=running). Returns sourceId and threadId (id) for read_thread. 查其他 Agent 正在做什么、哪些任务在运行。',
+    inputSchema: { type: 'object', additionalProperties: false, properties: {
+      q: { type: 'string' }, provider: { type: 'string' }, deviceId: { type: 'string' },
+      state: { enum: ['running', 'waiting', 'idle', 'unknown'] },
+      limit: { type: 'integer', minimum: 1, maximum: 200 }, offset: { type: 'integer', minimum: 0, maximum: 999999 }
+    } }
+  }, {
+    name: 'read_thread', operation: 'manager.agent.read_thread', path: threadDirectoryPath + '/read', readOnly: true,
+    description: 'Read one exact Agent thread using sourceId and threadId from Rabi list_threads or search. Always returns available metadata and activity. Set historyLimit to also read recent messages from its original owner. 读取其他 Agent 的指定会话、运行状态和聊天记录。',
+    inputSchema: { type: 'object', additionalProperties: false, required: ['sourceId', 'threadId'], properties: {
+      sourceId: { type: 'string' }, threadId: { type: 'string' },
+      historyLimit: { type: 'integer', minimum: 1, maximum: 200 }, historyCursor: { type: 'string' }
+    } }
+  }
+];
+const definitions = [...OPERATION_TOOL_DEFINITIONS, ...threadLookup];
 
 function argumentError(name, field, properties, message) {
   return new OperationSdkError(message, undefined, { errorCode: 'TOOL_ARGUMENTS_INVALID', field,
@@ -46,9 +67,17 @@ export function createOperationTools({ client, ...policy }) {
     for (const [key, value] of Object.entries(args)) {
       const field = fields[key];
       if (field.type === 'string' && typeof value !== 'string' || field.type === 'object' && (!value || typeof value !== 'object' || Array.isArray(value))
+        || field.type === 'integer' && (!Number.isInteger(value) || value < field.minimum || value > field.maximum)
         || field.enum && !field.enum.includes(value)) throw argumentError(name, key, fields, `Invalid ${name} argument ${key}.`);
     }
 
+    if ('path' in definition) {
+      const query = new URLSearchParams(Object.entries(args).map(([key, value]) => [key, String(value)]));
+      if (context.onOperationEffect) context.onOperationEffect(false);
+      const receipt = await client.request('GET', definition.path + (query.size ? '?' + query : ''), { signal: context.signal });
+      const result = operationResult(receipt, definition.operation);
+      return result.ok && result.data?.code === 0 ? { ...result, data: result.data.data } : result;
+    }
     if (name === 'rabi_categories') return { ok: true, data: await sdk.categories({ signal: context.signal }) };
     if (name === 'rabi_list') return { ok: true, data: await sdk.list(args, { signal: context.signal }) };
     if (name === 'rabi_search') { const { query, ...filters } = args; return { ok: true, data: await sdk.search(query, filters, { signal: context.signal }) }; }
@@ -70,6 +99,7 @@ export function createOperationTools({ client, ...policy }) {
     const receipt = await sessions.call('rabi_api_call', { operationId: args.operation, options }, context);
     return typeof receipt.statusCode === 'number' ? operationResult(receipt, args.operation, args.requestId ?? args.idempotencyKey) : receipt;
   }
-  return Object.freeze({ list: () => definitions.map(item => structuredClone(item)), call, close: () => sessions.close() });
+  return Object.freeze({ list: () => definitions.map(({ name, description, readOnly, inputSchema }) =>
+    ({ name, description, readOnly, inputSchema: structuredClone(inputSchema) })), call, close: () => sessions.close() });
 }
 export { combineMcpTools };

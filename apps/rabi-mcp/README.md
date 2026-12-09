@@ -10,6 +10,8 @@
 
 两种传输均提供 `rabi_categories`、`rabi_list`、`rabi_search`、`rabi_describe`、`rabi_call` 和 `rabi_session` 六个通用工具。先按分类或关键词取得短摘要，再查看单项 input，最后调用原 operation。长结果 schema 按 result/full 读取。
 
+跨 Agent 查任务时直接调用 `list_threads`，用 `state=running` 查看各电脑正在运行的会话。再用返回的 `sourceId` 和会话 `id` 调用 `read_thread`，将 `id` 填为 `threadId`。每次调用只发一个 Manager 请求，活动状态来自 Manager 后台维护的缓存。需要读取聊天内容时传 `historyLimit`。Manager 需提供[会话目录接口](../../docs/agent-thread-api-contracts.md#查询其他-agent-的运行状态)。
+
 `rabi_call` 的 `operation` 是稳定业务接口 ID，`input` 与 CLI 输入 JSON 相同。`requestId/idempotencyKey` 标识本次请求，`expectedRevision` 携带原强 ETag。HTTP、二进制和文件返回原状态与回执，流式调用返回原 `sessionId`，使用 `rabi_session` 读取、发送或关闭。
 
 既有十个知识工具名称继续接受兼容调用。新增插件 operation 经当前目录发现。

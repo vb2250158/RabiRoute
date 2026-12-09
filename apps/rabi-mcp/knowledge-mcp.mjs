@@ -20,10 +20,11 @@ async function main() {
   const operations = createOperationTools({ ...policy, ...readOperationSessionSettings() });
   const legacyKnowledge = createKnowledgeTools(policy);
   // Existing knowledge tool names remain callable during client migration.
-  // The visible catalog presents the same six shared actions as CLI.
+  const operationToolNames = new Set(operations.list().map(tool => tool.name));
   const tools = { list: operations.list, close: operations.close,
     observeCall: (name, args, action) => client.observeCall(name, args, action), call(name, args, context) {
-    return name.startsWith('rabi_') ? operations.call(name, args, context) : legacyKnowledge.call(name, args, context);
+    return operationToolNames.has(name) || name.startsWith('rabi_')
+      ? operations.call(name, args, context) : legacyKnowledge.call(name, args, context);
   } };
   const closeTools = async () => { try { await tools.close(); } finally { await client.close(); } };
   const transport = process.env.RABI_MCP_TRANSPORT || 'stdio';

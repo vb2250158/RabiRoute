@@ -10,6 +10,8 @@ This describes the current source implementation. Installed adoption and tool lo
 
 Both transports expose six general tools: `rabi_categories`, `rabi_list`, `rabi_search`, `rabi_describe`, `rabi_call` and `rabi_session`. Start with category or keyword summaries, inspect a single input contract, then invoke the original operation. Read large result schemas through result/full views as needed.
 
+For cross-Agent session discovery, call `list_threads` with `state=running`. Then call `read_thread` with the returned `sourceId` and the session's `id` as `threadId`. Each call sends one Manager request. Activity comes from the Manager's background cache. Supply `historyLimit` only when you need messages. The Manager must provide the [thread directory API](../../docs/agent-thread-api-contracts_en.md#check-other-agent-tasks).
+
 `rabi_call.operation` is the stable business operation ID. Its `input` is the same JSON consumed by CLI. `requestId/idempotencyKey` identifies this request and `expectedRevision` carries the original strong ETag. HTTP, binary and file results retain status and receipts. Streaming calls return an original `sessionId` for subsequent reads, sends or closure through `rabi_session`.
 
 The ten existing knowledge tool names remain callable for compatibility. New plugin operations become discoverable through the current catalog.
