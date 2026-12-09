@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { quotaResetTime } from './subscription-quota.mjs';
+import { readCatalogWithin } from './catalog-discovery-window.mjs';
 
 const completionEndpoint = 'https://opencode.ai/inference/go/openai/v1/chat/completions';
 const modelsEndpoint = 'https://opencode.ai/inference/go/openai/v1/models';
@@ -85,7 +86,7 @@ export function createOpenCodeGoCatalog({ signal, fetcher = fetch, now = Date.no
       }
       entries.set(id, { expires: 0, models: previous.models });
     },
-    async models(row, resolveKey) {
+    async models(row, resolveKey, displayWindow) {
       let entry = entries.get(row.id);
       if (!entry) {
         entry = { expires: 0, models: [] };
@@ -98,7 +99,8 @@ export function createOpenCodeGoCatalog({ signal, fetcher = fetch, now = Date.no
         }, () => {
           entry.expires = now() + retryMs;
         }).finally(() => { entry.pending = undefined; });
-        await entry.pending;
+        if (displayWindow) await readCatalogWithin(() => entry.pending, () => undefined, displayWindow);
+        else await entry.pending;
       }
       if (entries.get(row.id) !== entry) return [];
       const models = new Map([[row.model, row.model], ...entry.models.map(model => [model.id, model.label])]);

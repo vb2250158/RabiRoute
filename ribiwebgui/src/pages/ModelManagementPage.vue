@@ -557,12 +557,13 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
             {{ deviceId && capability === 'llm' ? (isEnglish ? "CLI models" : "CLI 模型") : (isEnglish ? "Add model" : "添加模型") }}
           </v-btn>
         </template>
-        <template #default="{ apiRows, apiLoading, editApiModel, addApi, canAddApi }">
+        <template #default="{ apiRows, apiLoading, editApiModel, addApi, canAddApi, codexQuotaRevision }">
           <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
           <WorkbenchModels v-if="mediaKind" v-model:add-open="addOpen" :kind="mediaKind" :labels="copy" :english="isEnglish" :search="search ?? ''"
             :api-rows="apiRows" :api-loading="apiLoading" :can-add-api="canAddApi" @api-details="editApiModel" @add-api="addOpen = false; addApi()" />
           <ModelLibraryTable v-else :rows="isSpeechCategory ? speechRows : []" :api-rows="apiRows" :labels="copy"
             :loading="apiLoading || remoteCatalogLoading || (isSpeechCategory && !deviceId && loading)" :usage-kind="capability" :device-id="deviceId"
+            :codex-quota-revision="codexQuotaRevision"
             @api-details="editApiModel" />
           <AddModelDialog v-if="!mediaKind" v-model="addOpen" :show-api="!deviceId" :can-add-api="canAddApi"
             @add-api="addOpen = false; addApi()">

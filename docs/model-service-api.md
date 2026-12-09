@@ -6,6 +6,12 @@
 
 添加 API Key 时填写名称，从有效期下拉菜单中选择期限，并勾选本机可用的模型。可选 7、30、90、180、365 天或长期有效，默认 30 天。CLI 不参与授权。天数从保存时开始计算。新密钥仅在创建时显示一次。删除密钥后，持有者无法继续调用接口或读取此前结果，已受理的任务继续执行。API Key 只用于模型接口。
 
+## 管理 Codex API 订阅账号
+
+在「模型服务 → 模型库 → 大语言模型 → Codex 账号」查看已连接账号。额度按用户名显示。新账号先在模型电脑的 DSH「设置 → 订阅 → Codex」通过「添加账号」登录，再回 RabiRoute 刷新并选择要添加的账号。移除需要确认，移除后该账号的模型不再出现在 RabiRoute，DSH 中的登录可继续使用。
+
+已获模型设置权限的客户端可以读取 `GET /api/model-services/codex-subscription-accounts`。响应的 `accounts` 和 `available` 分别是已连接和可添加的账号。往同一路径 `POST` 提交 `{ "id": "…" }` 添加，向 `DELETE /api/model-services/codex-subscription-accounts/{id}` 请求移除。写入须从列表响应的 `identity` 取值，附上 `X-RabiRoute-Expected-Application-Generation-Id` 和 `X-RabiRoute-Expected-Manager-Instance-Id` 请求头。操作结果未确认时重新读取列表。接口返回账号标识、用户名和需要重新登录的状态，凭据留在模型电脑。
+
 ## 查看调用记录
 
 在「模型服务 → 调用记录」选择电脑。列表按时间显示 API、工作台、语音助手和模型库的调用，可按来源筛选。API 生成任务保留 Key 名称，工作台记录显示节点和运行编号。可取得执行电脑、供应方和耗时时，页面一并显示。Token、额度和音频秒数以运行方提供的数据为准，空白表示没有量测数据。调用记录保存元数据，无需保存提示词、音频内容或 API Key。历史视频任务可从原任务记录读取，旧版语音助手累计用量无法还原成逐次调用。

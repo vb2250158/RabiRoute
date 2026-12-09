@@ -6,6 +6,12 @@ Open **Model services → API management** and select the computer that runs the
 
 Name the key, select callable models from the local model library, and choose 7, 30, 90, 180, or 365 days or no expiry. The default is 30 days. CLI entries are excluded. The duration starts when you save. Copy the key when you create it, since the full value is displayed once. Deleting a key ends access to inference and existing results for that key. Jobs already accepted continue running. API keys grant access to model inference only.
 
+## Manage Codex API subscription accounts
+
+Open **Model services → Model library → Large language models → Codex accounts** to see connected accounts. Quota appears under each username. For a new account, use **Add account** under **Settings → Subscriptions → Codex** in DSH on the model computer. Then refresh the list in RabiRoute and select the account to add. Removing an account requires confirmation. Its models are removed from RabiRoute and its DSH sign-in remains available.
+
+Clients with model settings access can read `GET /api/model-services/codex-subscription-accounts`. The response lists connected accounts in `accounts` and accounts eligible to add in `available`. Add an account by sending `POST` with `{ "id": "…" }` to the same path. Remove it with `DELETE /api/model-services/codex-subscription-accounts/{id}`. For writes, set the `X-RabiRoute-Expected-Application-Generation-Id` and `X-RabiRoute-Expected-Manager-Instance-Id` headers from the list response's `identity`. Read the list to confirm an uncertain result. Responses include account IDs, usernames and whether sign-in is required. Credentials stay on the model computer.
+
 ## View call history
 
 Select a computer under **Model services → Call history**. The timeline includes API, Workbench, Voice Assistant, and Model Library calls and supports filtering by source. API video jobs retain the key name, and Workbench calls identify the node and run. The page shows the execution location, provider, elapsed time, and supplied usage measurements when available. Missing measurements are left blank. Call records contain metadata and omit prompts, audio content, and API key values. Existing video jobs can be read from their saved job records. Older Voice Assistant totals have no individual call timestamps.

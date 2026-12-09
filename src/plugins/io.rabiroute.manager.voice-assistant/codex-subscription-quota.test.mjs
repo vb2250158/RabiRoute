@@ -6,7 +6,7 @@ import { createVoiceAssistantOperations } from './src/operations.mjs';
 
 test('Codex API quota keeps numeric windows separate across imported accounts and isolates a failed account', async () => {
   const accounts = [
-    { id: 'first', accessToken: 'test-only-first' },
+    { id: 'first', username: 'first@example.test', accessToken: 'test-only-first' },
     { id: 'second', accessToken: 'test-only-second' }
   ];
   const reads = [];
@@ -40,8 +40,8 @@ test('Codex API quota keeps numeric windows separate across imported accounts an
   assert.equal(reply.headers['cache-control'], 'no-store');
   assert.deepEqual(reads, accounts);
   assert.deepEqual(reply.body.data.accounts, [
-    { number: 1, buckets: [], unavailable: true },
-    { number: 2, buckets: [
+    { number: 1, id: 'first', username: 'first@example.test', buckets: [], unavailable: true },
+    { number: 2, id: 'second', username: null, buckets: [
       { id: 'codex', name: null, windows: [
         { remainingPercent: 0, durationMinutes: 300, resetsAt: new Date(1796698800 * 1000).toISOString() },
         { remainingPercent: 75, durationMinutes: 10080, resetsAt: null }

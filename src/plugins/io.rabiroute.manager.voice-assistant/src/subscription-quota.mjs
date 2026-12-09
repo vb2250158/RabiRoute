@@ -1,4 +1,4 @@
-export async function readSubscriptionQuotas(accounts, readQuota, signal, lifecycleSignal, { snapshots, provider, preview } = {}) {
+export async function readSubscriptionQuotas(accounts, readQuota, signal, lifecycleSignal, { snapshots, provider, preview, accountIdentity } = {}) {
   const request = AbortSignal.any([AbortSignal.timeout(12000), signal, lifecycleSignal].filter(Boolean));
   request.throwIfAborted();
   if (snapshots) await snapshots.retain(provider, accounts.map(account => [provider, account.id]));
@@ -8,9 +8,11 @@ export async function readSubscriptionQuotas(accounts, readQuota, signal, lifecy
   }));
   signal?.throwIfAborted();
   lifecycleSignal?.throwIfAborted();
-  return { accounts: results.map((result, index) => result.status === 'fulfilled'
-    ? { number: index + 1, ...result.value }
-    : { number: index + 1, buckets: [], unavailable: true }) };
+  return { accounts: results.map((result, index) => ({
+    ...(result.status === 'fulfilled' ? result.value : { buckets: [], unavailable: true }),
+    number: index + 1,
+    ...accountIdentity?.(accounts[index]),
+  })) };
 }
 
 export function quotaResetTime(value) {

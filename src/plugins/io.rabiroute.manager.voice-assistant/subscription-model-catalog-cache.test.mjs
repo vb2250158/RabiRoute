@@ -53,3 +53,29 @@ test('Workbench reads account usernames without exposing them through the defaul
   assert.equal(display.accountUsername, row.accountUsername);
   assert.equal((await reopened())[0].accountUsername, undefined);
 });
+
+test('an incomplete refresh does not extend the lifetime of a retained model snapshot', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'rabi-model-catalog-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = join(directory, 'models.json');
+  const row = { id: 'wb-http-model', kind: 'llm', configured: true, name: 'Example', model: 'example',
+    provider: 'workbuddy-http', endpoint: 'https://example.test/v2/chat/completions' };
+  let time = Date.now();
+  const initialTime = time;
+  const options = { file, canWrite: () => true, now: () => time };
+  const list = createSubscriptionModelCatalogCache({ ...options, discover: async () => [row] });
+  assert.equal((await list()).length, 1);
+  time += 61_000;
+  const partial = createSubscriptionModelCatalogCache({
+    ...options,
+    discover: async previous => ({ rows: previous, complete: false }),
+  });
+  assert.equal((await partial({ includeAccountNames: true })).length, 1);
+  assert.equal(JSON.parse(await readFile(file, 'utf8')).checkedAt, initialTime);
+  time = initialTime + 6 * 60 * 60_000;
+  const expired = createSubscriptionModelCatalogCache({
+    ...options, canWrite: () => false,
+    discover: async previous => ({ rows: previous, complete: false }),
+  });
+  assert.deepEqual(await expired(), []);
+});

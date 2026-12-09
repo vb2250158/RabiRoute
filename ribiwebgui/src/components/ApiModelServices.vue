@@ -23,6 +23,7 @@ import { useI18n } from "../i18n/index";
 import { userFacingError } from "../userFacingError";
 import ModelUsage from "./ModelUsage.vue";
 import ModelQuota from "./ModelQuota.vue";
+import CodexSubscriptionAccounts from "./CodexSubscriptionAccounts.vue";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
 import { apiModelLibraryRows, type ApiModelLibraryRow } from "./modelLibraryPresentation";
 import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
@@ -31,7 +32,7 @@ const props = defineProps<{ kind: string; search: string; deviceId: string }>();
 defineSlots<{
   toolbar?(): unknown;
   default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string, modelId?: string) => void;
-    canAddApi: boolean; addApi: () => void }): unknown;
+    canAddApi: boolean; addApi: () => void; codexQuotaRevision: number }): unknown;
   "add-model"(props: { canAddApi: boolean; addApi: () => void }): unknown;
 }>();
 const { isEnglish } = useI18n();
@@ -41,6 +42,8 @@ const subscriptionRows = ref<Service[]>(props.deviceId ? [] : readPersistentPrev
 const shared = ref(props.deviceId ? readPersistentPreview<SharedApiModelService[]>(sharedPreviewKey(props.deviceId, props.kind)) : undefined);
 const sharedDetail = ref<SharedApiModelService>();
 const catalogDetail = ref<ApiModelLibraryRow>();
+const codexAccountsOpen = ref(false);
+const codexQuotaRevision = ref(0);
 const catalogModelId = ref("");
 const draft = ref<Service>();
 const original = ref<Service>();
@@ -153,14 +156,19 @@ async function load(refresh = false) {
   finally { if (current()) loading.value = false; }
 }
 
-async function loadSubscriptions() {
-  if (!showSubscriptions.value || !catalogConfirmed.value || subscriptionLoading.value || controller.signal.aborted) return;
+async function loadSubscriptions(force = false) {
+  if (!showSubscriptions.value || !catalogConfirmed.value || (subscriptionLoading.value && !force) || controller.signal.aborted) return;
   const revision = ++subscriptionRevision;
   const current = () => !controller.signal.aborted && revision === subscriptionRevision;
   subscriptionLoading.value = true;
   subscriptionError.value = '';
   try {
-    subscriptionRead ??= readApiModelCatalog('subscriptions').finally(() => { subscriptionRead = undefined; });
+    if (force || !subscriptionRead) {
+      const request = readApiModelCatalog('subscriptions').finally(() => {
+        if (subscriptionRead === request) subscriptionRead = undefined;
+      });
+      subscriptionRead = request;
+    }
     const value = await subscriptionRead;
     if (current() && value.view === 'subscriptions') {
       subscriptionRows.value = value.services;
@@ -176,6 +184,20 @@ async function loadSubscriptions() {
   } finally {
     if (current()) subscriptionLoading.value = false;
   }
+}
+
+function openCodexAccounts() {
+  catalogDetail.value = undefined;
+  codexAccountsOpen.value = true;
+}
+
+function codexAccountsChanged(removed: boolean) {
+  codexQuotaRevision.value += 1;
+  if (removed) {
+    subscriptionRows.value = subscriptionRows.value.filter(service => service.provider !== "codex-subscription");
+    writePersistentPreview(subscriptionsPreviewKey, apiModelServicePreviews(subscriptionRows.value));
+  }
+  void loadSubscriptions(true);
 }
 
 function chooseProvider(id: string) {
@@ -273,6 +295,7 @@ watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousK
   cancel();
   catalogDetail.value = undefined;
   sharedDetail.value = undefined;
+  codexAccountsOpen.value = false;
   if (deviceId !== previousDeviceId || (deviceId && kind !== previousKind)) {
     subscriptionRevision += 1;
     subscriptionLoading.value = false;
@@ -294,6 +317,9 @@ onBeforeUnmount(() => controller.abort());
   <div class="model-library-content">
     <div class="model-library-toolbar">
       <slot name="toolbar" />
+      <v-btn v-if="kind === 'llm' && !deviceId" variant="text" prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts">
+        {{ label('Codex 账号', 'Codex accounts') }}
+      </v-btn>
       <slot name="add-model" :can-add-api="canAddApi" :add-api="addApi" />
     </div>
     <v-progress-linear v-if="initialLoad || (showSubscriptions && subscriptionLoading && !rows.length)" indeterminate />
@@ -301,7 +327,8 @@ onBeforeUnmount(() => controller.abort());
       {{ error || subscriptionError }} <v-btn variant="text" size="small" @click="error ? load(true) : loadSubscriptions()">{{ label('重试', 'Retry') }}</v-btn>
     </v-alert>
     <slot :api-rows="rows" :api-loading="initialLoad || (showSubscriptions && subscriptionLoading && !rows.length)" :edit-api-model="editApiModel"
-      :can-add-api="canAddApi" :add-api="addApi" />
+      :can-add-api="canAddApi" :add-api="addApi" :codex-quota-revision="codexQuotaRevision" />
+    <CodexSubscriptionAccounts v-if="codexAccountsOpen" @close="codexAccountsOpen = false" @changed="codexAccountsChanged" />
     <v-dialog :model-value="Boolean(catalogDetail)" max-width="600" scrollable
       :aria-label="catalogDetail?.name" @update:model-value="open => { if (!open) catalogDetail = undefined }">
       <v-card v-if="catalogDetail?.catalog" :title="catalogDetail.name" :subtitle="catalogDetail.catalog.count">
@@ -332,6 +359,8 @@ onBeforeUnmount(() => controller.abort());
           </template>
         </v-card-text>
         <v-card-actions>
+          <v-btn v-if="catalogDetail.quotaSource === 'codex-subscription' && !deviceId" variant="text"
+            prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts">{{ label('管理账号', 'Manage accounts') }}</v-btn>
           <v-btn v-if="catalogDetail.connectionId && !deviceId" variant="text" @click="openService(catalogDetail.connectionId)">
             {{ label('编辑连接', 'Edit connection') }}
           </v-btn>

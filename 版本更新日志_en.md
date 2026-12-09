@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core 0.1.130 and Voice Assistant 1.1.82 show usernames next to Codex API quotas and add an account manager. Add accounts signed in through DSH on the model computer. Confirming removal updates the model catalog and quota.
+
 - Core 0.1.129 redesigns model call filters, usage and media previews, and aligns success and failure colors across both history pages. Persona source 0.1.114 includes the device history component that Core bundles into the live Device Control page.
 
 - Voice Assistant 1.1.81 records the key name, provider, and model connection for external model calls.

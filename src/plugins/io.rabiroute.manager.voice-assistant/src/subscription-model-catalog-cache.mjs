@@ -6,8 +6,8 @@ const retainMs = 6 * 60 * 60_000;
 const maxBytes = 256 * 1024;
 const providers = new Set(['workbuddy-http', 'chatgpt-plan', 'codex-subscription', 'grok-subscription']);
 
-function publicRows(rows) {
-  return rows.filter(row => row?.kind === 'llm' && row.configured === true && providers.has(row.provider) &&
+function publicRows(rows, excludedProviders) {
+  return rows.filter(row => row?.kind === 'llm' && row.configured === true && providers.has(row.provider) && !excludedProviders.includes(row.provider) &&
     ['id', 'name', 'model', 'endpoint'].every(key => typeof row[key] === 'string'))
     .map(({ id, name, model, provider, endpoint, modelLabel }) => ({
       id, name, model, provider, endpoint, kind: 'llm', configured: true, credentialMode: 'subscription',
@@ -16,16 +16,16 @@ function publicRows(rows) {
 }
 
 /** Display data only. Generating text still resolves the model and authorization live. */
-export function createSubscriptionModelCatalogCache({ file, discover, canWrite, now = Date.now }) {
+export function createSubscriptionModelCatalogCache({ file, discover, canWrite, now = Date.now, excludedProviders = [] }) {
   let snapshot, loading, refreshing, accountNames;
-  let retryAfter = 0;
+  let retryAfter = 0, incomplete = false;
 
   async function load() {
     try {
       if ((await stat(file)).size > maxBytes) return;
       const saved = JSON.parse(await readFile(file, 'utf8'));
       if (saved.version === 1 && Number.isFinite(saved.checkedAt) && saved.checkedAt <= now() && Array.isArray(saved.rows)) {
-        snapshot = { checkedAt: saved.checkedAt, rows: publicRows(saved.rows) };
+        snapshot = { checkedAt: saved.checkedAt, rows: publicRows(saved.rows, excludedProviders) };
       }
     } catch { /* Missing or damaged display cache is rebuilt from the model providers. */ }
   }
@@ -43,9 +43,30 @@ export function createSubscriptionModelCatalogCache({ file, discover, canWrite, 
     }
   }
 
+  function retained(nowMs) {
+    const age = snapshot ? nowMs - snapshot.checkedAt : Infinity;
+    return age >= 0 && age < retainMs;
+  }
+
+  function displayRows(includeAccountNames) {
+    const rows = snapshot?.rows ?? [];
+    if (!includeAccountNames || !accountNames?.size) return rows;
+    return rows.map(row => {
+      const accountUsername = accountNames.get(row.id);
+      return accountUsername ? { ...row, accountUsername } : row;
+    });
+  }
+
   function refresh() {
-    refreshing ??= discover().then(async rows => {
-      const result = { checkedAt: now(), rows: publicRows(rows) };
+    if (refreshing) return refreshing;
+    const prior = retained(now()) ? snapshot : undefined;
+    refreshing = discover(prior ? displayRows(true) : []).then(async discovery => {
+      const rows = Array.isArray(discovery) ? discovery : discovery.rows;
+      const complete = Array.isArray(discovery) || discovery.complete;
+      const completedAt = now();
+      const result = { checkedAt: complete ? completedAt : prior?.checkedAt ?? completedAt, rows: publicRows(rows, excludedProviders) };
+      incomplete = !complete;
+      retryAfter = complete ? 0 : completedAt + 10_000;
       accountNames = new Map(rows.filter(row => typeof row?.accountUsername === 'string' && row.accountUsername)
         .map(row => [row.id, row.accountUsername]));
       snapshot = result;
@@ -60,19 +81,14 @@ export function createSubscriptionModelCatalogCache({ file, discover, canWrite, 
 
   return async function list({ includeAccountNames = false } = {}) {
     await (loading ??= load());
-    const age = snapshot ? now() - snapshot.checkedAt : Infinity;
-    if (!(age >= 0 && age < retainMs)) {
+    if (!retained(now())) {
       await refresh();
     } else if (includeAccountNames && !accountNames && now() >= retryAfter) {
       // A disk snapshot can supply display names immediately, but never contains usernames.
       await refresh().catch(() => {});
     } else {
-      if (age >= freshMs && now() >= retryAfter) void refresh().catch(() => {});
+      if ((incomplete || now() - snapshot.checkedAt >= freshMs) && now() >= retryAfter) void refresh().catch(() => {});
     }
-    if (!includeAccountNames || !accountNames?.size) return snapshot.rows;
-    return snapshot.rows.map(row => {
-      const accountUsername = accountNames.get(row.id);
-      return accountUsername ? { ...row, accountUsername } : row;
-    });
+    return displayRows(includeAccountNames);
   };
 }

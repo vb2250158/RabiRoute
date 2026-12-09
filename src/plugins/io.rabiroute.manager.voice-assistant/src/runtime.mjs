@@ -34,6 +34,7 @@ import {openDesktopDevice} from '@rabilink/desktop-voice-service/node';
 import {createRabiOperationTools} from './operation-tools.mjs';
 import {modelServiceInvocation,sharedApiModelRows,supportsSavedTextProvider,withModelServiceInvocation} from './shared-model-services.mjs';
 import {createSubscriptionModelCatalogCache} from './subscription-model-catalog-cache.mjs';
+import {readCatalogWithin} from './catalog-discovery-window.mjs';
 import {createResidentWake,normalizeWakeAliases} from '../../../../packages/desktop-voice-service/src/resident-wake.mjs';
 import {mobileAsrSampleRate,openMobileAsrStream} from './mobile-asr-stream.mjs';
 import {createMobileTts,mobileCustomTtsReady,mobileTtsAudioLimit,mobileTtsTextLimit,renderWav} from './mobile-tts.mjs';
@@ -160,9 +161,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     await rename(pending,profilePath);
   }
   const openCodeGoCatalog=createOpenCodeGoCatalog({signal});
-  async function listOpenCodeGoModels(modelServices) {
+  const catalogTimeout = source => () => publish('voice_assistant_model_catalog_timeout', { source });
+  async function listOpenCodeGoModels(modelServices, forDisplay = false) {
     const connections=modelServices.list().filter(row=>row.configured&&isOpenCodeGoConnection(row));
-    const catalogs=await Promise.all(connections.map(row=>openCodeGoCatalog.models(row,()=>modelServices.resolve(row.id))));
+    const displayWindow=forDisplay ? { onTimeout: catalogTimeout('opencode-go') } : undefined;
+    const catalogs=await Promise.all(connections.map(row=>openCodeGoCatalog.models(row,()=>modelServices.resolve(row.id),displayWindow)));
     return catalogs.flat();
   }
   async function selectedModelService(settings,id,kind){
@@ -181,11 +184,12 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const quotaSnapshots=createQuotaSnapshots({file:join(connectionDirectory,'model-quota-previews.json'),
     canWrite:()=>!readOnly()&&!signal?.aborted});
   const workBuddyServices=workBuddyHttpServices({lifecycleSignal:signal,resolveDesktopAuthorization:workBuddyAuthorization,snapshots:quotaSnapshots});
-  const importAccounts=provider=>createDshSubscriptionAccountSource({provider,dshHome:hostOptions.dshHome,
+  const importAccounts=provider=>createDshSubscriptionAccountSource({provider,dshHome:hostOptions.dshHome,manage:provider==='codex',
     snapshotFile:process.platform==='win32' && process.arch==='x64' ? join(connectionDirectory,provider+'-dsh-authorization.json') : undefined,
     protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
     assertWritable:()=>!readOnly()&&!signal?.aborted});
-  const codexServices=codexSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('codex'),snapshots:quotaSnapshots});
+  const codexAccounts=importAccounts('codex');
+  const codexServices=codexSubscriptionServices({lifecycleSignal:signal,importedAccounts:codexAccounts,snapshots:quotaSnapshots});
   const grokServices=grokSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('grok'),snapshots:quotaSnapshots});
   const subscriptionServices=[['plan-',planServices],['wb-http-',workBuddyServices],['codex-sub-',codexServices],['grok-sub-',grokServices]];
   async function registeredChatModel(id) {
@@ -214,19 +218,39 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   async function catalogModelRows(modelServices, kind) {
     const saved=listConfiguredModels(modelServices,kind);
     if(kind&&kind!=='llm')return saved;
-    const discovered=await listOpenCodeGoModels(modelServices);
+    const discovered=await listOpenCodeGoModels(modelServices,true);
     const expanded=new Set(discovered.map(row=>row.connectionId));
     return [...saved.filter(row=>!expanded.has(row.id)).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row),...discovered];
   }
-  async function listSubscriptionModels() {
-    const subscriptions = await Promise.allSettled(subscriptionServices.map(([,service]) => service.list()));
+  async function listSubscriptionModels(services = subscriptionServices) {
+    const subscriptions = await Promise.allSettled(services.map(([,service]) => service.list()));
     return subscriptions.flatMap(result => result.status === 'fulfilled' ? result.value : []);
   }
   const cachedSubscriptionModels = createSubscriptionModelCatalogCache({
     file: join(connectionDirectory, 'subscription-model-catalog-v1.json'),
-    discover: listSubscriptionModels,
+    excludedProviders: ['codex-subscription'],
+    discover: async previousRows => {
+      const sources = subscriptionServices.filter(([, service]) => service !== codexServices);
+      let complete = true;
+      const rows = await Promise.all(sources.map(([prefix, service]) => readCatalogWithin(
+        () => service.list(),
+        () => {
+          complete = false;
+          return previousRows.filter(row => row.id.startsWith(prefix));
+        },
+        { onTimeout: catalogTimeout(prefix.slice(0, -1)) },
+      )));
+      return { rows: rows.flat(), complete };
+    },
     canWrite: () => !readOnly() && !signal?.aborted,
   });
+  async function subscriptionCatalog(includeAccountNames = false) {
+    const [other, codex] = await Promise.all([
+      cachedSubscriptionModels({includeAccountNames}),
+      readCatalogWithin(() => codexServices.list(), codexServices.displaySnapshot, { onTimeout: catalogTimeout('codex-subscription') }),
+    ]);
+    return [...other, ...codex.map(({accountUsername, ...row}) => includeAccountNames ? {...row, accountUsername} : row)];
+  }
   async function savedService(id, kind, abort, authorize) {
     assertWritable();
     authorize();
@@ -1005,6 +1029,20 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       assertCurrent();
       return quota;
     },
+    async codexSubscriptionAccounts() {
+      assertCurrent();
+      const roster=await codexAccounts.roster();
+      assertCurrent();
+      return roster;
+    },
+    async updateCodexSubscriptionAccount(action, id, authorize) {
+      const roster=await codexAccounts.update(action,id,()=>{
+        assertWritable();
+        authorize();
+      });
+      codexServices.invalidate();
+      return roster;
+    },
     async modelProviderQuota(provider, connectionId, requestSignal, preview) {
       assertCurrent();
       let quota;
@@ -1034,7 +1072,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       assertCurrent();
       const {modelServices}=await connectionSettings();
       if (view === 'subscriptions') {
-        const [subscriptions,openCode]=await Promise.all([cachedSubscriptionModels(),listOpenCodeGoModels(modelServices)]);
+        const [subscriptions,openCode]=await Promise.all([subscriptionCatalog(),listOpenCodeGoModels(modelServices,true)]);
         return {view,services:[...subscriptions,...openCode].map(withModelServiceInvocation),providers:{}};
       }
       const providers=modelServices.definitions();
@@ -1043,7 +1081,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const services=listConfiguredModels(modelServices).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row);
         return {view,services:services.map(withModelServiceInvocation),providers};
       }
-      const [services,subscriptions]=await Promise.all([catalogModelRows(modelServices),cachedSubscriptionModels({includeAccountNames:view==='workbench'})]);
+      const [services,subscriptions]=await Promise.all([catalogModelRows(modelServices),subscriptionCatalog(view==='workbench')]);
       return {services:[...services,...subscriptions].map(withModelServiceInvocation),providers};
     },
     async sharedModelServices(kind, allowed) {

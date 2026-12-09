@@ -6,7 +6,7 @@ import type { ModelQuotaSource } from "./modelLibraryPresentation";
 type QuotaWindow = { remainingPercent: number; durationMinutes: number | null; resetsAt: string | null };
 type QuotaBucket = { id: string; name: string | null; windows: QuotaWindow[] };
 type QuotaCredit = { remaining: number; resetsAt: string | null };
-type QuotaAccount = { number: number; buckets: QuotaBucket[]; credits?: QuotaCredit[]; unavailable?: boolean;
+type QuotaAccount = { number: number; id?: string; username?: string | null; buckets: QuotaBucket[]; credits?: QuotaCredit[]; unavailable?: boolean;
   stale?: boolean; authorizationRequired?: boolean };
 
 const props = defineProps<{ source?: "codex" | ModelQuotaSource; connectionId?: string }>();
@@ -96,8 +96,9 @@ onBeforeUnmount(() => request?.abort());
     <p v-if="loading && !accounts.length" role="status">{{ label("正在查询额度…", "Checking quota…") }}</p>
     <p v-else-if="failed && !accounts.length" role="status">{{ label("暂时无法读取额度", "Could not read quota") }}</p>
     <p v-else-if="!accounts.length" role="status">{{ label("没有可查询的账号", "No account available") }}</p>
-    <section v-for="account in accounts" :key="account.number">
-      <strong v-if="source === 'codex-subscription' || accounts.length > 1">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
+    <section v-for="account in accounts" :key="account.id ?? account.number">
+      <strong v-if="source === 'codex-subscription'" class="model-quota-account-name">{{ account.username || label("用户名未提供", "Username unavailable") }}</strong>
+      <strong v-else-if="accounts.length > 1">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
       <p v-if="account.authorizationRequired">{{ label("需要重新登录或检查密钥", "Sign in again or check the key") }}</p>
       <p v-else-if="account.unavailable">{{ label("暂时无法读取", "Unavailable") }}</p>
       <p v-else-if="!account.buckets.length && !account.credits?.length">{{ label("暂无可查询的额度", "No quota data") }}</p>
@@ -161,6 +162,7 @@ onBeforeUnmount(() => request?.abort());
 .model-quota-summary { display: grid; justify-items: start; gap: 6px; }
 .model-quota-summary p { margin: 0; }
 .model-quota-summary strong { color: var(--rr-text); }
+.model-quota-account-name { overflow-wrap: anywhere; }
 .model-quota-line { display: flex; flex-wrap: wrap; gap: 0 8px; font-variant-numeric: tabular-nums; }
 .model-quota-refresh { margin-inline-start: -8px; }
 </style>

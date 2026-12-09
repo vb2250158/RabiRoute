@@ -1,6 +1,7 @@
 import {mobileAsrAudioLimit,mobileAsrDurationMs} from './mobile-asr-stream.mjs';
 import {mobileTtsAudioLimit,mobileTtsTextLimit} from './mobile-tts.mjs';
 import {localModelSettingsRequestAllowed} from '@rabiroute/host-api/manager/speechModelSettingsAccess';
+import {codexSubscriptionAccountOperations} from './codex-subscription-account-operations.mjs';
 
 const object={type:'object'},response={mediaType:'application/json',schema:{type:'object',additionalProperties:true}};
 const mobileSessionId={type:'string',minLength:1,maxLength:128};
@@ -96,6 +97,7 @@ export function createVoiceAssistantOperations(owner,run,identity,modelSharingFo
       },
     });
   }
+  operations.push(...codexSubscriptionAccountOperations(owner,run,identity,input=>accessPolicy(input,false)));
   operations.push({
     discovery:{...modelDiscovery,title:'读取 Codex API 订阅额度',keywords:['Codex','额度','usage','quota']},
     contract:{operationId:'manager.model-services.codex-subscription-quota.read',contractVersion:'1.0.0',method:'GET',

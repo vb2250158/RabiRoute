@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import test from 'node:test';
+import { compileApiOperation, readApiOperationInput, validateApiOperationResult } from '../../manager/apiOperationContract.ts';
+import { codexSubscriptionServices } from './src/codex-subscription-services.mjs';
+import { createDshSubscriptionAccountSource } from './src/dsh-subscription-import.mjs';
+import { createVoiceAssistantOperations } from './src/operations.mjs';
+
+test('Codex account HTTP operations manage the private roster and fence an outdated Manager', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'rabi-codex-accounts-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dsh = join(home, 'plugins', 'subscriptions');
+  const snapshotFile = join(home, 'rabi', 'codex.json');
+  await mkdir(dsh, { recursive: true });
+  const session = (accountId, emailAddress) => ({
+    accountId, emailAddress, expiresAt: Date.now() + 600_000, accessToken: 'fake-token-' + accountId,
+  });
+  const document = { schemaVersion: 2, providers: { codex: { default: 'alpha', accounts: {
+    alpha: { session: session('alpha', 'alpha@example.test') },
+    beta: { session: session('beta', 'beta@example.test') },
+  } } } };
+  const authPath = join(dsh, 'auth.json');
+  await writeFile(authPath, JSON.stringify(document));
+  const source = () => createDshSubscriptionAccountSource({
+    provider: 'codex', manage: true, dshHome: home, snapshotFile, assertWritable: () => true,
+    protect: value => Buffer.from(value).toString('base64'), unprotect: value => Buffer.from(value, 'base64').toString(),
+  });
+  const roster = source();
+  await roster();
+  document.providers.codex.accounts.gamma = { session: session('gamma', 'gamma@example.test') };
+  const auth = JSON.stringify(document);
+  await writeFile(authPath, auth);
+  const services = codexSubscriptionServices({
+    importedAccounts: roster,
+    discoverModels: async () => [{ id: 'example-model', name: 'Example model' }],
+    readQuota: async () => [{ id: 'codex', windows: [] }],
+  });
+  const identity = { applicationGenerationId: 'generation-a', managerInstanceId: 'manager-a' };
+  const operations = createVoiceAssistantOperations({
+    codexSubscriptionAccounts: roster.roster,
+    updateCodexSubscriptionAccount: async (...args) => {
+      const result = await roster.update(...args);
+      services.invalidate();
+      return result;
+    },
+  }, fn => fn(), identity).filter(item => item.contract.operationId.includes('codex-subscription-accounts.'));
+  const [get, add, remove] = operations.map(compileApiOperation);
+  const address = 'http://127.0.0.1/api/model-services/codex-subscription-accounts';
+  async function call(operation, suffix = '', body, extra = {}) {
+    const request = Readable.from(body ? [Buffer.from(JSON.stringify(body))] : []);
+    request.socket = { remoteAddress: '127.0.0.1' };
+    request.headers = {
+      host: '127.0.0.1',
+      'x-rabiroute-expected-application-generation-id': identity.applicationGenerationId,
+      'x-rabiroute-expected-manager-instance-id': identity.managerInstanceId,
+      ...(body ? { 'content-type': 'application/json' } : {}), ...extra,
+    };
+    const input = await readApiOperationInput(operation, request, new URL(address + suffix), {});
+    const response = await operation.handler(input);
+    validateApiOperationResult(operation, response);
+    return response;
+  }
+  const initial = (await call(get)).body.data;
+  assert.deepEqual(initial.accounts.map(row => row.username), ['alpha@example.test', 'beta@example.test']);
+  assert.deepEqual(initial.available.map(row => row.username), ['gamma@example.test']);
+  const [alpha, beta] = initial.accounts.map(row => row.id);
+  const [{ id: gamma }] = initial.available;
+  assert.doesNotMatch(JSON.stringify(initial), /fake-token|accountId|refreshToken/);
+  assert.equal((await services.list()).length, 2);
+  assert.equal((await call(add, '', { id: gamma }, { 'x-rabiroute-expected-manager-instance-id': 'wrong-manager' })).status, 409);
+  assert.equal((await call(remove, '/' + alpha, undefined, { origin: 'http://other.example.test' })).status, 403);
+  await assert.rejects(call(add, '', { id: gamma, token: 'unexpected' }), { code: 'API_REQUEST_SCHEMA_INVALID' });
+  assert.equal((await call(add, '', { id: gamma })).body.data.accounts.length, 3);
+  assert.equal((await call(add, '', { id: gamma })).body.data.accounts.length, 3);
+  assert.equal((await call(remove, '/' + alpha)).status, 200);
+  assert.equal((await call(remove, '/' + alpha)).status, 200);
+  assert.deepEqual((await source().roster()).accounts.map(row => row.id), [beta, gamma]);
+  assert.deepEqual((await services.quota()).accounts.map(row => row.username), ['beta@example.test', 'gamma@example.test']);
+  assert.deepEqual((await services.list()).map(row => row.accountUsername), ['beta@example.test', 'gamma@example.test']);
+  assert.equal(await readFile(authPath, 'utf8'), auth);
+  await call(remove, '/' + beta);
+  await call(remove, '/' + gamma);
+  assert.deepEqual(await source()(), [], 'the empty roster survives a restart');
+  assert.deepEqual((await call(add, '', { id: alpha })).body.data.accounts.map(row => row.id), [alpha]);
+});
+
+test('Codex account removal fences model discovery still running for the removed account', async () => {
+  const account = { id: 'example-account', models: [], username: 'alice@example.test' };
+  const entered = Promise.withResolvers();
+  const discovery = Promise.withResolvers();
+  let accounts = [account];
+  const service = codexSubscriptionServices({
+    importedAccounts: async () => accounts,
+    discoverModels: async () => { entered.resolve(); return discovery.promise; },
+  });
+  const previous = service.list();
+  await entered.promise;
+  accounts = [];
+  service.invalidate();
+  assert.deepEqual(await service.list(), []);
+  discovery.resolve([{ id: 'removed-model', name: 'Removed model' }]);
+  assert.deepEqual(await previous, []);
+  assert.deepEqual(await service.list(), []);
+});

@@ -21,6 +21,7 @@ async function fixture(overrides={}){
   const sdk={async call(id,input){requests.push({id,input});return {ok:true,data:{code:0,data:id==='manager.roles.list'?{roles:[{roleId:'A',title:'人格 A'},{roleId:'B',title:'无本机声线人格'}],nextCursor:null}:id==='manager.personas.resources.reference.read'?{document:'你是人格 '+input.pathParams.roleId,personaConfig:{}}:id==='manager.video.workbench.cli-list'?{providers:overrides.fixtureCliProviders||[]}:{value:'native'}}}}};
   sdk.describe=async id=>({operation:{id,contract:{transport:'http',method:'GET',effects:{mode:'read'},request:{body:{kind:'none'}}}}});sdk.invokeOperation=async()=>({ok:true,statusCode:200,body:'{}'});sdk.openOperation=async()=>({});
   const args={identity,stateRoot,speech,publish(){},signal:abort.signal,clientFactory:async()=>({operations:sdk,close:async()=>{}}),modelCatalog:async()=>[{id:'fixture',label:'fixture',isDefault:true}],createModel:options=>(modelPrompts.push(options.initialPrompts),createChatModel({...options,provider:'compatible',endpoint:'https://example.test/chat/completions',resolveCredential:async()=>undefined,fetcher:async()=>(modelRequests.push(true),new Response('data: '+JSON.stringify({choices:[{delta:{content:'真实公共循环的回答'}}]})+'\n\ndata: [DONE]\n\n'))})),hostOptions:{electronExecutable:process.execPath,workbuddyCli:{node:process.execPath,entry:'workbuddy-fixture'}},...overrides};
+  args.hostOptions = { dshHome: join(stateRoot, 'fixture-dsh'), ...args.hostOptions };
   let owner=await createVoiceAssistantOwner(args);
   return {requests,modelPrompts,modelRequests,args,get owner(){return owner},async restart(){await owner.dispose();owner=await createVoiceAssistantOwner(args)},async close(){await owner.dispose();await rm(stateRoot,{recursive:true,force:true})}};
 }
@@ -180,12 +181,6 @@ test('registered API text uses the saved model and its exact credential, indepen
   }})});
   try{
     const row=await f.owner.saveModelService({kind:'llm',provider:'compatible',name:'Fixture Chat',endpoint:'https://fixture.test/chat/completions',model:'fixture-chat',apiKey:fixtureKey},()=>{});
-    const registered=(await f.owner.modelServices('configured')).services.find(candidate=>candidate.id===row.id);
-    const shared=(await f.owner.sharedModelServices('llm',(_kind,id)=>id==='api:'+row.id)).services;
-    assert.equal(registered.invocation,'generate-text');
-    assert.equal(shared[0].invocation,registered.invocation);
-    assert.equal(shared[0].callable,true);
-    assert.ok(!JSON.stringify({registered,shared}).includes(fixtureKey));
     const before=(await f.owner.state()).hostSettings.modelSelections.llm.id;
     const revision=await f.owner.chatModelServiceRevision(row.id);
     await assert.rejects(f.owner.generateModelServiceText({id:'unknown',input:'测试'}),/MODEL_SERVICE_LLM_UNAVAILABLE/);

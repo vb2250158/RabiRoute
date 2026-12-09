@@ -3,28 +3,28 @@ import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota } from 
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { readSubscriptionQuotas } from './subscription-quota.mjs';
 
-export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], readQuota = readDshCodexQuota, snapshots } = {}) {
+export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], discoverModels = discoverDshCodexModels, readQuota = readDshCodexQuota, snapshots } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
   const idFor = (identity, model) => 'codex-sub-' + createHash('sha256').update(identity + '\0' + model).digest('hex').slice(0, 40);
   let cache = { rows: [], accountByService: new Map(), expires: 0 };
-  let flight;
+  let flight, revision = 0;
 
-  async function discover(account, index) {
+  async function discover(account) {
     const models = new Map(account.models.map(({ id, name }) => [id, name]));
     try {
-      for (const { id, name } of await discoverDshCodexModels(account, deadline(18000))) models.set(id, name);
+      for (const { id, name } of await discoverModels(account, deadline(18000))) models.set(id, name);
     } catch (error) {
       if (error.message === 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED' || !models.size) throw error;
     }
     const username = account.username || subscriptionTokenUsername(account.accessToken);
     return [...models].map(([model, label]) => ({
-      id: idFor(account.id, model), name: 'Codex · ' + label + ' · 订阅账号 ' + (index + 1), model,
+      id: idFor(account.id, model), name: 'Codex · ' + label, model,
       modelLabel: label, accountUsername: username,
       kind: 'llm', provider: 'codex-subscription', configured: true, credentialMode: 'subscription', endpoint: 'codex://subscription-api',
     }));
   }
 
-  async function refresh() {
+  async function refresh(current) {
     const accounts = await importedAccounts().catch(() => []);
     const results = await Promise.allSettled(accounts.map(discover));
     const rows = [];
@@ -36,18 +36,32 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
         accountByService.set(row.id, accounts[index].id);
       }
     }
+    if (current !== revision) return list();
     cache = { rows, accountByService, expires: Date.now() + (rows.length ? 60_000 : 10_000) };
     return rows;
   }
 
   async function list() {
     if (cache.expires > Date.now()) return cache.rows;
-    flight ??= refresh().finally(() => { flight = undefined; });
+    const current = revision;
+    flight ??= refresh(current).finally(() => { if (current === revision) flight = undefined; });
     return flight;
   }
 
   async function quota(signal, preview) {
-    return readSubscriptionQuotas(await importedAccounts(), readQuota, signal, lifecycleSignal, { snapshots, provider: 'codex', preview });
+    const current = revision;
+    const accounts = await importedAccounts();
+    const result = await readSubscriptionQuotas(accounts, readQuota, signal, lifecycleSignal, {
+      snapshots, provider: 'codex', preview,
+      accountIdentity: account => ({ id: account.id, username: account.username || subscriptionTokenUsername(account.accessToken) || null }),
+    });
+    return current === revision ? result : quota(signal, preview);
+  }
+
+  function invalidate() {
+    revision += 1;
+    flight = undefined;
+    cache = { rows: [], accountByService: new Map(), expires: 0 };
   }
 
   async function generate(id, prompt, parts, signal, onPreview) {
@@ -59,5 +73,5 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     return generateWithDshCodex(account, row.model, prompt, parts, deadline(150000, signal), onPreview);
   }
 
-  return { list, quota, generate };
+  return { list, quota, generate, invalidate, displaySnapshot: () => cache.rows };
 }
