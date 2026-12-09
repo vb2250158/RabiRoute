@@ -136,6 +136,7 @@ test("Codex invalid rows stay local and an incomplete tail retains its exact res
   const page = await f.reader.read(sessionId, { maxBytes: 512 });
   assert.equal(page.entries.length, 2);
   assert.deepEqual(page.warnings, [{ sequence: 2, errorCode: "CODEX_HISTORY_ROW_INVALID" }]);
+  assert.ok("pendingTail" in page.coverage && "lastSequence" in page.coverage);
   assert.equal(page.coverage.pendingTail, true);
   assert.equal(page.coverage.lastSequence, 3);
   fs.appendFileSync(f.rollout, ',"payload":{"id":"finished"}}\n');
@@ -182,6 +183,7 @@ test("Codex compressed native histories reuse the same decoded archive for subse
   const first = await f.reader.read(sessionId, { limit: 1 });
   const second = await f.reader.read(sessionId, { cursor: first.nextCursor! });
   assert.equal((second.entries[0]!.record as any).payload.id, "archive-original");
+  assert.ok("lastSequence" in second.coverage);
   assert.equal(second.coverage.lastSequence, 2);
   const newest = await f.reader.read(sessionId, { newestFirst: true, limit: 1 });
   assert.equal((newest.entries[0]!.record as any).payload.id, 'archive-original');
