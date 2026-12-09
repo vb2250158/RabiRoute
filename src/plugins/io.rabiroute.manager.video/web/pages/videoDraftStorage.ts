@@ -58,7 +58,7 @@ export async function readDraft<T>(key: string,canvasId?:string, signal = AbortS
   return {...record,value:decode(record.value)};
 }
 export async function writeDraft<T>(key: string,value:T,revision:number,title:string,canvasId?:string):Promise<number> {
-  const record=await api(draftPath(key,canvasId),{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({value:await encode(value),revision,title})});
+  const record=await api(draftPath(key,canvasId),{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({value:await encode(value),revision,title}),signal:AbortSignal.timeout(15000)});
   return record.revision;
 }
 
@@ -72,12 +72,34 @@ export async function sameDraftValue(previous: unknown, latest: unknown) {
   return sortedJson(base) === sortedJson(remote);
 }
 
-export async function saveCanvasMediaDraft<T>(projectId: string, canvasId: string, base: DraftRecord<T>, value: T, title: string) {
+type MediaDraft = { items: { id: string; kind?: string }[]; selected?: string[]; active?: string; positions?: Record<string, unknown> };
+
+// /editor projects its stored material through the canvas graph. A confirmed delete changes
+// this projection even when the underlying media material has not changed.
+function projectRetainedCards<T extends MediaDraft>(base: T | null, edited: T): T | null {
+  if (!base) return null;
+  const ids = new Set(edited.items.map(item => item.id));
+  const items = base.items.filter(item => ids.has(item.id));
+  if (!items.length) return null;
+  if (items.length === base.items.length) return base;
+  return {
+    ...base,
+    items,
+    selected: base.selected?.filter(id => ids.has(id)),
+    positions: base.positions && Object.fromEntries(Object.entries(base.positions).filter(([id]) => ids.has(id))),
+    active: base.active && ids.has(base.active) ? base.active : items.find(item => item.kind === 'video')?.id ?? '',
+  };
+}
+
+export async function saveCanvasMediaDraft<T extends MediaDraft>(projectId: string, canvasId: string, base: DraftRecord<T>, value: T, title: string) {
   const edited = { ...base, value, title };
   return retryCanvasRevision(base, () => readDraft<T>(projectId, canvasId), async current => {
     if (current !== base) {
       if (edited.title === current.title && await sameDraftValue(edited.value, current.value)) return { record: current, recovered: true };
-      if (!await sameDraftValue(base.value, current.value) || (base.title !== title && base.title !== current.title && title !== current.title)) {
+      const projected = projectRetainedCards(base.value, value);
+      const sameMedia = await sameDraftValue(base.value, current.value) ||
+        (projected !== base.value && await sameDraftValue(projected, current.value));
+      if (!sameMedia || (base.title !== title && base.title !== current.title && title !== current.title)) {
         throw new Error('媒体卡片在别处有新编辑，当前编辑已留在此页。');
       }
     }

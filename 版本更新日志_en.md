@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench 0.2.158 removes selected canvas nodes immediately and saves deletions in order in the background. Node deletion remains available during a media draft conflict. A failed deletion restores the affected nodes and prompts you to retry.
+
 - Core 0.1.130 and Voice Assistant 1.1.82 show usernames next to Codex API quotas and add an account manager. Add accounts signed in through DSH on the model computer. Confirming removal updates the model catalog and quota.
 
 - Core 0.1.129 redesigns model call filters, usage and media previews, and aligns success and failure colors across both history pages. Persona source 0.1.114 includes the device history component that Core bundles into the live Device Control page.

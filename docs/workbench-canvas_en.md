@@ -2,6 +2,8 @@ English | [简体中文](workbench-canvas.md)
 
 # Workbench canvases
 
+Choose Delete from the context menu or press `Delete` to remove the selected nodes and their connections from the canvas immediately. You can keep editing while the deletion saves in the background. If saving fails, the affected nodes return and Workbench prompts you to try again.
+
 While a node runs, you can add nodes, adjust layouts, and save text. Each run uses the canvas revision it started with. Workbench merges changes to different nodes or fields and keeps the local draft when two edits conflict. Text saved by an editor during a run stays on the canvas, and the generated output remains available in the run record.
 
 Right-click a node to run it. With multiple nodes selected, use the context menu to run, group, copy, clone empty nodes, export parameters or delete the selection. Press `Delete` to remove the selected cards directly. Right-click a group to run it. Independent workflow nodes start together. Each dependent node starts when its own inputs are ready. Sources outside the selection supply existing results. Missing required inputs block the affected branch while independent branches continue.

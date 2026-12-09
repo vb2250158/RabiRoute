@@ -49,3 +49,32 @@ test("a workflow edit reapplies its intent to the latest graph and retries only 
     throw new Error("connection lost");
   }), /connection lost/);
 });
+
+test("a confirmed card deletion can change the media projection while other local edits save", async t => {
+  const video = { id: "video", kind: "video", text: "deleted" };
+  const audio = { id: "audio", kind: "audio", text: "before" };
+  const before = {
+    items: [video, audio], active: video.id, selected: [video.id],
+    positions: { video: { x: 0, y: 0 }, audio: { x: 200, y: 0 } },
+    drafts: [[video.id, { prompt: "Stored prompt" }]],
+  };
+  const projected = { ...before, items: [audio], active: "", selected: [], positions: { audio: before.positions.audio } };
+  const remaining = { ...projected, items: [{ ...audio, text: "local" }], drafts: [] };
+  let remote = projected;
+  const writes: number[] = [];
+  t.mock.method(globalThis, "fetch", async (_url, init?: RequestInit) => {
+    if (init?.method !== "PUT") return Response.json({ ...base, revision: 4, value: remote });
+    const body = JSON.parse(String(init.body));
+    writes.push(body.revision);
+    assert.deepEqual(body.value, remaining);
+    return body.revision === 3 ? Response.json({ message: "conflict" }, { status: 409 }) : Response.json({ revision: 5 });
+  });
+  const original = { ...base, value: before };
+  const saved = await saveCanvasMediaDraft("project", "canvas", original, remaining, base.title);
+  assert.equal(saved.record.revision, 5);
+  assert.deepEqual(writes, [3, 4]);
+
+  remote = { ...projected, items: [{ ...audio, text: "remote" }] };
+  await assert.rejects(saveCanvasMediaDraft("project", "canvas", original, remaining, base.title), /当前编辑已留在此页/);
+  assert.deepEqual(writes, [3, 4, 3]);
+});

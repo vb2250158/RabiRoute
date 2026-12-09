@@ -255,6 +255,7 @@ const canvas = useVideoCanvas(id => {
 const minimapOpen = ref(true);
 const minimap = canvas.minimap;
 const selectedIds = canvas.selectedIds;
+const deletingIds = ref<ReadonlySet<string>>(new Set());
 const openPanelId = ref("");
 watch(selectedIds, ids => {
   if (ids.length !== 1 || ids[0] !== openPanelId.value) openPanelId.value = "";
@@ -264,6 +265,7 @@ const minimapShapes = computed(() => {
   const selected = new Set(selectedIds.value);
   const paths = { selected: [] as string[], unselected: [] as string[] };
   for (const card of minimap.value.cards) {
+    if (deletingIds.value.has(card.id)) continue;
     const bucket = selected.has(card.id) ? paths.selected : paths.unselected;
     bucket.push(`M${card.x.toFixed(2)} ${card.y.toFixed(2)}h${card.width.toFixed(2)}v${card.height.toFixed(2)}h${(-card.width).toFixed(2)}z`);
   }
@@ -301,6 +303,7 @@ const { viewport, scale, handMode, canPan, dragging, canUndo, canRedo, transform
 type CanvasKind = "video" | "image" | "audio" | "text";
 type CanvasItem = { id: string; kind: CanvasKind; title: string; jobId?: string; asset?: Asset; text: string; imageModel?: string; imageSize?: string; imageTier?: string; imageKey?: string; imageBody?: string; imageComputeDeviceId?: string; audioMode?: "generate" | "reference"; audioModel?: string; audioParameters?: TtsParameters; audioSettingsOpen?: boolean; audioVoiceMode?: "default" | "custom"; audioVoice?: string; audioSpeed?: number; audioUrl?: string; audioError?: string; audioBusy?: boolean };
 const canvasItems = ref<CanvasItem[]>([{ id: "draft-1", kind: "video", title: "视频 1", text: "" }]);
+const displayedMediaItems = computed(() => canvasItems.value.filter(item => !deletingIds.value.has(item.id)));
 const activeVideoId = ref("draft-1");
 const editingMediaTextId = ref("");
 const selectedCanvasId = ref("draft-1");
@@ -312,9 +315,9 @@ watch(selectedIds, ids => {
 });
 canvas.add("draft-1");
 const activeVideo = computed(() => canvasItems.value.find(item => item.id === activeVideoId.value));
-const visibleMediaItems = computed(() => canvasItems.value.filter(item =>
+const visibleMediaItems = computed(() => displayedMediaItems.value.filter(item =>
   item.kind !== "video" && canvas.visibleCardIds.value.has(item.id)));
-const visibleVideoItems = computed(() => canvasItems.value.filter(item =>
+const visibleVideoItems = computed(() => displayedMediaItems.value.filter(item =>
   item.kind === "video" && (item.id === activeVideoId.value || canvas.visibleCardIds.value.has(item.id))));
 const selected = computed(() => snapshot.value?.jobs.find(job => job.id === activeVideo.value?.jobId));
 const openPopover = ref("");
@@ -351,8 +354,8 @@ function captureDraft() {
   return { prompt: prompt.value, model: model.value, mode: mode.value, width: width.value, height: height.value, frames: frames.value, seed: seed.value, firstFrame: firstFrame.value, lastFrame: lastFrame.value, firstName: firstName.value, lastName: lastName.value, shapes: { ...frameShapes.value }, references: [...references.value], quickGeneration: quickGeneration.value, generateAudio: generateAudio.value, referenceVideoSound: referenceVideoSound.value };
 }
 const drafts = new Map<string, ReturnType<typeof captureDraft>>();
-function selectCanvasVideo(item: CanvasItem, initialModel?: string) {
-  if (item.kind !== "video" || busy.value || uploading.value || activeVideoId.value === item.id) return;
+function selectCanvasVideo(item: CanvasItem, initialModel?: string, replacingDeleted = false) {
+  if (item.kind !== "video" || (!replacingDeleted && (busy.value || uploading.value)) || activeVideoId.value === item.id) return;
   drafts.set(activeVideoId.value, captureDraft());
   activeVideoId.value = item.id;
   const draft = drafts.get(item.id);
@@ -447,10 +450,17 @@ async function duplicateSelection(empty: boolean) {
   await insertEntries(entries, {offset:60});
 }
 async function deleteSelection() {
-  const ids = new Set(selectedIds.value);
   contextMenu.value = undefined;
-  await commitWorkflow(current => {
+  const ids = new Set(selectedIds.value.filter(id => !deletingIds.value.has(id)));
+  if (!ids.size || disposed) return;
+  const project = projectId.value, canvasId = mediaCanvasId.value;
+  const isCurrent = () => !disposed && projectId.value === project && mediaCanvasId.value === canvasId;
+  deletingIds.value = new Set([...deletingIds.value, ...ids]);
+  selectedIds.value = selectedIds.value.filter(id => !ids.has(id));
+  const remove = (current: WorkbenchCanvas) => {
     const removed = new Set(current.graph.nodes.filter(node => ids.has(node.id) || ids.has(node.config.legacyCardId)).map(node => node.id));
+    const mediaLinks = current.mediaLinks?.filter(link => !ids.has(link.from) && !ids.has(link.to));
+    if (!removed.size && mediaLinks?.length === current.mediaLinks?.length) return current;
     const nodes = current.graph.nodes.filter(node => !removed.has(node.id)).map(node => ({
       ...node, inputs:node.inputs?.filter(input => !removed.has(input.producerNodeId)),
     }));
@@ -458,17 +468,38 @@ async function deleteSelection() {
     const groups = current.graph.groups.map(group => ({...group,nodeIds:group.nodeIds.filter(id => !removed.has(id))}));
     return {...current, graph:{...current.graph,nodes,edges,groups},
       ...(current.outputs ? { outputs: current.outputs.filter(output => !removed.has(output.nodeId)) } : {}),
-      mediaLinks:current.mediaLinks?.filter(link => !ids.has(link.from) && !ids.has(link.to))};
-  });
-  canvasItems.value = canvasItems.value.filter(item => !ids.has(item.id));
-  selectedIds.value = selectedIds.value.filter(id => !ids.has(id));
-  for (const id of ids) { drafts.delete(id); delete canvas.positions.value[id]; }
-  if (ids.has(activeVideoId.value)) {
-    let next = canvasItems.value.find(item => item.kind === "video");
-    if (!next) { next = {id:browserUuid(),kind:"video",title:"视频 1",text:""}; canvasItems.value.push(next); canvas.add(next.id); }
-    selectCard(next);
+      mediaLinks};
+  };
+  try {
+    await commitWorkflow(remove, undefined, false, () => {
+      const removesMedia = canvasItems.value.some(item => ids.has(item.id));
+      canvasItems.value = canvasItems.value.filter(item => !ids.has(item.id));
+      if (ids.has(activeVideoId.value)) {
+        const next = canvasItems.value.find(item => item.kind === "video");
+        if (next) selectCanvasVideo(next, undefined, true);
+        else activeVideoId.value = "";
+      }
+      if (ids.has(selectedCanvasId.value)) selectedCanvasId.value = activeVideoId.value;
+      for (const id of ids) { drafts.delete(id); delete canvas.positions.value[id]; }
+      if (removesMedia) {
+        pendingDraft = true;
+        if (draftWriteFailed.value) {
+          draftFailure.value = "";
+          draftWriteFailed.value = false;
+        }
+      }
+    });
+  } catch (failure) {
+    if (isCurrent()) {
+      notice.value = `删除未保存，可再试一次。${failure instanceof Error ? failure.message : ""}`;
+      queueCanvasRefresh();
+    }
+  } finally {
+    if (isCurrent()) {
+      deletingIds.value = new Set([...deletingIds.value].filter(id => !ids.has(id)));
+      refreshOpenCanvas();
+    }
   }
-  notice.value = "已移除画布节点，作品历史和素材文件保留。";
 }
 function exportCard() {
   const entries = selectionEntries().map(entry => {
@@ -1349,7 +1380,7 @@ function refreshTextPreviews() {
 const focusedRunId = ref("");
 const activeCanvasRunId = computed(() => focusedRunId.value || (canvasActivity.value?.canvasId === mediaCanvasId.value ? canvasActivity.value.runId : ""));
 const flowNodes = computed(() => workspaceGraph.value?.graph.nodes.filter(node => !node.config.legacyCardId) ?? []);
-const visibleFlowNodes = computed(() => flowNodes.value.filter(node => canvas.visibleCardIds.value.has(node.id)));
+const visibleFlowNodes = computed(() => flowNodes.value.filter(node => !deletingIds.value.has(node.id) && canvas.visibleCardIds.value.has(node.id)));
 const flowNodesById = computed(() => new Map(flowNodes.value.map(node => [node.id, node])));
 const inputLinksByTarget = computed(() => workflowInputLinks(flowNodes.value));
 /** §5.3: material links and text links are one list, keyed by the upstream node. */
@@ -1533,6 +1564,7 @@ function nodeIcon(node: { kind: string; config?: Record<string, any> }) {
   return flowIcons[node.kind] || "mdi-sitemap-outline";
 }
 function portPosition(id: string, direction: "in" | "out") {
+  if (deletingIds.value.has(id)) return;
   const point = canvas.positions.value[id];
   if (!point) return;
   return { x: point.x + 130 + (direction === "out" ? canvas.cardSize(id).width : 0), y: point.y + canvas.portOffsets(id).io };
@@ -1662,8 +1694,8 @@ const wireHint = computed(() => {
   return { kind, label: edgeKindLabels[kind], x: (start.x + wire.point.x) / 2, y: (start.y + wire.point.y) / 2 };
 });
 const textSources = computed(() => [
-  ...canvasItems.value,
-  ...flowNodes.value.filter(node => node.kind === "agent" && node.config.textOutput === true).map(node => ({
+  ...displayedMediaItems.value,
+  ...flowNodes.value.filter(node => !deletingIds.value.has(node.id) && node.kind === "agent" && node.config.textOutput === true).map(node => ({
     id: node.id, kind: "text", title: node.title || "文本", text: nodeText(node), generated: true
   }))
 ]);
@@ -1937,7 +1969,7 @@ function refreshOpenCanvas() {
   const revision = requestedCanvasRevision;
   const mediaBusy = () => {
     const active = new Set(activeWorkflowLayouts());
-    return !!draftSaveFlight || (pendingDraft && !draftFailure.value) || canvasItems.value.some(item => active.has(item.id));
+    return deletingIds.value.size > 0 || !!draftSaveFlight || (pendingDraft && !draftFailure.value) || canvasItems.value.some(item => active.has(item.id));
   };
   if (disposed || !draftLoaded.value || !canvasId || revision === undefined || canvasRefresh) return;
   const controller = new AbortController(), epoch = canvasRefreshEpoch;
@@ -1988,7 +2020,7 @@ function refreshOpenCanvas() {
     if (canvasRefreshEpoch !== epoch) refreshOpenCanvas();
   });
 }
-function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanvas, editBase?: WorkbenchCanvas, needsMediaDraft = true) {
+function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanvas, editBase?: WorkbenchCanvas, needsMediaDraft = true, afterSave?: () => void) {
   const id = workspaceGraph.value?.id;
   const originProjectId = projectId.value;
   if (!id) return Promise.reject(new Error("画布尚未打开。"));
@@ -2000,17 +2032,28 @@ function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanva
     if (needsMediaDraft) {
       await flushMediaDraft();
       if (draftFailure.value) throw new Error(draftFailure.value);
+    } else if (afterSave) {
+      // A deletion can proceed after the in-flight media write settles, even when the draft needs repair.
+      await draftSaveFlight;
     }
+    if (!isCurrent()) throw new Error("当前画布已切换。");
     const readCurrent = () => request<WorkbenchCanvas>(endpoint, { signal: AbortSignal.timeout(15000) });
     const positionsAtSubmission = new Map(Object.entries(canvas.positions.value));
-    const current = editBase || !needsMediaDraft ? workspaceGraph.value! : await readCurrent();
+    const current = (editBase || !needsMediaDraft) && !afterSave ? workspaceGraph.value! : await readCurrent();
+    if (!isCurrent()) throw new Error("当前画布已切换。");
     const base = editBase ?? current;
     const edited = editBase || !needsMediaDraft ? editCanvas(base) : undefined;
-    if (edited === base) return current;
-    const saved = editBase || !needsMediaDraft ? await request<WorkbenchCanvas>(endpoint, {
+    if (edited === base && !afterSave) return current;
+    const saved = edited === base ? current : editBase || !needsMediaDraft ? await request<WorkbenchCanvas>(endpoint, {
       method: "PATCH", headers: { "content-type": "application/json" },
       body: JSON.stringify({ base, edited }),
       signal: AbortSignal.timeout(15000),
+    }).catch(async failure => {
+      const status = (failure as { status?: number } | null)?.status;
+      if (!afterSave || (status && status < 500)) throw failure;
+      const latest = await readCurrent().catch(() => undefined);
+      if (latest && editCanvas(latest) === latest) return latest;
+      throw failure;
     }) : await retryCanvasRevision(current, readCurrent, async current => {
       const edited = editCanvas(current);
       return request<WorkbenchCanvas>(endpoint, {
@@ -2021,6 +2064,7 @@ function commitWorkflow(editCanvas: (current: WorkbenchCanvas) => WorkbenchCanva
     if (!isCurrent()) return saved;
     const knownRevision = workspaceGraph.value?.revision ?? 0;
     applyWorkflowRecord(saved, positionsAtSubmission);
+    afterSave?.();
     if (saved.revision >= knownRevision && (projectTitle.value === current.name || projectTitle.value === mediaDraftBase?.title)) projectTitle.value = saved.name;
     // Graph saves preserve the media baseline only if the material and its card projection are unchanged.
     const mediaCards = (record: WorkbenchCanvas) => record.graph.nodes.filter(node => node.config.legacyCardId);
@@ -2891,7 +2935,7 @@ function canvasKeyboardShortcut(event: KeyboardEvent) {
     if (workflowPanel.value || noteDialog.value || nodeEditorNode.value) return;
     if (target !== document.body && target !== document.documentElement && !viewport.value.contains(target)) return;
     event.preventDefault();
-    if (!event.repeat) void action(deleteSelection);
+    if (!event.repeat) void deleteSelection();
     return;
   }
   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
@@ -3461,6 +3505,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("keydown", canvasKeyboardShortcut);
 });
 watch([projectId, mediaCanvasId], () => {
+  deletingIds.value = new Set();
   canvasRefresh?.abort();
   canvasRefresh = undefined;
   requestedCanvasRevision = undefined;
@@ -4081,7 +4126,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           <button role="menuitem" :disabled="busy || uploading" @click="action(() => duplicateSelection(true))"><v-icon icon="mdi-content-duplicate" size="17" />克隆空节点</button>
           <button role="menuitem" @click="exportCard"><v-icon icon="mdi-export-variant" size="17" />导出节点参数</button>
           <button role="menuitem" :disabled="busy || selectedIds.length !== 1" @click="openNoteEditor"><v-icon icon="mdi-comment-text-outline" size="17" />编辑节点注释</button>
-          <hr /><button role="menuitem" class="delete-node" :disabled="busy || uploading" @click="action(deleteSelection)"><v-icon icon="mdi-trash-can-outline" size="17" />删除节点</button>
+          <hr /><button role="menuitem" class="delete-node" :disabled="busy || uploading" @click="deleteSelection"><v-icon icon="mdi-trash-can-outline" size="17" />删除节点</button>
         </template>
         <template v-if="!contextMenu.itemId">
         <button role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('text'))"><v-icon icon="mdi-format-text" size="17" />文本</button>
