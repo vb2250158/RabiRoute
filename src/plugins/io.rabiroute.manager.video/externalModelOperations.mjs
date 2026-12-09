@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
+import { isIP } from "node:net";
 import { assetTypes } from "./assets.mjs";
 import { openMedia } from "./media.mjs";
 import { VideoError } from "./service.mjs";
@@ -28,6 +29,15 @@ const callFilters = {
 };
 const gibibyte = 1024 ** 3;
 const json = (properties, required, maxBytes = 16384) => ({ kind: "json", maxBytes, schema: { ...empty, properties, required } });
+
+function modelCallerIp(request) {
+  // A tunneled connection does not expose the end client at this socket.
+  if (request.headers["x-rabilink-internal-hop"] !== undefined) return undefined;
+  const value = request.socket?.remoteAddress;
+  if (typeof value !== "string") return undefined;
+  const mapped = value.startsWith("::ffff:") ? value.slice(7) : "";
+  return isIP(mapped) === 4 ? mapped : isIP(value) ? value : undefined;
+}
 
 function expiresAt(days) {
   if (days === null) return null;
@@ -225,7 +235,7 @@ export function createExternalModelOperations({ owner, service, models, catalog,
     if (!inference) throw new VideoError("模型服务正在准备。", 503);
     try {
       const caller = (await keys.list()).find(row => row.id === saved.key.id)?.name;
-      const attribution = { source: "api", caller, channel: input.url.pathname.slice(prefix.length) };
+      const attribution = { source: "api", caller, callerIp: modelCallerIp(input.request), channel: input.url.pathname.slice(prefix.length) };
       const invoke = () => inference.invoke(kind, { ...command, attribution }, input.signal, id => authorize(saved, id));
       let result;
       if (command.model.startsWith("speech:") && (kind === "tts" || kind === "asr")) {
@@ -305,9 +315,10 @@ export function createExternalModelOperations({ owner, service, models, catalog,
       if (category !== kind) throw new VideoError("所选模型与当前生成接口不匹配。", 400);
       await service.reapCompute(access);
       const caller = (await keys.list()).find(row => row.id === key.id)?.name;
+      const callerIp = modelCallerIp(input.request);
       return externalJob(await owner.submit(input.body, input.request.headers["idempotency-key"], access, {
         computeOnly: true, externalModelKeyId: key.id, modelAllowed: id => key.models.has(id),
-        ...(caller ? { modelCall: { source: "api", caller } } : {})
+        ...(caller || callerIp ? { modelCall: { source: "api", caller, callerIp } } : {})
       }), kind);
     }, {
       status: 202, body: { kind: "json", maxBytes: 25 * 1024 ** 2, schema: contracts.requests.command }, deadlineMs: 120000,

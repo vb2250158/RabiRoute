@@ -43,7 +43,8 @@ export function modelCallDetail({ history, service, keyNames }, id) {
       .filter(key => Number.isFinite(job[key]) || typeof job[key] === 'boolean').map(key => [key, job[key]]));
   return { ...call, catalogModelId: call.catalogModelId ?? job.model, catalogModelName: modelName,
     parameters: { ...(!hosted && job.workflowId ? { workflowId: job.workflowId } : {}), ...parameters,
-      ...(!hosted && job.firstFrame ? { firstFrame: true } : {}), ...(!hosted && job.lastFrame ? { lastFrame: true } : {}) } };
+      ...(!hosted && job.firstFrame ? { firstFrame: true } : {}), ...(!hosted && job.lastFrame ? { lastFrame: true } : {}) },
+    ...(job.externalModelKeyId && job.modelCall?.callerIp ? { callerIp: job.modelCall.callerIp } : {}) };
 }
 
 function mediaRows(service, keyNames, { source, kind, status, query }, activeOnly = false) {

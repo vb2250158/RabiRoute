@@ -31,6 +31,7 @@ export function createModelCallHistory(stateRoot, onError = () => {}) {
 
   function start(fields, { id = randomUUID(), startedAt = new Date().toISOString() } = {}) {
     const detail = Object.fromEntries(['model', 'provider', 'connection', 'device', 'caller', 'kind', 'reference', 'channel'].map(key => [key, label(fields[key])]));
+    if (fields.source === 'api' && fields.callerIp) detail.callerIp = fields.callerIp;
     try {
       if (!sources.includes(fields.source)) throw new Error('Invalid model call source');
       database(true).prepare('INSERT OR IGNORE INTO model_calls VALUES (?, ?, ?, ?, NULL, ?, NULL, ?)')
@@ -77,9 +78,12 @@ export function createModelCallHistory(stateRoot, onError = () => {}) {
       if (before) { filter.push('(startedAt, id) < (?, ?)'); args.push(...before); }
       const rows = connection.prepare(`SELECT * FROM model_calls ${filter.length ? 'WHERE ' + filter.join(' AND ') : ''}
         ORDER BY startedAt DESC, id DESC LIMIT ?`).all(...args, limit);
-      return rows.map(({ detail, usage, ownerPid, ...row }) => ({ ...row, ...JSON.parse(detail),
-        status: row.status === 'running' && ownerPid !== process.pid ? 'uncertain' : row.status,
-        usage: usage ? JSON.parse(usage) : {} }));
+      return rows.map(({ detail, usage, ownerPid, ...row }) => {
+        const { callerIp, ...summary } = JSON.parse(detail);
+        return { ...row, ...summary, ...(id && callerIp ? { callerIp } : {}),
+          status: row.status === 'running' && ownerPid !== process.pid ? 'uncertain' : row.status,
+          usage: usage ? JSON.parse(usage) : {} };
+      });
     },
     close() { db?.close(); db = undefined; }
   };

@@ -198,7 +198,8 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   const visible = await (await fetch(api + "/models", { headers: auth(second.apiKey) })).json();
   assert.deepEqual(visible.models.map((model: { id: string }) => model.id), [localModel]);
   const submit = (apiKey: string, body: object) => fetch(api + "/videos", {
-    ...json(body), headers: { ...auth(apiKey), "content-type": "application/json", "idempotency-key": "same-key-for-both-clients" }
+    ...json(body), headers: { ...auth(apiKey), "content-type": "application/json", "idempotency-key": "same-key-for-both-clients",
+      "x-rabilink-model-caller-ip": "192.0.2.42" }
   });
   const hostedCommand = { model: "api:test-autodl", prompt: "test", duration: 3, resolution: "480p竖" };
   assert.equal((await submit(second.apiKey, hostedCommand)).status, 403);
@@ -207,6 +208,7 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   const { id } = await firstResponse.json();
   const owned = service.jobs.get(id);
   assert.equal(owned.externalModelKeyId, first.key.id);
+  assert.equal(owned.modelCall?.callerIp, "127.0.0.1");
   assert.equal((await (await submit(first.apiKey, hostedCommand)).json()).id, id);
   assert.equal((await fetch(api + "/videos/" + id, { headers: auth(second.apiKey) })).status, 404);
   assert.equal((await fixtureState.request("/compute/jobs/" + id)).status, 404);
@@ -235,6 +237,7 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal(storage.maxBytes, null);
   assert.equal(storage.usedBytes, 10 + referencePng.length);
   const details = await (await fetch(admin + "/calls/" + id)).json();
+  assert.equal(details.callerIp, "127.0.0.1");
   assert.equal(details.media, "available");
   assert.deepEqual(details.inputs, [{ id: assetId, kind: "image" }]);
   const referencePreview = await fetch(admin + "/calls/" + id + "/media/" + assetId);
@@ -245,6 +248,7 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal(await mediaPreview.text(), "123");
   const filtered = await (await fetch(admin + "/calls?source=api&kind=video&status=succeeded&q=AutoDL")).json();
   assert.deepEqual(filtered.items.map((row: { id: string }) => row.id), [id]);
+  assert.equal(filtered.items[0].callerIp, undefined);
 
   const beforeUpdate = Date.now();
   const updated = await fetch(admin + "/keys/" + first.key.id, json({ expiresInDays: 90 }, "PATCH"));

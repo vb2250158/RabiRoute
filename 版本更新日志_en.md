@@ -26,6 +26,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench 0.2.183 records the network peer address for direct model API calls. Relayed calls remain without a caller IP when the external source has not been verified.
+
 - Core Manager (`io.rabiroute.manager.core`) 0.1.147 refreshes call history on job events and checks progress only while jobs are active. Quota and run clocks update locally.
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.146 shows model calls across all computers by default, displays cached records and media previews first, and refreshes elapsed time, queue status, and reported steps independently. The model library shows ComfyUI and AutoDL workflows and quota reset times. Pending generation notices appear in generation service settings.
