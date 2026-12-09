@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import { VideoService } from "./service.mjs";
 import { validateCommand, buildWorkflow } from "./workflow.mjs";
 import { generateCliImage } from "./cliImageGeneration.mjs";
@@ -17,6 +18,28 @@ async function fixture(t) {
   t.after(async () => { await service.close(); await fs.rm(stateRoot, { recursive: true, force: true }); });
   return { service, runtime, stopped: () => stopped };
 }
+
+test("Video recovery reads records concurrently within a bounded window", async t => {
+  const { service, runtime } = await fixture(t);
+  const directory = path.join(runtime.stateRoot, "jobs");
+  const jobs = Array.from({ length: 12 }, () => ({
+    id: randomUUID(), model: command.model, status: "failed", createdAt: new Date().toISOString(),
+  }));
+  await Promise.all(jobs.map(job => fs.writeFile(path.join(directory, job.id + ".json"), JSON.stringify(job))));
+  const read = fs.readFile.bind(fs);
+  let active = 0, peak = 0;
+  t.mock.method(fs, "readFile", async (file, options) => {
+    if (typeof file !== "string" || path.dirname(file) !== directory) return read(file, options);
+    peak = Math.max(peak, ++active);
+    try {
+      await new Promise(resolve => setImmediate(resolve));
+      return await read(file, options);
+    } finally { active--; }
+  });
+  await service.initialize();
+  assert.ok(peak > 1 && peak <= 4, `unexpected recovery read concurrency ${peak}`);
+  assert.equal(service.jobs.size, jobs.length);
+});
 test("invalid dimensions, frame counts, unknown fields and disguised images are rejected", () => {
   for (const change of [{ frames: 24 }, { width: 513 }, { seed: -1 }, { workflow: {} }, { firstFrame: "aGVsbG8=" }]) assert.throws(() => validateCommand({ ...command, ...change }, catalog));
   assert.equal(validateCommand(command, catalog).frames, 22);

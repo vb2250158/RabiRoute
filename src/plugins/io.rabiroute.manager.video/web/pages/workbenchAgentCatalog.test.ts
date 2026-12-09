@@ -5,6 +5,7 @@ import {
   workbenchAgentCatalog, workbenchAgentGroups, workbenchAgentLoading, type WorkbenchAgentEntry,
 } from "./workbenchAgentCatalog";
 import type { AgentInstance } from "@shared/agentInstance";
+import { readRegisteredSpeechModels } from "./workbenchSpeechModels";
 
 // One Agent instance is either the current Manager (local) or a RabiLink peer
 // (ownerDeviceId). The canvas Agent picker must never mix those two owners.
@@ -50,6 +51,24 @@ test("registered chat rows use their model service ID and never retain another e
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("the text and speech pickers accept an unfamiliar provider through the declared invocation", async t => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const model = { provider: "future-provider", name: "New service", model: "new-model", configured: true };
+  const services = [
+    { ...model, kind: "llm", id: "new-text", invocation: "generate-text" },
+    { ...model, kind: "llm", id: "no-text", provider: "compatible", invocation: null },
+    { ...model, kind: "tts", id: "new-speech", invocation: "synthesize", callable: true },
+    { ...model, kind: "tts", id: "workflow-only", invocation: "autodl-speech", callable: true },
+    { ...model, kind: "tts", id: "no-speech", provider: "compatible", invocation: null, callable: false },
+  ];
+  globalThis.fetch = async () => Response.json({ code: 0, data: { services } });
+  const signal = new AbortController().signal;
+  assert.deepEqual((await readWorkbenchChatModels(signal)).map(row => row.provider), ["new-text"]);
+  assert.deepEqual((await readRegisteredSpeechModels(signal)).map(row => row.apiServiceId), ["new-speech"]);
+  assert.deepEqual((await readRegisteredSpeechModels(signal, "fixture-peer")).map(row => row.apiServiceId), ["new-speech"]);
 });
 
 test("API subscriptions use product labels and keep independent service IDs in the same product family", async () => {

@@ -1068,6 +1068,95 @@ test("a CLI agent that finished its answer keeps the result even when the driver
   assert.equal(run.attempts.cli.artifacts.length, 1);
 });
 
+test("a Codex config startup error is shown in the node failure receipt", async t => {
+  const f = await fixture(t);
+  f.owner.cli = { resolve: async () => ({ executable: process.execPath, argv: ["cli-fixture"], cwd: f.output, env: {} }) };
+  f.owner.runtime.launchWorkbenchProcess = (_request, output) => ({
+    id: randomUUID(),
+    settled: (async () => {
+      await output("stderr", "Error loading config.toml: model_providers.missing: provider name must not be empty\n");
+      return { exitCode: 1, terminated: true };
+    })(),
+  });
+  const run = await f.run([{ id: "cli", kind: "agent", config: { cli: { provider: "codex" }, textPrompt: "Fixture prompt" } }]);
+  assert.equal(run.state, "completed_with_errors");
+  assert.equal(run.attempts.cli.reason, "Codex CLI 无法读取 config.toml。请查看本次运行日志中的配置错误。");
+  const results = await f.owner.cliRunResults(run.id);
+  assert.ok(results.results.cli.lines.some(line => line.stream === "stderr" && line.text.includes("provider name must not be empty")));
+});
+
+test("Agent reply artifacts follow Auto, Include and Exclude on each turn", async t => {
+  const f = await fixture(t);
+  const key = "agent-final-reply";
+  const rounds = [
+    { input: "Describe a cat", reply: "A tabby is sleeping.", file: false, mode: undefined, keys: [key] },
+    { input: "Write it to a file", reply: "A sleeping tabby.", file: true, mode: undefined, keys: ["result"] },
+    { input: "Include both", reply: "A sleeping kitten.", file: true, mode: "include", keys: ["result", key] },
+    { input: "Leave it in chat", reply: "A quiet kitten.", file: false, mode: "exclude", keys: [] },
+  ];
+  let prompt;
+  f.owner.cli = { resolve: async () => ({ executable: process.execPath, argv: ["cli-fixture"], cwd: f.output, env: {} }) };
+  let turn;
+  f.owner.runtime.launchWorkbenchProcess = (request, output) => ({
+    id: randomUUID(),
+    settled: (async () => {
+      prompt = request.stdin;
+      if (turn.file) await fs.writeFile(path.join(f.output, "result.txt"), turn.reply);
+      await output("stdout", JSON.stringify({ type: "item.completed", item: { type: "agent_message",
+        text: JSON.stringify({ status: "succeeded", text: turn.reply }) } }) + "\n");
+      await output("stdout", '{"type":"turn.completed"}\n');
+      return { exitCode: 0, terminated: true };
+    })(),
+  });
+  const artifacts = [];
+  for (const round of rounds) {
+    turn = round;
+    const run = await f.run([{ id: "agent", kind: "agent", config: { cli: { provider: "codex" },
+      textPrompt: round.input, finalReplyArtifact: round.mode, multiTurn: true,
+      ...(artifacts.length ? { conversation: [{ role: "assistant", text: rounds[0].reply }] } : {}) },
+      requirements: round.file ? [{ key: "result", root: "output", path: "result.txt", freshness: "produced", required: true }] : [] }]);
+    assert.equal(run.state, "succeeded");
+    assert.match(prompt, new RegExp(round.input));
+    assert.equal(run.attempts.agent.receipt.agentReply, round.reply);
+    assert.deepEqual(run.attempts.agent.artifacts.map(file => file.key), round.keys);
+    const reply = run.attempts.agent.artifacts.find(file => file.key === key);
+    if (reply) {
+      const file = await f.owner.runArtifact(run.id, reply.artifactId);
+      artifacts.push(path.join(file.root, file.artifact.path));
+    }
+  }
+  assert.match(prompt, /A tabby is sleeping/);
+  assert.equal(await fs.readFile(artifacts[0], "utf8"), rounds[0].reply);
+});
+
+test("long Agent CLI prompts and structured replies reach the run and archive intact", async t => {
+  const f = await fixture(t);
+  const textPrompt = "请给出完整正文。" + "原".repeat(21000) + "输入结尾";
+  const reply = "回".repeat(520000) + "回复结尾";
+  f.owner.cli = { resolve: async () => ({ executable: process.execPath, argv: ["cli-fixture"], cwd: f.output, env: {} }) };
+  f.owner.runtime.launchWorkbenchProcess = (request, output) => ({
+    id: randomUUID(),
+    settled: (async () => {
+      assert.ok(request.stdin.includes(textPrompt));
+      const event = JSON.stringify({ type: "item.completed", item: {
+        type: "agent_message", text: JSON.stringify({ status: "succeeded", text: reply }),
+      } });
+      for (let offset = 0; offset < event.length; offset += 50000) {
+        await output("stdout", event.slice(offset, offset + 50000));
+      }
+      await output("stdout", '\n{"type":"turn.completed"}\n');
+      return { exitCode: 0, terminated: true };
+    })(),
+  });
+  const run = await f.run([{ id: "cli", kind: "agent", config: { cli: { provider: "codex" }, textPrompt } }]);
+  assert.equal(run.state, "succeeded");
+  assert.equal(run.attempts.cli.receipt.agentReply, reply);
+  const artifact = run.attempts.cli.artifacts.find(row => row.key === "agent-final-reply");
+  assert.ok(artifact);
+  const file = await f.owner.runArtifact(run.id, artifact.artifactId);
+  assert.equal(await fs.readFile(path.join(file.root, file.artifact.path), "utf8"), reply);
+});
+
 test("a native tool command still fails the node when it exits non-zero", async t => {
   // The relaxation above is scoped to CLI drivers: a plain command's exit code stays
   // authoritative, otherwise a broken tool would silently count as success.
@@ -1082,7 +1171,7 @@ test("a native tool command still fails the node when it exits non-zero", async 
 test("Agent delivery uncertainty queries the same request and requires a formal completion",async t=>{
   const f=await fixture(t);await fs.writeFile(path.join(f.output,"brief.txt"),"示例任务书");let sends=0,completed=false,requestId;
   f.owner.runtime.agentTasks={send:async request=>{sends++;requestId=request.deliveryId;assert.equal(request.threadId,"exact-task");throw new Error("response lost");},inspect:async id=>{
-    assert.equal(id,requestId);return completed?{deliveryId:"native-receipt",request:{id:"native-request",status:"responded",response:{by:{threadId:"exact-task",agentAdapter:"test"},result:JSON.stringify({status:"succeeded"})}}}:{state:"accepted",request:{status:"awaiting_response"}};
+    assert.equal(id,requestId);return completed?{deliveryId:"native-receipt",request:{id:"native-request",status:"responded",response:{by:{threadId:"exact-task",agentAdapter:"test"},result:JSON.stringify({status:"succeeded",text:"本轮回复"})}}}:{state:"accepted",request:{status:"awaiting_response"}};
   }};
   const run=await f.run([{id:"agent",kind:"agent",config:{target:{threadId:"exact-task",agentAdapter:"test"},source:{sourceThreadId:"source",sourceAgentType:"codex",threadId:"must-not-override-target"},briefRef:{root:"output",path:"brief.txt"}}}]);
   assert.equal(run.state,"running");assert.equal(sends,1);
@@ -1092,6 +1181,8 @@ test("Agent delivery uncertainty queries the same request and requires a formal 
   const finished=await f.owner.read(run.id);
   assert.equal(finished.state,"succeeded");assert.equal(sends,1);
   assert.equal(finished.attempts.agent.reason,undefined);
+  assert.equal(finished.attempts.agent.receipt.agentReply,"本轮回复");
+  assert.equal(finished.attempts.agent.artifacts[0]?.key,"agent-final-reply");
 });
 
 test("a proven unsent Agent request can be recovered on an explicit refresh", async t => {

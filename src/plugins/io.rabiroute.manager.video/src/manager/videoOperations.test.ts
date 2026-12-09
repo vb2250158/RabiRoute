@@ -19,6 +19,7 @@ import { registerLanAgentBodyGuard } from "../../../../manager/lanAgentBodyAutho
 import { localModelSettingsRequestAllowed } from "../../../../manager/speechModelSettingsAccess.js";
 import { createExternalModelKeys } from "../../../../manager/externalModelKeys.js";
 import { externalModelPrefix } from "../../../../../packages/rabi-api-contract/request.mjs";
+const imageFixture = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4AWP8DwQMQMDEAAUAPfgEADYYS7QAAAAASUVORK5CYII=", "base64");
 // @ts-ignore Native plugin routes are packaged as ESM.
 import { createExternalModelOperations } from "../../externalModelOperations.mjs";
 // @ts-ignore Native plugin owners, exercised with controlled runtime drivers only.
@@ -33,11 +34,6 @@ import { VideoProjects } from "../../projects.mjs";
 import { RemoteVideoCompute } from "../../remoteCompute.mjs";
 // @ts-ignore Native plugin event source, with no state polling.
 import { createVideoApiEvents, createVideoOperationsOwner } from "../../apiOwner.mjs";
-
-const referencePng = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4AWPgq1jwHwAD5AIm7dgeDAAAAABJRU5ErkJggg==",
-  "base64"
-);
 
 // @ts-ignore Native field definitions are supplied by the current plugin activation.
 import { createVideoContracts } from "../../contracts.mjs";
@@ -168,7 +164,7 @@ test("external keys manage expiry and isolate native model jobs, media and refer
     for (const operationId of ["manager.video.jobs.submit", "manager.video.model-api.submit"]) {
       const match = items.find(item => item.operationId === operationId);
       assert.ok(match, `${query}: ${operationId}`);
-      assert.match(match.summary, /firstFrame.*lastFrame.*AutoDL.*workflowId.*parameters/);
+      assert.match(match.summary, /\{assetId\}.*firstFrame.*lastFrame.*AutoDL.*workflowId.*parameters.*自动转传/);
     }
   }
 
@@ -208,13 +204,21 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   const { id } = await firstResponse.json();
   const owned = service.jobs.get(id);
   assert.equal(owned.externalModelKeyId, first.key.id);
-  assert.equal(owned.modelCall?.callerIp, "127.0.0.1");
   assert.equal((await (await submit(first.apiKey, hostedCommand)).json()).id, id);
   assert.equal((await fetch(api + "/videos/" + id, { headers: auth(second.apiKey) })).status, 404);
   assert.equal((await fixtureState.request("/compute/jobs/" + id)).status, 404);
   const local = await submit(second.apiKey, { model: localModel, prompt: "test" });
   assert.equal(local.status, 202, await local.clone().text());
-  assert.notEqual((await local.json()).id, id);
+  const localId = (await local.json()).id;
+  assert.notEqual(localId, id);
+  Object.assign(owned, { status: "running", startedAt: new Date().toISOString(), progressStage: "采样",
+    progressValue: 3, progressMax: 20, progressUnit: "步" });
+  const activity = await fetch(admin + "/calls/active?source=api");
+  assert.equal(activity.status, 200, await activity.clone().text());
+  const live = await activity.json();
+  assert.equal(live.items.find((row: { id: string }) => row.id === id).progressValue, 3);
+  assert.equal(live.items.find((row: { id: string }) => row.id === localId).status, "queued");
+  assert.ok(live.items.every((row: { callerIp?: string }) => !Object.hasOwn(row, "callerIp")));
   const mp4 = id + "-autodl.mp4";
   await fs.mkdir(path.join(root, "provider-output"), { recursive: true });
   await fs.writeFile(path.join(root, "provider-output", mp4), "0123456789");
@@ -224,7 +228,7 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal(await media.text(), "123");
   assert.equal((await fetch(api + "/videos/" + id + "/content", { headers: auth(second.apiKey) })).status, 404);
   const asset = await fetch(api + "/assets?kind=image", {
-    method: "POST", headers: { ...auth(first.apiKey), "content-type": "image/png" }, body: referencePng
+    method: "POST", headers: { ...auth(first.apiKey), "content-type": "image/png" }, body: imageFixture
   });
   assert.equal(asset.status, 201, await asset.clone().text());
   const { id: assetId } = await asset.json();
@@ -235,20 +239,20 @@ test("external keys manage expiry and isolate native model jobs, media and refer
   assert.equal(owned.outputPurged, undefined, "old API output is retained when unlimited");
   const storage = await (await fetch(admin + "/media-storage")).json();
   assert.equal(storage.maxBytes, null);
-  assert.equal(storage.usedBytes, 10 + referencePng.length);
+  assert.equal(storage.usedBytes, 10 + imageFixture.length);
   const details = await (await fetch(admin + "/calls/" + id)).json();
   assert.equal(details.callerIp, "127.0.0.1");
   assert.equal(details.media, "available");
   assert.deepEqual(details.inputs, [{ id: assetId, kind: "image" }]);
   const referencePreview = await fetch(admin + "/calls/" + id + "/media/" + assetId);
   assert.equal(referencePreview.headers.get("content-type"), "image/png");
-  assert.deepEqual(Buffer.from(await referencePreview.arrayBuffer()), referencePng);
+  assert.deepEqual(Buffer.from(await referencePreview.arrayBuffer()), imageFixture);
   const mediaPreview = await fetch(admin + "/calls/" + id + "/media", { headers: { range: "bytes=1-3" } });
   assert.equal(mediaPreview.status, 206);
   assert.equal(await mediaPreview.text(), "123");
   const filtered = await (await fetch(admin + "/calls?source=api&kind=video&status=succeeded&q=AutoDL")).json();
-  assert.deepEqual(filtered.items.map((row: { id: string }) => row.id), [id]);
   assert.equal(filtered.items[0].callerIp, undefined);
+  assert.deepEqual(filtered.items.map((row: { id: string }) => row.id), [id]);
 
   const beforeUpdate = Date.now();
   const updated = await fetch(admin + "/keys/" + first.key.id, json({ expiresInDays: 90 }, "PATCH"));
@@ -541,9 +545,8 @@ test("native projects preserve original IDs, revisions, concurrent conflict and 
 
 test("native raw uploads keep all media kinds and metadata/Range reads without invoking a decoder process", async t => {
   const f = await fixture(t);
-  assert.equal((await f.request("/assets?kind=image", "POST", Buffer.from("not a PNG"))).status, 422);
   for (const kind of ["image", "video", "audio"]) {
-    const bytes = kind === "image" ? referencePng : Buffer.from("0123456789");
+    const bytes = kind === "image" ? imageFixture : Buffer.from("0123456789");
     const created = await f.request("/assets?kind=" + kind, "POST", bytes); assert.equal(created.status, 201); const asset = await created.json(); assert.equal(asset.kind, kind);
     const metadata = await f.request("/assets/" + asset.id + "?metadata=1"); assert.equal(metadata.status, 200); assert.equal((await metadata.json()).id, asset.id);
     const content = await f.request("/assets/" + asset.id, "GET", undefined, { range: "bytes=2-5" });

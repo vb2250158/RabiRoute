@@ -79,11 +79,17 @@ test("asset IDs become readable only after successful inspection; oversized and 
   const stateRoot=await fs.mkdtemp(path.join(os.tmpdir(),"video-assets-"));
   t.after(()=>fs.rm(stateRoot,{recursive:true,force:true}));
   let valid=true;
-  const runtime={stateRoot,inspectAsset:async()=>{if(!valid) throw new Error("decode failed");return {width:512,height:512};}};
+  const runtime={stateRoot,installed:async()=>true,inspectAsset:async kind=>{
+    assert.notEqual(kind, "image", "PNG validation must not use the installed ComfyUI runtime");
+    if(!valid) throw new Error("decode failed");
+    return {width:512,height:512};
+  }};
   const assets=new VideoAssets(runtime);
-  const body=()=>{const stream=Readable.from([Buffer.from("test")]);stream.headers={};return stream;};
-  const record=await assets.upload(body(),"image");
-  assert.equal((await assets.read(record.id)).width,512);
+  const body=(bytes=Buffer.from("test"))=>{const stream=Readable.from([bytes]);stream.headers={};return stream;};
+  const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEUlEQVR4AWP8DwQMQMDEAAUAPfgEADYYS7QAAAAASUVORK5CYII=", "base64");
+  const record=await assets.upload(body(png),"image");
+  assert.equal((await assets.read(record.id)).width,2);
+  await assert.rejects(assets.upload(body(), "image"), /无法解码/);
   await assert.rejects(assets.read("../../anything"));
   valid=false; await assert.rejects(assets.upload(body(),"video"),/无法解码/);
   assert.equal((await fs.readdir(assets.root)).filter(name=>name.endsWith(".json")).length,1);
