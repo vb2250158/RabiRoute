@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Workbench 0.2.159 uses the model host's invocation metadata and video workflow definitions to list supported models, including newly registered providers and workflows.
+
 - Voice Assistant 1.1.83 shares the subscription catalog cache on the model host across the model library, Workbench, and remote APIs. The host restores the catalog from disk after restart and coalesces concurrent refreshes in the background. OpenCode connection and Codex account changes invalidate the applicable catalog entries.
 
 - Desktop Assistant 0.2.8 supplies an internal credential revision so the model catalog cache detects API key changes.

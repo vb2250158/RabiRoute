@@ -11,6 +11,8 @@ import { apiModelGroup } from "../../../../../ribiwebgui/src/modelApiFamilies";
 import { previewAccessDenied } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { readWorkbenchPreview, writeWorkbenchPreview } from "./workbenchReadPreviews";
 import { postRouteAgentThreadAction } from "../../../../../ribiwebgui/src/routeAgentThreadClient";
+import type { ApiModelInvocation } from "../../../../../ribiwebgui/src/components/apiModelCatalog";
+import { supportsWorkbenchModelInvocation } from "./workbenchApiModelInvocation";
 
 const detectionError = "暂时无法检测本机 Agent。";
 const directoryError = "无法读取已接入的 Agent 会话。";
@@ -190,7 +192,7 @@ export function workbenchAgentEntry(entries: readonly WorkbenchAgentEntry[], key
 type ChatService = {
   id: string; kind: string; provider: string; model: string; name: string;
   catalogProvider?: string; connectionId?: string; connectionName?: string;
-  modelLabel?: string; accountUsername?: string; configured?: boolean;
+  modelLabel?: string; accountUsername?: string; configured?: boolean; invocation?: ApiModelInvocation | null;
 };
 const chatModelsPreviewKey = ["workbench-chat-api-model-groups"];
 export const cachedWorkbenchChatModels = () => readWorkbenchPreview<WorkbenchAgentEntry[]>(chatModelsPreviewKey);
@@ -208,7 +210,7 @@ export async function readWorkbenchChatModels(signal: AbortSignal): Promise<Work
     throw Object.assign(Error("无法读取已登记的 API 模型。"), { status: response.status });
   }
   const rows = (body.data.services as ChatService[])
-    .filter(row => row?.kind === "llm" && row.configured && row.id && ["compatible", "workbuddy-cn", "chatgpt-plan", "codex-subscription", "workbuddy-http", "grok-subscription"].includes(row.provider))
+    .filter(row => row?.kind === "llm" && row.configured && row.id && supportsWorkbenchModelInvocation(row, "generate-text"))
     .map((row): WorkbenchAgentEntry => {
       const group = apiModelGroup(row);
       const family = group?.family;

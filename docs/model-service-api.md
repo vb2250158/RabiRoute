@@ -39,6 +39,8 @@ curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
 | `GET /videos/{id}` | 查询原任务。任务成功时返回相对于 `BASE_URL/` 的 `content` 路径。 |
 | `GET /videos/{id}/content` | 下载 MP4。支持 `Range`。中转上传和单段下载默认最多 40 MiB，大视频可分段下载。 |
 
+增加使用现有协议的模型时，在模型主机登记连接和模型 ID。调用方重新读取 `GET /models` 后即可按相同协议调用已获授权的模型。工作台从模型主机读取 `invocation`，据此选择文本生成、语音合成或视频工作流。视频参数来自主机返回的工作流定义。接入不同的上游协议时，由模型服务把该协议接入现有调用方式。
+
 本地视频示例使用 MiniMax H3 文生视频。首尾帧可使用 `firstFrame` 和 `lastFrame` 传入 Base64 编码的 PNG。选择多模态参考模型时，用 `references` 传入上传返回的素材 ID。
 
 ```sh

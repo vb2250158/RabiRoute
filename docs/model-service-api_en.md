@@ -39,6 +39,8 @@ curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
 | `GET /videos/{id}` | Check the job. A successful job returns its `content` path relative to `BASE_URL/`. |
 | `GET /videos/{id}/content` | Download the MP4. The endpoint supports `Range`. Relayed uploads and individual download ranges are limited to 40 MiB by default. |
 
+To add a model that uses an existing protocol, register the connection and model ID on its host. Clients can reload `GET /models` and use the same protocol for any authorized model. Workbench uses the model host's `invocation` field to select text generation, speech synthesis, or a video workflow. It reads workflow parameters from the host. To support a different upstream protocol, integrate it at the model service and expose the appropriate existing operation.
+
 The local example uses MiniMax H3 for text-to-video. Pass Base64-encoded PNG images as `firstFrame` and `lastFrame`. For the multimodal reference model, pass uploaded asset IDs in `references`.
 
 ```sh

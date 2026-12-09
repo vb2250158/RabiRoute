@@ -4,10 +4,10 @@ export type AutoDlWorkflow = { id:string; name:string; uuid:string; outputType:s
 type Provider = { workflows?: AutoDlWorkflow[]; id: string; label: string; credentialMode?: string; modes?: { id: string; label: string; endpoint: string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
 type ApiModelGrouping = { catalogProvider?: string; connectionId?: string; connectionName?: string; modelLabel?: string };
 export type ApiModelInvocation = "generate-text" | "synthesize" | "autodl-speech" | "transcribe" | "search" | "video-workflow";
-export type ApiModelService = ApiModelGrouping & { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string; invocation?: ApiModelInvocation | null };
+export type ApiModelService = ApiModelGrouping & { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string; invocation?: ApiModelInvocation | null; workflow?: AutoDlWorkflow };
 type ApiModelCatalogView = 'configured' | 'subscriptions';
 export type ApiModelCatalog = { services: ApiModelService[]; providers: Record<string, Provider[]>; view?: ApiModelCatalogView };
-export type SharedApiModelService = ApiModelGrouping & Pick<ApiModelService, "kind" | "provider" | "name" | "model" | "configured" | "invocation"> & { id: string; callable: boolean };
+export type SharedApiModelService = ApiModelGrouping & Pick<ApiModelService, "kind" | "provider" | "name" | "model" | "configured" | "invocation" | "workflow"> & { id: string; callable: boolean };
 
 export function isApiModelProvider(id: string, credentialMode?: string) {
   return id !== "model-native" && credentialMode !== "official-login";
