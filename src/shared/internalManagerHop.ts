@@ -1,9 +1,10 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
 
 export type InternalManagerHopClaims = Readonly<{
   kind: "peer" | "relay"; generation: string; scope: string; deviceId: string;
-  method: string; target: string; nonce: string; issuedAt: number; authenticatedAt?: number;
+  method: string; target: string; nonce: string; issuedAt: number; authenticatedAt?: number; externalModelCallerIp?: string;
 }>;
 type HopInput = Omit<InternalManagerHopClaims, "nonce" | "issuedAt">;
 const key = randomBytes(32);
@@ -24,7 +25,8 @@ function validInput(value: HopInput): boolean {
     && typeof value.target === "string" && value.target.length <= 8192 && value.target.startsWith("/")
     && !value.target.startsWith("//") && !/[\\#\u0000-\u0020\u007f]/.test(value.target)
     // Relay owns authenticatedAt; only the locally issued proof uses this host's clock.
-    && (value.authenticatedAt === undefined || Number.isSafeInteger(value.authenticatedAt) && value.authenticatedAt >= 0);
+    && (value.authenticatedAt === undefined || Number.isSafeInteger(value.authenticatedAt) && value.authenticatedAt >= 0)
+    && (value.externalModelCallerIp === undefined || value.kind === "relay" && typeof value.externalModelCallerIp === "string" && Boolean(isIP(value.externalModelCallerIp)));
 }
 function mac(encoded: string): Buffer { return createHmac("sha256", key).update(domain + encoded).digest(); }
 function cleanup(now: number): void {
@@ -43,7 +45,8 @@ export function issueInternalManagerHopHeaders(input: HopInput, guard?: OwnedGua
   const claims: InternalManagerHopClaims = {
     kind: input.kind, generation: input.generation, scope: input.scope, deviceId: input.deviceId,
     method: input.method, target: input.target, nonce: randomBytes(24).toString("base64url"), issuedAt: Date.now(),
-    ...(input.authenticatedAt === undefined ? {} : { authenticatedAt: input.authenticatedAt })
+    ...(input.authenticatedAt === undefined ? {} : { authenticatedAt: input.authenticatedAt }),
+    ...(input.externalModelCallerIp === undefined ? {} : { externalModelCallerIp: input.externalModelCallerIp })
   };
   if (guard) issuedGuards.set(claims.nonce, { expiresAt: claims.issuedAt + lifetime + 1000, guard });
   const encoded = Buffer.from(JSON.stringify(claims)).toString("base64url");

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { attachTunnelBroker } from "./lib/rabilink-tunnel-broker.mjs";
+import { modelHistoryCors, serveModelHistory, validModelApiQuery } from "./rabilink-model-history.mjs";
 import { createHtmlShareRelay } from "../src/plugins/io.rabiroute.manager.html-shares/relay/rabilink-html-shares.mjs";
 import { createPcPairingService, findPcCredential, assertPcPairingCsrf } from './rabilink-pc-pairing.mjs';
 import { PC_PAIRING_CLIENT_FILES, pcPairingPanelHtml, pcPairingBrowserScript } from './rabilink-pc-pairing-ui.mjs';
@@ -10,6 +11,7 @@ import { accountHostTargets, createHostAccountService, isHostAccountScope } from
 import { relayTimeout, clientTimeout } from "./lib/relay-timeouts.mjs";
 import { createRelayAccountLog, createRelayEventLog } from "./lib/rabilink-relay-logs.mjs";
 import http from "node:http";
+import { isIP } from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from 'node:url';
@@ -45,6 +47,12 @@ const deviceLogDir = path.join(dataDir, "device-logs");
 const deviceMediaDir = path.join(dataDir, "device-media");
 const deviceMediaMaxBytes = clamp(Number(process.env.RABILINK_RELAY_DEVICE_MEDIA_MAX_BYTES || 64 * 1024 * 1024), 1024 * 1024, 512 * 1024 * 1024);
 const deviceMediaTtlMs = clamp(Number(process.env.RABILINK_RELAY_DEVICE_MEDIA_TTL_MS || 7 * 24 * 60 * 60 * 1000), 60 * 60 * 1000, 30 * 24 * 60 * 60 * 1000);
+const modelInputDirectory = ".model-inputs";
+const modelInputTtlMs = 24 * 60 * 60 * 1000;
+const modelInputCapacity = 2 * 1024 ** 3;
+const modelInputTypes = new Map([["image/png", "png"], ["video/mp4", "mp4"], ["audio/wav", "wav"]]);
+const modelInputPath = /^\/api\/rabilink\/model-inputs\/([a-f0-9]{64})\.(png|mp4|wav)$/;
+let modelInputUploads = 0;
 let deviceMediaCleanupTimer = null;
 let deviceMediaCleanupDeadline = 0;
 const accountLogMaxRows = clamp(Number(process.env.RABILINK_RELAY_ACCOUNT_LOG_MAX_ROWS || 300), 50, 2000);
@@ -1720,23 +1728,25 @@ function mediaPath(appId, mediaId, fileName) {
 
 function cleanupExpiredDeviceMedia() {
   const now = Date.now();
-  const cutoff = now - deviceMediaTtlMs;
   let nextExpiry = 0;
   for (const appEntry of fs.readdirSync(deviceMediaDir, { withFileTypes: true })) {
     if (!appEntry.isDirectory()) continue;
+    const modelInput = appEntry.name === modelInputDirectory;
+    const ttlMs = modelInput ? modelInputTtlMs : deviceMediaTtlMs;
     const appDirectory = path.join(deviceMediaDir, appEntry.name);
     for (const mediaEntry of fs.readdirSync(appDirectory, { withFileTypes: true })) {
       if (!mediaEntry.isFile()) continue;
       const target = path.join(appDirectory, mediaEntry.name);
       try {
         const modifiedAt = fs.statSync(target).mtimeMs;
-        if (modifiedAt <= cutoff) fs.unlinkSync(target);
+        if (modifiedAt + ttlMs <= now) fs.unlinkSync(target);
         else {
-          const expiresAt = modifiedAt + deviceMediaTtlMs;
+          const expiresAt = modifiedAt + ttlMs;
           if (!nextExpiry || expiresAt < nextExpiry) nextExpiry = expiresAt;
         }
       } catch (error) {
-        console.warn(`Unable to expire RabiLink media ${mediaEntry.name}: ${error instanceof Error ? error.message : String(error)}`);
+        if (modelInput) console.warn("Unable to expire a model input:", error?.code);
+        else console.warn(`Unable to expire RabiLink media ${mediaEntry.name}: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
     try {
@@ -1810,6 +1820,56 @@ function handleDeviceMediaDownload(req, url, res) {
     "cache-control": "private, no-store"
   });
   fs.createReadStream(target).pipe(res);
+}
+
+const modelInputHeaders = { "cache-control": "private, no-store", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
+
+async function handleModelInputUpload(req, url, res) {
+  // These inputs can be fetched by a model provider. Only a registered PC may create one.
+  const auth = authorizeRabiLinkRequest(req, url, {});
+  if (url.search || !auth.pcCredential || !isHostAccountScope(auth.app))
+    return sendJson(res, 403, { error: "MODEL_INPUT_PC_REQUIRED" }, modelInputHeaders);
+  const extension = modelInputTypes.get(req.headers["content-type"]);
+  if (!extension) return sendJson(res, 415, { error: "MODEL_INPUT_TYPE_INVALID" }, modelInputHeaders);
+  if (modelInputUploads >= 4) return sendJson(res, 429, { error: "MODEL_INPUT_UPLOAD_BUSY" }, modelInputHeaders);
+  modelInputUploads++;
+  try {
+    const raw = await readRawBody(req, { maxBytes: Math.min(deviceMediaMaxBytes, 64 * 1024 ** 2), label: "Model input" });
+    if (!raw.length) return sendJson(res, 400, { error: "MODEL_INPUT_EMPTY" }, modelInputHeaders);
+    const current = authorizeRabiLinkRequest(req, url, {});
+    if (current.pcCredential?.id !== auth.pcCredential.id)
+      return sendJson(res, 403, { error: "MODEL_INPUT_PC_REQUIRED" }, modelInputHeaders);
+    const directory = path.join(deviceMediaDir, modelInputDirectory);
+    fs.mkdirSync(directory, { recursive: true });
+    const size = fs.readdirSync(directory, { withFileTypes: true }).reduce((total, entry) =>
+      entry.isFile() ? total + fs.statSync(path.join(directory, entry.name)).size : total, 0);
+    if (size + raw.length > modelInputCapacity)
+      return sendJson(res, 503, { error: "MODEL_INPUT_STORAGE_FULL" }, modelInputHeaders);
+    const name = `${randomBytes(32).toString("hex")}.${extension}`;
+    const file = path.join(directory, name);
+    fs.writeFileSync(file, raw, { flag: "wx", mode: 0o600 });
+    scheduleDeviceMediaCleanup(fs.statSync(file).mtimeMs + modelInputTtlMs);
+    return sendJson(res, 201, { path: `/api/rabilink/model-inputs/${name}` }, modelInputHeaders);
+  } finally {
+    modelInputUploads--;
+  }
+}
+
+function handleModelInputDownload(req, url, res) {
+  const match = !url.search && url.pathname.match(modelInputPath);
+  const missing = () => sendJson(res, 404, { error: "MODEL_INPUT_NOT_FOUND" }, modelInputHeaders);
+  if (!match) return missing();
+  const [, token, extension] = match;
+  const file = path.join(deviceMediaDir, modelInputDirectory, `${token}.${extension}`);
+  const stat = fs.statSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.mtimeMs + modelInputTtlMs <= Date.now()) return missing();
+  const contentType = [...modelInputTypes].find(([, ext]) => ext === extension)[0];
+  const headers = { ...modelInputHeaders, "content-type": contentType, "content-length": String(stat.size) };
+  if (req.method === "HEAD") { res.writeHead(200, headers); return res.end(); }
+  const stream = fs.createReadStream(file);
+  res.once("close", () => stream.destroy());
+  stream.once("error", () => res.headersSent ? res.destroy() : missing());
+  stream.once("open", () => { res.writeHead(200, headers); stream.pipe(res); });
 }
 
 function isTrackedMobileChat(raw, pathname) {
@@ -2013,7 +2073,8 @@ function claimWebguiRequests(limit, deviceId, appId = "", deviceGuid = "", pcCre
     request.leaseUntil = now + leaseMs;
     request.attempts += 1;
     result.push(request.externalModel ? {
-      ...webguiRequestForResponse(request), bodyBase64: request.bodyBase64, externalModelAuthorization: request.externalModel.authorization
+      ...webguiRequestForResponse(request), bodyBase64: request.bodyBase64, externalModelAuthorization: request.externalModel.authorization,
+      externalModelCallerIp: request.externalModel.callerIp
     } : webguiRequestForResponse(request));
     if (request.externalModel) {
       request.externalModel.authorization = "";
@@ -3490,15 +3551,31 @@ function handleWorkerMessageAppend(req, url, res, body) {
   if (!worker) return sendRabiLinkError(res, 403, 'Source Rabi PC is outside the application directory.');
   loadRelayRuntimeState();
   const candidates = Array.isArray(body?.messages) ? body.messages : [body];
+  const outbound = candidates.slice(0, 50).map((candidate, index) => ({
+    candidate,
+    index,
+    text: extractText(candidate),
+    portableEnvelope: portableTargetEnvelope(candidate, body),
+    attachments: portableAttachments(candidate?.attachments === undefined ? body?.attachments : candidate.attachments)
+  })).filter(({ text, attachments }) => text || attachments.length > 0);
+  const phoneTargetIds = new Set(outbound.flatMap(({ portableEnvelope }) =>
+    portableEnvelope.targetDeviceIds.filter(id => id.startsWith("rabi-phone-"))));
+  if (phoneTargetIds.size > 0) {
+    const store = readAppStore();
+    const registered = new Set(store.workers.filter(item => item.appId === auth.app.id && isRegisteredPhone(item)).map(item => item.id));
+    const unknownPhone = [...phoneTargetIds].find(id => !registered.has(id));
+    if (unknownPhone) {
+      return sendJson(res, 422, {
+        code: -1, ok: false, status: "failed", errorCode: "RABILINK_PHONE_TARGET_NOT_REGISTERED",
+        message: "The target phone is not registered for this RabiLink application. Read the device directory and use its exact device ID."
+      });
+    }
+  }
   const source = stringValue(body?.source || body?.sender || "Rabi");
   const created = [];
   const accepted = [];
   let deduplicatedCount = 0;
-  for (const [index, candidate] of candidates.slice(0, 50).entries()) {
-    const text = extractText(candidate);
-    const portableEnvelope = portableTargetEnvelope(candidate, body);
-    const attachments = portableAttachments(candidate?.attachments === undefined ? body?.attachments : candidate.attachments);
-    if (!text && attachments.length === 0) continue;
+  for (const { candidate, index, text, portableEnvelope, attachments } of outbound) {
     const proactive = candidate?.proactive === undefined
       ? body?.proactive !== false
       : candidate.proactive !== false;
@@ -5888,14 +5965,18 @@ let externalModelRelayFlightCount = 0;
 async function handleExternalModelApi(req, url, res) {
   const match = url.pathname.match(/^\/api\/rabilink\/model-api\/([a-z0-9-]{16,80})(\/.*)$/i);
   const pathname = match ? externalModelPrefix + match[2] : "";
+  const cors = modelHistoryCors(req, pathname);
+  if (req.method === "OPTIONS" && cors["access-control-allow-origin"]) {
+    return res.writeHead(204, { ...cors, "cache-control": "no-store" }).end();
+  }
   if (!externalModelRoute(req.method, pathname)) return sendJson(res, 404, { error: "MODEL_API_ROUTE_NOT_FOUND" });
   const authorization = String(req.headers.authorization || "");
-  const headers = { "cache-control": "no-store" };
+  const headers = { ...cors, "cache-control": "no-store" };
   if (!externalModelAuthorization.test(authorization)) {
     return sendJson(res, 401, { error: "MODEL_API_KEY_REQUIRED" }, { ...headers, "www-authenticate": 'Bearer realm="RabiRoute Model API"' });
   }
-  // Only the asset kind is a query input. Access keys always travel in the authorization header.
-  if ([...url.searchParams.keys()].some(key => key !== "kind" || !pathname.endsWith("/assets"))) {
+  // Access keys always travel in the authorization header.
+  if (!validModelApiQuery(pathname, url.searchParams)) {
     return sendJson(res, 400, { error: "MODEL_API_QUERY_INVALID" }, headers);
   }
   const store = readAppStore();
@@ -5928,8 +6009,13 @@ async function handleExternalModelApi(req, url, res) {
     const rawBody = req.method === "POST"
       ? await readRawBody(req, { maxBytes: Math.min(webguiBodyMaxBytes, externalModelRelayMaxBytes), label: "Model API" }) : Buffer.alloc(0);
     if (res.destroyed) return;
+    const peer = req.socket.remoteAddress;
+    // The managed Caddy proxy connects over loopback and replaces untrusted X-Forwarded-For.
+    const source = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1"
+      ? req.headers["x-forwarded-for"] : peer;
+    const callerIp = typeof source === "string" && isIP(source) ? source : undefined;
     request = createWebguiRequest(req, target, pathname + url.search, rawBody, {
-      authorization, targetGuid: guid, credentialHash: target.credential.credentialHash
+      authorization, targetGuid: guid, credentialHash: target.credential.credentialHash, callerIp
     });
     const settled = await waitForWebguiRequest(request, Math.max(1, request.expiresAt - Date.now()));
     if (res.destroyed) return;
@@ -5964,6 +6050,7 @@ async function handleExternalModelApi(req, url, res) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   try {
+    if (await serveModelHistory(req, url, res)) return;
     if (url.pathname.startsWith("/api/rabilink/model-api/")) return await handleExternalModelApi(req, url, res);
     if (await htmlShareRelay.handle(req, url, res)) return;
     if (url.pathname === '/api/rabilink/mobile/web-session') return await issueMobileSettingsSession(req, url, res);
@@ -6117,6 +6204,12 @@ const server = http.createServer(async (req, res) => {
         return res.end();
       }
       return await handleSpeechProxy(req, url, res);
+    }
+    if (req.method === "POST" && url.pathname === "/api/rabilink/model-inputs") {
+      return await handleModelInputUpload(req, url, res);
+    }
+    if (["GET", "HEAD"].includes(req.method) && url.pathname.startsWith("/api/rabilink/model-inputs/")) {
+      return handleModelInputDownload(req, url, res);
     }
     if (req.method === "POST" && url.pathname === "/api/rabilink/devices/media") {
       return await handleDeviceMediaUpload(req, url, res);

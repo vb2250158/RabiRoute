@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import { createServer, IncomingMessage } from 'node:http';
+import { once } from 'node:events';
+import { Socket, type AddressInfo } from 'node:net';
+import { setTimeout } from 'node:timers/promises';
+import test from 'node:test';
+import { ManagerPluginRouteRegistry } from '../../../../manager/managerPluginRouteRegistry.js';
+import { createAgentThreadDirectory, createAgentThreadDirectoryOperations } from './agentThreadDirectory.js';
+
+test('Rabi reads cached running tasks across owners, retains exact identity, and fences stale status', async t => {
+  let clock = 100_000, scope = 'account-one', offline = false, pages = 0, wrongHistory = false;
+  let release!: () => void;
+  const firstScan = new Promise<void>(resolve => { release = resolve; });
+  const local = { instanceId: 'desktop', agentId: 'local:codex', provider: 'codex', computer: 'Development PC',
+    label: 'Codex', online: true, supported: true, local: true };
+  const directory = createAgentThreadDirectory({
+    targets: () => [local, { ...local, agentId: 'local:dsh', provider: 'dsh', label: 'DSH' }],
+    async list(target, offset) {
+      pages++;
+      await firstScan;
+      if (target.provider === 'codex') return { threads: [{ id: 'historical', title: 'Local history' }], nextOffset: 200 };
+      return offset === 0
+        ? { threads: [{ id: 'same', title: 'Shared title', status: { type: 'active', activeFlags: ['waitingOnApproval'] } }], nextOffset: 200 }
+        : { threads: [{ id: 'dsh-active', title: 'Local DSH task', active: true }], nextOffset: null };
+    },
+    async activeCodex() { return { activeSessions: [{ id: 'same', title: 'Shared title' }] }; },
+    peerScope: () => scope,
+    async peers() { return [{ deviceId: 'peer', name: 'Peer PC', online: !offline }]; },
+    async peerRead(device, path) {
+      assert.equal(device, 'peer');
+      if (path.includes('/read?')) {
+        assert.match(path, /threadId=same/);
+        return { thread: { id: wrongHistory ? 'other' : 'same', title: 'Shared title' }, history: { source: 'peer' } };
+      }
+      return { ready: true, sources: [{ instanceId: 'other-desktop', agentId: 'local:dsh', provider: 'dsh', label: 'DSH',
+        computer: 'Peer PC', state: 'ready', complete: true, activityComplete: true, observedAt: 20,
+        threads: [{ id: 'same', title: 'Shared title', state: 'running' }] }] };
+    },
+    async read(_target, id, history) {
+      return { thread: { id, title: 'Exact older task', state: 'idle' }, ...(history ? { history: { source: 'local' } } : {}) };
+    },
+    authorize: request => request.headers['test-unauthorized'] !== 'yes',
+    peerRequest: request => request.headers['test-peer'] === 'yes'
+  }, { now: () => clock, interval: 100 });
+  const operations = createAgentThreadDirectoryOperations(directory);
+  const [list, read, localSnapshot] = operations;
+  const registry = new ManagerPluginRouteRegistry();
+  const registration = registry.registerOperations('thread-directory-test', operations);
+  const server = createServer((request, response) => {
+    if (!registry.handle(request, new URL(request.url!, 'http://fixture'), response)) response.writeHead(404).end();
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await registration.dispose();
+    server.closeAllConnections();
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  type Listed = { id: string; sourceId: string; provider: string; state: string; deviceId?: string };
+  const invoke = async (op: typeof list, query: string, peer = false) => {
+    const response = await fetch(base + op.contract.pathTemplate + query, { headers: peer ? { 'test-peer': 'yes' } : {} });
+    const body = await response.json() as { data?: { ready: boolean; threads?: Listed[]; thread?: Listed; history?: unknown } };
+    return { status: response.status, body };
+  };
+  const dispose = directory.start();
+  t.after(async () => { release(); await dispose(); });
+
+  const cold = await invoke(list!, '?state=running');
+  assert.equal(cold.body.data?.ready, false);
+  assert.ok(cold.body.data?.threads?.every(row => row.deviceId === 'peer'), 'a warming local adapter does not block a ready peer');
+  release();
+  for (let attempt = 0; !directory.snapshot().ready && attempt < 50; attempt++) await setTimeout(2);
+  const result = await invoke(list!, '?state=running');
+  const threads = result.body.data?.threads ?? [];
+  assert.equal(threads.length, 3);
+  assert.equal(threads.filter(row => row.id === 'same').length, 2);
+  assert.equal(new Set(threads.map(row => row.sourceId)).size, 3);
+  assert.equal((await invoke(list!, '?state=running', true)).body.data?.threads?.length, 2);
+
+  const localCodex = threads.find(row => row.provider === 'codex');
+  assert.ok(localCodex);
+  assert.equal((await invoke(read!, '?sourceId=' + localCodex.sourceId + '&threadId=same')).body.data?.thread?.state, 'running');
+  assert.equal((await invoke(read!, '?sourceId=' + localCodex.sourceId + '&threadId=older')).body.data?.thread?.state, 'idle');
+  assert.equal((await invoke(list!, '?state=waiting')).body.data?.threads?.[0]?.provider, 'dsh');
+  const remote = threads.find(row => row.deviceId === 'peer');
+  assert.ok(remote);
+  const remoteRead = '?sourceId=' + remote.sourceId + '&threadId=same';
+  assert.equal((await invoke(read!, remoteRead, true)).status, 404);
+  assert.deepEqual((await invoke(read!, remoteRead + '&historyLimit=10')).body.data?.history, { source: 'peer' });
+  wrongHistory = true;
+  assert.equal((await invoke(read!, remoteRead + '&historyLimit=10')).status, 503);
+  wrongHistory = false;
+  assert.equal((await invoke(localSnapshot!, '')).status, 403);
+  assert.equal((await invoke(localSnapshot!, '', true)).status, 200);
+  assert.equal((await fetch(base + list!.contract.pathTemplate, { headers: { 'test-unauthorized': 'yes' } })).status, 403);
+
+  const pageCount = pages;
+  const socket = new Socket();
+  t.after(() => socket.destroy());
+  const [lane] = list!.searchLanes!({ request: new IncomingMessage(socket), roles: [] });
+  const search = await lane!.read({ query: { q: 'Shared' } } as Parameters<typeof lane.read>[0]);
+  assert.equal(search.items.filter(item => item.origin.sessionId === 'same').length, 3);
+  assert.equal(pages, pageCount, 'search and detail use the cache');
+
+  offline = true;
+  for (let attempt = 0; directory.snapshot().sources.find(row => row.deviceId === 'peer')?.state !== 'offline' && attempt < 50; attempt++) await setTimeout(4);
+  assert.equal((await invoke(read!, remoteRead)).body.data?.thread?.state, 'unknown');
+  assert.equal((await invoke(list!, '?state=running')).body.data?.threads?.length, 2);
+  scope = 'account-two';
+  assert.equal((await invoke(read!, remoteRead)).status, 404);
+  clock += 70_000;
+  assert.ok(directory.snapshot(true).sources.every(source =>
+    source.state === 'stale' && source.threads.every(row => row.state === 'unknown')));
+});

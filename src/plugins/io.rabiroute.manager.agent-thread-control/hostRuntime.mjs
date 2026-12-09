@@ -1,6 +1,7 @@
 // Plugin-owned feature construction. Shared state enters through host ports.
 import { createAgentThreadControlOwner } from "./src/manager/agentThreadControlRoutes.js";
 import { createAgentThreadControlOperations } from "./src/manager/agentThreadControlOperations.js";
+import { createAgentThreadDirectory, createAgentThreadDirectoryOperations } from "./src/manager/agentThreadDirectory.js";
 import { createPeerAgentOperations } from "./src/manager/peerAgentOperations.js";
 import { createPeerRouteDeliveryOperations } from "./src/manager/peerRouteDeliveryOperations.js";
 import { readCallerCreationLookup } from "@rabiroute/host-api/callerCreationMetadata";
@@ -22,6 +23,11 @@ export function createOwnedRuntime(ports) {
             ...createPeerRouteDeliveryOperations({ ...ports.peerAgentOptions,
                 receiptDirectory: ports.path.join(ports.rootDir, "data", ".runtime", "peer-route-transport-receipts") })
         ],
+        createAgentThreadDirectory: () => {
+            if (!ports.agentThreadDirectory) return undefined;
+            const owner = createAgentThreadDirectory(ports.agentThreadDirectory);
+            return { operations: createAgentThreadDirectoryOperations(owner), start: owner.start };
+        },
         readEndpointDeliveryOptions: (remoteSource, requestAuthority, deviceSource) => ports.agentEndpointDelivery?.options(remoteSource, requestAuthority, deviceSource),
         handleAgentThreadRequest: ports.handleAgentThreadRequest,
         managerOperationalError: ports.managerOperationalError,

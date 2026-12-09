@@ -46,8 +46,13 @@ export const activate = definePlugin({
             operationalError: error => runtime.managerOperationalError(error, runtime.rootDir)
         });
         ctx.effect(async () => {
-            const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.createAgentThreadControlOperations(owner), context.lifecycle.signal);
-            return () => registration.dispose();
+            const directory = runtime.createAgentThreadDirectory();
+            const registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId,
+                [...runtime.createAgentThreadControlOperations(owner), ...(directory?.operations ?? [])], context.lifecycle.signal);
+            const stopDirectory = directory?.start();
+            return async () => {
+                try { await registration.dispose(); } finally { await stopDirectory?.(); }
+            };
         }, "activate Manager Agent thread control plugin");
 
                 await Promise.all(pendingEffects);

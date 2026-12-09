@@ -30,10 +30,10 @@ const callFilters = {
 const gibibyte = 1024 ** 3;
 const json = (properties, required, maxBytes = 16384) => ({ kind: "json", maxBytes, schema: { ...empty, properties, required } });
 
-function modelCallerIp(request) {
-  // A tunneled connection does not expose the end client at this socket.
-  if (request.headers["x-rabilink-internal-hop"] !== undefined) return undefined;
-  const value = request.socket?.remoteAddress;
+function modelCallerIp(request, callerAddress) {
+  // Older Hosts can still attribute a direct connection without trusting headers.
+  const value = callerAddress ? callerAddress(request)
+    : request.headers["x-rabilink-internal-hop"] === undefined ? request.socket?.remoteAddress : undefined;
   if (typeof value !== "string") return undefined;
   const mapped = value.startsWith("::ffff:") ? value.slice(7) : "";
   return isIP(mapped) === 4 ? mapped : isIP(value) ? value : undefined;
@@ -46,7 +46,7 @@ function expiresAt(days) {
   return date.toISOString();
 }
 
-export function createExternalModelOperations({ owner, service, models, catalog, contracts, runtime, keys, endpoints, prefix, videoModels, inference, prepareNativeSpeech, assertReady }) {
+export function createExternalModelOperations({ owner, service, models, catalog, contracts, runtime, keys, endpoints, prefix, videoModels, inference, prepareNativeSpeech, callerAddress, assertReady }) {
   const operations = [], proxies = [];
   const admission = async input => {
     const key = await keys.authenticate(input.request.headers.authorization);
@@ -235,7 +235,7 @@ export function createExternalModelOperations({ owner, service, models, catalog,
     if (!inference) throw new VideoError("模型服务正在准备。", 503);
     try {
       const caller = (await keys.list()).find(row => row.id === saved.key.id)?.name;
-      const attribution = { source: "api", caller, callerIp: modelCallerIp(input.request), channel: input.url.pathname.slice(prefix.length) };
+      const attribution = { source: "api", caller, callerIp: modelCallerIp(input.request, callerAddress), channel: input.url.pathname.slice(prefix.length) };
       const invoke = () => inference.invoke(kind, { ...command, attribution }, input.signal, id => authorize(saved, id));
       let result;
       if (command.model.startsWith("speech:") && (kind === "tts" || kind === "asr")) {
@@ -315,7 +315,7 @@ export function createExternalModelOperations({ owner, service, models, catalog,
       if (category !== kind) throw new VideoError("所选模型与当前生成接口不匹配。", 400);
       await service.reapCompute(access);
       const caller = (await keys.list()).find(row => row.id === key.id)?.name;
-      const callerIp = modelCallerIp(input.request);
+      const callerIp = modelCallerIp(input.request, callerAddress);
       return externalJob(await owner.submit(input.body, input.request.headers["idempotency-key"], access, {
         computeOnly: true, externalModelKeyId: key.id, modelAllowed: id => key.models.has(id),
         ...(caller || callerIp ? { modelCall: { source: "api", caller, callerIp } } : {})

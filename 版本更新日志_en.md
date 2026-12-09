@@ -6,6 +6,11 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.188 - 2026-12-10
+
+- Agent Thread Control 0.1.16 provides a cross-computer session directory and activity coverage. History reads retain the exact source and session identity and stop when connection authority expires.
+- Workbench 0.2.184 records caller IP from the signed Relay hop. Relayed calls with unavailable source metadata leave the field unset, and lists continue to omit IP addresses.
+
 ## 0.15.187 - 2026-12-10
 
 - Workbench 0.2.182 brings the tested canvas execution and queue, Agent conversations, cached file previews, model selection, and API text output to the main source tree. The upgrade uses existing Workbench installations and run records.

@@ -3,6 +3,7 @@ import { COMPUTER_WEBGUI_HEADER } from "../shared/peerTunnelContract.js";
 import { apiRequestHeaderAllowed, apiRequestTimingPolicy, externalModelAuthorization, externalModelRelayCapability,
   externalModelRelayMaxBytes, externalModelRoute } from '../../packages/rabi-api-contract/request.mjs';
 import { createHash } from 'node:crypto';
+import { isIP } from 'node:net';
 import { issueInternalManagerHopHeaders } from '../shared/internalManagerHop.js';
 import { APPLICATION_ACCESS_CAPABILITY, REVERSE_LAN_CAPABILITY } from '../peerTunnel/runtime.js';
 import { PERSONA_REFERENCE_CAPABILITY } from "../shared/personaPeerService.js";
@@ -15,6 +16,7 @@ type RelayProxyRequest = {
   nonReplayable?: boolean;
   publicApiTransport?: boolean;
   externalModelAuthorization?: string;
+  externalModelCallerIp?: string;
   connectionIdentity?: { appId?: string; deviceId?: string; authenticatedAt?: number };
   expectedWorkerFencing?: boolean;
   id?: string;
@@ -600,7 +602,9 @@ async function proxyWebguiRequest(
         // Issue inside the main-process attempt so retries have distinct nonces.
         const attemptHeaders = config.applicationGenerationId ? { ...headers, ...issueInternalManagerHopHeaders({
           kind: 'relay', generation: config.applicationGenerationId, scope, deviceId: sourceDeviceId, method, target: forwardTarget,
-          ...(Number.isSafeInteger(identity?.authenticatedAt) ? { authenticatedAt: identity!.authenticatedAt! } : {})
+          ...(Number.isSafeInteger(identity?.authenticatedAt) ? { authenticatedAt: identity!.authenticatedAt! } : {}),
+          ...(modelAuthorization && typeof request.externalModelCallerIp === "string" && isIP(request.externalModelCallerIp)
+            ? { externalModelCallerIp: request.externalModelCallerIp } : {})
         }, () => { assertCurrent(); return !signal.aborted; }) } : { ...headers, 'x-rabiroute-relay-proxy': '1' };
         const init = {
           method,

@@ -269,12 +269,13 @@ test("Relay issues a fresh authenticated main-process hop for each HTTP retry an
 test("account Relay forwards an external model key only to inference over a signed hop", async t => {
   const authorization = "Bearer rrm_" + "a".repeat(32) + "." + "b".repeat(64);
   const modelPath = "/api/model-inference/v1/models";
-  const forwarded: Array<{ url: string | undefined; headers: http.IncomingHttpHeaders; signed: boolean }> = [];
+  const forwarded: Array<{ url: string | undefined; headers: http.IncomingHttpHeaders; signed: boolean; callerIp?: string }> = [];
   const finished = new Map<string, { statusCode: number; bodyBase64: string }>();
   let claimed = false, scope = "";
   const local = http.createServer((req, res) => {
     if (req.url === modelPath || req.url === "/api/model-services/api-management") {
-      forwarded.push({ url: req.url, headers: req.headers, signed: Boolean(validateInternalManagerHop(req, { generation: "model-generation", scope })) });
+      const hop = validateInternalManagerHop(req, { generation: "model-generation", scope });
+      forwarded.push({ url: req.url, headers: req.headers, signed: Boolean(hop), callerIp: hop?.externalModelCallerIp });
     }
     res.writeHead(200, { "content-type": "application/json" }).end('{"models":[]}');
   });
@@ -284,7 +285,8 @@ test("account Relay forwards an external model key only to inference over a sign
     if (url.pathname === "/api/rabilink/events") { openRelayEvents(res); return; }
     if (url.pathname === "/worker/webgui-requests") {
       const requests = claimed ? [] : [modelPath, "/api/model-services/api-management"].map((path, id) => ({
-        id: String(id), path, method: "GET", externalModelAuthorization: authorization, headers: { cookie: "ignored" }
+        id: String(id), path, method: "GET", externalModelAuthorization: authorization,
+        externalModelCallerIp: "192.0.2.42", headers: { cookie: "ignored", "x-rabilink-model-caller-ip": "198.51.100.50" }
       }));
       claimed = true;
       res.end(JSON.stringify({ ok: true, requests }));
@@ -313,6 +315,8 @@ test("account Relay forwards an external model key only to inference over a sign
   assert.equal(forwarded.length, 1);
   assert.equal(forwarded[0].url, modelPath);
   assert.equal(forwarded[0].headers.authorization, authorization);
+  assert.equal(forwarded[0].callerIp, "192.0.2.42");
+  assert.equal(forwarded[0].headers["x-rabilink-model-caller-ip"], undefined);
   assert.equal(forwarded[0].headers.cookie, undefined);
   assert.equal(forwarded[0].headers[COMPUTER_WEBGUI_HEADER], undefined);
   assert.equal(forwarded[0].signed, true);

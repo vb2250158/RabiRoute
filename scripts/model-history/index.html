@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>生成记录 · RabiRoute</title>
+  <link rel="stylesheet" href="./app.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <header class="bar"><div class="shell"><strong>RabiRoute</strong><span>模型服务</span></div></header>
+  <main class="shell">
+    <h1>生成记录</h1>
+    <details id="connection" class="panel" open>
+      <summary>API 连接 <span id="connected"></span></summary>
+      <form id="connect">
+        <label>访问 URL<input id="url" type="url" required placeholder="粘贴 Rabi 模型 API 访问地址"></label>
+        <label>API Key<input id="key" type="password" required autocomplete="off" spellcheck="false" placeholder="粘贴 API Key"></label>
+        <div class="form-actions"><button class="primary" type="submit">连接</button><button type="button" id="forget" hidden>清除保存</button></div>
+        <p id="connection-error" role="status" hidden></p>
+      </form>
+    </details>
+    <div id="records" hidden>
+      <section class="section" aria-labelledby="queue-title">
+        <div class="section-head"><h2 id="queue-title">排队与运行</h2><span id="counts"></span><button id="refresh" type="button">刷新</button></div>
+        <p id="refresh-error" role="status" hidden></p>
+        <ul id="queue" class="queue"></ul>
+        <p id="queue-empty" class="empty" hidden>当前没有排队或运行中的任务。</p>
+        <button id="queue-more" class="more" type="button" hidden>查看更多任务</button>
+      </section>
+      <section class="section" aria-labelledby="history-title">
+        <div class="section-head"><h2 id="history-title">生成历史</h2></div>
+        <ul id="history" class="history"></ul>
+        <p id="history-empty" class="empty" hidden>还没有生成记录。</p>
+        <button id="history-more" class="more" type="button" hidden>加载更早记录</button>
+      </section>
+    </div>
+  </main>
+  <dialog id="viewer" aria-labelledby="media-title">
+    <header class="viewer-header"><h2 id="media-title">作品预览</h2><button id="close" type="button" autofocus>关闭</button></header>
+    <div id="media"></div>
+    <footer><p id="media-status" role="status"></p><button id="save" type="button" disabled>下载</button></footer>
+  </dialog>
+</body>
+</html>

@@ -49,10 +49,11 @@ async function readUntil(reader, expected, timeoutMs = 2000) {
   assert.match(text, new RegExp(expected));
 }
 
-async function withProxyFixture(run) {
+async function withProxyFixture(run, { prepare } = {}) {
   const fixturePassword = "Proxy-test-" + randomBytes(24).toString("base64url");
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "rabilink-relay-webgui-proxy-"));
   const dataDirectory = path.join(directory, "data");
+  prepare?.(dataDirectory);
   const webguiDirectory = path.join(directory, "webgui");
   fs.mkdirSync(webguiDirectory, { recursive: true });
   fs.writeFileSync(path.join(webguiDirectory, "index.html"), "<!doctype html><html><head></head><body>WebGUI</body></html>");
@@ -250,6 +251,24 @@ test("only a registered PC can stage media for a provider, and capability URLs e
     fs.utimesSync(path.join(dataDirectory, "device-media", ".model-inputs", path.basename(relative)), old, old);
     assert.equal((await fetch(baseUrl + relative)).status, 404);
   }));
+
+test("startup expires inaccessible model inputs without pruning recent model inputs or current chat media", () =>
+  withProxyFixture(async ({ dataDirectory }) => {
+    const media = path.join(dataDirectory, "device-media");
+    assert.equal(fs.existsSync(path.join(media, ".model-inputs", "old.png")), false);
+    assert.equal(fs.existsSync(path.join(media, ".model-inputs", "recent.png")), true);
+    assert.equal(fs.existsSync(path.join(media, "chat-fixture", "old.png")), true);
+  }, { prepare(dataDirectory) {
+    const media = path.join(dataDirectory, "device-media");
+    for (const dir of [".model-inputs", "chat-fixture"]) {
+      fs.mkdirSync(path.join(media, dir), { recursive: true });
+      const fixture = path.join(media, dir, "old.png");
+      fs.writeFileSync(fixture, "synthetic bytes");
+      const old = new Date(Date.now() - 25 * 3600_000);
+      fs.utimesSync(fixture, old, old);
+    }
+    fs.writeFileSync(path.join(media, ".model-inputs", "recent.png"), "synthetic bytes");
+  } }));
 
 test("remote WebGUI proxies authenticated media ranges and isolated hot SSE channels", () =>
   withProxyFixture(async ({ baseUrl, cookie, workerQuery, workerHeaders, dataDirectory, remotePrefix }) => {

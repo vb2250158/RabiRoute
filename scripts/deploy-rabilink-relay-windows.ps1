@@ -418,7 +418,8 @@ function Resolve-RelayLayoutPath {
 }
 function Get-LegacyRelayRuntimeFiles {
     param([string]$Root, [string[]]$RuntimeFiles)
-    $legacy = @($RuntimeFiles | Where-Object { $_.StartsWith('scripts/') } | ForEach-Object { $_.Substring(8) })
+    $legacy = @($RuntimeFiles | Where-Object { $_.StartsWith('scripts/') } | ForEach-Object { $_.Substring(8) } |
+        Where-Object { $_ -match $relayRuntimePathRules.legacy })
     $legacy += @('rabilink-knowledge-grant.mjs', 'rabilink-knowledge-grant-ui.mjs')
     $retiredNames = @('rabilink-agent-profile', 'rabilink-agent-profile-state', 'rabilink-agent-profile-ui-receipt', 'rabilink-aiui-persona', 'rabilink-profile-skills-editor', 'rabilink-profile-mcp-editor', 'rabilink-knowledge-access', 'rabilink-knowledge-grant', 'rabilink-knowledge-grant-ui', 'rabilink-knowledge-operations')
     foreach ($name in $retiredNames) { $legacy += @("$name.mjs", "scripts/$name.mjs") }

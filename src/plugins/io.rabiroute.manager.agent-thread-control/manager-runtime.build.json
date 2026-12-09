@@ -11,6 +11,7 @@
   "ownedSources": [
     "src/plugins/io.rabiroute.manager.agent-thread-control/src/manager/agentThreadControlRoutes.ts",
     "src/plugins/io.rabiroute.manager.agent-thread-control/src/manager/agentThreadControlOperations.ts",
+    "src/plugins/io.rabiroute.manager.agent-thread-control/src/manager/agentThreadDirectory.ts",
     "src/plugins/io.rabiroute.manager.agent-thread-control/src/manager/peerAgentOperations.ts",
     "src/plugins/io.rabiroute.manager.agent-thread-control/src/manager/peerRouteDeliveryOperations.ts"
   ],

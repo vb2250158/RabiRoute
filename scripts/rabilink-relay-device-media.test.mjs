@@ -114,7 +114,7 @@ test("relay stores mobile chat attachments per application and requires authenti
     assert.equal(arbitraryDownload.status, 200);
     assert.equal(arbitraryDownload.headers.get("content-type"), "application/octet-stream");
 
-    const worker = await fetch(`${baseUrl}/worker/tasks?deviceId=pc-media&deviceGuid=guid-media&deviceName=Media%20PC&waitMs=0`, {
+    const worker = await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-media&deviceGuid=guid-media&deviceName=Media%20PC&waitMs=0`, {
       headers: { "x-rabilink-token": ownerToken }
     });
     assert.equal(worker.status, 200);
@@ -143,11 +143,13 @@ test("relay stores mobile chat attachments per application and requires authenti
       })
     });
     assert.equal(preferenceInput.status, 202);
-    const preferenceClaim = await fetch(`${baseUrl}/worker/tasks?deviceId=pc-media&deviceGuid=guid-media&deviceName=Media%20PC&waitMs=0`, {
+    const preferenceClaim = await fetch(`${baseUrl}/worker/tasks?taskFormat=opaque-v1&deviceId=pc-media&deviceGuid=guid-media&deviceName=Media%20PC&waitMs=0`, {
       headers: { "x-rabilink-token": ownerToken }
     });
     assert.equal(preferenceClaim.status, 200);
-    const preferenceTask = (await preferenceClaim.json()).tasks[0];
+    const preferenceReceipt = (await preferenceClaim.json()).tasks[0];
+    assert.equal(preferenceReceipt.inputFormat, "opaque-v1");
+    const preferenceTask = preferenceReceipt.raw;
     assert.equal(preferenceTask.type, "rabilink.preference");
     assert.equal(preferenceTask.routeProfileId, "route-companion");
     assert.equal(preferenceTask.channelType, "settings");

@@ -41,6 +41,7 @@ import { RecordingArchiveRuntime } from "./recordingArchiveRuntime.js";
 import { RecordingArchiveAsrRuntime } from "./recordingArchiveAsrRuntime.js";
 import type { RecordingArchiveAdminOptions } from "../plugins/io.rabiroute.manager.core/src/manager/recordingArchiveAdminOperation.js";
 import { hasAuthenticatedConnectionRequest, markAuthenticatedConnectionRequest, markConsumedConnectionQueryParameters } from "./connectionRequestAccess.js";
+import { validateInternalManagerHop } from "../shared/internalManagerHop.js";
 import { createRabiLinkAgentDevices, type RabiLinkAgentPrincipal } from "./rabiLinkAgentDevices.js";
 import { createRabiLinkAgentDeviceOperations } from "../plugins/io.rabiroute.manager.rabilink-relay/src/manager/rabiLinkAgentDeviceOperations.js";
 import { createAgentStateReportOwner, createAgentStateReportOperations } from "../plugins/io.rabiroute.manager.agent-state-control/src/manager/agentStateReportOperations.js";
@@ -120,7 +121,7 @@ import {
   type AgentDeliveryTestResult
 } from "../agentDeliveryTest.js";
 import { normalizeAgentAdapters, parseAgentAdapterType, type AgentAdapterType } from "../agentAdapters/types.js";
-import { installAgentAdapterManifestReader, isAgentAdapterType, normalizePlanBindingAgentType, type AgentAdapterManifest } from "../shared/agentAdapterCapabilities.js";
+import { installAgentAdapterManifestReader, isAgentAdapterType, normalizePlanBindingAgentType, type AgentAdapterCapabilities, type AgentAdapterManifest } from "../shared/agentAdapterCapabilities.js";
 import { agentThreadRequestFailureData, handleAgentThreadRequest as handleLocalAgentThreadRequest, readAgentEndpointSummary, type AgentThreadRequest, type AgentThreadRemoteSource, type AgentThreadRequestOptions, type AgentThreadSummary } from "../agentThreads.js";
 import type { RouteAgentActivity } from "../plugins/io.rabiroute.manager.route-control/src/manager/rabiApi.js";
 import { createAgentEndpointDelivery, type AgentServiceSourcePrincipal } from "./agentEndpointDelivery.js";
@@ -2877,10 +2878,11 @@ const rabiLinkDeviceConnections = new RabiLinkDeviceConnections({
     return value.data;
   }
 });
-function rabiLinkRequestLocal(pathname: string, method = "GET", body?: unknown, headers: Record<string, string> = {}): Promise<Response> {
+function rabiLinkRequestLocal(pathname: string, method = "GET", body?: unknown, headers: Record<string, string> = {}, signal?: AbortSignal): Promise<Response> {
   if (!pathname.startsWith("/") || pathname.startsWith("//") || /[\\#\r\n\0]/.test(pathname)) throw new Error("LOCAL_MANAGER_PATH_INVALID");
+  const timeout = AbortSignal.timeout(getTimeoutMs("backend.manager.controlPlaneRoutes.rabiLinkRequestLocal.AbortSignal.timeout.request", 30_000));
   return fetch(managerBaseUrl + pathname, {
-    method, redirect: "error", signal: AbortSignal.timeout(getTimeoutMs("backend.manager.controlPlaneRoutes.rabiLinkRequestLocal.AbortSignal.timeout.request", 30_000)),
+    method, redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     headers: { ...headers, "x-rabiroute-expected-generation": managerHostIdentity?.applicationGenerationId ?? managerInstanceId,
       ...(body === undefined || ["GET", "HEAD"].includes(method) ? {} : { "content-type": "application/json" }) },
     ...(body === undefined || ["GET", "HEAD"].includes(method) ? {} : { body: JSON.stringify(body) })
@@ -8923,6 +8925,13 @@ export async function startManager(options: StartManagerOptions = {}): Promise<v
     Object.freeze({ capability: "host.manager.voice-assistant@2", value: voiceAssistantHostPort }),
     Object.freeze({ capability: "host.manager.video@2", value: Object.freeze({ ...managerFeatureHostPorts, get rootDir() { return rootDir; },
 externalModelApi: Object.freeze({ keys: externalModelKeys, endpoints: externalModelEndpoints, prefix: externalModelPrefix,
+  callerAddress(request: http.IncomingMessage) {
+    if (!rabiLinkTransportAssertionPresent(request)) return request.socket.remoteAddress;
+    const generation = managerHostIdentity?.applicationGenerationId ?? managerInstanceId;
+    const scope = rabiLinkRequestScope(request, generation);
+    const hop = scope ? validateInternalManagerHop(request, { generation, scope }) : null;
+    return hop?.kind === "relay" ? hop.externalModelCallerIp : undefined;
+  },
   async prepareNativeSpeech(kind: "tts" | "asr", guard: () => void, signal?: AbortSignal) {
     const speech = currentSpeechService();
     await speech.runAcceptedWork(() => speech.speechRuntimeControl.ensureReady(() => {
@@ -9364,6 +9373,79 @@ get publishManagerEvent() { return publishManagerEvent; },
 get readJsonBody() { return readJsonBody; },
 get rootDir() { return rootDir; } }) }),
     Object.freeze({ capability: "host.manager.agent-thread-control@2", value: Object.freeze({ ...managerFeatureHostPorts, get agentRequests() { return agentRequests; },
+agentThreadDirectory: Object.freeze({
+  targets: () => {
+    const generation = publishedPluginGeneration();
+    if (!generation) throw new Error("Agent providers have not been published.");
+    const providers = resolvePublishedAgentManagerProviders(generation);
+    const dshOrigins = [...new Set([...runtimes.values()].flatMap(({ definition }) => {
+      const origin = definition.dshBaseUrl?.trim().replace(/\/+$/, "");
+      return origin && normalizeAgentAdapters(definition.agentAdapters).includes("dsh") ? [origin] : [];
+    }))];
+    return lanAgentRegistry.listInstances().flatMap(instance => {
+      const common = { instanceId: instance.instanceId, computer: instance.name || instance.hostname || instance.instanceId,
+        online: instance.connected && instance.enabled !== false, local: instance.local };
+      if (instance.local) return providers.flatMap(provider => {
+        const capabilities = provider.manifest.capabilities as AgentAdapterCapabilities | undefined;
+        const target = { ...common, provider: provider.type, agentId: `local:${provider.type}`, label: provider.manifest.label,
+          supported: Boolean(capabilities?.managedTasks?.agentThreads || capabilities?.sessionOperations || capabilities?.nativeThreadOperations) };
+        if (provider.type !== "dsh" || !dshOrigins.length) return [target];
+        return dshOrigins.map((dshBaseUrl, index) => ({ ...target, dshBaseUrl,
+          agentId: `local:dsh:${createHash("sha256").update(dshBaseUrl).digest("hex").slice(0, 20)}`,
+          label: dshOrigins.length === 1 ? target.label : `${target.label} ${index + 1}` }));
+      });
+      return instance.agents.map(agent => ({ ...common, provider: agent.provider === "codex-desktop" ? "codex" : agent.provider,
+        agentId: agent.agentId, label: agent.name, supported: agent.enabled !== false }));
+    });
+  },
+  async list(target: { provider: string; local: boolean; instanceId: string; agentId: string; dshBaseUrl?: string }, offset: number, signal: AbortSignal) {
+    if (target.local && target.provider === "dsh") {
+      const binding = target.dshBaseUrl ? undefined : await invokePublishedAgentOperation<{ baseUrl?: string } | null>(
+        "dsh", "native.readDshPrimaryBindingAsync", {}, { nativeArgs: [], signal });
+      signal.throwIfAborted();
+      const rows = await invokePublishedAgentOperation<import("../plugins/io.rabiroute.agent.dsh/src/dshSessionBridge.js").DshSessionSummary[]>(
+        "dsh", "native.listDshSessions", {}, { nativeArgs: [{ baseUrl: target.dshBaseUrl || binding?.baseUrl, limit: Number.MAX_SAFE_INTEGER, signal }], signal });
+      // DSH serves one complete owner catalog. Keep the latest metadata plus every running task.
+      const threads = rows.filter(row => !row.archived);
+      return { threads: threads.filter((row, index) => index < 800 || row.active),
+        nextOffset: null, complete: threads.length <= 800, activityComplete: true };
+    }
+    const body: AgentThreadRequest = { action: "list", agentAdapter: target.provider, limit: 200, offset,
+      ...(!target.local ? { instanceBinding: { instanceId: target.instanceId, agentId: target.agentId } } : {}) };
+    const result = await handleAgentThreadRequest(body, agentThreadRequestOptions(body, {
+      requestSignal: signal, requestAuthority: () => signal.throwIfAborted()
+    }));
+    if (result.statusCode !== 200 || !Array.isArray(result.data.threads)) throw new Error("Agent directory unavailable.");
+    return { threads: result.data.threads, nextOffset: result.data.nextOffset };
+  },
+  activeCodex: (signal: AbortSignal) => rabiLinkRequestLocal("/api/agent/providers/codex/activity", "GET", undefined, {}, signal).then(rabiLinkReadResponse),
+  peerScope: () => activePeerTunnel ? rabiLinkConnectionScope(rabiLinkRelayConfigForMeta()) : "",
+  async peers(signal: AbortSignal) {
+    signal.throwIfAborted();
+    const directory = await activePeerTunnel?.directory();
+    if (!directory) throw new Error("Peer directory unavailable.");
+    const local = rabiLinkRelayConfigForMeta().deviceId;
+    return directory.peers.filter(peer => peer.deviceId !== local);
+  },
+  peerRead: (deviceId: string, path: string, signal: AbortSignal) =>
+    withPeerManagerResponse(deviceId, "GET", path, undefined, rabiLinkReadResponse, signal),
+  async read(target: { provider: string; local: boolean; instanceId: string; agentId: string; dshBaseUrl?: string }, threadId: string,
+    history?: { limit: number; cursor?: string }, signal?: AbortSignal) {
+    const body: AgentThreadRequest = { action: "read", agentAdapter: target.provider, threadId, history, dshBaseUrl: target.dshBaseUrl,
+      ...(!target.local ? { instanceBinding: { instanceId: target.instanceId, agentId: target.agentId } } : {}) };
+    const result = await handleAgentThreadRequest(body, agentThreadRequestOptions(body, {
+      requestSignal: signal, requestAuthority: () => signal?.throwIfAborted()
+    }));
+    if (result.statusCode !== 200) throw Object.assign(new Error("Agent thread unreadable."), { statusCode: result.statusCode });
+    return { thread: result.data.thread, history: result.data.history };
+  },
+  authorize(request: http.IncomingMessage) {
+    if (rabiLinkTransportAssertionPresent(request) && !rabiLinkRequestScope(request, managerHostIdentity?.applicationGenerationId ?? managerInstanceId)) return false;
+    try { return hasAuthenticatedConnectionRequest(request) || isLoopbackRemoteAddress(request.socket.remoteAddress); }
+    catch { return false; }
+  },
+  peerRequest: (request: http.IncomingMessage) => Boolean(rabiLinkRequestScope(request, managerHostIdentity?.applicationGenerationId ?? managerInstanceId))
+}),
 subscribeDeliveryInstanceReady(listener: (instanceId: string) => void) { return lanAgentRegistry.onInstanceReady(listener); },
 recordScheduledEvent(roleId: string, id: string, time: number, text: string, rule?: { id: string; name?: string }) {
   if (rule) recordPersonaAutomationMessage(roleDirForApi(roleId), {
