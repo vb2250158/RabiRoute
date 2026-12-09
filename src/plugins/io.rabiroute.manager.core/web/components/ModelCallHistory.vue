@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
-import { managerResourceUrl } from '../../../../../ribiwebgui/src/managerApi';
+import { managerEventSource, managerResourceUrl } from '../../../../../ribiwebgui/src/managerApi';
 import { mediaLibraryName } from '../../../../../ribiwebgui/src/components/modelLibraryPresentation';
 import { clearPreviewPrefix, previewAccessDenied, readPreview, writePreview } from '../../../../../ribiwebgui/src/readPreviewCache';
 import type { SpeechServerDirectory } from '../../../../shared/peerTunnelContract';
@@ -128,9 +128,12 @@ let activityRequest: AbortController | undefined;
 let directoryRequest: AbortController | undefined;
 let detailRequest: AbortController | undefined;
 let storageRequest: AbortController | undefined;
-let refreshTimer: ReturnType<typeof setInterval> | undefined;
-let activityTimer: ReturnType<typeof setInterval> | undefined;
-let elapsedTimer: ReturnType<typeof setInterval> | undefined;
+let activityDeadline: ReturnType<typeof setTimeout> | undefined;
+let elapsedDeadline: ReturnType<typeof setTimeout> | undefined;
+let jobChangeDeadline: ReturnType<typeof setTimeout> | undefined;
+const jobStreams = new Map<string, EventSource>();
+const changedDevices = new Set<string>();
+let mounted = false;
 let queueNewTargets = false;
 const activityCheckedAt = new Map<string, number>();
 const legacyUntil = new Map<string, number>();
@@ -301,6 +304,8 @@ async function loadActivity(force = false) {
     if (activityRequest === controller) {
       activityRequest = undefined;
       activityLoading.value = false;
+      scheduleActivityCheck();
+      scheduleJobRefresh();
     }
     if (!controller.signal.aborted) flushActivityHistory();
   }
@@ -391,6 +396,66 @@ function refresh(force = false) {
   void load(false, force);
   if (force) void loadActivity(true);
 }
+function scheduleActivityCheck() {
+  clearTimeout(activityDeadline);
+  if (!mounted || document.hidden || !includesActivity.value) return;
+  const time = Date.now();
+  const deadlines = targets.value.flatMap(id => {
+    if (!canReadDevice(id) || !activity.value.get(id)?.items.length) return [];
+    const interval = (legacyUntil.get(id) ?? 0) > time ? 30_000 : 8_000;
+    return [(activityCheckedAt.get(id) ?? time) + interval];
+  });
+  if (deadlines.length) activityDeadline = setTimeout(() => { void loadActivity(); }, Math.max(0, Math.min(...deadlines) - time));
+}
+function updateElapsedClock() {
+  clearTimeout(elapsedDeadline);
+  if (!mounted || document.hidden || !activeRows.value.length) return;
+  now.value = Date.now();
+  elapsedDeadline = setTimeout(updateElapsedClock, 1000);
+}
+function scheduleJobRefresh() {
+  if (!mounted || document.hidden || activityRequest || jobChangeDeadline !== undefined || !changedDevices.size) return;
+  jobChangeDeadline = setTimeout(() => {
+    jobChangeDeadline = undefined;
+    if (!mounted || document.hidden || activityRequest) return;
+    for (const id of changedDevices) activityCheckedAt.delete(id);
+    changedDevices.clear();
+    if (includesActivity.value) void loadActivity();
+    else void load(false, true);
+  }, 500);
+}
+function syncJobStreams() {
+  const wanted = new Set(mounted && !document.hidden ? targets.value.filter(canReadDevice) : []);
+  for (const [id, stream] of jobStreams) {
+    if (wanted.has(id)) continue;
+    stream.close();
+    jobStreams.delete(id);
+  }
+  for (const id of wanted) {
+    if (jobStreams.has(id)) continue;
+    const stream = managerEventSource(id ? peerManagerPath(id, '/api/video/compute/events') : '/api/events');
+    jobStreams.set(id, stream);
+    stream.addEventListener(id ? 'compute' : 'plugin_event', event => {
+      try {
+        const payload = JSON.parse((event as MessageEvent).data);
+        const job = id ? payload : payload.data?.instanceId ? payload.data : payload;
+        if ((!id && job.instanceId !== 'manager:video') || job.name !== 'video.changed') return;
+        changedDevices.add(id);
+        scheduleJobRefresh();
+      } catch { /* Malformed owner notifications do not affect the current list. */ }
+    });
+  }
+}
+function visibilityChanged() {
+  syncJobStreams();
+  updateElapsedClock();
+  if (!document.hidden) {
+    refresh();
+    void loadActivity();
+    scheduleJobRefresh();
+  }
+  scheduleActivityCheck();
+}
 async function loadMore() {
   const filters = scope.value;
   const deviceId = props.deviceId;
@@ -430,16 +495,22 @@ watch(() => props.deviceId, () => {
   storageOpen.value = false;
   storageRequest?.abort();
 });
+watch([targets, peers], syncJobStreams);
+watch(() => activeRows.value.length, updateElapsedClock);
 onMounted(() => {
+  mounted = true;
   void readDirectory();
-  refreshTimer = setInterval(() => { if (!document.hidden) refresh(); }, refreshMs);
-  activityTimer = setInterval(() => { void loadActivity(); }, 4000);
-  elapsedTimer = setInterval(() => { if (!document.hidden && activeRows.value.length) now.value = Date.now(); }, 1000);
+  document.addEventListener('visibilitychange', visibilityChanged);
+  syncJobStreams();
+  updateElapsedClock();
 });
 onBeforeUnmount(() => {
-  clearInterval(refreshTimer);
-  clearInterval(activityTimer);
-  clearInterval(elapsedTimer);
+  mounted = false;
+  document.removeEventListener('visibilitychange', visibilityChanged);
+  syncJobStreams();
+  clearTimeout(activityDeadline);
+  clearTimeout(elapsedDeadline);
+  clearTimeout(jobChangeDeadline);
   request?.abort(); request = undefined;
   activityRequest?.abort(); activityRequest = undefined;
   directoryRequest?.abort();

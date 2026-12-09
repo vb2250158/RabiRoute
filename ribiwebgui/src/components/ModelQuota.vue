@@ -30,10 +30,13 @@ const showQuotaLink = computed(() => props.source !== "codex" && isMediaQuotaSou
 const refreshLabel = computed(() => failed.value || accounts.value.some(account => account.unavailable || account.stale)
   ? label("重试", "Retry") : label("刷新额度", "Refresh quota"));
 let request: AbortController | undefined;
-let clockTimer: ReturnType<typeof setInterval> | undefined;
+let clockTimer: ReturnType<typeof setTimeout> | undefined;
 
 function updateQuotaClock() {
+  clearTimeout(clockTimer);
+  if (document.hidden) return;
   quotaClock.value = Date.now();
+  clockTimer = setTimeout(updateQuotaClock, 60_000);
 }
 
 function resetCountdown(resetsAt: string, expires = false) {
@@ -138,13 +141,13 @@ function accountDisplayName(username: string): string {
 
 onMounted(() => {
   if (!props.source) return;
-  clockTimer = setInterval(updateQuotaClock, 60_000);
+  updateQuotaClock();
   document.addEventListener("visibilitychange", updateQuotaClock);
   if (accountQuota.value) void load(true);
 });
 onBeforeUnmount(() => {
   request?.abort();
-  clearInterval(clockTimer);
+  clearTimeout(clockTimer);
   document.removeEventListener("visibilitychange", updateQuotaClock);
 });
 </script>
