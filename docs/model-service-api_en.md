@@ -18,6 +18,8 @@ Select a computer under **Model services → Call history**. The timeline includ
 
 ## Call from another computer
 
+The model library, Workbench, shared catalog, and external `GET /models` use the same subscription catalog cache on the model host. After a restart, the host can restore a recent catalog from disk and refresh it in the background. The OpenCode catalog is scoped to the current connection credential, and the Codex catalog is scoped to currently connected accounts. The files contain model metadata and internal scope identifiers. External requests are filtered by the current API key permissions, and inference uses current authorization.
+
 Replace `BASE_URL` with a complete address shown on the page and `API_KEY` with the saved key. Any HTTP client can call the API.
 
 ```sh

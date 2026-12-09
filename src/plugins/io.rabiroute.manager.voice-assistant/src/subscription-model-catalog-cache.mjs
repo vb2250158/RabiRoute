@@ -17,7 +17,7 @@ function publicRows(rows, excludedProviders) {
 
 /** Display data only. Generating text still resolves the model and authorization live. */
 export function createSubscriptionModelCatalogCache({ file, discover, canWrite, now = Date.now, excludedProviders = [] }) {
-  let snapshot, loading, refreshing, accountNames;
+  let snapshot, loading, refreshing, accountNames, saving;
   let retryAfter = 0, incomplete = false;
 
   async function load() {
@@ -70,7 +70,8 @@ export function createSubscriptionModelCatalogCache({ file, discover, canWrite, 
       accountNames = new Map(rows.filter(row => typeof row?.accountUsername === 'string' && row.accountUsername)
         .map(row => [row.id, row.accountUsername]));
       snapshot = result;
-      await persist(result).catch(() => {});
+      saving = persist(result).catch(() => {});
+      await saving;
       return result.rows;
     }).catch(error => {
       retryAfter = now() + 10_000;
@@ -79,16 +80,18 @@ export function createSubscriptionModelCatalogCache({ file, discover, canWrite, 
     return refreshing;
   }
 
-  return async function list({ includeAccountNames = false } = {}) {
+  async function list({ includeAccountNames = false } = {}) {
     await (loading ??= load());
     if (!retained(now())) {
       await refresh();
-    } else if (includeAccountNames && !accountNames && now() >= retryAfter) {
-      // A disk snapshot can supply display names immediately, but never contains usernames.
-      await refresh().catch(() => {});
     } else {
-      if ((incomplete || now() - snapshot.checkedAt >= freshMs) && now() >= retryAfter) void refresh().catch(() => {});
+      // Account labels are enriched in the background after restoring a disk snapshot.
+      if ((includeAccountNames && !accountNames || incomplete || now() - snapshot.checkedAt >= freshMs) && now() >= retryAfter) {
+        void refresh().catch(() => {});
+      }
     }
     return displayRows(includeAccountNames);
-  };
+  }
+  list.flush = () => saving;
+  return list;
 }

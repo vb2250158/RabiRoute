@@ -169,6 +169,7 @@ export function createDshSubscriptionAccountSource({
     flight ??= enqueue(scan).finally(() => { flight = undefined; });
     return flight;
   };
+  read.catalogAccounts = async () => [...(await readAccounts()).accounts.values()].filter(live);
   if (manage) {
     function summarize(account) {
       return {

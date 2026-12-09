@@ -34,6 +34,7 @@ import {openDesktopDevice} from '@rabilink/desktop-voice-service/node';
 import {createRabiOperationTools} from './operation-tools.mjs';
 import {modelServiceInvocation,sharedApiModelRows,supportsSavedTextProvider,withModelServiceInvocation} from './shared-model-services.mjs';
 import {createSubscriptionModelCatalogCache} from './subscription-model-catalog-cache.mjs';
+import {createModelCatalogSnapshots} from './model-catalog-snapshots.mjs';
 import {readCatalogWithin} from './catalog-discovery-window.mjs';
 import {createResidentWake,normalizeWakeAliases} from '../../../../packages/desktop-voice-service/src/resident-wake.mjs';
 import {mobileAsrSampleRate,openMobileAsrStream} from './mobile-asr-stream.mjs';
@@ -160,12 +161,15 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     assertWritable();
     await rename(pending,profilePath);
   }
-  const openCodeGoCatalog=createOpenCodeGoCatalog({signal});
+  const catalogSnapshots=createModelCatalogSnapshots({file:join(connectionDirectory,'provider-model-catalog-v1.json'),
+    canWrite:()=>!closed&&!readOnly()&&!signal?.aborted});
+  const openCodeGoCatalog=createOpenCodeGoCatalog({signal,snapshots:catalogSnapshots});
   const catalogTimeout = source => () => publish('voice_assistant_model_catalog_timeout', { source });
   async function listOpenCodeGoModels(modelServices, forDisplay = false) {
     const connections=modelServices.list().filter(row=>row.configured&&isOpenCodeGoConnection(row));
     const displayWindow=forDisplay ? { onTimeout: catalogTimeout('opencode-go') } : undefined;
-    const catalogs=await Promise.all(connections.map(row=>openCodeGoCatalog.models(row,()=>modelServices.resolve(row.id),displayWindow)));
+    const catalogs=await Promise.all(connections.map(row=>openCodeGoCatalog.models(
+      row,()=>modelServices.resolve(row.id),displayWindow,modelServices.credentialRevision(row.id))));
     return catalogs.flat();
   }
   async function selectedModelService(settings,id,kind){
@@ -187,9 +191,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
   const importAccounts=provider=>createDshSubscriptionAccountSource({provider,dshHome:hostOptions.dshHome,manage:provider==='codex',
     snapshotFile:process.platform==='win32' && process.arch==='x64' ? join(connectionDirectory,provider+'-dsh-authorization.json') : undefined,
     protect:value=>transformWindowsSecret(value),unprotect:value=>transformWindowsSecret(value,true),lifecycleSignal:signal,
-    assertWritable:()=>!readOnly()&&!signal?.aborted});
+    assertWritable:()=>!closed&&!readOnly()&&!signal?.aborted});
   const codexAccounts=importAccounts('codex');
-  const codexServices=codexSubscriptionServices({lifecycleSignal:signal,importedAccounts:codexAccounts,snapshots:quotaSnapshots});
+  const codexServices=codexSubscriptionServices({lifecycleSignal:signal,importedAccounts:codexAccounts,snapshots:quotaSnapshots,catalogSnapshots});
   const grokServices=grokSubscriptionServices({lifecycleSignal:signal,importedAccounts:importAccounts('grok'),snapshots:quotaSnapshots});
   const subscriptionServices=[['plan-',planServices],['wb-http-',workBuddyServices],['codex-sub-',codexServices],['grok-sub-',grokServices]];
   async function registeredChatModel(id) {
@@ -222,10 +226,6 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     const expanded=new Set(discovered.map(row=>row.connectionId));
     return [...saved.filter(row=>!expanded.has(row.id)).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row),...discovered];
   }
-  async function listSubscriptionModels(services = subscriptionServices) {
-    const subscriptions = await Promise.allSettled(services.map(([,service]) => service.list()));
-    return subscriptions.flatMap(result => result.status === 'fulfilled' ? result.value : []);
-  }
   const cachedSubscriptionModels = createSubscriptionModelCatalogCache({
     file: join(connectionDirectory, 'subscription-model-catalog-v1.json'),
     excludedProviders: ['codex-subscription'],
@@ -242,12 +242,12 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       )));
       return { rows: rows.flat(), complete };
     },
-    canWrite: () => !readOnly() && !signal?.aborted,
+    canWrite: () => !closed && !readOnly() && !signal?.aborted,
   });
   async function subscriptionCatalog(includeAccountNames = false) {
     const [other, codex] = await Promise.all([
       cachedSubscriptionModels({includeAccountNames}),
-      readCatalogWithin(() => codexServices.list(), codexServices.displaySnapshot, { onTimeout: catalogTimeout('codex-subscription') }),
+      readCatalogWithin(() => codexServices.displayList(), codexServices.displaySnapshot, { onTimeout: catalogTimeout('codex-subscription') }),
     ]);
     return [...other, ...codex.map(({accountUsername, ...row}) => includeAccountNames ? {...row, accountUsername} : row)];
   }
@@ -1087,10 +1087,11 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async sharedModelServices(kind, allowed) {
       assertCurrent();
       const {modelServices} = await connectionSettings();
-      const models = await catalogModelRows(modelServices, kind);
-      if (!kind || kind === 'llm') models.push(...await listSubscriptionModels());
+      const [models,subscriptions]=await Promise.all([
+        catalogModelRows(modelServices, kind), kind==='llm' ? subscriptionCatalog() : [],
+      ]);
       assertCurrent();
-      return {services:sharedApiModelRows(models, kind, allowed)};
+      return {services:sharedApiModelRows([...models,...subscriptions], kind, allowed)};
     },
     modelOptions,
     async modelUsage({kind,id,deviceId}){
@@ -1239,8 +1240,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         const active=typeof request.id==='string'&&(selectedLlm?.connectionId===request.id||assistantServiceKinds.some(kind=>selectedServiceId(profile,kind)===request.id));
         const current=active?await open():undefined;
         if(current&&(current.conversation.activity().pending||current.host.captureState().phase!=='stopped'||mobileAsr||mobileBatch))throw Error('MODEL_SERVICE_IN_USE');
+        const oldCredential=request.id && settings.modelServices.credentialRevision(request.id);
         const result=await settings.modelServices.save(request,()=>{assertWritable();guard()});
-        openCodeGoCatalog.invalidate(result.id,isOpenCodeGoConnection(result));
+        openCodeGoCatalog.invalidate(result.id,isOpenCodeGoConnection(result)&&oldCredential===settings.modelServices.credentialRevision(result.id));
         if(current){
           const selectedId=selectedServiceId(profile,'llm');
           const removedSelection=selectedLlm?.connectionId===result.id
@@ -1371,6 +1373,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
         await Promise.resolve().then(()=>speech.speechRuntimeControl.setAssistantResident(
           {enabled:false,ownerId:residentOwner,release:true},AbortSignal.timeout(5000))).catch(()=>{});
       }
+      await Promise.all([catalogSnapshots.flush(),cachedSubscriptionModels.flush()]);
       await clientOpening?.catch(()=>{});await client?.close();modelUsageStore.close();callHistory.close();runtime=undefined;
     }
   };

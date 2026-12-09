@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { transformWindowsSecret } from '@rabilink/desktop-voice-service/windows-secrets';
 import { initialAssistantSettings, patchAssistantSettings, previewAssistantSettings } from '@rabilink/desktop-voice-service/settings';
 import { speechCredentialRef } from '@rabilink/desktop-voice-service/provider-profiles';
@@ -67,6 +67,11 @@ export async function openSettingsStore(directory, { protect = value => transfor
       get: service,
       getSaved: (id, kind) => Object.hasOwn(services, id) ? service(id, kind) : undefined,
       resolve: async id => { const row = service(id); const value = row && encryptedServiceKey(row); return value ? unprotect(value) : undefined; },
+      credentialRevision: id => {
+        const row = service(id);
+        const value = row && encryptedServiceKey(row);
+        return value ? createHash('sha256').update(value).digest('hex') : undefined;
+      },
       describe: id => { const row = service(id); return row && describeService(row); },
       save: (request, assertCurrent) => enqueue(async () => {
         if (!request || typeof request !== 'object' || Array.isArray(request)) throw Error('MODEL_SERVICE_INVALID');

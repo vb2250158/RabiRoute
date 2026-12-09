@@ -46,7 +46,11 @@ test('Workbench reads account usernames without exposing them through the defaul
   assert.equal((await initial())[0].accountUsername, undefined);
   assert.doesNotMatch(await readFile(file, 'utf8'), /full\.username/);
 
-  const reopened = createSubscriptionModelCatalogCache(options);
+  const refresh = Promise.withResolvers();
+  const reopened = createSubscriptionModelCatalogCache({ ...options, canWrite: () => false, discover: () => refresh.promise });
+  assert.equal((await reopened({ includeAccountNames: true }))[0].accountUsername, undefined);
+  refresh.resolve([row]);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal((await reopened())[0].accountUsername, undefined);
   const [display] = await reopened({ includeAccountNames: true });
   assert.equal(display.modelLabel, 'Example');
@@ -68,6 +72,7 @@ test('an incomplete refresh does not extend the lifetime of a retained model sna
   time += 61_000;
   const partial = createSubscriptionModelCatalogCache({
     ...options,
+    canWrite: () => false,
     discover: async previous => ({ rows: previous, complete: false }),
   });
   assert.equal((await partial({ includeAccountNames: true })).length, 1);

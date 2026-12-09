@@ -8,6 +8,7 @@ const usageEndpoint = 'https://opencode.ai/zen/go/v1/usage';
 const userAgent = 'RabiRoute (Model Services)';
 const cacheMs = 60_000;
 const retryMs = 10_000;
+const retainMs = 6 * 60 * 60_000;
 
 export function normalizeOpenCodeGoQuota(payload, now = Date.now()) {
   const usage = payload?.usage ?? payload;
@@ -56,8 +57,10 @@ export function openCodeGoDisplayRow(row) {
   };
 }
 
-export function createOpenCodeGoCatalog({ signal, fetcher = fetch, now = Date.now } = {}) {
+export function createOpenCodeGoCatalog({ signal, fetcher = fetch, now = Date.now, snapshots } = {}) {
   const entries = new Map();
+
+  const unauthorized = code => ['MODEL_SERVICE_LLM_UNAVAILABLE', 'OPENCODE_GO_MODELS_HTTP_401', 'OPENCODE_GO_MODELS_HTTP_403'].includes(code);
 
   async function discover(resolveKey) {
     const key = await resolveKey();
@@ -84,26 +87,48 @@ export function createOpenCodeGoCatalog({ signal, fetcher = fetch, now = Date.no
         entries.delete(id);
         return;
       }
-      entries.set(id, { expires: 0, models: previous.models });
+      entries.set(id, { scope: previous.scope, expires: 0, models: previous.models, retainUntil: previous.retainUntil });
     },
-    async models(row, resolveKey, displayWindow) {
+    async models(row, resolveKey, displayWindow, scope) {
       let entry = entries.get(row.id);
-      if (!entry) {
-        entry = { expires: 0, models: [] };
+      if (!entry || entry.scope !== scope) {
+        entry = { scope, expires: 0, models: [] };
         entries.set(row.id, entry);
       }
+      const key = 'opencode:' + row.id;
+      if (snapshots && scope && displayWindow && !entry.checked) {
+        entry.loading ??= snapshots.read(key, scope).then(snapshot => {
+          if (!entry.checked) entry.cached = snapshot;
+        });
+        await entry.loading;
+      }
+      const isCurrent = () => entries.get(row.id) === entry;
+      if (!isCurrent()) return [];
+      if (entry.cached?.expiresAt <= now()) entry.cached = undefined;
+      if (entry.retainUntil <= now()) entry.models = [];
       if (now() >= entry.expires) {
-        entry.pending ??= discover(resolveKey).then(models => {
+        entry.pending ??= discover(resolveKey).then(async models => {
           entry.models = models;
+          entry.checked = true;
+          entry.cached = undefined;
           entry.expires = now() + cacheMs;
-        }, () => {
+          entry.retainUntil = now() + retainMs;
+          if (snapshots && scope) await snapshots.write(key, scope, models, isCurrent);
+        }, async error => {
+          if (unauthorized(error.message)) {
+            entry.models = [];
+            entry.checked = true;
+            entry.cached = undefined;
+            if (snapshots && scope) await snapshots.write(key, scope, undefined, isCurrent);
+          }
           entry.expires = now() + retryMs;
         }).finally(() => { entry.pending = undefined; });
-        if (displayWindow) await readCatalogWithin(() => entry.pending, () => undefined, displayWindow);
-        else await entry.pending;
+        if (!displayWindow) await entry.pending;
+        else if (!entry.cached && !entry.models.length) await readCatalogWithin(() => entry.pending, () => undefined, displayWindow);
       }
-      if (entries.get(row.id) !== entry) return [];
-      const models = new Map([[row.model, row.model], ...entry.models.map(model => [model.id, model.label])]);
+      if (!isCurrent()) return [];
+      const discovered = displayWindow && entry.cached ? entry.cached.models : entry.models;
+      const models = new Map([[row.model, row.model], ...discovered.map(model => [model.id, model.label])]);
       const displayRow = openCodeGoDisplayRow(row);
       return [...models].map(([model, modelLabel]) => ({
         ...displayRow,

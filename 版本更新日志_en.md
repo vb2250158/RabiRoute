@@ -8,6 +8,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Voice Assistant 1.1.83 shares the subscription catalog cache on the model host across the model library, Workbench, and remote APIs. The host restores the catalog from disk after restart and coalesces concurrent refreshes in the background. OpenCode connection and Codex account changes invalidate the applicable catalog entries.
+
+- Desktop Assistant 0.2.8 supplies an internal credential revision so the model catalog cache detects API key changes.
+
 - Workbench 0.2.158 removes selected canvas nodes immediately and saves deletions in order in the background. Node deletion remains available during a media draft conflict. A failed deletion restores the affected nodes and prompts you to retry.
 
 - Core 0.1.130 and Voice Assistant 1.1.82 show usernames next to Codex API quotas and add an account manager. Add accounts signed in through DSH on the model computer. Confirming removal updates the model catalog and quota.

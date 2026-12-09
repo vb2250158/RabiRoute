@@ -14,6 +14,7 @@ import {createAgentProtocol} from '@rabilink/assistant-runtime/protocol';
 import {createAgentTurnRuntime} from '@rabilink/assistant-runtime/turn';
 import {createModelUsageStore} from '../../../apps/desktop-assistant/src/model-usage-store.mjs';
 import {createModelCallHistory} from '../io.rabiroute.manager.video/modelCallStore.mjs';
+import {createExternalInferenceModels} from './src/external-inference.mjs';
 const identity={applicationGenerationId:'app',managerInstanceId:'manager',activationId:'activation'};
 async function fixture(overrides={}){
   const stateRoot=await mkdtemp(join(tmpdir(),'rabi-voice-owner-')),abort=new AbortController(),requests=[],modelPrompts=[],modelRequests=[];
@@ -37,7 +38,7 @@ test('the configured catalog exposes the saved model and provider definitions',a
   } finally { await f.close(); }
 });
 
-test('the subscription catalog view serves the same persisted display rows as the combined catalog',async()=>{
+test('local, Workbench, shared and external catalogues restore the same persisted subscriptions',async()=>{
   const f=await fixture();
   try {
     const row={id:'wb-http-fixture',name:'Fixture subscription',model:'fixture-chat',provider:'workbuddy-http',
@@ -45,8 +46,19 @@ test('the subscription catalog view serves the same persisted display rows as th
     const cache=join(f.args.stateRoot,'data','voice-assistant','connection','subscription-model-catalog-v1.json');
     await writeFile(cache,JSON.stringify({version:1,checkedAt:Date.now(),rows:[row]}));
     const published={...row,invocation:'generate-text'};
-    assert.deepEqual(await f.owner.modelServices('subscriptions'),{view:'subscriptions',services:[published],providers:{}});
-    assert.deepEqual((await f.owner.modelServices()).services.filter(item=>item.credentialMode==='subscription'),[published]);
+    await f.restart();
+    const external=createExternalInferenceModels(f.owner,{models:async()=>[],status:async()=>({})},task=>task());
+    const [local, workbench, shared, denied, publicApi]=await Promise.all([
+      f.owner.modelServices('subscriptions'), f.owner.modelServices('workbench'),
+      f.owner.sharedModelServices('llm',(_kind,id)=>id==='api:'+row.id),
+      f.owner.sharedModelServices('llm',()=>false), external.catalog(()=>{}),
+    ]);
+    assert.deepEqual(local,{view:'subscriptions',services:[published],providers:{}});
+    assert.deepEqual(workbench.services.filter(item=>item.credentialMode==='subscription'),[published]);
+    assert.equal(shared.services[0]?.id,row.id);
+    assert.equal(shared.services[0]?.endpoint,undefined);
+    assert.deepEqual(denied.services,[]);
+    assert.ok(publicApi.models.some(model=>model.id==='api:'+row.id));
   } finally { await f.close(); }
 });
 

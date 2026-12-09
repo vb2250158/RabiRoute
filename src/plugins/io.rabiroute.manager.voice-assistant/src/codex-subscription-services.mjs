@@ -3,19 +3,15 @@ import { discoverDshCodexModels, generateWithDshCodex, readDshCodexQuota } from 
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
 import { readSubscriptionQuotas } from './subscription-quota.mjs';
 
-export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], discoverModels = discoverDshCodexModels, readQuota = readDshCodexQuota, snapshots } = {}) {
+export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = async () => [], discoverModels = discoverDshCodexModels, readQuota = readDshCodexQuota, snapshots, catalogSnapshots } = {}) {
   const deadline = (ms, signal) => AbortSignal.any([AbortSignal.timeout(ms), lifecycleSignal, signal].filter(Boolean));
   const idFor = (identity, model) => 'codex-sub-' + createHash('sha256').update(identity + '\0' + model).digest('hex').slice(0, 40);
   let cache = { rows: [], accountByService: new Map(), expires: 0 };
-  let flight, revision = 0;
+  let flight, restoring, restored, revision = 0;
+  const catalogKey = account => 'codex:' + account.id;
+  const catalogScope = account => JSON.stringify([account.id, account.accountId]);
 
-  async function discover(account) {
-    const models = new Map(account.models.map(({ id, name }) => [id, name]));
-    try {
-      for (const { id, name } of await discoverModels(account, deadline(18000))) models.set(id, name);
-    } catch (error) {
-      if (error.message === 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED' || !models.size) throw error;
-    }
+  function catalogRows(account, models) {
     const username = account.username || subscriptionTokenUsername(account.accessToken);
     return [...models].map(([model, label]) => ({
       id: idFor(account.id, model), name: 'Codex · ' + label, model,
@@ -24,9 +20,24 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     }));
   }
 
+  async function discover(account, current) {
+    const models = new Map(account.models.map(({ id, name }) => [id, name]));
+    try {
+      for (const { id, name } of await discoverModels(account, deadline(18000))) models.set(id, name);
+      if (catalogSnapshots) await catalogSnapshots.write(catalogKey(account), catalogScope(account),
+        [...models].map(([id, label]) => ({ id, label })), () => current === revision);
+    } catch (error) {
+      if (error.message === 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED' && catalogSnapshots) {
+        await catalogSnapshots.write(catalogKey(account), catalogScope(account), undefined, () => current === revision);
+      }
+      if (error.message === 'MODEL_SERVICE_CODEX_SIGNIN_REQUIRED' || !models.size) throw error;
+    }
+    return catalogRows(account, models);
+  }
+
   async function refresh(current) {
     const accounts = await importedAccounts().catch(() => []);
-    const results = await Promise.allSettled(accounts.map(discover));
+    const results = await Promise.allSettled(accounts.map(account => discover(account, current)));
     const rows = [];
     const accountByService = new Map();
     for (const [index, result] of results.entries()) {
@@ -38,6 +49,7 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     }
     if (current !== revision) return list();
     cache = { rows, accountByService, expires: Date.now() + (rows.length ? 60_000 : 10_000) };
+    restored = undefined;
     return rows;
   }
 
@@ -46,6 +58,33 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     const current = revision;
     flight ??= refresh(current).finally(() => { if (current === revision) flight = undefined; });
     return flight;
+  }
+
+  async function restoreCatalog(current) {
+    const accounts = await importedAccounts.catalogAccounts();
+    const groups = await Promise.all(accounts.map(async account => {
+      const snapshot = await catalogSnapshots.read(catalogKey(account), catalogScope(account));
+      return catalogRows(account, snapshot?.models.map(({ id, label }) => [id, label]) ?? []);
+    }));
+    if (current === revision && cache.expires <= Date.now()) restored = { rows: groups.flat(), expires: Date.now() + 10_000 };
+  }
+
+  async function displayList() {
+    if (cache.expires > Date.now()) return cache.rows;
+    if (catalogSnapshots && importedAccounts.catalogAccounts) {
+      const current = revision;
+      if (!restored || restored.expires <= Date.now()) {
+        restoring ??= restoreCatalog(current).catch(() => {}).finally(() => { if (current === revision) restoring = undefined; });
+        await restoring;
+      }
+      if (current !== revision) return displayList();
+      if (cache.expires > Date.now()) return cache.rows;
+      if (restored?.rows.length) {
+        void list().catch(() => {});
+        return restored.rows;
+      }
+    }
+    return list();
   }
 
   async function quota(signal, preview) {
@@ -61,6 +100,8 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
   function invalidate() {
     revision += 1;
     flight = undefined;
+    restoring = undefined;
+    restored = undefined;
     cache = { rows: [], accountByService: new Map(), expires: 0 };
   }
 
@@ -73,5 +114,6 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     return generateWithDshCodex(account, row.model, prompt, parts, deadline(150000, signal), onPreview);
   }
 
-  return { list, quota, generate, invalidate, displaySnapshot: () => cache.rows };
+  return { list, quota, generate, invalidate, displayList, displaySnapshot: () =>
+    cache.expires > Date.now() ? cache.rows : restored?.expires > Date.now() ? restored.rows : [] };
 }
