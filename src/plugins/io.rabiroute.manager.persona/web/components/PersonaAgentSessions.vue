@@ -217,7 +217,7 @@ const events = ref<AgentHistoryEvent[]>([]), expanded = ref(new Set<string>());
 const listElement = ref<HTMLElement>(), virtualList = ref<{scrollToIndex(index:number):void}>();
 const messages = computed(() => agentHistoryMessages(agent.value?.provider || '', events.value));
 const offset = ref<number | null>(null), olderHistory = ref<LoadOlderAgentHistory | null>(null);
-const loadingHistory = ref(false), loadingTasks = computed(() => nodeLoading.value || deviceLoading.has('local'));
+const loadingHistory = ref(false), loadingTasks = computed(() => !entries.size && (nodeLoading.value || deviceLoading.has('local')));
 const taskError = ref(''), historyError = ref(''), partialHistory = ref(false);
 
 const composerTarget = computed(() => props.active && selectedEntry.value?.live && agent.value && currentSession.value && !currentSession.value.archived
@@ -560,7 +560,7 @@ onBeforeUnmount(() => {
               </div>
             </article>
           </template>
-          <p v-if="!loadingHistory && !messages.length && !historyError" class="text-center text-body-2 text-medium-emphasis pa-8">{{ t('这段会话还没有可显示的正文。') }}</p>
+          <p v-if="selectedEntry?.live && !loadingHistory && !messages.length && !historyError" class="text-center text-body-2 text-medium-emphasis pa-8">{{ t('这段会话还没有可显示的正文。') }}</p>
         </div>
       </template>
       <template v-else>

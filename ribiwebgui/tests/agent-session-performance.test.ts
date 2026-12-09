@@ -52,6 +52,19 @@ test('only a directory node with no relay owner reads through an instance bindin
   assert.equal(list.body.instanceBinding.instanceId, 'n1');
 });
 
+test('the local owner supplies the session catalog before the Web adapter catalog is ready', async () => {
+  const { request, calls } = recorder(() => ({ payload: { code: 0, data: { items: [{ id: 'native-session' }], nextOffset: 30 } } }));
+  const client = createAgentSessionClient(request, '', { node: () => ({ id: 'local', kind: 'local', name: '本机', online: true }), candidates: () => [] });
+  const agents = [];
+  for await (const agent of client.agentsStream('role')) agents.push(agent);
+  assert.deepEqual(agents.map(agent => agent.provider), ['codex', 'dsh', 'grokBot', 'workbuddy', 'antigravity']);
+  for (const agent of agents.slice(0, 2)) {
+    assert.equal((await client.tasks(agent, '')).items[0].id, 'native-session');
+    assert.match(calls.at(-1)!.url, new RegExp(`/api/agent/providers/${agent.provider}/sessions\\?`));
+  }
+  assert.equal(calls.length, 2);
+});
+
 test('a closed device is not read at all until it is opened', async () => {
   const { request, calls } = recorder(url => url === '/api/computers'
     ? { payload: directory([

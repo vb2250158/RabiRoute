@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Persona 0.1.118 reads local session catalogs directly when opening Message History, using the native Codex and DSH endpoints. Previously read sessions stay visible during background refresh.
+
 - Persona 0.1.116 restores the saved computer directory and local session list when reopening Agent Sessions, then updates activity in the background. Codex adapter 0.1.51 reads the newest page directly from the native transcript and provides a cursor for older messages.
 
 - Core 0.1.135 visualizes remaining quota and reset times within the existing model library row heights and abbreviates subscription account names.

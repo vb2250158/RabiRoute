@@ -189,7 +189,8 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
     try {
       // A probe answers "is there a first row"; previews would make it scan every transcript.
       const probeDeadline = AbortSignal.timeout(PROBE_TIMEOUT_MS);
-      const probe = signal ? AbortSignal.any([signal, probeDeadline]) : probeDeadline;      if (provider === 'codex' || provider === 'dsh') {
+      const probe = signal ? AbortSignal.any([signal, probeDeadline]) : probeDeadline;
+      if (provider === 'codex' || provider === 'dsh') {
         const query = provider === 'codex'
           ? new URLSearchParams({ view: 'roots', offset: '0', limit: '1' })
           : new URLSearchParams({ offset: '0', limit: '1' });
@@ -215,7 +216,9 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
   }
   function providerCandidates(current: AgentNode): string[] {
     const known = historyCapableProviders as readonly string[];
-    return [...new Set((options.candidates?.() ?? historyCapableProviders).filter(provider => known.includes(provider)))];
+    // The local owner determines which catalogs have sessions while the Web shell registers its adapters.
+    if (current.kind === 'local') return [...known];
+    return [...new Set((options.candidates?.() ?? known).filter(provider => known.includes(provider)))];
   }
   /** A blocking list of providers, for callers that need the whole set before rendering. */
   async function probeAgents(current: AgentNode, signal?: AbortSignal): Promise<PersonaSessionAgent[]> {
@@ -308,6 +311,17 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
           throw Object.assign(new Error(body.message || 'Agent 端未返回会话列表。'), { status: response.status });
         }
         return {items:body.data.items as PersonaAgentTask[],nextOffset:body.data.nextOffset as number|null ?? null};
+      }
+      if (!agent.binding && agent.provider === 'dsh' && !agent.dshBaseUrl) {
+        const params = new URLSearchParams({ query, offset: String(offset), limit: String(SESSION_PAGE_SIZE) });
+        const response = await request(targetPath(undefined, '/api/agent/providers/dsh/sessions?' + params), { signal });
+        const body = await response.json().catch(() => ({}));
+        if (response.ok && body.code === 0 && Array.isArray(body.data?.items)) {
+          return { items: body.data.items as PersonaAgentTask[], nextOffset: body.data.nextOffset as number | null ?? null };
+        }
+        if (response.status === 401 || response.status === 403) {
+          throw Object.assign(new Error(body.message || 'Agent 端拒绝读取会话列表。'), { status: response.status });
+        }
       }
       const body = await execute(agent, { action: 'list', query, offset, limit: SESSION_PAGE_SIZE }, signal);
       if (!Array.isArray(body.threads)) throw new Error('Agent 端未返回会话列表。');
