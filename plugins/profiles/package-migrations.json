@@ -547,9 +547,10 @@
         "0.1.121",
         "0.1.122",
         "0.1.123",
-        "0.1.124"
+        "0.1.124",
+        "0.1.126"
       ],
-      "toVersion": "0.1.126"
+      "toVersion": "0.1.127"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",

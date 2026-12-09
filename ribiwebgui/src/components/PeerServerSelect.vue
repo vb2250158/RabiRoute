@@ -13,17 +13,21 @@ const peers = ref<PeerConnectionStatus[]>([]);
 const loading = ref(false);
 const menuOpen = ref(false);
 const saving = ref(false);
-const error = ref("");
+const directoryWarning = ref("");
+const selectionError = ref("");
 const now = ref(Date.now());
 let events: EventSource | undefined;
 let disposed = false;
 let requestSequence = 0;
 let expiration: ReturnType<typeof setTimeout> | undefined;
 const options = computed(() => speechServerOptions(peers.value, selected.value, now.value));
+const error = computed(() => selectionError.value || directoryWarning.value);
+const fieldError = computed(() => selectionError.value || (selected.value ? directoryWarning.value : ""));
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch("/api/rabilink/peer/" + path, init);
-  const body = await response.json();
-  if (!response.ok) throw new Error(body.error || "无法读取服务电脑"); return body as T;
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body) throw new Error(body?.error || "无法连接远程服务电脑");
+  return body as T;
 }
 function expireLatency() {
   clearTimeout(expiration); now.value = Date.now();
@@ -45,12 +49,14 @@ function subscribe() {
 }
 async function refresh(probe = false) {
   const sequence = ++requestSequence; loading.value = true;
+  let directoryLoaded = false;
   try {
     const directory = await api<SpeechServerDirectory>("servers");
     if (disposed || sequence !== requestSequence) return;
+    directoryLoaded = true;
     const next = props.persistSelection ? directory.selectedDeviceId : props.modelValue;
     const changed = selected.value !== next;
-    selected.value = next; peers.value = directory.peers; error.value = ""; expireLatency(); subscribe();
+    selected.value = next; peers.value = directory.peers; directoryWarning.value = ""; expireLatency(); subscribe();
     if (changed && props.persistSelection) emit("changed", selected.value);
     if (probe || selected.value) {
       const ids = peers.value.filter(peer => (probe || peer.deviceId === selected.value) && peer.online && peer.supported).slice(0, 10).map(peer => peer.deviceId);
@@ -59,18 +65,25 @@ async function refresh(probe = false) {
         if (!disposed && sequence === requestSequence) { peers.value = result.peers; expireLatency(); }
       }
     }
-  } catch (cause) { if (!disposed && sequence === requestSequence) error.value = cause instanceof Error ? cause.message : String(cause); }
+  } catch {
+    if (!disposed && sequence === requestSequence) directoryWarning.value = directoryLoaded
+      ? "暂时无法更新远程电脑的连接状态"
+      : "暂时无法读取远程服务电脑列表";
+  }
   finally { if (sequence === requestSequence) loading.value = false; }
 }
 async function select(value: string): Promise<boolean> {
   if (props.disabled || saving.value) return false;
   if (value === selected.value) return true;
-  saving.value = true;
+  saving.value = true; selectionError.value = "";
   try {
     if (props.persistSelection) await api("selection", { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ deviceId: value }) });
     selected.value = value; emit("changed", value); await refresh(true);
     return true;
-  } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); return false; }
+  } catch {
+    selectionError.value = value ? "无法切换到所选的远程电脑" : "无法保存本机选择";
+    return false;
+  }
   finally { saving.value = false; }
 }
 function menuChanged(open: boolean) { menuOpen.value = open; if (open) void refresh(true); else subscribe(); }
@@ -83,17 +96,17 @@ onBeforeUnmount(() => { disposed = true; requestSequence++; events?.close(); cle
 </script>
 
 <template>
-  <slot :options="options" :loading="loading" :error="error" :select="select" :menuChanged="menuChanged">
+  <slot :options="options" :loading="loading" :error="error" :fieldError="fieldError" :select="select" :menuChanged="menuChanged">
     <v-autocomplete v-bind="$attrs" class="peer-server-picker" :model-value="selected" :items="options" :label="label" :aria-label="`选择${label}`"
-      density="compact" variant="outlined" :loading="loading || saving" :disabled="disabled || saving" :error="!!error"
-      :title="error || options.find(item => item.value === selected)?.detail"
+      density="compact" variant="outlined" :loading="loading || saving" :disabled="disabled || saving" :error="!!fieldError"
+      :title="fieldError || options.find(item => item.value === selected)?.detail"
       hide-details @update:model-value="select" @update:menu="menuChanged">
       <template #item="{ props, item }">
         <v-list-item v-bind="props" :subtitle="item.raw.detail" />
       </template>
       <template #selection="{ item }"><span class="text-truncate">{{ item.raw.title }}</span></template>
       <template #append-inner>
-        <v-icon v-if="error" icon="mdi-alert-circle-outline" color="warning" :aria-label="error" />
+        <v-icon v-if="fieldError" icon="mdi-alert-circle-outline" color="warning" :aria-label="fieldError" />
       </template>
       <template #append-item>
         <v-divider />

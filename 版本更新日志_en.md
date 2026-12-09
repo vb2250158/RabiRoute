@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Core Manager 0.1.127 keeps the Local option available when the remote model host directory is unavailable. The dropdown reports the remote directory issue.
+
 - Voice Assistant 1.1.80 reports invocation methods in both local and shared model catalogs and includes the input definition for video workflows.
 
 - Workbench 0.2.157 restores project, canvas, and default model previews when reopened and refreshes them in the background. Model lists are scoped by computer and type, and refresh preserves saved defaults.
