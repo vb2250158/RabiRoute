@@ -278,6 +278,21 @@ for (const provider of ['workbuddy', 'codex']) {
   });
 }
 
+test('Codex newest-first response paints in one request and fetches older pages on demand', async () => {
+  const calls: (string | undefined)[] = [];
+  const signal = new AbortController().signal;
+  const first = await latestAgentConversationPage('codex', async cursor => {
+    calls.push(cursor);
+    return { direction: 'older', nextCursor: cursor ? null : 'older', entries: [
+      native(cursor ? 1 : 9, 'event_msg', { type: 'user_message', message: cursor ? 'Older' : 'Newest' })
+    ] };
+  }, signal);
+  assert.deepEqual(calls, [undefined]);
+  assert.deepEqual(first.events.map(event => event.text), ['Newest']);
+  assert.deepEqual((await first.older!(signal)).events.map(event => event.text), ['Older']);
+  assert.deepEqual(calls, [undefined, 'older']);
+});
+
 test('DSH opens its newest page without reading older ones until requested', async () => {
   const calls: (string | undefined)[] = [];
   const signal = new AbortController().signal;

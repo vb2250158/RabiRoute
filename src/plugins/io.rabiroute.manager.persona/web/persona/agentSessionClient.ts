@@ -102,7 +102,7 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload)
     });
     const body = await response.json();
-    if (!response.ok || body.code === -1) throw new Error(body.message || '远端 Agent 会话操作失败。');
+    if (!response.ok || body.code === -1) throw Object.assign(new Error(body.message || '远端 Agent 会话操作失败。'), { status: response.status });
     return body as Record<string, any>;
   }
   /** A local instance binding reaches the same thread operation this Manager already serves. */
@@ -111,7 +111,7 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload)
     });
     const body = await response.json();
-    if (!response.ok || body.code === -1) throw new Error(body.message || 'Agent 会话操作失败。');
+    if (!response.ok || body.code === -1) throw Object.assign(new Error(body.message || 'Agent 会话操作失败。'), { status: response.status });
     return body as Record<string, any>;
   }
   const execute = (agent: PersonaSessionAgent, payload: Record<string, unknown>, signal?: AbortSignal) => {
@@ -129,7 +129,7 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
     );
   };
   const previewCache = new Map<string,{preview:string;lastMessageTime?:string}>();
-  async function readHistory(agent: PersonaSessionAgent, taskId: string, cursor?: string, signal?: AbortSignal) {
+  async function readHistory(agent: PersonaSessionAgent, taskId: string, cursor?: string, signal?: AbortSignal, newestFirst = false) {
 
       // Native provider history applies to an unbound endpoint; a bound instance keeps its instance operation.
       const nativeProvider = !agent.binding && (agent.provider === 'codex' || agent.provider === 'dsh' && !agent.dshBaseUrl);
@@ -137,11 +137,19 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
         const query = agent.provider === 'codex'
           ? new URLSearchParams({ view:'messages', limit: '200', maxBytes: '2097152', ...(cursor ? { cursor } : {}) })
           : new URLSearchParams({ maxMessages: '200', ...(cursor ? { beforeSeq: cursor } : {}) });
-        const path = `/api/agent/providers/${agent.provider}/sessions/${encodeURIComponent(taskId)}/history?${query}`;
-        const response = await request(targetPath(agent.binding?.ownerDeviceId, path), { signal });
+        const path = `/api/agent/providers/${agent.provider}/sessions/${encodeURIComponent(taskId)}/history`;
+        const load = () => request(targetPath(agent.binding?.ownerDeviceId, path + '?' + query), { signal });
+        const newest = newestFirst && agent.provider === 'codex';
+        if (newest) { query.set('direction', 'older'); query.set('limit', '40'); }
+        let response = await load();
+        if (newest && response.status === 400) {
+          await response.body?.cancel();
+          query.delete('direction'); query.set('limit', '200');
+          response = await load();
+        }
         const body = await response.json();
         if (!response.ok || body.code !== 0 || !body.data) {
-          throw new Error(body.message || body.error?.message || 'Agent 会话历史读取失败。');
+          throw Object.assign(new Error(body.message || body.error?.message || 'Agent 会话历史读取失败。'), { status: response.status });
         }
         return body.data as Record<string, any>;
       }
@@ -280,29 +288,38 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       }
       return probeAgents(current, signal);
     },
-    async tasks(agent: PersonaSessionAgent, query: string, offset = 0, signal?: AbortSignal) {
+    async tasks(agent: PersonaSessionAgent, query: string, offset = 0, signal?: AbortSignal, includeActivity = true) {
       // Only a native provider with a known owner reads the provider history; everything else is a binding.
       if (!agent.binding && agent.provider === 'codex' && agentSessionMembersAvailable(agent)) {
         // `previews=1` makes the owner scan every transcript on each page; the compact list shows
         // only a title and a time, so the listing is read without previews.
         const queryString = new URLSearchParams({view:'roots',query,offset:String(offset),limit:String(SESSION_PAGE_SIZE)});
         const list = () => request(targetPath(undefined, '/api/agent/providers/codex/sessions?'+queryString), {signal});
-        queryString.set('activity', '1');
+        if (includeActivity) queryString.set('activity', '1');
         let response = await list();
         // Older Managers validate the query strictly and may reject the optional activity field.
-        if (response.status === 400) {
+        if (includeActivity && response.status === 400) {
           await response.body?.cancel();
           queryString.delete('activity');
           response = await list();
         }
         const body = await response.json();
-        if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.items)) throw new Error(body.message || 'Agent 端未返回会话列表。');
+        if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.items)) {
+          throw Object.assign(new Error(body.message || 'Agent 端未返回会话列表。'), { status: response.status });
+        }
         return {items:body.data.items as PersonaAgentTask[],nextOffset:body.data.nextOffset as number|null ?? null};
       }
       const body = await execute(agent, { action: 'list', query, offset, limit: SESSION_PAGE_SIZE }, signal);
       if (!Array.isArray(body.threads)) throw new Error('Agent 端未返回会话列表。');
       const items = body.threads as PersonaAgentTask[];
       return { items, nextOffset: body.nextOffset as number | null ?? null };
+    },
+    async activeCodexSessions(signal: AbortSignal) {
+      const response = await request(targetPath(undefined, '/api/agent/providers/codex/activity'), { signal });
+      if (!response.ok) return undefined;
+      const body = await response.json();
+      return body.code === 0 && Array.isArray(body.data?.activeSessions)
+        ? new Set<string>(body.data.activeSessions.map((session: { id: string }) => session.id)) : undefined;
     },
     async previews(agent:PersonaSessionAgent,items:PersonaAgentTask[],onPreview:(task:PersonaAgentTask)=>void,signal?:AbortSignal) {
       if (!['dsh','workbuddy'].includes(agent.provider)) return;
@@ -334,7 +351,7 @@ export function createAgentSessionClient(request: typeof fetch, sourceDeviceId =
       const response = await request('/api/computers', { signal });
       const body = await response.json();
       if (!response.ok || body.code !== 0 || !Array.isArray(body.data?.computers)) {
-        throw new Error(body.message || '电脑目录读取失败。');
+        throw Object.assign(new Error(body.message || '电脑目录读取失败。'), { status: response.status });
       }
       return (body.data.computers as Array<Record<string, any>>).flatMap((computer): AgentNode[] => {
         const kind = computer.kind === 'host' ? 'host' : 'node';

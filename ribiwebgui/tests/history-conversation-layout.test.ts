@@ -60,6 +60,7 @@ test('Agent session rows restore the timestamp when their own Desktop turn finis
   const state = scope.run(() => sfcSetup('PersonaAgentSessions', {
     reactive, computed, ref, watch, defineProps: () => ({ roleId: 'fixture', active: false }),
     onBeforeUnmount: (fn: () => void) => cleanup.push(fn), useI18n: () => ({ t: (text: string) => text, locale: ref('zh') }),
+    usePersonaService: () => ({ deviceId: '' }),
     managerEventSource: () => Object.assign(events, { close: () => { closed = true; } }),
     createAgentSessionClient: () => ({ tasks: () => page }),
     agentNodeLabel, agentSessionProject, agentSessionMembersAvailable, agentSessionRunning, peerManagerPath,

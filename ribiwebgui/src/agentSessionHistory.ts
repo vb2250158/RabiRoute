@@ -111,22 +111,24 @@ export async function latestAgentConversationPage(
     if (position !== null && position === cursor) throw new Error('历史分页位置未前进，请刷新后重试。');
     return position;
   };
+  async function readBackwards(cursor: string | undefined, requestSignal: AbortSignal, first?: JsonRecord): Promise<AgentConversationPage> {
+    const page = first ?? await read(cursor, requestSignal);
+    const position = next(page, cursor);
+    return { events: agentHistoryEvents(provider, page), partial: isPartial(page),
+      older: position === null ? null : olderSignal => readBackwards(position, olderSignal) };
+  }
   if (provider !== 'codex' && provider !== 'workbuddy') {
-    async function readBackwards(cursor: string | undefined, requestSignal: AbortSignal): Promise<AgentConversationPage> {
-      const page = await read(cursor, requestSignal);
-      const position = next(page, cursor);
-      return { events: agentHistoryEvents(provider, page), partial: isPartial(page),
-        older: position === null ? null : olderSignal => readBackwards(position, olderSignal) };
-    }
     return readBackwards(undefined, signal);
   }
 
+  const first = await read(undefined, signal);
+  if (first.direction === 'older') return readBackwards(undefined, signal, first);
   // Keep page positions so older pages can be read on demand without retaining the whole transcript.
   const positions: (string | undefined)[] = [];
   let cursor: string | undefined, latest: AgentHistoryEvent[] = [], partial = false;
   while (true) {
     signal.throwIfAborted();
-    const page = await read(cursor, signal);
+    const page = cursor === undefined ? first : await read(cursor, signal);
     const events = agentHistoryEvents(provider, page);
     partial ||= isPartial(page);
     if (events.length) {

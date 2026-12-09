@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ApiOperationDefinition, ApiOperationInput } from "@rabiroute/host-api/manager/apiOperationContract";
 import { readCodexDesktopThread, listCodexNativeSessionPage, type CodexDesktopThread } from "../codexDesktopBridge.js";
-import { readCodexRolloutLines, statCodexRollout, type CodexRolloutSource } from "../codexRolloutReader.js";
+import { readCodexRolloutBackwards, readCodexRolloutLines, statCodexRollout, type CodexRolloutSource } from "../codexRolloutReader.js";
 
 import { codexVisibleMessage } from '../../../../shared/agentSessionMessages.js';
 import { CodexSessionPreviewReader } from '../codexSessionPreview.js';
@@ -21,9 +21,10 @@ type Cursor = {
   offset: number;
   sequence: number;
   size: number;
-  modified: number
+  modified: number;
+  direction?: 'older';
 };
-type HistoryOptions = { cursor?: string; limit?: number; maxBytes?: number; signal?: AbortSignal; includeRecord?: (record: unknown) => boolean };
+type HistoryOptions = { cursor?: string; limit?: number; maxBytes?: number; signal?: AbortSignal; newestFirst?: boolean; includeRecord?: (record: unknown) => boolean };
 
 export class CodexNativeReadError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message); }
@@ -56,6 +57,24 @@ export class CodexNativeHistoryReader {
   private readonly archives = new Map<string, readonly string[]>();
   constructor(private readonly readThread: (sessionId: string) => ThreadSource | null | undefined = readCodexDesktopThread) { }
 
+  private async archiveRows(source: CodexRolloutSource, sessionId: string, identity: string, signal?: AbortSignal) {
+    const stamp = `${identity}:${source.stat.size}:${source.stat.mtimeMs}`;
+    const cached = this.archives.get(stamp);
+    if (cached) return cached;
+    const rows: string[] = [];
+    for await (const line of readCodexRolloutLines(source.physicalPath, sessionId, {
+      signal, verifyIdentity: true, requireTerminatedRecords: true,
+      onSource: opened => {
+        if (sourceIdentity(opened) !== identity || opened.stat.size !== source.stat.size || opened.stat.mtimeMs !== source.stat.mtimeMs) {
+          throw new CodexNativeReadError(409, 'CODEX_HISTORY_SOURCE_CHANGED', 'The native archive changed before this page was read.');
+        }
+      }
+    })) rows.push(line);
+    this.archives.set(stamp, rows);
+    while (this.archives.size > 4) this.archives.delete(this.archives.keys().next().value!);
+    return rows;
+  }
+
   async read(sessionId: string, options: HistoryOptions = {}) {
     options.signal?.throwIfAborted();
     const thread = this.readThread(sessionId);
@@ -67,6 +86,11 @@ export class CodexNativeHistoryReader {
       throw new CodexNativeReadError(409, "CODEX_HISTORY_SOURCE_CHANGED", "The native history source changed. Read a fresh first page for this session.");
     }
     const limit = positive(options.limit, 50), maxBytes = positive(options.maxBytes, 262144);
+    const backwards = options.newestFirst;
+    if (cursor && Boolean(cursor.direction === 'older') !== Boolean(backwards)) {
+      throw new CodexNativeReadError(400, 'CODEX_HISTORY_CURSOR_INVALID', 'Use the cursor from this history direction.');
+    }
+    if (backwards) return this.readNewest(source, sessionId, identity, cursor, { ...options, limit, maxBytes });
     let offset = cursor?.offset ?? 0, sequence = cursor?.sequence ?? 0, scanned = 0, bytes = 0, hasMore = false, pendingTail = false;
     const entries: Array<{ sequence: number; record: unknown }> = [];
     const warnings: Array<{ sequence: number; errorCode: string }> = [];
@@ -104,25 +128,7 @@ export class CodexNativeHistoryReader {
       return true;
     };
     if (source.physicalPath.endsWith(".zst")) {
-      const stamp = `${identity}:${source.stat.size}:${source.stat.mtimeMs}`;
-      let cached = this.archives.get(stamp);
-      if (!cached) {
-        const rows: string[] = [];
-        for await (const line of readCodexRolloutLines(thread.rolloutPath, sessionId, {
-          signal: options.signal,
-          verifyIdentity: true,
-          requireTerminatedRecords: true,
-          onSource: opened => {
-            if (sourceIdentity(opened) !== identity || opened.stat.size !== source.stat.size || opened.stat.mtimeMs !== source.stat.mtimeMs) {
-              throw new CodexNativeReadError(409, "CODEX_HISTORY_SOURCE_CHANGED", "The native archive changed before this page was read.");
-            }
-          }
-        })) rows.push(line);
-        cached = rows;
-        this.archives.set(stamp, rows);
-        while (this.archives.size > 4) this.archives.delete(this.archives.keys().next().value!);
-      }
-      const rows = cached;
+      const rows = await this.archiveRows(source, sessionId, identity, options.signal);
       options.signal?.throwIfAborted();
       for (let index = offset; index < rows.length; index++) {
         if (!accept(rows[index]!, index + 1, true)) break;
@@ -171,6 +177,51 @@ export class CodexNativeHistoryReader {
       warnings
     };
   }
+
+  private async readNewest(source: CodexRolloutSource, sessionId: string, identity: string, cursor: Cursor | undefined,
+    options: HistoryOptions & { limit: number; maxBytes: number }) {
+    const archive = source.physicalPath.endsWith('.zst') ? await this.archiveRows(source, sessionId, identity, options.signal) : undefined;
+    const end = cursor?.offset ?? archive?.length ?? source.stat.size;
+    let offset = end, bytes = 0, scanned = 0;
+    const entries: { sequence: number; record: unknown }[] = [];
+    const warnings: { sequence: number; errorCode: string }[] = [];
+    function* before(rows: readonly string[]) {
+      for (let start = Math.min(end, rows.length) - 1; start >= 0; start--) yield { line: rows[start], start };
+    }
+    const lines = archive ? before(archive) : readCodexRolloutBackwards(source, sessionId, end, {
+      signal: options.signal,
+      maxRecordBytes: Math.max(options.maxBytes, 4 * 1024 * 1024),
+      onOpen: opened => {
+        if (sourceIdentity(opened) !== identity || opened.stat.size < source.stat.size ||
+            opened.stat.size === source.stat.size && opened.stat.mtimeMs !== source.stat.mtimeMs) {
+          throw new CodexNativeReadError(409, 'CODEX_HISTORY_SOURCE_CHANGED', 'The native history source changed before reading this page.');
+        }
+      }
+    });
+    for await (const { line, start } of lines) {
+      options.signal?.throwIfAborted();
+      const sequence = start + 1;
+      let record: unknown;
+      try { if (line !== undefined) record = JSON.parse(line.replace(/^\uFEFF/, '')); }
+      catch { /* A malformed row consumes only its own position. */ }
+      if (record === undefined) {
+        warnings.push({ sequence, errorCode: line === undefined ? 'CODEX_HISTORY_EVENT_TOO_LARGE' : 'CODEX_HISTORY_ROW_INVALID' });
+      } else if (!options.includeRecord || options.includeRecord(record)) {
+        const size = Buffer.byteLength(line!);
+        if (bytes + size > options.maxBytes && entries.length) break;
+        if (size > options.maxBytes) warnings.push({ sequence, errorCode: 'CODEX_HISTORY_EVENT_TOO_LARGE' });
+        else { entries.push({ sequence, record }); bytes += size; }
+      }
+      offset = start; scanned++;
+      if (entries.length + warnings.length >= options.limit || !archive && end - offset >= 16 * 1024 * 1024) break;
+    }
+    const resumeCursor = encode({ version: 1, sessionId, source: identity, offset,
+      sequence: offset, size: cursor?.size ?? source.stat.size, modified: cursor?.modified ?? source.stat.mtimeMs, direction: 'older' });
+    const nextCursor = offset > 0 && offset < end ? resumeCursor : null;
+    return { provider: 'codex', sessionId, source: 'codex-native-rollout', direction: 'older', entries: entries.reverse(), nextCursor,
+      resumeCursor, coverage: { scannedRecords: scanned, returnedRecords: entries.length, reachedEnd: nextCursor === null,
+        partial: warnings.length > 0 }, warnings };
+  }
 }
 
 const sessionSchema = {
@@ -193,6 +244,7 @@ const historySchema = {
     provider: { const: "codex" },
     sessionId: { type: "string" },
     source: { const: "codex-native-rollout" },
+    direction: { const: 'older' },
     entries: {
       type: "array",
       items: {
@@ -366,12 +418,14 @@ export function createCodexNativeOperations(dependencies: CodexNativeOperationDe
         limit: { type: "string", pattern: "^[1-9][0-9]*$" },
         maxBytes: { type: "string", pattern: "^[1-9][0-9]*$" },
         view: { type: "string", enum: ["all","messages"] },
+        direction: { type: 'string', enum: ['older'] },
         cursor: { type: "string" }
       },
       run: (input: ApiOperationInput) => history.read(input.path.sessionId!, {
         cursor: input.url.searchParams.get("cursor") ?? undefined,
         limit: queryNumber(input, "limit"),
         maxBytes: queryNumber(input, "maxBytes"),
+        newestFirst: input.url.searchParams.get('direction') === 'older',
         ...(input.url.searchParams.get("view") === "messages" ? {includeRecord:(record:unknown)=>Boolean(codexVisibleMessage(record)?.text.trim())} : {}),
         signal: input.signal
       })

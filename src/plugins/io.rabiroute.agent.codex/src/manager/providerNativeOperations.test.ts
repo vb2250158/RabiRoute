@@ -15,6 +15,25 @@ import { nativeHttpTestFetch as request } from "../../../../manager/nativeHttpTe
 
 const sessionId = "fixture-native-codex";
 const metadata = JSON.stringify({ type: "session_meta", payload: { id: sessionId } });
+
+test('latest JSONL messages seek from the end and keep their older boundary after an append', async t => {
+  const event = (message: string) => JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message } });
+  const latest = event('最新一条');
+  const fixture = temporary(t, [metadata, event('oldest'), event('middle'), latest, event('still writing')].join('\r\n'));
+  const reader = new CodexNativeHistoryReader(() => ({ id: sessionId, rolloutPath: fixture.rollout }));
+  const options = { newestFirst: true, limit: 1, includeRecord: (record: any) => record.payload?.type === 'user_message' };
+  const first = await reader.read(sessionId, options);
+  assert.deepEqual(first.entries.map(row => row.record), [JSON.parse(latest)]);
+  assert.equal(first.coverage.scannedRecords, 1);
+  assert(first.nextCursor);
+  fs.appendFileSync(fixture.rollout, '\r\n' + event('new turn') + '\r\n');
+  const previous = await reader.read(sessionId, { ...options, cursor: first.nextCursor });
+  assert.deepEqual(previous.entries.map(row => row.record), [JSON.parse(event('middle'))]);
+  assert(previous.nextCursor);
+  assert.deepEqual((await reader.read(sessionId, { ...options, cursor: previous.nextCursor })).entries.map(row => row.record),
+    [JSON.parse(event('oldest'))]);
+  await assert.rejects(reader.read(sessionId, { cursor: first.nextCursor }), /direction/);
+});
 test("Codex quota preserves each measured window and hides account metadata", () => {
   const primary = { usedPercent: 24, windowDurationMins: 300, resetsAt: 1_800_000_000 };
   const rateLimits = { limitId: "codex", primary, secondary: { usedPercent: 101, resetsAt: null }, credits: { balance: "123" } };
@@ -164,6 +183,9 @@ test("Codex compressed native histories reuse the same decoded archive for subse
   const second = await f.reader.read(sessionId, { cursor: first.nextCursor! });
   assert.equal((second.entries[0]!.record as any).payload.id, "archive-original");
   assert.equal(second.coverage.lastSequence, 2);
+  const newest = await f.reader.read(sessionId, { newestFirst: true, limit: 1 });
+  assert.equal((newest.entries[0]!.record as any).payload.id, 'archive-original');
+  assert(newest.nextCursor);
   assert.equal(archiveReads, 1);
 });
 
@@ -194,6 +216,11 @@ test("Codex public operations expose real history through the normal registered 
   const next = await request(root + `/${sessionId}/history?cursor=${encodeURIComponent(body.data.nextCursor)}`);
   assert.equal(next.status, 200);
   assert.equal((await next.json()).data.entries[0].record.payload.id, "http-native");
+  const latest = await request(root + `/${sessionId}/history?limit=1&direction=older`);
+  assert.equal(latest.status, 200);
+  const latestBody = (await latest.json()).data;
+  assert.equal(latestBody.direction, 'older');
+  assert.equal(latestBody.entries[0].record.payload.id, 'http-native');
   const missing = await request(root + "/missing/history");
   assert.equal(missing.status, 404);
 });

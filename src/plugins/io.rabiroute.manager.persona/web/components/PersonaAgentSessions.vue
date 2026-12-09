@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch, type VNodeRef } from 'vue';
 import { createAgentSessionClient, agentSessionProject, agentSessionMembersAvailable, agentNodeLabel, agentSessionRunning, type AgentNode, type PersonaSessionAgent, type PersonaAgentTask } from '../persona/agentSessionClient';
-import { cachedSessionPage, forgetSessionPages, rememberSessionPage } from '../persona/agentSessionCache';
+import { readAgentSessionOverview, writeAgentSessionOverview, type SessionSelection } from '../persona/agentSessionCache';
+import { usePersonaService } from '../persona/personaServiceClient';
+import { previewAccessDenied } from '../../../../../ribiwebgui/src/readPreviewCache';
 import type { HistoryConversationDevice, HistoryConversationItem } from '../../../../../ribiwebgui/src/historyConversationPresentation';
 import { agentHistoryMessages, latestAgentConversationPage, type AgentHistoryEvent, type AgentSessionMessage, type LoadOlderAgentHistory } from '../../../../../ribiwebgui/src/agentSessionHistory';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
@@ -22,6 +24,7 @@ const props = defineProps<{ roleId: string; active: boolean }>();
 // Resolved per call so the ambient fetch (and any later replacement) is always the one used.
 const rawFetch: typeof fetch = (input, init) => fetch(input as RequestInfo, init);
 const { t, locale } = useI18n();
+const { deviceId: personaSource } = usePersonaService();
 
 function renderInstructionMarkdown(text: string): string {
   // Separate the envelope from the Markdown so the opening tag cannot consume the first heading.
@@ -32,11 +35,13 @@ function renderInstructionMarkdown(text: string): string {
 }
 
 /** One loaded Agent endpoint: its page of sessions and continuation offset. */
-type SessionEntry = { key: string; node: AgentNode; agent: PersonaSessionAgent; tasks: PersonaAgentTask[]; nextOffset: number | null; loading: boolean; error: string };
+type SessionEntry = { key: string; node: AgentNode; agent: PersonaSessionAgent; tasks: PersonaAgentTask[]; nextOffset: number | null;
+  loading: boolean; error: string; readAt: number; live: boolean };
 const SEPARATOR = '\u0000';
 const entryKey = (nodeId: string, agentKey: string) => nodeId + SEPARATOR + agentKey;
 
-const nodes = ref<AgentNode[]>([{ id: 'local', kind: 'local', name: '本机', online: true }]);
+const localNode: AgentNode = { id: 'local', kind: 'local', name: '本机', online: true };
+const nodes = ref<AgentNode[]>([localNode]);
 const nodeLoading = ref(false), nodeError = ref('');
 const entries = reactive(new Map<string, SessionEntry>());
 const deviceLoading = reactive(new Set<string>());
@@ -46,11 +51,13 @@ const loadedDevices = reactive(new Set<string>());
 const clients = new Map<string, ReturnType<typeof createAgentSessionClient>>();
 const deviceRequests = new Map<string, AbortController>();
 const activitySources = new Map<string, EventSource>();
+const activityRequests = new Map<string, AbortController>();
+const directoryClient = createAgentSessionClient(rawFetch);
 function clientFor(node: AgentNode) {
   let client = clients.get(node.id);
   if (!client) {
     client = createAgentSessionClient(rawFetch, '', {
-      node: () => node,
+      node: () => nodes.value.find(current => current.id === node.id) ?? node,
       candidates: () => [...new Set(pluginCatalogStore.agentAdapters.value.map(item => item.type))]
     });
     clients.set(node.id, client);
@@ -104,7 +111,7 @@ async function readTaskPage(node: AgentNode, agent: PersonaSessionAgent, offset:
   const disconnect = () => { disconnected = true; changes.clear(); };
   source.addEventListener('codex_session_activity', observe);
   try {
-    const page = await client.tasks(agent, '', offset, signal);
+    const page = await client.tasks(agent, '', offset, signal, false);
     for (const task of page.items) {
       const change = changes.get(task.id);
       if (change !== undefined || disconnected) task.active = change ?? false;
@@ -112,6 +119,33 @@ async function readTaskPage(node: AgentNode, agent: PersonaSessionAgent, offset:
     return page;
   } finally {
     source.removeEventListener('codex_session_activity', observe);
+  }
+}
+
+async function refreshDeviceActivity(node: AgentNode, signal: AbortSignal) {
+  activityRequests.get(node.id)?.abort();
+  const request = new AbortController();
+  activityRequests.set(node.id, request);
+  const source = activitySource(node);
+  const changed = new Set<string>();
+  let disconnected = false;
+  const observe = (event: Event) => {
+    const update = readActivityEvent(event);
+    if (update?.threadId) changed.add(update.threadId);
+    else if (update) disconnected = true;
+  };
+  source.addEventListener('codex_session_activity', observe);
+  try {
+    const active = await clientFor(node).activeCodexSessions(AbortSignal.any([signal, request.signal, AbortSignal.timeout(10000)]));
+    if (!active || disconnected || signal.aborted || request.signal.aborted || !props.active) return;
+    for (const entry of entries.values()) {
+      if (entry.node.id !== node.id || !isNativeCodex(entry.agent) || !entry.live) continue;
+      for (const task of entry.tasks) if (!changed.has(task.id)) task.active = active.has(task.id);
+    }
+  } catch { /* An activity refresh must not delay or erase the session list. */ }
+  finally {
+    source.removeEventListener('codex_session_activity', observe);
+    if (activityRequests.get(node.id) === request) activityRequests.delete(node.id);
   }
 }
 
@@ -183,10 +217,10 @@ const events = ref<AgentHistoryEvent[]>([]), expanded = ref(new Set<string>());
 const listElement = ref<HTMLElement>(), virtualList = ref<{scrollToIndex(index:number):void}>();
 const messages = computed(() => agentHistoryMessages(agent.value?.provider || '', events.value));
 const offset = ref<number | null>(null), olderHistory = ref<LoadOlderAgentHistory | null>(null);
-const loadingHistory = ref(false), loadingTasks = ref(false);
+const loadingHistory = ref(false), loadingTasks = computed(() => nodeLoading.value || deviceLoading.has('local'));
 const taskError = ref(''), historyError = ref(''), partialHistory = ref(false);
 
-const composerTarget = computed(() => props.active && agent.value && currentSession.value && !currentSession.value.archived
+const composerTarget = computed(() => props.active && selectedEntry.value?.live && agent.value && currentSession.value && !currentSession.value.archived
   ? { key: JSON.stringify([selectedEntry.value?.node.id, agent.value.key, currentSessionId.value]), agent: agent.value, threadId: currentSessionId.value }
   : undefined);
 /** Remote sessions are sent through the owning computer, never through this Manager. */
@@ -204,21 +238,46 @@ let nodeRequest: AbortController | undefined, historyRequest: AbortController | 
 /** One continuation per Agent endpoint; a refresh or a newer page cancels the previous one. */
 const moreRequests = new Map<string, AbortController>();
 let loadedRole = '';
+let directoryReady = false;
+
+function storeOverview() {
+  if (!directoryReady) return;
+  writeAgentSessionOverview(personaSource, loadedRole, { nodes: nodes.value, pages: [...entries.values()], selection: selection.value });
+}
+
+function restoreOverview(roleId: string) {
+  const saved = readAgentSessionOverview(personaSource, roleId);
+  if (!saved) return;
+  nodes.value = [...saved.nodes];
+  for (const page of saved.pages) entries.set(page.key, { ...page, tasks: [...page.tasks], loading: false, error: '', live: false });
+  if (saved.selection && entries.get(saved.selection.entry)?.tasks.some(task => task.id === saved.selection?.taskId)) {
+    selection.value = saved.selection;
+  }
+}
 
 async function loadNodes() {
   nodeRequest?.abort(); const request = new AbortController(); nodeRequest = request;
   nodeLoading.value = true; nodeError.value = '';
   try {
-    const result = await clientFor({ id: 'local', kind: 'local', name: '本机', online: true }).nodes(request.signal);
+    const result = await directoryClient.nodes(request.signal);
     if (request.signal.aborted) return;
     nodes.value = result;
+    directoryReady = true;
+    const currentNodes = new Set(result.map(node => node.id));
+    for (const [key, entry] of entries) if (!currentNodes.has(entry.node.id)) entries.delete(key);
     if (props.active) void prefetchDevices(result);
-  } catch (error) { if (!request.signal.aborted) nodeError.value = userFacingError(error); }
+  } catch (error) {
+    if (!request.signal.aborted) {
+      if (previewAccessDenied((error as { status?: number })?.status)) {
+        directoryReady = false;
+        entries.clear(); nodes.value = [localNode]; selection.value = undefined;
+        writeAgentSessionOverview(personaSource, loadedRole, undefined);
+      }
+      nodeError.value = userFacingError(error);
+    }
+  }
   finally { if (nodeRequest === request) nodeLoading.value = false; }
 }
-
-/** A single computer serializes its own reads, so a dozen endpoints never queue behind each other. */
-const AGENT_CONCURRENCY = 2;
 
 /**
  * This Manager reads on first paint. Every other computer waits for the user to open it,
@@ -247,41 +306,47 @@ async function readDevice(node: AgentNode, force: boolean): Promise<void> {
   deviceRequests.get(node.id)?.abort();
   const request = new AbortController();
   deviceRequests.set(node.id, request);
+  activityRequests.get(node.id)?.abort();
   deviceLoading.add(node.id); deviceErrors.delete(node.id);
-  // A cancelled read leaves no entry, so reopening the tab retries it instead of showing an empty list.
-  for (const [key, entry] of entries) if (entry.node.id === node.id && entry.error) entries.delete(key);
   try {
     const client = clientFor(node);
     const pages: Promise<void>[] = [];
+    const currentKeys = new Set<string>();
+    let failed = false;
     // Every endpoint is read in parallel; the first page that returns paints, and an endpoint
     // with no sessions simply contributes nothing.
     for await (const item of client.agentsStream(props.roleId, request.signal)) {
       if (request.signal.aborted || !props.active) return;
       const key = entryKey(node.id, item.key);
-      if (!force && entries.has(key)) continue;
-      // Warm start: a recent read paints immediately and the live page replaces it when it lands.
-      const cached = force ? undefined : cachedSessionPage(key);
-      if (cached) entries.set(key, { key, node, agent: item, tasks: cached.tasks, nextOffset: cached.nextOffset, loading: true, error: '' });
+      currentKeys.add(key);
+      const cached = entries.get(key);
+      if (!force && cached?.live && !cached.error) continue;
+      if (cached) cached.loading = true;
       pages.push(readTaskPage(node, item, 0, request.signal).then(page => {
         if (request.signal.aborted) return;
-        // An empty endpoint is not a tab; it is dropped without leaving a blank row behind.
-        if (!page.items.length && !cached) { entries.delete(key); return; }
-        entries.set(key, { key, node, agent: item, tasks: page.items, nextOffset: page.nextOffset, loading: false, error: '' });
-        rememberSessionPage(key, page.items, page.nextOffset);
+        if (!page.items.length) { entries.delete(key); return; }
+        entries.set(key, { key, node, agent: item, tasks: page.items, nextOffset: page.nextOffset, loading: false, error: '', readAt: Date.now(), live: true });
+        if (isNativeCodex(item)) void refreshDeviceActivity(node, request.signal);
       }, error => {
         if (request.signal.aborted) return;
-        // A failed refresh keeps whatever the cache already showed instead of blanking the list.
-        if (!cached) { entries.delete(key); return; }
-        entries.set(key, { key, node, agent: item, tasks: cached.tasks, nextOffset: cached.nextOffset, loading: false, error: userFacingError(error) });
+        failed = true;
+        if (!cached || previewAccessDenied((error as { status?: number })?.status)) { entries.delete(key); return; }
+        entries.set(key, { ...cached, node, agent: item, live: false, loading: false, error: userFacingError(error) });
       }));
     }
     await Promise.all(pages);
-    if (!request.signal.aborted) loadedDevices.add(node.id);
+    if (!request.signal.aborted) {
+      for (const [key, entry] of entries) if (entry.node.id === node.id && !currentKeys.has(key)) entries.delete(key);
+      if (!failed) loadedDevices.add(node.id);
+      storeOverview();
+    }
   } catch (error) {
     if (!request.signal.aborted) deviceErrors.set(node.id, userFacingError(error));
   } finally {
-    if (deviceRequests.get(node.id) === request) deviceRequests.delete(node.id);
-    deviceLoading.delete(node.id);
+    if (deviceRequests.get(node.id) === request) {
+      deviceRequests.delete(node.id);
+      deviceLoading.delete(node.id);
+    }
   }
 }
 function expandDevice(id: string) {
@@ -314,15 +379,16 @@ async function refreshAll() {
   for (const request of deviceRequests.values()) request.abort();
   deviceRequests.clear();
   deviceFlights.clear();
+  deviceLoading.clear();
   for (const request of moreRequests.values()) request.abort();
   moreRequests.clear();
-  entries.clear(); loadedDevices.clear(); deviceErrors.clear();
+  loadedDevices.clear(); deviceErrors.clear();
   for (const node of nodes.value) if (node.kind === 'local') await loadDevice(node, true);
 }
 
 async function loadMembers(more = false) {
   const owner = agent.value, sessionId = selection.value?.taskId;
-  if (!owner || !sessionId || !membersAvailable.value) return;
+  if (!owner || !sessionId || !membersAvailable.value || !selectedEntry.value?.live) return;
   memberRequest?.abort(); const request = new AbortController(); memberRequest = request;
   loadingMembers.value = true; memberError.value = '';
   try {
@@ -353,13 +419,13 @@ function toggle(id: string) {
 
 async function loadHistory(more = false) {
   const owner = agent.value, sessionId = currentSessionId.value, loadOlder = olderHistory.value, node = selectedEntry.value?.node;
-  if (!owner || !sessionId || !node || (more && (loadingHistory.value || !loadOlder))) return;
+  if (!owner || !sessionId || !node || !selectedEntry.value?.live || (more && (loadingHistory.value || !loadOlder))) return;
   historyRequest?.abort(); const request = new AbortController(); historyRequest = request;
   loadingHistory.value = true; historyError.value = '';
   try {
     const client = clientFor(node);
     const page = more && loadOlder ? await loadOlder(request.signal)
-      : await latestAgentConversationPage(owner.provider, (cursor, signal) => client.history(owner, sessionId, cursor, signal), request.signal);
+      : await latestAgentConversationPage(owner.provider, (cursor, signal) => client.history(owner, sessionId, cursor, signal, true), request.signal);
     if (request.signal.aborted) return;
     const scroller = chatHistoryScroller(listElement.value), viewport = chatHistoryViewport(scroller);
     const anchor = [...(listElement.value?.querySelectorAll<HTMLElement>('.session-message') ?? [])]
@@ -396,12 +462,24 @@ async function loadHistory(more = false) {
 }
 
 watch(() => [props.roleId, props.active], () => {
-  if (!props.active) { nodeRequest?.abort(); historyRequest?.abort(); memberRequest?.abort(); for (const request of deviceRequests.values()) request.abort(); deviceRequests.clear(); return; }
+  if (!props.active) { nodeRequest?.abort(); historyRequest?.abort(); memberRequest?.abort();
+    for (const request of deviceRequests.values()) request.abort();
+    for (const request of activityRequests.values()) request.abort();
+    deviceRequests.clear(); deviceFlights.clear(); deviceLoading.clear(); return;
+  }
   if (loadedRole !== props.roleId) {
+    for (const request of deviceRequests.values()) request.abort();
+    for (const request of activityRequests.values()) request.abort();
+    deviceRequests.clear(); deviceFlights.clear();
+    deviceLoading.clear();
     entries.clear(); loadedDevices.clear(); deviceErrors.clear();
     selection.value = undefined; events.value = []; members.value = [];
     loadedRole = props.roleId;
-    // loadNodes prefetches every readable device once the directory is known.
+    directoryReady = false;
+    nodes.value = [localNode];
+    restoreOverview(loadedRole);
+    void loadNodes();
+  } else if (!directoryReady) {
     void loadNodes();
   } else if ([...entries.values()].some(entry => entry.error) || !entries.size) {
     // A cancelled or failed read resumes; a completed one is left alone.
@@ -411,20 +489,24 @@ watch(() => [props.roleId, props.active], () => {
     void loadHistory();
   }
 }, { immediate: true });
-watch(() => selection.value?.entry, () => {
+watch(() => [selection.value?.entry, selection.value?.taskId, selectedEntry.value?.live], () => {
   memberRequest?.abort(); historyRequest?.abort();
   selectedMember.value = undefined; members.value = []; memberOffset.value = null; memberError.value = '';
   events.value = []; olderHistory.value = null; historyError.value = ''; partialHistory.value = false; expanded.value = new Set();
-  if (selection.value) void loadMembers();
 });
-watch(currentSessionId, () => {
+watch(() => [membersOpen.value, selection.value?.taskId, selectedEntry.value?.live], () => {
+  if (membersOpen.value) void loadMembers();
+});
+watch(selection, storeOverview);
+watch(() => [currentSessionId.value, selectedEntry.value?.live], () => {
   historyRequest?.abort();
   events.value = []; olderHistory.value = null; historyError.value = ''; partialHistory.value = false; expanded.value = new Set();
-  if (currentSessionId.value) void loadHistory();
+  if (currentSessionId.value && selectedEntry.value?.live) void loadHistory();
 });
 onBeforeUnmount(() => {
   nodeRequest?.abort(); historyRequest?.abort(); memberRequest?.abort();
   for (const request of deviceRequests.values()) request.abort();
+  for (const request of activityRequests.values()) request.abort();
   for (const request of moreRequests.values()) request.abort();
   deviceRequests.clear(); moreRequests.clear(); deviceFlights.clear();
   for (const source of activitySources.values()) source.close();

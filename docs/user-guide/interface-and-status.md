@@ -52,6 +52,10 @@ https://relay.example.com/manage/<账号>/<RabiGUID>/#/roles/<角色ID>/knowledg
 
 也可以把最后页面换成 `overview` 或其他 WebGUI 路由。远程入口不使用局域网 `webgui_token`，而使用浏览器的 Relay 管理登录 Cookie；PC worker 另用应用 token 与 Relay 通讯。普通 API、图片、附件、音频、文件下载和视频按字节播放都会回到目标 PC 的本机 Manager，Manager 事件也会经远程 SSE 实时刷新。若页面壳能打开但数据、附件或状态不更新，先确认 Relay 中目标 PC 在线、RabiGUID 正确，并确认服务器脚本和 `ribiwebgui/dist` 已同时发布；只重启本机 Manager 不会更新公网 Relay 代码。
 
+## Agent 会话
+
+重新打开「消息记录 → Agent 会话」时，页面先恢复上次读取的电脑目录、本机会话列表和最近选中的本机会话。电脑和会话状态随后更新。选择 Codex 会话时先读取最近一页，点「加载更早的消息」可按页继续查看。
+
 ## 模型服务
 
 浏览器可以用上次读取的模型目录和 API Key 列表填充首屏，再后台刷新。修改 API Key 前，页面会先确认最新的管理状态。调用记录保留当前标签页的最近一页，并按电脑和来源分别恢复。完整密钥只在创建成功时显示一次。

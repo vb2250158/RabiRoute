@@ -55,6 +55,65 @@ function provesTaskIdentity(line: string, expectedThreadId: string): boolean {
   }
 }
 
+async function checkRolloutTask(handle: fs.promises.FileHandle, expectedThreadId: string, signal: AbortSignal) {
+  const chunks: Buffer[] = [];
+  let offset = 0;
+  for (;;) {
+    signal.throwIfAborted();
+    const bytes = Buffer.alloc(4096);
+    const read = await handle.read(bytes, 0, bytes.length, offset);
+    const end = bytes.subarray(0, read.bytesRead).indexOf(10);
+    chunks.push(bytes.subarray(0, end < 0 ? read.bytesRead : end));
+    if (end >= 0 || !read.bytesRead) break;
+    offset += read.bytesRead;
+  }
+  if (!provesTaskIdentity(Buffer.concat(chunks).toString('utf8'), expectedThreadId)) {
+    throw sourceError('The rollout cursor belongs to another task.', 'CODEX_ROLLOUT_IDENTITY_MISMATCH');
+  }
+}
+
+/** Seek to complete JSONL records from a byte boundary, without rereading earlier pages. */
+export async function* readCodexRolloutBackwards(source: CodexRolloutSource, expectedThreadId: string, end: number, options: {
+  signal?: AbortSignal;
+  maxRecordBytes: number;
+  onOpen: (source: CodexRolloutSource) => void;
+}): AsyncGenerator<{ line?: string; start: number }> {
+  const deadline = AbortSignal.timeout(DEFAULT_SCAN_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([options.signal, deadline]) : deadline;
+  const handle = await fs.promises.open(source.physicalPath, 'r');
+  try {
+    const stat = await handle.stat();
+    options.onOpen({ ...source, stat });
+    if (!stat.isFile() || end > stat.size) throw sourceError('The rollout cursor no longer addresses a plain file.', 'CODEX_ROLLOUT_CURSOR_CHANGED');
+    await checkRolloutTask(handle, expectedThreadId, signal);
+    let cursor = end, chunks: Buffer[] = [], length = 0;
+    let terminated = false;
+    function append(part: Buffer) {
+      length += part.length;
+      if (length <= options.maxRecordBytes) chunks.push(part);
+    }
+    function line() { return length > options.maxRecordBytes ? undefined : Buffer.concat(chunks.reverse(), length).toString('utf8'); }
+    while (cursor > 0) {
+      signal.throwIfAborted();
+      const start = Math.max(0, cursor - 65536);
+      const chunk = Buffer.allocUnsafe(cursor - start);
+      const read = await handle.read(chunk, 0, chunk.length, start);
+      if (read.bytesRead !== chunk.length) throw sourceError('The rollout changed during a history read.', 'CODEX_ROLLOUT_CURSOR_CHANGED');
+      let right = chunk.length;
+      for (let separator = chunk.lastIndexOf(10); separator >= 0;
+        separator = separator === 0 ? -1 : chunk.lastIndexOf(10, separator - 1)) {
+        append(chunk.subarray(separator + 1, right));
+        if (terminated) yield { line: line(), start: start + separator + 1 };
+        chunks = []; length = 0; right = separator;
+        terminated = true;
+      }
+      append(chunk.subarray(0, right));
+      cursor = start;
+    }
+    if (terminated) yield { line: line(), start: 0 };
+  } finally { await handle.close(); }
+}
+
 /**
  * Read the exact Codex task ledger in either hot JSONL or archived Zstandard form.
  * The recorded path stays authoritative; only ENOENT permits its one exact sibling.
@@ -108,18 +167,7 @@ export async function* readCodexRolloutLines(
   if (startOffset > 0) {
     try {
       if (physicalPath.endsWith(".zst") || startOffset > stat.size) throw sourceError("The rollout cursor no longer addresses a plain file.", "CODEX_ROLLOUT_CURSOR_CHANGED");
-      const chunks: Buffer[] = [];
-      let offset = 0;
-      for (;;) {
-        signal.throwIfAborted();
-        const bytes = Buffer.alloc(4096);
-        const read = await handle.read(bytes, 0, bytes.length, offset);
-        const end = bytes.subarray(0, read.bytesRead).indexOf(10);
-        chunks.push(bytes.subarray(0, end < 0 ? read.bytesRead : end));
-        if (end >= 0 || !read.bytesRead) break;
-        offset += read.bytesRead;
-      }
-      if (!provesTaskIdentity(Buffer.concat(chunks).toString("utf8"), expectedThreadId)) throw sourceError("The rollout cursor belongs to another task.", "CODEX_ROLLOUT_IDENTITY_MISMATCH");
+      await checkRolloutTask(handle, expectedThreadId, signal);
     } catch (error) { await handle.close(); throw error; }
   }
   try { options.onSource?.({ physicalPath, stat, fallback }); }
