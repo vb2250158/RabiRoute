@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from '../../../../../ribiwebgui/src/i18n/index';
 import { peerManagerPath } from '../../../../../ribiwebgui/src/peerManagerTarget';
+import { previewAccessDenied, readPreview, writePreview } from '../../../../../ribiwebgui/src/readPreviewCache';
 import PeerServerSelect from '../../../../../ribiwebgui/src/components/PeerServerSelect.vue';
 
 const props = defineProps<{ deviceId: string }>();
@@ -32,12 +33,14 @@ const rows = ref<Call[]>([]);
 const cursor = ref<string | null>(null);
 const loading = ref(false);
 const error = ref('');
+const previewKey = () => ['model-call-history', props.deviceId, source.value];
 let request: AbortController | undefined;
 
 async function load(append = false) {
   request?.abort();
   const controller = new AbortController();
   request = controller;
+  const key = previewKey();
   loading.value = true;
   error.value = '';
   try {
@@ -46,6 +49,11 @@ async function load(append = false) {
     if (append && cursor.value) query.set('cursor', cursor.value);
     const url = peerManagerPath(props.deviceId, '/api/model-services/api-management/calls?' + query);
     const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]) });
+    if (request === controller && previewAccessDenied(response.status)) {
+      rows.value = [];
+      cursor.value = null;
+      writePreview(key, undefined);
+    }
     if (response.status === 404) throw Error('unsupported');
     if (!response.ok) throw Error('unavailable');
     const page = await response.json() as { items: Call[]; nextCursor: string | null };
@@ -53,6 +61,7 @@ async function load(append = false) {
     if (request === controller) {
       rows.value = append ? [...rows.value, ...page.items] : page.items;
       cursor.value = page.nextCursor;
+      if (!append) writePreview(key, page.items);
     }
   } catch (cause) {
     if (request === controller) error.value = cause instanceof Error && cause.message === 'unsupported'
@@ -62,7 +71,11 @@ async function load(append = false) {
     if (request === controller) loading.value = false;
   }
 }
-watch([source, () => props.deviceId], () => { rows.value = []; cursor.value = null; void load(); }, { immediate: true });
+watch([source, () => props.deviceId], () => {
+  rows.value = readPreview<Call[]>(previewKey()) ?? [];
+  cursor.value = null;
+  void load();
+}, { immediate: true });
 onBeforeUnmount(() => { request?.abort(); request = undefined; });
 
 function usage(call: Call) {
@@ -93,7 +106,7 @@ function elapsed(call: Call) {
     </div>
     <v-alert v-if="error" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
     <v-card class="app-card">
-      <v-progress-linear v-if="loading" indeterminate color="primary" />
+      <v-progress-linear v-if="loading && !rows.length" indeterminate color="primary" />
       <v-table density="compact">
         <thead><tr>
           <th scope="col">{{ label('时间', 'Time') }}</th>

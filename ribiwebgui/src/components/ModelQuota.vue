@@ -6,7 +6,8 @@ import type { ModelQuotaSource } from "./modelLibraryPresentation";
 type QuotaWindow = { remainingPercent: number; durationMinutes: number | null; resetsAt: string | null };
 type QuotaBucket = { id: string; name: string | null; windows: QuotaWindow[] };
 type QuotaCredit = { remaining: number; resetsAt: string | null };
-type QuotaAccount = { number: number; buckets: QuotaBucket[]; credits?: QuotaCredit[]; unavailable?: boolean };
+type QuotaAccount = { number: number; buckets: QuotaBucket[]; credits?: QuotaCredit[]; unavailable?: boolean;
+  stale?: boolean; authorizationRequired?: boolean };
 
 const props = defineProps<{ source?: "codex" | ModelQuotaSource; connectionId?: string }>();
 const { isEnglish } = useI18n();
@@ -27,7 +28,7 @@ const loading = ref(false);
 const failed = ref(false);
 let request: AbortController | undefined;
 
-async function load() {
+async function load(preload = false) {
   if (!props.source || request) return;
   const controller = new AbortController();
   request = controller;
@@ -42,9 +43,21 @@ async function load() {
       if (props.connectionId) query.set("connectionId", props.connectionId);
       path = "/api/model-services/provider-quota?" + query;
     }
-    const response = await fetch(path, { cache: "no-store", signal: controller.signal });
+    const read = (url: string) => fetch(url, { cache: "no-store", signal: controller.signal });
+    if (subscription && preload) {
+      try {
+        const preview = await read(path + (path.includes("?") ? "&" : "?") + "view=preview");
+        if (preview.ok) {
+          const body = await preview.json();
+          if (body.code === 0 && Array.isArray(body.data?.accounts) && !controller.signal.aborted) accounts.value = body.data.accounts;
+        }
+      } catch { /* The live read can still succeed. */ }
+    }
+    const response = await read(path);
+    if ([401, 403, 404].includes(response.status)) accounts.value = [];
     const body = await response.json();
     if (!response.ok || body.code !== 0 || !Array.isArray(subscription ? body.data?.accounts : body.data?.buckets)) {
+      if (body.message === "MODEL_SERVICE_NOT_FOUND" || body.message === "MODEL_SERVICE_LLM_UNAVAILABLE") accounts.value = [];
       throw new Error("CODEX_QUOTA_UNAVAILABLE");
     }
     if (controller.signal.aborted) return;
@@ -53,7 +66,7 @@ async function load() {
   } catch {
     if (!controller.signal.aborted) {
       failed.value = true;
-      accounts.value = [];
+      accounts.value = accounts.value.map(account => ({ ...account, stale: true }));
     }
   } finally {
     if (request === controller) {
@@ -74,19 +87,21 @@ function windowName(minutes: number | null): string {
   return label(`${minutes} 分钟`, `${minutes}m`);
 }
 
-onMounted(() => { if (accountQuota.value) void load(); });
+onMounted(() => { if (accountQuota.value) void load(true); });
 onBeforeUnmount(() => request?.abort());
 </script>
 
 <template>
   <div v-if="accountQuota" class="model-quota-summary" :aria-busy="loading">
     <p v-if="loading && !accounts.length" role="status">{{ label("正在查询额度…", "Checking quota…") }}</p>
-    <p v-else-if="failed" role="status">{{ label("暂时无法读取额度", "Could not read quota") }}</p>
+    <p v-else-if="failed && !accounts.length" role="status">{{ label("暂时无法读取额度", "Could not read quota") }}</p>
     <p v-else-if="!accounts.length" role="status">{{ label("没有可查询的账号", "No account available") }}</p>
     <section v-for="account in accounts" :key="account.number">
       <strong v-if="source === 'codex-subscription' || accounts.length > 1">{{ label(`订阅账号 ${account.number}`, `Account ${account.number}`) }}</strong>
-      <p v-if="account.unavailable">{{ label("暂时无法读取", "Unavailable") }}</p>
+      <p v-if="account.authorizationRequired">{{ label("需要重新登录或检查密钥", "Sign in again or check the key") }}</p>
+      <p v-else-if="account.unavailable">{{ label("暂时无法读取", "Unavailable") }}</p>
       <p v-else-if="!account.buckets.length && !account.credits?.length">{{ label("暂无可查询的额度", "No quota data") }}</p>
+      <p v-else-if="account.stale" class="model-quota-note">{{ label("上次读取的额度", "Last known quota") }}</p>
       <p v-for="(credit, index) in account.credits" :key="index" class="model-quota-line">
         <span>{{ label(`剩余 ${points.format(credit.remaining)} 积分`, `${points.format(credit.remaining)} credits left`) }}</span>
         <time v-if="credit.resetsAt" :datetime="credit.resetsAt" :title="dateTime.format(new Date(credit.resetsAt))">
@@ -103,8 +118,8 @@ onBeforeUnmount(() => request?.abort());
         </p>
       </div>
     </section>
-    <v-btn v-if="!loading" variant="text" density="compact" size="small" class="model-quota-refresh" @click="load">
-      {{ failed || accounts.some(account => account.unavailable) ? label("重试", "Retry") : label("刷新额度", "Refresh quota") }}
+    <v-btn v-if="!loading" variant="text" density="compact" size="small" class="model-quota-refresh" @click="load()">
+      {{ failed || accounts.some(account => account.unavailable || account.stale) ? label("重试", "Retry") : label("刷新额度", "Refresh quota") }}
     </v-btn>
   </div>
   <details v-else class="model-quota" @toggle="handleToggle">
@@ -115,7 +130,7 @@ onBeforeUnmount(() => request?.abort());
         <p v-if="loading" role="status">{{ label("正在查询额度…", "Checking quota…") }}</p>
         <div v-else-if="failed" class="d-flex flex-wrap align-center ga-2">
           <p role="status">{{ label("暂时无法读取额度。", "Could not read quota.") }}</p>
-          <v-btn variant="text" density="compact" size="small" @click="load">{{ label("重试", "Retry") }}</v-btn>
+          <v-btn variant="text" density="compact" size="small" @click="load()">{{ label("重试", "Retry") }}</v-btn>
         </div>
         <p v-else-if="!buckets.length" role="status">{{ label("当前账号暂无可查询的额度。", "No quota is available for this account.") }}</p>
         <template v-else>

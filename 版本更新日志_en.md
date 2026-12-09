@@ -30,6 +30,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - WebGUI restores the last plugin list and local role directory when reopened, then refreshes them in the background. Previews are scoped to the access entry, and token-protected sessions use tab storage.
 
+- Core Manager 0.1.126 restores previews for the model library, API management, call history, settings, and the computer directory. The quota column reads saved data locally and refreshes all four providers in the background. Current service checks still control authorization and live actions.
+
 - Message Connector 0.1.34 shows recent connection status when refreshing or reopening in the same tab, then updates it after the live check.
 
 - Workbench 0.2.155 lets a generation node generate images from a list, track results, retry individual items, and release downstream nodes after a specified prefix succeeds. A validator can send its actual error back to the draft node for a bounded number of repair rounds.

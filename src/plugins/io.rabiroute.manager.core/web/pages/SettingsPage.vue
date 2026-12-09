@@ -8,13 +8,14 @@ const settingsRoleStore = useRoleStore();
 import TimeoutSettings from "../components/TimeoutSettings.vue";
 import ResourceCacheSettings from "../components/ResourceCacheSettings.vue";
 import { userFacingError } from "../../../../../ribiwebgui/src/userFacingError";
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewayStore";
 import { routeScopedKnowledgeUrl, routeScopedOverviewUrl } from "../../../../../ribiwebgui/src/routeScopedNavigation";
 import { configNameFor } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import { redirectCurrentWebguiToLan } from "../../../../../ribiwebgui/src/webguiLanRedirect";
 import { copyTextToClipboard } from "../../../../../ribiwebgui/src/clipboard";
 import { registerPageSaveAction } from "../../../../../ribiwebgui/src/pageSaveAction";
+import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import { pluginCatalogStore } from "../../../../../ribiwebgui/src/pluginCatalogStore";
 import TrustedWebRendererHost from "../../../../../ribiwebgui/src/components/TrustedWebRendererHost.vue";
 import { webRenderersAt } from "../../../../../ribiwebgui/src/pluginRenderers";
@@ -30,7 +31,10 @@ const settingsTabs = [
   { value: "lan", label: "局域网访问" },
   { value: "timeouts", label: "超时设置" }
 ] as const;
-const activeSettingsTab = ref<(typeof settingsTabs)[number]["value"]>("desktop");
+const tabPreviewKey = ["settings", "tab"];
+const savedTab = readPersistentPreview(tabPreviewKey);
+const activeSettingsTab = ref(settingsTabs.find(tab => tab.value === savedTab)?.value ?? "desktop");
+watch(activeSettingsTab, tab => writePersistentPreview(tabPreviewKey, tab));
 const settingsRenderers = computed(() => webRenderersAt(pluginCatalogStore.settingsRenderers.value, "global.settings.sections"));
 const chatShortcuts = ref(readChatComposerShortcuts());
 const chatShortcutError = ref(false);
@@ -45,8 +49,10 @@ function updateChatShortcut(action: keyof ChatComposerShortcuts, key: unknown) {
   } catch { chatShortcutError.value = true; }
 }
 
-const routeDir = ref("");
-const rolesDir = ref("");
+const directoryPreviewKey = ["settings", "directories"];
+const directoryPreview = readPreview<{ routeDir: string; rolesDir: string }>(directoryPreviewKey);
+const routeDir = ref(directoryPreview?.routeDir ?? "");
+const rolesDir = ref(directoryPreview?.rolesDir ?? "");
 const dirSaving = ref(false);
 const dirError = ref("");
 const directoriesLoaded = ref(false);
@@ -92,11 +98,22 @@ async function loadDirConfig() {
   try {
     const res = await fetch("/manager-config");
     const data = await res.json();
+    if (!res.ok || data.code !== 0) {
+      if (previewAccessDenied(res.status)) {
+        writePreview(directoryPreviewKey, undefined);
+        routeDir.value = "";
+        rolesDir.value = "";
+        requestedDirectories.value = readDirectories();
+        savedDirectories.value = directorySnapshot.value;
+      }
+      throw new Error(data.message || "读取目录配置失败");
+    }
     routeDir.value = data.routeDir ?? "";
     rolesDir.value = data.rolesDir ?? "";
     requestedDirectories.value = readDirectories();
     savedDirectories.value = directorySnapshot.value;
-    directoriesLoaded.value = res.ok && data.code === 0;
+    directoriesLoaded.value = true;
+    writePreview(directoryPreviewKey, requestedDirectories.value);
   } catch (error) { dirError.value = userFacingError(error); }
 }
 
@@ -210,6 +227,7 @@ async function saveDirConfig(): Promise<void> {
     if (rolesDir.value === submitted.rolesDir) rolesDir.value = committed.rolesDir;
     if (requestedDirectories.value === submitted) requestedDirectories.value = committed;
     savedDirectories.value = JSON.stringify(committed);
+    writePreview(directoryPreviewKey, committed);
   } catch (e) {
     dirError.value = userFacingError(e);
     throw e;

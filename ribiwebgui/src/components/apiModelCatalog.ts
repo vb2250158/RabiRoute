@@ -3,10 +3,11 @@ import { peerManagerPath } from "../peerManagerTarget";
 export type AutoDlWorkflow = { id:string; name:string; uuid:string; outputType:string; input_rules:Record<string,{type:string;required?:boolean;default?:unknown;min?:number;max?:number;min_length?:number;max_length?:number;options?:{label:string}[];accept_types?:string[]}> };
 type Provider = { workflows?: AutoDlWorkflow[]; id: string; label: string; credentialMode?: string; modes?: { id: string; label: string; endpoint: string }[]; defaults: { endpoint?: string; model?: string; resourceId?: string; voice?: string; recognitionMode?: string } };
 type ApiModelGrouping = { catalogProvider?: string; connectionId?: string; connectionName?: string; modelLabel?: string };
-export type ApiModelService = ApiModelGrouping & { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string };
+export type ApiModelInvocation = "generate-text" | "synthesize" | "autodl-speech" | "transcribe" | "search" | "video-workflow";
+export type ApiModelService = ApiModelGrouping & { id?: string; kind: string; provider: string; name: string; model: string; endpoint: string; voice?: string; resourceId?: string; recognitionMode?: string; configured?: boolean; credentialMode?: string; invocation?: ApiModelInvocation | null };
 type ApiModelCatalogView = 'configured' | 'subscriptions';
 export type ApiModelCatalog = { services: ApiModelService[]; providers: Record<string, Provider[]>; view?: ApiModelCatalogView };
-export type SharedApiModelService = ApiModelGrouping & Pick<ApiModelService, "kind" | "provider" | "name" | "model" | "configured"> & { id: string; callable: boolean };
+export type SharedApiModelService = ApiModelGrouping & Pick<ApiModelService, "kind" | "provider" | "name" | "model" | "configured" | "invocation"> & { id: string; callable: boolean };
 
 export function isApiModelProvider(id: string, credentialMode?: string) {
   return id !== "model-native" && credentialMode !== "official-login";
@@ -24,6 +25,21 @@ export function readApiModelCatalog(view?: ApiModelCatalogView) {
   return requestApiModel<ApiModelCatalog>(`/api/model-services/api-models${view ? `?view=${view}` : ''}`);
 }
 
+export function apiModelServicePreviews(services: ApiModelService[]): ApiModelService[] {
+  return services.map(({ id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel }) => ({
+    id, kind, provider, name, model, credentialMode, catalogProvider, connectionId, connectionName, modelLabel, endpoint: ""
+  }));
+}
+
+/** Browsable catalog only. Editing still requires the live settings response. */
+export function apiModelCatalogPreview({ view, services, providers }: ApiModelCatalog): ApiModelCatalog {
+  return {
+    view,
+    services: apiModelServicePreviews(services),
+    providers: Object.fromEntries(Object.entries(providers).map(([kind, list]) =>
+      [kind, list.map(({ id, label, credentialMode }) => ({ id, label, credentialMode, defaults: {} }))]))
+  };
+}
 
 export function readSharedApiModels(deviceId: string, kind: string, signal: AbortSignal) {
   const query = new URLSearchParams({ kind });

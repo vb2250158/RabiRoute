@@ -4,6 +4,7 @@ import { copyTextToClipboard } from "../clipboard";
 import { useI18n } from "../i18n/index";
 import { pageRefreshEvent } from "../managerApi";
 import { peerManagerPath } from "../peerManagerTarget";
+import { previewAccessDenied, readPersistentPreview, readPreview, writePersistentPreview, writePreview } from "../readPreviewCache";
 import { userFacingError } from "../userFacingError";
 import PeerServerSelect from "./PeerServerSelect.vue";
 
@@ -21,7 +22,22 @@ const props = defineProps<{ deviceId: string }>();
 const emit = defineEmits<{ changed: [deviceId: string] }>();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
 const base = "/api/model-services/api-management";
-const settings = ref<Settings>();
+const previewKey = (device: string) => ["model-api-management", device];
+function readSettingsPreview(device: string): Settings | undefined {
+  const read = device ? readPreview : readPersistentPreview;
+  return read<Settings>(previewKey(device));
+}
+function writeSettingsPreview(device: string, value?: Settings): void {
+  const write = device ? writePreview : writePersistentPreview;
+  write(previewKey(device), value && {
+    keys: value.keys.map(({ id, name, models, expiresAt }) => ({ id, name, models, expiresAt })),
+    models: value.models.map(({ id, name, kind, provider }) => ({ id, name, kind, provider, ready: false })),
+    endpoints: [],
+    unavailableProviders: []
+  });
+}
+const settings = ref(readSettingsPreview(props.deviceId));
+const settingsConfirmed = ref(false);
 const busy = ref(false);
 const loading = ref(false);
 const error = ref("");
@@ -66,10 +82,10 @@ async function request<T>(suffix = "", method = "GET", body?: object): Promise<T
     ...(body ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {})
   });
   if (response.status === 401 || response.status === 403) {
-    throw new Error(label("请从已登录的 RabiRoute 控制台管理 API Key。", "Open an authenticated RabiRoute console to manage API keys."));
+    throw Object.assign(new Error(label("请从已登录的 RabiRoute 控制台管理 API Key。", "Open an authenticated RabiRoute console to manage API keys.")), { status: response.status });
   }
   if (response.status === 404 && !suffix) {
-    throw new Error(label("所选电脑尚未提供模型 API 管理。", "The selected computer does not offer model API management yet."));
+    throw Object.assign(new Error(label("所选电脑尚未提供模型 API 管理。", "The selected computer does not offer model API management yet.")), { status: response.status });
   }
   if (!response.ok) {
     const detail = await response.json().catch(() => undefined);
@@ -80,19 +96,35 @@ async function request<T>(suffix = "", method = "GET", body?: object): Promise<T
 
 async function refresh() {
   const version = ++loadVersion;
+  const device = props.deviceId;
   loading.value = true;
   error.value = "";
   try {
     const next = await request<Settings>();
-    if (version === loadVersion) settings.value = next;
+    if (version === loadVersion) {
+      settings.value = next;
+      settingsConfirmed.value = true;
+      writeSettingsPreview(device, next);
+    }
   } catch (cause) {
-    if (version === loadVersion) error.value = userFacingError(cause);
+    if (version === loadVersion) {
+      if (previewAccessDenied((cause as { status?: number })?.status)) {
+        settings.value = undefined;
+        settingsConfirmed.value = false;
+        generatedKey.value = "";
+        mode.value = undefined;
+        selected.value = undefined;
+        writeSettingsPreview(device);
+      }
+      error.value = userFacingError(cause);
+    }
   } finally {
     if (version === loadVersion) loading.value = false;
   }
 }
 
 function begin(action: "create" | "edit" | "delete", row?: ApiKey) {
+  if (!settingsConfirmed.value) return;
   error.value = "";
   notice.value = "";
   selected.value = row;
@@ -111,7 +143,8 @@ function close() {
 }
 
 async function save() {
-  if (busy.value) return;
+  if (busy.value || !settingsConfirmed.value) return;
+  const device = props.deviceId;
   busy.value = true;
   error.value = "";
   try {
@@ -130,6 +163,7 @@ async function save() {
         mode.value = undefined;
       }
     }
+    writeSettingsPreview(device);
     await refresh();
   } catch (cause) {
     error.value = userFacingError(cause);
@@ -162,16 +196,19 @@ function trackExpiry() {
 }
 
 onMounted(() => {
+  trackExpiry();
   void refresh();
   window.addEventListener(pageRefreshEvent, refresh);
 });
 watch(settings, trackExpiry);
-watch(() => props.deviceId, () => {
-  settings.value = undefined;
+watch(() => props.deviceId, device => {
+  settings.value = readSettingsPreview(device);
+  settingsConfirmed.value = false;
   notice.value = "";
   void refresh();
 });
 onUnmounted(() => {
+  loadVersion += 1;
   window.removeEventListener(pageRefreshEvent, refresh);
   window.clearTimeout(expiryTimer);
 });
@@ -181,12 +218,12 @@ onUnmounted(() => {
   <section class="model-api">
     <PeerServerSelect class="api-host" :model-value="deviceId" :label="label('模型服务电脑', 'Model host')"
       :disabled="busy || Boolean(mode)" @changed="emit('changed', $event)" />
-    <v-progress-linear v-if="loading" indeterminate color="primary" />
+    <v-progress-linear v-if="loading && !settings" indeterminate color="primary" />
     <v-alert v-if="error && !mode" type="error" variant="tonal">{{ error }}</v-alert>
     <div v-if="notice && !mode" role="status">{{ notice }}</div>
 
     <template v-if="settings">
-      <section class="api-section">
+      <section v-if="settingsConfirmed" class="api-section">
         <h2>{{ label("访问地址", "API addresses") }}</h2>
         <div v-for="endpoint in settings.endpoints" :key="endpoint.url" class="api-address">
           <span>{{ endpoint.kind === "lan" ? label("局域网", "LAN") : label("广域网中转", "WAN relay") }} · {{ endpoint.label }}</span>
@@ -226,8 +263,8 @@ onUnmounted(() => {
                 <v-chip v-if="row.expiresAt && Date.parse(row.expiresAt) <= clock" size="small" color="warning" class="ms-2">{{ label("已过期", "Expired") }}</v-chip>
               </td>
               <td class="key-actions">
-                <v-btn variant="text" size="small" @click="begin('edit', row)">{{ label("修改有效期", "Edit expiry") }}</v-btn>
-                <v-btn variant="text" color="error" size="small" @click="begin('delete', row)">{{ label("删除", "Delete") }}</v-btn>
+                <v-btn variant="text" size="small" :disabled="!settingsConfirmed" @click="begin('edit', row)">{{ label("修改有效期", "Edit expiry") }}</v-btn>
+                <v-btn variant="text" color="error" size="small" :disabled="!settingsConfirmed" @click="begin('delete', row)">{{ label("删除", "Delete") }}</v-btn>
               </td>
             </tr>
           </tbody>

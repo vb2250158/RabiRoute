@@ -1,15 +1,15 @@
 <script lang="ts">
-import { isApiModelProvider as isApiProvider, readApiModelCatalog, readSharedApiModels, requestApiModel as request, type ApiModelCatalog as Catalog, type ApiModelService as Service, type SharedApiModelService } from "./apiModelCatalog";
+import { apiModelCatalogPreview, apiModelServicePreviews, isApiModelProvider as isApiProvider, readApiModelCatalog, readSharedApiModels, requestApiModel as request, type ApiModelCatalog as Catalog, type ApiModelService as Service, type SharedApiModelService } from "./apiModelCatalog";
+const catalogPreviewKey = ["api-model-library", "configured"];
+const subscriptionsPreviewKey = ["api-model-library", "subscriptions"];
+const sharedPreviewKey = (deviceId: string, kind: string) => ["api-model-library", "shared", deviceId, kind];
 let cachedCatalog: Catalog | undefined;
 let catalogRead: Promise<Catalog> | undefined;
 let subscriptionRead: Promise<Catalog> | undefined;
 
 function readConfiguredCatalog(force: boolean): Promise<Catalog> {
   if (!force && catalogRead) return catalogRead;
-  const read = readApiModelCatalog("configured").then(value => {
-    if (catalogRead === read) cachedCatalog = value;
-    return value;
-  }).finally(() => {
+  const read = readApiModelCatalog("configured").finally(() => {
     if (catalogRead === read) catalogRead = undefined;
   });
   catalogRead = read;
@@ -25,7 +25,7 @@ import ModelUsage from "./ModelUsage.vue";
 import ModelQuota from "./ModelQuota.vue";
 import { apiModelLibraryCapabilities } from "./apiModelLibraryCapabilities";
 import { apiModelLibraryRows, type ApiModelLibraryRow } from "./modelLibraryPresentation";
-import { previewAccessDenied } from "../readPreviewCache";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
 
 const props = defineProps<{ kind: string; search: string; deviceId: string }>();
 defineSlots<{
@@ -36,9 +36,9 @@ defineSlots<{
 }>();
 const { isEnglish } = useI18n();
 const label = (zh: string, en: string) => isEnglish.value ? en : zh;
-const catalog = ref<Catalog | undefined>(props.deviceId ? undefined : cachedCatalog);
-const subscriptionRows = ref<Service[]>([]);
-const shared = ref<SharedApiModelService[]>([]);
+const catalog = ref(props.deviceId ? undefined : cachedCatalog ?? readPersistentPreview<Catalog>(catalogPreviewKey));
+const subscriptionRows = ref<Service[]>(props.deviceId ? [] : readPersistentPreview<Service[]>(subscriptionsPreviewKey) ?? []);
+const shared = ref(props.deviceId ? readPersistentPreview<SharedApiModelService[]>(sharedPreviewKey(props.deviceId, props.kind)) : undefined);
 const sharedDetail = ref<SharedApiModelService>();
 const catalogDetail = ref<ApiModelLibraryRow>();
 const catalogModelId = ref("");
@@ -54,6 +54,7 @@ const subscriptionError = ref("");
 const formError = ref("");
 const controller = new AbortController();
 let loadRevision = 0;
+let subscriptionRevision = 0;
 const providers = computed(() => (catalog.value?.providers[props.kind] || []).filter(item => isApiProvider(item.id, item.credentialMode)));
 const provider = computed(() => providers.value.find(item => item.id === draft.value?.provider));
 const showSubscriptions = computed(() => !props.deviceId && props.kind === 'llm' && catalog.value?.view === 'configured');
@@ -66,7 +67,7 @@ const localServices = computed(() => {
 });
 const rows = computed<ApiModelLibraryRow[]>(() => {
   const query = props.search.trim().toLocaleLowerCase();
-  const source = props.deviceId ? shared.value : localServices.value;
+  const source = props.deviceId ? shared.value ?? [] : localServices.value;
   const autoDlWorkflows = new Map(providers.value.find(item => item.id === "autodl-comfyui")?.workflows?.map(workflow => [workflow.id, workflow]));
   const entries = source.flatMap(row => {
     if (!row.id || row.kind !== props.kind || !isApiProvider(row.provider, "credentialMode" in row ? row.credentialMode : undefined)) return [];
@@ -83,7 +84,7 @@ const isAutoDl = computed(() => provider.value?.id === 'autodl-comfyui');
 const usesKey = computed(() => Boolean(provider.value && (!provider.value.credentialMode || isAutoDl.value)));
 const generic = computed(() => providers.value.some(item => item.id === "http-api"));
 const canAddApi = computed(() => !props.deviceId && catalogConfirmed.value && providers.value.length > 0 && !saving.value);
-const initialLoad = computed(() => loading.value && (props.deviceId ? !shared.value.length : !catalog.value));
+const initialLoad = computed(() => loading.value && (props.deviceId ? !shared.value : !catalog.value));
 
 function addApi() {
   if (canAddApi.value) edit();
@@ -109,30 +110,42 @@ async function load(refresh = false) {
   if (loading.value && !refresh) return;
   const revision = ++loadRevision;
   const deviceId = props.deviceId;
+  const kind = props.kind;
   const current = () => !controller.signal.aborted && revision === loadRevision;
   loading.value = true;
   error.value = "";
   try {
     if (deviceId) {
-      const value = await readSharedApiModels(deviceId, props.kind, controller.signal);
-      if (current()) shared.value = value.services;
+      const value = await readSharedApiModels(deviceId, kind, controller.signal);
+      if (current()) {
+        shared.value = value.services;
+        writePersistentPreview(sharedPreviewKey(deviceId, kind), value.services);
+      }
     } else {
       const value = await readConfiguredCatalog(refresh);
       if (!current()) return;
-      catalog.value = value;
+      catalog.value = cachedCatalog = value;
       catalogConfirmed.value = true;
+      writePersistentPreview(catalogPreviewKey, apiModelCatalogPreview(value));
       void loadSubscriptions();
     }
   }
   catch (cause) {
     if (!current()) return;
     if (previewAccessDenied((cause as { status?: number })?.status)) {
-      if (deviceId) shared.value = [];
+      if (deviceId) {
+        shared.value = undefined;
+        writePersistentPreview(sharedPreviewKey(deviceId, kind), undefined);
+      }
       else {
         cachedCatalog = undefined;
         catalog.value = undefined;
         catalogConfirmed.value = false;
+        subscriptionRevision += 1;
+        subscriptionLoading.value = false;
         subscriptionRows.value = [];
+        writePersistentPreview(catalogPreviewKey, undefined);
+        writePersistentPreview(subscriptionsPreviewKey, undefined);
       }
     }
     error.value = serviceError(cause);
@@ -141,17 +154,27 @@ async function load(refresh = false) {
 }
 
 async function loadSubscriptions() {
-  if (!showSubscriptions.value || subscriptionLoading.value || controller.signal.aborted) return;
+  if (!showSubscriptions.value || !catalogConfirmed.value || subscriptionLoading.value || controller.signal.aborted) return;
+  const revision = ++subscriptionRevision;
+  const current = () => !controller.signal.aborted && revision === subscriptionRevision;
   subscriptionLoading.value = true;
   subscriptionError.value = '';
   try {
     subscriptionRead ??= readApiModelCatalog('subscriptions').finally(() => { subscriptionRead = undefined; });
     const value = await subscriptionRead;
-    if (!controller.signal.aborted && value.view === 'subscriptions') subscriptionRows.value = value.services;
+    if (current() && value.view === 'subscriptions') {
+      subscriptionRows.value = value.services;
+      writePersistentPreview(subscriptionsPreviewKey, apiModelServicePreviews(value.services));
+    }
   } catch (cause) {
-    if (!controller.signal.aborted) subscriptionError.value = serviceError(cause);
+    if (!current()) return;
+    if (previewAccessDenied((cause as { status?: number })?.status)) {
+      subscriptionRows.value = [];
+      writePersistentPreview(subscriptionsPreviewKey, undefined);
+    }
+    subscriptionError.value = serviceError(cause);
   } finally {
-    subscriptionLoading.value = false;
+    if (current()) subscriptionLoading.value = false;
   }
 }
 
@@ -201,7 +224,7 @@ function editApiModel(id: string, modelId?: string) {
 function openService(id: string) {
   catalogDetail.value = undefined;
   if (props.deviceId) {
-    sharedDetail.value = shared.value.find(row => row.id === id);
+    sharedDetail.value = shared.value?.find(row => row.id === id);
     return;
   }
   const row = catalog.value?.services.find(row => row.kind === props.kind && row.id === id);
@@ -240,6 +263,7 @@ async function save() {
     original.value = undefined;
     key.value = "";
     cachedCatalog = undefined;
+    writePersistentPreview(catalogPreviewKey, undefined);
     await load(true);
   } catch (cause) { if (!controller.signal.aborted) formError.value = serviceError(cause); }
   finally { saving.value = false; }
@@ -250,9 +274,13 @@ watch(() => [props.kind, props.deviceId] as const, ([kind, deviceId], [previousK
   catalogDetail.value = undefined;
   sharedDetail.value = undefined;
   if (deviceId !== previousDeviceId || (deviceId && kind !== previousKind)) {
-    catalog.value = deviceId ? undefined : cachedCatalog;
+    subscriptionRevision += 1;
+    subscriptionLoading.value = false;
+    subscriptionError.value = "";
+    catalog.value = deviceId ? undefined : cachedCatalog ?? readPersistentPreview<Catalog>(catalogPreviewKey);
     catalogConfirmed.value = false;
-    shared.value = [];
+    subscriptionRows.value = deviceId ? [] : readPersistentPreview<Service[]>(subscriptionsPreviewKey) ?? [];
+    shared.value = deviceId ? readPersistentPreview<SharedApiModelService[]>(sharedPreviewKey(deviceId, kind)) : undefined;
     void load(true);
   } else {
     void loadSubscriptions();

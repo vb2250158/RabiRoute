@@ -47,7 +47,7 @@ test("catalog defaults to TTS and scopes search to the selected capability", () 
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
 
   assert.match(source, /tab === "asr".*\? tab : "tts"/);
-  assert.match(source, /const models = computed\(\(\) => \(snapshot\.value\?\.models \?\? \[\]\)\.filter\(model => model\.capability === capability\.value\)\);/);
+  assert.match(source, /const models = computed\(\(\) => \(snapshot\.value\?\.models \?\? speechPreview\.value \?\? \[\]\)\.filter\(model => model\.capability === capability\.value\)\);/);
   assert.match(source, /return localSpeechRows\.value\.filter\(\(\{ model, abilities \}\) => model\.downloaded/);
   assert.doesNotMatch(source, /"all"|copy\.value\.all|all: "全部"/);
   const categories = fs.readFileSync(new URL("../src/components/modelLibraryCategories.ts", import.meta.url), "utf8");

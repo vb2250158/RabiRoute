@@ -10,6 +10,7 @@ import type {
   SpeechModelDirectorySettings
 } from "@shared/speechModelManagement";
 import { managerEventSource } from "../managerApi";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../readPreviewCache";
 import { useI18n } from "../i18n/index";
 import ModelLibraryTable from "../components/ModelLibraryTable.vue";
 import ModelApiManagement from "../components/ModelApiManagement.vue";
@@ -62,6 +63,8 @@ function openSettings(open: boolean) {
   else void router.replace(location);
 }
 const snapshot = ref<SpeechModelManagementSnapshot>();
+const speechPreviewKey = ["speech-model-library", "installed"];
+const speechPreview = ref(readPersistentPreview<SpeechManagedModel[]>(speechPreviewKey));
 const loading = ref(false);
 const actionError = ref("");
 const search = ref("");
@@ -160,7 +163,7 @@ const copy = computed(() => isEnglish.value ? {
 const capabilityItems = computed(() => modelLibraryCategories.map(item => ({ ...item, label: isEnglish.value ? item.en : item.zh })));
 const settingsLabel = computed(() => isEnglish.value ? "Model service settings" : "模型服务设置");
 
-const models = computed(() => (snapshot.value?.models ?? []).filter(model => model.capability === capability.value));
+const models = computed(() => (snapshot.value?.models ?? speechPreview.value ?? []).filter(model => model.capability === capability.value));
 const deviceId = computed(() => typeof route.query.deviceId === "string" ? route.query.deviceId : "");
 watch([deviceId, capability, callsOpen, settings, apiManagement], () => { addOpen.value = false; });
 watch(() => route.query.section, section => {
@@ -350,9 +353,20 @@ async function loadSnapshot(): Promise<void> {
   actionError.value = "";
   try {
     const next = await speechModelManagementClient.snapshot();
-    if (version === loadVersion) snapshot.value = next;
+    if (version === loadVersion) {
+      snapshot.value = next;
+      speechPreview.value = next.models.filter(model => model.downloaded).map(({ lastError: _lastError, ...model }) => model);
+      writePersistentPreview(speechPreviewKey, speechPreview.value);
+    }
   } catch (error) {
-    if (version === loadVersion) actionError.value = userFacingError(error);
+    if (version === loadVersion) {
+      if (error instanceof SpeechModelManagementRequestError && previewAccessDenied(error.status)) {
+        snapshot.value = undefined;
+        speechPreview.value = undefined;
+        writePersistentPreview(speechPreviewKey, undefined);
+      }
+      actionError.value = userFacingError(error);
+    }
   } finally {
     if (version === loadVersion) loading.value = false;
   }
@@ -555,7 +569,7 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
             <template v-if="isSpeechCategory && !deviceId">
               <h3>{{ copy.downloads }}</h3>
               <v-alert v-if="actionError" type="error" variant="tonal" density="compact">{{ actionError }}</v-alert>
-              <v-progress-linear v-if="loading && !snapshot" indeterminate />
+              <v-progress-linear v-if="loading && !snapshot && !speechPreview" indeterminate />
               <div v-if="snapshot?.platformSupported && !snapshot.dependenciesInstalled">
                 <v-btn variant="text" prepend-icon="mdi-tools" @click="openSettings(true)">{{ copy.installRuntime }}</v-btn>
               </div>

@@ -6,6 +6,7 @@ import { useGatewayStore } from "../../../../../ribiwebgui/src/stores/gatewaySto
 import { useI18n } from "../../../../../ribiwebgui/src/i18n/index";
 import { rabiLinkManagementUrl, rabiLinkTab } from "../../../../../ribiwebgui/src/rabiLinkPresentation";
 import { createRabiLinkRefreshFence } from "../../../../../ribiwebgui/src/rabiLinkRefreshFence";
+import { previewAccessDenied, readPersistentPreview, writePersistentPreview } from "../../../../../ribiwebgui/src/readPreviewCache";
 import {
   readRabiLinkHome,
   saveRabiLinkDeviceLabels,
@@ -19,7 +20,7 @@ import {
 } from "../../../../../ribiwebgui/src/rabiLinkHomeClient";
 import { createRabiLinkHomeLoader, type RabiLinkHomeState } from "../../../../../ribiwebgui/src/rabiLinkHomeState";
 import ComputerControlPage from "../computer/ComputerControlPage.vue";
-import { ComputerControlClient } from "../computer/computerControlClient";
+import { ComputerControlClient, ComputerControlRequestError } from "../computer/computerControlClient";
 import type { RegisteredComputerHost } from "../computer/computerControlPresentation";
 import DeviceInstructionCatalog from "../computer/DeviceInstructionCatalog.vue";
 import { phoneDeepLink } from "../computer/phoneDevice";
@@ -63,6 +64,8 @@ const devices = computed(() => home.value.phase === "ready" ? home.value.data.de
 const labelDevice = ref<RabiLinkHomeDevice>();
 const phones = computed(() => devices.value.filter(device => device.kind === "phone"));
 const previewHosts = ref<RegisteredComputerHost[]>([]);
+const hostPreviewKey = computed(() => store.meta.rabiGuid
+  ? ["registered-computers", store.meta.rabiGuid, store.meta.rabiLinkRelay?.deviceId ?? ""] : undefined);
 let previewRead: AbortController | undefined;
 const hosts = computed(() => home.value.phase === "ready"
   ? devices.value.filter(device => device.kind === "desktop") : previewHosts.value);
@@ -76,11 +79,23 @@ async function refreshPreview() {
   previewRead?.abort();
   const current = new AbortController();
   previewRead = current;
+  const key = hostPreviewKey.value;
+  if (!previewHosts.value.length && key) previewHosts.value = readPersistentPreview<RegisteredComputerHost[]>(key) ?? [];
   try {
     const client = new ComputerControlClient(undefined, managerAccessToken());
     const hosts = await client.readRegisteredHostPreview(current.signal);
-    if (!current.signal.aborted) previewHosts.value = hosts;
-  } catch { /* Older Managers and cache failures leave the live directory available. */ }
+    if (!current.signal.aborted) {
+      previewHosts.value = hosts;
+      if (key) writePersistentPreview(key, hosts.map(({ id, name, labels, isLocal, platform, lastSeenAt }) => ({
+        id, name, labels, isLocal, platform, lastSeenAt
+      })));
+    }
+  } catch (error) {
+    if (!current.signal.aborted && error instanceof ComputerControlRequestError && previewAccessDenied(error.status)) {
+      previewHosts.value = [];
+      if (key) writePersistentPreview(key, undefined);
+    }
+  }
 }
 watch([computerActive, () => store.meta.applicationGenerationId, () => store.meta.managerInstanceId,
   () => store.meta.rabiLinkRelay?.url, () => store.meta.rabiLinkRelay?.deviceId], () => {

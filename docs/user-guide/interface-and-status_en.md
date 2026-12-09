@@ -54,6 +54,10 @@ Replace the final page with `overview` or another WebGUI route when needed. This
 
 ## Model Services
 
+The browser can show the last model catalog and API key list while refreshing them in the background. It confirms current management access before enabling changes to API keys. Call history restores the most recent page in the current tab, separately for each computer and source. Full keys appear only when created.
+
+The quota column shows the last available result for the same account or connection while refreshing and labels it “Last known quota.” It fetches a fresh result on first use or after the account or connection settings change.
+
 Go to **Model Services → Model Library → Language models**. The Codex API row shows remaining usage and reset times for each subscription account under **Size / quota**. Select **Refresh quota** to check again. The WorkBuddy API and Grok API rows link to their providers' usage pages.
 
 ## Connectivity Settings
