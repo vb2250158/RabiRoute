@@ -2066,6 +2066,8 @@ GET /api/agent/send/receipts/:deliveryId
 
 `in_progress` means the durable receipt has no terminal result and its execution lease remains active; it is not byte-level progress. When the original execution has ended or its lease expired without a terminal result, read-only queries return `uncertain` without rewriting the durable receipt. A successful file upload with an unconfirmed caption does not prove completion of the entire request. Never automatically resend with a new ID.
 
+Use `GET /api/agent/send/receipts?deliveryId=id1&deliveryId=id2` to check up to 32 original delivery receipts in one call. The response follows first-occurrence input order and includes a separate `deliveryId`, `statusCode`, and `receipt` for each item. The batch lookup uses the same authorization and receipt source as the single lookup and is read-only.
+
 
 
 Receipt maintenance uses `POST /api/agent/send/receipts/:deliveryId/verify` (read-only observation) or `POST /api/agent/send/receipts/:deliveryId/settle` (controlled settlement using complete original evidence). The JSON body must contain exactly `{ "originalRequest": <original POST /api/agent/send request> }`. Preserve every original field and deliveryId; a digest mismatch is a conflict. Neither endpoint sends files or captions. `platformVerification=unknown` does not prove non-delivery; incomplete original evidence cannot settle a receipt. `503 AGENT_SEND_MAINTENANCE_UNAVAILABLE` means the running release has not wired maintenance capabilities, not a QQ rejection or missing feature permission.

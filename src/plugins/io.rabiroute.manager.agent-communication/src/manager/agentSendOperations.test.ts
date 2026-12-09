@@ -74,13 +74,21 @@ test("real send routes publish the executed schema, preserve admitted connection
   const root = await mkdtemp(path.join(os.tmpdir(), "api-send-contract-"));
   let deliveries = 0;
   let ownerCalls = 0;
+  let receiptReads = 0;
+  let revokeOnRead = false;
+  let revoked = false;
   const context: Pick<AgentCommunicationRoutesContext, "send" | "receiptResponse" | "maintenance"> = {
     send: async (request, options) => {
       ownerCalls++;
       assert.equal(options?.remoteSource?.sessionId, "example-session");
       return executeIdempotentAgentSend(request, { rootDir: root, requestAuthority: options?.requestAuthority,
         deliver: async () => { deliveries++; return { ok: true, status: "sent" }; } });
-    }, receiptResponse: id => agentSendReceiptResponse(root, id), maintenance: {
+    }, receiptResponse: id => {
+      receiptReads++;
+      if (revokeOnRead) revoked = true;
+      if (id === "unavailable") throw new Error("private storage details");
+      return agentSendReceiptResponse(root, id);
+    }, maintenance: {
       verify: (id, originalRequest, options) => verifyAgentSendDelivery(id, originalRequest, { rootDir: root,
         requestAuthority: options.requestAuthority, verify: async () => ({ platformVerification: "unknown", evidence: { fixture: true } }) }),
       settle: (id, originalRequest, options) => settleAgentSendDelivery(id, originalRequest, { rootDir: root,
@@ -94,6 +102,7 @@ test("real send routes publish the executed schema, preserve admitted connection
   const server = http.createServer((request, response) => {
     setTrustedLanAgentSource(request, source);
     registerLanAgentBodyGuard(request, () => {});
+    markAuthenticatedConnectionRequest(request, () => { if (revoked) throw new Error("fixture revoked"); });
     if (!registry.handle(request, new URL(request.url!, "http://localhost"), response)) { response.statusCode = 404; response.end(); }
   });
   server.listen(0, "127.0.0.1"); await once(server, "listening");
@@ -143,6 +152,29 @@ test("real send routes publish the executed schema, preserve admitted connection
   const original = await fetch(url + "/api/agent/send/receipts/" + body.deliveryId);
   assert.equal(original.status, 202); const originalReceipt = await original.json();
   assert.equal(originalReceipt.idempotency.state, "completed"); assert.equal(originalReceipt.sender.sessionId, base.sender.sessionId);
+  const listReceipts = (ids: string[]) => fetch(url + "/api/agent/send/receipts?" + ids.map(id => `deliveryId=${encodeURIComponent(id)}`).join("&"));
+  const beforeBatch = receiptReads;
+  const batch = await listReceipts(["unknown", body.deliveryId, "unavailable", body.deliveryId]);
+  assert.equal(batch.status, 200);
+  assert.equal(batch.headers.get("cache-control"), "no-store");
+  const batchText = await batch.text();
+  assert.equal(batchText.includes("private storage details"), false);
+  const items = JSON.parse(batchText).data.items;
+  assert.deepEqual(items.map((item: { deliveryId: string; statusCode: number }) => [item.deliveryId, item.statusCode]),
+    [["unknown", 404], [body.deliveryId, 202], ["unavailable", 503]]);
+  assert.equal(items[0].receipt.idempotency.state, "missing");
+  assert.deepEqual(items[1].receipt, originalReceipt);
+  assert.equal(receiptReads, beforeBatch + 3);
+  const oneItem = await listReceipts([body.deliveryId]);
+  assert.equal(oneItem.status, 200);
+  assert.deepEqual((await oneItem.json()).data.items, [items[1]]);
+  for (const invalid of [[], ["bad/id"], Array.from({ length: 33 }, (_, index) => `example-${index}`)]) {
+    const rejected = await listReceipts(invalid);
+    assert.equal(rejected.status, 400);
+    assert.equal((await rejected.json()).errorCode, "API_REQUEST_SCHEMA_INVALID");
+  }
+  assert.equal(receiptReads, beforeBatch + 4);
+  assert.equal(deliveries, 1);
   for (const [deliveryId, sessionId] of [["new-whitespace-attribution", " whitespace-session "], ["new-other-attribution", "other-session"]]) {
     const fresh = { ...body, deliveryId, sender: { agentType: "dsh", sessionId } };
     for (const duplicate of [false, true]) {
@@ -160,6 +192,13 @@ test("real send routes publish the executed schema, preserve admitted connection
   assert.equal(privateFile.status, 400); assert.equal((await privateFile.json()).errorCode, "API_REQUEST_SCHEMA_INVALID");
   assert.equal(ownerCalls, beforeSchema); assert.equal(deliveries, 3);
   for (const operation of operations) compileApiOperation(operation);
+  revokeOnRead = true;
+  const revokedBatch = await listReceipts([body.deliveryId]);
+  assert.equal(revokedBatch.status, 403);
+  const rejectedBatch = await revokedBatch.text();
+  assert.match(rejectedBatch, /API_REQUEST_AUTHORITY_REVOKED/);
+  assert.equal(rejectedBatch.includes("example-session"), false);
+  assert.equal(deliveries, 3);
 });
 
 test("executable response boundary suppresses results after an admitted connection is revoked while awaiting", async t => {

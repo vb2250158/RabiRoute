@@ -394,9 +394,10 @@
         "0.1.13",
         "1.0.0",
         "1.1.0",
-        "0.1.14"
+        "0.1.14",
+        "0.1.15"
       ],
-      "toVersion": "0.1.15"
+      "toVersion": "0.1.16"
     },
     {
       "packageId": "io.rabiroute.manager.agent-state-control",

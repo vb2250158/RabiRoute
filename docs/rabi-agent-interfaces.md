@@ -2234,6 +2234,8 @@ GET /api/agent/send/receipts/:deliveryId
 
 原 ID 的 `in_progress` 表示持久回执尚无终态且执行租约仍活跃，不是字节进度。原执行已结束或租约过期但没有终态时，只读查询返回 `uncertain`，不改写持久回执。文件上传成功但附带文字未确认时，不能把整个请求标成成功。禁止换 ID 自动重发。
 
+使用 `GET /api/agent/send/receipts?deliveryId=id1&deliveryId=id2` 可以一次核对最多 32 条原投递回执。响应按首次传入的顺序返回，每条包含自己的 `deliveryId`、`statusCode` 和 `receipt`。批量查询沿用单条查询的权限和回执来源，仅执行读取。
+
 
 
 回执维护使用 `POST /api/agent/send/receipts/:deliveryId/verify`（只读核验）或 `POST /api/agent/send/receipts/:deliveryId/settle`（凭完整原发送证据受控结算）。JSON 正文必须且只能包含 `{ "originalRequest": <原始 POST /api/agent/send 请求> }`；保留全部原字段及原 deliveryId，摘要不一致返回冲突。这两个接口均不发送文件或补发文字。`platformVerification=unknown` 不证明未送达；缺少完整原证据时不能结算。`503 AGENT_SEND_MAINTENANCE_UNAVAILABLE` 表示运行版本未装配维护能力，不是 QQ 拒绝发送或功能许可不足。

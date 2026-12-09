@@ -12,6 +12,7 @@ type SendContext = Pick<AgentCommunicationRoutesContext, "send" | "receiptRespon
 
 const empty = { type: "object", properties: {}, additionalProperties: false } as const;
 const deliveryId = { type: "string", maxLength: 200, pattern: "^[A-Za-z0-9._:-]+$" } as const;
+const receiptBatchLimit = 32;
 const json = (schema: Readonly<Record<string, unknown>>) => ({ mediaType: "application/json", schema });
 const sendResult = json({ type: "object", required: ["code", "ok", "status"], properties: {
   code: { enum: [0, -1] }, ok: { type: "boolean" }, status: { enum: ["sent", "acknowledged", "draft", "blocked", "failed",
@@ -99,12 +100,17 @@ export function agentSendCapabilities(variants: readonly Readonly<Record<string,
   } } };
 }
 
+function readAgentSendReceipt(context: SendContext, id: string) {
+  const result = context.receiptResponse(id);
+  return { status: result.statusCode, body: { code: result.statusCode < 400 ? 0 : -1, ...result.body } };
+}
+
 export function createAgentSendOperations(context: SendContext): readonly ApiOperationDefinition[] {
   return [
     { contract: agentSendOperationContract, discovery: {
       title: '发送渠道消息与附件', summary: '通过 QQ、企业微信等已配置渠道发送文字或附件。先读取发送能力与联系人，使用原 deliveryId 查询真实回执。',
       category: { id: 'messages', title: '消息' }, keywords: ['发送 QQ 消息', '发消息', '发送附件', 'send message', 'QQ', 'napcat'],
-      relatedOperations: ['agent.send.capabilities', 'agent.qq.contacts.read', 'agent.send.receipt.read']
+      relatedOperations: ['agent.send.capabilities', 'agent.qq.contacts.read', 'agent.send.receipt.read', 'agent.send.receipts.read']
     }, handler: input => runAgentSend(input.request, input.body as AgentSendRequest, context) },
     { discovery: { title: '查询渠道发送能力与参数', summary: '读取可用渠道、请求字段、校验规则和回执查询方式。', category: { id: 'messages', title: '消息' }, keywords: ['发送能力', '发送配置', 'send capabilities', 'message schema'], relatedOperations: ['agent.send'] }, contract: {
       operationId: "agent.send.capabilities", contractVersion: "2.2.0", method: "GET", pathTemplate: "/api/agent/send/capabilities",
@@ -121,7 +127,7 @@ export function createAgentSendOperations(context: SendContext): readonly ApiOpe
       } }) }, effects: { mode: "read", description: "Reads immutable send definitions; does not send or reserve a delivery." },
       recovery: { strategy: "repeatable-read", description: "Refresh after the API catalog identity changes; discovery does not grant additional permissions." }, validators: []
     }, handler: () => agentSendCapabilities(context.listSendVariants?.()) },
-    { discovery: { title: '读取原消息发送回执', summary: '使用原 deliveryId 查询渠道实际发送结果和待确认状态。', category: { id: 'messages', title: '消息' }, keywords: ['消息回执', '投递结果', 'send receipt', 'delivery status'], relatedOperations: ['agent.send.capabilities'] }, contract: {
+    { discovery: { title: '读取原消息发送回执', summary: '使用原 deliveryId 查询渠道实际发送结果和待确认状态。', category: { id: 'messages', title: '消息' }, keywords: ['消息回执', '投递结果', 'send receipt', 'delivery status'], relatedOperations: ['agent.send.capabilities', 'agent.send.receipts.read'] }, contract: {
       operationId: "agent.send.receipt.read", contractVersion: "1.1.0", method: "GET", pathTemplate: "/api/agent/send/receipts/:deliveryId",
       aliases: ["agent:GET:/api/agent/send/receipts/:deliveryId"],
       description: "Read the original durable send receipt without creating or retrying a delivery.", exposure: "public", transport: "http",
@@ -130,7 +136,41 @@ export function createAgentSendOperations(context: SendContext): readonly ApiOpe
       responses: { "200": sendResult, "202": sendResult, "403": sendResult, "404": sendResult, "409": sendResult, "502": sendResult },
       effects: { mode: "read", description: "Reads the stored receipt and checks whether the original execution is active. Does not send or settle." },
       recovery: { strategy: "repeatable-read", receiptPath: "/api/agent/send/receipts/:deliveryId", description: "Keep the same deliveryId. Missing, in_progress and uncertain states do not authorize another send." }, validators: []
-    }, handler: input => { const result = context.receiptResponse(input.path.deliveryId!);
-      return { status: result.statusCode, body: { code: result.statusCode < 400 ? 0 : -1, ...result.body } }; } }
+    }, handler: input => readAgentSendReceipt(context, input.path.deliveryId!) },
+    { discovery: {
+      title: '批量读取原消息发送回执', summary: '使用原 deliveryId 一次查询多条消息，各自返回发送回执和查询状态。',
+      category: { id: 'messages', title: '消息' }, keywords: ['批量回执', '消息积压', 'batch receipts', 'send recovery'],
+      relatedOperations: ['agent.send.receipt.read']
+    }, contract: {
+      operationId: "agent.send.receipts.read", contractVersion: "1.0.0", method: "GET", pathTemplate: "/api/agent/send/receipts",
+      description: "Read up to 32 original delivery IDs using repeated deliveryId query parameters. Results are ordered by the first occurrence of each ID.",
+      exposure: "public", transport: "http",
+      request: { path: empty, query: { type: "object", required: ["deliveryId"], additionalProperties: false, properties: {
+        deliveryId: { anyOf: [deliveryId, { type: "array", minItems: 1, maxItems: receiptBatchLimit, items: deliveryId }] }
+      } }, headers: { type: "object" }, body: { kind: "none" } },
+      responses: { "200": json({ type: "object", required: ["code", "data"], additionalProperties: false, properties: {
+        code: { const: 0 }, data: { type: "object", required: ["items"], additionalProperties: false, properties: {
+          items: { type: "array", minItems: 1, maxItems: receiptBatchLimit, items: {
+            type: "object", required: ["deliveryId", "statusCode", "receipt"], additionalProperties: false,
+            properties: { deliveryId, statusCode: { type: "integer" }, receipt: sendResult.schema }
+          } }
+        } }
+      } }) },
+      effects: { mode: "read", description: "Reads existing receipts with the same native owner as individual lookups. Does not send, settle or replay deliveries." },
+      recovery: { strategy: "repeatable-read", receiptPath: "/api/agent/send/receipts/:deliveryId",
+        description: "Inspect each item status independently. A missing or uncertain receipt does not authorize another send." }, validators: []
+    }, handler: input => {
+      const ids = input.query.deliveryId!;
+      const items = [...new Set(typeof ids === "string" ? [ids] : ids)].map(id => {
+        input.signal?.throwIfAborted();
+        try {
+          const result = readAgentSendReceipt(context, id);
+          return { deliveryId: id, statusCode: result.status, receipt: result.body };
+        } catch {
+          return { deliveryId: id, statusCode: 503, receipt: { code: -1, ok: false, status: "failed", reason: "The original receipt could not be read." } };
+        }
+      });
+      return { status: 200, headers: { "cache-control": "no-store" }, body: { code: 0, data: { items } } };
+    } }
   ];
 }
