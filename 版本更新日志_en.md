@@ -8,6 +8,7 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.188 - 2026-12-10
 
+- Workbench io.rabiroute.manager.video 0.2.185 and Voice Assistant io.rabiroute.manager.voice-assistant 1.1.86 share a searchable model picker with cached service grouping. The Voice Assistant source includes the media quota module already used by the installed package.
 - The installed Rabi search skill documents the thread tools and explains how to check coverage across computers.
 - Voice Assistant io.rabiroute.manager.voice-assistant 1.1.85 supports AutoDL ComfyUI and Volcengine quota previews, reads quota for linked Codex subscriptions, and resolves configured search providers for Workbench.
 - Rabi MCP rabi-knowledge-mcp 0.2.8 adds read-only thread listing and exact thread details. Each call uses one Manager request and retains the original source and thread identity.

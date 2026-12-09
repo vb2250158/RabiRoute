@@ -43,12 +43,12 @@ test("lists restore in a reopened tab and remain isolated by Manager and project
 test("the default model picker restores only the matching type and computer and discards denied reads", async t => {
   const state = browser(t);
   const image = "图片默认模型", audio = "音频默认模型", device = "computer-a";
-  const model = { value: "model-a", title: "Model A", subtitle: "Available" };
+  const model = { value: "model-a", title: "Model A", service: "ComfyUI", subtitle: "Available" };
   const signal = new AbortController().signal;
   await refreshWorkbenchMediaPreview(image, device, signal, async () => [model]);
   state.sessionStorage = storage();
   restoreWorkbenchMediaPreview(image, device);
-  assert.deepEqual(readPreview(["model-options", image, device]), [{ value: model.value, title: model.title }]);
+  assert.deepEqual(readPreview(["model-options", image, device]), [{ value: model.value, title: model.title, service: model.service }]);
   assert.equal(cachedWorkbenchMediaTitle(audio, device, model.value), undefined);
   assert.equal(cachedWorkbenchMediaTitle(image, "computer-b", model.value), undefined);
   await assert.rejects(refreshWorkbenchMediaPreview(image, device, signal, async () => { throw new Error("offline"); }));

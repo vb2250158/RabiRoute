@@ -36,7 +36,7 @@ export async function readWorkbenchCliModels(signal: AbortSignal) {
   }
 }
 
-export type WorkbenchMediaModelOption = { value: string; title: string; subtitle?: string; disabled?: boolean };
+export type WorkbenchMediaModelOption = { value: string; title: string; service?: string; subtitle?: string; disabled?: boolean };
 
 // ComputerModelPicker reads this session preview when a computer is selected.
 const mediaKey = (label: string, deviceId: string) => ["model-options", label, deviceId];
@@ -62,7 +62,7 @@ export async function refreshWorkbenchMediaPreview(
   try {
     const rows = await load(deviceId, signal);
     signal.throwIfAborted();
-    writePersistentPreview(key, rows.slice(0, 100).map(({ value, title }) => ({ value, title })));
+    writePersistentPreview(key, rows.slice(0, 100).map(({ value, title, service }) => ({ value, title, service })));
     return rows;
   } catch (error) {
     if (!signal.aborted && previewAccessDenied((error as { status?: number } | null)?.status)) writeWorkbenchPreview(key, undefined);

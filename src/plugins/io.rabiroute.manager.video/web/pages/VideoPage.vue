@@ -665,15 +665,20 @@ async function loadModelOptions(kind: MediaNodeKind, deviceId: string, signal: A
     const models = !defaultSelection && deviceId === serviceDeviceId.value && Date.now() - audioCatalogAt < 30_000
       ? audioModels.value : await readAudioModels(speech, deviceId, signal);
     return models.filter(row => row.capability === "tts").map(row => ({
-      value: row.id, title: row.name, subtitle: `${row.note || row.family} · ${row.available ? "可用" : "未就绪"}`
+      value: row.id, title: row.name, service: "RabiSpeech",
+      subtitle: `${row.note || row.family} · ${row.available ? "可用" : "未就绪"}`
     }));
   }
   const status = !defaultSelection && deviceId === serviceDeviceId.value && !refreshFlight &&
     !statusError.value && Date.now() - snapshotAt < 10_000 ? snapshot.value : undefined;
   const cliOptions = kind === "image" ? (await loadCliImageModels(deviceId, signal)).map(row => ({
-    value: row.id, title: row.label, subtitle: row.label === row.provider ? "默认生图" : row.provider,
+    value: row.id, title: row.label, service: row.provider, subtitle: row.label === row.provider ? "默认生图" : "",
   })) : [];
-  if (kind === "video" && (defaultSelection || mode.value === "text")) cliOptions.push(...(await loadCloudModels(deviceId, signal)).map(row => ({ value: row.id, title: row.label, subtitle: "AutoDL · 云端视频" })));
+  if (kind === "video" && (defaultSelection || mode.value === "text")) {
+    cliOptions.push(...(await loadCloudModels(deviceId, signal)).map(row => ({
+      value: row.id, title: row.label, service: row.provider, subtitle: "云端视频",
+    })));
+  }
   const current = status ?? await preview.request<Snapshot>("/status", { signal }).catch(error => {
     if (!cliOptions.length || signal.aborted || defaultSelection && previewAccessDenied(error?.status)) throw error;
     return undefined;
@@ -684,7 +689,7 @@ async function loadModelOptions(kind: MediaNodeKind, deviceId: string, signal: A
     : defaultSelection ? current.models.filter(row => row.mode !== "image" && row.mode !== "reference")
     : videoModels(current.models);
   return [...models.map(row => ({
-    value: row.id, title: row.label,
+    value: row.id, title: row.label, service: "ComfyUI",
     subtitle: current.availableModels?.includes(row.id) ? "可用" : "未就绪"
   })), ...cliOptions];
 }
