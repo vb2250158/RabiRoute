@@ -32,7 +32,7 @@ import {asrDictionaryPolicy,createSpeechProviders} from '@rabilink/desktop-voice
 import {listProviderModels} from '@rabilink/desktop-voice-service/model-providers';
 import {openDesktopDevice} from '@rabilink/desktop-voice-service/node';
 import {createRabiOperationTools} from './operation-tools.mjs';
-import {sharedApiModelRows} from './shared-model-services.mjs';
+import {modelServiceInvocation,sharedApiModelRows,supportsSavedTextProvider,withModelServiceInvocation} from './shared-model-services.mjs';
 import {createSubscriptionModelCatalogCache} from './subscription-model-catalog-cache.mjs';
 import {createResidentWake,normalizeWakeAliases} from '../../../../packages/desktop-voice-service/src/resident-wake.mjs';
 import {mobileAsrSampleRate,openMobileAsrStream} from './mobile-asr-stream.mjs';
@@ -204,7 +204,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     const connectionId=row?.connectionId??id;
     const connection=modelServices.get(connectionId,'llm');
     assertWritable();
-    if(!row||!['compatible','workbuddy-cn'].includes(row.provider)||!modelServices.describe(connectionId)?.configured
+    if(!row||!supportsSavedTextProvider(row.provider)||!modelServices.describe(connectionId)?.configured
       ||!connection||connection.provider!==row.provider||connection.endpoint!==row.endpoint)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     return {modelServices,row,connection,connectionId};
   }
@@ -1035,16 +1035,16 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const {modelServices}=await connectionSettings();
       if (view === 'subscriptions') {
         const [subscriptions,openCode]=await Promise.all([cachedSubscriptionModels(),listOpenCodeGoModels(modelServices)]);
-        return {view,services:[...subscriptions,...openCode],providers:{}};
+        return {view,services:[...subscriptions,...openCode].map(withModelServiceInvocation),providers:{}};
       }
       const providers=modelServices.definitions();
       providers.llm=providers.llm.filter(row=>row.id!=='workbuddy-cli');
       if (view === 'configured') {
         const services=listConfiguredModels(modelServices).map(row=>isOpenCodeGoConnection(row)?openCodeGoDisplayRow(row):row);
-        return {view,services,providers};
+        return {view,services:services.map(withModelServiceInvocation),providers};
       }
       const [services,subscriptions]=await Promise.all([catalogModelRows(modelServices),cachedSubscriptionModels({includeAccountNames:view==='workbench'})]);
-      return {services:[...services,...subscriptions],providers};
+      return {services:[...services,...subscriptions].map(withModelServiceInvocation),providers};
     },
     async sharedModelServices(kind, allowed) {
       assertCurrent();
@@ -1166,7 +1166,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if (!(audio instanceof Uint8Array) || !readableWave(Buffer.from(audio))) throw Error('MODEL_SERVICE_ASR_AUDIO_INVALID');
       const abort = AbortSignal.any([signal, requestSignal, AbortSignal.timeout(67_000)].filter(Boolean));
       const {row,configured,guard,credentials} = await savedService(id, 'asr', abort, authorize);
-      if (!['compatible','volcengine'].includes(row?.provider) || (row.provider==='volcengine' && !configured?.configured)) {
+      if (modelServiceInvocation('asr',row?.provider)!=='transcribe' || (row.provider==='volcengine' && !configured?.configured)) {
         throw Error('MODEL_SERVICE_ASR_UNAVAILABLE');
       }
       const config = {...initialAssistantSettings(), ...serviceSettings(row), asrUseContext:false};
@@ -1181,7 +1181,7 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
     async searchModelService({id,query}, requestSignal, authorize) {
       const abort = AbortSignal.any([signal, requestSignal].filter(Boolean));
       const {row,configured,guard,credentials} = await savedService(id, 'search', abort, authorize);
-      if (!configured?.configured || row?.provider !== 'tavily') throw Error('MODEL_SERVICE_SEARCH_UNAVAILABLE');
+      if (!configured?.configured || modelServiceInvocation('search',row?.provider)!=='search') throw Error('MODEL_SERVICE_SEARCH_UNAVAILABLE');
       const config = {...initialAssistantSettings(), ...serviceSettings(row), webSearchEnabled:true};
       const search = createWebSearchService({settings:()=>config,credentials,onUsage:()=>recordUsage(row)});
       try {

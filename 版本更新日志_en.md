@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## Unreleased
 
+- Voice Assistant 1.1.80 reports invocation methods in both local and shared model catalogs and includes the input definition for video workflows.
+
 - Workbench 0.2.157 restores project, canvas, and default model previews when reopened and refreshes them in the background. Model lists are scoped by computer and type, and refresh preserves saved defaults.
 
 - Voice Assistant 1.1.79 stores the last quota by subscription account or API connection and exposes a read-only preview. Temporary lookup failures preserve the applicable snapshot. Changes to the account or key require a read for the current configuration.

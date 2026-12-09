@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import {splitSpeechText} from '@rabilink/assistant-runtime/voice';
 import {validateProviderEndpoint} from '@rabilink/desktop-voice-service/provider-profiles';
+import { modelServiceInvocation } from './shared-model-services.mjs';
 
 export const mobileTtsTextLimit=16000;
 export const mobileTtsAudioLimit=8*1024*1024;
@@ -8,7 +9,7 @@ const rowSegmentLimit=128, cacheBytesLimit=32*1024*1024;
 
 export function mobileCustomTtsReady(source,config,credential){
   if(source!=='custom'||config.voiceEnabled===false||!config.ttsModel||!config.ttsVoice)return false;
-  if(!['compatible','volcengine'].includes(config.ttsProvider))return false;
+  if(modelServiceInvocation('tts',config.ttsProvider)!=='synthesize')return false;
   if(config.ttsProvider==='volcengine'&&(!config.ttsResourceId||!credential?.configured))return false;
   try{
     const endpoint=new URL(validateProviderEndpoint(config.ttsEndpoint,config.ttsProvider));

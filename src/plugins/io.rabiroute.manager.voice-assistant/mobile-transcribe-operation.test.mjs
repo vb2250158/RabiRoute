@@ -69,7 +69,7 @@ test('API model catalog callers can read configured and subscription rows indepe
     assert.equal(result.status,200);
   }
   assert.deepEqual(views,['configured','subscriptions',undefined]);
-  assert.deepEqual(operation.contract.request.query.properties.view.enum,['configured','subscriptions']);
+  assert.deepEqual(operation.contract.request.query.properties.view.enum,['configured','subscriptions','workbench']);
 });
 
 test('shared API catalog reuses the model access key and exposes only public connection fields',async()=>{
@@ -84,7 +84,7 @@ test('shared API catalog reuses the model access key and exposes only public con
   const read=kind=>operation.handler({request:modelRequest,query:{kind}});
   const result=await read('llm');
   assert.equal(result.status,200);
-  assert.deepEqual(result.body.data.services,[{id:'visible',kind:'llm',name:'Visible',provider:'compatible',model:'alpha',configured:true,callable:true}]);
+  assert.deepEqual(result.body.data.services,[{id:'visible',kind:'llm',name:'Visible',provider:'compatible',model:'alpha',configured:true,invocation:'generate-text',callable:true}]);
   assert.equal((await read('image')).body.data.services[0].callable,false);
   const noPort=modelOperations(owner)['manager.model-services.shared.read'];
   assert.equal((await noPort.handler({request:modelRequest,query:{kind:'llm'}})).status,503);

@@ -1,6 +1,5 @@
-import workflows from '../../../../packages/autodl-workflows/catalog.json' with {type:'json'};
-const workflowIds = new Set(workflows.filter(row=>row.outputType==='video').map(({id}) => id));
-const available = row => row?.kind === 'video' && row.provider === 'autodl-comfyui' && workflowIds.has(row.model) && row.configured;
+import { withModelServiceInvocation } from './shared-model-services.mjs';
+const available = row => row?.kind === 'video' && row.configured && withModelServiceInvocation(row).invocation === 'video-workflow';
 const publicModel = ({id,name,model,provider}) => ({id,name,model,providerType:provider});
 
 export function createVideoModelService(connectionSettings, assertCurrent) {

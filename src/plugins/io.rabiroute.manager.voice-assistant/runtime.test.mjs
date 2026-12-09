@@ -43,8 +43,9 @@ test('the subscription catalog view serves the same persisted display rows as th
       endpoint:'https://fixture.test/chat/completions',kind:'llm',configured:true,credentialMode:'subscription'};
     const cache=join(f.args.stateRoot,'data','voice-assistant','connection','subscription-model-catalog-v1.json');
     await writeFile(cache,JSON.stringify({version:1,checkedAt:Date.now(),rows:[row]}));
-    assert.deepEqual(await f.owner.modelServices('subscriptions'),{view:'subscriptions',services:[row],providers:{}});
-    assert.deepEqual((await f.owner.modelServices()).services.filter(item=>item.credentialMode==='subscription'),[row]);
+    const published={...row,invocation:'generate-text'};
+    assert.deepEqual(await f.owner.modelServices('subscriptions'),{view:'subscriptions',services:[published],providers:{}});
+    assert.deepEqual((await f.owner.modelServices()).services.filter(item=>item.credentialMode==='subscription'),[published]);
   } finally { await f.close(); }
 });
 
@@ -179,6 +180,12 @@ test('registered API text uses the saved model and its exact credential, indepen
   }})});
   try{
     const row=await f.owner.saveModelService({kind:'llm',provider:'compatible',name:'Fixture Chat',endpoint:'https://fixture.test/chat/completions',model:'fixture-chat',apiKey:fixtureKey},()=>{});
+    const registered=(await f.owner.modelServices('configured')).services.find(candidate=>candidate.id===row.id);
+    const shared=(await f.owner.sharedModelServices('llm',(_kind,id)=>id==='api:'+row.id)).services;
+    assert.equal(registered.invocation,'generate-text');
+    assert.equal(shared[0].invocation,registered.invocation);
+    assert.equal(shared[0].callable,true);
+    assert.ok(!JSON.stringify({registered,shared}).includes(fixtureKey));
     const before=(await f.owner.state()).hostSettings.modelSelections.llm.id;
     const revision=await f.owner.chatModelServiceRevision(row.id);
     await assert.rejects(f.owner.generateModelServiceText({id:'unknown',input:'测试'}),/MODEL_SERVICE_LLM_UNAVAILABLE/);
