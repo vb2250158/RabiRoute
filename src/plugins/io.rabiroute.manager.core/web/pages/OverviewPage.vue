@@ -81,6 +81,7 @@ const endpointCatalog = computed(() => new Map(
   messageEndpointCatalog(pluginCatalogStore.settingsRenderers.value).map(item => [item.type, item])
 ));
 const fallbackIcons: Readonly<Record<string, string>> = {
+  automation: "mdi-bell-outline",
   heartbeat: "mdi-clock-outline",
   remoteAgent: "mdi-robot-outline",
   speech: "mdi-microphone-outline",
@@ -88,6 +89,7 @@ const fallbackIcons: Readonly<Record<string, string>> = {
 };
 
 function endpointTitle(type: string): string {
+  if (type === "automation") return t("自动化");
   return t(endpointCatalog.value.get(type)?.title || adapterLabel(type));
 }
 
@@ -344,6 +346,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                     :title="item.paused ? `${endpointTitle(item.type)} · ${t('已暂停接收')}` : endpointTitle(item.type)"
                   >
                     <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="22" />
+                    <span v-if="item.type === 'automation' && flow.endpoints.length === 1">{{ endpointTitle(item.type) }}</span>
                   </span>
                   <span v-if="!flow.endpoints.length" class="route-flow-empty">{{ t("暂无消息入口") }}</span>
                 </span>
@@ -529,8 +532,11 @@ a.route-card-identity:focus-visible .route-card-title {
 
 .route-flow-source {
   display: inline-flex;
+  align-items: center;
+  gap: 4px;
   flex: 0 0 auto;
   border-radius: 7px;
+  font-size: 0.75rem;
 }
 
 .route-flow-source--paused {

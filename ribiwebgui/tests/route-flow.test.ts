@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import type { GatewayDefinition } from "../src/types";
+import type { GatewayDefinition, PersonaAutomationRuleDefinition } from "../src/types";
 import { remoteAgentTargetKey } from "../../src/shared/routeAgentTargets";
 import { routeFlow, routeFlowAgent } from "../../src/plugins/io.rabiroute.manager.core/web/pages/routeFlow";
 import { routeFlowTranslations } from "../../src/plugins/io.rabiroute.manager.core/web/routeFlowTranslations";
@@ -32,6 +32,47 @@ test("a paused endpoint stays on the line, marked paused, instead of disappearin
   assert.equal(byPolicy.endpoints[0].paused, true);
   const legacy = routeFlow(route({ messageAdapters: ["fennenote", "wearable", "remoteAgent"], messageAdaptersDisabled: ["fennenote"] }));
   assert.deepEqual(legacy.endpoints, [{ type: "speech", paused: true }]);
+});
+
+const primaryAutomation: PersonaAutomationRuleDefinition = {
+  id: "notify-primary",
+  trigger: { type: "message", routeKinds: ["role_panel_message"] },
+  action: { type: "deliver_agent", target: { kind: "recipient", recipientId: "primary" } }
+};
+
+test("saved automation to the primary Agent supplies an input even with no connectors", () => {
+  const flow = routeFlow(route({ messageAdapters: [], automationRules: [primaryAutomation] }));
+  assert.deepEqual(flow.endpoints, [{ type: "automation", paused: false }]);
+  assert.equal(flow.agent?.provider, "codex");
+});
+
+test("automation is counted for its configured route and recipient executor", () => {
+  const flow = routeFlow(route({ automationRules: [
+    { ...primaryAutomation, sourceRouteIds: ["another-route"] },
+    { ...primaryAutomation, action: { type: "record_history" } },
+    { ...primaryAutomation, action: { type: "deliver_agent" } },
+    { ...primaryAutomation, action: { type: "deliver_agent", target: { kind: "recipient", recipientId: "plan-secretary" } } }
+  ] }));
+  assert.deepEqual(flow.endpoints, [{ type: "napcat", paused: false }]);
+
+  const custom = routeFlow(route({
+    agentRecipients: [{ id: "main", name: "Main", executor: "primary" }],
+    automationRules: [{ ...primaryAutomation, sourceRouteIds: ["route"],
+      action: { type: "deliver_agent", target: { kind: "recipient", recipientId: "main" } } }]
+  }));
+  assert.deepEqual(custom.endpoints, [{ type: "napcat", paused: false }, { type: "automation", paused: false }]);
+});
+
+test("automation stays visible and paused until at least one delivery is enabled", () => {
+  const disabled = { ...primaryAutomation, enabled: false };
+  const schedule: PersonaAutomationRuleDefinition = {
+    ...primaryAutomation, id: "scheduled-primary",
+    trigger: { type: "schedule", schedule: { id: "interval", type: "interval", intervalSeconds: 900, enabled: false } }
+  };
+  const flow = routeFlow(route({ messageAdapters: [], automationRules: [disabled, schedule] }));
+  assert.deepEqual(flow.endpoints, [{ type: "automation", paused: true }]);
+  assert.deepEqual(routeFlow(route({ messageAdapters: [], automationRules: [disabled, schedule, primaryAutomation] })).endpoints,
+    [{ type: "automation", paused: false }]);
 });
 
 test("switching off every input keeps the endpoints and marks the whole line paused", () => {

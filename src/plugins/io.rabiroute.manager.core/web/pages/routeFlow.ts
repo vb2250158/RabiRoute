@@ -5,6 +5,7 @@ import {
   normalizeRouteAgentTargets
 } from "@shared/routeAgentTargets";
 import type { AgentAdapterType } from "@shared/agentAdapterCapabilities";
+import { defaultAgentRecipients } from "@shared/agentDeliveryTarget";
 import type { MessageEndpointType } from "@shared/messageEndpointTypes";
 import { isNonMessageEndpoint } from "../../../../../ribiwebgui/src/utils/gatewayHelpers";
 import type { GatewayDefinition } from "../../../../../ribiwebgui/src/types";
@@ -15,7 +16,7 @@ import type { GatewayDefinition } from "../../../../../ribiwebgui/src/types";
  * Presentation only, derived from the saved Route definition. It never reads runtime
  * state: the role list deliberately shows configuration, not whether a process is up.
  */
-export type RouteFlowEndpoint = Readonly<{ type: MessageEndpointType; paused: boolean }>;
+export type RouteFlowEndpoint = Readonly<{ type: MessageEndpointType | "automation"; paused: boolean }>;
 export type RouteFlowAgent = Readonly<{ provider: string; remote: boolean; sessionName: string; paused: boolean }>;
 export type RouteFlow = Readonly<{
   routeId: string;
@@ -38,6 +39,20 @@ type FlowGateway = Pick<GatewayDefinition,
 function configuredEndpoints(gateway: GatewayDefinition): MessageEndpointType[] {
   const configured = Array.isArray(gateway.messageAdapters) ? gateway.messageAdapters : [gateway.messageAdapterType || "napcat"];
   return normalizeMessageAdapters(configured).filter(type => type !== "rolePanel" && !isNonMessageEndpoint(type));
+}
+
+function automationInput(gateway: GatewayDefinition): RouteFlowEndpoint | undefined {
+  const primaryRecipients = new Set((gateway.agentRecipients ?? defaultAgentRecipients())
+    .filter(recipient => recipient.executor === "primary").map(recipient => recipient.id));
+  const rules = (gateway.automationRules ?? []).filter(rule => {
+    const target = rule.action.type === "deliver_agent" ? rule.action.target : undefined;
+    return target?.kind === "recipient" && primaryRecipients.has(target.recipientId)
+      && (!rule.sourceRouteIds?.length || rule.sourceRouteIds.includes(gateway.id));
+  });
+  if (!rules.length) return undefined;
+  const paused = rules.every(rule => rule.enabled === false
+    || (rule.trigger.type === "schedule" && rule.trigger.schedule.enabled === false));
+  return { type: "automation", paused };
 }
 
 const localSessionNames: Readonly<Partial<Record<AgentAdapterType, keyof FlowGateway>>> = {
@@ -70,12 +85,15 @@ export function routeFlowAgent(gateway: FlowGateway): RouteFlowAgent | null {
 
 export function routeFlow(gateway: GatewayDefinition): RouteFlow {
   const disabledEndpoints = new Set(normalizeMessageAdapters(gateway.messageAdaptersDisabled ?? []));
+  const endpoints: RouteFlowEndpoint[] = configuredEndpoints(gateway).map(type => ({
+    type,
+    paused: disabledEndpoints.has(type) || !messageAdapterPolicyFor(gateway, type).inputEnabled
+  }));
+  const automation = automationInput(gateway);
+  if (automation) endpoints.push(automation);
   return {
     routeId: gateway.id,
-    endpoints: configuredEndpoints(gateway).map(type => ({
-      type,
-      paused: disabledEndpoints.has(type) || !messageAdapterPolicyFor(gateway, type).inputEnabled
-    })),
+    endpoints,
     inputsPaused: gateway.messageInputsDisabled === true || (gateway.messageAdapters ?? [gateway.messageAdapterType]).includes("disabled"),
     routeDisabled: gateway.enabled === false,
     agent: routeFlowAgent(gateway)
