@@ -1,3 +1,4 @@
+import { setupHeroMotion } from "./hero-motion.js";
 import adaptersZh from "./media/webgui-adapters-zh.png";
 import adaptersEn from "./media/webgui-adapters-en.png";
 import devicesZh from "./media/readme-devices-zh.png";
@@ -443,18 +444,18 @@ const toggleLabel = document.querySelector("[data-scenario-toggle-label]");
 const replayButton = document.querySelector("[data-scenario-replay]");
 const statusText = document.querySelector("[data-scenario-status]");
 
-const scenario = { index: 0, step: 0, userPaused: false, hoverPaused: false, manual: false, timer: null, resting: false };
+const scenario = {
+  index: 0, step: 0, userPaused: false, hovering: false, focused: false, inView: false,
+  manual: false, timer: null, remaining: STEP_MS, deadline: 0, resting: false,
+};
 
 function stepCount(index) {
   return panels[index]?.querySelectorAll(".steps li").length ?? 1;
 }
 
-// 自动轮切受悬停、键盘聚焦和「减少动态效果」限制；
-// 用户显式操作（点标签、重播、继续）只受手动暂停限制。
 function shouldRun() {
-  if (scenario.userPaused) return false;
-  if (scenario.manual) return true;
-  return !scenario.hoverPaused && !reducedMotion.matches;
+  return scenario.inView && !document.hidden && !reducedMotion.matches && !scenario.userPaused
+    && (scenario.manual || (!scenario.hovering && !scenario.focused));
 }
 
 function renderScenarioChrome() {
@@ -470,9 +471,10 @@ function renderScenarioChrome() {
 }
 
 function renderScenarioStatus() {
+  const running = shouldRun();
+  if (scenarioStage) scenarioStage.dataset.motion = running ? "playing" : "paused";
   if (!statusText) return;
-  const holding = scenario.userPaused || (!scenario.manual && (scenario.hoverPaused || reducedMotion.matches));
-  if (holding) {
+  if (!running) {
     statusText.textContent = translate("paused");
     return;
   }
@@ -493,14 +495,30 @@ function renderScenarioStep() {
   renderScenarioStatus();
 }
 
+function syncScenarioPlayback() {
+  if (shouldRun()) {
+    if (scenario.timer === null) {
+      scenario.deadline = performance.now() + scenario.remaining;
+      scenario.timer = setTimeout(advanceScenario, scenario.remaining);
+    }
+  } else if (scenario.timer !== null) {
+    scenario.remaining = Math.max(0, scenario.deadline - performance.now());
+    clearTimeout(scenario.timer);
+    scenario.timer = null;
+  }
+  renderScenarioStatus();
+}
+
 function schedule(delay) {
   clearTimeout(scenario.timer);
-  if (!shouldRun()) return;
-  scenario.timer = setTimeout(advanceScenario, delay);
+  scenario.timer = null;
+  scenario.remaining = delay;
+  syncScenarioPlayback();
 }
 
 function advanceScenario() {
-  if (!shouldRun()) return;
+  scenario.timer = null;
+  if (!shouldRun()) { syncScenarioPlayback(); return; }
   const steps = stepCount(scenario.index);
   if (scenario.step < steps) {
     scenario.step += 1;
@@ -520,6 +538,7 @@ function advanceScenario() {
 }
 
 function selectScenario(index, { manual = false, focus = false } = {}) {
+  const changed = scenario.index !== index;
   scenario.index = index;
   scenario.step = 0;
   scenario.resting = false;
@@ -527,6 +546,12 @@ function selectScenario(index, { manual = false, focus = false } = {}) {
   renderScenarioChrome();
   renderScenarioStep();
   if (focus) tabs[index]?.focus();
+  if (changed && scenario.inView && !document.hidden && !reducedMotion.matches) {
+    panels[index]?.animate?.(
+      [{ opacity: .62, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }],
+      { duration: 210, easing: "ease-out" },
+    );
+  }
   schedule(STEP_MS);
 }
 
@@ -534,14 +559,7 @@ function setUserPaused(paused) {
   scenario.userPaused = paused;
   scenario.manual = !paused;
   renderScenarioChrome();
-  if (paused) {
-    clearTimeout(scenario.timer);
-    return;
-  }
-  scenario.step = 0;
-  scenario.resting = false;
-  renderScenarioStep();
-  schedule(STEP_MS);
+  syncScenarioPlayback();
 }
 
 function setupScenarios() {
@@ -564,24 +582,31 @@ function setupScenarios() {
     selectScenario(scenario.index, { manual: true });
   });
 
-  // 鼠标悬停或键盘聚焦在演示区内时暂停自动轮切，移开后继续；显式操作不受影响。
-  const hold = () => {
-    scenario.hoverPaused = true;
-    if (!scenario.manual) clearTimeout(scenario.timer);
-    renderScenarioStatus();
-  };
-  const release = () => {
-    scenario.hoverPaused = false;
-    renderScenarioStatus();
-    schedule(STEP_MS);
-  };
-  scenarioStage.addEventListener("mouseenter", hold);
-  scenarioStage.addEventListener("mouseleave", release);
-  scenarioStage.addEventListener("focusin", hold);
-  scenarioStage.addEventListener("focusout", event => {
-    if (scenarioStage.contains(event.relatedTarget)) return;
-    release();
+  scenarioStage.addEventListener("pointerenter", event => {
+    if (event.pointerType !== "mouse") return;
+    scenario.hovering = true;
+    syncScenarioPlayback();
   });
+  scenarioStage.addEventListener("pointerleave", event => {
+    if (event.pointerType !== "mouse") return;
+    scenario.hovering = false;
+    syncScenarioPlayback();
+  });
+  scenarioStage.addEventListener("focusin", () => {
+    scenario.focused = true;
+    syncScenarioPlayback();
+  });
+  scenarioStage.addEventListener("focusout", event => {
+    scenario.focused = scenarioStage.contains(event.relatedTarget);
+    syncScenarioPlayback();
+  });
+
+  new IntersectionObserver(([entry]) => {
+    if (entry.isIntersecting === scenario.inView) return;
+    scenario.inView = entry.isIntersecting;
+    syncScenarioPlayback();
+  }).observe(scenarioStage);
+  document.addEventListener("visibilitychange", syncScenarioPlayback);
 
   // 手机上左右滑动切换场景。
   let touchStartX = null;
@@ -598,11 +623,10 @@ function setupScenarios() {
   }, { passive: true });
 
   reducedMotion.addEventListener("change", () => {
-    clearTimeout(scenario.timer);
     scenario.manual = false;
     scenario.step = 0;
+    scenario.resting = false;
     renderScenarioStep();
-    renderScenarioStatus();
     schedule(STEP_MS);
   });
 
@@ -667,6 +691,7 @@ for (const button of document.querySelectorAll("[data-language]")) {
 
 setupAgentList();
 setupScenarios();
+setupHeroMotion(reducedMotion);
 setupWatchDemo();
 applyLanguage(savedLanguage());
 resolveWindowsDownloads();

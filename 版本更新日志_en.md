@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.191 - 2026-12-10
 
+- The website now animates light along the hero illustration and shows messages traveling in the interactive demo. Motion pauses outside the viewport and honors reduced-motion preferences.
+
 - Persona (`io.rabiroute.manager.persona`) 0.1.123 and Usage Statistics (`io.rabiroute.manager.agent-usage`) 0.1.6 place Agent sessions and usage statistics in two tabs under Agent services. Existing usage links still open.
 
 - The website restores the original RabiRoute slogan with new Rabi artwork. The Agent compatibility list shows product marks and release filters, and three interactive demos can be switched, paused or replayed.
