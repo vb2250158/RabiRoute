@@ -302,7 +302,8 @@ function setupAgentList() {
       const open = panel.hidden;
       panel.hidden = !open;
       toggle.setAttribute("aria-expanded", String(open));
-      toggle.textContent = translate(open ? "hideFullList" : "viewFullList");
+      toggle.dataset.copy = open ? "hideFullList" : "viewFullList";
+      toggle.textContent = translate(toggle.dataset.copy);
     });
   }
 

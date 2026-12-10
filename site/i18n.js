@@ -94,7 +94,6 @@ export const translations = {
   scenario1Step4: ["结果回到手机", "The result returns to the phone", "結果がスマホに戻る"],
   demoMessage: ["继续刚才的构建检查", "Continue the build check", "ビルド確認を続けて"],
   demoReply: ["构建检查完成，0 个错误。", "Build check complete. 0 errors.", "ビルド確認完了。エラーは 0 件です。"],
-  demoPcTitle: ["Codex · 构建检查", "Codex · Build check", "Codex · ビルド確認"],
   scenario1Cap: ["查看会话绑定界面", "View the session binding screen", "セッションの紐付け画面を見る"],
   flowBuild: ["构建检查", "Build check", "ビルド確認"],
   flowDelivery: ["消息投递", "Message delivery", "メッセージ配信"],

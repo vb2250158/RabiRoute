@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.192 - 2026-12-10
 
+- The website builds its hero and share images from the same artwork and preserves the compatibility list button state when switching languages.
+
 - The website deploys in a separate job after the build finishes uploading its Pages artifact.
 
 - The website Agent compatibility generator retains the previously generated release tag when GitHub is unreachable. The existing data stays in place if the required tag or profile is unavailable.

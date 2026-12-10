@@ -46,6 +46,8 @@ Windows 部署使用 `scripts/deploy-rabilink-relay-windows.ps1`。`scripts/rabi
 
 [官网](https://rabiroute.cottongame.com/)由 Caddy 提供静态页面。浏览器按语言偏好选择简体中文、英语或日语，访客可以手动切换。Windows 下载使用 GitHub 的最新正式发行，发行查询失败时使用页面保留的已验证发行包。
 
+官网的 Vite 构建同时生成页面、静态资源和链接分享图 `hero.webp`。分享图和首屏静态图使用同一张原画。下载区也提供独立的 Android 发布包和对应校验文件。
+
 首页提供 Agent 兼容列表和三段交互演示。兼容列表区分主线适配器与公开发行版已包含的适配器。使用 `node site/generate-agent-data.mjs --release <tag> --source HEAD` 更新列表数据。
 
 ## 连接元数据

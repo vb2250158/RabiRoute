@@ -46,6 +46,8 @@ The bundle includes `rollback-rabilink-relay.ps1 -Root <service-directory> -Back
 
 Caddy serves the [official website](https://rabiroute.cottongame.com/) as a static page. The browser selects Simplified Chinese, English, or Japanese from its language preferences. Visitors can override the selection. Windows downloads follow the latest stable GitHub release and use the verified release assets linked in the page if discovery is unavailable.
 
+The Vite build produces the page, its assets, and the link preview image at `hero.webp`. The preview and the static hero use the same artwork. The download section also links to the separate Android release and its checksum file.
+
 The homepage includes an adapter compatibility list and three interactive demos. The list shows which adapters ship in the public release. Refresh its data with `node site/generate-agent-data.mjs --release <tag> --source HEAD`.
 
 ## Connection metadata
