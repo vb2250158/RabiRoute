@@ -62,10 +62,13 @@ const groups = computed(() => {
   const computerGroups = computers.value.map(computer => {
     const catalog = roles.catalogFor(computer.source);
     const overview = peerOverviews.value.get(computer.source);
+    const routeOverviewReady = computer.source
+      ? overview?.stale === false
+      : Boolean(store.routeCatalogRevisionHash && !store.loading && !store.error);
     const cards: RoleCard[] = computer.trusted ? catalog.items.map(role => ({
       key: role.roleId, role, routes: [], peerFlows: overview?.routes.get(role.roleId)
     })) : [];
-    return { ...computer, catalog, cards, overviewStale: overview?.stale, byRoleId: new Map(cards.map(card => [card.key, card])) };
+    return { ...computer, catalog, cards, routeOverviewReady, overviewStale: overview?.stale, byRoleId: new Map(cards.map(card => [card.key, card])) };
   });
   const bySource = new Map(computerGroups.map(group => [group.source, group]));
   const otherRoutes: RoleCard[] = [];
@@ -79,12 +82,12 @@ const groups = computed(() => {
     }
   }
   return [...computerGroups, ...(otherRoutes.length ? [{
-    source: null, title: t("其他路由"), unavailable: "", catalog: null, overviewStale: false, cards: otherRoutes
+    source: null, title: t("其他路由"), unavailable: "", catalog: null, routeOverviewReady: true, overviewStale: false, cards: otherRoutes
   }] : [])].map(group => ({
     ...group,
     cards: group.cards.map(card => {
       const flowEntries = flowsFor(card);
-      return { ...card, flowEntries, allRoutesDisabled: flowEntries.length > 0 && flowEntries.every(({ flow }) => flow.routeDisabled) };
+      return { ...card, flowEntries, routeStatus: cardRouteStatus(flowEntries, group.routeOverviewReady) };
     })
   }));
 });
@@ -125,6 +128,18 @@ function flowsFor(card: RoleCard): Array<{ key: string; flow: RouteFlow }> {
     ...card.routes.map(route => ({ key: `local:${route.id}`, flow: routeFlow(route) })),
     ...(card.peerFlows ?? []).map(flow => ({ key: `peer:${flow.routeId}`, flow }))
   ];
+}
+
+function cardRouteStatus(entries: ReturnType<typeof flowsFor>, overviewReady: boolean) {
+  if (!entries.length) {
+    return overviewReady
+      ? { text: "暂无路由", icon: "mdi-link-variant-off" }
+      : { text: "路由状态未同步", icon: "mdi-cloud-outline" };
+  }
+  if (entries.every(({ flow }) => flow.routeDisabled)) {
+    return { text: "路由已停用", icon: "mdi-pause-circle-outline" };
+  }
+  return null;
 }
 
 function agentTooltip(agent: NonNullable<RouteFlow["agent"]>): string {
@@ -337,8 +352,7 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                 <div v-else-if="card.role && card.role.title !== card.role.roleId" class="route-card-subtitle" data-no-i18n>{{ card.role.roleId }}</div>
                 <div v-else-if="!card.role && card.routes[0]?.agentRoleId" class="route-card-subtitle" data-no-i18n>{{ card.routes[0].agentRoleId }}</div>
               </div>
-              <span v-if="card.allRoutesDisabled" class="route-card-state ms-auto">{{ t("路由已停用") }}</span>
-              <v-icon v-if="card.role && !card.role.error && !group.unavailable" class="route-card-chevron" :class="{ 'ms-auto': !card.allRoutesDisabled }" icon="mdi-chevron-right" size="18" aria-hidden="true" />
+              <v-icon v-if="card.role && !card.role.error && !group.unavailable" class="route-card-chevron ms-auto" icon="mdi-chevron-right" size="18" aria-hidden="true" />
             </component>
             <div v-if="card.routes.length" class="route-card-tools">
               <v-menu location="bottom end" :close-on-content-click="false">
@@ -402,9 +416,14 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
               </v-menu>
             </div>
             </div>
-            <ul v-if="card.flowEntries.length && !card.allRoutesDisabled" class="route-flow-list" :aria-label="t('消息路线')">
+            <div v-if="card.routeStatus" class="route-card-footer route-card-state">
+              <v-icon :icon="card.routeStatus.icon" size="16" aria-hidden="true" />
+              <span>{{ t(card.routeStatus.text) }}</span>
+            </div>
+            <ul v-else class="route-card-footer route-flow-list" :aria-label="t('消息路线')">
               <template v-for="{ key, flow } in card.flowEntries" :key="key">
                 <li v-if="flow.routeDisabled" class="route-flow-disabled">
+                  <v-icon icon="mdi-pause-circle-outline" size="16" aria-hidden="true" />
                   <span class="route-flow-disabled-name" data-no-i18n :title="flow.routeId">{{ flow.routeId }}</span>
                   <span>{{ t("路由已停用") }}</span>
                 </li>
@@ -509,12 +528,11 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 }
 
 .route-card {
-  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  min-height: 94px;
-  padding: 12px 14px !important;
+  gap: 8px;
+  min-height: 98px;
+  padding: 10px 14px !important;
   transition: border-color var(--rr-duration-base, .2s) ease, box-shadow var(--rr-duration-base, .2s) ease;
 }
 
@@ -577,13 +595,22 @@ a.route-card-identity:focus-visible .route-card-title {
   line-height: 16px;
 }
 
+.route-card-footer {
+  min-height: 28px;
+  margin: auto 0 0;
+  padding: 3px 8px;
+  border: 1px solid var(--rr-border-faint);
+  border-radius: var(--rr-radius-m);
+  background: var(--rr-subtle);
+}
+
 .route-card-state {
-  flex: 0 1 auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 6px;
   color: var(--rr-muted-soft);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .route-card-tools {
@@ -595,14 +622,7 @@ a.route-card-identity:focus-visible .route-card-title {
 .route-flow-list {
   display: grid;
   gap: 4px;
-  margin: 0;
-  padding: 0;
-  padding-inline-start: 45px;
   list-style: none;
-}
-
-@container (max-width: 340px) {
-  .route-flow-list { padding-inline-start: 0; }
 }
 
 .route-flow {

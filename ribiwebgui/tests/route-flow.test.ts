@@ -120,12 +120,13 @@ test("a Route without a usable Agent target shows an open end instead of throwin
 
 test("Route-flow wording ships in both translated locales", () => {
   assert.deepEqual(Object.keys(routeFlowTranslations.en).sort(), Object.keys(routeFlowTranslations.ja).sort());
+  assert.notEqual(routeFlowTranslations.en["暂无路由"], routeFlowTranslations.en["路由状态未同步"]);
   assert.equal(routeFlowTranslations.en["投递已暂停"], "Delivery paused");
   assert.equal(routeFlowTranslations.ja["投递已暂停"], "配信を一時停止中");
 });
 
 test("the role list draws Route lines from configuration only", () => {
-  assert.match(overviewSource, /class="route-flow-list"/);
+  assert.match(overviewSource, /<div v-if="card\.routeStatus" class="route-card-footer route-card-state">[\s\S]*?<ul v-else class="route-card-footer route-flow-list"/);
   assert.match(overviewSource, /routeFlow\b/);
   assert.match(overviewSource, /route-flow-agent--paused/);
   // Configuration, not process liveness: the page still never reads runtime state.
