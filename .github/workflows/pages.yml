@@ -38,7 +38,7 @@ jobs:
       - name: Build landing page
         run: |
           node node_modules/vite/bin/vite.js build --config site/vite.config.ts --outDir ../_site
-          cp assets/screenshots/guide-role-settings.png _site/rabi-site/
+          cp site/media/rabi-nightfall.webp _site/hero.webp
 
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 

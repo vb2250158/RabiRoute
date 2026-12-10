@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.191 - 2026-12-10
 
+- The website restores the original RabiRoute slogan with new Rabi artwork. The Agent compatibility list shows product marks and release filters, and three interactive demos can be switched, paused or replayed.
+
 - The Workbench canvas guide explains how to check the running plugin version in Plugins or through the Manager API. It lists the first versions with resource nodes, command artifact collection and per-node search selection.
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.155 adds a shared footer to role cards for message flows, disabled routes, unconfigured routes and unavailable remote route status.

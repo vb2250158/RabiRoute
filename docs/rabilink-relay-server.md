@@ -46,6 +46,8 @@ Windows 部署使用 `scripts/deploy-rabilink-relay-windows.ps1`。`scripts/rabi
 
 [官网](https://rabiroute.cottongame.com/)由 Caddy 提供静态页面。浏览器按语言偏好选择简体中文、英语或日语，访客可以手动切换。Windows 下载使用 GitHub 的最新正式发行，发行查询失败时使用页面保留的已验证发行包。
 
+首页提供 Agent 兼容列表和三段交互演示。兼容列表区分主线适配器与公开发行版已包含的适配器。使用 `node site/generate-agent-data.mjs --release <tag> --source HEAD` 更新列表数据。
+
 ## 连接元数据
 
 Android 消息页通过 `GET /api/rabilink/mobile/account` 读取登录账号的资料。请求使用 `X-RabiLink-Token` 中的应用凭据，Relay 根据应用所有者返回账号 ID、用户名、昵称、状态和可空的 160 × 160 PNG 头像（Base64）。`PATCH /api/rabilink/mobile/account/status` 使用相同凭据保存该账号的状态，请求体以 `status` 传入 `online`、`away`、`busy` 或 `do-not-disturb`，保存后返回账号 ID 和状态。账号尚未设置时默认在线。
