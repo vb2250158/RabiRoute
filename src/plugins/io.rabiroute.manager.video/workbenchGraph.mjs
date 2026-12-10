@@ -52,8 +52,25 @@ export function validateHostedVideoNodes(nodes, models, parseCommand, snapshot, 
 }
 export function relativeMaterialPath(value) {
   if (typeof value !== "string" || !value || value.includes("\\") || value.includes(":") || value.startsWith("/")
-    || value.split("/").some(part => !part || part === "." || part === "..") || /[\x00-\x1f]/.test(value)) fail("材料路径必须是画布内的相对路径。");
+    || value.split("/").some(part => !part || part === "." || part === "..") || /[\x00-\x1f]/.test(value)) fail("材料路径必须是绑定目录内的相对路径。");
   return value;
+}
+export function projectResourceRefs(node) {
+  if (node?.kind !== "resource") return [];
+  return (node.config.paths ?? []).map(path => ({ key: path, root: "workbenchProject", path }));
+}
+const textFileTypes = /\.(?:txt|md|jsonl?|csv|srt|vtt|ya?ml|log)$/i;
+const projectMediaTypes = {
+  png: ["image", "image/png"], jpg: ["image", "image/jpeg"], jpeg: ["image", "image/jpeg"],
+  webp: ["image", "image/webp"], gif: ["image", "image/gif"],
+  wav: ["audio", "audio/wav"], mp4: ["video", "video/mp4"],
+};
+export function projectAttachmentType(file) {
+  if (textFileTypes.test(file)) return { kind: "text", mime: "text/plain; charset=utf-8" };
+  const extension = file.slice(file.lastIndexOf(".") + 1).toLowerCase();
+  if (!file.includes(".") || !Object.hasOwn(projectMediaTypes, extension)) return undefined;
+  const [kind, mime] = projectMediaTypes[extension];
+  return { kind, mime };
 }
 function unique(rows, label) {
   if (!Array.isArray(rows) || rows.length > 10000) fail(`${label}列表无效。`);
@@ -73,6 +90,14 @@ export function validateGraph(graph, definition) {
   for (const node of graph.nodes) {
     if (!definition.capabilities[node.kind]) fail(`不支持的节点能力：${node.kind}`);
     if (!object(node.config)) fail(`节点 ${node.id} 缺少配置。`);
+    if (node.kind === "resource" && node.config.paths !== undefined) {
+      const paths = node.config.paths;
+      if (!Array.isArray(paths) || paths.length > 1000 || new Set(paths).size !== paths.length) fail("项目资源路径列表无效或重复。");
+      for (const file of paths) {
+        relativeMaterialPath(file);
+        if (/[?*]/.test(file)) fail("项目资源路径须指向单个文件。");
+      }
+    }
     if (node.kind === "agent" && node.config.finalReplyArtifact !== undefined &&
       !["auto", "exclude", "include"].includes(node.config.finalReplyArtifact)) fail("最终回复收录方式无效。");
     if (node.kind === "web-search" && (typeof node.config.query !== "string" || node.config.query.length > 2000))
@@ -98,7 +123,11 @@ export function validateGraph(graph, definition) {
       for (const file of files) {
         if (!object(file) || file.jobId !== undefined || typeof file.key !== "string" || !file.key || keys.has(file.key) || typeof file.name !== "string" || !file.name || file.name.length > 255) fail("附件标识无效。");
         keys.add(file.key);
-        if (file.kind === "text" && typeof file.text === "string") textLength += file.text.length;
+        if (file.projectPath !== undefined) {
+          relativeMaterialPath(file.projectPath);
+          if (file.kind !== projectAttachmentType(file.projectPath)?.kind || file.text !== undefined || file.assetId !== undefined)
+            fail("项目附件类型或路径无效。");
+        } else if (file.kind === "text" && typeof file.text === "string") textLength += file.text.length;
         else if (!["image","audio","video"].includes(file.kind) || typeof file.assetId !== "string" || !/^[a-f0-9-]{36}$/.test(file.assetId)) fail("附件素材引用无效。");
       }
       // 2026-12-05：24,000 字是早期沿用的小上限，和当前 1M 上下文的模型严重不匹配。

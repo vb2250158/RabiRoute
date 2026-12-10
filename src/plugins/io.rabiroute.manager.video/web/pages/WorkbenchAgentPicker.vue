@@ -128,7 +128,6 @@ function chooseSession(entry: WorkbenchAgentEntry, row: WorkbenchAgentSession) {
   commit({
     kind: "session", provider: entry.provider, threadId: row.id,
     ...(entry.binding ? { instanceBinding: entry.binding } : {}),
-    ...(row.workspace ? { cwd: row.workspace } : {}),
     ...(entry.deviceName ? { deviceName: entry.deviceName } : {}),
     ...(entry.agentName ? { agentName: entry.agentName } : {}),
   });

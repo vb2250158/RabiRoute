@@ -1,6 +1,6 @@
 // Persist only the references needed by this selection. Resolve selected producers
 // from their actual attempts when the dependent node becomes runnable.
-import { producesWorkbenchText, TEXT_LIMIT_CHARS, AGENT_REPLY_ARTIFACT_KEY, includesAgentReplyArtifact } from "./workbenchGraph.mjs";
+import { producesWorkbenchText, TEXT_LIMIT_CHARS, AGENT_REPLY_ARTIFACT_KEY, includesAgentReplyArtifact, projectResourceRefs } from "./workbenchGraph.mjs";
 export async function prepareScopedInputs(owner, run, canvas, access, history = new Map()) {
   const selected = new Set(run.selected);
   const nodes = new Map(run.snapshot.graph.nodes.map(node => [node.id, node]));
@@ -123,6 +123,7 @@ export async function prepareScopedInputs(owner, run, canvas, access, history = 
             return includesAgentReplyArtifact(current);
           }
           if (current.kind === 'asset') return current.config.ref?.root === row.root && current.config.ref.path === row.path;
+          if (current.kind === 'resource') return projectResourceRefs(current).some(ref => ref.key === row.key && ref.root === row.root && ref.path === row.path);
           const declared = current.requirements?.find(requirement => requirement.key === row.key);
           const original = old.node.requirements?.find(requirement => requirement.key === row.key);
           return declared && original && declared.path === original.path && (declared.root || 'output') === (original.root || 'output');

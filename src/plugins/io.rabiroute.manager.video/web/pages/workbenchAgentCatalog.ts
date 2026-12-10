@@ -280,11 +280,16 @@ export function applyAgentSelection(config: Record<string, any>, selection: Work
   }
   if (selection?.kind === "session") {
     delete next.cli;
+    const sameTarget = next.target?.threadId === selection.threadId && next.target.agentAdapter === selection.provider &&
+      next.target.instanceBinding?.instanceId === selection.instanceBinding?.instanceId &&
+      next.target.instanceBinding?.agentId === selection.instanceBinding?.agentId &&
+      next.target.instanceBinding?.ownerDeviceId === selection.instanceBinding?.ownerDeviceId;
+    const cwd = selection.cwd || (sameTarget ? next.target.cwd : undefined);
     next.target = {
       agentAdapter: selection.provider,
       threadId: selection.threadId,
       ...(selection.instanceBinding ? { instanceBinding: selection.instanceBinding } : {}),
-      ...(selection.cwd ? { cwd: selection.cwd } : {}),
+      ...(cwd ? { cwd } : {}),
       ...(selection.deviceName ? { deviceName: selection.deviceName } : {}),
       ...(selection.agentName ? { agentName: selection.agentName } : {}),
     };

@@ -145,6 +145,12 @@ Configure trusted machine-local tools and roots in the video component's `workbe
 
 Commands use toolKey, an argv string array, optional timeoutMs and validationOnly. Environment variables are referenced from trusted machine configuration. Processes use the existing ProcessLeaseRegistry with shell disabled and hidden windows. A working directory is not an OS sandbox.
 
+Open **Project resources** beside **Canvas parameters** to browse the current project. Select several files to create one Resource node, or add a Resource node from the canvas menu and enter one project-relative file path per line. After a run, each file is available as a separate input for downstream nodes.
+
+**Add attachments** on a Text node opens the project resource picker. Select existing files or click to upload in the picker or the Project resources panel. Drop files into the list to upload to the current directory, or onto a folder row to upload to that folder. Uploads from the project root go to `resources/`. Duplicate filenames are saved separately.
+
+Command and CLI nodes run from the current Workbench project folder by default. Set `roots.project` in the workspace binding to override this, or set `cwd` on an individual command tool. An Agent session node also uses the project folder when its **Working directory** field is blank.
+
 An Agent node groups its targets into local CLIs, Agents already connected to this computer, and other computers. The CLI group lists the detected Codex CLI / WorkBuddy CLI with their models; the other two groups come from the connected instance directory, and picking one binds that Agent's exact session (threadId together with instanceBinding) into the node target, so sessions on this computer and on computers reached over RabiLink are both selectable. Open **Agent settings** to detect local installations or open official installation instructions.
 
 With multi-turn enabled, the CLI receives the node's last 20 complete messages in the next brief. Bound Agent sessions keep the context from the original session. The execution target determines how much input it can process.

@@ -10,6 +10,11 @@
         { "path": "artifactKey", "label": "产物名称" }
       ]
     },
+    "resource": {
+      "label": "资源", "icon": "mdi-folder-multiple-outline", "group": "creative", "executable": true, "ports": { "in": [], "out": ["control"] },
+      "description": "引用当前工作台项目里的文件，每行填一个相对于项目目录的路径。",
+      "fields": [{ "path": "paths", "label": "项目资源路径（每行一项）", "type": "lines" }]
+    },
     "command": {
       "label": "命令", "icon": "mdi-console", "group": "pipeline", "executable": true, "ports": { "in": ["control"], "out": ["control"] },
       "description": "运行工作区通过 toolKey 绑定的现有工具或脚本，argv 按数组传参。",

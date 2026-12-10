@@ -3,7 +3,8 @@ import rawFs from "node:fs/promises";
 import { randomUUID, createHash } from "node:crypto";
 import { checkedFs } from "./requestAccess.mjs";
 import { VideoError } from "./service.mjs";
-import { validateCanvas, cloneGraph, remapCanvasOutputs, relativeMaterialPath,externalDependencies } from "./workbenchGraph.mjs";
+import { validateCanvas, cloneGraph, remapCanvasOutputs, relativeMaterialPath, externalDependencies, projectAttachmentType } from "./workbenchGraph.mjs";
+import { openMedia } from "./media.mjs";
 import { importWorkbench,exportLinear } from "./workbenchImport.mjs";
 import {projectRules} from "./contracts.mjs";
 import { WorkbenchCanvasIndex } from "./workbenchCanvasIndex.mjs";
@@ -42,6 +43,90 @@ export class WorkbenchProjects {
   id(id) { if (typeof id !== "string" || !uuid.test(id)) throw new VideoError("项目或画布不存在。", 404); return id; }
   projectDirectory(id) { return path.join(this.root, this.id(id)); }
   canvasDirectory(projectId, canvasId) { return path.join(this.projectDirectory(projectId), "canvases", this.id(canvasId)); }
+  async projectResourceDirectory(id, access) {
+    const fs = checkedFs(access);
+    const directory = this.projectDirectory(id);
+    if (!(await fs.lstat(directory)).isDirectory()) throw new VideoError("项目目录不可用。", 403);
+    return directory;
+  }
+  async listProjectResources(id, relative, access) {
+    await this.readProject(id, access);
+    const fs = checkedFs(access);
+    const root = await fs.realpath(await this.projectResourceDirectory(id, access));
+    let directory = root;
+    if (relative) {
+      try { relativeMaterialPath(relative); }
+      catch (error) { throw new VideoError(error.message, 400); }
+      directory = await fs.realpath(path.join(root, relative)).catch(absent);
+      if (!directory) throw new VideoError("资源目录不存在。", 404);
+      if (!this.within(root, directory)) throw new VideoError("资源目录越出项目。", 403);
+    }
+    const rows = await fs.readdir(directory, { withFileTypes: true }).catch(error => {
+      if (error.code === "ENOTDIR" || error.code === "ENOENT") throw new VideoError("资源目录不存在。", 404);
+      throw error;
+    });
+    return { entries: rows.filter(row => row.isFile() || row.isDirectory())
+      .filter(row => !row.name.startsWith(".") && !["project.json", "canvas.json"].includes(row.name))
+      .map(row => ({ name: row.name, path: relative ? `${relative}/${row.name}` : row.name, directory: row.isDirectory() }))
+      .sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, "zh-Hans", { numeric: true })) };
+  }
+  async projectResourceContent(id, relative, request, access, signal) {
+    await this.readProject(id, access);
+    try { relativeMaterialPath(relative); }
+    catch (error) { throw new VideoError(error.message, 400); }
+    const fs = checkedFs(access);
+    const root = await fs.realpath(await this.projectResourceDirectory(id, access));
+    const file = await fs.realpath(path.join(root, relative)).catch(absent);
+    if (!file) throw new VideoError("项目资源不存在。", 404);
+    if (!this.within(root, file)) throw new VideoError("资源路径越出项目。", 403);
+    if (!(await fs.stat(file)).isFile()) throw new VideoError("项目资源必须是文件。", 400);
+    const type = projectAttachmentType(relative);
+    return openMedia(request, file, type?.mime ?? "application/octet-stream", path.basename(relative), access, { signal, attachment: !type });
+  }
+  async uploadProjectResource(id, name, relative, request, access, signal) {
+    if (this.runtime.readOnly) throw new VideoError("项目资源当前只读。", 423);
+    if (typeof name !== "string" || !name || name.length > 180 || /^[.]|[. ]$|[\\/:*?"<>|\x00-\x1f]/.test(name) ||
+      /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) throw new VideoError("资源文件名无效。", 400);
+    const maxBytes = 64 * 1024 ** 2;
+    if (Number(request.headers["content-length"]) > maxBytes) throw new VideoError("单个资源文件最多 64 MB。", 413);
+    await this.readProject(id, access);
+    const fs = checkedFs(access);
+    const root = await fs.realpath(await this.projectResourceDirectory(id, access));
+    const directory = relative || "resources";
+    try { relativeMaterialPath(directory); }
+    catch (error) { throw new VideoError(error.message, 400); }
+    const target = path.join(root, directory);
+    if (directory === "resources") await fs.mkdir(target, { recursive: true });
+    if (!(await fs.lstat(target).catch(absent))?.isDirectory()) throw new VideoError("目标资源目录不可用。", 404);
+    const folder = await fs.realpath(target);
+    if (!this.within(root, folder)) throw new VideoError("资源目录越出项目。", 403);
+    const temporary = path.join(folder, `.upload-${randomUUID()}`);
+    try {
+      const handle = await fs.open(temporary, "wx");
+      let bytes = 0;
+      const timer = setTimeout(() => request.destroy(), 120000);
+      timer.unref();
+      try {
+        for await (const chunk of request) {
+          signal.throwIfAborted();
+          bytes += chunk.length;
+          if (bytes > maxBytes) throw new VideoError("单个资源文件最多 64 MB。", 413);
+          access?.beforeMutation();
+          await handle.writeFile(chunk);
+        }
+      } finally { clearTimeout(timer); await handle.close(); }
+      signal.throwIfAborted();
+      return await this.locked(`project:${id}`, access, async () => {
+        const extension = path.extname(name), stem = path.basename(name, extension);
+        let filename = name;
+        for (let index = 2; await fs.lstat(path.join(folder, filename)).catch(absent); index++)
+          filename = `${stem} (${index})${extension}`;
+        signal.throwIfAborted();
+        await fs.rename(temporary, path.join(folder, filename));
+        return { name: filename, path: `${directory}/${filename}`, directory: false };
+      });
+    } finally { await rawFs.unlink(temporary).catch(absent); }
+  }
   within(root,file){const relative=path.relative(root,file);return relative===""||relative!==".."&&!relative.startsWith(`..${path.sep}`)&&!path.isAbsolute(relative);}
   async canonical(root,access){if(!this.canonicalRoots.has(root))this.canonicalRoots.set(root,await checkedFs(access).realpath(root));return this.canonicalRoots.get(root);}
   async json(file, access, previewCache, projectPreview) {

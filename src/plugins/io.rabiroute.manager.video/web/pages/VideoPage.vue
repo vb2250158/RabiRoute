@@ -8,6 +8,7 @@ import { autodlVideoModels, sharedAutodlVideoModels, autodlCommand } from './aut
 import { readApiModelCatalog, readSharedApiModels } from '../../../../../ribiwebgui/src/components/apiModelCatalog';
 import { cachedLocalCliProviders, localCliCatalogRoute, localCliImageOptions, readLocalCliProviders, readPeerCliProviders } from "../../../../../ribiwebgui/src/localCliCatalog";
 import { wireBend } from "../../workbenchThumbnail.mjs";
+import { projectAttachmentType } from "../../workbenchGraph.mjs";
 import TtsModelParameters from "../../../../../ribiwebgui/src/components/TtsModelParameters.vue";
 import {normalizeTtsParameters,ttsCommandSettings,type TtsParameters} from "../../../io.rabiroute.manager.speech/web/speech/ttsParameters";
 import AudioPromptEditor from "../components/AudioPromptEditor.vue";
@@ -20,6 +21,7 @@ import { useVideoCanvas, type NodeLayout } from "./useVideoCanvas";
 import CanvasAttachments, { type CanvasAttachment } from "./CanvasAttachments.vue";
 import WorkbenchInstanceRows from "./WorkbenchInstanceRows.vue";
 import WorkbenchPanel from "./WorkbenchPanel.vue";
+import WorkbenchProjectResources from "./WorkbenchProjectResources.vue";
 import WorkbenchTextModelPicker from "./WorkbenchTextModelPicker.vue";
 import WorkbenchDefaultMediaPicker from "./WorkbenchDefaultMediaPicker.vue";
 import { agentNodeConfig, nodeDefaultsStorageKey, openCodeTextDefault, readWorkbenchNodeDefaults, requestedTextModelLabel, type AgentNodeKind, type MediaNodeKind, type NodeModelSelection, type WorkbenchNodeDefaults } from "./workbenchNodeDefaults";
@@ -1584,6 +1586,7 @@ const workflowCardKinds: CanvasNodeEntry[] = [
   { kind: "text", label: "文本", nodeKind: "agent", group: "creative", icon: "mdi-format-text", config: () => ({ textPrompt: "", textOutput: true }) },
   { kind: "web-search", label: "联网搜索", nodeKind: "web-search", group: "creative", icon: "mdi-web" },
   { kind: "agent", label: "Agent", nodeKind: "agent", group: "creative", icon: "mdi-robot-outline", config: () => ({ textPrompt: "", textOutput: false }) },
+  { kind: "resource", label: "资源", nodeKind: "resource", group: "creative", icon: "mdi-folder-multiple-outline" },
   { kind: "command", label: "命令", nodeKind: "command", group: "pipeline", icon: "mdi-console" },
   { kind: "human", label: "人工检查", nodeKind: "human", group: "pipeline", icon: "mdi-account-check-outline" },
   { kind: "canvas", label: "子画布", nodeKind: "canvas", group: "pipeline", icon: "mdi-layers-outline" },
@@ -1591,7 +1594,7 @@ const workflowCardKinds: CanvasNodeEntry[] = [
 ];
 const pipelineNodeKinds = workflowCardKinds.filter(entry => entry.group === "pipeline");
 const showPipelineNodes = ref(false);
-const flowIcons: Record<string, string> = { command: "mdi-console", agent: "mdi-robot-outline", human: "mdi-account-check-outline", asset: "mdi-file-outline", generate: "mdi-creation", "web-search": "mdi-web" };
+const flowIcons: Record<string, string> = { command: "mdi-console", agent: "mdi-robot-outline", human: "mdi-account-check-outline", asset: "mdi-file-outline", resource: "mdi-folder-multiple-outline", generate: "mdi-creation", "web-search": "mdi-web" };
 function nodeIcon(node: { kind: string; config?: Record<string, any> }) {
   if (node.kind === "agent" && node.config?.textOutput === true) return "mdi-format-text";
   return flowIcons[node.kind] || "mdi-sitemap-outline";
@@ -1755,35 +1758,40 @@ function linkedTextTiles(id: string): CanvasAttachment[] {
     };
   });
 }
-type SavedAttachment = { key:string; name:string; kind:AssetKind | "text"; assetId?:string; text?:string };
-async function attachFiles(files: File[]) {
-  const target = parameterNodeId.value, project = projectId.value, canvasId = mediaCanvasId.value;
-  const added: SavedAttachment[] = [];
-  for (const file of files) {
-    const key = browserUuid(), name = file.name;
-    if (file.type.startsWith("text/") || /\.(txt|md|json|csv|srt|vtt)$/i.test(name)) {
-      if (file.size > 2000000) throw new Error("文本附件过大。");
-      const text = await file.text();
-      // 2026-12-05：上限从 24,000 提到 500,000，与 workbenchGraph.TEXT_LIMIT_CHARS 对齐。
-      if (text.length > 500000) throw new Error("文本附件最多 500,000 字符。");
-      added.push({key,name,kind:"text",text});
-    } else {
-      const kind = file.type.split("/")[0];
-      if (kind!=="image" && kind!=="audio" && kind!=="video") throw new Error("请选择图片、视频、音频或文本。");
-      let body: Blob = file;
-      if (kind === "image" && file.type !== "image/png") {
-        const bitmap = await createImageBitmap(file);
-        try { body = await pngBlobFromBitmap(bitmap); } finally { bitmap.close(); }
-      }
-      const response=await fetch("/api/video/assets?kind="+kind,{method:"POST",headers:{"content-type":"application/octet-stream"},body});
-      if (!response.ok) throw new Error("附件上传失败："+response.status);
-      const record = await response.json() as Asset;
-      if (!record.id) throw new Error("附件未取得素材编号。");
-      added.push({key,name,kind,assetId:record.id});
-    }
-  }
-  if (project!==projectId.value || canvasId!==mediaCanvasId.value) throw new Error("画布已切换。");
-  await saveWorkflowNodes(nodes=>nodes.map(node=>node.id===target ? {...node,config:{...node.config,attachments:[...(node.config.attachments??[]),...added]}} : node));
+type SavedAttachment = { key:string; name:string; kind:AssetKind | "text"; assetId?:string; text?:string; projectPath?:string };
+const attachmentPicker = ref<{ project: string; canvas: string; node: string }>();
+const addingProjectAttachments = ref(false);
+const attachmentPickerError = ref("");
+function openAttachmentPicker() {
+  attachmentPickerError.value = "";
+  attachmentPicker.value = { project: projectId.value, canvas: mediaCanvasId.value, node: parameterNodeId.value };
+}
+async function attachProjectResources(paths: string[]) {
+  const context = attachmentPicker.value;
+  if (!context || addingProjectAttachments.value) return;
+  addingProjectAttachments.value = true;
+  attachmentPickerError.value = "";
+  try {
+    if (context.project !== projectId.value || context.canvas !== mediaCanvasId.value) throw new Error("画布已切换。");
+    const added = paths.map(projectPath => {
+      const type = projectAttachmentType(projectPath);
+      if (!type) throw new Error("所选文件类型无法用作节点附件。");
+      return { key: browserUuid(), name: projectPath.split("/").at(-1)!, kind: type.kind, projectPath } satisfies SavedAttachment;
+    });
+    await commitWorkflow(current => {
+      const node = current.graph.nodes.find(row => row.id === context.node && row.config.textOutput === true);
+      if (!node) throw new Error("文本节点已不存在。");
+      const attachments: SavedAttachment[] = node.config.attachments ?? [];
+      const next = [...attachments, ...added.filter(file => !attachments.some(existing => existing.projectPath === file.projectPath))];
+      if (next.length > 24) throw new Error("每个节点最多添加 24 个附件。");
+      if (next.length === attachments.length) return current;
+      const edited = { ...node, config: { ...node.config, attachments: next } };
+      return { ...current, graph: { ...current.graph, nodes: current.graph.nodes.map(row => row.id === node.id ? edited : row) } };
+    }, undefined, false);
+    if (attachmentPicker.value === context) attachmentPicker.value = undefined;
+  } catch (cause) {
+    attachmentPickerError.value = cause instanceof Error ? cause.message : "无法添加项目附件。";
+  } finally { addingProjectAttachments.value = false; }
 }
 type WorkflowPanelAttachment = CanvasAttachment & { material?: { from: string; artifactKey: string } };
 const workflowAttachments = computed<WorkflowPanelAttachment[]>(() => {
@@ -1810,7 +1818,14 @@ const workflowAttachments = computed<WorkflowPanelAttachment[]>(() => {
     return text ? [...materials, text] : materials;
   });
   const files:SavedAttachment[] = selectedWorkflowNode.value?.config.attachments ?? [];
-  return [...linked,...files.map(file=>({...file,url:file.assetId ? managerResourceUrl("/api/video/assets/"+file.assetId) : undefined}))];
+  return [...linked, ...files.map(file => {
+    if (file.projectPath) {
+      const query = new URLSearchParams({ path: file.projectPath });
+      const url = managerResourceUrl(`/api/workbench/v2/projects/${encodeURIComponent(projectId.value)}/resources/content?${query}`);
+      return { ...file, ...(file.kind === "text" ? { textUrl: url } : { url }) };
+    }
+    return { ...file, url: file.assetId ? managerResourceUrl("/api/video/assets/" + file.assetId) : undefined };
+  })];
 });
 function removePanelAttachment(key: string) {
   const id = parameterNodeId.value;
@@ -1904,6 +1919,8 @@ async function readProjects() {
 type CanvasRoute = { canvasId?: string; nodeId?: string; runId?: string; settings?: boolean; revision?: number };
 const nodeInspector = ref<InstanceType<typeof WorkbenchPanel>>();
 const canvasParameters = ref<InstanceType<typeof WorkbenchPanel>>();
+const projectResourcesPanel = ref<InstanceType<typeof WorkbenchProjectResources>>();
+const importingResources = ref(false);
 function readCanvasGraph(projectId: string, canvasId: string, signal: AbortSignal) {
   return request<WorkbenchCanvas>(`/v2/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}`, { signal });
 }
@@ -2342,7 +2359,7 @@ async function downloadNodeContent(node: FlowNode) {
   notice.value = "这个节点还没有可下载的内容。";
 }
 async function openNodeEditor(node: FlowNode) {
-  if (node.kind === "web-search") { selectNodeForPanel(node.id); return; }
+  if (node.kind === "web-search" || node.kind === "resource") { selectNodeForPanel(node.id); return; }
   const base = workspaceGraph.value, originProject = projectId.value;
   if (!base) return;
   const choice = selectedOutputByNode.value.get(node.id);
@@ -2398,7 +2415,18 @@ const toolbarStyle = computed(() => {
   const card = canvas.cardRect(node.id)!;
   return { left: `${offset.x + (card.x + card.width / 2) * scale}px`, top: `${offset.y + point.y * scale - 44}px` };
 });
-async function addWorkflowCard(entry: string) {
+async function importProjectResources(paths: string[]) {
+  if (!paths.length || importingResources.value) return;
+  const panel = projectResourcesPanel.value;
+  importingResources.value = true;
+  try {
+    await addWorkflowCard("resource", paths);
+    panel?.clearSelection();
+  } finally {
+    importingResources.value = false;
+  }
+}
+async function addWorkflowCard(entry: string, resourcePaths?: string[]) {
   const preset = workflowCardKinds.find(row => row.kind === entry);
   const position = contextMenu.value?.world;
   contextMenu.value = undefined;
@@ -2408,7 +2436,7 @@ async function addWorkflowCard(entry: string) {
   const baseConfig = preset.config ? preset.config() : initialFlowNodeConfig(preset.nodeKind);
   const config = preset.kind === "text" ? await newTextNodeConfig(baseConfig)
     : preset.kind === "agent" ? agentNodeConfig(baseConfig, agentDefault("agent"))
-    : baseConfig;
+    : resourcePaths ? { ...baseConfig, paths: resourcePaths } : baseConfig;
   if (disposed || workspaceGraph.value?.id !== current.id) return;
   const id = browserUuid();
   canvas.add(id);
@@ -3862,10 +3890,12 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
       <v-btn v-if="mediaLoadError" size="small" variant="text" @click="loadCanvasMedia">重试加载媒体</v-btn>
     </div>
     <div ref="viewport" class="video-workspace" tabindex="0" aria-label="画布编辑区" :class="{'canvas-dragging':dragging,'canvas-hand':canPan,'linking-port':!!workflowWire}" :style="canvasGrid" @contextmenu="openCanvasMenu" @pointerdown.capture="workspacePointerDownCapture" @pointerdown="backgroundPointerDown" @auxclick.capture.middle.prevent @dblclick="backgroundDoubleClick" @pointermove="moveWorkspacePointer" @pointerup="endWorkspaceGesture" @pointercancel="cancelWorkspaceGesture" @lostpointercapture.self="cancelWorkspaceGesture" @pointerleave="leaveWorkspaceGesture" @click.capture="canvas.preventDragClick" @wheel="canvas.wheel" @focusout="keepCanvasFocus" @keydown="canvasKeyDown" @keydown.esc="closeCanvasOverlays">
-      <aside v-if="canvasOpen && workspaceGraph" class="canvas-parameters" aria-label="画布参数"
+      <aside v-if="canvasOpen && workspaceGraph" class="canvas-parameters" aria-label="画布设置与资源"
         @pointerdown.stop @contextmenu.stop @dblclick.stop @wheel.stop @keydown.stop>
         <WorkbenchPanel ref="canvasParameters" :key="projectId + ':' + workspaceGraph.id" mode="parameters"
           :project-id="projectId" :canvas-id="workspaceGraph.id" :live-canvas="workspaceGraph" :commit="saveInspectorDraft" />
+        <WorkbenchProjectResources ref="projectResourcesPanel" :key="projectId + ':' + workspaceGraph.id" :project-id="projectId"
+          :importing="importingResources" @import="paths => action(() => importProjectResources(paths))" />
       </aside>
       <nav class="workspace-tools" aria-label="创作工具"><button aria-label="添加画布卡片" @click="openCanvasMenu"><v-icon icon="mdi-plus" size="23" /></button><button :class="{active:showLibrary}" :aria-expanded="showLibrary" aria-controls="video-history-panel" aria-label="作品历史" @click="showLibrary=!showLibrary"><v-icon icon="mdi-history" size="23" /></button></nav>
       <div v-if="marquee" class="canvas-selection-box" :style="{left:marquee.x+'px',top:marquee.y+'px',width:marquee.width+'px',height:marquee.height+'px'}" />
@@ -4000,7 +4030,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
       </article>
       <article v-for="node in visibleFlowNodes" :key="node.id" :data-canvas-node="node.id" class="canvas-object canvas-card workflow-card"
         :class="{ 'canvas-selected': selectedIds.includes(node.id), 'workflow-card-disabled': node.enabled === false, 'creative-card': node.kind === 'agent' && node.config.textOutput === true, 'workflow-card-processing': nodeProcessing(node.id) }" :style="canvas.position(node.id)" @pointerdown="workflowPointerDown($event,node)">
-        <button class="workspace-port port-in" data-card-port="in" :data-card-id="node.id"
+        <button v-if="node.kind !== 'resource'" class="workspace-port port-in" data-card-port="in" :data-card-id="node.id"
           aria-label="输入：控制与材料" title="输入：控制与材料" @pointerdown.stop @click.stop="action(() => connectPort(node.id))"><v-icon icon="mdi-link-variant" size="13"/></button>
         <button class="workspace-port port-out" data-card-output="out" :data-card-id="node.id"
           aria-label="输出：控制与材料" title="输出：控制与材料" @pointerdown.stop="beginPort($event, node.id)" @click.stop="armPortFromKeyboard($event, node.id)"><v-icon icon="mdi-link-variant" size="13"/></button>
@@ -4018,7 +4048,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
             @pointerdown.stop @click.stop @dblclick.stop @keydown="renameKeydown($event, node)" @blur="commitRename(node)" />
         </div>
         <div class="canvas-card-frame" data-canvas-card-body>
-          <span v-if="workflowWire?.pointer !== undefined && workflowWire.from !== node.id" class="canvas-input-hit-area" data-card-port="in" :data-card-id="node.id" aria-hidden="true" />
+          <span v-if="node.kind !== 'resource' && workflowWire?.pointer !== undefined && workflowWire.from !== node.id" class="canvas-input-hit-area" data-card-port="in" :data-card-id="node.id" aria-hidden="true" />
           <div class="workflow-card-body canvas-text-card" :data-audio-preview="cardPreviews.get(node.id)?.mode === 'audio' || undefined"
             :class="{ 'workflow-card-succeeded': nodeRunStates?.[node.id] === 'succeeded', 'workflow-card-failed': nodeRunStates?.[node.id] === 'failed' }"
             tabindex="0" @keydown.enter.self.prevent="action(() => openNodeEditor(node))" @dblclick.stop="action(() => openNodeEditor(node))"
@@ -4038,6 +4068,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
               @retry="row => action(() => retryItem(row))" @recheck="action(() => editRepairDraft(node.id))"/>
             <button v-if="recheckNode === node.id" type="button" class="canvas-card-action" @pointerdown.stop @click.stop="action(() => recheckRepairDraft(node.id))">重验草案</button>
           <p v-else-if="producesWorkbenchText(node) && ((textPreviews[node.id] && !hasExplicitOutputSelection(node.id)) || !cardPreviews.has(node.id))" class="node-text-preview" :class="{muted:!nodeText(node).trim()}" :style="{ fontSize: `${textSize(node.id)}px` }">{{ nodeText(node) || (node.kind === 'web-search' ? node.config.query || '填写搜索词，或连接上游文本' : '双击编辑文本，或让 Agent 生成') }}</p>
+            <p v-else-if="node.kind === 'resource' && !cardPreviews.has(node.id)" class="node-text-preview" :class="{muted:!node.config.paths?.length}">{{ node.config.paths?.join('\n') || '双击填写项目资源路径' }}</p>
             <template v-else>
               <template v-if="cardPreviews.get(node.id)">
                 <img v-if="cardPreviews.get(node.id)!.mode === 'image'" :key="cardPreviews.get(node.id)?.url" class="card-inline-preview" :src="cardPreviews.get(node.id)?.url" :alt="node.title" draggable="false" @error="markArtifactPreviewFailed(node.id)" />
@@ -4198,7 +4229,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
                 <button v-for="key in pendingInput.keys" :key="key" @click="action(() => confirmPendingInput(key))">{{ key }}</button>
                 <button @click="pendingInput=undefined">取消</button>
               </div>
-              <CanvasAttachments :items="workflowAttachments" :accept="selectedWorkflowNode.config.textOutput ? 'image/*,video/*,audio/*,text/*,.md,.json,.srt' : undefined" :disabled="busy" @add="files=>action(()=>attachFiles(files))" @remove="removePanelAttachment"/>
+              <CanvasAttachments :items="workflowAttachments" :addable="selectedWorkflowNode.config.textOutput === true" :disabled="busy" @add="openAttachmentPicker" @remove="removePanelAttachment"/>
             </template>
             <template #artifacts>
               <details v-for="group in nodeArtifactGroups" :key="group.label" class="canvas-node-artifacts" :open="group.open">
@@ -4231,6 +4262,19 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
           </WorkbenchPanel>
         </div>
       </div>
+      <v-dialog :model-value="!!attachmentPicker" max-width="560" :persistent="addingProjectAttachments"
+        @update:model-value="open => { if (!open) attachmentPicker = undefined; }">
+        <v-card v-if="attachmentPicker" aria-label="选择项目资源">
+          <v-card-title class="d-flex align-center justify-space-between">
+            <span>选择项目资源</span>
+            <v-btn icon="mdi-close" variant="text" size="small" aria-label="关闭项目资源选择" :disabled="addingProjectAttachments" @click="attachmentPicker = undefined" />
+          </v-card-title>
+          <WorkbenchProjectResources :key="attachmentPicker.project + ':' + attachmentPicker.node" picker
+            :project-id="attachmentPicker.project" :importing="addingProjectAttachments"
+            @changed="projectResourcesPanel?.refresh()" @import="attachProjectResources" />
+          <v-alert v-if="attachmentPickerError" type="error" density="compact" class="ma-3">{{ attachmentPickerError }}</v-alert>
+        </v-card>
+      </v-dialog>
       <div v-if="nodeEditorNode" class="canvas-editor-backdrop" @pointerdown.self="!busy && closeNodeEditor()">
         <section class="canvas-editor" role="dialog" aria-modal="true" :aria-label="`${nodeEditorNode.title || '节点'}内容`" @pointerdown.stop>
           <header>
@@ -4276,6 +4320,7 @@ onBeforeUnmount(() => { disposed = true; mediaService.invalidate(); statusContro
         <button v-if="workspaceDefinition?.capabilities['web-search']" role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('web-search'))"><v-icon icon="mdi-web" size="17" />联网搜索</button>
         <button v-for="entry in mediaCanvasKinds" :key="entry.kind" role="menuitem" :disabled="busy || uploading || !draftLoaded" @click="addCanvasItem(entry.kind)"><v-icon :icon="entry.icon" size="17" />{{ entry.label }}</button>
         <button role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('agent'))"><v-icon icon="mdi-robot-outline" size="17" />Agent</button>
+        <button v-if="workspaceDefinition?.capabilities.resource" role="menuitem" :disabled="busy || uploading" @click="action(() => addWorkflowCard('resource'))"><v-icon icon="mdi-folder-multiple-outline" size="17" />资源</button>
         <hr />
         <button role="menuitem" class="menu-group-toggle" :aria-expanded="showPipelineNodes" @click.stop="showPipelineNodes = !showPipelineNodes">
           <v-icon icon="mdi-tune-variant" size="17" />自动化节点<v-icon :icon="showPipelineNodes ? 'mdi-chevron-up' : 'mdi-chevron-down'" size="15" class="menu-caret" />
@@ -4559,8 +4604,8 @@ summary { cursor:pointer; }
 .workspace-heading .project-title { width:100%; min-width:0; max-width:300px; padding:6px 8px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--rr-text); font-size:14px; text-overflow:ellipsis; }
 .workspace-heading .project-title:is(:hover,:focus-within) { border-color:var(--rr-border); background:var(--rr-surface); }
 .workspace-heading :deep(.v-btn) { font-size:12px; letter-spacing:0; }
-.canvas-parameters { position:absolute; z-index:9; top:14px; left:16px; display:flex; width:392px; max-width:calc(100% - 32px); max-height:min(420px, max(110px, calc(50% - 70px))); cursor:default; }
-.canvas-parameters:has(.variable-toggle[aria-expanded="false"]) { width:max-content; }
+.canvas-parameters { position:absolute; z-index:9; top:14px; left:16px; display:flex; flex-direction:column; align-items:stretch; gap:6px; width:392px; max-width:calc(100% - 32px); max-height:min(60%, 480px); cursor:default; overflow:auto; overscroll-behavior:contain; }
+.canvas-parameters:not(:has(.variable-toggle[aria-expanded="true"], .project-resources[open])) { width:148px; }
 .workspace-tools { position:absolute; z-index:6; left:16px; top:50%; transform:translateY(-50%); display:grid; gap:4px; padding:6px; border:1px solid var(--rr-border); border-radius:24px; background:var(--rr-surface); }
 .workspace-tools button { width:36px; height:40px; border-radius:18px; color:var(--rr-text); }
 .composer :deep(.v-field__input) { font-size:13px; line-height:1.7; }

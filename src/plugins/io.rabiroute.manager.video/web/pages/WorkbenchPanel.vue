@@ -126,6 +126,7 @@ const mainFieldPaths = computed(() => {
   switch (activeNode.value?.kind) {
     case "agent": return ["agentBindingKey", "briefRef.root", "briefRef.path"];
     case "web-search": return ["query"];
+    case "resource": return ["paths"];
     case "command": return ["toolKey", "argv"];
     case "human": return ["instructions"];
     case "canvas": return ["canvasId","inputs"];
@@ -148,6 +149,7 @@ const mainAreaLabel = computed(() => {
   switch (activeNode.value?.kind) {
     case "agent": return "Agent 绑定与任务书";
     case "web-search": return "联网搜索";
+    case "resource": return "项目资源";
     case "command": return "命令";
     case "human": return "人工确认";
     case "asset": return "材料";
@@ -829,12 +831,21 @@ onBeforeUnmount(()=>{
               </label>
             </template>
 
+            <label v-else-if="activeNode.kind === 'resource' && parsedNode" class="node-panel-row">项目资源路径（每行一项）
+              <textarea :value="(parsedNode.config.paths ?? []).join('\n')" placeholder="materials/参考图.png" rows="5"
+                @change="updateConfig({...parsedNode.config, paths: [...new Set(($event.target as HTMLTextAreaElement).value.split(/\r?\n/).map(line => line.trim().replaceAll('\\', '/')).filter(Boolean))]})" />
+            </label>
+
             <template v-else-if="parsedNode">
               <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields?.filter(field=>mainFieldPaths.includes(field.path))" :model-value="parsedNode.config"
                 :generation-models="generationModels" @update:model-value="updateConfig"/>
             </template>
             <WorkbenchItemListSettings v-if="parsedNode && activeNode.kind==='generate' && definition?.edgeConditions.includes('failure')" :node-id="activeNode.id" :nodes="value.graph.nodes" :model-value="parsedNode.config.itemList" @update:model-value="itemList => updateConfig({...parsedNode!.config,itemList})"/>
             <WorkbenchMediaBindings v-if="parsedNode" :node="{...activeNode,config:parsedNode.config}" :nodes="value.graph.nodes" :links="value.mediaLinks ?? []" @config="updateConfig" @links="links=>{if(value){value.mediaLinks=links;dirty=true}}"/>
+            <label v-if="activeNode.kind === 'agent' && parsedNode?.config.target?.threadId" class="node-panel-row">工作目录
+              <input :value="parsedNode.config.target.cwd ?? ''" placeholder="默认使用工作台项目目录"
+                @change="updateConfig({...parsedNode.config, target: {...parsedNode.config.target, cwd: ($event.target as HTMLInputElement).value.trim() || undefined}})" />
+            </label>
 
             <p v-if="!parsedNode" class="muted">高级 JSON 无效，修正后可使用表单。</p>
           </section>
@@ -950,16 +961,15 @@ onBeforeUnmount(()=>{
   --wb-accent: var(--rr-accent);
   display: flex;
   flex-direction: column;
-  width: min(100%, 392px);
+  width: 100%;
   min-height: 0;
   border: 1px solid var(--wb-border);
   border-radius: var(--rr-radius-m);
   box-shadow: var(--rr-shadow-card);
   container-type: inline-size;
 }
-.workbench-parameters:has(.variable-toggle[aria-expanded="false"]) { width: max-content; max-width: 100%; }
 .variable-header { display: flex; align-items: center; justify-content: space-between; padding-inline: 6px; }
-.variable-toggle { display: flex; align-items: center; gap: 6px; flex: 1; min-height: 34px; padding-inline: 6px; font-size: 13px; font-weight: 600; text-align: start; }
+.variable-toggle { display: flex; align-items: center; gap: 6px; flex: 1; min-height: 34px; padding-inline: 6px; font-size: 13px; font-weight: 600; text-align: start; white-space: nowrap; }
 .variable-toggle:hover { color: var(--rr-accent-text); }
 .variable-toggle:focus-visible { outline-offset: -2px; border-radius: var(--rr-radius-s); }
 .variable-count { color: var(--wb-muted); font-size: 11px; font-weight: 400; }

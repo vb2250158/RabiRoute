@@ -6,13 +6,12 @@ export type CanvasAttachment = {
   key: string; name: string; kind: "image" | "video" | "audio" | "text" | "file";
   url?: string; text?: string; textUrl?: string; role?: string;
 };
-defineProps<{ items: CanvasAttachment[]; accept?: string; disabled?: boolean }>();
-const emit = defineEmits<{ remove: [key: string]; add: [files: File[]] }>();
+defineProps<{ items: CanvasAttachment[]; addable?: boolean; disabled?: boolean }>();
+const emit = defineEmits<{ remove: [key: string]; add: [] }>();
 const preview = ref<CanvasAttachment>();
 const previewText = ref("");
 const previewError = ref("");
 const previewRead = shallowRef<AbortController>();
-const picker = ref<HTMLInputElement>();
 const dialog = ref<HTMLDialogElement>();
 function resetPreview() {
   previewRead.value?.abort();
@@ -40,15 +39,9 @@ async function open(item: CanvasAttachment) {
     if (previewRead.value === controller) previewRead.value = undefined;
   }
 }
-function picked(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const files = Array.from(input.files ?? []);
-  input.value = "";
-  if (files.length) emit("add", files);
-}
 </script>
 <template>
-  <div v-if="items.length || accept" class="attachment-strip" role="group" aria-label="附件">
+  <div v-if="items.length || addable" class="attachment-strip" role="group" aria-label="附件">
     <div v-for="item in items" :key="item.key" class="attachment-tile">
       <button type="button" class="attachment-open" :title="item.name" :aria-label="'预览 '+item.name" @click="open(item)">
         <img v-if="item.kind==='image' && item.url" :src="item.url" alt="">
@@ -58,8 +51,7 @@ function picked(event: Event) {
       </button>
       <button type="button" class="attachment-remove" :disabled="disabled" :aria-label="'移除 '+item.name" @click.stop="emit('remove',item.key)">×</button>
     </div>
-    <button v-if="accept" type="button" class="attachment-add" aria-label="添加附件" :disabled="disabled" @click="picker?.click()">＋</button>
-    <input ref="picker" type="file" hidden multiple :accept="accept" @change="picked">
+    <button v-if="addable" type="button" class="attachment-add" aria-label="添加附件" :disabled="disabled" @click="emit('add')">＋</button>
   </div>
   <dialog ref="dialog" class="attachment-preview" :aria-label="preview?.name" @pointerdown.stop @click.stop @keydown.stop @close="resetPreview">
     <template v-if="preview"><header><strong>{{preview.name}}</strong><button type="button" aria-label="关闭预览" @click="dialog?.close()">×</button></header>

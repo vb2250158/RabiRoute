@@ -746,7 +746,8 @@ test("published text CLI uses new model IDs in both the inference operation and 
     }
   };
   owner.runtime.launchWorkbenchProcess = ({ cwd }, output) => {
-    assert.match(path.basename(cwd), /^\.cli-inference-/);
+    if (calls.length === 1) assert.match(path.basename(cwd), /^\.cli-inference-/);
+    else assert.equal(cwd, f.projects.projectDirectory(f.project.id));
     output("stdout", '{"response":"fixture');
     output("stdout", ' reply"}\n');
     return { settled: Promise.resolve({ exitCode: 0 }), cancel: async () => {} };
@@ -1971,14 +1972,15 @@ test('agent binding and structured context deliver only declared fields from the
 
 test('formal Agent events resume the original request and retirement drains the subscription',async t=>{
  const f=await fixture(t);await fs.writeFile(path.join(f.output,'event-brief.txt'),'event-driven task');
- const queued=[],finished=deferred();let wake,closed=false,completed=false,sends=0;
+ const queued=[],finished=deferred();let wake,closed=false,completed=false,sends=0,workingDirectory;
  const push=event=>{queued.push(event);wake?.();wake=undefined;};
- f.owner.runtime.agentTasks={events:()=>({frames:(async function*(){while(!closed){if(queued.length)yield queued.shift();else await new Promise(resolve=>{wake=resolve;});}})(),cancel(){closed=true;wake?.();}}),send:async()=>{sends++;return{};},inspect:async()=>({request:completed?{id:'original',status:'responded',response:{by:{threadId:'target',agentAdapter:'test'},result:JSON.stringify({status:'succeeded'})}}:{status:'awaiting_response'}})};
+ f.owner.runtime.agentTasks={events:()=>({frames:(async function*(){while(!closed){if(queued.length)yield queued.shift();else await new Promise(resolve=>{wake=resolve;});}})(),cancel(){closed=true;wake?.();}}),send:async({cwd})=>{workingDirectory=cwd;sends++;return{};},inspect:async()=>({request:completed?{id:'original',status:'responded',response:{by:{threadId:'target',agentAdapter:'test'},result:JSON.stringify({status:'succeeded'})}}:{status:'awaiting_response'}})};
  f.owner.publish=(_name,event)=>{if(event.state==='succeeded')finished.resolve();};f.owner.observeAgentEvents();
  const run=await f.run([{id:'agent',kind:'agent',config:{target:{threadId:'target',agentAdapter:'test'},source:{sourceThreadId:'source',sourceAgentType:'codex'},briefRef:{root:'output',path:'event-brief.txt'}}}]);
  assert.equal(run.state,'running');completed=true;push({event:'agent_requests_changed',data:{requestId:'original'}});
  let timer;try{await Promise.race([finished.promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('completion event did not resume graph')),2000);})]);}finally{clearTimeout(timer);}
  assert.equal((await f.owner.read(run.id)).state,'succeeded');assert.equal(sends,1);
+ assert.equal(workingDirectory, f.projects.projectDirectory(f.project.id));
  await f.owner.close();assert.equal(closed,true);assert.equal(f.owner.agentEventFlight,undefined);
 });
 

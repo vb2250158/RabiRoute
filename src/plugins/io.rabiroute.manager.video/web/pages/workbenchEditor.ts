@@ -1,5 +1,5 @@
 // Presentation geometry and form metadata. Persistence and DAG rules stay with the original owner.
-import { validateGraph, resolveLinkedText, isCliNode, producesWorkbenchText, includesAgentReplyArtifact,
+import { validateGraph, resolveLinkedText, isCliNode, producesWorkbenchText, includesAgentReplyArtifact, projectResourceRefs,
   AGENT_REPLY_ARTIFACT_KEY, AGENT_REPLY_FILENAME } from "../../workbenchGraph.mjs";
 import type { NodeLayout } from "./useVideoCanvas";
 import type { CanvasOutput } from "./workbenchCanvasOutputs";
@@ -116,6 +116,7 @@ export function workflowRunArtifacts(
 
 export function initialFlowNodeConfig(kind: string): Record<string, unknown> {
   switch (kind) {
+    case "resource": return { paths: [] };
     case "command": return { toolKey: "", argv: [] };
     case "agent": return { textPrompt: "", textOutput: true };
     case "web-search": return { query: "" };
@@ -153,6 +154,7 @@ export function workflowInputLinks(nodes: readonly FlowNode[]) {
   return linksByTarget;
 }
 export function workflowArtifactKeys(node?: FlowNode): string[] {
+  if (node?.kind === "resource") return projectResourceRefs(node).map(ref => ref.key);
   if (node?.kind === "asset" && !node.config.legacyCardId && typeof node.config.ref?.path === "string" && node.config.ref.path) {
     const key = node.config.artifactKey ?? "asset";
     return [typeof key === "string" && key ? key : "asset"];
@@ -161,6 +163,7 @@ export function workflowArtifactKeys(node?: FlowNode): string[] {
   return [...new Set(includesAgentReplyArtifact(node) ? [...declared, AGENT_REPLY_ARTIFACT_KEY] : declared)];
 }
 export function workflowArtifactPath(node: FlowNode | undefined, key: string): string | undefined {
+  if (node?.kind === "resource") return projectResourceRefs(node).find(ref => ref.key === key)?.path;
   if (node?.kind === "asset" && !node.config.legacyCardId && workflowArtifactKeys(node).includes(key)) return node.config.ref?.path;
   if (key === AGENT_REPLY_ARTIFACT_KEY && includesAgentReplyArtifact(node)) return AGENT_REPLY_FILENAME;
   return node?.requirements?.find(item => item?.key === key)?.path;

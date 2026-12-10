@@ -61,6 +61,9 @@ export type VideoOperationsContext = {
   assets: VideoNativeAssets; computeAssets: VideoNativeAssets;
   projects: { recordIssues?: readonly unknown[]; definition?: unknown; list(access: VideoRequestAccess, timing?: ReadTiming): Promise<unknown[]>; create(body: unknown, access: VideoRequestAccess): Promise<unknown>; read(id: string, access: VideoRequestAccess): Promise<unknown>; save(id: string, body: unknown, access: VideoRequestAccess): Promise<{ revision: number }>;
     readProject(id: string, access: VideoRequestAccess): Promise<unknown>; createProjectV2(body: unknown, access: VideoRequestAccess): Promise<unknown>; saveProject(id: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
+    listProjectResources(id: string, relative: string, access: VideoRequestAccess): Promise<unknown>;
+    projectResourceContent(id: string, relative: string, request: IncomingMessage, access: VideoRequestAccess, signal: AbortSignal): Promise<VideoMediaContent>;
+    uploadProjectResource(id: string, name: string | null, relative: string, request: IncomingMessage, access: VideoRequestAccess, signal: AbortSignal): Promise<unknown>;
     readCanvas(project: string, canvas: string, access: VideoRequestAccess): Promise<unknown>; saveCanvas(project: string, canvas: string, body: unknown, access: VideoRequestAccess, collaborative?: boolean): Promise<unknown>;
     readCanvasThumbnail(project: string, canvas: string, revision: string, access: VideoRequestAccess): Promise<unknown>;
     listCanvases(project: string, query: unknown, access: VideoRequestAccess, timing?: ReadTiming): Promise<unknown>; createCanvas(project: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
@@ -129,6 +132,9 @@ const videoPurposes: Record<string, string> = {
   "workbench.cli-text": "使用所选 CLI 模型生成文字",
   "workbench.projects-create": "创建工作台项目",
   "workbench.project-read": "读取工作台项目",
+  "workbench.project-resources": "浏览工作台项目资源",
+  "workbench.project-resource-content": "读取工作台项目资源",
+  "workbench.project-resource-upload": "上传工作台项目资源",
   "workbench.project-save": "保存工作台项目",
   "workbench.project-migrate": "迁移工作台项目格式",
   "workbench.canvases-list": "查询项目画布列表",
@@ -219,7 +225,7 @@ function videoDiscovery(name: string, canonical = false): ApiOperationDefinition
         : name === "workbench.run-create" ? [{ field: "body.revision", operationId: "manager.workbench.canvas-read", resultPath: "/revision" }]
           : name === "workbench.run-progress" || name === "workbench.artifacts-list" ? [fromRun]
             : name === "workbench.artifact-content" ? [fromRun]
-              : name === "workbench.canvases-list" ? [fromProject] : [];
+              : ["workbench.canvases-list", "workbench.project-resources"].includes(name) ? [fromProject] : [];
     const relatedOperations = name === "workbench.run-create" ? ["manager.workbench.run-progress", "manager.workbench.artifacts-list"]
       : name === "workbench.artifacts-list" ? ["manager.workbench.artifact-content", "manager.workbench.run-progress"]
         : name === "workbench.artifact-content" ? ["manager.workbench.artifacts-list"]
@@ -329,6 +335,9 @@ export function createVideoOperations(context: VideoOperationsContext) {
   });
   add("workbench.projects-create", "POST", "/v2/projects", (input,saved) => projects.createProjectV2(input.body,saved.access), workbenchBody);
   add("workbench.project-read", "GET", "/v2/projects/:projectId", (input,saved) => projects.readProject(input.path.projectId,saved.access), {noStore:true});
+  add("workbench.project-resources", "GET", "/v2/projects/:projectId/resources", (input, saved) =>
+    projects.listProjectResources(input.path.projectId, input.url.searchParams.get("path") ?? "", saved.access),
+  { noStore: true, workbenchOnly: true, query: { type: "object", properties: { path: { type: "string", description: "Project-relative directory. Omit for the project root." } } } });
   add("workbench.project-save", "PUT", "/v2/projects/:projectId", (input,saved) => projects.saveProject(input.path.projectId,input.body,saved.access), workbenchBody);
   add("workbench.project-migrate", "POST", "/v2/projects/:projectId/migrate", (input,saved) => projects.migrateProject(input.path.projectId,input.body,saved.access), workbenchBody);
   add("workbench.canvases-list", "GET", "/v2/projects/:projectId/canvases", (input, saved, timing) => projects.listCanvases(input.path.projectId, Object.fromEntries(input.url.searchParams), saved.access, timing), { noStore: true, listTiming: true });
@@ -473,6 +482,14 @@ export function createVideoOperations(context: VideoOperationsContext) {
     if (isWorkbench(name)) registerProxy(name, method, workbenchRoutePath(name, suffix, options), action, options, true);
     if (!options.workbenchOnly) registerProxy(name, method, suffix, action, options, false);
   };
+  proxy("workbench.project-resource-content", "GET", "/v2/projects/:projectId/resources/content", (input, saved) =>
+    projects.projectResourceContent(input.path.projectId, input.url.searchParams.get("path") ?? "", input.request, saved.access, input.signal),
+  { media: true, workbenchOnly: true, query: { type: "object", required: ["path"], properties: { path: { type: "string" } } } });
+  proxy("workbench.project-resource-upload", "POST", "/v2/projects/:projectId/resources/upload", (input, saved) =>
+    projects.uploadProjectResource(input.path.projectId, input.url.searchParams.get("name"), input.url.searchParams.get("path") ?? "", input.request, saved.access, input.signal),
+  { status: 201, workbenchOnly: true, query: { type: "object", required: ["name"], properties: {
+    name: { type: "string" }, path: { type: "string", description: "Project-relative destination directory. Defaults to resources." },
+  } } });
   proxy("assets.upload", "POST", "/assets", (input, saved) => assets.upload(input.request, input.url.searchParams.get("kind"), saved.access, saved.deviceId ? (kind: string, file: string, access: VideoRequestAccess) => service.remote.inspect(saved.deviceId, kind, file, access) : undefined), { status: 201 });
   proxy("asset.content", "GET", "/assets/:mediaId", (input, saved) => owner.assetContent(input.path.mediaId, input.request, saved.access, input.signal, input.url.searchParams.get("metadata") === "1"), { media: true, assetMetadata: true });
   proxy("compute.assets-upload", "POST", "/compute/assets", (input, saved) => computeAssets.upload(input.request, input.url.searchParams.get("kind"), saved.access), { compute: true, status: 201 });

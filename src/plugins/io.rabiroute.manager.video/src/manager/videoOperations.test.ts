@@ -303,6 +303,7 @@ test("original Video contracts and separate Workbench contracts register with pu
     contract.operationId.startsWith("manager.video.") && !contract.operationId.startsWith("manager.video.workbench.");
   assert.equal(f.bundle.operations.filter(original).length, 25); assert.equal(f.bundle.proxies.filter(original).length, 10);
   assert.deepEqual(f.bundle.proxies.filter(row => !original(row)).map(row => row.contract.operationId), [
+    "manager.workbench.project-resource-content", "manager.workbench.project-resource-upload",
     "manager.workbench.artifact-content", "manager.video.workbench.artifact-content",
     "manager.workbench.cli-result-file", "manager.video.workbench.cli-result-file",
     "manager.workbench.node-result-file", "manager.video.workbench.node-result-file",
@@ -313,6 +314,23 @@ test("original Video contracts and separate Workbench contracts register with pu
   assert.ok(rows.every(row => row.contract.exposure === "public"));
   for (const path of ["/jobs/:mediaId", "/projects/:mediaId", "/assets/:mediaId"]) assert.ok(rows.some(row => row.contract.aliases?.includes("video:GET:/api/video" + path)));
   assert.equal((await f.request("/status")).status, 200); assert.equal((await f.request("/models/settings")).status, 200); assert.equal((await f.request("/compute/status")).status, 200);
+});
+
+test("Workbench projects accept raw resource uploads, list relative paths, and serve previews", async t => {
+  const f = await fixture(t), id = randomUUID();
+  const project = "/api/workbench/v2/projects/" + id;
+  assert.equal((await f.request("/api/workbench/v2/projects", "POST", { id, title: "Resource fixture" })).status, 200);
+  const upload = await f.request(project + "/resources/upload?" + new URLSearchParams({ name: "参考.txt" }), "POST",
+    Buffer.from("fixture preview"), { "content-type": "application/octet-stream" });
+  assert.equal(upload.status, 201, await upload.clone().text());
+  const entry = await upload.json();
+  assert.equal(entry.path, "resources/参考.txt");
+  const listed = await f.request(project + "/resources?path=resources").then(response => response.json());
+  assert.deepEqual(listed.entries, [entry]);
+  const preview = await f.request(project + "/resources/content?" + new URLSearchParams({ path: entry.path }));
+  assert.equal(preview.status, 200);
+  assert.match(preview.headers.get("content-type") ?? "", /^text\/plain/);
+  assert.equal(await preview.text(), "fixture preview");
 });
 
 test("a disabled compute model is omitted from discovery and cannot start a new job", async t => {
