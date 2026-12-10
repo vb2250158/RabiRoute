@@ -525,12 +525,14 @@ jobs:
             $relayFile = 'scripts/rabilink-relay-server.mjs'
             $sharedFile = 'packages/rabi-api-contract/request.mjs'
             $installerFile = 'installer/RabiRoute.iss'
+            $stopHelperFile = 'scripts/Stop-RabiRouteHostFenced.ps1'
             $developerFile = 'scripts/Invoke-RabiRouteDeveloperApply.ps1'
             Write-Utf8File (Join-Path $repo 'scripts/rabilink-relay-runtime-files.json') ('["' + $relayFile + '","' + $sharedFile + '"]')
             Invoke-Git $repo @('add', '.') | Out-Null
             Invoke-Git $repo @('commit', '-m', 'Track Relay runtime manifest') | Out-Null
             Write-Utf8File (Join-Path $repo $relayFile) 'export const started = true;'
             Write-Utf8File (Join-Path $repo $installerFile) '[Setup]'
+            Write-Utf8File (Join-Path $repo $stopHelperFile) 'Write-Output "Fenced stop"'
             Write-Utf8File (Join-Path $repo $developerFile) 'Write-Output "Activation"'
             foreach ($language in @('版本更新日志.md', '版本更新日志_en.md')) {
                 Write-Utf8File (Join-Path $repo $language) "# History`n`n## Unreleased`n`n- Align component release handling.`n"
@@ -540,6 +542,7 @@ jobs:
             Assert-True ($result.exitCode -eq 0 -and -not $result.report.versionGate.hostVersionRequired) "Independent delivery files should keep the Host version: $($result.text)"
             Assert-True ($result.report.versionGate.independentPaths.relay -contains $relayFile) 'Report the registered Relay path.'
             Assert-True ($result.report.versionGate.independentPaths.windowsSetup -contains $installerFile) 'Report the Windows Setup owner.'
+            Assert-True ($result.report.versionGate.independentPaths.windowsSetup -contains $stopHelperFile) 'Report the embedded Setup stop helper.'
             Assert-True ($result.report.versionGate.independentPaths.developerChannel -contains $developerFile) 'Report the Developer Channel owner.'
             Write-Utf8File (Join-Path $repo $sharedFile) 'export const version = 2;'
             if ($scope -eq 'Staged') { Invoke-Git $repo @('add', '.') | Out-Null }

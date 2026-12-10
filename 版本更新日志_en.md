@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.191 - 2026-12-10
 
+- Windows Setup recognizes a Host started with `--command activate` and shuts down the matching generation before upgrading.
+
 - Message Connectors (`io.rabiroute.manager.message-adapter-control`) 0.1.35 reads the last observed card statuses from disk and updates each card as background checks finish. On a first visit without cached data, Agent cards show “No status yet”.
 
 - The English, Simplified Chinese and Japanese READMEs now put Windows downloads, first delivery and common use cases up front, with screenshots in an expandable WebGUI tour.

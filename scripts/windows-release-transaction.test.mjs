@@ -1051,6 +1051,48 @@ test("foreign same-name wearable task blocks uninstall without task or code muta
   } finally { cleanupFixture(fixture); }
 });
 
+test("fenced installer stop identifies the Host started with the activate command", { skip: process.platform !== "win32" }, () => {
+  const program = String.raw`
+$ErrorActionPreference = 'Stop'
+$tokens = $null
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseFile($env:RABI_TEST_STOP_HELPER, [ref]$tokens, [ref]$errors)
+if ($errors) { throw 'Stop helper did not parse' }
+$definition = $ast.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Get-OriginalHostProcesses' }, $true)
+. ([ScriptBlock]::Create($definition.Extent.Text))
+$hostPath = 'C:\Program Files\RabiRoute\RabiRouteHost.exe'
+$creation = [datetime]'2026-01-01T00:00:00Z'
+function Get-CimInstance($ClassName, $Filter, $ErrorAction) {
+    $pidText = ($Filter -split '=')[1].Trim()
+    if ($pidText -in '100', '200') {
+        return [pscustomobject]@{ ProcessId = [uint32]$pidText; ParentProcessId = 300; CreationDate = $creation }
+    }
+    return [pscustomobject]@{ ProcessId = 300; Name = 'RabiRouteHost.exe'; ExecutablePath = $hostPath;
+        CommandLine = $hostCommandLine; CreationDate = $creation }
+}
+$status = [pscustomobject]@{ managerPid = 100; trayPid = 200 }
+foreach ($command in @('', ' --command activate', ' "--command" "ACTIVATE" --json')) {
+    $hostCommandLine = '"' + $hostPath + '"' + $command
+    $owners = @(Get-OriginalHostProcesses $status $hostPath)
+    if ($owners.Count -ne 3 -or $owners[0].role -ne 'Host' -or $owners[0].processId -ne 300) { throw 'Original Host identity was lost' }
+}
+foreach ($command in @('status', 'quit', 'restart', 'activate-something-else')) {
+    $hostCommandLine = '"' + $hostPath + '" --command ' + $command
+    $rejected = $false
+    try { Get-OriginalHostProcesses $status $hostPath | Out-Null }
+    catch { if ($_.Exception.Message -notmatch 'Cannot identify the original Host process') { throw }; $rejected = $true }
+    if (!$rejected) { throw ('Accepted short-lived command: ' + $command) }
+}
+`;
+  const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(program, "utf16le").toString("base64")], {
+    env: windowsPowerShellEnvironment({ RABI_TEST_STOP_HELPER: fileURLToPath(new URL("./Stop-RabiRouteHostFenced.ps1", import.meta.url)) }),
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+});
+
 test("installer embeds component archives and trusted rules without flat overwrite or unfenced quit", () => {
   assert.match(installer, /^#include ComponentDefinitions\s*$/m);
   assert.match(build, /\/DComponentDefinitions=\$componentDefinesPath/);

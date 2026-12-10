@@ -97,10 +97,13 @@ function Get-OriginalHostProcesses([object]$Status, [string]$HostPath) {
     $hostName = [IO.Path]::GetFileName($HostPath)
     $hosts = @(Get-CimInstance Win32_Process -Filter "ProcessId = $($parents[0])" -ErrorAction Stop)
     $hosts = @($hosts | Where-Object {
+        # The activate command can acquire the singleton and stay as the parent Host.
+        $command = [regex]::Match([string]$_.CommandLine,
+            '(?i)(?:^|\s)(?:"--command"|--command)(?=\s|$)(?:\s+(?:"(?<action>[^"]*)"|(?<action>\S+)))?')
         [string]::Equals($_.Name, $hostName, [StringComparison]::OrdinalIgnoreCase) -and
         (-not $_.ExecutablePath -or
             [string]::Equals([IO.Path]::GetFullPath($_.ExecutablePath), $HostPath, [StringComparison]::OrdinalIgnoreCase)) -and
-        $_.CommandLine -notmatch '(?i)(?:^|\s)--command(?:\s|$)'
+        (-not $command.Success -or $command.Groups['action'].Value -eq 'activate')
     })
     if ($hosts.Count -ne 1) { throw "Cannot identify the original Host process before fenced quit." }
     foreach ($process in @($hosts[0]) + $children) {

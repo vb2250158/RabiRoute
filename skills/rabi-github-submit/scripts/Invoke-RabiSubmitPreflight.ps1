@@ -553,7 +553,7 @@ if ($versionGateApplicable) {
         if ($file -eq $relayManifest -or $file -eq 'scripts/deploy-rabilink-relay-windows.ps1' -or
             ($file -match '^scripts/(?:rabilink-|lib/(?:rabilink-|relay-timeouts\.mjs$))' -and $file -cin $relayRuntimePaths)) {
             $independentPaths.relay.Add($file)
-        } elseif ($file -match '^installer/|^scripts/(?:Install-RabiRouteReleaseTransaction|Uninstall-RabiRouteReleaseTransaction|Test-WindowsSetupOnRunner)\.ps1$') {
+        } elseif ($file -match '^installer/|^scripts/(?:Install-RabiRouteReleaseTransaction|Uninstall-RabiRouteReleaseTransaction|Stop-RabiRouteHostFenced|Test-WindowsSetupOnRunner)\.ps1$') {
             $independentPaths.windowsSetup.Add($file)
         } elseif ($file -match '^scripts/(?:Start-RabiRouteFromSource\.ps1|Publish-RabiRouteDeveloperCandidate\.ps1|Invoke-RabiRouteDeveloperApply\.ps1|new-rabiroute-developer-candidate\.mjs)$') {
             $independentPaths.developerChannel.Add($file)
