@@ -80,7 +80,13 @@ const groups = computed(() => {
   }
   return [...computerGroups, ...(otherRoutes.length ? [{
     source: null, title: t("其他路由"), unavailable: "", catalog: null, overviewStale: false, cards: otherRoutes
-  }] : [])];
+  }] : [])].map(group => ({
+    ...group,
+    cards: group.cards.map(card => {
+      const flowEntries = flowsFor(card);
+      return { ...card, flowEntries, allRoutesDisabled: flowEntries.length > 0 && flowEntries.every(({ flow }) => flow.routeDisabled) };
+    })
+  }));
 });
 
 const endpointCatalog = computed(() => new Map(
@@ -107,6 +113,12 @@ function agentTitle(provider: string): string {
   return agentAvatarPresentation(provider, pluginCatalogStore.agentAdapters.value).label || provider;
 }
 
+function compactAgentTitle(provider: string): string {
+  if (provider === "dsh") return "DSH";
+  if (provider === "codex") return "Codex";
+  return agentTitle(provider);
+}
+
 /** Each Route on a role card reads as one line: where messages come from → who handles them. */
 function flowsFor(card: RoleCard): Array<{ key: string; flow: RouteFlow }> {
   return [
@@ -128,7 +140,7 @@ function flowStatuses(flow: RouteFlow): string[] {
 
 function flowLabel(flow: RouteFlow): string {
   const from = flow.endpoints.map(item => item.paused ? `${endpointTitle(item.type)} · ${t('已暂停接收')}` : endpointTitle(item.type)).join("、") || t("暂无消息入口");
-  const to = flow.agent ? agentTitle(flow.agent.provider) : t("未选择 Agent");
+  const to = flow.agent ? [agentTitle(flow.agent.provider), flow.agent.sessionName].filter(Boolean).join(" · ") : t("未选择 Agent");
   return [`${from} → ${to}`, ...flowStatuses(flow).map(status => t(status))].join(" · ");
 }
 
@@ -318,14 +330,15 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
               :to="card.role && !card.role.error && !group.unavailable ? { path: roleConfigPath(card.role.roleId), query: group.source ? { source: group.source } : {} } : undefined"
               class="route-card-identity"
             >
-              <PersonaAvatar :role-id="card.role?.roleId || card.routes[0]?.agentRoleId || ''" :avatar-url="card.role?.avatarUrl" :size="42" />
+              <PersonaAvatar :role-id="card.role?.roleId || card.routes[0]?.agentRoleId || ''" :avatar-url="card.role?.avatarUrl" :size="36" />
               <div class="route-card-copy">
                 <div class="route-card-title" data-no-i18n :title="card.role?.title || card.role?.roleId || store.configNameFor(card.routes[0])">{{ card.role?.title || card.role?.roleId || store.configNameFor(card.routes[0]) }}</div>
                 <div v-if="card.role?.error" class="route-card-subtitle" :title="card.role.error">{{ card.role.error }}</div>
                 <div v-else-if="card.role && card.role.title !== card.role.roleId" class="route-card-subtitle" data-no-i18n>{{ card.role.roleId }}</div>
                 <div v-else-if="!card.role && card.routes[0]?.agentRoleId" class="route-card-subtitle" data-no-i18n>{{ card.routes[0].agentRoleId }}</div>
               </div>
-              <v-icon v-if="card.role && !card.role.error && !group.unavailable" class="route-card-chevron ms-auto" icon="mdi-chevron-right" size="20" aria-hidden="true" />
+              <span v-if="card.allRoutesDisabled" class="route-card-state ms-auto">{{ t("路由已停用") }}</span>
+              <v-icon v-if="card.role && !card.role.error && !group.unavailable" class="route-card-chevron" :class="{ 'ms-auto': !card.allRoutesDisabled }" icon="mdi-chevron-right" size="18" aria-hidden="true" />
             </component>
             <div v-if="card.routes.length" class="route-card-tools">
               <v-menu location="bottom end" :close-on-content-click="false">
@@ -389,10 +402,11 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
               </v-menu>
             </div>
             </div>
-            <ul v-if="card.routes.length || card.peerFlows?.length" class="route-flow-list" :aria-label="t('消息路线')">
-              <template v-for="{ key, flow } in flowsFor(card)" :key="key">
-                <li v-if="flow.routeDisabled" class="route-flow route-flow--disabled">
-                  <span class="route-flow-badge">{{ t("路由已停用") }}</span>
+            <ul v-if="card.flowEntries.length && !card.allRoutesDisabled" class="route-flow-list" :aria-label="t('消息路线')">
+              <template v-for="{ key, flow } in card.flowEntries" :key="key">
+                <li v-if="flow.routeDisabled" class="route-flow-disabled">
+                  <span class="route-flow-disabled-name" data-no-i18n :title="flow.routeId">{{ flow.routeId }}</span>
+                  <span>{{ t("路由已停用") }}</span>
                 </li>
                 <li
                   v-else
@@ -408,16 +422,16 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
                       :class="{ 'route-flow-source--paused': item.paused }"
                       :title="flowInputTooltip(flow, item)"
                     >
-                      <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="22" />
+                      <MessageConnectorIcon :endpoint="item.type" :fallback="endpointIcon(item.type)" :size="18" />
                       <span v-if="item.type === 'automation' && flow.endpoints.length === 1">{{ endpointTitle(item.type) }}</span>
                     </span>
                     <span v-if="!flow.endpoints.length" class="route-flow-empty">{{ t("暂无消息入口") }}</span>
                   </span>
-                  <span class="route-flow-wire" aria-hidden="true"></span>
+                  <v-icon class="route-flow-wire" icon="mdi-arrow-right" size="15" aria-hidden="true" />
                   <span v-if="flow.agent" class="route-flow-agent" :class="{ 'route-flow-agent--paused': flow.agent.paused }" :title="agentTooltip(flow.agent)">
-                    <AgentAvatar :provider="flow.agent.provider" :size="22" />
+                    <AgentAvatar :provider="flow.agent.provider" :size="18" />
                     <span class="route-flow-agent-copy">
-                      <span class="route-flow-agent-name" data-no-i18n>{{ agentTitle(flow.agent.provider) }}</span>
+                      <span class="route-flow-agent-name" data-no-i18n>{{ compactAgentTitle(flow.agent.provider) }}</span>
                       <span v-if="flow.agent.sessionName || flow.agent.remote" class="route-flow-agent-session" data-no-i18n>{{ flow.agent.sessionName || t("远端 Agent") }}</span>
                     </span>
                   </span>
@@ -494,11 +508,12 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 }
 
 .route-card {
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  min-height: 76px;
-  padding: 16px !important;
+  gap: 7px;
+  min-height: 62px;
+  padding: 12px 14px !important;
   transition: border-color var(--rr-duration-base, .2s) ease, box-shadow var(--rr-duration-base, .2s) ease;
 }
 
@@ -512,12 +527,13 @@ async function deleteGateway(gateway: GatewayDefinition): Promise<void> {
 
 .route-card-identity {
   flex: 1 1 0;
-  gap: 12px;
+  gap: 9px;
   color: inherit;
   text-decoration: none;
 }
 
 .route-card-chevron {
+  flex: 0 0 auto;
   color: var(--rr-muted-faint);
   transition: transform var(--rr-duration-base, .2s) ease, color var(--rr-duration-base, .2s) ease;
 }
@@ -546,17 +562,26 @@ a.route-card-identity:focus-visible .route-card-title {
 
 .route-card-title {
   color: var(--rr-heading);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   line-height: 20px;
 }
 
 .route-card-subtitle {
-  margin-top: 3px;
+  margin-top: 1px;
   color: var(--rr-muted-soft);
   font-size: 12px;
   font-weight: 500;
   line-height: 16px;
+}
+
+.route-card-state {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--rr-muted-soft);
+  font-size: 11px;
 }
 
 .route-card-tools {
@@ -567,30 +592,30 @@ a.route-card-identity:focus-visible .route-card-title {
 /* One line per Route: message sources → Agent. Mirrors how a message actually travels. */
 .route-flow-list {
   display: grid;
-  gap: 6px;
+  gap: 4px;
   margin: 0;
   padding: 0;
+  padding-inline-start: 45px;
   list-style: none;
+}
+
+@container (max-width: 340px) {
+  .route-flow-list { padding-inline-start: 0; }
 }
 
 .route-flow {
   display: grid;
-  grid-template-columns: minmax(0, auto) minmax(16px, 1fr) minmax(0, auto);
+  grid-template-columns: fit-content(58%) 15px minmax(0, 1fr);
   align-items: center;
-  gap: 8px;
-  min-height: 38px;
-  padding: 7px 10px;
-  border: 1px solid var(--rr-border-faint);
-  border-radius: 10px;
-  background: var(--rr-subtle);
+  gap: 6px;
+  min-height: 20px;
 }
 
 .route-flow-sources {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 0;
-  max-width: 132px;
   flex-wrap: wrap;
 }
 
@@ -600,7 +625,8 @@ a.route-card-identity:focus-visible .route-card-title {
   gap: 4px;
   flex: 0 0 auto;
   border-radius: 7px;
-  font-size: 0.75rem;
+  color: var(--rr-muted-soft);
+  font-size: 11px;
 }
 
 .route-flow-source--paused {
@@ -608,31 +634,14 @@ a.route-card-identity:focus-visible .route-card-title {
   filter: grayscale(1);
 }
 
-/* The wire is drawn, not an arrow glyph, so it stretches with the card. */
 .route-flow-wire {
-  position: relative;
-  height: 2px;
-  min-width: 20px;
-  border-radius: 2px;
-  background: var(--rr-accent-border);
-}
-
-.route-flow-wire::after {
-  content: "";
-  position: absolute;
-  right: -1px;
-  top: 50%;
-  width: 7px;
-  height: 7px;
-  border-top: 2px solid var(--rr-accent-border);
-  border-right: 2px solid var(--rr-accent-border);
-  transform: translateY(-50%) rotate(45deg);
+  color: var(--rr-muted-soft);
 }
 
 .route-flow-agent {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 5px;
   min-width: 0;
 }
 
@@ -642,7 +651,9 @@ a.route-card-identity:focus-visible .route-card-title {
 }
 
 .route-flow-agent-copy {
-  display: grid;
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
   min-width: 0;
   line-height: 1.25;
 }
@@ -656,30 +667,26 @@ a.route-card-identity:focus-visible .route-card-title {
 
 .route-flow-agent-name {
   color: var(--rr-heading);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
 }
 
 .route-flow-agent-session {
   color: var(--rr-muted-soft);
-  font-size: 11.5px;
+  font-size: 11px;
+}
+
+.route-flow-agent-session::before {
+  content: "·";
+  margin-inline-end: 4px;
 }
 
 .route-flow-empty {
-  color: var(--rr-muted-faint);
-  font-size: 12px;
+  color: var(--rr-muted-soft);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.route-flow--incomplete .route-flow-wire,
-.route-flow--incomplete .route-flow-wire::after {
-  background: transparent;
-  border-color: var(--rr-border-strong);
-}
-
-.route-flow--incomplete .route-flow-wire {
-  height: 0;
-  border-top: 2px dashed var(--rr-border-strong);
 }
 
 .route-flow--incomplete .route-flow-empty--agent {
@@ -687,26 +694,23 @@ a.route-card-identity:focus-visible .route-card-title {
   font-weight: 600;
 }
 
-.route-flow--disabled,
-.route-flow--paused {
-  background: transparent;
-  border-style: dashed;
+.route-flow-disabled {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--rr-muted-soft);
+  font-size: 11px;
+  white-space: nowrap;
 }
 
-.route-flow--disabled {
-  grid-template-columns: minmax(0, 1fr);
-  justify-items: start;
+.route-flow-disabled-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.route-flow--paused .route-flow-wire,
-.route-flow--paused .route-flow-wire::after {
-  background: transparent;
-  border-color: var(--rr-border-strong);
-}
-
+.route-flow--incomplete .route-flow-wire,
 .route-flow--paused .route-flow-wire {
-  height: 0;
-  border-top: 2px dashed var(--rr-border-strong);
+  opacity: .55;
 }
 
 .route-flow--paused .route-flow-sources,
