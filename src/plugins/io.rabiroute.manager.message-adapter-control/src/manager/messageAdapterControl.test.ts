@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import http from "node:http";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createConnectorStatusPreviewOperations } from "./connectorStatusPreviewOperations.js";
 import {
   createMessageAdapterControlOperations,
   MessageAdapterControlService,
@@ -40,6 +44,29 @@ test("Xiaomi Home scan maps the owner health contract without treating pending a
   assert.equal(ready.endpoints?.[0]?.healthy, true);
   assert.equal(ready.requirements?.find(item => item.id === "event-monitor")?.ok, true);
   assert.match(ready.warnings?.[0] ?? "", /不是 Gateway 常驻 adapter/);
+});
+
+test("connector status snapshots survive reopening, merge cards and isolate routes and views", t => {
+  const directory = mkdtempSync(join(tmpdir(), "rabi-connector-preview-"));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const file = join(directory, "data", ".runtime", "connector-status-previews.json");
+  const [read, update] = createConnectorStatusPreviewOperations(directory);
+  const input = { query: { routeId: "fixture", view: "role" } };
+  assert.deepEqual(read.handler(input as never), { status: 200, body: {} });
+  update.handler({ ...input, body: { "local:codex": "switch" } } as never);
+  update.handler({ ...input, body: { "remote:peer": "offline" } } as never);
+
+  const [reopened] = createConnectorStatusPreviewOperations(directory);
+  const expected = { "local:codex": "switch", "remote:peer": "offline" };
+  assert.deepEqual(reopened.handler(input as never), { status: 200, body: expected });
+  assert.deepEqual(JSON.parse(readFileSync(file, "utf8")).routes[0][1], expected);
+  for (const query of [{ routeId: "another", view: "role" }, { routeId: "fixture", view: "route" }]) {
+    assert.deepEqual(reopened.handler({ query } as never), { status: 200, body: {} });
+  }
+  writeFileSync(file, "{");
+  assert.deepEqual(reopened.handler(input as never), { status: 200, body: {} });
+  update.handler({ ...input, body: { "local:codex": "login" } } as never);
+  assert.deepEqual(reopened.handler(input as never), { status: 200, body: { "local:codex": "login" } });
 });
 
 function adapterResult(): MessageAdapterScanResult {
@@ -160,6 +187,7 @@ test("aggregate plugin retirement joins timed-out probes and preserves endpoint-
   const runtime = {
     messageEndpointScanProviders,
     MessageAdapterScanProviderRegistry, MessageAdapterControlService, createMessageAdapterControlOperations,
+    createConnectorStatusPreviewOperations: () => createConnectorStatusPreviewOperations(tmpdir()),
     managerPluginRoutes: { registerOperationsAsync: async (id: string, definitions: typeof operations, signal: AbortSignal) => { operations = definitions; return registry.registerOperationsAsync(id, definitions, signal); } },
     inspectEndpoint: (_type: string, trackProbe: <T>(value: Promise<T>) => Promise<T>) => scanNapcatHealthReadOnly({
       runtimes: ["fixture"], gatewayId: value => value, instances: () => ["fixture"], instanceId: value => value,

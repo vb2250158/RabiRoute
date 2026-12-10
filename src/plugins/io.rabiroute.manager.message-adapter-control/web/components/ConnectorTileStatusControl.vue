@@ -5,11 +5,12 @@ import type { ConnectorTileStatus } from "../messageEndpointConnection";
 
 const props = defineProps<{ status: ConnectorTileStatus; previewStatus?: ConnectorTileStatus; name: string; disabled?: boolean; offlineLabel?: string }>();
 defineEmits<{ reconnect: [] }>();
-const showingPreview = computed(() => props.status === "loading" && props.previewStatus !== undefined);
+const showingPreview = computed(() => (props.status === "loading" || props.status === "unchecked") && props.previewStatus !== undefined);
 const shown = computed(() => showingPreview.value ? props.previewStatus ?? props.status : props.status);
 
 const statusLabel = {
   loading: "正在读取状态",
+  unchecked: "暂无状态",
   connecting: "正在连接",
   starting: "正在启动",
   stopping: "正在停止",
@@ -27,7 +28,7 @@ const statusLabel = {
     <v-progress-circular size="14" width="2" color="secondary" indeterminate aria-hidden="true" />
     {{ translateText(statusLabel[shown]) }}
   </span>
-  <span v-else-if="shown === 'waiting'" class="text-medium-emphasis text-caption" role="status">{{ translateText(statusLabel[shown]) }}</span>
+  <span v-else-if="shown === 'waiting' || shown === 'unchecked'" class="text-medium-emphasis text-caption" role="status">{{ translateText(statusLabel[shown]) }}</span>
   <div v-else-if="shown !== 'switch'" class="d-flex flex-column align-end">
     <span class="text-caption" :class="shown === 'failed' ? 'text-error' : 'text-medium-emphasis'" role="status">
       {{ translateText(shown === 'offline' && offlineLabel ? offlineLabel : statusLabel[shown]) }}

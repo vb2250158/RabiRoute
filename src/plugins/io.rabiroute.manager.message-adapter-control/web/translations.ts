@@ -1,6 +1,7 @@
 export const pluginTranslations = {
   "en": {
     "正在读取状态": "Loading status",
+    "暂无状态": "No status yet",
     "正在连接": "Connecting",
     "正在启动": "Starting",
     "正在停止": "Stopping",
@@ -150,6 +151,7 @@ export const pluginTranslations = {
   },
   "ja": {
     "正在读取状态": "状態を読み込み中",
+    "暂无状态": "状態データなし",
     "正在连接": "接続中",
     "正在启动": "起動中",
     "正在停止": "停止中",

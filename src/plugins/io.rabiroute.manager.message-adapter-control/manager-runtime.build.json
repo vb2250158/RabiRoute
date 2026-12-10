@@ -9,7 +9,8 @@
     "src/plugins/io.rabiroute.manager.message-adapter-control/"
   ],
   "ownedSources": [
-    "src/plugins/io.rabiroute.manager.message-adapter-control/src/manager/messageAdapterControl.ts"
+    "src/plugins/io.rabiroute.manager.message-adapter-control/src/manager/messageAdapterControl.ts",
+    "src/plugins/io.rabiroute.manager.message-adapter-control/src/manager/connectorStatusPreviewOperations.ts"
   ],
   "packageId": "io.rabiroute.manager.message-adapter-control"
 }

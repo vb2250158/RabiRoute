@@ -3,6 +3,7 @@ import { registerBuiltinMessageAdapterScanProviders } from "./src/manager/messag
 import { MessageAdapterControlService } from "./src/manager/messageAdapterControl.js";
 import { MessageAdapterScanProviderRegistry } from "./src/manager/messageAdapterControl.js";
 import { createMessageAdapterControlOperations } from "./src/manager/messageAdapterControl.js";
+import { createConnectorStatusPreviewOperations } from "./src/manager/connectorStatusPreviewOperations.js";
 export function createOwnedRuntime(ports) {
     return Object.freeze({
         messageEndpointScanProviders: ports.messageEndpointScanProviders,
@@ -11,6 +12,7 @@ export function createOwnedRuntime(ports) {
         adapterRuntimes: ports.adapterRuntimes,
         checkHttpEndpoint: ports.checkHttpEndpoint,
         createMessageAdapterControlOperations,
+        createConnectorStatusPreviewOperations: () => createConnectorStatusPreviewOperations(ports.rootDir),
         managerPluginRoutes: ports.managerPluginRoutes,
         inspectEndpoint: (type, trackProbe) => ports.messageEndpointManagers.inspect(type, trackProbe),
         readGatewayStatus: ports.readGatewayStatus,

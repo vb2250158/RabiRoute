@@ -62,6 +62,7 @@ import { agentTileStatus, canRefreshMessageConnection, messageEndpointConnection
 import { createConnectorRecovery } from "../connectorRecovery";
 import ConnectorTileStatusControl from "../components/ConnectorTileStatusControl.vue";
 import CodexDesktopRepairGuide from "../components/CodexDesktopRepairGuide.vue";
+import { connectorPreviewPath, isConnectorStatusPreview, type ConnectorStatusPreviews } from "../../src/connectorStatusPreview";
 
 function agentCardContext(type: AgentAdapterType, targetId = localAgentTargetKey(type)): AgentAdapterCardContext {
   const routeId = gateway.value!.id;
@@ -266,6 +267,7 @@ function syncConnectionView(): void {
   if (!connectionViewActive.value) return;
   if (gateway.value?.remoteAgentTargets?.length && (!previous || !agentDirectoryChecked.value)) void refreshLanAgentNodes();
   scanAgentsOnEntry();
+  if (!previous) void runAgentScan();
   requestConnectionRefresh(!previous);
   if (!previous) connectorRecovery.wake();
 }
@@ -334,6 +336,7 @@ onBeforeUnmount(() => {
   agentScanner.dispose();
   agentDirectoryRequest?.abort();
   agentDirectoryRequest = undefined;
+  connectorPreviewRequest?.abort();
 });
 
 const agentSettingsTarget = ref<string>();
@@ -478,9 +481,9 @@ function localAgentTileStatus(type: AgentAdapterType, enabled: boolean): Connect
   if (lifecycle !== "switch") return lifecycle;
   if (!agentDefs.value.some(agent => agent.type === type)) return unavailablePluginTileStatus();
   const scan = agentScanFor(type);
-  const error = agentScanErrors.value[type] || "";
+  const error = agentScanner.retryable.value[type] && scan ? "" : agentScanErrors.value[type] || "";
   if (connectionsOnly.value && type === "codex" && scan?.installed && scan.hostReady === false && !error) return "switch";
-  if (automaticRecovery.value.has(`agent:${type}`)) return "recovering";
+  if (!scan && agentScanner.retryable.value[type] && connectorPreviewStatus(`local:${type}`)) return "unchecked";
   return agentTileStatus({ scan, error });
 }
 
@@ -488,10 +491,11 @@ function remoteAgentTileStatus(target: ReturnType<typeof remoteAgentRow>): Conne
   if (!target.enabled || gateway.value?.enabled === false) return "switch";
   const lifecycle = gatewayTileStatus(false);
   if (lifecycle !== "switch") return lifecycle;
-  if (!agentDirectoryChecked.value) return "loading";
+  if (!agentDirectoryChecked.value) return "unchecked";
   if (target.instance?.connected && target.agent) return "switch";
+  if (target.diagnostics.length && connectorPreviewStatus(`remote:${target.id}`)) return "unchecked";
   if (!target.agent && target.instance?.connected && !target.diagnostics.length) return "setup";
-  return automaticRecovery.value.has("remoteAgents") ? "recovering" : "offline";
+  return "offline";
 }
 
 function connectorNeedsAction(status: ConnectorTileStatus): boolean {
@@ -965,17 +969,73 @@ function remoteAgentRow(target: RemoteAgentTarget) {
 const remoteAgentItems = computed(() => (gateway.value?.remoteAgentTargets || []).map(remoteAgentRow));
 
 const connectorPreviewKey = computed(() => ["connector-tile-status", gateway.value?.id ?? "", connectionsOnly.value ? "role" : "route"]);
-const connectorPreview = shallowRef<Record<string, ConnectorTileStatus>>({});
-const reusableConnectorStatuses = new Set<ConnectorTileStatus>(["switch", "setup", "login", "offline", "failed"]);
+const connectorPreview = shallowRef<ConnectorStatusPreviews>({});
+let connectorPreviewRequest: AbortController | undefined;
+let connectorDiskPreview: { url: string; statuses: ConnectorStatusPreviews; saving: boolean } | undefined;
 
 function clearConnectorPreview(): void {
+  connectorPreviewRequest?.abort();
+  connectorDiskPreview = undefined;
   connectorPreview.value = {};
   writePreview(connectorPreviewKey.value, undefined);
 }
 
 function connectorPreviewStatus(id: string): ConnectorTileStatus | undefined {
   const cached = connectorPreview.value[id];
-  return reusableConnectorStatuses.has(cached) ? cached : undefined;
+  return isConnectorStatusPreview(cached) ? cached : undefined;
+}
+
+async function loadConnectorDiskPreview([, routeId, view]: readonly string[]): Promise<void> {
+  if (!routeId || connectorPreviewRequest || connectorDiskPreview) return;
+  const request = new AbortController();
+  connectorPreviewRequest = request;
+  const url = `${connectorPreviewPath}?${new URLSearchParams({ routeId, view })}`;
+  try {
+    const response = await fetch(url, { cache: "no-store", signal: request.signal });
+    if (request.signal.aborted) return;
+    if (response.status === 401 || response.status === 403) {
+      clearConnectorPreview();
+      return;
+    }
+    if (!response.ok) return;
+    const statuses = await response.json() as ConnectorStatusPreviews;
+    if (request.signal.aborted) return;
+    connectorDiskPreview = { url, statuses, saving: false };
+    connectorPreview.value = { ...connectorPreview.value, ...statuses };
+    publishConnectorPreview();
+  } catch { /* Live observations and in-session previews remain usable. */ }
+  finally {
+    if (connectorPreviewRequest === request) connectorPreviewRequest = undefined;
+  }
+}
+
+function publishConnectorPreview(): void {
+  if (!gateway.value || !connectionViewActive.value || store.managerError) return;
+  const statuses = observedConnectorStatuses.value;
+  if (Object.entries(statuses).some(([id, status]) => connectorPreview.value[id] !== status)) {
+    connectorPreview.value = { ...connectorPreview.value, ...statuses };
+  }
+  writePreview(connectorPreviewKey.value, connectorPreview.value);
+  void saveConnectorDiskPreview(statuses);
+}
+
+async function saveConnectorDiskPreview(statuses: ConnectorStatusPreviews): Promise<void> {
+  const disk = connectorDiskPreview;
+  if (!disk || disk.saving) return;
+  const changes = Object.entries(statuses).filter(([id, status]) => disk.statuses[id] !== status);
+  if (!changes.length) return;
+  disk.saving = true;
+  try {
+    const response = await fetch(disk.url, {
+      method: "PATCH", headers: { "content-type": "application/json" },
+      body: JSON.stringify(Object.fromEntries(changes))
+    });
+    if (!response.ok) return;
+    disk.statuses = { ...disk.statuses, ...Object.fromEntries(changes) };
+  } catch { return; /* A later successful observation can retry the write. */ }
+  finally { disk.saving = false; }
+  // Another card can finish while this write is in flight.
+  if (connectorDiskPreview === disk) void saveConnectorDiskPreview(observedConnectorStatuses.value);
 }
 
 const agentDiscoveryDiagnostics = computed(() => unassignedAgentDirectoryDiagnostics(agentDirectoryDiagnostics.value, gateway.value?.remoteAgentTargets || []));
@@ -1550,13 +1610,9 @@ watch([() => route.params.id, () => route.query.qqLogin, gateway, endpointCards]
   void router.replace({ query });
 }, { immediate: true, flush: "post" });
 
-if (!primaryOnly.value) {
-  watch(connectorPreviewKey, key => {
-    connectorPreview.value = key[1] ? readPreview<Record<string, ConnectorTileStatus>>(key, 5 * 60_000) ?? {} : {};
-  }, { immediate: true, flush: "sync" });
-
-  watch(() => {
+const observedConnectorStatuses = computed<ConnectorStatusPreviews>(() => {
     const statuses: Record<string, ConnectorTileStatus> = {};
+    if (gateway.value?.enabled === false || gatewayTileStatus(false) !== "switch") return {};
     const scan = messageAdapterScan.value;
     for (const card of endpointCards.value) {
       if (card.available && !scan.loading && scan.checkedAt && !scan.error && scan.adapters[card.type]?.scan?.state === "ok") {
@@ -1573,15 +1629,21 @@ if (!primaryOnly.value) {
         statuses[`remote:${target.id}`] = remoteAgentTileStatus(target);
       }
     }
-    return statuses;
-  }, statuses => {
-    if (!gateway.value || !connectionViewActive.value || store.managerError) return;
-    const changed = Object.entries(statuses).filter(([id, status]) =>
-      reusableConnectorStatuses.has(status) && connectorPreview.value[id] !== status);
-    if (!changed.length) return;
-    connectorPreview.value = { ...connectorPreview.value, ...Object.fromEntries(changed) };
-    writePreview(connectorPreviewKey.value, connectorPreview.value);
+    return Object.fromEntries(Object.entries(statuses).filter((entry): entry is [string, ConnectorStatusPreviews[string]] =>
+      isConnectorStatusPreview(entry[1])));
+});
+
+if (!primaryOnly.value) {
+  watch(connectorPreviewKey, key => {
+    connectorPreviewRequest?.abort();
+    connectorPreviewRequest = undefined;
+    connectorDiskPreview = undefined;
+    connectorPreview.value = key[1] ? readPreview<ConnectorStatusPreviews>(key) ?? {} : {};
+  }, { immediate: true, flush: "sync" });
+  watch([connectionViewActive, connectorPreviewKey], ([active, key]) => {
+    if (active) void loadConnectorDiskPreview(key);
   });
+  watch(observedConnectorStatuses, publishConnectorPreview);
 }
 
 </script>

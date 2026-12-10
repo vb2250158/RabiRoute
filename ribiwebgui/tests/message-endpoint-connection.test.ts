@@ -63,7 +63,7 @@ test("message connector cards wait for health and current-account login before s
 
 test("Agent health checks surface login and transport failures and recover independently", () => {
   const scan = { type: "dsh" as const, label: "DSH", maturity: "experimental" as const, installed: true };
-  assert.equal(agentTileStatus({ error: "" }), "loading");
+  assert.equal(agentTileStatus({ error: "" }), "unchecked");
   assert.equal(agentTileStatus({ error: "", scan: { ...scan, auth: { required: true, loggedIn: false } } }), "login");
   assert.equal(agentTileStatus({ error: "", scan: { ...scan, endpoints: [{ label: "Host", url: "http://localhost", healthy: false }] } }), "offline");
   assert.equal(agentTileStatus({ error: "health check failed", scan }), "offline");

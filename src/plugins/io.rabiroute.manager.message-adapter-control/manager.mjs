@@ -59,11 +59,13 @@ export const activate = definePlugin({
                 if (failure) throw failure.reason;
             };
             try {
-                registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId, runtime.createMessageAdapterControlOperations({
+                const scanOperations = runtime.createMessageAdapterControlOperations({
                     service,
                     scanNapcatHealth: () => runtime.inspectEndpoint("napcat", probe => service.trackProbe(probe)),
                     gatewayPayload: () => runtime.standaloneGatewayPayload()
-                }), context.lifecycle.signal);
+                });
+                registration = await runtime.managerPluginRoutes.registerOperationsAsync(context.identity.instanceId,
+                    [...scanOperations, ...runtime.createConnectorStatusPreviewOperations()], context.lifecycle.signal);
                 return retire;
             } catch (error) {
                 await retire().catch(() => {});

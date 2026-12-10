@@ -14,7 +14,7 @@ const script = transformSync(compileScript(descriptor, { id: "route-connector-se
   loader: "ts", format: "cjs", target: "es2022"
 }).code;
 
-function fixture(t: test.TestContext, roleSection?: "messages") {
+function fixture(t: test.TestContext, roleSection?: "messages", fetcher: typeof fetch = fetch) {
   const route = vue.reactive<GatewayDefinition>({
     id: "fixture", configName: "fixture", messageAdapters: [], agentAdapters: ["codex"], primaryAgentTarget: "local:codex"
   } as GatewayDefinition);
@@ -45,6 +45,7 @@ function fixture(t: test.TestContext, roleSection?: "messages") {
   const module = { exports: {} as { default: { setup: (...args: any[]) => any } } };
   vm.runInNewContext(script, {
     module, exports: module.exports,
+    fetch: fetcher, AbortController, URLSearchParams,
     require(id: string) {
       if (id.endsWith(".vue")) return {};
       if (id === "vue") return { ...vue, onMounted() {}, onBeforeUnmount() {} };
@@ -157,6 +158,34 @@ test("a configured Agent with a missing plugin stops initializing when the catal
   catalog.status.value = "ready";
   assert.equal(model.localAgentTileStatus("codex", true), "offline");
   assert.equal(model.localAgentTileStatus("codex", false), "switch");
+});
+
+test("cards show disk statuses before probes complete and persist fresh observations", async t => {
+  const requests: Array<{ url: string; init?: RequestInit }> = [];
+  const { model } = fixture(t, "messages", async (url, init) => {
+    requests.push({ url: String(url), init });
+    return Response.json(init?.method === "PATCH" ? {} : { "local:codex": "login" });
+  });
+  assert.equal(model.localAgentTileStatus("codex", true), "unchecked");
+  model.connectionViewActive.value = true;
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.match(requests[0].url, /connector-preview\?routeId=fixture&view=role$/);
+  assert.equal(model.connectorPreviewStatus("local:codex"), "login");
+  assert.equal(model.localAgentTileStatus("codex", true), "unchecked");
+
+  model.agentScanner.retryable.value.codex = true;
+  model.agentScanErrors.value.codex = "Temporary scan failure";
+  assert.equal(model.localAgentTileStatus("codex", true), "unchecked");
+  await vue.nextTick();
+  assert.equal(requests.length, 1);
+
+  model.agentScanErrors.value.codex = "";
+  model.agentScan.value.agents.codex = { installed: true, hostReady: true };
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(model.localAgentTileStatus("codex", true), "switch");
+  assert.equal(model.connectorPreviewStatus("local:codex"), "switch");
+  assert.equal(requests[1].init?.method, "PATCH");
+  assert.deepEqual(JSON.parse(String(requests[1].init?.body)), { "local:codex": "switch" });
 });
 
 test("the role keeps the Codex switch when direct connection is unavailable", t => {
