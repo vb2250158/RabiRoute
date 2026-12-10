@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.192 - 2026-12-10
 
+- Repository tests now exercise the unified Android project for SDK connectivity and wearable lifecycle, and run the shared mobile timeline, composer, and delivery checks.
+
 - Workbench 0.2.196 records dispatch before starting a local tool. After a restart on the same machine, cancelled runs that provably never started release their resources. Runs with unconfirmed dispatch retain their original execution records and resource locks.
 
 - The website demos now show three complete examples with concrete actions and results. Visitors choose when to switch or play a demo, and all steps remain visible on phones.

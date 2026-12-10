@@ -73,7 +73,8 @@ const lifecycleJvmTestPath = path.join(
 const probeActivityPath = path.join(
   repoRoot,
   "apps",
-  "rabi-mobile-android",
+  "rabi-mobile",
+  "android",
   "app",
   "src",
   "main",
