@@ -6,52 +6,63 @@
 
 # RabiRoute
 
-![RabiRoute 看板娘展示通讯、智能设备与桌面自动化连接到 Agent](assets/rabiroute-hero-connections.webp)
+![RabiRoute 连接 Agent 会话、电脑和模型服务](assets/rabiroute-hero-connections.webp)
 
 <h2 align="center">让 Agent 连接我们的一切。</h2>
 
-<p align="center">自托管的互联平台，把已有的 Agent 会话、电脑和模型服务连在一起。</p>
+<p align="center">把已有的 Agent 会话、电脑和模型服务接到同一个自托管平台。</p>
 
 <p align="center">
   <a href="https://github.com/vb2250158/RabiRoute/commits/main"><img alt="最近提交" src="https://img.shields.io/github/last-commit/vb2250158/RabiRoute?color=19bfc1"></a>
   <a href="./LICENSE"><img alt="许可证：MIT" src="https://img.shields.io/badge/license-MIT-f2c744"></a>
-  <img alt="当前版本：0.15.191" src="https://img.shields.io/badge/version-0.15.191-3178c6">  <img alt="状态：积极开发中" src="https://img.shields.io/badge/status-active%20development-19bfc1">
+  <img alt="当前版本：0.15.191" src="https://img.shields.io/badge/version-0.15.191-3178c6">
+  <img alt="状态：积极开发中" src="https://img.shields.io/badge/status-active%20development-19bfc1">
   <a href="#交流与反馈"><img alt="QQ 交流群：1130935416" src="https://img.shields.io/badge/QQ-1130935416-12b9bf?logo=qq&amp;logoColor=white"></a>
 </p>
 
-你坐在笔记本前，想接着查昨天的构建问题。讨论留在聊天里，Codex 会话开在测试机上，生成素材要用的 GPU 又在另一台电脑上。**RabiRoute 把这些记录、电脑和服务接起来，供你和 Agent 一起使用。** 你可以回到已有会话继续工作，Agent 也可以在任务中查记录、操作已连接的电脑。
+[下载 Windows 版](https://github.com/vb2250158/RabiRoute/releases/latest) · [发出第一条消息](#开始使用) · [观看官网演示](https://rabiroute.cottongame.com/#scenarios) · [文档](docs/README.md)
 
-[开始使用](#开始使用) · [功能导航](#功能导航) · [支持范围与扩展](#支持范围与扩展)
-
-<img src="assets/diagrams/connected-work-zh.svg" alt="你 / 已有 Agent → RabiRoute → 查找记录 / 继续原任务 / 使用目标电脑" width="100%">
+在手机上发一句「接着检查刚才的构建」，RabiRoute 会把消息送到电脑上正在处理构建的 Codex 会话。配置回传渠道后，处理结果也能发回手机。
 
 ## 开始使用
 
-在目标电脑的新会话里说「看看远端仓库的安装更新规范，更新一下 Rabi。」Agent 按[安装更新规范](INSTALL.md)识别新装或升级并验证结果。
+准备一台 Windows 电脑和一个已有的 Codex Desktop 任务。首次投递测试无需登录聊天平台。
 
-先用一台 Windows 电脑和一个已有的 Codex Desktop 任务，验证第一条消息能送达。这个例子无需登录聊天平台。
+1. 在[最新发行页](https://github.com/vb2250158/RabiRoute/releases/latest)下载 Windows x64 安装程序（`*.exe`）。安装后从开始菜单启动 RabiRoute，在托盘菜单打开 WebGUI。
+2. 选择或创建本机角色。在「角色配置 → 消息连接器」中按需新增消息路由，添加 Codex，选中已有任务和对应工作区，设为主控 Agent 并保存。
+3. 保持 Codex Desktop 打开。在「通道检查」的 Codex 节点点击「投递测试」。**原 Codex 会话收到同一测试编号，即完成首次投递。**
 
-1. 按[安装指南](docs/getting-started.md)下载 Windows 主程序安装包。从开始菜单启动 RabiRoute，在托盘菜单打开 WebGUI。使用当前仓库源码时，按同一指南的源码启动步骤操作。
-2. 选择或创建本机角色，打开「角色配置 → 消息连接器」。如果页面显示“新增消息路由”，先创建一条路由。添加 Codex，选中已有任务和对应工作区，将它设为主控 Agent，保存配置。
-3. 打开「通道检查」，在 Codex 节点点击「投递测试」。这会发送一条真实测试消息。**在原来的 Codex 聊天里看到同一测试编号，就跑通了。** [首次投递详解](docs/user-guide/first-route.md)
+[首次投递与排障](docs/user-guide/first-route.md) · [从源码启动](docs/getting-started.md) · [让 Agent 安装或更新](INSTALL.md)
 
-角色保存计划、记忆和技能。为角色绑定聊天入口、配置时间或消息规则后，它可以把后续工作投递给选定的 Agent。
+## 你可以用它做什么
 
-接下来可以[接入第二台电脑](docs/lan-rabi-agent-bootstrap.md)、[配置聊天或定时规则](docs/user-guide/personas-and-rules.md)，也可以从[客户端目录](apps/README.md)了解手机和语音入口。
+| 我想做什么 | 从这里开始 |
+| --- | --- |
+| 给已有的 Agent 任务发新指令 | [接入聊天或设置定时规则](docs/user-guide/personas-and-rules.md) |
+| 找回一段讨论，或查看另一台电脑上的任务 | [查看消息记录和 Agent 会话](docs/message-history.md) |
+| 使用另一台电脑的终端、文件或桌面 | [接入第二台电脑](docs/lan-rabi-agent-bootstrap.md) · [操控已连接的电脑](docs/user-guide/computer-control.md) |
+| 把提示词、模型和生成素材编成工作流 | [运行工作台画布](docs/workbench-canvas.md) |
+
+## 支持范围与扩展
+
+仓库当前版本为 `0.15.191`。可下载安装的版本以发行页为准。[Windows 发行版](https://github.com/vb2250158/RabiRoute/releases/latest)
+
+- **消息平台与 Agent。** QQ（NapCat / OneBot）到 Codex Desktop 的核心路径已验证。查看微信、企业微信、飞书和其他 Agent 的接入条件与成熟度。[能力矩阵](docs/current-capabilities.md) · [Agent 兼容列表](https://rabiroute.cottongame.com/#agents)
+- **其他设备。** 可用操作由目标平台和已连接服务决定。[Linux、移动端与穿戴设备](apps/README.md)
+- **开发扩展。** RabiRoute 负责消息路由与投递记录，Agent 宿主执行任务并管理工具权限。插件通过 HTTP、CLI 和 MCP 提供可发现的能力。[API 参考](docs/api-reference.md) · [架构](docs/architecture.md) · [参与贡献](CONTRIBUTING_zh.md)
+
+[用户手册](docs/user-guide/README.md) · [文档索引](docs/README.md) · [版本更新](版本更新日志.md)
 
 ## 功能导航
 
-这些截图使用虚拟数据，点击可查看原图。
+<details>
+<summary>展开查看界面截图与功能指南</summary>
 
-**当前角色**　[角色配置](#角色配置) · [计划与记忆](#计划与记忆)
+截图使用虚拟数据，点击可查看原图。
 
-**互联服务**　[角色服务](#角色服务) · [工作台](#工作台) · [消息记录](#消息记录) · [设备控制](#设备控制) · [互联设置](#互联设置) · [模型服务](#模型服务)
+### 当前角色
 
-**系统**　[日志诊断](#日志诊断) · [设置](#设置) · [插件](#插件)
-
-## 当前角色
-
-### 角色配置
+#### 角色配置
 
 选择这个角色接收哪些聊天消息或定时事件，再把它绑定到具体的 Agent、工作区和已有任务。可以先发一条投递测试，确认消息到了哪里。
 
@@ -59,7 +70,7 @@
 
 [![角色配置的 WebGUI 示例界面](assets/screenshots/guide-role-settings.png)](assets/screenshots/guide-role-settings.png)
 
-### 计划与记忆
+#### 计划与记忆
 
 打开角色的计划查看目标、进度和关联任务。把需要下次仍能找到的决定写进记忆，之后可以按主题检索。
 
@@ -67,13 +78,13 @@
 
 [![计划与记忆的 WebGUI 示例界面](assets/screenshots/guide-plans-memory.png)](assets/screenshots/guide-plans-memory.png)
 
-## 互联服务
+### 互联服务
 
-### 角色服务
+#### 角色服务
 
 打开「角色服务」后，可在「角色列表」和「语音助手」之间切换。
 
-#### 角色列表
+##### 角色列表
 
 按电脑查看本机和已连接电脑上的角色。同名角色也能通过所在电脑区分，选中后进入对应角色的配置。
 
@@ -81,7 +92,7 @@
 
 [![角色列表的 WebGUI 示例界面](assets/screenshots/guide-roles.png)](assets/screenshots/guide-roles.png)
 
-#### 语音助手
+##### 语音助手
 
 对着麦克风说话，助手识别语音、交给选定的对话模型，再把回答读出来。语音助手保留自己的对话记录。
 
@@ -89,7 +100,7 @@
 
 [![语音助手的 WebGUI 示例界面](assets/screenshots/guide-voice.png)](assets/screenshots/guide-voice.png)
 
-### 工作台
+#### 工作台
 
 把素材、提示词和生成步骤连成一张画布，运行后在项目里预览作品。命令、Agent 任务和人工检查也可以接进同一流程。
 
@@ -97,7 +108,7 @@
 
 [![工作台的 WebGUI 示例界面](assets/screenshots/guide-workbench.png)](assets/screenshots/guide-workbench.png)
 
-### 消息记录
+#### 消息记录
 
 忘了昨天的讨论在哪儿？用关键词查群消息、计划和可检索的会话，沿结果回到来源。也可以选一台电脑浏览原会话，查看任务之间的收发记录和回执。
 
@@ -105,7 +116,7 @@
 
 [![消息记录的 WebGUI 示例界面](assets/screenshots/guide-history.png)](assets/screenshots/guide-history.png)
 
-### 设备控制
+#### 设备控制
 
 看哪台电脑在线，从列表发起手动控制。Agent 也可以按设备名或标签找到目标，使用那台设备支持的终端、文件或桌面操作。
 
@@ -113,7 +124,7 @@
 
 [![设备控制的 WebGUI 示例界面](assets/screenshots/guide-devices.png)](assets/screenshots/guide-devices.png)
 
-### 互联设置
+#### 互联设置
 
 把第二台电脑接进来。已有 RabiRoute 主机可以通过 RabiLink 配对；只需提供电脑操作能力的机器可以安装轻量连接器。这里还可以管理已授权设备和共享范围。
 
@@ -121,7 +132,7 @@
 
 [![互联设置的 WebGUI 示例界面](assets/screenshots/guide-connections.png)](assets/screenshots/guide-connections.png)
 
-### 模型服务
+#### 模型服务
 
 按服务电脑和用途查看可用模型，包括对话、语音和媒体生成。工作台可以使用已登记的对话 API；远端电脑共享生成模型时，推理在那台电脑执行，作品回到本机项目。
 
@@ -129,9 +140,9 @@
 
 [![模型服务的 WebGUI 示例界面](assets/screenshots/guide-models.png)](assets/screenshots/guide-models.png)
 
-## 系统
+### 系统
 
-### 日志诊断
+#### 日志诊断
 
 消息发出却没有收到回复时，按顺序查看接收事件、Agent 投递回执和外发记录，找出需要处理的那一步。
 
@@ -139,7 +150,7 @@
 
 [![日志诊断的 WebGUI 示例界面](assets/screenshots/guide-diagnostics.png)](assets/screenshots/guide-diagnostics.png)
 
-### 设置
+#### 设置
 
 调整当前主机的桌面快捷键、数据存储位置和局域网访问等选项。多台电脑互联时，先确认正在配置哪台主机。
 
@@ -147,7 +158,7 @@
 
 [![设置的 WebGUI 示例界面](assets/screenshots/guide-settings.png)](assets/screenshots/guide-settings.png)
 
-### 插件
+#### 插件
 
 查看已安装的插件及运行版本。需要更新时可以为实例切换插件包，核对实际运行结果，必要时切回原版本。
 
@@ -155,16 +166,7 @@
 
 [![插件的 WebGUI 示例界面](assets/screenshots/guide-plugins.png)](assets/screenshots/guide-plugins.png)
 
-## 支持范围与扩展
-仓库当前版本为 `0.15.191`。Windows 安装包和源码分别发布，下载时以发行页列出的版本为准。
-
-| 用途 | 当前范围 |
-| --- | --- |
-| 聊天投递 | QQ（NapCat / OneBot）到 Codex Desktop 的核心路径已验证。微信、企业微信、飞书及其他 Agent 的接入条件见[能力矩阵](docs/current-capabilities.md)。 |
-| 设备与模型 | 可用操作取决于目标平台、已连接服务和模型就绪状态。Linux Host、移动设备与穿戴设备的支持范围分别列在[客户端指南](apps/README.md)和[能力矩阵](docs/current-capabilities.md)。 |
-| 开发扩展 | Rabi 管理连接、角色上下文和投递记录。Agent 宿主执行任务并管理工具权限。插件通过统一目录公开能力，Agent 可从 HTTP、CLI 或 MCP 发现并调用。[API 入口](docs/api-reference.md) · [架构](docs/architecture.md) |
-
-[用户手册](docs/user-guide/README.md) · [文档索引](docs/README.md) · [版本变化](版本更新日志.md) · [参与贡献](CONTRIBUTING_zh.md)
+</details>
 
 ## 交流与反馈
 

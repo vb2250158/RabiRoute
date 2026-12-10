@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.191 - 2026-12-10
 
+- The English, Simplified Chinese and Japanese READMEs now put Windows downloads, first delivery and common use cases up front, with screenshots in an expandable WebGUI tour.
+
 - Persona 0.1.124 remembers the last selected Agent session for each role and expands its computer and project when you return. The page heading is Agent sessions. Expanded nodes show whether no sessions are available, no Agent can be read, or loading was incomplete.
 
 - The website now animates light along the hero illustration and shows messages traveling in the interactive demo. Motion pauses outside the viewport and honors reduced-motion preferences.
