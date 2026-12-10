@@ -583,9 +583,10 @@
         "0.1.151",
         "0.1.152",
         "0.1.153",
-        "0.1.154"
+        "0.1.154",
+        "0.1.155"
       ],
-      "toVersion": "0.1.155"
+      "toVersion": "0.1.156"
     },
     {
       "packageId": "io.rabiroute.manager.desktop",
@@ -1018,9 +1019,10 @@
         "1.1.84",
         "1.1.85",
         "1.1.86",
-        "1.1.87"
+        "1.1.87",
+        "1.1.88"
       ],
-      "toVersion": "1.1.88"
+      "toVersion": "1.1.89"
     },
     {
       "packageId": "io.rabiroute.manager.speech",

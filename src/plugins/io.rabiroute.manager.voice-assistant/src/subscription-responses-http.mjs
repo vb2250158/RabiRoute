@@ -47,7 +47,22 @@ function messageText(item) {
   return parts.length ? parts.map(part => part.text).join('') : undefined;
 }
 
-export async function readSubscriptionText(response, onPreview) {
+export function observedResponseTokens(response) {
+  const usage = response?.usage;
+  const valid = value => Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+  const inputTokens = valid(usage?.input_tokens);
+  const outputTokens = valid(usage?.output_tokens);
+  const cached = valid(usage?.input_tokens_details?.cached_tokens);
+  const cachedTokens = cached !== undefined && (inputTokens === undefined || cached <= inputTokens) ? cached : undefined;
+  if (inputTokens === undefined && outputTokens === undefined && cachedTokens === undefined) return;
+  return {
+    inputTokens, outputTokens, cachedTokens,
+    ...(inputTokens !== undefined && cachedTokens !== undefined
+      ? { uncachedTokens: inputTokens - cachedTokens, measuredCacheInput: inputTokens } : {}),
+  };
+}
+
+export async function readSubscriptionText(response, onPreview, onUsage) {
   const lines = createInterface({ input: response, crlfDelay: Infinity });
   const messages = new Map();
   let length = 0;
@@ -71,7 +86,11 @@ export async function readSubscriptionText(response, onPreview) {
         const text = messageText(event.item);
         if (text !== undefined) setMessage(index, text);
       }
-      if (event.type === 'response.completed') {
+      const completed = event.type === 'response.completed';
+      if (completed || ['response.failed', 'response.incomplete', 'error'].includes(event.type)) {
+        const sample = observedResponseTokens(event.response);
+        if (sample) onUsage?.(sample);
+        if (!completed) break;
         if (Array.isArray(event.response?.output)) {
           event.response.output.forEach((item, outputIndex) => {
             const text = messageText(item);
@@ -80,8 +99,8 @@ export async function readSubscriptionText(response, onPreview) {
         }
         const output = outputText();
         if (output.trim()) return output;
+        break;
       }
-      if (['response.failed', 'response.incomplete', 'error'].includes(event.type)) break;
     }
   } finally {
     lines.close();

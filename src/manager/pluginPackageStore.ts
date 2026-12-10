@@ -279,7 +279,8 @@ export class PluginPackageStore {
     return { packages: [...packages.values()].sort((a, b) => a.pluginId.localeCompare(b.pluginId) || a.version.localeCompare(b.version)), diagnostics, partial: diagnostics.length > 0 };
   }
 
-  async importDirectory(sourceDirectory: string, assertCurrent: () => void, expected?: Readonly<{ id: string; version: string }>): Promise<ImportedPluginPackage> {
+  async importDirectory(sourceDirectory: string, assertCurrent: () => void,
+    expected?: Readonly<{ id: string; version: string; useManagedSelection?: true }>): Promise<ImportedPluginPackage> {
     assertCurrent();
     const source = path.resolve(sourceDirectory);
     const manifest = parsePluginManifest(JSON.parse(await fs.readFile(path.join(source, "rabi.plugin.json"), "utf8")));
@@ -295,6 +296,20 @@ export class PluginPackageStore {
         throw Object.assign(new Error("The selected plugin package changed while it was being imported."), { status: 409, code: "PLUGIN_PACKAGE_IDENTITY_CHANGED" });
       }
       const target = path.join(this.options.managedRoot, prepared.manifest.id, prepared.manifest.version);
+      if (expected?.useManagedSelection) {
+        const managedSource = await fs.realpath(target).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return undefined;
+        });
+        if (source === managedSource) {
+          // The catalog already selected this managed version, which shadows the bundled copy.
+          if (await hashPluginPackage(target) !== prepared.revision) {
+            throw Object.assign(new Error("The installed plugin package changed while it was being selected."), { status: 409, code: "PLUGIN_PACKAGE_IDENTITY_CHANGED" });
+          }
+          assertCurrent();
+          return imported;
+        }
+      }
       let managedAlreadyPresent = false;
       for (const root of this.options.roots) {
         const existing = path.join(root, prepared.manifest.id, prepared.manifest.version);

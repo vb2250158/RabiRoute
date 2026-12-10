@@ -129,7 +129,8 @@ export function createPluginManagement(options: {
       invocation.assertCurrent();
       const manifest = await options.manifest(input.pluginId, input.version);
       if (options.packages && options.packageSource) {
-        await options.packages.importDirectory(await options.packageSource(manifest.id, manifest.version), invocation.assertCurrent, manifest);
+        await options.packages.importDirectory(await options.packageSource(manifest.id, manifest.version), invocation.assertCurrent,
+          { id: manifest.id, version: manifest.version, useManagedSelection: true });
       }
       const before = await options.settings.snapshot();
       const prior = input.instanceId
@@ -167,7 +168,8 @@ export function createPluginManagement(options: {
         if (!selection) throw Object.assign(new Error("Plugin version is invalid."), { status: 400 });
         const manifest = await options.manifest(selection.package, selection.version);
         if (options.packages && options.packageSource) {
-          await options.packages.importDirectory(await options.packageSource(manifest.id, manifest.version), invocation.assertCurrent, manifest);
+          await options.packages.importDirectory(await options.packageSource(manifest.id, manifest.version), invocation.assertCurrent,
+            { id: manifest.id, version: manifest.version, useManagedSelection: true });
         }
         input = { ...input, version: selection.version };
       }

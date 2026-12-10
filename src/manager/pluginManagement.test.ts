@@ -18,11 +18,14 @@ async function fixture(t: test.TestContext, readOnly = false, background = false
   const f = await pluginCatalogFixture(t);
   const settings = new PluginProfileSettings({ profilePath: f.profilePath, settingsRoot: path.join(f.root, "settings") });
   const packageRoot = path.join(f.root, "packages"), runtimeRoot = path.join(f.root, "management-runtime");
-  const packages = new PluginPackageCatalog([packageRoot], { trustedInProcessRoots: [packageRoot] });
+  const bundledRoot = path.join(f.root, "bundled");
+  const roots = [packageRoot, bundledRoot];
+  const packages = new PluginPackageCatalog(roots, { trustedInProcessRoots: roots });
   const publication = trackWeb ? new PluginProfilePublication() : undefined;
   f.context.management = createPluginManagement({ runtime: f.runtime, settings,
-    packages: new PluginPackageStore({ roots: [packageRoot], managedRoot: packageRoot, importRuntimeRoot: path.join(f.root, "imports") }),
+    packages: new PluginPackageStore({ roots, managedRoot: packageRoot, bundledRoot, importRuntimeRoot: path.join(f.root, "imports") }),
     manifest: (id, version) => readPluginManagementManifest(packages, id, version),
+    packageSource: async (id, version) => (await packages.resolve(id, version)).sourceRoot,
     reconcile: async () => {
       const loaded = await loadPluginProfile({ profilePath: f.profilePath, profile: (await settings.snapshot()).profile,
         packageCatalog: packages, runtimeRoot, host: "manager" });
@@ -32,7 +35,7 @@ async function fixture(t: test.TestContext, readOnly = false, background = false
   });
   const registration = f.registry.registerOperations("host:management", createPluginManagementOperations(f.context, readOnly));
   t.after(() => registration.dispose());
-  return { ...f, settings, list: async () => (await (await f.fetch("/api/plugins/instances")).json()).data };
+  return { ...f, settings, bundledRoot, list: async () => (await (await f.fetch("/api/plugins/instances")).json()).data };
 }
 
 test('package HTTP returns a partial diagnostic from the same enumeration while healthy packages remain selectable',async t=>{
@@ -68,6 +71,9 @@ test("HTTP selects and rolls back an immutable plugin in the same Manager with i
   const old = await f.list();
   const original = old.instances[0];
   const installedManifest = JSON.parse(await fs.readFile(path.join(f.packageDirectory, "rabi.plugin.json"), "utf8"));
+  const bundledVersion = path.join(f.bundledRoot, installedManifest.id, original.runningVersion);
+  await fs.cp(f.packageDirectory, bundledVersion, { recursive: true });
+  await fs.writeFile(path.join(bundledVersion, "web", "nested", "client.mjs"), 'export const version = "bundled";');
   for (const version of ["2.0.0", "3.0.0"]) {
     const directory = path.join(path.dirname(f.packageDirectory), version);
     await fs.cp(f.packageDirectory, directory, { recursive: true });
@@ -103,6 +109,10 @@ test("HTTP selects and rolls back an immutable plugin in the same Manager with i
   assert.equal((await select(rejected.revision, { version: "1.0.0" })).status, 200);
   const restored = await f.list();
   assert.equal(restored.instances[0].runningPackageHash, original.runningPackageHash);
+  const overwrite = await f.fetch("/api/plugins/packages", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ sourceDirectory: bundledVersion }) });
+  assert.equal(overwrite.status, 409);
+  assert.equal((await f.list()).instances[0].runningPackageHash, original.runningPackageHash);
   assert.equal((await select(restored.revision, { enabled: false })).status, 200);
   const disabled = await f.list();
   assert.equal((await select(disabled.revision, { version: "2.0.0" })).status, 200);

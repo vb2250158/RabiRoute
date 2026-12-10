@@ -3,6 +3,7 @@ import { readdir, readFile, writeFile, rename } from 'node:fs/promises';
 import path from 'node:path';
 import { transformWindowsSecret } from '../../../../packages/desktop-voice-service/src/windows-secrets.mjs';
 import { subscriptionTokenUsername } from './subscription-oauth.mjs';
+import { observedResponseTokens } from './subscription-responses-http.mjs';
 
 const endpoint = 'https://api.openai.com/v1';
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -56,7 +57,7 @@ export function chatGPTPlanServices({directory=process.env.LOCALAPPDATA && path.
   return {
     async list(){return (await catalog()).map(x=>x.row);},
     async get(id){return (await catalog()).find(x=>x.row.id===id)?.row;},
-    async generate(id,input,parts,signal,onPreview){
+    async generate(id,input,parts,signal,onPreview,onUsage){
       const item=(await catalog()).find(x=>x.row.id===id);
       if(!item)throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
       if(parts.some(part=>part.type!=='image_url'))throw Error('MODEL_SERVICE_ATTACHMENT_UNSUPPORTED');
@@ -85,8 +86,13 @@ export function chatGPTPlanServices({directory=process.env.LOCALAPPDATA && path.
               if(text.length<=24000)onPreview?.(text);
             }
             if(text.length>24000)throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
-            if(e.type==='response.completed' && e.response?.status==='completed' && text.trim())return text;
-            if(['error','response.failed','response.incomplete'].includes(e.type))throw Error('MODEL_SERVICE_PLAN_RESPONSE_FAILED');
+            const failed=['error','response.failed','response.incomplete'].includes(e.type);
+            if(e.type==='response.completed'||failed){
+              const sample=observedResponseTokens(e.response);
+              if(sample)onUsage?.(sample);
+              if(failed)throw Error('MODEL_SERVICE_PLAN_RESPONSE_FAILED');
+              if(e.response?.status==='completed' && text.trim())return text;
+            }
           }
           if(pending.length>2**20)throw Error('MODEL_SERVICE_LLM_OUTPUT_LIMIT');
         }

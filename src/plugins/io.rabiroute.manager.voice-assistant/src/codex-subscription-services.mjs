@@ -105,21 +105,21 @@ export function codexSubscriptionServices({ lifecycleSignal, importedAccounts = 
     cache = { rows: [], accountByService: new Map(), expires: 0 };
   }
 
-  async function generate(id, prompt, parts, signal, onPreview) {
+  async function generate(id, prompt, parts, signal, onPreview, onUsage) {
     const row = (await list()).find(item => item.id === id);
     if (!row) throw Error('MODEL_SERVICE_LLM_UNAVAILABLE');
     if (parts.some(part => part.type !== 'image_url')) throw Error('MODEL_SERVICE_ATTACHMENT_UNSUPPORTED');
     const account = (await importedAccounts()).find(entry => entry.id === cache.accountByService.get(id));
     if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
-    return generateWithDshCodex(account, row.model, prompt, parts, deadline(150000, signal), onPreview);
+    return generateWithDshCodex(account, row.model, prompt, parts, deadline(150000, signal), onPreview, onUsage);
   }
 
-  async function search(id, query, signal) {
+  async function search(id, query, signal, onUsage) {
     const row = (await list()).find(item => item.id === id);
     if (!row) throw Error('MODEL_SERVICE_CODEX_SEARCH_UNAVAILABLE');
     const account = (await importedAccounts()).find(entry => entry.id === cache.accountByService.get(id));
     if (!account) throw Error('MODEL_SERVICE_CODEX_SIGNIN_REQUIRED');
-    return { ...await searchWithDshCodex(account, row.model, query, deadline(60_000, signal)), provider: 'Codex', model: row.model };
+    return { ...await searchWithDshCodex(account, row.model, query, deadline(60_000, signal), onUsage), provider: 'Codex', model: row.model };
   }
 
   return { list, quota, generate, search, invalidate, displayList, displaySnapshot: () =>

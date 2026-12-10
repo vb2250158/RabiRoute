@@ -1169,7 +1169,9 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       const details=callDetails(callContext && callContext.source!=='api'?'workbench':'api','llm',row,callContext);
       if(subscription){
         authorize();
-        const text=await callHistory.track(details,()=>subscription.generate(id,input,parts,abort,onPreview),{signal:abort});
+        let usage;
+        const text=await callHistory.track(details,()=>subscription.generate(id,input,parts,abort,onPreview,sample=>{usage=sample;}),
+          {signal:abort,usage:()=>usage});
         authorize();
         return text;
       }
@@ -1272,8 +1274,10 @@ export async function createVoiceAssistantOwner({identity,stateRoot,speech,publi
       if (typeof query !== 'string' || !query.trim() || query.length > 2000) throw Error('WEB_SEARCH_QUERY_INVALID');
       if (selection.kind === 'search') return this.searchModelService({id:selection.id,query}, requestSignal, guard, attribution);
       const abort = AbortSignal.any([signal, requestSignal].filter(Boolean));
+      let usage;
       const result = await callHistory.track(callDetails('workbench','search',selection,attribution),
-        () => codexServices.search(selection.id, query, abort), {signal:abort});
+        () => codexServices.search(selection.id, query, abort, sample=>{usage=sample;}),
+        {signal:abort,usage:()=>usage});
       guard();
       return result;
     },

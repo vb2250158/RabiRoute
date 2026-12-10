@@ -663,13 +663,24 @@ test("speech receipt update migrates existing package selections without changin
   assert.equal(await fs.readFile(profilePath, "utf8"), raw);
 });
 
+test("desktop package migration targets are present in the single-version build profile", async () => {
+  const profileRoot = new URL("../../plugins/profiles/", import.meta.url);
+  const [profile, migrations] = await Promise.all(["desktop.json", "package-migrations.json"].map(async name =>
+    JSON.parse(await fs.readFile(new URL(name, profileRoot), "utf8"))));
+  for (const migration of migrations.packages) {
+    assert.ok(profile.instances.some((instance: { package: string; version: string }) =>
+      instance.package === migration.packageId && instance.version === migration.toVersion),
+      `Missing migration target ${migration.packageId}@${migration.toVersion}`);
+  }
+});
+
 test("voice assistant migration advances old pinned packages without changing instance settings", async t => {
   const targetVersion = await packageReleaseVersion("io.rabiroute.manager.voice-assistant");
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "rabi-voice-assistant-migration-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
   const profilePath = path.join(root, "profile.json");
   const migrationsPath = fileURLToPath(new URL("../../plugins/profiles/package-migrations.json", import.meta.url));
-  for (const version of ["1.1.8", "1.1.9", "1.1.10", "1.1.11", "1.1.12", "1.1.13"]) {
+  for (const version of ["1.1.8", "1.1.9", "1.1.10", "1.1.11", "1.1.12", "1.1.13", "1.1.88"]) {
     const instance = { id: "manager:voice-assistant", package: "io.rabiroute.manager.voice-assistant", version, enabled: false, config: { selected: "fixture", nested: { retained: true } }, grants: ["network.local"] };
     const raw = JSON.stringify({ schemaVersion: 2, readyRequires: [], instances: [instance] });
     await fs.writeFile(profilePath, raw);
