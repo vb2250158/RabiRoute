@@ -8,6 +8,16 @@ This page is for Manager, plugin and Agent integration developers. `agentThreadC
 
 ## Actual entry points and actions
 
+### Check other Agent tasks
+
+On computers connected through Rabi, use `manager.agent.list_threads` (`GET /api/agent/thread-directory?state=running`) to find verified running tasks across Agents. Filter with `provider`, `deviceId`, and `q`, and continue with `nextOffset`. Search by title through `manager.search` with `scope=agent-threads`.
+
+Pass the returned `sourceId` and `threadId` to `manager.agent.read_thread` (`GET /api/agent/thread-directory/read`). It returns cached metadata on a hit and reads the exact original owner on a miss. Add `historyLimit` to fetch messages. Pass its cursor back as `historyCursor`. Sessions with the same name remain distinct by source and original ID.
+
+The Manager refreshes snapshots for local and authorized RabiLink sources in parallel, with up to four reads per lane and a 15-second wait between refreshes. Listing, search, and default details read memory. Codex adds tasks present in the activity feed beyond its recent list. DSH reports its own session state. Other adapters supply their supported data. Background scans read at most four pages per source and report capped coverage through `complete=false`. Check `ready`, `peerReady`, and `sources`. Offline, failed, or over-60-second observations report activity as `unknown`.
+
+### Session operations
+
 | Current operation ID | HTTP entry point | Behavior |
 | --- | --- | --- |
 | `manager.agent.threads.list` | `GET /api/agent/threads` | Original default adapter's `list`, accepting `query`, `limit` and `offset` |

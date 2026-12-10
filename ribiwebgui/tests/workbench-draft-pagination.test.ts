@@ -58,6 +58,24 @@ function fixture(t: TestContext, name = "WorkbenchPanel", props: Record<string, 
   const dispose=()=>{cleanup.splice(0).forEach(fn=>fn());scope.stop();};t.after(dispose);
   return { model, canvas, requests, blobs, descriptor,storage,emitted,props:reactiveProps,dispose,flush:()=>vue.nextTick(),respond(fn: typeof respond) { respond = fn; } };
 }
+
+test("canvas settings load the live graph while project metadata is still pending", async t => {
+  const metadata = Promise.withResolvers();
+  const liveCanvas = canvasRecord();
+  const f = fixture(t, "WorkbenchPanel", {
+    mode: "settings", projectId: "project", canvasId: liveCanvas.id, liveCanvas, liveDefinition: { capabilities: {} },
+  });
+  f.respond(() => metadata.promise);
+  try {
+    await f.model.initialize();
+    assert.equal(f.model.value.value?.id, liveCanvas.id);
+    assert.equal(f.requests.length, 1);
+    assert.match(f.requests[0]!.url.pathname, /\/projects\/project$/);
+  } finally {
+    metadata.resolve({ title: "Project", revision: 1, defaultCanvasId: liveCanvas.id });
+    await f.flush();
+  }
+});
 test("a reopened canvas list restores its own previews during refresh and discards them on denial", async t => {
   const first = { id: "old-canvas", name: "Old canvas" };
   const fresh = { id: "new-canvas", name: "New canvas" };

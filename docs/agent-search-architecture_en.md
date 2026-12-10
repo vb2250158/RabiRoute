@@ -33,6 +33,8 @@ With a query, unified search prioritizes exact identifiers and names, then compa
 
 The message index continues using its original snapshot and position. The host merges candidates available from each source, and scores apply within the current query. Cursors issued before the ranking upgrade return 409. Start again from the first page.
 
+When [optional semantic search](semantic-knowledge-search_en.md) is enabled, `knowledge` supplements its normal results with semantic memory candidates. The `coverage` field reports semantic gaps. Existing detail links and exact search remain available.
+
 ## Test from the page
 
 On a persona’s Message history page, select Search API test beside All-day recording. Enter keywords and press Enter. Filter by persona scope or source. Leave the keywords blank to browse. Advanced settings contains caller identity, matching, sorting, page size, search budget, caller overrides and full JSON editing. A numeric page size outside the shared 1–200 bound is rejected before sending, while unparsable values still reach the server's own error. Reopening the dialog retains the current persona’s conditions and results. Switching personas initializes a new context.
@@ -50,6 +52,8 @@ Source status shows completion and failure reasons. Requests and responses retai
 `capabilities` describes declared sources. `coverage.notQueried` lists requested sources that could not be queried and sets the overall state to `partial`. `coverage.excluded` reports sources filtered out by adapter or kind. `facets` counts only the current page. A failed source preserves results from healthy sources.
 
 The timeline in a persona’s Message history combines message endpoints, role history and saved captures. The `messages` source matches endpoint message bodies, senders and targets, and searches Agent deliveries, role panel messages, task replies and AIUI exchanges in the role ledger. The role ledger read covers up to 100 recent entries and reports a gap when older records remain. An `adapter` filter selects endpoint messages. `includeArchives` selects endpoint message archives.
+
+`agent-threads` searches Rabi's cached cross-computer Agent directory. Each result identifies the computer, Agent, activity state, and exact `manager.agent.read_thread` input. Use `manager.agent.list_threads` with `state=running` to enumerate verified running work. See [Agent session control API contracts](agent-thread-api-contracts_en.md#check-other-agent-tasks) for coverage.
 
 `sessions` searches DSH Agent session titles, session IDs, workspaces and session modes. A hit carries the native `sessionId` as its stable identity and points `handle.operationId` at `agent.providers.dsh.sessions.read`. This is the entry point for "I remember what that session was called": scheduled runs, sub-agents and manual conversations are distinguished by title. The catalog is one complete listing of every visible session rather than a recent page, so installations with many sessions page through with `limit`/`cursor`. The catalog is cached stale-while-revalidate: any cached snapshot answers immediately and refreshes in the background, and only the first read or a snapshot older than five minutes waits on the owner, so native listing jitter cannot slow search down. An offline DSH degrades this source alone; other sources are unaffected.
 

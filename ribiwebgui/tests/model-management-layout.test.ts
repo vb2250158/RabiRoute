@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 import { rabiLinkModelCategories } from "../../src/shared/rabiLinkModelServices";
+import { modelLibraryCategories, modelLibraryTabs } from "../src/components/modelLibraryCategories";
 
 test("model management renders the catalog as a table instead of cards", () => {
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
@@ -15,6 +16,8 @@ test("model management renders the catalog as a table instead of cards", () => {
   assert.doesNotMatch(table, /class="(?:runtime|source)-column"/);
   assert.ok(table.indexOf("props.apiRows ?? []") > table.indexOf("props.rows.map"));
   assert.match(table, /<ModelLibraryTags :name="row.name" :abilities="row.abilities"/);
+  assert.match(table, /row.workflows \? \{ count: row.workflows.count, models: row.workflows.matches \}/);
+  assert.match(table, /<template v-for="workflow in selectedModel.workflows.models" :key="workflow.id"/);
   assert.match(table, /模型类型/);
   assert.doesNotMatch(source, /class="model-grid"|class="model-card app-card"/);
 });
@@ -46,13 +49,13 @@ test("model requirements do not claim an isolated environment is missing", () =>
 test("catalog defaults to TTS and scopes search to the selected capability", () => {
   const source = fs.readFileSync(new URL("../src/pages/ModelManagementPage.vue", import.meta.url), "utf8");
 
-  assert.match(source, /tab === "asr".*\? tab : "tts"/);
+  assert.match(source, /modelLibraryTabs\.find\(item => item\.value === tab\)\?\.value \?\? "tts"/);
   assert.match(source, /const models = computed\(\(\) => \(snapshot\.value\?\.models \?\? speechPreview\.value \?\? \[\]\)\.filter\(model => model\.capability === capability\.value\)\);/);
   assert.match(source, /return localSpeechRows\.value\.filter\(\(\{ model, abilities \}\) => model\.downloaded/);
   assert.doesNotMatch(source, /"all"|copy\.value\.all|all: "全部"/);
-  const categories = fs.readFileSync(new URL("../src/components/modelLibraryCategories.ts", import.meta.url), "utf8");
-  assert.match(source, /capabilityItems = computed\(\(\) => modelLibraryCategories\.map/);
-  assert.match(categories, /modelLibraryCategories = rabiLinkModelCategories\.map/);
+  assert.match(source, /capabilityItems = computed\(\(\) => modelLibraryTabs\.map/);
+  assert.deepEqual(modelLibraryTabs.map(item => item.value), ["llm", "tts", "asr", "speaker", "image", "video"]);
+  assert.deepEqual(modelLibraryCategories.map(item => item.value), rabiLinkModelCategories);
   assert.deepEqual(rabiLinkModelCategories, ["llm", "tts", "asr", "speaker", "image", "video", "search"]);
 });
 
@@ -63,7 +66,7 @@ test("the main library shows saved API models and completed downloads", () => {
   assert.match(source, /"Add model" : "添加模型"/);
   assert.match(source, /<ModelLibraryTable v-else :rows="isSpeechCategory \? speechRows : \[\]" :api-rows="apiRows"/);
   assert.match(source, /<AddModelDialog[\s\S]+<ModelLibraryTable :rows="speechDownloads"/);
-  assert.match(media, /return libraryRows\.value\.filter\(row => row\.model\.installed/);
+  assert.match(media, /installedMediaLibraryRows\(libraryRows\.value\.filter\(row => row\.model\.installed\)/);
   assert.match(media, /<ModelLibraryTable :rows="downloadedRows" :api-rows="apiRows"/);
   assert.match(media, /<AddModelDialog[\s\S]+<ModelLibraryTable :rows="downloadRows"/);
 });

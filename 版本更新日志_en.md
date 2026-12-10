@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.189 - 2026-12-10
 
+- Document the cross-computer Agent directory and optional semantic search, and cover model selection, Workbench draft recovery, and mobile voice attachment retries.
+
 - The plugin package watcher reads file metadata in bounded parallel batches to scan large stores faster while retaining per-path diagnostics.
 
 ## 0.15.188 - 2026-12-10

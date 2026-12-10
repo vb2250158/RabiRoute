@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { apiModelLibraryRows, mediaLibraryAbilities, mediaLibrarySource, speechLibraryAbilities } from "../src/components/modelLibraryPresentation";
+import { apiModelLibraryRows, installedMediaLibraryRows, mediaLibraryAbilities, mediaLibrarySource, speechLibraryAbilities } from "../src/components/modelLibraryPresentation";
 import { speechModelDetails } from "../src/components/speechModelLibraryDetails";
 import { apiModelLibraryCapabilities } from "../src/components/apiModelLibraryCapabilities";
 import type { AutoDlWorkflow } from "../src/components/apiModelCatalog";
@@ -132,11 +132,34 @@ test("every listed speech checkpoint has model-specific copy for every tag in bo
 });
 
 const catalog = JSON.parse(readFileSync(new URL("../../src/plugins/io.rabiroute.manager.video/catalog.json", import.meta.url), "utf8"));
+test("installed H3 workflows appear under ComfyUI with the full list retained when searching", () => {
+  const rows = catalog.models.map((model: { id: string; label: string }) => ({
+    id: model.id, name: model.label, abilities: mediaLibraryAbilities(model, [], [], false),
+    runtime: "ComfyUI · CUDA", runtimeIcon: "mdi-chip", size: "1 GiB",
+  }));
+  const [family, image] = installedMediaLibraryRows(rows, "MiniMax H3", false);
+  assert.equal(family?.name, "ComfyUI");
+  assert.equal(family?.size, "—");
+  assert.equal(image, undefined);
+  assert.deepEqual(family.workflows?.models.map(row => row.id), ["minimax-h3-fl2va", "minimax-h3-ref2va"]);
+  assert.deepEqual(installedMediaLibraryRows(rows, "ComfyUI", false)[0]?.workflows?.matches, []);
+  for (const query of ["图生视频", "FL2VA", "首尾帧"]) {
+    const workflows = installedMediaLibraryRows(rows, query, false)[0]?.workflows;
+    assert.equal(workflows?.count, "2 个工作流");
+    assert.deepEqual(workflows?.matches.map(row => row.id), ["minimax-h3-fl2va"]);
+  }
+  const single = installedMediaLibraryRows(rows.filter(row => row.id !== "minimax-h3-fl2va"), "", true)[0]?.workflows;
+  assert.equal(single?.count, "1 workflow");
+  assert.equal(single?.models[0]?.name, "MiniMax H3 · Multimodal references");
+  assert.equal(installedMediaLibraryRows(rows, "z-image-turbo", false)[0]?.id, "z-image-turbo");
+});
+
 test("video workflow tags show actual constraints and missing or invalid model files", () => {
   const media = catalog.models.find((model: { id: string }) => model.id === "minimax-h3-fl2va");
   const abilities = mediaLibraryAbilities(media, [{ id: "fast-768", label: "原生画幅快速预览", installed: false, missingFiles: ["preview.safetensors"] }],
     [{ name: "preview.safetensors", installed: false, state: "invalid" }], false);
-  assert.deepEqual(abilities.map(item => item.label), ["文生视频", "首尾帧", "生成音频", "原生画幅快速预览"]);
+  assert.deepEqual(abilities.map(item => item.label), ["文生视频", "图生视频（首帧 / 尾帧）", "生成音频", "原生画幅快速预览"]);
+  assert.match(abilities.find(item => item.id === "frames")!.detail!, /firstFrame.*lastFrame.*纯 Base64/);
   assert.match(abilities.at(-1)!.description, /768.*仅生成画面/);
   assert.match(abilities.at(-1)!.detail!, /preview\.safetensors.*损坏或大小不符/);
   assert.equal(mediaLibrarySource(media), media.workflowSource);

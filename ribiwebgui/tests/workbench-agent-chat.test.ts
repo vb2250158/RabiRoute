@@ -51,10 +51,11 @@ function fixture(t: TestContext, props: Record<string, unknown>) {
   });
   const scope = vue.effectScope();
   const reactiveProps = vue.reactive(props);
-  const model = scope.run(() => module.exports.default.setup(reactiveProps, { expose() {}, emit() {} }));
+  const emits: unknown[][] = [];
+  const model = scope.run(() => module.exports.default.setup(reactiveProps, { expose() {}, emit(...args: unknown[]) { emits.push(args); } }));
   mounted.forEach(fn => fn());
   t.after(() => { cleanup.forEach(fn => fn()); scope.stop(); });
-  return { model, descriptor, props: reactiveProps, flush: async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); } };
+  return { model, descriptor, props: reactiveProps, emits, flush: async () => { await vue.nextTick(); await new Promise(resolve => setImmediate(resolve)); } };
 }
 
 test("an Agent session opens on its real conversation", async t => {
@@ -108,4 +109,16 @@ test("an empty draft cannot be sent", async t => {
   assert.equal(f.model.canSend.value, false);
   await f.model.send();
   assert.equal(requests.filter(row => row.body?.action === "send").length, before);
+});
+
+test("a bound Agent follow-up uses the node runner so it receives its own receipt and artifacts", async t => {
+  const before = requests.filter(row => row.body?.action === "send").length;
+  const f = fixture(t, { selection: session, submitAsRun: true });
+  await f.flush();
+  const text = "继续这一轮" + "字".repeat(21000) + "保留结尾";
+  f.model.draft.value = text;
+  await f.model.send();
+  assert.deepEqual(plain(f.emits), [["append", text]]);
+  assert.equal(requests.filter(row => row.body?.action === "send").length, before);
+  assert.equal(f.model.draft.value, "");
 });

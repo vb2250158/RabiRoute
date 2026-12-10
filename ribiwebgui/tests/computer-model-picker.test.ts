@@ -25,7 +25,7 @@ test("model picker reads the candidate machine, discards a late catalog and comm
       return { userFacingError: (error: Error) => error.message };
     }
   });
-  const pending = new Map<string, { signal: AbortSignal; resolve: (value: { title: string; value: string }[]) => void }>();
+  const pending = new Map<string, { signal: AbortSignal; resolve: (value: { title: string; value: string; service?: string }[]) => void }>();
   const commits: string[][] = [];
   const scope = vue.effectScope();
   t.after(() => scope.stop());
@@ -43,14 +43,26 @@ test("model picker reads the candidate machine, discards a late catalog and comm
   assert.equal(picker.options.value[0].value, "preview");
   await picker.chooseModel(picker.options.value[0]);
   assert.deepEqual(commits, []);
-  const option = { value: "model-b", title: "Model B" };
-  pending.get("second")!.resolve([option]);
+  const option = { value: "model-b", title: "Model B", service: "AutoDL" };
+  const localOption = { value: "model-c", title: "Model C", service: "ComfyUI" };
+  pending.get("second")!.resolve([option, localOption]);
   await second;
   pending.get("first")!.resolve([{ value: "model-a", title: "Model A" }]);
   await first;
-  assert.deepEqual(picker.options.value.map((row: { value: string }) => row.value), ["model-b"]);
+  assert.deepEqual(picker.options.value.map((row: { value: string }) => row.value), ["model-b", "model-c"]);
   assert.deepEqual(commits, []);
 
+  assert.equal(picker.activeService.value, "AutoDL");
+  picker.browsingService.value = "ComfyUI";
+  assert.equal(picker.visibleModels.value[0].value, "model-c");
+  await picker.chooseModel(option);
+  assert.deepEqual(commits, []);
+  picker.search.value = "Model B";
+  assert.deepEqual([...picker.services.value.keys()], ["AutoDL"]);
+  assert.equal(picker.visibleModels.value[0].value, "model-b");
+  picker.search.value = "ComfyUI";
+  assert.equal(picker.visibleModels.value[0].value, "model-c");
+  picker.search.value = "AutoDL";
   await picker.chooseModel(option);
   assert.equal(picker.open.value, true);
   await picker.chooseModel(option);

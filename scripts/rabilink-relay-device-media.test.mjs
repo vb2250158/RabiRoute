@@ -158,12 +158,24 @@ test("relay stores mobile chat attachments per application and requires authenti
     assert.equal(preferenceTask.preferenceValue, "balanced");
     assert.equal(preferenceTask.explicitPreference, true);
 
+    const voiceBytes = Buffer.from([0, 0, 0, 20, 0x66, 0x74, 0x79, 0x70]);
+    const voiceUpload = await fetch(`${baseUrl}/api/rabilink/devices/media?fileName=voice.m4a`, {
+      method: "POST",
+      headers: { "content-type": "audio/mp4", "x-rabilink-token": ownerToken },
+      body: voiceBytes,
+    });
+    assert.equal(voiceUpload.status, 201);
+    const voiceAttachment = (await voiceUpload.json()).attachment;
+    assert.equal(voiceAttachment.kind, "audio");
+    assert.equal(voiceAttachment.contentType, "audio/mp4");
+    assert.equal(voiceAttachment.size, voiceBytes.length);
+
     const mediaInput = {
       type: "rabilink.message", deliveryMode: "direct", source: "rabilink-phone-chat",
       sourceDeviceKind: "phone", sourceDeviceId: "phone-owner", sessionId: "phone-owner",
       routeProfileId: "route-companion", clientMessageId: "phone-text-cf865928-285a-4283-8587-3654eeb8f02c",
       channelType: "chat", transport: "phone-chat-backend", text: "手机发送的媒体消息",
-      capturedAt: 1796832000000, attachments: [arbitraryAttachment],
+      capturedAt: 1796832000000, attachments: [voiceAttachment],
     };
     const sendMedia = (body) => fetch(`${baseUrl}/api/rabilink/devices/input`, {
       method: "POST",
@@ -186,6 +198,12 @@ test("relay stores mobile chat attachments per application and requires authenti
     assert.equal(mediaTasks.length, 1);
     assert.equal(mediaTasks[0].id, eventId);
     assert.deepEqual(mediaTasks[0].raw, mediaInput);
+    const voiceDownload = await fetch(`${baseUrl}${mediaTasks[0].raw.attachments[0].downloadPath}`, {
+      headers: { "x-rabilink-token": ownerToken },
+    });
+    assert.equal(voiceDownload.status, 200);
+    assert.equal(voiceDownload.headers.get("content-type"), "application/octet-stream");
+    assert.deepEqual(Buffer.from(await voiceDownload.arrayBuffer()), voiceBytes);
 
     const attachmentOnly = await fetch(`${baseUrl}/worker/messages`, {
       method: "POST",
