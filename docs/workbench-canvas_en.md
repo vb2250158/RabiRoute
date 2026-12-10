@@ -2,6 +2,8 @@ English | [简体中文](workbench-canvas.md)
 
 # Workbench canvases
 
+Right-click an empty area to add a Web Search node. Enter a query or link an upstream text node to supply it. Connect the search output to a downstream text node to pass along result titles, URLs, and available snippets. Workbench prefers a configured search service and can also use native search through an authorized Codex subscription.
+
 Choose Delete from the context menu or press `Delete` to remove the selected nodes and their connections from the canvas immediately. You can keep editing while the deletion saves in the background. If saving fails, the affected nodes return and Workbench prompts you to try again.
 
 While a node runs, you can add nodes, adjust layouts, and save text. Each run uses the canvas revision it started with. Workbench merges changes to different nodes or fields and keeps the local draft when two edits conflict. Text saved by an editor during a run stays on the canvas, and the generated output remains available in the run record.
@@ -18,7 +20,9 @@ Press briefly and release on the same node to open its parameters, centered belo
 
 Open a project from My Projects and choose a canvas. The editor fills the browser viewport. Select Exit Canvas in the upper-left corner to save your edits and return to the project's canvas list.
 
-Agents can call `manager.video.workbench.canvases-list` to get each canvas's `editorPath`. Resolve it against the Manager origin used for the query to open that canvas directly. The path has the form `/gui?project=<projectId>&canvas=<canvasId>#/video`.
+You can view and edit workflow nodes and canvas parameters while media drafts load. Media cards show their names and positions until their contents are ready to edit. If a media read fails, retry it from the canvas or exit the canvas. Reopening the same saved revision can reuse a media draft already loaded on the page.
+
+Agents can call `manager.workbench.canvases-list` to get each canvas's `editorPath`. Resolve it against the Manager origin used for the query to open that canvas directly. The path has the form `/gui?project=<projectId>&canvas=<canvasId>#/video`.
 
 Hold the middle mouse button anywhere in the canvas editing area and drag to pan.
 
@@ -58,7 +62,7 @@ Initial targets for a fixture with 1,000 nodes, 1,500 edges, 10,000 past runs an
 
 ## Choose a node
 
-Open **Workbench Settings** on the workbench home page to choose default models for text, Agent, image, video, and audio nodes. Your browser stores these choices. Media defaults depend on the model service computer used by the canvas. Each new node inherits the applicable default and can then be configured individually.
+Open **Workbench Settings** on the workbench home page to choose default models for text, Agent, image, video, and audio nodes. For media models, choose a computer, then a service on the left and a model on the right. Search matches service and model names. Your browser stores these choices. Media defaults depend on the model service computer used by the canvas. Each new node inherits the applicable default and can then be configured individually.
 
 When you reopen the workbench, project lists, canvas lists, and model menus show the last results from this browser while refreshing in the background. Model lists are stored per computer and type. The refresh preserves your selected defaults.
 
@@ -77,7 +81,7 @@ Call `manager.workbench.definition` before creating or editing a canvas through 
 
 - **Agent session** reuses an existing session's context and tools. Use `config.agentBindingKey` or specify the source and target sessions.
 - **Agent CLI** can handle research that needs project files or CLI tools. Set `kind: "agent"` and put the provider and optional model in `config.cli`. Use `manager.workbench.cli-list` to check available providers and models on the execution computer.
-- **Direct API model** generates text from prompts and materials. Check the model ID with `manager.model-services.api-models.read` and set `config.apiModelId`, `config.textOutput: true` and `config.textPrompt`. Workbench can supply the brief, upstream content and attachments the model supports, and save the resulting text as a declared artifact.
+- **Direct API model** lets text nodes generate from prompts and materials. Check the model ID with `manager.model-services.api-models.read` and set `config.apiModelId`, `config.textOutput: true` and `config.textPrompt`. Workbench can supply the brief, upstream content and attachments the model supports, and save the resulting text as a declared artifact.
 
 To run a script already bound to the workspace, set `kind: "command"`, select the tool with `config.toolKey` and pass arguments in `config.argv`.
 
@@ -123,6 +127,12 @@ After connecting an upstream file to a command node, name its path parameter und
 
 Run this node executes the selected node using existing prerequisite results and artifacts. The canvas identifies the blocked node when a required result or input is unavailable. Clearing prerequisite run state from the card's context menu reruns the prerequisite nodes on the next run. When a command node produces archived text, double-click the card body or select View full text to read it. Run logs are available under Execution result in the parameters panel.
 
+If the submission receipt is delayed, Workbench checks the original run ID in the background. Once the receipt arrives, the node shows that run's state and any failure reason. Select Check original request to check immediately.
+
+Submitting an Agent node switches the same panel to its conversation. Bound sessions show real chat history. CLI nodes carry their own conversation into the next turn. Follow-up messages run the same node again. Verified files appear as node outputs.
+
+In Task settings, open Inputs and outputs to choose whether to include the final reply. Auto is the default and saves the reply as a Markdown artifact when the turn produced no artifacts. Exclude keeps only the turn's artifacts. Include saves the reply alongside them. The reply remains in the conversation in all three modes.
+
 The Canvas Parameters panel floats in the upper-left corner. Expand it to add, remove, or edit text, number, toggle, and date parameters. Nodes reference values with `${parameterName}`, and sub-canvas nodes can override them when calling the canvas.
 
 Workbench automatically saves canvas settings, canvas parameters, and node parameters. Click outside the canvas settings dialog to save and close it. When you click Run, it saves the current edits and runs the saved revision. If the JSON is invalid or saving fails, the editor displays the reason and keeps your edits. Exports include the current variables and node positions.
@@ -135,7 +145,7 @@ Commands use toolKey, an argv string array, optional timeoutMs and validationOnl
 
 An Agent node groups its targets into local CLIs, Agents already connected to this computer, and other computers. The CLI group lists the detected Codex CLI / WorkBuddy CLI with their models; the other two groups come from the connected instance directory, and picking one binds that Agent's exact session (threadId together with instanceBinding) into the node target, so sessions on this computer and on computers reached over RabiLink are both selectable. Open **Agent settings** to detect local installations or open official installation instructions.
 
-The node's multi-turn option feeds its own earlier turns (at most the last 20, bounded by total length) into the next brief, so a one-shot process such as a CLI can iterate inside one node. Session targets ignore that local record: their context belongs to the original session.
+With multi-turn enabled, the CLI receives the node's last 20 complete messages in the next brief. Bound Agent sessions keep the context from the original session. The execution target determines how much input it can process.
 
 After a session target is bound, the node panel shows that session's real conversation and lets you send a message; the message follows the delivery receipt and never fabricates a reply. Listing sessions, reading history and sending all use the original `/api/agent/threads` or instance-level threads entry, and another computer answers through its own Manager.
 

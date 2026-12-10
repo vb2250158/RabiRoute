@@ -12,13 +12,29 @@
 
 已获模型设置权限的客户端可以读取 `GET /api/model-services/codex-subscription-accounts`。响应的 `accounts` 和 `available` 分别是已连接和可添加的账号。往同一路径 `POST` 提交 `{ "id": "…" }` 添加，向 `DELETE /api/model-services/codex-subscription-accounts/{id}` 请求移除。写入须从列表响应的 `identity` 取值，附上 `X-RabiRoute-Expected-Application-Generation-Id` 和 `X-RabiRoute-Expected-Manager-Instance-Id` 请求头。操作结果未确认时重新读取列表。接口返回账号标识、用户名和需要重新登录的状态，凭据留在模型电脑。
 
+在「模型服务 → API 管理 → 搜索服务」配置独立的搜索提供商。已配置的服务可在 API Key 的模型权限中授权，通过 `/search` 调用。
+
+## 查看媒体模型额度
+
+模型库的「大小 / 额度」列从所选的模型电脑读取 AutoDL 钱包余额和火山豆包语音合成资源包的剩余字符。资源包有到期时间时显示倒计时。两个查询都使用模型电脑上的独立凭据，模型推理的 API Key 继续用于原来的调用。
+
+在运行 Manager 的模型电脑上，通过该服务的私有环境配置 `RABIROUTE_AUTODL_DEVELOPER_TOKEN`。火山豆包使用具有语音资源包查询权限的 `RABIROUTE_VOLCENGINE_ACCESS_KEY_ID` 和 `RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY`。用 `RABIROUTE_VOLCENGINE_SPEECH_PROJECT` 指定该语音连接所在的项目，省略时查询 `default`。凭据不会返回到浏览器。
+
 ## 查看调用记录
 
-在「模型服务 → 调用记录」选择电脑，按来源、模型类型或状态筛选，也可搜索调用方、模型、提供方和编号。API 调用可显示 Key 名称，工作台记录可显示节点和运行编号。列表保留执行位置、状态、耗时及上报的输入、输出与缓存 Token、额度或音频秒数。点击「查看详情」可读取完整编号、时间与用量，图片和视频可预览生成结果和仍保留的参考素材。文字调用记录保存元数据，用量以服务方上报为准。
+外部模型调用的来源 IP 在详情的调用方一行显示。局域网直连记录连接对端地址，公网中转使用 Relay 签名传递的入口地址。旧记录或中转缺少可验证的来源时，这一项留空。
+
+在「模型服务 → 调用记录」选择电脑，按来源、模型类型或状态筛选，也可搜索调用方、模型、提供方和编号。调用方可显示 API Key 名称或工作台调用来源，提供方列显示服务、主机和模型。列表展示时间、状态、耗时，以及服务方已上报的 Token、额度或音频秒数。详情显示主机、模型字段、模型显示名和已保存的参数。图片和视频可预览生成结果与仍保留的参考素材。
+
+调用记录默认显示全部机器，按时间合并已授权的电脑记录。已有列表、分页和详情优先使用当前浏览器会话中的缓存；页面可见时后台更新，离线电脑继续显示可用的缓存记录。滚动到媒体行时才制作并缓存图片或视频缩略图，打开详情后可查看原图或播放视频。「全部机器」下的媒体容量按钮管理本机，选中某台电脑可查看该电脑的容量。
+
+运行和排队中的调用放在列表顶部，可按「运行中」或「排队中」筛选。运行时长从开始执行计算，等待时长从请求入队计算。视频服务有上报时会显示当前阶段、已完成的步骤和所在电脑的队列位置。进行中的状态在页面可见时独立更新，旧版电脑仍可显示已上报的活动记录和时间。
 
 「调用记录 → 媒体容量」可为所选电脑的 API 图片与视频设置合计容量。默认留空并长期保留。启用上限后，生成结果和已上传的参考图片、视频超出容量时，最早的文件会先清理。正在被任务使用的参考素材等任务结束后再参与清理。调用状态、耗时、用量、任务编号和幂等回执继续保留。
 
 ## 从其他电脑调用
+
+打开 RabiLink 的「生成记录」页面（中转站点下的 `/api/rabilink/model-history/`），填入「API 管理」给出的 HTTPS 广域网中转地址和 API Key。连接成功后，地址和 Key 保存到当前浏览器，可从「API 连接 → 清除保存」移除。页面显示此 Key 提交的图像和视频任务，包括排队、运行及历史记录。点击有文件的作品即可预览或下载。
 
 模型库、工作台、共享目录和外部 `GET /models` 读取模型电脑上的同一份订阅目录缓存。模型电脑重启后可以从文件恢复近期目录，并在后台更新。OpenCode 的目录按当前连接凭据匹配，Codex 的目录按当前已连接账号匹配。缓存文件只保存目录所需的模型信息和内部匹配标识。外部请求仍按当前 API Key 权限过滤，实际模型调用会检查当前授权。
 
@@ -31,6 +47,7 @@ curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
 | 请求 | 用途 |
 | --- | --- |
 | `GET /models` | 列出此 Key 已授权的模型，`kind` 表示模型能力。用返回的 `id` 调用。 |
+| `GET /models?view=jobs` | 读取同一 Key 的图像和视频任务。可用 `status=active` 或 `status=finished` 筛选。返回 `jobs`、`queued`、`running` 和 `nextCursor`。下一页传 `cursor`，`limit` 支持 1–100，默认 30。 |
 | `POST /chat/completions` | 传 `model` 和文本 `messages`，返回非流式对话结果。 |
 | `POST /audio/speech` | 传 `model`、`input`，返回 WAV。AutoDL IndexTTS2 需要 HTTPS `reference_audio` 和 `Idempotency-Key`。 |
 | `POST /audio/transcriptions` | 以 multipart 发送 `model` 与 `file`。两类模型均已授权时，可传本机 `speaker_model` 返回匿名说话人分段。 |
@@ -43,7 +60,7 @@ curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
 
 增加使用现有协议的模型时，在模型主机登记连接和模型 ID。调用方重新读取 `GET /models` 后即可按相同协议调用已获授权的模型。工作台从模型主机读取 `invocation`，据此选择文本生成、语音合成或视频工作流。视频参数来自主机返回的工作流定义。接入不同的上游协议时，由模型服务把该协议接入现有调用方式。
 
-本地视频示例使用 MiniMax H3 文生视频。首尾帧可使用 `firstFrame` 和 `lastFrame` 传入 Base64 编码的 PNG。选择多模态参考模型时，用 `references` 传入上传返回的素材 ID。
+在「模型库 → 视频生成模型」点击 ComfyUI 的「详情」，即可查看所选电脑上的 MiniMax H3 工作流。`minimax-h3-fl2va` 支持纯文字生成，也支持图生视频。图生视频传入 `prompt` 和 `firstFrame`（起始图）、`lastFrame`（结束图）或两者。`minimax-h3-ref2va` 用于多模态参考，将 `/assets` 返回的素材 ID 填入 `references`。
 
 ```sh
 curl -X POST "BASE_URL/videos" \
@@ -53,4 +70,13 @@ curl -X POST "BASE_URL/videos" \
   -d '{"model":"minimax-h3-fl2va","prompt":"A slow pan across a quiet lake"}'
 ```
 
-调用 AutoDL 时，使用 `GET /models` 返回的模型 `id` 和工作流 `workflows`，提交 `model`、`workflowId` 和该工作流需要的 `parameters`。调用复用模型主机配置的 AutoDL 账户及额度。工作流参数见 [AutoDL 工作流目录](../packages/autodl-workflows/README.md)。
+ComfyUI 和 AutoDL 共用 `POST /videos` 提交、`GET /videos/{id}` 查进度和 `GET /videos/{id}/content` 下载。同一个 API Key 可调用其授权范围内的工作流。AutoDL 的 `GET /models` 条目提供工作流 ID（`workflows`）和输入定义（`inputRules`）。
+
+先使用同一个 API Key 和 Base URL 把 PNG 文件的原始字节发给 `POST /assets?kind=image`，取返回的 `id`。在两种工作流中都可以把图片写成 `{"assetId":"IMAGE_ID"}`，或直接填 PNG 纯 Base64（去掉 `data:image/png;base64,` 前缀）。
+
+| 工作流 | `POST /videos` 请求示例 |
+| --- | --- |
+| 本地 MiniMax H3 | `{"model":"minimax-h3-fl2va","prompt":"微风吹过湖面","firstFrame":{"assetId":"IMAGE_ID"}}` |
+| AutoDL H3 首尾帧 | `{"model":"api:MODEL_ID","workflowId":"minimax_h3_lightx2v","parameters":{"prompt":"微风吹过湖面","first_frame":{"assetId":"IMAGE_ID"},"last_frame":{"assetId":"END_IMAGE_ID"}}}` |
+
+画布可以直接把已上传的素材节点连到对应工作流字段。AutoDL 由 RabiLink 自动生成有效期 24 小时的素材地址，复用模型主机配置的 AutoDL 账户及额度。已有的 HTTP(S) 素材地址仍可作为 AutoDL 媒体值。其他字段见 [AutoDL 工作流目录](../packages/autodl-workflows/README.md)。

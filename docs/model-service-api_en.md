@@ -12,13 +12,29 @@ Open **Model services → Model library → Large language models → Codex acco
 
 Clients with model settings access can read `GET /api/model-services/codex-subscription-accounts`. The response lists connected accounts in `accounts` and accounts eligible to add in `available`. Add an account by sending `POST` with `{ "id": "…" }` to the same path. Remove it with `DELETE /api/model-services/codex-subscription-accounts/{id}`. For writes, set the `X-RabiRoute-Expected-Application-Generation-Id` and `X-RabiRoute-Expected-Manager-Instance-Id` headers from the list response's `identity`. Read the list to confirm an uncertain result. Responses include account IDs, usernames and whether sign-in is required. Credentials stay on the model computer.
 
+Configure standalone search providers under **Model services → API management → Search services**. Grant access in the API key's model permissions and call the service through `/search`.
+
+## View media model quota
+
+The model library's Size / quota column reads the AutoDL wallet balance and remaining Doubao TTS package characters from the selected model host. Packages with an expiry show a countdown. The model host uses separate quota credentials and keeps using the existing API keys for inference.
+
+Set `RABIROUTE_AUTODL_DEVELOPER_TOKEN` in the private environment for the model host's Manager service. For Doubao, set `RABIROUTE_VOLCENGINE_ACCESS_KEY_ID` and `RABIROUTE_VOLCENGINE_SECRET_ACCESS_KEY` with permission to read speech packages. Set `RABIROUTE_VOLCENGINE_SPEECH_PROJECT` to the project's name for that speech connection. The default is `default`. The browser never receives these credentials.
+
 ## View call history
 
-Select a computer under **Model services → Call history**. Filter by source, model type, or status, or search by caller, model, provider, or reference. API calls can show the key name, and Workbench calls can show the node and run. Rows include the execution location, status, duration, and reported input, output and cached tokens, credits, or audio seconds. Open a record to see full references and timestamps and preview a generated image or video and any retained reference media. Text calls record metadata, and usage comes from the service.
+Call details show the source IP alongside the caller. Direct LAN calls use the connection peer address. Public calls use the address observed at the Relay ingress and forwarded in the signed request. This field is blank when a historical record or relay request has no verifiable source.
+
+Select a computer under **Model services → Call history**. Filter by source, model type, or status, or search by caller, model, provider, or reference. The Caller column can show the API key name or Workbench source. The Provider column shows the service, host, and model. The list shows time, status, duration, and any token counts, quota units, or audio seconds reported by the provider. Details show the host, model ID, model library display name, and recorded parameters. Open an image or video record to preview the result and any retained reference media.
+
+Call history defaults to **All computers** and combines authorized records in time order. It reuses lists, loaded pages, and details cached in the current browser session and refreshes them in the background while the page is visible. Cached records remain visible when a computer is offline. Image and video thumbnails are generated and cached when their rows scroll into view. Open the details to see the original image or play a video. In **All computers**, the storage button manages this computer. Select a specific computer to view its storage.
+
+Running and queued calls appear at the top and can be filtered by their status. Run time starts when execution begins. Wait time starts when the request enters the queue. Video calls show the current stage, completed steps, and position in that computer’s queue when the service reports them. Active calls refresh independently while the page is visible. Older computers still show the active records and timing they report.
 
 Open **Call history → Media storage** to set a combined limit for API images and videos on the selected computer. Leave the limit empty to retain media indefinitely. A limit removes the oldest generated files and uploaded reference images or videos first. Reference media in use is eligible after the job ends. Status, duration, usage, job IDs, and idempotency receipts are retained.
 
 ## Call from another computer
+
+Open Generation History at `/api/rabilink/model-history/` on the RabiLink relay. Enter the HTTPS relay URL and API key from API Management. A successful connection saves both values in the current browser. Use **API connection → Clear saved connection** to remove them. The page shows queued, running, and past image and video jobs submitted with that key. Open a result to preview or download it.
 
 The model library, Workbench, shared catalog, and external `GET /models` use the same subscription catalog cache on the model host. After a restart, the host can restore a recent catalog from disk and refresh it in the background. The OpenCode catalog is scoped to the current connection credential, and the Codex catalog is scoped to currently connected accounts. The files contain model metadata and internal scope identifiers. External requests are filtered by the current API key permissions, and inference uses current authorization.
 
@@ -31,6 +47,7 @@ curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
 | Request | Purpose |
 | --- | --- |
 | `GET /models` | List models authorized for this key. Use the returned `id` for requests and `kind` to identify the model capability. |
+| `GET /models?view=jobs` | List image and video jobs submitted with this key. Filter with `status=active` or `status=finished`. The response includes `jobs`, `queued`, `running`, and `nextCursor`. Pass `cursor` for the next page. `limit` accepts 1–100 and defaults to 30. |
 | `POST /chat/completions` | Send a `model` and text `messages` for a non-streaming completion. |
 | `POST /audio/speech` | Send `model` and `input` for WAV audio. AutoDL IndexTTS2 also needs an HTTPS `reference_audio` and `Idempotency-Key`. |
 | `POST /audio/transcriptions` | Send `model` and `file` as multipart form data. When both local models are authorized, pass `speaker_model` to include anonymous speaker segments. |
@@ -43,7 +60,7 @@ curl -H "Authorization: Bearer API_KEY" "BASE_URL/models"
 
 To add a model that uses an existing protocol, register the connection and model ID on its host. Clients can reload `GET /models` and use the same protocol for any authorized model. Workbench uses the model host's `invocation` field to select text generation, speech synthesis, or a video workflow. It reads workflow parameters from the host. To support a different upstream protocol, integrate it at the model service and expose the appropriate existing operation.
 
-The local example uses MiniMax H3 for text-to-video. Pass Base64-encoded PNG images as `firstFrame` and `lastFrame`. For the multimodal reference model, pass uploaded asset IDs in `references`.
+In the model library, open Video generation and click Details on the ComfyUI row to see the MiniMax H3 workflows on the selected computer. `minimax-h3-fl2va` supports both text-to-video and image-to-video. For image-to-video, send a `prompt` and `firstFrame` (opening image), `lastFrame` (closing image), or both. For multimodal references, use `minimax-h3-ref2va` and put asset IDs returned by `/assets` in `references`.
 
 ```sh
 curl -X POST "BASE_URL/videos" \
@@ -53,4 +70,13 @@ curl -X POST "BASE_URL/videos" \
   -d '{"model":"minimax-h3-fl2va","prompt":"A slow pan across a quiet lake"}'
 ```
 
-For AutoDL, take the model `id` and a workflow from `GET /models`. Submit `model`, `workflowId`, and the workflow's `parameters`. Requests use the AutoDL account and quota configured on the model host. See the [AutoDL workflow catalog](../packages/autodl-workflows/README.md) for inputs.
+ComfyUI and AutoDL share `POST /videos` for submission, `GET /videos/{id}` for progress, and `GET /videos/{id}/content` for downloads. An API key can call either provider's workflows within its permissions. AutoDL entries in `GET /models` include workflow IDs (`workflows`) and their input definitions (`inputRules`).
+
+Use the same API key and base URL to send the PNG file bytes to `POST /assets?kind=image`, then read the returned `id`. Both workflows accept `{"assetId":"IMAGE_ID"}` or raw Base64-encoded PNG bytes without the `data:image/png;base64,` prefix.
+
+| Workflow | Example `POST /videos` request |
+| --- | --- |
+| Local MiniMax H3 | `{"model":"minimax-h3-fl2va","prompt":"A breeze crosses the lake","firstFrame":{"assetId":"IMAGE_ID"}}` |
+| AutoDL H3 first and last frames | `{"model":"api:MODEL_ID","workflowId":"minimax_h3_lightx2v","parameters":{"prompt":"A breeze crosses the lake","first_frame":{"assetId":"IMAGE_ID"},"last_frame":{"assetId":"END_IMAGE_ID"}}}` |
+
+On the canvas, connect uploaded asset nodes to the workflow's media fields. For AutoDL, RabiLink automatically issues a media URL valid for 24 hours. The model host supplies the configured AutoDL account and quota. Existing HTTP(S) URLs still work as AutoDL media inputs. See the [AutoDL workflow catalog](../packages/autodl-workflows/README.md) for the other fields.
