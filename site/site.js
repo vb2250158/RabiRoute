@@ -1,3 +1,4 @@
+import { languages, translations } from "./i18n.js";
 import { setupHeroMotion } from "./hero-motion.js";
 import adaptersZh from "./media/webgui-adapters-zh.png";
 import adaptersEn from "./media/webgui-adapters-en.png";
@@ -81,9 +82,6 @@ const brandLogos = {
 let agentData = null;
 let agentDataState = "loading";
 
-const translations = window.RR_TRANSLATIONS;
-
-const languages = window.RR_LANGUAGES;
 const repository = "vb2250158/RabiRoute";
 
 // 截图按界面语言切换；没有对应语言版本的素材回退到英文版。

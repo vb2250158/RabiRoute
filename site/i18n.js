@@ -1,11 +1,4 @@
-/* 官网文案与首屏语言判定。
- *
- * 这个文件用普通脚本（不是 ES module），因此可以在 <head> 里同步加载：
- * 浏览器解析完 head 就知道该显示哪种语言，首帧不会出现"先中文再切换"。
- * site.js 是 ES module，从 window.RR_TRANSLATIONS 读取同一份文案，
- * 两边不会出现两套翻译。
- */
-window.RR_TRANSLATIONS = {
+export const translations = {
   skip: ["跳到正文", "Skip to content", "本文へ移動"],
   navigation: ["主导航", "Main navigation", "メインナビゲーション"],
   languages: ["切换语言", "Change language", "言語を切り替える"],
@@ -175,58 +168,4 @@ window.RR_TRANSLATIONS = {
   ],
 };
 
-window.RR_LANGUAGES = { zh: { index: 0, tag: "zh-CN" }, en: { index: 1, tag: "en" }, ja: { index: 2, tag: "ja" } };
-
-(function () {
-  const STORAGE_KEY = "rabiroute-lang";
-
-  function detectLanguage() {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved && Object.prototype.hasOwnProperty.call(window.RR_LANGUAGES, saved)) return saved;
-    } catch (error) {
-      // 存储不可用时按浏览器偏好选择。
-    }
-    const preferences = navigator.languages && navigator.languages.length
-      ? navigator.languages
-      : [navigator.language];
-    for (const preference of preferences) {
-      const base = String(preference || "").toLowerCase().split("-")[0];
-      if (Object.prototype.hasOwnProperty.call(window.RR_LANGUAGES, base)) return base;
-    }
-    return "en";
-  }
-
-  function translate(key, language) {
-    const entry = window.RR_TRANSLATIONS[key];
-    if (!entry) return key;
-    return entry[window.RR_LANGUAGES[language].index];
-  }
-
-  function applyLanguage(language) {
-    const { tag } = window.RR_LANGUAGES[language];
-    document.documentElement.lang = tag;
-    document.documentElement.dataset.lang = language;
-    const title = window.RR_TRANSLATIONS.title[window.RR_LANGUAGES[language].index];
-    if (title) document.title = title;
-    const description = document.querySelector('meta[name="description"]');
-    if (description && window.RR_TRANSLATIONS.description) {
-      description.content = window.RR_TRANSLATIONS.description[window.RR_LANGUAGES[language].index];
-    }
-    // 替换标记文案，让首屏在首帧就是正确的语言。
-    for (const element of document.querySelectorAll("[data-copy]")) {
-      element.textContent = translate(element.dataset.copy, language);
-    }
-    for (const element of document.querySelectorAll("[data-label]")) {
-      element.setAttribute("aria-label", translate(element.dataset.label, language));
-    }
-  }
-
-  window.RR_INITIAL_LANGUAGE = detectLanguage();
-  // DOM 就绪后再替换文案，保证首帧绘制前就完成语言切换。
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => applyLanguage(window.RR_INITIAL_LANGUAGE));
-  } else {
-    applyLanguage(window.RR_INITIAL_LANGUAGE);
-  }
-})();
+export const languages = { zh: { index: 0, tag: "zh-CN" }, en: { index: 1, tag: "en" }, ja: { index: 2, tag: "ja" } };
