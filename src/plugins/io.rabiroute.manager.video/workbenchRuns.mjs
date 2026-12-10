@@ -250,6 +250,11 @@ export class WorkbenchRuns {
       } finally { signal.removeEventListener("abort", cancel); }
     } finally { await fs.rmdir(cwd).catch(error => { if (error.code !== "ENOENT") this.runtime.auditWorkbench?.("workbench_run_evidence_cleanup_failed", path.basename(cwd), "failed"); }); }
   }
+  async listSearchServices(access) {
+    if (!access.modelServicesAllowed) throw new VideoError("当前请求没有调用联网搜索服务的权限。", 403);
+    const services = await this.modelServices?.listSearch?.(access.modelSharing) ?? [];
+    return { services: services.map(({id, name, provider, model}) => ({id, name, provider, ...(model ? {model} : {})})) };
+  }
   /** A new state is written only once the published definition declares it; readers accept both. */
   approvalState() { return Object.hasOwn(this.projects.definition?.nodeStates ?? {}, "waiting_approval") ? "waiting_approval" : "waiting_human"; }
   async resolveCli(node, binding) {
@@ -841,15 +846,32 @@ export class WorkbenchRuns {
       const contentLinks = canvas.mediaLinks ?? [];
       const receivesContent = new Set(contentLinks.map(link => link.to));
       const searchNodes = selectedNodes.filter(node => node.kind === "web-search" && node.enabled !== false);
-      let searchSelection;
+      const searchSelections = Object.create(null);
+      const searchIds = new Set(searchNodes.map(node => node.config.searchServiceId).filter(Boolean));
+      const searchAllowed = access?.modelSharing ?? (internal?.searchServiceIds
+        ? (_kind, id) => internal.searchServiceIds.includes(id.slice(4)) : undefined);
+      const hasChildCanvas = selectedNodes.some(node => node.kind === "canvas" && node.enabled !== false);
+      let searchServices;
+      if (modelServicesAllowed && (searchIds.size || hasChildCanvas && searchAllowed))
+        searchServices = await this.modelServices?.listSearch?.(searchAllowed) ?? [];
       if (searchNodes.length) {
         if (!modelServicesAllowed) throw new VideoError("当前请求没有调用联网搜索服务的权限。", 403);
         if (!this.modelServices?.selectSearch || !this.modelServices.search) throw new VideoError("当前模型服务尚未提供工作台联网搜索。", 503);
         for (const node of searchNodes) {
           if (!node.config.query.trim() && !receivesContent.has(node.id)) throw new VideoError(`${node.title || "联网搜索"}：请填写搜索词或连接上游文本。`, 400);
         }
-        searchSelection = await this.modelServices.selectSearch(access?.modelSharing);
-        if (!searchSelection) throw new VideoError("没有已授权的搜索服务。请在 API 管理中配置搜索服务，或连接支持搜索的 Codex 订阅。", 409);
+        const automatic = searchNodes.some(node => !node.config.searchServiceId)
+          ? await this.modelServices.selectSearch(searchAllowed) : undefined;
+        const services = new Map(searchServices?.map(service => [service.id, service]));
+        for (const node of searchNodes) {
+          const id = node.config.searchServiceId;
+          const selection = id ? services.get(id) : automatic;
+          if (!selection) throw new VideoError(id
+            ? `${node.title || "联网搜索"}：所选搜索服务不可用，请重新选择。`
+            : "没有已授权的搜索服务。请在 API 管理中配置搜索服务，或连接支持搜索的 Codex 订阅。", 409);
+          const {id:serviceId, provider, kind, model} = selection;
+          searchSelections[node.id] = { id:serviceId, kind, ...(provider ? {provider} : {}), ...(model ? {model} : {}) };
+        }
       }
       const useLiveContent = scoped || searchNodes.length > 0;
       if (!useLiveContent && agents.some(node => receivesContent.has(node.id))) {
@@ -920,7 +942,8 @@ export class WorkbenchRuns {
         textVersionsTracked: Boolean(this.textVersions),
         ...(requiresCliImage ? { cliImageAllowed: true } : {}), ...(modelServicesAllowed ? { modelServicesAllowed: true } : {}),
         ...(modelNodes.length ? { apiModelRevisions } : {}),
-        ...(searchSelection ? { searchSelection } : {}),
+        ...(searchNodes.length ? { searchSelections } : {}),
+        ...(hasChildCanvas && searchAllowed && searchServices ? { childSearchServiceIds: searchServices.map(service => service.id) } : {}),
         ...(previous ? { resumedFromRunId: previous.id } : {}) };
       if (autoPrerequisites) {
         run.scopedInputs = scopedInputs;
@@ -1893,7 +1916,7 @@ export class WorkbenchRuns {
       id: randomUUID(),
       revision: target.revision,
       variables: Object.fromEntries(overrides),
-    }, undefined, run.modelServicesAllowed === true);
+    }, undefined, run.modelServicesAllowed === true, { searchServiceIds: run.childSearchServiceIds });
     attempt.subRunId = child.id;
     if (node.config.waitForCompletion !== false) {
       const settled = await this.waitForRun(child.id);
@@ -2079,11 +2102,12 @@ export class WorkbenchRuns {
   async webSearch(run, node, attempt) {
     const query = node.config.query.trim() || node.config.linkedMediaContext?.trim();
     if (!query || query.length > 2000) throw new Error("搜索词须为 1 至 2,000 字符。请缩短输入。");
-    if (!run.modelServicesAllowed || !run.searchSelection || !this.modelServices?.search) throw new Error("联网搜索服务不可用。");
+    const selection = run.searchSelections?.[node.id] ?? run.searchSelection;
+    if (!run.modelServicesAllowed || !selection || !this.modelServices?.search) throw new Error("联网搜索服务不可用。");
     const controller = new AbortController();
     this.modelRequests.set(attempt.id, controller);
     try {
-      const result = await this.modelServices.search({selection:run.searchSelection, query,
+      const result = await this.modelServices.search({selection, query,
         attribution:{source:"workbench", caller:node.title || node.id, reference:run.id}},controller.signal);
       controller.signal.throwIfAborted();
       if (!result.sources?.length) throw new Error("搜索服务未返回可验证的来源。");

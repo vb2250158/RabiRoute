@@ -74,7 +74,7 @@ export type VideoOperationsContext = {
     readMediaEditor(project: string, canvas: string, access: VideoRequestAccess): Promise<unknown>; saveMediaEditor(project: string, canvas: string, body: unknown, access: VideoRequestAccess): Promise<unknown>;
   };
   events: { compute(access: VideoRequestAccess): ApiOperationStream; job(service: VideoNativeService, job: VideoNativeJob, access: VideoRequestAccess): ApiOperationStream };
-  runs: {readTextPreviews(project:string,canvas:string):{texts:Record<string,string>};listCli(refresh?:boolean, sharing?: VideoRequestAccess["modelSharing"], signal?: AbortSignal):Promise<unknown>;generateCliText(body: unknown, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>
+  runs: {readTextPreviews(project:string,canvas:string):{texts:Record<string,string>};listCli(refresh?:boolean, sharing?: VideoRequestAccess["modelSharing"], signal?: AbortSignal):Promise<unknown>;listSearchServices(access: VideoRequestAccess):Promise<unknown>;generateCliText(body: unknown, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;readTrigger(project:string,canvas:string,id:string):Promise<unknown>; trigger(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; start(project:string,canvas:string,body:unknown,access:VideoRequestAccess):Promise<unknown>; list(project:string,canvas:string,query:unknown):Promise<unknown>; read(id:string):Promise<unknown>; refresh(id:string,access:VideoRequestAccess):Promise<unknown>; logs(id:string,after:number,limit:number):Promise<unknown>; cancel(id:string,access:VideoRequestAccess):Promise<unknown>; completeHuman(id:string,body:unknown,access:VideoRequestAccess):Promise<unknown>;artifactContent(id:string,artifactId:string,request:IncomingMessage,access:VideoRequestAccess,signal?:AbortSignal):Promise<VideoMediaContent>
     progress(id: string): Promise<unknown>;
     listArtifacts(runId: string, access: VideoRequestAccess, signal?: AbortSignal): Promise<unknown>;
     outputArtifactContent(runId: string, artifactId: string, request: IncomingMessage, access: VideoRequestAccess, signal?: AbortSignal): Promise<VideoMediaContent>;
@@ -128,6 +128,7 @@ const videoPurposes: Record<string, string> = {
   "project.read": "读取视频项目",
   "project.save": "保存视频项目",
   "workbench.definition": "查询工作台画布节点类型与执行方式",
+  "workbench.search-services": "查询可用的联网搜索服务",
   "workbench.cli-list": "检查本机 CLI 安装及模型列表",
   "workbench.cli-text": "使用所选 CLI 模型生成文字",
   "workbench.projects-create": "创建工作台项目",
@@ -321,6 +322,8 @@ export function createVideoOperations(context: VideoOperationsContext) {
   add("project.save", "PUT", "/projects/:mediaId", async (input, saved) => ({ revision: (await projects.save(input.path.mediaId, input.body, saved.access)).revision }), { body: json(64 * 1024 ** 2, contracts.requests.projectSave), noStore: true });
   const workbenchBody = { body: json(64 * 1024 ** 2, ignored), noStore:true };
   add("workbench.definition", "GET", "/v2/definition", () => projects.definition, { noStore:true });
+  add("workbench.search-services", "GET", "/v2/search-services", (_, saved) => runs.listSearchServices(saved.access),
+    { noStore:true, workbenchOnly:true, deadlineMs:25_000 });
   add("workbench.cli-list", "GET", "/v2/cli", (input, saved) => {
     if (!context.runtime.localSettingsAllowed(input.request)) {
       throw Object.assign(new Error("Workbench CLI discovery forbidden"), { code: "VIDEO_REQUEST_FORBIDDEN" });

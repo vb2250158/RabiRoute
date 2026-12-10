@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.191 - 2026-12-10
 
+- Workbench (`io.rabiroute.manager.video`) 0.2.195 adds a searchable list of authorized services to web search nodes. Each node can save its own service or use automatic selection.
+
 - WebGUI, Persona 0.1.122, Codex 0.1.53, DeepSeek Harness 0.1.27, WorkBuddy 0.1.22, and Google Antigravity 0.1.11 use consistent Agent display names. Message Connectors, Quick Setup, and automation pickers use the product names.
 
 ## 0.15.190 - 2026-12-10

@@ -119,6 +119,9 @@ export function validateGraph(graph, definition) {
     }
     if (node.kind === "web-search" && (typeof node.config.query !== "string" || node.config.query.length > 2000))
       fail("搜索词须为最多 2,000 字符的文本。");
+    if (node.config.searchServiceId !== undefined &&
+      (node.kind !== "web-search" || typeof node.config.searchServiceId !== "string" || !/^[\w-]{1,128}$/.test(node.config.searchServiceId)))
+      fail("联网搜索的服务编号无效。");
     const list = node.config.itemList;
     if (list !== undefined) {
       const source = list?.source;

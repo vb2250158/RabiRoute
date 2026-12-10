@@ -28,8 +28,8 @@
     },
     "web-search": {
       "label": "联网搜索", "icon": "mdi-web", "group": "creative", "executable": true, "ports": { "in": ["control"], "out": ["control"] },
-      "description": "搜索公开网页，输出摘要和来源链接。填写搜索词，或连接上游文本作为搜索词，再把搜索结果连给下游节点。",
-      "fields": [{ "path": "query", "label": "搜索词", "type": "textarea" }]
+      "description": "搜索公开网页，输出摘要和来源链接。填写搜索词，或连接上游文本作为搜索词。使用 manager.workbench.search-services 查询可选服务，省略 searchServiceId 时自动选择。",
+      "fields": [{ "path": "query", "label": "搜索词", "type": "textarea" }, { "path": "searchServiceId", "label": "搜索服务" }]
     },
     "agent": {
       "label": "Agent", "icon": "mdi-robot-outline", "group": "creative", "executable": true, "ports": { "in": ["control"], "out": ["control"] },

@@ -44,7 +44,7 @@ function workbenchTextAdapters() {
   };
 }
 
-export type VideoModelSharing = (kind: "llm" | "image" | "video", id: string) => boolean;
+export type VideoModelSharing = (kind: "llm" | "image" | "video" | "search", id: string) => boolean;
 export type VideoRequestAccess = { assert(): void; beforeMutation(): void; readonly denied: boolean; readonly mutationStarted: boolean; readonly cliImageAllowed?: boolean; readonly modelServicesAllowed?: boolean; readonly modelSharing?: VideoModelSharing; readonly localArtifactPathsAllowed?: boolean };
 function allowsLocalArtifactPaths(request: IncomingMessage): boolean {
   if (assertTrustedLanAgentPrincipal(request)) return false;
@@ -62,7 +62,7 @@ export function createVideoRequestAccess(request: IncomingMessage, modelSharing?
     get cliImageAllowed() { access.assert(); return localModelSettingsRequestAllowed(request); },
     get modelServicesAllowed() { return access.cliImageAllowed; },
     get localArtifactPathsAllowed() { access.assert(); return allowsLocalArtifactPaths(request); },
-    ...(modelSharing ? { modelSharing: (kind: "llm" | "image" | "video", id: string) => { access.assert(); return modelSharing(kind, id); } } : {}),
+    ...(modelSharing ? { modelSharing: (kind: Parameters<VideoModelSharing>[0], id: string) => { access.assert(); return modelSharing(kind, id); } } : {}),
     assert() {
       if (!denied) { try { assertTrustedLanAgentPrincipal(request); hasAuthenticatedConnectionRequest(request); } catch { denied = true; } }
       if (denied) throw Object.assign(new Error("Video request forbidden"), { status: 403, code: "VIDEO_REQUEST_FORBIDDEN" });

@@ -130,6 +130,38 @@ test("stalled model preparation does not block another run or commit after timin
   await assert.rejects(f.owner.read(stalledId), { status: 404 });
 });
 
+test("web search selects each node's service and rejects a service outside the sharing scope", async t => {
+  const f = await fixture(t);
+  const services = [
+    {id:"search-api", name:"Search API", provider:"tavily", kind:"search"},
+    {id:"search-subscription", name:"Codex", provider:"codex-subscription", kind:"llm", model:"gpt-6-luna"},
+  ];
+  const seen = new Map();
+  f.owner.modelServices = {
+    async listSearch(allowed = () => true) {
+      return services.filter(service => allowed("search", "api:" + service.id));
+    },
+    async selectSearch() { return services[0]; },
+    async search({selection, query}) {
+      seen.set(query, selection.id);
+      return { sources:[{title:"Source", url:"https://example.org/"}] };
+    },
+  };
+  const nodes = [
+    {id:"default", kind:"web-search", config:{query:"Automatic"}},
+    {id:"specific", kind:"web-search", config:{query:"Explicit", searchServiceId:services[1].id}},
+  ];
+  const access = {assert(){}, beforeMutation(){}, modelServicesAllowed:true};
+  const limited = {...access, modelSharing:(_, id) => id === "api:search-api"};
+  assert.deepEqual((await f.owner.listSearchServices(limited)).services.map(service => service.id), ["search-api"]);
+  await assert.rejects(f.start(nodes, [], {}, limited), {status:409});
+  assert.equal(seen.size, 0);
+  const run = await f.run(nodes, [], {}, access);
+  assert.equal(run.state, "succeeded");
+  assert.deepEqual(seen, new Map([["Automatic", "search-api"], ["Explicit", "search-subscription"]]));
+  assert.equal(run.snapshot.graph.nodes.find(node => node.id === "specific").config.searchServiceId, "search-subscription");
+});
+
 test("web search uses the connected query and passes fresh sources to the downstream text node", async t => {
   const f = await fixture(t);
   const selection = {id:"native",kind:"llm",model:"gpt-6-luna"};

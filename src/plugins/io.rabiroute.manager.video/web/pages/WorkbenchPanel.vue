@@ -127,7 +127,7 @@ const selectableCapabilities = computed(() => Object.fromEntries(Object.entries(
 const mainFieldPaths = computed(() => {
   switch (activeNode.value?.kind) {
     case "agent": return ["agentBindingKey", "briefRef.root", "briefRef.path"];
-    case "web-search": return ["query"];
+    case "web-search": return ["query", "searchServiceId"];
     case "resource": return ["paths"];
     case "command": return ["toolKey", "argv"];
     case "human": return ["instructions"];
@@ -291,6 +291,43 @@ async function api<T>(suffix:string,method="GET",body?:unknown,options:{root?:st
   }
   return response.json();
 }
+type SearchService = { id: string; name: string; provider: string; model?: string };
+const searchServices = ref<SearchService[]>([]);
+const searchServicesLoading = ref(false);
+const searchServicesMessage = ref("");
+const searchServiceValue = computed(() => String(parsedNode.value?.config.searchServiceId ?? ""));
+const searchServiceOptions = computed(() => {
+  const totals = new Map<string, number>();
+  for (const { name } of searchServices.value) totals.set(name, (totals.get(name) ?? 0) + 1);
+  const counts = new Map<string, number>();
+  const options = searchServices.value.map(({id, name}) => {
+    const index = (counts.get(name) ?? 0) + 1;
+    counts.set(name, index);
+    return { value:id, title:totals.get(name)! > 1 ? `${name} · 连接 ${index}` : name };
+  });
+  if (searchServiceValue.value && !options.some(option => option.value === searchServiceValue.value))
+    options.unshift({ value:searchServiceValue.value, title:searchServicesLoading.value ? "当前搜索服务" : "当前服务暂不可用" });
+  return [{ value:"", title:"自动选择" }, ...options];
+});
+watch(() => activeNode.value?.kind === "web-search", async (search, _, onCleanup) => {
+  if (!search) return;
+  const controller = new AbortController();
+  onCleanup(() => controller.abort());
+  searchServicesLoading.value = true;
+  searchServicesMessage.value = "";
+  try {
+    const {services} = await api<{ services: SearchService[] }>("/v2/search-services", "GET", undefined,
+      { root:"/api/workbench", signal:controller.signal });
+    if (controller.signal.aborted) return;
+    searchServices.value = services;
+    if (!services.length) searchServicesMessage.value = "暂无可用服务，可在 API 管理中连接搜索服务。";
+  } catch (cause) {
+    if (!controller.signal.aborted) searchServicesMessage.value = cause instanceof RequestError && cause.status === 403
+      ? "当前没有使用联网搜索的权限。" : "搜索服务列表加载失败，重新打开节点可重试。";
+  } finally {
+    if (!controller.signal.aborted) searchServicesLoading.value = false;
+  }
+}, { immediate:true });
 async function action(fn:()=>Promise<unknown>){if(busy.value||disposed)return;const token=++actionId;busy.value=true;error.value="";try{await fn();}catch(cause){if(token===actionId&&!disposed&&!(cause instanceof Error&&cause.name==="AbortError"))error.value=cause instanceof Error?cause.message:String(cause);}finally{if(token===actionId&&!disposed)busy.value=false;}}
 /** §8.1: typing filters the page already in memory; Enter still asks the server. */
 const visibleRows=computed(() => {
@@ -852,7 +889,7 @@ onBeforeUnmount(()=>{
             </label>
 
             <template v-else-if="parsedNode">
-              <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields?.filter(field=>mainFieldPaths.includes(field.path))" :model-value="parsedNode.config"
+              <WorkbenchNodeFields :kind="activeNode.kind" :fields="definition?.capabilities[activeNode.kind]?.fields?.filter(field=>mainFieldPaths.includes(field.path) && field.path !== 'searchServiceId')" :model-value="parsedNode.config"
                 :generation-models="generationModels" @update:model-value="updateConfig"/>
             </template>
             <WorkbenchItemListSettings v-if="parsedNode && activeNode.kind==='generate' && definition?.edgeConditions.includes('failure')" :node-id="activeNode.id" :nodes="value.graph.nodes" :model-value="parsedNode.config.itemList" @update:model-value="itemList => updateConfig({...parsedNode!.config,itemList})"/>
@@ -863,6 +900,10 @@ onBeforeUnmount(()=>{
             </label>
 
             <p v-if="!parsedNode" class="muted">高级 JSON 无效，修正后可使用表单。</p>
+            <v-autocomplete v-if="parsedNode && activeNode.kind === 'web-search'" label="搜索服务"
+              :items="searchServiceOptions" :model-value="searchServiceValue" :loading="searchServicesLoading"
+              :messages="searchServicesMessage" density="compact" variant="outlined" hide-details="auto"
+              @update:model-value="id => updateConfig({...parsedNode!.config, searchServiceId:id || undefined})" />
           </section>
 
           <div class="node-parameter-toolbar">

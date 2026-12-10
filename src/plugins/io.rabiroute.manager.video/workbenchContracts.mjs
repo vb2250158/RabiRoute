@@ -43,6 +43,7 @@ const textVersion = object({ id: string, key: string, file: string, revision: st
   source: { enum: ["generated", "edited"] }, available: { type: "boolean" } });
 
 export const workbenchResponses = Object.freeze({
+  "workbench.search-services": object({ services: array(object({ id: string, name: string, provider: string, model: string })) }),
   "workbench.definition": object({ version: integer, capabilities: { type: "object", additionalProperties: nodeCapability }, edgeConditions: array(string), variableTypes: array(string), freshness: array(string), templates: array(opaque), runStates: object({}), nodeStates: object({}) }),
   "workbench.cli-list": object({ providers: array(object({ id: string, label: string, installUrl: string,
     defaultModel: string,

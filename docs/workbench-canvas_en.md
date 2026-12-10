@@ -2,7 +2,7 @@ English | [简体中文](workbench-canvas.md)
 
 # Workbench canvases
 
-Right-click an empty area to add a Web Search node. Enter a query or link an upstream text node to supply it. Connect the search output to a downstream text node to pass along result titles, URLs, and available snippets. Workbench prefers a configured search service and can also use native search through an authorized Codex subscription.
+Right-click an empty area to add a Web Search node. Enter a query or link an upstream text node. Use Search service to select an authorized search service or Codex subscription. Automatic prefers a configured search service, then a Codex subscription that supports search. Link the output to a downstream text node to pass along result titles, URLs, and available snippets.
 
 Choose Delete from the context menu or press `Delete` to remove the selected nodes and their connections from the canvas immediately. You can keep editing while the deletion saves in the background. If saving fails, the affected nodes return and Workbench prompts you to try again.
 
