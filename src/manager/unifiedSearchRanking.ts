@@ -27,6 +27,11 @@ export function createUnifiedSearchRanker(query: string, terms: readonly string[
         if (!totalWeight)
             return 0;
 
+        // Semantic-only results supplement lexical matches. Their rank carries no lexical evidence.
+        const semanticRank = item.semanticRank;
+        if (semanticRank !== undefined && Number.isSafeInteger(semanticRank) && semanticRank > 0)
+            return 0.22 / Math.sqrt(semanticRank);
+
         const label = normalizePhrase(item.label);
         const excerpt = normalizePhrase(item.excerpt);
         const copiedMessageTitle = item.source === 'messages' && excerpt.startsWith(label);

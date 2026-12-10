@@ -6,6 +6,10 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 # Version update
 
+## 0.15.190 - 2026-12-10
+
+- Unified search includes enabled semantic knowledge results and preserves exact matches. Codex sessions can discover cross-computer Agent queries at startup.
+
 ## 0.15.189 - 2026-12-10
 
 - Document the cross-computer Agent directory and optional semantic search, and cover model selection, Workbench draft recovery, and mobile voice attachment retries.

@@ -6,7 +6,7 @@ import type { RabiContextResolution, RabiContextTriggerKind } from "../context/r
 import { readCodexHookContextInput, type CodexHookContextReadRequest, type CodexHookContextReadReply, type CodexHookRoleSource } from "./codexHookContextRead.js";
 import { ensurePlanStorageLayout, listPlans, RoleKnowledgeCacheUnavailableError, type PlanItem } from "../roleKnowledge.js";
 import { ensurePersonaPlanWorkflow, planStatusDefinition } from "../personaPlanWorkflow.js";
-import { buildRoleKnowledgeContextView, planMemoryApiHint, turnMemoryReview } from "../routing/roleKnowledgeContext.js";
+import { agentThreadDiscoveryHint, buildRoleKnowledgeContextView, planMemoryApiHint, turnMemoryReview } from "../routing/roleKnowledgeContext.js";
 import { sanitizeRoleId } from "../shared/routeIdentity.js";
 import { roleFolderPath } from "../shared/routePaths.js";
 import { createOperationContext, currentOperationContext, recordDataMutationAudit, runWithOperationContext,
@@ -790,7 +790,8 @@ export class CodexHookContextService {
       this.recordProjectFileChange(sessionId, request);
     }
 
-    if (!binding) return { action, binding: null, additionalContext: "" };
+    if (!binding) return { action, binding: null, additionalContext: request.eventName === "SessionStart"
+      ? section("Rabi Agent 会话查询", [agentThreadDiscoveryHint]) : "" };
 
     const role = roleSource ?? (yield* this.readRoleContext(binding.roleId));
     const { persona, growth, skills } = role;

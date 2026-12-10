@@ -30,6 +30,8 @@ export type SearchItem = {
     searchKeywords?: readonly string[];
     /** Owner-certified query match, including supported native aliases. */
     searchScore?: number;
+    /** One-based rank from an optional semantic reader, compared without raw model scores. */
+    semanticRank?: number;
     sourcePosition?: number;
 };
 export type SearchBatch = {
@@ -152,7 +154,7 @@ type Cursor = {
     rotation: number;
     snapshots?: Record<string, string>;
 };
-type RankedItem = Omit<SearchItem, 'evidence' | 'searchText' | 'searchNames' | 'searchKeywords' | 'searchScore'> & Required<Omit<SearchEvidence, 'sourceKinds' | 'conflicts'>> & {
+type RankedItem = Omit<SearchItem, 'evidence' | 'searchText' | 'searchNames' | 'searchKeywords' | 'searchScore' | 'semanticRank'> & Required<Omit<SearchEvidence, 'sourceKinds' | 'conflicts'>> & {
     sourceKinds: string[];
     retrievedAt: string;
     score: number;
@@ -202,7 +204,7 @@ function rank(item: SearchItem, terms: string[], query: SearchQuery, retrievedAt
     if ((query.from !== undefined && !(observedTime >= query.from)) || (query.to !== undefined && !(observedTime <= query.to)))
         return undefined;
     const key = apiDigest({ source: item.source, origin: item.origin });
-    const { searchText: _text, searchNames: _names, searchKeywords: _keywords, searchScore: _searchScore, evidence: _evidence, ...publicItem } = item;
+    const { searchText: _text, searchNames: _names, searchKeywords: _keywords, searchScore: _searchScore, semanticRank: _semanticRank, evidence: _evidence, ...publicItem } = item;
     const references = [...new Set([item.detailUrl, ...(evidence.evidenceRefs ?? [])])];
     return { ...publicItem, key, score: rankCandidate(item, normalizedText, observedTime * 1000),
         state: evidence.state === 'confirmed' && !evidence.evidenceRefs?.length ? 'unknown' : evidence.state ?? 'unknown',

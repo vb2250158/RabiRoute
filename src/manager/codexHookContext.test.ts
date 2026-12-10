@@ -429,12 +429,17 @@ test("followup uses the event producer's saved settings instead of another Agent
   assert.match((await service.handleHook({ ...request, agentType: "dsh", turnId: "dsh-turn" })).followup!.reason, /approved DSH work/);
 });
 
-test("an unbound Codex session receives no Rabi context", (t) => {
+test("unbound Codex and DSH sessions receive Rabi thread discovery on start without loading a role", (t) => {
   const { root, service } = fixture();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const result = service.handleContext({ sessionId: "session-unbound", eventName: "UserPromptSubmit", prompt: "hello" });
   assert.equal(result.binding, null);
   assert.equal(result.additionalContext, "");
+  for (const agentType of ["codex", "dsh"]) {
+    const started = service.handleContext({ sessionId: "session-unbound", agentType, eventName: "SessionStart" });
+    assert.equal(started.binding, null);
+    assert.match(started.additionalContext, /Rabi 的 list_threads 和 read_thread/);
+  }
 });
 
 test("a changed project file produces one Stop reminder for the bound plan", async (t) => {

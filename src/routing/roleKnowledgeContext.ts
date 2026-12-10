@@ -25,11 +25,15 @@ export function turnMemoryReview(roleId: string): string {
   return `你当前绑定的人格是 ${roleId}。每轮结束前，通过拉比查阅这个人格与本轮有关的记忆，核对是否有下次值得记住的用户偏好、纠正、共同经历、决定或恢复线索。有新内容就当轮写入该人格的近期记忆（${roleApiBase(roleId)}/memory/recent），已有条目有变化就按 ID 更新，写后回读。已有记录足够或没有新事实时即可结束。`;
 }
 
+export const agentThreadDiscoveryHint =
+  "查询其他 Agent 会话时直接调用 Rabi 的 list_threads 和 read_thread。运行任务用 state=running，读取时保留 sourceId 和原会话 ID。宿主只提供 Rabi API 时，对应使用 manager.agent.list_threads 和 manager.agent.read_thread。";
+
 /** Stable discovery protocol; active operations and their inputs come from Manager. */
 export function planMemoryApiHint(roleId: unknown): string[] {
   return [
     "可用 API 提示",
     `当前角色为 ${String(roleId || ":roleId")}。先核对动态 Manager 身份，再用 GET /api/search?q=<关键词> 检索本次任务，读取 label、excerpt、coverage 和 handle。`,
+    agentThreadDiscoveryHint,
     "恢复任务、核对范围或处理冲突时，按 relatedItems 的 reason 选择原文，GET detailUrl 并核对 origin；需要后来引用它的记录时读取 referencedByUrl。根据当前问题按需展开，复用已读记录。",
     "创建或更新计划、记忆时，把影响后续判断的搜索结果用 source、完整 origin、detailUrl 和简短 reason 存入 relatedItems。先合并原有关联，写后核对。",
     "执行功能前，按 scope=operations 或 GET /api/agent/operations 发现接口。用返回的 operationId 读取 /api/agent/operations/{operationId}?view=input，沿 inputSources、relatedOperations 和 examples 取得实际参数。",
