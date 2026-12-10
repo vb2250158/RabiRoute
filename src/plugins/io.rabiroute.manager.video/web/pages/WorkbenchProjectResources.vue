@@ -105,6 +105,7 @@ async function loadDirectory(path: string, replacePending = false) {
     if (!controller.signal.aborted) {
       directories.set(path, { entries: data.entries, loading: false, error: "" });
       folderEmpty.set(path, data.entries.length === 0);
+      if (!data.entries.length) openFolders.delete(path);
     }
   } catch (cause) {
     if (!controller.signal.aborted) {
@@ -133,11 +134,19 @@ function toggle(event: Event) {
   expanded.value = (event.currentTarget as HTMLDetailsElement).open;
 }
 
+function canExpandFolder(path: string) {
+  return folderEmpty.get(path) !== true;
+}
+
 function selectRow(row: ResourceRow) {
   if (!row.directory) {
     if (selected.has(row.path)) selected.delete(row.path);
     else selected.add(row.path);
     uploadFolder.value = row.parent;
+    return;
+  }
+  if (!canExpandFolder(row.path)) {
+    uploadFolder.value = row.path;
     return;
   }
   if (openFolders.has(row.path)) {
@@ -151,8 +160,12 @@ function selectRow(row: ResourceRow) {
 }
 
 const fileIcons = { text: "mdi-file-document-outline", image: "mdi-file-image-outline", audio: "mdi-file-music-outline", video: "mdi-file-video-outline" };
-function fileIcon(path: string) {
-  const type = projectAttachmentType(path);
+function resourceIcon(row: ResourceRow) {
+  if (row.directory) {
+    if (!canExpandFolder(row.path)) return "mdi-folder-outline";
+    return openFolders.has(row.path) ? "mdi-folder-open" : "mdi-folder";
+  }
+  const type = projectAttachmentType(row.path);
   return type ? fileIcons[type.kind] : "mdi-file-outline";
 }
 
@@ -230,15 +243,14 @@ defineExpose({ clearSelection: () => selected.clear(), refresh });
           @dragleave.stop="leaveDrop" @drop.stop.prevent="fromDrop($event, (row.directory ? row.path : row.parent) || 'resources')">
           <button v-observe-folder="row.directory ? row.path : undefined" type="button" class="resource-entry" :title="row.path"
             :aria-label="row.name" :aria-description="row.directory && folderEmpty.get(row.path) ? '空文件夹' : undefined"
-            :aria-expanded="row.directory ? openFolders.has(row.path) : undefined"
+            :aria-expanded="row.directory && canExpandFolder(row.path) ? openFolders.has(row.path) : undefined"
             :aria-pressed="row.directory ? undefined : selected.has(row.path)"
             :class="{ 'drag-over': row.directory && dropTarget === row.path }"
             :disabled="!row.directory && picker && !projectAttachmentType(row.path)" @click="selectRow(row)">
-            <v-icon v-if="row.directory" :icon="openFolders.has(row.path) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="14" />
+            <v-icon v-if="row.directory && canExpandFolder(row.path)" :icon="openFolders.has(row.path) ? 'mdi-chevron-down' : 'mdi-chevron-right'" size="14" />
             <span v-else class="resource-caret" aria-hidden="true" />
-            <v-icon :icon="row.directory ? (openFolders.has(row.path) ? 'mdi-folder-open-outline' : 'mdi-folder-outline') : fileIcon(row.path)" size="16" />
+            <v-icon :icon="resourceIcon(row)" size="16" />
             <span class="resource-name">{{ row.name }}</span>
-            <span v-if="row.directory && folderEmpty.get(row.path)" class="resource-empty" aria-hidden="true">空</span>
           </button>
           <p v-if="row.directory && openFolders.has(row.path) && directories.get(row.path)?.error" class="resource-status folder-status" role="alert">{{ directories.get(row.path)?.error }}</p>
           <p v-else-if="row.directory && openFolders.has(row.path) && directories.get(row.path)?.loading && !directories.get(row.path)?.entries.length"
@@ -275,7 +287,6 @@ summary:hover { color:var(--rr-accent-text); }
 .resource-entry:disabled { color:var(--rr-muted); cursor:default; }
 .resource-caret { flex:0 0 14px; }
 .resource-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.resource-empty { flex:none; margin-inline-start:4px; color:var(--rr-muted); font-size:11px; }
 .resource-status { margin:4px 8px; color:var(--rr-muted); }
 .folder-status { padding-inline-start:calc(34px + var(--resource-indent)); }
 .resource-picker { border:0; box-shadow:none; }

@@ -8,6 +8,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 ## 0.15.190 - 2026-12-10
 
+- Workbench 0.2.192 uses outline and filled icons to distinguish empty folders from folders with resources. Uploading into an empty folder updates its icon and reveals the expansion arrow.
+
 - Workbench 0.2.191 marks folders without visible resources in the project tree. Empty folders accept dropped files, and the label updates after upload.
 
 - Workbench 0.2.190 moves Project resources to the upper-right corner of the canvas. Canvas parameters stays in the upper-left corner.
