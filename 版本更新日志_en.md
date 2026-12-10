@@ -12,6 +12,8 @@ English | <a href="./版本更新日志.md">简体中文</a>
 
 - Core Manager (`io.rabiroute.manager.core`) 0.1.148 shows automation rules that deliver to the primary Agent as an input on role cards. The input icon is dimmed when all matching rules for the route are paused.
 
+- Core Manager (`io.rabiroute.manager.core`) 0.1.150 gives Model services top-level tabs icons and a dedicated Settings tab. Codex accounts and Add model now appear to the right of the model categories.
+
 - WebGUI combines Roles and Voice assistant as tabs under Role services. Role services and Workbench move to Connected services, and existing page links still work.
 
 - Persona 0.1.120 adds Agent services under Connected services for direct access to Agent sessions. Message history now opens on the Agent-to-agent delivery tab.

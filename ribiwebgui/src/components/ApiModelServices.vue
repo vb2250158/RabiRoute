@@ -31,6 +31,7 @@ import { previewAccessDenied, readPersistentPreview, writePersistentPreview } fr
 const props = defineProps<{ kind: string; search: string; deviceId: string }>();
 const emit = defineEmits<{ saved: [] }>();
 defineSlots<{
+  navigation?(props: { canManageCodexAccounts: boolean; openCodexAccounts: () => void }): unknown;
   toolbar?(): unknown;
   default(props: { apiRows: ApiModelLibraryRow[]; apiLoading: boolean; editApiModel: (id: string, modelId?: string) => void;
     canAddApi: boolean; addApi: () => void; codexQuotaRevision: number }): unknown;
@@ -317,11 +318,9 @@ onBeforeUnmount(() => controller.abort());
 
 <template>
   <div class="model-library-content">
-    <div class="model-library-toolbar">
+    <slot name="navigation" v-bind="{ canManageCodexAccounts: kind === 'llm' && !deviceId, openCodexAccounts }" />
+    <div v-if="$slots.toolbar || $slots['add-model']" class="model-library-toolbar">
       <slot name="toolbar" />
-      <v-btn v-if="kind === 'llm' && !deviceId" variant="text" prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts">
-        {{ label('Codex 账号', 'Codex accounts') }}
-      </v-btn>
       <slot name="add-model" :can-add-api="canAddApi" :add-api="addApi" />
     </div>
     <v-progress-linear v-if="initialLoad || (showSubscriptions && subscriptionLoading && !rows.length)" indeterminate />

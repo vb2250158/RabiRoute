@@ -142,10 +142,11 @@ test("Model Services owns the unified model library and legacy address", () => {
   assert.match(models, /<ModelManagementPage\s*\/>/);
   assert.doesNotMatch(models, /<v-tab/);
   assert.deepEqual(modelLibraryCategories.filter(({ value }) => value === "image" || value === "video").map(({ value }) => value), ["image", "video"]);
-  assert.match(library, /capabilityItems = computed\(\(\) => modelLibraryCategories\.map\(/);
+  assert.match(library, /capabilityItems = computed\(\(\) => modelLibraryTabs\.map\(/);
   assert.match(library, /v-for="item in capabilityItems"[\s\S]*?@click="selectCapability\(item\.value\)"/);
-  assert.match(library, /<template v-if="settings">\s*<section class="environment-bar"/);
-  assert.match(library, /icon="mdi-cog-outline"[^>]*@click="openSettings\(true\)"/);
+  assert.match(library, /<v-tab value="settings" aria-controls="model-settings-panel"/);
+  assert.match(library, /<section v-if="settings" id="model-settings-panel"[^>]*>\s*<section class="environment-bar"/);
+  assert.match(library, /<template #navigation=[\s\S]*?class="library-actions"[\s\S]*?@click="openCodexAccounts"[\s\S]*?@click="addOpen = true"[\s\S]*?<template #toolbar>/);
   assert.match(library, /<SpeechDiagnostics v-if="speechDiagnosticsOpen"/);
   assert.match(speechNavigation, /import\("\.\/pages\/LegacySpeechPage\.vue"\)/);
   assert.doesNotMatch(speechNavigation, /navigation:/);

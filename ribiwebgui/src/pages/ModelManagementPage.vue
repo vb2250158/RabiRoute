@@ -38,9 +38,15 @@ const apiManagement = computed(() => !settings.value && route.query.view === "ap
 const callsOpen = computed(() => !settings.value && !apiManagement.value && (route.query.view === "calls" || route.query.tab === "calls"));
 const apiManagementLabel = computed(() => isEnglish.value ? "API management" : "API 管理");
 function selectView(view: unknown) {
-  if (view !== "api" && view !== "library" && view !== "calls") return;
-  void router.replace({ query: { ...route.query, view: view === "library" ? undefined : view,
-    tab: route.query.tab === "calls" ? undefined : route.query.tab } });
+  if (view !== "api" && view !== "library" && view !== "calls" && view !== "settings") return;
+  const location = { query: { ...route.query,
+    view: view === "api" || view === "calls" ? view : undefined,
+    settings: view === "settings" ? "1" : undefined,
+    section: undefined,
+    tab: route.query.tab === "calls" ? undefined : route.query.tab
+  } };
+  if (view === "settings") void router.push(location);
+  else void router.replace(location);
 }
 const speechDiagnosticsOpen = computed(() => route.query.section === "speech-diagnostics");
 function setSpeechDiagnostics(open: boolean) {
@@ -59,11 +65,6 @@ const mediaKind = computed(() => capability.value === "image" || capability.valu
 const isSpeechCategory = computed(() => ["asr", "tts", "speaker"].includes(capability.value));
 function selectCapability(tab: CapabilityFilter) {
   void router.replace({ query: { ...route.query, tab, section: undefined } });
-}
-function openSettings(open: boolean) {
-  const location = { query: { ...route.query, settings: open ? "1" : undefined, section: undefined } };
-  if (open) void router.push(location);
-  else void router.replace(location);
 }
 const snapshot = ref<SpeechModelManagementSnapshot>();
 const speechPreviewKey = ["speech-model-library", "installed"];
@@ -422,11 +423,12 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
 
 <template>
   <div class="page-shell model-management-page">
-    <v-tabs v-if="!settings" :model-value="apiManagement ? 'api' : callsOpen ? 'calls' : 'library'" color="primary" show-arrows
+    <v-tabs :model-value="settings ? 'settings' : apiManagement ? 'api' : callsOpen ? 'calls' : 'library'" color="primary" show-arrows
       :aria-label="isEnglish ? 'Model services' : '模型服务'" @update:model-value="selectView">
-      <v-tab value="library" aria-controls="model-library-panel">{{ copy.modelLibrary }}</v-tab>
-      <v-tab value="api" aria-controls="model-api-panel">{{ apiManagementLabel }}</v-tab>
-      <v-tab value="calls" aria-controls="model-calls-panel">{{ t('调用记录') }}</v-tab>
+      <v-tab value="library" aria-controls="model-library-panel" prepend-icon="mdi-cube-outline">{{ copy.modelLibrary }}</v-tab>
+      <v-tab value="api" aria-controls="model-api-panel" prepend-icon="mdi-api">{{ apiManagementLabel }}</v-tab>
+      <v-tab value="calls" aria-controls="model-calls-panel" prepend-icon="mdi-history">{{ t('调用记录') }}</v-tab>
+      <v-tab value="settings" aria-controls="model-settings-panel" prepend-icon="mdi-cog-outline">{{ isEnglish ? "Settings" : "设置" }}</v-tab>
     </v-tabs>
     <ModelApiManagement v-if="apiManagement" id="model-api-panel" role="tabpanel" :aria-label="apiManagementLabel"
       :device-id="deviceId" @changed="selectModelDevice" />
@@ -437,49 +439,6 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
       {{ actionError }}
     </v-alert>
 
-    <div v-if="settings" class="settings-header">
-      <v-btn variant="text" prepend-icon="mdi-arrow-left" @click="openSettings(false)">{{ copy.modelLibrary }}</v-btn>
-      <h2>{{ settingsLabel }}</h2>
-    </div>
-    <template v-if="settings">
-    <section class="environment-bar" :aria-label="copy.runtimeTitle" :aria-busy="loading">
-      <strong>{{ copy.runtimeTitle }}</strong>
-      <div class="runtime-statuses">
-        <span class="runtime-status">
-          <v-icon size="18" :color="snapshot?.dependenciesInstalled ? 'success' : undefined">
-            {{ snapshot?.dependenciesInstalled ? "mdi-check-circle-outline" : "mdi-circle-outline" }}
-          </v-icon>
-          {{ copy.environment }}: {{ snapshot ? (snapshot.dependenciesInstalled ? copy.installed : copy.missing) : '—' }}
-        </span>
-        <span class="runtime-status">
-          <v-icon size="18" :color="snapshot?.windowsHostInstalled ? 'success' : undefined">
-            {{ snapshot?.windowsHostInstalled ? "mdi-check-circle-outline" : "mdi-circle-outline" }}
-          </v-icon>
-          {{ copy.host }}: {{ snapshot ? (snapshot.windowsHostInstalled ? copy.installed : copy.missing) : '—' }}
-        </span>
-      </div>
-      <div class="environment-actions">
-        <v-btn
-          color="primary"
-          variant="tonal"
-          prepend-icon="mdi-tools"
-          :loading="runtimeBusy"
-          :disabled="!snapshot?.platformSupported || Boolean(activeJob)"
-          @click="installRuntime"
-        >
-          {{ !snapshot ? copy.runtimeTitle : !snapshot.platformSupported
-            ? copy.unsupported
-            : runtimeBusy
-              ? copy.installingRuntime
-              : snapshot.dependenciesInstalled && snapshot.windowsHostInstalled
-                ? copy.reinstallRuntime
-                : copy.installRuntime }}
-        </v-btn>
-        <v-btn icon="mdi-refresh" variant="text" :loading="loading" :aria-label="copy.refresh" @click="loadSnapshot" />
-      </div>
-    </section>
-
-    </template>
     <section v-if="!apiManagement && displayedJob && (settings || (!callsOpen && !mediaKind && activeJob?.kind === 'model'))" class="job-row" role="status" aria-live="polite" aria-atomic="true">
       <span>{{ activeJob ? copy.currentTask : copy.lastTask }}</span>
       <v-chip size="small" :color="jobPresentation(displayedJob).color" variant="tonal" :prepend-icon="jobPresentation(displayedJob).icon">
@@ -492,57 +451,112 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
       </v-alert>
     </section>
 
-    <template v-if="settings">
-    <v-btn class="me-auto" :to="{ path: '/rabilink', query: { tab: 'config', section: 'models' } }"
-      variant="tonal" prepend-icon="mdi-lan-connect">{{ isEnglish ? "Share with other computers" : "提供给其他电脑" }}</v-btn>
-    <details class="model-help directory-settings">
-      <summary>{{ directoryCopy.title }}</summary>
-      <p v-if="directoryLocalOnly">{{ directoryCopy.localOnly }}</p>
-      <template v-else>
-        <v-alert v-if="directoryError" type="error" density="compact" variant="tonal">{{ directoryError }}</v-alert>
-        <div v-if="directorySettings" class="directory-editor">
-          <p class="directory-path">{{ directoryCopy.effective }} ({{ directorySource }}): <code>{{ directorySettings.effectiveModelRoot }}</code></p>
-          <p class="directory-path">{{ directoryCopy.default }}: <code>{{ directorySettings.defaultModelRoot }}</code></p>
-          <form class="directory-form" @submit.prevent="saveDirectorySettings">
-            <v-text-field v-model="directoryDraft" :label="directoryCopy.label" variant="outlined" density="compact" hide-details clearable :disabled="directorySaving || Boolean(activeJob)" @update:model-value="directorySaved = false" />
-            <v-btn type="submit" color="primary" variant="tonal" :loading="directorySaving" :disabled="directoryLoading || Boolean(activeJob)">{{ directoryCopy.save }}</v-btn>
-          </form>
-          <p>{{ directoryCopy.note }}</p>
-          <p v-if="directorySaved" role="status">{{ directoryCopy.saved }}</p>
+    <section v-if="settings" id="model-settings-panel" class="model-settings-panel" role="tabpanel" :aria-label="settingsLabel">
+      <section class="environment-bar" :aria-label="copy.runtimeTitle" :aria-busy="loading">
+        <strong>{{ copy.runtimeTitle }}</strong>
+        <div class="runtime-statuses">
+          <span class="runtime-status">
+            <v-icon size="18" :color="snapshot?.dependenciesInstalled ? 'success' : undefined">
+              {{ snapshot?.dependenciesInstalled ? "mdi-check-circle-outline" : "mdi-circle-outline" }}
+            </v-icon>
+            {{ copy.environment }}: {{ snapshot ? (snapshot.dependenciesInstalled ? copy.installed : copy.missing) : '—' }}
+          </span>
+          <span class="runtime-status">
+            <v-icon size="18" :color="snapshot?.windowsHostInstalled ? 'success' : undefined">
+              {{ snapshot?.windowsHostInstalled ? "mdi-check-circle-outline" : "mdi-circle-outline" }}
+            </v-icon>
+            {{ copy.host }}: {{ snapshot ? (snapshot.windowsHostInstalled ? copy.installed : copy.missing) : '—' }}
+          </span>
         </div>
-        <v-btn variant="text" prepend-icon="mdi-refresh" :loading="directoryLoading" :disabled="directorySaving" @click="loadDirectorySettings">{{ copy.refresh }}</v-btn>
-      </template>
-    </details>
+        <div class="environment-actions">
+          <v-btn
+            color="primary"
+            variant="tonal"
+            prepend-icon="mdi-tools"
+            :loading="runtimeBusy"
+            :disabled="!snapshot?.platformSupported || Boolean(activeJob)"
+            @click="installRuntime"
+          >
+            {{ !snapshot ? copy.runtimeTitle : !snapshot.platformSupported
+              ? copy.unsupported
+              : runtimeBusy
+                ? copy.installingRuntime
+                : snapshot.dependenciesInstalled && snapshot.windowsHostInstalled
+                  ? copy.reinstallRuntime
+                  : copy.installRuntime }}
+          </v-btn>
+          <v-btn icon="mdi-refresh" variant="text" :loading="loading" :aria-label="copy.refresh" @click="loadSnapshot" />
+        </div>
+      </section>
 
-    <details class="model-help">
-      <summary>{{ copy.boundaryTitle }}</summary>
-      <p>{{ copy.runtimeCopy }}</p>
-      <p>{{ copy.boundaryCopy }}</p>
-    </details>
-    </template>
+      <v-btn class="me-auto" :to="{ path: '/rabilink', query: { tab: 'config', section: 'models' } }"
+        variant="tonal" prepend-icon="mdi-lan-connect">{{ isEnglish ? "Share with other computers" : "提供给其他电脑" }}</v-btn>
+      <details class="model-help directory-settings">
+        <summary>{{ directoryCopy.title }}</summary>
+        <p v-if="directoryLocalOnly">{{ directoryCopy.localOnly }}</p>
+        <template v-else>
+          <v-alert v-if="directoryError" type="error" density="compact" variant="tonal">{{ directoryError }}</v-alert>
+          <div v-if="directorySettings" class="directory-editor">
+            <p class="directory-path">{{ directoryCopy.effective }} ({{ directorySource }}): <code>{{ directorySettings.effectiveModelRoot }}</code></p>
+            <p class="directory-path">{{ directoryCopy.default }}: <code>{{ directorySettings.defaultModelRoot }}</code></p>
+            <form class="directory-form" @submit.prevent="saveDirectorySettings">
+              <v-text-field v-model="directoryDraft" :label="directoryCopy.label" variant="outlined" density="compact" hide-details clearable :disabled="directorySaving || Boolean(activeJob)" @update:model-value="directorySaved = false" />
+              <v-btn type="submit" color="primary" variant="tonal" :loading="directorySaving" :disabled="directoryLoading || Boolean(activeJob)">{{ directoryCopy.save }}</v-btn>
+            </form>
+            <p>{{ directoryCopy.note }}</p>
+            <p v-if="directorySaved" role="status">{{ directoryCopy.saved }}</p>
+          </div>
+          <v-btn variant="text" prepend-icon="mdi-refresh" :loading="directoryLoading" :disabled="directorySaving" @click="loadDirectorySettings">{{ copy.refresh }}</v-btn>
+        </template>
+      </details>
+
+      <details class="model-help">
+        <summary>{{ copy.boundaryTitle }}</summary>
+        <p>{{ copy.runtimeCopy }}</p>
+        <p>{{ copy.boundaryCopy }}</p>
+      </details>
+
+      <v-expansion-panels :model-value="speechDiagnosticsOpen ? 'diagnostics' : undefined"
+        @update:model-value="setSpeechDiagnostics($event === 'diagnostics')">
+        <v-expansion-panel value="diagnostics">
+          <v-expansion-panel-title>
+            {{ isEnglish ? "Speech service diagnostics" : "语音服务诊断" }}
+          </v-expansion-panel-title>
+          <v-expansion-panel-text>
+            <SpeechDiagnostics v-if="speechDiagnosticsOpen" />
+          </v-expansion-panel-text>
+        </v-expansion-panel>
+      </v-expansion-panels>
+      <WorkbenchModels settings :labels="copy" :english="isEnglish" />
+    </section>
 
     <section v-if="!settings && !apiManagement && !callsOpen" id="model-library-panel" class="library-section" role="tabpanel" :aria-label="copy.modelLibrary">
-      <div class="library-navigation" role="group" :aria-label="copy.modelLibrary">
-        <div class="capability-filter">
-          <v-btn
-            v-for="item in capabilityItems"
-            :key="item.value"
-            :variant="capability === item.value ? 'flat' : 'text'"
-            :color="capability === item.value ? 'primary' : undefined"
-            :prepend-icon="item.icon"
-            :aria-pressed="capability === item.value"
-            @click="selectCapability(item.value)"
-          >
-            {{ item.label }}
-          </v-btn>
-        </div>
-        <div class="library-actions">
-          <v-btn icon="mdi-cog-outline" size="small" variant="text"
-            :title="settingsLabel" :aria-label="settingsLabel" @click="openSettings(true)" />
-        </div>
-      </div>
-
       <ApiModelServices :key="deviceId ? deviceId + ':' + capability : ''" :kind="capability" :search="search ?? ''" :device-id="deviceId">
+        <template #navigation="{ canManageCodexAccounts, openCodexAccounts }">
+          <div class="library-navigation" role="group" :aria-label="copy.modelLibrary">
+            <div class="capability-filter">
+              <v-btn
+                v-for="item in capabilityItems"
+                :key="item.value"
+                :variant="capability === item.value ? 'flat' : 'text'"
+                :color="capability === item.value ? 'primary' : undefined"
+                :prepend-icon="item.icon"
+                :aria-pressed="capability === item.value"
+                @click="selectCapability(item.value)"
+              >
+                {{ item.label }}
+              </v-btn>
+            </div>
+            <div v-if="canManageCodexAccounts || !deviceId || mediaKind || capability === 'llm'" class="library-actions">
+              <v-btn v-if="canManageCodexAccounts" variant="text" prepend-icon="mdi-account-cog-outline" @click="openCodexAccounts">
+                {{ isEnglish ? "Codex accounts" : "Codex 账号" }}
+              </v-btn>
+              <v-btn v-if="!deviceId || mediaKind || capability === 'llm'" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addOpen = true">
+                {{ deviceId && capability === 'llm' ? (isEnglish ? "CLI models" : "CLI 模型") : (isEnglish ? "Add model" : "添加模型") }}
+              </v-btn>
+            </div>
+          </div>
+        </template>
         <template #toolbar>
           <v-text-field
             v-model="search"
@@ -557,11 +571,6 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
             :aria-label="copy.search"
           />
           <PeerServerSelect class="library-device" :model-value="deviceId" @changed="selectModelDevice" />
-        </template>
-        <template #add-model>
-          <v-btn v-if="!deviceId || mediaKind || capability === 'llm'" variant="tonal" color="primary" prepend-icon="mdi-plus" @click="addOpen = true">
-            {{ deviceId && capability === 'llm' ? (isEnglish ? "CLI models" : "CLI 模型") : (isEnglish ? "Add model" : "添加模型") }}
-          </v-btn>
         </template>
         <template #default="{ apiRows, apiLoading, editApiModel, addApi, canAddApi, codexQuotaRevision }">
           <v-alert v-for="(error, index) in remoteCatalogErrors" :key="index" type="warning" variant="tonal" density="compact">{{ error }}</v-alert>
@@ -578,7 +587,7 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
               <v-alert v-if="actionError" type="error" variant="tonal" density="compact">{{ actionError }}</v-alert>
               <v-progress-linear v-if="loading && !snapshot && !speechPreview" indeterminate />
               <div v-if="snapshot?.platformSupported && !snapshot.dependenciesInstalled">
-                <v-btn variant="text" prepend-icon="mdi-tools" @click="openSettings(true)">{{ copy.installRuntime }}</v-btn>
+                <v-btn variant="text" prepend-icon="mdi-tools" @click="selectView('settings')">{{ copy.installRuntime }}</v-btn>
               </div>
               <ModelLibraryTable :rows="speechDownloads" :labels="downloadLabels" :loading="loading || Boolean(actionError)">
                 <template #action="{ row: { model } }">
@@ -609,18 +618,6 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
         </template>
       </ApiModelServices>
     </section>
-    <v-expansion-panels v-if="settings" :model-value="speechDiagnosticsOpen ? 'diagnostics' : undefined"
-      @update:model-value="setSpeechDiagnostics($event === 'diagnostics')">
-      <v-expansion-panel value="diagnostics">
-        <v-expansion-panel-title>
-          {{ isEnglish ? "Speech service diagnostics" : "语音服务诊断" }}
-        </v-expansion-panel-title>
-        <v-expansion-panel-text>
-          <SpeechDiagnostics v-if="speechDiagnosticsOpen" />
-        </v-expansion-panel-text>
-      </v-expansion-panel>
-    </v-expansion-panels>
-    <WorkbenchModels v-if="settings" settings :labels="copy" :english="isEnglish" />
   </div>
 </template>
 
@@ -650,16 +647,11 @@ watch(() => settings.value || (!apiManagement.value && !callsOpen.value && ["tts
 .directory-form { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .directory-form :deep(.v-input) { flex: 1 1 280px; min-width: 0; }
 .library-section { display: grid; min-width: 0; gap: 12px; }
-.settings-header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
+.model-settings-panel { display: grid; min-width: 0; gap: 12px; }
 .model-search { flex: 1 1 200px; min-width: 120px; max-width: 390px; margin-inline-end: auto; }
-.library-navigation { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 5px; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-input); }
-.capability-filter { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; overflow-x: auto; }
-.library-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; margin-inline-start: auto; }
-@media (max-width: 900px) {
-  .library-navigation { flex-wrap: wrap; }
-  .library-navigation > .capability-filter { flex-basis: 100%; }
-  .capability-filter { flex-wrap: wrap; }
-}
+.library-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; padding: 5px; border: 1px solid var(--rr-border); border-radius: 8px; background: var(--rr-input); }
+.capability-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 42rem; min-width: 0; }
+.library-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 6px; max-width: 100%; margin-inline-start: auto; }
 @media (max-width: 640px) {
   .model-search { flex-basis: 100%; max-width: none; }
   .model-management-page { padding: 16px; }
